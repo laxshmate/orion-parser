@@ -101,6 +101,28 @@ def callee_name(call):
     return None
 
 
+def children(node):
+    """Child nodes in dump order.
+
+    * ``array_filler``: clang's JSON writer puts the filler of an InitListExpr, *and every
+      initializer after it*, under the ``array_filler`` key instead of ``inner`` (the text
+      dump shows them as ordinary children), so both keys are followed, filler first.
+    * ``OpaqueValueExpr`` is a reference to an expression that already appears elsewhere
+      (``a ?: b`` lists ``a`` once as the common expression and twice more as opaque values);
+      its source is not walked again, so ``f() ?: x`` counts ``f`` once, as it is evaluated once.
+    """
+    if node.get("kind") == "OpaqueValueExpr":
+        return []
+    found = []
+    for key in ("array_filler", "inner"):
+        value = node.get(key)
+        if isinstance(value, dict):
+            found.append(value)
+        elif value:
+            found.extend(value)
+    return found
+
+
 def analyze_body(body):
     """Preorder walk of a function body -> (calls, counts)."""
     calls = []
@@ -117,9 +139,7 @@ def analyze_body(body):
             name = callee_name(node)
             if name is not None:
                 calls.append(name)
-        inner = node.get("inner")
-        if inner:
-            stack.extend(reversed(inner))
+        stack.extend(reversed(children(node)))
     return calls, counts
 
 

@@ -11,6 +11,8 @@ from .system_headers import header_tokens
 
 
 _BUILTINS = {"__builtin_va_arg": "BUILTIN_VA_ARG", "__builtin_offsetof": "BUILTIN_OFFSETOF"}
+# Built-ins that take type names; recognized in GNU mode only (strict C17 keeps them ordinary names).
+_GNU_BUILTINS = {"__builtin_types_compatible_p": "BUILTIN_TYPES_COMPATIBLE"}
 
 
 class CGrammar(DeclarationRules, LexicalRules):
@@ -90,6 +92,23 @@ class CGrammar(DeclarationRules, LexicalRules):
     def require_gnu(self, offset, what):
         if not getattr(self, "gnu_extensions", False):
             raise self.error(offset, f"GNU extension ({what}) outside GNU mode")
+
+    def p_gnu_case_range(self, p):
+        "statement : CASE conditional ELLIPSIS conditional ':' statement"
+        self.require_gnu(p.lexpos(3), "case range")
+        if self.enclosing_control(p.stack, {"SWITCH"}) is None:
+            raise self.error(p.lexpos(1), "case outside switch")
+        p[0] = {"type": "CaseStatement", "test": p[2], "last": p[4], "body": p[6]}
+
+    def p_gnu_conditional(self, p):
+        "conditional : logical_or '?' ':' conditional"
+        self.require_gnu(p.lexpos(2), "conditional with omitted operand")
+        p[0] = {"type": "ConditionalExpression", "test": p[1], "consequent": None, "alternate": p[4]}
+
+    def p_gnu_types_compatible(self, p):
+        "primary : BUILTIN_TYPES_COMPATIBLE '(' type_name ',' type_name ')'"
+        self.require_gnu(p.lexpos(1), "__builtin_types_compatible_p")
+        p[0] = {"type": "BuiltinExpression", "name": p[1], "arguments": [p[3], p[5]]}
 
     def p_gnu_computed_goto(self, p):
         "statement : GOTO '*' expression ';'"
@@ -362,7 +381,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 following = None
                 continue
             if token.type == "NAME":
-                builtin = _BUILTINS.get(token.value)
+                builtin = _BUILTINS.get(token.value) or (
+                    _GNU_BUILTINS.get(token.value) if getattr(self, "gnu_extensions", False) else None)
                 if builtin and self.stack_prefix(parser, builtin) is not None:
                     following = next(tokens, None)
                     if following is not None and following.type == "(":

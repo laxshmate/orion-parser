@@ -15,6 +15,11 @@ Methods:
   workspace/analyze     {files}                           → {analyzed, failed}; progress as $/progress
   workspace/invalidate  {file?}                           → {ok}
   shutdown                                                → {ok}
+
+Errors (JSON-RPC 2.0 §5.1): -32700 broken frame, -32601 unknown method, -32602 missing or ill-typed
+parameter (the message names the parameter and the expected shape), -32001 the file could not be
+analysed (``data: {file, kind}`` with kind ``not-found`` / ``preprocessor-missing`` / ``preprocess`` /
+``syntax``; the message carries the original-source position the analyser reported), -32603 anything else.
 """
 from __future__ import annotations
 
@@ -34,6 +39,85 @@ ENGINE_NAME = "orionparser"
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # SymbolInfo.kind for a Type node, in Tri-View's vocabulary (src/model/Graph.ts SymbolKind, spec 4.1).
+# JSON-RPC error codes
+PARSE_ERROR, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32601, -32602, -32603
+ANALYSIS_FAILED = -32001        # application defined: the C file could not be analysed
+
+# Parameters per method: name → (expected type(s), shape written in the error message, required)
+PARAMS = {
+    "resolve/symbol": {"file": (str, "string(ワークスペース相対パス)", True), "line": (int, "integer(1 始まり)", True),
+                       "column": (int, "integer(0 始まり)", False)},
+    "document/symbols": {"file": (str, "string(ワークスペース相対パス)", True)},
+    "resolve/blockRange": {"file": (str, "string(ワークスペース相対パス)", True), "line": (int, "integer(1 始まり)", True)},
+    "graph/build": {"kind": (str, "string(flowchart/calltree/dfd/structgraph …)", True),
+                    "file": (str, "string(ワークスペース相対パス)", True), "symbol": (str, "string", False),
+                    "line": (int, "integer", False), "depth": (int, "integer", False),
+                    "callerDepth": (int, "integer", False), "scope": (str, "string", False),
+                    "variants": (dict, "object {スイッチ名: boolean}", False)},
+    "workspace/analyze": {"files": (list, "string[]", False)},
+    "workspace/invalidate": {"file": (str, "string", False)},
+    "initialize": {"rootPath": (str, "string", False), "includeDirs": (list, "string[]", False),
+                   "defines": (list, "string[]", False)},
+}
+
+
+class RpcError(Exception):
+    def __init__(self, code: int, message: str, data: Any = None) -> None:
+        super().__init__(message)
+        self.code, self.message, self.data = code, message, data
+
+    def payload(self) -> dict[str, Any]:
+        error = {"code": self.code, "message": self.message}
+        if self.data is not None:
+            error["data"] = self.data
+        return error
+
+
+def check_params(method: str, params: Any) -> dict[str, Any]:
+    """-32602 with the missing / ill-typed parameter names and the expected shape."""
+    spec = PARAMS.get(method, {})
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        raise RpcError(INVALID_PARAMS, f"{method}: params はオブジェクトであること(期待: "
+                       + ", ".join(f"{k}: {v[1]}" for k, v in spec.items()) + ")",
+                       {"expected": {k: v[1] for k, v in spec.items()}})
+    problems, expected = [], {}
+    for name, (kind, shape, required) in spec.items():
+        value = params.get(name)
+        if value is None:
+            if required:
+                problems.append(f"{name} が無い")
+                expected[name] = shape
+            continue
+        if kind is int and isinstance(value, bool) or not isinstance(value, kind):
+            problems.append(f"{name} の型が違う({type(value).__name__})")
+            expected[name] = shape
+    if problems:
+        raise RpcError(INVALID_PARAMS, f"{method}: " + "、".join(problems) + "(期待: "
+                       + ", ".join(f"{k}: {v}" for k, v in expected.items()) + ")",
+                       {"invalid": sorted(expected), "expected": expected})
+    return params
+
+
+def analysis_error(file: str, error: Exception) -> RpcError:
+    """The analysis of ``file`` failed: -32001 with ``data: {file, kind}``."""
+    from orionparser.languages.c.preprocess import PreprocessorNotFound
+    from orionparser.languages.c_family import CParseError
+
+    if isinstance(error, FileNotFoundError):
+        kind, message = "not-found", f"{file}: ファイルが無い"
+    elif isinstance(error, PreprocessorNotFound):
+        kind, message = "preprocessor-missing", f"{file}: 前処理系が見つからない: {error}"
+    elif isinstance(error.__cause__, CParseError):
+        kind, message = "syntax", str(error)
+    elif isinstance(error, OSError):
+        kind, message = "io", f"{file}: {error}"
+    else:
+        kind, message = "preprocess", str(error)
+    return RpcError(ANALYSIS_FAILED, message, {"file": file, "kind": kind})
+
+
 TYPE_KIND = {"struct": "struct", "union": "struct", "enum": "enum", "typedef": "typedef"}
 VAR_KIND = {"global": "variable", "local": "variable", "param": "parameter", "field": "field",
             "enumerator": "enumerator"}
@@ -46,7 +130,9 @@ class Server:
         self.defines: tuple[str, ...] = ()
         self.preprocessor: dict[str, Any] | None = None
         self.warnings: list[str] = []
-        self._graphs: dict[str, tuple[int, Any]] = {}
+        self._graphs: dict[tuple[str, tuple[str, ...]], tuple[int, Any]] = {}
+        self._merged: dict[tuple, Any] = {}
+        self.analyzed: list[str] = []            # files given to workspace/analyze (relative paths)
         self._lines: dict[str, tuple[Any, dict]] = {}
         self._out = None
         self.notifications: list[dict[str, Any]] = []   # notifications sent while not on stdio
@@ -74,7 +160,7 @@ class Server:
             try:
                 message = json.loads(body)
             except json.JSONDecodeError:
-                self.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+                self.send({"jsonrpc": "2.0", "id": None, "error": {"code": PARSE_ERROR, "message": "parse error"}})
                 continue
             self.handle(message)
             if message.get("method") == "shutdown":
@@ -96,38 +182,49 @@ class Server:
     def handle(self, message: dict[str, Any]) -> None:
         msg_id = message.get("id")
         try:
-            result = self.dispatch(message.get("method", ""), message.get("params") or {})
+            result = self.dispatch(message.get("method", ""), message.get("params"))
+        except RpcError as error:
+            if msg_id is not None:
+                self.send({"jsonrpc": "2.0", "id": msg_id, "error": error.payload()})
+            return
         except Exception as error:   # keep the process alive; report to the caller
             if msg_id is not None:
-                self.send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32000, "message": str(error)}})
+                self.send({"jsonrpc": "2.0", "id": msg_id,
+                           "error": {"code": INTERNAL_ERROR, "message": f"{type(error).__name__}: {error}"}})
             return
         if msg_id is not None:
             self.send({"jsonrpc": "2.0", "id": msg_id, "result": result})
 
     # ---------------------------------------------------------------- dispatch
-    def dispatch(self, method: str, params: dict[str, Any]) -> Any:
-        if method == "initialize":
-            return self.initialize(params)
+    def dispatch(self, method: str, params: Any = None) -> Any:
+        if method != "shutdown" and method not in PARAMS:
+            raise RpcError(METHOD_NOT_FOUND, f"未対応のメソッドです: {method}", {"method": method})
         if method == "shutdown":
             return {"ok": True}
+        params = check_params(method, params)
+        if method == "initialize":
+            return self.initialize(params)
         if method == "resolve/symbol":
-            return self.resolve_symbol(params["file"], int(params["line"]), int(params.get("column", 0)))
+            return self.resolve_symbol(params["file"], params["line"], params.get("column", 0))
         if method == "document/symbols":
             return self.document_symbols(params["file"])
         if method == "resolve/blockRange":
-            return self.block_range(params["file"], int(params["line"]))
+            return self.block_range(params["file"], params["line"])
         if method == "graph/build":
             return self.build(params)
         if method == "workspace/analyze":
             return self.analyze(params.get("files") or [])
-        if method == "workspace/invalidate":
-            file = params.get("file")
-            if file:
-                self._graphs.pop(self.rel(file), None)
-            else:
-                self._graphs.clear()
-            return {"ok": True}
-        raise ValueError(f"未対応のメソッドです: {method}")
+        file = params.get("file")      # workspace/invalidate
+        if file:
+            rel = self.rel(file)
+            for key in [k for k in self._graphs if k[0] == rel]:
+                del self._graphs[key]
+            self._merged.clear()
+        else:
+            self._graphs.clear()
+            self._merged.clear()
+            self.analyzed = []
+        return {"ok": True}
 
     def initialize(self, params: dict[str, Any]) -> dict[str, Any]:
         from orionparser.languages.c.preprocess import PreprocessorNotFound, select_preprocessor
@@ -163,20 +260,49 @@ class Server:
                 return path.as_posix()
         return Path(file).as_posix()
 
-    def graph_of(self, file: str):
+    def graph_of(self, file: str, defines: tuple[str, ...] | None = None):
+        """The graph of one file (cached by path, defines and mtime); analysis failures raise -32001."""
         from orionparser.graph.c_builder import build_c_graph
         from orionparser.languages.c.source_map import analyze_c_unit
 
         rel = self.rel(file)
+        defines = self.defines if defines is None else defines
         path = self.root / rel if not Path(rel).is_absolute() else Path(rel)
-        mtime = path.stat().st_mtime_ns
-        hit = self._graphs.get(rel)
-        if hit and hit[0] == mtime:
-            return hit[1]
-        unit = analyze_c_unit(path, include_dirs=self.include_dirs, defines=self.defines, root=self.root)
-        graph = build_c_graph(unit, root=self.root)
-        self._graphs[rel] = (mtime, graph)
+        try:
+            mtime = path.stat().st_mtime_ns
+            hit = self._graphs.get((rel, defines))
+            if hit and hit[0] == mtime:
+                return hit[1]
+            unit = analyze_c_unit(path, include_dirs=self.include_dirs, defines=defines, root=self.root)
+            graph = build_c_graph(unit, root=self.root)
+        except (ValueError, OSError) as error:
+            raise analysis_error(rel, error) from error
+        self._graphs[(rel, defines)] = (mtime, graph)
         return graph
+
+    def project_graph(self, file: str, defines: tuple[str, ...]):
+        """The file merged with every file of workspace/analyze (§7), and how many files that is."""
+        from orionparser.graph.project import merge_graphs
+
+        rel = self.rel(file)
+        files = list(dict.fromkeys(self.analyzed + [rel]))
+        if len(files) == 1:
+            return self.graph_of(rel, defines), files
+        graphs, used = [], []
+        for name in files:
+            try:
+                graphs.append(self.graph_of(name, defines))
+                used.append(name)
+            except RpcError:
+                if name == rel:
+                    raise
+        key = (defines,) + tuple((name, self._graphs[(name, defines)][0]) for name in used)
+        merged = self._merged.get(key)
+        if merged is None:
+            merged = merge_graphs(graphs)
+            merged.graph["root"] = str(self.root)
+            self._merged = {key: merged}
+        return merged, used
 
     def analyze(self, files: list[str]) -> dict[str, Any]:
         total = len(files)
@@ -185,8 +311,10 @@ class Server:
             self.notify("$/progress", {"message": file, "percentage": int(index * 100 / total) if total else 100})
             try:
                 self.graph_of(file)
-            except (ValueError, OSError) as error:
-                failed.append({"file": file, "message": str(error)})
+                if self.rel(file) not in self.analyzed:
+                    self.analyzed.append(self.rel(file))
+            except RpcError as error:
+                failed.append({"file": file, "message": error.message, "kind": error.data["kind"]})
         self.notify("$/progress", {"message": "done", "percentage": 100})
         return {"analyzed": total - len(failed), "failed": failed}
 
@@ -345,34 +473,61 @@ class Server:
 
     # ---------------------------------------------------------------- figures
     def build(self, request: dict[str, Any]) -> dict[str, Any]:
-        from orionparser.graph.views import ViewError, build_view
+        """graph/build: the four figures; other kinds are {unsupported: true}.
 
-        kind = request.get("kind")
+        ``variants`` ({switch: bool}, Tri-View VisualizeRequest) fixes compile switches: true ones are
+        defined (-D) and the file is preprocessed again (cached per set of defines); false ones are left
+        undefined, which cannot undo a ``#define`` in the source (said in the warnings).  Call trees look
+        through every file of workspace/analyze merged with this one (§7).
+        """
+        from orionparser.graph.views import ViewError, _preprocessor, build_view
+
+        kind = request["kind"]
         if kind not in SUPPORTED_KINDS:
             return {"unsupported": True, "kind": kind}
         started = time.perf_counter()
-        file = request.get("file", "")
+        rel = self.rel(request["file"])
         symbol = request.get("symbol") or None
-        options: dict[str, Any] = {"file": self.rel(file)}
+        options: dict[str, Any] = {"file": rel}
         if request.get("line"):
-            options["line"] = int(request["line"])
+            options["line"] = request["line"]
         if kind == "calltree":
-            depth = request.get("depth", 2)
-            caller_depth = request.get("callerDepth", 2)
             mode = request.get("mode", "both")
-            options["depth"] = 0 if mode == "parent" else depth
-            options["caller_depth"] = 0 if mode == "child" else caller_depth
+            options["depth"] = 0 if mode == "parent" else request.get("depth", 2)
+            options["caller_depth"] = 0 if mode == "child" else request.get("callerDepth", 2)
         if kind == "dfd" and request.get("scope") and request["scope"] != "(global)":
             options["scope"] = request["scope"]
+        variants = request.get("variants") or {}
+        notes = []
+        defines = self.defines
+        if variants:
+            on = sorted(name for name, value in variants.items() if value)
+            off = sorted(name for name, value in variants.items() if not value)
+            defines = tuple(self.defines) + tuple(name for name in on if name not in self.defines)
+            notes.append({"level": "info", "message": "スイッチを固定して前処理し直した: " + ", ".join(
+                [f"{n}=1" for n in on] + [f"{n}=未定義" for n in off])})
+            if off:
+                notes.append({"level": "info", "message": "false のスイッチは未定義として扱う(ソース内の #define は"
+                                                          "打ち消せない): " + ", ".join(off)})
+        if kind == "calltree":
+            g, files = self.project_graph(rel, defines)
+            notes.append({"level": "info", "message": f"呼び元・呼び先は解析済みの {len(files)} ファイルの範囲"
+                          "(workspace/analyze で範囲を足せる): " + ", ".join(files)})
+        else:
+            g = self.graph_of(rel, defines)
         try:
-            g = self.graph_of(file)
             view = build_view(g, kind, symbol, **options)
-        except (ViewError, ValueError, OSError) as error:
-            view = {"schemaVersion": "1.0", "kind": kind, "title": f"{kind}: {symbol or file}",
-                    "origin": {"file": self.rel(file), "line": int(request.get("line") or 1), "symbol": symbol or "",
-                               "trigger": request.get("trigger", "command")},
+        except ViewError as error:
+            view = {"schemaVersion": "1.0", "kind": kind, "title": f"{kind}: {symbol or rel}",
+                    "origin": {"file": rel, "line": int(request.get("line") or 1), "symbol": symbol or "",
+                               "trigger": "command"},
                     "defines": {}, "nodes": [], "edges": [],
-                    "warnings": [{"level": "error", "message": str(error)}]}
+                    "warnings": [{"level": "error", "message": str(error)}],
+                    "preprocessor": _preprocessor(g)}
+        view["warnings"] = list(view["warnings"]) + notes
+        if variants:
+            view["variantState"] = {name: bool(value) for name, value in variants.items()}
+            view["defines"] = {name: "1" for name, value in variants.items() if value}
         if request.get("trigger"):
             view["origin"]["trigger"] = request["trigger"]
         view["elapsedMs"] = round((time.perf_counter() - started) * 1000, 1)

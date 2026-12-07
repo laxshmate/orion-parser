@@ -28,8 +28,9 @@ TITLES = {"calltree": "コールツリー", "flowchart": "フローチャート"
 SPLIT_THRESHOLD = 20
 MSG_SPLIT = ("ノード数 {count} が 20 を超えた(04_call_tree §2.2 の可読性の警告値)。"
              "判読できなければ深さを下げるか、変更因果ごとに図を分割すること")
-MSG_NO_FIGURE = ("図不要の条件を満たす(12_flowchart §5: 差分ゼロ・条件分岐の追加/削除なし・"
-                 "関数呼び出しの追加/削除/順序変更なし・for/while/do-while の変化なし)")
+MSG_NO_FIGURE = ("図不要の条件を満たす(12_flowchart §2.2・§5: 条件分岐の追加/削除なし・関数呼び出しの追加/削除/"
+                 "順序変更なし・for/while/do-while の変化なし。主変更が初期値変更/LSB変更/変数名置換であること、"
+                 "状態遷移・割込み入出口・ビット操作に伴う経路の増減が無いことは人が確かめる)")
 
 # Calls to these make a statement an ``io`` box in the flowchart.
 IO_FUNCTIONS = frozenset({
@@ -40,6 +41,10 @@ IO_FUNCTIONS = frozenset({
 })
 
 BRANCH_LABEL = {M.TRUE: "真", M.FALSE: "偽"}
+
+# call-edge certainty of a call whose callee could not be resolved (c_builder writes it once the
+# builder distinguishes it from ``direct``; older graphs use ``direct`` towards an Unresolved node).
+UNRESOLVED_CERTAINTY = "unresolved"
 
 
 class ViewError(ValueError):
@@ -212,13 +217,15 @@ def _node(ix, node_id, label, node_type, source=None, detail="", variants=None, 
         "type": node_type,
         "location": ix.location(source) if source is not None else None,
         "variants": list(variants if variants is not None else (data.get("variants") or [] if data else [])),
-        "cut": cut,
+        "cut": "stop" if cut else None,
         "change": "same",
         "metrics": dict(metrics or {}),
     }
     item.update(extra)
     if item["location"] is None:
         del item["location"]
+    if item["cut"] is None:
+        del item["cut"]
     return item
 
 
@@ -421,9 +428,15 @@ def _flowchart(ix, symbol, line=None, **_):
             else:
                 node_type = "process"
         calls = _calls_below(ix, node)
+        extra = {}
         if calls:
             metrics["calls"] = len(calls)
-        out_nodes.append(_node(ix, node, statement_label(ix, node), node_type, node, metrics=metrics))
+            extra["callees"] = [nodes[c].get("callee_name", "") for c in calls]
+        if kind == M.LOOP:
+            extra["loop"] = data["type"]
+        elif node_type == "decision":
+            extra["branch"] = data["type"]
+        out_nodes.append(_node(ix, node, statement_label(ix, node), node_type, node, metrics=metrics, **extra))
 
     # compile-time branches: inactive #if regions inside the function, active runs with extra conditions
     out_nodes, flow = _variant_nodes(ix, func, entry, exit_, out_nodes, flow, warnings)
@@ -556,6 +569,14 @@ def _callees(ix, func):
     return out
 
 
+def _call_order(ix, func):
+    """{callee: position of its first call} in one function body (the call order of 04 §2.2)."""
+    order = {}
+    for target, _, _, _ in _callees(ix, func):
+        order.setdefault(target, len(order))
+    return order
+
+
 def _callers(ix, func):
     """[(caller function, certainty, via, call node)] in caller source order."""
     out = []
@@ -574,15 +595,22 @@ def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
     boxes, levels, edges = {}, {}, {}
     warned_calls = set()
 
+    rank = {M.CERTAIN: 0, M.CANDIDATE: 1, UNRESOLVED_CERTAINTY: 2}
+
     def add_edge(source, target, certainty, via, call):
         key = (source, target)
         current = edges.get(key)
+        if certainty not in rank:
+            certainty = UNRESOLVED_CERTAINTY
+        if nodes[target]["kind"] == M.UNRESOLVED:
+            certainty = UNRESOLVED_CERTAINTY      # a call to an Unresolved node is never resolved
         if current is None:
-            edges[key] = {"certainty": certainty, "via": set([via] if via else []), "count": 1}
+            edges[key] = {"certainty": certainty, "via": set([via] if via else []), "count": 1,
+                          "order": _call_order(ix, source).get(target, 0)}
         else:
             current["count"] += 1
-            if certainty == M.CERTAIN:
-                current["certainty"] = M.CERTAIN
+            if rank[certainty] < rank[current["certainty"]]:
+                current["certainty"] = certainty
             if via:
                 current["via"].add(via)
         target_data = nodes[target]
@@ -666,9 +694,12 @@ def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
     out_edges = []
     for (source, target), info in edges.items():
         candidate = info["certainty"] == M.CANDIDATE
-        label = ("via " + ",".join(sorted(info["via"]))) if candidate and info["via"] else ""
-        out_edges.append(_edge(source, target, "call-indirect" if candidate else "call", label,
-                               certainty=info["certainty"], weight=info["count"]))
+        parts = [("via " + ",".join(sorted(info["via"]))) if candidate and info["via"] else ""]
+        if info["count"] > 1:
+            parts.append(f"×{info['count']}")     # several calls between the same two functions
+        out_edges.append(_edge(source, target, "call-indirect" if candidate else "call",
+                               " ".join(x for x in parts if x), certainty=info["certainty"],
+                               weight=info["count"], order=info["order"]))
     if len(boxes) > SPLIT_THRESHOLD:
         warnings.insert(0, _warn(MSG_SPLIT.format(count=len(boxes))))
     return _view("calltree", title, origin, list(boxes.values()), out_edges, warnings,
@@ -927,7 +958,7 @@ def _structgraph(ix, symbol, max_depth=3, **_):
             out_edges.append(_edge(holder, target, "flow", _RELATION_LABEL.get(relation, relation or "")))
     for type_node in dict.fromkeys(cut_depth + cut_system):
         if type_node in out_nodes:
-            out_nodes[type_node]["cut"] = True
+            out_nodes[type_node]["cut"] = "stop"
     if cut_depth:
         names = ", ".join(_type_label(nodes[t]) for t in dict.fromkeys(cut_depth))
         warnings.append(_warn(f"参照の深さ {max_depth} で切った型(この先の型は図に無い): {names}"))
@@ -949,6 +980,17 @@ def _structgraph(ix, symbol, max_depth=3, **_):
 
 
 # ----------------------------------------------------------------------------- entry point
+def _preprocessor(graph):
+    """{name, version} of the preprocessor the graph was made with (merged graphs: the units' one)."""
+    info = graph.graph.get("preprocessor")
+    if info is None:
+        units = [u.get("preprocessor") for u in graph.graph.get("units") or () if u.get("preprocessor")]
+        info = units[0] if units else None
+    if not info:
+        return None
+    return {"name": info.get("name"), "version": info.get("version")}
+
+
 _BUILDERS = {"flowchart": _flowchart, "calltree": _calltree, "dfd": _dfd, "structgraph": _structgraph}
 
 
@@ -963,6 +1005,7 @@ def build_view(graph, kind, symbol=None, file=None, baseline=None, **options):
         raise ViewError(f"未対応の図の種類: {kind}(対応: {', '.join(KINDS)})")
     options = {k: v for k, v in options.items() if v is not None}
     view = _BUILDERS[kind](_Index(graph, file), symbol, **options)
+    view["preprocessor"] = _preprocessor(graph)
     if baseline is not None:
         try:
             old = _BUILDERS[kind](_Index(baseline, file), symbol, **options)
@@ -984,7 +1027,13 @@ def _diff_key(kind, node):
 
 
 def _match(kind, old_nodes, new_nodes):
-    """old id -> new id: unique keys first, then sequence alignment; replaced pairs of one type are 'changed'."""
+    """old id -> new id, and the old ids paired as 'changed'.
+
+    Keys that occur once on both sides are anchors.  The whole sequences are then aligned with the
+    anchors as fixed points (difflib), so that the remaining nodes are only paired between the same
+    anchors: equal keys map, and inside a replaced stretch nodes of one type (DFD: also one function)
+    are paired as 'changed'.  Call trees pair by name only.
+    """
     old_keys = [_diff_key(kind, n) for n in old_nodes]
     new_keys = [_diff_key(kind, n) for n in new_nodes]
     old_count, new_count = defaultdict(int), defaultdict(int)
@@ -997,32 +1046,60 @@ def _match(kind, old_nodes, new_nodes):
     for key, node in zip(old_keys, old_nodes):
         if old_count[key] == 1 and new_count[key] == 1:
             mapping[node["id"]] = new_by_key[key]
-    rest_old = [(k, n) for k, n in zip(old_keys, old_nodes) if n["id"] not in mapping]
-    matched_new = set(mapping.values())
-    rest_new = [(k, n) for k, n in zip(new_keys, new_nodes) if n["id"] not in matched_new]
-    matcher = difflib.SequenceMatcher(a=[k for k, _ in rest_old], b=[k for k, _ in rest_new], autojunk=False)
+    anchored = set(mapping.values())
+    a = [("#anchor", mapping[n["id"]]) if n["id"] in mapping else k for k, n in zip(old_keys, old_nodes)]
+    b = [("#anchor", n["id"]) if n["id"] in anchored else k for k, n in zip(new_keys, new_nodes)]
+    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             for offset in range(i2 - i1):
-                mapping[rest_old[i1 + offset][1]["id"]] = rest_new[j1 + offset][1]["id"]
+                old, new = old_nodes[i1 + offset], new_nodes[j1 + offset]
+                if old["id"] not in mapping and new["id"] not in anchored:
+                    mapping[old["id"]] = new["id"]
         elif tag == "replace" and kind != "calltree":
             used = set()
-            for _, old in rest_old[i1:i2]:
+            for old in old_nodes[i1:i2]:
+                if old["id"] in mapping:
+                    continue
                 for j in range(j1, j2):
-                    new = rest_new[j][1]
-                    if j not in used and new["type"] == old["type"]:
-                        used.add(j)
-                        mapping[old["id"]] = new["id"]
-                        paired.add(old["id"])
-                        break
+                    new = new_nodes[j]
+                    if j in used or new["id"] in anchored or new["type"] != old["type"]:
+                        continue
+                    if kind == "dfd" and new.get("detail") != old.get("detail"):
+                        continue
+                    used.add(j)
+                    mapping[old["id"]] = new["id"]
+                    paired.add(old["id"])
+                    break
     return mapping, paired
 
 
-def diff_views(old_view, new_view):
-    """``new_view`` with ``change`` = added/removed/changed/same on nodes and edges (03_dfd §2.2).
+def _structure(view):
+    """What 12_flowchart §5 compares: branches, the call sequence and the loops, in source order."""
+    branches = [n.get("branch", "if") for n in view["nodes"] if n["type"] == "decision"]
+    calls = [c for n in view["nodes"] if n["type"] in ("function", "io") for c in n.get("callees", [n["label"]])]
+    loops = [n.get("loop", n["label"].split(" ", 1)[0]) for n in view["nodes"] if n["type"] == "loop-start"]
+    return branches, calls, loops
 
-    Removed nodes and edges are kept (from ``old_view``) so that the figure can show them struck out.
-    For flowcharts, a zero diff with no branch/call/loop change adds the 12_flowchart §5 warning.
+
+def _lcs_keep(old, new):
+    """Indexes of ``new`` that keep their relative order with ``old`` (longest common subsequence)."""
+    matcher = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
+    keep = set()
+    for block in matcher.get_matching_blocks():
+        keep.update(range(block.b, block.b + block.size))
+    return keep
+
+
+def diff_views(old_view, new_view):
+    """``new_view`` with ``change`` marks on nodes and edges.
+
+    Node/edge ``change``: ``added`` / ``removed`` / ``changed`` / ``same`` (03_dfd §2.2), and for call
+    trees also ``reordered`` (the caller calls it at another position: 04_call_tree §2.1 順序変更) and
+    ``moved`` (its callers changed: 移動).  Removed nodes and edges are kept from ``old_view`` so that
+    the figure can show them.  For flowcharts the 12_flowchart §5 check is made on the structure
+    (branches, call sequence, loops): when it is unchanged, the "no figure needed" warning is added,
+    whatever local changes (an initial value, a constant, a name) there are.
     """
     kind = new_view["kind"]
     old_nodes, new_nodes = old_view["nodes"], new_view["nodes"]
@@ -1030,7 +1107,6 @@ def diff_views(old_view, new_view):
     reverse = {v: k for k, v in mapping.items()}
     old_by_id = {n["id"]: n for n in old_nodes}
     nodes = []
-    counts = {"added": 0, "removed": 0, "changed": 0}
     for node in new_nodes:
         item = dict(node)
         old = old_by_id.get(reverse.get(node["id"]))
@@ -1050,16 +1126,15 @@ def diff_views(old_view, new_view):
         new_id = node["id"] if node["id"] not in used_ids else f"{node['id']}@old"
         used_ids.add(new_id)
         removed_id[node["id"]] = new_id
-        item = dict(node, id=new_id, change="removed")
-        nodes.append(item)
+        nodes.append(dict(node, id=new_id, change="removed"))
 
     def old_to_new(node_id):
         return mapping.get(node_id) or removed_id.get(node_id)
 
     old_edges = {}
     for edge in old_view["edges"]:
-        key = (old_to_new(edge["from"]), old_to_new(edge["to"]), edge["type"])
-        old_edges[key] = edge
+        old_edges[(old_to_new(edge["from"]), old_to_new(edge["to"]), edge["type"])] = edge
+    old_edge_list = dict(old_edges)
     edges = []
     for edge in new_view["edges"]:
         key = (edge["from"], edge["to"], edge["type"])
@@ -1069,28 +1144,61 @@ def diff_views(old_view, new_view):
             item["change"] = "added"
         elif old.get("label", "") != edge.get("label", "") or old.get("certainty") != edge.get("certainty"):
             item["change"] = "changed"
+            item["previous"] = {"label": old.get("label", ""), "certainty": old.get("certainty")}
         else:
             item["change"] = "same"
         edges.append(item)
     for (source, target, _), edge in old_edges.items():
         edges.append(dict(edge, **{"from": source, "to": target, "change": "removed"}))
+    if kind == "calltree":
+        _mark_order_and_moves(nodes, edges, old_edge_list)
+    counts = {c: 0 for c in ("added", "removed", "changed", "reordered", "moved")}
     for item in nodes + edges:
         if item["change"] in counts:
             counts[item["change"]] += 1
     warnings = list(new_view.get("warnings", []))
-    if kind == "flowchart":
-        unchanged = not any(counts.values())
-
-        def signature(view, types):
-            return [n["label"] for n in view["nodes"] if n["type"] in types]
-
-        same_branches = sorted(signature(old_view, ("decision",))) == sorted(signature(new_view, ("decision",)))
-        same_calls = [c for n in old_view["nodes"] if n["type"] in ("function", "io") for c in [n["label"]]] == \
-            [c for n in new_view["nodes"] if n["type"] in ("function", "io") for c in [n["label"]]]
-        same_loops = sorted(signature(old_view, ("loop-start",))) == sorted(signature(new_view, ("loop-start",)))
-        if unchanged and same_branches and same_calls and same_loops:
-            warnings.append(_warn(MSG_NO_FIGURE, "info"))
+    if kind == "flowchart" and _structure(old_view) == _structure(new_view):
+        warnings.append(_warn(MSG_NO_FIGURE, "info"))
     view = dict(new_view, nodes=nodes, edges=edges, warnings=warnings)
     view["diff"] = {"baseline": old_view.get("title", ""), **counts}
     view["baseKind"] = kind
     return view
+
+
+def _mark_order_and_moves(nodes, edges, old_edges):
+    """Call tree only: 順序変更 (reordered) per caller, 移動 (moved) per callee (04_call_tree §2.1, §2.2)."""
+    by_id = {n["id"]: n for n in nodes}
+    # reordered: among callees kept by one caller, those that left the common order
+    callers = {e["from"] for e in edges if e["change"] in ("same", "changed")}
+    for caller in sorted(callers):
+        kept = [e for e in edges if e["from"] == caller and e["change"] in ("same", "changed")]
+        old_order = {}
+        for (source, target, _), old in old_edges.items():
+            if source == caller:
+                old_order[target] = old.get("order", 0)
+        if len(kept) < 2 or not all(e["to"] in old_order for e in kept):
+            continue
+        new_seq = [e["to"] for e in sorted(kept, key=lambda e: e.get("order", 0))]
+        old_seq = sorted(new_seq, key=lambda t: old_order[t])
+        keep = _lcs_keep(old_seq, new_seq)
+        for index, target in enumerate(new_seq):
+            if index in keep:
+                continue
+            edge = next(e for e in kept if e["to"] == target)
+            old_pos, new_pos = old_seq.index(target) + 1, index + 1
+            edge["change"] = "reordered"
+            edge["note"] = f"順序変更 {old_pos}→{new_pos}"
+            edge["label"] = " ".join(x for x in (edge.get("label", ""), edge["note"]) if x)
+            if by_id[target]["change"] == "same":
+                by_id[target]["change"] = "reordered"
+    # moved: a callee present before and after whose callers are all new
+    for node in nodes:
+        if node["change"] not in ("same", "changed", "reordered"):
+            continue
+        before = {e["from"] for e in edges if e["to"] == node["id"] and e["change"] == "removed"}
+        stayed = {e["from"] for e in edges if e["to"] == node["id"] and e["change"] not in ("removed", "added")}
+        after = {e["from"] for e in edges if e["to"] == node["id"] and e["change"] == "added"}
+        if before and after and not stayed:
+            node["change"] = "moved"
+            names = sorted(by_id[c]["label"] for c in before if c in by_id)
+            node["note"] = "移動(旧呼び元: " + ", ".join(names) + ")"

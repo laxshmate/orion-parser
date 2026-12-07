@@ -8,8 +8,10 @@ Shapes follow Tri-View spec 2.4 (JIS flowchart vocabulary): start/end = stadium,
 function = predefined process (vertical bars at both ends), decision = diamond, variant = dashed diamond,
 io = parallelogram, loop-start = hexagon, ghost = dashed and faded, store = data store.  Call tree boxes
 have two tiers (Japanese name above, function name below).  Candidate (function pointer) edges are dashed.
-Diff marks use colour and text: added = green frame + 「追加」, removed = red + strike-through + 「削除」,
-changed = yellow + 「変更」, with a legend inside the figure (03_dfd §2.2).
+Diff marks use colour and text, with a legend inside the figure.  The colours depend on the kind of
+figure: call trees follow 04_call_tree §7 (追加 = 橙 #FFE6CC, 変更 = 黄 #FFF2CC, 削除 = グレー #D5DBDB with a
+dashed frame, and 順序変更 / 移動 as 変更 plus a note); DFD, flowchart and struct graph follow 03_dfd §2.2
+(追加 = 緑枠, 削除 = 赤 + 取り消し線, 変更 = 黄).  Every mark also has its word (「追加」 …) on the figure.
 """
 from __future__ import annotations
 
@@ -19,12 +21,45 @@ from xml.sax.saxutils import escape, quoteattr
 
 FORMATS = ("json", "mermaid", "dot", "svg")
 
-CHANGE_TEXT = {"added": "追加", "removed": "削除", "changed": "変更"}
-CHANGE_STYLE = {   # (fill, stroke, stroke-width)
-    "added": ("#ffffff", "#2e7d32", 3.0),
-    "removed": ("#fde0e0", "#c62828", 2.0),
-    "changed": ("#fff59d", "#f9a825", 2.0),
+CHANGE_TEXT = {"added": "追加", "removed": "削除", "changed": "変更", "reordered": "順序変更", "moved": "移動"}
+
+
+def _mark(fill, stroke, width, legend, dash="", strike=False, edge=None, edge_dash=""):
+    return {"fill": fill, "stroke": stroke, "width": width, "dash": dash, "strike": strike,
+            "edge": edge or stroke, "edge_dash": edge_dash, "legend": legend}
+
+
+# 03_dfd §2.2: 凡例の既定は 追加=緑枠 / 削除=赤取り消し線 / 変更=黄注記 (DFD; also flowchart and struct graph,
+# 12_flowchart gives no colours of its own: §3 「追加/削除/変更を色や注記で示す」).
+DIFF_03 = {
+    "added": _mark("#ffffff", "#2e7d32", 3.0, "追加 = 緑枠"),
+    "removed": _mark("#fde0e0", "#c62828", 2.0, "削除 = 赤・取り消し線", strike=True),
+    "changed": _mark("#fff59d", "#f9a825", 2.0, "変更 = 黄(注記)"),
 }
+# 04_call_tree §7: 追加=橙 #FFE6CC / 変更=黄 #FFF2CC / 削除=グレー #D5DBDB (fills); frames and call lines as the
+# reference tool draws them (calltree/banded_geometry.py _EDGE, RAIL_STYLE: 呼出削除 = #888888 dashed;
+# graphviz_exporter: 削除 = dashed frame).  順序変更 / 移動 are 変更 on the sheet (calltree_cli._KIND_TO_STATUS),
+# so they take the 変更 colours and say which one in the note (04 §2.2: 線種・色・注記番号のいずれかで明示).
+DIFF_04 = {
+    "added": _mark("#FFE6CC", "#FF8800", 2.0, "追加 = 橙 #FFE6CC"),
+    "changed": _mark("#FFF2CC", "#CCCC00", 2.0, "変更 = 黄 #FFF2CC"),
+    "removed": _mark("#D5DBDB", "#888888", 2.0, "削除 = グレー #D5DBDB・破線", dash="5 3", edge_dash="8 3 2 3"),
+    "reordered": _mark("#FFF2CC", "#CCCC00", 2.0, "順序変更 = 黄 + 注記「順序変更 旧→新」"),
+    "moved": _mark("#FFF2CC", "#CCCC00", 2.0, "移動 = 黄 + 注記「移動(旧呼び元)」"),
+}
+
+
+def diff_scheme(kind):
+    """The change marks of one kind of figure: {change: style}."""
+    return DIFF_04 if kind == "calltree" else DIFF_03
+
+
+def _is_diff(view):
+    return "diff" in view or any(n.get("change", "same") != "same" for n in view["nodes"])
+
+
+CANDIDATE_DASH = "6 4"
+UNRESOLVED_DASH = "1 3"
 TYPE_STYLE = {     # (fill, stroke)
     "start": ("#e3f2fd", "#1565c0"), "end": ("#e3f2fd", "#1565c0"), "return": ("#e3f2fd", "#1565c0"),
     "process": ("#ffffff", "#37474f"), "function": ("#ffffff", "#37474f"), "decision": ("#fff8e1", "#ef6c00"),
@@ -60,9 +95,10 @@ def render(view, fmt):
 def _tiers(view, node, cut_mark=True):
     """The text rows of a box: call tree boxes have two tiers (Japanese name, function name)."""
     label = node["label"] + (" ⋯" if node.get("cut") and cut_mark else "")
+    note = [node["note"]] if node.get("note") else []
     if view["kind"] == "calltree" and node["type"] in ("function", "ghost"):
-        return [node.get("detail") or "", label]
-    return [label] + ([node["detail"]] if node.get("detail") else [])
+        return [node.get("detail") or "", label] + note
+    return [label] + ([node["detail"]] if node.get("detail") else []) + note
 
 
 # ----------------------------------------------------------------------------- mermaid
@@ -88,6 +124,7 @@ def to_mermaid(view):
     ids = {node["id"]: f"n{i}" for i, node in enumerate(view["nodes"])}
     lines = ["flowchart TD", f"  %% {_comment(view.get('title', ''))}"]
     classes = {}
+    scheme = diff_scheme(view["kind"])
     for node in view["nodes"]:
         rows = _tiers(view, node)
         change = node.get("change", "same")
@@ -104,30 +141,32 @@ def to_mermaid(view):
     for index, edge in enumerate(view["edges"]):
         if edge["from"] not in ids or edge["to"] not in ids:
             continue
-        label = edge.get("label") or ""
+        label = _edge_label(edge)
         change = edge.get("change", "same")
-        if change in CHANGE_TEXT:
-            label = f"{label} 【{CHANGE_TEXT[change]}】".strip()
-        arrow = "-.->" if edge["type"] == "call-indirect" else "-->"
+        dashed = edge["type"] == "call-indirect" or edge.get("certainty") in ("candidate", "unresolved")
+        arrow = "-.->" if dashed else "-->"
         text = f'|"{mermaid_text(label)}"|' if label else ""
         lines.append(f"  {ids[edge['from']]} {arrow}{text} {ids[edge['to']]}")
-        if change == "removed":
-            styles.append(f"  linkStyle {index} stroke:#c62828,stroke-width:2px")
-        elif change == "added":
-            styles.append(f"  linkStyle {index} stroke:#2e7d32,stroke-width:3px")
+        mark = scheme.get(change)
+        if mark:
+            dash = f",stroke-dasharray:{mark['edge_dash']}" if mark["edge_dash"] else ""
+            styles.append(f"  linkStyle {index} stroke:{mark['edge']},stroke-width:2px{dash}")
+        elif edge.get("certainty") == "unresolved":
+            styles.append(f"  linkStyle {index} stroke:#9e9e9e,stroke-dasharray:{UNRESOLVED_DASH}")
     lines.extend(styles)
     lines.append("  classDef ghost stroke-dasharray:4 3,opacity:0.6")
     lines.append("  classDef variant stroke-dasharray:4 3,stroke:#7b1fa2")
-    lines.append("  classDef added stroke:#2e7d32,stroke-width:3px")
-    lines.append("  classDef removed fill:#fde0e0,stroke:#c62828,text-decoration:line-through")
-    lines.append("  classDef changed fill:#fff59d,stroke:#f9a825")
+    for name, mark in scheme.items():
+        extra = (f",stroke-dasharray:{mark['dash']}" if mark["dash"] else "") + \
+            (",text-decoration:line-through" if mark["strike"] else "")
+        lines.append(f"  classDef {name} fill:{mark['fill']},stroke:{mark['stroke']},"
+                     f"stroke-width:{mark['width']:g}px{extra}")
     for name, members in classes.items():
         lines.append(f"  class {','.join(members)} {name}")
-    if any(n.get("change", "same") != "same" for n in view["nodes"]) or "diff" in view:
+    if _is_diff(view):
         lines.append('  subgraph legend["凡例"]')
-        lines.append('    lg1["追加 = 緑枠"]:::added')
-        lines.append('    lg2["削除 = 赤・取り消し線"]:::removed')
-        lines.append('    lg3["変更 = 黄"]:::changed')
+        for i, (name, mark) in enumerate(scheme.items(), 1):
+            lines.append(f'    lg{i}["{mermaid_text(mark["legend"])}"]:::{name}')
         lines.append("  end")
     for warning in view.get("warnings", []):
         lines.append(f"  %% {warning['level']}: {_comment(warning['message'])}")
@@ -136,6 +175,15 @@ def to_mermaid(view):
 
 def _comment(text):
     return str(text).replace("\r", " ").replace("\n", " ")
+
+
+def _edge_label(edge):
+    """The edge label with its change word; a reordered edge already carries its note (順序変更 1→2)."""
+    label = edge.get("label") or ""
+    change = edge.get("change", "same")
+    if change in ("added", "removed", "changed"):
+        label = f"{label} 【{CHANGE_TEXT[change]}】".strip()
+    return label
 
 
 # ----------------------------------------------------------------------------- dot
@@ -165,34 +213,37 @@ def to_dot(view):
         change = node.get("change", "same")
         fill, stroke = TYPE_STYLE.get(node["type"], ("#ffffff", "#37474f"))
         extra = ""
-        if change in CHANGE_TEXT:
-            rows = [f"【{CHANGE_TEXT[change]}】"] + rows
-            fill, stroke, width = CHANGE_STYLE[change]
-            extra = f", penwidth={width:g}"
-        label = "\n".join(rows)
         shape = _DOT_SHAPE.get(node["type"], 'shape=box, style="filled"')
+        mark = diff_scheme(view["kind"]).get(change)
+        if mark:
+            rows = [f"【{CHANGE_TEXT[change]}】"] + rows
+            fill, stroke = mark["fill"], mark["stroke"]
+            extra = f", penwidth={mark['width']:g}"
+            if mark["dash"] and "dashed" not in shape:
+                shape = shape.replace('style="', 'style="dashed,')
+        label = "\n".join(rows)
         lines.append(f'  "{dot_text(node["id"])}" [label="{dot_text(label)}", {shape}, '
                      f'fillcolor="{fill}", color="{stroke}"{extra}];')
     for edge in view["edges"]:
-        label = edge.get("label") or ""
+        label = _edge_label(edge)
         change = edge.get("change", "same")
-        if change in CHANGE_TEXT:
-            label = f"{label} 【{CHANGE_TEXT[change]}】".strip()
+        mark = diff_scheme(view["kind"]).get(change)
         attrs = [f'label="{dot_text(label)}"'] if label else []
-        if edge["type"] == "call-indirect":
+        if edge["type"] == "call-indirect" or edge.get("certainty") == "candidate" or (mark and mark["edge_dash"]):
             attrs.append("style=dashed")
-        color = {"added": "#2e7d32", "removed": "#c62828"}.get(change, EDGE_COLOR.get(edge["type"]))
+        elif edge.get("certainty") == "unresolved":
+            attrs.append("style=dotted")
+        color = mark["edge"] if mark else EDGE_COLOR.get(edge["type"])
         if color:
             attrs.append(f'color="{color}"')
         lines.append(f'  "{dot_text(edge["from"])}" -> "{dot_text(edge["to"])}"'
                      + (f" [{', '.join(attrs)}]" if attrs else "") + ";")
-    if any(n.get("change", "same") != "same" for n in view["nodes"]) or "diff" in view:
+    if _is_diff(view):
         lines.append('  subgraph cluster_legend { label="凡例";')
-        lines.append('    "legend:added" [label="追加 = 緑枠", shape=box, color="#2e7d32", penwidth=3];')
-        lines.append('    "legend:removed" [label="削除 = 赤・取り消し線", shape=box, style=filled, '
-                     'fillcolor="#fde0e0", color="#c62828"];')
-        lines.append('    "legend:changed" [label="変更 = 黄", shape=box, style=filled, fillcolor="#fff59d", '
-                     'color="#f9a825"];')
+        for name, mark in diff_scheme(view["kind"]).items():
+            style = "dashed,filled" if mark["dash"] else "filled"
+            lines.append(f'    "legend:{name}" [label="{dot_text(mark["legend"])}", shape=box, style="{style}", '
+                         f'fillcolor="{mark["fill"]}", color="{mark["stroke"]}", penwidth={mark["width"]:g}];')
         lines.append("  }")
     for warning in view.get("warnings", []):
         lines.append(f"  // {warning['level']}: {_comment(warning['message'])}")
@@ -261,7 +312,7 @@ def _size(view, node):
     box.two_tier = kind == "calltree" and node["type"] in ("function", "ghost")
     rows = []
     for index, row in enumerate(_tiers(view, node, cut_mark=False)):
-        small = (box.two_tier and index == 0) or (not box.two_tier and index > 0)
+        small = (box.two_tier and index != 1) or (not box.two_tier and index > 0)
         size = SMALL if small else FONT_SIZE
         rows.append((wrap(row, size) if row else [""], size, index))
     box.rows = rows
@@ -570,9 +621,11 @@ def _node_svg(view, box):
     change = node.get("change", "same")
     fill, stroke = TYPE_STYLE.get(node["type"], ("#ffffff", "#37474f"))
     width = 1.4
-    if change in CHANGE_STYLE:
-        fill, stroke, width = CHANGE_STYLE[change]
-    dashed = node["type"] in ("ghost", "variant")
+    mark = diff_scheme(view["kind"]).get(change)
+    if mark:
+        fill, stroke, width = mark["fill"], mark["stroke"], mark["width"]
+    dashed = node["type"] in ("ghost", "variant") or bool(mark and mark["dash"])
+    strike = bool(mark and mark["strike"])
     attrs = (f'class="node" data-id={quoteattr(node["id"])} data-type="{node["type"]}" '
              f'data-change="{change}" data-bbox="{_num(box.x)} {_num(box.y)} {_num(box.w)} {_num(box.h)}"')
     if node["type"] == "ghost":
@@ -601,57 +654,83 @@ def _node_svg(view, box):
             if index == 1 and y < divider + size + 4:
                 y = divider + size + 6
             if line:
-                parts.append(_line(cx, y - 4, line, size, index, change, two_tier=True))
+                parts.append(_line(cx, y - 4, line, size, index, strike, two_tier=True))
     else:
         y = box.y + (box.h - total) / 2
         for line, size, index in lines:
             y += size + 4
             if line:
-                parts.append(_line(cx, y - 4, line, size, index, change))
-    if change in CHANGE_TEXT:
+                parts.append(_line(cx, y - 4, line, size, index, strike))
+    if mark:
         badge_w = text_width(CHANGE_TEXT[change], SMALL) + 8
-        parts.append(f'<rect x="{_num(box.x)}" y="{_num(box.y - 15)}" width="{_num(badge_w)}" height="14" rx="2" '
-                     f'fill="{CHANGE_STYLE[change][1]}"/>')
-        parts.append(_text(box.x + 4, box.y - 4, CHANGE_TEXT[change], SMALL, "start", "#ffffff", "bold"))
+        parts.append(f'<rect class="badge" x="{_num(box.x)}" y="{_num(box.y - 15)}" width="{_num(badge_w)}" '
+                     f'height="14" rx="2" fill="{mark["fill"]}" stroke="{mark["stroke"]}"/>')
+        parts.append(_text(box.x + 4, box.y - 4, CHANGE_TEXT[change], SMALL, "start", "#212121", "bold"))
     if node.get("cut"):
         parts.append(_text(box.x + box.w - 6, box.y + box.h - 4, "⋯", FONT_SIZE, "end", "#c62828", "bold"))
     parts.append("</g>")
     return "".join(parts)
 
 
-def _line(cx, y, line, size, index, change, two_tier=False):
+def _line(cx, y, line, size, index, strike, two_tier=False):
     main = (index == 1) if two_tier else (index == 0)
     color = "#212121" if main else "#546e7a"
     weight = "bold" if main and two_tier else None
     text = line
-    extra = ' text-decoration="line-through"' if change == "removed" else ""
+    extra = ' text-decoration="line-through"' if strike else ""
     out = _text(cx, y, text, size, "middle", color, weight, extra)
-    if change == "removed" and text:
+    if strike and text:
         half = text_width(text, size) / 2
         out += (f'<line x1="{_num(cx - half)}" y1="{_num(y - size / 3)}" x2="{_num(cx + half)}" '
                 f'y2="{_num(y - size / 3)}" stroke="#c62828" stroke-width="1.2"/>')
     return out
 
 
-def _edge_svg(edge, points):
+def _edge_style(kind, edge):
+    """(colour, dash) of one edge: diff mark first, then certainty, then the edge type."""
     change = edge.get("change", "same")
-    color = {"added": "#2e7d32", "removed": "#c62828"}.get(change, EDGE_COLOR.get(edge["type"], "#455a64"))
-    dashed = edge["type"] == "call-indirect" or edge.get("certainty") == "candidate"
-    dash = ' stroke-dasharray="6 4"' if dashed else ""
-    marker = {"#2e7d32": "arrow-green", "#c62828": "arrow-red"}.get(color, "arrow")
+    mark = diff_scheme(kind).get(change)
+    certainty = edge.get("certainty")
+    if certainty == "candidate" or edge["type"] == "call-indirect":
+        dash = CANDIDATE_DASH
+    elif certainty == "unresolved":
+        dash = UNRESOLVED_DASH
+    else:
+        dash = ""
+    if mark:
+        return mark["edge"], mark["edge_dash"] or dash
+    if certainty == "unresolved":
+        return "#9e9e9e", dash
+    return EDGE_COLOR.get(edge["type"], "#455a64"), dash
+
+
+def _marker_id(color):
+    return "arrow-" + color.lstrip("#").lower()
+
+
+LABEL_INK = {"#CCCC00": "#7a7a00", "#FF8800": "#b35f00", "#888888": "#555555"}   # light lines, darker words
+
+
+def _edge_svg(kind, edge, points, slot=0):
+    change = edge.get("change", "same")
+    color, dash_pattern = _edge_style(kind, edge)
+    dash = f' stroke-dasharray="{dash_pattern}"' if dash_pattern else ""
+    certainty = edge.get("certainty")
     attrs = (f'class="edge" data-from={quoteattr(edge["from"])} data-to={quoteattr(edge["to"])} '
              f'data-type="{edge["type"]}" data-change="{change}"'
-             + (' data-certainty="candidate"' if dashed else ""))
+             + (f' data-certainty="{certainty}"' if certainty else "")
+             + (f' data-weight="{edge["weight"]}"' if edge.get("weight", 1) > 1 else ""))
     parts = [f"<g {attrs}>",
              f'<polyline points="{_pts(points)}" fill="none" stroke="{color}" stroke-width="1.4"{dash} '
-             f'marker-end="url(#{marker})"/>']
-    label = edge.get("label") or ""
-    if change in CHANGE_TEXT:
-        label = f"{label} 【{CHANGE_TEXT[change]}】".strip()
+             f'marker-end="url(#{_marker_id(color)})"/>']
+    label = _edge_label(edge)
     if label:
-        (x1, y1), (x2, y2) = points[0], points[1]
-        lx, ly = x1 + (x2 - x1) * 0.45, y1 + (y2 - y1) * 0.45
-        parts.append(_text(lx + 4, ly + 4, label, SMALL, "start", color, None,
+        # the longest segment, and labels of edges leaving one box at different heights
+        segments = list(zip(points, points[1:]))
+        (x1, y1), (x2, y2) = max(segments, key=lambda seg: abs(seg[1][1] - seg[0][1]) + abs(seg[1][0] - seg[0][0]))
+        t = (0.3, 0.6, 0.45, 0.75)[slot % 4]
+        lx, ly = x1 + (x2 - x1) * t, y1 + (y2 - y1) * t
+        parts.append(_text(lx + 4, ly + 4, label, SMALL, "start", LABEL_INK.get(color, color), None,
                            ' stroke="#ffffff" stroke-width="3" paint-order="stroke"'))
     parts.append("</g>")
     return "".join(parts)
@@ -660,7 +739,8 @@ def _edge_svg(edge, points):
 def to_svg(view):
     boxes, paths, graph_w, graph_h, notes = layout(view)
     title = view.get("title", "")
-    diff = any(n.get("change", "same") != "same" for n in view["nodes"]) or "diff" in view
+    diff = _is_diff(view)
+    scheme = diff_scheme(view["kind"])
     candidates = any(e["type"] == "call-indirect" for e in view["edges"])
     header = 40.0
     legend_rows = []
@@ -679,16 +759,19 @@ def to_svg(view):
             text += f" ({location['file']}:{location['line']})"
         warn_lines.extend(wrap(text, SMALL, 900))
     warn_h = (len(warn_lines) * (SMALL + 5) + 30) if warn_lines else 0.0
-    width = max(graph_w, 560.0, max((text_width(l, SMALL) + 40 for l in warn_lines), default=0.0))
+    legend_w = 64 + sum(24 + text_width(m["legend"], SMALL) + 24 for m in scheme.values()) if diff else 0.0
+    width = max(graph_w, 560.0, legend_w, max((text_width(l, SMALL) + 40 for l in warn_lines), default=0.0))
     height = offset_y + graph_h + 30 + warn_h
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{_num(width)}" height="{_num(height)}" '
            f'viewBox="0 0 {_num(width)} {_num(height)}" font-family={quoteattr(FONT)} '
            f'data-kind="{view["kind"]}">',
            f"<title>{escape(title)}</title>",
            "<defs>"]
-    for name, color in (("arrow", "#455a64"), ("arrow-green", "#2e7d32"), ("arrow-red", "#c62828")):
-        out.append(f'<marker id="{name}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
-                   f'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{color}"/></marker>')
+    colors = sorted({_edge_style(view["kind"], edge)[0] for edge, _ in paths} | {"#455a64"})
+    for color in colors:
+        out.append(f'<marker id="{_marker_id(color)}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" '
+                   f'markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{color}"/>'
+                   f'</marker>')
     out.append("</defs>")
     out.append(f'<rect x="0" y="0" width="{_num(width)}" height="{_num(height)}" fill="#ffffff"/>')
     out.append(_text(20, 26, title, 16, "start", "#212121", "bold"))
@@ -698,12 +781,13 @@ def to_svg(view):
         if row == "diff":
             out.append(_text(0, 16, "凡例", SMALL, "start", "#212121", "bold"))
             x = 40.0
-            for change, text in (("added", "追加 = 緑枠"), ("removed", "削除 = 赤・取り消し線"), ("changed", "変更 = 黄")):
-                fill, stroke, sw = CHANGE_STYLE[change]
-                out.append(f'<rect x="{_num(x)}" y="3" width="18" height="16" fill="{fill}" stroke="{stroke}" '
-                           f'stroke-width="{_num(sw)}"/>')
-                out.append(_text(x + 24, 16, text, SMALL, "start", "#212121"))
-                x += 24 + text_width(text, SMALL) + 24
+            for change, mark in scheme.items():
+                dash = f' stroke-dasharray="{mark["dash"]}"' if mark["dash"] else ""
+                out.append(f'<rect x="{_num(x)}" y="3" width="18" height="16" fill="{mark["fill"]}" '
+                           f'stroke="{mark["stroke"]}" stroke-width="{_num(mark["width"])}"{dash} '
+                           f'data-change="{change}"/>')
+                out.append(_text(x + 24, 16, mark["legend"], SMALL, "start", "#212121"))
+                x += 24 + text_width(mark["legend"], SMALL) + 24
         else:
             out.append(_text(0, 16, "線", SMALL, "start", "#212121", "bold"))
             out.append('<line x1="40" y1="11" x2="80" y2="11" stroke="#455a64" stroke-width="1.4"/>')
@@ -711,12 +795,18 @@ def to_svg(view):
             out.append('<line x1="200" y1="11" x2="240" y2="11" stroke="#616161" stroke-width="1.4" '
                        'stroke-dasharray="6 4"/>')
             out.append(_text(246, 16, "候補(関数ポインタ経由)", SMALL, "start", "#212121"))
+            out.append(f'<line x1="400" y1="11" x2="440" y2="11" stroke="#9e9e9e" stroke-width="1.4" '
+                       f'stroke-dasharray="{UNRESOLVED_DASH}"/>')
+            out.append(_text(446, 16, "未解決(宣言が無い等)", SMALL, "start", "#212121"))
         out.append("</g>")
         y += 30
     out.append(f'<g class="graph" transform="translate(0,{_num(offset_y)})">')
     out.append('<g class="edges">')
+    slots = {}
     for edge, points in paths:
-        out.append(_edge_svg(edge, points))
+        slot = slots.get(edge["from"], 0)
+        slots[edge["from"]] = slot + 1
+        out.append(_edge_svg(view["kind"], edge, points, slot))
     out.append("</g>")
     out.append('<g class="nodes">')
     for box in boxes.values():

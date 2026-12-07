@@ -18,8 +18,10 @@ from orionparser.languages.c.source_map import analyze_c_unit
 
 
 def graph_of(tmp_path, text, name="main.c"):
+    """Parse ``text`` as the .i of ``name``; the original is written too, so columns can be found."""
     path = tmp_path / (Path(name).stem + ".i")
     path.write_text(f'# 1 "{name}"\n' + textwrap.dedent(text), encoding="utf-8", newline="\n")
+    (tmp_path / name).write_text(textwrap.dedent(text), encoding="utf-8", newline="\n")
     return build_c_graph(analyze_c_unit(path, root=tmp_path), root=tmp_path)
 
 
@@ -225,11 +227,12 @@ def test_function_pointer_candidate_and_unresolved(tmp_path):
     assert out(g, calls["(h)(5)"], M.CALL_LAYER) == [(h, {"layer": "call", "certainty": "direct"})]
     # nothing is ever assigned to the parameter fn
     (target, edge), = out(g, calls["fn(3)"], M.CALL_LAYER)
-    assert g.nodes[target]["kind"] == M.UNRESOLVED and edge["certainty"] == "candidate"
+    assert g.nodes[target]["kind"] == M.UNRESOLVED and edge["certainty"] == "unresolved"
     assert g.nodes[target]["reason"] == M.REASON_NO_ASSIGNMENT == g.nodes[calls["fn(3)"]]["reason"]
-    (target, _), = out(g, calls["undeclared(6)"], M.CALL_LAYER)
+    (target, edge), = out(g, calls["undeclared(6)"], M.CALL_LAYER)
     assert (g.nodes[target]["kind"], g.nodes[target]["what"], g.nodes[target]["reason"]) == (
         M.UNRESOLVED, "callee", M.REASON_UNDECLARED)
+    assert edge["certainty"] == "unresolved"      # "direct" only for calls that were resolved
     assert g.nodes[calls["undeclared(6)"]]["reason"] == M.REASON_UNDECLARED
 
 
@@ -411,7 +414,8 @@ def test_counts_and_direct_calls_read_from_graph(tmp_path):
         """)
     facts = facts_from_graph(g, "main.c")
     assert facts == [{"name": "n", "calls": ["a", "b", "c", "c", "b", "__builtin_expect", "c"],
-                      "counts": {"if": 0, "switch": 1, "case": 1, "default": 1, "for": 0, "while": 0, "do": 1}}]
+                      "counts": {"if": 0, "switch": 1, "case": 1, "default": 1, "for": 0, "while": 0, "do": 1},
+                      "incomparable": []}]
 
 
 def preprocessor_available():
@@ -480,7 +484,10 @@ def test_cli_analyze_c(tmp_path):
                             capture_output=True, text=True, encoding="utf-8")
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["call_tree"] == {"functions": ["add", "main"], "calls": [["main", "add"]]}
+    assert data["call_tree"] == {"functions": ["add", "main"], "calls": [["main", "add"]],
+                                 "call_details": [{"caller": "main", "callee": "add", "certainty": "direct",
+                                                   "line": 2}]}
+    assert data["preprocessor"] == {"name": "none"}      # a .i is not preprocessed again
     assert data["data_flow"]["variables"]["add.s"] == {"name": "s", "scope": "add", "definitions": [1],
                                                        "usages": [1]}
     assert ["add.a", "add.s", "add"] in data["data_flow"]["flows"]

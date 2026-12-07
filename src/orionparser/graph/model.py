@@ -46,7 +46,7 @@ LAYERS = (AST, CFG, REF, DFG, CALL_LAYER, TYPE_LAYER, INCLUDE)
 
 # ast roles
 AST_ROLES = ("lhs", "rhs", "operand", "cond", "then", "else", "init", "update", "body", "arg", "callee", "base",
-             "index", "member", "value", "param", "item", "decl", "size", "type")
+             "index", "member", "value", "param", "item", "decl", "size", "width", "message")
 
 # cfg branches
 FLOW, TRUE, FALSE = "flow", "true", "false"
@@ -58,11 +58,12 @@ BRANCHES = (FLOW, TRUE, FALSE, CASE, DEFAULT, FALLTHROUGH, LOOP_BACK, BREAK, CON
 DIRECT, EXTERNAL, BUILTIN, FUNCPTR, UNKNOWN = "direct", "external", "builtin", "funcptr", "unknown"
 DIRECT_RESOLUTIONS = (DIRECT, EXTERNAL, BUILTIN)
 
-# call-edge certainty
-CERTAIN, CANDIDATE = "direct", "candidate"
+# call-edge certainty: resolved (direct), a function-pointer candidate, or not resolved (→ Unresolved)
+CERTAIN, CANDIDATE, UNRESOLVED_CALL = "direct", "candidate", "unresolved"
 
 # type-edge relations
 OF, POINTER_TO, ARRAY_OF, MEMBER, ALIAS, RETURNS = "of", "pointer-to", "array-of", "member", "alias", "returns"
+INCOMPLETE = "unresolved"   # Type(is_complete=False) -> Unresolved(what=type)
 
 # Unresolved.what
 WHAT_CALLEE, WHAT_TYPE, WHAT_SYMBOL = "callee", "type", "symbol"
@@ -72,10 +73,14 @@ REASON_UNDECLARED = "宣言が見つからない"
 REASON_NO_ASSIGNMENT = "関数ポインタの代入元が見つからない"
 REASON_UNTYPED_CALLEE = "呼び先の式の型・代入先を解決できない"
 REASON_UNKNOWN_MEMBER = "メンバの属する構造体を解決できない"
+REASON_TYPE_NAME = "型名を解決できない"
+REASON_TYPEOF = "typeof の型を求めていない"
+REASON_INCOMPLETE = "翻訳単位内に定義が無い(不完全型)"
+REASON_INCOMPLETE_USED = "定義が無いのに完全型として使われている(不完全型)"
 
 # Ope.type
 OPE_TYPES = ("Assign", "Binary", "Unary", "Ternary", "Cast", "Sizeof", "Alignof", "Index", "Member", "Comma",
-             "Generic", "CompoundLiteral", "Init", "Builtin")
+             "Generic", "CompoundLiteral", "Builtin", "StaticAssert")
 
 
 # -- IDs (§5) -------------------------------------------------------------------

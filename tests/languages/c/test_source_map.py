@@ -231,3 +231,43 @@ def test_ast_has_no_position_keys():
     unit = analyze_c_unit(HERE / "sum.i")
     assert unit.ast == expected and len(unit.positions) > 0
     assert CPipeline().parse((HERE / "sum.i").read_text(encoding="utf-8")) == expected
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="/mnt/<drive>/ paths name Windows files")
+def test_wsl_line_markers_read_the_windows_originals(tmp_path):
+    """A .i made by WSL cpp gives the same file / col / macros / variants / doc as the .c itself."""
+    write(tmp_path / "m.h", "int helper(int v);\n")
+    write(tmp_path / "m.c", "\n".join([
+        '#include "m.h"',               # 1
+        "#define TWICE(v) ((v) * 2)",   # 2
+        "/* 合計 */",                    # 3
+        "int f(int b)",                 # 4
+        "{",                            # 5
+        "#ifdef FAST",                  # 6
+        "    return 0;",                # 7
+        "#else",                        # 8
+        "    return TWICE(b);",         # 9
+        "#endif",                       # 10
+        "}",                            # 11
+        ""]))
+    drive, rest = str(tmp_path).replace(chr(92), "/").split(":/", 1)
+    mount = f"/mnt/{drive.lower()}/{rest}"
+    write(tmp_path / "m.i", "\n".join([
+        f'# 1 "{mount}/m.c"', f'# 1 "{mount}/m.h" 1', "int helper(int v);", f'# 2 "{mount}/m.c" 2',
+        "", "", "int f(int b)", "{", "", "", "", "    return ((b) * 2);", "", "}", ""]))
+    unit = analyze_c_unit(tmp_path / "m.i", root=tmp_path)
+    assert list(unit.files)[:2] == ["m.c", "m.h"]
+    f = functions(unit)["f"]
+    loc = unit.loc(f)
+    assert (loc.file, loc.line, loc.col) == ("m.c", 4, 1)
+    assert unit.doc_before("m.c", 4) == "合計"
+    expression = f["body"]["items"][0]["expression"]
+    b = unit.loc(next(nodes(expression, "Identifier")))
+    assert (b.line, b.col, b.from_macro, b.variants) == (9, 18, [], ["!FAST"])
+    two = unit.loc(next(nodes(expression, "NumericLiteral")))
+    assert (two.col, two.from_macro) == (0, ["TWICE"])
+    assert [(m.name, m.file, m.line) for m in unit.macros] == [("TWICE", "m.c", 2)]
+    assert unit.files["m.c"].inactive_regions == [{"start_line": 7, "end_line": 7, "condition": "FAST"}]
+    # a /mnt/ path that does not exist on this machine stays as it is
+    write(tmp_path / "x.i", '# 1 "/mnt/q/nowhere/x.c"\nint x;\n')
+    assert list(analyze_c_unit(tmp_path / "x.i", root=tmp_path).files) == ["/mnt/q/nowhere/x.c"]

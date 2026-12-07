@@ -66,6 +66,7 @@ class FileInfo:
     path: str
     inactive_regions: list[dict] = field(default_factory=list)
     includes: list[tuple[int, str]] = field(default_factory=list)
+    system: bool = False   # announced with flag 3 (a system header), even if no line of it survives
 
 
 # -- #if condition normalization (same as Tri-View's lexer.ts) ---------------------
@@ -177,6 +178,7 @@ class _Original:
         self.comments = blocks
         self.variants = None
         self.groups = []
+        self.directive_lines = set()   # lines of preprocessing directives, continuation lines included
 
     def line(self, number):
         return self.lines[number - 1] if 1 <= number <= len(self.lines) else None
@@ -197,6 +199,8 @@ class _Original:
             match = _DIRECTIVE.match(text) if text.lstrip().startswith("#") else None
             name = match[1] if match else None
             rest = normalize_condition(match[2]) if match else ""
+            if match:
+                self.directive_lines.update(range(first, number + 1))
             for line in range(first, number + 1):
                 variants[line] = current
             if name in {"if", "ifdef", "ifndef"}:
@@ -373,14 +377,24 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     for file, info_ in unit.files.items():
         if unit._local_paths.get(file) is not None and not info_.path.startswith("<"):
             info_.inactive_regions = _inactive_regions(unit, file, preprocessed)
+    if not preprocessed:
+        _macros_from_originals(unit)
     return unit
+
+
+_WSL_MOUNT = re.compile(r"/mnt/([A-Za-z])/(.*)$", re.S)
 
 
 def _file_key(unit, name, base):
     if name.startswith("<"):
         return name, None
     if name.startswith("/") and os.name == "nt":
-        return name, None  # a path inside WSL (system headers)
+        # A .i made by WSL cpp names Windows files /mnt/<drive>/…; read them as <drive>:/… when
+        # that file exists here, so that .i and .c inputs give the same file / col / macros.
+        mount = _WSL_MOUNT.match(name)
+        if mount is None or not Path(f"{mount[1].upper()}:/{mount[2]}").is_file():
+            return name, None  # a path inside WSL (system headers)
+        name = f"{mount[1].upper()}:/{mount[2]}"
     local = Path(name)
     if not local.is_absolute():
         local = base / local
@@ -418,6 +432,8 @@ def _build_line_map(unit, raw, base):
             if not key.startswith("<") and key not in unit.files:
                 unit.files[key] = FileInfo(path=str(local) if local is not None else name)
                 unit._local_paths[key] = local if local is not None and local.exists() else None
+            if system and not key.startswith("<"):
+                unit.files[key].system = True
             line_map.append(None)
             continue
         line_map.append((file, line, system) if file is not None else None)
@@ -435,6 +451,45 @@ def _build_line_map(unit, raw, base):
             line += 1
     unit._line_starts = starts
     unit._line_map = line_map + [None] * (len(starts) - len(line_map))
+    unit._macro_names = {macro.name for macro in unit.macros}
+
+
+def _macros_from_originals(unit):
+    """A .i has no `#define` lines: take them from the readable original files (spec §4.3).
+
+    Only definitions outside the file's inactive regions are kept; system headers are skipped.
+    A name that still occurs as a token of the .i was not a macro there (it would have been
+    expanded), so a definition of it lies in a branch that was not taken and is dropped too.
+    """
+    surviving = set(unit._tokens.values())
+    for key, info in unit.files.items():
+        if info.system or key.startswith("<"):
+            continue
+        original = unit.original(key)
+        if original is None:
+            continue
+        inactive = info.inactive_regions
+        number, total = 1, len(original.code)
+        while number <= total:
+            first = number
+            text = original.code[number - 1]
+            while text.endswith("\\") and number < total:
+                number += 1
+                text = text[:-1] + original.code[number - 1]
+            number += 1
+            directive = _DIRECTIVE.match(text) if text.lstrip().startswith("#") else None
+            if directive is None or directive[1] != "define":
+                continue
+            if any(r["start_line"] <= first <= r["end_line"] for r in inactive):
+                continue
+            definition = _DEFINE.match("#define" + directive[2].rstrip())
+            if definition is None or definition[1] in surviving:
+                continue
+            params = definition[3]
+            unit.macros.append(MacroDef(
+                name=definition[1],
+                params=[p.strip() for p in params.split(",") if p.strip()] if params is not None else None,
+                body=(definition[4] or "").strip(), function_like=params is not None, file=key, line=first))
     unit._macro_names = {macro.name for macro in unit.macros}
 
 
@@ -497,7 +552,7 @@ def _inactive_regions(unit, file, defines_visible):
             body = range(line + 1, stop)
             if any(n in active for n in body):
                 state.append(True)
-            elif any(not (not defines_visible and _DIRECTIVE.match(original.code[n - 1])) for n in direct):
+            elif any(defines_visible or n not in original.directive_lines for n in direct):
                 state.append(False)
             else:
                 state.append(None)

@@ -102,7 +102,8 @@ def _c_summary(path: Path, args: argparse.Namespace, root: Path) -> dict[str, An
     defined = sorted((d["index"], v) for _, v, d in g.out_edges(main_file, data=True)
                      if d["layer"] == M.AST and d.get("definition") and nodes[v]["file"] == main)
     owner: dict[str, str] = {}
-    calls: list[list[str]] = []
+    calls: list[list[str]] = []          # resolved calls only (direct / external / builtin)
+    call_details: list[dict[str, Any]] = []   # every call edge: certainty direct / candidate / unresolved
     for _, func in defined:
         name = nodes[func]["name"]
         stack = [func]
@@ -114,8 +115,12 @@ def _c_summary(path: Path, args: argparse.Namespace, root: Path) -> dict[str, An
                 if data["layer"] == M.AST and child not in owner:
                     children.append((data["index"], order, child))
                 elif data["layer"] == M.CALL_LAYER and nodes[node]["kind"] == M.CALL:
-                    pair = [name, nodes[child]["name"]]
-                    if pair not in calls:
+                    callee = nodes[child]["name"]
+                    call_details.append({"caller": name, "callee": callee, "certainty": data["certainty"],
+                                         "line": nodes[node]["line"]})
+                    pair = [name, callee]
+                    resolved = data["certainty"] == M.CERTAIN and nodes[node]["resolved"] in M.DIRECT_RESOLUTIONS
+                    if resolved and pair not in calls:
                         calls.append(pair)
             stack.extend(child for _, _, child in sorted(children, reverse=True))
 
@@ -199,8 +204,9 @@ def _c_summary(path: Path, args: argparse.Namespace, root: Path) -> dict[str, An
     for _, target, data in g.out_edges(main_file, data=True):
         if data["layer"] == M.INCLUDE:
             symbols["imports"].append(symbol(nodes[target]["file"], "include", "<file>", data["line"]))
-    return {"functions": [nodes[f]["name"] for _, f in defined], "calls": calls,
-            "variables": variables, "flows": flows, "symbols": symbols}
+    return {"functions": [nodes[f]["name"] for _, f in defined], "calls": calls, "call_details": call_details,
+            "variables": variables, "flows": flows, "symbols": symbols,
+            "preprocessor": g.graph.get("preprocessor", {})}
 
 
 def cmd_analyze(args: argparse.Namespace) -> None:
@@ -227,9 +233,10 @@ def cmd_analyze(args: argparse.Namespace) -> None:
                 c_failures += 1
                 print(f"[FAIL] {f}: {error}", file=sys.stderr)
                 continue
-            output = {"file": str(f)}
+            output = {"file": str(f), "preprocessor": summary["preprocessor"]}
             if want_ct:
-                output["call_tree"] = {"functions": summary["functions"], "calls": summary["calls"]}
+                output["call_tree"] = {"functions": summary["functions"], "calls": summary["calls"],
+                                       "call_details": summary["call_details"]}
                 all_functions = all_functions + summary["functions"]
                 all_calls = all_calls + summary["calls"]
             if want_df:
@@ -356,6 +363,9 @@ def _print_result(result) -> None:
     """Pretty-print a ParseResult."""
     status = "OK" if result.success else "FAIL"
     print(f"[{status}] {result.file_path}")
+    used = (getattr(result, "stats", None) or {}).get("preprocessor")
+    if used:
+        print(f"  preprocessor: {used.get('name', '')} {used.get('version', '')}".rstrip())
     if result.errors:
         for err in result.errors:
             print(f"  ERROR: {err}")

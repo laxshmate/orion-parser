@@ -116,9 +116,9 @@ def test_resolve_symbol_kinds(server):
 
 def test_cache_invalidate_and_analyze_progress(server):
     server.dispatch("document/symbols", {"file": SAMPLE})
-    assert "samples/adc.c" in server._graphs
+    assert ("samples/adc.c", ()) in server._graphs
     assert server.dispatch("workspace/invalidate", {"file": SAMPLE}) == {"ok": True}
-    assert "samples/adc.c" not in server._graphs
+    assert not [k for k in server._graphs if k[0] == "samples/adc.c"]
     server.notifications.clear()
     assert server.dispatch("workspace/analyze", {"files": [SAMPLE]}) == {"analyzed": 1, "failed": []}
     progress = [n for n in server.notifications if n["method"] == "$/progress"]
@@ -147,6 +147,8 @@ def test_stdio_round_trip():
         {"jsonrpc": "2.0", "id": 2, "method": "graph/build",
          "params": {"kind": "flowchart", "file": SAMPLE, "symbol": "sensor_task"}},
         {"jsonrpc": "2.0", "id": 3, "method": "nope/method", "params": {}},
+        {"jsonrpc": "2.0", "id": 5, "method": "resolve/symbol", "params": {"file": SAMPLE}},
+        {"jsonrpc": "2.0", "id": 6, "method": "graph/build", "params": {"kind": "flowchart", "file": "none.c"}},
         {"jsonrpc": "2.0", "id": 4, "method": "shutdown"},
     ]
     src = str(Path(__file__).resolve().parents[2] / "src")
@@ -159,5 +161,82 @@ def test_stdio_round_trip():
     graph = frames[2]["result"]
     assert graph["kind"] == "flowchart" and "loop-start" in {n["type"] for n in graph["nodes"]}
     assert any(n["label"] == "printf(\"idle %u\\n\", (unsigned)latch)" for n in graph["nodes"])
-    assert frames[3]["error"]["code"] == -32000
+    assert frames[3]["error"]["code"] == -32601
+    assert frames[5]["error"]["code"] == -32602 and "line" in frames[5]["error"]["message"]
+    assert frames[6]["error"]["code"] == -32001
+    assert frames[6]["error"]["data"] == {"file": "none.c", "kind": "not-found"}
+    assert graph["preprocessor"]["name"] == frames[1]["result"]["preprocessor"]["name"]
     assert frames[4]["result"] == {"ok": True}
+
+
+# -- error codes (JSON-RPC 2.0 §5.1) ---------------------------------------------------------------
+def rpc_error(server, method, params):
+    from orionparser.engine.server import RpcError
+    with pytest.raises(RpcError) as caught:
+        server.dispatch(method, params)
+    return caught.value
+
+
+def test_error_codes(server, tmp_path):
+    error = rpc_error(server, "graph/unknown", {})
+    assert error.code == -32601 and "graph/unknown" in error.message
+    error = rpc_error(server, "resolve/symbol", {"file": SAMPLE})
+    assert error.code == -32602
+    assert error.message == "resolve/symbol: line が無い(期待: line: integer(1 始まり))"
+    assert error.data == {"invalid": ["line"], "expected": {"line": "integer(1 始まり)"}}
+    error = rpc_error(server, "graph/build", {"kind": "flowchart", "file": 3})
+    assert error.code == -32602 and "file の型が違う(int)" in error.message and "string" in error.message
+    error = rpc_error(server, "document/symbols", ["samples/adc.c"])
+    assert error.code == -32602 and "file: string" in error.message
+    error = rpc_error(server, "document/symbols", {"file": "samples/none.c"})
+    assert (error.code, error.data) == (-32001, {"file": "samples/none.c", "kind": "not-found"})
+
+    other = Server()
+    other.dispatch("initialize", {"rootPath": str(tmp_path)})
+    (tmp_path / "bad.c").write_text("int ok;\nint f( {\n", encoding="utf-8")
+    error = rpc_error(other, "graph/build", {"kind": "flowchart", "file": "bad.c", "symbol": "f"})
+    assert (error.code, error.data) == (-32001, {"file": "bad.c", "kind": "syntax"})
+    assert "bad.c:2:" in error.message                     # position in the original source
+    (tmp_path / "inc.c").write_text('int a;\n#include "missing.h"\n', encoding="utf-8")
+    error = rpc_error(other, "document/symbols", {"file": "inc.c"})
+    assert (error.code, error.data) == (-32001, {"file": "inc.c", "kind": "preprocess"})
+    assert "inc.c:2" in error.message and "missing.h" in error.message
+
+
+# -- preprocessor, compile switches, files of workspace/analyze ------------------------------------
+def test_graph_build_records_preprocessor(server):
+    for kind, symbol in (("flowchart", "adc_poll"), ("calltree", "adc_poll"), ("dfd", "latch"),
+                         ("structgraph", "sensor")):
+        graph = server.dispatch("graph/build", {"kind": kind, "file": SAMPLE, "symbol": symbol})
+        assert graph["preprocessor"] == {"name": server.info["preprocessor"]["name"],
+                                         "version": server.info["preprocessor"]["version"]}
+
+
+def test_graph_build_variants_preprocess_again(server):
+    plain = server.dispatch("graph/build", {"kind": "flowchart", "file": SAMPLE, "symbol": "adc_poll"})
+    assert "adc = filter(adc)" not in {n["label"] for n in plain["nodes"]}
+    fixed = server.dispatch("graph/build", {"kind": "flowchart", "file": SAMPLE, "symbol": "adc_poll",
+                                            "variants": {"FEATURE_A": True, "DEBUG": False}})
+    node = next(n for n in fixed["nodes"] if n["label"] == "adc = filter(adc)")
+    assert node["variants"] == ["FEATURE_A"] and node["location"]["line"] == 61
+    assert fixed["variantState"] == {"FEATURE_A": True, "DEBUG": False}
+    messages = [w["message"] for w in fixed["warnings"]]
+    assert "スイッチを固定して前処理し直した: FEATURE_A=1, DEBUG=未定義" in messages
+    assert any(m.startswith("false のスイッチは未定義として扱う") and "DEBUG" in m for m in messages)
+    assert ("samples/adc.c", ("FEATURE_A",)) in server._graphs and ("samples/adc.c", ()) in server._graphs
+
+
+def test_calltree_callers_from_analyzed_files(tmp_path):
+    (tmp_path / "a.c").write_text("void g(void);\nvoid f(void) { g(); }\n", encoding="utf-8")
+    (tmp_path / "b.c").write_text("void g(void) { }\nvoid local(void) { g(); }\n", encoding="utf-8")
+    s = Server()
+    s.dispatch("initialize", {"rootPath": str(tmp_path)})
+    alone = s.dispatch("graph/build", {"kind": "calltree", "file": "b.c", "symbol": "g"})
+    assert {n["label"] for n in alone["nodes"]} == {"g", "local"}
+    assert any("解析済みの 1 ファイルの範囲" in w["message"] for w in alone["warnings"])
+    assert s.dispatch("workspace/analyze", {"files": ["a.c", "b.c"]}) == {"analyzed": 2, "failed": []}
+    both = s.dispatch("graph/build", {"kind": "calltree", "file": "b.c", "symbol": "g"})
+    assert {n["label"] for n in both["nodes"]} == {"g", "local", "f"}
+    f = next(n for n in both["nodes"] if n["label"] == "f")
+    assert f["location"] == {"file": "a.c", "line": 2} and f["metrics"]["level"] == -1
+    assert any("解析済みの 2 ファイルの範囲" in w["message"] and "a.c" in w["message"] for w in both["warnings"])

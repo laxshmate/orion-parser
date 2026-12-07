@@ -149,6 +149,28 @@ int broken(void) { return undeclared_name; }
     assert "undeclared_name" in bad["diagnostics"][0]["message"]
 
 
+def test_array_filler_and_binary_conditional(tmp_path):
+    """Initializers after an array filler are walked; `a ?: b` evaluates `a` once."""
+    res = run(tmp_path, '''# 1 "/t/main.c"
+int f(int); int g(int);
+int h(void)
+{
+  int a[4] = { [2] = f(1), g(2) };
+  int r = f(3) ?: g(4);
+  return r + a[0];
+}
+''')
+    assert res["accepted"] is True
+    # semantic list of a: filler, 0, 0, f(1), g(2); the JSON keeps them under "array_filler"
+    assert brief(res) == [("h", 2, ["f", "g", "f", "g"], counts())]
+
+
+def test_children_helper():
+    node = {"kind": "InitListExpr", "array_filler": [{"kind": "ImplicitValueInitExpr"}, {"kind": "CallExpr"}]}
+    assert [c["kind"] for c in oracle.children(node)] == ["ImplicitValueInitExpr", "CallExpr"]
+    assert oracle.children({"kind": "OpaqueValueExpr", "inner": [{"kind": "CallExpr"}]}) == []
+
+
 def test_main_path_windows_spelling(tmp_path):
     res = run(tmp_path, '''# 1 "/mnt/c/w/main.c"
 int z(void) { return 0; }

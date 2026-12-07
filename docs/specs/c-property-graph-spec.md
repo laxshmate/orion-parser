@@ -111,7 +111,7 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
 | `Loop` | 反復 | `type`(`for`/`while`/`do`) |
 | `Jump` | 飛び越し | `type`(`return`/`break`/`continue`/`goto`), `label` |
 | `Label` | ラベル | `name` |
-| `Ope` | 演算子 1 つ | `type`(`Assign`/`Binary`/`Unary`/`Ternary`/`Cast`/`Sizeof`/`Alignof`/`Index`/`Member`/`Comma`/`Generic`/`CompoundLiteral`/`Builtin`), `name`(`+`, `->`, `+=` など), `prefix` |
+| `Ope` | 演算子 1 つ | `type`(`Assign`/`Binary`/`Unary`/`Ternary`/`Cast`/`Sizeof`/`Alignof`/`Index`/`Member`/`Comma`/`Generic`/`CompoundLiteral`/`Builtin`/`StaticAssert`), `name`(`+`, `->`, `+=` など), `prefix` |
 | `Call` | 関数呼び出し | `callee_name`, `resolved`(`direct`/`funcptr`/`external`/`builtin`/`unknown`), `reason` |
 | `Use` | 識別子の使用 | `name`, `access`(`read`/`write`/`readwrite`/`addr`/`call`) |
 | `Num` | 数値・文字定数 | `raw`, `value`(解けたときだけ) |
@@ -126,12 +126,12 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
 
 | layer | 向き | 意味 | 属性 |
 |---|---|---|---|
-| `ast` | 親 → 子 | 構文上の包含 | `role`(`lhs`/`rhs`/`operand`/`cond`/`then`/`else`/`init`/`update`/`body`/`arg`/`callee`/`base`/`index`/`member`/`value`/`param`/`item`/`decl`/`size`), `index`(並び順) |
+| `ast` | 親 → 子 | 構文上の包含 | `role`(`lhs`/`rhs`/`operand`/`cond`/`then`/`else`/`init`/`update`/`body`/`arg`/`callee`/`base`/`index`/`member`/`value`/`param`/`item`/`decl`/`size`/`width`/`message`), `index`(並び順) |
 | `cfg` | 先 → 後 | 実行順(文の単位) | `branch`(`flow`/`true`/`false`/`case`/`default`/`fallthrough`/`loop-back`/`break`/`continue`/`goto`/`return`) |
 | `ref` | Use → Var/Func | 名前解決 | `access` |
 | `dfg` | 定義 → 使用 | 到達定義 | `var`(Var ノードの ID) |
-| `call` | Call → Func/Unresolved | 呼び出し | `certainty`(`direct`/`candidate`), `via`(関数ポインタ変数の名前) |
-| `type` | Var/Func/Type → Type | 型の参照 | `relation`(`of`/`pointer-to`/`array-of`/`member`/`alias`/`returns`) |
+| `call` | Call → Func/Unresolved | 呼び出し | `certainty`(`direct`=解決できた / `candidate`=関数ポインタの候補 / `unresolved`=Unresolved へ), `via`(関数ポインタ変数の名前) |
+| `type` | Var/Func/Type/Ope → Type/Unresolved | 型の参照 | `relation`(`of`/`pointer-to`/`array-of`/`member`/`alias`/`returns`/`unresolved`) |
 | `include` | File → File | 取り込み | `line` |
 
 ### 6.1 名前解決と呼び出し
@@ -144,7 +144,7 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
     初期化・引数渡しされている箇所が翻訳単位内にあれば、その関数へ `certainty=candidate` の辺を張る。
     候補が無ければ `Unresolved`(`reason` に「関数ポインタの代入元が見つからない」など)。
   - `external`: 宣言はあるが定義がこの解析範囲に無い。辺は宣言の Func へ張る(`is_definition=False`)。
-  - `unknown`: 宣言も無い。`Unresolved` へ辺を張る。
+  - `unknown`: 宣言も無い。`Unresolved` へ `certainty=unresolved` の辺を張る(関数ポインタで候補が無いときも `unresolved`)。
 - 「直接呼び出しの辺」とは、`resolved` が `direct`/`external`/`builtin` の Call について
   (呼び出し元の関数名, 呼び先名)を並べたものをいう。clang との突き合わせ(§11)はこの定義で行う。
 
@@ -180,17 +180,25 @@ Tri-View 仕様 5 章の形に合わせる。
 ```jsonc
 { "schemaVersion": "1.0", "kind": "flowchart", "title": "…",
   "origin": {"file": "src/a.c", "line": 16, "symbol": "f"},
+  "preprocessor": {"name": "gnu-cpp", "version": "cpp (GCC) 13.2.0"},
   "nodes": [{"id": "…", "label": "…", "detail": "…", "type": "process",
-             "location": {"file": "src/a.c", "line": 18}, "variants": [], "cut": false,
+             "location": {"file": "src/a.c", "line": 18}, "variants": [],
              "change": "same", "metrics": {}}],
   "edges": [{"from": "…", "to": "…", "type": "true", "label": "真", "variants": []}],
   "warnings": [{"level": "warn", "message": "…", "location": {"file": "…", "line": 1}}] }
 ```
 
+- `cut`: 先を辿っていないノードだけが持つ。値は Tri-View の `GraphNode.cut`(`'stop' | 'side'`)に合わせて `"stop"`
+  (深さ・参照の深さの上限で止めた = 「そこから先を辿っていない」。`side` は Tri-View の「呼び元の呼び先を 1 階層だけ併記」
+  で、ここでは作らない)。切っていないノードはキーを持たない。
+- `preprocessor`: グラフを作った前処理系の `{name, version}`(`graph.graph["preprocessor"]`、結合グラフは各翻訳単位の最初のもの)。
+  Tri-View の `Graph` 型には無いキーで、拡張側のアダプタ(`src/engine/Adapter.ts` の `normalize`)は既知のキーだけを
+  組み直すため、追加しても壊れない(画面には出ない)。
+
 | kind | ノードの `type` | 辺の `type` | 作り方 |
 |---|---|---|---|
 | `flowchart` | `start` `end` `process` `decision` `loop-start` `io` `return` `function` `variant` `merge` | `flow` `true` `false` `loop-back` | 1 関数の cfg 層。`decision`=Sel、`loop-start`=Loop、`function`=呼び出しを含む文、`io`=入出力関数を呼ぶ文、`variant`=`variants` が空でない区間の入口 |
-| `calltree` | `function` `ghost` | `call` `call-indirect` | call 層。`ghost`=Unresolved と定義の無い関数。辺の `certainty` は `direct`/`candidate`、候補(関数ポインタ)は `call-indirect`(Tri-View の EdgeType) |
+| `calltree` | `function` `ghost` | `call` `call-indirect` | call 層。`ghost`=Unresolved と定義の無い関数。辺の `certainty` は `direct`/`candidate`、候補(関数ポインタ)は `call-indirect`(Tri-View の EdgeType)。辺の `certainty` は `direct`/`candidate`/`unresolved`(呼び先を解決できない呼び出し。Unresolved への辺は builder の値によらず `unresolved` に読み替える)、`weight` は呼び出し回数(2 以上ならラベルに `×N`)、`order` は呼び元の中での呼び出し順 |
 | `dfd` | `process` `store` `function` `ghost` | `data-read` `data-write` `flow` | 1 変数(または 1 関数)の ref/dfg 層。`store`=Var、`process`=読み書きする文 |
 | `structgraph` | `store` `ghost` | `flow` | type 層。Type とそのメンバ、メンバの型への参照。`ghost`=不完全型・未解決の型 |
 
@@ -203,18 +211,33 @@ Tri-View 仕様 5 章の形に合わせる。
   変更因果ごとに図を分割すること」を入れる(原文 04_call_tree §2.2 は 20 を「分割の条件ではなく可読性確認の警告値」と
   しているため、分割を命じる文にはしない)。
 - 箱は 2 段: 上段 = 和名(`doc` の 1 行目)、下段 = 関数名。`label` に関数名、`detail` に和名を入れ、描画で 2 段にする。
-- 深さの上限で先を切ったノードは `cut=true` にし、描画で `⋯` を付ける。`warnings` に切った関数名を並べる。
-- 関数ポインタ経由の候補の辺は破線、確定の辺は実線。
+- 深さの上限で先を切ったノードは `cut="stop"` にし、描画で `⋯` を付ける。`warnings` に切った関数名を並べる。
+- 関数ポインタ経由の候補の辺は破線(`6 4`)、未解決の呼び出しは点線(`1 3`、灰色)、確定の辺は実線。
+- 同じ 2 関数の間の呼び出しは 1 本にまとめ、`weight` に回数を持ち、2 回以上なら全形式でラベルに `×N` を出す(黙って減らさない)。
+- 差分の色は 04 §7 の原文(S1 の変更区分の色): 追加 = 橙 `#FFE6CC`、変更 = 黄 `#FFF2CC`、削除 = グレー `#D5DBDB`。
+  枠と呼び出しの線は参考ツール(`calltree/banded_geometry.py` の `_EDGE`・`RAIL_STYLE`、`graphviz_exporter.py`)に合わせ、
+  追加 = `#FF8800`、変更 = `#CCCC00`、削除 = `#888888` の破線枠・破線の呼び出し線。
+- 04 §2.1/§2.2/§5 の「順序変更」「移動」も差分に出す: 同じ呼び元の中で呼び先の順序が変わったもの(旧と新の呼び出し順の
+  最長共通部分列から外れた呼び先)は辺と呼び先が `reordered`、辺の注記「順序変更 旧→新」。呼び元が全部入れ替わった呼び先
+  (旧の呼び元からの辺が全部消え、新しい呼び元からの辺がある)は `moved`、注記「移動(旧呼び元: …)」。色は帳票上「変更」に
+  寄せる(`calltree_cli._KIND_TO_STATUS` の「変更と移動」「移動のみ」→ 変更)ので 変更 の黄、区別は文字と注記で行う。
 
 **DFD(03_dfd)と差分**
 
-- 差分(2 つのグラフの比較)は `change` に `added`/`removed`/`changed`/`same` を入れる。
-- 描画は色と文字の両方: 追加 = 緑枠+「追加」、削除 = 赤+取り消し線+「削除」、変更 = 黄+「変更」。凡例を図の中に置く。
+- 差分(2 つのグラフの比較)は `change` に `added`/`removed`/`changed`/`same`(コールツリーはさらに `reordered`/`moved`)を入れる。
+- 色は図の種類で分ける。DFD は 03 §2.2 の既定(追加 = 緑枠、削除 = 赤+取り消し線、変更 = 黄注記)。フローチャートは
+  12_flowchart に色の指定が無い(§3「追加/削除/変更を色や注記で示す」だけ)ので 03 の凡例に合わせ、構造体関連図も同じ。
+  コールツリーは上の 04 §7。
+- どの図も色と文字の両方: 箱に「追加」「削除」「変更」「順序変更」「移動」の文字、凡例を図の中に置く(03 §2.2「色だけでなく文字でも
+  判別できるようにする」)。
 
 **フローチャート(12_flowchart)**
 
-- 差分がゼロで、条件分岐の追加/削除なし・関数呼び出しの追加/削除/順序変更なし・ループの変化なしをすべて満たすとき、
-  `warnings` に「図不要の条件を満たす」を入れる。
+- 12 §2.2・§5 の「図不要」は局所変更(初期値変更・LSB 変更・変数名置換)を前提に、構造が変わらないことを求める。
+  差分があっても、判断の並び(if/switch)・呼び出し先の名前の列(呼び出しの追加/削除/順序変更)・ループの種類の列
+  (for/while/do-while)が旧と新で同じなら `warnings` に「図不要の条件を満たす」を入れる(差分ゼロのときも出す)。
+  主変更の種類と §5 の追加禁止条件(状態遷移・割込み入出口・ビット操作の経路増減)は図からは決められないので、
+  文中で人が確かめると言う。
 
 **減らしたら図が言う**: 上限・絞り込みでノードを減らしたときは、必ず `cut` と `warnings` に出す。
 
@@ -293,9 +316,23 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 | 空の構造体・共用体 `struct S {}` | `aggregate : aggregate_keyword ['TAG'] '{' '}'` | `members: []` |
 | 空の初期化子 `{}`、`(T){}` | `initializer : '{' '}'`、`postfix : '(' type_name ')' '{' '}'` | `elements: []` |
 | 範囲指示子 `[a ... b]` | `designator : '[' conditional ELLIPSIS conditional ']'` | `IndexDesignator{index, last}` |
+| 被演算子を省いた条件式 `a ?: b` | `conditional : logical_or '?' ':' conditional` | `ConditionalExpression{consequent: null}` |
+| case の範囲 `case a ... b:` | `statement : CASE conditional ELLIPSIS conditional ':' statement` | `CaseStatement{test, last}` |
+| `__builtin_types_compatible_p(型, 型)` | `primary : BUILTIN_TYPES_COMPATIBLE '(' type_name ',' type_name ')'` | `BuiltinExpression` |
 
-生成規則は 217 → 224、状態は 427 → 439、LALR 競合 0(`check_tables.py`)。追加規則の動作は `gnu_extensions` が偽なら
-位置つきの `CParseError` を出す。
+生成規則は 217 → 227、状態は 427 → 451、LALR 競合 0(`check_tables.py`)。追加規則の動作は `gnu_extensions` が偽なら
+位置つきの `CParseError` を出す。`__builtin_types_compatible_p` を組込みのトークンにするのも GNU モードだけ。
+
+グラフでは `a ?: b` は `Ope(Ternary, omitted_operand=True)` で `cond` と `else` の 2 辺(`a` は 1 回だけ評価される)、
+case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `CaseStmt` 1 個と同じ数え方)。
+
+### 12.1.1 前処理済み `.i` と元ソース
+
+WSL の cpp で作った `.i` の行マーカーは `/mnt/<d>/…` になる。Windows 上でそのファイルが実在するときに限り `<D>:/…` と
+読み替え、`.c` を直接渡したときと同じ `file`(起点からの相対パス)・`col`・`variants`・`doc` を出す。`.i` には `#define` が
+無いので、読める元ファイル(システムヘッダ以外)の `#define` のうち無効領域の外にあるものを `Macro` / `from_macro` に使う。
+実在しない `/mnt/…` と `/usr/include/…` などは従来どおり絶対パスのまま(元ソースは読まない)。行マーカーのフラグ 3 で
+告げられたファイルは、中身が 1 行も残らなくても `in_system_header=True`。
 
 ### 12.2 ID
 
@@ -319,8 +356,11 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 ### 12.3 ノードと位置
 
 - 位置の規則: AST の辞書から作るノードはその辞書の位置。`File` は 1 行目、`Entry` は関数定義の先頭行、`Exit` は関数定義の
-  末尾行、`Var` は宣言子(`InitDeclarator`)、メンバ名の `Use` は `MemberExpression` の位置、`Unresolved` は最初に出会った
-  箇所、組込み関数の `Func`(`builtin=True`)は最初の呼び出し箇所、`Macro` は `#define` の行(`col=1`)。位置表に無い辞書は
+  末尾行、`Var` の `line`/`col` は宣言された名前のトークン、`text` は名前から宣言子(初期化子を含む)の終わりまで
+  (`char buf[10];` の `buf` は `buf` の桁で text `buf[10]`、`int *z;` は text `z`。text の先頭のトークンが `col` にある)、
+  typedef の Type も同じ規則、メンバ名の `Use` はメンバ名のトークン(`p->next->value` の
+  `value` はその桁)、`Unresolved` は最初に出会った箇所、組込み関数の `Func`(`builtin=True`)は最初の呼び出し箇所、
+  `Macro` は `#define` の行の名前の桁(元ファイルが読めなければ 0)。位置表に無い辞書は
   直前に位置を取れたノードの位置を使う(実測ではコーパス全体で 0 件)。`validate_graph` が全ノードを検査する。
 - `text` は前処理後テキストを行マーカーを除き空白を詰めたもの(120 文字で切る)。
 - `Macro` はシステムヘッダ以外で定義されたものだけを作る。
@@ -331,7 +371,21 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 - 追加の属性: `Var.is_definition`(大域)、`Var.address_taken`、`Var.value`(列挙定数で値が解けたとき)、`Var.implicit`
   (`__func__`)、`Var.anonymous`(無名メンバ)、`Func.type`(関数型の綴り)、`Func.builtin`、`Use.partial`(§12.6)、
   `Ope.operand_type`(sizeof/alignof/va_arg/offsetof の型名)、`Type.type`(typedef の綴り)。
-- 型のメンバは `Type -ast(member)-> Var` と `Type -type(member)-> Var` の両方を持つ。ビット幅は `bit_width`(整数、解けなければ綴り)。
+- 型のメンバは `Type -ast(member)-> Var` と `Type -type(member)-> Var` の両方を持つ。
+- 型の中の式もノードにする(呼び出しは `Call`): 配列の要素数は `-ast(size)->`(宣言子の Var・引数・メンバ・typedef の Type・
+  型名を取る Ope)、ビット幅の式は `メンバ Var -ast(width)->`、列挙子の値は `列挙子 Var -ast(value)->`、`_Static_assert` は
+  `Ope(StaticAssert) -cond-> 式, -message-> Str`(ファイル・ブロック・構造体のどこでも。cfg の節点にはしない)。
+  `size` 辺の属性 `derivation` は外側の型から その要素数までの型構成子の綴り(`[]`、`[][]`、`*[]`、`()[]`)。typedef の要素数は
+  型の木の順(内側の要素型が先)、それ以外は宣言子の順に `index` を振る。
+- 値は解けたときだけ入れ、推測で埋めない: `Num.value`(字句が整数・浮動小数・文字として読めたとき)、列挙子の `value`
+  (リテラルと既知の列挙子だけの整数式で解けたとき。解けない列挙子の後ろも値なし)、`bit_width`(同じ規則の整数、解けなければ
+  `None`。式そのものは `width` 辺の先にある)。`sizeof` など型に依存する式は解かない。
+- 解けない型は `Unresolved(what=type)` へ `type` 辺を張る: 見つからない型名・`typeof(…)`(`reason=typeof の型を求めていない`)。
+  翻訳単位内に定義の無い struct/union/enum(使われているもの)は `Type(is_complete=False)` を残したうえで
+  `Type -type(relation=unresolved)-> Unresolved(what=type)`。`reason` は、オブジェクトの型(`extern` 以外)やメンバ参照に
+  使われていれば「定義が無いのに完全型として使われている(不完全型)」、ポインタ越しだけなら「翻訳単位内に定義が無い(不完全型)」。
+- 初期化子の並び `Init(list)` は、指示子のせいで意味上の初期化の順(clang が出す形)と書いた順が違う・同じ部分を上書きする・
+  位置が求まらない(範囲指示子、非定数の添字)とき `reordered=True`。
 - `_Generic` の各関連は `Ope(Generic) -ast(value)-> 式`、辺の属性 `association` に型名または `default`。
 
 ### 12.4 名前解決と呼び出し
@@ -372,7 +426,22 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 
 `tools/conformance/check_c_graph.py` は (a) 起点の File ノードからの `ast` 辺(`definition=True`)を `index` 順に、
 (b) 関数の `body` 以下を `ast` 辺の `index` 順に前順で歩き、`resolved` が `direct`/`external`/`builtin` の Call について
-`call` 辺(`certainty=direct`)の先の Func の `name` を、(c) 同じ走査で Sel/Loop の `type` を数える。
+`call` 辺(`certainty=direct`)の先の Func の `name` を、(c) 同じ走査で Sel/Loop の `type` を数える。起点の File は
+`file` が行マーカーの綴りと同じもの、または `/mnt/<d>/` を `<D>:/` と読んだ `path` が同じもの。
+
+正解側(`c_clang_oracle.py`)は `inner` に加えて `array_filler` を辿る(clang の JSON はフィラーの後ろの初期化子も
+`array_filler` の下に入れる)。`OpaqueValueExpr` の下は辿らない(`a ?: b` の `a` の写しで、評価は 1 回)。
+
+clang の JSON に出ない構文は比べられない。走査の途中で次の下に数える対象(直接呼び出し・Sel・Loop)があれば、その関数を
+「比較不能(理由)」として一致・不一致とは別枠で件数を出す(一致扱いにしない):
+
+| 構文 | 実測(clang 18.1.8) |
+|---|---|
+| 宣言子の配列要素数(`int a[dim(n)]`、`int (*p)[dim(n)]`)、キャスト・複合リテラル・`va_arg`・`offsetof`・`_Generic` の型名の要素数、`sizeof` の型名でポインタ等の後ろにある要素数 | VarDecl の型は JSON にも `-ast-dump` テキストにも式として出ない |
+| `reordered=True` の初期化子の並び | clang は意味上の形(フィールド順・上書き後)を出す |
+
+typedef の要素数(`TypedefDecl` の `VariableArrayType` の下に出る)と `sizeof(T[n]…)` の外側からの連続した要素数
+(`UnaryExprOrTypeTraitExpr` の子に出る)は比べる。2026-12-07 時点のコーパスで比較不能に当たる関数は 0。
 
 ### 12.9 図・描画・エンジン(2026-12-07 追記)
 
@@ -398,8 +467,9 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
   (2) 関数自身より `variants` が長い文の連なりの入口に 1 つ。variant → 先頭に `true`、連なりの出口へ `false`。
 
 **コールツリー**: 呼び先は `depth` 層、呼び元は `caller_depth` 層を幅優先でたどる。上限の層にあり、まだ呼び先(呼び元)を持つ
-定義済み関数を `cut=true` にし、名前を warnings に並べる(上限の層にある葉は切っていないので `cut` にしない)。
-同じ 2 関数の間の呼び出しは 1 本(`weight`=回数、1 つでも確定なら `direct`)。Unresolved への呼び出しごとに warn
+定義済み関数を `cut="stop"` にし、名前を warnings に並べる(上限の層にある葉は切っていないので `cut` にしない)。
+同じ 2 関数の間の呼び出しは 1 本(`weight`=回数、2 回以上ならラベルに `×N`。certainty は direct > candidate > unresolved
+の強い方)。Unresolved への辺は(`direct`・`candidate` と書かれていても)`unresolved` に読み替える。Unresolved への呼び出しごとに warn
 (理由と呼び出しの位置)、定義の無い関数は info で 1 行。`symbol` 省略時はファイル内の全定義関数と、その直接の呼び先。
 
 **DFD**: 対象が変数なら Var が `store`、ref 辺の Use を含む文(ast を上へたどった最初の cfg 節点。大域の初期化子なら
@@ -410,20 +480,25 @@ store → process の `data-read`(`addr`・`call` はラベル付き)。初期�
 対象が関数なら、関数が `function`、引数と読み書きする大域変数が `store`、未解決の識別子が `ghost`。
 
 **構造体関連図**: 対象の Type から幅優先で、メンバ(`store`、label `名前 : 型[ : ビット幅][ = 値]`、辺「メンバ」)と、
-メンバ・typedef の type 辺の先の Type(辺のラベル「型」「ポインタ」「配列」「typedef」)をたどる。
+メンバ・typedef の type 辺の先の Type(辺のラベル「型」「ポインタ」「配列」「typedef」)をたどる。type 辺の先が
+Unresolved(what=type)なら `ghost`(detail = 理由)と warn「型 X を解決できない: 理由」(位置つき)。
 参照の深さ `max_depth`(既定 3)を超える先とシステムヘッダの型の中身は展開せず `cut` + warn。不完全型は `ghost` + warn。
 
 **差分**: `diff_views(old, new)` は、kind ごとの鍵(コールツリー=関数名、構造体=ID、DFD=(type,label,detail)、
 フローチャート=(type,label))で、両方に 1 つずつしか無い鍵を先に対応づけ、残りを列の整列(difflib)で対応づける。整列の置換
-区間で同じ type どうしは `changed`(`previous` に旧ラベル)、対応の無いものは `added`/`removed`(削除は旧図から残し、ID が
-衝突したら `@old`)。辺も `change` を持つ。`diff: {baseline, added, removed, changed}` と `baseKind` を付ける。
-フローチャートで差分ゼロかつ判断・呼び出しの並び・ループが同じなら info「図不要の条件を満たす(12_flowchart §5 …)」。
+区間で同じ type(DFD はさらに同じ detail = 同じ関数)どうしは `changed`(`previous` に旧ラベル)、対応の無いものは
+`added`/`removed`(削除は旧図から残し、ID が衝突したら `@old`)。辺も `change` を持つ。コールツリーは §8.1 の
+`reordered`/`moved` も付ける。`diff: {baseline, added, removed, changed, reordered, moved}` と `baseKind` を付ける。
+フローチャートは判断・呼び出し先の列・ループの列が同じなら(差分の有無によらず)info「図不要の条件を満たす(…)」。
+フローチャートのノードは比較のため `callees`(呼び出し先の名前の列)、`branch`(if/switch)、`loop`(for/while/do)を持つ。
 
 **描画**: SVG はランク(逆辺を除いた最長路)・ダミー節点・重心法の並べ替え・左右から詰めた平均による横位置で配置する。
 長い辺は行の中を垂直に通り、斜めになるのは行の間だけなので箱を横切らない。1 ランクだけの逆辺は右側を回す。
 通過点(ダミー節点)が 4000 を超える図(実測: Lua の `luaV_execute` は GNU の `goto *` で cfg 辺 7943 本)では通過点を作らず、長い辺と逆辺を直線で描き、その旨を SVG の注意に出す(箱は重ならないが、線が箱を横切ることがある)。
 ノードの `<g class="node">` に `data-id` `data-type` `data-change` `data-bbox`、辺の `<g class="edge">` に `data-from`
-`data-to` を付ける(テストが重なりと接続を検査する)。差分の文字は SVG がバッジ、Mermaid/DOT が「【追加】」などの接頭辞。
+`data-to`(と `data-certainty`・`data-weight`)を付ける(テストが重なりと接続を検査する)。差分の文字は SVG がバッジ、
+Mermaid/DOT が「【追加】」などの接頭辞、凡例はどの形式も図の中(SVG の `g.legend`、Mermaid の `subgraph legend`、
+DOT の `cluster_legend`)。
 Mermaid のラベルは `" # < > & | { } [ ] ; \` と `` ` `` を実体参照(`#quot;` `#lt;` `#35;` など)にする。
 DOT は `\` → `\\`、`"` → `\"`、改行 → `\n`。
 
@@ -433,5 +508,16 @@ DOT は `\` → `\\`、`"` → `\"`、改行 → `\n`。
 未解決(Unresolved)を指す名前とキーワードは `null`。SymbolInfo は `{name, kind, scope, line, endLine, file, detail, range,
 id, column}`(scope は局所・引数=関数名、メンバ=`struct S`、他=ファイルの相対パス)。`graph/build` の `mode`
 (`child`/`parent`)は呼び元/呼び先の深さを 0 にし、`scope` が `(global)` 以外なら DFD の変数選びに使う。図を作れない
-(symbol が無い等)ときは空の Graph に `level=error` の warning を入れて返す。`initialize` の戻りは
+(symbol が無い等)ときは空の Graph に `level=error` の warning を入れて返す。
+
+- `variants`(Tri-View VisualizeRequest の `{スイッチ: boolean}`): true のスイッチを `-D` して前処理し直して図を作る
+  (キャッシュのキーは (ファイル, defines))。false は未定義のまま(ソース内の `#define` は打ち消せない)で、その旨と固定した
+  内容を info で出す。戻りに `variantState`(受け取ったもの)と `defines`(true のもの)を入れる。
+- コールツリーは `workspace/analyze` 済みのファイルと対象ファイルを `project.merge_graphs` で結合したグラフ(§7)から引く。
+  warnings に info「呼び元・呼び先は解析済みの N ファイルの範囲」とファイル名を必ず出す(未解析のファイルにしか無い
+  呼び元は出せないため)。
+- エラー(JSON-RPC 2.0 §5.1): 壊れたフレーム -32700、未知のメソッド -32601、引数の不足・型違い -32602(message に
+  引数名と期待する形、data に `{invalid, expected}`)、解析の失敗 -32001(アプリ定義。message は解析器の理由で、
+  構文エラー・前処理の失敗は元ソースの `ファイル:行:桁`、data に `{file, kind}`、kind は `not-found` /
+  `preprocessor-missing` / `preprocess` / `syntax` / `io`)、それ以外 -32603。`initialize` の戻りは
 `{engine: {name, version}, schemaVersion, scripts(パッケージのディレクトリ), capabilities, preprocessor, warnings}`。

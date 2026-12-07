@@ -323,3 +323,96 @@ def test_missing_symbol_is_an_error(c_graph):
         build_view(g, "flowchart", "ext")
     with pytest.raises(ViewError, match="未対応"):
         build_view(g, "macrograph", "X")
+
+
+# -- certainty "unresolved" and Unresolved types (written by c_builder once it makes them) ----------
+def test_calltree_unresolved_certainty_three_values(c_graph):
+    from orionparser.graph.render import render
+    g = c_graph("""\
+        void known(void) { }
+        void other(void) { }
+        void (*hook)(void) = other;
+        void run(void) { known(); hook(); nowhere(1); }
+        """)
+    # the builder will write certainty="unresolved" on the call edge to an undeclared callee
+    for u, v, data in g.edges(data=True):
+        if data["layer"] == "call" and g.nodes[v]["kind"] == "Unresolved":
+            data["certainty"] = "unresolved"
+    view = build_view(g, "calltree", "run")
+    certainty = {e["to"].split("::")[-1]: (e["type"], e["certainty"]) for e in view["edges"]}
+    assert certainty == {"known": ("call", "direct"), "other": ("call-indirect", "candidate"),
+                         "?callee:nowhere": ("call", "unresolved")}
+    assert by_label(view, "nowhere")["type"] == "ghost"
+    svg = render(view, "svg")
+    import xml.etree.ElementTree as ET
+    dash = {g_.get("data-certainty"): g_.find("{http://www.w3.org/2000/svg}polyline").get("stroke-dasharray")
+            for g_ in ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}g") if g_.get("class") == "edge"}
+    assert dash["direct"] is None and dash["unresolved"] == "1 3" and dash["candidate"] == "6 4"
+    assert "style=dotted" in render(view, "dot") and "-.->" in render(view, "mermaid")
+
+
+def test_calltree_old_graphs_direct_to_unresolved_count_as_unresolved(c_graph):
+    view = build_view(c_graph("void run(void) { nowhere(1); }\n"), "calltree", "run")
+    assert [e["certainty"] for e in view["edges"]] == ["unresolved"]
+
+
+def test_structgraph_unresolved_type_is_ghost_with_reason(c_graph):
+    g = c_graph("struct s { int a; int *b; };\n")
+    member = "main.c::struct s.b"
+    g.add_node("main.c::?type:mystery_t", kind="Unresolved", file="main.c", line=1, col=20, end_line=1,
+               text="mystery_t", variants=[], from_macro=[], in_system_header=False, name="mystery_t",
+               what="type", reason="型の宣言が見つからない")
+    g.add_edge(member, "main.c::?type:mystery_t", layer="type", relation="pointer-to")
+    view = build_view(g, "structgraph", "s")
+    ghost = by_label(view, "mystery_t")
+    assert ghost["type"] == "ghost" and ghost["detail"] == "型の宣言が見つからない"
+    assert any(w["message"] == "型 mystery_t を解決できない: 型の宣言が見つからない" and w["location"]["line"] == 1
+               for w in view["warnings"])
+    assert {(e["from"], e["to"], e["label"]) for e in view["edges"]} >= {(member, ghost["id"], "ポインタ")}
+
+
+def test_view_records_the_preprocessor(c_graph):
+    g = c_graph(CALLS)
+    for kind, symbol in (("flowchart", "mid"), ("calltree", "mid"), ("dfd", "v"), ("structgraph", None)):
+        view = build_view(g, kind, symbol)
+        assert view["preprocessor"] == {"name": g.graph["preprocessor"]["name"],
+                                        "version": g.graph["preprocessor"].get("version")}
+
+
+def test_flowchart_diff_pairs_only_between_unchanged_statements(c_graph):
+    old = c_graph("""\
+        int rd(void);
+        void on(int);
+        void off(int);
+        int latch;
+        void poll(void)
+        {
+            int adc = rd();
+            if (adc > 5) {
+                on(0);
+            } else {
+                off(0);
+            }
+            latch = adc;
+        }
+        """, name="p.c")
+    new = c_graph("""\
+        int rd(void);
+        void on(int);
+        void off(int);
+        int latch;
+        void poll(void)
+        {
+            off(1);
+            int adc = rd();
+            if (adc > 5) {
+                on(0);
+            }
+            latch = adc + 1;
+        }
+        """, name="p.c")
+    view = build_view(new, "flowchart", "poll", baseline=old)
+    marks = {(n["label"], n["change"]) for n in view["nodes"] if n["change"] != "same"}
+    # off(0) in the else branch is gone and off(1) at the top is new: not one "changed" box
+    assert marks == {("off(1)", "added"), ("off(0)", "removed"), ("latch = adc + 1", "changed")}
+    assert by_label(view, "latch = adc + 1")["previous"]["label"] == "latch = adc"
