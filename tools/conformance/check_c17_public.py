@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from check_c17 import FLAGS, ROOT, check_version, name
+from check_c17 import DEFAULT_CLANG, FLAGS, ROOT, check_version, name
 from orionparser.languages.c.pipeline import CPipeline
 from orionparser.registry import get_pipeline
 
@@ -64,7 +64,7 @@ def check(path, compiler, exceptions):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("archive", type=Path)
-    cli.add_argument("--clang", default="clang-18")
+    cli.add_argument("--clang", default=DEFAULT_CLANG)
     args = cli.parse_args()
     check_version(args.clang)
     if hashlib.sha256(args.archive.read_bytes()).hexdigest() != DIGEST:

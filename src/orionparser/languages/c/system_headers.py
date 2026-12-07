@@ -13,8 +13,11 @@ _GROUPED = {"__attribute", "__attribute__", "__asm", "__asm__"}
 
 
 def header_tokens(tokens, grammar, extensions):
+    # ``gnu_extensions`` (graph analysis only) applies the same adapter to every token,
+    # as GCC/Clang accept these spellings in user code too. The plain C17 parse leaves it off.
+    gnu = getattr(grammar, "gnu_extensions", False)
     for token in tokens:
-        token.system_header = grammar.in_system_header
+        token.system_header = grammar.in_system_header or gnu
         if getattr(token, "gnu_imaginary", False):
             extensions.append({"spelling": token.value, "offset": token.lexpos})
         if not token.system_header or token.type != "NAME":
@@ -43,5 +46,6 @@ def header_tokens(tokens, grammar, extensions):
                 raise grammar.error(token.lexpos, f"unclosed {spelling}")
         extensions.append({"spelling": grammar.source[token.lexpos:end], "offset": token.lexpos})
         if spelling in _ALIASES:
+            token.spelling = spelling  # keeps the source extent for position tables
             token.type, token.value = _ALIASES[spelling]
             yield token

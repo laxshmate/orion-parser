@@ -152,7 +152,8 @@ def test_function_parameter_enumerator_scope(tmp_path):
 def test_system_header_extensions_are_scoped(tmp_path):
     path = tmp_path / "markers.i"
     header = '# 1 "system.h" 1 3\nint f(int *__restrict p) __attribute__((pure));\n'
-    path.write_text(header + '# 2 "main.c" 2\nint x;\n')
+    # Offsets index the file text, so keep LF on every platform.
+    path.write_text(header + '# 2 "main.c" 2\nint x;\n', newline="\n")
     result = cli(path)
     assert result.returncode == 0, result.stderr
     tree = json.loads(result.stdout)

@@ -1,0 +1,336 @@
+{
+  "type": "TranslationUnit",
+  "declarations": [
+    {
+      "type": "FunctionDefinition",
+      "specifiers": [
+        "int"
+      ],
+      "declarator": {
+        "type": "FunctionDeclarator",
+        "declarator": {
+          "type": "Identifier",
+          "name": "sum_positive"
+        },
+        "parameters": [
+          {
+            "type": "Parameter",
+            "specifiers": [
+              "const",
+              "int"
+            ],
+            "declarator": {
+              "type": "PointerDeclarator",
+              "qualifiers": [],
+              "declarator": {
+                "type": "Identifier",
+                "name": "values"
+              }
+            }
+          },
+          {
+            "type": "Parameter",
+            "specifiers": [
+              "int"
+            ],
+            "declarator": {
+              "type": "Identifier",
+              "name": "length"
+            }
+          }
+        ]
+      },
+      "body": {
+        "type": "CompoundStatement",
+        "items": [
+          {
+            "type": "Declaration",
+            "specifiers": [
+              "int"
+            ],
+            "declarators": [
+              {
+                "type": "InitDeclarator",
+                "declarator": {
+                  "type": "Identifier",
+                  "name": "sum"
+                },
+                "initializer": {
+                  "type": "NumericLiteral",
+                  "raw": "0"
+                }
+              }
+            ]
+          },
+          {
+            "type": "ForStatement",
+            "init": {
+              "type": "Declaration",
+              "specifiers": [
+                "int"
+              ],
+              "declarators": [
+                {
+                  "type": "InitDeclarator",
+                  "declarator": {
+                    "type": "Identifier",
+                    "name": "i"
+                  },
+                  "initializer": {
+                    "type": "NumericLiteral",
+                    "raw": "0"
+                  }
+                }
+              ]
+            },
+            "test": {
+              "type": "BinaryExpression",
+              "operator": "<",
+              "left": {
+                "type": "Identifier",
+                "name": "i"
+              },
+              "right": {
+                "type": "Identifier",
+                "name": "length"
+              }
+            },
+            "update": {
+              "type": "UnaryExpression",
+              "operator": "++",
+              "operand": {
+                "type": "Identifier",
+                "name": "i"
+              },
+              "prefix": true
+            },
+            "body": {
+              "type": "CompoundStatement",
+              "items": [
+                {
+                  "type": "IfStatement",
+                  "test": {
+                    "type": "BinaryExpression",
+                    "operator": ">",
+                    "left": {
+                      "type": "SubscriptExpression",
+                      "base": {
+                        "type": "Identifier",
+                        "name": "values"
+                      },
+                      "index": {
+                        "type": "Identifier",
+                        "name": "i"
+                      }
+                    },
+                    "right": {
+                      "type": "NumericLiteral",
+                      "raw": "0"
+                    }
+                  },
+                  "consequent": {
+                    "type": "ExpressionStatement",
+                    "expression": {
+                      "type": "AssignmentExpression",
+                      "operator": "+=",
+                      "left": {
+                        "type": "Identifier",
+                        "name": "sum"
+                      },
+                      "right": {
+                        "type": "BinaryExpression",
+                        "operator": "+",
+                        "left": {
+                          "type": "BinaryExpression",
+                          "operator": "*",
+                          "left": {
+                            "type": "SubscriptExpression",
+                            "base": {
+                              "type": "Identifier",
+                              "name": "values"
+                            },
+                            "index": {
+                              "type": "Identifier",
+                              "name": "i"
+                            }
+                          },
+                          "right": {
+                            "type": "NumericLiteral",
+                            "raw": "2"
+                          }
+                        },
+                        "right": {
+                          "type": "NumericLiteral",
+                          "raw": "1"
+                        }
+                      }
+                    }
+                  },
+                  "alternate": null
+                }
+              ]
+            }
+          },
+          {
+            "type": "ReturnStatement",
+            "expression": {
+              "type": "Identifier",
+              "name": "sum"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "FunctionDefinition",
+      "specifiers": [
+        "int"
+      ],
+      "declarator": {
+        "type": "FunctionDeclarator",
+        "declarator": {
+          "type": "Identifier",
+          "name": "main"
+        },
+        "parameters": [
+          {
+            "type": "Parameter",
+            "specifiers": [
+              "void"
+            ],
+            "declarator": null
+          }
+        ]
+      },
+      "body": {
+        "type": "CompoundStatement",
+        "items": [
+          {
+            "type": "Declaration",
+            "specifiers": [
+              "int"
+            ],
+            "declarators": [
+              {
+                "type": "InitDeclarator",
+                "declarator": {
+                  "type": "ArrayDeclarator",
+                  "qualifiers": [],
+                  "size": {
+                    "type": "NumericLiteral",
+                    "raw": "3"
+                  },
+                  "static": false,
+                  "star": false,
+                  "declarator": {
+                    "type": "Identifier",
+                    "name": "values"
+                  }
+                },
+                "initializer": {
+                  "type": "InitializerList",
+                  "elements": [
+                    {
+                      "type": "NumericLiteral",
+                      "raw": "1"
+                    },
+                    {
+                      "type": "UnaryExpression",
+                      "operator": "-",
+                      "operand": {
+                        "type": "NumericLiteral",
+                        "raw": "2"
+                      },
+                      "prefix": true
+                    },
+                    {
+                      "type": "NumericLiteral",
+                      "raw": "3"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "Declaration",
+            "specifiers": [
+              "int"
+            ],
+            "declarators": [
+              {
+                "type": "InitDeclarator",
+                "declarator": {
+                  "type": "Identifier",
+                  "name": "length"
+                },
+                "initializer": {
+                  "type": "NumericLiteral",
+                  "raw": "3"
+                }
+              }
+            ]
+          },
+          {
+            "type": "WhileStatement",
+            "test": {
+              "type": "BinaryExpression",
+              "operator": ">",
+              "left": {
+                "type": "Identifier",
+                "name": "length"
+              },
+              "right": {
+                "type": "NumericLiteral",
+                "raw": "2"
+              }
+            },
+            "body": {
+              "type": "ExpressionStatement",
+              "expression": {
+                "type": "AssignmentExpression",
+                "operator": "=",
+                "left": {
+                  "type": "Identifier",
+                  "name": "length"
+                },
+                "right": {
+                  "type": "BinaryExpression",
+                  "operator": "-",
+                  "left": {
+                    "type": "Identifier",
+                    "name": "length"
+                  },
+                  "right": {
+                    "type": "NumericLiteral",
+                    "raw": "1"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "ReturnStatement",
+            "expression": {
+              "type": "CallExpression",
+              "callee": {
+                "type": "Identifier",
+                "name": "sum_positive"
+              },
+              "arguments": [
+                {
+                  "type": "Identifier",
+                  "name": "values"
+                },
+                {
+                  "type": "Identifier",
+                  "name": "length"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

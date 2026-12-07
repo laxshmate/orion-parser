@@ -4,18 +4,18 @@ import csv
 import re
 import subprocess
 
-from check_c17 import FLAGS, ROOT, check_version
+from check_c17 import DEFAULT_CLANG, FLAGS, ROOT, check_version
 from orionparser.languages.c.lexer import CParseError
 from orionparser.languages.c.pipeline import CPipeline
 
 
 def malformed_inputs(pipeline):
     seen = set()
-    with (ROOT / "docs/conformance/c17-examples.tsv").open() as stream:
+    with (ROOT / "docs/conformance/c17-examples.tsv").open(encoding="utf-8") as stream:
         inputs = dict.fromkeys(row["source"] for row in csv.DictReader(stream, delimiter="\t"))
     for source in inputs:
         if source.startswith("fixture:"):
-            source = (ROOT / "tests/languages/c" / source.removeprefix("fixture:")).read_text()
+            source = (ROOT / "tests/languages/c" / source.removeprefix("fixture:")).read_text(encoding="utf-8")
         for token in pipeline.tokenize(source):
             if token["type"] not in {"(", ")", "[", "]", "{", "}"}:
                 continue
@@ -38,7 +38,7 @@ def check_rejection(pipeline, compiler, source, *, reference_accepts=False):
         raise ValueError(f"Orion accepted invalid input: {source!r}")
     result = subprocess.run([compiler, *FLAGS, "-Wno-deprecated-non-prototype", "-ferror-limit=1",
                              "-x", "cpp-output", "-fsyntax-only", "-"], input=source.rstrip("\n") + "\n",
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, encoding="utf-8")
     if reference_accepts:
         if result.returncode:
             raise ValueError(f"reference behavior changed for {source!r}: {result.stderr}")
@@ -47,7 +47,7 @@ def check_rejection(pipeline, compiler, source, *, reference_accepts=False):
 
 
 def check_semantic_diagnostics(pipeline, compiler):
-    with (ROOT / "docs/conformance/c17-semantic-diagnostics.tsv").open() as stream:
+    with (ROOT / "docs/conformance/c17-semantic-diagnostics.tsv").open(encoding="utf-8") as stream:
         cases = list(csv.DictReader(stream, delimiter="\t"))
     for case in cases:
         source = case["source"]
@@ -58,7 +58,7 @@ def check_semantic_diagnostics(pipeline, compiler):
         if value != case["expected"]:
             raise ValueError(f"unexpected syntax tree for {source!r}: {value!r}")
         result = subprocess.run([compiler, *FLAGS, "-x", "cpp-output", "-fsyntax-only", "-"],
-                                input=source + "\n", capture_output=True, text=True)
+                                input=source + "\n", capture_output=True, text=True, encoding="utf-8")
         errors = [line for line in result.stderr.splitlines() if ": error:" in line]
         if not result.returncode or len(errors) != 1 or case["clang_diagnostic"] not in errors[0]:
             raise ValueError(f"unexpected semantic diagnostic for {source!r}: {result.stderr}")
@@ -67,7 +67,7 @@ def check_semantic_diagnostics(pipeline, compiler):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--clang", default="clang-18")
+    cli.add_argument("--clang", default=DEFAULT_CLANG)
     compiler = cli.parse_args().clang
     check_version(compiler)
     pipeline = CPipeline()
@@ -76,7 +76,7 @@ def main():
         check_rejection(pipeline, compiler, source)
         count += 1
     print(f"{count} distinct delimiter deletions rejected with positions by Clang and Orion")
-    with (ROOT / "docs/conformance/c17-balanced-rejections.tsv").open() as stream:
+    with (ROOT / "docs/conformance/c17-balanced-rejections.tsv").open(encoding="utf-8") as stream:
         cases = list(csv.DictReader(stream, delimiter="\t"))
     for case in cases:
         check_rejection(pipeline, compiler, case["source"])

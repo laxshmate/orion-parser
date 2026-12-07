@@ -2,6 +2,7 @@
 from threading import Lock, local
 
 from ply import lex, yacc
+from ply.lex import LexToken
 
 from orionparser.languages.c_family import CFamilyPipeline, stack_prefix
 from .declarations import DeclarationRules
@@ -85,6 +86,26 @@ class CGrammar(DeclarationRules, LexicalRules):
         "statement : GOTO LABEL_NAME ';'"
         self.goto_targets.setdefault(p[2], p.lexpos(2))
         p[0] = {"type": "GotoStatement", "label": p[2]}
+
+    def require_gnu(self, offset, what):
+        if not getattr(self, "gnu_extensions", False):
+            raise self.error(offset, f"GNU extension ({what}) outside GNU mode")
+
+    def p_gnu_computed_goto(self, p):
+        "statement : GOTO '*' expression ';'"
+        self.require_gnu(p.lexpos(2), "computed goto")
+        p[0] = {"type": "GNUComputedGoto", "target": p[3]}
+
+    def p_gnu_label_address(self, p):
+        "primary : AND LABEL_NAME"
+        self.require_gnu(p.lexpos(1), "label address")
+        self.goto_targets.setdefault(p[2], p.lexpos(2))
+        p[0] = {"type": "GNULabelAddress", "label": p[2]}
+
+    def p_gnu_empty_compound_literal(self, p):
+        "postfix : '(' type_name ')' '{' '}'"
+        self.require_gnu(p.lexpos(4), "empty initializer")
+        p[0] = {"type": "CompoundLiteral", "target": p[2], "elements": []}
 
     def p_switch(self, p):
         "statement : SWITCH '(' expression ')' controlled"
@@ -333,6 +354,13 @@ class CGrammar(DeclarationRules, LexicalRules):
         previous = None
         token = next(tokens, None)
         while token is not None:
+            if (token.type == ";" and getattr(self, "gnu_extensions", False)
+                    and self.stack_prefix(parser, ";") is None
+                    and (self.stack_prefix(parser, "TYPE") or 99) <= 2):
+                # GNU: an empty declaration (stray `;`) at file scope is accepted.
+                token = following if following is not None else next(tokens, None)
+                following = None
+                continue
             if token.type == "NAME":
                 builtin = _BUILTINS.get(token.value)
                 if builtin and self.stack_prefix(parser, builtin) is not None:
@@ -342,7 +370,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 if token.type == "NAME" and self.stack_prefix(parser, "LABEL_NAME") is not None:
                     if following is None:
                         following = next(tokens, None)
-                    if previous == "GOTO" or (following and following.type == ":"):
+                    if previous == "GOTO" or (following and following.type == ":") or (
+                            previous == "AND" and getattr(self, "gnu_extensions", False)):
                         token.type = "LABEL_NAME"
                 if token.type == "NAME":
                     token.type = self.classify_name(token, parser)
@@ -405,15 +434,123 @@ _state = local()
 _build_lock = Lock()
 
 
-def parser_state(source):
+def _record(grammar, value, start, end):
+    key = id(value)
+    known = grammar.positions.get(key)
+    if known is None:
+        grammar.positions[key] = (start, end)
+        grammar.alive.append(value)
+    elif known[0] == start and end > known[1]:
+        grammar.positions[key] = (start, end)
+
+
+def _positioned(action, grammar, length):
+    """Wrap a production action: record the source span of a reduced "type" dict.
+
+    Every grammar symbol carries ``span = (start, end)`` (offsets into the
+    preprocessed text, end exclusive). A node that is passed upward unchanged
+    keeps its first span, except that a node extended in place from the same
+    start (``a b c`` lists such as string concatenation) widens its end.
+    The table lives in ``grammar.positions``; the parse tree is not touched.
+    """
+    if length == 1:
+        # Unit productions dominate (the expression precedence chain): keep them cheap.
+        def reduce_one(p):
+            action(p)
+            symbols = p.slice
+            child = symbols[1]
+            result = symbols[0]
+            value = result.value
+            if child.__class__ is LexToken:
+                start = child.lexpos
+                end = start + len(getattr(child, "spelling", None) or child.value)
+                result.span = (start, end)
+            else:
+                span = getattr(child, "span", None)
+                if span is None:
+                    return
+                result.span = span
+                if value is child.value:
+                    return
+                start, end = span
+            if value.__class__ is dict and "type" in value:
+                _record(grammar, value, start, end)
+        return reduce_one
+
+    def reduce(p):
+        action(p)
+        symbols = p.slice
+        count = len(symbols)
+        start = None
+        first = 1
+        while first < count:
+            symbol = symbols[first]
+            if symbol.__class__ is LexToken:
+                start = symbol.lexpos
+                break
+            span = getattr(symbol, "span", None)
+            if span is not None:
+                start = span[0]
+                break
+            first += 1
+        if start is None:
+            return
+        last = count - 1
+        while True:
+            symbol = symbols[last]
+            if symbol.__class__ is LexToken:
+                end = symbol.lexpos + len(getattr(symbol, "spelling", None) or symbol.value)
+                break
+            span = getattr(symbol, "span", None)
+            if span is not None:
+                end = span[1]
+                break
+            last -= 1
+        result = symbols[0]
+        result.span = (start, end)
+        value = result.value
+        if value.__class__ is list:
+            # `parameters ',' ELLIPSIS`, `identifiers ',' DECL_NAME`, `modifiers TYPEDEF_NAME`:
+            # the action appends a node made from the final token to a list.
+            if value and symbol.__class__ is LexToken and last == count - 1:
+                tail = value[-1]
+                if (tail.__class__ is dict and "type" in tail and id(tail) not in grammar.positions
+                        and tail.get("name", symbol.value) == symbol.value):
+                    _record(grammar, tail, symbol.lexpos, end)
+            return
+        if value.__class__ is dict and "type" in value:
+            _record(grammar, value, start, end)
+    return reduce
+
+
+def parser_state(source, positioned=False, gnu_extensions=False):
+    """Per-thread lexer/parser, reset for ``source``.
+
+    With ``positioned`` the production actions are swapped for wrappers that fill
+    ``grammar.positions``; the plain parse keeps the bare actions (and their speed).
+    The LALR tables are the same either way.
+    """
     if not hasattr(_state, "grammar"):
         grammar = CGrammar()
         with _build_lock:
             _state.lexer = lex.lex(module=grammar)
             _state.parser = yacc.yacc(module=grammar, start="translation_unit", write_tables=False, debug=False)
+        _state.actions = [
+            (production.callable,
+             _positioned(production.callable, grammar, production.len)
+             if production.callable is not None and production.len else production.callable)
+            for production in _state.parser.productions]
+        _state.positioned = False
         _state.grammar = grammar
+    if _state.positioned != positioned:
+        for production, actions in zip(_state.parser.productions, _state.actions):
+            production.callable = actions[positioned]
+        _state.positioned = positioned
     _state.grammar.source = source
+    _state.grammar.positions = {}
+    _state.grammar.alive = []
     _state.grammar.in_system_header = False
+    _state.grammar.gnu_extensions = gnu_extensions
     _state.lexer.lineno = 1
     _state.lexer.input(source)
     return _state
@@ -425,11 +562,33 @@ class CPipeline(CFamilyPipeline):
     standard = "c17"
     dialect = "c"
 
+    def select_preprocessor(self):
+        from .preprocess import select_preprocessor
+        return select_preprocessor()
+
     def tokenize(self, source):
         return [self.token_record(token) for token in parser_state(source).lexer]
 
     def _parse(self, source, collected):
-        state = parser_state(source)
+        return self._parse_tree(parser_state(source), source, collected)
+
+    def parse_with_positions(self, source, collected=None, gnu_extensions=False):
+        """Parse and return (tree, positions, alive).
+
+        ``positions[id(node)] = (start, end)`` are offsets into ``source`` for every
+        reduced node dict; ``alive`` holds those dicts so that the ids stay unique
+        for as long as the caller keeps it. The tree itself is not modified.
+        ``gnu_extensions`` accepts GNU spellings (``__attribute__``, statement
+        expressions, a stray file-scope ``;``) outside system headers too.
+        """
+        state = parser_state(source, positioned=True, gnu_extensions=gnu_extensions)
+        try:
+            return self._parse_tree(state, source, collected), state.grammar.positions, state.grammar.alive
+        finally:
+            state.grammar.positions = {}
+            state.grammar.alive = []
+
+    def _parse_tree(self, state, source, collected):
 
         def raw_tokens():
             for token in state.lexer:

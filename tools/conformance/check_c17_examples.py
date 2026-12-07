@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 from ply_trace import capture_reductions
-from check_c17 import FLAGS, ROOT, check_version
+from check_c17 import DEFAULT_CLANG, FLAGS, ROOT, check_version
 from orionparser.languages.c.pipeline import CPipeline
 
 
@@ -16,14 +16,14 @@ def trace(source):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--clang", default="clang-18")
+    cli.add_argument("--clang", default=DEFAULT_CLANG)
     args = cli.parse_args()
     check_version(args.clang)
     docs = ROOT / "docs/conformance"
-    with (docs / "c17.tsv").open() as stream:
+    with (docs / "c17.tsv").open(encoding="utf-8") as stream:
         inventory = {(r["rule"], r["alternative"]) for r in csv.DictReader(stream, delimiter="\t")}
     seen, inputs = set(), {}
-    with (docs / "c17-examples.tsv").open() as stream:
+    with (docs / "c17-examples.tsv").open(encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
     for row in rows:
         key = row["rule"], row["alternative"]
@@ -31,10 +31,10 @@ def main():
             raise ValueError(f"unknown alternative {key}")
         source = row["source"]
         if source.startswith("fixture:"):
-            source = (ROOT / "tests/languages/c" / source.removeprefix("fixture:")).read_text()
+            source = (ROOT / "tests/languages/c" / source.removeprefix("fixture:")).read_text(encoding="utf-8")
         if source not in inputs:
             subprocess.run([args.clang, *FLAGS, "-Wno-deprecated-non-prototype", "-x", "cpp-output", "-fsyntax-only", "-"],
-                           input=source.rstrip("\n") + "\n", text=True, check=True)
+                           input=source.rstrip("\n") + "\n", text=True, encoding="utf-8", check=True)
             inputs[source] = trace(source)
         tree, actions = inputs[source]
         if row["production"] not in actions:

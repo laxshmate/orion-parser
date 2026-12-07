@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from check_c17 import FLAGS, check_version
+from check_c17 import DEFAULT_CLANG, FLAGS, check_version
 from orionparser.registry import get_pipeline
 
 
@@ -28,7 +28,7 @@ MACRO_BODIES = {
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--clang", default="clang-18")
+    cli.add_argument("--clang", default=DEFAULT_CLANG)
     compiler = cli.parse_args().clang
     check_version(compiler)
     with tempfile.TemporaryDirectory() as directory:

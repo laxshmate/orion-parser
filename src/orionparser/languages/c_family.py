@@ -1,6 +1,5 @@
 """Preprocessing and positioned diagnostics shared by C-family file pipelines."""
 import re
-import subprocess
 
 from orionparser.core.pipeline import BasePipeline, ParseResult
 
@@ -40,7 +39,7 @@ def source_diagnostic(source, path, error):
     for text in source.split("\n")[:error.line - 1]:
         marker = re.fullmatch(r'# (\d+) "(?P<file>(?:[^"\\]|\\.)*)"(?: \d+)*', text)
         if marker:
-            line, filename = int(marker[1]), marker["file"]
+            line, filename = int(marker[1]), re.sub(r"\\(.)", r"\1", marker["file"])
         else:
             line += 1
     return f"{filename}:{line}:{error.column}: {error.message}"
@@ -71,20 +70,25 @@ class CFamilyPipeline(BasePipeline):
     def preprocesses_path(self, path):
         return path.suffix in self.source_suffixes or path.suffix.lower() in self.source_suffixes
 
+    def select_preprocessor(self):
+        """The fixed compiler driver named by ``preprocessor`` (C overrides this with a search)."""
+        from orionparser.languages.c.preprocess import Preprocessor
+        return Preprocessor(self.preprocessor, "", (self.preprocessor,))
+
     def preprocess_file(self, path):
+        return self.preprocess_path(path)[0]
+
+    def preprocess_path(self, path, extra=()):
+        """Return (preprocessed text, {"name", "version"} of the preprocessor used)."""
         if not self.preprocesses_path(path):
             # Match the decoding of preprocessor stdout even if a detector
             # guesses Latin-1 from a mostly-ASCII translation unit.
             from orionparser.core.encoding import read_file
-            return self.preprocess(read_file(path, prefer_utf8=True))
-        command = [self.preprocessor, "-E", "-std=" + self.standard, "-pedantic-errors", "-x", self.dialect]
-        command.extend("-I" + str(directory) for directory in self.include_dirs)
-        command.extend("-D" + definition for definition in self.defines)
-        command.append(str(path.absolute()))
-        result = subprocess.run(command, capture_output=True)
-        if result.returncode:
-            raise ValueError(result.stderr.decode(errors="replace").strip())
-        return result.stdout.decode("utf-8")
+            return self.preprocess(read_file(path, prefer_utf8=True)), {"name": "none"}
+        tool = self.select_preprocessor()
+        text = tool.run(path, standard=self.standard, dialect=self.dialect,
+                        include_dirs=self.include_dirs, defines=self.defines, extra=extra)
+        return text, tool.info()
 
     def preprocess(self, source):
         return source
@@ -99,12 +103,13 @@ class CFamilyPipeline(BasePipeline):
 
     def analyze_file(self, path):
         tokens = []
+        stats = {}
         try:
-            source = self.preprocess_file(path)
+            source, stats["preprocessor"] = self.preprocess_path(path)
             tree = self._parse(source, tokens)
         except CParseError as error:
             message = source_diagnostic(source, path, error) if self.preprocesses_path(path) else str(error)
-            return ParseResult(file_path=str(path), success=False, errors=[message], tokens=tokens)
+            return ParseResult(file_path=str(path), success=False, errors=[message], tokens=tokens, stats=stats)
         except (ValueError, OSError) as error:
-            return ParseResult(file_path=str(path), success=False, errors=[str(error)], tokens=tokens)
-        return ParseResult(file_path=str(path), success=True, ast=tree, tokens=tokens)
+            return ParseResult(file_path=str(path), success=False, errors=[str(error)], tokens=tokens, stats=stats)
+        return ParseResult(file_path=str(path), success=True, ast=tree, tokens=tokens, stats=stats)

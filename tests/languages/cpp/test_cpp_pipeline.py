@@ -5,6 +5,8 @@ import sys
 
 import pytest
 
+from orionparser.languages.c.preprocess import select_cxx_preprocessor
+
 
 FIXTURES = Path(__file__).with_name("fixtures")
 
@@ -40,7 +42,8 @@ def test_template_arguments_and_function_body(tmp_path):
     path = FIXTURES / "Fold.cpp"
     unit = parsed(path)
     preprocessed = tmp_path / "Fold.ii"
-    preprocessed.write_bytes(subprocess.check_output(["g++", "-E", "-P", "-std=c++20", str(path)]))
+    tool = select_cxx_preprocessor()
+    preprocessed.write_bytes(subprocess.check_output([*tool.command, "-E", "-P", "-std=c++20", tool.to_host(path.absolute())]))
     assert parsed(preprocessed) == unit
     template, twice, _, total, run = unit["declarations"][0]["declarations"]
     assert [p["type"] for p in template["parameters"]] == ["TypeTemplateParameter", "NonTypeTemplateParameter"]
@@ -90,7 +93,7 @@ def test_cpp_header_search_and_source_location(tmp_path):
 ])
 def test_positioned_cpp_rejection(tmp_path, source, line):
     path = tmp_path / "bad.ii"
-    path.write_text(source)
+    path.write_text(source, encoding="utf-8", newline="\n")
     result = cli(path)
     assert result.returncode and json.loads(result.stdout) is None and f"line {line}, column " in result.stderr
 
@@ -329,7 +332,7 @@ def test_attribute_tokens_owners_and_spans(tmp_path):
     # A .ii input gives offsets in the exact text supplied to the parser.
     path = tmp_path / "attributes.ii"
     source = (FIXTURES / "Attributes.cpp").read_text()
-    path.write_text(source)
+    path.write_text(source, encoding="utf-8", newline="\n")
     nodes = parsed(path)["declarations"]
     spec = nodes[0]["attributes"][0]
     item = spec["items"][0]
@@ -582,7 +585,7 @@ def test_complete_class_body_lookup_and_positions(tmp_path):
 
     path = tmp_path / "complete.ii"
     source = (FIXTURES / "CompleteClass.cpp").read_text()
-    path.write_text(source)
+    path.write_text(source, encoding="utf-8", newline="\n")
     pipeline = get_pipeline(path)
     result = pipeline.analyze_file(path)
     assert result.success and result.tokens == pipeline.tokenize(source)
@@ -1234,7 +1237,7 @@ def test_numeric_user_defined_suffix_boundaries(tmp_path):
 
     path = tmp_path / "unicode.ii"
     source = r'constexpr long double operator""_\u03B1(long double x){return x;} auto β=0x1.8p1_α; auto γ=.5_\u03B1; auto after=β;'
-    path.write_text(source)
+    path.write_text(source, encoding="utf-8", newline="\n")
     op, beta, gamma, after = parsed(path)["declarations"]
     assert op["name"] == 'operator""_α' and beta["name"] == "β" and gamma["name"] == "γ"
     assert beta["initializer"]["userDefined"]["suffix"] == gamma["initializer"]["userDefined"]["suffix"] == "_α"

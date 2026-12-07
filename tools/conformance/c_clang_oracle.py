@@ -1,0 +1,264 @@
+"""Extract per-function ground truth (calls, branch counts) from Clang's AST.
+
+Usage:
+    python tools/conformance/c_clang_oracle.py file.i --main <origin file path> -o out.json
+
+The input is a preprocessed translation unit (.i).  Clang runs on it with
+``-Xclang -ast-dump=json``; the JSON is *streamed*: only one top-level
+declaration is held in memory at a time (a 250k-line SQLite amalgamation
+yields several GB of JSON).
+
+Presumed lines are NOT decoded from Clang's delta-compressed ``loc`` objects
+(the ``presumedLine``/``presumedFile`` omission rules are ambiguous).  Instead
+the line markers of the .i are parsed here, which gives an exact
+actual-line -> (presumed file, presumed line) map.  Only the *actual* line is
+taken from the JSON, whose delta rule (omitted == same as the previous loc) is
+unambiguous.  Where the JSON does carry ``presumedLine`` the two are
+cross-checked and mismatches are counted in ``stats.presumed_mismatch``.
+"""
+import argparse
+import array
+import json
+import os
+import posixpath
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+CLANG_FLAGS = ["--target=x86_64-linux-gnu", "-std=c17", "-x", "cpp-output",
+               "-fsyntax-only", "-w", "-Xclang", "-ast-dump=json"]
+COUNTED = {"IfStmt": "if", "SwitchStmt": "switch", "CaseStmt": "case",
+           "DefaultStmt": "default", "ForStmt": "for", "WhileStmt": "while",
+           "DoStmt": "do"}
+MARKER = re.compile(rb'^#\s*(?:line\s+)?(\d+)\s+"((?:[^"\\]|\\.)*)"')
+DIAG = re.compile(r"^(.+?):(\d+):(\d+): (fatal error|error): (.*)$")
+LINE_RE = re.compile(rb'^\s*"line": (\d+)')
+
+
+def norm_path(p):
+    """Normalize a path to the /mnt/c/... posix spelling used by line markers."""
+    p = p.replace("\\", "/")
+    m = re.match(r"^([A-Za-z]):/(.*)$", p)
+    if m:
+        p = "/mnt/" + m.group(1).lower() + "/" + m.group(2)
+    return posixpath.normpath(p)
+
+
+class LineMap:
+    """actual line (1-based) -> (presumed file, presumed line) from # markers."""
+
+    def __init__(self, path):
+        self.files = [""]
+        index = {"": 0}
+        file_of = array.array("i", [0])   # index 0 unused
+        line_of = array.array("i", [0])
+        cur_file, cur_line = 0, 0
+        self.first_marker = None
+        with open(path, "rb") as f:
+            for raw in f:
+                if raw.startswith(b"#"):
+                    m = MARKER.match(raw)
+                    if m:
+                        name = m.group(2).decode("utf-8", "replace")
+                        name = re.sub(r"\\(.)", r"\1", name)
+                        if name not in index:
+                            index[name] = len(self.files)
+                            self.files.append(name)
+                        cur_file, cur_line = index[name], int(m.group(1))
+                        if self.first_marker is None and not name.startswith("<"):
+                            self.first_marker = name
+                        # the marker line itself maps to the line it announces
+                        file_of.append(cur_file)
+                        line_of.append(cur_line - 1)
+                        continue
+                file_of.append(cur_file)
+                line_of.append(cur_line)
+                cur_line += 1
+        self.file_of, self.line_of = file_of, line_of
+
+    def presumed(self, actual):
+        if 0 < actual < len(self.file_of):
+            return self.files[self.file_of[actual]], self.line_of[actual]
+        return None, None
+
+
+def callee_name(call):
+    inner = call.get("inner")
+    if not inner:
+        return None
+    node = inner[0]
+    while isinstance(node, dict) and node.get("kind") in ("ParenExpr", "ImplicitCastExpr"):
+        sub = node.get("inner")
+        if not sub:
+            return None
+        node = sub[0]
+    if isinstance(node, dict) and node.get("kind") == "DeclRefExpr":
+        ref = node.get("referencedDecl") or {}
+        if ref.get("kind") == "FunctionDecl":
+            return ref.get("name")
+    return None
+
+
+def analyze_body(body):
+    """Preorder walk of a function body -> (calls, counts)."""
+    calls = []
+    counts = dict.fromkeys(COUNTED.values(), 0)
+    stack = [body]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        kind = node.get("kind")
+        if kind in COUNTED:
+            counts[COUNTED[kind]] += 1
+        elif kind == "CallExpr":
+            name = callee_name(node)
+            if name is not None:
+                calls.append(name)
+        inner = node.get("inner")
+        if inner:
+            stack.extend(reversed(inner))
+    return calls, counts
+
+
+def clang_version(clang="clang"):
+    out = subprocess.run([clang, "--version"], capture_output=True, text=True).stdout
+    m = re.search(r"clang version (\S+)", out)
+    return m.group(1) if m else "unknown"
+
+
+def stream_top_level(lines):
+    """Yield (text_of_top_level_decl, last_actual_line_seen_in_it) for the TU.
+
+    Clang pretty-prints with 2-space indentation, so the TU's ``inner`` items
+    start with a line that is exactly 4 spaces + '{' and end with 4 spaces + '}'
+    (optionally followed by a comma).
+    """
+    chunk = None
+    for raw in lines:
+        if chunk is None:
+            if raw == b"    {\n":
+                chunk = [raw]
+            continue
+        chunk.append(raw)
+        if raw == b"    }\n" or raw == b"    },\n":
+            yield chunk
+            chunk = None
+
+
+def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
+    t0 = time.time()
+    lmap = LineMap(i_path)
+    if main is None:
+        main = lmap.first_marker
+    main_n = norm_path(main) if main else None
+    errfile = tempfile.TemporaryFile()
+    proc = subprocess.Popen([clang, *CLANG_FLAGS, *extra_flags, i_path],
+                            stdout=subprocess.PIPE, stderr=errfile, bufsize=1 << 20)
+    try:
+        import psutil
+        ps = psutil.Process(proc.pid)
+    except Exception:  # pragma: no cover - psutil is optional
+        ps = None
+    peak_clang = 0
+    last_line = 0           # JSON delta state: last emitted "line"
+    functions = []
+    mismatch = 0
+    nchunks = 0
+    for chunk in stream_top_level(proc.stdout):
+        nchunks += 1
+        is_fn = False
+        for raw in chunk[:4]:
+            if raw == b'      "kind": "FunctionDecl",\n':
+                is_fn = True
+                break
+        text = None
+        if is_fn:
+            # parse only function definitions (those that contain a body)
+            text = b"".join(chunk)
+            if b'"kind": "CompoundStmt"' not in text:
+                text = None
+        start_line = last_line
+        # advance delta state through the chunk (last "line" emitted in it)
+        for raw in chunk:
+            if b'"line": ' in raw:
+                m = LINE_RE.match(raw)
+                if m:
+                    last_line = int(m.group(1))
+        if nchunks % 20000 == 0 and ps is not None:
+            try:
+                peak_clang = max(peak_clang, ps.memory_info().rss)
+            except Exception:
+                pass
+        if text is None:
+            continue
+        node = json.loads(text.rstrip().rstrip(b","))
+        del text
+        inner = node.get("inner") or []
+        body = next((c for c in inner if isinstance(c, dict) and c.get("kind") == "CompoundStmt"), None)
+        if body is None:
+            continue
+        # loc is the first location of the node; range.begin the second
+        loc = node.get("loc") or {}
+        line = loc.get("line", start_line)
+        rng = (node.get("range") or {}).get("begin") or {}
+        begin_line = rng.get("line", line)
+        pfile, pline = lmap.presumed(line)
+        if "presumedLine" in loc and loc["presumedLine"] != pline:
+            mismatch += 1
+        if pfile is None or norm_path(pfile) != main_n:
+            continue
+        _, bline = lmap.presumed(begin_line)
+        calls, counts = analyze_body(body)
+        functions.append({"name": node.get("name"), "line": pline, "line_begin": bline,
+                          "calls": calls, "counts": counts})
+    if ps is not None:
+        try:
+            peak_clang = max(peak_clang, ps.memory_info().rss)
+        except Exception:
+            pass
+    rc = proc.wait()
+    errfile.seek(0)
+    err = errfile.read().decode("utf-8", "replace")
+    errfile.close()
+    diags = []
+    for ln in err.splitlines():
+        m = DIAG.match(ln)
+        if m:
+            diags.append({"file": m.group(1), "line": int(m.group(2)),
+                          "col": int(m.group(3)), "message": m.group(5)})
+    accepted = not diags and rc == 0
+    result = {"clang_version": clang_version(clang), "file": main, "accepted": accepted,
+              "diagnostics": diags[:5], "n_errors": len(diags), "functions": functions,
+              "stats": {"seconds": round(time.time() - t0, 2), "top_level_decls": nchunks,
+                        "clang_rc": rc, "presumed_mismatch": mismatch,
+                        "clang_peak_rss_mb": round(peak_clang / 1e6, 1)}}
+    if not accepted and not diags:
+        result["diagnostics"] = [{"file": "", "line": 0, "col": 0,
+                                  "message": "clang exit code %d: %s" % (rc, err.strip()[:300])}]
+    return result
+
+
+def main_cli(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("input", help="preprocessed .i file")
+    ap.add_argument("--main", help="origin file path as spelled in the line markers "
+                                   "(default: first marker of the .i); C:\\ paths are mapped to /mnt/c/")
+    ap.add_argument("--clang", default="clang")
+    ap.add_argument("-o", "--output")
+    args = ap.parse_args(argv)
+    res = run(args.input, args.main, args.clang)
+    text = json.dumps(res, ensure_ascii=False, indent=1)
+    if args.output:
+        os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(text)
+    else:
+        print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main_cli())

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from check_c17 import FLAGS, ROOT, check_version
+from check_c17 import DEFAULT_CLANG, FLAGS, ROOT, check_version
 
 
 def objects(tree):
@@ -21,7 +21,7 @@ def objects(tree):
 
 
 def check_case(case, path, compiler):
-    path.write_text(case["source"] + "\n")
+    path.write_text(case["source"] + "\n", encoding="utf-8", newline="\n")
     result = subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"])
     (operand,) = (n["operand"] for n in objects(json.loads(result))
                   if n.get("type") == "UnaryExpression" and n["operator"] == "sizeof")
@@ -50,7 +50,7 @@ def check_case(case, path, compiler):
     for replacement, accepted in [("sizeof(T *)", is_type), ("sizeof T", not is_type)]:
         probe = case["source"].replace("sizeof(T)", replacement)
         result = subprocess.run([compiler, *FLAGS, "-x", "cpp-output", "-fsyntax-only", "-"],
-                                input=probe + "\n", text=True, capture_output=True)
+                                input=probe + "\n", text=True, encoding="utf-8", capture_output=True)
         if (result.returncode == 0) != accepted:
             raise ValueError(f"{case['case']}: unexpected reference result for {probe}: {result.stderr}")
     return True
@@ -58,10 +58,10 @@ def check_case(case, path, compiler):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--clang", default="clang-18")
+    cli.add_argument("--clang", default=DEFAULT_CLANG)
     compiler = cli.parse_args().clang
     check_version(compiler)
-    with (ROOT / "docs/conformance/c17-typedef-scopes.tsv").open() as stream:
+    with (ROOT / "docs/conformance/c17-typedef-scopes.tsv").open(encoding="utf-8") as stream:
         cases = list(csv.DictReader(stream, delimiter="\t"))
     with tempfile.TemporaryDirectory() as folder:
         for case in cases:

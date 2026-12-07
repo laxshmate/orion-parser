@@ -4697,6 +4697,10 @@ class CppPipeline(CFamilyPipeline):
     standard = "c++20"
     dialect = "c++"
 
+    def select_preprocessor(self):
+        from orionparser.languages.c.preprocess import select_cxx_preprocessor
+        return select_cxx_preprocessor()
+
     def tokenize(self, source):
         return [self.token_record(t) for t in CppSource(source).tokens()]
 

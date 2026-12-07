@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -20,6 +21,9 @@ ZLIB_SHA = "d9e270d46252734aa49770fbc544125391617956266f220bd63216c834f3a522"
 SOLO_SOURCES = ("adler32", "compress", "crc32", "deflate", "infback", "inffast",
                 "inflate", "inftrees", "trees", "uncompr", "zutil")
 FLAGS = ["-target", "x86_64-unknown-linux-gnu", "-std=c17", "-pedantic-errors"]
+# The pinned reference is Clang 18.1.8 (check_version enforces it); some installs,
+# e.g. LLVM for Windows, name that driver plain "clang".
+DEFAULT_CLANG = "clang-18" if shutil.which("clang-18") or not shutil.which("clang") else "clang"
 
 
 def c_type(node):
@@ -316,7 +320,7 @@ def compare_expression_pairs(compiler):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--clang", default="clang-18")
+    cli.add_argument("--clang", default=DEFAULT_CLANG)
     cli.add_argument("--zlib", type=Path, help="pinned zlib 1.3.1 source archive")
     cli.add_argument("--clang-tests", type=Path, help="directory of pinned LLVM Parser fixtures")
     cli.add_argument("--expressions", action="store_true", help="compare precedence and associativity of operator pairs")

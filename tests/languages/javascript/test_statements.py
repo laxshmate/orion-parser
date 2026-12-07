@@ -26,7 +26,7 @@ def test_cli_nested_statements(tmp_path, ext, goal):
 ])
 def test_invalid_source(tmp_path, source, location):
     path = tmp_path / "sample.js"
-    path.write_text(source, encoding="utf-8")
+    path.write_text(source, encoding="utf-8", newline="\n")
     result = get_pipeline(path).analyze_file(path)
     assert not result.success
     assert result.ast is None

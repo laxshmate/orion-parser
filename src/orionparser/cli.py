@@ -84,9 +84,130 @@ def cmd_tokens(args: argparse.Namespace) -> None:
                 print(f"{tok.get('type', '?'):20s} {tok.get('value', '')!r}")
 
 
+_C_SUFFIXES = (".c", ".i")
+
+
+def _c_summary(path: Path, args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    """call_tree / data_flow / symbols of one C file, read from its property graph (spec §9)."""
+    from orionparser.graph import model as M
+    from orionparser.graph.c_builder import build_c_graph
+    from orionparser.languages.c.source_map import analyze_c_unit
+
+    unit = analyze_c_unit(path, include_dirs=getattr(args, "include_dirs", ()), defines=getattr(args, "defines", ()),
+                          root=root)
+    g = build_c_graph(unit, root=root)
+    nodes = g.nodes
+    main = g.graph["main_file"]
+    main_file = next(n for n, d in nodes(data=True) if d["kind"] == M.FILE and d["file"] == main)
+    defined = sorted((d["index"], v) for _, v, d in g.out_edges(main_file, data=True)
+                     if d["layer"] == M.AST and d.get("definition") and nodes[v]["file"] == main)
+    owner: dict[str, str] = {}
+    calls: list[list[str]] = []
+    for _, func in defined:
+        name = nodes[func]["name"]
+        stack = [func]
+        while stack:   # preorder over the ast layer, children by their index
+            node = stack.pop()
+            owner[node] = name
+            children = []
+            for order, (_, child, data) in enumerate(g.out_edges(node, data=True)):
+                if data["layer"] == M.AST and child not in owner:
+                    children.append((data["index"], order, child))
+                elif data["layer"] == M.CALL_LAYER and nodes[node]["kind"] == M.CALL:
+                    pair = [name, nodes[child]["name"]]
+                    if pair not in calls:
+                        calls.append(pair)
+            stack.extend(child for _, _, child in sorted(children, reverse=True))
+
+    def var_key(var: str) -> str:
+        data = nodes[var]
+        return data["name"] if data["role"] == "global" else f"{data['scope']}.{data['name']}"
+
+    variables: dict[str, dict[str, Any]] = {}
+    for var, data in nodes(data=True):
+        if data["kind"] == M.VAR and data["role"] in ("global", "local", "param") and data["file"] == main \
+                and not data.get("implicit"):
+            entry = variables.setdefault(var_key(var), {"name": data["name"],
+                                                        "scope": data["scope"] if data["role"] != "global" else "<file>",
+                                                        "definitions": [], "usages": []})
+            if data["role"] == "param" or any(d["layer"] == M.AST and d["role"] == "init"
+                                              for _, _, d in g.out_edges(var, data=True)):
+                entry["definitions"].append(data["line"])
+    flows: list[list[str]] = []
+    for use, var, data in g.edges(data=True):
+        if data["layer"] != M.REF or nodes[var]["kind"] != M.VAR or nodes[var]["role"] not in ("global", "local", "param"):
+            continue
+        entry = variables.get(var_key(var))
+        if entry is None:
+            continue
+        line = nodes[use]["line"]
+        if data["access"] in ("write", "readwrite"):
+            entry["definitions"].append(line)
+        if data["access"] != "write":
+            entry["usages"].append(line)
+    for entry in variables.values():
+        entry["definitions"] = sorted(set(entry["definitions"]))
+        entry["usages"] = sorted(set(entry["usages"]))
+
+    def read_vars(root_node: str) -> list[str]:
+        found, stack = [], [root_node]
+        while stack:
+            node = stack.pop()
+            for _, child, data in g.out_edges(node, data=True):
+                if data["layer"] == M.AST:
+                    stack.append(child)
+                elif data["layer"] == M.REF and nodes[child]["kind"] == M.VAR and data["access"] != "write" \
+                        and nodes[child]["role"] in ("global", "local", "param"):
+                    found.append(var_key(child))
+        return found
+
+    for node, data in nodes(data=True):
+        target = source = None
+        if data["kind"] == M.OPE and data["type"] == "Assign" and node in owner:
+            parts = {d["role"]: v for _, v, d in g.out_edges(node, data=True) if d["layer"] == M.AST}
+            lhs = parts.get("lhs")
+            refs = [v for _, v, d in g.out_edges(lhs, data=True) if d["layer"] == M.REF] if lhs else []
+            if refs and nodes[refs[0]]["kind"] == M.VAR and nodes[refs[0]]["role"] in ("global", "local", "param"):
+                target, source = var_key(refs[0]), parts.get("rhs")
+        elif data["kind"] == M.VAR and node in owner and data["role"] == "local":
+            source = next((v for _, v, d in g.out_edges(node, data=True) if d["layer"] == M.AST and d["role"] == "init"),
+                          None)
+            target = var_key(node)
+        if target is not None and source is not None:
+            for name in read_vars(source):
+                flow = [name, target, owner.get(node, "<file>")]
+                if flow not in flows:
+                    flows.append(flow)
+
+    def symbol(name: str, kind: str, scope: str, line: int, doc: str | None = None) -> dict[str, Any]:
+        entry = {"name": name, "kind": kind, "scope": scope, "line": line}
+        if doc:
+            entry["docstring"] = doc
+        return entry
+
+    symbols = {"functions": [], "classes": [], "variables": [], "imports": []}
+    for node, data in nodes(data=True):
+        if data["file"] != main:
+            continue
+        if data["kind"] == M.FUNC and not data.get("builtin"):
+            symbols["functions"].append(symbol(data["name"], "function", "<file>", data["line"], data["doc"]))
+        elif data["kind"] == M.TYPE and data["category"] in ("struct", "union", "enum"):
+            symbols["classes"].append(symbol(data["name"] or "<anonymous>", data["category"], "<file>", data["line"]))
+        elif data["kind"] == M.VAR and data["role"] in ("global", "local", "param") and not data.get("implicit"):
+            symbols["variables"].append(symbol(data["name"], "variable" if data["role"] != "param" else "parameter",
+                                               "<file>" if data["role"] == "global" else data["scope"], data["line"]))
+    for _, target, data in g.out_edges(main_file, data=True):
+        if data["layer"] == M.INCLUDE:
+            symbols["imports"].append(symbol(nodes[target]["file"], "include", "<file>", data["line"]))
+    return {"functions": [nodes[f]["name"] for _, f in defined], "calls": calls,
+            "variables": variables, "flows": flows, "symbols": symbols}
+
+
 def cmd_analyze(args: argparse.Namespace) -> None:
     """Analyze file(s): call tree, data flow, symbols."""
     files = _collect_files(Path(args.path))
+    c_root = Path(args.path) if Path(args.path).is_dir() else Path(args.path).parent
+    c_failures = 0
     want_ct = args.call_tree or args.all or not (args.call_tree or args.data_flow or args.symbols)
     want_df = args.data_flow or args.all or not (args.call_tree or args.data_flow or args.symbols)
     want_sym = args.symbols or args.all or not (args.call_tree or args.data_flow or args.symbols)
@@ -99,6 +220,26 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     all_flows: list[Any] = []
 
     for f in files:
+        if f.suffix in _C_SUFFIXES:
+            try:
+                summary = _c_summary(f, args, c_root)
+            except (ValueError, OSError) as error:
+                c_failures += 1
+                print(f"[FAIL] {f}: {error}", file=sys.stderr)
+                continue
+            output = {"file": str(f)}
+            if want_ct:
+                output["call_tree"] = {"functions": summary["functions"], "calls": summary["calls"]}
+                all_functions = all_functions + summary["functions"]
+                all_calls = all_calls + summary["calls"]
+            if want_df:
+                output["data_flow"] = {"variables": summary["variables"], "flows": summary["flows"]}
+                all_variables.update(summary["variables"])
+                all_flows = all_flows + summary["flows"]
+            if want_sym:
+                output["symbols"] = summary["symbols"]
+            all_output.append(output)
+            continue
         pipeline = _pipeline(f, args)
         result = pipeline.analyze_file(f)
         if not result.ast:
@@ -157,6 +298,8 @@ def cmd_analyze(args: argparse.Namespace) -> None:
         print(f"Output written to {out}")
     else:
         print(text)
+    if c_failures:
+        raise SystemExit(1)
 
 
 def cmd_gui(args: argparse.Namespace) -> None:

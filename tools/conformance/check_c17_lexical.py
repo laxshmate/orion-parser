@@ -6,7 +6,7 @@ import re
 import string
 import subprocess
 
-from check_c17 import FLAGS, ROOT, check_version
+from check_c17 import DEFAULT_CLANG, FLAGS, ROOT, check_version
 from orionparser.languages.c.pipeline import CPipeline
 
 
@@ -55,16 +55,16 @@ def witnesses():
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--clang", default="clang-18")
+    cli.add_argument("--clang", default=DEFAULT_CLANG)
     compiler = cli.parse_args().clang
     check_version(compiler)
-    with (ROOT / "docs/conformance/c17.tsv").open() as stream:
+    with (ROOT / "docs/conformance/c17.tsv").open(encoding="utf-8") as stream:
         inventory = {(r["rule"], r["rhs_sha256"]): r["alternative"] for r in csv.DictReader(stream, delimiter="\t")}
     rows = list(witnesses())
     source = "\n".join(row[2] for row in rows) + "\n"
     tokens = CPipeline().tokenize(source)
     reference = subprocess.run([compiler, *FLAGS, "-x", "cpp-output", "-fsyntax-only", "-Xclang", "-dump-tokens", "-"],
-                               input=source, text=True, capture_output=True, check=True)
+                               input=source, text=True, encoding="utf-8", capture_output=True, check=True)
     clang_tokens = re.findall(r"^(\w+) '([^'\n]*)'\s+.*?Loc=<<stdin>:(\d+):1>", reference.stderr, re.M)
     clang_tokens = [token for token in clang_tokens if token[0] != "eof"]
     seen = set()

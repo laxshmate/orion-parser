@@ -117,6 +117,20 @@ class DeclarationRules:
         p[0] = {"type": "StructSpecifier" if p[1] == "struct" else "UnionSpecifier",
                 "tag": p[2] if tagged else None, "members": p[len(p)-2] if len(p) > 3 else None}
 
+    def p_gnu_empty_aggregate(self, p):
+        """aggregate : aggregate_keyword '{' '}'
+                     | aggregate_keyword TAG_NAME '{' '}'"""
+        p.set_lexpos(0, p.lexpos(1))
+        self.require_gnu(p.lexpos(len(p) - 2), "empty struct or union")
+        tagged = p.slice[2].type == "TAG_NAME"
+        p[0] = {"type": "StructSpecifier" if p[1] == "struct" else "UnionSpecifier",
+                "tag": p[2] if tagged else None, "members": []}
+
+    def p_gnu_empty_initializer(self, p):
+        "initializer : '{' '}'"
+        self.require_gnu(p.lexpos(1), "empty initializer")
+        p[0] = {"type": "InitializerList", "elements": []}
+
     def p_members(self, p):
         """members : member_declaration
                    | members member_declaration"""
@@ -443,6 +457,11 @@ class DeclarationRules:
         """designator : '[' conditional ']'
                       | '.' MEMBER_NAME"""
         p[0] = {"type": "IndexDesignator", "index": p[2]} if len(p) == 4 else {"type": "FieldDesignator", "name": p[2]}
+
+    def p_gnu_range_designator(self, p):
+        "designator : '[' conditional ELLIPSIS conditional ']'"
+        self.require_gnu(p.lexpos(3), "range designator")
+        p[0] = {"type": "IndexDesignator", "index": p[2], "last": p[4]}
 
     def p_initializer(self, p):
         """initializer : assignment

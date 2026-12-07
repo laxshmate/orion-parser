@@ -1,0 +1,1773 @@
+"""C AST → property graph (docs/specs/c-property-graph-spec.md §5, §6).
+
+``build_c_graph(unit)`` turns one translation unit (a :class:`CUnit` from
+``orionparser.languages.c.source_map.analyze_c_unit``) into a
+``networkx.MultiDiGraph`` with the layers ast / ref / type / cfg / dfg / call / include.
+
+Construction keeps nodes and edges in plain lists (indices) and creates the
+networkx graph once at the end, after the IDs (§5) are known: a function
+declared in a header and defined in the ``.c`` is named after its definition.
+
+Per function the work is done in two passes over its body: the first creates
+the nodes (expressions: one operator = one node) and resolves names; the second
+walks the same statements again to lay the cfg edges, then reaching
+definitions are solved on that cfg (dfg).
+"""
+from __future__ import annotations
+
+from bisect import bisect_right
+from collections import defaultdict
+import re
+
+import networkx as nx
+
+from . import model as M
+
+_STORAGE = {"typedef", "extern", "static", "auto", "register", "_Thread_local"}
+_FUNCSPEC = {"inline", "_Noreturn"}
+_QUALS = {"const", "volatile", "restrict", "_Atomic"}
+_IMPLICIT_LOCALS = {"__func__", "__FUNCTION__", "__PRETTY_FUNCTION__"}
+# Clang builtins whose "call" is not a CallExpr (AtomicExpr, ChooseExpr, SourceLocExpr, ...).
+_NOT_CALL = re.compile(
+    r"__(?:atomic|c11_atomic|opencl_atomic|hip_atomic|scoped_atomic)_"
+    r"(?!(?:thread_fence|signal_fence|is_lock_free|always_lock_free|test_and_set|clear)$)\w+"
+    r"|__builtin_(?:choose_expr|shufflevector|convertvector|types_compatible_p|FILE|LINE|FUNCTION|COLUMN"
+    r"|astype|bit_cast)")
+_BUILTIN = re.compile(r"__builtin_\w+|__sync_\w+|__atomic_\w+|__c11_atomic_\w+")
+_NEWLINE = re.compile(r"\r\n|[\r\n]")
+_MARKER_LINE = re.compile(r'^[ \t]*#[ \t]*\d+[ \t]+".*$', re.M)
+_SPACE = re.compile(r"\s+")
+TEXT_LIMIT = 120
+
+PTR, ARR, FUN = "ptr", "array", "func"
+_STRUCTS = ("struct", "union")
+
+
+class _Fn:
+    """State of the function definition being built."""
+
+    def __init__(self, node, name, file):
+        self.node, self.name, self.file = node, name, file
+        self.labels = {}
+        self.gotos = []
+        self.label_refs = []    # (Use node, label) of GNU `&&label`
+        self.computed = []      # GNU `goto *expr` Jump nodes
+        self.complexity = 1
+        self.stmt_map = {}      # id(ast statement / for-clause) -> node, list of nodes, or None
+        self.gnu = {}           # cfg node -> [GNUStatementExpression ast]
+        self.uses = {}          # cfg node -> [(Use node, Var node)]
+        self.locals = set()
+        self.var_init = set()   # local Var nodes with an initializer
+        self.params = []
+        self.entry = self.exit = None
+        self.implicit = {}
+
+
+class CGraphBuilder:
+    def __init__(self, unit, root=None):
+        self.unit = unit
+        self.root = root if root is not None else unit.root
+        self.source = unit.source
+        self.positions = unit.positions
+        self.starts = unit._line_starts
+        self.line_map = unit._line_map
+        self.nodes = []
+        self.idspec = []
+        self.edges = []
+        self.ctype = {}
+        self.flow = {}
+        self.typedef_ct = {}
+        self.fields = defaultdict(list)
+        self.scopes = [{}]
+        self.tags = [{}]
+        self.linkage = {}
+        self.fn = None
+        self.owner = None
+        self.ctx = []
+        self.direct_calls = []
+        self.fptr_calls = []
+        self.assigns = []
+        self.arg_binds = []
+        self.def_params = {}
+        self.unresolved = {}
+        self.builtins = {}
+        self._variants = {}
+        self.main = next((key for key in unit.files if not key.startswith("<")), str(unit.path))
+        self.here = (self.main, 1, 0, 1, False, [], [], "")
+        self.file_nodes = {}
+        self.depth = 0
+        self.fallbacks = 0      # nodes whose AST dict had no position (they take the previous location)
+
+    # -- locations ------------------------------------------------------------
+    def text(self, start, end):
+        cut = min(end, start + 4 * TEXT_LIMIT)
+        while True:
+            raw = self.source[start:cut]
+            if "#" in raw:
+                raw = _MARKER_LINE.sub(" ", raw)
+            text = _SPACE.sub(" ", raw).strip()
+            if len(text) > TEXT_LIMIT or cut >= end:
+                break
+            cut = min(end, cut + 8 * TEXT_LIMIT)
+        if len(text) > TEXT_LIMIT or cut < end:
+            return text[:TEXT_LIMIT - 1] + "…"
+        return text
+
+    def raw(self, node):
+        span = self.positions.get(id(node))
+        if span is None:
+            return ""
+        return self.text(*span)
+
+    def variants(self, file, line):
+        key = (file, line)
+        found = self._variants.get(key)
+        if found is None:
+            found = self._variants[key] = self.unit.variants_at(file, line)
+        return found
+
+    def loc(self, node):
+        span = self.positions.get(id(node))
+        if span is None:
+            return None
+        start, end = span
+        first = bisect_right(self.starts, start) - 1
+        mapped = self.line_map[first]
+        if mapped is None:
+            return None
+        file, line, system = mapped
+        last = bisect_right(self.starts, max(start, end - 1)) - 1
+        tail = self.line_map[last]
+        end_line = tail[1] if tail is not None and tail[0] == file else line
+        col, macros = self.unit._column(first, start, file, line)
+        loc = (file, line, col, end_line, system, macros, self.variants(file, line), self.text(start, end))
+        self.here = loc
+        return loc
+
+    def placed(self, node):
+        loc = self.loc(node)
+        if loc is None:
+            self.fallbacks += 1
+            loc = self.here
+        return loc
+
+    # -- nodes and edges ------------------------------------------------------
+    def add(self, kind, src, idspec, loc=None, **attrs):
+        if loc is None:
+            loc = self.loc(src) if src is not None else None
+            if loc is None:
+                self.fallbacks += 1
+                loc = self.here
+        file, line, col, end_line, system, macros, variants, text = loc
+        data = {"kind": kind, "file": file, "line": line, "col": col, "end_line": end_line, "text": text,
+                "variants": variants, "from_macro": macros, "in_system_header": system}
+        data.update(attrs)
+        self.nodes.append(data)
+        self.idspec.append(idspec)
+        return len(self.nodes) - 1
+
+    def num(self):
+        return ("n",) + self.owner
+
+    def edge(self, u, v, layer, **attrs):
+        attrs["layer"] = layer
+        self.edges.append((u, v, attrs))
+
+    def ast(self, u, v, role, index):
+        self.edges.append((u, v, {"layer": M.AST, "role": role, "index": index}))
+
+    # -- scopes ---------------------------------------------------------------
+    def push(self):
+        self.scopes.append({})
+        self.tags.append({})
+
+    def pop(self):
+        self.scopes.pop()
+        self.tags.pop()
+
+    def lookup(self, name):
+        for scope in reversed(self.scopes):
+            found = scope.get(name)
+            if found is not None:
+                return found
+        return None
+
+    def lookup_tag(self, name):
+        for scope in reversed(self.tags):
+            found = scope.get(name)
+            if found is not None:
+                return found
+        return None
+
+    def at_file_scope(self):
+        return len(self.scopes) == 1
+
+    # -- types ----------------------------------------------------------------
+    def resolve(self, ct):
+        seen = 0
+        while ct is not None and isinstance(ct[0], int) and ct[0] in self.typedef_ct and seen < 64:
+            base = self.typedef_ct[ct[0]]
+            ct = (base[0], ct[1] + base[1])
+            seen += 1
+        return ct
+
+    def deref(self, ct):
+        ct = self.resolve(ct)
+        if ct is not None and ct[1] and ct[1][0] in (PTR, ARR):
+            return (ct[0], ct[1][1:])
+        return None
+
+    def returned(self, ct):
+        ct = self.resolve(ct)
+        if ct is None:
+            return None
+        derivs = ct[1]
+        if derivs[:1] == (PTR,):
+            derivs = derivs[1:]
+        if derivs[:1] == (FUN,):
+            return (ct[0], derivs[1:])
+        return None
+
+    def struct_of(self, ct):
+        ct = self.resolve(ct)
+        if ct is not None and not ct[1] and isinstance(ct[0], int) \
+                and self.nodes[ct[0]].get("category") in _STRUCTS:
+            return ct[0]
+        return None
+
+    def find_field(self, struct, name, depth=0):
+        for field_name, node in self.fields.get(struct, ()):
+            if field_name == name:
+                return node
+            if field_name is None and depth < 16:
+                inner = self.struct_of(self.ctype.get(node))
+                if inner is not None:
+                    found = self.find_field(inner, name, depth + 1)
+                    if found is not None:
+                        return found
+        return None
+
+    @staticmethod
+    def chain(declarator):
+        """(name, [declarator nodes from the name outward])."""
+        nodes = []
+        while declarator is not None and declarator["type"] != "Identifier":
+            nodes.append(declarator)
+            declarator = declarator.get("declarator")
+        nodes.reverse()
+        return (declarator["name"] if declarator is not None else None), nodes
+
+    @staticmethod
+    def derivs(chain):
+        return tuple(PTR if d["type"] == "PointerDeclarator" else ARR if d["type"] == "ArrayDeclarator" else FUN
+                     for d in chain)
+
+    def spec_words(self, specs):
+        words = []
+        for spec in specs:
+            if isinstance(spec, str):
+                if spec not in _STORAGE and spec not in _FUNCSPEC:
+                    words.append(spec)
+                continue
+            kind = spec["type"]
+            if kind == "TypedefName":
+                words.append(spec["name"])
+            elif kind in ("StructSpecifier", "UnionSpecifier", "EnumSpecifier"):
+                keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[kind]
+                words.append(f"{keyword} {spec['tag'] or '<anonymous>'}")
+            elif kind == "AtomicType":
+                words.append(f"_Atomic({self.type_text(spec['target'])})")
+            elif kind == "GNUTypeof":
+                words.append(self.raw(spec) or "typeof(…)")
+        return " ".join(words)
+
+    def type_text(self, type_name):
+        _, chain = self.chain(type_name["declarator"])
+        return self.render(self.spec_words(type_name["specifiers"]), chain)
+
+    def render(self, base, chain):
+        text = ""
+        for node in chain:
+            kind = node["type"]
+            if kind == "PointerDeclarator":
+                quals = " ".join(node.get("qualifiers") or ())
+                text = "*" + quals + (" " if quals and text else "") + text
+            else:
+                if text.startswith("*"):
+                    text = f"({text})"
+                if kind == "ArrayDeclarator":
+                    size = node.get("size")
+                    text += f"[{self.raw(size) if size is not None else ''}]"
+                else:
+                    text += "(" + ", ".join(self.param_text(p) for p in node["parameters"]) + ")"
+        return base + (" " + text if text else "")
+
+    def param_text(self, param):
+        kind = param["type"]
+        if kind == "Ellipsis":
+            return "..."
+        if kind == "Identifier":
+            return param["name"]
+        _, chain = self.chain(param["declarator"])
+        return self.render(self.spec_words(param["specifiers"]), chain)
+
+    def specs(self, specs, standalone=False):
+        """Storage, qualifiers, function specifiers, base ctype and the Type nodes defined here."""
+        storage, quals, funcspecs, created = [], [], [], []
+        base = None
+        for spec in specs:
+            if isinstance(spec, str):
+                if spec in _STORAGE:
+                    storage.append(spec)
+                elif spec in _FUNCSPEC:
+                    funcspecs.append(spec)
+                elif spec in _QUALS:
+                    quals.append(spec)
+                continue
+            kind = spec["type"]
+            if kind == "TypedefName":
+                found = self.lookup(spec["name"])
+                base = (found, ()) if found is not None and self.nodes[found]["kind"] == M.TYPE else (spec["name"], ())
+            elif kind in ("StructSpecifier", "UnionSpecifier", "EnumSpecifier"):
+                node, defined = self.tag(spec, standalone)
+                base = (node, ())
+                if defined:
+                    created.append(node)
+            elif kind == "AtomicType":
+                base = self.type_name(spec["target"])
+            elif kind == "GNUTypeof":
+                base = None
+        words = self.spec_words(specs)
+        if base is None:
+            plain = " ".join(w for w in words.split() if w not in _QUALS)
+            base = (plain or "int", ())
+        return {"storage": storage, "quals": quals, "funcspecs": funcspecs, "base": base, "words": words,
+                "created": created}
+
+    def type_name(self, type_name):
+        info = self.specs(type_name["specifiers"])
+        _, chain = self.chain(type_name["declarator"])
+        base = info["base"]
+        return (base[0], self.derivs(chain) + base[1])
+
+    def type_target(self, ct):
+        """The named Type a ctype refers to, and the relation of the first derivation."""
+        if ct is None or not isinstance(ct[0], int):
+            return None, None
+        derivs = ct[1]
+        relation = M.OF if not derivs else M.POINTER_TO if derivs[0] in (PTR, FUN) else M.ARRAY_OF
+        return ct[0], relation
+
+    def type_edge(self, node, ct, relation=None):
+        target, rel = self.type_target(ct)
+        if target is not None:
+            self.edge(node, target, M.TYPE_LAYER, relation=relation or rel)
+
+    def tag_idspec(self, keyword, tag, loc):
+        if self.fn is not None:
+            return self.num()
+        name = f"{keyword} {tag}" if tag else f"{keyword}@{loc[1] if loc else 0}"
+        return ("s", loc[0] if loc else self.main, name)
+
+    def tag(self, spec, standalone=False):
+        keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[spec["type"]]
+        tag = spec["tag"]
+        body = spec.get("members") if keyword != "enum" else spec.get("enumerators")
+        if body is None:
+            if tag:
+                found = self.tags[-1].get(tag) if standalone else self.lookup_tag(tag)
+                if found is not None:
+                    return found, False
+            node = self.new_type(spec, keyword, tag, complete=False)
+            return node, False
+        node = self.tags[-1].get(tag) if tag else None
+        if node is not None and not self.nodes[node]["is_complete"]:
+            loc = self.loc(spec)
+            if loc is not None:
+                self.relocate(node, loc)
+            self.nodes[node]["is_complete"] = True
+        else:
+            node = self.new_type(spec, keyword, tag, complete=True)
+        if keyword == "enum":
+            self.enumerators(node, spec)
+        else:
+            self.members(node, spec, keyword, tag)
+        return node, True
+
+    def new_type(self, spec, keyword, tag, complete):
+        loc = self.placed(spec)
+        node = self.add(M.TYPE, None, self.tag_idspec(keyword, tag, loc), loc=loc, name=tag or "",
+                        category=keyword, is_complete=complete, anonymous=not tag)
+        if tag:
+            self.tags[-1][tag] = node
+        return node
+
+    def relocate(self, node, loc):
+        data = self.nodes[node]
+        (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"], data["from_macro"],
+         data["variants"], data["text"]) = loc
+        spec = self.idspec[node]
+        if spec[0] == "s":
+            self.idspec[node] = ("s", loc[0], spec[2])
+
+    def type_label(self, node):
+        data = self.nodes[node]
+        if data["name"]:
+            return f"{data['category']} {data['name']}"
+        return f"{data['category']}@{data['line']}"
+
+    def members(self, node, spec, keyword, tag):
+        label = self.type_label(node)
+        index = 0
+        for member in spec["members"]:
+            if member["type"] != "MemberDeclaration":
+                continue
+            info = self.specs(member["specifiers"])
+            for nested in info["created"]:
+                self.ast(node, nested, "member", index)
+                index += 1
+            if not member["members"]:
+                for nested in info["created"]:
+                    if self.nodes[nested]["anonymous"] and self.nodes[nested]["category"] in _STRUCTS:
+                        self.fields[node].append((None, self.field_holder(node, nested, member, label)))
+                continue
+            for field in member["members"]:
+                if field["declarator"] is None:
+                    continue
+                name, chain = self.chain(field["declarator"])
+                ct = (info["base"][0], self.derivs(chain) + info["base"][1])
+                width = field.get("width")
+                bit_width = None
+                if width is not None:
+                    bit_width = self.constant(width)
+                    if bit_width is None:
+                        bit_width = self.raw(width)
+                idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.{name}")
+                var = self.add(M.VAR, field, idspec, name=name, type=self.render(info["words"], chain),
+                               role="field", storage="", qualifiers=info["quals"],
+                               pointer_depth=self.derivs(chain).count(PTR), array_dims=self.dims(chain),
+                               bit_width=bit_width, scope=label)
+                self.ctype[var] = ct
+                self.ast(node, var, "member", index)
+                index += 1
+                self.edge(node, var, M.TYPE_LAYER, relation=M.MEMBER)
+                self.type_edge(var, ct)
+                self.fields[node].append((name, var))
+
+    def field_holder(self, owner, nested, member, label):
+        """An anonymous struct/union member: a nameless field Var typed by the nested Type."""
+        idspec = self.num() if self.fn is not None else ("s", self.nodes[owner]["file"],
+                                                         f"{label}.{self.type_label(nested)}")
+        var = self.add(M.VAR, member, idspec, name="", type=self.type_label(nested), role="field", storage="",
+                       qualifiers=[], pointer_depth=0, array_dims=[], bit_width=None, scope=label, anonymous=True)
+        self.ctype[var] = (nested, ())
+        self.edge(owner, var, M.TYPE_LAYER, relation=M.MEMBER)
+        self.edge(var, nested, M.TYPE_LAYER, relation=M.OF)
+        return var
+
+    def enumerators(self, node, spec):
+        value = 0
+        for index, item in enumerate(spec["enumerators"]):
+            name = item["name"]
+            idspec = self.num() if self.fn is not None else ("s", (self.placed(item))[0], name)
+            if item["value"] is not None:
+                found = self.constant(item["value"])
+                value = found if isinstance(found, int) else None
+            var = self.add(M.VAR, item, idspec, name=name, type=self.type_label(node), role="enumerator",
+                           storage="", qualifiers=[], pointer_depth=0, array_dims=[], bit_width=None,
+                           scope=self.fn.name if self.fn is not None else "file")
+            if value is not None:
+                self.nodes[var]["value"] = value
+            self.ctype[var] = ("int", ())
+            self.ast(node, var, "member", index)
+            self.edge(node, var, M.TYPE_LAYER, relation=M.MEMBER)
+            if item["value"] is not None:
+                saved = self.owner
+                if self.fn is None:
+                    self.owner = (self.nodes[var]["file"], name)
+                self.ast(var, self.expr(item["value"]), "value", 0)
+                self.owner = saved
+            self.scopes[-1][name] = var
+            value = value + 1 if isinstance(value, int) else None
+
+    def constant(self, node):
+        """Integer value of a constant expression made of literals and enumerators, else None."""
+        kind = node["type"]
+        if kind == "NumericLiteral":
+            value = _number(node["raw"])
+            return value if isinstance(value, int) else None
+        if kind == "CharacterLiteral":
+            return _character(node["raw"])
+        if kind == "Identifier":
+            found = self.lookup(node["name"])
+            return self.nodes[found].get("value") if found is not None and self.nodes[found].get(
+                "role") == "enumerator" else None
+        if kind == "UnaryExpression" and node["operator"] in ("-", "+", "~", "!"):
+            inner = self.constant(node["operand"])
+            if inner is None:
+                return None
+            return {"-": -inner, "+": inner, "~": ~inner, "!": int(not inner)}[node["operator"]]
+        if kind == "BinaryExpression":
+            left, right = self.constant(node["left"]), self.constant(node["right"])
+            if left is None or right is None:
+                return None
+            op = node["operator"]
+            try:
+                return {"+": lambda: left + right, "-": lambda: left - right, "*": lambda: left * right,
+                        "<<": lambda: left << right, ">>": lambda: left >> right, "|": lambda: left | right,
+                        "&": lambda: left & right, "^": lambda: left ^ right,
+                        "/": lambda: int(left / right), "%": lambda: left - int(left / right) * right,
+                        }.get(op, lambda: None)()
+            except (ZeroDivisionError, ValueError, OverflowError):
+                return None
+        return None
+
+    def dims(self, chain):
+        return [self.raw(d["size"]) if d.get("size") is not None else "" for d in chain
+                if d["type"] == "ArrayDeclarator"]
+
+    # -- declarations ---------------------------------------------------------
+    def declaration(self, decl):
+        """Nodes declared by one Declaration, in order (Types it defines, then each declarator)."""
+        standalone = not decl["declarators"]
+        info = self.specs(decl["specifiers"], standalone)
+        out = list(info["created"])
+        if standalone:
+            for spec in decl["specifiers"]:
+                if isinstance(spec, dict) and spec["type"] in ("StructSpecifier", "UnionSpecifier") \
+                        and spec["members"] is None and spec["tag"]:
+                    out.append(self.tags[-1][spec["tag"]])
+        for item in decl["declarators"]:
+            name, chain = self.chain(item["declarator"])
+            derivs = self.derivs(chain)
+            if "typedef" in info["storage"]:
+                out.append(self.typedef(name, info, chain, item))
+            elif derivs[:1] == (FUN,):
+                out.append(self.declare_func(name, info, chain, decl, item))
+            else:
+                out.append(self.declare_var(name, info, chain, item))
+        return out
+
+    def typedef(self, name, info, chain, item):
+        loc = self.placed(item)
+        idspec = self.num() if self.fn is not None else ("s", loc[0], name)
+        node = self.add(M.TYPE, None, idspec, loc=loc, name=name, category="typedef", is_complete=True,
+                        anonymous=False, type=self.render(info["words"], chain))
+        base = info["base"]
+        self.typedef_ct[node] = (base[0], self.derivs(chain) + base[1])
+        target, _ = self.type_target(base)
+        if target is not None:
+            self.edge(node, target, M.TYPE_LAYER, relation=M.ALIAS, pointer_depth=self.derivs(chain).count(PTR))
+        self.scopes[-1][name] = node
+        return node
+
+    def declare_func(self, name, info, chain, decl, item):
+        node = self.linkage.get(name)
+        if node is None or self.nodes[node]["kind"] != M.FUNC:
+            loc = self.placed(decl)
+            base = info["base"]
+            ct = (base[0], self.derivs(chain) + base[1])
+            ret = self.render(info["words"], chain[1:])
+            function = chain[0]
+            node = self.add(M.FUNC, None, ("e",), loc=loc, name=name, ret_type=ret,
+                            storage="static" if "static" in info["storage"] else
+                            "extern" if "extern" in info["storage"] else "",
+                            is_definition=False, variadic=any(p["type"] == "Ellipsis" for p in function["parameters"]),
+                            inline="inline" in info["funcspecs"], doc="", complexity=None,
+                            type=self.render(info["words"], chain))
+            self.ctype[node] = ct
+            self.type_edge(node, (base[0], self.derivs(chain[1:]) + base[1]), relation=M.RETURNS)
+            self.linkage[name] = node
+        else:
+            data = self.nodes[node]
+            if "static" in info["storage"]:
+                data["storage"] = "static"
+            if "inline" in info["funcspecs"]:
+                data["inline"] = True
+        self.scopes[-1][name] = node
+        return node
+
+    def declare_var(self, name, info, chain, item):
+        base = info["base"]
+        derivs = self.derivs(chain)
+        ct = (base[0], derivs + base[1])
+        storage = next((s for s in info["storage"] if s in ("static", "extern", "register", "auto", "_Thread_local")), "")
+        init = item["initializer"]
+        attrs = dict(name=name, type=self.render(info["words"], chain), storage=storage, qualifiers=info["quals"],
+                     pointer_depth=derivs.count(PTR), array_dims=self.dims(chain), bit_width=None)
+        local = self.fn is not None and "extern" not in info["storage"]
+        if not local:
+            if self.fn is None:
+                node = self.scopes[0].get(name)
+            else:
+                node = self.linkage.get(name)
+            if node is not None and self.nodes[node]["kind"] == M.VAR and self.nodes[node]["role"] == "global":
+                data = self.nodes[node]
+                definition = init is not None or "extern" not in info["storage"]
+                if definition and not data["is_definition"]:
+                    loc = self.loc(item)
+                    if loc is not None:
+                        (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"],
+                         data["from_macro"], data["variants"], data["text"]) = loc
+                    data["is_definition"] = True
+                    data["type"] = attrs["type"]
+                    data["array_dims"] = attrs["array_dims"]
+                    self.ctype[node] = ct
+            else:
+                node = self.add(M.VAR, item, ("e",), role="global", scope="file",
+                                is_definition=init is not None or "extern" not in info["storage"], **attrs)
+                self.ctype[node] = ct
+                self.type_edge(node, ct)
+                self.linkage[name] = node
+            self.scopes[-1][name] = node
+            if init is not None or any(d["type"] == "ArrayDeclarator" and d.get("size") is not None for d in chain):
+                saved = self.owner
+                if self.fn is None:
+                    self.owner = (self.nodes[node]["file"], name)
+                self.var_children(node, chain, init, ct)
+                self.owner = saved
+            return node
+        node = self.add(M.VAR, item, self.num(), role="local", scope=self.fn.name, **attrs)
+        self.ctype[node] = ct
+        self.type_edge(node, ct)
+        self.fn.locals.add(node)
+        self.scopes[-1][name] = node   # in scope from its own initializer on
+        if init is not None:
+            self.fn.var_init.add(node)
+        self.push_ctx()
+        self.var_children(node, chain, init, ct)
+        self.pop_ctx(node)
+        return node
+
+    def var_children(self, node, chain, init, ct):
+        index = 0
+        for d in chain:
+            if d["type"] == "ArrayDeclarator" and d.get("size") is not None:
+                self.ast(node, self.expr(d["size"]), "size", index)
+                index += 1
+        if init is not None:
+            self.ast(node, self.initializer(init, ct, [node]), "init", index)
+
+    # -- statement contexts (uses per cfg node) ------------------------------
+    def push_ctx(self):
+        self.ctx.append(([], []))
+
+    def pop_ctx(self, node):
+        uses, gnu = self.ctx.pop()
+        if uses:
+            self.fn.uses[node] = uses
+        if gnu:
+            self.fn.gnu[node] = gnu
+
+    def stmt_expr(self, expression):
+        self.push_ctx()
+        root = self.expr(expression)
+        self.pop_ctx(root)
+        return root
+
+    # -- expressions ----------------------------------------------------------
+    def expr(self, e, access="read", partial=False):
+        kind = e["type"]
+        method = getattr(self, "e_" + kind, None)
+        if method is None:
+            raise ValueError(f"unknown expression node {kind}")
+        return method(e, access, partial)
+
+    def e_Identifier(self, e, access, partial):
+        name = e["name"]
+        target = self.lookup(name)
+        if target is None and name in _IMPLICIT_LOCALS and self.fn is not None:
+            target = self.implicit_local(name, e)
+        attrs = {"partial": True} if partial else {}
+        node = self.add(M.USE, e, self.num(), name=name, access=access, **attrs)
+        if target is None:
+            target = self.unresolved_named(M.WHAT_SYMBOL, name, e, M.REASON_UNDECLARED)
+        else:
+            data = self.nodes[target]
+            if data["kind"] == M.VAR:
+                self.flow[node] = {("v", target)}
+                ct = self.ctype.get(target)
+                if ct is not None:
+                    self.ctype[node] = ct
+                if access == "addr":
+                    data["address_taken"] = True
+                if self.fn is not None and target in self.fn.locals and self.ctx:
+                    self.ctx[-1][0].append((node, target))
+            elif data["kind"] == M.FUNC:
+                self.flow[node] = {("f", target)}
+                self.ctype[node] = self.ctype.get(target)
+        self.edge(node, target, M.REF, access=access)
+        return node
+
+    def implicit_local(self, name, e):
+        found = self.fn.implicit.get(name)
+        if found is None:
+            found = self.add(M.VAR, e, self.num(), name=name, type="const char []", role="local", storage="static",
+                             qualifiers=["const"], pointer_depth=0, array_dims=[""], bit_width=None,
+                             scope=self.fn.name, implicit=True)
+            self.ast(self.fn.node, found, "decl", -1)
+            self.fn.implicit[name] = found
+        return found
+
+    def unresolved_named(self, what, name, src, reason):
+        key = (what, name)
+        found = self.unresolved.get(key)
+        if found is None:
+            found = self.add(M.UNRESOLVED, src, ("s", self.main, f"?{what}:{name}"), name=name, what=what,
+                             reason=reason)
+            self.unresolved[key] = found
+        return found
+
+    def e_GNULabelAddress(self, e, access, partial):
+        node = self.ope(e, "Unary", "&&", True)
+        use = self.add(M.USE, e, self.num(), name=e["label"], access="addr")
+        self.nodes[use]["text"] = e["label"]
+        self.ast(node, use, "operand", 0)
+        if self.fn is not None:
+            self.fn.label_refs.append((use, e["label"]))
+        self.ctype[node] = ("void", (PTR,))
+        return node
+
+    def e_NumericLiteral(self, e, access, partial):
+        value = _number(e["raw"])
+        attrs = {"value": value} if value is not None else {}
+        node = self.add(M.NUM, e, self.num(), raw=e["raw"], **attrs)
+        return node
+
+    def e_CharacterLiteral(self, e, access, partial):
+        value = _character(e["raw"])
+        attrs = {"value": value} if value is not None else {}
+        return self.add(M.NUM, e, self.num(), raw=e["raw"], **attrs)
+
+    def e_StringLiteral(self, e, access, partial):
+        node = self.add(M.STR, e, self.num(), raw=" ".join(e["parts"]))
+        self.ctype[node] = ("char", (ARR,))
+        return node
+
+    def ope(self, e, kind, name, prefix=False):
+        return self.add(M.OPE, e, self.num(), type=kind, name=name, prefix=prefix)
+
+    def e_BinaryExpression(self, e, access, partial):
+        op = e["operator"]
+        node = self.ope(e, "Binary", op)
+        if op in ("&&", "||") and self.fn is not None:
+            self.fn.complexity += 1
+        left = self.expr(e["left"])
+        right = self.expr(e["right"])
+        self.ast(node, left, "lhs", 0)
+        self.ast(node, right, "rhs", 1)
+        if op in ("+", "-"):
+            for side in (left, right):
+                ct = self.resolve(self.ctype.get(side))
+                if ct is not None and ct[1][:1] in ((PTR,), (ARR,)):
+                    self.ctype[node] = (ct[0], (PTR,) + ct[1][1:])
+                    break
+        return node
+
+    def e_AssignmentExpression(self, e, access, partial):
+        op = e["operator"]
+        node = self.add(M.OPE, e, self.num(), type="Assign", name=op, prefix=False)
+        left = self.expr(e["left"], "write" if op == "=" else "readwrite")
+        right = self.expr(e["right"])
+        self.ast(node, left, "lhs", 0)
+        self.ast(node, right, "rhs", 1)
+        if self.ctype.get(left) is not None:
+            self.ctype[node] = self.ctype[left]
+        if op == "=":
+            values = self.flow.get(right)
+            if values:
+                for kind, target in self.flow.get(left, ()):
+                    if kind == "v":
+                        self.assigns.append((target, values))
+                self.flow[node] = values
+        return node
+
+    def e_ConditionalExpression(self, e, access, partial):
+        node = self.ope(e, "Ternary", "?:")
+        if self.fn is not None:
+            self.fn.complexity += 1
+        parts = [self.expr(e["test"]), self.expr(e["consequent"]), self.expr(e["alternate"])]
+        for index, (role, child) in enumerate(zip(("cond", "then", "else"), parts)):
+            self.ast(node, child, role, index)
+        values = self.flow.get(parts[1], set()) | self.flow.get(parts[2], set())
+        if values:
+            self.flow[node] = values
+        ct = self.ctype.get(parts[1]) or self.ctype.get(parts[2])
+        if ct is not None:
+            self.ctype[node] = ct
+        return node
+
+    def e_CommaExpression(self, e, access, partial):
+        node = self.ope(e, "Comma", ",")
+        left = self.expr(e["left"])
+        right = self.expr(e["right"], access, partial)
+        self.ast(node, left, "lhs", 0)
+        self.ast(node, right, "rhs", 1)
+        if right in self.flow:
+            self.flow[node] = self.flow[right]
+        if self.ctype.get(right) is not None:
+            self.ctype[node] = self.ctype[right]
+        return node
+
+    def e_UnaryExpression(self, e, access, partial):
+        op = e["operator"]
+        operand = e["operand"]
+        if op in ("sizeof", "_Alignof"):
+            node = self.ope(e, "Sizeof" if op == "sizeof" else "Alignof", op, True)
+            if operand["type"] == "TypeName":
+                ct = self.type_name(operand)
+                self.nodes[node]["operand_type"] = self.type_text(operand)
+                self.type_edge(node, ct)
+            else:
+                self.ast(node, self.expr(operand), "operand", 0)
+            self.ctype[node] = ("unsigned long", ())
+            return node
+        node = self.ope(e, "Unary", op, e.get("prefix", True))
+        if op in ("++", "--"):
+            child = self.expr(operand, "readwrite")
+        elif op == "&":
+            child = self.expr(operand, "addr", partial)
+        else:
+            child = self.expr(operand)
+        self.ast(node, child, "operand", 0)
+        ct = self.ctype.get(child)
+        if op == "&":
+            if ct is not None:
+                self.ctype[node] = (ct[0], (PTR,) + ct[1])
+            if child in self.flow:
+                self.flow[node] = self.flow[child]
+        elif op == "*":
+            ct = self.resolve(ct)
+            if ct is not None and ct[1][:1] == (FUN,):
+                self.ctype[node] = ct
+            else:
+                derived = self.deref(ct)
+                if derived is not None:
+                    self.ctype[node] = derived
+            if child in self.flow:
+                self.flow[node] = self.flow[child]
+        elif ct is not None and op in ("++", "--", "+", "-", "~"):
+            self.ctype[node] = ct
+        return node
+
+    def e_CastExpression(self, e, access, partial):
+        ct = self.type_name(e["target"])
+        node = self.ope(e, "Cast", f"({self.type_text(e['target'])})")
+        self.type_edge(node, ct)
+        child = self.expr(e["operand"])
+        self.ast(node, child, "operand", 0)
+        self.ctype[node] = ct
+        if child in self.flow:
+            self.flow[node] = self.flow[child]
+        return node
+
+    def is_array(self, e):
+        if e["type"] == "Identifier":
+            target = self.lookup(e["name"])
+            ct = self.resolve(self.ctype.get(target)) if target is not None else None
+            return ct is not None and ct[1][:1] == (ARR,)
+        return e["type"] == "MemberExpression" and e["operator"] == "."
+
+    def e_SubscriptExpression(self, e, access, partial):
+        node = self.ope(e, "Index", "[]")
+        whole = access in ("write", "readwrite", "addr") and self.is_array(e["base"])
+        base = self.expr(e["base"], access if whole else "read", whole and access != "addr")
+        index = self.expr(e["index"])
+        self.ast(node, base, "base", 0)
+        self.ast(node, index, "index", 1)
+        ct = self.deref(self.ctype.get(base)) or self.deref(self.ctype.get(index))
+        if ct is not None:
+            self.ctype[node] = ct
+        if base in self.flow:
+            self.flow[node] = self.flow[base]
+        return node
+
+    def e_MemberExpression(self, e, access, partial):
+        op = e["operator"]
+        node = self.ope(e, "Member", op)
+        if op == ".":
+            base = self.expr(e["base"], access, access in ("write", "readwrite"))
+        else:
+            base = self.expr(e["base"])
+        self.ast(node, base, "base", 0)
+        ct = self.ctype.get(base)
+        if op == "->":
+            ct = self.deref(ct)
+        struct = self.struct_of(ct)
+        field = self.find_field(struct, e["member"]) if struct is not None else None
+        attrs = {"partial": True} if partial else {}
+        member = self.add(M.USE, e, self.num(), name=e["member"], access=access, **attrs)
+        self.nodes[member]["text"] = e["member"]
+        self.ast(node, member, "member", 1)
+        if field is None:
+            target = self.unresolved_named(M.WHAT_SYMBOL, "." + e["member"], e, M.REASON_UNKNOWN_MEMBER)
+        else:
+            target = field
+            self.flow[node] = {("v", field)}
+            if self.ctype.get(field) is not None:
+                self.ctype[node] = self.ctype[field]
+        self.edge(member, target, M.REF, access=access)
+        return node
+
+    def e_CallExpression(self, e, access, partial):
+        callee = e["callee"]
+        if callee["type"] == "Identifier" and self.lookup(callee["name"]) is None and _NOT_CALL.fullmatch(
+                callee["name"]):
+            node = self.ope(e, "Builtin", callee["name"])
+            for index, argument in enumerate(e["arguments"]):
+                self.ast(node, self.expr(argument), "arg", index)
+            return node
+        node = self.add(M.CALL, e, self.num(), callee_name="", resolved=M.UNKNOWN, reason="")
+        data = self.nodes[node]
+        if callee["type"] == "Identifier":
+            name = callee["name"]
+            target = self.lookup(name)
+            data["callee_name"] = name
+            use = self.add(M.USE, callee, self.num(), name=name, access="call")
+            if target is None:
+                if _BUILTIN.fullmatch(name):
+                    target = self.builtin_func(name, callee)
+                    data["resolved"] = M.BUILTIN
+                    self.edge(node, target, M.CALL_LAYER, certainty=M.CERTAIN)
+                else:
+                    target = self.unresolved_named(M.WHAT_CALLEE, name, callee, M.REASON_UNDECLARED)
+                    data["resolved"] = M.UNKNOWN
+                    data["reason"] = M.REASON_UNDECLARED
+                    self.edge(node, target, M.CALL_LAYER, certainty=M.CERTAIN)
+            elif self.nodes[target]["kind"] == M.FUNC:
+                if self.nodes[target].get("builtin"):
+                    data["resolved"] = M.BUILTIN
+                else:
+                    self.direct_calls.append((node, target))
+                self.edge(node, target, M.CALL_LAYER, certainty=M.CERTAIN)
+                self.ctype[use] = self.ctype.get(target)
+            else:
+                data["resolved"] = M.FUNCPTR
+                if self.nodes[target]["kind"] == M.VAR:
+                    self.flow[use] = {("v", target)}
+                    self.ctype[use] = self.ctype.get(target)
+                    if self.fn is not None and target in self.fn.locals and self.ctx:
+                        self.ctx[-1][0].append((use, target))
+                self.fptr_calls.append((node, self.flow.get(use, set()), self.owner))
+            self.edge(use, target, M.REF, access="call")
+            callee_node = use
+        else:
+            callee_node = self.expr(callee)
+            data["callee_name"] = self.raw(callee)
+            data["resolved"] = M.FUNCPTR
+            self.fptr_calls.append((node, self.flow.get(callee_node, set()), self.owner))
+        self.ast(node, callee_node, "callee", 0)
+        direct = callee["type"] == "Identifier" and data["resolved"] != M.FUNCPTR
+        target_func = self.lookup(callee["name"]) if direct else None
+        for index, argument in enumerate(e["arguments"]):
+            child = self.expr(argument)
+            self.ast(node, child, "arg", index + 1)
+            values = self.flow.get(child)
+            if values and target_func is not None:
+                self.arg_binds.append((target_func, index, values))
+        ct = self.returned(self.ctype.get(callee_node))
+        if ct is not None:
+            self.ctype[node] = ct
+        return node
+
+    def builtin_func(self, name, src):
+        found = self.builtins.get(name)
+        if found is None:
+            found = self.add(M.FUNC, src, ("s", self.main, name), name=name, ret_type="", storage="",
+                             is_definition=False, variadic=True, inline=False, doc="", complexity=None, type="",
+                             builtin=True)
+            self.builtins[name] = found
+        return found
+
+    def e_CompoundLiteral(self, e, access, partial):
+        ct = self.type_name(e["target"])
+        node = self.ope(e, "CompoundLiteral", f"({self.type_text(e['target'])})")
+        self.type_edge(node, ct)
+        self.ast(node, self.init_list(e, e["elements"], ct, []), "init", 0)
+        self.ctype[node] = ct
+        return node
+
+    def e_GNUStatementExpression(self, e, access, partial):
+        if self.ctx:
+            self.ctx[-1][1].append(e)
+        node = self.block(e["body"], depth=self.depth + 1, src=e)
+        items = e["body"]["items"]
+        if items and items[-1]["type"] == "ExpressionStatement" and items[-1]["expression"] is not None:
+            root = self.fn.stmt_map.get(id(items[-1])) if self.fn is not None else None
+            if root is not None and self.ctype.get(root) is not None:
+                self.ctype[node] = self.ctype[root]
+        return node
+
+    def e_BuiltinExpression(self, e, access, partial):
+        name = e["name"]
+        node = self.ope(e, "Builtin", name)
+        if name == "__builtin_va_arg":
+            self.ast(node, self.expr(e["arguments"][0], "readwrite"), "arg", 0)
+            ct = self.type_name(e["arguments"][1])
+            self.type_edge(node, ct)
+            self.ctype[node] = ct
+            self.nodes[node]["operand_type"] = self.type_text(e["arguments"][1])
+        else:
+            ct = self.type_name(e["arguments"][0])
+            self.type_edge(node, ct)
+            self.nodes[node]["operand_type"] = self.type_text(e["arguments"][0])
+            for index, part in enumerate(self.designation(e["arguments"][1])):
+                self.ast(node, part, "item", index)
+            self.ctype[node] = ("unsigned long", ())
+        return node
+
+    def designation(self, member):
+        """offsetof member designator → Init nodes (field / index) in order."""
+        kind = member["type"]
+        if kind == "Identifier":
+            return [self.add(M.INIT, member, self.num(), type="field", name=member["name"])]
+        parts = self.designation(member["base"])
+        if kind == "MemberExpression":
+            parts.append(self.add(M.INIT, member, self.num(), type="field", name=member["member"]))
+        else:
+            index = self.add(M.INIT, member, self.num(), type="index", name="")
+            self.ast(index, self.expr(member["index"]), "index", 0)
+            parts.append(index)
+        return parts
+
+    def e_GenericSelection(self, e, access, partial):
+        node = self.ope(e, "Generic", "_Generic")
+        self.ast(node, self.expr(e["expression"]), "operand", 0)
+        for index, association in enumerate(e["associations"], 1):
+            target = association["target"]
+            child = self.expr(association["expression"])
+            self.edges.append((node, child, {"layer": M.AST, "role": "value", "index": index,
+                                             "association": "default" if target is None else self.type_text(target)}))
+            if target is not None:
+                self.type_name(target)
+        return node
+
+    # -- initializers ---------------------------------------------------------
+    def initializer(self, init, ct, slots):
+        if init["type"] == "InitializerList":
+            return self.init_list(init, init["elements"], ct, slots)
+        node = self.expr(init)
+        values = self.flow.get(node)
+        if values:
+            for slot in slots:
+                self.assigns.append((slot, values))
+        return node
+
+    def init_list(self, src, elements, ct, slots):
+        node = self.add(M.INIT, src, self.num(), type="list", name="")
+        resolved = self.resolve(ct)
+        struct = self.struct_of(resolved)
+        element = (resolved[0], resolved[1][1:]) if resolved is not None and resolved[1][:1] == (ARR,) else None
+        fields = [f for f in self.fields.get(struct, ())] if struct is not None else []
+        cursor = 0
+        for index, item in enumerate(elements):
+            if item["type"] == "DesignatedInitializer":
+                child, cursor = self.designated(item, resolved, slots, fields, cursor)
+            else:
+                if element is not None:
+                    child = self.initializer(item, element, slots)
+                elif struct is not None:
+                    field = fields[cursor][1] if cursor < len(fields) else None
+                    child = self.initializer(item, self.ctype.get(field) if field is not None else None,
+                                             [field] if field is not None else [])
+                    cursor += 1
+                else:
+                    child = self.initializer(item, resolved, slots)
+            self.ast(node, child, "item", index)
+        return node
+
+    def designated(self, item, ct, slots, fields, cursor):
+        first = None
+        previous = None
+        current, targets = ct, slots
+        for designator in item["designators"]:
+            if designator["type"] == "FieldDesignator":
+                name = designator["name"]
+                part = self.add(M.INIT, designator, self.num(), type="field", name=name)
+                struct = self.struct_of(current)
+                field = self.find_field(struct, name) if struct is not None else None
+                if previous is None and struct is not None:
+                    position = next((i for i, f in enumerate(fields) if f[0] == name), None)
+                    if position is not None:
+                        cursor = position + 1
+                current = self.ctype.get(field) if field is not None else None
+                targets = [field] if field is not None else []
+            else:
+                part = self.add(M.INIT, designator, self.num(), type="index", name="")
+                self.ast(part, self.expr(designator["index"]), "index", 0)
+                if designator.get("last") is not None:   # GNU [first ... last]
+                    self.ast(part, self.expr(designator["last"]), "index", 0)
+                resolved = self.resolve(current)
+                current = (resolved[0], resolved[1][1:]) if resolved is not None and resolved[1][:1] == (ARR,) else None
+            if previous is not None:
+                self.ast(previous, part, "item", 1)
+            else:
+                first = part
+            previous = part
+        self.ast(previous, self.initializer(item["value"], current, targets), "value", 2)
+        return first, cursor
+
+    # -- statements (pass 1: nodes) --------------------------------------------
+    def block(self, compound, depth, src=None):
+        node = self.add(M.BLOCK, src if src is not None else compound, self.num(), depth=depth)
+        saved = self.depth
+        self.depth = depth
+        self.push()
+        index = 0
+        for item in compound["items"]:
+            for child, role in self.statement(item):
+                self.ast(node, child, role, index)
+                index += 1
+        self.pop()
+        self.depth = saved
+        return node
+
+    def cond(self, node, expression, role="cond", index=0):
+        self.push_ctx()
+        child = self.expr(expression)
+        self.pop_ctx(node)
+        self.ast(node, child, role, index)
+
+    def sub(self, node, statement, role, index):
+        for child, _ in self.statement(statement):
+            self.ast(node, child, role, index)
+
+    def statement(self, s):
+        kind = s["type"]
+        fn = self.fn
+        if kind == "CompoundStatement":
+            return [(self.block(s, self.depth + 1), "item")]
+        if kind == "Declaration":
+            nodes = self.declaration(s)
+            fn.stmt_map[id(s)] = [n for n in nodes if n in fn.locals]
+            return [(n, "decl") for n in nodes]
+        if kind == "StaticAssertion":
+            return []
+        if kind == "ExpressionStatement":
+            if s["expression"] is None:
+                fn.stmt_map[id(s)] = None
+                return []
+            root = self.stmt_expr(s["expression"])
+            fn.stmt_map[id(s)] = root
+            return [(root, "item")]
+        if kind == "IfStatement":
+            node = self.add(M.SEL, s, self.num(), type="if")
+            fn.complexity += 1
+            self.cond(node, s["test"])
+            self.sub(node, s["consequent"], "then", 1)
+            if s["alternate"] is not None:
+                self.sub(node, s["alternate"], "else", 2)
+        elif kind == "SwitchStatement":
+            node = self.add(M.SEL, s, self.num(), type="switch")
+            self.cond(node, s["test"])
+            self.sub(node, s["body"], "body", 1)
+        elif kind == "CaseStatement":
+            node = self.add(M.SEL, s, self.num(), type="case" if s["test"] is not None else "default")
+            if s["test"] is not None:
+                fn.complexity += 1
+                self.cond(node, s["test"], "value", 0)
+            self.sub(node, s["body"], "body", 1)
+        elif kind == "WhileStatement":
+            node = self.add(M.LOOP, s, self.num(), type="while")
+            fn.complexity += 1
+            self.cond(node, s["test"])
+            self.sub(node, s["body"], "body", 1)
+        elif kind == "DoWhileStatement":
+            node = self.add(M.LOOP, s, self.num(), type="do")
+            fn.complexity += 1
+            self.sub(node, s["body"], "body", 0)
+            self.cond(node, s["test"], "cond", 1)
+        elif kind == "ForStatement":
+            node = self.add(M.LOOP, s, self.num(), type="for")
+            fn.complexity += 1
+            self.push()
+            init = s["init"]
+            if init is not None:
+                if init["type"] == "Declaration":
+                    nodes = self.declaration(init)
+                    fn.stmt_map[id(init)] = [n for n in nodes if n in fn.locals]
+                    for child in nodes:
+                        self.ast(node, child, "init", 0)
+                else:
+                    root = self.stmt_expr(init)
+                    fn.stmt_map[id(init)] = root
+                    self.ast(node, root, "init", 0)
+            if s["test"] is not None:
+                self.cond(node, s["test"], "cond", 1)
+            if s["update"] is not None:
+                root = self.stmt_expr(s["update"])
+                fn.stmt_map[id(s["update"])] = root
+                self.ast(node, root, "update", 2)
+            self.sub(node, s["body"], "body", 3)
+            self.pop()
+        elif kind == "ReturnStatement":
+            node = self.add(M.JUMP, s, self.num(), type="return", label="")
+            if s["expression"] is not None:
+                self.cond(node, s["expression"], "value", 0)
+        elif kind in ("BreakStatement", "ContinueStatement"):
+            node = self.add(M.JUMP, s, self.num(), type="break" if kind == "BreakStatement" else "continue",
+                            label="")
+        elif kind == "GotoStatement":
+            node = self.add(M.JUMP, s, self.num(), type="goto", label=s["label"])
+        elif kind == "GNUComputedGoto":
+            node = self.add(M.JUMP, s, self.num(), type="goto", label="*")
+            self.cond(node, s["target"], "value", 0)
+            fn.computed.append(node)
+        elif kind == "LabeledStatement":
+            node = self.add(M.LABEL, s, self.num(), name=s["label"])
+            fn.labels[s["label"]] = node
+            self.sub(node, s["body"], "body", 0)
+        else:
+            raise ValueError(f"unknown statement node {kind}")
+        fn.stmt_map[id(s)] = node
+        return [(node, "item")]
+
+    # -- functions ------------------------------------------------------------
+    def function(self, definition, index):
+        info = self.specs(definition["specifiers"])
+        name, chain = self.chain(definition["declarator"])
+        node = self.declare_func(name, info, chain, definition, None)
+        data = self.nodes[node]
+        loc = self.placed(definition)
+        (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"], data["from_macro"],
+         data["variants"], data["text"]) = loc
+        data["is_definition"] = True
+        if "static" in info["storage"]:
+            data["storage"] = "static"
+        elif data["storage"] != "static":
+            data["storage"] = "extern" if "extern" in info["storage"] else ""
+        data["inline"] = data["inline"] or "inline" in info["funcspecs"]
+        data["doc"] = self.unit.doc_before(loc[0], loc[1])
+        base = info["base"]
+        self.ctype[node] = (base[0], self.derivs(chain) + base[1])
+        data["type"] = self.render(info["words"], chain)
+        data["ret_type"] = self.render(info["words"], chain[1:])
+        for created in info["created"]:
+            self.ast(self.file_node(self.main), created, "decl", index)
+        fn = _Fn(node, name, loc[0])
+        self.fn = fn
+        self.owner = (loc[0], name)
+        self.depth = 0
+        entry_loc = (loc[0], loc[1], loc[2], loc[1], loc[4], loc[5], loc[6], "entry")
+        exit_loc = (loc[0], loc[3], 0, loc[3], loc[4], [], self.variants(loc[0], loc[3]), "exit")
+        fn.entry = self.add(M.ENTRY, None, ("s", loc[0], f"{name}#entry"), loc=entry_loc)
+        fn.exit = self.add(M.EXIT, None, ("s", loc[0], f"{name}#exit"), loc=exit_loc)
+        function = chain[0]
+        parameters = function["parameters"]
+        self.push()
+        declared = {}
+        for declaration in definition.get("parameterDeclarations") or ():
+            pinfo = self.specs(declaration["specifiers"])
+            for item in declaration["declarators"]:
+                pname, pchain = self.chain(item["declarator"])
+                declared[pname] = (pinfo, pchain, item)
+        position = 0
+        for param in parameters:
+            if param["type"] == "Ellipsis":
+                data["variadic"] = True
+                continue
+            if param["type"] == "Identifier":
+                pinfo, pchain, src = declared.get(param["name"], (None, [], param))
+                if pinfo is None:
+                    pinfo = {"storage": [], "quals": [], "funcspecs": [], "base": ("int", ()), "words": "int",
+                             "created": []}
+                pname = param["name"]
+            else:
+                if param["declarator"] is None:
+                    continue
+                pinfo = self.specs(param["specifiers"])
+                pname, pchain = self.chain(param["declarator"])
+                src = param
+            pderivs = self.derivs(pchain)
+            # A parameter of array / function type is adjusted to a pointer.
+            adjusted = ((PTR,) + pderivs[1:]) if pderivs[:1] == (ARR,) else ((PTR,) + pderivs) if pderivs[:1] == (
+                FUN,) else pderivs
+            ct = (pinfo["base"][0], adjusted + pinfo["base"][1])
+            var = self.add(M.VAR, src, self.num(), name=pname, type=self.render(pinfo["words"], pchain),
+                           role="param", storage="register" if "register" in pinfo["storage"] else "",
+                           qualifiers=pinfo["quals"], pointer_depth=pderivs.count(PTR), array_dims=self.dims(pchain),
+                           bit_width=None, scope=name)
+            self.ctype[var] = ct
+            self.type_edge(var, ct)
+            self.ast(node, var, "param", position)
+            position += 1
+            fn.locals.add(var)
+            fn.params.append(var)
+            self.scopes[-1][pname] = var
+        self.def_params[node] = fn.params
+        body = self.block(definition["body"], 1)
+        self.ast(node, body, "body", position)
+        self.pop()
+        for use, label in fn.label_refs:
+            target = fn.labels.get(label)
+            if target is None:
+                target = self.unresolved_named(M.WHAT_SYMBOL, label + ":", None, M.REASON_UNDECLARED)
+            self.edge(use, target, M.REF, access="addr")
+        _Flow(self, fn).run(definition["body"])
+        data["complexity"] = fn.complexity
+        self.fn = None
+        self.owner = None
+        return node
+
+    def file_node(self, key):
+        return self.file_nodes[key]
+
+    # -- translation unit -----------------------------------------------------
+    def build(self):
+        unit = self.unit
+        system_files = {entry[0] for entry in self.line_map if entry is not None and entry[2]}
+        for key, info in unit.files.items():
+            loc = (key, 1, 1, 1, key in system_files, [], [], key)
+            self.file_nodes[key] = self.add(M.FILE, None, ("f", key), loc=loc, path=info.path,
+                                            inactive_regions=info.inactive_regions)
+        if self.main not in self.file_nodes:
+            self.file_nodes[self.main] = self.add(M.FILE, None, ("f", self.main),
+                                                  loc=(self.main, 1, 1, 1, False, [], [], self.main),
+                                                  path=str(unit.path), inactive_regions=[])
+        seen = set()
+        for key, info in unit.files.items():
+            for line, target in info.includes:
+                if (key, target, line) in seen or target not in self.file_nodes:
+                    continue
+                seen.add((key, target, line))
+                self.edge(self.file_nodes[key], self.file_nodes[target], M.INCLUDE, line=line)
+        macro_index = defaultdict(int)
+        for macro in unit.macros:
+            if macro.file not in self.file_nodes or macro.file in system_files:
+                continue
+            body = f"#define {macro.name}" + (f"({', '.join(macro.params)})" if macro.params is not None else "") + \
+                (f" {macro.body}" if macro.body else "")
+            text = body if len(body) <= TEXT_LIMIT else body[:TEXT_LIMIT - 1] + "…"
+            loc = (macro.file, macro.line, 1, macro.line, False, [], self.variants(macro.file, macro.line), text)
+            node = self.add(M.MACRO, None, ("s", macro.file, f"#define {macro.name}"), loc=loc, name=macro.name,
+                            params=macro.params, body=macro.body, function_like=macro.function_like)
+            self.ast(self.file_nodes[macro.file], node, "decl", macro_index[macro.file])
+            macro_index[macro.file] += 1
+        root = self.file_nodes[self.main]
+        self.depth = 0
+        if unit.ast is not None:
+            for index, declaration in enumerate(unit.ast["declarations"]):
+                if declaration["type"] == "FunctionDefinition":
+                    node = self.function(declaration, index)
+                    self.edges.append((root, node, {"layer": M.AST, "role": "decl", "index": index,
+                                                    "definition": True}))
+                elif declaration["type"] == "Declaration":
+                    for node in self.declaration(declaration):
+                        self.ast(root, node, "decl", index)
+        self.finish()
+        return self.graph()
+
+    def finish(self):
+        for call, target in self.direct_calls:
+            self.nodes[call]["resolved"] = M.DIRECT if self.nodes[target]["is_definition"] else M.EXTERNAL
+        for func, index, values in self.arg_binds:
+            params = self.def_params.get(func)
+            if params and index < len(params):
+                self.assigns.append((params[index], values))
+        sources = defaultdict(set)
+        for target, values in self.assigns:
+            sources[target] |= values
+        holds = {}
+        changed = True
+        while changed:
+            changed = False
+            for target, values in sources.items():
+                new = set()
+                for kind, item in values:
+                    if kind == "f":
+                        new.add(item)
+                    else:
+                        new |= holds.get(item, set())
+                if new != holds.get(target, set()):
+                    holds[target] = new
+                    changed = True
+        for call, values, owner in self.fptr_calls:
+            funcs = set()
+            vias = []
+            for kind, item in sorted(values):
+                if kind == "f":
+                    funcs.add(item)
+                else:
+                    funcs |= holds.get(item, set())
+                    vias.append(self.nodes[item]["name"])
+            via = ",".join(vias)
+            if funcs:
+                for func in sorted(funcs):
+                    self.edge(call, func, M.CALL_LAYER, certainty=M.CANDIDATE, via=via)
+                continue
+            reason = M.REASON_NO_ASSIGNMENT if vias else M.REASON_UNTYPED_CALLEE
+            self.nodes[call]["reason"] = reason
+            data = self.nodes[call]
+            loc = (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"],
+                   data["from_macro"], data["variants"], data["text"])
+            target = self.add(M.UNRESOLVED, None, ("n",) + owner if owner else ("s", self.main, "?callee"),
+                              loc=loc, name=data["callee_name"], what=M.WHAT_CALLEE, reason=reason)
+            self.edge(call, target, M.CALL_LAYER, certainty=M.CANDIDATE, via=via)
+
+    def graph(self):
+        allocator = M.IdAllocator()
+        ids = [None] * len(self.nodes)
+        root = self.root
+        paths = {}
+
+        def path(file):
+            found = paths.get(file)
+            if found is None:
+                found = paths[file] = M.id_path(file, root)
+            return found
+
+        for index, spec in enumerate(self.idspec):
+            if spec[0] == "f":
+                ids[index] = allocator.scoped(path(spec[1]), "@file")
+        for index, spec in enumerate(self.idspec):
+            if spec[0] == "e":
+                ids[index] = allocator.scoped(path(self.nodes[index]["file"]), self.nodes[index]["name"])
+            elif spec[0] == "s":
+                ids[index] = allocator.scoped(path(spec[1]), spec[2])
+        for index, spec in enumerate(self.idspec):
+            if spec[0] == "n":
+                ids[index] = allocator.numbered(path(spec[1]), spec[2])
+        g = nx.MultiDiGraph()
+        g.add_nodes_from(zip(ids, self.nodes))
+        for u, v, attrs in self.edges:
+            if "var" in attrs:
+                attrs["var"] = ids[attrs["var"]]
+            g.add_edge(ids[u], ids[v], **attrs)
+        unit = self.unit
+        g.graph.update({
+            "language": "c",
+            "preprocessor": unit.preprocessor,
+            "main_file": self.main,
+            "tu": path(self.main),
+            "root": str(root),
+            "source": str(unit.path),
+            "files": list(unit.files),
+            "location_fallbacks": self.fallbacks,
+        })
+        self.ids = ids
+        self.nodes = self.edges = self.idspec = None
+        return g
+
+
+class _Flow:
+    """Pass 2 of one function: cfg edges over the statement nodes, then reaching definitions."""
+
+    def __init__(self, builder, fn):
+        self.b = builder
+        self.fn = fn
+        self.breaks = []
+        self.continues = []
+        self.switches = []
+        self.order = []
+        self.seen = set()
+        self.preds = defaultdict(list)
+        self.captures = {}
+
+    def visit(self, node):
+        if node not in self.seen:
+            self.seen.add(node)
+            self.order.append(node)
+
+    def link(self, preds, node):
+        self.visit(node)
+        for source, branch in preds:
+            if source < 0:
+                self.captures[source].append(node)
+                continue
+            self.b.edges.append((source, node, {"layer": M.CFG, "branch": branch}))
+            self.preds[node].append(source)
+
+    def place(self, node, preds):
+        for gnu in self.fn.gnu.get(node, ()):
+            preds = self.items(gnu["body"]["items"], preds)
+        self.link(preds, node)
+
+    def items(self, items, preds):
+        for item in items:
+            preds = self.stmt(item, preds)
+        return preds
+
+    def run(self, body):
+        fn = self.fn
+        self.visit(fn.entry)
+        out = self.stmt(body, [(fn.entry, M.FLOW)])
+        self.link(out, fn.exit)
+        for jump, label in fn.gotos:
+            target = fn.labels.get(label)
+            if target is not None:
+                self.link([(jump, M.GOTO)], target)
+        self.dataflow()
+
+    def stmt(self, s, preds):
+        kind = s["type"]
+        fn = self.fn
+        stmt_map = fn.stmt_map
+        if kind == "CompoundStatement":
+            return self.items(s["items"], preds)
+        if kind == "Declaration":
+            for node in stmt_map.get(id(s)) or ():
+                self.place(node, preds)
+                preds = [(node, M.FLOW)]
+            return preds
+        if kind == "StaticAssertion":
+            return preds
+        node = stmt_map.get(id(s))
+        if kind == "ExpressionStatement":
+            if node is None:
+                return preds
+            self.place(node, preds)
+            return [(node, M.FLOW)]
+        if kind == "IfStatement":
+            self.place(node, preds)
+            then = self.stmt(s["consequent"], [(node, M.TRUE)])
+            otherwise = self.stmt(s["alternate"], [(node, M.FALSE)]) if s["alternate"] is not None else [
+                (node, M.FALSE)]
+            return then + otherwise
+        if kind == "SwitchStatement":
+            self.place(node, preds)
+            self.switches.append([node, False])
+            self.breaks.append([])
+            out = self.stmt(s["body"], [])
+            switch = self.switches.pop()
+            out = out + self.breaks.pop()
+            if not switch[1]:
+                out.append((node, M.DEFAULT))
+            return out
+        if kind == "CaseStatement":
+            incoming = [(p, M.FALLTHROUGH if b == M.FLOW else b) for p, b in preds]
+            if self.switches:
+                switch = self.switches[-1]
+                if s["test"] is None:
+                    switch[1] = True
+                incoming.append((switch[0], M.CASE if s["test"] is not None else M.DEFAULT))
+            self.place(node, incoming)
+            return self.stmt(s["body"], [(node, M.FLOW)])
+        if kind == "WhileStatement":
+            self.place(node, preds)
+            self.breaks.append([])
+            self.continues.append(node)
+            out = self.stmt(s["body"], [(node, M.TRUE)])
+            self.link([(p, M.LOOP_BACK if b == M.FLOW else b) for p, b in out], node)
+            self.continues.pop()
+            return [(node, M.FALSE)] + self.breaks.pop()
+        if kind == "DoWhileStatement":
+            mark = -(len(self.captures) + 1)
+            self.captures[mark] = []
+            self.breaks.append([])
+            self.continues.append(node)
+            out = self.stmt(s["body"], [(mark, M.FLOW)])
+            self.continues.pop()
+            self.place(node, out)
+            entries = self.captures.pop(mark)
+            for entry in entries:
+                self.link(preds, entry)
+                self.link([(node, M.TRUE)], entry)
+            return [(node, M.FALSE)] + self.breaks.pop()
+        if kind == "ForStatement":
+            init = s["init"]
+            if init is not None:
+                found = stmt_map.get(id(init))
+                for item in (found if isinstance(found, list) else [found]):
+                    if item is None:
+                        continue
+                    self.place(item, preds)
+                    preds = [(item, M.FLOW)]
+            self.place(node, preds)
+            update = stmt_map.get(id(s["update"])) if s["update"] is not None else None
+            self.breaks.append([])
+            self.continues.append(update if update is not None else node)
+            out = self.stmt(s["body"], [(node, M.TRUE)])
+            self.continues.pop()
+            back = [(p, M.LOOP_BACK if b == M.FLOW else b) for p, b in out]
+            if update is not None:
+                self.place(update, back)
+                self.link([(update, M.FLOW)], node)
+            else:
+                self.link(back, node)
+            out = self.breaks.pop()
+            if s["test"] is not None:
+                out = [(node, M.FALSE)] + out
+            return out
+        if kind == "ReturnStatement":
+            self.place(node, preds)
+            self.link([(node, M.RETURN)], fn.exit)
+            return []
+        if kind == "BreakStatement":
+            self.place(node, preds)
+            if self.breaks:
+                self.breaks[-1].append((node, M.BREAK))
+            return []
+        if kind == "ContinueStatement":
+            self.place(node, preds)
+            if self.continues:
+                self.link([(node, M.CONTINUE)], self.continues[-1])
+            return []
+        if kind == "GotoStatement":
+            self.place(node, preds)
+            fn.gotos.append((node, s["label"]))
+            return []
+        if kind == "GNUComputedGoto":
+            # Any label whose address is taken (GNU `&&label`) may be the target.
+            self.place(node, preds)
+            for label in dict.fromkeys(label for _, label in fn.label_refs):
+                fn.gotos.append((node, label))
+            return []
+        if kind == "LabeledStatement":
+            self.place(node, preds)
+            return self.stmt(s["body"], [(node, M.FLOW)])
+        raise ValueError(f"unknown statement node {kind}")
+
+    # -- reaching definitions (spec §6.3) --------------------------------------
+    def dataflow(self):
+        fn = self.fn
+        nodes = self.b.nodes
+        defs = []          # (site node, var node)
+        gen = {}
+        kill = {}
+        masks = defaultdict(int)
+        uses_at = {}
+        for node in self.order:
+            sites = []
+            if node == fn.entry:
+                sites = [(param, param, True) for param in fn.params]
+            elif node in fn.var_init:
+                sites = [(node, node, True)]
+            reads = []
+            for use, var in fn.uses.get(node, ()):
+                data = nodes[use]
+                access = data["access"]
+                partial = data.get("partial", False)
+                if access in ("write", "readwrite"):
+                    sites.append((use, var, not partial))
+                if access != "write" or partial:
+                    reads.append((use, var))
+            if reads:
+                uses_at[node] = reads
+            gen_bits = 0
+            kill_vars = set()
+            last_full = {}
+            for position, (site, var, full) in enumerate(sites):
+                if full:
+                    last_full[var] = position
+            numbered = []
+            for site, var, full in sites:
+                defs.append((site, var))
+                numbered.append((len(defs) - 1, var, full))
+            for position, (bit, var, full) in enumerate(numbered):
+                masks[var] |= 1 << bit
+                if var in last_full and position < last_full[var]:
+                    continue
+                gen_bits |= 1 << bit
+                if full:
+                    kill_vars.add(var)
+            gen[node] = gen_bits
+            kill[node] = kill_vars
+        if not defs:
+            return
+        kill_mask = {node: sum_masks(masks, vars_) for node, vars_ in kill.items()}
+        incoming = {node: 0 for node in self.order}
+        outgoing = {node: gen.get(node, 0) for node in self.order}
+        preds = self.preds
+        changed = True
+        while changed:
+            changed = False
+            for node in self.order:
+                value = 0
+                for pred in preds.get(node, ()):
+                    value |= outgoing.get(pred, 0)
+                incoming[node] = value
+                out = gen.get(node, 0) | (value & ~kill_mask.get(node, 0))
+                if out != outgoing[node]:
+                    outgoing[node] = out
+                    changed = True
+        edges = self.b.edges
+        for node, reads in uses_at.items():
+            reaching = incoming[node]
+            if not reaching:
+                continue
+            for use, var in reads:
+                bits = reaching & masks[var]
+                while bits:
+                    low = bits & -bits
+                    bit = low.bit_length() - 1
+                    bits ^= low
+                    edges.append((defs[bit][0], use, {"layer": M.DFG, "var": var}))
+
+
+def sum_masks(masks, variables):
+    total = 0
+    for var in variables:
+        total |= masks[var]
+    return total
+
+
+def _number(raw):
+    text = raw.rstrip("uUlL")
+    try:
+        if text[:2] in ("0x", "0X"):
+            if "." in text or "p" in text.lower():
+                return float.fromhex(raw.rstrip("fFlL"))
+            return int(text, 16)
+        if text[:2] in ("0b", "0B"):
+            return int(text, 2)
+        if re.fullmatch(r"0[0-7]*", text):
+            return int(text, 8)
+        if re.fullmatch(r"\d+", text):
+            return int(text)
+        return float(raw.rstrip("fFlL"))
+    except ValueError:
+        return None
+
+
+_ESCAPES = {"n": 10, "t": 9, "r": 13, "0": 0, "\\": 92, "'": 39, '"': 34, "a": 7, "b": 8, "f": 12, "v": 11, "?": 63}
+
+
+def _character(raw):
+    body = raw[raw.index("'") + 1:-1]
+    if len(body) == 1:
+        return ord(body)
+    if body.startswith("\\"):
+        rest = body[1:]
+        if re.fullmatch(r"[0-7]{1,3}", rest):
+            return int(rest, 8)
+        if rest[:1] == "x" and re.fullmatch(r"x[0-9a-fA-F]+", rest):
+            return int(rest[1:], 16)
+        if len(rest) == 1 and rest in _ESCAPES:
+            return _ESCAPES[rest]
+    return None
+
+
+def build_c_graph(unit, root=None):
+    """One translation unit → ``nx.MultiDiGraph`` (spec §5, §6)."""
+    return CGraphBuilder(unit, root).build()
+
+
+# -- validation -----------------------------------------------------------------
+_EDGE_REQUIRED = {M.AST: ("role", "index"), M.CFG: ("branch",), M.REF: ("access",), M.DFG: ("var",),
+                  M.CALL_LAYER: ("certainty",), M.TYPE_LAYER: ("relation",), M.INCLUDE: ("line",)}
+
+
+def validate_graph(g):
+    """Every node has the common attributes with a file and a line ≥ 1; every edge has a known layer."""
+    problems = []
+    kinds = set(M.NODE_KINDS)
+    for node, data in g.nodes(data=True):
+        missing = [name for name in M.COMMON_ATTRS if name not in data]
+        if missing:
+            problems.append(f"{node}: missing {', '.join(missing)}")
+            continue
+        if data["kind"] not in kinds:
+            problems.append(f"{node}: unknown kind {data['kind']!r}")
+        if not isinstance(data["file"], str) or not data["file"]:
+            problems.append(f"{node}: no file")
+        if not isinstance(data["line"], int) or data["line"] < 1:
+            problems.append(f"{node}: no line ({data['line']!r})")
+    for u, v, data in g.edges(data=True):
+        layer = data.get("layer")
+        if layer not in _EDGE_REQUIRED:
+            problems.append(f"{u} -> {v}: unknown layer {layer!r}")
+            continue
+        missing = [name for name in _EDGE_REQUIRED[layer] if name not in data]
+        if missing:
+            problems.append(f"{u} -> {v} ({layer}): missing {', '.join(missing)}")
+    return problems
