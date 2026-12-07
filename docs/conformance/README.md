@@ -8,7 +8,7 @@ The C17 syntax-target completion gate passed. The pinned inventory has zero unwi
 
 The CLI parses entire preprocessed translation units (.i) with PLY yacc. The two-function acceptance fixture checks pointer and array declarations, nested control flow, calls and operator precedence in the JSON AST. Invalid files produce a positioned error and a failing exit status. For .i files, locations refer to physical input lines, including compiler line markers. For .c files, the CLI runs GNU cpp in C17 mode and accepts repeatable -I and -D options. Parser errors follow preprocessor file and line markers. Columns refer to the expanded text.
 
-The C17 inventory covers 581 alternatives across 144 Annex A.1–A.3 productions. The inventory generator recognizes uppercase letters and underscores in production names. The coverage command runs the tests and checks the union of their rule identifiers. All 581 alternatives have witnesses. Of these, 311 have a PLY reduction and JSON assertion in 170 distinct successful translation units, 206 have token-kind, spelling and position comparisons with Clang, and 64 have preprocessing or directive comparisons through the CLI. A separate negative pass removes individual delimiters without joining surrounding tokens. Clang and Orion both reject all 770 distinct malformed translation units with positions. The strict C17 parser table had 217 productions and 427 states at this checkpoint; with the GNU-mode additions for graph analysis (see docs/specs/c-property-graph-spec.md §12.1) it has 237 productions and 469 states, still with no reported yacc conflicts.
+The C17 inventory covers 581 alternatives across 144 Annex A.1–A.3 productions. The inventory generator recognizes uppercase letters and underscores in production names. The coverage command runs the tests and checks the union of their rule identifiers. All 581 alternatives have witnesses. Of these, 311 have a PLY reduction and JSON assertion in 170 distinct successful translation units, 206 have token-kind, spelling and position comparisons with Clang, and 64 have preprocessing or directive comparisons through the CLI. A separate negative pass removes individual delimiters without joining surrounding tokens. Clang and Orion both reject all 770 distinct malformed translation units with positions. The strict C17 parser table had 217 productions and 427 states at this checkpoint; with the GNU-mode additions for graph analysis (see docs/specs/c-property-graph-spec.md §12.1) it has 240 productions and 472 states, still with no reported yacc conflicts.
 
 The reference is Clang 18.1.8. All 15 zlib 1.3.1 implementation files in the hosted configuration yield 152 matching function trees. The independent Z_SOLO configuration covers 103 trees in 11 files. Counts are per configuration and include common functions. Both Clang-preprocessed .i input and the GNU cpp-backed .c entry point are tested. In the hosted gz_intmax function the two limits.h implementations spell INT_MAX as 2147483647 and 0x7fffffff. The cross-preprocessor check accounts for this specific return value and compares the rest of the tree normally. The Clang-preprocessed comparison retains the exact literal spelling. The comparison checks function names, parameter names, variadic status, statements and expressions. Fields of a locally defined record and its declared variables are included. Eight more function bodies match in the LLVM Parser fixtures.
 
@@ -95,7 +95,28 @@ A function is reported as not comparable, never as matching, when it contains a 
 
 `check_c_project.py` builds one merged graph per project from the `.c` files and compares cross-file direct call edges with the edges obtained by joining Clang's per-file results: zlib has 56 edges (101 calls) and Lua 1,768 edges (2,211 calls); both match, as do the counts of same-file calls, calls leaving the project and static functions. `check_c_cases.py` runs 58 small files written by two independent audits, one construct family per file; 49 match and Clang rejects 9.
 
-The graph analysis accepts GNU extensions that the strict `parse` command rejects (attributes in user code, statement expressions, label addresses, computed goto, empty structures and initializers, range designators and case ranges, the conditional with omitted operand, type-taking builtins and implicit int). With these additions the C parser table has 237 productions and 469 states and still no reported yacc conflicts. The graph does no semantic checking, so it accepts some inputs that Clang rejects, such as duplicate case values.
+The graph analysis accepts GNU extensions that the strict `parse` command rejects (attributes in user code, statement expressions, label addresses, computed goto, empty structures and initializers, range designators and case ranges, the conditional with omitted operand, type-taking builtins and implicit int). With these additions the C parser table has 240 productions and 472 states and still no reported yacc conflicts. The graph does no semantic checking, so it accepts some inputs that Clang rejects, such as duplicate case values.
+
+### Own preprocessor, macro origin and conditional branches
+
+The default C preprocessor is the built-in `orion-cpp` (src/orionparser/languages/c/cpp). It reads a target profile: the predefined macros of GNU cpp 11.4.0 and a copy of the glibc 2.35 system headers, produced once by `orion-parser target make`.
+
+```sh
+python tools/conformance/make_c_target.py               # target profile from GNU cpp (WSL on Windows)
+python tools/conformance/check_c_preprocessor.py --jobs 4   # token streams against GNU cpp
+python tools/conformance/check_c_graph.py --jobs 4 --from-source   # graph from .c through orion-cpp
+python tools/conformance/check_c_macro_origin.py --jobs 4   # macro-expanded calls against Clang
+python tools/conformance/check_c_variants.py            # all-branches graph against per-configuration graphs
+python tools/conformance/check_c_mutations.py           # every seeded fault must be caught by some check
+```
+
+`check_c_preprocessor.py` preprocesses the 429 corpus files that GNU cpp accepts with both tools under the same flags and compares the preprocessing-token streams and the (file, line) of every token. Only `__DATE__`, `__TIME__`, `__TIMESTAMP__` and the line-marker lines are normalized. Current result: 429 of 429 files match (2,141,688 tokens), and the preprocessed text is byte-identical.
+
+`check_c_macro_origin.py` compares, for every function, the direct calls that come from a macro expansion: callee name, line of the expansion, file and line of the spelling, and whether the call came from a macro argument. Clang's side is read from `spellingLoc`, `expansionLoc` and `isMacroArgExpansion` in the JSON AST of the `.c` file preprocessed by Clang under the same flags, after confirming that this gives the same call lists and branch counts as the `.i` oracle. Current result: 423 files, 2,993 macro-expanded calls, 0 mismatches.
+
+`check_c_variants.py` builds the all-branches graph for the vscode-triview samples and zlib, extracts each tested configuration with `select_config`, and compares the function list, direct calls and branch counts with a graph built by preprocessing under that configuration. Current result: 115 extracted configurations match and none differ; 187 configurations are refused with a reason (they need re-preprocessing) and 900 regions are recorded as configuration-only, each with file, lines and reason.
+
+`check_c_mutations.py` applies 20 seeded faults one at a time and requires at least one check to fail for each.
 
 ## Java SE 21 checkpoint
 
