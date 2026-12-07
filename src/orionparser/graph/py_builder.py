@@ -851,13 +851,14 @@ class _Symtable:
 class _Def:
     """One binding of a name (for call resolution and reaching definitions)."""
 
-    __slots__ = ("kind", "node", "table", "decorated")
+    __slots__ = ("kind", "node", "table", "decorated", "info")
 
-    def __init__(self, kind, node, table, decorated=False):
+    def __init__(self, kind, node, table, decorated=False, info=None):
         self.kind = kind          # def / class / import / param / assign / for / with / except / del / walrus ...
         self.node = node          # graph node index of the site
         self.table = table
         self.decorated = decorated
+        self.info = info          # import: ("import", dotted name, alias) / ("from", "..module", name)
 
 
 class _Builder:
@@ -917,6 +918,14 @@ class _Builder:
         self.star_import = False
         self.claim = None                     # the next node added becomes this statement's cfg node
         self.copy_of = {}                     # cfg-only copy -> original statement node
+        self.assigned_value = {}              # Use(write) of a plain name -> the assigned AST value
+        self.annotated = {}                   # Use / param Var -> its annotation AST
+        self.all_names = None                 # module-level __all__ (a literal list of strings)
+        self.receiver_of = {}                 # Call -> (class Type node, method, how): for the project
+        self.type_checking = 0                # inside `if TYPE_CHECKING:` (imports only for type checkers)
+        self.walrus_uses = set()              # Use nodes bound by `:=`
+        self.implicit_sites = []
+        self.super_of = {}                    # Call -> (class Type node, method): super().method()              # (node, receiver expr, special method, table, kind): audit L10
 
     # -- source & locations ------------------------------------------------------------------
     def _future_annotations(self):
@@ -1191,6 +1200,9 @@ class _Builder:
         self.make_vars()
         self.bind_params()
         self.flush_uses()
+        from .py_dynamic import scan
+        is_package = self.path is not None and Path(str(self.path)).name in ("__init__.py", "__init__.pyi")
+        self.dynamic = scan(self.tree, self.module, is_package)
         self.resolve_calls()
         self.type_layer()
         self.include_layer()
@@ -1227,18 +1239,42 @@ class _Builder:
         if kind == "ErrorNode":
             line = s.get("_line", 0)
             self.parse_errors.append(("ErrorNode", line))
-            return None
         loc = self.loc(s)
+        if loc is None and kind == "ErrorNode" and s.get("_line"):
+            line = s["_line"]
+            lines = self.text.split("\n")
+            source = lines[line - 1] if 0 < line <= len(lines) else ""
+            loc = (line, 1, line, max(1, len(source)), source.strip())
         if loc is None:
             self.fallbacks += 1
             loc = self.here()
         self.loc_stack.append(loc)
         previous = self.cur_stmt
         try:
-            return self._stmt(s, kind, loc)
+            if kind == "ErrorNode":
+                return self.error_stmt(s, loc)
+            node = self._stmt(s, kind, loc)
+            if node is not None and s.get("error"):
+                # a header the parser put in place of a broken one (parser._recover): the block is real
+                self.nodes[node]["parse_error"] = s["error"]
+                self.nodes[node]["error_source"] = s.get("error_source", "")
+            return node
         finally:
             self.cur_stmt = previous
             self.loc_stack.pop()
+
+    def error_stmt(self, s, loc):
+        """A statement the parser could not read (``ErrorNode``): an ``Error`` node with the syntax error
+        as ``reason`` and the text as written (audit M5)."""
+        num = self.numbered(self.table)
+        line = s.get("_line") or loc[0]
+        reason = s.get("message")
+        if not reason:
+            reason = next((m for l, _, m in self.parsed.errors if l >= line), None) or \
+                next((m for _, _, m in self.parsed.errors), "syntax error")
+        node = self.add(P.ERROR, None, num, loc=loc, reason=reason, source=s.get("source", loc[4]))
+        self.begin(s, node)
+        return node
 
     def _stmt(self, s, kind, loc):
         table = self.table
@@ -1260,8 +1296,14 @@ class _Builder:
                 targets.append(value["target"])
                 value = value["value"]
             for k, target in enumerate(targets):
-                self.ast_edge(node, self.expr(target, "write"), "lhs", k)
+                lhs = self.expr(target, "write")
+                self.ast_edge(node, lhs, "lhs", k)
+                if isinstance(target, dict) and target.get("type") == "Name":
+                    self.assigned_value[lhs] = value
             self.ast_edge(node, self.expr(value), "rhs", 0)
+            if self.table.kind == "module" and len(targets) == 1 and targets[0].get("type") == "Name" \
+                    and targets[0]["id"] == "__all__":
+                self.all_names = _string_list(value)
             return node
         if kind == "AugAssign":
             node = self.add(M.OPE, None, num, loc=loc, type="AugAssign", name=s["op"])
@@ -1274,7 +1316,12 @@ class _Builder:
             self.begin(s, node)
             target = s["target"]
             access = "write" if s.get("value") is not None else "annotate"
-            self.ast_edge(node, self.expr(target, access), "lhs", 0)
+            lhs = self.expr(target, access)
+            self.ast_edge(node, lhs, "lhs", 0)
+            if isinstance(target, dict) and target.get("type") == "Name":
+                self.annotated[lhs] = s["annotation"]
+                if s.get("value") is not None:
+                    self.assigned_value[lhs] = s["value"]
             self.ast_edge(node, self.expr(s["annotation"], annotation=True), "annotation", 0)
             if s.get("value") is not None:
                 self.ast_edge(node, self.expr(s["value"]), "rhs", 0)
@@ -1342,6 +1389,8 @@ class _Builder:
             self.begin(s, node)
             self.ast_edge(node, self.expr(s["target"], "write"), "target", 0)
             self.ast_edge(node, self.expr(s["iter"]), "iter", 0)
+            self.implicit_sites.append((node, s["iter"], "__aiter__" if kind == "AsyncFor" else "__iter__",
+                                        self.table, None))
             self.block(s.get("body"), node, "body", 0)
             self.block(s.get("orelse"), node, "else", 0)
             return node
@@ -1352,6 +1401,8 @@ class _Builder:
             self.begin(s, node)
             for k, item in enumerate(s.get("items") or ()):
                 self.ast_edge(node, self.expr(item["context"]), "item", k)
+                for dunder in (("__aenter__", "__aexit__") if kind == "AsyncWith" else ("__enter__", "__exit__")):
+                    self.implicit_sites.append((node, item["context"], dunder, self.table, None))
                 if item.get("alias") is not None:
                     self.ast_edge(node, self.expr(item["alias"], "write"), "target", k)
             self.block(s.get("body"), node, "body", 0)
@@ -1412,7 +1463,11 @@ class _Builder:
         node = self.add(M.SEL, None, num, loc=loc, type="if", is_elif=elif_)
         self.begin(s, node)
         self.ast_edge(node, self.expr(s["test"]), "cond", 0)
+        test = s["test"]
+        typing_only = isinstance(test, dict) and _callee_spelling(test) in ("TYPE_CHECKING", "typing.TYPE_CHECKING")
+        self.type_checking += typing_only
         self.block(s.get("body"), node, "then", 0)
+        self.type_checking -= typing_only
         orelse = s.get("orelse") or []
         if orelse:
             self.block(orelse, node, "else", 0)
@@ -1429,6 +1484,9 @@ class _Builder:
                              star=bool(handler.get("star")), name=handler.get("name"))
             self.stmt_of[id(handler)] = hnode
             self.cur_stmt = hnode
+            if handler.get("error"):            # a placeholder for a broken `except` line (parser._recover)
+                self.nodes[hnode]["parse_error"] = handler["error"]
+                self.nodes[hnode]["error_source"] = handler.get("error_source", "")
             self.ast_edge(node, hnode, "handler", k)
             if handler.get("exc_type") is not None:
                 self.ast_edge(hnode, self.expr(handler["exc_type"]), "cond", 0)
@@ -1473,6 +1531,12 @@ class _Builder:
         return node
 
     def import_stmt(self, s, kind, loc, num):
+        node = self._import_stmt(s, kind, loc, num)
+        if self.type_checking:
+            self.nodes[node]["type_checking"] = True
+        return node
+
+    def _import_stmt(self, s, kind, loc, num):
         names = [(alias["name"], alias["alias"]) for alias in s.get("names") or ()]
         if kind == "Import":
             node = self.add(P.IMPORT, None, num, loc=loc, module=None, names=names, level=0)
@@ -1710,6 +1774,8 @@ class _Builder:
             return node
         if kind == "Subscript":
             node = self.add(M.OPE, None, num, loc=loc, type="Subscript", name="[]", access=access)
+            self.implicit_sites.append((node, e["value"], {"write": "__setitem__", "del": "__delitem__"}.get(
+                access, "__getitem__"), self.table, None))
             base = self.expr(e["value"], "read")
             if access in ("write", "del", "readwrite"):
                 self.mark_partial(base)
@@ -1744,11 +1810,17 @@ class _Builder:
             return node
         if kind == "BinOp":
             node = self.add(M.OPE, None, num, loc=loc, type="Binary", name=e["op"])
+            if e["op"] in BINARY_DUNDERS:
+                self.implicit_sites.append((node, e["left"], BINARY_DUNDERS[e["op"]], self.table, None))
             self.ast_edge(node, self.expr(e["left"]), "lhs", 0)
             self.ast_edge(node, self.expr(e["right"]), "rhs", 0)
             return node
         if kind == "Compare":
             node = self.add(M.OPE, None, num, loc=loc, type="Compare", name=e["op"])
+            if e["op"] in COMPARE_DUNDERS:
+                self.implicit_sites.append((node, e["left"], COMPARE_DUNDERS[e["op"]], self.table, None))
+            elif e["op"] in ("in", "not in"):
+                self.implicit_sites.append((node, e["right"], "__contains__", self.table, None))
             self.ast_edge(node, self.expr(e["left"]), "lhs", 0)
             self.ast_edge(node, self.expr(e["right"]), "rhs", 0)
             return node
@@ -1771,6 +1843,7 @@ class _Builder:
             node = self.add(M.OPE, None, num, loc=loc, type="NamedExpr", name=":=")
             value = self.expr(e["value"])
             target = self.walrus_target(e["target"], loc)
+            self.walrus_uses.add(target)        # binds in the middle of its statement (dfg, audit M8)
             self.ast_edge(node, target, "lhs", 0)
             self.ast_edge(node, value, "rhs", 0)
             return node
@@ -1890,6 +1963,10 @@ class _Builder:
                 self.ast_edge(node, child, "arg", k)
                 self.arg_funcs.append((node, arg, self.table))
         self.calls.append((node, func, self.table, callee))
+        args = [a for a in e.get("args") or () if isinstance(a, dict) and a.get("type") not in ("keyword", "Starred",
+                                                                                               "DictUnpack")]
+        if isinstance(func, dict) and func.get("type") == "Name" and func["id"] in BUILTIN_DUNDERS and len(args) == 1:
+            self.implicit_sites.append((node, args[0], BUILTIN_DUNDERS[func["id"]], self.table, "builtin"))
         return node
 
     def lambda_(self, e, loc):
@@ -2054,6 +2131,7 @@ class _Builder:
                 data["has_default"] = param.get("default") is not None
                 if param.get("annotation") is not None:
                     data["annotation"] = self.text_of(param["annotation"])
+                    self.annotated[var] = param["annotation"]
                 self.ast_edge(func, var, "param", k)
                 self.defs[var].append(_Def("param", var, table))
                 if k == 0 and pkind == "normal":
@@ -2061,13 +2139,24 @@ class _Builder:
                 self.param_vars[func].append(var)
 
 
+    def table_var(self, table, name):
+        """The Var of ``name`` in ``table`` (or in the table an inlined comprehension belongs to)."""
+        while table is not None:
+            var = self.var_of.get((id(table), name))
+            if var is not None:
+                return var
+            if not getattr(table, "inlined", False):
+                return None
+            table = table.parent
+        return None
+
     def flush_uses(self):
         # bindings first (call resolution reads them), then the uses
         for table, mangled, site, kind, info, decorated, stmt in self.pending_binds:
             var = self.binder_for_write(table, mangled)
             if var is None:
                 continue
-            self.defs[var].append(_Def(kind, site, table, decorated))
+            self.defs[var].append(_Def(kind, site, table, decorated, info))
             if kind in ("def", "class", "import") and stmt is not None:
                 self.stmt_defs[stmt].append((site, var))
             if kind == "walrus":
@@ -2082,6 +2171,12 @@ class _Builder:
             self.use_var[node] = var
             if var is not None:
                 self.edge(node, var, M.REF, access=access)
+            else:
+                # a name bound nowhere (a builtin, an unbound global): the ref edge still reaches the Var
+                # of the symbol table the name is in (global-implicit), as CPython's symtable has it
+                own = self.table_var(table, mangled)
+                if own is not None:
+                    self.edge(node, own, M.REF, access=access)
             if local is not None:
                 if local[0] == "read":
                     for write in local[1]["names"].get(mangled, ()):
@@ -2150,6 +2245,7 @@ class _Builder:
                     self.subclasses[base].add(type_node)
         for call, func, table, callee in self.calls:
             self.resolve_call(call, func, table, callee)
+        self.implicit_calls()
         for call, arg, table in self.arg_funcs:
             target = None
             if isinstance(arg, dict) and arg.get("type") == "Name":
@@ -2254,6 +2350,13 @@ class _Builder:
         self.set_call(call, P.R_DYNAMIC, P.REASON_EXPRESSION)
         self.call_unresolved(call, P.WHAT_CALLEE, spelling, P.REASON_EXPRESSION)
 
+    def dynamic_reason(self, var, name):
+        """Why a module-level name may be rebound at run time (py_dynamic), or None."""
+        dynamic = getattr(self, "dynamic", None)
+        if not dynamic or var is None or self.nodes[var].get("scope") != "<module>#1":
+            return None
+        return dynamic["names"].get(name) or dynamic["all"]
+
     def resolve_name_call(self, call, name, table, spelling):
         mangled = mangle(table.private, name)
         var = self.binder(table, mangled)
@@ -2273,14 +2376,28 @@ class _Builder:
         funcs = [d for d in defs if d.kind == "def"]
         classes = [d for d in defs if d.kind == "class"]
         imports = [d for d in defs if d.kind == "import"]
+        dynamic = self.dynamic_reason(var, mangled)
+        if dynamic and len(defs) == 1 and len(funcs) + len(classes) == 1:
+            reason = f"{P.REASON_DYNAMIC_NAMESPACE}: {dynamic}"
+            self.set_call(call, P.R_CANDIDATE, reason)
+            d = defs[0]
+            self.edge(call, d.node, M.CALL_LAYER, certainty=M.CANDIDATE, via=None)
+            if d.kind == "class":
+                self.constructor_edges(call, d.node)
+            elif d.decorated:
+                for wrapper in self.decorator_wrappers(d.node):
+                    self.edge(call, wrapper, M.CALL_LAYER, certainty=M.CANDIDATE, via="decorator")
+            return
         if len(defs) == len(funcs) + len(classes):
             if len(defs) == 1 and funcs and not funcs[0].decorated:
                 self.set_call(call, P.R_DIRECT)
                 self.edge(call, funcs[0].node, M.CALL_LAYER, certainty=M.CERTAIN, via=None)
                 return
             if len(defs) == 1 and classes and not classes[0].decorated:
-                self.set_call(call, P.R_CLASS)
-                self.edge(call, classes[0].node, M.CALL_LAYER, certainty=M.CERTAIN, via=None)
+                doubt, _ = self.class_call_doubt(classes[0].node)
+                self.set_call(call, P.R_CLASS if not doubt else P.R_CANDIDATE, doubt or "")
+                self.edge(call, classes[0].node, M.CALL_LAYER, certainty=M.CERTAIN if not doubt else M.CANDIDATE,
+                          via=None)
                 self.constructor_edges(call, classes[0].node)
                 return
             reason = P.REASON_DECORATED if len(defs) == 1 else P.REASON_REBOUND
@@ -2295,6 +2412,7 @@ class _Builder:
             return
         if imports and len(imports) == len(defs):
             self.set_call(call, P.R_IMPORTED, P.REASON_NOT_IN_MODULE)
+            self.nodes[call]["origin"] = _origin(imports, [])
             self.call_unresolved(call, P.WHAT_CALLEE, self.imported_name(imports, spelling),
                                  P.REASON_NOT_IN_MODULE, per_call=False)
             return
@@ -2364,11 +2482,134 @@ class _Builder:
             return origin + ("." + rest if rest else "")
         return spelling
 
+    def implicit_calls(self):
+        """Special methods Python calls without a call in the source (``len(x)`` → ``__len__``, ``a + b`` →
+        ``__add__``, ``with``, ``for``, ``x[i]``): a candidate edge (``via="implicit"``) to the method when
+        the receiver's class is a class of this module (``C(...)``, a name bound once to ``C(...)``, an
+        annotation).  Unknown receivers get no edge."""
+        for node, expr, dunder, table, kind in self.implicit_sites:
+            if kind == "builtin" and self.nodes[node].get("resolved") != P.R_BUILTIN:
+                continue                       # the name is not the builtin here
+            found = self.receiver_class(expr, table)
+            if found is None or found[1][0] not in ("local", "local-dynamic"):
+                continue
+            funcs, _, _ = self.mro_lookup(found[1][1], dunder)
+            for func in funcs:
+                self.edge(node, func, M.CALL_LAYER, certainty=M.CANDIDATE, via="implicit")
+
     def constructor_edges(self, call, type_node):
         for special in ("__init__", "__new__"):
             funcs, _, _ = self.mro_lookup(type_node, special)
             for func in funcs:
                 self.edge(call, func, M.CALL_LAYER, certainty=M.CANDIDATE, via=special)
+        for func in self.class_call_doubt(type_node)[1]:
+            self.edge(call, func, M.CALL_LAYER, certainty=M.CANDIDATE, via="metaclass")
+
+    def class_call_doubt(self, type_node, seen=None):
+        """(reason, [metaclass __call__ defs of this module]): why ``C(...)`` may run something other than
+        the class's own construction (a metaclass with ``__call__``, a base outside the module whose
+        metaclass is unknown), or (None, []) when the class and its bases are this module's or builtin
+        types (metaclass ``type``)."""
+        cache = self.__dict__.setdefault("_doubt_cache", {})
+        if type_node in cache:
+            return cache[type_node]
+        seen = (seen or set()) | {type_node}
+        cache[type_node] = (None, [])          # cycle guard
+        data = self.nodes[type_node]
+        reasons, calls = [], []
+        table = self.class_tables.get(type_node)
+        for arg in (table.node.get("bases") or ()) if table is not None else ():
+            if isinstance(arg, dict) and arg.get("type") == "keyword" and arg.get("arg") == "metaclass":
+                text = _callee_spelling(arg.get("value"))
+                reasons.append(f"メタクラス {text} の __call__ がありうる")
+                if text and "." not in text and text != "<expr>":
+                    var = self.binder(table.parent, mangle(table.parent.private, text))
+                    defs = self.site_defs(var) if var is not None else []
+                    if len(defs) == 1 and defs[0].kind == "class":
+                        funcs, _, _ = self.mro_lookup(defs[0].node, "__call__")
+                        calls.extend(funcs)
+        texts = data.get("bases") or []
+        for index, base in enumerate(self.class_bases.get(type_node, ())):
+            if base is not None:
+                if base not in seen:
+                    sub_reason, sub_calls = self.class_call_doubt(base, seen)
+                    if sub_reason:
+                        reasons.append(sub_reason)
+                    calls.extend(sub_calls)
+                continue
+            text = texts[index] if index < len(texts) else "?"
+            name = text.split("[", 1)[0].strip()
+            if not _builtin_type(name) or (table is not None and self.binder(table.parent, name) is not None
+                                           and self.site_defs(self.binder(table.parent, name))):
+                reasons.append(f"基底クラス {text} がモジュール外 (メタクラスの __call__ がありうる)")
+        result = ("; ".join(dict.fromkeys(reasons))[:200] or None, list(dict.fromkeys(calls)))
+        cache[type_node] = result
+        return result
+
+    def c3(self, type_node, seen=None):
+        """(C3 linearization over this module's classes, complete?) — complete is False when a base is
+        not a class of this module or the hierarchy is inconsistent."""
+        cache = self.__dict__.setdefault("_c3_cache", {})
+        if type_node in cache:
+            return cache[type_node]
+        cache[type_node] = ([type_node], False)          # cycle guard
+        bases = self.class_bases.get(type_node, ())
+        complete = all(b is not None for b in bases)
+        sequences = []
+        for base in bases:
+            if base is not None:
+                seq, ok = self.c3(base)
+                complete = complete and ok
+                sequences.append(list(seq))
+        sequences.append([b for b in bases if b is not None])
+        result = [type_node]
+        while True:
+            sequences = [q for q in sequences if q]
+            if not sequences:
+                break
+            for q in sequences:
+                head = q[0]
+                if not any(head in r[1:] for r in sequences):
+                    break
+            else:
+                complete = False
+                head = sequences[0][0]
+            result.append(head)
+            sequences = [q[1:] if q[0] == head else q for q in sequences]
+        cache[type_node] = (result, complete)
+        return cache[type_node]
+
+    def super_targets(self, type_node, attr):
+        """Defs ``super().attr`` in a method of ``type_node`` may reach: for the class and every subclass
+        of it in this module, the first class after ``type_node`` in that class's MRO that binds ``attr``
+        (python-property-graph-spec §14.2, M9).  complete is False when an MRO is not known."""
+        family = [type_node]
+        stack = [type_node]
+        while stack:
+            for sub in self.subclasses.get(stack.pop(), ()):
+                if sub not in family:
+                    family.append(sub)
+                    stack.append(sub)
+        targets, complete = [], True
+        for cls in family:
+            seq, ok = self.c3(cls)
+            complete = complete and ok
+            if type_node not in seq:
+                continue
+            for after in seq[seq.index(type_node) + 1:]:
+                found, funcs, other = self.class_members(after, attr)
+                if found:
+                    targets.extend(funcs)
+                    complete = complete and not other
+                    break
+            else:
+                pass                                   # object / an unknown base defines it
+        return list(dict.fromkeys(targets)), complete
+
+    def custom_new(self, type_node):
+        """A ``__new__`` of this module in the class's MRO (it may return an object of another class)."""
+        funcs, _, _ = self.mro_lookup(type_node, "__new__")
+        return bool(funcs)
 
     def resolve_attribute_call(self, call, func, table, spelling):
         base = func.get("value")
@@ -2380,17 +2621,11 @@ class _Builder:
             if cls is None:
                 return False
             type_node = self.class_of_table.get(cls)
-            targets = []
-            complete = True
-            for b in self.class_bases.get(type_node, ()):
-                if b is None:
-                    complete = False
-                    continue
-                funcs, sub_complete, _ = self.mro_lookup(b, attr)
-                targets.extend(funcs)
-                complete = complete and sub_complete
+            self.super_of[call] = (type_node, attr)            # the project widens it (py_project)
+            targets, complete = self.super_targets(type_node, attr)
             if targets:
-                self.set_call(call, P.R_METHOD, "" if complete else P.REASON_BASE_UNKNOWN)
+                reason = P.REASON_SUPER_MRO if complete else f"{P.REASON_SUPER_MRO}; {P.REASON_BASE_UNKNOWN}"
+                self.set_call(call, P.R_METHOD, reason)
                 for target in dict.fromkeys(targets):
                     self.edge(call, target, M.CALL_LAYER, certainty=M.CANDIDATE, via="super")
                 return True
@@ -2407,10 +2642,13 @@ class _Builder:
             defs = self.site_defs(var) if var is not None else []
             if defs and all(d.kind == "import" for d in defs):
                 self.set_call(call, P.R_IMPORTED, P.REASON_NOT_IN_MODULE)
+                self.nodes[call]["origin"] = _origin(defs, spelling.split(".")[1:])
                 self.call_unresolved(call, P.WHAT_CALLEE, self.imported_name(defs, spelling),
                                      P.REASON_NOT_IN_MODULE, per_call=False)
                 return True
             return False
+        if isinstance(base, dict) and base.get("type") == "Call":
+            return self.receiver_call(call, func, table, spelling)      # C(...).m()
         if not isinstance(base, dict) or base.get("type") != "Name":
             return False
         name = base["id"]
@@ -2422,6 +2660,7 @@ class _Builder:
         if method is not None and all(d.kind == "param" for d in defs):
             type_node = self.class_of_table.get(method.lexical_parent)
             attr_name = attr
+            self.receiver_of[call] = (type_node, attr, "self")
             funcs, complete, other = self.mro_lookup(type_node, attr_name)
             targets = list(funcs) + self.overrides(type_node, attr_name)
             if targets:
@@ -2448,10 +2687,90 @@ class _Builder:
             return True
         if defs and all(d.kind == "import" for d in defs):
             self.set_call(call, P.R_IMPORTED, P.REASON_NOT_IN_MODULE)
+            self.nodes[call]["origin"] = _origin(defs, [attr])
             self.call_unresolved(call, P.WHAT_CALLEE, self.imported_name(defs, spelling), P.REASON_NOT_IN_MODULE,
                                  per_call=False)
             return True
-        return False
+        return self.receiver_call(call, func, table, spelling)
+
+    # -- methods of a receiver whose class is known (x: C, x = C(), C(...).m()) ------------------------
+    def receiver_class(self, base, table):
+        """(how, class) for the receiver expression of ``x.m()``: how = "new" (``C(...)`` itself or the only
+        binding ``x = C(...)``) or "annotated" (``x: C``); class = ("local", Type node) or ("import", defs, attrs).
+        None when the class is not known."""
+        if isinstance(base, dict) and base.get("type") == "Call":
+            found = self.class_of_expr(base.get("func"), table)
+            return ("new", found) if found is not None else None
+        if not isinstance(base, dict) or base.get("type") != "Name":
+            return None
+        var = self.binder(table, mangle(table.private, base["id"]))
+        if var is None:
+            return None
+        defs = self.site_defs(var)
+        if len(defs) != 1:
+            return None
+        site = defs[0]
+        annotation = self.annotated.get(site.node if site.kind != "param" else var)
+        if site.kind == "assign":
+            value = self.assigned_value.get(site.node)
+            if isinstance(value, dict) and value.get("type") == "Call":
+                found = self.class_of_expr(value.get("func"), site.table)
+                if found is not None:
+                    return ("new", found)
+        if annotation is not None and site.kind in ("param", "assign"):
+            found = self.class_of_expr(annotation, site.table)
+            if found is not None:
+                return ("annotated", found)
+        return None
+
+    def class_of_expr(self, expr, table):
+        """A class named by ``C`` / ``mod.C`` (an expression): ("local", Type) or ("import", defs, attrs)."""
+        if not isinstance(expr, dict):
+            return None
+        attrs = []
+        root = expr
+        while isinstance(root, dict) and root.get("type") == "Attribute":
+            attrs.insert(0, root["attr"])
+            root = root.get("value")
+        if not isinstance(root, dict) or root.get("type") != "Name":
+            return None
+        var = self.binder(table, mangle(table.private, root["id"]))
+        defs = self.site_defs(var) if var is not None else []
+        if not defs:
+            return None
+        if not attrs and len(defs) == 1 and defs[0].kind == "class" and not defs[0].decorated:
+            if self.dynamic_reason(var, mangle(table.private, root["id"])):
+                return ("local-dynamic", defs[0].node)      # the class name may be rebound: never direct
+            return ("local", defs[0].node)
+        if all(d.kind == "import" for d in defs):
+            return ("import", defs, attrs)
+        return None
+
+    def receiver_call(self, call, func, table, spelling):
+        found = self.receiver_class(func.get("value"), table)
+        if found is None:
+            return False
+        how, cls = found
+        attr = func["attr"]
+        if cls[0] == "import":
+            # the project resolves the class and its methods (py_project)
+            self.nodes[call]["receiver_origin"] = dict(_origin(cls[1], cls[2]), method=attr, how=how)
+            return False
+        type_node = cls[1]
+        self.receiver_of[call] = (type_node, attr, how)
+        funcs, complete, other = self.mro_lookup(type_node, attr)
+        overrides = self.overrides(type_node, attr)
+        if not funcs or other:
+            return False
+        if how == "new" and cls[0] == "local" and complete and not overrides and len(funcs) == 1 and \
+                not self.class_call_doubt(type_node)[0] and not self.custom_new(type_node):
+            self.set_call(call, P.R_METHOD, "")
+            self.edge(call, funcs[0], M.CALL_LAYER, certainty=M.CERTAIN, via="receiver")
+            return True
+        self.set_call(call, P.R_METHOD, "" if complete else P.REASON_BASE_UNKNOWN)
+        for target in dict.fromkeys(list(funcs) + overrides):
+            self.edge(call, target, M.CALL_LAYER, certainty=M.CANDIDATE, via="receiver")
+        return True
 
     def enclosing_class(self, table):
         method = table
@@ -2599,6 +2918,37 @@ class _Builder:
         if len(set(self.node_ids)) != len(self.node_ids):
             duplicates = [k for k, n in Counter(self.node_ids).items() if n > 1]
             raise ValueError(f"{self.file}: duplicate node ids {duplicates[:5]}")
+        node_ids = self.node_ids
+        for var, defs in self.defs.items():
+            bindings = []
+            for d in defs:
+                item = {"kind": d.kind}
+                if d.kind in ("def", "class"):
+                    item["target"] = node_ids[d.node]
+                    item["decorated"] = d.decorated
+                elif d.kind == "import" and d.info is not None:
+                    item["import"] = list(d.info)
+                    if self.nodes[d.node].get("type_checking"):
+                        item["type_checking"] = True
+                bindings.append(item)
+            self.nodes[var]["bindings"] = bindings
+        self.nodes[self.file_node]["all_names"] = self.all_names
+        if self.dynamic["reasons"]:
+            # python-property-graph-spec §14.7: what may rebind module names behind the static bindings
+            self.nodes[self.file_node]["dynamic_namespace"] = list(self.dynamic["reasons"])
+            self.nodes[self.file_node]["dynamic_names"] = (["*"] if self.dynamic["all"] else []) + sorted(
+                self.dynamic["names"])
+        for func, table in self.func_tables.items():
+            if not table.is_lambda:
+                returned = self.returned_defs(func)
+                if returned:
+                    self.nodes[func]["returned_defs"] = [node_ids[r] for r in returned]
+        for call, (type_node, method) in self.super_of.items():
+            if type_node is not None:
+                self.nodes[call]["super_of"] = {"class": node_ids[type_node], "method": method}
+        for call, (type_node, method, how) in self.receiver_of.items():
+            if type_node is not None:
+                self.nodes[call]["receiver"] = {"class": node_ids[type_node], "method": method, "how": how}
         for index, data in enumerate(self.nodes):
             g.add_node(self.node_ids[index], **data)
         for u, v, attrs in self.edges:
@@ -2613,8 +2963,9 @@ class _Flow:
     """cfg of one scope (spec §4.3, §12.7).
 
     ``finally`` / ``with`` are *frames*: a ``return`` / ``break`` / ``continue`` / exception inside
-    them is recorded and, when the frame closes, routed through it.  A ``with`` has one exit node
-    (``With(part=exit)``, ``__exit__``) shared by all its exits.  A ``finally`` body is laid once for
+    them is recorded and, when the frame closes, routed through it.  A ``with`` has an exit node
+    (``With(part=exit)``, ``__exit__``) for the normal way out and a cfg-only copy of it
+    (``copy_of``, ``copy_reason`` = return / break / continue / raise) per other way out.  A ``finally`` body is laid once for
     the normal path and once more per kind of exit that crosses it, as cfg-only copies of its
     statement nodes (``copy_of`` = the original; no ast edges), so that each path leaves the
     ``finally`` towards its own destination.
@@ -2628,6 +2979,8 @@ class _Flow:
         self.order = []
         self.seen = set()
         self.preds = defaultdict(list)
+        self.exc_preds = defaultdict(list)   # target -> sources of its exceptional edges (an exception
+        #                                      leaves a statement before its binding: dfg, audit M8)
         self.loops = []          # [head, break list, number of frames open at the loop]
         self.exc = []            # exception targets: ("handlers", first except node) / ("frame", frame)
         self.frames = []         # open finally / with frames
@@ -2660,6 +3013,7 @@ class _Flow:
             kind, target = self.exc[-1]
             if kind == "handlers":
                 self.link_exc(node, target, P.EXCEPT)
+                self.exc_preds[target].append(node)
             else:
                 target["pending"]["raise"].append((node, P.FINALLY if target["kind"] == "finally" else P.RAISE))
 
@@ -2779,22 +3133,40 @@ class _Flow:
                 sources = frame["pending"].get(pending)
                 if not sources:
                     continue
+                # one __exit__ per way out, so that a return does not seem to reach the code after the
+                # with (audit L15): cfg-only copies of the exit node, like the copies of a finally body
+                original = self.b.copy_of.get(exit_node, exit_node)
+                way_out = self.b.copy_node(original, pending)
                 for source, branch in sources:
-                    self.link_exc(source, exit_node, branch)
-                self.leave(exit_node, pending)
+                    self.link_exc(source, way_out, branch)
+                    if pending == "raise":
+                        self.exc_preds[way_out].append(source)
+                self.leave(way_out, pending)
+            # (an __exit__ that suppresses the exception is not modelled: the exception's way out leaves
+            # the with; the audit's property "a return in a with does not reach the code after it")
             return [(exit_node, M.FLOW)]
         if kind == "Match":
             self.place(node, preds)
             out = []
             irrefutable = False
+            previous = None
             for case in s.get("cases") or ():
                 cnode = self.node_of(id(case))
                 self.link([(node, M.CASE)], cnode)
+                if previous is not None:
+                    # the previous case's pattern (or guard) failed: CPython tries this one next (flow
+                    # runtime check, audit follow-up); the subject -> case edges stay
+                    self.link([(previous, M.FALSE)], cnode)
                 out += self.items(case.get("body"), [(cnode, M.TRUE)])
                 if self.b.nodes[cnode].get("irrefutable"):
                     irrefutable = True
+                    previous = None
+                    break
+                previous = cnode
             if not irrefutable:
                 out.append((node, M.FALSE))
+                if previous is not None:
+                    out.append((previous, M.FALSE))
             return out
         self.place(node, preds)
         return [(node, M.FLOW)]
@@ -2839,6 +3211,8 @@ class _Flow:
             copy_fin = self.node_of(("finally", id(s)))
             for source, branch in sources:
                 self.link_exc(source, copy_fin, branch)
+                if pending == "raise":
+                    self.exc_preds[copy_fin].append(source)
             ends = self.items(s.get("finalbody"), [(copy_fin, M.FLOW)])
             self.copies, self.copy_label = saved_copies, saved_label
             for end, _ in ends:
@@ -2855,6 +3229,7 @@ class _Flow:
         masks = defaultdict(int)
         uses_at = {}
         params = b.param_vars.get(self.table.graph_node, []) if self.table.kind != "module" else []
+        mid_binding = set()          # statements with a `:=`: an exception may leave after that binding
         for node in self.order:
             sites = []
             if node == self.entry:
@@ -2889,19 +3264,38 @@ class _Flow:
                     kill_vars.add(var)
             gen[node] = gen_bits
             kill[node] = kill_vars
+            if any(site in b.walrus_uses for site, _, _ in sites):
+                mid_binding.add(node)
         if not defs:
             return
         kill_mask = {node: _sum_masks(masks, vars_) for node, vars_ in kill.items()}
         incoming = {node: 0 for node in self.order}
         outgoing = {node: gen.get(node, 0) for node in self.order}
         preds = self.preds
+        # an exceptional edge leaves its statement before the statement's binding: it carries the
+        # definitions reaching the statement (and those of a `:=` inside it), not the statement's own
+        exceptional = {node: Counter(sources) for node, sources in self.exc_preds.items()}
         changed = True
         while changed:
             changed = False
             for node in self.order:
                 value = 0
-                for pred in preds.get(node, ()):
-                    value |= outgoing.get(pred, 0)
+                exc = exceptional.get(node)
+                if exc is None:
+                    for pred in preds.get(node, ()):
+                        value |= outgoing.get(pred, 0)
+                else:
+                    left = Counter(exc)
+                    for pred in preds.get(node, ()):
+                        if left.get(pred):
+                            left[pred] -= 1
+                            value |= incoming.get(pred, 0)
+                            if pred in mid_binding:
+                                value |= outgoing.get(pred, 0)
+                        else:
+                            value |= outgoing.get(pred, 0)
+                if value != incoming[node]:
+                    changed = True          # exceptional edges read `incoming` of their source
                 incoming[node] = value
                 out = gen.get(node, 0) | (value & ~kill_mask.get(node, 0))
                 if out != outgoing[node]:
@@ -2911,6 +3305,9 @@ class _Flow:
         node_ids = b.node_ids
         for node, reads in uses_at.items():
             reaching = incoming[node]
+            original = b.copy_of.get(node, node)
+            if nodes[original].get("kind") == M.SEL and nodes[original].get("type") == "case":
+                reaching = outgoing[node]     # the guard runs after the pattern bound its captures
             if not reaching:
                 continue
             for use, var in reads:
@@ -2920,6 +3317,23 @@ class _Flow:
                     bit = low.bit_length() - 1
                     bits ^= low
                     edges.append((defs[bit][0], use, {"layer": M.DFG, "var": node_ids[var]}))
+
+
+def _origin(defs, attrs):
+    """Where an imported name comes from: the import statements binding it, then the attribute path."""
+    return {"imports": [list(d.info) for d in defs if d.info is not None], "attrs": list(attrs)}
+
+
+def _string_list(value):
+    """The strings of a literal list / tuple (``__all__``), or None."""
+    if not isinstance(value, dict) or value.get("type") not in ("List", "Tuple"):
+        return None
+    out = []
+    for elt in value.get("elts") or ():
+        if not isinstance(elt, dict) or elt.get("type") != "Str" or not isinstance(elt.get("s"), str) or elt.get("bytes"):
+            return None
+        out.append(elt["s"])
+    return out
 
 
 def _sum_masks(masks, variables):
@@ -2971,6 +3385,22 @@ def _has_error(tree):
         elif isinstance(item, (list, tuple)):
             stack.extend(item)
     return False
+
+
+BUILTIN_DUNDERS = {"len": "__len__", "repr": "__repr__", "str": "__str__", "iter": "__iter__", "next": "__next__",
+                   "bool": "__bool__", "hash": "__hash__", "abs": "__abs__", "format": "__format__", "int": "__int__",
+                   "float": "__float__", "reversed": "__reversed__", "bytes": "__bytes__", "round": "__round__",
+                   "complex": "__complex__", "dir": "__dir__", "aiter": "__aiter__", "anext": "__anext__"}
+BINARY_DUNDERS = {"+": "__add__", "-": "__sub__", "*": "__mul__", "@": "__matmul__", "/": "__truediv__",
+                  "//": "__floordiv__", "%": "__mod__", "**": "__pow__", "<<": "__lshift__", ">>": "__rshift__",
+                  "&": "__and__", "|": "__or__", "^": "__xor__"}
+COMPARE_DUNDERS = {"==": "__eq__", "!=": "__ne__", "<": "__lt__", "<=": "__le__", ">": "__gt__", ">=": "__ge__"}
+
+
+def _builtin_type(name):
+    """A builtins class whose metaclass is ``type`` (``Exception``, ``dict``, ``object`` …)."""
+    value = getattr(_builtins, name, None)
+    return isinstance(value, type) and type(value) is type
 
 
 def _callee_spelling(func):
@@ -3048,9 +3478,9 @@ def _docstring(body):
 
 
 def read_python_source(path):
-    """Text of a Python file decoded with CPython's rules (PEP 263 / BOM)."""
-    with tokenize.open(path) as handle:
-        return handle.read()
+    """Text of a Python file decoded with CPython's rules (PEP 263 / BOM: languages/python/source.py)."""
+    from orionparser.languages.python.source import read_source
+    return read_source(path)[0]
 
 
 def module_name(path, root):
@@ -3074,14 +3504,26 @@ def build_py_graph(path_or_source, root=None, module=None, path=None):
     if isinstance(path_or_source, Path) or (isinstance(path_or_source, str) and "\n" not in path_or_source
                                              and len(path_or_source) < 1024 and os.path.isfile(path_or_source)):
         file_path = Path(path_or_source)
-        source = read_python_source(file_path)
+        from orionparser.languages.python.source import read_source
+        source, _, decode_error = read_source(file_path)
     else:
         source = path_or_source
+        decode_error = None
         file_path = Path(path) if path is not None else None
     if module is None and root is not None and file_path is not None:
         module = module_name(file_path, root)
-    builder = _Builder(source, file_path, root, module)
-    return builder.build()
+    from .py_deep import call_deep, deepest_line     # trees as deep as CPython accepts (spec §14.9)
+    holder = {}
+
+    def build():
+        builder = _Builder(source, file_path, root, module)
+        holder["tree"] = builder.tree
+        return builder.build()
+    graph = call_deep(build, deep_line=lambda: deepest_line(holder.get("tree")))
+    if decode_error:                    # the file's bytes do not decode as CPython reads them
+        graph.graph["parse_errors"] = [("encoding", 1, 1, decode_error)] + list(graph.graph.get("parse_errors") or ())
+        graph.graph.setdefault("first_error", (1, 1))
+    return graph
 
 
 # =============================================================================================
@@ -3100,6 +3542,8 @@ def validate_py_graph(g):
         if missing:
             problems.append(f"{node}: missing {', '.join(missing)}")
             continue
+        if data["kind"] == P.ERROR and not data.get("reason"):
+            problems.append(f"{node}: an Error node without the syntax error (reason)")
         if data["kind"] not in kinds:
             problems.append(f"{node}: unknown kind {data['kind']!r}")
         if not isinstance(data["file"], str) or not data["file"]:
@@ -3108,6 +3552,11 @@ def validate_py_graph(g):
             problems.append(f"{node}: no line ({data['line']!r})")
         if not isinstance(data["col"], int) or data["col"] < 1:
             problems.append(f"{node}: no col ({data['col']!r})")
+    directs = Counter(u for u, v, data in g.edges(data=True) if data.get("layer") == M.CALL_LAYER
+                      and data.get("certainty") == M.CERTAIN)
+    for call, count in directs.items():
+        if count > 1:
+            problems.append(f"{call}: {count} direct call edges (direct means one target)")
     for u, v, data in g.edges(data=True):
         layer = data.get("layer")
         if layer not in _EDGE_REQUIRED:

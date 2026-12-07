@@ -361,3 +361,228 @@ tools/conformance/
   `test/test_typing.py` の 59,309 ノード・96,316 辺(tracemalloc 下で 13.1 秒・最大 184 MiB)。
 - 実行による確認(24 モジュール・97 通り): (i) 説明できない 0、(ii) 誤った direct 0。
 
+
+## 14. 図・プロジェクト解析・キャッシュ・CLI(第二段階、2026-12-07)
+
+Python の実装は新しいファイルに置き、共有ファイル(`cli.py`・`render.py`)には振り分けと追加だけを入れる。
+
+| ファイル | 中身 |
+|---|---|
+| `graph/py_views.py` | `build_py_view(graph, kind, symbol=None, file=None, baseline=None, **options)`。C の図と同じ形(`schemaVersion` 1.0、`nodes`/`edges`/`warnings`、`language: "python"`)。差分は `views.diff_views` をそのまま使う |
+| `graph/py_project.py` | `build_py_project(target, root=None, jobs=1, use_cache=True, cache_dir=None)`。フォルダかファイルの列 → 結合したグラフ。`Resolver` が import と呼び出しをモジュールをまたいで解決する |
+| `graph/py_cache.py` | 1 モジュールと 1 プロジェクトのキャッシュ。`cache.py` の補助関数(制限つき unpickler・原子的な書き込み・置き場所)を import して使い、`cache.py` は変えない |
+| `graph/py_cli.py` | `orion-parser graph` の Python 側と `analyze --engine graph` |
+| `tools/conformance/check_py_project.py` | import の解決を実際の import 機構と、呼び出しを実行と突き合わせる |
+
+### 14.1 図
+
+- 対象の指定: `qualname`(`Class.method`、`outer.<locals>.inner`、`<module>`)、`file::qualname`、スコープの鍵 `qualname#n`。
+  同名が複数あれば最初のものを使い、全候補を警告に並べる。`line` を渡すとその行を含むものを選ぶ。
+- `calltree`: 呼び先・呼び元とも既定 2 段。辺の `certainty` で線種(direct 実線 / candidate 破線 `call-indirect` /
+  unresolved 点線)。組込み関数・プロジェクト外の import・動的な呼び出しは `ghost`(`reason` つき、外部は
+  モジュール名、標準ライブラリなら `stdlib: true`)。箱は 2 段(docstring の 1 行目 / 名前)。20 ノード超の警告、
+  深さで切った箱は `cut: "stop"` と警告、同じ組の呼び出しは `×N`、呼び出し順は `order`。関数を引数として渡すだけの辺
+  (`via="argument"`)は描かない。
+- `flowchart`: 1 スコープの cfg。文の箱の文字はソースの綴り。`if`/`elif`/`match`/`case`/`except` は判断、ループは
+  `loop-start`、`return`/`raise` は `return`、`print` などは `io`、呼び出しを含む文は `function`。`break`/`continue` の箱は
+  消して辺の文字にする(C と同じ)。例外の経路(`except`・`raise` の分岐)は辺の種類 `exception`・文字「例外」・点線。
+  docstring の文は箱にせず開始の箱の 2 段目に出す。内包表記は文の箱のまま、`detail` に `genexpr: for y in range(x)` の形で
+  中身を書く。finally の写しには `detail` に経路を書く。到達しない文は警告(info)。
+- `dfd`: 対象は局所(def→use を dfg から)、大域(すべてのスコープの読み書きを ref から)、インスタンス変数 `Class.attr`
+  (メソッドの `self.attr`)。保管所 1 つ・文ごとの処理・`data-read`/`data-write`/`flow`。`scope` で局所変数の持ち主を選ぶ。
+- `classgraph`: 記号なし = 全クラス。記号あり = そのクラス、基底を 3 段まで(先は `cut`)、直接の派生。メンバ: メソッド
+  (`method_kind`: staticmethod / classmethod / property / async)、クラス変数、インスタンス変数(代入するメソッドを
+  `assigned_in`)。解決できない基底は `ghost`。デコレータと docstring は `detail`。
+- `render.py` への追加は辺の種類 `exception`(点線・暗い赤)だけ。C の図の出力は変わらない(`tests/graph/test_render.py` 34 件)。
+
+### 14.2 プロジェクト
+
+- ファイル: 再帰的に `.py`。`__pycache__`・`.` で始まるフォルダ・`venv`/`.venv`/`env`・`pyvenv.cfg` のあるフォルダ・
+  `node_modules`・`site-packages`・`build`/`dist` は飛ばし、`units` に理由つきで残す。
+- 取り込みの根: 対象がパッケージ(`__init__.py` あり)ならその最上位パッケージの親、`src/` があれば `src/` と対象自身。
+  モジュール名は根からの相対パス(`__init__.py` はパッケージ自身、`__init__.py` の無いフォルダは名前空間パッケージ)。
+- import の解決(`Resolver.resolve_name`): `import a.b`(束縛は `a`)、`import a.b as c`、`from a import b`(属性を先に、
+  無ければ部分モジュール)、相対 import、`as`、スター(`__all__` があればそれ、無ければ `_` で始まらない名前、
+  プロジェクト外のスターは「未解決の束縛もありうる」)、`__init__` 経由の再公開(循環は止めて unresolved)、
+  `try`/`except ImportError` の両側(候補が複数)、関数の中の import、`if TYPE_CHECKING:` の中の import(印
+  `type_checking` を付ける。実行時には束縛されない)、`importlib.import_module("リテラル")` / `__import__` は include 層の
+  候補の辺。
+- 呼び出し: import した名前が 1 つの def / class に決まり、デコレータが無ければ direct、そうでなければ candidate(理由は
+  再束縛・デコレータ・プロジェクト外の束縛)。デコレータが返す内側の関数(`return wrapper`)も candidate。
+  受け手が分かるメソッド呼び出し(`self`/`cls`、`ClassName.method`、`ClassName(...).method()`、注釈 `x: Foo`、
+  到達定義が 1 つの `x = Foo()`)は C3 の MRO で探す。direct は受け手が `ClassName(...)` の結果そのもので、MRO が
+  完全で、プロジェクト内に上書きする派生クラスが無く、見つかった def が 1 つのときだけ。それ以外は candidate。
+  プロジェクト外は Unresolved のまま `external_module` と `stdlib`(`sys.stdlib_module_names`)を付ける。
+- 並列: `jobs>1` でモジュールのグラフを `multiprocessing.Pool` で作る(Windows の spawn のため呼び出し元はスクリプト
+  ファイルであること)。結合と解決は 1 プロセス。
+
+### 14.3 確認(`check_py_project.py`)
+
+(a) 各モジュールの import で束縛された名前(スターで入る名前を含む)を、実際に import したモジュールの `getattr` と比べる:
+モジュールは `__name__`、関数とクラスは `__module__`・`__qualname__`、プロジェクト外は名前をたどった先が同じオブジェクト
+であること。(b) 各プロジェクトの `main()` を `sys.setprofile` の下で動かし、プロジェクト内の呼び出しがすべてグラフで説明
+できること (i)、direct の辺が実行時と食い違わないこと (ii)。(c) `--pytest` で指定したテストを同じプロセスで動かし
+(`pytest.main` に渡すプラグイン。リポジトリの conftest は変えない)、`src/orionparser` の中の呼び出しで (i)(ii)。
+`co_positions` の桁は UTF-8 のバイト位置なので文字位置に直して Call を引く。
+
+### 14.4 キャッシュ
+
+鍵 = SHA-256(絶対パス、内容の SHA-256、根、モジュール名、`PY_GRAPH_SCHEMA_VERSION`)。置き場所は C と同じフォルダの
+`python/`。壊れた・別版・拒否された項目は消して作り直す。プロジェクトはファイルの集合と各ファイルのハッシュ、根、
+`PY_PROJECT_VERSION` を鍵にして結合後のグラフを丸ごと置く(1 ファイルの追加・削除・変更で作り直し、変わらない
+モジュールはそれぞれの項目から読む)。
+
+### 14.5 CLI
+
+- `orion-parser graph <file.py | folder> --kind {calltree,flowchart,dfd,classgraph} [--symbol QUALNAME] [--file F]
+  [--scope S] --format {json,mermaid,dot,svg} [-o OUT] [--depth N] [--caller-depth N] [--baseline-file OLD.py]
+  [--no-cache] [--cache-dir DIR] [--jobs N] [--lang {auto,c,python}]`。
+- Python に振り分けるのは `.py`/`.pyi`、`.py` があって C のファイルが無いフォルダ、`--lang python`。
+  `structgraph` は C 専用、`classgraph` は Python 専用で、食い違えばその旨を出して終了コード 1。C 専用の
+  オプション(`-I`/`-D`/`--all-variants`/`--compare-define`)を Python に渡しても 1。
+- `analyze` の Python の出力は既定で従来の解析のまま(GUI・VS Code が読む)。`--engine graph` または環境変数
+  `ORION_PY_ENGINE=graph` でグラフから作る(同じ鍵 `call_tree`/`data_flow`/`symbols` に `engine: "graph"`、
+  `call_details` に certainty、行番号は実際の行)。
+
+### 14.6 実行時の名前空間の書き換え(`graph/py_dynamic.py`)
+
+モジュールの名前を静的な束縛の後ろで差し替えうるもの: スター import(位置によらない)、`globals()` / `vars()` /
+モジュールレベルの `locals()` への添字の代入・`del`・書き換えるメソッド(`update` ほか)・関数への受け渡し、
+モジュールオブジェクト(`sys.modules[__name__]`、それを代入した名前、自分自身の import)への `setattr` / `delattr` /
+属性の代入・`del` / `__dict__`、`exec` / `eval`(別の名前空間を明示したものを除く)、`__import__`、`importlib.reload`、
+パッケージの `__init__` での `import_module`。名前が文字列リテラルで分かればその名前、分からなければモジュール全体。
+File ノードに `dynamic_namespace`(理由)と `dynamic_names`(名前、全体は `*`)。該当する名前の呼び出しは direct に
+せず candidate(`reason` = 「名前空間が実行時に書き換えられうる: 理由」)。プロジェクトでは、別のモジュールからの
+`import m; m.f = g` / `del m.f` も同じ扱い。
+
+### 14.7 クラスの呼び出しと特殊メソッド
+
+- `C(...)` が direct なのは、C とその基底がこのモジュール(プロジェクト)のクラスか builtins の型(メタクラスが
+  `type`)で、`metaclass=` を持つクラスが MRO に無いときだけ。メタクラスがあれば candidate(そのメタクラスの
+  `__call__` にも candidate の辺、`via="metaclass"`)。`C(...).m()` の direct には、さらに MRO に自前の
+  `__new__` が無いこと。
+- `super().m()` の候補: そのクラスと、モジュール内のその全サブクラスの C3 MRO で「そのクラスの次」から最初に `m` を
+  持つクラスのメソッド。reason は「super() の行き先はインスタンスのクラスの MRO による」。
+- 組込み関数・演算子・添字・`with`・`for` が呼ぶ特殊メソッド(`len` → `__len__`、`a + b` → `__add__`、`x[i]` →
+  `__getitem__`、`with` → `__enter__` / `__exit__`、`for` → `__iter__` ほか)は、受け手のクラスがモジュールで分かるとき
+  candidate の辺(`via="implicit"`、出発点は Call / Ope / With / Loop ノード)。分からなければ辺を出さない。
+
+### 14.8 実行による確認の厳しさ(`check_py_calls_runtime.py`)
+
+別モジュールの Python 関数と C 関数(`c_call`)も記録する。direct の辺は実行時の呼び先がその 1 つだけで、1 つの
+Call に direct の辺が 2 本あれば矛盾。builtin と解決した Call から同じモジュールの def が(引数・ジェネレータ・
+特殊メソッド以外で)呼ばれたら矛盾。dynamic / unknown は理由が状況に合うこと(「引数」と言うなら呼び先の名前が
+引数か自由変数)。(iii) 実行中ずっと束縛が変わらなかった、再束縛の無いモジュールレベルの def を名前で呼ぶ Call は
+direct であること(名前空間の書き換えを理由にした candidate は別に数える)。
+
+### 14.9 深い入力
+
+CPython が受理する深さ(式の連鎖・elif の連鎖・単項演算子の連鎖でおよそ 3,000、`.m()` の連鎖で 1,500、
+かっこ 200 段、インデント 99 段)は、グラフ生成・`check_py_ast`・`check_py_graph`・パイプライン(コメントと docstring
+の付与)・`parse --json` が全部通す。グラフ生成と検査は 255 MiB のスタックと再帰上限 200,000 のスレッドで走る
+(`graph/py_deep.py`。Windows は 256 MiB 以上のスタックを拒む)。JSON は C の符号器が深さの上限を持つので、深い木は
+純 Python の符号器・走査器に切り替える(`dumps_deep` / `loads_deep`)。既存の解析(`analysis/*.py`)の
+RecursionError は fe07d85(作り直し前)でも同じ入力で起きる既存の制限。
+
+## 15. 独立監査(6870c07)の後の修正(2026-12-07)
+
+### 15.1 構文木の形(AST に足したキー・変えた形)
+
+| 何 | 前 | 後 |
+|---|---|---|
+| `Str.s`(bytes リテラル) | Python の `bytes`(JSON にできない) | latin-1 で復号した `str`、`bytes: true` |
+| `_line` | 文法動作の値(先読みの字句の行のことがある) | 位置表の始点の行 = CPython の `lineno`(全ノード) |
+| `ctx` | 無し(検査側が文脈から付けていた) | Name / Attribute / Subscript / Starred / List / Tuple に `Load` / `Store` / `Del` |
+| `Num.n` | 無し(検査側が綴りから変換) | 値。int / float、虚数は `{"real", "imag"}`、2**53 を超える整数と有限でない浮動小数は文字列 |
+| `TypeAlias.name_node` | 無し(検査側が本文を走査) | 位置つきの `Name`(`ctx: Store`) |
+| `kind`(文字列) | `U"x"` も `'u'` | 小文字の `u` だけ `'u'`(CPython) |
+| `ErrorNode` | 文単位(`_line` だけ) | エラー回復が作るものは `message`(構文エラー)・`source`(書かれたままの行)と位置を持つ。壊れた見出しの代わりの見出し(`if 0:` ほか)は元の節点の種類のまま `error`・`error_source` を持つ |
+
+### 15.2 エラー回復と誤りの位置
+
+- 木が出ない誤りは、誤りの行を直して読み直す(最大 60 回): インデントの誤りは有効な段に動かして文を残す(次の行の段が
+  有効ならそれ、無ければすぐ下の段)。それ以外は同じ長さの `0`(見出しなら同じ形の見出し)に置き換え、`ErrorNode`
+  にする。閉じていない三重引用符はファイルの終わりまでを 1 つの `ErrorNode` に。誤りは、直すきっかけになったもの
+  だけを見つけた順に返す(置き換えが生んだ誤りは返さない)。
+- 最初の誤りの選び方は CPython(pegen `_PyPegen_set_syntax_error`)に合わせる: 予期しない INDENT / DEDENT は
+  IndentationError のまま。それ以外の構文解析の誤りの後は、残りの字句解析の誤り(閉じていない・対応しないかっこ、
+  不正な文字 …)がそれに代わり、終わりまで閉じないかっこは誤りの行より前に開いていればそれに代わる。
+  `invalid syntax. Perhaps you forgot a comma?`(かっこの中で式が 2 つ並ぶ)、`expected an indented block after …`、
+  `cannot assign to …` / `positional argument follows keyword argument` / except と except* の混在は、CPython と同じ
+  要素の位置に出す。
+- 種類(SyntaxError / IndentationError / TabError)は `parser.error_kind(message)`。
+- 字句段の上限: インデント 100 段、かっこ 200 段、f-string の入れ子 150、書式指定の入れ子 3 段は拒否。数の始まりは
+  ASCII の数字だけ。
+
+### 15.3 意味検査(`languages/python/semantic.py`)
+
+CPython の symtable とコンパイラの段のエラー(関数の外の return / yield / await、async の外の async for / with /
+内包表記、ループの外の break / continue、`__debug__` への代入、global / nonlocal の誤用、繰り返したキーワード引数、
+型引数・型別名・ジェネリックの定義の中の yield / await / `:=`、`from __future__` の位置と未知の機能)。パイプラインの
+`ParseResult.errors` に `Semantic error:` として入る(木は返す、`success` は False)。`check_py_rejections` は自作の判定に
+これを含める。
+
+### 15.4 検査の追加
+
+- `check_py_ast`: 位置か `_line` が 1 ノードでも違えば終了コード 1、`parse --json` の往復(JSON にできること)、比較は
+  バイト列から(CPython は自分で復号、自作は `source.py`)、AST の `ctx` / `n` / `name_node` を読む(検査側で補わない)。
+  コーパスの要約(ファイル数と SHA-256)を出す。
+- `check_py_graph`: 名前の参照(全 `Name` の Use ノードの access と、ref 辺が届く Var の属するスコープ)、complexity、
+  継承の辺の数を足した。パーサの失敗は終了コード 1。
+- `check_py_rejections`: クラッシュは拒否に数えない(失敗)、誤りの位置・種類の一致率、後段のエラー。
+- `check_py_calls_runtime`(§14.8)、`check_py_flow_runtime`(実行の行の遷移と最後の代入を cfg / dfg と突き合わせる)、
+  `check_py_mutations`(壊して検査が気づくか。C の `check_c_mutations.py` と同じ仕組み)。
+
+### 15.5 その他
+
+- `graph/py_builder.py`: 例外の辺は文の束縛の前の状態を運ぶ(`:=` を含む文は後も)。`with` の `__exit__` は抜け方ごとに
+  cfg だけの写し。失敗した `case` は次の `case`(最後なら `match` の後)へ進む。ガードは自分のパターンの捕獲を読む。
+  builtins など束縛の無い名前の Use も、その名前の属するテーブルの Var に ref 辺を張る。`if TYPE_CHECKING:` の中の
+  import に印。
+- `languages/python/tables.py`: PLY の表はプロセスで 1 回だけ作り、`<キャッシュの場所>/tables/` に JSON で置く(文法の
+  ハッシュつき、読み込みは何も実行しない)。失敗の後の作り直しはしない。
+- `languages/python/source.py`: PEP 263(BOM、2 行目までの coding 宣言、既定 UTF-8)を自前で。パイプラインもグラフも
+  これで読む。
+- 一つの `with` の `__exit__` が例外を握りつぶす(`contextlib.suppress`)経路と、try の外で文が暗黙に例外を出して関数を
+  抜ける経路は cfg に出さない(監査の性質「with の中の return は with の後に届かない」と両立させるため、と、全文から
+  出口への辺を避けるため)。
+
+### 15.6 名前の参照の正解(`tools/conformance/py_bytecode_names.py`)
+
+`check_py_graph` の「names」の正解は、ソースを `compile` して `dis` で読んだ命令(コンパイラが実際に選んだもの)から
+作る。`*_FAST` = そのコードのスコープ(インライン化された内包表記は外側)、`*_DEREF` = セルを `co_cellvars` に持つ
+コード(命令の引数が自由変数の枠なら親から。内包表記が `MAKE_CELL` で同じ枠を自分のセルにした後は、その内包表記を
+出るまで自分のセル)、`*_GLOBAL` = モジュールがその名前を束縛する(`global` 宣言を含む)ならモジュール、でなければ
+そのスコープ、`*_NAME` = モジュール、またはクラス本体がその名前を格納するならクラス。
+
+symtable だけでは実行時と食い違う例(CPython 3.13):
+
+```
+x = "g"
+class C:
+    x = "c"
+    y = [x for _ in range(1)]
+```
+symtable はインライン化された内包表記をクラスのテーブルに混ぜ、`x` をクラスの局所と言うが、命令は
+`LOAD_GLOBAL x  Positions(lineno=4, col_offset=9)`、実行結果は `C.y == ['g']`。グラフはモジュールの `x` に結ぶ
+(実行時と一致)。
+
+ジェネリック関数の既定値は外側のスコープで評価される(`def g[T](x=T)` は `LOAD_NAME T` がモジュールのコードにあり、
+`<generic parameters of g>` は `.defaults` を引数で受け取るだけ)。注釈とクラスの基底は型引数のスコープの中。
+
+命令が無い名前は「比較不能」として理由ごとに件数を出す(アクセスの種類は比較する): 注釈だけの名前(`x: T`)、
+評価されない注釈(`from __future__ import annotations`)、定数で畳まれた・到達しないコード、暗黙のセル
+(`__class__` ほか: symtable もグラフもクラスに Var を持たない)。
+
+### 15.7 その他(第三段階)
+
+- `call_deep` は、深いスタックを持つ常駐の作業スレッド 1 本に仕事を渡す(呼び出しのたびにスレッドを作る費用
+  1.37 ms → 0.055 ms)。255 MiB が取れなければ 64 MiB、16 MiB を試し、どれも作れなければ呼び出し元のスレッドで
+  走らせる。それで足りない入力は `TooDeepError`(最も深い入れ子の行つき)。
+- プロジェクトの `super()`: 別モジュールのサブクラスを含めた C3 MRO で、そのクラスの次に `m` を持つクラスのメソッド
+  (`Resolver.resolve_supers`)。
+- `with` の `__exit__` による例外の握りつぶしは cfg に出さず、`check_py_flow_runtime` が実行時に見つけたら
+  「with による握りつぶし」として数える(仕様 §15.5)。
+- `check_py_mutations`: 検査は 1 プロセス(`--jobs 1`)で、小さな固定コーパス(`tests/conformance/py_mutation_corpus.txt`
+  + 検査用の事例)を使い、壊し方ごとに検出しうる検査だけを順に回して最初の検出で次へ進む(`--full` で全検査の表)。
+  差し替えた関数が初めて呼ばれたときに「走った」を記録する(multiprocessing の子は atexit を通らない)。

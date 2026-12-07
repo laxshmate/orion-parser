@@ -55,16 +55,67 @@ src/orionparser/engine/
 - ターゲット設定は `orion-parser target make [--out DIR]` で作る(GNU cpp が 1 回だけ要る: Windows では WSL)。
   `orion-parser target list` が置き場所・一覧・使っているものを出す。`tools/conformance/make_c_target.py` は同じ処理を
   コーパス用の置き場所(`C:/tmp/orion-c-corpus/target/gnu-11.4-glibc-2.35`)に向けて呼ぶ薄い入口。
-- `orion-cpp` は `-pedantic-errors` を再現する(システムヘッダ以外のエラーと pedantic 警告はエラー)。`-std` はターゲット設定
-  (`-std=c17` で採ったもの)の `__STDC_VERSION__` / `__STRICT_ANSI__` / inline の版を `-U`/`-D` で合わせる(c89〜c2x、gnu*)。
+- `orion-cpp` はシステムヘッダ以外のエラーと pedantic 警告(GCC の pedwarn)をエラーにする(`-pedantic-errors`)。既定では
+  GCC が `-pedantic` のときだけ出す警告(マクロ引数の中の指令、C90 の空のマクロ引数、`#include_next is a GCC extension` など)は
+  出さない。`OrionCpp.preprocess(..., pedantic=True)` で GNU cpp の `-pedantic-errors` と完全に同じになる。
   `-U`/`-D` はコマンドラインの順に適用できる(`Preprocessor(options=[("D","X=1"),("U","Y")])`。`build_project` などは従来どおり
   全 `-U` → 全 `-D` で渡す)。行マーカーと `__FILE__` は wsl-gnu-cpp と同じ綴り(利用者のファイルは Windows のパス、
   ターゲットのシステムヘッダは `/usr/include/...`)。
+- **`-std`** は前処理系の正式な入力(`Preprocessor(std=...)`、`OrionCpp.preprocess/run(standard=...)`)。受け付けるのは GCC 11 の
+  C の綴り全部: `c89` `c90` `ansi` `iso9899:1990` `iso9899:199409` `c99` `c9x` `iso9899:1999` `c11` `c1x` `iso9899:2011` `c17` `c18`
+  `iso9899:2017` `iso9899:2018` `c2x`、`gnu89` `gnu90` `gnu99` `gnu9x` `gnu11` `gnu1x` `gnu17` `gnu18` `gnu2x`(`cpp/std.py`)。
+  違い(GCC 11 の lang_defaults と同じ、GNU cpp で全組合せを確認):
+  - 三連文字は ISO の版だけ。gnu* では置き換えず `trigraph ??= ignored, use -trigraphs to enable` 警告(コメントの中は、行を
+    つなぐ `??/` だけ)。
+  - `//` コメント: c89 / iso9899:199409 ではエラー `C++ style comments are not allowed in ISO C90`(ファイルごとに 1 回、注記つき)。
+    指令の中と `//*` では 2 つの `/`。gnu89 は `-pedantic` のときだけ pedwarn。
+  - ダイグラフは c89 だけ無し。`p+` を含む pp-number は c89 / c94 で無し。拡張識別子(UCN・UTF-8)は c99 以降と gnu99 以降。
+    `u""` `U""` `u8""` `u''` `U''` は c11 以降と gnu99 以降、`u8''` は c2x / gnu2x、GNU の生文字列 `R"x(...)x"` は gnu99 以降。
+  - 定義済みマクロはターゲット設定の「版ごとの差分」(`std_predefined`。`__STDC_VERSION__`、`__STRICT_ANSI__`、gnu* の
+    `linux` `unix`、`__GNUC_GNU_INLINE__`/`__GNUC_STDC_INLINE__`、`__STDC_UTF_16__`/`__STDC_UTF_32__` など)。最小設定では
+    `__STDC_VERSION__` だけ版に合わせる。
+  - gnu* では `F()`(`#define F(...) f(, ## __VA_ARGS__)`)の `,` が消える(GCC の規則。ISO の版では残る)。
+  - `-pedantic` の警告: 可変長マクロ(C90)、名前つき可変長マクロ、`...` の引数の省略(gnu* 以外)、`__VA_OPT__`(gnu* 以外)、
+    C90 の空の引数、`#if` の `long long`(C90)と 2 進定数(c2x 以外)、`$`(C90、1 回)、`#line` の範囲(C90 は 32767)、
+    GCC 拡張の指令、`#if` のアサーション。
+  - 知らない `-std` は c17 で続け、診断(`<command-line>` の警告)と、`OrionCpp` 経由なら stderr に 1 回出す。
+- **拡張文字の識別子**: 識別子の中の `\uXXXX` / `\UXXXXXXXX` と UTF-8 の文字(C11 Annex D。`-pedantic` の c99 / gnu99 は C99
+  Annex D)。出力(`Result.text`、`Token.text`)は GNU と同じく非 ASCII を全部 `\U000000e9` の形に書く(`\u0024` は `$`、
+  `\u0040` はエラーつきで `@`)。`café` と `caf\u00e9` は同じマクロ名。`Token.spelling` は書いたままの綴り、`Token.name` は
+  UTF-8 の識別子(`café`)。`#` の文字列化と `##` は書いたままの綴りを使う(GCC と同じ)。NFC でない識別子は警告。
+- **探索パス**: `-iquote`(`quote_dirs`、`#include "..."` だけ。取り込み元のフォルダの次)、`-I`、`-isystem`、ターゲットの
+  システムディレクトリ、`-idirafter`(`after_dirs`)の順。重複とシステムディレクトリと同じものは GCC と同じく除く。
+  `#include_next` は全体の列の次から。`-imacros`(`imacros`)は -D/-U の後・`stdc-predef.h` と `-include` の前に読み、マクロだけ
+  残す(トークンは出さない、行の変化は出す)。`OrionCpp.preprocess/run` と外部前処理系の `run` も `quote_dirs`・`after_dirs`・
+  `imacros` を受ける。`#include "C:/..."` は native では見つかる(Windows の絶対パス)、`path_style="posix-mnt"` では GNU と
+  同じく見つからない。
+- **ターゲット設定の形式は版 2**(`profile.json` の `"format": 2`): 版ごとの定義済みマクロの差分、定義済みアサーション
+  (`assertions`: `system=linux` など、make_target が既知の述語と cc1 の中の答えを `#if #pred(ans)` で確かめたもの)、
+  大文字小文字だけが違うヘッダの対応表 `case_map`(Linux 上の正確な綴り → `sysroot-case/<n>/...` の実ファイル。sysroot 内の
+  `#include` は大文字小文字を区別する: `<STDIO.H>` は見つからない。利用者のファイルは OS のまま)。make_target が書いた
+  版 1 の設定は「作り直してください」の `TargetFormatError` で止まる(手で書いた `compiler` / `sysroot_files` の無い設定は
+  そのまま読む)。
+- **ターゲット設定が無いとき**: 最小の設定で動き、`OrionCpp` は stderr に 1 回だけ「no target profile: preprocessing with the
+  minimal one (__GNUC__ and the like are not defined); to use the standard headers, make one with 'orion-parser target make'」
+  を出す。`OrionCpp.info()` は `"target": "minimal"` と `"warning"`(同じ文)を持つ。
 - 使った前処理系の名前と版を `ParseResult.stats["preprocessor"]`・`graph.graph["preprocessor"]`・`analyze` / `graph` の JSON に
   記録する(`orion-cpp` は `target` と `target_dir` も)。
 - C++(`CppPipeline`)は従来どおり外部の `g++` 系(自作は C 専用)。`.i` は前処理済みとしてそのままパースする。
-- 既知の差(別担当の報告どおり): 識別子中の `\uXXXX` 未対応、`#pragma once` はパスで判定、sysroot に写せなかったファイル 9 本
-  (大文字小文字だけ違う netfilter / X11 のヘッダ)。
+- **診断**: GNU と同じ文言・位置。`#line` / 行マーカーの後は付け替えた名前と行(行は C の int: 4294967295 は -1)、
+  `Diagnostic.path` / `physical_line` は実ファイルと物理行。マクロ展開中の診断(未終端の引数列、`defined` の誤り、`#` の
+  文字列化の末尾の `\` など)は cpplib と同じく最後にファイルから読んだトークンの位置(`##` や組込みマクロの後は列 1)。
+  `col` は物理行の文字の列、`display_col` は GCC 11 の列(タブは 8 の倍数、全角は 2)。
+- **strict=False**(GNU cpp と同じく続ける): `#error` は診断に記録して続ける。見つからないヘッダ(GCC では致命エラー)と
+  `#pragma GCC dependency` の見つからないファイルは記録して止まり、GNU が出すところまでの部分出力(最後の改行なし)を返す
+  (`Diagnostic.fatal`)。`Result.errors` はエラーの有無、`Result.std` は使った版。既定の解析経路(`OrionCpp`、strict=True)は
+  従来どおり最初のエラーで止まる(その前に pedwarn があればそれを先に報告する: GCC の -pedantic-errors の順)。
+- **`#if`**: 0 除算はエラーを出して左の値で続ける(`#if -1 / 0u` は真、GNU と同じ)。`defined (X` などの誤りは偽。
+  `#assert` / `#unassert` / `#if #pred(ans)` / `#if #pred` に対応(非推奨の警告つき)。
+- **合成されたトークン**: `#` の文字列化の結果と組込みマクロ(`__LINE__` `__FILE__` `__COUNTER__` `__has_include(...)` ほか)の
+  結果は `Token.flags` に `SYNTH`(= 256)。`##` の結果は従来どおり `PASTED`(= 128)。
+- 既知の差(残り): C90 の `//` が飛ばされた `#if 0` の中で `/*` を始める場合(GCC は 2 つの `/` と読むが、ここでは
+  コメント)、GNU の生文字列の中の行継続・三連文字を元に戻す処理(未対応)、`#pragma once` はパスで判定。
+  `#include "C:/..."` は native では見つかる(仕様。posix-mnt では GNU と同じ)。
 
 ## 4. 元ソースへの対応づけ(source_map)
 
@@ -827,37 +878,47 @@ DFD 0.08 秒、構造体関連図 0.001 秒、2,986 ノードの sqlite3VdbeExec
 `graph --all-variants`。**既定は「既定の構成だけ」**(全分岐はオプション。理由は性能: 枝ごとに 1 回解析し直すので
 sqlite3.c のような条件の多いファイルでは現実的でない)。
 
-**作り方**(グループ単位の線形な解析。仕様の案 (a) の「枝の部分だけを単独でパースして継ぎ足す」ではなく、枝を選び直した
-ファイル全体を解析して差分を取る。理由: 枝の中身を単独でパースすると typedef・宣言の文脈が要り、文脈を作る処理がパーサの
-複製になる。全体を解析し直せば文脈は正しく、揃っているかの判定も「枝の外が変わらないか」という機械的な比較になる):
+**select_config の契約**(2026-12-07 再監査で改訂): 返すグラフは、その `-D` で前処理し直して `build_c_graph` で作ったグラフと
+**ノード ID・全ノードの全属性・全辺(多重集合)の全属性が同一**。保証できない構成は `NotExtractable`(理由の列)で断り、
+近似を返さない。
+
+**作り方**(グループ単位の線形な解析。枝を選び直したファイル全体を解析して差分を取る。理由: 枝の中身を単独でパースすると
+typedef・宣言の文脈が要り、文脈を作る処理がパーサの複製になる。全体を解析し直せば文脈は正しく、揃っているかの判定も機械的):
 
 1. 既定の構成を解析する(基準の実行)。
 2. 実行で到達したグループごとに、既定以外の枝 k(`#else` が無ければ「どれも選ばない」も)を
    `Preprocessor.preprocess(force={(ファイル, 行): k})` で選び、ファイル全体を解析し直す。入れ子のグループは、外側の枝を
-   選んだ実行の中で同じことをする(外側の枝の選択は引き継ぐ)。
-3. **揃っている**の判定: 2 つの枝の行の外で、ノード(番号つきの ID のものは 種類・位置・綴りの位置・名前で、名前つきの ID の
-   ものは ID で。Unresolved と組込み関数は除く)と、その AST の親が同じであること。揃っていれば、その実行で増えた
-   ノード・辺を加え、全ての要素に「どの枝のときにあるか」を記録する。AST の子の順は、既定の兄弟の間に挿入した位置
-   (`slot`)で持つ。関数の `complexity` は枝ごとの増減(`complexity_delta`)で持つ。
-4. **揃っていない**(式・宣言の途中、`case` の直後の文を枝が入れ替える、`{` `}` の対応が枝で違う など)か、枝の中の
-   `#define` / `#include` が後続を変える枝は「構成ごとに解析」: 全分岐グラフには既定の枝だけを入れ、
-   `g.graph["config_only_regions"]` に {file, start_line, end_line, condition, reason} を入れ、`warnings` にも出す。
-   `#error` を含む枝は「到達すると #error」と記録して解析しない。include guard(`#ifndef X` / `#define X` でヘッダ全体を囲む)
-   と、2 回以上取り込まれるヘッダのグループは対象外(後者は理由つきで config_only_regions)。
-5. 無効側の枝の名前解決・型はその実行で見える宣言で解く(解けなければ Unresolved)。無効側が取り込むヘッダはその実行で
-   取り込まれ、見つからなければその枝は解析できない(理由つきで config_only_regions)。
+   選んだ実行の中で同じことをする(外側の選択を引き継ぐ)。
+3. **揃っている**の判定: 2 つの枝の行の外で、ノード(番号つき ID のものは 種類・位置・綴りの位置・名前で、名前つき ID のものは
+   ID と行で。Unresolved と組込み関数は除く)と、その AST の親が同じであること。揃っていない枝は構成ごとに解析
+   (`config_only_regions`)。
+4. 揃っていれば、その実行で増えた・消えたノードと辺(全層)を要素として加え、どの枝のときにあるかを `variant_constraints`
+   に持つ。枝の外のノードで変わる属性(列挙子の値、呼び出しの解決 `resolved`/`reason`、宣言の型の文字列など)は
+   グループ・枝ごとの上書き `variant_attrs` に持つ。前処理後テキスト上の位置で決まる属性(`text`・`src_text`・
+   `src_text_exact`・`line`・`col`・`end_line`)は構成ごとに持たず、各ノードの元のトークン範囲(どの構成でも同じになる
+   トークンの鍵: 綴りのファイル・行・桁・文字列・展開の連鎖)を記録し、select_config がその構成の前処理結果から計算し直す。
+   AST の子の `index` は、要素を持ち込んだ実行での番号に「この構成で前に増えた兄弟」「その実行にあってこの構成で消えた兄弟」の
+   数を足し引きして求める(`default:` の本体が 1 のような固定の番号はそのまま)。File の子はマクロとそれ以外を別に数える。
+   番号つきの ID(`path::symbol#n`)は、要素の作られた順(既定の実行の順の間に、各実行で増えた要素をその位置で挟んだ順)で
+   振り直す。関数の `complexity` は枝ごとの増減(`complexity_delta`)の和。File の `inactive_regions` はその構成の記録から。
+5. `#error` を含む枝は「到達すると #error」と記録して解析しない。include guard と、2 回以上取り込まれるヘッダのグループは
+   対象外(後者は config_only_regions)。
 
 **構成の取り出し** `select_config(graph, defines, undefines=None, layers=None)`: 指定の `-D` の組(既定の構成の `-D` を
-置き換える完全な列)で組込み前処理系を走らせ(条件式は前処理系の式評価と、その構成の定義表で評価される)、グループごとに
-取った枝で要素を選ぶ。AST の子の `index` は並べ直す。File の `inactive_regions` はその構成のもの。次の場合は
-`NotExtractable`(理由の列)を投げ、黙って近似しない: 解析していない枝・構成ごとに解析する枝を取る / 全分岐の対象外の
-グループ(システムヘッダ、include guard、複数回取り込まれるヘッダ、既定では到達しない条件)が既定と違う枝を取る /
-コードに展開されるコマンドラインのマクロの値が違う / (cfg・dfg を求めたとき)同じ関数の中の 2 つ以上のグループが同時に
-既定と違う枝を取る(制御・データの流れはグループごとにしか解析していないため。`layers=["ast","call"]` なら取り出せる)。
+置き換える完全な列)で組込み前処理系を走らせ、グループごとに取った枝で要素を選び、上書き・位置の属性・index・ID を
+上のとおり求める。次の場合は `NotExtractable`:
+- 解析していない枝・構成ごとに解析する枝を取る。全分岐の対象外のグループ(システムヘッダ、include guard、複数回取り込まれる
+  ヘッダ、既定では到達しない条件)が既定と違う枝を取る。この構成が前処理できない。
+- コードに展開されるコマンドラインのマクロの値が違う(トークンが変わる)。
+- 既定と違う枝を取る 2 つのグループ(入れ子の関係を除く)のうち、一方の枝が宣言する(または消す)ファイルスコープの名前を
+  他方の枝が使う(各枝は相手を既定のまま解析しているので、名前の解決が組み合わせで変わる)。
+- 2 つのグループが同じノードの同じ属性を上書きする。
+- (cfg・dfg を求めたとき)2 つのグループが同じ流れの辺を消す、または dfg で両方の新しい部分が同じ変数を使う(制御・データの
+  流れはグループごとにしか解析していないので、組み合わせの流れは観測していない)。それ以外の 2 グループの組み合わせ
+  (互いに独立)は cfg・dfg も合成して取り出す。入れ子のグループは外側の枝を引き継いで解析しているので常に合成できる。
 
-**制限**: 枝の中の `#define`・`#include`・型定義が後続に影響する枝は構成ごとに解析(後続は既定の構成のまま解析した結果を
-持たない)。グループをまたぐ組み合わせは AST・呼び出しについて組み合わせ可能(各枝が文・宣言の単位で揃っているため)だが、
-cfg・dfg は 1 関数 1 グループまで。
+**制限**: 枝の中の `#define`・`#include` が後続を変える枝、`case` の直後の文を入れ替える枝、式・宣言の途中を切る枝は
+構成ごとに解析。名前でつながる 2 グループ・同じ流れを変える 2 グループの同時変更は断る。
 
 **図**: `build_view(…, variants="all")`(CLI は `graph --all-variants --kind flowchart`)は既定の構成を描き、無効側の枝のうち
 解析できたものは、従来の「#if X の N–M 行は無効」variant ノードの先に、その枝の文を variant 型のノード(`variants` に条件)
@@ -866,10 +927,13 @@ cfg・dfg は 1 関数 1 グループまで。
 まで)から `select_config` で返し、取り出せなければ従来どおり前処理し直す。どちらを使ったかを `stats.graphs[].variants_source`
 (`select_config` / `repreprocessed`、後者は `variants_reason` も)に記録する。
 
-**検証** `tools/conformance/check_c_variants.py`: Tri-View の samples と zlib の全 .c について、既定と、ファイルと利用者ヘッダの
-条件に現れるマクロを 1 つずつ反転した構成(取り出せたものが 5 通り未満なら 2 つずつの反転も)で、`select_config`(ast + call)
-の 関数一覧・関数ごとの直接呼び出しの列・分岐数とループ数 が、その定義で前処理し直して作ったグラフと完全一致すること。
-既定の構成を全分岐グラフから取り出した結果は従来のグラフと一致すること。取り出せない構成・config_only_regions は全件出す。
+**検証** `tools/conformance/check_c_variants.py`: 取り出した構成と前処理し直したグラフを **全ノード(ID と全属性)・全辺**
+で比べる(差は ファイル・構成・ノード・属性・双方の値 で 1 件ずつ)。コーパス(Tri-View の samples と zlib)は、既定と、
+条件に現れるマクロを 1 つずつ反転した構成(取り出せたものが 5 通り未満なら 2 つずつの反転も)。`--cases` は
+`tests/conformance/c_variants/`(検証役の 21 本。先頭の `// MACROS:` / `// VALUES:` の全組合せ、計 92 構成)。合格条件は
+取り出せた全構成で差 0。断った構成は理由の種類別に、`config_only_regions` は重複を除いた領域数と翻訳単位ごとの延べ数を出す。
+pytest: `tests/conformance/test_c_variants.py`(差 0 と、4 種類の図が同一であること)、`tests/engine`(エンジンの select_config
+経路と前処理し直す経路の 4 種類の図が、ノード ID まで同一)。
 
 ### 12.13 組込み前処理系の記録による由来(2026-12-07 追記)
 
@@ -880,7 +944,9 @@ cfg・dfg は 1 関数 1 グループまで。
   expansionLoc と同じ)は最も外側のマクロ呼び出しの名前の位置、それ以外はトークン自身の位置。`end_line` は末尾トークンの
   見える位置の行。
 - `spelling_file`/`spelling_line`/`spelling_col`: 先頭トークンが綴られた位置(`#define` の中や引数の中)。`##` で作った
-  トークンは `<scratch space>`(clang と同じ)で、位置は左の被演算子。
+  トークンは `<scratch space>`(clang と同じ)で、位置は左の被演算子。前処理系は `##` の結果に `PASTED`(128)、`#` の
+  文字列化と組込みマクロ(`__LINE__` など)の結果に `SYNTH`(256)を `Token.flags` に付ける(どちらもソースに綴られていない
+  トークン。§3)。
 - `macro_stack`(外側→内側のマクロ名)、`macro_calls`(各段の呼び出し位置 [file, line, col])、`from_macro`
   (= `macro_stack`。候補の列ではなく記録)、`from_arg`(先頭トークンを最後に置いた置換が引数の置換 = clang の
   isMacroArgExpansion)、`provenance: "recorded"`。
@@ -903,3 +969,36 @@ cfg・dfg は 1 関数 1 グループまで。
 clang には .c を、`-undef -nostdinc`・ターゲット設定の定義済みマクロと `-U`/`-D` と stdc-predef.h を入れた強制取り込み・
 sysroot の `-isystem` で前処理させ、.c からの clang の関数名・呼び出し列・分岐数が .i の正解と一致することを確かめてから
 比べる(違えば理由つきで比較不能)。結果は oracle の JSON に関数ごとの `macro_calls` として加える(他の項目は変えない)。
+
+
+### 12.14 再監査 (audit4) での由来・位置の補足(2026-12-07 追記)
+
+- **合成されたトークン**: `#x` の文字列化、`##` の連結、組込みマクロ(`__LINE__`・`__FILE__` など)の結果は元ソースのどこにも
+  綴られていないので、`spelling_file = "<scratch space>"`(clang と同じ。行・桁は左の被演算子または呼び出しの位置で、比較には
+  使わない)。そのトークンは「元ソース上で連続した範囲」に入れない(`src_text_exact` にならない)。
+- `__func__` / `__FUNCTION__` / `__PRETTY_FUNCTION__` は、関数ごとの暗黙の Var(`implicit=True`)と、それを指す Use
+  (`predefined=True`)。clang では宣言の無い PredefinedExpr で、全ノード比較ではこの Use と対応させ、暗黙の Var は比べない。
+- **`in_system_header` の定義**(両方の経路で同じ): ノードが「見える」位置(マクロ展開から来たものは最も外側の呼び出しの位置)が
+  システムヘッダの中にあること(clang の isInSystemHeader が展開位置で判定するのと同じ)。GNU cpp は利用者のファイルの行でも
+  システムヘッダのマクロ(`NULL` など)を展開した行に行マーカーのフラグ 3 を付けるが、それではシステムヘッダとしない。
+- **推定の経路の桁**: GNU cpp は 1 行の元ソースを、システムヘッダのマクロの前後で複数の出力行に分けて出すことがある
+  (`whence != SEEK_SET && whence != SEEK_CUR`)。同じ綴りの何番目かは、出力行ではなく元の行ごとに数える。マクロが同じ綴りの
+  トークンを出す行(`Z_NULL` → `0` の後に `x[0]`)では、どの書かれた綴りかを文字列から決められないので `col = 0`(推定の限界。
+  誤った桁は出さない)。
+- **推定の経路に残る差**(zlib・Lua・Tri-View samples で、記録の経路と比べた件数。マクロ由来でないノードのみ):
+  `col` 0 件、`end_line` 8 件(複数行のマクロ呼び出しを GNU cpp は先頭行に展開して出すので、推定の経路では末尾が先頭行になる)、
+  include 辺 1,601 本は記録の経路にだけある(include guard で中に入らなかった `#include` も辺にするため。推定の経路は行マーカーの
+  出入りだけを見る)。マクロ由来のノードの `col` / `from_macro` は経路で定義が違う(§4・§12.13)。
+- **全ノード種の突き合わせ** `check_c_macro_origin.py --all-nodes`: 関数の木の全ノード(Call・Use・Ope・Num・Str・Sel・Loop・
+  Jump・Var)について、展開位置の行・桁、綴りのファイル・行・桁、引数由来を clang の対応するノード(対応表
+  `c_clang_oracle.NODE_KINDS`。VAArgExpr・OffsetOfExpr は Ope、PredefinedExpr は Use)と多重集合で比べる。`<scratch space>` は
+  行・桁を比べず、定義済みマクロ・`-D` の本体は `<predefined>` として比べる(clang 側は強制取り込みで与えるため)。対応の無い差は
+  「同じ位置に別の種類のノード(木の形の違い)」「clang の __extension__ 演算子(Orion は読み飛ばす)」などに分類し、分類できない
+  ものが 1 件でもあれば終了コード 1。`macro_stack` そのものは clang の JSON から取れない(展開位置と綴りの両端だけ)ので比べない。
+  `--cases` は `tests/conformance/c_origin_cases/`(検証役の 23 本)。
+- CLI の `analyze` / `graph` は `-U NAME`、`-std STD`、`-iquote DIR`、`-isystem DIR`、`-idirafter DIR`、`-include FILE`、
+  `-imacros FILE` を受け付け、compile_commands.json の `-iquote` / `-idirafter` / `-imacros` も読み替えずにそのまま渡す。
+- ターゲット設定が無いときは stderr に 1 回だけ警告を出し、`preprocessor` に `"target": "minimal"` と `"warning"` を入れる
+  (エンジンは initialize の `warnings` にも)。
+- `check_c_mutations.py`: 壊し方ごとに、差し替えた関数が各検査の中で呼ばれた回数を数える(0 なら「n/a」で検出と数えない)。
+  壊し方を適用できないとき(名前の誤り、差し替えの失敗)は ERROR として失敗にする。

@@ -320,3 +320,19 @@ def test_graph_build_variants_from_the_all_branch_graph(tmp_path):
     record = next(g for g in debug["stats"]["graphs"] if "variants_source" in g)
     # DEBUG's branch is the first statement after `case 1:` (it changes what the label holds)
     assert record["variants_source"] == "repreprocessed" and "adc.c:83" in record["variants_reason"]
+
+
+@pytest.mark.parametrize("kind,symbol", [("flowchart", "adc_poll"), ("calltree", "adc_poll"), ("dfd", "latch"),
+                                         ("structgraph", "sensor")])
+def test_select_config_path_and_preprocessed_path_give_the_same_figure(tmp_path, kind, symbol):
+    views = []
+    for limit in (Server.ALL_BRANCH_MAX_NODES, 0):        # 0: never the all-branch graph
+        server = Server()
+        server.ALL_BRANCH_MAX_NODES = limit
+        server.dispatch("initialize", {"rootPath": str(ROOT), "cacheDir": str(tmp_path / f"cache{limit}")})
+        view = server.dispatch("graph/build", {"kind": kind, "file": SAMPLE, "symbol": symbol,
+                                               "variants": {"FEATURE_A": True}})
+        sources = {g.get("variants_source") for g in view["stats"]["graphs"]} - {None}
+        assert sources == ({"select_config"} if limit else {"repreprocessed"}) or kind == "calltree"
+        views.append({k: v for k, v in view.items() if k not in ("stats", "elapsedMs")})
+    assert views[0] == views[1]

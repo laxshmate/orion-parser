@@ -296,12 +296,29 @@ class CUnit:
         if span is None:
             return None
         start, end = span
+        if self.recorded is not None:
+            # the preprocessor's records (provenance "recorded", spec §12.13)
+            rec = self.recorded
+            i0, i1 = rec.first_at(start), rec.last_before(end)
+            if i0 >= len(rec.tokens) or i1 < i0:
+                return None
+
+            def code_of(key):
+                original = self.original(key)
+                return original.code if original is not None else None
+            file, line, col, end_line, system, stack, _, _, _ = rec.describe(i0, i1, code_of)
+            return Loc(file=file, line=line, col=col, end_line=end_line, in_system_header=system,
+                       from_macro=stack, variants=self.variants_at(file, line), text=self._text(start, end))
         first = bisect_right(self._line_starts, start) - 1
         last = bisect_right(self._line_starts, max(start, end - 1)) - 1
         mapped = self._line_map[first]
         if mapped is None:
             return None
         file, line, system = mapped
+        info = self.files.get(file)
+        if info is not None:
+            # in a system header = the place where the node is seen is in one (see c_builder.loc_at)
+            system = bool(info.system)
         tail = self._line_map[last]
         end_line = tail[1] if tail is not None and tail[0] == file else line
         col, macros = self._column(first, start, file, line)
@@ -349,13 +366,17 @@ class CUnit:
         if spelling is None or original is None:
             return 0, []
         if self._line_tokens is None:
+            # grouped by the source line the output line maps to: GNU cpp breaks one source line over several
+            # output lines around tokens of a system header's macro (`whence != SEEK_SET && whence != …`)
             grouped = {}
             for position in sorted(self._tokens):
                 index = bisect_right(self._line_starts, position) - 1
-                grouped.setdefault(index, []).append((position, self._tokens[position]))
+                mapped = self._line_map[index] if index < len(self._line_map) else None
+                grouped.setdefault(mapped[:2] if mapped is not None else ("", index), []).append(
+                    (position, self._tokens[position]))
             self._line_tokens = grouped
-        rank = sum(1 for position, text in self._line_tokens.get(out_line, ())
-                   if position < offset and text == spelling)
+        same = [position for position, text in self._line_tokens.get((file, line), ()) if text == spelling]
+        rank = sum(1 for position in same if position < offset)
         text = original.line(line)
         if text is None:
             return 0, []
@@ -363,11 +384,18 @@ class CUnit:
         seen = 0
         names = []
         matches, call_parens = self._line_scan(file, line, code)
+        bodies = self.__dict__.get("_body_words")
+        if bodies is None:
+            bodies = self.__dict__["_body_words"] = {m.name: set(_TOKEN.findall(m.body or "")) for m in self.macros}
         for index, match in enumerate(matches):
             if index in call_parens:
                 continue
             if match[0] == spelling:
                 if seen == rank:
+                    if any(spelling in bodies.get(name, ()) for name in names):
+                        # a macro earlier on the line also produces this spelling (`Z_NULL` → `0` before `x[0]`):
+                        # which written occurrence it is cannot be told from the text — no column, not a wrong one
+                        return 0, names
                     return match.start() + 1, []
                 seen += 1
             if match[0] in self._macro_names and match[0] not in names:
@@ -385,7 +413,8 @@ def _blank_directives(text):
 
 
 def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
-                   system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None):
+                   system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None,
+                   quote_dirs=(), after_dirs=(), imacros=()):
     """Preprocess (if ``.c``) and parse one C translation unit with its source map.
 
     ``gnu_extensions`` (default on, as GCC/Clang accept them) lets GNU spellings such as
@@ -401,6 +430,9 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     pipeline.system_include_dirs = tuple(system_include_dirs)
     pipeline.undefines = tuple(undefines)
     pipeline.forced_includes = tuple(forced_includes)
+    pipeline.quote_dirs = tuple(quote_dirs)        # -iquote
+    pipeline.after_dirs = tuple(after_dirs)        # -idirafter
+    pipeline.imacros = tuple(imacros)              # -imacros
     if standard:
         pipeline.standard = standard
     preprocessed = pipeline.preprocesses_path(path)
@@ -412,7 +444,8 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
         # the built-in preprocessor records where every token comes from: nothing is inferred
         result = tool.preprocess(path, standard=pipeline.standard, include_dirs=include_dirs, defines=defines,
                                  system_include_dirs=system_include_dirs, undefines=undefines,
-                                 forced_includes=forced_includes, force=force)
+                                 forced_includes=forced_includes, force=force, quote_dirs=quote_dirs,
+                                 after_dirs=after_dirs, imacros=imacros)
         raw, info = result.text, tool.info()
     else:
         raw, info = pipeline.preprocess_path(path, extra=("-dD",) if preprocessed else ())

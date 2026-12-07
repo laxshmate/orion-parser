@@ -5,6 +5,14 @@ import json
 import os
 from pathlib import Path
 
+# profile.json format.  1: one set of predefined macros (-std=c17).  2: per-standard differences
+# (``std_predefined``), predefined assertions, the case map of the sysroot.
+FORMAT = 2
+
+
+class TargetFormatError(ValueError):
+    """profile.json was written by an older (or newer) orion-parser: the target must be made again."""
+
 
 class SystemDir:
     __slots__ = ("posix", "host", "sysp")
@@ -25,16 +33,25 @@ _C17_REQUIRED = (("__STDC__", "1"), ("__STDC_HOSTED__", "1"), ("__STDC_VERSION__
 class TargetProfile:
     """What ``cpp -E`` of one toolchain knows before it reads the first line.
 
-    ``predefined`` is a list of ``(name or name(params), body)``; ``system_dirs`` the ``#include <...>``
-    search list in order; ``pre_include`` the header GCC reads implicitly (``stdc-predef.h``);
-    ``has`` maps ``attribute``/``builtin``/``c_attribute``/``cpp_attribute`` to {name: value};
-    ``types`` gives the widths and signedness used for character constants in ``#if``.
+    ``predefined`` is a list of ``(name or name(params), body)`` for ``-std=c17``; ``std_predefined`` maps a
+    standard (std.py's canonical names) to ``{"undef": [names], "define": [[head, body], ...]}``, the
+    difference from c17 (``cpp -dM`` with that ``-std=``); ``assertions`` the predefined ``#assert``s
+    (``"system=linux"``); ``system_dirs`` the ``#include <...>`` search list in order; ``pre_include`` the
+    header GCC reads implicitly (``stdc-predef.h``); ``has`` maps ``attribute``/``builtin``/
+    ``c_attribute``/``cpp_attribute`` to {name: value}; ``types`` gives the widths and signedness used for
+    character constants in ``#if``; ``case_map`` maps the exact Linux path of a header whose name differs
+    only in case from another one (``/usr/include/linux/netfilter/xt_TCPMSS.h``) to the file that holds it
+    on this machine (a case-insensitive file system keeps only one of them in the sysroot).
     """
 
     def __init__(self, name="minimal", predefined=_C17_REQUIRED, system_dirs=(), pre_include=None, has=None,
-                 types=None, specials=None, sysroot=None, compiler=None):
+                 types=None, specials=None, sysroot=None, compiler=None, std_predefined=None, assertions=(),
+                 case_map=None):
         self.name = name
         self.predefined = [tuple(p) for p in predefined]
+        self.std_predefined = std_predefined
+        self.assertions = list(assertions)
+        self.case_map = dict(case_map or {})
         self.system_dirs = list(system_dirs)
         self.pre_include = pre_include
         self.has = has or {}
@@ -45,26 +62,71 @@ class TargetProfile:
             "__has_cpp_attribute": True, "__has_c_attribute": True, "__has_builtin": True}
         self.sysroot = sysroot
         self.compiler = compiler
+        self._by_std = {}
+
+    @property
+    def is_minimal(self):
+        return self.sysroot is None and not self.system_dirs
 
     @classmethod
     def minimal(cls):
         """No target: only the macros C17 requires, no system directories."""
         return cls()
 
+    def predefined_for(self, std):
+        """The predefined macros for a standard (canonical name, see std.py)."""
+        hit = self._by_std.get(std)
+        if hit is not None:
+            return hit
+        if self.std_predefined is None:
+            if self.name == "minimal" and self.sysroot is None:
+                from .std import MINIMAL_VERSION
+                version = MINIMAL_VERSION.get(std, "201710L")
+                out = [(n, b) for n, b in self.predefined if n != "__STDC_VERSION__"]
+                if version is not None:
+                    out.append(("__STDC_VERSION__", version))
+            else:
+                out = list(self.predefined)
+        else:
+            diff = self.std_predefined.get(std) or {}
+            undef = set(diff.get("undef", ()))
+            define = {head.split("(")[0]: (head, body) for head, body in diff.get("define", ())}
+            out = []
+            for head, body in self.predefined:
+                name = head.split("(")[0]
+                if name in undef:
+                    continue
+                out.append(define.pop(name, (head, body)))
+            out.extend(define.values())
+        self._by_std[std] = out
+        return out
+
     @classmethod
     def load(cls, directory):
         """Read ``profile.json`` (written by tools/conformance/make_c_target.py) from ``directory``."""
         directory = Path(directory)
         data = json.loads((directory / "profile.json").read_text(encoding="utf-8"))
+        version = data.get("format", 1)
+        # A profile written by make_target before format 2 (it has "compiler" / "sysroot_files") is refused; a
+        # hand-written one without those keys (tests, toy targets) is read: it has no per-standard macros.
+        handmade = "format" not in data and "compiler" not in data and "sysroot_files" not in data
+        if version != FORMAT and not handmade:
+            raise TargetFormatError(
+                "%s: target profile format %s, this orion-parser reads format %d: make the target again with "
+                "'orion-parser target make --out %s' (or tools/conformance/make_c_target.py --out %s)"
+                % (directory / "profile.json", version, FORMAT, directory, directory))
         sysroot = directory / data.get("sysroot", "sysroot")
         dirs = []
         for d in data["system_dirs"]:
             host = os.path.join(str(sysroot), *d["path"].strip("/").split("/"))
             dirs.append(SystemDir(d["path"], host, d.get("sysp", 2)))
         has = {k[4:]: v for k, v in data.items() if k.startswith("has_")}
+        case_map = {k: os.path.join(str(directory), *v.split("/")) for k, v in data.get("case_map", {}).items()}
         return cls(name=data.get("name", directory.name), predefined=data["predefined"], system_dirs=dirs,
                    pre_include=data.get("pre_include"), has=has, types=data.get("types"),
-                   specials=data.get("specials"), sysroot=str(sysroot), compiler=data.get("compiler"))
+                   specials=data.get("specials"), sysroot=str(sysroot), compiler=data.get("compiler"),
+                   std_predefined=data.get("std_predefined"), assertions=data.get("assertions", ()),
+                   case_map=case_map)
 
     def __repr__(self):
         return "TargetProfile(%r, %d macros, %d system dirs)" % (self.name, len(self.predefined),

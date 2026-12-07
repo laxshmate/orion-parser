@@ -1,6 +1,8 @@
 """Preprocessing tokens and macro-expansion records of the C preprocessor."""
 from __future__ import annotations
 
+import re
+
 # Token kinds.
 IDENT = "ident"
 NUMBER = "number"
@@ -23,6 +25,9 @@ DIGRAPH = 32       # spelled as a digraph (<: :> <% %> %: %:%:)
 VIA_ARG = 64       # the last macro substitution that placed the token was an argument substitution
                    # (Clang's isMacroArgExpansion of the token's location)
 PASTED = 128       # made by ## (its place is that of the left operand; Clang spells it in <scratch space>)
+SYNTH = 256        # made by the preprocessor, not spelled anywhere: the string of # (stringizing) and the
+                   # result of a built-in macro (__LINE__, __FILE__, __COUNTER__, __has_include(...), ...);
+                   # its place is the # parameter / the built-in macro name (Clang: <scratch space>)
 
 # Digraph spelling -> canonical punctuator.
 DIGRAPHS = {"<:": "[", ":>": "]", "<%": "{", "%>": "}", "%:": "#", "%:%:": "##"}
@@ -116,13 +121,18 @@ _NO_EXPANSION = ()
 
 
 class Token:
-    """A preprocessing token.
+    r"""A preprocessing token.
 
     ``text``/``kind``; ``file``/``line``/``col`` = where its characters are spelled (physical line and
     1-based column, after undoing line splices and trigraphs).  ``expansion`` lists the macro
     expansions that produced it, outermost first.
+
+    ``text`` is what ``cpp -E`` prints: for an identifier with UCNs or UTF-8 letters every non-ASCII
+    character is written ``\UXXXXXXXX`` (GNU cpp 11), the same for ``caf\u00e9`` and ``café``, so that
+    equal identifiers have equal ``text``.  ``spelling`` is the token as written in the source
+    (``caf\u00e9``); ``name`` the identifier as UTF-8 text (``café``; None for other kinds).
     """
-    __slots__ = ("text", "kind", "ref", "line", "col", "flags", "expansion", "src", "arg", "off")
+    __slots__ = ("text", "kind", "ref", "line", "col", "flags", "expansion", "src", "arg", "off", "sp")
 
     def __init__(self, text, kind, ref, line, col, flags=0, expansion=_NO_EXPANSION):
         self.text = text
@@ -135,6 +145,20 @@ class Token:
         self.src = None        # padding: the token whose white space it stands for
         self.arg = -1          # PARAM: parameter index
         self.off = -1          # offset in the logical text of its file (lexer tokens)
+        self.sp = None         # spelling as written, when it differs from ``text`` (UCNs, UTF-8)
+
+    @property
+    def spelling(self):
+        return self.sp if self.sp is not None else self.text
+
+    @property
+    def name(self):
+        if self.kind != IDENT:
+            return None
+        text = self.text
+        if "\\" not in text:
+            return text
+        return re.sub(r"\\U([0-9a-f]{8})", lambda m: chr(int(m.group(1), 16)), text)
 
     @property
     def file(self):
@@ -162,6 +186,7 @@ class Token:
                   self.flags if flags is None else flags,
                   self.expansion if expansion is None else expansion)
         t.arg = self.arg
+        t.sp = self.sp
         return t
 
     def __repr__(self):

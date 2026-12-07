@@ -11,13 +11,22 @@ see :func:`orionparser.languages.c.targets.default_targets_dir`).  With them,
 Needs GNU cpp once, when the profile is made: inside WSL on Windows (``wsl -e cpp``), else ``cpp`` itself.
 What is taken from it:
   * the predefined macros: ``cpp -dM -E -std=c17 -x c /dev/null -nostdinc`` (the compiler's own built-ins;
-    ``stdc-predef.h`` is not read here because the preprocessor pre-includes it like GCC does);
+    ``stdc-predef.h`` is not read here because the preprocessor pre-includes it like GCC does), and for
+    every other standard (c89 c94 c99 c11 c2x gnu89 gnu99 gnu11 gnu17 gnu2x) its difference from c17
+    (``std_predefined``: macros to undefine, macros to (re)define);
+  * the predefined assertions (``#if #system(linux)``): the predicates system / cpu / machine with the
+    answers named in cc1 and a fixed list, kept when GNU cpp says they hold;
   * the ``#include <...>`` search list printed by ``cpp -v`` (order kept);
   * the contents of those directories, copied with symbolic links replaced by their targets
-    (``tar -h``); names that collide on a case-insensitive Windows file system are skipped and listed;
+    (``tar -h``).  Two names that differ only in case (``xt_TCPMSS.h`` / ``xt_tcpmss.h``) cannot both live in
+    one folder of a case-insensitive file system: the second one goes to ``sysroot-case/<n>/...`` and
+    ``case_map`` maps its exact Linux path to that file; names Windows cannot store are skipped and listed;
   * the values of ``__has_attribute`` / ``__has_builtin`` / ``__has_c_attribute`` /
     ``__has_cpp_attribute`` for every name used in the copied headers and the ``scan`` folders, plus a
     fixed list.
+
+``profile.json`` has ``"format": 2`` (orionparser.languages.c.cpp.target.FORMAT); an older profile is
+refused with a message to make it again.
 """
 from __future__ import annotations
 
@@ -33,7 +42,16 @@ import sys
 import tarfile
 import time
 
+from .target import FORMAT
+
 STD = "c17"
+# canonical standard name (std.py) -> how -std= spells it for GCC 11
+STD_SPELLING = {"c89": "c89", "c94": "iso9899:199409", "c99": "c99", "c11": "c11", "c17": "c17", "c2x": "c2x",
+                "gnu89": "gnu89", "gnu99": "gnu99", "gnu11": "gnu11", "gnu17": "gnu17", "gnu2x": "gnu2x"}
+ASSERT_PREDICATES = ("system", "cpu", "machine")
+ASSERT_ANSWERS = """linux unix posix gnu hurd bsd freebsd netbsd openbsd darwin solaris svr4 mingw32 cygwin
+x86_64 i386 i486 i586 i686 amd64 aarch64 arm armv7 riscv riscv64 mips mips64 powerpc powerpc64 ppc ppc64 s390
+s390x sparc sparc64 ia64 alpha m68k sh loongarch64""".split()
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *("com%d" % i for i in range(1, 10)), *("lpt%d" % i for i in range(1, 10))}
 
 # Names always queried (the headers and the corpus add the ones they use).
@@ -109,53 +127,135 @@ def search_list():
     return quote, angle
 
 
-def copy_sysroot(dirs, sysroot):
-    """tar -h in WSL (links dereferenced), unpacked here. Returns (files, bytes, skipped)."""
-    if sysroot.exists():
-        shutil.rmtree(sysroot)
+CASE_DIR = "sysroot-case"
+
+
+class _Tree:
+    """The exact names placed in one folder tree, by lower-cased path (a case-insensitive file system)."""
+
+    def __init__(self, root):
+        self.root = root
+        self.seen = {}
+
+    def fits(self, parts):
+        """True when every prefix of ``parts`` is new or has exactly this case here."""
+        for k in range(1, len(parts) + 1):
+            exact = "/".join(parts[:k])
+            other = self.seen.get(exact.lower())
+            if other is not None and other != exact:
+                return False
+        return True
+
+    def add(self, parts):
+        for k in range(1, len(parts) + 1):
+            exact = "/".join(parts[:k])
+            self.seen.setdefault(exact.lower(), exact)
+
+
+def copy_sysroot(dirs, sysroot, out=None):
+    """tar -h in WSL (links dereferenced), unpacked here.  Returns (files, bytes, skipped, case_map).
+
+    A name that differs only in case from one already placed goes to ``<out>/sysroot-case/<n>/`` (the first
+    n where it fits) and ``case_map`` maps "/<exact Linux path>" to "sysroot-case/<n>/<path>"."""
+    out = Path(out) if out is not None else sysroot.parent
+    for folder in (sysroot, out / CASE_DIR):
+        if folder.exists():
+            shutil.rmtree(folder)
     sysroot.mkdir(parents=True)
     rel = [d.lstrip("/") for d in dirs]
     # Keep only top-level roots (a dir inside another one is copied with its parent).
     roots = [r for r in rel if not any(r != o and r.startswith(o + "/") for o in rel)]
     data = wsl("tar", "-C", "/", "-chf", "-", *roots)
     files = size = 0
-    seen = {}          # lower-cased relative path -> exact path (case-insensitive file system)
+    trees = [_Tree(sysroot)]          # 0: the sysroot, n: sysroot-case/<n>
+    placed = {}                       # exact name -> file written for it
+    case_map = {}
     skipped = []
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
         for member in tar:
-            name = member.name
+            name = member.name.rstrip("/")
             parts = name.split("/")
             if any(p.split(".")[0].lower() in WINDOWS_RESERVED or re.search(r'[<>:"|?*\\]', p) for p in parts):
                 skipped.append({"path": "/" + name, "reason": "name not valid on Windows"})
                 continue
-            key = name.lower()
-            if key in seen and seen[key] != name:
-                skipped.append({"path": "/" + name, "reason": "case collision with /" + seen[key]})
-                continue
-            seen[key] = name
-            target = sysroot / Path(*parts)
+            k = 0
+            while not trees[k].fits(parts):
+                k += 1
+                if k == len(trees):
+                    trees.append(_Tree(out / CASE_DIR / str(k)))
+            tree = trees[k]
+            tree.add(parts)
+            target = tree.root / Path(*parts)
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
-            elif member.isfile():
+                continue
+            if member.isfile():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with tar.extractfile(member) as src, open(target, "wb") as dst:
                     shutil.copyfileobj(src, dst)
                 os.utime(target, (member.mtime, member.mtime))
-                files += 1
                 size += member.size
             elif member.islnk():
                 # tar -h stores a second link to an already archived inode as a hard link: copy the target
-                source = sysroot / Path(*member.linkname.split("/"))
-                if not source.is_file():
+                source = placed.get(member.linkname.rstrip("/"))
+                if source is None or not source.is_file():
                     skipped.append({"path": "/" + name, "reason": "hard link to a missing /" + member.linkname})
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
-                files += 1
                 size += source.stat().st_size
             else:
                 skipped.append({"path": "/" + name, "reason": "not a regular file (type %r)" % member.type})
-    return files, size, skipped
+                continue
+            files += 1
+            placed[name] = target
+            if k:
+                case_map["/" + name] = "%s/%d/%s" % (CASE_DIR, k, name)
+    return files, size, skipped, case_map
+
+
+def std_predefined(base):
+    """{standard: {"undef": [...], "define": [[head, body], ...]}}: each standard's built-in macros
+    (``cpp -dM -std=...``) as a difference from ``base`` (those of -std=c17)."""
+    script = "".join("echo '@@@ %s'; cpp -dM -E -std=%s -x c /dev/null -nostdinc; " % (name, spelling)
+                     for name, spelling in STD_SPELLING.items())
+    text = wsl("sh", "-c", script).decode()
+    chunks = {}
+    name = None
+    for line in text.splitlines():
+        if line.startswith("@@@ "):
+            name = line[4:].strip()
+            chunks[name] = []
+        elif name is not None:
+            chunks[name].append(line)
+    base_map = {head.split("(")[0]: (head, body) for head, body in base}
+    out = {}
+    for name, lines in chunks.items():
+        macros = parse_dm("\n".join(lines))
+        mine = {head.split("(")[0]: (head, body) for head, body in macros}
+        undef = sorted(n for n in base_map if n not in mine)
+        define = [[head, body] for n, (head, body) in mine.items() if base_map.get(n) != (head, body)]
+        out[name] = {"undef": undef, "define": define}
+    return out
+
+
+def assertions():
+    """The predefined assertions (``#system(linux)``), as ["system=linux", ...]."""
+    candidates = {(p, a) for p in ASSERT_PREDICATES for a in ASSERT_ANSWERS}
+    try:
+        names = wsl("sh", "-c", "strings \"$(cpp -print-prog-name=cc1)\" | grep -E '^(system|cpu|machine)=' "
+                                "| sort -u").decode()
+        for line in names.split():
+            pred, _, ans = line.partition("=")
+            if re.fullmatch(r"[A-Za-z_]\w*", ans):
+                candidates.add((pred, ans))
+    except (RuntimeError, OSError):
+        pass
+    ordered = sorted(candidates)
+    src = "".join("#if #%s(%s)\n@@ %s=%s\n#endif\n" % (p, a, p, a) for p, a in ordered)
+    text = wsl("sh", "-c", "cpp -E -P -std=%s -x c - 2>/dev/null" % STD, input=src.encode()).decode()
+    held = set(re.findall(r"@@ (\w+=\w+)", text))
+    return [p + "=" + a for p, a in ordered if p + "=" + a in held]
 
 
 def query_names(sysroot, extra_roots):
@@ -233,18 +333,25 @@ def make_target(out=None, reuse_sysroot=False, scan=(), echo=print):
     with_predef = parse_dm(wsl("cpp", "-dM", "-E", "-std=" + STD, "-x", "c", "/dev/null").decode())
     quote, angle = search_list()
     t1 = time.time()
-    if reuse_sysroot and (out / "sysroot").is_dir() and (out / "profile.json").exists():
-        old = json.loads((out / "profile.json").read_text(encoding="utf-8"))
+    old = None
+    if (out / "profile.json").exists():
+        try:
+            old = json.loads((out / "profile.json").read_text(encoding="utf-8"))
+        except ValueError:
+            old = None
+    if reuse_sysroot and (out / "sysroot").is_dir() and old is not None and old.get("format") == FORMAT:
         files, size, skipped = old["sysroot_files"], old["sysroot_bytes"], old["sysroot_skipped"]
-    elif reuse_sysroot and (out / "sysroot").is_dir():
-        walked = [p for p in (out / "sysroot").rglob("*") if p.is_file()]
-        files, size, skipped = len(walked), sum(p.stat().st_size for p in walked), []
+        case_map = old.get("case_map", {})
     else:
-        files, size, skipped = copy_sysroot(angle, out / "sysroot")
+        # (a sysroot of format 1 skipped the case collisions: it is copied again)
+        files, size, skipped, case_map = copy_sysroot(angle, out / "sysroot", out)
     t2 = time.time()
     found = query_names(out / "sysroot", list(scan))
     has = evaluate_names(found, out)
+    per_std = std_predefined(builtins)
+    asserted = assertions()
     profile = {
+        "format": FORMAT,
         "name": out.name,
         "compiler": version,
         "libc": glibc,
@@ -252,6 +359,10 @@ def make_target(out=None, reuse_sysroot=False, scan=(), echo=print):
         "language": "c",
         "predefined": builtins,
         "predefined_note": "cpp -dM -E -std=%s -x c /dev/null -nostdinc (order: as printed by -dM)" % STD,
+        "std_predefined": per_std,
+        "std_predefined_note": "per standard: the difference from 'predefined' (cpp -dM -E -std=<GCC spelling> "
+                               "-x c /dev/null -nostdinc); spellings: %s" % STD_SPELLING,
+        "assertions": asserted,
         "pre_include": "stdc-predef.h",
         "macros_after_pre_include": len(with_predef),
         # sysp 2 = GCC prints line-marker flags "3 4" for C system headers.
@@ -268,12 +379,17 @@ def make_target(out=None, reuse_sysroot=False, scan=(), echo=print):
         "sysroot_files": files,
         "sysroot_bytes": size,
         "sysroot_skipped": skipped,
+        "case_map": case_map,
     }
     (out / "profile.json").write_text(json.dumps(profile, indent=1, ensure_ascii=False), encoding="utf-8")
     t3 = time.time()
     echo("compiler        :", version)
     echo("libc            :", glibc)
-    echo("predefined      : %d macros (%d with stdc-predef.h)" % (len(builtins), len(with_predef)))
+    echo("predefined      : %d macros (%d with stdc-predef.h); per standard: %s" % (
+        len(builtins), len(with_predef),
+        ", ".join("%s -%d/+%d" % (k, len(v["undef"]), len(v["define"])) for k, v in per_std.items())))
+    echo("assertions      :", " ".join(asserted))
+    echo("case map        : %d headers in %s/ (names that differ only in case)" % (len(case_map), CASE_DIR))
     echo("system dirs     :", angle)
     echo("sysroot         : %d files, %.1f MiB, %d skipped (%s)" % (
         files, size / 2 ** 20, len(skipped), ", ".join(sorted({s["reason"].split(" with")[0] for s in skipped}))))

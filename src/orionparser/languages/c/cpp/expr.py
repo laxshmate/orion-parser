@@ -37,10 +37,13 @@ _DEC = re.compile(r"([0-9]*)(\.[0-9]*)?([eE][+-]?[0-9]*)?(.*)$", re.S)
 _SUFFIX = re.compile(r"(?:[uU](?:ll|LL|l|L)?|(?:ll|LL|l|L)[uU]?)?$")
 
 
-def parse_number(text, warn, skip):
-    """Value of an integer pp-number in #if, as (value, unsigned)."""
+def parse_number(text, warn, skip, types=None):
+    """Value of an integer pp-number in #if, as (value, unsigned).  ``types`` may ask for the pedantic
+    warnings of C90 (long long) and before C2X (binary constants)."""
     low = text[:2].lower()
     base = 16 if low == "0x" else 2 if low == "0b" else 10
+    if base == 2 and types and types.get("pedantic_binary"):
+        warn("binary constants are a C2X feature or GCC extension")
     m = (_HEX if base == 16 else _BIN if base == 2 else _DEC).match(text)
     digits, frac, exp, suffix = m.group(1), m.group(2), m.group(3), m.group(4)
     if frac or exp:
@@ -52,6 +55,8 @@ def parse_number(text, warn, skip):
         raise ExprError('invalid suffix "%s" on integer constant' % (suffix if digits or base == 10 else text[1:]))
     if base != 10 and not digits:
         raise ExprError('invalid suffix "%s" on integer constant' % text[1:])
+    if types and types.get("pedantic_long_long") and "ll" in suffix.lower():
+        warn("use of C99 long long integer constant")
     if base == 2 and re.search(r"[2-9]", digits):
         raise ExprError('invalid digit "%s" in binary constant' % re.search(r"[2-9]", digits).group())
     unsigned = "u" in suffix.lower()
@@ -219,6 +224,7 @@ class Evaluator:
     """
 
     def __init__(self, tokens, types, warn, directive="#if", eof=None, soft=None):
+        self.pending = []            # operators waiting for their right operand (cpplib's operator stack)
         self.toks = tokens
         self.eof = eof
         self.i = 0
@@ -274,13 +280,16 @@ class Evaluator:
         value = self.binary(1)
         if self.op(self.peek()) != "?":
             return value
+        qtok = self.peek()
         self.i += 1
         test = value[0] != 0
         if not test:
             self.skip += 1
         if self.peek() is None or self.op(self.peek()) == ":":
             raise ExprError("operator '?' has no right operand", self.here())
+        self.pending.append(qtok)
         a = self.comma()
+        self.pending.pop()
         if not test:
             self.skip -= 1
         if self.op(self.peek()) != ":":
@@ -288,12 +297,15 @@ class Evaluator:
             if tok is not None and self.op(tok) != ")":
                 raise self.unexpected(tok)
             raise ExprError("'?' without following ':'", self.here())
+        ctok = self.peek()
         self.i += 1
         if test:
             self.skip += 1
         if self.peek() is None:
             raise ExprError("operator ':' has no right operand", self.here())
+        self.pending.append(ctok)
         b = self.cond()
+        self.pending.pop()
         if test:
             self.skip -= 1
         unsigned = a[1] or b[1]
@@ -316,7 +328,9 @@ class Evaluator:
                 short = (left[0] == 0) if o == "&&" else (left[0] != 0)
                 if short:
                     self.skip += 1
+                self.pending.append(tok)
                 right = self.binary(level + 1)
+                self.pending.pop()
                 if short:
                     self.skip -= 1
                 if o == "&&":
@@ -324,7 +338,9 @@ class Evaluator:
                 else:
                     left = (1 if left[0] or right[0] else 0, False)
                 continue
+            self.pending.append(tok)
             right = self.binary(level + 1)
+            self.pending.pop()
             left = self.apply(o, left, right, tok)
 
     def apply(self, o, left, right, tok):
@@ -360,9 +376,12 @@ class Evaluator:
             return int(r), False
         if o in ("/", "%"):
             if b == 0:
-                if self.skip:
-                    return 0, unsigned
-                raise ExprError("division by zero in #if", tok)
+                # cpplib (num_div_op) reports it and goes on with the left operand as the value
+                if not self.skip:
+                    if self.soft is None:
+                        raise ExprError("division by zero in #if", tok)
+                    self.soft("division by zero in #if", tok)
+                return _wrap(a, unsigned), unsigned
             if unsigned:
                 r = a // b if o == "/" else a % b
             else:
@@ -388,7 +407,9 @@ class Evaluator:
             self.i += 1
             if self.peek() is None:
                 raise ExprError("operator '%s' has no right operand" % tok.text, self.here())
+            self.pending.append(tok)
             v, u = self.unary()
+            self.pending.pop()
             if o == "+":
                 return v, u
             if o == "-":
@@ -410,7 +431,7 @@ class Evaluator:
                 self.warn(message, tok)
             try:
                 if k == NUMBER:
-                    return parse_number(tok.text, warn, self.skip)
+                    return parse_number(tok.text, warn, self.skip, self.types)
                 return char_value(tok.text, self.types, warn)
             except ExprError as error:
                 if self.soft is None:
@@ -425,7 +446,9 @@ class Evaluator:
         if o == "(":
             if self.op(self.peek()) == ")":
                 raise ExprError("missing expression between '(' and ')'", self.peek())
+            self.pending.append(tok)
             v = self.comma()
+            self.pending.pop()
             if self.op(self.peek()) != ")":
                 nxt = self.peek()
                 if nxt is None:
@@ -435,6 +458,9 @@ class Evaluator:
             return v
         if k == PUNCT and o not in _VALID_OPS or k == STRING or k == OTHER:
             raise ExprError('token "%s" is not valid in preprocessor expressions' % tok.text, tok)
+        top = self.pending[-1] if self.pending else None
+        if top is not None and self.op(top) != "(":
+            raise ExprError("operator '%s' has no right operand" % top.text, tok)
         if o == ")":
             raise ExprError("missing expression between '(' and ')'", tok)
         raise ExprError("operator '%s' has no left operand" % tok.text, tok)

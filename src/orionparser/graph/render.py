@@ -68,7 +68,7 @@ TYPE_STYLE = {     # (fill, stroke)
     "ghost": ("#f5f5f5", "#9e9e9e"), "note": ("#fffde7", "#9e9d24"),
 }
 EDGE_COLOR = {"true": "#2e7d32", "false": "#c62828", "loop-back": "#6a1b9a", "data-read": "#00838f",
-              "data-write": "#ef6c00", "call-indirect": "#616161"}
+              "data-write": "#ef6c00", "call-indirect": "#616161", "exception": "#b71c1c"}
 FONT = "Meiryo, 'Yu Gothic', 'Noto Sans CJK JP', 'Hiragino Sans', sans-serif"
 FONT_SIZE = 13
 SMALL = 11
@@ -143,7 +143,7 @@ def to_mermaid(view):
             continue
         label = _edge_label(edge)
         change = edge.get("change", "same")
-        dashed = edge["type"] == "call-indirect" or edge.get("certainty") in ("candidate", "unresolved")
+        dashed = edge["type"] in ("call-indirect", "exception") or edge.get("certainty") in ("candidate", "unresolved")
         arrow = "-.->" if dashed else "-->"
         text = f'|"{mermaid_text(label)}"|' if label else ""
         lines.append(f"  {ids[edge['from']]} {arrow}{text} {ids[edge['to']]}")
@@ -153,6 +153,8 @@ def to_mermaid(view):
             styles.append(f"  linkStyle {index} stroke:{mark['edge']},stroke-width:2px{dash}")
         elif edge.get("certainty") == "unresolved":
             styles.append(f"  linkStyle {index} stroke:#9e9e9e,stroke-dasharray:{UNRESOLVED_DASH}")
+        elif edge["type"] == "exception":          # Python flowchart: the path of an exception (dotted)
+            styles.append(f"  linkStyle {index} stroke:{EDGE_COLOR['exception']},stroke-dasharray:{UNRESOLVED_DASH}")
     lines.extend(styles)
     lines.append("  classDef ghost stroke-dasharray:4 3,opacity:0.6")
     lines.append("  classDef variant stroke-dasharray:4 3,stroke:#7b1fa2")
@@ -231,7 +233,7 @@ def to_dot(view):
         attrs = [f'label="{dot_text(label)}"'] if label else []
         if edge["type"] == "call-indirect" or edge.get("certainty") == "candidate" or (mark and mark["edge_dash"]):
             attrs.append("style=dashed")
-        elif edge.get("certainty") == "unresolved":
+        elif edge.get("certainty") == "unresolved" or edge["type"] == "exception":
             attrs.append("style=dotted")
         color = mark["edge"] if mark else EDGE_COLOR.get(edge["type"])
         if color:
@@ -695,7 +697,7 @@ def _edge_style(kind, edge):
     certainty = edge.get("certainty")
     if certainty == "candidate" or edge["type"] == "call-indirect":
         dash = CANDIDATE_DASH
-    elif certainty == "unresolved":
+    elif certainty == "unresolved" or edge["type"] == "exception":
         dash = UNRESOLVED_DASH
     else:
         dash = ""

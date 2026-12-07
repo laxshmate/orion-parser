@@ -68,6 +68,9 @@ class CFamilyPipeline(BasePipeline):
     include_dirs = ()
     defines = ()
     system_include_dirs = ()   # -isystem
+    quote_dirs = ()            # -iquote
+    after_dirs = ()            # -idirafter
+    imacros = ()               # -imacros
     undefines = ()             # -U
     forced_includes = ()       # -include
 
@@ -91,7 +94,7 @@ class CFamilyPipeline(BasePipeline):
             return self.preprocess(read_file(path, prefer_utf8=True)), {"name": "none"}
         tool = self.select_preprocessor()
         options = {}
-        for name in ("system_include_dirs", "undefines", "forced_includes"):
+        for name in ("system_include_dirs", "undefines", "forced_includes", "quote_dirs", "after_dirs", "imacros"):
             if getattr(self, name):
                 options[name] = getattr(self, name)
         text = tool.run(path, standard=self.standard, dialect=self.dialect,

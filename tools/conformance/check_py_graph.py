@@ -14,16 +14,26 @@ exactly, with ``py_ast_oracle`` (CPython's ``ast`` + ``symtable``):
             Ope(Ternary, Bool, Comprehension) nodes in the same region
   symbols   per symbol table: the Var nodes on the scope's ``symbol`` edges, "binding:flags"
   imports   Import nodes (module, name, asname, level, line, owner scope)
+  names     every ``Name`` of the source: the graph's Use node at its position, its access (CPython's ctx:
+            Load = read / call, Store = write / readwrite / annotate, Del = del) and the scope of the
+            Var its ref edge reaches (the symbol table CPython resolves the name in)
+  complexity  per def / lambda: the Func's ``complexity`` = 1 + if / elif, loops, except, case, boolean
+            operators, conditional expressions, assert, comprehension for / if (counted from ``ast``)
+  inherits  per class: one type-layer ``inherits`` edge per base
   classes / functions   bases, keywords, decorators (Type / Func attributes, spelling
             normalised by ``ast.unparse`` exactly as the oracle does)
 
 Corpora: ``repo`` (src/ tests/ tools/ of this repository), ``fixtures``
-(tests/fixtures/real_world_repos/files), ``parser_sample`` (C:/workspace/OrionParser/
-parser_sample/python, read only), ``stdlib`` (this Python's Lib/, without site-packages).
+(tests/fixtures/real_world_repos/files — not in git: fetch it with
+``python tests/fixtures/real_world_repos/download_repos.py`` and ``download.py``, which take fixed
+files of 60+ GitHub repositories at their default branch, so the corpus can drift; the output prints
+the number of files and a SHA-256 digest of the corpus to tell runs apart), ``parser_sample``
+(C:/workspace/OrionParser/parser_sample/python, read only), ``stdlib`` (this Python's Lib/, without
+site-packages).
 
-Out of scope, one by one with the reason: files CPython rejects; files with PEP 695
-constructs; files the project's parser cannot parse (classified by syntax).  Exit code 1
-if any compared file differs (or the builder fails).
+Out of scope, one by one with the reason: files CPython rejects.  Exit code 1 if any compared file
+differs, the builder fails, or the project's parser fails on a file CPython accepts (classified by
+syntax in the output).
 """
 from __future__ import annotations
 
@@ -56,10 +66,34 @@ def corpora():
         "fixtures": [(REPO / "tests" / "fixtures" / "real_world_repos" / "files", REPO / "tests" / "fixtures")],
         "parser_sample": [(PARSER_SAMPLE, PARSER_SAMPLE)],
         "stdlib": [(STDLIB, STDLIB)],
+        "mutation": [],           # a file list: corpus_files
     }
 
 
+def corpus_digest(files):
+    """SHA-256 over the corpus (relative paths and file bytes), first 16 hex digits: tells two runs
+    on different corpus contents apart (the fixtures corpus is downloaded, not in git)."""
+    import hashlib
+    digest = hashlib.sha256()
+    for path, root in sorted(files):
+        digest.update(os.path.relpath(path, root).replace("\\", "/").encode("utf-8") + b"\0")
+        try:
+            digest.update(hashlib.sha256(Path(path).read_bytes()).digest())
+        except OSError:
+            digest.update(b"<unreadable>")
+    return f"{len(files)} files sha256:{digest.hexdigest()[:16]}"
+
+
 def corpus_files(name):
+    if name == "mutation":
+        # check_py_mutations.py: a small fixed corpus with the constructs its mutations break
+        listed = (REPO / "tests" / "conformance" / "py_mutation_corpus.txt").read_text(encoding="utf-8").splitlines()
+        files = [(str(STDLIB / line.strip()), str(STDLIB)) for line in listed
+                 if line.strip() and not line.startswith("#") and (STDLIB / line.strip()).is_file()]
+        for folder in ("py_runtime_cases", "py_flow_cases", "py_projects"):
+            base = REPO / "tests" / "conformance" / folder
+            files += [(str(p), str(REPO)) for p in sorted(base.rglob("*.py")) if "__pycache__" not in p.parts]
+        return files
     files = []
     for directory, root in corpora()[name]:
         if not directory.is_dir():
@@ -227,7 +261,27 @@ def graph_facts(g):
     import_rows.sort(key=lambda r: (r["line"], r["col"]))
     for row in import_rows:
         del row["col"]
-    return {"scopes": scopes, "imports": import_rows, "classes": classes, "functions": functions}
+    # names: Use node at (line, col, name) -> (access, the scope of the Var its ref edge reaches)
+    names = {}
+    complexity = {}
+    inherits = Counter()
+    for node, data in g.nodes(data=True):
+        kind = data["kind"]
+        if kind == "Use" and not data.get("copy_of"):
+            var = next((v for _, v, e in g.out_edges(node, data=True) if e["layer"] == "ref"
+                        and g.nodes[v]["kind"] == "Var"), None)
+            names[(data["line"], data["col"] - 1, data["name"])] = (data.get("access"),
+                                                                    g.nodes[var].get("scope") if var else None)
+        elif kind == "Func" and not data.get("copy_of") and data.get("scope_key"):
+            complexity[data["scope_key"]] = data.get("complexity")
+        elif kind == "Type" and data.get("category") == "class" and data.get("scope_key"):
+            inherits[data["scope_key"]] += sum(1 for _, _, e in g.out_edges(node, data=True)
+                                               if e["layer"] == "type" and e.get("relation") == "inherits")
+    return {"scopes": scopes, "imports": import_rows, "classes": classes, "functions": functions,
+            "names": names, "complexity": complexity, "inherits": inherits}
+
+
+NOT_COMPARABLE = Counter()       # names whose binding scope has no run-time answer: reason -> count
 
 
 def compare(expected, actual):
@@ -265,6 +319,25 @@ def compare(expected, actual):
             if expected[item].get(key) != actual[item].get(key):
                 mismatches.append((key, item[:-2] if item == "classes" else "decorators", expected[item].get(key),
                                    actual[item].get(key)))
+    accesses = {"Load": ("read", "call"), "Store": ("write", "readwrite", "annotate"), "Del": ("del",)}
+    for line, col, name, ctx, key in expected.get("names", ()):
+        found = actual["names"].get((line, col, name))
+        incomparable = isinstance(key, (tuple, list))
+        if found is None:
+            mismatches.append((key if not incomparable else "<module>#1", f"name {name} {line}:{col + 1}", ctx, None))
+        elif found[0] not in accesses[ctx]:
+            mismatches.append((key if not incomparable else "<module>#1", f"name {name} {line}:{col + 1}",
+                               (ctx, key), found))
+        elif incomparable:
+            NOT_COMPARABLE[key[1]] += 1         # the access is compared; the binding scope has no run-time answer
+        elif found[1] != key:
+            mismatches.append((key, f"name {name} {line}:{col + 1}", (ctx, key), found))
+    for key, value in expected.get("complexity", {}).items():
+        if actual["complexity"].get(key) != value:
+            mismatches.append((key, "complexity", value, actual["complexity"].get(key)))
+    for key, facts in expected["classes"].items():
+        if actual["inherits"].get(key, 0) != len(facts["bases"]):
+            mismatches.append((key, "inherits edges", len(facts["bases"]), actual["inherits"].get(key, 0)))
     return mismatches
 
 
@@ -378,6 +451,11 @@ def classify_failure(source, line, col):
 
 # -- one file --------------------------------------------------------------------------------------
 def check_one(job):
+    from orionparser.graph.py_deep import call_deep     # trees as deep as CPython accepts
+    return call_deep(_check_one, job)
+
+
+def _check_one(job):
     warnings.simplefilter("ignore", SyntaxWarning)   # invalid escapes in the corpus: CPython only warns
     path, root = job
     from py_ast_oracle import oracle_for_file
@@ -413,12 +491,11 @@ def check_one(job):
             category = classify_failure(source, line, col)
         result["parser_failure"] = (category, line, col, f"{len(errors)} 箇所")
         return result
-    if expected.get("features"):
-        result["excluded"] = "PEP 695 (グラフ未対応): " + ", ".join(expected["features"])
-        return result
     problems = validate_py_graph(graph)
     actual = graph_facts(graph)
+    NOT_COMPARABLE.clear()
     result["mismatches"] = compare(expected, actual)
+    result["not_comparable"] = dict(NOT_COMPARABLE)
     if problems:
         result["mismatches"].append(("<module>#1", "validate_py_graph", [], problems[:5]))
     result["scopes"] = len(expected["scopes"])
@@ -475,9 +552,16 @@ def main(argv=None):
         excluded = [r for r in rows if "excluded" in r]
         failures = [r for r in rows if "parser_failure" in r]
         print(f"{name:<14} {len(rows):>6} {len(matched):>6} {len(compared) - len(matched):>6} "
-              f"{sum(r.get('scopes', 0) for r in compared):>7} {count:>8} {len(excluded):>8} {len(failures):>11}")
-        if count:
+              f"{sum(r.get('scopes', 0) for r in compared):>7} {count:>8} {len(excluded):>8} {len(failures):>11}"
+              f"  corpus {corpus_digest(plan[name])}")
+        if count or failures:
             failed = True
+        apart = Counter()
+        for r in rows:
+            apart.update(r.get("not_comparable") or {})
+        if apart:
+            print(f"    {name}: names whose binding scope has no run-time answer (access still compared): "
+                  + ", ".join(f"{reason} {n}" for reason, n in apart.most_common()))
     for name in plan:
         rows = results[name]
         root_of = {r["file"]: r["root"] for r in rows}

@@ -273,19 +273,19 @@ def split_command(command):
     return words
 
 
-_WITH_VALUE = {"-I": "include_dirs", "-isystem": "system_include_dirs", "-iquote": "include_dirs",
-               "-idirafter": "system_include_dirs", "-D": "defines", "-U": "undefines",
-               "-include": "forced_includes"}
+_WITH_VALUE = {"-I": "include_dirs", "-isystem": "system_include_dirs", "-iquote": "quote_dirs",
+               "-idirafter": "after_dirs", "-D": "defines", "-U": "undefines",
+               "-include": "forced_includes", "-imacros": "imacros"}
 # cl / clang-cl spell them with a slash
 _CL_FLAGS = {"/I": "-I", "/D": "-D", "/U": "-U", "/FI": "-include", "-FI": "-include"}
 _SKIP_VALUE = {"-o", "-MF", "-MT", "-MQ", "-x", "-arch", "-target", "-Xclang", "-Xpreprocessor", "-Xlinker",
-               "-imacros", "-isysroot", "--sysroot", "-B", "-L", "-l"}
+               "-isysroot", "--sysroot", "-B", "-L", "-l"}
 
 
 def parse_arguments(arguments, directory, source):
     """Per-file options from one compile command's argument list (the compiler first)."""
     options = {"include_dirs": [], "system_include_dirs": [], "defines": [], "undefines": [],
-               "forced_includes": [], "standard": None}
+               "forced_includes": [], "standard": None, "quote_dirs": [], "after_dirs": [], "imacros": []}
     ignored = Counter()
     base = Path(directory)
     driver = Path(str(arguments[0]).replace("\\", "/")).name.lower() if arguments else ""
@@ -315,8 +315,8 @@ def parse_arguments(arguments, directory, source):
             field = _WITH_VALUE[matched]
             if field == "undefines":     # a later -U cancels an earlier -D (the preprocessor puts -U first)
                 options["defines"] = [d for d in options["defines"] if d.split("=", 1)[0] != value]
-            options[field].append(path(value) if field in ("include_dirs", "system_include_dirs",
-                                                           "forced_includes") else value)
+            options[field].append(path(value) if field in ("include_dirs", "system_include_dirs", "quote_dirs",
+                                                           "after_dirs", "forced_includes", "imacros") else value)
         elif word.startswith("-std=") or (cl_style and word.lower().startswith("/std:")):
             options["standard"] = word.split("=", 1)[1] if word.startswith("-std=") else word.split(":", 1)[1]
         elif word in _SKIP_VALUE:

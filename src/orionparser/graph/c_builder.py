@@ -303,6 +303,12 @@ class CGraphBuilder:
         if mapped is None:
             return None
         file, line, system = mapped
+        info = self.unit.files.get(file)
+        if info is not None:
+            # in a system header = the place where the node is seen is in one (like Clang's isInSystemHeader,
+            # which looks at the expansion location): GNU cpp also flags user lines that expand a system
+            # header's macro (`NULL`) with 3, which does not make them system code
+            system = bool(info.system)
         last = bisect_right(self.starts, max(start, end - 1)) - 1
         tail = self.line_map[last]
         end_line = tail[1] if tail is not None and tail[0] == file else line
@@ -321,8 +327,13 @@ class CGraphBuilder:
         if i0 >= len(rec.tokens) or i1 < i0:
             return None
         file, line, col, end_line, system, stack, src_text, exact, extra = rec.describe(i0, i1, self.code_of)
-        text = self.text(start if text_start is None else min(start, text_start), end)
+        text_from = start if text_start is None else min(start, text_start)
+        text = self.text(text_from, end)
         loc = _Loc((file, line, col, end_line, system, stack, self.variants(file, line), text, src_text, exact))
+        # the token range behind the location (kept only for the all-branch graph, which recomputes the text of
+        # a node in another configuration from it): first, last and text-start token indices
+        extra = dict(extra)
+        extra["_tokens"] = (i0, i1, rec.first_at(text_from))
         loc.extra = extra
         self.here = loc
         return loc
@@ -1015,6 +1026,8 @@ class CGraphBuilder:
         if target is None and name in _IMPLICIT_LOCALS and self.fn is not None:
             target = self.implicit_local(name, e)
         attrs = {"partial": True} if partial else {}
+        if target is not None and self.nodes[target].get("implicit"):
+            attrs["predefined"] = True        # __func__ & co. (Clang: PredefinedExpr, no declaration)
         node = self.add(M.USE, e, self.num(), name=name, access=access, **attrs)
         if target is None:
             target = self.unresolved_named(M.WHAT_SYMBOL, name, e, M.REASON_UNDECLARED)
@@ -2104,6 +2117,11 @@ class CGraphBuilder:
             if spec[0] == "n":
                 ids[index] = allocator.numbered(path(spec[1]), spec[2])
         g = nx.MultiDiGraph()
+        spans = {}
+        for node_id, data in zip(ids, self.nodes):
+            found = data.pop("_tokens", None)
+            if found is not None:
+                spans[node_id] = found
         g.add_nodes_from(zip(ids, self.nodes))
         for u, v, attrs in self.edges:
             if "var" in attrs:
@@ -2121,6 +2139,9 @@ class CGraphBuilder:
             "files": list(unit.files),
             "location_fallbacks": self.fallbacks,
             "provenance": getattr(unit, "provenance", "inferred"),
+            **({"token_spans": spans,
+                "numbered_ids": [ids[i] for i, spec in enumerate(self.idspec) if spec[0] == "n"]}
+               if getattr(self, "keep_token_spans", False) else {}),
         })
         self.ids = ids
         self.nodes = self.edges = self.idspec = None
@@ -2405,7 +2426,7 @@ def _attribute_names(extensions):
 _LOC_KEYS = ("file", "line", "col", "end_line", "in_system_header", "from_macro", "variants", "text", "src_text",
              "src_text_exact")
 _RECORDED_KEYS = ("spelling_file", "spelling_line", "spelling_col", "macro_stack", "macro_calls", "from_arg",
-                  "provenance")
+                  "provenance", "_tokens")
 
 
 class _Loc(tuple):
@@ -2497,9 +2518,14 @@ def _character(raw):
     return None
 
 
-def build_c_graph(unit, root=None):
-    """One translation unit → ``nx.MultiDiGraph`` (spec §5, §6)."""
-    return CGraphBuilder(unit, root).build()
+def build_c_graph(unit, root=None, token_spans=False):
+    """One translation unit → ``nx.MultiDiGraph`` (spec §5, §6).
+
+    ``token_spans`` (recorded provenance only): keep, in ``g.graph["token_spans"]``, the preprocessed-token
+    range each node's location came from (used by graph.variants)."""
+    builder = CGraphBuilder(unit, root)
+    builder.keep_token_spans = token_spans
+    return builder.build()
 
 
 # -- validation -----------------------------------------------------------------

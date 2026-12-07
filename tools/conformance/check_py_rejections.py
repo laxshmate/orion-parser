@@ -14,10 +14,11 @@ later stages: symtable / compiler errors such as ``return`` outside a function,
 ``nonlocal`` without a binding, duplicate argument names).  The project's verdict: a
 tree without errors (no ``ErrorNode``, no tokenizer / parser error) = accepted.
 
-Reported (no pass/fail condition, exit code 0): for each input set, how many inputs both
-reject / both accept, CPython rejects but the project accepts (split into parser errors and
-errors of the later stages), CPython accepts but the project rejects — with the CPython
-error messages grouped.
+Reported for each input set: how many inputs both reject / both accept, CPython rejects but the
+project accepts (split into parser errors and errors of the later stages), CPython accepts but the
+project rejects, and the project crashed (an exception other than its syntax errors: never counted
+as a rejection) — with the CPython error messages grouped.  Exit code 1 if any input is in one of
+the last four groups.
 """
 from __future__ import annotations
 
@@ -45,18 +46,25 @@ CALLS = ("check_syntax_error", "_check_error", "assertInvalid", "check_syntax", 
 
 
 def cpython_verdict(code):
-    """('accept', '') / ('parser', message) / ('later', message)."""
+    """('accept', '', None) / ('parser', message, where) / ('later', message, where); where =
+    (exception type name, line, 1-based column)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
             ast.parse(code)
         except (SyntaxError, ValueError) as error:
-            return "parser", _message(error)
+            return "parser", _message(error), _where(error)
         try:
             compile(code, "<case>", "exec", dont_inherit=True)
         except (SyntaxError, ValueError) as error:
-            return "later", _message(error)
-    return "accept", ""
+            return "later", _message(error), _where(error)
+    return "accept", "", None
+
+
+def _where(error):
+    if not isinstance(error, SyntaxError):
+        return (type(error).__name__, None, None)
+    return (type(error).__name__, error.lineno, error.offset)
 
 
 def _message(error):
@@ -69,13 +77,24 @@ def _message(error):
 def own_verdict(code):
     from orionparser.languages.python.parser import parse_detailed
 
+    from orionparser.languages.python.parser import error_kind
+
     try:
         outcome = parse_detailed(code)
-    except Exception as error:  # noqa: BLE001 - counted as a rejection with its type
-        return "reject", f"{type(error).__name__}"
+    except Exception as error:  # noqa: BLE001 - a crash is not a rejection (audit L7)
+        return "crash", f"{type(error).__name__}: {str(error)[:80]}", None
     if outcome.tree is None or outcome.errors:
-        return "reject", (outcome.errors[0][2] if outcome.errors else "no tree")
-    return "accept", ""
+        if not outcome.errors:
+            return "reject", "no tree", None
+        line, col, message = outcome.errors[0]
+        return "reject", message, (error_kind(message), line, col + 1)
+    # the later stages (symtable / compiler): languages/python/semantic.py (audit L3)
+    from orionparser.languages.python.semantic import check
+    later = check(outcome.tree, outcome.positions, outcome.text)
+    if later:
+        line, col, message = later[0]
+        return "reject-later", message, ("SyntaxError", line, col + 1)
+    return "accept", "", None
 
 
 def examples():
@@ -133,11 +152,17 @@ def judge(job):
     import time
 
     code, label = job
-    cp, message = cpython_verdict(code)
+    cp, message, cp_where = cpython_verdict(code)
     started = time.time()
-    own, own_message = own_verdict(code)
+    own, own_message, own_where = own_verdict(code)
     return {"label": label, "cpython": cp, "message": message, "own": own, "own_message": own_message,
+            "cp_where": cp_where, "own_where": own_where,
             "code": code if len(code) < 300 else None, "seconds": time.time() - started}
+
+
+BAD_GROUPS = ("CPython rejects (parser), project accepts",
+              "CPython rejects (later stage: symtable / compiler), project accepts",
+              "CPython accepts, project rejects", "project crashed (not a syntax error)")
 
 
 def report(name, rows, show):
@@ -147,23 +172,51 @@ def report(name, rows, show):
     table = Counter()
     groups = defaultdict(list)
     for row in rows:
-        if row["cpython"] == "accept":
+        if row["own"] == "crash":
+            key = "project crashed (not a syntax error)"
+        elif row["cpython"] == "accept":
             key = "both accept" if row["own"] == "accept" else "CPython accepts, project rejects"
         elif row["cpython"] == "parser":
-            key = "both reject" if row["own"] == "reject" else "CPython rejects (parser), project accepts"
+            key = "both reject" if row["own"] in ("reject", "reject-later") else \
+                "CPython rejects (parser), project accepts"
         else:
-            key = "both reject (later stage)" if row["own"] == "reject" else \
+            key = "both reject (later stage)" if row["own"] in ("reject", "reject-later") else \
                 "CPython rejects (later stage: symtable / compiler), project accepts"
         table[key] += 1
         groups[key].append(row)
     print(f"\n[{name}] {len(rows)} inputs")
+    later = [r for r in rows if r["cpython"] == "later" and r["own"] == "reject-later" and r["own_where"]]
+    if later:
+        line_ok = [r for r in later if r["own_where"][1] == r["cp_where"][1]]
+        col_ok = [r for r in line_ok if r["own_where"][2] == r["cp_where"][2]]
+        same_message = sum(1 for r in later if r["own_message"].replace("'", "…") and _message(SyntaxError(r["own_message"])) == r["message"])
+        print(f"  later-stage errors both report ({len(later)}): line same {len(line_ok)}, line and column same "
+              f"{len(col_ok)}, message same {same_message}")
+        for r in [r for r in later if r["own_where"][1:] != r["cp_where"][1:]][:show * 3]:
+            code = (r["code"] or "").strip().replace("\n", "\\n")[:100]
+            print(f"     later:     CPython {r['cp_where']} {r['message'][:50]!r} | project {r['own_where']} "
+                  f"{r['own_message'][:50]!r} | {code}")
+    both = [r for r in rows if r["cpython"] == "parser" and r["own"] == "reject" and r["own_where"] and r["cp_where"]]
+    if both:
+        kind_ok = sum(1 for r in both if r["own_where"][0] == r["cp_where"][0])
+        line_ok = [r for r in both if r["own_where"][1] == r["cp_where"][1]]
+        col_ok = [r for r in line_ok if r["own_where"][2] == r["cp_where"][2]]
+        print(f"  where both parsers reject ({len(both)}): exception type same {kind_ok}, line same {len(line_ok)} "
+              f"({100 * len(line_ok) / len(both):.1f}%), line and column same {len(col_ok)} "
+              f"({100 * len(col_ok) / len(both):.1f}%)")
+        for r in [r for r in both if r["own_where"][1] != r["cp_where"][1] or r["own_where"][0] != r["cp_where"][0]][:show * 4]:
+            code = (r["code"] or "").strip().replace("\n", "\\n")[:100]
+            print(f"     line/type: CPython {r['cp_where']} {r['message'][:50]!r} | project {r['own_where']} "
+                  f"{r['own_message'][:50]!r} | {code}")
+        for r in [r for r in line_ok if r["own_where"][2] != r["cp_where"][2]][:show * 3]:
+            code = (r["code"] or "").strip().replace("\n", "\\n")[:100]
+            print(f"     column:    CPython {r['cp_where']} {r['message'][:50]!r} | project {r['own_where']} "
+                  f"{r['own_message'][:50]!r} | {code}")
     for key in ("both reject", "both reject (later stage)", "both accept", "CPython rejects (parser), project accepts",
                 "CPython rejects (later stage: symtable / compiler), project accepts",
-                "CPython accepts, project rejects"):
+                "CPython accepts, project rejects", "project crashed (not a syntax error)"):
         print(f"  {table.get(key, 0):>6}  {key}")
-    for key in ("CPython rejects (parser), project accepts",
-                "CPython rejects (later stage: symtable / compiler), project accepts",
-                "CPython accepts, project rejects"):
+    for key in BAD_GROUPS:
         rows_k = groups.get(key)
         if not rows_k:
             continue
@@ -174,6 +227,7 @@ def report(name, rows, show):
             for r in [r for r in rows_k if (r["message"] or r["own_message"]) == message][:show]:
                 code = (r["code"] or "").strip().replace("\n", "\\n")[:120]
                 print(f"           {r['label']}: {code}")
+    return sum(table.get(key, 0) for key in BAD_GROUPS)
 
 
 def main(argv=None):
@@ -186,14 +240,16 @@ def main(argv=None):
     args = cli.parse_args(argv)
     print(f"Python {sys.version.split()[0]}  oracle: ast.parse + compile")
     sets = {"CPython の構文テストの例": examples(), "区切り子を 1 つ消した変異": mutants(args.mutants, args.seed)}
+    bad = 0
     for name, jobs in sets.items():
         if args.jobs > 1:
             with multiprocessing.Pool(args.jobs) as pool:
                 rows = pool.map(judge, jobs, chunksize=8)
         else:
             rows = [judge(job) for job in jobs]
-        report(name, rows, args.show)
-    return 0
+        bad += report(name, rows, args.show)
+    print(f"\nexit {1 if bad else 0}")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

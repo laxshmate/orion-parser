@@ -401,12 +401,64 @@ def analyze_body_origins(body):
     return calls, counts, origins
 
 
-def run_source(c_path, profile_dir, include_dirs=(), options=(), extra_flags=(), clang="clang", work=None):
+# clang kind -> Orion kind, for the all-node comparison (check_c_macro_origin --all-nodes)
+NODE_KINDS = {"CallExpr": "Call", "DeclRefExpr": "Use", "BinaryOperator": "Ope", "CompoundAssignOperator": "Ope",
+              "UnaryOperator": "Ope", "ConditionalOperator": "Ope", "BinaryConditionalOperator": "Ope",
+              "CStyleCastExpr": "Ope", "ArraySubscriptExpr": "Ope", "MemberExpr": "Ope",
+              "UnaryExprOrTypeTraitExpr": "Ope", "IntegerLiteral": "Num", "FloatingLiteral": "Num",
+              "CharacterLiteral": "Num", "StringLiteral": "Str", "IfStmt": "Sel", "SwitchStmt": "Sel",
+              "CaseStmt": "Sel", "DefaultStmt": "Sel", "ForStmt": "Loop", "WhileStmt": "Loop", "DoStmt": "Loop",
+              "ReturnStmt": "Jump", "BreakStmt": "Jump", "ContinueStmt": "Jump", "GotoStmt": "Jump",
+              "IndirectGotoStmt": "Jump", "AddrLabelExpr": "Ope", "CompoundLiteralExpr": "Ope",
+              "VarDecl": "Var", "ParmVarDecl": "Var", "VAArgExpr": "Ope", "OffsetOfExpr": "Ope"}
+
+
+def _place(loc):
+    """(expansion line, col, spelling file, line, col, argument?, from a macro?) of a location."""
+    if not loc:
+        return None
+    if "expansionLoc" in loc:
+        e, sp = loc["expansionLoc"], loc.get("spellingLoc") or loc["expansionLoc"]
+        return (e["_at"][1], e.get("col"), sp["_at"][0], sp["_at"][1], sp.get("col"),
+                bool(e.get("isMacroArgExpansion")), True)
+    return (loc["_at"][1], loc.get("col"), loc["_at"][0], loc["_at"][1], loc.get("col"), False, False)
+
+
+def all_node_places(function):
+    """[(Orion kind, clang kind, place)] of the nodes of one FunctionDecl (parameters and body)."""
+    out = []
+    stack = [function]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        kind = node.get("kind", "")
+        if kind.endswith("Attr"):
+            continue
+        if kind == "PredefinedExpr":            # __func__: Orion has a Use of the predefined variable
+            place = _place(_begin(node))
+            if place is not None:
+                out.append(("Use", kind, place))
+            continue
+        if kind in NODE_KINDS and not node.get("isImplicit"):
+            loc = node.get("loc") if kind in ("VarDecl", "ParmVarDecl") else _begin(node)
+            place = _place(loc)
+            if place is not None:
+                label = kind + (":__extension__" if node.get("opcode") == "__extension__" else "")
+                out.append((NODE_KINDS[kind], label, place))
+        stack.extend(reversed(children(node)))
+    return out
+
+
+def run_source(c_path, profile_dir, include_dirs=(), options=(), extra_flags=(), clang="clang", work=None,
+               all_nodes=False):
     """Clang on the .c with GNU cpp's predefined macros: [{name, calls, counts, origins}] of the functions
     defined in the .c, and the diagnostics.  ``options``: ordered ("U", name) / ("D", definition)."""
     profile = json.loads(open(os.path.join(profile_dir, "profile.json"), encoding="utf-8").read())
     sysroot = os.path.join(profile_dir, profile.get("sysroot", "sysroot"))
-    lines = []
+    # clang's own feature-test macros GNU cpp does not have (sqlite tests `__has_extension(c_atomic)`)
+    lines = ["#undef %s" % name for name in ("__has_extension", "__has_feature", "__has_declspec_attribute",
+                                            "__has_warning", "__is_identifier")]
     for head, body in profile["predefined"]:
         lines.append("#define %s %s" % (head, body))
     for kind, value in options:
@@ -451,7 +503,8 @@ def run_source(c_path, profile_dir, include_dirs=(), options=(), extra_flags=(),
             if at[0] is None or os.path.normcase(os.path.abspath(at[0])) != main_n:
                 continue
             calls, counts, origins = analyze_body_origins(body)
-            functions.append({"name": node.get("name"), "calls": calls, "counts": counts, "origins": origins})
+            functions.append({"name": node.get("name"), "calls": calls, "counts": counts, "origins": origins,
+                              **({"nodes": all_node_places(node)} if all_nodes else {})})
     finally:
         err = proc.stderr.read()
         rc = proc.wait()

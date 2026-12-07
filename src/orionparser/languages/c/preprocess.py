@@ -17,6 +17,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from threading import Lock
 
 
@@ -92,11 +93,17 @@ class Preprocessor:
 
     # -- execution --------------------------------------------------------------
     def run(self, path, *, standard, dialect, include_dirs=(), defines=(), extra=(),
-            system_include_dirs=(), undefines=(), forced_includes=()):
+            system_include_dirs=(), undefines=(), forced_includes=(), quote_dirs=(), after_dirs=(), imacros=()):
         command = [*self.command, "-E", "-std=" + standard, "-pedantic-errors", "-x", dialect, *extra]
+        for directory in quote_dirs:
+            command.extend(["-iquote", self.to_host(directory)])
         command.extend("-I" + self.to_host(directory) for directory in include_dirs)
         for directory in system_include_dirs:
             command.extend(["-isystem", self.to_host(directory)])
+        for directory in after_dirs:
+            command.extend(["-idirafter", self.to_host(directory)])
+        for header in imacros:
+            command.extend(["-imacros", self.to_host(header)])
         # -U first: `-U__GNUC__ -D__GNUC__=4` replaces a built-in macro, which -D alone may not do
         # under -pedantic-errors ("redefined" is an error).
         command.extend("-U" + name for name in undefines)
@@ -216,30 +223,17 @@ def clear_cache():
 
 
 # -- the built-in preprocessor ---------------------------------------------------------------------
-_STANDARD_VERSION = {"c89": None, "c90": None, "iso9899:1990": None, "iso9899:199409": "199409L",
-                     "c99": "199901L", "c9x": "199901L", "iso9899:1999": "199901L",
-                     "c11": "201112L", "c1x": "201112L", "iso9899:2011": "201112L",
-                     "c17": "201710L", "c18": "201710L", "iso9899:2017": "201710L", "iso9899:2018": "201710L",
-                     "c2x": "202000L", "c23": "202000L"}
+MINIMAL_WARNING = ("no target profile: preprocessing with the minimal one (__GNUC__ and the like are not defined); "
+                   "to use the standard headers, make one with 'orion-parser target make'")
+_warned = set()
 
 
-def standard_options(standard):
-    """-U/-D that turn the predefined macros of a ``-std=c17`` profile into those of ``-std=<standard>``
-    (``__STDC_VERSION__``, ``__STRICT_ANSI__`` for the gnu* modes, the inline model of C89)."""
-    standard = (standard or "c17").lower()
-    gnu = standard.startswith("gnu")
-    base = "c" + standard[3:] if gnu else standard
-    if base not in _STANDARD_VERSION or standard in ("c17",):
-        return []
-    version = _STANDARD_VERSION[base]
-    options = [("U", "__STDC_VERSION__")]
-    if version is not None:
-        options.append(("D", "__STDC_VERSION__=" + version))
-    if gnu:
-        options.append(("U", "__STRICT_ANSI__"))
-    if version is None:
-        options += [("U", "__GNUC_STDC_INLINE__"), ("D", "__GNUC_GNU_INLINE__=1")]
-    return options
+def _warn_once(key, message):
+    """A message on stderr, once per process."""
+    if key in _warned:
+        return
+    _warned.add(key)
+    print("orion-cpp: warning: " + message, file=sys.stderr)
 
 
 def _shift_offsets(old, new, offsets):
@@ -262,8 +256,12 @@ class OrionCpp:
     ``run`` returns the text GNU cpp would print (the same bytes, file names as with wsl-gnu-cpp: user
     files as Windows paths, system headers of the profile as ``/usr/include/...``); ``preprocess`` returns
     the full :class:`orionparser.languages.c.cpp.Result` (tokens with their origin, macros, conditionals,
-    includes, files) and ``text`` with the same file names.  ``-pedantic-errors`` is emulated: an error or
-    pedantic warning outside system headers is an error.
+    includes, files) and ``text`` with the same file names.  An error or a pedantic warning outside system
+    headers is an error (``-pedantic-errors``).  ``pedantic=False`` (the default) leaves out the warnings GCC
+    gives only with -pedantic (a directive inside macro arguments, C90's empty macro arguments, ...);
+    ``pedantic=True`` gives exactly GNU cpp's ``-pedantic-errors``.  ``standard`` is the ``-std=`` value (the preprocessor's ``std``: lexing, predefined macros of the
+    profile for that standard); one GCC 11 does not know is warned about on stderr and c17 is used.
+    Without a target profile (minimal) a warning goes to stderr once and ``info()`` says so.
     """
 
     name = BUILTIN
@@ -286,8 +284,14 @@ class OrionCpp:
         return cls(folder, source)
 
     def info(self):
-        return {"name": self.name, "version": self.version, "target": self.profile.name,
-                "target_dir": str(self.folder) if self.folder is not None else None}
+        """name / version / target (``"minimal"`` without a profile) / target_dir, and ``warning`` (the
+        minimal-profile message) when no target profile is set up."""
+        out = {"name": self.name, "version": self.version, "target": self.profile.name,
+               "target_dir": str(self.folder) if self.folder is not None else None}
+        if self.folder is None:
+            out["target"] = "minimal"
+            out["warning"] = MINIMAL_WARNING
+        return out
 
     # paths as wsl-gnu-cpp shows them
     def from_host(self, path):
@@ -317,17 +321,27 @@ class OrionCpp:
         return self.from_host(ref.spelled) if self.posix else ref.spelled
 
     def preprocess(self, path, *, standard="c17", include_dirs=(), defines=(), system_include_dirs=(),
-                   undefines=(), forced_includes=(), force=None, options=None):
+                   undefines=(), forced_includes=(), force=None, options=None, quote_dirs=(), after_dirs=(),
+                   imacros=(), pedantic=False):
         from .cpp import PreprocessError, Preprocessor as Engine
-        ordered = standard_options(standard)
-        ordered += list(options) if options is not None else \
+        from .cpp.std import standard as known_standard
+        if self.folder is None:
+            _warn_once("minimal", MINIMAL_WARNING)
+        if known_standard(standard) is None:
+            _warn_once(("std", standard), "-std=%s is not a C standard GCC 11 knows: using -std=c17" % standard)
+        ordered = list(options) if options is not None else \
             [("U", name) for name in undefines] + [("D", d) for d in defines]
         engine = Engine(profile=self.profile, include_dirs=include_dirs, options=ordered,
                         forced_includes=forced_includes, system_dirs=system_include_dirs,
-                        path_style="posix-mnt" if self.posix else "native", strict=True)
+                        path_style="posix-mnt" if self.posix else "native", strict=True, std=standard,
+                        pedantic=pedantic, quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros)
         try:
             result = engine.preprocess(path, force=force)
         except PreprocessError as error:
+            # -pedantic-errors: a pedantic warning reported before the error is GCC's first error
+            first = next((d for d in error.diagnostics if d.severity in ("error", "pedwarn")), None)
+            if first is not None:
+                raise ValueError(self._message(first.file, first.line, first.col, "error", first.message)) from error
             raise ValueError(self._message(error.file, error.line, error.col, "error", error.message)) from error
         for diagnostic in result.diagnostics:
             if diagnostic.severity in ("error", "pedwarn"):
@@ -356,12 +370,13 @@ class OrionCpp:
         return 0 < line <= len(lines) and re.match(r"\s*#\s*include(?:_next)?\s*<", lines[line - 1]) is not None
 
     def run(self, path, *, standard, dialect, include_dirs=(), defines=(), extra=(),
-            system_include_dirs=(), undefines=(), forced_includes=()):
+            system_include_dirs=(), undefines=(), forced_includes=(), quote_dirs=(), after_dirs=(), imacros=()):
         if dialect != "c":
             raise ValueError(f"orion-cpp preprocesses C only (asked for -x {dialect})")
         return self.preprocess(path, standard=standard, include_dirs=include_dirs, defines=defines,
                                system_include_dirs=system_include_dirs, undefines=undefines,
-                               forced_includes=forced_includes).text
+                               forced_includes=forced_includes, quote_dirs=quote_dirs, after_dirs=after_dirs,
+                               imacros=imacros).text
 
 
 # -- C++ driver search (same order as C, with g++ / clang++ in place of cpp / clang) --------

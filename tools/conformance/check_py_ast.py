@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import Counter, defaultdict
+import json
 import multiprocessing
 import os
 from pathlib import Path
@@ -49,7 +50,7 @@ def _const(value):
 def cpython_canonical(node, positions, lines_bytes):
     """(canonical tuple); appends (node type, (line, col, end_line, end_col)) for positioned nodes."""
     if isinstance(node, list):
-        return tuple(cpython_canonical(item, positions, lines_bytes) for item in node)
+        return tuple([cpython_canonical(item, positions, lines_bytes) for item in node])
     if not isinstance(node, ast.AST):
         return node
     name = type(node).__name__
@@ -93,10 +94,12 @@ class Own:
         self.positions = positions
         self.line_starts = line_starts
         self.out_positions = []
+        self.out_lines = []          # the AST's own "_line" of each positioned node (same order)
         self.missing = Counter()
 
     def pos(self, kind, src):
         span = self.positions.get(id(src)) if isinstance(src, (dict, list)) else None
+        self.out_lines.append(src.get("_line") if isinstance(src, dict) else None)
         if span is None:
             self.out_positions.append((kind, None))
             return
@@ -125,7 +128,7 @@ class Own:
         return ("Module", self.body(tree.get("body") or []))
 
     def body(self, stmts):
-        return tuple(self.stmt(s) for s in stmts)
+        return tuple([self.stmt(s) for s in stmts])
 
     def stmt(self, s):
         kind = s.get("type")
@@ -150,7 +153,7 @@ class Own:
         while isinstance(node, dict) and node.get("type") == "Assign":
             targets.append(node["target"])
             node = node["value"]
-        canon_targets = tuple(self.expr(t, "Store") for t in targets)
+        canon_targets = tuple([self.expr(t, "Store") for t in targets])
         return ("Assign", canon_targets, self.expr(node))
 
     def s_AugAssign(self, s):
@@ -193,7 +196,7 @@ class Own:
             targets = target["elts"]
         else:
             targets = [target]
-        return ("Delete", tuple(self.expr(t, "Del") for t in targets))
+        return ("Delete", tuple([self.expr(t, "Del") for t in targets]))
 
     def s_Assert(self, s):
         self.pos("Assert", s)
@@ -209,14 +212,14 @@ class Own:
 
     def s_Import(self, s):
         self.pos("Import", s)
-        return ("Import", tuple(self.alias(a) for a in s["names"]))
+        return ("Import", tuple([self.alias(a) for a in s["names"]]))
 
     def s_ImportFrom(self, s):
         self.pos("ImportFrom", s)
         raw = s.get("module") or ""
         level = len(raw) - len(raw.lstrip("."))
         module = raw[level:] or None
-        return ("ImportFrom", module, tuple(self.alias(a) for a in s["names"]), level)
+        return ("ImportFrom", module, tuple([self.alias(a) for a in s["names"]]), level)
 
     def alias(self, a):
         self.pos("alias", a)
@@ -224,22 +227,8 @@ class Own:
 
     def s_TypeAlias(self, s):
         self.pos("TypeAlias", s)
-        name = {"type": "Name", "id": s["name"]}
-        self.out_positions.append(("Name", self.name_pos(s)))
-        return ("TypeAlias", ("Name", s["name"], "Store"), self.type_params(s.get("type_params")),
-                self.expr(s["value"]))
-
-    def name_pos(self, s):
-        span = self.positions.get(id(s))
-        if span is None:
-            return None
-        # `type X = …`: the name follows the keyword
-        text = self.text
-        k = span[0] + 4
-        while text[k] in " \t\\\n":
-            k += 1
-        end = k + len(s["name"])
-        return self.lc(k) + self.lc(end)
+        name = self.expr(s["name_node"]) if "name_node" in s else self.miss("TypeAlias.name_node")
+        return ("TypeAlias", name, self.type_params(s.get("type_params")), self.expr(s["value"]))
 
     def type_params(self, params):
         out = []
@@ -272,7 +261,7 @@ class Own:
         name = "TryStar" if star else "Try"
         self.pos(name, s)
         body = self.body(s["body"])
-        handlers = tuple(self.handler(h) for h in s.get("handlers") or [])
+        handlers = tuple([self.handler(h) for h in s.get("handlers") or []])
         return (name, body, handlers, self.body(s.get("orelse") or []), self.body(s.get("finalbody") or []))
 
     def handler(self, h):
@@ -281,9 +270,9 @@ class Own:
 
     def s_With(self, s, name="With"):
         self.pos(name, s)
-        items = tuple(("withitem", self.expr(i["context"]),
+        items = tuple([("withitem", self.expr(i["context"]),
                        self.expr(i["alias"], "Store") if i.get("alias") is not None else None)
-                      for i in s["items"])
+                      for i in s["items"]])
         return (name, items, self.body(s["body"]))
 
     def s_AsyncWith(self, s):
@@ -295,7 +284,7 @@ class Own:
         # type_params
         args = self.arguments(s.get("params") or [], annotations=True)
         body = self.body(s["body"])
-        decorators = tuple(self.expr(d) for d in s.get("decorators") or [])
+        decorators = tuple([self.expr(d) for d in s.get("decorators") or []])
         returns = self.opt(s.get("returns"))
         return (name, s["name"], args, body, decorators, returns, self.type_params(s.get("type_params")))
 
@@ -306,7 +295,7 @@ class Own:
         self.pos("ClassDef", s)
         bases, keywords = self.call_args(s.get("bases") or [])
         body = self.body(s["body"])
-        decorators = tuple(self.expr(d) for d in s.get("decorators") or [])
+        decorators = tuple([self.expr(d) for d in s.get("decorators") or []])
         return ("ClassDef", s["name"], bases, keywords, body, decorators, self.type_params(s.get("type_params")))
 
     def s_Match(self, s):
@@ -338,13 +327,13 @@ class Own:
             else:
                 (posonly if param.get("posonly") else args).append((raw, param))
         # CPython's field order: posonlyargs, args, vararg, kwonlyargs, kw_defaults, kwarg, defaults
-        c_posonly = tuple(self.arg(n, p, annotations) for n, p in posonly)
-        c_args = tuple(self.arg(n, p, annotations) for n, p in args)
+        c_posonly = tuple([self.arg(n, p, annotations) for n, p in posonly])
+        c_args = tuple([self.arg(n, p, annotations) for n, p in args])
         c_vararg = self.arg(vararg[0], vararg[1], annotations) if vararg else None
-        c_kwonly = tuple(self.arg(n, p, annotations) for n, p in kwonly)
-        c_kw_defaults = tuple(self.opt(p.get("default")) for _, p in kwonly)
+        c_kwonly = tuple([self.arg(n, p, annotations) for n, p in kwonly])
+        c_kw_defaults = tuple([self.opt(p.get("default")) for _, p in kwonly])
         c_kwarg = self.arg(kwarg[0], kwarg[1], annotations) if kwarg else None
-        c_defaults = tuple(self.expr(p["default"]) for _, p in posonly + args if p.get("default") is not None)
+        c_defaults = tuple([self.expr(p["default"]) for _, p in posonly + args if p.get("default") is not None])
         return ("arguments", c_posonly, c_args, c_vararg, c_kwonly, c_kw_defaults, c_kwarg, c_defaults)
 
     def arg(self, name, param, annotations):
@@ -356,7 +345,7 @@ class Own:
         positional = [i for i in items if not (isinstance(i, dict) and i.get("type") in ("keyword", "DictUnpack"))]
         named = [i for i in items if isinstance(i, dict) and i.get("type") in ("keyword", "DictUnpack")]
         # CPython lists the positional arguments first, keywords after (pre-order follows the fields)
-        args = tuple(self.expr(a) for a in positional)
+        args = tuple([self.expr(a) for a in positional])
         keywords = []
         for item in named:
             self.pos("keyword", item)
@@ -374,6 +363,9 @@ class Own:
         handler = getattr(self, "e_" + str(kind), None)
         if handler is None:
             return f"<unknown expression {kind}>"
+        if kind in CTX_TYPES:
+            # the AST says it (audit L6): the checker does not work the context out itself
+            ctx = e.get("ctx") or self.miss(f"{kind}.ctx")
         return handler(e, ctx)
 
     def e_Name(self, e, ctx):
@@ -382,7 +374,9 @@ class Own:
 
     def e_Num(self, e, ctx):
         self.pos("Constant", e)
-        return ("Constant", _const(_number(e["value"])), None)
+        if "n" not in e:
+            return ("Constant", self.miss("Num.n (the value)"), None)
+        return ("Constant", _const(_number_from_ast(e["n"])), None)
 
     def e_Constant(self, e, ctx):
         self.pos("Constant", e)
@@ -392,18 +386,23 @@ class Own:
     def e_Str(self, e, ctx):
         if "parts" in e:
             self.pos("JoinedStr", e)
-            return ("JoinedStr", tuple(self.fpart(part, e, "parts", k) for k, part in enumerate(e["parts"])))
+            return ("JoinedStr", tuple([self.fpart(part, e, "parts", k) for k, part in enumerate(e["parts"])]))
         self.pos("Constant", e)
         if "s" not in e:
             return ("Constant", self.miss("Str.s (string value)"), None)
-        return ("Constant", _const(e["s"]), e.get("kind"))
+        value = e["s"]
+        if not isinstance(value, str):
+            return ("Constant", self.miss("Str.s must be a str (bytes are latin-1 text with bytes: true)"), None)
+        return ("Constant", _const(value.encode("latin-1") if e.get("bytes") else value), e.get("kind"))
 
     def extra_pos(self, kind, key):
         span = self.extra.get(key)
         if span is None:
             self.out_positions.append((kind, "inside f-string"))
+            self.out_lines.append("n/a")
         else:
             self.out_positions.append((kind, self.lc(span[0]) + self.lc(span[1])))
+            self.out_lines.append("n/a")
 
     def fpart(self, part, owner, field, index):
         if isinstance(part, str):
@@ -415,7 +414,7 @@ class Own:
         value = self.expr(part["value"])
         if spec is not None:
             self.extra_pos("JoinedStr", (id(part), "format_spec"))
-            spec_canon = ("JoinedStr", tuple(self.fpart(p, part, "format_spec", k) for k, p in enumerate(spec)))
+            spec_canon = ("JoinedStr", tuple([self.fpart(p, part, "format_spec", k) for k, p in enumerate(spec)]))
         else:
             spec_canon = None
         return ("FormattedValue", value, conversion, spec_canon)
@@ -445,7 +444,7 @@ class Own:
             values.append(left)
         values.append(e["right"])
         # positions of the flattened inner BoolOps are not CPython nodes
-        return ("BoolOp", "And" if e["op"] == "and" else "Or", tuple(self.expr(v) for v in values))
+        return ("BoolOp", "And" if e["op"] == "and" else "Or", tuple([self.expr(v) for v in values]))
 
     def e_Compare(self, e, ctx):
         self.pos("Compare", e)
@@ -456,8 +455,8 @@ class Own:
             node = node["left"]
         chain.reverse()
         left = self.expr(node)
-        ops = tuple(COMPARE.get(op, "?" + op) for op, _ in chain)
-        comparators = tuple(self.expr(right) for _, right in chain)
+        ops = tuple([COMPARE.get(op, "?" + op) for op, _ in chain])
+        comparators = tuple([self.expr(right) for _, right in chain])
         return ("Compare", left, ops, comparators)
 
     def e_Attribute(self, e, ctx):
@@ -478,15 +477,15 @@ class Own:
 
     def e_Tuple(self, e, ctx):
         self.pos("Tuple", e)
-        return ("Tuple", tuple(self.expr(x, ctx) for x in e["elts"]), ctx)
+        return ("Tuple", tuple([self.expr(x, ctx) for x in e["elts"]]), ctx)
 
     def e_List(self, e, ctx):
         self.pos("List", e)
-        return ("List", tuple(self.expr(x, ctx) for x in e["elts"]), ctx)
+        return ("List", tuple([self.expr(x, ctx) for x in e["elts"]]), ctx)
 
     def e_Set(self, e, ctx):
         self.pos("Set", e)
-        return ("Set", tuple(self.expr(x) for x in e["elts"]))
+        return ("Set", tuple([self.expr(x) for x in e["elts"]]))
 
     def e_Dict(self, e, ctx):
         self.pos("Dict", e)
@@ -496,7 +495,7 @@ class Own:
             keys.append(key)
             values.append(value)
         # CPython's pre-order: all keys, then all values
-        return ("Dict", tuple(self.opt(k) for k in keys), tuple(self.expr(v) for v in values))
+        return ("Dict", tuple([self.opt(k) for k in keys]), tuple([self.expr(v) for v in values]))
 
     def comprehension_parts(self, e):
         gens = []
@@ -512,7 +511,7 @@ class Own:
             else:
                 is_async = 1 if gen["is_async"] else 0
             out.append(("comprehension", self.expr(gen["target"], "Store"), self.expr(gen["iter"]),
-                        tuple(self.expr(c) for c in gen["ifs"]), is_async))
+                        tuple([self.expr(c) for c in gen["ifs"]]), is_async))
         return tuple(out)
 
     def e_ListComp(self, e, ctx):
@@ -586,7 +585,7 @@ class Own:
                 else:
                     alternatives.append(node)
             flatten(p)
-            return ("MatchOr", tuple(self.pattern(a) for a in alternatives))
+            return ("MatchOr", tuple([self.pattern(a) for a in alternatives]))
         if kind in ("List", "Tuple"):
             self.pos("MatchSequence", p)
             items = []
@@ -607,19 +606,32 @@ class Own:
                     continue
                 keys.append(key)
                 patterns.append(value)
-            return ("MatchMapping", tuple(self.expr(k) for k in keys), tuple(self.pattern(v) for v in patterns), rest)
+            return ("MatchMapping", tuple([self.expr(k) for k in keys]), tuple([self.pattern(v) for v in patterns]), rest)
         if kind == "Call":
             self.pos("MatchClass", p)
             cls = self.expr(p["func"])
             positional = [a for a in p["args"] if a.get("type") != "keyword"]
             keywords = [a for a in p["args"] if a.get("type") == "keyword"]
-            return ("MatchClass", cls, tuple(self.pattern(a) for a in positional), tuple(k["arg"] for k in keywords),
-                    tuple(self.pattern(k["value"]) for k in keywords))
+            return ("MatchClass", cls, tuple([self.pattern(a) for a in positional]), tuple([k["arg"] for k in keywords]),
+                    tuple([self.pattern(k["value"]) for k in keywords]))
         if kind == "Constant" and p["value"] in (None, True, False):
             self.pos("MatchSingleton", p)
             return ("MatchSingleton", p["value"])
         self.pos("MatchValue", p)
         return ("MatchValue", self.expr(p))
+
+
+CTX_TYPES = frozenset(("Name", "Attribute", "Subscript", "Starred", "List", "Tuple"))
+
+
+def _number_from_ast(n):
+    """The value the AST's ``n`` stands for (JSON-safe: big ints and non-finite floats are strings)."""
+    if isinstance(n, dict):
+        imag = n["imag"]
+        return complex(float(n.get("real", 0.0)), float(imag))
+    if isinstance(n, str):
+        return float(n) if any(c in n.lower() for c in ".ein") else int(n)
+    return n
 
 
 def _number(raw):
@@ -662,6 +674,22 @@ def _node_at(tree, path):
     return owner
 
 
+def same_tree(a, b):
+    """``a == b`` for nested tuples without recursion (the C comparison has a fixed depth limit)."""
+    stack = [(a, b)]
+    while stack:
+        x, y = stack.pop()
+        if isinstance(x, tuple) and isinstance(y, tuple):
+            if len(x) != len(y):
+                return False
+            stack.extend(zip(x, y))
+        elif isinstance(x, tuple) or isinstance(y, tuple):
+            return False
+        elif x != y:
+            return False
+    return True
+
+
 def classify(cp, own):
     """A label for the first difference: the CPython node type holding it and the field."""
     path, a, b = first_difference(cp, own)
@@ -681,21 +709,29 @@ def short(value, limit=300):
 
 
 def check_one(job):
+    from orionparser.graph.py_deep import call_deep     # trees as deep as CPython accepts
+    return call_deep(_check_one, job)
+
+
+def _check_one(job):
     warnings.simplefilter("ignore")
     path, root = job
     from orionparser.languages.python.parser import parse_detailed
 
+    from orionparser.languages.python.source import decode_source
+
     result = {"file": path, "root": root}
+    # both sides read the bytes (audit L6): CPython decodes them itself, the project with its own
+    # PEP 263 reader (BOM, coding declaration) — not tokenize.open
+    data = Path(path).read_bytes()
     try:
-        with tokenize.open(path) as handle:
-            text = handle.read()
-    except (SyntaxError, UnicodeDecodeError, LookupError) as error:
-        result["excluded"] = f"CPython が拒否 (読み込み): {error}"
-        return result
-    try:
-        tree = ast.parse(text, filename=path)
+        tree = ast.parse(data, filename=path)
     except (SyntaxError, ValueError) as error:
         result["excluded"] = f"CPython が拒否: {getattr(error, 'msg', error)} ({getattr(error, 'lineno', '?')})"
+        return result
+    text, _, decode_error = decode_source(data)
+    if decode_error:
+        result["failure"] = (1, 0, f"decode: {decode_error}", 1)
         return result
     started = time.time()
     outcome = parse_detailed(text)
@@ -705,6 +741,14 @@ def check_one(job):
         line, col, message = (outcome.errors or [(0, 0, "no tree")])[0]
         result["failure"] = (line, col, message, len(outcome.errors))
         return result
+    # the AST must survive `parse --json`: json.dumps without default=, and json.loads back to the same text
+    try:
+        from orionparser.graph.py_deep import dumps_deep, loads_deep
+        dumped = dumps_deep(outcome.tree, indent=2)            # as `parse --json` writes it
+        result["json"] = dumps_deep(loads_deep(dumped), indent=2) == dumped
+    except (TypeError, ValueError) as error:
+        result["json"] = False
+        result["json_error"] = f"{type(error).__name__}: {error}"[:160]
     lines_bytes = [line.encode("utf-8") for line in own_text.split("\n")]
     cp_positions = []
     cp = cpython_canonical(tree, cp_positions, lines_bytes)
@@ -717,14 +761,24 @@ def check_one(job):
     own.extra = outcome.extra
     mine = own.module(outcome.tree)
     result["missing"] = dict(own.missing)
-    if cp != mine:
+    equal = same_tree(cp, mine)
+    if not equal:
         label, where, a, b = classify(cp, mine)
         result["diff"] = (label, short(a), short(b), _line_hint(cp, where))
     # positions: compared when the structures are equal (the pre-orders then line up)
     counts = Counter()
-    if cp == mine and len(cp_positions) == len(own.out_positions):
-        for (kind, expected), (_, actual) in zip(cp_positions, own.out_positions):
+    if equal and len(cp_positions) == len(own.out_positions):
+        for (kind, expected), (_, actual), own_line in zip(cp_positions, own.out_positions, own.out_lines):
             counts["nodes"] += 1
+            # "_line" (the line the legacy analyses read) must be CPython's lineno too
+            if own_line == "n/a":          # a literal part / a name the checker reads from the text: no dict
+                counts["_line n/a"] += 1
+            elif own_line == expected[0]:
+                counts["_line"] += 1
+            else:
+                counts["miss_line:" + kind] += 1
+                line_examples = result.setdefault("line_examples", {})
+                line_examples.setdefault(kind, (expected[0], own_line))
             if actual is None or isinstance(actual, str):
                 counts["no_position"] += 1
                 counts["miss:(no position) " + kind] += 1
@@ -744,7 +798,7 @@ def check_one(job):
                 examples = result.setdefault("examples", {})
                 if kind not in examples:
                     examples[kind] = (expected, actual)
-    elif cp == mine:
+    elif equal:
         counts["preorder_mismatch"] += 1
     result["positions"] = dict(counts)
     return result
@@ -782,7 +836,8 @@ def main(argv=None):
     lines = []
     out = lines.append
     out(f"Python {sys.version.split()[0]}  oracle: ast.parse (canonical form like ast.dump, ctx included)")
-    header = f"{'corpus':<14} {'files':>6} {'same':>6} {'differ':>6} {'fail':>6} {'excluded':>8}"
+    header = (f"{'corpus':<14} {'files':>6} {'same':>6} {'differ':>6} {'fail':>6} {'excluded':>8} "
+              f"{'json ok':>8} {'json NG':>8}")
     out(header)
     out("-" * len(header))
     failed = False
@@ -793,10 +848,17 @@ def main(argv=None):
         fail = [r for r in rows if "failure" in r]
         excluded = [r for r in rows if "excluded" in r]
         same = len(rows) - len(differ) - len(fail) - len(excluded)
-        out(f"{name:<14} {len(rows):>6} {same:>6} {len(differ):>6} {len(fail):>6} {len(excluded):>8}")
-        failed = failed or bool(differ) or bool(fail)
+        json_ok = sum(1 for r in rows if r.get("json") is True)
+        json_ng = [r for r in rows if r.get("json") is False]
+        out(f"{name:<14} {len(rows):>6} {same:>6} {len(differ):>6} {len(fail):>6} {len(excluded):>8} {json_ok:>8} "
+            f"{len(json_ng):>8}")
+        for r in json_ng[:args.show]:
+            out(f"         JSON NG {r['file']}: {r.get('json_error', 'round trip changed the text')}")
+        position_misses = sum(v for r in rows for k, v in r.get("positions", {}).items()
+                              if k.startswith(("miss:", "miss_line:")) or k in ("no_position", "preorder_mismatch"))
+        failed = failed or bool(differ) or bool(fail) or bool(json_ng) or bool(position_misses)
         for r in rows:
-            totals.update({k: v for k, v in r.get("positions", {}).items() if not k.startswith("miss:")})
+            totals.update({k: v for k, v in r.get("positions", {}).items() if not k.startswith(("miss:", "miss_line:"))})
     for name in plan:
         rows = results[name]
         root_of = {r["file"]: r["root"] for r in rows}
@@ -830,6 +892,18 @@ def main(argv=None):
             out(f"\n[{name}] out of scope: {len(excluded)} files")
             for r in excluded:
                 out(f"         {rel(r['file'])}: {r['excluded']}")
+        line_misses = Counter()
+        for r in rows:
+            line_misses.update({k[10:]: v for k, v in r.get("positions", {}).items() if k.startswith("miss_line:")})
+        if line_misses:
+            out(f"\n[{name}] _line differences (CPython lineno vs the AST's _line) by node type: "
+                f"{dict(line_misses.most_common(25))}")
+            shown = Counter()
+            for r in sorted(rows, key=lambda r: r["file"]):
+                for kind, (expected, actual) in r.get("line_examples", {}).items():
+                    if shown[kind] < args.show:
+                        shown[kind] += 1
+                        out(f"         {kind}: {rel(r['file'])} CPython {expected} _line {actual}")
         misses = Counter()
         for r in rows:
             misses.update({k[5:]: v for k, v in r.get("positions", {}).items() if k.startswith("miss:")})
@@ -849,6 +923,8 @@ def main(argv=None):
         f"start line+col {totals.get('start', 0)} ({100 * totals.get('start', 0) / nodes:.3f}%), "
         f"end {totals.get('end', 0)} ({100 * totals.get('end', 0) / nodes:.3f}%), "
         f"all four {totals.get('exact', 0)} ({100 * totals.get('exact', 0) / nodes:.3f}%), "
+        f"_line {totals.get('_line', 0)} of {nodes - totals.get('_line n/a', 0)} nodes with a _line "
+        f"({100 * totals.get('_line', 0) / max(1, nodes - totals.get('_line n/a', 0)):.3f}%), "
         f"without a position {totals.get('no_position', 0)} (inside f-strings {totals.get('fstring_inner', 0)})")
     out(f"\nelapsed {time.time() - started:.1f}s  jobs {args.jobs}  exit {1 if failed else 0}")
     text = "\n".join(lines)

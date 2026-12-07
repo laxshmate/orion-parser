@@ -12,19 +12,22 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 import hashlib
 import os
+import posixpath
 import re
 import time
+import unicodedata
 from typing import NamedTuple
 
 from . import expr as _expr
 from .lexer import lex_string, lex_text, paste_lex
 from .output import Printer, quote
+from .std import DEFAULT as DEFAULT_STD, standard
 from .target import TargetProfile
 from .tokens import (AVOID_PASTE, BOL, CHAR, EOF, IDENT, NO_EXPAND, NUMBER, OTHER, PADDING, PARAM,
-                     PASTE_LEFT, PREV_WHITE, PUNCT, STRING, STRINGIFY, VIA_ARG, PASTED, Expansion, SourceRef, Token, padding)
+                     PASTE_LEFT, PREV_WHITE, PUNCT, STRING, STRINGIFY, SYNTH, VIA_ARG, PASTED, Expansion, SourceRef,
+                     Token, padding)
 
 MAX_INCLUDE_DEPTH = 200
-STD_MODE = True          # -std=c17 (not gnu17): affects ", ## __VA_ARGS__" with a lone variadic parameter
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -32,21 +35,34 @@ STD_MODE = True          # -std=c17 (not gnu17): affects ", ## __VA_ARGS__" with
 class PreprocessError(Exception):
     """A preprocessing error with its position; ``str()`` is ``file:line:col: message``."""
 
-    def __init__(self, file, line, col, message):
+    def __init__(self, file, line, col, message, path=None, physical_line=None):
         super().__init__("%s:%s:%s: %s" % (file, line, col, message))
         self.file = file
         self.line = line
         self.col = col
         self.message = message
+        self.path = path if path is not None else file                     # native path
+        self.physical_line = physical_line if physical_line is not None else line
+        self.diagnostics = []        # the diagnostics reported before this error
 
 
 @dataclass
 class Diagnostic:
+    """One message.  ``file``/``line`` are what GNU cpp prints: after ``#line`` / a line marker the presumed
+    name and line (``line`` as a C int, so 4294967295 is -1), else the native path and the physical line;
+    ``path``/``physical_line`` always give the native path and the physical line.  ``col`` 0 = no column.
+    ``col`` counts characters of the physical line (1-based); ``display_col`` is GCC's display column.
+    ``severity``: "warning" | "pedwarn" (a pedantic warning of GCC, an error under -pedantic-errors) |
+    "error" | "note".  ``fatal``: GCC stopped there (a missing header): nothing after it was read."""
     file: str | None
     line: int
     col: int
-    severity: str        # "warning" | "pedwarn" | "error" | "note"
+    severity: str
     message: str
+    path: str | None = None
+    physical_line: int = 0
+    fatal: bool = False
+    display_col: int = 0          # the column GCC 11 prints (tabs to multiples of 8, wide characters 2)
 
     def __str__(self):
         return "%s:%s:%s: %s: %s" % (self.file, self.line, self.col, self.severity, self.message)
@@ -60,7 +76,7 @@ class MacroDef:
     that ended it (None while it is live or when it was replaced by a redefinition).
     """
     __slots__ = ("name", "params", "variadic", "body_tokens", "file", "line", "col", "function_like", "undef_at",
-                 "body", "nparams", "builtin", "disabled", "ref", "used", "redefined_at")
+                 "body", "nparams", "builtin", "disabled", "ref", "used", "redefined_at", "extra")
 
     def __init__(self, name, params, variadic, body_tokens, file, line, col, ref=None, builtin=None):
         self.name = name
@@ -79,6 +95,7 @@ class MacroDef:
         self.disabled = False
         self.ref = ref
         self.used = False
+        self.extra = ()          # second and later ## of a "## ##" run (kept for the redefinition check)
 
     def __repr__(self):
         params = "(%s)" % ", ".join(self.params) if self.params is not None else ""
@@ -142,6 +159,8 @@ class Result:
     diagnostics: list
     files: list
     main: str = ""
+    errors: bool = False          # an error was reported (with strict=False; strict raises instead)
+    std: str = DEFAULT_STD        # the language standard used (canonical name, e.g. "gnu99")
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -182,26 +201,30 @@ def if_condition(rest):
 
 
 # ---------------------------------------------------------------------------------------------------------
-_CACHE = {}          # normcase(host) -> (sha256, LexedFile)
+_CACHE = {}          # (normcase(host), lexer options) -> (sha256, LexedFile)
 
 
-def _load(host):
+def _load(host, opts):
     """The lexed file, reused while its content is the same (the bytes are read and hashed every time:
     an edit that keeps the size and the modification time must not reuse the old tokens)."""
     with open(host, "rb") as f:
         data = f.read()
     digest = hashlib.sha256(data).hexdigest()
-    key = os.path.normcase(host)
+    key = (os.path.normcase(host), opts)
     hit = _CACHE.get(key)
     if hit is not None and hit[0] == digest:
         return digest, hit[1]
-    lx = lex_text(data.decode("utf-8", "surrogateescape"))
+    lx = lex_text(data.decode("utf-8", "surrogateescape"), opts)
     _CACHE[key] = (digest, lx)
     return digest, lx
 
 
 def clear_cache():
     _CACHE.clear()
+
+
+class _Stop(Exception):
+    """A fatal error with strict=False: GNU cpp stops (``compilation terminated``) and prints what it has."""
 
 
 class _Ctx:
@@ -252,7 +275,8 @@ class _If:
 
 
 class _Buffer:
-    __slots__ = ("ref", "lx", "li", "cur", "pos", "cur_index", "ifs", "key", "host", "dir", "is_include")
+    __slots__ = ("ref", "lx", "li", "cur", "pos", "cur_index", "ifs", "key", "host", "dir", "is_include",
+                 "warned_cxx", "imacros", "di")
 
     def __init__(self, ref, lx, key, host, dir_, is_include):
         self.ref = ref
@@ -266,6 +290,9 @@ class _Buffer:
         self.host = host
         self.dir = dir_
         self.is_include = is_include
+        self.warned_cxx = False   # "C++ style comments are not allowed in ISO C90" given (once per file)
+        self.imacros = False      # an -imacros file (and the files it includes): no output
+        self.di = 0               # lexer diagnostics reported so far
 
 
 _EOF_ARG = Token("", EOF, None, 0, 0)
@@ -283,6 +310,7 @@ _DEFERRED_PRAGMAS = {"message", "redefine_extname", "scalar_storage_order"}
 _DIRECTIVES = {"define", "include", "endif", "ifdef", "if", "else", "ifndef", "undef", "line", "elif", "error",
                "pragma", "warning", "include_next", "ident", "import", "assert", "unassert", "sccs"}
 _IF_DIRECTIVES = {"if", "ifdef", "ifndef"}
+_EXTENSION_DIRECTIVES = {"include_next", "warning", "ident", "import", "assert", "unassert", "sccs"}
 _COND_DIRECTIVES = {"if", "ifdef", "ifndef", "elif", "else", "endif"}
 
 
@@ -317,18 +345,34 @@ class Preprocessor:
 
     ``include_dirs`` = -I, ``defines`` = -D (``NAME`` or ``NAME=VALUE`` or ``NAME(args)=BODY``),
     ``undefines`` = -U (applied before the -D's), ``forced_includes`` = -include,
-    ``system_dirs`` = -isystem (searched before the profile's system directories).
+    ``system_dirs`` = -isystem (searched before the profile's system directories),
+    ``quote_dirs`` = -iquote (``#include "..."`` only, after the includer's folder and before -I),
+    ``after_dirs`` = -idirafter (after the system directories), ``imacros`` = -imacros (read for their
+    macros before the -include files, nothing printed).
+    ``std`` = -std= (c89 c90 ansi iso9899:1990 iso9899:199409 c99 c11 c17 c18 c2x gnu89 gnu99 gnu11 gnu17
+    gnu2x and GCC's other spellings of them): trigraphs, // comments, digraphs, extended identifiers, the
+    predefined macros of the profile for that standard, GNU's ``, ## __VA_ARGS__``.  An unknown value is
+    reported as a warning (``Result.diagnostics``) and c17 is used.
+    ``pedantic`` = -pedantic: the warnings GCC gives only then (severity "pedwarn").
     ``path_style="posix-mnt"`` spells paths in line markers and ``__FILE__`` like WSL GNU cpp
     (``/mnt/c/...``; files of the sysroot as ``/usr/include/...``); ``"native"`` uses Windows paths.
     ``strict=True`` raises :class:`PreprocessError` on the first error; ``strict=False`` records errors
-    in ``Result.diagnostics`` and goes on like GNU cpp (``#error`` and missing headers always raise).
+    in ``Result.diagnostics`` (``Result.errors``) and goes on like GNU cpp: after ``#error`` it goes on,
+    after a missing header (a fatal error of GCC) it stops and returns what GNU cpp prints up to there.
     """
 
     def __init__(self, profile=None, include_dirs=(), defines=(), undefines=(), forced_includes=(),
-                 system_dirs=(), path_style="native", strict=True, line_markers=True, options=None):
+                 system_dirs=(), path_style="native", strict=True, line_markers=True, options=None,
+                 std=None, pedantic=False, quote_dirs=(), after_dirs=(), imacros=()):
         if path_style not in ("native", "posix-mnt"):
             raise ValueError("path_style must be 'native' or 'posix-mnt'")
         self.profile = profile if profile is not None else TargetProfile.minimal()
+        self.std = DEFAULT_STD if std is None else str(std)
+        self.std_info = standard(self.std)
+        self.pedantic = bool(pedantic)
+        self.quote_dirs = [str(d) for d in quote_dirs]
+        self.after_dirs = [str(d) for d in after_dirs]
+        self.imacros = [str(f) for f in imacros]
         self.include_dirs = [str(d) for d in include_dirs]
         self.defines = list(defines)
         self.undefines = list(undefines)
@@ -360,6 +404,17 @@ class _Run:
         self.profile = cfg.profile
         self.posix = cfg.path_style == "posix-mnt"
         self.strict = cfg.strict
+        self.std = cfg.std_info if cfg.std_info is not None else standard(DEFAULT_STD)
+        self.lexopts = self.std.lexer(cfg.pedantic)
+        self.pedantic = cfg.pedantic
+        self.assertions = {}     # predicate -> [answer (tuple of (text, kind, white))]
+        self.had_error = False
+        self.cur = None          # the last token read from a file (cpplib's cur_token[-1]): where cpp_error points
+        self.cur_synth = False   # a ## or built-in macro re-lexed a token after it (GCC then points at column 1)
+        self.discard = 0         # > 0 while reading an -imacros file
+        self.want_padding = False   # a deferred #pragma: its tokens are printed, with padding, like text
+        self.phys_lines = {}     # path -> physical lines (only for the display column of diagnostics)
+        self.warn_dollars = self.pedantic and not self.std.c99
         self.force = {}
         for (f, line), k in force.items():
             self.force[(os.path.normcase(os.path.abspath(str(f))), int(line))] = k
@@ -395,6 +450,7 @@ class _Run:
         self.date = '"%s %2d %d"' % (time.strftime("%b", now), now.tm_mday, now.tm_year)
         self.time = time.strftime('"%H:%M:%S"', now)
         sysroot = self.profile.sysroot
+        self.case_map = getattr(self.profile, "case_map", None) or {}
         self.sysroot = os.path.normcase(os.path.abspath(sysroot)) if sysroot else None
         self.sysroot_raw = os.path.abspath(sysroot) if sysroot else None
         self.builtin_ref = SourceRef("<built-in>", "<built-in>", -1)
@@ -424,29 +480,48 @@ class _Run:
         return name
 
     def _setup_chain(self):
+        """GCC's include chains (incpath.c merge_include_chains): QUOTE (-iquote) -> BRACKET (-I) -> SYSTEM
+        (-isystem, the profile's directories, -idirafter).  A directory that is also a system one is dropped
+        from QUOTE and BRACKET, duplicates inside a chain too; missing directories are dropped."""
         cfg = self.cfg
-        chain = []
-        seen = set()
+
+        def norm(host):
+            return os.path.normcase(os.path.normpath(host))
         system = []
         for d in cfg.system_dirs:
             system.append((os.path.abspath(d), 2, False))      # -isystem: "3 4" in C, like the defaults
         for sd in self.profile.system_dirs:
             system.append((sd.host, sd.sysp, True))
-        sys_keys = {os.path.normcase(os.path.normpath(h)) for h, _, _ in system}
-        for d in cfg.include_dirs:
-            host = os.path.abspath(d).rstrip("\\/") or os.path.abspath(d)
-            key = os.path.normcase(os.path.normpath(host))
-            if key in seen or key in sys_keys or not os.path.isdir(host):
-                continue      # GCC drops duplicates and -I dirs that are also system dirs
-            seen.add(key)
-            chain.append(_Dir(host, self.spell(host), 0, len(chain)))
+        for d in cfg.after_dirs:
+            system.append((os.path.abspath(d), 2, False))      # -idirafter: a system directory too
+        sys_chain = []
+        seen = set()
         for host, sysp, exact in system:
-            key = os.path.normcase(os.path.normpath(host))
+            key = norm(host)
             if key in seen or not os.path.isdir(host):
                 continue
             seen.add(key)
-            chain.append(_Dir(host, self.spell(host), sysp, len(chain), exact))
-        self.chain = chain
+            sys_chain.append((host, sysp, exact))
+        sys_keys = set(seen)
+
+        def user_chain(dirs):
+            out = []
+            keys = set()
+            for d in dirs:
+                host = os.path.abspath(d).rstrip("\\/") or os.path.abspath(d)
+                key = norm(host)
+                if key in keys or key in sys_keys or not os.path.isdir(host):
+                    continue
+                keys.add(key)
+                out.append((host, 0, False))
+            return out
+        quote = user_chain(cfg.quote_dirs)
+        bracket = user_chain(cfg.include_dirs)
+        full = []
+        for host, sysp, exact in quote + bracket + sys_chain:
+            full.append(_Dir(host, self.spell(host), sysp, len(full), exact))
+        self.full_chain = full                   # #include "..." after the includer's folder; #include_next
+        self.chain = full[len(quote):]           # #include <...>
 
     def _isfile(self, host, exact):
         hit = self.exists_cache.get(host)
@@ -459,6 +534,21 @@ class _Run:
             ok = self._dotdot_ok(host)
         self.exists_cache[host] = ok
         return ok
+
+    def _resolve(self, host, exact):
+        """The file to read for ``host`` (None: no such file).  In the sysroot (``exact``) names are
+        case-sensitive; a header whose name differs only in case from another one is found through the
+        profile's case map."""
+        if self._isfile(host, exact):
+            return host
+        if exact and self.case_map and self.sysroot_raw:
+            norm = os.path.normcase(host)
+            if norm.startswith(self.sysroot + os.sep):
+                posix = posixpath.normpath("/" + host[len(self.sysroot_raw) + 1:].replace("\\", "/"))
+                alt = self.case_map.get(posix)
+                if alt is not None and os.path.isfile(alt):
+                    return alt
+        return None
 
     @staticmethod
     def _dotdot_ok(host):
@@ -504,17 +594,24 @@ class _Run:
         return dir_spelled + name if dir_spelled.endswith("\\") else dir_spelled + "\\" + name
 
     def find_header(self, fname, angled, kind, buf):
-        """-> (host, spelled, dir) or None."""
-        absolute = fname.startswith("/") or bool(re.match(r"^[A-Za-z]:[\\/]", fname)) or fname.startswith("\\")
+        """-> (host, spelled, dir) or None.  ``C:/...`` / ``\\...`` are absolute names natively; with
+        path_style="posix-mnt" only ``/...`` is (like GNU cpp in WSL, which does not find ``C:/x.h``)."""
+        if self.posix:
+            if re.match(r"^[A-Za-z]:", fname):
+                return None          # a relative name on Linux whose first folder is "C:": never there
+            absolute = fname.startswith("/")
+        else:
+            absolute = fname.startswith("/") or bool(re.match(r"^[A-Za-z]:[\\/]", fname)) or fname.startswith("\\")
         if absolute:
             host = self.host_of_spelled(fname)
-            if self._isfile(host, self.sysroot is not None and os.path.normcase(host).startswith(self.sysroot)):
-                return host, fname if self.posix else fname.replace("/", "\\"), None
+            real = self._resolve(host, self.sysroot is not None and os.path.normcase(host).startswith(self.sysroot))
+            if real is not None:
+                return real, fname if self.posix else fname.replace("/", "\\"), None
             return None
         candidates = []
         if kind == "include_next" and buf is not None and buf.dir is not None:
             start = buf.dir.index + 1 if buf.dir.index >= 0 else 0
-            candidates = self.chain[start:]
+            candidates = self.full_chain[start:]
         elif angled:
             candidates = self.chain
         else:
@@ -526,42 +623,118 @@ class _Run:
                 dir_host = os.path.dirname(buf.host)
                 exact = self.sysroot is not None and os.path.normcase(dir_host).startswith(self.sysroot)
                 candidates = [_Dir(dir_host, dir_spelled, ref.sysp, -1, exact)]
-            candidates = candidates + self.chain
+            candidates = candidates + self.full_chain
         for d in candidates:
             host = os.path.join(d.host, *fname.split("/"))
-            if self._isfile(host, d.exact):
-                return host, self._join_spelled(d.spelled, fname), d
+            real = self._resolve(host, d.exact)
+            if real is not None:
+                return real, self._join_spelled(d.spelled, fname), d
         return None
 
     # -- diagnostics -----------------------------------------------------------------------------------
     def _where(self, at):
+        """-> (file, line, col, sysp, native path, physical line) of a position: a Token, a tuple
+        (SourceRef or path, line, col) or None (the current buffer, line 0).  GNU cpp reports the presumed
+        place: after #line / a line marker the name and line it set (the line as a C int)."""
         if at is None:
             b = self.buf
-            return (b.ref.path if b else None), 0, 0, (b.ref.sysp if b else 0)
+            return (b.ref.path if b else None), 0, 0, (b.ref.sysp if b else 0), (b.ref.path if b else None), 0
         if isinstance(at, Token):
-            ref = at.ref
-            if ref is None:
-                b = self.buf
-                return (b.ref.path if b else None), 0, 0, 0
-            return ref.path, at.line, at.col, ref.sysp
-        return at[0], at[1], at[2], 0
+            ref, line, col = at.ref, at.line, at.col
+        else:
+            ref, line, col = at
+        if ref is None:
+            b = self.buf
+            return (b.ref.path if b else None), 0, 0, 0, (b.ref.path if b else None), 0
+        if not isinstance(ref, SourceRef):
+            return ref, line, col, 0, ref, line
+        file = ref.path
+        shown = line
+        if ref.delta or ref.presumed != ref.spelled:
+            shown = (line + ref.delta) & 0xFFFFFFFF
+            if shown & 0x80000000:
+                shown -= 1 << 32
+            if ref.presumed != ref.spelled:
+                file = ref.presumed
+        return file, shown, col, ref.sysp, ref.path, line
+
+    def here(self):
+        """cpplib's current location (cur_token[-1]): the last token read from a file or a directive (the end
+        of the line once the directive is read).  After a ## or a built-in macro re-lexed a token GCC points
+        at column 1 of that line."""
+        t = self.cur
+        if t is None:
+            return None
+        if self.cur_synth:
+            return (t.ref, t.line, 1)
+        return t
+
+    def _diag(self, at, severity, message, fatal=False):
+        """-> (Diagnostic, sysp)."""
+        file, line, col, sysp, path, pline = self._where(at)
+        d = Diagnostic(file, line, col, severity, message, path, pline, fatal)
+        d.display_col = self._display_col(path, pline, col)
+        return d, sysp
+
+    def _display_col(self, path, line, col):
+        """GCC 11's column (-fdiagnostics-column-unit=display): tabs to multiples of 8, wide characters 2."""
+        if col <= 1 or not path or path.startswith("<"):
+            return col
+        lines = self.phys_lines.get(path)
+        if lines is None:
+            try:
+                with open(path, "rb") as f:
+                    data = f.read().decode("utf-8", "surrogateescape")
+            except OSError:
+                data = ""
+            lines = data.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            self.phys_lines[path] = lines
+        if not 0 < line <= len(lines):
+            return col
+        text = lines[line - 1][:col - 1]
+        if "\t" not in text and text.isascii():
+            return col
+        width = 0
+        for ch in text:
+            if ch == "\t":
+                width = (width // 8 + 1) * 8
+            elif ch < "\x80":
+                width += 1
+            elif unicodedata.combining(ch) or unicodedata.category(ch) in ("Mn", "Me"):
+                pass
+            elif unicodedata.east_asian_width(ch) in ("W", "F"):
+                width += 2
+            else:
+                width += 1
+        return width + 1
 
     def error(self, at, message, fatal=False):
-        file, line, col, _ = self._where(at)
-        if self.strict or fatal:
-            raise PreprocessError(file, line, col, message)
-        self.diagnostics.append(Diagnostic(file, line, col, "error", message))
+        d, _ = self._diag(at, "error", message, fatal)
+        if self.strict:
+            error = PreprocessError(d.file, d.line, d.col, message, d.path, d.physical_line)
+            error.diagnostics = list(self.diagnostics)     # what was reported before it (warnings, pedwarns)
+            raise error
+        self.diagnostics.append(d)
+        self.had_error = True
+        if fatal:
+            raise _Stop()
 
-    def warn(self, at, message, severity="warning"):
-        file, line, col, sysp = self._where(at)
+    def warn(self, at, message, severity="warning", pedantic=False):
+        """A warning; ``pedantic=True``: only with -pedantic (CPP_PEDANTIC in cpplib)."""
+        if pedantic and not self.pedantic:
+            return
+        d, sysp = self._diag(at, severity, message)
         if sysp > 0:
             return            # GCC does not report warnings in system headers
-        self.diagnostics.append(Diagnostic(file, line, col, severity, message))
+        self.diagnostics.append(d)
+
+    def note(self, at, message):
+        self.diagnostics.append(self._diag(at, "note", message)[0])
 
     # -- files -------------------------------------------------------------------------------------------
     def _open(self, host):
         try:
-            digest, lx = _load(host)
+            digest, lx = _load(host, self.lexopts)
         except OSError as error:
             return None, error
         self.files.setdefault(os.path.normcase(os.path.abspath(host)), FileRecord(host, digest))
@@ -575,22 +748,55 @@ class _Run:
         ref = SourceRef(native, spelled, sysp, parent_ref, include_line, dir_, host)
         key = os.path.normcase(os.path.normpath(native))
         b = _Buffer(ref, lx, key, host, dir_, is_include)
-        for line, col, sev, msg in lx.diags:
-            if sev == "error":
-                self.error((native, line, col), msg)
-            elif not sysp:
-                self.diagnostics.append(Diagnostic(native, line, col, sev, msg))
+        b.imacros = self.discard > 0
         self.buffers.append(b)
         self.buf = b
         self.mi_valid = True
         self.mi_cmacro = None
         return b
 
+    def lexer_diags(self, b, upto):
+        """The lexer's diagnostics of ``b`` up to physical line ``upto`` (cpplib reports them when it reads the
+        line, skipped groups included, with the file name and line in force then)."""
+        diags = b.lx.diags
+        k = b.di
+        n = len(diags)
+        while k < n and diags[k][0] <= upto:
+            line, col, sev, msg = diags[k]
+            k += 1
+            b.di = k
+            if sev == "error":
+                self.error((b.ref, line, col), msg)
+            else:
+                self.warn((b.ref, line, col), msg, sev)
+        b.di = k
+
+    def line_diags(self, b, idx):
+        """Diagnostics of a line that is read (not skipped): NUL in a literal, identifiers not in NFC,
+        C++ comments in C90."""
+        lx = b.lx
+        if lx.line_diags is not None:
+            for line, col, sev, msg in lx.line_diags.get(idx, ()):
+                self.warn((b.ref, line, col), msg, sev)
+        if lx.cxx_comments is not None and not b.warned_cxx and idx in lx.cxx_comments and b.ref.sysp <= 0:
+            at = (b.ref,) + lx.cxx_comments[idx]
+            msg = "C++ style comments are not allowed in ISO C90"
+            if self.lexopts.c90_comments:
+                b.warned_cxx = True
+                self.error(at, msg)
+                self.note(at, "(this will be reported only once per input file)")
+            elif self.pedantic:
+                b.warned_cxx = True
+                self.warn(at, msg, "pedwarn")
+                self.note(at, "(this will be reported only once per input file)")
+
     def pop_buffer(self):
-        b = self.buffers.pop()
+        b = self.buffers[-1]
+        self.lexer_diags(b, 1 << 62)
+        self.buffers.pop()
         self.buf = self.buffers[-1] if self.buffers else None
         for frame in reversed(b.ifs):
-            self.error((b.ref.path, frame.line, 0), "unterminated #%s" % frame.type)
+            self.error((b.ref, frame.line, 0), "unterminated #%s" % frame.type)
         self.skipping = False
         if b.ref.spelled not in self.mi_state:
             self.mi_state[b.ref.spelled] = self.mi_cmacro if self.mi_valid else None
@@ -625,18 +831,33 @@ class _Run:
                     continue
                 idx = d[k]
                 b.li = idx + 1
+                if b.di < len(lx.diags):
+                    self.lexer_diags(b, lx.pends[idx])
                 self.skipped_directive(b, idx)
                 continue
             idx = b.li
             b.li = idx + 1
+            if b.di < len(lx.diags):
+                self.lexer_diags(b, lx.pends[idx])
+            if lx.line_diags is not None or lx.cxx_comments is not None:
+                self.line_diags(b, idx)
             raw = lines[idx]
             if not raw:
                 continue
             ref = b.ref
+            if self.warn_dollars:
+                for r in raw:
+                    if (r[0] == IDENT or r[0] == NUMBER) and "$" in r[1]:
+                        self.warn_dollars = False         # cpplib says it once
+                        self.warn((ref, r[2], r[3]), "'$' in identifier or number", "pedwarn")
+                        break
             cur = []
+            sp = lx.spellings
             for r in raw:
                 t = Token(r[1], r[0], ref, r[2], r[3], r[4])
                 t.off = r[5]
+                if sp is not None and r[5] in sp:
+                    t.sp = sp[r[5]]
                 cur.append(t)
             b.cur = cur
             b.pos = 0
@@ -648,7 +869,13 @@ class _Run:
             if self.dpos < len(self.dtoks):
                 t = self.dtoks[self.dpos]
                 self.dpos += 1
+                self.cur = t
+                self.cur_synth = False
                 return t
+            if self.dpos == len(self.dtoks):
+                self.dpos += 1           # the end of the directive counts as one token (for backup)
+                self.cur = self.dir_eol
+                self.cur_synth = False
             return _EOF_DIR
         while True:
             if self.lookahead:
@@ -662,7 +889,12 @@ class _Run:
                     more = self.next_line()
                     if more:
                         continue
+                    if self.cur is not None and self.cur.kind != EOF:
+                        self.cur = self._after(self.cur)
+                        self.cur_synth = False
                     return _EOF_BUF if more is None else _EOF_FILE
+            self.cur = t
+            self.cur_synth = False
             if t.flags & BOL:
                 if t.kind == PUNCT and (t.text == "#" or t.text == "%:") and self.parsing_args != 1:
                     self.handle_directive()
@@ -680,7 +912,8 @@ class _Run:
         if self.ctx:
             self.ctx[-1].pos -= 1
         elif self.in_directive:
-            self.dpos -= 1
+            if tok is not _EOF_DIR or self.dpos > len(self.dtoks):
+                self.dpos -= 1
         else:
             self.lookahead.append(tok)
 
@@ -701,12 +934,12 @@ class _Run:
                     c.pos += 1
                     if t.flags & PASTE_LEFT:
                         self.paste_all(t, c)
-                        if self.in_directive:
+                        if (self.in_directive and not self.want_padding):
                             continue
                         return padding(t)
                 else:
                     self.pop_ctx()
-                    if self.in_directive:
+                    if (self.in_directive and not self.want_padding):
                         continue
                     return AVOID_PASTE
             else:
@@ -722,7 +955,7 @@ class _Run:
                 return t
             r = self.enter_macro(m, t)
             if r:
-                if self.in_directive or r == 2:
+                if (self.in_directive and not self.want_padding) or r == 2:
                     continue
                 return padding(t)
             return t
@@ -819,23 +1052,31 @@ class _Run:
             if self.ctx or self.in_directive:
                 if tok is not _EOF_DIR:
                     self.backup(tok)
-            self.error(self._after(last), 'unterminated argument list invoking macro "%s"' % m.name)
+            self.error(self.here(), 'unterminated argument list invoking macro "%s"' % m.name)
             return None
         argc = len(args)
         if argc == 1 and nparams == 0 and not args[0].first:
             argc = 0
         if argc != nparams:
             if argc < nparams and argc + 1 == nparams and variadic:
+                if not self.std.va_opt and not (m.ref is not None and m.ref.sysp > 0):
+                    self.warn(self.here(), 'ISO C99 requires at least one argument for the "..." in a variadic '
+                                           'macro', "pedwarn", pedantic=True)
                 args.append(_Arg([], omitted=True))
             else:
                 if argc < nparams:
                     msg = 'macro "%s" requires %d arguments, but only %d given' % (m.name, nparams, argc)
                 else:
                     msg = 'macro "%s" passed %d arguments, but takes just %d' % (m.name, argc, nparams)
-                self.error(tok, msg)
+                self.error(self.here(), msg)
                 return None
-        elif variadic and argc == 1 and not args[0].first and not STD_MODE:
-            args[0].omitted = True
+        elif variadic and argc == 1 and not args[0].first and self.std.gnu:
+            args[0].omitted = True       # GNU: ", ## __VA_ARGS__" loses the comma for F() of F(...)
+        if self.pedantic and not self.std.c99 and nparams:
+            for k, a in enumerate(args):
+                if not a.first:
+                    self.warn(self.here(), "invoking macro %s argument %d: empty macro arguments are undefined in "
+                                           "ISO C90" % (m.name, k + 1), "pedwarn")
         return args
 
     def expand_arg(self, a):
@@ -867,7 +1108,7 @@ class _Run:
         arg_chain = base + (ea,)
         out = []
         body = m.body
-        in_directive = self.in_directive
+        in_directive = self.in_directive and not self.want_padding
         prev = None
         variadic = m.variadic
         chains = {}
@@ -1014,9 +1255,9 @@ class _Run:
                     parts.append(" ")
             source = None
             if t.kind == STRING or t.kind == CHAR:
-                parts.append(quote(t.text))
+                parts.append(quote(t.spelling))
             else:
-                parts.append(t.text)
+                parts.append(t.spelling)
             if first_tok is None:
                 first_tok = t
             started = True
@@ -1026,14 +1267,14 @@ class _Run:
                 backslashes = 0
         text = "".join(parts)
         if backslashes & 1:
-            self.warn(src, "invalid string literal, ignoring final '\\'")
+            self.warn(self.here(), "invalid string literal, ignoring final '\\'")
             text = text[:-1]
         text += '"'
         if first_tok is not None:
             e = first_tok.expansion
             chain = self._merge_chain(arg_chain[:-1], arg_chain[-1], e) if e else arg_chain
-            return Token(text, STRING, first_tok.ref, first_tok.line, first_tok.col, 0, chain)
-        return Token(text, STRING, src.ref, src.line, src.col, 0, arg_chain)
+            return Token(text, STRING, first_tok.ref, first_tok.line, first_tok.col, SYNTH, chain)
+        return Token(text, STRING, src.ref, src.line, src.col, SYNTH, arg_chain)
 
     def paste_all(self, lhs, c):
         while c.pos < c.n:
@@ -1056,14 +1297,21 @@ class _Run:
 
     def paste_tokens(self, lhs, rhs):
         sep = " " if lhs.kind == PUNCT and lhs.canon == "/" and not (rhs.kind == PUNCT and rhs.text == "=") else ""
-        text = lhs.text + sep + rhs.text
-        r = paste_lex(text)
+        text = lhs.spelling + sep + rhs.spelling
+        r = paste_lex(text, self.lexopts)
         if r is None:
-            self.error(lhs, 'pasting "%s" and "%s" does not give a valid preprocessing token' % (lhs.text, rhs.text))
+            # (a string made by # has the place of the last token read: cpplib's _cpp_temp_token)
+            self.error(self.here() if lhs.flags & SYNTH else lhs,
+                       'pasting "%s" and "%s" does not give a valid preprocessing token' % (
+                lhs.spelling, rhs.spelling))
             return None
-        kind, flags = r
-        return Token(text, kind, lhs.ref, lhs.line, lhs.col, flags | (lhs.flags & PREV_WHITE) | PASTED,
-                     lhs.expansion)
+        kind, flags, canon = r
+        self.cur_synth = True      # cpplib re-lexes the pasted text (its location then is column 1)
+        t = Token(canon, kind, lhs.ref, lhs.line, lhs.col, flags | (lhs.flags & PREV_WHITE) | PASTED,
+                  lhs.expansion)
+        if canon != text:
+            t.sp = text
+        return t
 
     # -- built-in macros -------------------------------------------------------------------------------------
     def _point(self, t):
@@ -1111,8 +1359,9 @@ class _Run:
             tk = STRING
         else:
             return 0
-        new = Token(text, tk, t.ref, t.line, t.col, 0,
+        new = Token(text, tk, t.ref, t.line, t.col, SYNTH,
                     t.expansion + (Expansion(m.name, t.ref, t.line, t.col, False, None, None),))
+        self.cur_synth = True      # cpplib lexes the result from a scratch buffer
         self.ctx.append(_Ctx([new], None))
         return 1
 
@@ -1191,7 +1440,11 @@ class _Run:
         b.pos = len(toks)
         saved_args, saved_prevent = self.parsing_args, self.prevent_expansion
         if saved_args:
+            if self.pedantic:
+                self.warn(toks[0], "embedding a directive within macro arguments is not portable", "pedwarn")
             self.parsing_args = 0
+            self.prevent_expansion = 0
+        elif self.discard:
             self.prevent_expansion = 0
         saved_ctx = self.ctx
         self.ctx = []
@@ -1208,6 +1461,10 @@ class _Run:
                 d = nt.text
                 if d not in _IF_DIRECTIVES:
                     self.mi_valid = False
+                if self.pedantic and d in _EXTENSION_DIRECTIVES:
+                    self.warn(nt, "#%s is a GCC extension" % d, "pedwarn")
+                elif d in ("assert", "unassert", "import"):
+                    self.warn(nt, "#%s is a deprecated GCC extension" % d)
                 getattr(self, "do_" + d)(b, toks)
             elif nt.kind == NUMBER:
                 self.mi_valid = False
@@ -1224,6 +1481,15 @@ class _Run:
         self.dtoks = toks
         self.dpos = 0
         self.ctx = []
+        self.dir_eol = self._eol()
+
+    def _eol(self):
+        """Where cpplib puts the end of the current directive: the newline that ends its logical line."""
+        b = self.buf
+        if b is None or b.cur_index < 0:
+            return Token("", EOF, None, 0, 0)
+        lx = b.lx
+        return Token("", EOF, b.ref, lx.pends[b.cur_index], lx.ecols[b.cur_index])
 
     def end_directive(self):
         self.in_directive = False
@@ -1300,7 +1566,7 @@ class _Run:
 
     def _name_operand(self, toks, directive):
         if len(toks) < 3:
-            self.error(toks[1], "no macro name given in #%s directive" % directive)
+            self.error(self._eol(), "no macro name given in #%s directive" % directive)
             return None
         t = toks[2]
         if t.kind != IDENT:
@@ -1367,6 +1633,7 @@ class _Run:
     def eval_if(self, toks, directive):
         rest = toks[2:]
         self.start_directive(rest)
+        eof = self.dir_eol          # GNU cpp reports a missing operand at the end of the line
         out = []
         try:
             while True:
@@ -1378,23 +1645,21 @@ class _Run:
                 if t.kind == IDENT and t.text == "defined":
                     out.append(self.parse_defined(t))
                     continue
+                if t.kind == PUNCT and t.canon == "#":
+                    out.append(self.test_assertion(t))
+                    continue
                 out.append(t)
         finally:
             self.end_directive()
         types = self.profile.types
+        if self.pedantic:
+            types = dict(types, pedantic_long_long=not self.std.c99, pedantic_binary=not self.std.c2x)
 
         def warn(msg, tok=None):
             self.warn(tok if tok is not None else toks[0], msg, "pedwarn")
 
         def soft(msg, tok):
             self.error(tok, msg)
-        # GNU cpp reports a missing operand at the end of the line (after trailing blanks).
-        last = toks[-1]
-        b = self.buf
-        end_col = last.col + len(last.text)
-        if b is not None and b.cur and b.cur[-1] is last and b.cur_index >= 0 and b.lx.pends[b.cur_index] == last.line:
-            end_col = last.col + (b.lx.ends[b.cur_index] - last.off)
-        eof = Token("", EOF, last.ref, last.line, end_col)
         try:
             v, _ = _expr.evaluate(out, types, warn, directive, eof, soft)
         except _expr.ExprError as error:
@@ -1410,7 +1675,7 @@ class _Run:
             if paren:
                 tok = self.get_nonpad()
             if tok.kind != IDENT:
-                self.error(tok if tok.kind != EOF else t, 'operator "defined" requires an identifier')
+                self.error(self.here(), 'operator "defined" requires an identifier')
                 value = 0
             else:
                 m = self.macros.get(tok.text)
@@ -1420,7 +1685,8 @@ class _Run:
                 if paren:
                     close = self.get_nonpad()
                     if not (close.kind == PUNCT and close.canon == ")"):
-                        self.error(close if close.kind != EOF else tok, 'missing \')\' after "defined"')
+                        self.error(self.here(), 'missing \')\' after "defined"')
+                        value = 0
         finally:
             self.prevent_expansion -= 1
         r = Token(str(value), NUMBER, t.ref, t.line, t.col, 0, t.expansion)
@@ -1433,6 +1699,7 @@ class _Run:
         frame = b.ifs[-1]
         if frame.type == "else":
             self.error(toks[1], "#elif after #else")
+            self.error((b.ref, frame.line, 0), "the conditional began here")
         frame.type = "elif"
         frame.index += 1
         value = None
@@ -1462,6 +1729,7 @@ class _Run:
         frame = b.ifs[-1]
         if frame.type == "else":
             self.error(toks[1], "#else after #else")
+            self.error((b.ref, frame.line, 0), "the conditional began here")
         frame.type = "else"
         frame.index += 1
         if frame.forced is not None and not frame.was_skipping:
@@ -1552,6 +1820,8 @@ class _Run:
                         i += 1
                         if i < n and rest[i].kind == PUNCT and rest[i].text == "...":
                             variadic = True
+                            self.warn(rest[i], "ISO C does not permit named variadic macros", "pedwarn",
+                                      pedantic=True)
                             i += 1
                             if i >= n or rest[i].canon != ")":
                                 self.error(rest[min(i, n - 1)], "expected ')' after \"...\"")
@@ -1572,6 +1842,9 @@ class _Run:
                     if t.kind == PUNCT and t.text == "...":
                         variadic = True
                         params.append("__VA_ARGS__")
+                        if not self.std.c99:
+                            self.warn(t, "anonymous variadic macros were introduced in C99", "pedwarn",
+                                      pedantic=True)
                         i += 1
                         if i >= n or rest[i].canon != ")":
                             self.error(rest[min(i, n - 1)], "expected ')' after \"...\"")
@@ -1589,6 +1862,7 @@ class _Run:
         index = {p: k for k, p in enumerate(params)} if params is not None else {}
         fun = params is not None
         following_paste = False
+        extra = []
         for t in body_src:
             c = t.canon if t.kind == PUNCT else None
             if t.kind == IDENT and t.text in index:
@@ -1606,12 +1880,17 @@ class _Run:
                 return None
             if t.kind == IDENT and t.text == "__VA_ARGS__" and not variadic:
                 self.warn(t, "__VA_ARGS__ can only appear in the expansion of a C99 variadic macro", "pedwarn")
+            if t.kind == IDENT and t.text == "__VA_OPT__":
+                if self.pedantic and not self.std.va_opt:
+                    self.warn(t, "__VA_OPT__ is not available until C++20", "pedwarn")
+                elif not variadic:
+                    self.warn(t, "__VA_OPT__ can only appear in the expansion of a C++20 variadic macro", "pedwarn")
             if c == "##":
                 if not body:
                     self.error(where, "'##' cannot appear at either end of a macro expansion")
                     return None
                 if following_paste:
-                    body.append(t.copy())     # consecutive ##: kept (GCC moves it; rare)
+                    extra.append(t.copy())    # consecutive ##: GCC moves it to the end, out of the expansion
                     continue
                 last = body[-1]
                 body[-1] = last.copy(flags=last.flags | PASTE_LEFT)
@@ -1639,6 +1918,8 @@ class _Run:
             body[0].flags &= ~PREV_WHITE
         m = MacroDef(nt.text, params, variadic, list(body_src), ref.path, nt.line, nt.col, ref)
         m.body = body
+        if extra:
+            m.extra = tuple(extra)
         return m
 
     def _check_vaopt(self, body):
@@ -1683,6 +1964,8 @@ class _Run:
             return False
         if a.params != b.params or a.variadic != b.variadic or len(a.body) != len(b.body):
             return False
+        if [(x.text, x.flags & PREV_WHITE) for x in a.extra] != [(x.text, x.flags & PREV_WHITE) for x in b.extra]:
+            return False
         for i, (x, y) in enumerate(zip(a.body, b.body)):
             if x.text != y.text or x.kind != y.kind or x.arg != y.arg:
                 return False
@@ -1698,7 +1981,8 @@ class _Run:
         old = self.macros.get(m.name)
         if old is not None:
             if old.builtin is not None or old.name in ("__STDC__",) or not self._same(old, m):
-                self.warn(at, '"%s" redefined' % m.name, "pedwarn")
+                # GCC: at the directive's line, no column
+                self.warn((at.ref, at.line, 0) if isinstance(at, Token) else at, '"%s" redefined' % m.name, "pedwarn")
             old.redefined_at = (m.file, m.line)
         self.macros[m.name] = m
         self.history.append(m)
@@ -1710,7 +1994,8 @@ class _Run:
         m = self.macros.get(t.text)
         if m is not None:
             if m.builtin is not None or m.name in ("__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__"):
-                self.warn(t, 'undefining "%s"' % m.name)
+                # built-in macros: at the directive's line (no column); the others at the name
+                self.warn((t.ref, t.line, 0) if m.builtin is not None else t, 'undefining "%s"' % m.name)
             m.undef_at = (b.ref.path, t.line)
             del self.macros[t.text]
 
@@ -1721,7 +2006,7 @@ class _Run:
             kind = "include"
         rest = toks[2:]
         if not rest:
-            self.error(self._after(toks[1]), '#%s expects "FILENAME" or <FILENAME>' % toks[1].text)
+            self.error(self._eol(), '#%s expects "FILENAME" or <FILENAME>' % toks[1].text)
             return
         first = rest[0]
         lx = b.lx
@@ -1737,12 +2022,19 @@ class _Run:
         elif first.kind == PUNCT and first.text == "<":
             end = lx.ends[b.cur_index]
             close = lx.text.find(">", first.off + 1, end)
-            if close < 0:
-                self.error(first, "missing terminating > character")
-                return
-            fname = lx.text[first.off + 1:close]
             angled = True
-            extra = [t for t in rest[1:] if t.off > close]
+            if close < 0:
+                # cpplib glues the tokens up to the end of the line and still looks for that file
+                self.error(self._eol(), "missing terminating > character")
+                parts = []
+                for t in rest[1:]:
+                    if parts and t.flags & PREV_WHITE:
+                        parts.append(" ")
+                    parts.append(t.spelling)
+                fname = "".join(parts)
+            else:
+                fname = lx.text[first.off + 1:close]
+                extra = [t for t in rest[1:] if t.off > close]
         else:
             exp = self.expand_rest(rest)
             if exp and exp[0].kind == STRING and exp[0].text.startswith('"'):
@@ -1756,14 +2048,21 @@ class _Run:
                         parts.append(" ")
                     parts.append(exp[k].text)
                     k += 1
-                if k >= len(exp):
-                    self.error(exp[0], "missing terminating > character")
-                    return
                 fname = "".join(parts)
                 angled = True
-                extra = exp[k + 1:]
+                if k >= len(exp):
+                    self.error(self._eol(), "missing terminating > character")
+                else:
+                    extra = exp[k + 1:]
             else:
-                self.error(toks[1], '#%s expects "FILENAME" or <FILENAME>' % toks[1].text)
+                if not exp:
+                    at = self._eol()
+                elif exp[0].expansion:
+                    e = exp[0].expansion[0]
+                    at = (e.call_ref, e.call_line, e.call_col)
+                else:
+                    at = exp[0]
+                self.error(at, '#%s expects "FILENAME" or <FILENAME>' % toks[1].text)
                 return
         if extra:
             self.warn(extra[0], "extra tokens at end of #%s directive" % toks[1].text, "pedwarn")
@@ -1771,8 +2070,8 @@ class _Run:
             self.error(toks[1], "empty filename in #%s" % toks[1].text)
             return
         if len(self.buffers) >= MAX_INCLUDE_DEPTH:
-            self.error(toks[1], "#include nested depth %d exceeds maximum of %d (use -fmax-include-depth=DEPTH "
-                                "to increase the maximum)" % (len(self.buffers), MAX_INCLUDE_DEPTH))
+            self.error(self._eol(), "#include nested depth %d exceeds maximum of %d (use -fmax-include-depth=DEPTH "
+                                    "to increase the maximum)" % (len(self.buffers), MAX_INCLUDE_DEPTH))
             return
         found = self.find_header(fname, angled, kind, b)
         line = toks[0].line
@@ -1787,12 +2086,15 @@ class _Run:
         sysp = d.sysp if d is not None else b.ref.sysp
         st = self.file_state.get(key)
         if kind == "import":
+            # GCC marks the file once-only: a later #include of it is skipped too
             st = self.file_state.setdefault(key, {"once": False})
-            if st.get("imported"):
+            if st.get("imported") or st.get("once"):
                 self.includes.append(Include(b.ref.path, line, spelling, native, angled, True, kind, toks[0].col,
                                              bool(sysp), fname))
                 return
             st["imported"] = True
+            st["once"] = True
+            st = None
         skip = False
         if st is not None and st.get("once"):
             skip = True
@@ -1810,6 +2112,7 @@ class _Run:
             self.error(first, "%s: No such file or directory" % fname, fatal=True)
             return
         self.printer.enter(nb.ref, b.ref, end_line)
+        self.lexer_diags(nb, 0)
 
     @staticmethod
     def _after(t):
@@ -1825,28 +2128,36 @@ class _Run:
         self.do_include(b, toks, "include_next")
 
     def do_import(self, b, toks):
-        self.warn(toks[1], "#import is a deprecated GCC extension")
         self.do_include(b, toks, "import")
 
     # --- line ---
     def do_line(self, b, toks):
         exp = self.expand_rest(toks[2:])
-        if not exp or exp[0].kind != NUMBER or not exp[0].text.isdigit():
-            t = exp[0] if exp else toks[1]
+        if not exp:
+            self.error(self._eol(), "unexpected end of file after #line")
+            return
+        if exp[0].kind != NUMBER or not exp[0].text.isdigit():
+            t = exp[0]
             self.error(t, '"%s" after #line is not a positive integer' % t.text)
             return
         n = int(exp[0].text)
-        if n == 0 or n > 2147483647:
+        wrapped = n > 0xFFFFFFFF
+        n &= 0xFFFFFFFF
+        cap = 2147483647 if self.std.c99 else 32767
+        if wrapped or (self.pedantic and (n == 0 or n > cap)):
             self.warn(exp[0], "line number out of range", "pedwarn")
         ref = b.ref
+        presumed = None
         if len(exp) > 1:
             s = exp[1]
             if s.kind != STRING or not s.text.startswith('"'):
                 self.error(s, 'invalid filename "%s"' % s.text)
                 return
-            ref.presumed = self._unescape(s.text[1:-1])
+            presumed = self._interpret(s)
             if len(exp) > 2:
                 self.warn(exp[2], "extra tokens at end of #line directive", "pedwarn")
+        if presumed is not None:
+            ref.presumed = presumed
         end = self._directive_end_line(b, toks)
         ref.delta = n - (end + 1)
         self.printer.rename(ref, end + 1)
@@ -1864,7 +2175,7 @@ class _Run:
             if s.kind != STRING:
                 self.error(s, 'invalid filename "%s"' % s.text)
                 return
-            ref.presumed = self._unescape(s.text[1:-1])
+            ref.presumed = self._interpret(s)
             for t in exp[2:]:
                 if t.kind == NUMBER and t.text in ("1", "2", "3", "4"):
                     flags.append(int(t.text))
@@ -1879,9 +2190,47 @@ class _Run:
         ref.delta = n - (end + 1)
         self.printer.rename(ref, end + 1)
 
-    @staticmethod
-    def _unescape(s):
-        return re.sub(r"\\(.)", r"\1", s)
+    _ESC = {"n": "\n", "t": "\t", "v": "\v", "b": "\b", "r": "\r", "f": "\f", "a": "\a", "\\": "\\", "?": "?",
+            "'": "'", '"': '"', "e": "\x1b", "E": "\x1b"}
+
+    def _interpret(self, s):
+        """The file name of a #line / line marker string: C escapes interpreted (cpp_interpret_string)."""
+        body = s.text[1:-1]
+        if "\\" not in body:
+            return body
+        out = []
+        i, n = 0, len(body)
+        while i < n:
+            c = body[i]
+            if c != "\\" or i + 1 >= n:
+                out.append(c)
+                i += 1
+                continue
+            c = body[i + 1]
+            if c in "01234567":
+                j = i + 1
+                while j < n and j < i + 4 and body[j] in "01234567":
+                    j += 1
+                out.append(chr(int(body[i + 1:j], 8) & 0xFF))
+                i = j
+            elif c == "x":
+                j = i + 2
+                while j < n and body[j] in "0123456789abcdefABCDEF":
+                    j += 1
+                out.append(chr(int(body[i + 2:j] or "0", 16) & 0xFF))
+                i = j
+            elif c in "uU" and re.match(r"[0-9a-fA-F]{%d}" % (4 if c == "u" else 8), body[i + 2:]):
+                k = 4 if c == "u" else 8
+                out.append(chr(int(body[i + 2:i + 2 + k], 16)))
+                i += 2 + k
+            else:
+                if c not in self._ESC:
+                    self.warn(s, "unknown escape sequence: '\\%s'" % c, "pedwarn")
+                elif c in "eE":
+                    self.warn(s, "non-ISO-standard escape sequence, '\\%s'" % c, "pedwarn", pedantic=True)
+                out.append(self._ESC.get(c, c))
+                i += 2
+        return "".join(out)
 
     # --- diagnostics directives ---
     def _message(self, toks, start):
@@ -1895,12 +2244,11 @@ class _Run:
 
     def do_error(self, b, toks):
         msg = "#error " + self._message(toks, 2)
-        self.error(toks[1], msg, fatal=True)
+        self.error(toks[1], msg)
 
     def do_warning(self, b, toks):
         msg = "#warning " + self._message(toks, 2)
-        file, line, col, _ = self._where(toks[1])
-        self.diagnostics.append(Diagnostic(file, line, col, "warning", msg))
+        self.diagnostics.append(self._diag(toks[1], "warning", msg)[0])
 
     def do_ident(self, b, toks):
         exp = self.expand_rest(toks[2:])
@@ -1914,11 +2262,91 @@ class _Run:
     def do_sccs(self, b, toks):
         self.do_ident(b, toks)
 
+    def _parse_assertion(self, kind, toks=None):
+        """cpplib's parse_assertion: -> (predicate, answer or None, ok).  Reads with lex/get_token in the
+        directive (no macro expansion); ``kind`` is "assert", "unassert" or "if"."""
+        self.prevent_expansion += 1
+        try:
+            pred = self.get_nonpad()
+            if pred.kind == EOF:
+                self.error(self.here(), "assertion without predicate")
+                return None, None, False
+            if pred.kind != IDENT:
+                self.error(pred, "predicate must be an identifier")
+                return None, None, False
+            paren = self.get_nonpad()
+            if not (paren.kind == PUNCT and paren.canon == "("):
+                if kind == "if":
+                    if paren.kind != EOF or self.dpos > len(self.dtoks):
+                        self.backup(paren)
+                    return pred.text, None, True
+                if kind == "unassert" and paren.kind == EOF:
+                    return pred.text, None, True
+                self.error(pred, "missing '(' after predicate")
+                return None, None, False
+            answer = []
+            while True:
+                t = self.get_nonpad()
+                if t.kind == PUNCT and t.canon == ")":
+                    break
+                if t.kind == EOF:
+                    self.error(self.here(), "missing ')' to complete answer")
+                    return None, None, False
+                answer.append((t.text, t.kind, bool(t.flags & PREV_WHITE) and bool(answer)))
+            if not answer:
+                self.error(pred, "predicate's answer is empty")
+                return None, None, False
+            return pred.text, tuple(answer), True
+        finally:
+            self.prevent_expansion -= 1
+
     def do_assert(self, b, toks):
-        self.warn(toks[1], "#%s is a deprecated GCC extension" % toks[1].text)
+        self.start_directive(toks[2:])
+        try:
+            pred, answer, ok = self._parse_assertion("assert")
+            if not ok:
+                return
+            answers = self.assertions.setdefault(pred, [])
+            if answer in answers:
+                self.warn(self.here(), '"%s" re-asserted' % pred)
+                return
+            answers.append(answer)
+            self._check_eol(toks[1].text)
+        finally:
+            self.end_directive()
 
     def do_unassert(self, b, toks):
-        self.do_assert(b, toks)
+        self.start_directive(toks[2:])
+        try:
+            pred, answer, ok = self._parse_assertion("unassert")
+            if not ok:
+                return
+            if answer is None:
+                self.assertions.pop(pred, None)
+            else:
+                answers = self.assertions.get(pred)
+                if answers and answer in answers:
+                    answers.remove(answer)
+                self._check_eol(toks[1].text)
+        finally:
+            self.end_directive()
+
+    def _check_eol(self, name):
+        t = self.get_nonpad()
+        if t.kind != EOF:
+            self.warn(t, "extra tokens at end of #%s directive" % name, "pedwarn")
+
+    def test_assertion(self, hash_tok):
+        """``#pred`` / ``#pred(answer)`` in #if (cpplib's _cpp_test_assertion): a 0/1 number token."""
+        if self.pedantic:
+            self.warn(hash_tok, "assertions are a GCC extension", "pedwarn")
+        else:
+            self.warn(hash_tok, "assertions are a deprecated extension")
+        pred, answer, ok = self._parse_assertion("if")
+        value = 0
+        if ok and pred in self.assertions and self.assertions[pred]:
+            value = 1 if answer is None or answer in self.assertions[pred] else 0
+        return Token(str(value), NUMBER, hash_tok.ref, hash_tok.line, hash_tok.col, 0, hash_tok.expansion)
 
     # --- pragma ---
     def do_pragma(self, b, toks):
@@ -1933,8 +2361,9 @@ class _Run:
         sub = rest[1].text if len(rest) > 1 and rest[1].kind == IDENT else None
         internal = name in _INTERNAL_PRAGMAS or (name == "GCC" and sub in _INTERNAL_GCC_PRAGMAS)
         if internal:
-            if not operator:
-                self.printer.do_line_change(ref.presumed, line + ref.delta, first.col, max(ref.sysp, 0))
+            # (from _Pragma the pragma's tokens are in a buffer of their own: column 1, no indentation)
+            self.printer.do_line_change(ref.presumed, line + ref.delta, first.col if not operator else 1,
+                                        max(ref.sysp, 0))
             getattr(self, "pragma_" + (name if name != "GCC" else "gcc_" + sub))(rest, ref, line, b)
             return True
         if name in _DEFERRED_PRAGMAS and not operator:
@@ -1956,9 +2385,20 @@ class _Run:
         p.record = False
         p.prev = first
         p.avoid = False
-        exp = self.expand_rest(rest[1:])
-        for t in exp:
-            p.token(t)
+        self.start_directive(rest[1:])
+        self.want_padding = True
+        try:
+            while True:
+                t = self.get_token()
+                if t.kind == EOF:
+                    break
+                if t.kind == PADDING:
+                    p.padding(t)
+                else:
+                    p.token(t)
+        finally:
+            self.want_padding = False
+            self.end_directive()
         p.in_pragma = False
         p.record = True
         p.maybe_print_line(ref.presumed, line + 1 + ref.delta, ref.sysp)   # CPP_PRAGMA_EOL is on the next line
@@ -1984,16 +2424,41 @@ class _Run:
                 self.macros[name] = m
 
     def _pragma_string_arg(self, rest):
-        if len(rest) >= 4 and rest[1].canon == "(" and rest[2].kind == STRING and rest[3].canon == ")":
-            return rest[2].text[1:-1]
-        self.error(rest[0], "invalid #pragma %s directive" % rest[0].text)
-        return None
+        """cpplib's get__Pragma_string + check_eol for push_macro / pop_macro: ``( "name" )``; the error
+        points at the last token read (the one before the end of the line when the line ended)."""
+        k = 1
+        n = len(rest)
+        string = None
+        bad = None
+        for want in ("(", "s", ")"):
+            if k >= n:
+                bad = rest[k - 1]
+                break
+            t = rest[k]
+            ok = (t.kind == STRING) if want == "s" else (t.kind == PUNCT and t.canon == want)
+            if not ok:
+                bad = t
+                k += 1
+                break
+            if want == "s":
+                string = t
+            k += 1
+        if k < n:
+            self.warn(rest[k], "extra tokens at end of #pragma directive", "pedwarn")
+        if bad is not None:
+            self.error(bad, "invalid #pragma %s directive" % rest[0].text)
+            return None
+        return string.text[string.text.index('"') + 1:-1]
 
     def pragma_gcc_poison(self, rest, ref, line, b):
         for t in rest[2:]:
             if t.kind != IDENT:
                 self.error(t, "invalid #pragma GCC poison directive")
                 return
+            if t.text in self.poisoned:
+                continue
+            if t.text in self.macros:
+                self.warn(t, 'poisoning existing macro "%s"' % t.text)
             self.macros.pop(t.text, None)
             self.poisoned.add(t.text)
 
@@ -2005,7 +2470,40 @@ class _Run:
         self.printer.rename(ref, line + 1)
 
     def pragma_gcc_dependency(self, rest, ref, line, b):
-        pass
+        """``#pragma GCC dependency "file" [message]``: a missing file is fatal (GCC 11 then stops with
+        ``cc1: fatal error: file: No such file or directory``); a newer one gives a warning."""
+        if len(rest) < 3:
+            self.error(rest[-1], '#pragma dependency expects "FILENAME" or <FILENAME>')
+            return
+        t = rest[2]
+        tail = rest[3:]
+        if t.kind == STRING and t.text.startswith('"'):
+            fname, angled = t.text[1:-1], False
+        elif t.kind == PUNCT and t.canon == "<":
+            parts = []
+            angled = True
+            tail = []
+            for k in range(3, len(rest)):
+                if rest[k].kind == PUNCT and rest[k].canon == ">":
+                    tail = rest[k + 1:]
+                    break
+                parts.append(rest[k].spelling)
+            fname = "".join(parts)
+        else:
+            self.error(t, '#pragma dependency expects "FILENAME" or <FILENAME>')
+            return
+        found = self.find_header(fname, angled, "include", b)
+        if found is None:
+            self.error(t, "%s: No such file or directory" % fname, fatal=True)
+            return
+        try:
+            newer = b is not None and os.path.getmtime(found[0]) > os.path.getmtime(b.host)
+        except OSError:
+            newer = False
+        if newer:
+            self.warn(t, "current file is older than %s" % fname)
+            if tail:
+                self.warn(t, self._message(tail, 0))
 
     def pragma_gcc_warning(self, rest, ref, line, b):
         msg = rest[2].text[1:-1] if len(rest) > 2 and rest[2].kind == STRING else ""
@@ -2026,11 +2524,15 @@ class _Run:
         if not ok:
             self.error(t, "_Pragma takes a parenthesized string literal")
             return 0
-        body = s.text[s.text.index('"') + 1:-1]
-        body = body.replace('\\"', '"').replace("\\\\", "\\")
+        # cpplib's destringize_and_run skips one character of prefix (two for L): u8"x" gives 8"x
+        text = s.text
+        body = re.sub(r'\\([\\"])', r"\1", text[1 + (text[0] == "L"):-1])
         ref, line = self._point(t)
         toks = []
-        for kind, text, flags, start, _end in lex_string(body):
+        lexed = lex_string(body, self.lexopts)
+        for kind, text, flags, start, _end in lexed:
+            if kind == OTHER and text[:1] in "\"'":
+                self.warn((ref, line, start + 1), "missing terminating %s character" % text[0], "pedwarn")
             nt = Token(text, kind, ref, line, t.col + start, flags, t.expansion)
             toks.append(nt)
         p = self.printer
@@ -2052,11 +2554,17 @@ class _Run:
         for name, on in self.profile.specials.items():
             if on and name in _HAS:
                 self.macros[name] = MacroDef(name, None, False, [], "<built-in>", 0, 0, bref, builtin=name)
-        for head, body in self.profile.predefined:
+        for head, body in self.profile.predefined_for(self.std.name):
             self.define_text(head + " " + body, bref)
+        for item in self.profile.assertions:
+            pred, _, ans = item.partition("=")
+            answer = tuple((text, kind, bool(flags & PREV_WHITE) and k > 0)
+                           for k, (kind, text, flags, _s, _e) in enumerate(lex_string(ans, self.lexopts)))
+            if pred and answer:
+                self.assertions.setdefault(pred, []).append(answer)
 
     def define_text(self, text, ref):
-        lx = lex_text("#define " + text + "\n")
+        lx = lex_text("#define " + text + "\n", self.lexopts)
         raw = lx.lines[0] if lx.lines else []
         toks = []
         for r in raw:
@@ -2078,6 +2586,41 @@ class _Run:
             raise PreprocessError(path, 0, 0, "%s: No such file or directory" % path)
         main_spelled = self.spell(main_host)
         p = self.printer
+        if cfg.std_info is None:
+            self.diagnostics.append(Diagnostic(
+                "<command-line>", 0, 0, "warning", "-std=%s is not a C standard GCC 11 knows: using -std=%s"
+                % (cfg.std, DEFAULT_STD), "<command-line>", 0))
+        try:
+            self.run_unit(main_host, main_spelled)
+            text = p.text()
+        except _Stop:
+            text = "".join(p.chunks)         # what GNU cpp has printed when it stops (no final newline)
+        files = list(self.files.values())
+        return Result(p.tokens, text, p.offsets, self.history, self.conditionals, self.includes, self.diagnostics,
+                      files, main_host, self.had_error, self.std.name)
+
+    def _cmdline_file(self, f):
+        """-include / -imacros: the file as given (relative: from the current folder, printed "./name" like
+        GCC), else searched like #include "..." -> (host, spelled, dir)."""
+        host = os.path.abspath(f)
+        if os.path.isfile(host):
+            if os.path.isabs(f):
+                return host, self.spell(host), None
+            rel = f.replace("\\", "/") if self.posix else f.replace("/", "\\")
+            return host, ("./" if self.posix else ".\\") + rel, None
+        found = self.find_header(f, False, "include", None)
+        if found is None:
+            if self.strict:
+                raise PreprocessError("<command-line>", 0, 0, "%s: No such file or directory" % f)
+            self.diagnostics.append(Diagnostic("<command-line>", 0, 0, "error", "%s: No such file or directory" % f,
+                                               "<command-line>", 0, True))
+            self.had_error = True
+            raise _Stop()
+        return found
+
+    def run_unit(self, main_host, main_spelled):
+        cfg = self.cfg
+        p = self.printer
         p.print_line(main_spelled, 0)
         p.print_line("<built-in>", 0)
         self.define_builtins()
@@ -2094,38 +2637,55 @@ class _Run:
                 head, body = _parse_cmdline_define(value)
                 self.define_text(head + " " + body, cref)
         self.main_ref = SourceRef(main_host, main_spelled)
+        self.pre_depth = 1
+        # GCC (c_finish_options): -imacros after -D/-U, then stdc-predef.h, then the -include files
+        for f in cfg.imacros:
+            host, spelled, d = self._cmdline_file(f)
+            sysp = d.sysp if d is not None else 0
+            self.discard += 1
+            nb = self.push_file(host, spelled, sysp, cref, 0, d, True)
+            if nb is not None:
+                p.print_line(spelled, 1, " 1", sysp)
+                self.lexer_diags(nb, 0)
+                self.scan_nooutput()
+                p.print_line("<command-line>", 0, " 2")
+            self.discard -= 1
         pre = []
         if self.profile.pre_include:
             found = self.find_header(self.profile.pre_include, True, "include", None)
             if found is not None:
                 pre.append(found)
         for f in cfg.forced_includes:
-            host = os.path.abspath(f)
-            if os.path.isfile(host):
-                pre.append((host, self.spell(host), None))
-            else:
-                found = self.find_header(f, False, "include", None)
-                if found is None:
-                    raise PreprocessError("<command-line>", 0, 0, "%s: No such file or directory" % f)
-                pre.append(found)
-        self.pre_depth = 1
+            pre.append(self._cmdline_file(f))
         for host, spelled, d in pre:
             sysp = d.sysp if d is not None else 0
             nb = self.push_file(host, spelled, sysp, cref, 0, d, True)
             if nb is None:
                 continue
             p.print_line(spelled, 1, " 1", sysp)
+            self.lexer_diags(nb, 0)
             self.scan()
             p.print_line("<command-line>", 0, " 2")
         self.pre_depth = 0
         mb = self.push_file(main_host, main_spelled, 0, None, 0, None, False)
         self.main_ref = mb.ref
         p.print_line(main_spelled, 1)
+        self.lexer_diags(mb, 0)
         self.scan()
-        text = p.text()
-        files = list(self.files.values())
-        return Result(p.tokens, text, p.offsets, self.history, self.conditionals, self.includes, self.diagnostics,
-                      files, main_host)
+
+    def scan_nooutput(self):
+        """cpp_scan_nooutput (-imacros): directives run and line changes are printed, tokens are not and
+        macros are not expanded outside directives."""
+        self.prevent_expansion += 1
+        try:
+            get = self.get_token
+            while get().kind != EOF:
+                pass
+        finally:
+            self.prevent_expansion -= 1
+        while self.ctx:
+            self.pop_ctx()
+        self.lookahead.clear()
 
     def scan(self):
         """scan_translation_unit: pump tokens into the printer until the buffers in use are exhausted."""

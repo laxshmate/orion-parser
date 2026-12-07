@@ -43,8 +43,13 @@ class PythonPipeline(BasePipeline):
         from orionparser.languages.python.preprocess.extract_comments import Comment
         from orionparser.languages.python.tokenizer import generate, normalize_newlines
 
-        source = read_file(path)
+        from orionparser.languages.python.source import read_source
+
+        # PEP 263 as CPython reads it (BOM, coding declaration, UTF-8), not chardet (audit L9)
+        source, _, decode_error = read_source(path)
         errors: list[str] = []
+        if decode_error:
+            errors.append(f"Syntax error: 1:1: {decode_error}")
 
         tokens: list[dict[str, Any]] = []
         try:
@@ -57,12 +62,21 @@ class PythonPipeline(BasePipeline):
             outcome = parse_detailed(source)
             ast = outcome.tree
             errors.extend([f"Syntax error: {line}:{col + 1}: {message}" for line, col, message in outcome.errors])
+            if ast is not None and not outcome.errors:
+                # the errors of CPython's later stages (symtable / compiler): the tree is kept (audit L3)
+                from orionparser.languages.python.semantic import check as semantic_check
+                errors.extend([f"Semantic error: {line}:{col + 1}: {message}"
+                               for line, col, message in semantic_check(ast, outcome.positions, outcome.text)])
         except Exception as e:  # noqa: BLE001 - reported in ParseResult.errors
             errors.extend([f"Parser error: {e}"])
 
         comments = []
-        text = normalize_newlines(source[1:] if source.startswith("﻿") else source)
-        raw = generate(text, [])
+        text = normalize_newlines(source[1:] if source.startswith("\ufeff") else source)
+        try:
+            raw = generate(text, [])
+        except Exception as e:  # noqa: BLE001 - reported in ParseResult.errors
+            errors.append(f"Lexer error: {e}")
+            raw = []
         last_code_line = 0
         for tok in raw:
             if tok.type == "COMMENT":
@@ -70,10 +84,12 @@ class PythonPipeline(BasePipeline):
                                         is_inline=last_code_line == tok.start[0]))
             elif tok.type not in ("NL", "NEWLINE", "INDENT", "DEDENT", "ENDMARKER"):
                 last_code_line = tok.end[0]
+        from orionparser.graph.py_deep import call_deep   # trees as deep as CPython accepts
+
         if ast and comments:
-            attach_comments(ast, comments)
+            call_deep(attach_comments, ast, comments)
         if ast:
-            attach_docstrings(ast)
+            call_deep(attach_docstrings, ast)
 
         return ParseResult(
             file_path=str(path),

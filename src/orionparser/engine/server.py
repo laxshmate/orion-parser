@@ -313,6 +313,8 @@ class Server:
         started = time.perf_counter()
         try:
             self.preprocessor = select_preprocessor().info()
+            if self.preprocessor.get("warning"):          # orion-cpp without a target profile
+                self.warnings.append(self.preprocessor["warning"])
         except PreprocessorNotFound as error:
             self.preprocessor = None
             self.warnings.append(f"前処理系が見つからない(.c は解析できない、.i は可): {error}")

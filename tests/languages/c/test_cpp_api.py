@@ -286,7 +286,8 @@ def fake_target(root):
         "stdc-predef.h": "#define __STDC_ISO_10646__ 201706L\n"})
     import json
     (root / "profile.json").write_text(json.dumps({
-        "name": "fake", "predefined": [["__STDC__", "1"], ["__x86_64__", "1"]], "pre_include": "stdc-predef.h",
+        "format": 2, "name": "fake", "predefined": [["__STDC__", "1"], ["__x86_64__", "1"]],
+        "pre_include": "stdc-predef.h",
         "system_dirs": [{"path": "/usr/include", "sysp": 2}], "sysroot": "sysroot"}), encoding="utf-8")
     return root
 

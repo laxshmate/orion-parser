@@ -50,7 +50,8 @@ def cmd_parse(args: argparse.Namespace) -> None:
 
     if structured:
         payload = entries[0]["ast"] if len(entries) == 1 else entries
-        text = json.dumps(payload, indent=2)
+        from orionparser.graph.py_deep import dumps_deep   # deep trees too (python spec §14.9)
+        text = dumps_deep(payload, indent=2)
         if args.output:
             out = Path(args.output)
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -262,7 +263,8 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     if Path(args.path).is_dir() and any(f.suffix in _C_SUFFIXES for f in files):
         # per-file flags of the folder's compile_commands.json (if any), plus -I / -D of the command line
         from orionparser.graph.project import collect_units
-        units, _, _ = collect_units(Path(args.path), getattr(args, "include_dirs", ()), getattr(args, "defines", ()))
+        units, _, _ = collect_units(Path(args.path), getattr(args, "include_dirs", ()), getattr(args, "defines", ()),
+                                    **_c_cli_options(args))
         c_options = {os.path.normcase(str(p.absolute())): options for p, options in units}
     want_ct = args.call_tree or args.all or not (args.call_tree or args.data_flow or args.symbols)
     want_df = args.data_flow or args.all or not (args.call_tree or args.data_flow or args.symbols)
@@ -295,6 +297,12 @@ def cmd_analyze(args: argparse.Namespace) -> None:
             if want_sym:
                 output["symbols"] = summary["symbols"]
             all_output.append(output)
+            continue
+        if f.suffix == ".py" and getattr(args, "engine", "legacy") == "graph":
+            from orionparser.graph.py_cli import analyze_python   # python-property-graph-spec §14.5
+            all_output.append(analyze_python(f, args, want_ct, want_df, want_sym))
+            all_functions += all_output[-1].get("call_tree", {}).get("functions", [])
+            all_calls += all_output[-1].get("call_tree", {}).get("calls", [])
             continue
         pipeline = _pipeline(f, args)
         result = pipeline.analyze_file(f)
@@ -392,6 +400,31 @@ def _pick_symbol(g, symbol, file):
                                                 f"{chosen['line']} を使った (--file か ファイル::{symbol} で選べる)"}]
 
 
+def _c_cli_options(args):
+    """The C preprocessor options of the command line other than -I / -D (as analyze_c_unit takes them)."""
+    found = {"undefines": getattr(args, "undefines", None), "system_include_dirs": getattr(args, "isystem", None),
+             "quote_dirs": getattr(args, "iquote", None), "after_dirs": getattr(args, "idirafter", None),
+             "forced_includes": getattr(args, "include", None), "imacros": getattr(args, "imacros", None),
+             "standard": getattr(args, "std", None)}
+    return {k: v for k, v in found.items() if v}
+
+
+def add_c_options(command):
+    command.add_argument("-U", dest="undefines", action="append", default=[], metavar="NAME",
+                         help="C: undefine a macro (applied before every -D, as the preprocessor does)")
+    command.add_argument("-std", "--std", dest="std", metavar="STD", help="C: language standard (c17, gnu11, c89 …)")
+    command.add_argument("-iquote", dest="iquote", action="append", default=[], metavar="DIR",
+                         help='C: search DIR for #include "..." only')
+    command.add_argument("-isystem", dest="isystem", action="append", default=[], metavar="DIR",
+                         help="C: system header directory (searched after -I)")
+    command.add_argument("-idirafter", dest="idirafter", action="append", default=[], metavar="DIR",
+                         help="C: directory searched after the system directories")
+    command.add_argument("-include", dest="include", action="append", default=[], metavar="FILE",
+                         help="C: process FILE first, as if #included")
+    command.add_argument("-imacros", dest="imacros", action="append", default=[], metavar="FILE",
+                         help="C: take the macros of FILE (its output is discarded)")
+
+
 def cmd_graph(args: argparse.Namespace) -> None:
     """Draw one figure of a C file, or of a whole project, from its property graph (spec §7, §8, §9)."""
     from orionparser.graph.c_builder import build_c_graph
@@ -401,6 +434,12 @@ def cmd_graph(args: argparse.Namespace) -> None:
 
     from orionparser.graph.cache import load_or_build
 
+    from orionparser.graph.py_cli import cmd_graph_python, wants_python
+    if wants_python(args):      # Python: graph/py_cli.py (python-property-graph-spec §14.5)
+        return cmd_graph_python(args)
+    if args.kind == "classgraph":
+        print("Error: --kind classgraph は Python 専用(C の構造体の図は --kind structgraph)", file=sys.stderr)
+        raise SystemExit(1)
     path = Path(args.path)
     if path.is_file() and path.suffix not in (".c", ".i", ".h") and path.name != "compile_commands.json":
         print(f"Error: {path} は対応していない言語のファイル ({path.suffix or '拡張子なし'}): orion-parser graph は "
@@ -414,6 +453,7 @@ def cmd_graph(args: argparse.Namespace) -> None:
         """One file's graph (through the cache); exit code 1 with the message if it cannot be built."""
         try:
             return load_or_build(source, include_dirs=args.include_dirs, defines=defines, root=source.parent,
+                                 **_c_cli_options(args),
                                  use_cache=use_cache, cache_dir=cache_dir)
         except (ValueError, OSError) as error:
             print(f"[FAIL] {source}: {error}", file=sys.stderr)
@@ -427,6 +467,7 @@ def cmd_graph(args: argparse.Namespace) -> None:
             raise SystemExit(1)
         g = build_project(path if path.is_dir() or path.name == "compile_commands.json" else [path],
                           include_dirs=args.include_dirs, defines=args.defines, jobs=getattr(args, "jobs", 1),
+                          **_c_cli_options(args),
                           use_cache=use_cache, cache_dir=cache_dir)
         failed = failed_units(g)
         for unit in failed:
@@ -449,7 +490,8 @@ def cmd_graph(args: argparse.Namespace) -> None:
             # the all-branch graph (spec §12.12): every analyzable #if branch of the file and its user headers
             from orionparser.graph.variants import build_all_variants
             try:
-                g = build_all_variants(path, include_dirs=args.include_dirs, defines=args.defines, root=path.parent)
+                g = build_all_variants(path, include_dirs=args.include_dirs, defines=args.defines, root=path.parent,
+                                       **_c_cli_options(args))
             except (ValueError, OSError) as error:
                 print(f"[FAIL] {path}: {error}", file=sys.stderr)
                 raise SystemExit(1) from error
@@ -568,6 +610,8 @@ def main() -> None:
     p_analyze.add_argument("--symbols", action="store_true", help="Extract symbols")
     p_analyze.add_argument("--all", action="store_true", help="All analyses")
     p_analyze.add_argument("-o", "--output", help="Write JSON to file instead of stdout")
+    p_analyze.add_argument("--engine", choices=("legacy", "graph"), default=os.environ.get("ORION_PY_ENGINE") or "legacy",
+                           help="Python: legacy analysis (default) or the property graph ($ORION_PY_ENGINE)")
     p_analyze.set_defaults(func=cmd_analyze)
 
     from orionparser.languages.typescript.options import project_argument
@@ -594,7 +638,9 @@ def main() -> None:
     p_graph.add_argument("--compare-define", action="append", default=[], metavar="NAME[=VALUE]",
                          help="diff against the same file built with these extra -D (repeatable)")
     p_graph.add_argument("--baseline-file", metavar="OLD.c", help="diff against this older version of the file")
-    p_graph.add_argument("--kind", required=True, choices=("calltree", "flowchart", "dfd", "structgraph"))
+    p_graph.add_argument("--kind", required=True, choices=("calltree", "flowchart", "dfd", "structgraph", "classgraph"))
+    p_graph.add_argument("--lang", choices=("auto", "c", "python"), default="auto",
+                         help="language of a folder (default: by the files; .py files and no C file = python)")
     p_graph.add_argument("--symbol", help="Function, variable or type name (calltree/structgraph: optional)")
     p_graph.add_argument("--scope", help="dfd: the function owning a local variable")
     p_graph.add_argument("--format", default="json", choices=("json", "mermaid", "dot", "svg"))
@@ -611,6 +657,8 @@ def main() -> None:
         command.add_argument("--cache-dir", metavar="DIR",
                              help="C: graph cache folder (default: $ORION_CACHE_DIR or the user cache folder)")
 
+    for command in (p_analyze, p_graph):
+        add_c_options(command)
     for command in (p_parse, p_tokens, p_analyze, p_graph):
         command.add_argument("--target", metavar="DIR",
                              help="C: target profile of the built-in preprocessor (default: $ORION_C_TARGET, "

@@ -27,7 +27,7 @@ class PythonLexer:
     def tokenize(self, source: str) -> list[dict[str, Any]]:
         """Tokens of ``source`` (errors are skipped, never raised)."""
         errors: list[Any] = []
-        text = normalize_newlines(source[1:] if source.startswith("﻿") else source)
+        text = normalize_newlines(source[1:] if source.startswith("\ufeff") else source)
         tokens = adapter.convert(generate(text, errors))
         out: list[dict[str, Any]] = []
         depth = 0

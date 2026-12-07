@@ -37,6 +37,21 @@ _SIMPLE_ESCAPES = {"\\": "\\", "'": "'", '"': '"', "a": "\a", "b": "\b", "f": "\
                    "t": "\t", "v": "\v"}
 
 
+class LiteralError(ValueError):
+    """A literal CPython rejects while decoding it (the message is CPython's)."""
+
+
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def _hex_digits(body, start, count, message):
+    """Exactly ``count`` hex digits at ``start`` (CPython: fewer is "truncated", audit L1)."""
+    digits = body[start:start + count]
+    if len(digits) != count or not all(ch in _HEX for ch in digits):
+        raise LiteralError(f"(unicode error) {message}")
+    return int(digits, 16)
+
+
 def decode_escapes(body, is_bytes=False):
     """The value of a non-raw string literal body (CPython's escape rules)."""
     if "\\" not in body:
@@ -68,14 +83,17 @@ def decode_escapes(body, is_bytes=False):
             value = int(body[i:j], 8)
             out.append(chr(value & 0xFF) if is_bytes else chr(value))
             i = j
-        elif c == "x" and i + 2 < n + 1:
-            out.append(chr(int(body[i + 1:i + 3], 16)))
+        elif c == "x":
+            out.append(chr(_hex_digits(body, i + 1, 2, "truncated \\xXX escape")))
             i += 3
         elif c == "u" and not is_bytes:
-            out.append(chr(int(body[i + 1:i + 5], 16)))
+            out.append(chr(_hex_digits(body, i + 1, 4, "truncated \\uXXXX escape")))
             i += 5
         elif c == "U" and not is_bytes:
-            out.append(chr(int(body[i + 1:i + 9], 16)))
+            value = _hex_digits(body, i + 1, 8, "truncated \\UXXXXXXXX escape")
+            if value > 0x10FFFF:
+                raise LiteralError("illegal Unicode character")
+            out.append(chr(value))
             i += 9
         elif c == "N" and not is_bytes and body.startswith("{", i + 1):
             close = body.index("}", i)
@@ -101,6 +119,8 @@ def _literal_piece(raw):
     prefix, body = _split_literal(raw)
     low = prefix.lower()
     is_bytes = "b" in low
+    if is_bytes and not body.isascii():
+        raise LiteralError("bytes can only contain ASCII literal characters")
     value = body if "r" in low else decode_escapes(body, is_bytes)
     if is_bytes:
         value = value.encode("latin-1")
@@ -153,14 +173,16 @@ def _make_str(pieces, line):
     if any(piece["bytes"] for piece in pieces) and not all(piece["bytes"] for piece in pieces):
         _error(None, "cannot mix bytes and nonbytes literals")
     if pieces[0]["bytes"]:
-        node["s"] = b"".join(piece["value"] if piece["bytes"] else piece["value"].encode() for piece in pieces)
+        # JSON-safe: the bytes value as a str of code points 0-255 (latin-1); "bytes": true says so
+        node["s"] = b"".join(piece["value"] if piece["bytes"] else piece["value"].encode()
+                             for piece in pieces).decode("latin-1")
         node["bytes"] = True
     else:
         node["s"] = "".join(piece["value"] if not piece["bytes"] else piece["value"].decode("latin-1")
                             for piece in pieces)
         if any(piece["bytes"] for piece in pieces):
             node["mixed_bytes"] = True
-    if pieces[0]["prefix"].lower() == "u":
+    if pieces[0]["prefix"] == "u":           # CPython: only a lower-case u prefix gives kind 'u' (audit L4)
         node["kind"] = "u"
     return node
 
@@ -228,6 +250,16 @@ def _describe(node):
     return _DESCRIBE.get(kind, "expression")
 
 
+def _error_node(node, symbol, message):
+    """A syntax error at ``node`` (CPython points at the offending element), else at ``symbol``."""
+    recorder = STATE.get("recorder")
+    span = recorder.positions.get(id(node)) if recorder is not None and isinstance(node, dict) else None
+    if span is None:
+        _error(symbol, message)
+    else:
+        STATE.setdefault("errors", []).append((span[0], "SyntaxError", message))
+
+
 def _check_target(node, context, symbol):
     """``context``: assign / del / for / with / comp / aug / ann."""
     if not isinstance(node, dict):
@@ -246,7 +278,7 @@ def _check_target(node, context, symbol):
         for elt in node.get("elts") or ():
             if isinstance(elt, dict) and elt.get("type") == "Starred":
                 if context == "del":
-                    _error(symbol, "cannot delete starred")
+                    _error_node(elt, symbol, "cannot delete starred")
                 else:
                     _check_target(elt.get("value"), context, symbol)
             else:
@@ -256,26 +288,78 @@ def _check_target(node, context, symbol):
         _check_target(node.get("value"), context, symbol)
         return
     if context == "aug" and kind not in ("Name", "Attribute", "Subscript"):
-        _error(symbol, f"'{_describe(node)}' is an illegal expression for augmented assignment")
+        _error_node(node, symbol, f"'{_describe(node)}' is an illegal expression for augmented assignment")
         return
-    _error(symbol, f"cannot {verb} {_describe(node)}")
+    _error_node(node, symbol, f"cannot {verb} {_describe(node)}")
+
+
+def _item_offsets(symbol):
+    """Start offsets of the top-level comma-separated items in the source span of ``symbol``."""
+    span = _span(symbol)
+    if span is None:
+        return []
+    text = STATE["text"]
+    triple = ("'" * 3, '"' * 3)
+    offsets = []
+    depth = 0
+    quote = None
+    k = span[0]
+    item_start = k
+    while k < span[1]:
+        c = text[k]
+        if quote:
+            if c == "\\":
+                k += 2
+                continue
+            if text.startswith(quote, k):
+                k += len(quote)
+                quote = None
+                continue
+        elif c in ("'", '"'):
+            quote = text[k:k + 3] if text[k:k + 3] in triple else c
+            k += len(quote)
+            continue
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            offsets.append(item_start)
+            item_start = k + 1
+        k += 1
+    offsets.append(item_start)
+    out = []
+    for offset in offsets:
+        while offset < span[1] and text[offset] in " \t\n\\":
+            offset += 1
+        out.append(offset)
+    return out
 
 
 def _check_params(items, symbol):
+    """CPython's parameter-list errors, at the offending item (its position in the source)."""
+    offsets = _item_offsets(symbol)
+
+    def error(index, message):
+        if index < len(offsets):
+            STATE.setdefault("errors", []).append((offsets[index], "SyntaxError", message))
+        else:
+            _error(symbol, message)
+
     seen_slash = seen_star = seen_kwarg = seen_default = False
     bare_star_last = False
     count = 0
-    for item in items:
+    for index, item in enumerate(items):
         if seen_kwarg:
-            _error(symbol, "arguments cannot follow var-keyword argument")
+            error(index, "arguments cannot follow var-keyword argument")
             return
         if item == "/":
             if seen_slash:
-                _error(symbol, "/ may appear only once")
+                error(index, "/ may appear only once")
             elif seen_star:
-                _error(symbol, "/ must be ahead of *")
+                error(index, "/ must be ahead of *")
             elif count == 0:
-                _error(symbol, "at least one argument must precede /")
+                error(index, "at least one argument must precede /")
             seen_slash = True
             continue
         name = item["name"]
@@ -285,7 +369,7 @@ def _check_params(items, symbol):
             continue
         if name.startswith("*"):
             if seen_star:
-                _error(symbol, "* argument may appear only once")
+                error(index, "* argument may appear only once")
             seen_star = True
             bare_star_last = name == "*"
             continue
@@ -294,7 +378,7 @@ def _check_params(items, symbol):
             if item.get("default") is not None:
                 seen_default = True
             elif seen_default:
-                _error(symbol, "parameter without a default follows parameter with a default")
+                error(index, "parameter without a default follows parameter with a default")
     if bare_star_last:
         _error(symbol, "named arguments must follow bare *")
 
@@ -304,18 +388,18 @@ def _check_call_args(args, symbol):
     for arg in args:
         kind = arg.get("type") if isinstance(arg, dict) else None
         if kind == "GeneratorExp" and not arg.get("_paren") and len(args) > 1:
-            _error(symbol, "Generator expression must be parenthesized")
+            _error_node(arg, symbol, "Generator expression must be parenthesized")
         if kind == "keyword":
             seen_keyword = True
         elif kind == "DictUnpack":
             seen_unpack = True
         elif kind == "Starred":
             if seen_unpack:
-                _error(symbol, "iterable argument unpacking follows keyword argument unpacking")
+                _error_node(arg, symbol, "iterable argument unpacking follows keyword argument unpacking")
         elif seen_unpack:
-            _error(symbol, "positional argument follows keyword argument unpacking")
+            _error_node(arg, symbol, "positional argument follows keyword argument unpacking")
         elif seen_keyword:
-            _error(symbol, "positional argument follows keyword argument")
+            _error_node(arg, symbol, "positional argument follows keyword argument")
 
 
 def _end_symbol(p):
@@ -535,6 +619,12 @@ def p_type_stmt(p):
     """type_stmt : TYPE NAME EQUAL test
                  | TYPE NAME type_params EQUAL test"""
     node = {"type": "TypeAlias", "name": p[2], "value": p[len(p) - 1], "_line": p.lineno(1)}
+    # the alias name as a positioned Name node (CPython's TypeAlias.name; audit L6)
+    name_node = {"type": "Name", "id": p[2], "ctx": "Store", "_line": p.lineno(2)}
+    recorder = STATE.get("recorder")
+    if recorder is not None:
+        recorder.fix(name_node, p.slice[2].lexpos, p.slice[2].endlexpos)
+    node["name_node"] = name_node
     if len(p) == 6:
         node["type_params"] = p[3]
     p[0] = node
@@ -684,7 +774,9 @@ def p_try_stmt(p):
                 | TRY COLON block FINALLY COLON block"""
     node = {"type": "Try", "body": p[3], "handlers": [], "orelse": [], "finalbody": [], "_line": p.lineno(1)}
     if p[4] != "finally" and len({bool(h.get("star")) for h in p[4]}) > 1:
-        _error(p.slice[1], "cannot have both 'except' and 'except*' on the same 'try'")
+        # CPython: at the first clause of the other kind
+        other = next(h for h in p[4] if bool(h.get("star")) != bool(p[4][0].get("star")))
+        _error_node(other, p.slice[1], "cannot have both 'except' and 'except*' on the same 'try'")
     if p[4] == "finally":
         node["finalbody"] = p[6]
     else:
@@ -1100,6 +1192,12 @@ def p_literal_pattern(p):
                        | TRUE
                        | FALSE"""
     if len(p) == 4:
+        # a complex literal: real part +/- imaginary part (CPython, audit L1)
+        left = p[1].get("operand", p[1]) if p[1].get("type") == "UnaryOp" else p[1]
+        if str(left.get("value", "")).lower().endswith("j"):
+            _error(p.slice[1], "real number required in complex literal")
+        if not str(p[3]).lower().endswith("j"):
+            _error(p.slice[3], "imaginary number required in complex literal")
         p[0] = {"type": "BinOp", "left": p[1], "op": p[2], "right": {"type": "Num", "value": p[3],
                                                                          "_line": p.lineno(3)}}
     elif p[1] is None or p[1] is True or p[1] is False:
@@ -1182,6 +1280,8 @@ def p_mapping_item(p):
     if len(p) == 3:
         p[0] = (None, {"type": "Name", "id": p[2], "_line": p.lineno(2)})
     else:
+        if p[1].get("type") == "Name":      # a key is a literal or a dotted value pattern, never a capture
+            _error(p.slice[1], "invalid syntax")
         p[0] = (p[1], p[3])
 
 
@@ -1606,7 +1706,10 @@ def p_string_piece(p):
     """string_piece : STRING"""
     try:
         piece = _literal_piece(p[1])
-    except (ValueError, KeyError) as error:          # a malformed \x / \u / \N{...} escape
+    except LiteralError as error:                    # a truncated \x / \u escape, non-ASCII bytes
+        _error(p.slice[1], str(error))
+        piece = {"raw": p[1], "prefix": "", "value": p[1], "bytes": False, "f": False}
+    except (ValueError, KeyError) as error:          # a malformed \N{...} escape
         _error(p.slice[1], f"(unicode error) {error}")
         piece = {"raw": p[1], "prefix": "", "value": p[1], "bytes": False, "f": False}
     piece["body"] = (p.slice[1].lexpos, p.slice[1].endlexpos)   # CPython: the whole token inside an f-string
@@ -1653,7 +1756,10 @@ def p_fstring_middle(p):
         end += 1          # the second brace of "{{" / "}}" belongs to the literal, tokenize skips it
     try:
         value = text if getattr(token, "fraw", False) else decode_escapes(text)
-    except (ValueError, KeyError) as error:          # a malformed \x / \u / \N{...} escape
+    except LiteralError as error:
+        _error(token, str(error))
+        value = text
+    except (ValueError, KeyError) as error:          # a malformed \N{...} escape
         _error(token, f"(unicode error) {error}")
         value = text
     p[0] = LitPart(value, (token.lexpos, end))
@@ -1737,6 +1843,8 @@ def p_fstring_conversion(p):
     """fstring_conversion :
                           | EXCLAMATION NAME"""
     p[0] = p[2] if len(p) == 3 else None
+    if p[0] is not None and p[0] not in ("s", "r", "a"):        # CPython (audit L1)
+        _error(p.slice[2], f"f-string: invalid conversion character '{p[0]}': expected 's', 'r', or 'a'")
 
 
 def p_fstring_spec(p):

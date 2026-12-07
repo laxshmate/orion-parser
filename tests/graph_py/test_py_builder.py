@@ -288,12 +288,14 @@ def test_with():
                 return handle.read()
     ''')
     with_id, _ = one(g, kind="With", part="entry")
-    exit_id, exit_data = one(g, kind="With", part="exit")
+    exit_id, exit_data = one(g, kind="With", part="exit", copy_of=None)
     assert out(g, with_id, M.AST, role="exit")[0][0] == exit_id and exit_data["line"] == 3
-    # the return leaves through __exit__
+    # the return leaves through its own __exit__ (a cfg-only copy of the exit node, audit L15)
     ret = one(g, kind=M.JUMP, type="return")[0]
-    assert (exit_id, "return") in {(v, d["branch"]) for v, d in out(g, ret, M.CFG)}
-    assert ("m.py::f#exit", "return") in {(v, d["branch"]) for v, d in out(g, exit_id, M.CFG)}
+    way_out = [v for v, d in out(g, ret, M.CFG) if d["branch"] == "return"]
+    assert len(way_out) == 1 and g.nodes[way_out[0]]["copy_of"] == exit_id
+    assert g.nodes[way_out[0]]["copy_reason"] == "return"
+    assert ("m.py::f#exit", "return") in {(v, d["branch"]) for v, d in out(g, way_out[0], M.CFG)}
     items = out(g, with_id, M.AST, role="item")
     assert len(items) == 2
     target = out(g, with_id, M.AST, role="target")[0][0]

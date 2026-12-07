@@ -114,9 +114,11 @@ python tools/conformance/check_c_mutations.py           # every seeded fault mus
 
 `check_c_macro_origin.py` compares, for every function, the direct calls that come from a macro expansion: callee name, line of the expansion, file and line of the spelling, and whether the call came from a macro argument. Clang's side is read from `spellingLoc`, `expansionLoc` and `isMacroArgExpansion` in the JSON AST of the `.c` file preprocessed by Clang under the same flags, after confirming that this gives the same call lists and branch counts as the `.i` oracle. Current result: 423 files, 2,993 macro-expanded calls, 0 mismatches.
 
-`check_c_variants.py` builds the all-branches graph for the vscode-triview samples and zlib, extracts each tested configuration with `select_config`, and compares the function list, direct calls and branch counts with a graph built by preprocessing under that configuration. Current result: 115 extracted configurations match and none differ; 187 configurations are refused with a reason (they need re-preprocessing) and 900 regions are recorded as configuration-only, each with file, lines and reason.
+`check_c_variants.py` builds the all-branches graph for the vscode-triview samples and zlib, extracts each tested configuration with `select_config`, and compares every node, edge and attribute with a graph built afresh by preprocessing under that configuration. A configuration that cannot be guaranteed identical is refused with a reason instead of being approximated. `--cases` runs the same comparison on 21 files (92 configurations) written by an independent audit; 59 are extracted and none differ.
 
-`check_c_mutations.py` applies 20 seeded faults one at a time and requires at least one check to fail for each.
+`check_c_preprocessor.py --cases` replays 546 runs written by the same audit (hard macro cases, glibc headers under seven feature-macro settings, every `-std` spelling, case-colliding headers) against recorded GNU cpp output, including diagnostics. `check_c_macro_origin.py --all-nodes` extends the origin comparison from calls to every node kind and to columns; every remaining difference is classified.
+
+`check_c_mutations.py` applies 29 seeded faults one at a time and requires at least one check to fail for each.
 
 ## Java SE 21 checkpoint
 

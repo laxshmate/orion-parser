@@ -8,14 +8,15 @@ from __future__ import annotations
 
 from . import model as M
 
-PY_GRAPH_SCHEMA_VERSION = 1
+PY_GRAPH_SCHEMA_VERSION = 12
 
 # -- node kinds (§3) ------------------------------------------------------------------------
 WITH = "With"
 IMPORT = "Import"
 STMT = "Stmt"        # pass / global / nonlocal / assert (statements that are no other kind)
+ERROR = "Error"      # a statement the parser could not read: reason = the syntax error, source = the text
 PY_NODE_KINDS = (M.FILE, M.FUNC, M.VAR, M.TYPE, M.BLOCK, M.SEL, M.LOOP, M.JUMP, WITH, M.OPE, M.CALL, M.USE,
-                 M.NUM, M.STR, IMPORT, STMT, M.UNRESOLVED, M.ENTRY, M.EXIT)
+                 M.NUM, M.STR, IMPORT, STMT, M.UNRESOLVED, M.ENTRY, M.EXIT, ERROR)
 
 # Attributes every node carries.  ``end_col`` is the 1-based column of the last character.
 PY_COMMON_ATTRS = ("kind", "file", "line", "col", "end_line", "end_col", "text")
@@ -74,6 +75,8 @@ REASON_NO_METHOD = "メソッドの定義がこのモジュールのクラス階
 REASON_BASE_UNKNOWN = "基底クラスをこのモジュール内で解決できない"
 REASON_GLOBAL_UNBOUND = "global 宣言されたがモジュールに束縛が無い"
 REASON_CLASS_ATTR = "クラス属性の呼び出し (def 以外に束縛)"
+REASON_DYNAMIC_NAMESPACE = "名前空間が実行時に書き換えられうる"
+REASON_SUPER_MRO = "super() の行き先はインスタンスのクラスの MRO による (サブクラスで変わる)"
 REASON_ARGUMENT = "関数が引数として渡される (渡した先で呼ばれうる)"
 
 # symtable scope names (the oracle uses the same words)

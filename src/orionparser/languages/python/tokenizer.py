@@ -99,9 +99,16 @@ class _FString:
         self.modes = [["middle"]]
 
 
+_CLOSER = {"(": ")", "[": "]", "{": "}"}
+MAX_INDENT = 100      # CPython Parser/tokenizer.h MAXINDENT
+MAX_PAREN = 200       # CPython Parser/tokenizer.h MAXLEVEL
+MAX_FSTRING_LEVEL = 150   # CPython MAXFSTRINGLEVEL: 150 nested f-strings are refused
+MAX_SPEC_NESTING = 2      # CPython: a format spec inside a format spec inside a format spec is refused
+
+
 class _Lexer:
     def __init__(self, source, errors=None):
-        if source.startswith("﻿"):
+        if source.startswith("\ufeff"):
             source = source[1:]
         self.text = normalize_newlines(source)
         self.errors = errors
@@ -192,6 +199,8 @@ class _Lexer:
                 if col > indents[-1]:
                     if alt <= altindents[-1]:
                         self.error("inconsistent use of tabs and spaces in indentation", j)
+                    if len(indents) >= MAX_INDENT:      # CPython's MAXINDENT (audit L1)
+                        self.error("too many levels of indentation", i)
                     indents.append(col)
                     altindents.append(alt)
                     self.emit("INDENT", i, j)
@@ -201,7 +210,10 @@ class _Lexer:
                         altindents.pop()
                         self.emit("DEDENT", j, j, "")
                     if col != indents[-1]:
-                        self.error("unindent does not match any outer indentation level", j)
+                        # CPython reports it at the end of the line
+                        line_end = text.find("\n", j)
+                        self.error("unindent does not match any outer indentation level",
+                                   n if line_end < 0 else line_end)
                     elif alt != altindents[-1]:
                         self.error("inconsistent use of tabs and spaces in indentation", j)
                 elif alt != altindents[-1]:
@@ -239,13 +251,14 @@ class _Lexer:
                     if i >= n:
                         self.error("unexpected EOF while parsing", i - 1)
                     continue
-                self.error("unexpected character after line continuation character", i)
+                self.error("unexpected character after line continuation character", i + 1)   # CPython: after the \\
                 self.emit("ERRORTOKEN", i, i + 1)
                 i += 1
                 continue
             line_has_tokens = True
             # numbers
-            if c.isdigit() or (c == "." and i + 1 < n and text[i + 1].isdigit()):
+            if "0" <= c <= "9" or (c == "." and i + 1 < n and "0" <= text[i + 1] <= "9"):
+                # ASCII digits only: "²" / "١" are not numbers (CPython: invalid character)
                 match = _NUMBER.match(text, i)
                 end = match.end()
                 self.emit("NUMBER", i, end)
@@ -293,6 +306,8 @@ class _Lexer:
                         continue
                     if c == ":":   # also `{x:=10}`: the format spec is "=10"
                         self.emit("OP", i, i + 1)
+                        if sum(1 for m in frame.modes if m[0] == "spec") >= MAX_SPEC_NESTING:
+                            self.error("f-string: expressions nested too deeply", i)   # audit L1
                         mode[0] = "spec"
                         mode.append(False)
                         i += 1
@@ -302,9 +317,18 @@ class _Lexer:
                         i += 1
                         continue
             if op in ("(", "[", "{"):
+                if len(parens) >= MAX_PAREN:         # CPython's MAXLEVEL (audit L1)
+                    self.error("too many nested parentheses", i)
                 parens.append((op, i))
             elif op in (")", "]", "}"):
                 if parens:
+                    opener, where = parens[-1]
+                    if _CLOSER[opener] != op:
+                        # CPython: at the closer (audit L2)
+                        opener_line = self.pos(where)[0]
+                        here = self.pos(i)[0]
+                        self.error(f"closing parenthesis '{op}' does not match opening parenthesis '{opener}'"
+                                   + (f" on line {opener_line}" if opener_line != here else ""), i)
                     parens.pop()
                 else:
                     self.error(f"unmatched '{op}'", i)
@@ -334,6 +358,8 @@ class _Lexer:
         prefix, quote = match.group(1), match.group(2)
         body = match.end()
         if "f" in prefix.lower():
+            if len(fstrings) + 1 >= MAX_FSTRING_LEVEL:          # CPython's MAXFSTRINGLEVEL (audit L1)
+                self.error("too many nested f-strings", i + len(prefix))
             self.emit("FSTRING_START", i, body)
             fstrings.append(_FString(quote, "r" in prefix.lower()))
             return body
@@ -404,7 +430,8 @@ class _Lexer:
                     j += 2
                     start = j
                     continue
-                if j > start:
+                if j > start or (mode[0] == "spec" and j + 1 < n and text[j + 1] == "{"):
+                    # tokenize ends the spec's text before a "{{" even when it is empty (audit L5)
                     self.emit("FSTRING_MIDDLE", start, j)
                 if mode[0] == "spec":
                     mode[2] = False

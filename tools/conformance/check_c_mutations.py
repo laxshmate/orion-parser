@@ -30,6 +30,8 @@ CHECKS = {
     "macro": [PY, str(HERE / "check_c_macro_origin.py"), "--jobs", "3", "--no-write", "--show", "3",
               "--corpus", "zlib", "--corpus", "lua", "--corpus", "vscode-triview-samples"],
     "variants": [PY, str(HERE / "check_c_variants.py"), "--corpus", "vscode-triview-samples"],
+    "var_cases": [PY, str(HERE / "check_c_variants.py"), "--cases"],
+    "pp_cases": [PY, str(HERE / "check_c_preprocessor.py"), "--cases", "--no-gnu"],
 }
 
 MUTATIONS = {
@@ -57,6 +59,16 @@ MUTATIONS = {
     "expansion-line-is-spelling": "a node from a macro is placed at its spelling line, not the expansion",
     "drop-inactive-branches": "the all-branch graph loses the nodes of the inactive branches",
     "select-ignores-conditions": "select_config keeps every element whatever the configuration",
+    # re-audit (the verifier's breaks)
+    "pp-recursion-relaxed": "a macro may expand once more inside its own expansion",
+    "pp-no-arg-preexpansion": "macro arguments are substituted without being expanded first",
+    "pp-if-no-unsigned-promotion": "#if arithmetic never promotes to unsigned",
+    "pp-elif-always-evaluated": "an #elif after a taken branch is evaluated (and may be taken too)",
+    "pp-guard-skip-always": "every header is skipped the second time it is included",
+    "pp-line-marker-plus-one": "line markers announce the next line",
+    "recorded-call-line-def": "a node from a macro is seen at the #define line, not the invocation",
+    "from-arg-flipped": "from_arg is negated",
+    "select-ignores-nesting": "select_config enables a nested branch whose outer branch is not taken",
 }
 
 
@@ -241,21 +253,112 @@ def apply(name):
                 data.pop("variant_constraints", None)
             return original(graph, *args, **kwargs)
         variants.select_config = select_config
+    elif name == "pp-recursion-relaxed":
+        from orionparser.languages.c.cpp import preprocessor as pp
+        original = pp._Run.enter_macro
+
+        def enter_macro(self, m, t):
+            r = original(self, m, t)
+            relaxed = self.__dict__.setdefault("_relaxed", set())
+            if r and m.name not in relaxed:
+                relaxed.add(m.name)
+                m.disabled = False
+            return r
+        pp._Run.enter_macro = enter_macro
+    elif name == "pp-no-arg-preexpansion":
+        from orionparser.languages.c.cpp import preprocessor as pp
+
+        def expand_arg(self, a):
+            a.expanded = list(a.first)
+            return a.expanded
+        pp._Run.expand_arg = expand_arg
+    elif name == "pp-if-no-unsigned-promotion":
+        from orionparser.languages.c.cpp import expr
+        original = expr.Evaluator.apply
+        expr.Evaluator.apply = lambda self, o, left, right, tok: original(self, o, (left[0], False),
+                                                                          (right[0], False), tok)
+    elif name == "pp-elif-always-evaluated":
+        from orionparser.languages.c.cpp import preprocessor as pp
+        original = pp._Run.do_elif
+
+        def do_elif(self, b, toks):
+            if b.ifs and b.ifs[-1].skip_elses and not b.ifs[-1].was_skipping:
+                b.ifs[-1].skip_elses = False
+            return original(self, b, toks)
+        pp._Run.do_elif = do_elif
+    elif name == "pp-guard-skip-always":
+        from orionparser.languages.c.cpp import preprocessor as pp
+        original = pp._Run.push_file
+
+        def push_file(self, host, spelled, sysp, parent_ref, include_line, dir_, is_include):
+            seen = self.__dict__.setdefault("_pushed", set())
+            if is_include and host in seen:
+                return None
+            seen.add(host)
+            return original(self, host, spelled, sysp, parent_ref, include_line, dir_, is_include)
+        pp._Run.push_file = push_file
+    elif name == "pp-line-marker-plus-one":
+        from orionparser.languages.c.cpp import output
+        original = output.Printer.print_line
+        output.Printer.print_line = lambda self, name, line, *a, **k: original(self, name, line + 1 if line > 0 else line,
+                                                                               *a, **k)
+    elif name == "recorded-call-line-def":
+        from orionparser.languages.c import recorded
+        original = recorded.Recorded.visible_start
+
+        def visible_start(token):
+            if token.expansion and token.expansion[0].def_line:
+                e = token.expansion[0]
+                return e.call_ref, e.def_line, e.call_col
+            return original(token)
+        recorded.Recorded.visible_start = staticmethod(visible_start)
+    elif name == "from-arg-flipped":
+        def change(g):
+            for _, data in g.nodes(data=True):
+                if data.get("macro_stack"):
+                    data["from_arg"] = not data.get("from_arg")
+        _after_build(change)
+    elif name == "select-ignores-nesting":
+        from orionparser.graph import variants
+        original = variants.select_config
+
+        def select_config(graph, *args, **kwargs):
+            graph = graph.copy()
+            groups = graph.graph["variants"]["groups"]
+            nested = {gk for gk, m in groups.items() if m.get("context")}
+            for _, _, data in list(graph.nodes(data=True)) + list(graph.edges(data=True)):
+                constraints = data.get("variant_constraints") or {}
+                if nested & set(constraints):
+                    data.pop("variant_constraints")        # the nested branch's elements: always there
+            return original(graph, *args, **kwargs)
+        variants.select_config = select_config
     else:
         raise SystemExit(f"unknown mutation {name}")
 
 
 def run(check, mutation):
+    """(exit code, seconds, last line, times the patched code ran or None, the hook failed)."""
+    import tempfile
     env = dict(os.environ, PYTHONUTF8="1")
     env.pop("ORION_MUTATION", None)
+    log = None
     if mutation:
+        handle, log = tempfile.mkstemp(suffix=".mutation.log")
+        os.close(handle)
         env["ORION_MUTATION"] = mutation
+        env["ORION_MUTATION_LOG"] = log
         env["PYTHONPATH"] = os.pathsep.join([str(HERE / "mutation_hook")] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
     started = time.time()
     done = subprocess.run(CHECKS[check], cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, encoding="utf-8", errors="replace")
     tail = [line for line in done.stdout.splitlines() if line.strip()][-1:] or [""]
-    return done.returncode, round(time.time() - started), tail[0][:90]
+    applied, failed = None, False
+    if log is not None:
+        lines = Path(log).read_text(encoding="utf-8").split()
+        os.unlink(log)
+        failed = "UNKNOWN" in lines or "HOOK-ERROR" in lines
+        applied = sum(int(x) for x in lines if x.isdigit())
+    return done.returncode, round(time.time() - started), tail[0][:90], applied, failed
 
 
 def main(argv=None):
@@ -266,32 +369,48 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.list:
         for name, text in MUTATIONS.items():
-            print(f"{name:26} {text}")
+            print(f"{name:28} {text}")
         return 0
     checks = args.check or list(CHECKS)
     mutations = args.mutation or list(MUTATIONS)
     failures = 0
     print("unmutated run:")
     for check in checks:
-        code, seconds, tail = run(check, None)
-        print(f"  {check:8} rc={code} {seconds:>4}s  {tail}", flush=True)
+        code, seconds, tail, _, _ = run(check, None)
+        print(f"  {check:9} rc={code} {seconds:>4}s  {tail}", flush=True)
         failures += code != 0
     rows = []
     for mutation in mutations:
         results = {check: run(check, mutation) for check in checks}
-        detected = [check for check, (code, _, _) in results.items() if code != 0]
-        rows.append((mutation, results, detected))
-        print(f"{mutation}: detected by {', '.join(detected) or 'NOTHING'}", flush=True)
-        failures += not detected
+        # DETECT only when the patch ran in that check (applied > 0) and the check failed; a hook that could
+        # not apply the mutation (unknown name, an error while patching) is an execution error, never DETECT
+        errors = [c for c, r in results.items() if r[4]]
+        detected = [c for c, r in results.items() if r[0] != 0 and not r[4] and (r[3] or 0) > 0]
+        rows.append((mutation, results, detected, errors))
+        state = "ERROR (" + ", ".join(errors) + ")" if errors else (", ".join(detected) or "NOTHING")
+        print(f"{mutation}: detected by {state}", flush=True)
+        failures += not detected or bool(errors)
     print()
-    print(f"{'mutation':26} " + " ".join(f"{c:>8}" for c in checks) + "  detected")
-    for mutation, results, detected in rows:
-        print(f"{mutation:26} " + " ".join(f"{'DETECT' if results[c][0] else '-':>8}" for c in checks)
-              + f"  {'yes' if detected else 'NO'}")
-    print("\n(DETECT: the check exited non-zero with the mutation; -: it passed)")
-    for mutation, results, _ in rows:
+    width = max(len(m) for m in mutations)
+    print(f"{'mutation':{width}} " + " ".join(f"{c:>9}" for c in checks) + "  detected")
+    for mutation, results, detected, errors in rows:
+        cells = []
+        for c in checks:
+            code, _, _, applied, failed = results[c]
+            if failed:
+                cells.append("ERROR")
+            elif not applied:
+                cells.append("n/a")        # the patched code never ran in this check
+            elif code:
+                cells.append(f"DET:{min(applied, 99999)}")
+            else:
+                cells.append(f"-:{min(applied, 99999)}")
+        print(f"{mutation:{width}} " + " ".join(f"{x:>9}" for x in cells) + f"  {'yes' if detected and not errors else 'NO'}")
+    print("\n(DET:n = the check exited non-zero and the patched code ran n times in it; -:n = it ran n times and "
+          "the check passed; n/a = the patch never ran in that check; ERROR = the mutation could not be applied)")
+    for mutation, results, _, _ in rows:
         print(f"  {mutation}: " + "; ".join(f"{c}: {results[c][2]}" for c in checks if results[c][0]))
-    print(f"undetected mutations or failing unmutated checks: {failures}")
+    print(f"undetected mutations, hook errors or failing unmutated checks: {failures}")
     return 1 if failures else 0
 
 

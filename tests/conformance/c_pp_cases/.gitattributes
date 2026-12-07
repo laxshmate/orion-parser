@@ -1,0 +1,2 @@
+# byte-exact inputs (CRLF, NUL, trailing backslash): no end-of-line conversion
+* -text

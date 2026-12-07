@@ -28,7 +28,7 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 import os
 
-from .cpp.tokens import PASTED, VIA_ARG
+from .cpp.tokens import PASTED, SYNTH, VIA_ARG
 
 TEXT_LIMIT = 120
 
@@ -114,7 +114,7 @@ class Recorded:
         ok = bytearray(n)
         where = [None] * n
         for i, t in enumerate(tokens):
-            if t.ref is None or t.ref.sysp > 0 or any(not e.from_arg for e in t.expansion):
+            if t.ref is None or t.ref.sysp > 0 or t.flags & (PASTED | SYNTH) or                     any(not e.from_arg for e in t.expansion):
                 continue
             key = self.key(t.ref)
             code = originals(key)
@@ -162,8 +162,8 @@ class Recorded:
         system = self.is_system(ref)
         chain = first.expansion
         stack = [e.macro for e in chain]
-        # a token made by ## is spelled nowhere: "<scratch space>" (as Clang), with its left operand's place
-        spelled_file = "<scratch space>" if first.flags & PASTED else self.key(first.ref)
+        # a token made by ##, # or a built-in macro (__LINE__ …) is spelled nowhere: "<scratch space>" (as Clang)
+        spelled_file = "<scratch space>" if first.flags & (PASTED | SYNTH) else self.key(first.ref)
         extra = {"spelling_file": spelled_file, "spelling_line": first.line, "spelling_col": first.col,
                  "macro_stack": stack,
                  "macro_calls": [[self.key(e.call_ref), e.call_line, e.call_col] for e in chain],

@@ -36,7 +36,7 @@ def tiny_target(folder):
         int printf(const char *format, ...);
         #endif
         """), encoding="utf-8")
-    profile = {"name": "tiny", "predefined": [["__STDC__", "1"], ["__STDC_HOSTED__", "1"],
+    profile = {"format": 2, "name": "tiny", "predefined": [["__STDC__", "1"], ["__STDC_HOSTED__", "1"],
                                               ["__STDC_VERSION__", "201710L"], ["__x86_64__", "1"]],
                "system_dirs": [{"path": "/usr/include", "sysp": 2}], "sysroot": "sysroot"}
     (folder / "profile.json").write_text(json.dumps(profile), encoding="utf-8")
@@ -105,3 +105,15 @@ def test_real_target_with_python_only(tmp_path):
     env = python_only_env(ORION_C_TARGET=str(folder), ORION_CACHE_DIR=str(tmp_path / "cache"))
     result = run(["graph", source, "--kind", "calltree", "--symbol", "main"], env)
     assert result.returncode == 0, result.stderr
+
+
+def test_minimal_profile_is_announced(tmp_path):
+    plain = tmp_path / "plain.c"
+    plain.write_text("int f(void) { return 0; }" + chr(10), encoding="utf-8")
+    env = python_only_env(ORION_TARGETS_DIR=str(tmp_path / "no-targets"), ORION_CACHE_DIR=str(tmp_path / "cache"))
+    result = run(["analyze", plain, "--all"], env)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.count("no target profile") == 1
+    data = json.loads(result.stdout)
+    info = (data[0] if isinstance(data, list) else data)["preprocessor"]
+    assert info["target"] == "minimal" and "target make" in info["warning"]

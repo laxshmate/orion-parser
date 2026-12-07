@@ -19,7 +19,6 @@ Reads the file with CPython's rules (PEP 263 encoding), parses it with ``ast`` a
   imports  every import alias: line, owner scope key, module, name, asname, level
   classes  per class key: bases, keywords, decorators (``ast.unparse``)
   functions per def key: decorators (``ast.unparse``)
-  features constructs the graph does not model (PEP 695 type parameters / ``type`` statements)
 
 Ownership ("which scope evaluates it"): decorators, default values, annotations,
 base classes and class keywords belong to the enclosing scope; a function / lambda /
@@ -311,7 +310,7 @@ class Collector:
         self.imports = []
         self.classes = []         # (scope record, facts)
         self.functions = []
-        self.features = set()
+        self.names = []           # (ast.Name, innermost scope record)
         self.by_id = {}
         # PEP 695 bounds, defaults and alias values are evaluated lazily in scopes of their own:
         # their calls / counts belong to no module / def / lambda / class
@@ -382,6 +381,8 @@ class Collector:
         if is_scope(node):
             self.enter(node, scope, owner)
             return
+        if isinstance(node, ast.Name):
+            self.names.append((node, scope))
         self.count(node, owner)
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             self.record_import(node, owner)
@@ -400,21 +401,27 @@ class Collector:
             holder = self.type_params(node, scope)
             record = self.new_scope(node, holder)
         else:
+            holder = scope
             record = self.new_scope(node, scope)
+        # annotations, defaults and bases of a generic def / class resolve in its type-parameter scope
+        # (names only: calls and counts stay with the owner)
+        outer_scope = holder
         inner_owner = record if record["kind"] in ("def", "async def", "lambda", "class") else owner
         record["owner"] = owner
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             args = node.args
             for d in node.decorator_list:
                 self.walk(d, scope, owner)
-            outer = list(args.defaults) + [d for d in args.kw_defaults if d is not None]
+            for d in list(args.defaults) + [d for d in args.kw_defaults if d is not None]:
+                self.walk(d, scope, owner)
+            outer = []
             for arg in args.posonlyargs + args.args + args.kwonlyargs + [args.vararg, args.kwarg]:
                 if arg is not None and arg.annotation is not None:
                     outer.append(arg.annotation)
             if node.returns is not None:
                 outer.append(node.returns)
             for expr in outer:
-                self.walk(expr, scope, owner)
+                self.walk(expr, outer_scope, owner)
             for stmt in node.body:
                 self.walk(stmt, record, inner_owner)
             self.functions.append((record, [ast.unparse(d) for d in node.decorator_list]))
@@ -427,9 +434,9 @@ class Collector:
             for d in node.decorator_list:
                 self.walk(d, scope, owner)
             for b in node.bases:
-                self.walk(b, scope, owner)
+                self.walk(b, outer_scope, owner)
             for k in node.keywords:
-                self.walk(k.value, scope, owner)
+                self.walk(k.value, outer_scope, owner)
             for stmt in node.body:
                 self.walk(stmt, record, inner_owner)
             self.classes.append((record, {
@@ -519,6 +526,12 @@ def oracle_for_source(source, filename="<source>"):
     tables = {}
     _PSEUDO.clear()
     pair_tables(tree, table, tables)
+    stack = [table]
+    while stack:
+        current = stack.pop()
+        for child in current.get_children():
+            child._orion_parent = current
+            stack.append(child)
     collector = Collector(tables)
     module = collector.new_scope(tree, None)
     module["owner"] = None
@@ -541,6 +554,109 @@ def oracle_for_source(source, filename="<source>"):
         if own is not None:
             entry["symbols"] = {sym.get_name(): describe_symbol(sym) for sym in own.get_symbols()}
         scopes.append(entry)
+    lines = source.split("\n")
+
+    def char_col(line, byte_col):
+        raw = lines[line - 1].encode("utf-8") if 0 < line <= len(lines) else b""
+        return len(raw[:byte_col].decode("utf-8", errors="replace"))
+    key_of_table = {}
+    for record in ordered:
+        if record["symtable"] is not None and (record["table_owner"] or record["kind"] == "module"):
+            key_of_table.setdefault(id(record["symtable"]), record["key"])
+    module_table = table
+
+    # names a function binds in the module through `global x` (x = ..., def x, import x ...)
+    bound_through_global = set()
+    pending = [module_table]
+    while pending:
+        current = pending.pop()
+        pending.extend(current.get_children())
+        if current is module_table:
+            continue
+        for sym in current.get_symbols():
+            if sym.is_declared_global():
+                bound_through_global.add(sym.get_name())     # `global x`: x is the module's name
+
+    def bound_in_module(name):
+        if name in bound_through_global:
+            return True
+        try:
+            sym = module_table.lookup(name)
+        except KeyError:
+            return False
+        return sym.is_assigned() or sym.is_imported() or sym.is_namespace()
+
+    def resolved_in(node, record):
+        """The key of the scope whose Var binds the name, from CPython's symtable: local → this table;
+        global → the module when it binds the name there, else this table (a builtin / unbound global);
+        free → the enclosing function table that holds it as a cell.  "?" for a name in no table (a
+        postponed annotation under ``from __future__ import annotations``): only the access is compared."""
+        table_ = record["symtable"]
+        name = mangle(record["private"], node.id)
+        try:
+            sym = table_.lookup(name)
+        except (KeyError, AttributeError):
+            return "?"
+        here = key_of_table.get(id(table_), record["key"])
+        if table_.get_type() == "module":
+            return here
+        if sym.is_declared_global():
+            # `global x`: the name is the module's (bound there by this or another function)
+            return key_of_table.get(id(module_table))
+        if sym.is_global():
+            return key_of_table.get(id(module_table)) if bound_in_module(node.id) else here
+        if sym.is_free():
+            parent = table_
+            while parent is not None:
+                parent = getattr(parent, "_orion_parent", None)
+                if parent is None:
+                    break
+                if parent.get_type() == "class":
+                    continue
+                try:
+                    psym = parent.lookup(name)
+                except KeyError:
+                    continue
+                if (psym.is_local() or psym.is_parameter()) and not psym.is_free():
+                    return key_of_table.get(id(parent), here)     # the cell's owner (nonlocal is not)
+            return here
+        return here
+    # the run-time truth: the compiler's instruction for each Name (py_bytecode_names); symtable is not
+    # used here because CPython 3.13's symtable merges inlined comprehensions into a class's table
+    from py_bytecode_names import resolve_names
+    try:
+        by_bytecode = resolve_names(source, filename, bound_in_module)
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
+        reason = f"compile できない: {type(error).__name__}"
+        by_bytecode = lambda node, name, record: (None, reason)      # noqa: E731
+    # why a Name has no instruction: an annotation the compiler does not evaluate, a target that is only
+    # annotated (`x: T`), else code the compiler folded away / found unreachable
+    in_annotation, annotated_only = set(), set()
+    for node in ast.walk(tree):
+        parts = [getattr(node, "annotation", None), getattr(node, "returns", None)]
+        for part in parts:
+            if part is not None:
+                in_annotation.update(id(n) for n in ast.walk(part) if isinstance(n, ast.Name))
+        if isinstance(node, ast.AnnAssign) and node.value is None and isinstance(node.target, ast.Name):
+            annotated_only.add(id(node.target))
+
+    def explain(node, answer):
+        if isinstance(answer, tuple) and answer[1].startswith("バイトコードに命令が無い"):
+            if id(node) in annotated_only:
+                return (None, "注釈だけの名前 (x: T): 代入の命令が無い")
+            if id(node) in in_annotation:
+                return (None, "評価されない注釈 (from __future__ import annotations ほか)")
+            return (None, "命令が無い: 定数で畳まれた・到達しないコード")
+        return answer
+    names = [(node.lineno, char_col(node.lineno, node.col_offset), node.id, type(node.ctx).__name__,
+              explain(node, by_bytecode(node, mangle(record["private"], node.id), record)))
+             for node, record in collector.names]
+    complexity = {}
+    for record in ordered:
+        if record["kind"] in ("def", "async def", "lambda"):
+            c = record["counts"]
+            complexity[record["key"]] = 1 + sum(c[k] for k in ("if", "for", "while", "except", "case", "boolop",
+                                                              "ternary", "assert", "comp_for", "comp_if"))
     ordered_imports = sorted(collector.imports, key=lambda i: (i["line"], i["col"]))
     imports = [{"line": i["line"], "owner": i["owner"]["key"], "kind": i["kind"], "module": i["module"],
                 "name": i["name"], "asname": i["asname"], "level": i["level"]} for i in ordered_imports]
@@ -550,7 +666,8 @@ def oracle_for_source(source, filename="<source>"):
         "imports": imports,
         "classes": {record["key"]: value for record, value in collector.classes},
         "functions": {record["key"]: value for record, value in collector.functions},
-        "features": sorted(collector.features),
+        "names": names,
+        "complexity": complexity,
     }
 
 

@@ -74,8 +74,36 @@ def test_included_definitions_map_to_original_lines(tmp_path):
     assert other.loc(functions(other)["main"]).file == f"{tmp_path.name}/main.c"
 
 
+def _external_cpp():
+    try:
+        return preprocess.select_external_preprocessor().name
+    except PreprocessorNotFound:
+        return None
+
+
+def test_macro_expansion_recorded(tmp_path):
+    """The built-in preprocessor: every node is placed from the records (spec §12.13)."""
+    write(tmp_path / "m.c",
+          "#define LIMIT 10\n#define SQUARE(x) ((x) * (x))\n"
+          "int f(int b)\n{\n    return b + b + LIMIT + SQUARE(b);\n}\n")
+    unit = analyze_c_unit(tmp_path / "m.c")
+    assert unit.provenance == "recorded"
+    expression = functions(unit)["f"]["body"]["items"][0]["expression"]
+    literal = next(nodes(expression, "NumericLiteral"))
+    loc = unit.loc(literal)
+    assert (loc.line, loc.col, loc.from_macro, loc.text) == (5, 20, ["LIMIT"], "10")
+    names = [unit.loc(n) for n in nodes(expression, "Identifier")]
+    # `b + b` at 12 and 16; both copies of SQUARE's argument are seen at SQUARE (28)
+    assert sorted((n.col, n.from_macro) for n in names) == [(12, []), (16, []), (28, ["SQUARE"]), (28, ["SQUARE"])]
+
+
 @needs_cpp
-def test_macro_expansion_and_repeated_spellings(tmp_path):
+def test_macro_expansion_and_repeated_spellings(tmp_path, monkeypatch):
+    """The external preprocessors: inferred places (spec §4)."""
+    name = _external_cpp()
+    if name is None:
+        pytest.skip("no external C preprocessor")
+    monkeypatch.setenv("ORION_CPP", name)
     write(tmp_path / "m.c",
           "#define LIMIT 10\n#define SQUARE(x) ((x) * (x))\n"
           "int f(int b)\n{\n    return b + b + LIMIT + SQUARE(b);\n}\n")
