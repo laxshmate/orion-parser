@@ -36,8 +36,8 @@ def run_pipeline(source: str) -> tuple[str, list[str], list[Comment]]:
     # Extract comments after all other preprocessing
     source, comments = extract_comments(source)
     if comments:
-        all_logs = all_logs + [
+        all_logs.extend([
             f"[Preprocessing: ExtractComments] Extracted {len(comments)} comment(s)"
-        ]
+        ])
 
     return source, all_logs, comments

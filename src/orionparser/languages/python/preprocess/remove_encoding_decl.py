@@ -16,10 +16,10 @@ def remove_encoding_declaration(source: str) -> tuple[str, list[str]]:
 
     for i in range(min(2, len(lines))):
         if _ENCODING_RE.match(lines[i]):
-            logs = logs + [
+            logs.extend([
                 f"[Preprocessing: RemoveEncodingDecl] "
                 f"Line {i + 1}: Removed encoding declaration"
-            ]
+            ])
             lines[i] = ""
             changed = True
 

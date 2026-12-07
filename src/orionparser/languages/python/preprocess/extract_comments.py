@@ -41,7 +41,7 @@ def extract_comments(source: str) -> tuple[str, list[Comment]]:
             close_idx = line.find(in_triple_quote)
             if close_idx >= 0:
                 in_triple_quote = None
-            cleaned = cleaned + [line]
+            cleaned.extend([line])
             continue
 
         # Scan character by character to find comment outside strings
@@ -60,28 +60,28 @@ def extract_comments(source: str) -> tuple[str, list[Comment]]:
                     close_idx = line.find(triple, i + 3)
                     if close_idx >= 0:
                         # Entire triple-quoted string on one line
-                        result_chars = result_chars + list(line[i:close_idx + 3])
+                        result_chars.extend(line[i:close_idx + 3])
                         i = close_idx + 3
                         continue
                     else:
                         # Opens a multi-line triple-quoted string
                         in_triple_quote = triple
-                        result_chars = result_chars + list(line[i:])
+                        result_chars.extend(line[i:])
                         i = len(line)
                         continue
 
             # String literal handling
             if in_string is None and c in ('"', "'"):
                 in_string = c
-                result_chars = result_chars + [c]
+                result_chars.extend([c])
                 i += 1
                 continue
 
             if in_string is not None:
-                result_chars = result_chars + [c]
+                result_chars.extend([c])
                 if c == "\\" and i + 1 < len(line):
                     # Escape sequence — consume next char too
-                    result_chars = result_chars + [line[i + 1]]
+                    result_chars.extend([line[i + 1]])
                     i += 2
                     continue
                 if c == in_string:
@@ -95,23 +95,23 @@ def extract_comments(source: str) -> tuple[str, list[Comment]]:
                 code_before = line[:i].rstrip()
                 is_inline = len(code_before) > 0
 
-                comments = comments + [
+                comments.extend([
                     Comment(
                         line=line_no,
                         col=i,
                         text=comment_text,
                         is_inline=is_inline,
                     )
-                ]
+                ])
 
                 # Strip the comment from the line
                 stripped = line[:i].rstrip()
                 result_chars = list(stripped)
                 break
 
-            result_chars = result_chars + [c]
+            result_chars.extend([c])
             i += 1
 
-        cleaned = cleaned + ["".join(result_chars)]
+        cleaned.extend(["".join(result_chars)])
 
     return "\n".join(cleaned), comments

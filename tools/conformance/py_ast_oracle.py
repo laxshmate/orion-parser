@@ -72,7 +72,51 @@ def describe_symbol(sym):
     return scope + ":" + "+".join(names)
 
 
+class Pseudo:
+    """A PEP 695 scope that is not an ast node of its own: the type parameters of a def / class /
+    type alias, the lazily evaluated bound or default of one type parameter, the value of a type alias."""
+
+    def __init__(self, kind, name, lineno, col, node, owner=None):
+        self.kind = kind          # "type params" / "type variable" / "type alias"
+        self.name = name
+        self.lineno = lineno
+        self.col_offset = col
+        self.node = node          # def / class / TypeAlias for "type params" and "type alias", the expression
+        self.owner = owner        # for "type variable" the TypeVar / ParamSpec / TypeVarTuple
+
+
+_PSEUDO = {}
+
+
+def pseudo(kind, node, extra=None):
+    key = (kind, id(node), extra)
+    found = _PSEUDO.get(key)
+    if found is None:
+        if kind == "type params":
+            found = Pseudo(kind, node.name.id if isinstance(node, ast.TypeAlias) else node.name, node.lineno,
+                           node.col_offset, node)
+        elif kind == "type alias":
+            found = Pseudo(kind, node.name.id, node.lineno, node.col_offset, node)
+        else:   # type variable: extra = the type parameter, node = its bound / default expression
+            found = Pseudo(kind, extra.name, node.lineno, node.col_offset, node, extra)
+        _PSEUDO[key] = found
+    return found
+
+
+def type_variable_scopes(params):
+    out = []
+    for param in params:
+        bound = getattr(param, "bound", None)
+        if bound is not None:
+            out.append(pseudo("type variable", bound, param))
+        if param.default_value is not None:
+            out.append(pseudo("type variable", param.default_value, param))
+    return out
+
+
 def scope_kind(node):
+    if isinstance(node, Pseudo):
+        return node.kind
     if isinstance(node, ast.Module):
         return "module"
     if isinstance(node, ast.AsyncFunctionDef):
@@ -87,6 +131,10 @@ def scope_kind(node):
 
 
 def scope_name(node):
+    if isinstance(node, Pseudo):
+        if node.kind == "type params":
+            return f"<generic parameters of {node.name}>"
+        return node.name
     if isinstance(node, ast.Module):
         return "<module>"
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -96,90 +144,132 @@ def scope_name(node):
     return "<" + COMP_KIND[type(node)] + ">"
 
 
+def annotations(node):
+    args = node.args
+    out = []
+    for arg in args.posonlyargs + args.args:
+        if arg.annotation is not None:
+            out.append(arg.annotation)
+    if args.vararg is not None and args.vararg.annotation is not None:
+        out.append(args.vararg.annotation)
+    if args.kwarg is not None and args.kwarg.annotation is not None:
+        out.append(args.kwarg.annotation)
+    for arg in args.kwonlyargs:
+        if arg.annotation is not None:
+            out.append(arg.annotation)
+    if node.returns is not None:
+        out.append(node.returns)
+    return out
+
+
 # -- symtable's visiting order (Python/symtable.c), used to pair ast scopes with tables ------------
-def symtable_order(node):
-    """(child, enters_block) in the order symtable.c visits them; block bodies are marked."""
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        args = node.args
-        out = [(d, False) for d in args.defaults]
-        out += [(d, False) for d in args.kw_defaults if d is not None]
-        out += [(d, False) for d in node.decorator_list]
-        for arg in args.posonlyargs + args.args:
-            if arg.annotation is not None:
-                out.append((arg.annotation, False))
-        if args.vararg is not None and args.vararg.annotation is not None:
-            out.append((args.vararg.annotation, False))
-        if args.kwarg is not None and args.kwarg.annotation is not None:
-            out.append((args.kwarg.annotation, False))
-        for arg in args.kwonlyargs:
-            if arg.annotation is not None:
-                out.append((arg.annotation, False))
-        if node.returns is not None:
-            out.append((node.returns, False))
-        out += [(s, True) for s in node.body]
-        return out
-    if isinstance(node, ast.Lambda):
-        args = node.args
-        out = [(d, False) for d in args.defaults]
-        out += [(d, False) for d in args.kw_defaults if d is not None]
-        return out + [(node.body, True)]
-    if isinstance(node, ast.ClassDef):
-        out = [(b, False) for b in node.bases]
-        out += [(k.value, False) for k in node.keywords]
-        out += [(d, False) for d in node.decorator_list]
-        return out + [(s, True) for s in node.body]
-    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
-        gens = node.generators
-        out = [(gens[0].iter, False)]
-        inner = [gens[0].target] + list(gens[0].ifs)
-        for gen in gens[1:]:
-            inner += [gen.target, gen.iter] + list(gen.ifs)
-        if isinstance(node, ast.DictComp):
-            inner += [node.value, node.key]
-        else:
-            inner.append(node.elt)
-        return out + [(x, True) for x in inner]
-    return [(child, False) for child in ast.iter_child_nodes(node)]
-
-
 def is_scope(node):
     return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef, ast.ListComp,
-                             ast.SetComp, ast.DictComp, ast.GeneratorExp))
+                             ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.TypeAlias))
+
+
+def comp_parts(node):
+    gens = node.generators
+    inner = [gens[0].target] + list(gens[0].ifs)
+    for gen in gens[1:]:
+        inner += [gen.target, gen.iter] + list(gen.ifs)
+    if isinstance(node, ast.DictComp):
+        inner += [node.value, node.key]
+    else:
+        inner.append(node.elt)
+    return gens[0].iter, inner
+
+
+def inner_parts(node):
+    """[(item, is_scope_itself)] visited inside ``node``'s own table, in symtable.c's order."""
+    if isinstance(node, Pseudo):
+        if node.kind == "type variable":
+            return [(node.node, False)]
+        if node.kind == "type alias":
+            return [(node.node.value, False)]
+        owner = node.node        # type params
+        out = [(tv, True) for tv in type_variable_scopes(owner.type_params)]
+        if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out += [(a, False) for a in annotations(owner)]
+            out.append((owner, True))
+        elif isinstance(owner, ast.ClassDef):
+            out += [(b, False) for b in owner.bases] + [(k.value, False) for k in owner.keywords]
+            out.append((owner, True))
+        else:
+            out.append((pseudo("type alias", owner), True))
+        return out
+    if isinstance(node, ast.Module):
+        return [(s, False) for s in node.body]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [(s, False) for s in node.body]
+    if isinstance(node, ast.Lambda):
+        return [(node.body, False)]
+    return [(x, False) for x in comp_parts(node)[1]]
 
 
 def table_children(node):
     """Scopes whose symbol tables are direct children of ``node``'s table, in symtable order.
 
     List / set / dict comprehensions are inlined (PEP 709): they have no table and
-    their own child scopes take their place.
+    their own child scopes take their place.  A generic def / class / type alias is
+    represented by its type-parameter scope (PEP 695).
     """
     found = []
 
     def visit(child):
-        if is_scope(child):
-            if isinstance(child, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
-                # the first iterable is visited in the enclosing scope before the block is entered
-                order = symtable_order(child)
-                visit(order[0][0])
-                if isinstance(child, ast.GeneratorExp):
-                    found.append(child)
-                else:   # inlined: its own child scopes take its place
-                    for grandchild, _ in order[1:]:
-                        visit(grandchild)
-            else:
-                # decorators, defaults, annotations, bases: visited in the enclosing table first
-                for grandchild, inner in symtable_order(child):
-                    if not inner:
-                        visit(grandchild)
-                found.append(child)
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = child.args
+            for item in list(args.defaults) + [d for d in args.kw_defaults if d is not None] + \
+                    list(child.decorator_list):
+                visit(item)
+            if child.type_params:
+                found.append(pseudo("type params", child))
+                return
+            for item in annotations(child):
+                visit(item)
+            found.append(child)
             return
-        for grandchild, _ in symtable_order(child):
+        if isinstance(child, ast.ClassDef):
+            for item in child.decorator_list:
+                visit(item)
+            if child.type_params:
+                found.append(pseudo("type params", child))
+                return
+            for item in list(child.bases) + [k.value for k in child.keywords]:
+                visit(item)
+            found.append(child)
+            return
+        if isinstance(child, ast.TypeAlias):
+            found.append(pseudo("type params", child) if child.type_params else pseudo("type alias", child))
+            return
+        if isinstance(child, ast.Lambda):
+            for item in list(child.args.defaults) + [d for d in child.args.kw_defaults if d is not None]:
+                visit(item)
+            found.append(child)
+            return
+        if isinstance(child, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            first, inner = comp_parts(child)
+            visit(first)        # the first iterable is visited in the enclosing scope
+            if isinstance(child, ast.GeneratorExp):
+                found.append(child)
+            else:               # inlined: its own child scopes take its place
+                for item in inner:
+                    visit(item)
+            return
+        for grandchild in ast.iter_child_nodes(child):
             visit(grandchild)
 
-    for child, inner in symtable_order(node):
-        if inner or isinstance(node, ast.Module):
-            visit(child)
+    for item, direct in inner_parts(node):
+        if direct:
+            found.append(item)
+        else:
+            visit(item)
     return found
+
+
+TABLE_TYPE = {"def": "function", "async def": "function", "lambda": "function", "genexpr": "function",
+              "class": "class", "type params": "type parameters", "type variable": "type variable",
+              "type alias": "type alias"}
 
 
 def pair_tables(node, table, out):
@@ -191,10 +281,13 @@ def pair_tables(node, table, out):
         raise AssertionError(f"symtable children differ under {table.get_name()}:{table.get_lineno()}: "
                              f"{len(children)} ast scopes, {len(tables)} tables")
     for child, sub in zip(children, tables):
-        expected = {"def": "function", "async def": "function", "lambda": "function", "genexpr": "function",
-                    "class": "class"}[scope_kind(child)]
-        name = scope_name(child)
-        want = {"<lambda>": "lambda", "<genexpr>": "genexpr"}.get(name, name)
+        kind = scope_kind(child)
+        expected = TABLE_TYPE[kind]
+        if isinstance(child, Pseudo):
+            want = child.name
+        else:
+            name = scope_name(child)
+            want = {"<lambda>": "lambda", "<genexpr>": "genexpr"}.get(name, name)
         if sub.get_type() != expected or sub.get_name() != want or sub.get_lineno() != child.lineno:
             raise AssertionError(f"symtable pairing: {sub.get_type()} {sub.get_name()}:{sub.get_lineno()} vs "
                                  f"{expected} {want}:{child.lineno}")
@@ -220,6 +313,9 @@ class Collector:
         self.functions = []
         self.features = set()
         self.by_id = {}
+        # PEP 695 bounds, defaults and alias values are evaluated lazily in scopes of their own:
+        # their calls / counts belong to no module / def / lambda / class
+        self.sink = {"calls": [], "counts": dict.fromkeys(COUNT_KEYS, 0)}
 
     # A scope record: qualname, the "locals" prefix its children use, private name for mangling.
     def new_scope(self, node, parent):
@@ -231,31 +327,40 @@ class Collector:
             private = None
         else:
             force_global = False
+            qparent = parent
+            while qparent.get("transparent"):        # a type-parameter scope (compile.c skips it)
+                qparent = qparent["parent"]
             if kind in ("def", "async def", "class"):
-                table = parent["symtable"]
+                table = qparent["symtable"]
                 if table is not None:
                     try:
-                        sym = table.lookup(mangle(parent["private"], name))
+                        sym = table.lookup(mangle(qparent["private"], name))
                         force_global = sym._Symbol__scope == symtable.GLOBAL_EXPLICIT
                     except KeyError:
                         force_global = False
-            base = None if force_global else parent["child_base"]
+            base = None if force_global else qparent["child_base"]
             qualname = name if base is None else base + "." + name
+            if kind == "type variable":
+                qualname = parent["qualname"] + "." + name
             private = parent["private"]
-            if kind in ("def", "async def", "lambda"):
+            if kind in ("def", "async def", "lambda", "type alias", "type variable"):
                 child_base = qualname + ".<locals>"
             elif kind == "genexpr":
                 child_base = qualname
             elif kind == "class":
                 child_base = qualname
                 private = node.name
+            elif kind == "type params":
+                child_base = qparent["child_base"]
+                if isinstance(node.node, ast.ClassDef):
+                    private = node.node.name
             else:   # inlined comprehension: no code object, children see the enclosing scope
                 child_base = parent["child_base"]
         record = {"node": node, "kind": kind, "qualname": qualname, "child_base": child_base,
                   "private": private, "line": getattr(node, "lineno", 0),
                   "col": getattr(node, "col_offset", -1), "calls": [], "counts": dict.fromkeys(COUNT_KEYS, 0),
                   "table_owner": id(node) in self.tables, "symtable": self.tables.get(id(node)),
-                  "owner": None}
+                  "owner": None, "parent": parent, "transparent": kind == "type params"}
         if record["symtable"] is None and parent is not None:
             record["symtable"] = parent["symtable"]
         self.scopes.append(record)
@@ -264,21 +369,38 @@ class Collector:
 
     def walk(self, node, scope, owner):
         """``scope``: innermost scope record (qualnames); ``owner``: who evaluates (calls / counts)."""
+        if isinstance(node, ast.TypeAlias):
+            # PEP 695: the value (and the bounds) are evaluated lazily in scopes of their own: they are
+            # not counted for the statement's scope
+            holder = scope
+            if node.type_params:
+                holder = self.type_params(node, scope)
+            record = self.new_scope(pseudo("type alias", node), holder)
+            record["owner"] = owner
+            self.walk(node.value, record, self.sink)
+            return
         if is_scope(node):
             self.enter(node, scope, owner)
             return
         self.count(node, owner)
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             self.record_import(node, owner)
-        if isinstance(node, ast.TypeAlias):
-            self.features.add("PEP 695 type 文")
         for child in ast.iter_child_nodes(node):
             self.walk(child, scope, owner)
 
+    def type_params(self, node, scope):
+        record = self.new_scope(pseudo("type params", node), scope)
+        for tv in type_variable_scopes(node.type_params):
+            variable = self.new_scope(tv, record)
+            self.walk(tv.node, variable, self.sink)
+        return record
+
     def enter(self, node, scope, owner):
-        record = self.new_scope(node, scope)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.type_params:
-            self.features.add("PEP 695 型引数")
+            holder = self.type_params(node, scope)
+            record = self.new_scope(node, holder)
+        else:
+            record = self.new_scope(node, scope)
         inner_owner = record if record["kind"] in ("def", "async def", "lambda", "class") else owner
         record["owner"] = owner
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -382,11 +504,11 @@ class Collector:
     def record_import(self, node, owner):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                self.imports.append({"line": node.lineno, "owner": owner, "kind": "import", "module": alias.name,
-                                     "name": None, "asname": alias.asname, "level": 0})
+                self.imports.append({"line": node.lineno, "col": node.col_offset, "owner": owner, "kind": "import",
+                                     "module": alias.name, "name": None, "asname": alias.asname, "level": 0})
         else:
             for alias in node.names:
-                self.imports.append({"line": node.lineno, "owner": owner, "kind": "from",
+                self.imports.append({"line": node.lineno, "col": node.col_offset, "owner": owner, "kind": "from",
                                      "module": node.module or "", "name": alias.name, "asname": alias.asname,
                                      "level": node.level})
 
@@ -395,11 +517,8 @@ def oracle_for_source(source, filename="<source>"):
     tree = ast.parse(source, filename=filename)
     table = symtable.symtable(source, filename, "exec")
     tables = {}
-    pep695 = any(isinstance(node, ast.TypeAlias) or (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
-                                                                       ast.ClassDef)) and node.type_params)
-                 for node in ast.walk(tree))
-    if not pep695:   # PEP 695 annotation scopes have tables of their own (not modelled; file is out of scope)
-        pair_tables(tree, table, tables)
+    _PSEUDO.clear()
+    pair_tables(tree, table, tables)
     collector = Collector(tables)
     module = collector.new_scope(tree, None)
     module["owner"] = None
@@ -422,8 +541,9 @@ def oracle_for_source(source, filename="<source>"):
         if own is not None:
             entry["symbols"] = {sym.get_name(): describe_symbol(sym) for sym in own.get_symbols()}
         scopes.append(entry)
+    ordered_imports = sorted(collector.imports, key=lambda i: (i["line"], i["col"]))
     imports = [{"line": i["line"], "owner": i["owner"]["key"], "kind": i["kind"], "module": i["module"],
-                "name": i["name"], "asname": i["asname"], "level": i["level"]} for i in collector.imports]
+                "name": i["name"], "asname": i["asname"], "level": i["level"]} for i in ordered_imports]
     return {
         "python": sys.version.split()[0],
         "scopes": scopes,

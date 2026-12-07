@@ -27,23 +27,23 @@ def merge_backslash_lines(source: str) -> tuple[str, list[str]]:
         else:
             if merge_start is not None:
                 buffer = buffer + line
-                merged = merged + [buffer]
-                logs = logs + [
+                merged.extend([buffer])
+                logs.extend([
                     f"[Preprocessing: MergeBackslashLines] "
                     f"Lines {merge_start}-{line_no}: Merged continuation"
-                ]
+                ])
                 buffer = ""
                 merge_start = None
             else:
-                merged = merged + [line]
+                merged.extend([line])
 
     # Unterminated continuation at EOF
     if merge_start is not None:
-        merged = merged + [buffer]
-        logs = logs + [
+        merged.extend([buffer])
+        logs.extend([
             f"[Preprocessing: MergeBackslashLines] "
             f"Line {merge_start}: Unterminated continuation at EOF"
-        ]
+        ])
 
     return "\n".join(merged) + "\n" if merged else "", logs
 
@@ -51,7 +51,7 @@ def merge_backslash_lines(source: str) -> tuple[str, list[str]]:
 def comment_start(line: str, in_triple: str | None) -> tuple[int | None, str | None]:
     """Column of a ``#`` comment on ``line`` (outside strings), and the open triple quote after it.
 
-    A backslash at the end of a comment (``# ^\``) is not a line continuation.
+    A backslash at the end of a comment is not a line continuation.
     """
     i = 0
     n = len(line)

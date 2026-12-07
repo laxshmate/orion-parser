@@ -150,36 +150,18 @@ CPython の規則どおりに解く。モジュール・クラス本体・関数
 
 ### 12.1 位置(位置表)
 
-- `languages/python/positions.py` の `parse_with_positions(source)` が、既存の `parse_source(run_pipeline(source)[0])` と
-  **同じ構文木**(`json.dumps` で一致、テストで固定)と、木の外の位置表 `positions[id(dict)] = (start, end)` を返す。
-  専用のパーサ実体の生成規則の動作を包んで還元ごとに記録する(共有の singleton は触らない)。字句は `PythonLexer` の
-  後処理をそのまま使い、トークンの値に位置を持たせた `str` の派生で運ぶ(パーサの動作に渡す値は素の `str`)。
-- 前処理(BOM・改行・エンコーディング行・`\` 継続行の連結・コメント除去)を位置つきで再生し、前処理後の各文字を元の
-  文字に対応づける。再生結果は `run_pipeline` と一致を確かめ、違えば `PositionMapError`(黙って誤った位置を出さない)。
-  `\` 継続行や `str.splitlines` が区切る `\x0c` などがあっても、行は CPython と同じ(`\n`・`\r\n`・`\r` だけで数える)。
-- `line` は 1 始まり。`col` は **1 始まりの文字数**(CPython の `col_offset` は 0 始まりの UTF-8 バイト数。ASCII なら
-  `col = col_offset + 1`)。`end_line` / `end_col` は最後の文字の位置(`end_col` は CPython の `end_col_offset` と同じ値)。
-- 生成規則の中で作られて自分の還元を持たない辞書(`*x`、内包表記の `for` 節、`elif` の `If`、連鎖代入の内側の
-  `Assign` など)は、生成規則の先頭トークンまたは子の位置の和で置く。それでも位置の無い辞書は親の位置を使い、
-  `graph.graph["fallbacks"]` に数える。
-- 予約語の位置: `def`/`async def`/`class` は CPython と同じくキーワードの位置(デコレータの行ではない)。
-  呼び出しの唯一の引数の生成式 `f(x for x in y)` は CPython と同じく `(` の位置。
-- f-string の置換フィールド(`{式!r:書式}` の式と、書式の中の入れ子のフィールド)は式として解析し、位置を元の
-  文字列の中に置く(`Ope(type=FString)` の子)。解析できない式は `parse_errors` に入れる(黙って捨てない)。
+- `languages/python/positions.py` の `parse_with_positions(source)` は `parser.parse_detailed(source)` の結果を包み、
+  `parse_source(source)` と**同じ構文木**と、木の外の位置表 `positions[id(dict)] = (start, end)`、f-string の文字列部分と
+  書式指定の範囲 `extra[(id(持ち主), 欄, 番号)]` を返す(§13.4)。位置は字句解析器(`tokenizer.py`)が元のテキストから
+  直接出す(コメント・`\` 継続行・BOM・`\r\n`/`\r` を自分で読む)ので、前処理の再生は不要になった。
+- `line` は 1 始まり。`col` は **1 始まりの文字数**(CPython の `col_offset` は 0 始まりの UTF-8 バイト数)。
+  `end_line` / `end_col` は最後の文字の位置。範囲の取り方は CPython と同じ(全ノードで突き合わせ、§13.5)。
+- 位置の無い辞書は親の位置を使い、`graph.graph["fallbacks"]` に数える(全コーパスで 0)。
 
-### 12.2 パーサの最小限の修正(コーパスで見つかった誤り)
+### 12.2 パーサ(§13 で作り直し)
 
-既存の `parse` の出力は、下記の誤りが起きていた入力でだけ変わる(既存のテスト 210 件は修正後も合格)。生成規則 296 → 299、状態 586 → 591、
-LALR の競合は修正前と同数(shift/reduce 207、reduce/reduce 59)。`tests/graph_py/test_python_parser_fixes.py` で固定。
-
-| 誤り | 修正 |
-|---|---|
-| `[x for a in b if c for d in e]` の 2 つ目の `for` 節が消える。`if (y := …)` の `NamedExpr` を `for` 節と取り違える | `r_expressions.py` の `comp_for` / `comp_if`: 条件と後続の節を `"type"` の有無で分ける |
-| 行頭の `(match …)`・`case["k"] = v`・`match[0] = v` をソフトキーワードにする | `lexer.py`: かっこの後は行頭でない。`match`/`case` は行末までにかっこの外の `:` があるときだけ |
-| `with (root / name).open() as f:` の `(`…`)` を「かっこつき with」として外し、`root / name.open()` と読む | `lexer.py`: 対応する `)` の直後が `:` のときだけ外す |
-| `a = b = c = 1`(3 つ以上の対象の連鎖代入)が構文エラー | `r_statements.py`: 対象 3 個・4 個の連鎖を足す(入れ子の `Assign`、2 個のときと同じ形。5 個以上は未対応) |
-| `yield a, b` が構文エラー | `r_statements.py`: `simple_stmt : YIELD rhs_tuple` |
-| コメントの末尾の `\`(`# ^\`)を継続行とみなし、次の行をコメントに飲み込む(`curses/ascii.py` の `GS = …` が消える) | `preprocess/merge_backslash_lines.py`: 文字列の外の `#` から後ろの `\` では連結しない |
+第 1 段階で加えた個別の修正(内包表記の節・ソフトキーワード・かっこつき with・連鎖代入・`yield a, b`・
+コメント末尾の `\`)は、§13 の作り直しで不要になった(作り直した文法と字句解析器が CPython と同じに扱う)。
 
 ### 12.3 ノードの細部
 
@@ -191,8 +173,15 @@ LALR の競合は修正前と同数(shift/reduce 207、reduce/reduce 59)。`test
 - `match` のパターンは `Ope(type=Pattern, name=class/sequence/mapping/as/|/*/**/value/_)`。クラスパターン
   `Point(x=0)` は `Call` にしない(CPython の `MatchClass`)。捕獲名は `Use(access=write)`。
 - `True`/`False`/`None`/`...` は `Num`(`raw` に綴り)。`Call` は `callee_name` に加えて `callee`(式なら `<expr>`)を持つ。
-- スコープの節点(`File`・`Func`・`Type`・`Ope(Comprehension)`)は `scope_key` = `qualname#n`(同じ qualname の
-  スコープを位置順に 1, 2, …)。
+- スコープの節点(`File`・`Func`・`Type`・`Ope(Comprehension)`・PEP 695 の `Block(scope_kind=…)`)は
+  `scope_key` = `qualname#n`(同じ qualname のスコープを位置順に 1, 2, …)。
+- PEP 695: def / class / `type` 文の型引数のスコープは `Block(scope_kind="type params",
+  qualname="…<generic parameters of 名前>")`(持ち主から `ast(role=type_params)`)、型引数の上限・既定値は
+  `Block(scope_kind="type variable", qualname="<generic parameters of 名前>.T", type_param, which=bound/default)`、
+  `type` 文の値は `Block(scope_kind="type alias")`。symtable と同じく、ジェネリックな def の注釈とジェネリックな class の
+  基底は型引数のスコープで名前を解決する。型引数のスコープは qualname の上では透過(`C.m`、compile.c と同じ)。
+- 位置専用引数は `Var(param_kind="posonly")`。`with` は入口 `With(part=entry)` と出口 `With(part=exit)`
+  (`ast(role=exit)`、`__exit__` の位置 = 文の終わり)。
 
 ### 12.4 Var = CPython の symtable の項目
 
@@ -233,11 +222,14 @@ compile.c の `compiler_set_qualname` と同じ: 関数の子は `外.<locals>.�
 
 ### 12.7 cfg の細部
 
-- `try` 本体の各文から最初の `except` 節へ `except`。`except` 節どうしは `false` でつなぎ、最後の型つき節は外側へ
-  `raise`。`finally` を持つ `try` の中の `return`/`break`/`continue`/`raise` は `finally` へ入り、`finally` の終わりから
-  本来の行き先へ出る(`finally` の本体は 1 つで、出口ごとに複製しない)。
-- `with` は `With` 節点から本体へ `flow`(出口の節点は作らない)。`match` は対象から各 `case` へ `case`、
-  無条件に当たる `case`(捕獲・`_`、ガード無し)が無ければ対象から後続へ `false`。
+- `try` 本体の各文から最初の `except` 節へ `except`。`except` 節どうしは `false` でつなぎ、最後の型つき節は外側へ `raise`。
+- `finally` と `with` は「枠」: 中の `return` / `break` / `continue` / 例外は記録し、枠を閉じるときにそこを通して出す。
+  - `finally` の本体は、通常の経路に 1 回、**それを横切る出口の種類ごとにもう 1 回**、文の節点の cfg 専用の写し
+    (`copy_of` = 元の節点の ID、`copy_reason` = return / break / continue / raise、ast 辺なし、`scope_key` なし)として
+    敷く。写しの `finally` の終わりからは、その種類の本来の行き先(関数の出口・ループの後・ループの頭・外側の例外の行き先)
+    へ出る。dfg では写しは元の節点の定義・使用を持つ。
+  - `with` は出口の節点 `With(part=exit)` 1 つを、本体の正常終了と全種類の出口が通る(`__exit__` は 1 つの呼び出し)。
+- `match` は対象から各 `case` へ `case`、無条件に当たる `case`(捕獲・`_`、ガード無し)が無ければ対象から後続へ `false`。
 - `Func` の `complexity` = 1 + 本体の `if`・`elif`・`for`・`while`・`except`・`case`・`and`/`or`・条件式・内包表記の
   `for`/`if`・`assert` の数。
 
@@ -253,31 +245,119 @@ compile.c の `compiler_set_qualname` と同じ: 関数の子は `外.<locals>.�
   module/def/lambda/class の分(CPython の評価の場所)。
 - 文の数: `if`(`elif` を含む)/`for`/`while`/`try`/`except`/`with`/`match`/`case`/`return`/`raise`/`yield`/
   `yield from`/`await`/`assert`/`break`/`continue`/条件式/`and`・`or` の演算子の数/内包表記/その `for` 節/`if` 節。
-- 名前の分類: symtable の表(モジュール・クラス・関数・lambda・生成式)ごとに、名前 → `binding:flags`。
+- 名前の分類: symtable の表(モジュール・クラス・関数・lambda・生成式・PEP 695 の型引数 / 型変数 / 型別名)ごとに、
+  名前 → `binding:flags`。PEP 695 の上限・既定値・型別名の値は遅延評価される別スコープなので、呼び出しの列と文の数に
+  入れない(どの module/def/lambda/class の分でもない)。
 - 基底・キーワード・デコレータ: グラフは書かれたままの綴りを持ち、比べるときだけ両側を `ast.unparse` で正規化する。
-- 対象外: CPython が拒否するファイル、PEP 695(型引数・`type` 文。字句段で型引数を捨てるため)、
-  自作パーサが解析できないファイル(構文で分類して 1 件ずつ出す)。
+- 対象外: CPython が拒否するファイルだけ。自作パーサが解析できないファイルがあれば構文で分類して 1 件ずつ出す
+  (現在 0 件)。
 
-### 12.10 未対応(数値は §12.11)
+### 12.10 未対応
 
-- PEP 695 の型引数スコープ(字句段で `[T]` を捨てている)。
-- PEP 701 の f-string(入れ子の同じ引用符など。字句の正規表現が対応しない)。
-- 位置専用引数の `/`(字句段で捨てるので `param_kind=posonly` は出ない)。
-- かっこつきの注釈つき代入 `(x): int = 1`(パーサがかっこを残さないので CPython の `simple=0` を区別できない)。
-- `with` の出口節点、例外ごとの `finally` の複製。
+- かっこつきの注釈つき代入 `(x): int = 1` の `simple=0` は区別する(`_paren`)。未対応として残るものは無い
+  (旧 12.10 の PEP 695・PEP 701・位置専用引数・with の出口・finally の写しはすべて実装した)。
+- `from __future__ import annotations` のある 3.14 以降の注釈スコープ(PEP 649)は対象外(3.13 の symtable に合わせる)。
 
-### 12.11 実測(2026-12-07、Python 3.13.1、`check_py_graph.py --jobs 3`)
+### 12.11 実測
 
-| コーパス | ファイル | 一致 | 不一致 | スコープ | 対象外 | 自作パーサが失敗 |
-|---|---|---|---|---|---|---|
-| repo(src/ tests/ tools/、real_world_repos を除く) | 353 | 352 | 0 | 8,059 | 0 | 1 |
-| fixtures(tests/fixtures/real_world_repos/files) | 164 | 141 | 0 | 11,781 | 2(CPython が拒否) | 21 |
-| parser_sample(OrionParser/parser_sample/python) | 1,458 | 1,420 | 0 | 7,786 | 21(PEP 695) | 17 |
-| stdlib(Lib/、site-packages を除く) | 1,735 | 1,545 | 0 | 55,214 | 10(CPython が拒否 4、PEP 695 5、type 文 1) | 180 |
+§13.6 を参照(第 1 段階の値は git の履歴にある)。
 
-全コーパスで 458 秒(3 並列)。最大のグラフは `test/datetimetester.py` の 39,746 ノード・65,021 辺(1 本で約 43 秒、
-tracemalloc の最大 129 MiB)。時間の大半は既存の字句解析の後処理(`result = result + [tok]` の二乗時間)。
-位置の無い辞書(親の位置で置いたノード): stdlib 331、fixtures 45、parser_sample 21、repo 1(空の `x[:]` の `Slice` など)。
-自作パーサの失敗の内訳は `check_py_graph.py` が構文ごとに出す(stdlib: `del a, b` 63、セミコロン 38、
-5 つ以上の連鎖代入 12、式文のタプル 11、`yield` 式 10、`a, b = c = …` 9、PEP 701 の f-string 6、`*x` の展開 7 …)。
-実行による確認(`check_py_calls_runtime.py`、24 モジュール・97 通りの呼び出し): (i) 説明できない 0、(ii) 誤った direct 0。
+## 13. パーサの作り直しと CPython との突き合わせ(2026-12-07)
+
+### 13.1 構成
+
+```
+src/orionparser/languages/python/
+  tokenizer.py   字句解析(CPython 3.13 の tokenize と同じトークン列: 種類・綴り・位置)
+  adapter.py     トークン → PLY のトークン(予約語、ソフトキーワード match/case/type、かっこつき with)
+  grammar.py     文法(PLY / LALR(1)、CPython の Grammar/python.gram を LL(1) 時代の階層形で書いたもの)
+  parser.py      parse_source / parse_detailed(木・位置表・エラー)
+  lexer.py       PythonLexer.tokenize: 従来のトークン辞書(型名は従来どおり)を tokenizer から作る
+  positions.py   parse_with_positions(グラフ用の位置つきの入口)
+tools/conformance/
+  check_py_tokens.py      tokenize と字句を全コーパスで比較
+  check_py_ast.py         ast.parse と木を全コーパスで比較(構造・全ノードの位置)
+  check_py_rejections.py  CPython が拒否する入力を自作も拒否するか
+  check_py_tables.py      PLY の表(生成規則・状態・競合)
+```
+
+旧 `rules/*.py`・`precedence.py`・`tokens.py`(LALR 競合 shift/reduce 207・reduce/reduce 59)と旧字句解析器の後処理
+(`COMP_FOR`・`LAMBDA_COLON`・`MATCH_KW` などのトークンの付け替え、型引数の削除、`/` の削除)は削除した。
+
+### 13.2 文法
+
+- 式は `test` > `or_test` > `and_test` > `not_test` > `comparison` > `bitor` > `xor` > `and` > `shift` > `arith` > `term` >
+  `factor` > `power` > `await_primary` > `primary` > `atom` の階層で書き、優先順位表を使わない。**LALR の競合 0**
+  (397 生成規則・663 状態)。
+- PEG でしか素直に書けない所は字句段で決める(`adapter.py`): 行頭の `match` は、その論理行がかっこの外の `:` で終わり、
+  次が NEWLINE INDENT `case` のときだけ予約語。`case` は match の本体の直下の行頭だけ。`type` は `type 名前 [...]? =` のとき
+  だけ。`with (` … `)` `:` は PEP 617 のかっこつき項目(中が生成式・`yield` のときを除く)。
+- CPython が構文解析の段で出すエラー(`invalid_*` 規則: 代入・削除できない対象、引数の順序、`/`・`*` の重複、
+  かっこの無い生成式、キーワード引数の後の位置引数、`except` と `except*` の混在、パターンの順序、`(*a)` など)は、
+  文法の動作で検出して `errors` に記録し、木はそのまま返す(エラー耐性は保つ)。
+- エラー耐性: 文の途中の構文エラーは `statement : error NEWLINE` で `ErrorNode` になり、続きを読む。
+  `parse_detailed(...).errors`(`line, col, message`)と `PythonPipeline.analyze_file(...).success` / `errors` で、
+  回復した木と正しくパースできた木を区別できる(以前は `ErrorNode` があっても `success=True` だった)。
+
+### 13.3 構文木の形(既存の解析との互換)
+
+既存のキーの意味は変えず、足りない情報をキーで足した。
+
+| 追加 | 意味 |
+|---|---|
+| `_paren: True` | かっこで囲まれた式(比較の連鎖・`and`/`or` の平坦化・`del (a, b)`・注釈つき代入の `simple` を CPython と同じに区別する) |
+| `posonly: True`(引数) | `/` より前の引数 |
+| `type_params`(FunctionDef / ClassDef / TypeAlias) | `{"type": "TypeVar"/"TypeVarTuple"/"ParamSpec", "name", "bound", "default"}` の列 |
+| `simple`(AnnAssign) | CPython の `simple` |
+| `is_async`(内包表記の節) | `async for` |
+| `s` / `bytes` / `kind`(Str) | 文字列の値(エスケープを解いた str / bytes)、bytes か、`u` 接頭辞 |
+| `parts`(Str、f-string のとき) | 文字列部分(str)と `{"type": "FormattedValue", "value", "conversion", "format_spec"}` の列 |
+| `Yield` / `YieldFrom` を式として | `x = yield y` など。文の位置の `yield` は従来どおり文の型 |
+| `star: True`(ExceptHandler) | `except*`(従来から) |
+
+比較の連鎖と `and` / `or` は従来どおり 2 項の入れ子(`_paren` の無い入れ子が連鎖)。`del a, b` は `target` が
+かっこ無しの Tuple。非 ASCII の識別子は NFKC で正規化する(CPython と同じ)。`_line` は元のテキストの行
+(以前は前処理で `\` 継続行を連結した後の行)で、全ての辞書に付く。
+
+### 13.4 位置
+
+全ての辞書の範囲を還元ごとに記録する。CPython と範囲の取り方が違う所は動作で直す: `elif` は `elif` から、
+`async def/for/with` は `async` から、引数は名前から注釈の終わりまで(既定値を含まない。`*args` は名前から)、
+唯一の引数の生成式は呼び出しの `(` から `)` まで、f-string の置換フィールドは `{` から `}` まで、文字列部分は
+連結を含めた範囲(`{{` の 2 つ目の括弧を含む)、書式指定は `:` から `}` の前まで。
+
+### 13.5 突き合わせの方法
+
+- `check_py_ast.py`: 両方の木を `ast.dump(..., include_attributes=False)` 相当の入れ子タプル(ノード型と CPython の
+  `_fields` の順の欄、`ctx` を含み `type_comment` を除く)に、**別々の関数**で変換して比べる。自作の木に情報が無くて
+  CPython の形を作れない所は `<missing: …>` と書いて数える(握りつぶさない)。構造が一致したファイルでは、全ノードの
+  位置(行・桁・終端)を前順で並べて比べる(CPython の `col_offset` は UTF-8 のバイト数なので文字数に直す)。
+- `check_py_tokens.py`: `tokenize.generate_tokens` と、種類・綴り・開始・終了を全トークンで比べる。
+- `check_py_rejections.py`: CPython の `test_syntax.py` の doctest と `_check_error` / `check_syntax_error` の引数、
+  および正しいファイルから区切り子を 1 つ消した変異(既定 2,000 本、固定シード)について、CPython(`ast.parse`、
+  通れば `compile`)と自作の受理・拒否を比べる。`compile` でだけ出るエラー(symtable・コンパイラの段)は別枠。
+
+### 13.6 実測(2026-12-07、Python 3.13.1、`--jobs 3`)
+
+出力の全文は `C:\tmp\orion-py\`(check_py_ast.txt ほか)。
+
+| 項目 | repo | fixtures | parser_sample | stdlib |
+|---|---|---|---|---|
+| ファイル | 358 | 164 | 1,458 | 1,735 |
+| `check_py_ast`: 構造が完全一致 / 不一致 / パーサ失敗 | 358 / 0 / 0 | 162 / 0 / 0 | 1,458 / 0 / 0 | 1,731 / 0 / 0 |
+| 対象外(CPython が拒否) | 0 | 2 | 0 | 4 |
+| `check_py_tokens`: tokenize と一致 / トークン数 | 358 / 864,829 | 162 / 1,525,949 | 1,458 / 552,126 | 1,731 / 5,831,605 |
+| `check_py_graph`: 一致 / 不一致 / パーサ失敗 / スコープ数 | 358 / 0 / 0 / 8,589 | 162 / 0 / 0 / 15,658 | 1,458 / 0 / 0 / 8,382 | 1,731 / 0 / 0 / 82,757 |
+
+- 位置: 構造が一致した 3,709 ファイルの全 4,496,480 ノードで、行・桁・終端行・終端桁がすべて CPython と一致(100.000%)。
+- `check_py_rejections`: CPython の構文テストの例 503 件 — 両方拒否 392、両方受理 19、CPython の構文解析が拒否して自作が
+  受理 0、逆 0。構文解析の後の段(symtable / コンパイラ)のエラー 92 件(関数の外の `yield`/`return` 18、`__debug__` への
+  代入 13、ループの外の `break`/`continue` 15、型引数・型別名の中の `yield`/`:=`/`await` 31、`global`/`nonlocal` の誤用 9、
+  キーワード引数の重複 2 など)は自作が受理する(意味検査は行わない)。区切り子を 1 つ消した変異 2,000 本 — 両方拒否 1,652、
+  両方受理 348、食い違い 0。
+- PLY の表: 397 生成規則・663 状態・競合 0(作り直し前: 299 生成規則・591 状態・shift/reduce 207・reduce/reduce 59)。
+- 速度: 標準ライブラリ 1,735 ファイルを `parse_source(run_pipeline(…))` で読む時間(3 並列)は 298.1 秒 → 26.2 秒、
+  CPU 時間の合計 888.5 秒 → 77.8 秒。`check_py_graph` の全コーパスは 458 秒 → 82 秒。最大のグラフは
+  `test/test_typing.py` の 59,309 ノード・96,316 辺(tracemalloc 下で 13.1 秒・最大 184 MiB)。
+- 実行による確認(24 モジュール・97 通り): (i) 説明できない 0、(ii) 誤った direct 0。
+

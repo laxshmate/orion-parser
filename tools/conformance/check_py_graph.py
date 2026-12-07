@@ -83,6 +83,8 @@ OUTER_ROLES = {"Func": ("default", "decorator", "annotation", "returns"),
 
 def normalise_expr(text):
     try:
+        if text.lstrip().startswith("*"):          # a starred base class: `class A(*bases)`
+            return ast.unparse(ast.parse("f(" + text + "\n)", mode="eval").body.args[0])
         return ast.unparse(ast.parse("(" + text + "\n)", mode="eval").body)
     except SyntaxError:
         return "<unparsable> " + text
@@ -118,6 +120,8 @@ def graph_facts(g):
             skind = "class"
         elif kind == "Ope" and data.get("type") == "Comprehension":
             skind = data["name"]
+        elif kind == "Block" and data.get("scope_kind"):
+            skind = data["scope_kind"]          # PEP 695 scopes
         else:
             continue
         scope_nodes.append((node, skind, data))
@@ -141,6 +145,8 @@ def graph_facts(g):
                     stack.extend(v for role, _, v in children[node] if role in OUTER_ROLES[kind])
                     continue
             out.append(node)
+            if kind == "Block" and data.get("scope_kind"):
+                continue          # PEP 695 bounds / defaults / alias values: evaluated in scopes of their own
             stack.extend(v for _, _, v in children[node])
         return out
 
@@ -177,7 +183,7 @@ def graph_facts(g):
                         counts["comp_for"] += 1
                 elif mkind == "Jump":
                     counts[mdata["type"]] += 1
-                elif mkind == "With":
+                elif mkind == "With" and mdata.get("part") != "exit":
                     counts["with"] += 1
                 elif mkind == "Stmt" and mdata["type"] == "assert":
                     counts["assert"] += 1
@@ -197,7 +203,8 @@ def graph_facts(g):
         if symbols:
             entry["symbols"] = {g.nodes[v]["name"]: f"{g.nodes[v]['binding']}:{g.nodes[v]['flags']}"
                                 for _, v in sorted(symbols)}
-        elif skind in ("module", "def", "async def", "lambda", "class", "genexpr"):
+        elif skind in ("module", "def", "async def", "lambda", "class", "genexpr", "type params", "type variable",
+                       "type alias"):
             entry["symbols"] = {}
         scopes[key] = entry
         if skind == "class":
@@ -211,13 +218,15 @@ def graph_facts(g):
         data = g.nodes[member]
         for name, alias in data["names"]:
             if data["module"] is None:
-                row = {"line": data["line"], "owner": owner, "kind": "import", "module": name, "name": None,
-                       "asname": alias, "level": 0}
+                row = {"line": data["line"], "col": data["col"], "owner": owner, "kind": "import", "module": name,
+                       "name": None, "asname": alias, "level": 0}
             else:
-                row = {"line": data["line"], "owner": owner, "kind": "from", "module": data["module"],
-                       "name": name, "asname": alias, "level": data["level"]}
+                row = {"line": data["line"], "col": data["col"], "owner": owner, "kind": "from",
+                       "module": data["module"], "name": name, "asname": alias, "level": data["level"]}
             import_rows.append(row)
-    import_rows.sort(key=lambda r: (r["line"], r["owner"]))
+    import_rows.sort(key=lambda r: (r["line"], r["col"]))
+    for row in import_rows:
+        del row["col"]
     return {"scopes": scopes, "imports": import_rows, "classes": classes, "functions": functions}
 
 
@@ -248,7 +257,7 @@ def compare(expected, actual):
             for name in sorted(es.keys() | as_.keys()):
                 if es.get(name) != as_.get(name):
                     mismatches.append((key, "symbol " + name, es.get(name), as_.get(name)))
-    exp_imports = sorted(expected["imports"], key=lambda r: (r["line"], r["owner"]))
+    exp_imports = expected["imports"]          # source order (line, column)
     if exp_imports != actual["imports"]:
         mismatches.append(("<module>#1", "imports", exp_imports, actual["imports"]))
     for item in ("classes", "functions"):

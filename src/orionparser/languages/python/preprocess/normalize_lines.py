@@ -7,14 +7,14 @@ def normalize_lines(source: str) -> tuple[str, list[str]]:
 
     if "\r\n" in source:
         source = source.replace("\r\n", "\n")
-        logs = logs + ["[Preprocessing: NormalizeLines] Converted CRLF to LF"]
+        logs.extend(["[Preprocessing: NormalizeLines] Converted CRLF to LF"])
 
     if "\r" in source:
         source = source.replace("\r", "\n")
-        logs = logs + ["[Preprocessing: NormalizeLines] Converted CR to LF"]
+        logs.extend(["[Preprocessing: NormalizeLines] Converted CR to LF"])
 
     if source and not source.endswith("\n"):
         source = source + "\n"
-        logs = logs + ["[Preprocessing: NormalizeLines] Added trailing newline"]
+        logs.extend(["[Preprocessing: NormalizeLines] Added trailing newline"])
 
     return source, logs

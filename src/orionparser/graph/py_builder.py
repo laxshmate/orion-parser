@@ -227,6 +227,10 @@ class Table:
         self.first_param = None     # first parameter name of a def (``self`` / ``cls``)
         self.decorator_names = []
         self.spliced_children = []
+        self.block = None           # PEP 695: "type params" / "type variable" / "type alias"
+        self.can_see_class_scope = False
+        self.mangled_names = None   # PEP 695 type parameters of a class: only these names are mangled
+        self.owner = None           # for a "type variable" block: the type parameter dict
 
     @property
     def function_like(self):
@@ -238,6 +242,14 @@ class Table:
         while table.inlined:
             table = table.parent
         return table
+
+    @property
+    def lexical_parent(self):
+        """The enclosing table, skipping a PEP 695 type-parameter scope (compile.c does the same)."""
+        parent = self.parent
+        while parent is not None and parent.block == "type params":
+            parent = parent.parent
+        return parent
 
 
 class _Symtable:
@@ -254,7 +266,13 @@ class _Symtable:
     # -- pass 1: flags ------------------------------------------------------------------------
     def add_def(self, name, flag, src, table=None):
         ste = table if table is not None else self.cur
-        mangled = mangle(self.private, name)
+        cur = self.cur
+        if flag & DEF_TYPE_PARAM and cur.mangled_names is not None:
+            cur.mangled_names.add(name)
+        if cur.mangled_names is not None and name not in cur.mangled_names:
+            mangled = name
+        else:
+            mangled = mangle(self.private, name)
         val = ste.symbols.get(mangled)
         val = flag if val is None else val | flag
         if ste.comp_iter_target:
@@ -270,10 +288,12 @@ class _Symtable:
             if mangled not in self.top.first and src is not None:
                 self.top.first[mangled] = src
 
-    def enter(self, kind, name, node, comp=None):
+    def enter(self, kind, name, node, comp=None, key=None):
         table = Table(kind, name, node, self.cur, comp)
+        if self.cur.mangled_names is not None and kind != "class":
+            table.mangled_names = self.cur.mangled_names
         self.cur.children.append(table)
-        self.tables[id(node)] = table
+        self.tables[key if key is not None else id(node)] = table
         self.all.append(table)
         self.stack.append(table)
         self.cur = table
@@ -305,6 +325,13 @@ class _Symtable:
                     self.expr(param["default"])
             for deco in s.get("decorators") or ():
                 self.expr(deco)
+            generic = bool(s.get("type_params"))
+            if generic:
+                params = s.get("params") or ()
+                star = next((k for k, q in enumerate(params) if q.get("name", "").startswith("*")), len(params))
+                has_defaults = True   # CPython tests `args->defaults != NULL`: an empty sequence is not NULL
+                has_kwdefaults = any(q.get("default") is not None for q in params[star:])
+                self.enter_type_params(s["name"], s, "def", has_defaults, has_kwdefaults)
             if not self.future_annotations:
                 for param in s.get("params") or ():
                     if param.get("annotation") is not None:
@@ -316,19 +343,29 @@ class _Symtable:
             self.params(s.get("params") or (), s)
             self.stmts(s.get("body"))
             self.exit()
+            if generic:
+                self.exit()
         elif kind == "ClassDef":
             self.add_def(s["name"], DEF_LOCAL, s)
-            for base in s.get("bases") or ():
-                self.call_arg(base)
             for deco in s.get("decorators") or ():
                 self.expr(deco)
-            self.enter("class", s["name"], s)
             previous = self.private
+            generic = bool(s.get("type_params"))
+            if generic:
+                self.enter_type_params(s["name"], s, "class", False, False)
+            for base in s.get("bases") or ():
+                self.call_arg(base)
+            self.enter("class", s["name"], s)
             self.private = s["name"]
             self.cur.private = s["name"]
+            if generic:
+                self.add_def("__type_params__", DEF_LOCAL, s)
+                self.add_def(".type_params", USE, s)
             self.stmts(s.get("body"))
             self.private = previous
             self.exit()
+            if generic:
+                self.exit()
         elif kind == "Return":
             if s.get("value") is not None:
                 self.expr(s["value"])
@@ -349,7 +386,10 @@ class _Symtable:
         elif kind == "AnnAssign":
             target = s["target"]
             if target.get("type") == "Name":
-                self.add_def(target["id"], DEF_ANNOT | DEF_LOCAL, target)
+                if s.get("simple", 1):
+                    self.add_def(target["id"], DEF_ANNOT | DEF_LOCAL, target)
+                if s.get("value") is not None:
+                    self.add_def(target["id"], DEF_LOCAL, target)
             else:
                 self.expr(target, "store")
             if not self.future_annotations:
@@ -420,7 +460,56 @@ class _Symtable:
             self.stmts(s.get("body"))
         elif kind == "TypeAlias":
             self.add_def(s["name"], DEF_LOCAL, s)
+            in_class = self.cur.kind == "class"
+            generic = bool(s.get("type_params"))
+            if generic:
+                self.enter_type_params(s["name"], s, "alias", False, False)
+            table = self.enter("function", s["name"], s, key=("alias", id(s)))
+            table.block = "type alias"
+            table.can_see_class_scope = in_class
+            if in_class:
+                self.add_def("__classdict__", USE, s["value"])
             self.expr(s["value"])
+            self.exit()
+            if generic:
+                self.exit()
+
+    def enter_type_params(self, name, node, kind, has_defaults, has_kwdefaults):
+        """symtable_enter_type_param_block + the type parameters (PEP 695 / 696)."""
+        in_class = self.cur.kind == "class"
+        table = self.enter("function", name, node, key=("type params", id(node)))
+        table.block = "type params"
+        if in_class:
+            table.can_see_class_scope = True
+            self.add_def("__classdict__", USE, node)
+        if kind == "class":
+            self.add_def(".type_params", DEF_LOCAL, node)
+            self.add_def(".type_params", USE, node)
+            self.add_def(".generic_base", DEF_LOCAL, node)
+            self.add_def(".generic_base", USE, node)
+            self.private = node["name"]
+            table.private = node["name"]
+            table.mangled_names = set()
+        if has_defaults:
+            self.add_def(".defaults", DEF_PARAM, node)
+        if has_kwdefaults:
+            self.add_def(".kwdefaults", DEF_PARAM, node)
+        for param in node.get("type_params") or ():
+            self.add_def(param["name"], DEF_TYPE_PARAM | DEF_LOCAL, param)
+            for which in ("bound", "default"):
+                expr = param.get(which)
+                if expr is None:
+                    continue
+                visible = self.cur.can_see_class_scope
+                variable = self.enter("function", param["name"], expr, key=("type variable", id(param), which))
+                variable.block = "type variable"
+                variable.owner = param
+                variable.can_see_class_scope = visible
+                if visible:
+                    self.add_def("__classdict__", USE, expr)
+                self.expr(expr)
+                self.exit()
+        return table
 
     def params(self, params, src):
         for param in params:
@@ -495,6 +584,10 @@ class _Symtable:
             self.expr(e["target"], "store")
         elif kind == "Await":
             self.expr(e["value"])
+        elif kind in ("Yield", "YieldFrom"):
+            if e.get("value") is not None:
+                self.expr(e["value"])
+            self.cur.is_generator = True
         elif kind == "Slice":
             for field in ("lower", "upper", "step"):
                 if e.get(field) is not None:
@@ -605,7 +698,7 @@ class _Symtable:
         glob = set()
         self.analyze_block(self.top, None, free, glob, None)
 
-    def analyze_name(self, ste, scopes, name, flags, bound, local, free, glob):
+    def analyze_name(self, ste, scopes, name, flags, bound, local, free, glob, class_entry=None):
         if flags & DEF_GLOBAL:
             scopes[name] = GLOBAL_EXPLICIT
             glob.add(name)
@@ -622,6 +715,15 @@ class _Symtable:
             local.add(name)
             glob.discard(name)
             return
+        if class_entry is not None:
+            # a PEP 695 scope that sees the class namespace: the class binding wins at run time
+            class_flags = class_entry.symbols.get(name, 0)
+            if class_flags & DEF_GLOBAL:
+                scopes[name] = GLOBAL_EXPLICIT
+                return
+            if class_flags & DEF_BOUND and not class_flags & DEF_NONLOCAL:
+                scopes[name] = GLOBAL_IMPLICIT
+                return
         if bound is not None and name in bound:
             scopes[name] = FREE
             ste.free_flag = True
@@ -641,7 +743,7 @@ class _Symtable:
             if bound is not None:
                 newbound |= bound
         for name, flags in list(ste.symbols.items()):
-            self.analyze_name(ste, scopes, name, flags, bound, local, free, glob)
+            self.analyze_name(ste, scopes, name, flags, bound, local, free, glob, class_entry)
         if ste.kind != "class":
             if ste.function_like:
                 newbound |= local
@@ -655,9 +757,15 @@ class _Symtable:
         children = list(ste.children)
         spliced = []
         for entry in children:
-            inline_comp = entry.comp is not None and not entry.generator
+            new_class_entry = None
+            if entry.can_see_class_scope:
+                if ste.kind == "class":
+                    new_class_entry = ste
+                elif class_entry is not None:
+                    new_class_entry = class_entry
+            inline_comp = entry.comp is not None and not entry.generator and not ste.can_see_class_scope
             child_free = set(newfree)
-            self.analyze_block(entry, set(newbound), child_free, set(newglobal), None)
+            self.analyze_block(entry, set(newbound), child_free, set(newglobal), new_class_entry)
             if inline_comp:
                 self.inline_comprehension(ste, entry, scopes, child_free, inlined_cells)
                 entry.inlined = True
@@ -679,7 +787,8 @@ class _Symtable:
         elif ste.kind == "class":
             newfree.discard("__class__")
             newfree.discard("__classdict__")
-        self.update_symbols(ste, scopes, bound, newfree, inlined_cells, ste.kind == "class")
+        self.update_symbols(ste, scopes, bound, newfree, inlined_cells,
+                            ste.kind == "class" or ste.can_see_class_scope)
         free |= newfree
 
     def inline_comprehension(self, ste, comp, scopes, comp_free, inlined_cells):
@@ -755,7 +864,6 @@ class _Builder:
     def __init__(self, source, path, root=None, module=None):
         from orionparser.languages.python.positions import parse_with_positions
 
-        self.source = source
         self.path = path
         self.root = root
         self.file = M.id_path(str(path), root) if path is not None else "<source>"
@@ -766,6 +874,7 @@ class _Builder:
         self.parsed = parsed
         self.tree = parsed.tree
         self.text = parsed.text
+        self.source = parsed.text          # line endings normalised, as CPython reads it
         self.map = parsed.map
         self.pos = dict(parsed.positions)
         self.keep = [parsed]
@@ -807,6 +916,7 @@ class _Builder:
         self.comp_frames = []
         self.star_import = False
         self.claim = None                     # the next node added becomes this statement's cfg node
+        self.copy_of = {}                     # cfg-only copy -> original statement node
 
     # -- source & locations ------------------------------------------------------------------
     def _future_annotations(self):
@@ -838,13 +948,7 @@ class _Builder:
 
     def loc_of(self, start, end):
         line, col, end_line, end_col = self.map.span(start, end)
-        origins = self.map.origins
-        if origins:
-            lo = origins[min(start, len(origins) - 1)]
-            hi = origins[min(max(start, end - 1), len(origins) - 1)] + 1
-            text = _SPACE.sub(" ", self.source[lo:hi]).strip()
-        else:
-            text = ""
+        text = _SPACE.sub(" ", self.text[start:end]).strip()
         if len(text) > TEXT_LIMIT:
             text = text[:TEXT_LIMIT]
         return (line, col, end_line, end_col, text)
@@ -886,46 +990,19 @@ class _Builder:
 
     # -- f-strings ---------------------------------------------------------------------------
     def fstring(self, e):
-        """Parsed replacement-field expressions of a Str dict (empty for non-f strings)."""
+        """The replacement-field expressions of a Str dict, format specs included (empty if not an f-string)."""
         key = id(e)
         known = self.fstrings.get(key)
         if known is not None:
             return known
         fields = []
-        span = self.pos.get(key)
-        raw = e.get("value") or ""
-        if span is not None and _has_f_prefix(raw):
-            from orionparser.languages.python.positions import parse_with_positions
 
-            exprs = []
-            for prefix, _quote, b0, b1 in _string_parts(self.text, span[0], span[1]):
-                if "f" not in prefix.lower():
-                    continue
-                _fstring_fields(self.text, b0, b1, "r" in prefix.lower(), exprs)
-            for start, end in exprs:
-                if start is None:
-                    self.fstring_errors.append((end or span[0], "f-string の置換フィールドが閉じていない (PEP 701 の入れ子の引用符など)"))
-                    continue
-                snippet = self.text[start:end]
-                synthetic = "(" + snippet + ")\n"
-                try:
-                    parsed = parse_with_positions(synthetic)
-                except Exception as error:  # noqa: BLE001 - reported, never silently dropped
-                    self.fstring_errors.append((start, f"{type(error).__name__}: {error}"))
-                    continue
-                tree = parsed.tree
-                body = tree.get("body") if isinstance(tree, dict) else None
-                if not body or len(body) != 1 or body[0].get("type") != "Expr" or _has_error(tree):
-                    self.fstring_errors.append((start, f"f-string の式を解析できない: {snippet.strip()[:60]}"))
-                    continue
-                value = body[0]["value"]
-                self.keep.append(parsed)
-                origins = parsed.map.origins
-                for node_key, (s0, s1) in parsed.positions.items():
-                    lo = origins[min(s0, len(origins) - 1)] - 1 + start
-                    hi = origins[min(max(s0, s1 - 1), len(origins) - 1)] + start
-                    self.pos[node_key] = (lo, hi)
-                fields.append(value)
+        def collect(parts):
+            for part in parts or ():
+                if isinstance(part, dict) and part.get("type") == "FormattedValue":
+                    fields.append(part["value"])
+                    collect(part.get("format_spec"))
+        collect(e.get("parts"))
         self.fstrings[key] = fields
         return fields
 
@@ -939,16 +1016,21 @@ class _Builder:
                 table.child_base = None
                 continue
             parent = table.parent
+            qparent = table.lexical_parent        # a type-parameter scope is transparent
             name = self.scope_name(table)
             force_global = False
-            if table.kind in ("function", "class") and not table.is_lambda and table.comp is None:
-                owner = parent.table_owner()
-                mangled = mangle(parent.private if parent.kind != "class" else parent.private, table.node["name"])
-                found = owner.final.get(mangled)
+            if table.kind in ("function", "class") and not table.is_lambda and table.comp is None \
+                    and table.block is None:
+                owner = qparent.table_owner()
+                found = owner.final.get(mangle(qparent.private, table.node["name"]))
                 force_global = found is not None and found[0] == GLOBAL_EXPLICIT
-            base = None if force_global else parent.child_base
+            base = None if force_global else qparent.child_base
             table.qualname = name if base is None else base + "." + name
-            if table.comp is None and table.kind == "function":
+            if table.block == "type variable":
+                table.qualname = parent.qualname + "." + name
+            if table.block == "type params":
+                table.child_base = qparent.child_base
+            elif table.comp is None and table.kind == "function":
                 table.child_base = table.qualname + ".<locals>"
             elif table.comp == "genexpr" or table.kind == "class":
                 table.child_base = table.qualname
@@ -969,22 +1051,17 @@ class _Builder:
         return (line, col)
 
     def scope_start(self, node):
-        """Preprocessed offset where CPython places a scope node (a genexpr argument: its '(')."""
+        """Offset where CPython places a scope node (the parser already puts a sole generator
+        argument at the call's "(")."""
         known = self.pos.get(id(node))
-        if known is None:
-            return None
-        start = known[0]
-        if node.get("type") == "GeneratorExp" and _closing_bracket(self.text, start, known[1]) != known[1] - 1:
-            # the sole argument of a call, `f(x for x in y)`: CPython puts the genexpr at the call's "("
-            k = start - 1
-            while k >= 0 and self.text[k] in " \t\n\\":
-                k -= 1
-            if k >= 0 and self.text[k] == "(":
-                start = k
-        return start
+        return None if known is None else known[0]
 
     @staticmethod
     def scope_name(table):
+        if table.block == "type params":
+            return f"<generic parameters of {table.name}>"
+        if table.block is not None:
+            return table.name
         if table.comp is not None:
             return f"<{table.comp}>"
         if table.is_lambda:
@@ -1228,7 +1305,7 @@ class _Builder:
             node = self.add(M.OPE, None, num, loc=loc, type="Delete", name="del")
             self.begin(s, node)
             target = s["target"]
-            items = target["elts"] if target.get("type") == "Tuple" and not self.parenthesized(target) else [target]
+            items = target["elts"] if target.get("type") == "Tuple" and not target.get("_paren") else [target]
             for k, item in enumerate(items):
                 self.ast_edge(node, self.expr(item, "del"), "operand", k)
             return node
@@ -1271,22 +1348,42 @@ class _Builder:
         if kind == "Try":
             return self.try_stmt(s, loc, num)
         if kind in ("With", "AsyncWith"):
-            node = self.add(P.WITH, None, num, loc=loc, is_async=kind == "AsyncWith")
+            node = self.add(P.WITH, None, num, loc=loc, is_async=kind == "AsyncWith", part="entry")
             self.begin(s, node)
             for k, item in enumerate(s.get("items") or ()):
                 self.ast_edge(node, self.expr(item["context"]), "item", k)
                 if item.get("alias") is not None:
                     self.ast_edge(node, self.expr(item["alias"], "write"), "target", k)
             self.block(s.get("body"), node, "body", 0)
+            # the exit of the with statement (``__exit__``): at the end of the statement
+            end = self.end_loc(s, loc)
+            exit_node = self.add(P.WITH, None, self.numbered(self.table), loc=end[:4] + ("",),
+                                 is_async=kind == "AsyncWith", part="exit")
+            self.stmt_of[("with-exit", id(s))] = exit_node
+            self.ast_edge(node, exit_node, "exit", 0)
             return node
         if kind == "Match":
             return self.match_stmt(s, loc, num)
         if kind == "TypeAlias":
-            node = self.add(M.TYPE, None, num, loc=loc, name=s["name"], qualname=s["name"], category="alias",
+            alias = self.st.tables[("alias", id(s))]
+            node = self.add(M.TYPE, None, num, loc=loc, name=s["name"], qualname=alias.qualname, category="alias",
                             bases=[], decorators=[], doc="")
             self.begin(s, node)
             self.bind_name(s["name"], node, "assign")
-            self.ast_edge(node, self.expr(s["value"]), "value", 0)
+            outer = self.table
+            holder = node
+            if s.get("type_params"):
+                self.type_param_block(s, node, loc)
+                holder = self.st.tables[("type params", id(s))].graph_node
+                self.table = self.st.tables[("type params", id(s))]
+            block = self.add(M.BLOCK, None, self.ids.scoped(self.file, alias.qualname + "#value"), loc=loc,
+                             depth=0, qualname=alias.qualname, scope_key=alias.key, scope_kind="type alias")
+            alias.graph_node = block
+            self.ast_edge(holder, block, "value", 0)
+            # the value is evaluated lazily, in the alias's own scope
+            self.table = alias
+            self.ast_edge(block, self.expr(s["value"]), "value", 0)
+            self.table = outer
             return node
         node = self.add(P.STMT, None, num, loc=loc, type=kind.lower())
         self.begin(s, node)
@@ -1432,12 +1529,16 @@ class _Builder:
         for k, param in enumerate(params):
             if param.get("default") is not None:
                 self.ast_edge(node, self.expr(param["default"]), "default", k)
+        if s.get("type_params"):
+            # PEP 695: the annotations are evaluated in the type-parameter scope
+            self.table = self.type_param_block(s, node, loc)
         for k, param in enumerate(params):
             if param.get("annotation") is not None:
                 self.ast_edge(node, self.expr(param["annotation"], annotation=True), "annotation", k)
         if s.get("returns") is not None:
             self.nodes[node]["returns"] = (self.loc(s["returns"]) or ("", "", "", "", ""))[4]
             self.ast_edge(node, self.expr(s["returns"], annotation=True), "returns", 0)
+        self.table = outer
         self.bind_name(name, node, "def", decorated=bool(decorators))
         self.param_specs.append((table, params, node))
         # body
@@ -1458,6 +1559,33 @@ class _Builder:
         self.table = outer
         return node
 
+
+    def type_param_block(self, s, owner, loc):
+        """The scope node of a PEP 695 type-parameter scope (and of each bound / default); returns its table."""
+        table = self.st.tables[("type params", id(s))]
+        node = self.add(M.BLOCK, None, self.ids.scoped(self.file, table.qualname), loc=loc, depth=0,
+                        qualname=table.qualname, scope_key=table.key, scope_kind="type params")
+        table.graph_node = node
+        self.ast_edge(owner, node, "type_params", 0)
+        outer = self.table
+        self.table = table
+        for k, param in enumerate(s.get("type_params") or ()):
+            for which in ("bound", "default"):
+                expr = param.get(which)
+                if expr is None:
+                    continue
+                variable = self.st.tables[("type variable", id(param), which)]
+                vloc = self.loc(expr) or loc
+                block = self.add(M.BLOCK, None, self.ids.scoped(self.file, variable.qualname), loc=vloc, depth=0,
+                                 qualname=variable.qualname, scope_key=variable.key, scope_kind="type variable",
+                                 type_param=param["name"], which=which)
+                variable.graph_node = block
+                self.ast_edge(node, block, which, k)
+                self.table = variable
+                self.ast_edge(block, self.expr(expr), "value", 0)
+                self.table = table
+        self.table = outer
+        return table
 
     def end_loc(self, s, loc):
         known = self.pos.get(id(s))
@@ -1489,11 +1617,15 @@ class _Builder:
         self.begin(s, node)
         for k, deco in enumerate(decorators):
             self.ast_edge(node, self.expr(deco), "decorator", k)
+        if s.get("type_params"):
+            # PEP 695: the bases and keywords are evaluated in the type-parameter scope
+            self.table = self.type_param_block(s, node, loc)
         for k, base in enumerate(bases):
             self.ast_edge(node, self.call_arg(base), "base", k)
         for k, keyword in enumerate(keywords):
             self.ast_edge(node, self.call_arg(keyword), "keyword", k,
                           keyword=keyword.get("arg") if keyword.get("type") == "keyword" else "**")
+        self.table = outer
         self.bind_name(s["name"], node, "class", decorated=bool(decorators))
         self.table = table
         entry = self.add(M.ENTRY, None, f"{node_id}#entry", loc=loc)
@@ -1516,10 +1648,7 @@ class _Builder:
         if loc is None:
             return ""
         known = self.pos[id(e)]
-        origins = self.map.origins
-        lo = origins[min(known[0], len(origins) - 1)]
-        hi = origins[min(max(known[0], known[1] - 1), len(origins) - 1)] + 1
-        return self.source[lo:hi]
+        return self.text[known[0]:known[1]]
 
     def keyword_text(self, k):
         if k.get("type") == "DictUnpack":
@@ -1649,6 +1778,11 @@ class _Builder:
             node = self.add(M.JUMP, None, num, loc=loc, type="await")
             self.ast_edge(node, self.expr(e["value"]), "value", 0)
             return node
+        if kind in ("Yield", "YieldFrom"):
+            node = self.add(M.JUMP, None, num, loc=loc, type="yield" if kind == "Yield" else "yield from")
+            if e.get("value") is not None:
+                self.ast_edge(node, self.expr(e["value"]), "value", 0)
+            return node
         if kind == "Call":
             return self.call(e, loc, num)
         if kind == "Lambda":
@@ -1715,12 +1849,12 @@ class _Builder:
         method = self.table
         while method.comp is not None or method.is_lambda:
             method = method.parent
-        if method.kind != "function" or method.parent is None or method.parent.kind != "class":
+        if method.kind != "function" or method.lexical_parent is None or method.lexical_parent.kind != "class":
             return
         first = _first_param(method.node)
         if first is None or base["id"] != first:
             return
-        cls = method.parent
+        cls = method.lexical_parent
         key = (id(cls), e["attr"])
         var = self.attr_vars.get(key)
         if var is None:
@@ -1910,6 +2044,8 @@ class _Builder:
                 name, pkind = _param_name(raw)
                 if pkind == "normal" and any(p.get("name", "").startswith("*") for p in params[:k]):
                     pkind = "kwonly"
+                elif pkind == "normal" and param.get("posonly"):
+                    pkind = "posonly"
                 var = self.var_of.get((id(table), mangle(table.private, name)))
                 if var is None:
                     continue
@@ -2176,7 +2312,7 @@ class _Builder:
             return []
         out = []
         for deco in table.node.get("decorators") or ():
-            target = self.decorator_target(deco, table.parent)
+            target = self.decorator_target(deco, table.lexical_parent)
             if target is None or self.nodes[target]["kind"] != M.FUNC:
                 continue
             found = self.returned_defs(target)
@@ -2284,7 +2420,7 @@ class _Builder:
         # self.m() / cls.m()
         method = self.method_of_param(var)
         if method is not None and all(d.kind == "param" for d in defs):
-            type_node = self.class_of_table.get(method.parent)
+            type_node = self.class_of_table.get(method.lexical_parent)
             attr_name = attr
             funcs, complete, other = self.mro_lookup(type_node, attr_name)
             targets = list(funcs) + self.overrides(type_node, attr_name)
@@ -2321,17 +2457,17 @@ class _Builder:
         method = table
         while method is not None and (method.comp is not None or method.is_lambda):
             method = method.parent
-        while method is not None and method.kind == "function" and (method.parent is not None
-                                                                     and method.parent.kind != "class"):
-            method = method.parent
-        if method is None or method.kind != "function" or method.parent is None:
+        while method is not None and method.kind == "function" and (method.lexical_parent is not None
+                                                                     and method.lexical_parent.kind != "class"):
+            method = method.lexical_parent
+        if method is None or method.kind != "function" or method.lexical_parent is None:
             return None
-        return method.parent if method.parent.kind == "class" else None
+        return method.lexical_parent if method.lexical_parent.kind == "class" else None
 
     def method_of_param(self, var):
         """The def whose first parameter is ``var`` when that def is a method (not a staticmethod)."""
         table = self.first_param_of.get(var)
-        if table is None or table.parent is None or table.parent.kind != "class" or table.is_lambda:
+        if table is None or table.lexical_parent is None or table.lexical_parent.kind != "class" or table.is_lambda:
             return None
         decorators = [_callee_spelling(d) for d in table.node.get("decorators") or ()]
         if "staticmethod" in decorators:
@@ -2353,7 +2489,7 @@ class _Builder:
                     target = self.unresolved_node(P.WHAT_TYPE, text, P.REASON_BASE_UNKNOWN, loc)
                     self.edge(type_node, target, M.TYPE_LAYER, relation=P.INHERITS, index=k)
             for k, deco in enumerate(table.node.get("decorators") or ()):
-                target = self.decorator_target(deco, table.parent)
+                target = self.decorator_target(deco, table.lexical_parent)
                 if target is not None:
                     self.edge(type_node, target, M.TYPE_LAYER, relation=P.DECORATED_BY, index=k)
         for func_node, table in self.func_tables.items():
@@ -2409,6 +2545,19 @@ class _Builder:
                 target = self.unresolved_node(P.WHAT_MODULE, spelled, P.REASON_NOT_IN_MODULE, loc)
                 self.edge(self.file_node, target, M.INCLUDE, line=data["line"], names=list(data["names"]))
 
+    def copy_node(self, node, label):
+        """A cfg-only copy of a statement node (a finally body laid again for one kind of exit)."""
+        data = dict(self.nodes[node])
+        for key in ("scope_key", "qualname"):
+            data.pop(key, None)
+        data["copy_of"] = self.node_ids[node]
+        data["copy_reason"] = label
+        index = len(self.nodes)
+        self.nodes.append(data)
+        self.node_ids.append(self.ids.scoped(self.file, f"{self.node_ids[node].split('::', 1)[1]}@{label}"))
+        self.copy_of[index] = node
+        return index
+
     # -- complexity --------------------------------------------------------------------------------
     def complexities(self):
         children = defaultdict(list)
@@ -2439,17 +2588,13 @@ class _Builder:
         g.graph["language"] = "python"
         g.graph["schema"] = P.PY_GRAPH_SCHEMA_VERSION
         g.graph["file"] = self.file
-        g.graph["parse_errors"] = list(self.parse_errors) + [("f-string", self.map.origin(start)[0], message)
-                                                             for start, message in self.fstring_errors]
+        g.graph["parse_errors"] = list(self.parse_errors)
         g.graph["fallbacks"] = self.fallbacks
-        first = next((e for e in self.parsed.errors if e[0] is not None), None)
-        if first is not None:
-            g.graph["first_error"] = self.map.origin(first[0])
-        elif self.parsed.errors:
-            g.graph["first_error"] = (self.last_line(), 1)
-        if self.parsed.errors and not self.parse_errors:
-            self.parse_errors.append(("syntax", g.graph.get("first_error", (0, 0))[0]))
-            g.graph["parse_errors"] = list(self.parse_errors)
+        if self.parsed.errors:
+            line, col, message = self.parsed.errors[0]
+            g.graph["first_error"] = (line, col + 1)
+            g.graph["parse_errors"] = list(self.parse_errors) + [
+                ("syntax", line, col + 1, message) for line, col, message in self.parsed.errors]
         g.graph["future_annotations"] = self.future_annotations
         if len(set(self.node_ids)) != len(self.node_ids):
             duplicates = [k for k, n in Counter(self.node_ids).items() if n > 1]
@@ -2465,6 +2610,16 @@ class _Builder:
 # cfg and reaching definitions
 # =============================================================================================
 class _Flow:
+    """cfg of one scope (spec §4.3, §12.7).
+
+    ``finally`` / ``with`` are *frames*: a ``return`` / ``break`` / ``continue`` / exception inside
+    them is recorded and, when the frame closes, routed through it.  A ``with`` has one exit node
+    (``With(part=exit)``, ``__exit__``) shared by all its exits.  A ``finally`` body is laid once for
+    the normal path and once more per kind of exit that crosses it, as cfg-only copies of its
+    statement nodes (``copy_of`` = the original; no ast edges), so that each path leaves the
+    ``finally`` towards its own destination.
+    """
+
     def __init__(self, builder, table, entry, exit_):
         self.b = builder
         self.table = table
@@ -2473,10 +2628,10 @@ class _Flow:
         self.order = []
         self.seen = set()
         self.preds = defaultdict(list)
-        self.loops = []          # [head, break list, finally depth]
-        self.exc = []            # exception targets: ("handlers", first except node) / ("finally", frame)
-        self.finals = []         # finally frames
-        self.complexity = 1
+        self.loops = []          # [head, break list, number of frames open at the loop]
+        self.exc = []            # exception targets: ("handlers", first except node) / ("frame", frame)
+        self.frames = []         # open finally / with frames
+        self.copies = None       # original node -> copy while a finally body is laid again
 
     def visit(self, node):
         if node not in self.seen:
@@ -2489,6 +2644,16 @@ class _Flow:
             self.b.edges.append((source, node, {"layer": M.CFG, "branch": branch}))
             self.preds[node].append(source)
 
+    def node_of(self, key):
+        node = self.b.stmt_of.get(key)
+        if node is None or self.copies is None:
+            return node
+        found = self.copies.get(node)
+        if found is None:
+            found = self.b.copy_node(node, self.copy_label)
+            self.copies[node] = found
+        return found
+
     def place(self, node, preds):
         self.link(preds, node)
         if self.exc:
@@ -2496,10 +2661,10 @@ class _Flow:
             if kind == "handlers":
                 self.link_exc(node, target, P.EXCEPT)
             else:
-                self.link_exc(node, target["node"], P.FINALLY)
-                target["pending"].add("raise")
+                target["pending"]["raise"].append((node, P.FINALLY if target["kind"] == "finally" else P.RAISE))
 
     def link_exc(self, node, target, branch):
+        self.visit(target)
         self.b.edges.append((node, target, {"layer": M.CFG, "branch": branch}))
         self.preds[target].append(node)
 
@@ -2518,12 +2683,55 @@ class _Flow:
             preds = self.stmt(stmt, preds)
         return preds
 
+    # -- leaving a block -----------------------------------------------------------------------
+    def leave(self, node, kind):
+        """``node`` leaves by ``kind`` (return / break / continue / raise): through the open frames."""
+        frames = self.frames
+        if kind in ("break", "continue"):
+            if not self.loops:
+                return
+            loop = self.loops[-1]
+            frames = self.frames[loop[2]:]
+            if not frames:
+                if kind == "break":
+                    loop[1].append((node, M.BREAK))
+                else:
+                    self.link_exc(node, loop[0], M.CONTINUE)
+                return
+        if kind == "raise":
+            self.raise_to(node, P.RAISE)
+            return
+        if frames:
+            frames[-1]["pending"][kind].append((node, kind))
+            return
+        self.link_exc(node, self.exit, M.RETURN)
+
+    def raise_to(self, node, branch):
+        if self.exc:
+            kind, target = self.exc[-1]
+            if kind == "handlers":
+                self.link_exc(node, target, branch)
+            else:
+                target["pending"]["raise"].append((node, branch))
+        else:
+            self.link_exc(node, self.exit, branch)
+
+    def open_frame(self, kind, node):
+        frame = {"kind": kind, "node": node, "pending": defaultdict(list)}
+        self.frames.append(frame)
+        self.exc.append(("frame", frame))
+        return frame
+
+    def close_frame(self, frame):
+        self.exc.pop()
+        self.frames.pop()
+
+    # -- statements ----------------------------------------------------------------------------------
     def stmt(self, s, preds):
         if not isinstance(s, dict):
             return preds
         kind = s.get("type")
-        b = self.b
-        node = b.stmt_of.get(id(s))
+        node = self.node_of(id(s))
         if node is None:
             return preds
         if kind == "If":
@@ -2534,7 +2742,7 @@ class _Flow:
             return then + other
         if kind == "While" or kind in ("For", "AsyncFor"):
             self.place(node, preds)
-            frame = [node, [], len(self.finals)]
+            frame = [node, [], len(self.frames)]
             self.loops.append(frame)
             out = self.items(s.get("body"), [(node, M.TRUE)])
             self.link([(p, M.LOOP_BACK if br == M.FLOW else br) for p, br in out], node)
@@ -2547,26 +2755,11 @@ class _Flow:
             return done + frame[1]
         if kind in ("Break", "Continue"):
             self.place(node, preds)
-            if self.loops:
-                frame = self.loops[-1]
-                through = self.finals[frame[2]:]
-                if through:
-                    inner = through[-1]
-                    self.link_exc(node, inner["node"], kind.lower())
-                    inner["pending"].add(kind.lower())
-                elif kind == "Break":
-                    frame[1].append((node, M.BREAK))
-                else:
-                    self.link([(node, M.CONTINUE)], frame[0])
+            self.leave(node, kind.lower())
             return []
         if kind == "Return":
             self.place(node, preds)
-            if self.finals:
-                inner = self.finals[-1]
-                self.link_exc(node, inner["node"], M.RETURN)
-                inner["pending"].add("return")
-            else:
-                self.link([(node, M.RETURN)], self.exit)
+            self.leave(node, "return")
             return []
         if kind == "Raise":
             self.place(node, preds)
@@ -2576,16 +2769,29 @@ class _Flow:
             return self.try_stmt(s, node, preds)
         if kind in ("With", "AsyncWith"):
             self.place(node, preds)
-            return self.items(s.get("body"), [(node, M.FLOW)])
+            exit_node = self.node_of(("with-exit", id(s)))
+            frame = self.open_frame("with", exit_node)
+            out = self.items(s.get("body"), [(node, M.FLOW)])
+            self.close_frame(frame)
+            # __exit__ runs on every way out of the body
+            self.link(out, exit_node)
+            for pending in ("return", "break", "continue", "raise"):
+                sources = frame["pending"].get(pending)
+                if not sources:
+                    continue
+                for source, branch in sources:
+                    self.link_exc(source, exit_node, branch)
+                self.leave(exit_node, pending)
+            return [(exit_node, M.FLOW)]
         if kind == "Match":
             self.place(node, preds)
             out = []
             irrefutable = False
             for case in s.get("cases") or ():
-                cnode = b.stmt_of.get(id(case))
+                cnode = self.node_of(id(case))
                 self.link([(node, M.CASE)], cnode)
                 out += self.items(case.get("body"), [(cnode, M.TRUE)])
-                if b.nodes[cnode].get("irrefutable"):
+                if self.b.nodes[cnode].get("irrefutable"):
                     irrefutable = True
             if not irrefutable:
                 out.append((node, M.FALSE))
@@ -2593,34 +2799,18 @@ class _Flow:
         self.place(node, preds)
         return [(node, M.FLOW)]
 
-    def raise_to(self, node, branch):
-        if self.exc:
-            kind, target = self.exc[-1]
-            if kind == "handlers":
-                self.link_exc(node, target, branch)
-            else:
-                self.link_exc(node, target["node"], branch)
-                target["pending"].add("raise")
-        else:
-            self.link_exc(node, self.exit, branch)
-
     def try_stmt(self, s, node, preds):
-        b = self.b
         self.place(node, preds)
         handlers = s.get("handlers") or []
-        fin_node = b.stmt_of.get(("finally", id(s)))
-        frame = None
-        if fin_node is not None:
-            frame = {"node": fin_node, "pending": set(), "loops": len(self.loops)}
-            self.finals.append(frame)
-            self.exc.append(("finally", frame))
-        hnodes = [b.stmt_of.get(id(h)) for h in handlers]
+        fin_node = self.node_of(("finally", id(s)))
+        frame = self.open_frame("finally", fin_node) if fin_node is not None else None
+        hnodes = [self.node_of(id(h)) for h in handlers]
         if hnodes:
             self.exc.append(("handlers", hnodes[0]))
         out = self.items(s.get("body"), [(node, M.FLOW)])
         if hnodes:
             self.exc.pop()
-        else_node = b.stmt_of.get(("else", id(s)))
+        else_node = self.node_of(("else", id(s)))
         if else_node is not None:
             self.link([(p, P.ELSE if br == M.FLOW else br) for p, br in out], else_node)
             out = self.items(s.get("orelse"), [(else_node, M.FLOW)])
@@ -2632,28 +2822,27 @@ class _Flow:
                     self.link_exc(hnode, hnodes[k + 1], M.FALSE)
                 else:
                     self.raise_to(hnode, P.RAISE)
-        if frame is not None:
-            self.exc.pop()
-            self.finals.pop()
-            self.link([(p, P.FINALLY if br == M.FLOW else br) for p, br in out], fin_node)
-            end = self.items(s.get("finalbody"), [(fin_node, M.FLOW)])
-            out = list(end)
-            for pending in sorted(frame["pending"]):
-                for source, _ in end:
-                    if pending == "return":
-                        if self.finals:
-                            self.link_exc(source, self.finals[-1]["node"], M.RETURN)
-                            self.finals[-1]["pending"].add("return")
-                        else:
-                            self.link_exc(source, self.exit, M.RETURN)
-                    elif pending == "raise":
-                        self.raise_to(source, P.RAISE)
-                    elif pending in ("break", "continue") and self.loops:
-                        loop = self.loops[-1]
-                        if pending == "break":
-                            loop[1].append((source, M.BREAK))
-                        else:
-                            self.link_exc(source, loop[0], M.CONTINUE)
+        if frame is None:
+            return out
+        self.close_frame(frame)
+        # the normal path through the finally body
+        self.link([(p, P.FINALLY if br == M.FLOW else br) for p, br in out], fin_node)
+        out = list(self.items(s.get("finalbody"), [(fin_node, M.FLOW)]))
+        # one more copy of the finally body per kind of exit that crosses it
+        for pending in ("return", "break", "continue", "raise"):
+            sources = frame["pending"].get(pending)
+            if not sources:
+                continue
+            saved_copies, saved_label = self.copies, getattr(self, "copy_label", None)
+            self.copies = {}
+            self.copy_label = pending
+            copy_fin = self.node_of(("finally", id(s)))
+            for source, branch in sources:
+                self.link_exc(source, copy_fin, branch)
+            ends = self.items(s.get("finalbody"), [(copy_fin, M.FLOW)])
+            self.copies, self.copy_label = saved_copies, saved_label
+            for end, _ in ends:
+                self.leave(end, pending)
         return out
 
     # -- reaching definitions --------------------------------------------------------------------
@@ -2670,10 +2859,11 @@ class _Flow:
             sites = []
             if node == self.entry:
                 sites = [(var, var, True) for var in params]
-            for site, var in b.stmt_defs.get(node, ()):
+            original = b.copy_of.get(node, node)
+            for site, var in b.stmt_defs.get(original, ()):
                 sites.append((site, var, True))
             reads = []
-            for use, var, access, partial in b.stmt_uses.get(node, ()):
+            for use, var, access, partial in b.stmt_uses.get(original, ()):
                 if access in ("write", "del", "readwrite"):
                     sites.append((use, var, True))
                 if partial:

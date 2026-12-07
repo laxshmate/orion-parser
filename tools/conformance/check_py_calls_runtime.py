@@ -87,6 +87,8 @@ class GraphIndex:
         self.ast_parent = {}
         self.decorated_by = defaultdict(set)  # decorator Func -> decorated nodes
         for node, data in g.nodes(data=True):
+            if data.get("copy_of"):
+                continue        # cfg-only copies of finally bodies
             kind = data["kind"]
             if kind == "Func" or (kind == "Type" and data.get("category") == "class") or (
                     kind == "Ope" and data.get("type") == "Comprehension"):

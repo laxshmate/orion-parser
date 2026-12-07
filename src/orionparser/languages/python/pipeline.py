@@ -29,37 +29,50 @@ class PythonPipeline(BasePipeline):
         return parse_source(source)
 
     def analyze_file(self, path: Path) -> ParseResult:
-        """Full pipeline with comment attachment."""
-        from orionparser.languages.python.preprocess import run_pipeline
-        from orionparser.languages.python.comment_attacher import attach_comments
+        """Full pipeline with comment attachment.
 
+        The original text is parsed (lines are CPython's even after ``\\`` continuations);
+        comments come from the tokenizer.  ``success`` is False when the parser had to
+        recover from a syntax error (the tree then holds ``ErrorNode`` statements) —
+        ``errors`` lists them as ``line:col: message``.
+        """
         from orionparser.core.encoding import read_file
+        from orionparser.languages.python.comment_attacher import attach_comments
+        from orionparser.languages.python.docstring_attacher import attach_docstrings
+        from orionparser.languages.python.parser import parse_detailed
+        from orionparser.languages.python.preprocess.extract_comments import Comment
+        from orionparser.languages.python.tokenizer import generate, normalize_newlines
 
         source = read_file(path)
         errors: list[str] = []
 
-        # Preprocess: normalize + extract comments
-        preprocessed, _logs, comments = run_pipeline(source)
-
-        # Tokenize
         tokens: list[dict[str, Any]] = []
         try:
-            tokens = self.tokenize(preprocessed)
-        except Exception as e:
-            errors = errors + [f"Lexer error: {e}"]
+            tokens = self.tokenize(source)
+        except Exception as e:  # noqa: BLE001 - reported in ParseResult.errors
+            errors.extend([f"Lexer error: {e}"])
 
-        # Parse
         ast = None
         try:
-            ast = self.parse(preprocessed)
-        except Exception as e:
-            errors = errors + [f"Parser error: {e}"]
+            outcome = parse_detailed(source)
+            ast = outcome.tree
+            errors.extend([f"Syntax error: {line}:{col + 1}: {message}" for line, col, message in outcome.errors])
+        except Exception as e:  # noqa: BLE001 - reported in ParseResult.errors
+            errors.extend([f"Parser error: {e}"])
 
-        # Post-process: attach comments and docstrings to AST nodes
+        comments = []
+        text = normalize_newlines(source[1:] if source.startswith("﻿") else source)
+        raw = generate(text, [])
+        last_code_line = 0
+        for tok in raw:
+            if tok.type == "COMMENT":
+                comments.append(Comment(line=tok.start[0], col=tok.start[1], text=tok.string,
+                                        is_inline=last_code_line == tok.start[0]))
+            elif tok.type not in ("NL", "NEWLINE", "INDENT", "DEDENT", "ENDMARKER"):
+                last_code_line = tok.end[0]
         if ast and comments:
             attach_comments(ast, comments)
         if ast:
-            from orionparser.languages.python.docstring_attacher import attach_docstrings
             attach_docstrings(ast)
 
         return ParseResult(

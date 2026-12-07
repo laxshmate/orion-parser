@@ -255,15 +255,26 @@ def test_try_except_else_finally_and_return_through_finally():
                 done = True
             return y
     ''')
-    fin = one(g, kind=M.SEL, type="finally")[0]
+    fin = one(g, kind=M.SEL, type="finally", copy_reason=None)[0]
+    fin_return = one(g, kind=M.SEL, type="finally", copy_reason="return")[0]
+    fin_raise = one(g, kind=M.SEL, type="finally", copy_reason="raise")[0]
+    assert g.nodes[fin_return]["copy_of"] == fin and not out(g, fin_return, M.AST)
     ret = nodes(g, kind=M.JUMP, type="return")
     inner_ret = next(n for n, d in ret if d["line"] == 4)
-    assert (fin, "return") in {(v, d["branch"]) for v, d in out(g, inner_ret, M.CFG)}
+    # the return enters the finally copy laid for returns, which then leaves to the function's exit
+    assert (fin_return, "return") in {(v, d["branch"]) for v, d in out(g, inner_ret, M.CFG)}
+    done_return = one(g, kind=M.OPE, type="Assign", line=12, copy_reason="return")[0]
+    assert {(v, d["branch"]) for v, d in out(g, done_return, M.CFG)} == {("m.py::f#exit", "return")}
+    # the normal path through the original finally body goes on to `return y`
+    done = one(g, kind=M.OPE, type="Assign", line=12, copy_reason=None)[0]
+    last = next(n for n, d in ret if d["line"] == 13)
+    assert {(v, d["branch"]) for v, d in out(g, done, M.CFG)} == {(last, "flow")}
+    # the bare `raise` in the handler goes through the copy for exceptions
+    reraise = one(g, kind=M.JUMP, type="raise")[0]
+    assert (fin_raise, "raise") in {(v, d["branch"]) for v, d in out(g, reraise, M.CFG)}
     handlers = nodes(g, kind=M.SEL, type="except")
     assert len(handlers) == 2
     first = next(n for n, d in handlers if d["line"] == 5)
-    assert ("m.py::f#exit", "return") in {(v, d["branch"]) for v, d in out(g, one(g, kind=M.OPE, type="Assign",
-                                                                                     line=12)[0], M.CFG)}
     assert (first, "except") in {(v, d["branch"]) for v, d in out(g, one(g, kind=M.OPE, type="Assign", line=3)[0],
                                                                   M.CFG)}
     assert var(g, "f#1", "e")[1]["flags"] == "def_local"
@@ -276,7 +287,13 @@ def test_with():
             with open(path) as handle, lock:
                 return handle.read()
     ''')
-    with_id, _ = one(g, kind="With")
+    with_id, _ = one(g, kind="With", part="entry")
+    exit_id, exit_data = one(g, kind="With", part="exit")
+    assert out(g, with_id, M.AST, role="exit")[0][0] == exit_id and exit_data["line"] == 3
+    # the return leaves through __exit__
+    ret = one(g, kind=M.JUMP, type="return")[0]
+    assert (exit_id, "return") in {(v, d["branch"]) for v, d in out(g, ret, M.CFG)}
+    assert ("m.py::f#exit", "return") in {(v, d["branch"]) for v, d in out(g, exit_id, M.CFG)}
     items = out(g, with_id, M.AST, role="item")
     assert len(items) == 2
     target = out(g, with_id, M.AST, role="target")[0][0]
@@ -480,10 +497,53 @@ REPO = Path(__file__).resolve().parents[2]
 def test_parse_with_positions_returns_the_same_tree(relative):
     from orionparser.languages.python.parser import parse_source
     from orionparser.languages.python.positions import parse_with_positions
-    from orionparser.languages.python.preprocess import run_pipeline
 
     source = (REPO / relative).read_text(encoding="utf-8")
     positioned = parse_with_positions(source)
-    plain = parse_source(run_pipeline(source)[0])
-    assert json.dumps(positioned.tree, sort_keys=True) == json.dumps(plain, sort_keys=True)
-    assert positioned.positions
+    plain = parse_source(source)
+    assert json.dumps(positioned.tree, sort_keys=True, default=repr) == json.dumps(plain, sort_keys=True,
+                                                                                    default=repr)
+    assert positioned.positions and positioned.errors == []
+
+
+# -- PEP 695, positional-only parameters, f-string calls ------------------------------------------
+def test_pep695_type_parameter_scopes():
+    g = graph('''
+        class Box[T: int, *Ts](Base[T]):
+            def get[S](self, x: S) -> T:
+                return x
+
+        type Pair[K = str] = tuple[K, K]
+    ''')
+    tp_id, tp = one(g, kind=M.BLOCK, scope_kind="type params", qualname="<generic parameters of Box>")
+    assert out(g, one(g, kind=M.TYPE, name="Box")[0], M.AST, role="type_params")[0][0] == tp_id
+    assert var(g, tp["scope_key"], "T")[1]["flags"] == "def_local+use+type_param"
+    assert var(g, tp["scope_key"], ".type_params")[1]["binding"] == "cell"
+    assert var(g, "Box#1", "__type_params__")[1]["flags"] == "def_local"
+    bound = one(g, kind=M.BLOCK, scope_kind="type variable", type_param="T")[1]
+    assert bound["qualname"] == "<generic parameters of Box>.T"
+    method_tp = one(g, kind=M.BLOCK, scope_kind="type params", qualname="Box.<generic parameters of get>")[1]
+    assert var(g, method_tp["scope_key"], "__classdict__")[1]["binding"] == "free"
+    assert one(g, kind=M.FUNC, name="get")[1]["qualname"] == "Box.get"        # the type-parameter scope is transparent
+    alias = one(g, kind=M.BLOCK, scope_kind="type alias")[1]
+    assert alias["qualname"] == "Pair" and var(g, alias["scope_key"], "K")[1]["binding"] == "free"
+
+
+def test_positional_only_parameters():
+    g = graph('''
+        def f(a, b=1, /, c=2, *, d):
+            return a
+    ''')
+    kinds = {g.nodes[v]["name"]: g.nodes[v]["param_kind"] for v, _ in out(g, "m.py::f", M.AST, role="param")}
+    assert kinds == {"a": "posonly", "b": "posonly", "c": "normal", "d": "kwonly"}
+
+
+def test_fstring_fields_with_nested_quotes_and_specs():
+    g = graph('''
+        def f(rows, width):
+            return f"{", ".join(name(r) for r in rows)!r:>{width}} {len(rows)=}"
+    ''')
+    assert {d["callee"] for _, d in nodes(g, kind=M.CALL)} == {"<expr>", "name", "len"}
+    assert var(g, "f#1", "width")[1]["flags"] == "param+use"
+    fstring = one(g, kind=M.OPE, type="FString")[0]
+    assert len(out(g, fstring, M.AST, role="item")) == 3       # the value, the nested spec field, len(rows)
