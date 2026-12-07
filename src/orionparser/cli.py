@@ -402,6 +402,10 @@ def cmd_graph(args: argparse.Namespace) -> None:
     from orionparser.graph.cache import load_or_build
 
     path = Path(args.path)
+    if path.is_file() and path.suffix not in (".c", ".i", ".h") and path.name != "compile_commands.json":
+        print(f"Error: {path} は対応していない言語のファイル ({path.suffix or '拡張子なし'}): orion-parser graph は "
+              "C (.c / .i / .h、フォルダ、compile_commands.json) だけを扱う", file=sys.stderr)
+        raise SystemExit(1)
     failed = []
     use_cache = not getattr(args, "no_cache", False)
     cache_dir = getattr(args, "cache_dir", None)
@@ -441,6 +445,14 @@ def cmd_graph(args: argparse.Namespace) -> None:
             # two configurations of one file: baseline = -D only, compared = -D plus --compare-define
             baseline = single(path, args.defines)
             g = single(path, list(args.defines) + list(args.compare_define))
+        elif getattr(args, "all_variants", False):
+            # the all-branch graph (spec §12.12): every analyzable #if branch of the file and its user headers
+            from orionparser.graph.variants import build_all_variants
+            try:
+                g = build_all_variants(path, include_dirs=args.include_dirs, defines=args.defines, root=path.parent)
+            except (ValueError, OSError) as error:
+                print(f"[FAIL] {path}: {error}", file=sys.stderr)
+                raise SystemExit(1) from error
         else:
             g = single(path, args.defines)
     if getattr(args, "baseline_file", None):
@@ -451,6 +463,8 @@ def cmd_graph(args: argparse.Namespace) -> None:
         baseline = single(old, args.defines)
     options = {"depth": args.depth, "caller_depth": args.caller_depth, "scope": args.scope,
                "labels": getattr(args, "labels", "source")}
+    if getattr(args, "all_variants", False) and args.kind == "flowchart":
+        options["variants"] = "all"
     symbol, file, notes = _pick_symbol(g, args.symbol, getattr(args, "file", None))
     try:
         view = build_view(g, args.kind, symbol, file=file, baseline=baseline, **options)
@@ -501,6 +515,31 @@ def _print_result(result) -> None:
             print(f"  ERROR: {err}")
 
 
+def cmd_target(args: argparse.Namespace) -> None:
+    """``target make`` / ``target list``: target profiles of the built-in C preprocessor (spec §3)."""
+    from orionparser.languages.c.targets import default_targets_dir, find_target, list_targets
+    if args.action == "make":
+        from orionparser.languages.c.cpp.make_target import make_target
+        try:
+            out = make_target(Path(args.out) if args.out else None, reuse_sysroot=args.reuse_sysroot,
+                              scan=args.scan)
+        except (RuntimeError, OSError) as error:
+            print(f"Error: ターゲット設定を作れなかった: {error}", file=sys.stderr)
+            raise SystemExit(1) from error
+        print(f"ターゲット設定: {out}")
+        return
+    directory = default_targets_dir()
+    try:
+        chosen, how = find_target()
+    except ValueError as error:
+        chosen, how = None, str(error)
+    print(f"targets folder: {directory}")
+    for name, folder in list_targets(directory):
+        mark = "*" if chosen is not None and Path(chosen).resolve() == folder.resolve() else " "
+        print(f" {mark} {name}  ({folder})")
+    print(f"in use: {chosen if chosen is not None else 'minimal (no system headers)'}  [{how}]")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="orion-parser",
@@ -547,6 +586,9 @@ def main() -> None:
                          help="treat a single file as a one-file project (folders and compile_commands.json always are)")
     p_graph.add_argument("--jobs", type=int, default=1, help="project: translation units built in parallel")
     p_graph.add_argument("--file", help="the file the --symbol is defined in (or write --symbol FILE::NAME)")
+    p_graph.add_argument("--all-variants", action="store_true",
+                         help="C file: analyze every #if branch too (all-branch graph); flowcharts show the "
+                              "inactive branches in variant colour")
     p_graph.add_argument("--labels", choices=("source", "expanded"), default="source",
                          help="node labels: source spelling before macro expansion (default) or the expanded text")
     p_graph.add_argument("--compare-define", action="append", default=[], metavar="NAME[=VALUE]",
@@ -569,6 +611,20 @@ def main() -> None:
         command.add_argument("--cache-dir", metavar="DIR",
                              help="C: graph cache folder (default: $ORION_CACHE_DIR or the user cache folder)")
 
+    for command in (p_parse, p_tokens, p_analyze, p_graph):
+        command.add_argument("--target", metavar="DIR",
+                             help="C: target profile of the built-in preprocessor (default: $ORION_C_TARGET, "
+                                  "else the targets folder; see 'orion-parser target list')")
+
+    # target
+    p_target = sub.add_parser("target", help="Make or list target profiles of the built-in C preprocessor")
+    p_target.add_argument("action", choices=("make", "list"))
+    p_target.add_argument("--out", metavar="DIR", help="make: where to write it (default: the targets folder)")
+    p_target.add_argument("--reuse-sysroot", action="store_true", help="make: keep an existing sysroot/")
+    p_target.add_argument("--scan", action="append", default=[], metavar="DIR",
+                          help="make: also query the __has_* names used in these sources (repeatable)")
+    p_target.set_defaults(func=cmd_target)
+
     # langs
     p_langs = sub.add_parser("langs", help="List supported languages")
     p_langs.set_defaults(func=cmd_langs)
@@ -583,4 +639,12 @@ def main() -> None:
         parser.print_help()
         sys.exit(1)
 
+    if getattr(args, "target", None):
+        from orionparser.languages.c.targets import TARGET_ENVIRONMENT, TargetNotFound, find_target
+        try:
+            find_target(args.target)
+        except TargetNotFound as error:
+            print(f"Error: {error}", file=sys.stderr)
+            sys.exit(1)
+        os.environ[TARGET_ENVIRONMENT] = str(Path(args.target).absolute())   # project workers inherit it
     args.func(args)

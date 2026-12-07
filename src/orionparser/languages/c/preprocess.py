@@ -1,7 +1,12 @@
 """Choose and run the C preprocessor (spec §3).
 
-Search order: ``ORION_CPP`` → ``cpp`` on PATH (``gnu-cpp``) → GNU cpp inside WSL
-(``wsl-gnu-cpp``) → ``clang -E`` (``clang-E``). Probe results are cached per process.
+Default: the built-in preprocessor ``orion-cpp`` (orionparser.languages.c.cpp) with the target profile
+found by :mod:`orionparser.languages.c.targets`.  ``ORION_CPP`` selects another one: ``orion-cpp``,
+``gnu-cpp`` (``cpp`` on PATH), ``wsl-gnu-cpp`` (GNU cpp inside WSL), ``clang-E`` or a command line.
+An explicit choice that cannot be used is an error; nothing falls back to another preprocessor.
+:func:`select_external_preprocessor` keeps the old search over the external ones (``ORION_CPP`` →
+``gnu-cpp`` → ``wsl-gnu-cpp`` → ``clang-E``) for tools that need GNU cpp itself.
+Probe results are cached per process.
 """
 from __future__ import annotations
 
@@ -16,6 +21,7 @@ from threading import Lock
 
 
 ENVIRONMENT = "ORION_CPP"
+BUILTIN = "orion-cpp"
 NAMES = ("gnu-cpp", "wsl-gnu-cpp", "clang-E")
 
 # `# 12 "file" 1 3` with the escaped file name of GNU cpp / clang.
@@ -174,9 +180,19 @@ def _probe(name):
 
 
 def select_preprocessor():
-    """Return the first usable preprocessor, or raise PreprocessorNotFound listing every attempt."""
+    """The preprocessor to use: ``ORION_CPP`` if set (an error if it cannot be used), else orion-cpp."""
+    requested = os.environ.get(ENVIRONMENT, "").strip()
+    if not requested or requested == BUILTIN:
+        return OrionCpp.select()
+    return select_external_preprocessor()
+
+
+def select_external_preprocessor():
+    """``ORION_CPP`` (an external one), else the first usable of gnu-cpp / wsl-gnu-cpp / clang-E."""
     attempts = []
     requested = os.environ.get(ENVIRONMENT, "").strip()
+    if requested == BUILTIN:
+        requested = ""
     if requested:
         found, reason = _probe(requested)
         if found is not None:
@@ -197,6 +213,155 @@ def select_preprocessor():
 def clear_cache():
     with _lock:
         _cache.clear()
+
+
+# -- the built-in preprocessor ---------------------------------------------------------------------
+_STANDARD_VERSION = {"c89": None, "c90": None, "iso9899:1990": None, "iso9899:199409": "199409L",
+                     "c99": "199901L", "c9x": "199901L", "iso9899:1999": "199901L",
+                     "c11": "201112L", "c1x": "201112L", "iso9899:2011": "201112L",
+                     "c17": "201710L", "c18": "201710L", "iso9899:2017": "201710L", "iso9899:2018": "201710L",
+                     "c2x": "202000L", "c23": "202000L"}
+
+
+def standard_options(standard):
+    """-U/-D that turn the predefined macros of a ``-std=c17`` profile into those of ``-std=<standard>``
+    (``__STDC_VERSION__``, ``__STRICT_ANSI__`` for the gnu* modes, the inline model of C89)."""
+    standard = (standard or "c17").lower()
+    gnu = standard.startswith("gnu")
+    base = "c" + standard[3:] if gnu else standard
+    if base not in _STANDARD_VERSION or standard in ("c17",):
+        return []
+    version = _STANDARD_VERSION[base]
+    options = [("U", "__STDC_VERSION__")]
+    if version is not None:
+        options.append(("D", "__STDC_VERSION__=" + version))
+    if gnu:
+        options.append(("U", "__STRICT_ANSI__"))
+    if version is None:
+        options += [("U", "__GNUC_STDC_INLINE__"), ("D", "__GNUC_GNU_INLINE__=1")]
+    return options
+
+
+def _shift_offsets(old, new, offsets):
+    """Offsets of ``old`` -> offsets of ``new`` (the same lines, only marker lines changed)."""
+    old_starts = [0] + [m.end() for m in re.finditer("\n", old)]
+    new_starts = [0] + [m.end() for m in re.finditer("\n", new)]
+    out = []
+    line = 0
+    last = len(old_starts) - 1
+    for offset in offsets:
+        while line < last and old_starts[line + 1] <= offset:
+            line += 1
+        out.append(new_starts[line] + offset - old_starts[line])
+    return out
+
+
+class OrionCpp:
+    """The built-in C preprocessor with a target profile, behind the interface of :class:`Preprocessor`.
+
+    ``run`` returns the text GNU cpp would print (the same bytes, file names as with wsl-gnu-cpp: user
+    files as Windows paths, system headers of the profile as ``/usr/include/...``); ``preprocess`` returns
+    the full :class:`orionparser.languages.c.cpp.Result` (tokens with their origin, macros, conditionals,
+    includes, files) and ``text`` with the same file names.  ``-pedantic-errors`` is emulated: an error or
+    pedantic warning outside system headers is an error.
+    """
+
+    name = BUILTIN
+    wsl_mount = "/mnt/"
+
+    def __init__(self, folder, source):
+        from orionparser import __version__
+        from .targets import load_profile
+        self.folder = Path(folder) if folder is not None else None
+        self.source = source
+        self.profile = load_profile(folder)
+        self.version = f"{__version__} (target {self.profile.name})"
+        self.posix = os.name == "nt"
+        self.command = ()
+
+    @classmethod
+    def select(cls):
+        from .targets import find_target
+        folder, source = find_target()
+        return cls(folder, source)
+
+    def info(self):
+        return {"name": self.name, "version": self.version, "target": self.profile.name,
+                "target_dir": str(self.folder) if self.folder is not None else None}
+
+    # paths as wsl-gnu-cpp shows them
+    def from_host(self, path):
+        if not self.posix:
+            return path
+        match = re.match(r"/mnt/([A-Za-z])(?:/(.*))?$", path, re.S)
+        if not match:
+            return path
+        return f"{match[1].upper()}:\\{(match[2] or '').replace('/', chr(92))}"
+
+    def restore_markers(self, text):
+        if not self.posix:
+            return text
+
+        def marker(match):
+            original = unescape_marker_path(match[2])
+            restored = self.from_host(original)
+            if restored == original:
+                return match[0]
+            return f'{match[1]}"{escape_marker_path(restored)}"'
+        return _MARKER.sub(marker, text)
+
+    def display(self, ref):
+        """The file name of a SourceRef as the line markers of ``text`` show it."""
+        if ref is None:
+            return None
+        return self.from_host(ref.spelled) if self.posix else ref.spelled
+
+    def preprocess(self, path, *, standard="c17", include_dirs=(), defines=(), system_include_dirs=(),
+                   undefines=(), forced_includes=(), force=None, options=None):
+        from .cpp import PreprocessError, Preprocessor as Engine
+        ordered = standard_options(standard)
+        ordered += list(options) if options is not None else \
+            [("U", name) for name in undefines] + [("D", d) for d in defines]
+        engine = Engine(profile=self.profile, include_dirs=include_dirs, options=ordered,
+                        forced_includes=forced_includes, system_dirs=system_include_dirs,
+                        path_style="posix-mnt" if self.posix else "native", strict=True)
+        try:
+            result = engine.preprocess(path, force=force)
+        except PreprocessError as error:
+            raise ValueError(self._message(error.file, error.line, error.col, "error", error.message)) from error
+        for diagnostic in result.diagnostics:
+            if diagnostic.severity in ("error", "pedwarn"):
+                raise ValueError(self._message(diagnostic.file, diagnostic.line, diagnostic.col, "error",
+                                               diagnostic.message))
+        restored = self.restore_markers(result.text)
+        if restored != result.text:
+            result.offsets = _shift_offsets(result.text, restored, result.offsets)
+            result.text = restored
+        return result
+
+    def _message(self, file, line, col, severity, message):
+        text = f"{file}:{line}:{col}: {severity}: {message}"
+        if message.endswith("No such file or directory") and not self.profile.system_dirs and file \
+                and not file.startswith("<") and self._angled_include_at(file, line):
+            from .targets import HOW_TO_MAKE, default_targets_dir
+            text += " (" + HOW_TO_MAKE.format(dir=default_targets_dir()) + ")"
+        return text
+
+    @staticmethod
+    def _angled_include_at(file, line):
+        try:
+            lines = Path(file).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return False
+        return 0 < line <= len(lines) and re.match(r"\s*#\s*include(?:_next)?\s*<", lines[line - 1]) is not None
+
+    def run(self, path, *, standard, dialect, include_dirs=(), defines=(), extra=(),
+            system_include_dirs=(), undefines=(), forced_includes=()):
+        if dialect != "c":
+            raise ValueError(f"orion-cpp preprocesses C only (asked for -x {dialect})")
+        return self.preprocess(path, standard=standard, include_dirs=include_dirs, defines=defines,
+                               system_include_dirs=system_include_dirs, undefines=undefines,
+                               forced_includes=forced_includes).text
 
 
 # -- C++ driver search (same order as C, with g++ / clang++ in place of cpp / clang) --------

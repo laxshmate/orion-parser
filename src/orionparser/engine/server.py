@@ -361,6 +361,16 @@ class Server:
                 self._last.append({"file": rel, "cache": "memory",
                                    "seconds": round(time.perf_counter() - started, 4)})
                 return hit[1]
+            if tuple(defines) != tuple(self.defines):
+                # another configuration (graph/build variants): taken from the all-branch graph when it can
+                # be, else preprocessed again (stats.graphs[].variants_source says which)
+                selected, note = self._from_all_branches(rel, path, mtime, defines)
+                if selected is not None:
+                    self._graphs[(rel, defines)] = (mtime, selected)
+                    self._last.append({"file": rel, "cache": "all-branch", "variants_source": "select_config",
+                                       "seconds": round(time.perf_counter() - started, 4)})
+                    return selected
+                self._variant_note = note
             disk = _disk_cache() if self.use_cache else None
             if disk is not None:          # layer 2: the on-disk cache (headers are checked by it)
                 graph = disk.load_or_build(path, include_dirs=self.include_dirs, defines=defines, root=self.root,
@@ -375,8 +385,43 @@ class Server:
         self._graphs[(rel, defines)] = (mtime, graph)
         gc.collect()
         gc.freeze()    # the cached graph is long-lived: keep it out of later collections (sqlite3.c: ~1M objects)
-        self._last.append({"file": rel, "cache": layer, "seconds": round(time.perf_counter() - started, 4)})
+        record = {"file": rel, "cache": layer, "seconds": round(time.perf_counter() - started, 4)}
+        if tuple(defines) != tuple(self.defines):
+            record["variants_source"] = "repreprocessed"
+            note = getattr(self, "_variant_note", None)
+            if note:
+                record["variants_reason"] = note
+        self._variant_note = None
+        self._last.append(record)
         return graph
+
+    ALL_BRANCH_MAX_NODES = 60000      # larger files are preprocessed again (the all-branch graph is too slow)
+
+    def _from_all_branches(self, rel, path, mtime, defines):
+        """(graph, None) from select_config, or (None, why not)."""
+        try:
+            from orionparser.graph.variants import NotExtractable, build_all_variants, select_config
+            from orionparser.languages.c.preprocess import OrionCpp, select_preprocessor
+        except ImportError:
+            return None, "全分岐グラフが使えない"
+        if not isinstance(select_preprocessor(), OrionCpp):
+            return None, "全分岐グラフは組込みの前処理系でだけ作る"
+        cache = self.__dict__.setdefault("_all_branches", {})
+        hit = cache.get(rel)
+        if hit is None or hit[0] != mtime:
+            default = self.graph_of(rel, tuple(self.defines))       # cached; its size decides
+            if default.number_of_nodes() > self.ALL_BRANCH_MAX_NODES:
+                return None, f"ノード数 {default.number_of_nodes()} の大きなファイルは全分岐グラフを作らない"
+            try:
+                full = build_all_variants(path, include_dirs=self.include_dirs, defines=list(self.defines),
+                                          root=self.root, max_runs=64)
+            except (ValueError, OSError) as error:
+                return None, f"全分岐グラフを作れない: {str(error)[:160]}"
+            cache[rel] = hit = (mtime, full)
+        try:
+            return select_config(hit[1], list(defines)), None
+        except NotExtractable as error:
+            return None, error.reasons[0][:200]
 
     def project_graph(self, file: str, defines: tuple[str, ...]):
         """The file merged with every file of workspace/analyze (§7), and how many files that is."""

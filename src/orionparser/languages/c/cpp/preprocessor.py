@@ -21,7 +21,7 @@ from .lexer import lex_string, lex_text, paste_lex
 from .output import Printer, quote
 from .target import TargetProfile
 from .tokens import (AVOID_PASTE, BOL, CHAR, EOF, IDENT, NO_EXPAND, NUMBER, OTHER, PADDING, PARAM,
-                     PASTE_LEFT, PREV_WHITE, PUNCT, STRING, STRINGIFY, Expansion, SourceRef, Token, padding)
+                     PASTE_LEFT, PREV_WHITE, PUNCT, STRING, STRINGIFY, VIA_ARG, PASTED, Expansion, SourceRef, Token, padding)
 
 MAX_INCLUDE_DEPTH = 200
 STD_MODE = True          # -std=c17 (not gnu17): affects ", ## __VA_ARGS__" with a lone variadic parameter
@@ -182,20 +182,21 @@ def if_condition(rest):
 
 
 # ---------------------------------------------------------------------------------------------------------
-_CACHE = {}          # normcase(host) -> (mtime_ns, size, sha256, LexedFile)
+_CACHE = {}          # normcase(host) -> (sha256, LexedFile)
 
 
 def _load(host):
-    st = os.stat(host)
-    key = os.path.normcase(host)
-    hit = _CACHE.get(key)
-    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
-        return hit[2], hit[3]
+    """The lexed file, reused while its content is the same (the bytes are read and hashed every time:
+    an edit that keeps the size and the modification time must not reuse the old tokens)."""
     with open(host, "rb") as f:
         data = f.read()
-    lx = lex_text(data.decode("utf-8", "surrogateescape"))
     digest = hashlib.sha256(data).hexdigest()
-    _CACHE[key] = (st.st_mtime_ns, st.st_size, digest, lx)
+    key = os.path.normcase(host)
+    hit = _CACHE.get(key)
+    if hit is not None and hit[0] == digest:
+        return digest, hit[1]
+    lx = lex_text(data.decode("utf-8", "surrogateescape"))
+    _CACHE[key] = (digest, lx)
     return digest, lx
 
 
@@ -291,6 +292,16 @@ def _wsl_path(native):
     return "/mnt/" + m.group(1).lower() + ("/" + m.group(2) if m.group(2) else "") if m else p
 
 
+def _end_of(close):
+    """Where an invocation ends, from its closing parenthesis: the parenthesis itself when it is spelled
+    in a file, else the end of the outermost invocation it came from."""
+    if close is None:
+        return None
+    if close.expansion:
+        return close.expansion[0].end
+    return close.ref, close.line, close.col
+
+
 def _parse_cmdline_define(text):
     """-D argument -> (name, params or None, body)."""
     if "=" in text:
@@ -314,13 +325,21 @@ class Preprocessor:
     """
 
     def __init__(self, profile=None, include_dirs=(), defines=(), undefines=(), forced_includes=(),
-                 system_dirs=(), path_style="native", strict=True, line_markers=True):
+                 system_dirs=(), path_style="native", strict=True, line_markers=True, options=None):
         if path_style not in ("native", "posix-mnt"):
             raise ValueError("path_style must be 'native' or 'posix-mnt'")
         self.profile = profile if profile is not None else TargetProfile.minimal()
         self.include_dirs = [str(d) for d in include_dirs]
         self.defines = list(defines)
         self.undefines = list(undefines)
+        # ``options``: the -D / -U of a command line in their order, [("D", "X=1"), ("U", "Y"), ...]
+        # (GCC applies them in that order); without it every -U comes before every -D.
+        if options is not None:
+            options = [(kind, value) for kind, value in options]
+            bad = [kind for kind, _ in options if kind not in ("D", "U")]
+            if bad:
+                raise ValueError("options: kind must be 'D' or 'U', not %r" % bad[0])
+        self.options = options
         self.forced_includes = [str(f) for f in forced_includes]
         self.system_dirs = [str(d) for d in system_dirs]
         self.path_style = path_style
@@ -369,6 +388,7 @@ class _Run:
         self.poisoned = set()
         self.pushed = {}
         self.pre_depth = 0
+        self.last_close = None
         self.exists_cache = {}
         self.list_cache = {}
         now = time.localtime()
@@ -727,10 +747,13 @@ class _Run:
             self.prevent_expansion -= 1
             if args is None:
                 return 0
+            close = self.last_close
             if m.nparams:
-                toks = self.replace_args(m, t, args)
+                toks = self.replace_args(m, t, args, close)
             else:
-                chain = t.expansion + (Expansion(m.name, t.ref, t.line, t.col, False, m.file, m.line),)
+                record = Expansion(m.name, t.ref, t.line, t.col, False, m.file, m.line)
+                record._end = _end_of(close)
+                chain = t.expansion + (record,)
                 toks = [x.copy(expansion=chain) for x in m.body]
         else:
             chain = t.expansion + (Expansion(m.name, t.ref, t.line, t.col, False, m.file, m.line),)
@@ -778,6 +801,7 @@ class _Run:
                         depth += 1
                     elif c == ")":
                         if depth == 0:
+                            self.last_close = tok
                             break
                         depth -= 1
                     elif c == ",":
@@ -832,11 +856,12 @@ class _Run:
         a.expanded = out
         return out
 
-    def replace_args(self, m, name, args):
+    def replace_args(self, m, name, args, close=None):
         """cpplib's replace_args: substitute the arguments, with padding and ## bookkeeping (and __VA_OPT__)."""
         base = name.expansion
         nb = len(base)
         eb = Expansion(m.name, name.ref, name.line, name.col, False, m.file, m.line)
+        eb._end = _end_of(close)
         ea = Expansion(m.name, name.ref, name.line, name.col, True, m.file, m.line, eb)
         body_chain = base + (eb,)
         arg_chain = base + (ea,)
@@ -949,7 +974,7 @@ class _Run:
                             chain = chains.get(e)
                             if chain is None:
                                 chain = chains[e] = self._merge_chain(base, ea, e)
-                        out.append(t.copy(expansion=chain))
+                        out.append(t.copy(flags=t.flags | VIA_ARG, expansion=chain))
                 if sflags & PASTE_LEFT:
                     paste_idx = len(out) - 1
             if not in_directive and not (sflags & PASTE_LEFT):
@@ -1037,7 +1062,8 @@ class _Run:
             self.error(lhs, 'pasting "%s" and "%s" does not give a valid preprocessing token' % (lhs.text, rhs.text))
             return None
         kind, flags = r
-        return Token(text, kind, lhs.ref, lhs.line, lhs.col, flags | (lhs.flags & PREV_WHITE), lhs.expansion)
+        return Token(text, kind, lhs.ref, lhs.line, lhs.col, flags | (lhs.flags & PREV_WHITE) | PASTED,
+                     lhs.expansion)
 
     # -- built-in macros -------------------------------------------------------------------------------------
     def _point(self, t):
@@ -2057,13 +2083,16 @@ class _Run:
         self.define_builtins()
         p.print_line("<command-line>", 0)
         cref = self.cmdline_ref
-        for name in cfg.undefines:
-            m = self.macros.pop(name, None)
-            if m is not None:
-                m.undef_at = ("<command-line>", 0)
-        for d in cfg.defines:
-            head, body = _parse_cmdline_define(d)
-            self.define_text(head + " " + body, cref)
+        ordered = cfg.options if cfg.options is not None else \
+            [("U", name) for name in cfg.undefines] + [("D", d) for d in cfg.defines]
+        for kind, value in ordered:
+            if kind == "U":
+                m = self.macros.pop(value, None)
+                if m is not None:
+                    m.undef_at = ("<command-line>", 0)
+            else:
+                head, body = _parse_cmdline_define(value)
+                self.define_text(head + " " + body, cref)
         self.main_ref = SourceRef(main_host, main_spelled)
         pre = []
         if self.profile.pre_include:

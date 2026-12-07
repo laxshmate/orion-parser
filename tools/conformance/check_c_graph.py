@@ -113,6 +113,7 @@ def facts_from_graph(g, origin):
         body = [child for child, _ in ast_children(g, func)
                 if any(d["layer"] == M.AST and d["role"] == "body" for d in g.get_edge_data(func, child).values())]
         calls = []
+        call_nodes = []                    # the Call node of each entry of ``calls``
         call_defs = []                     # line of the callee's definition in this unit, or None
         counts = dict.fromkeys(KINDS, 0)
         kept_calls, kept_counts = [], dict.fromkeys(KINDS, 0)   # without the excess initializers
@@ -146,6 +147,7 @@ def facts_from_graph(g, origin):
                     ([v for c, v in edges if c == M.UNRESOLVED_CALL] if data["resolved"] == M.IMPLICIT else [])
                 target = g.nodes[targets[0]] if targets else None
                 calls.append(target["name"] if target is not None else "<no call edge>")
+                call_nodes.append(node)
                 defined = target is not None and target["kind"] == M.FUNC and target.get("is_definition") \
                     and not target.get("builtin")
                 call_defs.append(target["line"] if defined else None)
@@ -159,7 +161,7 @@ def facts_from_graph(g, origin):
             children.sort(key=lambda c: (c[0], c[1]))
             stack.extend((child, hidden or _hidden(g, node, d, M), dropped) for _, _, child, d in reversed(children))
         functions.append({"name": g.nodes[func]["name"], "calls": calls, "counts": counts,
-                          "call_defs": call_defs, "incomparable": sorted(incomparable),
+                          "call_defs": call_defs, "incomparable": sorted(incomparable), "call_nodes": call_nodes,
                           "kept_calls": kept_calls, "kept_counts": kept_counts})
     return functions
 
@@ -211,8 +213,11 @@ def compare(expected, actual, skipped=None):
 
 
 # -- one file -------------------------------------------------------------------
+GCC_OVERRIDE = ["__GNUC__=4", "__GNUC_MINOR__=2", "__GNUC_PATCHLEVEL__=1"]   # fetch_c_corpus.CPP_FLAGS
+
+
 def check_one(job):
-    name, file, ipath, opath, origin, root = job
+    name, file, ipath, opath, origin, root, source = job
     from orionparser.languages.c.source_map import analyze_c_unit
     from orionparser.graph.c_builder import build_c_graph, validate_graph
 
@@ -223,7 +228,13 @@ def check_one(job):
               "flags": oracle.get("flags", [])}
     started = time.time()
     try:
-        unit = analyze_c_unit(ipath, root=root)
+        if source is not None:
+            # --from-source: the .c through the built-in preprocessor, with the flags the .i was made with
+            unit = analyze_c_unit(file, include_dirs=source["include_dirs"], defines=GCC_OVERRIDE + source["defines"],
+                                  undefines=[d.split("=")[0] for d in GCC_OVERRIDE], root=root)
+            result["provenance"] = unit.provenance
+        else:
+            unit = analyze_c_unit(ipath, root=root)
         graph = build_c_graph(unit, root=root)
         del unit
         problems = validate_graph(graph)
@@ -257,6 +268,8 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--show", type=int, default=20, help="mismatch lines shown per corpus")
     parser.add_argument("--json", help="write the per-file results here")
+    parser.add_argument("--from-source", action="store_true",
+                        help="analyze each .c with the default (built-in) preprocessor instead of reading the .i")
     parser.add_argument("--max-not-comparable", type=int, default=0,
                         help="exit code 1 if more functions than this are not comparable (default 0)")
     args = parser.parse_args(argv)
@@ -288,10 +301,14 @@ def main(argv=None):
                 tiers = "厳密・寛容の両方で" if oracle.get("tier") == "lenient" else "厳密で"
                 excluded[name].append((rel_of(corpus, file), diag["line"], f"clang ({tiers}拒否): {diag['message']}"))
                 continue
-            jobs.append((name, file, str(ipath), str(opath), corpus["origin_markers"][file], corpus["root"]))
+            source = {"include_dirs": corpus["include_dirs"], "defines": corpus["defines"]} if args.from_source else None
+            jobs.append((name, file, str(ipath), str(opath), corpus["origin_markers"][file], corpus["root"], source))
 
     started = time.time()
     big = [j for j in jobs if os.path.getsize(j[2]) > 2_000_000]
+    if args.from_source:
+        from orionparser.languages.c.preprocess import select_preprocessor
+        print(f"input: .c through {select_preprocessor().info()}")
     small = [j for j in jobs if j not in big]
     results = []
     if args.jobs > 1 and len(small) > 1:

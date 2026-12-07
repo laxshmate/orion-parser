@@ -34,25 +34,44 @@ src/orionparser/engine/
 
 ## 3. 前処理
 
-`.c` は前処理してからパースする。前処理系は次の順で探し、最初に使えたものを使う。
+`.c` は前処理してからパースする。**既定は組込みの前処理系 `orion-cpp`**(`orionparser.languages.c.cpp`、Python だけで
+動く。GNU cpp 11 と同じ出力: コーパス 429 本でバイト単位で同一、`check_c_preprocessor.py`)。外部の前処理系は環境変数
+`ORION_CPP` で明示したときだけ使う。
 
-| 順 | 名前(`preprocessor` に記録する値) | 条件 |
-|---|---|---|
-| 1 | 環境変数 `ORION_CPP` の指定 | 設定されている |
-| 2 | `gnu-cpp` | `cpp` が PATH にある |
-| 3 | `wsl-gnu-cpp` | Windows で `wsl` があり、WSL 内に `cpp` がある |
-| 4 | `clang-E` | `clang` が PATH にある |
+| `ORION_CPP` | 使う前処理系(`preprocessor.name`) |
+|---|---|
+| 未設定 / `orion-cpp` | `orion-cpp`(版 = パッケージの版 + ターゲット設定の名前。例 `0.1.0 (target gnu-11.4-glibc-2.35)`) |
+| `gnu-cpp` / `wsl-gnu-cpp` / `clang-E` | 従来の外部前処理系(PATH の `cpp` / WSL 内の `cpp` / `clang -E`) |
+| それ以外 | そのコマンド行 |
 
-- `wsl-gnu-cpp` では、入力パスと `-I` のパスを `/mnt/<ドライブ>/…` に変換して渡し、出力の行マーカー内の
-  `/mnt/<ドライブ>/…` を Windows のパスに戻す。
-- 使った前処理系の名前と版(`--version` の 1 行目)を、`ParseResult.stats["preprocessor"]` とグラフの
-  `graph.graph["preprocessor"]` に記録する。
-- どれも使えないときは、探した順と理由を並べたエラーで失敗する(終了コード非 0)。
-- `ORION_CPP` を設定したのに使えない(PATH に無い・`--version` が失敗する)ときは、他の前処理系に黙って切り替えず
-  `PreprocessorNotFound`(「ORION_CPP=… cannot be used: 理由 (unset ORION_CPP to search …)」)で失敗する。
-- `.i` は前処理済みとして、そのままパースする(従来どおり)。
+- 明示した前処理系が使えなければ、他に切り替えず `PreprocessorNotFound` で失敗する。外部前処理系を自動で探すのは
+  `select_external_preprocessor()`(`ORION_CPP` → gnu-cpp → wsl-gnu-cpp → clang-E。GNU cpp そのものが要る検査用)だけ。
+- **ターゲット設定**(定義済みマクロ・システムヘッダの写し `sysroot/`・`__has_*` の値。`profile.json`)の探し方:
+  `--target DIR` → 環境変数 `ORION_C_TARGET` → 置き場所(`%LOCALAPPDATA%/orion-parser/targets/<名前>`、Windows 以外は
+  `~/.cache/orion-parser/targets/<名前>`、`ORION_TARGETS_DIR` で変更。複数あれば置き場所の `default` ファイルに書いた名前、
+  無ければ名前順で最初)。明示した場所に `profile.json` が無ければエラー。どこにも無ければ C17 が要求するマクロだけの最小設定で
+  動き、`#include <…>` が見つからないときは位置つきで「ターゲット設定の作り方(`orion-parser target make`)と置き場所」を出す。
+  外部前処理系には落とさない。
+- ターゲット設定は `orion-parser target make [--out DIR]` で作る(GNU cpp が 1 回だけ要る: Windows では WSL)。
+  `orion-parser target list` が置き場所・一覧・使っているものを出す。`tools/conformance/make_c_target.py` は同じ処理を
+  コーパス用の置き場所(`C:/tmp/orion-c-corpus/target/gnu-11.4-glibc-2.35`)に向けて呼ぶ薄い入口。
+- `orion-cpp` は `-pedantic-errors` を再現する(システムヘッダ以外のエラーと pedantic 警告はエラー)。`-std` はターゲット設定
+  (`-std=c17` で採ったもの)の `__STDC_VERSION__` / `__STRICT_ANSI__` / inline の版を `-U`/`-D` で合わせる(c89〜c2x、gnu*)。
+  `-U`/`-D` はコマンドラインの順に適用できる(`Preprocessor(options=[("D","X=1"),("U","Y")])`。`build_project` などは従来どおり
+  全 `-U` → 全 `-D` で渡す)。行マーカーと `__FILE__` は wsl-gnu-cpp と同じ綴り(利用者のファイルは Windows のパス、
+  ターゲットのシステムヘッダは `/usr/include/...`)。
+- 使った前処理系の名前と版を `ParseResult.stats["preprocessor"]`・`graph.graph["preprocessor"]`・`analyze` / `graph` の JSON に
+  記録する(`orion-cpp` は `target` と `target_dir` も)。
+- C++(`CppPipeline`)は従来どおり外部の `g++` 系(自作は C 専用)。`.i` は前処理済みとしてそのままパースする。
+- 既知の差(別担当の報告どおり): 識別子中の `\uXXXX` 未対応、`#pragma once` はパスで判定、sysroot に写せなかったファイル 9 本
+  (大文字小文字だけ違う netfilter / X11 のヘッダ)。
 
 ## 4. 元ソースへの対応づけ(source_map)
+
+**由来の方式**: 組込みの前処理系で `.c` を解析したときは、ノードの位置・マクロ・条件・取り込みを前処理系の**記録**から取る
+(`graph.graph["provenance"] = "recorded"`、各ノードにも `provenance`)。外部前処理系と `.i` 入力では従来の**推定**
+(以下 4.1〜4.5、`provenance: "inferred"`)。記録の方式の内容は §12.13。
+
 
 ### 4.1 位置表
 
@@ -797,3 +816,90 @@ networkx の隣接表から読み、関数の本体の前順は初めて要っ�
 (sqlite3.c のグラフは約 100 万オブジェクトで、図の途中に全世代の回収が入ると 0.2 秒かかった)。
 実測(sqlite3.c、35 万ノード・70 万辺、メモリ命中): 2 枚目のフローチャート 0.003 秒、コールツリー 0.002 秒、
 DFD 0.08 秒、構造体関連図 0.001 秒、2,986 ノードの sqlite3VdbeExec 0.3 秒。
+
+
+### 12.12 #if の全分岐グラフ(2026-12-07 追記)
+
+**定義**: 起点ファイルと利用者ヘッダ(システムヘッダ以外)の条件コンパイルについて、既定の構成で無効な枝も解析して
+1 つのグラフに持つもの。各ノード・辺は `active`(既定の構成にあるか)と、あるグループの全ての枝には無いとき
+`variant_constraints`({"ファイル:行": [枝番号]}。枝番号は `#if` が 0、`#elif`/`#else` が順に 1, 2 …、どの枝も選ばない
+が枝の数)を持つ。`variants`(条件の列)は従来どおり。`orionparser.graph.variants.build_all_variants(path, …)`、CLI は
+`graph --all-variants`。**既定は「既定の構成だけ」**(全分岐はオプション。理由は性能: 枝ごとに 1 回解析し直すので
+sqlite3.c のような条件の多いファイルでは現実的でない)。
+
+**作り方**(グループ単位の線形な解析。仕様の案 (a) の「枝の部分だけを単独でパースして継ぎ足す」ではなく、枝を選び直した
+ファイル全体を解析して差分を取る。理由: 枝の中身を単独でパースすると typedef・宣言の文脈が要り、文脈を作る処理がパーサの
+複製になる。全体を解析し直せば文脈は正しく、揃っているかの判定も「枝の外が変わらないか」という機械的な比較になる):
+
+1. 既定の構成を解析する(基準の実行)。
+2. 実行で到達したグループごとに、既定以外の枝 k(`#else` が無ければ「どれも選ばない」も)を
+   `Preprocessor.preprocess(force={(ファイル, 行): k})` で選び、ファイル全体を解析し直す。入れ子のグループは、外側の枝を
+   選んだ実行の中で同じことをする(外側の枝の選択は引き継ぐ)。
+3. **揃っている**の判定: 2 つの枝の行の外で、ノード(番号つきの ID のものは 種類・位置・綴りの位置・名前で、名前つきの ID の
+   ものは ID で。Unresolved と組込み関数は除く)と、その AST の親が同じであること。揃っていれば、その実行で増えた
+   ノード・辺を加え、全ての要素に「どの枝のときにあるか」を記録する。AST の子の順は、既定の兄弟の間に挿入した位置
+   (`slot`)で持つ。関数の `complexity` は枝ごとの増減(`complexity_delta`)で持つ。
+4. **揃っていない**(式・宣言の途中、`case` の直後の文を枝が入れ替える、`{` `}` の対応が枝で違う など)か、枝の中の
+   `#define` / `#include` が後続を変える枝は「構成ごとに解析」: 全分岐グラフには既定の枝だけを入れ、
+   `g.graph["config_only_regions"]` に {file, start_line, end_line, condition, reason} を入れ、`warnings` にも出す。
+   `#error` を含む枝は「到達すると #error」と記録して解析しない。include guard(`#ifndef X` / `#define X` でヘッダ全体を囲む)
+   と、2 回以上取り込まれるヘッダのグループは対象外(後者は理由つきで config_only_regions)。
+5. 無効側の枝の名前解決・型はその実行で見える宣言で解く(解けなければ Unresolved)。無効側が取り込むヘッダはその実行で
+   取り込まれ、見つからなければその枝は解析できない(理由つきで config_only_regions)。
+
+**構成の取り出し** `select_config(graph, defines, undefines=None, layers=None)`: 指定の `-D` の組(既定の構成の `-D` を
+置き換える完全な列)で組込み前処理系を走らせ(条件式は前処理系の式評価と、その構成の定義表で評価される)、グループごとに
+取った枝で要素を選ぶ。AST の子の `index` は並べ直す。File の `inactive_regions` はその構成のもの。次の場合は
+`NotExtractable`(理由の列)を投げ、黙って近似しない: 解析していない枝・構成ごとに解析する枝を取る / 全分岐の対象外の
+グループ(システムヘッダ、include guard、複数回取り込まれるヘッダ、既定では到達しない条件)が既定と違う枝を取る /
+コードに展開されるコマンドラインのマクロの値が違う / (cfg・dfg を求めたとき)同じ関数の中の 2 つ以上のグループが同時に
+既定と違う枝を取る(制御・データの流れはグループごとにしか解析していないため。`layers=["ast","call"]` なら取り出せる)。
+
+**制限**: 枝の中の `#define`・`#include`・型定義が後続に影響する枝は構成ごとに解析(後続は既定の構成のまま解析した結果を
+持たない)。グループをまたぐ組み合わせは AST・呼び出しについて組み合わせ可能(各枝が文・宣言の単位で揃っているため)だが、
+cfg・dfg は 1 関数 1 グループまで。
+
+**図**: `build_view(…, variants="all")`(CLI は `graph --all-variants --kind flowchart`)は既定の構成を描き、無効側の枝のうち
+解析できたものは、従来の「#if X の N–M 行は無効」variant ノードの先に、その枝の文を variant 型のノード(`variants` に条件)
+として並べる。全分岐グラフを既定(`variants="active"`)で描くと既定の構成だけ。エンジンの `graph/build` の `variants`
+入力は、取り出せる構成なら全分岐グラフ(ファイルごとにメモリに 1 つ。6 万ノードを超えるファイルでは作らない、解析は 64 回
+まで)から `select_config` で返し、取り出せなければ従来どおり前処理し直す。どちらを使ったかを `stats.graphs[].variants_source`
+(`select_config` / `repreprocessed`、後者は `variants_reason` も)に記録する。
+
+**検証** `tools/conformance/check_c_variants.py`: Tri-View の samples と zlib の全 .c について、既定と、ファイルと利用者ヘッダの
+条件に現れるマクロを 1 つずつ反転した構成(取り出せたものが 5 通り未満なら 2 つずつの反転も)で、`select_config`(ast + call)
+の 関数一覧・関数ごとの直接呼び出しの列・分岐数とループ数 が、その定義で前処理し直して作ったグラフと完全一致すること。
+既定の構成を全分岐グラフから取り出した結果は従来のグラフと一致すること。取り出せない構成・config_only_regions は全件出す。
+
+### 12.13 組込み前処理系の記録による由来(2026-12-07 追記)
+
+`orion-cpp` の経路では、パーサの文字位置 → `Result.offsets` → トークンの対応で、各 AST ノードの先頭・末尾トークンを引き、
+推定を使わずに次を出す(`orionparser.languages.c.recorded`):
+
+- `file`/`line`/`col`: ソース上で「見える」位置。マクロ展開から来たトークン(引数に書かれたものも含む。clang の
+  expansionLoc と同じ)は最も外側のマクロ呼び出しの名前の位置、それ以外はトークン自身の位置。`end_line` は末尾トークンの
+  見える位置の行。
+- `spelling_file`/`spelling_line`/`spelling_col`: 先頭トークンが綴られた位置(`#define` の中や引数の中)。`##` で作った
+  トークンは `<scratch space>`(clang と同じ)で、位置は左の被演算子。
+- `macro_stack`(外側→内側のマクロ名)、`macro_calls`(各段の呼び出し位置 [file, line, col])、`from_macro`
+  (= `macro_stack`。候補の列ではなく記録)、`from_arg`(先頭トークンを最後に置いた置換が引数の置換 = clang の
+  isMacroArgExpansion)、`provenance: "recorded"`。
+- `src_text` / `src_text_exact`: ノードのトークンが元ソース上で 1 つの連続した範囲(次のトークンが空白・コメントだけを挟んで
+  続き、どれもマクロの本体から来ていない)なら、その範囲の文字列で exact=True。そうでなければ、先頭の見える位置(マクロ
+  呼び出しの始め)から末尾の見える位置(最も外側の呼び出しの閉じかっこ)までの元ソースで exact=False(前処理指令の行と、
+  どの取り込みでも取られなかった枝の行は除く)。前処理系は呼び出しの終わりの位置(`Expansion.end`)も記録する。
+- `variants`: 前処理系の条件の木(`Result.conditionals`)から。File の `inactive_regions` は、どの取り込みでも取られなかった
+  枝(外側だけ)、`includes` は `#include` の記録(include guard で中に入らなかったものも含む)、Macro ノードは定義の履歴
+  (`Result.macros`。`undef_at`・`redefined_at` つき)から。
+- キャッシュの依存は前処理系が読んだ全ファイル(`Result.files`、システムヘッダの写しも含む)と、`#include` ごとに見つかった
+  場所より手前で探すディレクトリにある同じ名前の、今は無い場所(`absent`)。前処理系のファイル読み込みの再利用は内容の
+  SHA-256 で判定する(同じ大きさ・同じ更新時刻の書き換えも見逃さない)。キャッシュの鍵にはターゲット設定の `profile.json`
+  の SHA-256 も入る。グラフの版 `GRAPH_SCHEMA_VERSION` は 4。
+
+**clang との突き合わせ** `tools/conformance/check_c_macro_origin.py`(定義はスクリプトの先頭に固定): 関数ごとの「マクロ展開から
+来た直接呼び出し」の (呼び先名, 展開位置の行, 綴りのファイル, 綴りの行, 引数由来) の列を clang の AST の CallExpr の
+`range.begin`(無ければ `loc`)の `expansionLoc` / `spellingLoc` / `isMacroArgExpansion` と完全一致させる。**仕様からの
+変更**: 依頼の「clang には従来の .i を渡す」は、.i にマクロの情報が無い(clang の JSON に expansionLoc が出ない)ため不可能。
+clang には .c を、`-undef -nostdinc`・ターゲット設定の定義済みマクロと `-U`/`-D` と stdc-predef.h を入れた強制取り込み・
+sysroot の `-isystem` で前処理させ、.c からの clang の関数名・呼び出し列・分岐数が .i の正解と一致することを確かめてから
+比べる(違えば理由つきで比較不能)。結果は oracle の JSON に関数ごとの `macro_calls` として加える(他の項目は変えない)。

@@ -70,6 +70,7 @@ class CGraphBuilder:
         self.root = root if root is not None else unit.root
         self.source = unit.source
         self.positions = unit.positions
+        self.recorded = getattr(unit, "recorded", None)
         self.starts = unit._line_starts
         self.line_map = unit._line_map
         self.nodes = []
@@ -227,7 +228,9 @@ class CGraphBuilder:
             parts = [code[line - 1][s_index:e_index]]
         else:
             parts = [code[line - 1][s_index:]]
-            parts += [code[n - 1] for n in range(line + 1, line_e) if not code[n - 1].lstrip().startswith("#")]
+            skipped = self.skipped_lines(file)
+            parts += [code[n - 1] for n in range(line + 1, line_e)
+                      if not code[n - 1].lstrip().startswith("#") and n not in skipped]
             parts.append(code[line_e - 1][:e_index])
         result = " ".join(parts)
         if not _balanced(result) and _balanced(text):
@@ -248,6 +251,15 @@ class CGraphBuilder:
                 and not (set(_WORD.findall(result)) & self.unit._macro_names) and not text.endswith("…"):
             exact = False   # differs from the expansion with no macro in it: the mapping picked a wrong token
         return self.clip(result), exact
+
+    def skipped_lines(self, file):
+        """Lines of the file's inactive branches (not part of any node's source text)."""
+        cache = self.__dict__.setdefault("_skipped", {})
+        if file not in cache:
+            info = self.unit.files.get(file)
+            cache[file] = {n for region in (info.inactive_regions if info is not None else ())
+                           for n in range(region["start_line"], region["end_line"] + 1)}
+        return cache[file]
 
     def text(self, start, end):
         cut = min(end, start + 4 * TEXT_LIMIT)
@@ -284,6 +296,8 @@ class CGraphBuilder:
 
     def loc_at(self, start, end, text_start=None):
         """Location of the source range [start, end); line/col from ``start``, text from ``text_start``."""
+        if self.recorded is not None:
+            return self.recorded_loc(start, end, text_start)
         first = bisect_right(self.starts, start) - 1
         mapped = self.line_map[first]
         if mapped is None:
@@ -298,6 +312,24 @@ class CGraphBuilder:
         loc = (file, line, col, end_line, system, macros, self.variants(file, line), text, src_text, exact)
         self.here = loc
         return loc
+
+    def recorded_loc(self, start, end, text_start=None):
+        """loc_at from the preprocessor's records (provenance "recorded")."""
+        rec = self.recorded
+        i0 = rec.first_at(start)
+        i1 = rec.last_before(end)
+        if i0 >= len(rec.tokens) or i1 < i0:
+            return None
+        file, line, col, end_line, system, stack, src_text, exact, extra = rec.describe(i0, i1, self.code_of)
+        text = self.text(start if text_start is None else min(start, text_start), end)
+        loc = _Loc((file, line, col, end_line, system, stack, self.variants(file, line), text, src_text, exact))
+        loc.extra = extra
+        self.here = loc
+        return loc
+
+    def code_of(self, key):
+        original = self.unit.original(key)
+        return original.code if original is not None else None
 
     def declarator_loc(self, outer, declarator):
         """A declared name: line/col of the identifier; text from the name to the end of ``outer`` (the
@@ -348,6 +380,9 @@ class CGraphBuilder:
         data = {"kind": kind, "file": file, "line": line, "col": col, "end_line": end_line, "text": text,
                 "variants": variants, "from_macro": macros, "in_system_header": system, "src_text": src_text,
                 "src_text_exact": exact}
+        extra = getattr(loc, "extra", None)
+        if extra:
+            data.update(extra)
         data.update(attrs)
         self.nodes.append(data)
         self.idspec.append(idspec)
@@ -624,8 +659,7 @@ class CGraphBuilder:
 
     def relocate(self, node, loc):
         data = self.nodes[node]
-        (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"], data["from_macro"],
-         data["variants"], data["text"], data["src_text"], data["src_text_exact"]) = loc
+        _set_loc(data, loc)
         spec = self.idspec[node]
         if spec[0] == "s":
             self.idspec[node] = ("s", loc[0], spec[2])
@@ -858,8 +892,7 @@ class CGraphBuilder:
                 if definition and not data["is_definition"]:
                     loc = self.declarator_loc(item, item["declarator"])
                     if loc is not None:
-                        (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"],
-                         data["from_macro"], data["variants"], data["text"], data["src_text"], data["src_text_exact"]) = loc
+                        _set_loc(data, loc)
                     data["is_definition"] = True
                     data["type"] = attrs["type"]
                     data["array_dims"] = attrs["array_dims"]
@@ -1792,8 +1825,7 @@ class CGraphBuilder:
         node = self.declare_func(name, info, chain, definition, None)
         data = self.nodes[node]
         loc = self.placed(definition)
-        (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"], data["from_macro"],
-         data["variants"], data["text"], data["src_text"], data["src_text_exact"]) = loc
+        _set_loc(data, loc)
         data["is_definition"] = True
         if "static" in info["storage"]:
             data["storage"] = "static"
@@ -2018,8 +2050,7 @@ class CGraphBuilder:
             reason = M.REASON_NO_ASSIGNMENT if vias else M.REASON_UNTYPED_CALLEE
             self.nodes[call]["reason"] = reason
             data = self.nodes[callee]   # the Unresolved stands where the callee expression is
-            loc = (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"],
-                   data["from_macro"], data["variants"], data["text"], data["src_text"], data["src_text_exact"])
+            loc = _loc_of(data)
             data = self.nodes[call]
             target = self.add(M.UNRESOLVED, None, ("n",) + owner if owner else ("s", self.main, "?callee"),
                               loc=loc, name=data["callee_name"], what=M.WHAT_CALLEE, reason=reason)
@@ -2043,8 +2074,7 @@ class CGraphBuilder:
                 continue
             needed = node in objects or node in self.needs_complete
             reason = M.REASON_INCOMPLETE_USED if needed else M.REASON_INCOMPLETE
-            loc = (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"],
-                   data["from_macro"], data["variants"], data["text"], data["src_text"], data["src_text_exact"])
+            loc = _loc_of(data)
             label = f"{data['category']} {data['name']}" if data["name"] else self.type_label(node)
             target = self.add(M.UNRESOLVED, None, ("s", self.main, f"?type:{label}") if self.idspec[node][0] != "n"
                               else self.idspec[node], loc=loc, name=label, what=M.WHAT_TYPE, reason=reason)
@@ -2090,6 +2120,7 @@ class CGraphBuilder:
             "source": str(unit.path),
             "files": list(unit.files),
             "location_fallbacks": self.fallbacks,
+            "provenance": getattr(unit, "provenance", "inferred"),
         })
         self.ids = ids
         self.nodes = self.edges = self.idspec = None
@@ -2369,6 +2400,32 @@ def _attribute_names(extensions):
                     name = name[2:-2]
                 found.append((item["offset"], name))
     return found
+
+
+_LOC_KEYS = ("file", "line", "col", "end_line", "in_system_header", "from_macro", "variants", "text", "src_text",
+             "src_text_exact")
+_RECORDED_KEYS = ("spelling_file", "spelling_line", "spelling_col", "macro_stack", "macro_calls", "from_arg",
+                  "provenance")
+
+
+class _Loc(tuple):
+    """A location tuple that may carry the recorded origin (``extra``)."""
+    extra = None
+
+
+def _set_loc(data, loc):
+    for key, value in zip(_LOC_KEYS, loc):
+        data[key] = value
+    extra = getattr(loc, "extra", None)
+    if extra:
+        data.update(extra)
+
+
+def _loc_of(data):
+    loc = _Loc(tuple(data[key] for key in _LOC_KEYS))
+    if "provenance" in data:
+        loc.extra = {key: data[key] for key in _RECORDED_KEYS if key in data}
+    return loc
 
 
 _LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')

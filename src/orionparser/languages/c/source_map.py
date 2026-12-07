@@ -247,6 +247,8 @@ class CUnit:
     _active: dict = field(repr=False, default_factory=dict)
     _macro_names: set = field(repr=False, default_factory=set)
     _line_tokens: dict | None = field(repr=False, default=None)
+    recorded: object = field(repr=False, default=None)   # recorded.Recorded with the built-in preprocessor
+    provenance: str = "inferred"                           # "recorded" | "inferred" (spec §4)
 
     # -- original sources --------------------------------------------------------
     def original(self, file):
@@ -266,6 +268,9 @@ class CUnit:
 
     # -- public queries ----------------------------------------------------------
     def variants_at(self, file, line):
+        if self.recorded is not None:
+            info = self.files.get(file)
+            return self.recorded.variants_at(file, line, system=bool(info is not None and info.system))
         original = self._conditions(file)
         if original is None or not 0 <= line < len(original.variants):
             return []
@@ -380,7 +385,7 @@ def _blank_directives(text):
 
 
 def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
-                   system_include_dirs=(), undefines=(), forced_includes=(), standard=None):
+                   system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None):
     """Preprocess (if ``.c``) and parse one C translation unit with its source map.
 
     ``gnu_extensions`` (default on, as GCC/Clang accept them) lets GNU spellings such as
@@ -399,9 +404,20 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     if standard:
         pipeline.standard = standard
     preprocessed = pipeline.preprocesses_path(path)
-    raw, info = pipeline.preprocess_path(path, extra=("-dD",) if preprocessed else ())
+    from .preprocess import OrionCpp
+    result = tool = None
+    if preprocessed:
+        tool = pipeline.select_preprocessor()
+    if isinstance(tool, OrionCpp):
+        # the built-in preprocessor records where every token comes from: nothing is inferred
+        result = tool.preprocess(path, standard=pipeline.standard, include_dirs=include_dirs, defines=defines,
+                                 system_include_dirs=system_include_dirs, undefines=undefines,
+                                 forced_includes=forced_includes, force=force)
+        raw, info = result.text, tool.info()
+    else:
+        raw, info = pipeline.preprocess_path(path, extra=("-dD",) if preprocessed else ())
     # a .i made with -dD carries its #define / #undef lines: like a .c, they are the macro source
-    with_defines = preprocessed or _DEFINE_LINE.search(raw) is not None
+    with_defines = result is None and (preprocessed or _DEFINE_LINE.search(raw) is not None)
     source = _blank_directives(raw) if with_defines else raw
     tokens = []
     try:
@@ -417,15 +433,43 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
 
     unit = CUnit(path=path, root=root, ast=tree, source=source, preprocessor=info, macros=[], files={},
                  positions=positions, _alive=alive, _tokens={t["offset"]: t["value"] for t in tokens})
-    _build_line_map(unit, raw, base=path.absolute().parent)
+    base = path.absolute().parent
+    _build_line_map(unit, raw, base=base)
     _complete_function_bodies(unit)
     _complete_from_children(unit)
+    if result is not None:
+        _attach_records(unit, result, tool, base)
+        return unit
     for file, info_ in unit.files.items():
         if unit._local_paths.get(file) is not None and not info_.path.startswith("<"):
             info_.inactive_regions = _inactive_regions(unit, file, with_defines)
     if not with_defines:
         _macros_from_originals(unit)
     return unit
+
+
+def _attach_records(unit, result, tool, base):
+    """Macros, includes, inactive regions and node origins from the preprocessor's records."""
+    from .recorded import Recorded
+    names = {}
+
+    def key_of_name(name):
+        if name not in names:
+            names[name] = _file_key(unit, name, base)[0]
+        return names[name]
+    recorded = Recorded(result, tool, key_of_name)
+    unit.recorded = recorded
+    unit.provenance = "recorded"
+    unit.macros = recorded.macros(MacroDef)
+    unit._macro_names = {macro.name for macro in unit.macros}
+    includes = recorded.includes()
+    for file, info_ in unit.files.items():
+        if info_.path.startswith("<"):
+            continue
+        info_.includes = sorted(set(includes.get(file, ())))
+        if unit._local_paths.get(file) is not None and not info_.system:
+            info_.inactive_regions = recorded.inactive_regions(file)
+    unit.preprocess_result = result
 
 
 _WSL_MOUNT = re.compile(r"/mnt/([A-Za-z])/(.*)$", re.S)

@@ -7,10 +7,12 @@ regression cases (tests/conformance/c_cases), counted per corpus:
 
   unbalanced      ``text`` (the expansion) has balanced ( [ { but ``src_text`` does not
   exact-mismatch  ``src_text_exact`` is true but ``src_text`` is not the original source starting at
-                  line:col (comments blanked, directive lines skipped, whitespace collapsed), or it ends in
+                  line:col (comments blanked, directive lines and lines of branches not taken skipped,
+                  whitespace collapsed), or it ends in
                   the middle of a token
   exact-not-text  ``src_text_exact`` is true and no macro name occurs in it, but it differs from ``text``
-  not-in-source   an inexact ``src_text`` that is not found on the node's original lines
+  not-in-source   an inexact ``src_text`` that is not found on the node's original lines (directive lines
+                  and lines of branches not taken left out)
 
 Exit code 1 if any count is not zero.
 """
@@ -64,6 +66,8 @@ class Sources:
 def check_graph(g, sources, stats, samples, tag, macro_names=()):
     paths = {d["file"]: d.get("path") for _, d in g.nodes(data=True) if d["kind"] == "File"}
     macros = {d["name"] for _, d in g.nodes(data=True) if d["kind"] == "Macro"} | set(macro_names)
+    skipped = {d["file"]: {n for r in d.get("inactive_regions") or () for n in range(r["start_line"], r["end_line"] + 1)}
+               for _, d in g.nodes(data=True) if d["kind"] == "File"}
     for node, d in g.nodes(data=True):
         if d["kind"] in ("Macro", "File", "Entry", "Exit") or d.get("src_text") is None or d["in_system_header"]:
             continue
@@ -75,10 +79,16 @@ def check_graph(g, sources, stats, samples, tag, macro_names=()):
         cut = src.endswith("…")
         core = src[:-1] if cut else src
         line, col, end_line = d["line"], d["col"], d.get("end_line") or d["line"]
+        if d["src_text_exact"] and d.get("provenance") == "recorded":
+            # recorded: an exact text starts where the first token is spelled (a token written in a macro
+            # argument is seen at the invocation, but spelled in the argument)
+            line, col = d["spelling_line"], d["spelling_col"]
         if d["src_text_exact"]:
             stats["exact"] += 1
-            stream = normalize(" ".join([code[line - 1][col - 1:]] + [text for text in code[line:line + 400]
-                                                                      if not text.lstrip().startswith("#")]))
+            skip = skipped.get(d["file"], ())
+            stream = normalize(" ".join([code[line - 1][col - 1:]] + [
+                text for n, text in enumerate(code[line:line + 400], line + 1)
+                if not text.lstrip().startswith("#") and n not in skip]))
             if not stream.startswith(core) or (not cut and len(stream) > len(core)
                                                and re.match(r"\w\w", core[-1:] + stream[len(core):len(core) + 1])):
                 stats["exact-mismatch"] += 1
@@ -88,8 +98,9 @@ def check_graph(g, sources, stats, samples, tag, macro_names=()):
                 stats["exact-not-text"] += 1
                 samples.append((tag, "exact-not-text", node, src[:70], d["text"][:70]))
         else:
-            window = normalize(" ".join(text for text in code[max(0, line - 1):end_line + 1]
-                                        if not text.lstrip().startswith("#")))
+            skip = skipped.get(d["file"], ())
+            window = normalize(" ".join(text for n, text in enumerate(code[max(0, line - 1):end_line + 1], max(1, line))
+                                        if not text.lstrip().startswith("#") and n not in skip))
             if core not in window:
                 stats["not-in-source"] += 1
                 samples.append((tag, "not-in-source", node, line, src[:70], window[:90]))
@@ -114,11 +125,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--corpus", action="append", help="default: zlib and vscode-triview-samples")
     parser.add_argument("--no-cases", action="store_true")
+    parser.add_argument("--external", action="store_true",
+                        help="use the external preprocessor (ORION_CPP or the search) instead of the built-in one")
     parser.add_argument("--show", type=int, default=6)
     args = parser.parse_args(argv)
     from orionparser.graph.c_builder import build_c_graph
     from orionparser.languages.c.source_map import analyze_c_unit
 
+    if args.external:
+        from orionparser.languages.c import preprocess
+        os.environ["ORION_CPP"] = preprocess.select_external_preprocessor().name
+    from orionparser.languages.c.preprocess import select_preprocessor
+    print(f"preprocessor: {select_preprocessor().info()}")
     sources = Sources()
     per, samples = {}, []
     for file, include_dirs, defines, root, tag in jobs(args.corpus or ["zlib", "vscode-triview-samples"],

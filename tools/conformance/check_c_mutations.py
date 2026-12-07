@@ -27,6 +27,9 @@ CHECKS = {
     "project": [PY, str(HERE / "check_c_project.py"), "--cases", "--show", "3"],
     "cache": [PY, str(HERE / "check_c_cache.py")],
     "pytest": [PY, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "tests/graph"],
+    "macro": [PY, str(HERE / "check_c_macro_origin.py"), "--jobs", "3", "--no-write", "--show", "3",
+              "--corpus", "zlib", "--corpus", "lua", "--corpus", "vscode-triview-samples"],
+    "variants": [PY, str(HERE / "check_c_variants.py"), "--corpus", "vscode-triview-samples"],
 }
 
 MUTATIONS = {
@@ -49,6 +52,11 @@ MUTATIONS = {
     # this round
     "inline-as-external": "an inline definition counts as the external definition",
     "weak-as-strong": "weak definitions are treated as strong",
+    # built-in preprocessor round
+    "macro-stack-empty": "the recorded macro_stack of every node is empty",
+    "expansion-line-is-spelling": "a node from a macro is placed at its spelling line, not the expansion",
+    "drop-inactive-branches": "the all-branch graph loses the nodes of the inactive branches",
+    "select-ignores-conditions": "select_config keeps every element whatever the configuration",
 }
 
 
@@ -199,6 +207,40 @@ def apply(name):
                 if data.get("weak"):
                     data["weak"] = False
         _after_build(change)
+    elif name == "macro-stack-empty":
+        def change(g):
+            for _, data in g.nodes(data=True):
+                if data.get("macro_stack"):
+                    data["macro_stack"] = []
+                    data["from_macro"] = []
+        _after_build(change)
+    elif name == "expansion-line-is-spelling":
+        def change(g):
+            for _, data in g.nodes(data=True):
+                if data.get("macro_stack") and data.get("spelling_file") == data["file"]:
+                    data["line"] = data["spelling_line"]
+        _after_build(change)
+    elif name == "drop-inactive-branches":
+        from orionparser.graph import variants
+        original = variants.build_all_variants
+
+        def build_all_variants(*args, **kwargs):
+            g = original(*args, **kwargs)
+            g.remove_nodes_from([n for n, d in list(g.nodes(data=True)) if not d.get("active", True)])
+            return g
+        variants.build_all_variants = build_all_variants
+    elif name == "select-ignores-conditions":
+        from orionparser.graph import variants
+        original = variants.select_config
+
+        def select_config(graph, *args, **kwargs):
+            graph = graph.copy()
+            for _, data in graph.nodes(data=True):
+                data.pop("variant_constraints", None)
+            for _, _, data in graph.edges(data=True):
+                data.pop("variant_constraints", None)
+            return original(graph, *args, **kwargs)
+        variants.select_config = select_config
     else:
         raise SystemExit(f"unknown mutation {name}")
 

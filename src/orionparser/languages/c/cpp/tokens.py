@@ -20,6 +20,9 @@ NO_EXPAND = 4      # "painted blue": names a macro that must never expand again
 PASTE_LEFT = 8     # left operand of ## in a replacement list
 STRINGIFY = 16     # parameter preceded by # in a replacement list
 DIGRAPH = 32       # spelled as a digraph (<: :> <% %> %: %:%:)
+VIA_ARG = 64       # the last macro substitution that placed the token was an argument substitution
+                   # (Clang's isMacroArgExpansion of the token's location)
+PASTED = 128       # made by ## (its place is that of the left operand; Clang spells it in <scratch space>)
 
 # Digraph spelling -> canonical punctuator.
 DIGRAPHS = {"<:": "[", ":>": "]", "<%": "{", "%>": "}", "%:": "#", "%:%:": "##"}
@@ -72,7 +75,8 @@ class Expansion:
     from the replacement list (False); ``def_file``/``def_line`` locate the ``#define`` (None for
     built-in macros such as ``__LINE__``).
     """
-    __slots__ = ("macro", "call_ref", "call_line", "call_col", "from_arg", "def_file", "def_line", "inv")
+    __slots__ = ("macro", "call_ref", "call_line", "call_col", "from_arg", "def_file", "def_line", "inv",
+                 "_end")
 
     def __init__(self, macro, call_ref, call_line, call_col, from_arg, def_file, def_line, inv=None):
         self.macro = macro
@@ -83,6 +87,21 @@ class Expansion:
         self.def_file = def_file
         self.def_line = def_line
         self.inv = inv if inv is not None else self    # shared by the body and argument records of one call
+        self._end = None
+
+    @property
+    def end(self):
+        """(ref, line, col) of the last character of the invocation: the closing parenthesis of a
+        function-like call, the last character of the name of an object-like one."""
+        own = self.inv._end
+        if own is not None:
+            return own
+        return self.call_ref, self.call_line, self.call_col + len(self.macro) - 1
+
+    @property
+    def end_file(self):
+        ref = self.end[0]
+        return ref.path if ref is not None else None
 
     @property
     def call_file(self):

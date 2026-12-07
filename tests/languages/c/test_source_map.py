@@ -184,8 +184,9 @@ def test_missing_preprocessor_lists_every_attempt(monkeypatch):
     monkeypatch.setenv("PATH", "")
     monkeypatch.delenv("ORION_CPP", raising=False)
     try:
+        assert select_preprocessor().name == "orion-cpp"          # the built-in one needs no program
         with pytest.raises(PreprocessorNotFound) as failure:
-            select_preprocessor()
+            preprocess.select_external_preprocessor()
     finally:
         preprocess.clear_cache()
     message = str(failure.value)

@@ -213,3 +213,21 @@ def test_a_graph_whose_views_were_used_is_still_cached(tmp_path, monkeypatch):
     source, cache = project(tmp_path), tmp_path / "cache"
     build(source, cache)
     assert build(source, cache).graph["cache"]["hit"] is True
+
+
+def test_same_size_edit_rebuilds_from_the_new_content(tmp_path):
+    """The built-in preprocessor must not reuse tokens of a file edited with the same size and mtime."""
+    (tmp_path / "h.h").write_text("int helper(int);\n", encoding="utf-8")
+    source, cache = tmp_path / "m.c", tmp_path / "cache"
+    source.write_text('#include "h.h"\nint main(void) { return 0; }\n', encoding="utf-8")
+    first = build(source, cache)
+    assert first.graph["preprocessor"]["name"] == "orion-cpp"
+    header = tmp_path / "h.h"
+    stat = header.stat()
+    header.write_text("int helpex(int);\n", encoding="utf-8")
+    os.utime(header, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    again = build(source, cache)
+    assert again.graph["cache"]["hit"] is False
+    names = lambda g: {d["name"] for _, d in g.nodes(data=True) if d["kind"] == M.FUNC}
+    assert "helpex" in names(again) and "helpex" not in names(first)
+    assert build(source, cache).graph["cache"]["hit"] is True

@@ -305,3 +305,18 @@ def test_calltree_box_fields_for_triview(server):
     assert box["read_adc()"]["metrics"]["level"] == 2 and box["sensor_task()"]["metrics"]["level"] == 0
     assert box["read_adc()"]["wamei"] == "" and box["read_adc()"]["signature"] == "adc_t read_adc(void)"
     assert box["read_adc()"]["drillTo"] == {"kind": "calltree", "file": SAMPLE, "symbol": "read_adc", "line": 29}
+
+
+def test_graph_build_variants_from_the_all_branch_graph(tmp_path):
+    server = Server()
+    server.dispatch("initialize", {"rootPath": str(ROOT), "cacheDir": str(tmp_path / "cache")})
+    fixed = server.dispatch("graph/build", {"kind": "flowchart", "file": SAMPLE, "symbol": "adc_poll",
+                                            "variants": {"FEATURE_A": True}})
+    sources = [g["variants_source"] for g in fixed["stats"]["graphs"] if "variants_source" in g]
+    assert sources == ["select_config"]                    # FEATURE_A's branch is aligned: not preprocessed again
+    assert any(n["label"] == "adc = filter(adc)" for n in fixed["nodes"])
+    debug = server.dispatch("graph/build", {"kind": "flowchart", "file": SAMPLE, "symbol": "adc_poll",
+                                            "variants": {"DEBUG": True}})
+    record = next(g for g in debug["stats"]["graphs"] if "variants_source" in g)
+    # DEBUG's branch is the first statement after `case 1:` (it changes what the label holds)
+    assert record["variants_source"] == "repreprocessed" and "adc.c:83" in record["variants_reason"]

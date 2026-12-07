@@ -654,10 +654,28 @@ def _variant_nodes(ix, func, entry, exit_, out_nodes, flow, warnings):
         following = next((n for n in order[1:] if line_of.get(n, 0) > end), exit_)
         variant_id = f"{func}#if@{start}"
         cond = region["condition"]
-        item = _node(ix, variant_id, f"#if {cond}", "variant", None, detail=f"{start}–{end} 行は無効(解析外)",
+        branch_nodes = _inactive_statements(ix, fdata["file"], start, end)
+        detail = f"{start}–{end} 行は無効(解析外)" if branch_nodes is None else \
+            f"{start}–{end} 行は既定の構成では無効(全分岐で解析済み)"
+        item = _node(ix, variant_id, f"#if {cond}", "variant", None, detail=detail,
                      variants=base_variants + [cond])
         item["location"] = {"file": ix._rel(fdata["file"]), "line": start}
         line_of[variant_id] = start
+        if branch_nodes:
+            # the statements of the inactive branch, in variant colour, between the #if and what follows
+            previous = variant_id
+            for index, (node, data) in enumerate(branch_nodes):
+                statement_id = f"{variant_id}/{index}"
+                label = data.get("src_text") or data.get("text") or ""
+                statement = _node(ix, statement_id, label, "variant", None, detail="無効側の文",
+                                  variants=base_variants + [cond])
+                statement["location"] = {"file": ix._rel(data["file"]), "line": data["line"]}
+                line_of[statement_id] = data["line"]          # inside the region: not re-routed below
+                inserted.append((following, statement))
+                flow.append([previous, statement_id, "true" if index == 0 else "flow",
+                             "真(この構成では無効)" if index == 0 else ""])
+                previous = statement_id
+            flow.append([previous, following, "flow", ""])
         new_flow = []
         for edge in flow:
             u, v = edge[0], edge[1]
@@ -711,6 +729,28 @@ def _variant_nodes(ix, func, entry, exit_, out_nodes, flow, warnings):
                 result.append(item)
         result.append(node)
     return result, flow
+
+
+def _inactive_statements(ix, file, start, end):
+    """[(node, data)] of the top-level statements of an inactive branch in the all-branch graph (None when
+    the view is not drawn from one, or the branch was not analyzed)."""
+    full = getattr(ix, "full", None)
+    if full is None:
+        return None
+    nodes = full.nodes
+    found = []
+    for node, data in nodes(data=True):
+        if data.get("active", True) or data["file"] != file or not start <= data["line"] <= end:
+            continue
+        parents = [u for u, _, d in full.in_edges(node, data=True) if d["layer"] == M.AST]
+        statement = any(d["layer"] == M.CFG for _, _, d in full.out_edges(node, data=True)) or \
+            any(d["layer"] == M.CFG for _, _, d in full.in_edges(node, data=True))
+        if parents and statement and all(nodes[p].get("active", True) for p in parents):
+            found.append((node, data))
+    if not found:
+        return None
+    found.sort(key=lambda item: (item[1]["line"], item[1]["col"]))
+    return found
 
 
 def _target_function(ix, symbol, line=None):
@@ -1233,9 +1273,26 @@ def _build_view(graph, kind, symbol=None, file=None, baseline=None, **options):
     if labels not in LABEL_MODES:
         raise ViewError(f"labels は {' / '.join(LABEL_MODES)} のどちらか: {labels}")
 
+    variants = options.pop("variants", "active") or "active"
+    full = None
+    if variants == "all":
+        # an all-branch graph (spec §12.12): draw the default configuration, plus the analyzed inactive
+        # branches in variant colour
+        if not (graph.graph.get("variants") or {}).get("mode") == "all":
+            raise ViewError("variants=all には全分岐グラフ (build_all_variants / --all-variants) が要る")
+        from .variants import select_config
+        full = graph
+        graph = select_config(full, full.graph["variants"]["settings"]["defines"])
+    elif variants != "active":
+        raise ViewError(f"variants は active / all のどちらか: {variants}")
+    elif (graph.graph.get("variants") or {}).get("mode") == "all":
+        from .variants import select_config     # an all-branch graph drawn as usual: its default configuration
+        graph = select_config(graph, graph.graph["variants"]["settings"]["defines"])
+
     def index(g):
         ix = _Index(g, file)
         ix.labels = labels
+        ix.full = full
         return ix
 
     view = _BUILDERS[kind](index(graph), symbol, **options)

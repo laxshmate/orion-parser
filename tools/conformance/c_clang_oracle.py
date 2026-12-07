@@ -300,6 +300,172 @@ def run_tiered(i_path, main=None, clang="clang"):
     return lenient
 
 
+# -- macro origins: clang on the .c itself ------------------------------------------------------------------
+# The .i carries no macro information, so for the origin of calls clang preprocesses the .c.  To make its
+# preprocessing the one of GNU cpp, it gets no predefined macros of its own (-undef, -nostdinc): the target
+# profile's predefined macros, the command-line -U/-D and stdc-predef.h come from a forced include, the
+# system headers from the profile's sysroot.  ``run_source`` reports the same calls / counts as ``run``
+# (a guard: the check compares them with the .i oracle) plus, for every direct call whose first token
+# comes from a macro expansion, where it is expanded and spelled.
+FILE_RE = re.compile(rb'^\s*"file": (".*"),?\s*$')
+INCLUDED_FROM = re.compile(rb'"includedFrom": \{\s*$')
+
+
+class _LocState:
+    """Clang's JSON location delta state (file and line are omitted when unchanged since the last location
+    written, in document order; ``includedFrom`` objects do not take part)."""
+
+    def __init__(self):
+        self.file = None
+        self.line = None
+
+    def scan_raw(self, chunk):
+        skip_file = False
+        for raw in chunk:
+            if skip_file:
+                if b'"file": ' in raw:
+                    skip_file = False
+                    continue
+            if INCLUDED_FROM.search(raw):
+                skip_file = True
+                continue
+            m = FILE_RE.match(raw)
+            if m:
+                self.file = json.loads(m.group(1))
+                continue
+            m = LINE_RE.match(raw)
+            if m:
+                self.line = int(m.group(1))
+
+    def bare(self, loc):
+        if "file" in loc:
+            self.file = loc["file"]
+        if "line" in loc:
+            self.line = loc["line"]
+        loc["_at"] = (self.file, self.line, loc.get("col"))
+
+    def walk(self, obj):
+        """Resolve every location of a parsed chunk in document order (adds ``_at`` = (file, line, col))."""
+        if isinstance(obj, dict):
+            if "spellingLoc" in obj or "expansionLoc" in obj:
+                for key in ("spellingLoc", "expansionLoc"):
+                    if key in obj:
+                        self.bare(obj[key])
+                return
+            if "offset" in obj and "col" in obj:
+                self.bare(obj)
+                return
+            for key, value in obj.items():
+                if key != "includedFrom":
+                    self.walk(value)
+        elif isinstance(obj, list):
+            for value in obj:
+                self.walk(value)
+
+
+def _begin(node):
+    rng = node.get("range") or {}
+    begin = rng.get("begin")
+    return begin if begin else node.get("loc") or {}
+
+
+def _macro_origin(node):
+    """(expansion (file, line), spelling (file, line), is macro-argument expansion) or None."""
+    begin = _begin(node)
+    if "expansionLoc" not in begin:
+        return None
+    expansion = begin["expansionLoc"]
+    spelling = begin.get("spellingLoc") or expansion
+    return (expansion["_at"][0], expansion["_at"][1]), (spelling["_at"][0], spelling["_at"][1]), \
+        bool(expansion.get("isMacroArgExpansion"))
+
+
+def analyze_body_origins(body):
+    """Like analyze_body, with the macro origin of each counted call (None: not from a macro)."""
+    calls, origins = [], []
+    counts = dict.fromkeys(COUNTED.values(), 0)
+    stack = [body]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        kind = node.get("kind")
+        if kind in COUNTED:
+            counts[COUNTED[kind]] += 1
+        elif kind == "CallExpr":
+            name = callee_name(node)
+            if name is not None:
+                calls.append(name)
+                origins.append(_macro_origin(node))
+        stack.extend(reversed(children(node)))
+    return calls, counts, origins
+
+
+def run_source(c_path, profile_dir, include_dirs=(), options=(), extra_flags=(), clang="clang", work=None):
+    """Clang on the .c with GNU cpp's predefined macros: [{name, calls, counts, origins}] of the functions
+    defined in the .c, and the diagnostics.  ``options``: ordered ("U", name) / ("D", definition)."""
+    profile = json.loads(open(os.path.join(profile_dir, "profile.json"), encoding="utf-8").read())
+    sysroot = os.path.join(profile_dir, profile.get("sysroot", "sysroot"))
+    lines = []
+    for head, body in profile["predefined"]:
+        lines.append("#define %s %s" % (head, body))
+    for kind, value in options:
+        if kind == "U":
+            lines.append("#undef %s" % value)
+        else:
+            name, _, body = value.partition("=")
+            lines.append("#undef %s" % name.split("(")[0])
+            lines.append("#define %s %s" % (name, body if "=" in value else "1"))
+    if profile.get("pre_include"):
+        lines.append("#include <%s>" % profile["pre_include"])
+    handle, predef = tempfile.mkstemp(suffix=".h", dir=work)
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        stream.write("\n".join(lines) + "\n")
+    base = list(CLANG_FLAGS)
+    base[base.index("cpp-output")] = "c"            # the .c is preprocessed by clang itself here
+    flags = [*base, *extra_flags, "-undef", "-nostdinc", "-include", predef]
+    for d in include_dirs:
+        flags += ["-I", d]
+    for d in profile["system_dirs"]:
+        flags += ["-isystem", os.path.join(sysroot, *d["path"].strip("/").split("/"))]
+    main_n = os.path.normcase(os.path.abspath(c_path))
+    proc = subprocess.Popen([clang, *flags, c_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            bufsize=1 << 20)
+    state = _LocState()
+    functions = []
+    err = b""
+    try:
+        for chunk in stream_top_level(proc.stdout):
+            is_fn = any(raw == b'      "kind": "FunctionDecl",\n' for raw in chunk[:4])
+            if not is_fn or not any(b'"kind": "CompoundStmt"' in raw for raw in chunk):
+                state.scan_raw(chunk)
+                continue
+            node = json.loads(b"".join(chunk).rstrip().rstrip(b","))
+            state.walk(node)
+            inner = node.get("inner") or []
+            body = next((c for c in inner if isinstance(c, dict) and c.get("kind") == "CompoundStmt"), None)
+            if body is None:
+                continue
+            loc = node.get("loc") or {}
+            at = (loc.get("expansionLoc") or loc).get("_at") or (None, None, None)
+            if at[0] is None or os.path.normcase(os.path.abspath(at[0])) != main_n:
+                continue
+            calls, counts, origins = analyze_body_origins(body)
+            functions.append({"name": node.get("name"), "calls": calls, "counts": counts, "origins": origins})
+    finally:
+        err = proc.stderr.read()
+        rc = proc.wait()
+        os.unlink(predef)
+    diags = []
+    for ln in err.decode("utf-8", "replace").splitlines():
+        m = DIAG.match(ln)
+        if m:
+            diags.append({"file": m.group(1), "line": int(m.group(2)), "col": int(m.group(3)),
+                          "message": m.group(5)})
+    return {"accepted": not diags and rc == 0, "diagnostics": diags[:5], "functions": functions,
+            "sysroot": sysroot}
+
+
 def main_cli(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("input", help="preprocessed .i file")

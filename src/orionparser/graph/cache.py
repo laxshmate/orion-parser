@@ -68,7 +68,12 @@ def _preprocessor(path):
     if not pipeline.preprocesses_path(Path(path)):
         return {"name": "none"}
     try:
-        return pipeline.select_preprocessor().info()
+        tool = pipeline.select_preprocessor()
+        info = dict(tool.info())
+        folder = getattr(tool, "folder", None)
+        if folder is not None and (folder / "profile.json").is_file():
+            info["profile_sha256"] = _sha256(folder / "profile.json")   # a remade target rebuilds
+        return info
     except ValueError as error:          # no preprocessor: the build will fail with the full message
         return {"name": "unavailable", "error": str(error)[:200]}
 
@@ -162,6 +167,18 @@ def _deps_fresh(meta, mode=None):
 
 
 def _dependencies(path, unit):
+    result = getattr(unit, "preprocess_result", None)
+    if result is not None:
+        # built-in preprocessor: every file it read, with the hash it computed while reading
+        deps = []
+        for record in result.files:
+            try:
+                stat = os.stat(record.path)
+            except OSError:
+                continue
+            deps.append({"path": str(record.path), "mtime_ns": stat.st_mtime_ns, "size": stat.st_size,
+                         "sha256": record.sha256 if len(record.sha256) == 64 else _sha256(record.path)})
+        return deps
     files = {os.path.normcase(str(Path(path).absolute())): Path(path).absolute()}
     for local in unit._local_paths.values():
         if local is not None:
@@ -175,6 +192,32 @@ def _dependencies(path, unit):
         except OSError:
             continue
     return deps
+
+
+def recorded_absent(unit, include_dirs=(), system_include_dirs=()):
+    """With the built-in preprocessor: for each #include it resolved, the same header name under every
+    directory searched before the one it was found in (GCC's order: the includer's folder for "...", then
+    -I, -isystem, the target's system directories), where no file is now."""
+    result = unit.preprocess_result
+    profile = unit.recorded.tool.profile
+    chain = [str(Path(d).absolute()) for d in include_dirs] + [str(Path(d).absolute()) for d in system_include_dirs] \
+        + [d.host for d in profile.system_dirs]
+    absent = set()
+    for include in result.includes:
+        if include.resolved is None or include.kind == "include_next" or not include.header \
+                or os.path.isabs(include.header):
+            continue
+        dirs = ([os.path.dirname(include.file)] if not include.system and include.file else []) + chain
+        found = os.path.normcase(os.path.abspath(include.resolved))
+        for directory in dirs:
+            candidate = os.path.join(directory, include.header)
+            if os.path.normcase(os.path.abspath(candidate)) == found:
+                break
+            if not os.path.exists(candidate):
+                absent.add(os.path.abspath(candidate))
+        else:
+            continue
+    return sorted(absent)
 
 
 def absent_candidates(path, unit, include_dirs=(), system_include_dirs=()):
@@ -274,7 +317,9 @@ def load_or_build(path, include_dirs=(), defines=(), root=None, cache_dir=None, 
         recorded = time.time()
         meta = {"schema": M.GRAPH_SCHEMA_VERSION, "source": str(path.absolute()), "material": material,
                 "recorded": recorded, "deps": _dependencies(path, unit),
-                "absent": absent_candidates(path, unit, include_dirs, options.get("system_include_dirs", ()))}
+                "absent": recorded_absent(unit, include_dirs, options.get("system_include_dirs", ()))
+                if getattr(unit, "preprocess_result", None) is not None
+                else absent_candidates(path, unit, include_dirs, options.get("system_include_dirs", ()))}
         graph.graph["cache"] = dict(info)
         try:
             _atomic_write(graph_file, _dump_graph(graph))

@@ -426,8 +426,21 @@ def preprocessor_available():
     return True
 
 
-@pytest.mark.skipif(not preprocessor_available(), reason="no C preprocessor")
-def test_macro_origin_and_variants_on_nodes(tmp_path):
+def _external_cpp():
+    from orionparser.languages.c import preprocess
+    try:
+        return preprocess.select_external_preprocessor().name
+    except PreprocessorNotFound:
+        return None
+
+
+@pytest.mark.parametrize("cpp", ["orion-cpp", "external"])
+def test_macro_origin_and_variants_on_nodes(tmp_path, monkeypatch, cpp):
+    if cpp == "external":
+        name = _external_cpp()
+        if name is None:
+            pytest.skip("no external C preprocessor")
+        monkeypatch.setenv("ORION_CPP", name)       # the inferred origins of the external preprocessors
     (tmp_path / "m.c").write_text(textwrap.dedent("""\
         #define LIMIT 10
         #define TWICE(v) ((v) * 2)
@@ -443,10 +456,20 @@ def test_macro_origin_and_variants_on_nodes(tmp_path):
     unit = analyze_c_unit(tmp_path / "m.c", root=tmp_path)
     g = build_c_graph(unit, root=tmp_path)
     ten = one(g, M.NUM, raw="10")
-    assert (g.nodes[ten]["line"], g.nodes[ten]["col"], g.nodes[ten]["from_macro"]) == (8, 0, ["TWICE", "LIMIT"])
-    assert g.nodes[ten]["variants"] == ["!FAST"]
     b = one(g, M.USE, name="b")
-    assert (g.nodes[b]["line"], g.nodes[b]["col"], g.nodes[b]["from_macro"]) == (8, 18, [])
+    if cpp == "external":
+        # inferred: the candidates of the line, the column not found
+        assert g.graph["provenance"] == "inferred"
+        assert (g.nodes[ten]["line"], g.nodes[ten]["col"], g.nodes[ten]["from_macro"]) == (8, 0, ["TWICE", "LIMIT"])
+        assert (g.nodes[b]["line"], g.nodes[b]["col"], g.nodes[b]["from_macro"]) == (8, 18, [])
+    else:
+        # recorded: 10 comes from LIMIT at 8:23; b is written in TWICE's argument at 8:18, seen at TWICE (8:12)
+        assert g.graph["provenance"] == "recorded"
+        assert (g.nodes[ten]["line"], g.nodes[ten]["col"], g.nodes[ten]["from_macro"]) == (8, 23, ["LIMIT"])
+        assert (g.nodes[ten]["spelling_line"], g.nodes[ten]["spelling_col"]) == (1, 15)
+        assert (g.nodes[b]["line"], g.nodes[b]["col"], g.nodes[b]["from_macro"]) == (8, 12, ["TWICE"])
+        assert (g.nodes[b]["spelling_line"], g.nodes[b]["spelling_col"], g.nodes[b]["from_arg"]) == (8, 18, True)
+    assert g.nodes[ten]["variants"] == ["!FAST"]
     macros = {g.nodes[m]["name"]: g.nodes[m] for m in find(g, M.MACRO)}
     assert macros["TWICE"]["params"] == ["v"] and macros["LIMIT"]["line"] == 1
     file_node = one(g, M.FILE, file="m.c")
