@@ -139,6 +139,8 @@ orion-parser graph adc.c --kind structgraph --symbol sensor   --format json
 
 グラフはディスクにキャッシュします（既定は Windows が `%LOCALAPPDATA%/orion-parser/cache`、それ以外が `~/.cache/orion-parser`。`ORION_CACHE_DIR` で変更）。ソース・取り込んだヘッダ・`-I`/`-D`・前処理系のどれかが変わると作り直します。
 
+キャッシュフォルダは自分だけが書き込める場所に置いてください（他人が書ける場所を指すと、細工したファイルで解析結果を差し替えられます。読み込みはグラフの型以外を拒否しますが、信頼できない場所には置かないこと）。`ORION_CACHE_VERIFY=stat` にすると、更新時刻と大きさが変わらないファイルの内容の照合を省きます（既定は `hash` で毎回照合）。
+
 ### Tri-View（VS Code 拡張）の外部エンジンとして使う
 
 `python -m orionparser.engine` が、Tri-View の外部エンジンの契約（JSON-RPC 2.0 over stdio）で動きます。`pip install -e .` で import できる状態にして、VS Code の設定に次を足します。

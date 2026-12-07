@@ -302,8 +302,10 @@ class _Index:
         """The Func node of ``name``: the definition, preferring the given file."""
         found = self.funcs.get(name) or []
         nodes = self.g.nodes
+        # the definition in the given file first; otherwise the external-linkage one before statics
         ranked = sorted(found, key=lambda f: (not nodes[f].get("is_definition"),
-                                              self._rel(nodes[f]["file"]) != (file or self.file), f))
+                                              self._rel(nodes[f]["file"]) != (file or self.file),
+                                              nodes[f].get("storage") == "static", f))
         if not ranked:
             return None
         if definition_only and not nodes[ranked[0]].get("is_definition"):

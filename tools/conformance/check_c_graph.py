@@ -113,13 +113,16 @@ def facts_from_graph(g, origin):
         body = [child for child, _ in ast_children(g, func)
                 if any(d["layer"] == M.AST and d["role"] == "body" for d in g.get_edge_data(func, child).values())]
         calls = []
+        call_defs = []                     # line of the callee's definition in this unit, or None
         counts = dict.fromkeys(KINDS, 0)
+        kept_calls, kept_counts = [], dict.fromkeys(KINDS, 0)   # without the excess initializers
         incomparable = set()
-        stack = [(child, None) for child in reversed(body)]
+        stack = [(child, None, False) for child in reversed(body)]
         while stack:
-            node, hidden = stack.pop()
+            node, hidden, dropped = stack.pop()
             data = g.nodes[node]
             kind = data["kind"]
+            dropped = dropped or bool(data.get("excess"))
             if kind == M.INIT and data.get("reordered"):
                 hidden = hidden or REORDERED
             if kind == M.INIT and data.get("length_unknown"):
@@ -129,26 +132,35 @@ def facts_from_graph(g, origin):
             counted = False
             if kind in (M.SEL, M.LOOP):
                 counts[data["type"]] += 1
+                if not dropped:
+                    kept_counts[data["type"]] += 1
                 counted = True
             elif kind == M.CALL and data["resolved"] in M.DIRECT_RESOLUTIONS:
                 # direct/external/builtin: the Func at the end of the certain call edge;
                 # implicit (no declaration): the Unresolved callee, named as called
                 # the Func at the end of the certain call edge; an implicit call with no declaration
                 # anywhere in the unit has only the unresolved edge to its Unresolved callee
-                edges = [(d["certainty"], g.nodes[v]["name"]) for _, v, d in g.out_edges(node, data=True)
+                edges = [(d["certainty"], v) for _, v, d in g.out_edges(node, data=True)
                          if d["layer"] == M.CALL_LAYER]
-                targets = [n for c, n in edges if c == M.CERTAIN] or \
-                    ([n for c, n in edges if c == M.UNRESOLVED_CALL] if data["resolved"] == M.IMPLICIT else [])
-                calls.extend(targets[:1] or ["<no call edge>"])
+                targets = [v for c, v in edges if c == M.CERTAIN] or \
+                    ([v for c, v in edges if c == M.UNRESOLVED_CALL] if data["resolved"] == M.IMPLICIT else [])
+                target = g.nodes[targets[0]] if targets else None
+                calls.append(target["name"] if target is not None else "<no call edge>")
+                defined = target is not None and target["kind"] == M.FUNC and target.get("is_definition") \
+                    and not target.get("builtin")
+                call_defs.append(target["line"] if defined else None)
+                if not dropped:
+                    kept_calls.append(calls[-1])
                 counted = True
             if counted and hidden:
                 incomparable.add(hidden)
             children = [(d["index"], order, child, d) for order, (_, child, d) in
                         enumerate(g.out_edges(node, data=True)) if d["layer"] == M.AST]
             children.sort(key=lambda c: (c[0], c[1]))
-            stack.extend((child, hidden or _hidden(g, node, d, M)) for _, _, child, d in reversed(children))
+            stack.extend((child, hidden or _hidden(g, node, d, M), dropped) for _, _, child, d in reversed(children))
         functions.append({"name": g.nodes[func]["name"], "calls": calls, "counts": counts,
-                          "incomparable": sorted(incomparable)})
+                          "call_defs": call_defs, "incomparable": sorted(incomparable),
+                          "kept_calls": kept_calls, "kept_counts": kept_counts})
     return functions
 
 
@@ -175,11 +187,23 @@ def compare(expected, actual, skipped=None):
         mine = candidates[seen[name]]
         seen[name] += 1
         if mine.get("incomparable"):
+            if mine["incomparable"] == [EXCESS]:
+                # not hidden behind "not comparable": without the dropped initializers it must equal clang
+                if function["calls"] != mine["kept_calls"]:
+                    out.append((name, "calls (excess initializers removed)", function["calls"], mine["kept_calls"]))
+                    continue
+                for kind in KINDS:
+                    if function["counts"].get(kind, 0) != mine["kept_counts"][kind]:
+                        out.append((name, kind + " (excess initializers removed)", function["counts"].get(kind, 0),
+                                    mine["kept_counts"][kind]))
             if skipped is not None:
                 skipped.append((name, mine["incomparable"]))
             continue
         if function["calls"] != mine["calls"]:
             out.append((name, "calls", function["calls"], mine["calls"]))
+        elif "call_defs" in function and function["call_defs"] != mine.get("call_defs"):
+            # which definition each call reaches (an implicit call to a later definition, …)
+            out.append((name, "callee definition lines", function["call_defs"], mine.get("call_defs")))
         for kind in KINDS:
             if function["counts"].get(kind, 0) != mine["counts"][kind]:
                 out.append((name, kind, function["counts"].get(kind, 0), mine["counts"][kind]))

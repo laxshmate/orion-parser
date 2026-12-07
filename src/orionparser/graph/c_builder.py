@@ -104,6 +104,11 @@ class CGraphBuilder:
         self.fallbacks = 0      # nodes whose AST dict had no position (they take the previous location)
         self.needs_complete = set()   # incomplete Types used where a complete type is required
         self.var_dims = {}            # Var -> lengths of its leading array derivations
+        self.typedef_dims = {}        # typedef Type -> lengths of its leading array derivations
+        self.func_flags = {}          # Func -> [(inline, extern)] of its file-scope declarations
+        self.list_node_of = {}        # id(InitializerList ast) -> its Init(list) node
+        self.designated_value = {}    # designated item node -> its value node
+        self.init_depth = 0
         self.list_items = {}          # Init(list) -> its item nodes in order
         self.implicit_calls = []      # (Call, Use, name, callee ast): resolved at the end of the unit
 
@@ -199,8 +204,9 @@ class CGraphBuilder:
             after = s_index if line_e == line else 0
             invs = [inv for inv in self.invocations(file, line_e) if inv[0] >= after]
             # the invocation the last token came from: the last one whose body has that token
+            # the nearest call whose body holds the last token (not the last call of the line)
             holding = [inv for inv in invs if spelling in self.macro_bodies.get(inv[2], "")]
-            e_index = (holding or invs)[-1][1] if invs else len(code[line_e - 1])
+            e_index = (holding or invs)[0][1] if invs else len(code[line_e - 1])
         else:
             e_index = len(code[line_e - 1])
         exact = col > 0 and col_e > 0 and same_file
@@ -223,7 +229,25 @@ class CGraphBuilder:
             parts = [code[line - 1][s_index:]]
             parts += [code[n - 1] for n in range(line + 1, line_e) if not code[n - 1].lstrip().startswith("#")]
             parts.append(code[line_e - 1][:e_index])
-        return self.clip(" ".join(parts)), exact
+        result = " ".join(parts)
+        if not _balanced(result) and _balanced(text):
+            # the spelling-based mapping overshot or stopped inside a call: re-cut the last line at the first
+            # end of a macro call (else the longest prefix) that gives balanced brackets; not exact
+            exact = False
+            head = " ".join(parts[:-1]) + " " if line_e > line else ""
+            last = code[line_e - 1]
+            start = s_index if line_e == line else 0
+            ends = [inv[1] for inv in self.invocations(file, line_e) if inv[1] > start]
+            ends += list(range(len(last), start, -1))
+            for end in ends:
+                candidate = head + last[start:end]
+                if _balanced(candidate):
+                    result = candidate.rstrip()
+                    break
+        if exact and _SPACE.sub(" ", result).strip() != _SPACE.sub(" ", text).strip() \
+                and not (set(_WORD.findall(result)) & self.unit._macro_names) and not text.endswith("…"):
+            exact = False   # differs from the expansion with no macro in it: the mapping picked a wrong token
+        return self.clip(result), exact
 
     def text(self, start, end):
         cut = min(end, start + 4 * TEXT_LIMIT)
@@ -328,6 +352,11 @@ class CGraphBuilder:
         self.nodes.append(data)
         self.idspec.append(idspec)
         return len(self.nodes) - 1
+
+    def fail(self, node, message):
+        """An AST node the builder does not know: always report where it is (file:line:col)."""
+        loc = self.loc(node) or self.here
+        raise ValueError(f"{loc[0]}:{loc[1]}:{loc[2]}: {message}")
 
     def num(self):
         return ("n",) + self.owner
@@ -763,6 +792,7 @@ class CGraphBuilder:
                         anonymous=False, type=self.render(info["words"], chain))
         base = info["base"]
         self.typedef_ct[node] = (base[0], self.derivs(chain) + base[1])
+        self.typedef_dims[node] = self.array_dims(chain)
         target, _ = self.type_target(base)
         if target is not None:
             self.edge(node, target, M.TYPE_LAYER, relation=M.ALIAS, pointer_depth=self.derivs(chain).count(PTR))
@@ -799,6 +829,8 @@ class CGraphBuilder:
                 data["storage"] = "static"
             if "inline" in info["funcspecs"]:
                 data["inline"] = True
+        if self.fn is None:          # file-scope declarations decide an inline definition (C17 6.7.4p7)
+            self.func_flags.setdefault(node, []).append(("inline" in info["funcspecs"], "extern" in info["storage"]))
         self.scopes[-1][name] = node
         return node
 
@@ -941,7 +973,7 @@ class CGraphBuilder:
         kind = e["type"]
         method = getattr(self, "e_" + kind, None)
         if method is None:
-            raise ValueError(f"unknown expression node {kind}")
+            self.fail(e, f"unknown expression node {kind}")
         return method(e, access, partial)
 
     def e_Identifier(self, e, access, partial):
@@ -1267,7 +1299,13 @@ class CGraphBuilder:
         node = self.ope(e, "CompoundLiteral", f"({self.type_text(e['target'])})")
         ct = self.type_name_of(node, e["target"], record=False)
         dims = self.array_dims(self.chain(e["target"]["declarator"])[1])
-        self.ast(node, self.init_list(e, e["elements"], ct, [], dims), "init", 0)
+        self.init_depth += 1
+        try:
+            self.ast(node, self.init_list(e, e["elements"], ct, [], dims), "init", 0)
+        finally:
+            self.init_depth -= 1
+        if self.init_depth == 0:
+            self.check_initializer(e, ct, dims)
         self.ctype[node] = ct
         return node
 
@@ -1350,7 +1388,14 @@ class CGraphBuilder:
 
     def initializer(self, init, ct, slots, dims=None):
         if init["type"] == "InitializerList":
-            return self.init_list(init, init["elements"], ct, slots, dims)
+            self.init_depth += 1
+            try:
+                node = self.init_list(init, init["elements"], ct, slots, dims)
+            finally:
+                self.init_depth -= 1
+            if self.init_depth == 0:
+                self.check_initializer(init, ct, dims)
+            return node
         node = self.expr(init)
         values = self.flow.get(node)
         if values:
@@ -1394,63 +1439,8 @@ class CGraphBuilder:
             # (a GNU range `[a ... b] = x` is copied once per element in the semantic list)
             # The semantic initializer list (what Clang dumps) orders, merges or drops these items.
             self.nodes[node]["reordered"] = True
-        self.mark_excess(node, elements, resolved, dims, paths)
+        self.list_node_of[id(src)] = node
         return node
-
-    def mark_excess(self, node, elements, resolved, dims, paths):
-        """Items beyond the object (``int a[2] = {f(), g(), h()}``) get ``excess=True``: Clang drops them
-        from the semantic list.  If the length cannot be solved, the list gets ``length_unknown=True``."""
-        if resolved is None or len(elements) < 2:
-            return
-        is_array = resolved[1][:1] == (ARR,)
-        struct = self.struct_of(resolved)
-        if is_array:
-            length = dims[0] if dims else "?"
-            if length is None:
-                return                              # `T a[] = {…}`: the list sets the length
-            element = (resolved[0], resolved[1][1:])
-            unit = self.capacity(element, dims[1:])
-            slots = [unit] * length if isinstance(length, int) and unit is not None else None
-        elif struct is not None:
-            fields = self.fields.get(struct, ())
-            sizes = [self.capacity(self.ctype.get(var), self.var_dims.get(var, [])) for _, var in fields]
-            slots = None if any(size is None for size in sizes) else sizes
-            if slots is not None and self.nodes[struct]["category"] == "union":
-                slots = slots[:1]
-        else:
-            return
-        if slots is None:
-            self.nodes[node]["length_unknown"] = True
-            return
-        starts = [sum(slots[:i]) for i in range(len(slots))]
-        total = sum(slots)
-        used = 0
-        items = self.list_items[node]
-        for position, (item, element, path) in enumerate(zip(items, elements, paths)):
-            braced = element["type"] in ("InitializerList", "DesignatedInitializer") or \
-                element["type"] == "StringLiteral"
-            if element["type"] == "DesignatedInitializer":
-                follows = any(e["type"] != "DesignatedInitializer" for e in elements[position + 1:])
-                if path is None or path[0] is None or (len(path) > 1 and follows):
-                    # unknown position, or a nested designator followed by items that continue inside it
-                    self.nodes[node]["length_unknown"] = True
-                    return
-                if path[0] >= len(slots):
-                    self.nodes[item]["excess"] = True
-                    continue
-                used = starts[path[0]] + slots[path[0]]
-                continue
-            if braced:
-                index = next((i for i, start in enumerate(starts) if start >= used), None)
-                if index is None:
-                    self.nodes[item]["excess"] = True
-                    continue
-                used = starts[index] + slots[index]
-            else:
-                if used >= total:
-                    self.nodes[item]["excess"] = True
-                    continue
-                used += 1
 
     def designated(self, item, ct, slots, fields, cursor):
         first = None
@@ -1489,8 +1479,179 @@ class CGraphBuilder:
             else:
                 first = part
             previous = part
-        self.ast(previous, self.initializer(item["value"], current, targets), "value", 2)
+        value = self.initializer(item["value"], current, targets)
+        self.designated_value[first] = value
+        self.ast(previous, value, "value", 2)
         return first, cursor, path
+
+    # -- which initializers Clang keeps (C17 6.7.9) ---------------------------------
+    def shape(self, ct, dims, depth=0):
+        """("scalar",) / ("array", length, element ct, element dims) / ("struct"|"union", [(ct, dims)…], names),
+        or None when the type is not known (unresolved, incomplete).  ``length`` is an int, None (no
+        length: ``[]`` or a flexible array member) or "?" (not a constant)."""
+        if ct is None or depth > 40:
+            return None
+        base, derivs = ct
+        if isinstance(base, tuple):
+            return None
+        if derivs:
+            if derivs[0] == ARR:
+                return ("array", dims[0] if dims else "?", (base, derivs[1:]), list(dims[1:]))
+            return ("scalar",)
+        if isinstance(base, int):
+            if base in self.typedef_ct:
+                return self.shape(self.typedef_ct[base], self.typedef_dims.get(base, []), depth + 1)
+            category = self.nodes[base].get("category")
+            if category in _STRUCTS:
+                if not self.nodes[base]["is_complete"]:
+                    return None
+                fields = self.fields.get(base, ())
+                return (category, [(self.ctype.get(var), self.var_dims.get(var, [])) for _, var in fields],
+                        [name for name, _ in fields])
+        return ("scalar",)
+
+    def is_char_array(self, shape):
+        if shape is None or shape[0] != "array":
+            return False
+        element = self.resolve(shape[2])
+        return element is not None and not element[1] and isinstance(element[0], str) and "char" in element[0]
+
+    def check_initializer(self, ast, ct, dims):
+        """Mark the initializers Clang drops (``excess=True``); ``length_unknown`` if a type is not known."""
+        node = self.list_node_of.get(id(ast))
+        try:
+            self.walk_list(ast, self.shape(ct, list(dims or [])))
+        except _UnknownShape:
+            if node is not None:
+                self.nodes[node]["length_unknown"] = True
+
+    def member(self, frame):
+        shape, index = frame
+        if shape[0] == "array":
+            return self.shape(shape[2], shape[3])
+        member_ct, member_dims = shape[1][index]
+        return self.shape(member_ct, member_dims)
+
+    @staticmethod
+    def frame_length(shape):
+        if shape[0] == "array":
+            if shape[1] == "?":
+                raise _UnknownShape()
+            return float("inf") if shape[1] is None else shape[1]
+        return len(shape[1])
+
+    def consumed(self, stack):
+        """The current subobject is done: next one (a union holds one member)."""
+        frame = stack[-1]
+        frame[1] = len(frame[0][1]) if frame[0][0] == "union" else frame[1] + 1
+
+    def advance(self, stack):
+        """Pop finished subaggregates; False when the whole object is full."""
+        while True:
+            shape, index = stack[-1]
+            if index < self.frame_length(shape):
+                return True
+            if len(stack) == 1:
+                return False
+            stack.pop()
+            self.consumed(stack)
+
+    def walk_list(self, ast, shape):
+        """One brace-enclosed list initializing an object of ``shape``."""
+        node = self.list_node_of.get(id(ast))
+        items = self.list_items.get(node, [])
+        elements = ast["elements"]
+        if shape is None:
+            raise _UnknownShape()
+        if shape[0] == "scalar" or (self.is_char_array(shape) and elements
+                                    and elements[0]["type"] == "StringLiteral"):
+            # `int x = {f(), g()}` / `char s[4] = {"abc", …}`: the first one initializes, the rest is dropped
+            for position, (element, item) in enumerate(zip(elements, items)):
+                if position == 0:
+                    if element["type"] == "InitializerList":
+                        self.walk_list(element, shape)
+                else:
+                    self.nodes[item]["excess"] = True
+            return
+        stack = [[shape, 0]]
+        for element, item in zip(elements, items):
+            if element["type"] == "DesignatedInitializer":
+                designated = self.designate(shape, element["designators"])
+                if designated is None:
+                    raise _UnknownShape()
+                stack = designated
+                self.place(stack, self.member(stack[-1]), element["value"], item)
+                continue
+            if not self.advance(stack):
+                self.nodes[item]["excess"] = True
+                continue
+            self.place(stack, self.member(stack[-1]), element, item)
+
+    def place(self, stack, target, element, item):
+        """``element`` initializes the subobject ``target`` (the current member of ``stack[-1]``)."""
+        if target is None:
+            raise _UnknownShape()
+        kind = element["type"]
+        if kind == "InitializerList":
+            self.walk_list(element, target)
+            self.consumed(stack)
+            return
+        if kind == "StringLiteral" and self.is_char_array(target):
+            self.consumed(stack)
+            return
+        if target[0] != "scalar":
+            whole = self.ctype.get(self.value_node(item))
+            if whole is not None and self.same_aggregate(whole, target):
+                self.consumed(stack)                # an expression of the subaggregate's own type
+                return
+            # brace elision: the expression initializes the first scalar inside, the rest follows
+            while target[0] != "scalar" and not (kind == "StringLiteral" and self.is_char_array(target)):
+                stack.append([target, 0])
+                if not self.advance(stack):
+                    raise _UnknownShape()        # an empty aggregate (`struct {}`) in an elided list
+                target = self.member(stack[-1])
+                if target is None:
+                    raise _UnknownShape()
+        self.consumed(stack)
+
+    def value_node(self, item):
+        """The expression node an initializer item stands for (a designated item: its value)."""
+        return self.designated_value.get(item, item)
+
+    def same_aggregate(self, ct, target):
+        resolved = self.resolve(ct)
+        if resolved is None or resolved[1] or target[0] not in _STRUCTS:
+            return False
+        return self.shape(resolved, []) == target
+
+    def designate(self, shape, designators):
+        """The frame stack of a designation (``.a.b[2]``) from the list's object, or None if unknown."""
+        stack = []
+        current = shape
+        for designator in designators:
+            if current is None:
+                return None
+            if designator["type"] == "FieldDesignator":
+                if current[0] not in _STRUCTS:
+                    return None
+                names = self.member_names(current)
+                if designator["name"] not in names:
+                    return None                    # through an anonymous member: not followed
+                index = names.index(designator["name"])
+            else:
+                if current[0] != "array" or designator.get("last") is not None:
+                    return None
+                index = self.constant(designator["index"])
+                if not isinstance(index, int):
+                    return None
+            stack.append([current, index])
+            current = self.member(stack[-1]) if (current[0] != "array" or
+                                                 index < self.frame_length(current)) else None
+        return stack
+
+    @staticmethod
+    def member_names(shape):
+        return shape[2]
 
     # -- statements (pass 1: nodes) --------------------------------------------
     def block(self, compound, depth, src=None):
@@ -1587,6 +1748,9 @@ class CGraphBuilder:
                     fn.stmt_map[id(init)] = [n for n in nodes if n in fn.locals]
                     for child in nodes:
                         self.ast(node, child, "init", 0)
+                elif init["type"] == "StaticAssertion":     # `for (_Static_assert(…); …)`: no cfg node
+                    fn.stmt_map[id(init)] = []
+                    self.ast(node, self.static_assert(init), "init", 0)
                 else:
                     root = self.stmt_expr(init)
                     fn.stmt_map[id(init)] = root
@@ -1617,7 +1781,7 @@ class CGraphBuilder:
             fn.labels[s["label"]] = node
             self.sub(node, s["body"], "body", 0)
         else:
-            raise ValueError(f"unknown statement node {kind}")
+            self.fail(s, f"unknown statement node {kind}")
         fn.stmt_map[id(s)] = node
         return [(node, "item")]
 
@@ -1753,14 +1917,28 @@ class CGraphBuilder:
         root = self.file_nodes[self.main]
         self.depth = 0
         if unit.ast is not None:
+            attributes = _attribute_names(unit.ast.get("systemHeaderExtensions") or ())
+            previous_end = 0
             for index, declaration in enumerate(unit.ast["declarations"]):
+                span = self.positions.get(id(declaration)) or (previous_end, previous_end)
+                stop = span[1]
+                if declaration["type"] == "FunctionDefinition":
+                    body = self.positions.get(id(declaration["body"]))
+                    stop = body[0] if body else stop
+                # GNU attributes are dropped by the lexer; those written in this declaration (from the end of
+                # the previous one up to the body) are kept on what it declares
+                names = sorted({name for offset, name in attributes if previous_end <= offset < stop})
+                previous_end = span[1]
                 if declaration["type"] == "FunctionDefinition":
                     node = self.function(declaration, index)
                     self.edges.append((root, node, {"layer": M.AST, "role": "decl", "index": index,
                                                     "definition": True}))
+                    self.attach_attributes([node], names)
                 elif declaration["type"] == "Declaration":
-                    for node in self.declaration(declaration):
+                    declared = self.declaration(declaration)
+                    for node in declared:
                         self.ast(root, node, "decl", index)
+                    self.attach_attributes(declared, names)
                 elif declaration["type"] == "StaticAssertion":
                     self.ast(root, self.static_assert(declaration), "decl", index)
         self.finish()
@@ -1775,7 +1953,21 @@ class CGraphBuilder:
         found = re.search(r"#\s*define\s+(" + re.escape(macro.name) + r")(?!\w)", text)
         return found.start(1) + 1 if found else 0
 
+    def attach_attributes(self, nodes, names):
+        for node in nodes:
+            data = self.nodes[node]
+            if names and data["kind"] in (M.FUNC, M.VAR):
+                data["attributes"] = sorted(set(data.get("attributes", [])) | set(names))
+                if "weak" in names:
+                    data["weak"] = True
+
     def finish(self):
+        for node, flags in self.func_flags.items():
+            data = self.nodes[node]
+            if data["is_definition"] and data["storage"] != "static":
+                # every file-scope declaration `inline` and none `extern`: an inline definition, which is not
+                # the function's external definition (C99/C17 semantics; GNU89 `gnu_inline` is not modelled)
+                data["inline_definition"] = all(inline and not extern for inline, extern in flags)
         for call, use, name, callee in self.implicit_calls:
             target = self.linkage.get(name)
             if target is not None and self.nodes[target]["kind"] == M.FUNC:
@@ -2070,7 +2262,7 @@ class _Flow:
         if kind == "LabeledStatement":
             self.place(node, preds)
             return self.stmt(s["body"], [(node, M.FLOW)])
-        raise ValueError(f"unknown statement node {kind}")
+        self.b.fail(s, f"unknown statement node {kind}")
 
     # -- reaching definitions (spec §6.3) --------------------------------------
     def dataflow(self):
@@ -2147,6 +2339,48 @@ class _Flow:
                     bit = low.bit_length() - 1
                     bits ^= low
                     edges.append((defs[bit][0], use, {"layer": M.DFG, "var": var}))
+
+
+def _attribute_names(extensions):
+    """[(offset, name)] of the GNU attributes the lexer dropped: ``__attribute__((weak, alias("x")))``
+    gives weak and alias.  Names are normalized (``__weak__`` → ``weak``)."""
+    found = []
+    for item in extensions:
+        spelling = item.get("spelling", "")
+        if not spelling.startswith("__attribute"):
+            continue
+        inner = spelling[spelling.find("(") + 1:spelling.rfind(")")]
+        inner = inner[inner.find("(") + 1:inner.rfind(")")] if inner.startswith("(") else inner
+        depth, start = 0, 0
+        parts = []
+        for position, char in enumerate(inner + ","):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            elif char == "," and depth == 0:
+                parts.append(inner[start:position])
+                start = position + 1
+        for part in parts:
+            match = re.match(r"\s*([A-Za-z_]\w*)", part)
+            if match:
+                name = match[1]
+                if name.startswith("__") and name.endswith("__") and len(name) > 4:
+                    name = name[2:-2]
+                found.append((item["offset"], name))
+    return found
+
+
+_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
+
+
+def _balanced(text):
+    text = _LITERAL.sub('""', text)
+    return all(text.count(a) == text.count(b) for a, b in ("()", "[]", "{}"))
+
+
+class _UnknownShape(Exception):
+    """A type in an initializer cannot be laid out (unresolved / incomplete / non-constant length)."""
 
 
 def _reordered(paths):

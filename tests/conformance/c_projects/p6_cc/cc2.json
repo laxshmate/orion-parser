@@ -1,0 +1,46 @@
+[
+ {
+  "directory": "C:/tmp/orion-audit3/proj/p6_cc",
+  "command": "cc -DMODE=1 -DCALLME=\"cm1() + cm2\" -D'X=1' -I\"dir with space\" \"-DSTR=\\\"abc\\\"\" -include force.h -UGONE -DGONE=1 -DGONE2 -UGONE2 -isystem sys -c src/main.c",
+  "file": "src/main.c"
+ },
+ {
+  "directory": "C:/tmp/orion-audit3/proj/p6_cc",
+  "command": "cc -DMODE=2 -DCALLME=\"cm1() + cm2\" -D'X=1' -I\"dir with space\" \"-DSTR=\\\"abc\\\"\" -include force.h -UGONE -DGONE=1 -DGONE2 -UGONE2 -isystem sys -c src/main.c",
+  "file": "src/main.c"
+ },
+ {
+  "directory": "C:/tmp/orion-audit3/proj/p6_cc",
+  "arguments": [
+   "cc",
+   "-c",
+   "other.c"
+  ],
+  "file": "other.c"
+ },
+ {
+  "directory": "C:/tmp/orion-audit3/proj/p6_cc",
+  "command": "cc -c missing.c",
+  "file": "missing.c"
+ },
+ {
+  "directory": "C:/tmp/orion-audit3/proj/p6_cc",
+  "command": "cc -c inc.h",
+  "file": "dir with space/inc.h"
+ },
+ {
+  "directory": "C:/tmp/orion-audit3/proj/p6_cc",
+  "command": "c++ -c notc.cpp",
+  "file": "notc.cpp"
+ },
+ {
+  "directory": "C:/tmp/orion-audit3/proj/p6_cc/sub",
+  "command": "cc -I../include2 -c rel.c",
+  "file": "rel.c"
+ },
+ {
+  "directory": "C:/tmp/orion-audit3/proj/p6_cc/sub",
+  "command": "cc -c inc2impl.c",
+  "file": "inc2impl.c"
+ }
+]

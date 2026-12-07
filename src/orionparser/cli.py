@@ -262,7 +262,7 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     if Path(args.path).is_dir() and any(f.suffix in _C_SUFFIXES for f in files):
         # per-file flags of the folder's compile_commands.json (if any), plus -I / -D of the command line
         from orionparser.graph.project import collect_units
-        units, _ = collect_units(Path(args.path), getattr(args, "include_dirs", ()), getattr(args, "defines", ()))
+        units, _, _ = collect_units(Path(args.path), getattr(args, "include_dirs", ()), getattr(args, "defines", ()))
         c_options = {os.path.normcase(str(p.absolute())): options for p, options in units}
     want_ct = args.call_tree or args.all or not (args.call_tree or args.data_flow or args.symbols)
     want_df = args.data_flow or args.all or not (args.call_tree or args.data_flow or args.symbols)
@@ -367,6 +367,31 @@ def cmd_analyze(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def _pick_symbol(g, symbol, file):
+    """(symbol, file, warnings): ``a.c::helper`` or --file pick the file; with several definitions of the
+    name and no file, the external-linkage one is used and every candidate is listed in a warning."""
+    from orionparser.graph import model as M
+
+    if symbol and "::" in symbol and file is None:
+        file, symbol = symbol.rsplit("::", 1)
+    if not symbol:
+        return symbol, file, []
+    found = [d for _, d in g.nodes(data=True) if d["kind"] == M.FUNC and d["name"] == symbol and d.get("is_definition")]
+    if file is not None:
+        wanted = os.path.normcase(str(file).replace("\\", "/"))
+        matching = [d for d in found if os.path.normcase(d["file"].replace("\\", "/")).endswith(wanted)]
+        file = matching[0]["file"] if matching else file
+        return symbol, file, []
+    if len(found) <= 1:
+        return symbol, None, []
+    chosen = sorted(found, key=lambda d: (d.get("storage") == "static", d["file"], d["line"]))[0]
+    where = ", ".join(f"{d['file']}:{d['line']}" + (" (static)" if d.get("storage") == "static" else "")
+                      for d in sorted(found, key=lambda d: (d["file"], d["line"])))
+    return symbol, chosen["file"], [{"level": "warn",
+                                     "message": f"{symbol} の定義が {len(found)} 個ある: {where}。{chosen['file']}:"
+                                                f"{chosen['line']} を使った (--file か ファイル::{symbol} で選べる)"}]
+
+
 def cmd_graph(args: argparse.Namespace) -> None:
     """Draw one figure of a C file, or of a whole project, from its property graph (spec §7, §8, §9)."""
     from orionparser.graph.c_builder import build_c_graph
@@ -402,7 +427,11 @@ def cmd_graph(args: argparse.Namespace) -> None:
         failed = failed_units(g)
         for unit in failed:
             print(f"[FAIL] {unit['file']}: {unit['error']}", file=sys.stderr)
+        if not g.graph["units"]:
+            print(f"Error: {path} に解析する C ファイル (.c) が無い", file=sys.stderr)
+            raise SystemExit(1)
         if not any(not unit.get("error") for unit in g.graph["units"]):
+            print(f"Error: {path} のどの翻訳単位も解析できなかった", file=sys.stderr)
             raise SystemExit(1)
     else:
         if not path.is_file():
@@ -422,11 +451,15 @@ def cmd_graph(args: argparse.Namespace) -> None:
         baseline = single(old, args.defines)
     options = {"depth": args.depth, "caller_depth": args.caller_depth, "scope": args.scope,
                "labels": getattr(args, "labels", "source")}
+    symbol, file, notes = _pick_symbol(g, args.symbol, getattr(args, "file", None))
     try:
-        view = build_view(g, args.kind, args.symbol, baseline=baseline, **options)
+        view = build_view(g, args.kind, symbol, file=file, baseline=baseline, **options)
     except ViewError as error:
         print(f"Error: {error}", file=sys.stderr)
         raise SystemExit(1) from error
+    # project warnings (ODR, skipped configurations …) and the choice among same-named symbols
+    view.setdefault("warnings", [])
+    view["warnings"] += notes + [{"level": w["level"], "message": w["message"]} for w in g.graph.get("warnings", ())]
     text = render(view, args.format)
     if args.output:
         out = Path(args.output)
@@ -513,6 +546,7 @@ def main() -> None:
     p_graph.add_argument("--project", action="store_true",
                          help="treat a single file as a one-file project (folders and compile_commands.json always are)")
     p_graph.add_argument("--jobs", type=int, default=1, help="project: translation units built in parallel")
+    p_graph.add_argument("--file", help="the file the --symbol is defined in (or write --symbol FILE::NAME)")
     p_graph.add_argument("--labels", choices=("source", "expanded"), default="source",
                          help="node labels: source spelling before macro expansion (default) or the expanded text")
     p_graph.add_argument("--compare-define", action="append", default=[], metavar="NAME[=VALUE]",

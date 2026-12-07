@@ -28,6 +28,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 
 import networkx as nx
 
@@ -60,33 +61,79 @@ def merge_key(node, data):
 
 
 def _strength(data):
-    """2 = definition (a Var with initializer), 1 = tentative definition, 0 = declaration."""
+    """Which declaration represents a name: 2 = definition (a Var with initializer), 1.5 = weak definition,
+    1 = tentative definition, 0.5 = inline definition (C17 6.7.4p7: not the external one), 0 = declaration."""
     if not data.get("is_definition"):
         return 0
-    return 1 if data.get("tentative") else 2
+    if data.get("inline_definition"):
+        return 0.5
+    if data.get("tentative"):
+        return 1
+    if data.get("weak"):
+        return 1.5
+    return 2
 
 
 def merge_graphs(graphs):
-    """Merge unit graphs (from ``build_c_graph``) into one ``nx.MultiDiGraph``."""
-    # External definitions per name: more than one strong definition is an ODR violation.
-    strong = defaultdict(list)
+    """Merge unit graphs (from ``build_c_graph``) into one ``nx.MultiDiGraph``.
+
+    Call targets for a name with external linkage: the strong (not weak, not inline) definition; when
+    several strong definitions exist (an ODR violation, reported in ``warnings``), a unit that defines the
+    name itself keeps its own definition and every other unit gets the first one.  With only weak
+    definitions, the first weak one (an ``info``).  An inline definition stands only for its own unit, and
+    only when the project has no external definition of the name.
+    """
+    external_defined = {data["name"] for g in graphs for _, data in g.nodes(data=True)
+                        if data["kind"] == M.FUNC and data.get("is_definition") and data.get("storage") != "static"
+                        and not data.get("inline_definition")}
+
+    def base_key(node, data):
+        if data["kind"] == M.FUNC and data.get("inline_definition"):
+            return None                                # an inline definition stays in its unit (own node)
+        return merge_key(node, data)
+
+    definitions = defaultdict(lambda: defaultdict(list))   # key -> strength -> [(position, node)]
     for position, g in enumerate(graphs):
         for node, data in g.nodes(data=True):
-            if data["kind"] in (M.FUNC, M.VAR) and _strength(data) == 2:
-                key = merge_key(node, data)
-                if key is not None and key[0] in (M.FUNC, M.VAR) and len(key) == 2:
-                    strong[key].append((position, node))
+            if data["kind"] in (M.FUNC, M.VAR) and _strength(data) in (2, 1.5):
+                key = base_key(node, data)
+                if key is not None and len(key) == 2:
+                    definitions[key][_strength(data)].append((position, node))
     warnings = []
     separate = {}
-    for key, places in strong.items():
+    overridden = {}                                    # separate key of a weak definition -> chosen key
+    for key, by_strength in definitions.items():
+        strong = by_strength.get(2, [])
+        places = {}
+        for position, node in strong:                # one definition = one file:line (a header included twice)
+            data = graphs[position].nodes[node]
+            places.setdefault((data["file"], data["line"]), []).append((position, node))
         if len(places) > 1:
-            where = ", ".join(f"{graphs[p].nodes[n]['file']}:{graphs[p].nodes[n]['line']}" for p, n in places)
-            warnings.append({"level": "warn", "message": f"{key[1]} が外部結合で複数回定義されている (ODR 違反): {where}"})
-            for index, place in enumerate(places[1:], 1):
-                separate[place] = key + ("odr", index)
+            where = ", ".join(f"{file}:{line}" for file, line in places)
+            warnings.append({"level": "warn",
+                             "message": f"{key[1]} が外部結合で複数回定義されている (ODR 違反): {where}。"
+                                        "その定義のある翻訳単位の呼び出しは自分の定義へ、それ以外は最初の定義へ結ぶ"})
+            for index, ((file, line), found) in enumerate(list(places.items())[1:], 1):
+                for place in found:
+                    separate[place] = key + ("odr", file, line)
+        weak = by_strength.get(1.5, [])
+        weak_places = {(graphs[p].nodes[n]["file"], graphs[p].nodes[n]["line"]) for p, n in weak}
+        if not strong and len(weak_places) > 1:
+            where = ", ".join(f"{file}:{line}" for file, line in sorted(weak_places))
+            warnings.append({"level": "info",
+                             "message": f"{key[1]} は weak の定義だけが複数ある: {where}。最初の定義へ結ぶ"})
+        # the weak definitions the linker does not pick keep their own node (their body stays theirs);
+        # calls to them are moved to the chosen definition below
+        first_weak = None if strong else (graphs[weak[0][0]].nodes[weak[0][1]]["file"],
+                                          graphs[weak[0][0]].nodes[weak[0][1]]["line"]) if weak else None
+        for position, node in weak:
+            data = graphs[position].nodes[node]
+            if (data["file"], data["line"]) != first_weak:
+                separate[(position, node)] = key + ("weak", data["file"], data["line"])
+                overridden[key + ("weak", data["file"], data["line"])] = key
 
     def key_of(position, node, data):
-        return separate.get((position, node)) or merge_key(node, data)
+        return separate.get((position, node)) or base_key(node, data)
 
     best = {}
     for position, g in enumerate(graphs):
@@ -126,6 +173,19 @@ def merge_graphs(graphs):
                 continue
             seen_edges.add(signature)
             merged.add_edge(mapping[u], mapping[v], **attrs)
+    # calls to an inline definition go to the external definition when the project has one (C17 6.7.4p7);
+    # calls to a weak definition the linker does not pick go to the chosen one
+    moves = [(node, representative.get((M.FUNC, data["name"]))) for node, data in merged.nodes(data=True)
+             if data["kind"] == M.FUNC and data.get("inline_definition") and data["name"] in external_defined]
+    moves += [(representative[weak_key], representative.get(chosen)) for weak_key, chosen in overridden.items()
+              if weak_key in representative]
+    for node, external in moves:
+        if external is None or external == node:
+            continue
+        for source, _, key, edge in list(merged.in_edges(node, keys=True, data=True)):
+            if edge["layer"] == M.CALL_LAYER or (edge["layer"] == M.REF and edge.get("access") == "call"):
+                merged.remove_edge(source, node, key)
+                merged.add_edge(source, external, **edge)
     for node, data in merged.nodes(data=True):
         if data["kind"] == M.CALL and data.get("resolved") == M.EXTERNAL:
             for _, target, edge in merged.out_edges(node, data=True):
@@ -146,7 +206,8 @@ def _link_implicit_calls(merged):
     (certainty direct; the Call keeps resolved=implicit and gets ``linked=True``)."""
     definitions = {}
     for node, data in merged.nodes(data=True):
-        if data["kind"] == M.FUNC and data.get("is_definition") and data.get("storage") != "static":
+        if data["kind"] == M.FUNC and data.get("is_definition") and data.get("storage") != "static" \
+                and not data.get("inline_definition"):
             definitions.setdefault(data["name"], node)
     for node, data in list(merged.nodes(data=True)):
         if data["kind"] != M.UNRESOLVED or data.get("what") != M.WHAT_CALLEE \
@@ -165,32 +226,49 @@ def _link_implicit_calls(merged):
 
 
 # -- compile_commands.json ---------------------------------------------------------
+_WINDOWS_COMMAND = re.compile(r'(?:^|[\s"=])[A-Za-z]:\\|^\s*"?[^\s"]*?(?:\bcl|clang-cl)(?:\.exe)?"?(?:\s|$)',
+                              re.IGNORECASE)
+
+
 def split_command(command):
-    """Split a compile command like a POSIX shell for quotes, but keep Windows backslashes:
-    a backslash only escapes a following double quote or backslash inside quotes."""
-    words, current, quoted, active, index = [], [], None, False, 0
+    """Split the ``command`` of a compile_commands.json entry into arguments.
+
+    POSIX shell rules (``shlex``), as CMake's Makefile / Ninja generators write them — unless the command
+    is a Windows one: a cl / clang-cl driver, or a path like ``C:\\…`` outside quotes.  Those follow the
+    MSVC runtime rules (CommandLineToArgvW): a backslash is literal except before a double quote
+    (2n backslashes + quote → n backslashes and a quote delimiter; 2n+1 → n backslashes and a quote).
+    """
+    if not _WINDOWS_COMMAND.search(command):
+        return shlex.split(command, posix=True)
+    words, current, quoted, active, index = [], [], False, False, 0
     while index < len(command):
         char = command[index]
-        if quoted:
-            if char == "\\" and index + 1 < len(command) and command[index + 1] in (quoted, "\\") and quoted == '"':
-                current.append(command[index + 1])
-                index += 2
+        if char == "\\":
+            run = 0
+            while index < len(command) and command[index] == "\\":
+                run += 1
+                index += 1
+            if index < len(command) and command[index] == '"':
+                current.append("\\" * (run // 2))
+                if run % 2:
+                    current.append('"')
+                    index += 1
+                active = True
                 continue
-            if char == quoted:
-                quoted = None
-            else:
-                current.append(char)
-        elif char in "\"'":
-            quoted, active = char, True
-        elif char.isspace():
-            if active or current:
+            current.append("\\" * run)
+            active = True
+            continue
+        if char == '"':
+            quoted, active = not quoted, True
+        elif char.isspace() and not quoted:
+            if active:
                 words.append("".join(current))
             current, active = [], False
         else:
             current.append(char)
             active = True
         index += 1
-    if active or current:
+    if active:
         words.append("".join(current))
     return words
 
@@ -198,6 +276,8 @@ def split_command(command):
 _WITH_VALUE = {"-I": "include_dirs", "-isystem": "system_include_dirs", "-iquote": "include_dirs",
                "-idirafter": "system_include_dirs", "-D": "defines", "-U": "undefines",
                "-include": "forced_includes"}
+# cl / clang-cl spell them with a slash
+_CL_FLAGS = {"/I": "-I", "/D": "-D", "/U": "-U", "/FI": "-include", "-FI": "-include"}
 _SKIP_VALUE = {"-o", "-MF", "-MT", "-MQ", "-x", "-arch", "-target", "-Xclang", "-Xpreprocessor", "-Xlinker",
                "-imacros", "-isysroot", "--sysroot", "-B", "-L", "-l"}
 
@@ -208,6 +288,8 @@ def parse_arguments(arguments, directory, source):
                "forced_includes": [], "standard": None}
     ignored = Counter()
     base = Path(directory)
+    driver = Path(str(arguments[0]).replace("\\", "/")).name.lower() if arguments else ""
+    cl_style = driver in ("cl", "cl.exe", "clang-cl", "clang-cl.exe")
 
     def path(value):
         candidate = Path(value)
@@ -218,6 +300,10 @@ def parse_arguments(arguments, directory, source):
     while index < len(words):
         word = words[index]
         index += 1
+        if cl_style:
+            prefix = next((f for f in sorted(_CL_FLAGS, key=len, reverse=True) if word.startswith(f)), None)
+            if prefix is not None:
+                word = _CL_FLAGS[prefix] + word[len(prefix):]
         matched = next((flag for flag in sorted(_WITH_VALUE, key=len, reverse=True) if word.startswith(flag)), None)
         if matched is not None and (word == matched or matched in ("-I", "-D", "-U")):
             value = word[len(matched):]
@@ -231,12 +317,12 @@ def parse_arguments(arguments, directory, source):
                 options["defines"] = [d for d in options["defines"] if d.split("=", 1)[0] != value]
             options[field].append(path(value) if field in ("include_dirs", "system_include_dirs",
                                                            "forced_includes") else value)
-        elif word.startswith("-std="):
-            options["standard"] = word[len("-std="):]
+        elif word.startswith("-std=") or (cl_style and word.lower().startswith("/std:")):
+            options["standard"] = word.split("=", 1)[1] if word.startswith("-std=") else word.split(":", 1)[1]
         elif word in _SKIP_VALUE:
             ignored[word] += 1
             index += 1
-        elif word.startswith("-"):
+        elif word.startswith("-") or (cl_style and word.startswith("/") and not Path(word).suffix):
             ignored[re.sub(r"[=:].*$", "", word)] += 1
         elif os.path.normcase(path(word)) == os.path.normcase(str(source)):
             continue
@@ -246,52 +332,71 @@ def parse_arguments(arguments, directory, source):
 
 
 def read_compile_commands(path):
-    """[(source path, options)] of the C files of a compile_commands.json, and the ignored flags."""
-    entries = json.loads(Path(path).read_text(encoding="utf-8"))
-    units, ignored, seen = [], Counter(), set()
+    """[(source path, options)] of the C files of a compile_commands.json, the ignored flags and warnings.
+
+    A relative ``directory`` is taken from the folder of the compile_commands.json.  A file listed again
+    with other flags (another configuration) is analyzed once, with its first entry; the others are
+    counted in a warning.
+    """
+    path = Path(path)
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    units, ignored, seen, warnings = [], Counter(), {}, []
     for entry in entries:
-        directory = entry.get("directory") or str(Path(path).parent)
+        directory = Path(entry.get("directory") or path.parent)
+        if not directory.is_absolute():
+            directory = path.parent / directory
         source = Path(entry["file"])
         if not source.is_absolute():
-            source = Path(directory) / source
+            source = directory / source
         source = Path(os.path.normpath(source))
-        if source.suffix.lower() not in (".c", ".i"):
+        if source.suffix not in (".c", ".i"):
             ignored["<non-C file>"] += 1
             continue
-        if os.path.normcase(str(source)) in seen:
-            ignored["<duplicate entry>"] += 1
+        key = os.path.normcase(str(source))
+        if key in seen:
+            seen[key] += 1
             continue
-        seen.add(os.path.normcase(str(source)))
+        seen[key] = 0
         arguments = entry.get("arguments") or split_command(entry.get("command", ""))
         options, skipped = parse_arguments(arguments, directory, source)
         ignored.update(skipped)
         units.append((source, options))
-    return units, dict(ignored)
+    for key, extra in seen.items():
+        if extra:
+            source = next(s for s, _ in units if os.path.normcase(str(s)) == key)
+            warnings.append({"level": "warn", "message": f"{source} は compile_commands.json に別の構成でも {extra} 行"
+                                                         "あるが、最初の行だけを解析した (同じファイルの別構成を省いた)"})
+    return units, dict(ignored), warnings
 
 
 def collect_units(target, include_dirs=(), defines=(), compile_commands=None, **common):
-    """[(path, options)] for a folder / compile_commands.json / list of files, and ignored flags.
+    """[(path, options)] for a folder / compile_commands.json / list of files, ignored flags, warnings.
 
-    Options given here (include_dirs, defines and ``common``: system_include_dirs, undefines,
-    forced_includes, standard) are added to those of compile_commands.
+    A folder gives every ``*.c`` below it (lower-case ``.c`` only: ``.C`` is C++), unless it holds a
+    compile_commands.json.  Options given here (include_dirs, defines and ``common``: system_include_dirs,
+    undefines, forced_includes, standard) are added to those of compile_commands.
     """
     database = Path(compile_commands) if compile_commands else None
     files = None
-    if database is None and not isinstance(target, (list, tuple)):
-        target = Path(target)
-        if target.is_file() and target.name == "compile_commands.json":
-            database = target
-        elif target.is_dir():
-            if (target / "compile_commands.json").is_file():
-                database = target / "compile_commands.json"
-            else:
-                files = sorted(p for p in target.rglob("*.c") if p.is_file())
+    if database is None:
+        if target is None:
+            raise ValueError("build_project needs a folder, a compile_commands.json or files")
+        if isinstance(target, (list, tuple)):
+            files = [Path(p) for p in target]
         else:
-            files = [target]
-    elif files is None and database is None:
-        files = [Path(p) for p in target]
+            target = Path(target)
+            if target.is_file() and target.name == "compile_commands.json":
+                database = target
+            elif target.is_dir():
+                if (target / "compile_commands.json").is_file():
+                    database = target / "compile_commands.json"
+                else:
+                    files = sorted(p for p in target.rglob("*") if p.suffix == ".c" and p.is_file())
+            else:
+                files = [target]
+    warnings = []
     if database is not None:
-        units, ignored = read_compile_commands(database)
+        units, ignored, warnings = read_compile_commands(database)
     else:
         units, ignored = [(Path(p), {}) for p in files], {}
     out = []
@@ -305,7 +410,7 @@ def collect_units(target, include_dirs=(), defines=(), compile_commands=None, **
             elif value:
                 options[name] = list(options.get(name) or []) + list(value)
         out.append((Path(path), options))
-    return out, ignored
+    return out, ignored, warnings
 
 
 def _build_one(job):
@@ -331,9 +436,9 @@ def build_project(target, include_dirs=(), defines=(), root=None, compile_comman
     the others are merged.  ``options`` (system_include_dirs, undefines, forced_includes, standard)
     apply to every unit, in addition to its own compile_commands flags.
     """
-    units, ignored = collect_units(target, include_dirs, defines, compile_commands, **options)
+    units, ignored, unit_warnings = collect_units(target, include_dirs, defines, compile_commands, **options)
     if root is None:
-        if not isinstance(target, (list, tuple)) and Path(target).is_dir():
+        if target is not None and not isinstance(target, (list, tuple)) and Path(target).is_dir():
             root = Path(target)
         elif units:
             root = Path(os.path.commonpath([str(p.absolute().parent) for p, _ in units]))
@@ -358,6 +463,7 @@ def build_project(target, include_dirs=(), defines=(), root=None, compile_comman
         listing.append(entry)
     merged.graph["units"] = listing
     merged.graph["ignored_flags"] = ignored
+    merged.graph["warnings"] = unit_warnings + merged.graph.get("warnings", [])
     if root is not None:
         merged.graph["root"] = str(root)
     return merged

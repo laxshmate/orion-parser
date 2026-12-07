@@ -400,7 +400,9 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
         pipeline.standard = standard
     preprocessed = pipeline.preprocesses_path(path)
     raw, info = pipeline.preprocess_path(path, extra=("-dD",) if preprocessed else ())
-    source = _blank_directives(raw) if preprocessed else raw
+    # a .i made with -dD carries its #define / #undef lines: like a .c, they are the macro source
+    with_defines = preprocessed or _DEFINE_LINE.search(raw) is not None
+    source = _blank_directives(raw) if with_defines else raw
     tokens = []
     try:
         tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions)
@@ -420,13 +422,14 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     _complete_from_children(unit)
     for file, info_ in unit.files.items():
         if unit._local_paths.get(file) is not None and not info_.path.startswith("<"):
-            info_.inactive_regions = _inactive_regions(unit, file, preprocessed)
-    if not preprocessed:
+            info_.inactive_regions = _inactive_regions(unit, file, with_defines)
+    if not with_defines:
         _macros_from_originals(unit)
     return unit
 
 
 _WSL_MOUNT = re.compile(r"/mnt/([A-Za-z])/(.*)$", re.S)
+_DEFINE_LINE = re.compile(r"^#(?:define|undef)[ \t]", re.M)
 _MARKER_ANYWHERE = re.compile(r'^# \d+ "', re.M)
 
 

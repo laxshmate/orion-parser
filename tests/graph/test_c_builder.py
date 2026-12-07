@@ -412,7 +412,7 @@ def test_counts_and_direct_calls_read_from_graph(tmp_path):
           return (b)(x) + __builtin_expect(x, 1) + c();
         }
         """)
-    facts = facts_from_graph(g, "main.c")
+    facts = [{k: f[k] for k in ("name", "calls", "counts", "incomparable")} for f in facts_from_graph(g, "main.c")]
     assert facts == [{"name": "n", "calls": ["a", "b", "c", "c", "b", "__builtin_expect", "c"],
                       "counts": {"if": 0, "switch": 1, "case": 1, "default": 1, "for": 0, "while": 0, "do": 1},
                       "incomparable": []}]

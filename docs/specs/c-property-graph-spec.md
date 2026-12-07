@@ -48,6 +48,8 @@ src/orionparser/engine/
 - 使った前処理系の名前と版(`--version` の 1 行目)を、`ParseResult.stats["preprocessor"]` とグラフの
   `graph.graph["preprocessor"]` に記録する。
 - どれも使えないときは、探した順と理由を並べたエラーで失敗する(終了コード非 0)。
+- `ORION_CPP` を設定したのに使えない(PATH に無い・`--version` が失敗する)ときは、他の前処理系に黙って切り替えず
+  `PreprocessorNotFound`(「ORION_CPP=… cannot be used: 理由 (unset ORION_CPP to search …)」)で失敗する。
 - `.i` は前処理済みとして、そのままパースする(従来どおり)。
 
 ## 4. 元ソースへの対応づけ(source_map)
@@ -183,8 +185,18 @@ dfg が不完全であることを示す。大域変数の関数をまたぐ流�
 - 外部結合を持つ同名の Func/Var は、定義のノードを代表にして宣言からの `ref`/`call`/`ast`/`type` 辺を付け替える。
   他の翻訳単位で定義された呼び先への `external` の Call は `direct` に直す。
 - 暫定定義(`int x;`、`tentative=True`)は、初期化子つきの定義があればそれに、無ければ最初の暫定定義にまとめる。
-- 外部結合の定義が同じ名前で 2 つ以上ある(ODR 違反)ときは、定義をすべて別ノードに残し、宣言・呼び出しは最初の定義へ
-  向け、`g.graph["warnings"]` に「… が外部結合で複数回定義されている (ODR 違反): file:line, …」を出す。
+- 呼び先の決め方(リンカに合わせた 1 つの規則。`merge_graphs` の docstring・`check_c_project.py` の正解側と同じ):
+  1. 呼び出し元の翻訳単位に内部結合(どれかの宣言が `static`)の定義があればそれ。
+  2. その単位の定義がインライン定義(C17 6.7.4p7: ファイルスコープの宣言がすべて `inline` で `extern` が無い。
+     `inline_definition=True`)なら、プロジェクトに外部定義があればそれ、無ければ自分のインライン定義。
+     インライン定義は外部定義とまとめず、その単位の別ノードに残す(本体が別の定義に付かないように)。
+     GNU89 の `inline`(`-fgnu89-inline`、`__attribute__((gnu_inline))`)の意味は扱わない(対象外)。
+  3. 強い(weak でない)外部定義: 呼び出し元の単位に定義があればそれ、無ければ最初の定義。2 つ以上の場所(file:line)に
+     あれば ODR 違反として定義をすべて別ノードに残し、`g.graph["warnings"]` に `warn`「… が外部結合で複数回定義されている
+     (ODR 違反): file:line, …。その定義のある翻訳単位の呼び出しは自分の定義へ、それ以外は最初の定義へ結ぶ」を出す。
+  4. weak の定義(`__attribute__((weak))`。Func に `weak=True` と `attributes`)だけなら最初のもの。強い定義があれば
+     警告なしにそちらが代表で、weak の定義は別ノードに残して呼び出しを代表へ移す。weak だけが 2 か所以上なら `info`。
+  5. どれも無ければ宣言の Func のまま(`external`)。
 - `static` は翻訳単位ごとに別のノード(ID にファイルの相対パスが入る)。**ヘッダで定義された `static inline` 関数も、
   取り込んだ翻訳単位ごとに 1 ノード**(`file`+`line` は同じ。2 つ目以降の ID は `@<翻訳単位のパス>` つき)。内部結合なので、
   各翻訳単位の呼び出しはその単位の写しに届く。1 つにまとめない理由: 本体の文・式のノードがどの単位の呼び出し元・データの
@@ -201,7 +213,13 @@ cache_dir=None, **options)`: `target` はフォルダ(直下に `compile_command
 同名 `-D` を打ち消す)。それ以外のフラグは捨て、種類ごとの件数を `g.graph["ignored_flags"]` に残す。`options`
 (`system_include_dirs`/`undefines`/`forced_includes`/`standard`)は全翻訳単位に足す。一部の翻訳単位が失敗しても残りで結合し、
 `g.graph["units"]`(`file`、`preprocessor`、`cache_hit`、`tu`、失敗なら `error`)に記録する。`-std` は前処理系にだけ渡す
-(構文は常に C17 + GNU)。前処理系への引数は `-U` を `-D` より先に置く(`-U__GNUC__ -D__GNUC__=4` で組込みマクロを
+(構文は常に C17 + GNU)。`command` の分解は POSIX シェルの規則(`shlex`。CMake の Makefile / Ninja 生成器の形)、
+ただし cl / clang-cl の起動か、引用符の外に `C:\…` のようなドライブつきパスがあれば MSVC の規則(`\` は `"` の前だけ
+特別)。cl 形式の `/I` `/D` `/U` `/FI` `/std:` も読む。相対の `directory` は compile_commands.json のあるフォルダ基準。
+同じファイルが 2 回以上(別の構成で)載っていれば最初のエントリだけを解析し、残りは `warn` で件数を出す。フォルダを
+走査するときは小文字の `.c` だけを取る(`.C` は C++)。`build_project(None, compile_commands=…)` も使える(どちらも無ければ
+`ValueError`)。各翻訳単位を集めたときの警告は `g.graph["warnings"]` に入り、`graph` コマンドの出力の `warnings` にも出る。
+前処理系への引数は `-U` を `-D` より先に置く(`-U__GNUC__ -D__GNUC__=4` で組込みマクロを
 置き換えられるように。`-pedantic-errors` では `-D` だけの再定義はエラー)。
 
 ## 8. 図の共通形(ビュー)
@@ -287,6 +305,12 @@ CLI: `orion-parser analyze <path>`(C では統合グラフから call_tree / dat
 `orion-parser graph <file> --kind {calltree,flowchart,dfd,structgraph} [--symbol NAME] [--scope FUNC]
 --format {json,mermaid,dot,svg} [-o FILE] [-I DIR] [-D NAME[=VALUE]] [--depth N] [--caller-depth N]`(`--format` の既定は json)。
 解析に失敗したファイルがあれば終了コード 1。対象の symbol がグラフに無ければ理由を stderr に出して終了コード 1。
+フォルダ・compile_commands.json も指定できる。同じ名前の定義が複数ある `--symbol` は、`--file FILE` か
+`--symbol FILE::NAME` で選ぶ。選ばなければ外部結合の定義(無ければパス順で最初)を使い、候補をすべて `warnings` に出す。
+プロジェクトの警告(ODR・weak・compile_commands の重複など)も出力の `warnings` に入る。`.c` が 1 つも無いフォルダは
+「… に解析する C ファイル (.c) が無い」を stderr に出して終了コード 1。Tri-View エンジンの `graph/build` も、要求の
+`file` をビューの基準ファイルとして `build_view(…, file=…)` に渡す(同名の定義はそのファイルのものを優先し、無ければ
+static でないもの)。
 
 ## 10. Tri-View 外部エンジン
 
@@ -355,10 +379,12 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 | `__builtin_types_compatible_p(型, 型)` | `primary : BUILTIN_TYPES_COMPATIBLE '(' type_name ',' type_name ')'` | `BuiltinExpression` |
 | 指定子が 1 つも無いファイルスコープの宣言 `g();` `x;` `*ip;` `x, y;` `x = 1;` `(*hp)();` `a[3];` `fn2(), var2;` | `external : implicit_declared ';'`、`implicit_declared : implicit_head ['=' initializer] \| implicit_declared ',' declarator ['=' initializer]` | `Declaration{specifiers: []}` |
 | `__alignof__(式 / 型)`、`__alignof` | 字句段で `sizeof` のトークンにする(綴りは `__alignof__`) | `UnaryExpression{operator: "__alignof__"}` |
+| ラベル・`case`・`default` の直後の宣言(`l: int y;`、C23 で標準化) | `statement : LABEL_NAME ':' declaration \| CASE conditional ':' declaration \| DEFAULT ':' declaration`(厳密モードは `:` の直後の宣言の先頭トークンで `unexpected`) | `LabeledStatement` の `body` が `Declaration` |
+| for の初期化部の `_Static_assert` | 既存の `declaration` 規則(グラフは `static_assert` ノードで cfg に出さない) | `StaticAssertion` |
 | 宣言子の無い `static T;`(T は typedef 名) | GNU モードでは「宣言が何も宣言しない」検査を省く | `Declaration{declarators: []}` |
 | `_Float32` `_Float64` `_Float32x` `_Float64x` `_Float128x` `_Float16` `__float128` | GNU モードの名前の分類: 型名として typedef 済みならその typedef、宣言子の位置で後ろが `;`/`,` なら宣言される名前、それ以外は型指定子(GCC 7 以降の glibc はこれらを型として使い、それ以前は typedef する) | — |
 
-生成規則は 217 → 237、状態は 427 → 469、LALR 競合 0(`check_tables.py`)。追加規則の動作は `gnu_extensions` が偽なら
+生成規則は 217 → 240、状態は 427 → 472(ラベル・case・default の直後の宣言の 3 規則で 237 → 240、469 → 472)、LALR 競合 0(`check_tables.py`)。追加規則の動作は `gnu_extensions` が偽なら
 位置つきの `CParseError` を出す。`__builtin_types_compatible_p` を組込みのトークンにするのも GNU モードだけ。
 厳密モードでは、暗黙の int で始まる外部宣言は最初のトークンの位置で `unexpected 'x'` として止める(規則を足す前と同じ
 位置・文言。`uint32_t x;` は 1 桁目の `uint32_t`)。`typedef int T; f2(T);` は clang と同じく `f2` の引数が型 `T` の
@@ -432,6 +458,13 @@ WSL の cpp で作った `.i` の行マーカーは `/mnt/<d>/…` になる。W
   行に見つかったとき真(展開をまたがない)。マクロ展開の中で生まれたノード(`col=0`)は、そのマクロ呼び出しの綴り
   (`MAX(a, b)`。行の上の呼び出しのうち、本体にノードの先頭のトークンを含む最初のもの)を入れて `src_text_exact=False`。
   範囲の始めか終わりがマクロ呼び出しの中に入るときは、その呼び出し全体まで広げる(`adc > TH`: `text` は `adc > 512`)。
+  終わりは、最後のトークンを本体に含む呼び出しのうち範囲の始めに最も近いもの(行の最後のマクロまで伸ばさない:
+  `if (s >= B) s -= B;` の条件は `s >= B`)。それでも `text` のかっこ `( [ {` が釣り合うのに `src_text` が釣り合わなければ、
+  最後の行を「マクロ呼び出しの終わり、無ければ最長の前方」で釣り合う所まで切り直し `src_text_exact=False`。
+  `src_text_exact=True` でも、マクロ名を含まないのに `text` と違えば(綴りの突き合わせが別のトークンを拾った)偽にする。
+  検査は `tools/conformance/check_c_source_text.py`(コーパスごとに かっこ不一致 / exact なのに元ソースと違う /
+  exact でマクロ無しなのに text と違う / 元の行に無い を数え、どれかが 0 でなければ終了コード 1)。
+  2026-12-07: zlib 45,012・Tri-View 1,910・c_cases 5,070 ノードで全項目 0(直す前はかっこ不一致 468 / 42 / 21)。
   関数形式マクロの呼び出しのかっこは出力にトークンを作らないので、`col` を求める突き合わせでも使わない。
   元の行を読めないノード(システムヘッダ、読めない `/mnt`・`/usr` のファイル)、`File`・`Entry`・`Exit` は `src_text=None`。
   `Macro` は `#define` の行。実測(全コーパス、システムヘッダ以外の 627,855 ノード): `src_text` が入る 98.24%
@@ -508,6 +541,14 @@ oracle の JSON(関数ごとの `storage` は c_clang_oracle.py が clang の `s
 call 辺の先の Func(`is_definition` とその `file`)から同じ集合を作る。ファイルをまたぐ辺・同じファイルの辺・外部への
 呼び出し・static 関数の集合がすべて一致して合格。
 
+2026-12-07 から正解側の呼び先は §7 の規則 1〜5 で決める。oracle は関数ごとに `linkage`(どれかの宣言が static なら
+internal)・`inline_definition`(すべての宣言が `inline` で `extern` が無い非 static の定義)・`weak`(`WeakAttr`)を記録する。
+期待する警告は「強い定義が 2 か所以上 → warn 1 件」「weak だけが 2 か所以上 → info 1 件」で、定義された関数の数とともに
+Orion の `warnings` と突き合わせる。`--cases` は `tests/conformance/c_projects/` の 12 プロジェクト(検証役の 11 個の写し +
+ファイルにあるインライン定義の `p12_inline_in_c`)を一時フォルダに写し(compile_commands.json の絶対パスは写し先に
+書き換える)、翻訳単位ごとのフラグで前処理 → oracle(厳密→寛容)と `build_project` を比べる(pytest:
+`tests/conformance/test_c_projects.py`)。clang も Orion も失敗する翻訳単位は比較から外し、片方だけ失敗したら差に数える。
+
 ### 12.8 §11 の検証の読み方
 
 `tools/conformance/check_c_graph.py` は (a) 起点の File ノードからの `ast` 辺(`definition=True`)を `index` 順に、
@@ -547,8 +588,26 @@ clang の JSON に出ない構文は比べられない。走査の途中で次�
 typedef の要素数(`TypedefDecl` の `VariableArrayType` の下に出る)と `sizeof(T[n]…)` の外側からの連続した要素数
 (`UnaryExprOrTypeTraitExpr` の子に出る)、`_Alignas(式)`(`Var -ast(align)->`、clang の `AlignedAttr` の下に出る)は比べる。
 `_Alignas(型名)` の中の要素数は宣言子と同じく比較不能。指示子が 1 つだけの並び(後続が無く並べ替えが起きえない)は比べる。
-過剰の判定は、型の「かっこ省略で入るスカラーの数」(配列は要素数 × 要素の数、構造体はメンバの和、共用体は最初の
-メンバ)を数えて行う。2026-12-07 時点のコーパスで比較不能に当たる関数は 0。
+過剰の判定は C17 6.7.9 の手順そのもの(2026-12-07 改訂): 現在のオブジェクトの積み重ね、かっこ省略(17〜20 項)、
+指示子による位置の付け直し(17 項)、共用体は最初のメンバ(指示子があればそのメンバ)、文字配列を初期化する文字列
+リテラル(14 項。かっこで囲んでもよい)、typedef の配列の要素数、柔軟配列メンバ(要素数の上限なし)を順に辿り、
+入る場所の無い初期化子に `excess=True`。スカラーをかっこで囲んだ `int x = {1, f()}` の 2 つ目も過剰。
+要素数が定数で解けない場合だけ `length_unknown=True`(比較不能)。
+
+**過剰だけが理由の関数も検証する**: 過剰な初期化子だけが理由で比較不能になった関数は、過剰と印の付いた部分木を除いた
+呼び出しの並びと Sel/Loop の数が clang と一致しなければ「calls (excess initializers removed)」の不一致に数える
+(「比較不能」で隠さない)。`c_cases` の b07/b08/b09/b23/m1〜m5 はこの検査つきで一致(b08 の t3 は `sizeof(int)/2` を
+定数として畳まないので `length_unknown`)。
+
+**呼び先の定義行**: oracle は呼び出しごとに、呼び先の定義(その翻訳単位の FunctionDecl の本体つき)の行
+(`call_defs`。無ければ null)も記録し、呼び先名が一致した関数ではこれも比べる(暗黙に宣言された呼び出しが後方の
+定義へ結ばれているか、など)。2026-12-07 時点のコーパス 423 ファイルで不一致 0・比較不能 0。
+
+**検査が壊れを見つけるか**(`tools/conformance/check_c_mutations.py`): 本体を壊すパッチ(検証役の 5 通り、前回までの
+壊し方 9 通り、インライン定義・weak の 2 通り)をメモリ上で当て(`ORION_MUTATION` と `mutation_hook/sitecustomize.py`
+で全子プロセスに効かせる。ソースは書き換えない)、cases / graph / project --cases / cache / pytest(tests/graph)の
+どれが終了コード非 0 になったかを表にする。壊していない状態で全検査が通り、かつ全パッチがどれかの検査に検出されて
+終了コード 0。`check_c_cases.py` は `expected.json` からの行の変化(比較不能の理由が増えたなど)も終了コード 1 にする。
 
 `check_c_graph.py` の表は、全関数が一致したファイルだけを「一致」(strict / lenient)に数え、比較不能の関数を含むファイルは
 `part.` 欄に分ける。比較不能の関数は 1 つ残らず(ファイル・関数・理由)出し、その総数が `--max-not-comparable`
@@ -577,7 +636,7 @@ clang が拒否したファイルは比較の対象外(§11)。例:
 
 ```python
 load_or_build(path, include_dirs=(), defines=(), root=None, cache_dir=None, use_cache=True, **options) -> nx.MultiDiGraph
-# g.graph["cache"] = {"hit": bool, "key": str, "path": str, "seconds": float}
+# g.graph["cache"] = {"hit": bool, "key": str, "path": str, "seconds": float[, "write_error": str]}
 invalidate(path=None, cache_dir=None) -> int     # path 省略で全消去。消した件数
 ```
 
@@ -591,6 +650,29 @@ invalidate(path=None, cache_dir=None) -> int     # path 省略で全消去。消
   大きさ・SHA-256 と、キーの材料)。ヒットの判定は、まず更新時刻と大きさ、違えば内容の SHA-256 を比べ、内容も違えば
   作り直す(取り込んだヘッダを直しても無効になる。更新時刻だけ変わったときは時刻を書き直してヒット)。
 - 読めない・壊れた・版の違うエントリは黙って作り直し、壊れたファイルは消す。書き込みは一時ファイル → rename。
+
+2026-12-07 改訂(監査 3):
+
+- **内容の照合は既定で毎回**(`ORION_CACHE_VERIFY=hash`、既定)。同じ大きさで中身を変え更新時刻を戻したヘッダでも
+  作り直す。`ORION_CACHE_VERIFY=stat` は更新時刻と大きさが同じなら照合を省くが、記録時刻から 2 秒以内に更新された
+  ファイル(racy-git の規則)は照合する。実測(sqlite3.c、依存 1 ファイル 9.1 MB): hash 7.0 ms / stat 0.1 ms、
+  別プロセスでの読み込み全体 1.31 秒(hash)/ 1.31 秒(stat)で差は見えない。
+- **見つからなかった取り込み候補**(`deps.json` の `absent`): 前処理系は `#include` の書き方も探した場所も出さないので、
+  取り込まれた各ヘッダを、それを含む最も深い探索ディレクトリ(主ファイルのフォルダ → `-I` → `-isystem` の順)からの
+  相対パスとみなし、それより前に探すディレクトリに同じ相対パスで置かれうる場所のうち、今は存在しないものを記録する。
+  そこにファイルができたら作り直す。限界: ヘッダからの相対の `#include "…"`(取り込んだヘッダのフォルダ)、
+  `#include_next`、前処理系の組込みのシステムディレクトリ(WSL 内の `/usr/include` など)、マクロで作ったヘッダ名の
+  候補は記録しない。
+- **書き込みの競合**: `os.replace` が `PermissionError`(Windows で他のプロセスが開いている)なら 8 回まで待って
+  やり直す。最後まで失敗してもグラフは返し、`g.graph["cache"]["write_error"]` に理由を入れる(一時ファイルは消す)。
+- **読み込みの制限**: pickle は `find_class` を制限した Unpickler で読む(許すのは実グラフで実測した
+  `networkx.classes.multidigraph.MultiDiGraph` だけ。他は組込みの値)。細工した pickle は拒否して作り直す
+  (仕込んだ印のファイルが作られないことをテストで確認)。JSON 形式も測った: sqlite3.c で 192 MB、読み込み + グラフの
+  組み直し 4.12 秒(制限つき pickle 1.07 秒)で 2 秒を超えるため pickle のまま。キャッシュフォルダは他人が書ける場所に
+  置かない(README に記載)。
+- 検査: `tools/conformance/check_c_cache.py`(zlib 15 ファイル: キャッシュから読んだグラフと作り直したグラフのノード・
+  属性・辺(多重集合)・グラフ属性が同じ、同じ中身で更新時刻だけ変えたヘッダはヒット、同じ大きさで中身を変え時刻を戻した
+  ヘッダは作り直し)。
 - WSL 内のシステムヘッダ(`/usr/include` など)は Windows から読めないので依存に入らない(更新されても無効にならない)。
 - 実測(sqlite3.c、`-D_POSIX_C_SOURCE=200809L`、wsl-gnu-cpp、別プロセスで計測): キャッシュ無しの構築 26.9 秒
   (353,975 ノード・696,872 辺、最大 1,701 MB)、構築 + 保存 28.1 秒(保存は約 1.2 秒)、キャッシュのファイル 90.7 MB、

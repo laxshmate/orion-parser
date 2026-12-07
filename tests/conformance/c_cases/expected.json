@@ -130,6 +130,311 @@
   "functions": 1,
   "result": "match"
  },
+ "b01_block_exprstmt.c": {
+  "tier": "strict",
+  "functions": 2,
+  "result": "match"
+ },
+ "b02_file_implicit.c": {
+  "tier": "lenient",
+  "functions": 2,
+  "result": "match"
+ },
+ "b03_kr_then.c": {
+  "tier": "lenient",
+  "functions": 4,
+  "result": "match"
+ },
+ "b04_typedef_forms.c": {
+  "tier": "lenient",
+  "functions": 4,
+  "result": "match"
+ },
+ "b05_fnptr_arr.c": {
+  "tier": "lenient",
+  "functions": 2,
+  "result": "match",
+  "not_comparable": {
+   "t": [
+    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
+   ]
+  }
+ },
+ "b06_inline_attr.c": {
+  "tier": "lenient",
+  "functions": 8,
+  "result": "match"
+ },
+ "b07_init_nest.c": {
+  "tier": "strict",
+  "functions": 8,
+  "result": "match",
+  "not_comparable": {
+   "t1": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t2": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t3": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t4": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t5": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t6": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t8": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ]
+  }
+ },
+ "b08_init_len.c": {
+  "tier": "strict",
+  "functions": 9,
+  "result": "match",
+  "not_comparable": {
+   "t1": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t2": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t3": [
+    "初期化子の要素数を定数で解けず、過剰な初期化子かどうか判定できない"
+   ],
+   "t5": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t6": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t7": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t8": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t9": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ]
+  }
+ },
+ "b09_init_desig.c": {
+  "tier": "strict",
+  "functions": 8,
+  "result": "match",
+  "not_comparable": {
+   "t1": [
+    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
+   ],
+   "t2": [
+    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
+   ],
+   "t3": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t4": [
+    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
+   ],
+   "t5": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t6": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t7": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ]
+  }
+ },
+ "b10_align.c": {
+  "tier": "strict",
+  "functions": 2,
+  "result": "match"
+ },
+ "b11_later_static.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "static declaration of 'later1' follows non-static declaration"
+ },
+ "b12_later_sig.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "conflicting types for 'm1'"
+ },
+ "b13_later_ok.c": {
+  "tier": "lenient",
+  "functions": 8,
+  "result": "match"
+ },
+ "b14_later_sig2.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "conflicting types for 'm2'"
+ },
+ "b15_block_storage.c": {
+  "tier": "lenient",
+  "functions": 1,
+  "result": "match"
+ },
+ "b16_star_assign.c": {
+  "tier": "lenient",
+  "functions": 1,
+  "result": "match"
+ },
+ "b17_static_assert_pos.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "b18_label_sa.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "b19_filescope_call.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "initializer element is not a compile-time constant"
+ },
+ "b20_kr_mix.c": {
+  "tier": "lenient",
+  "functions": 3,
+  "result": "match"
+ },
+ "b21_attr_decl.c": {
+  "tier": "lenient",
+  "functions": 3,
+  "result": "match"
+ },
+ "b22_macro_implicit.c": {
+  "tier": "lenient",
+  "functions": 3,
+  "result": "match"
+ },
+ "b23_init_more.c": {
+  "tier": "strict",
+  "functions": 8,
+  "result": "match",
+  "not_comparable": {
+   "t1": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t2": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t3": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t4": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t5": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t6": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "t7": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ]
+  }
+ },
+ "b24_implicit_more.c": {
+  "tier": "lenient",
+  "functions": 3,
+  "result": "match"
+ },
+ "b25_hidden_pos.c": {
+  "tier": "strict",
+  "functions": 3,
+  "result": "match"
+ },
+ "b26_implicit_args.c": {
+  "tier": "lenient",
+  "functions": 3,
+  "result": "match"
+ },
+ "b27_for_sa.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "expected identifier or '('"
+ },
+ "b28_kr_tricky.c": {
+  "tier": "lenient",
+  "functions": 3,
+  "result": "match"
+ },
+ "m1_scalar_brace.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match",
+  "not_comparable": {
+   "t": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ]
+  }
+ },
+ "m2_brace_scalar.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match",
+  "not_comparable": {
+   "t": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ]
+  }
+ },
+ "m3_str_elide.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match",
+  "not_comparable": {
+   "t": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ]
+  }
+ },
+ "m4_strptr_elide.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "m5_union_desig.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match",
+  "not_comparable": {
+   "t": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ]
+  }
+ },
+ "m6_label_sa.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "m7_label_decl.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "m8_src_text.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "m9_paren_macro.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
  "r01_implicit_int.c": {
   "tier": "lenient",
   "functions": 5,

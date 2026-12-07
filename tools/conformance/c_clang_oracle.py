@@ -191,6 +191,8 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
     peak_clang = 0
     last_line = 0           # JSON delta state: last emitted "line"
     functions = []
+    declarations = {}      # name -> [{storage, inline, weak, definition}] of every file-scope FunctionDecl
+    definition_lines = {}  # name -> presumed begin line of its definition (any file of the unit)
     mismatch = 0
     nchunks = 0
     for chunk in stream_top_level(proc.stdout):
@@ -202,10 +204,8 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
                 break
         text = None
         if is_fn:
-            # parse only function definitions (those that contain a body)
+            # every file-scope function declaration is read (linkage, inline, weak); bodies only of definitions
             text = b"".join(chunk)
-            if b'"kind": "CompoundStmt"' not in text:
-                text = None
         start_line = last_line
         # advance delta state through the chunk (last "line" emitted in it)
         for raw in chunk:
@@ -224,8 +224,14 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
         del text
         inner = node.get("inner") or []
         body = next((c for c in inner if isinstance(c, dict) and c.get("kind") == "CompoundStmt"), None)
+        declarations.setdefault(node.get("name"), []).append({
+            "storage": node.get("storageClass", ""), "inline": bool(node.get("inline")),
+            "weak": any(isinstance(c, dict) and c.get("kind") == "WeakAttr" for c in inner),
+            "definition": body is not None})
         if body is None:
             continue
+        begin = ((node.get("range") or {}).get("begin") or {}).get("line", (node.get("loc") or {}).get("line", last_line))
+        definition_lines.setdefault(node.get("name"), lmap.presumed(begin)[1])
         # loc is the first location of the node; range.begin the second
         loc = node.get("loc") or {}
         line = loc.get("line", start_line)
@@ -246,6 +252,16 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
             peak_clang = max(peak_clang, ps.memory_info().rss)
         except Exception:
             pass
+    for function in functions:
+        found = declarations.get(function["name"], [])
+        # C17 6.2.2: `static` on any file-scope declaration gives internal linkage to all of them.
+        function["linkage"] = "internal" if any(d["storage"] == "static" for d in found) else "external"
+        # C17 6.7.4p7: if every file-scope declaration is `inline` without `extern`, the definition is an
+        # inline definition, not an external one (C99 semantics; GNU89 inline is not modelled).
+        function["inline_definition"] = (function["linkage"] == "external" and bool(found)
+                                         and all(d["inline"] and d["storage"] != "extern" for d in found))
+        function["weak"] = any(d["weak"] for d in found)
+        function["call_defs"] = [definition_lines.get(name) for name in function["calls"]]
     rc = proc.wait()
     errfile.seek(0)
     err = errfile.read().decode("utf-8", "replace")

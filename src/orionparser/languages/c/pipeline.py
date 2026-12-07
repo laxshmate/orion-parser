@@ -87,6 +87,15 @@ class CGrammar(DeclarationRules, LexicalRules):
                 switch.default_offset = p.lexpos(1)
             p[0] = {"type": "CaseStatement", "test": p[2] if len(p) == 5 else None, "body": p[len(p)-1]}
 
+    def p_gnu_labeled_declaration(self, p):
+        """statement : LABEL_NAME ':' declaration
+                     | CASE conditional ':' declaration
+                     | DEFAULT ':' declaration"""
+        # C2x (Clang 18 accepts it in C17 mode as an extension): a label right before a declaration.
+        if not getattr(self, "gnu_extensions", False):
+            self.unexpected(self.after_colon)    # where the strict parse always stopped
+        self.p_label(p)
+
     def p_goto(self, p):
         "statement : GOTO LABEL_NAME ';'"
         self.goto_targets.setdefault(p[2], p.lexpos(2))
@@ -392,6 +401,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.file_scope = {}
         self.labels = {}
         self.goto_targets = {}
+        self.after_colon = 0
         self.prototype_openings = {}
         self.parameter_arrays = {}
         self.identifier_lists = {}
@@ -487,6 +497,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                     if hasattr(opening, "star_offset"):
                         raise self.error(opening.star_offset, "[*] requires function prototype scope")
                     token.scope.update(opening.scope)
+            if previous == ":":
+                self.after_colon = token.lexpos
             previous = token.type
             token = following if following is not None else next(tokens, None)
             following = None

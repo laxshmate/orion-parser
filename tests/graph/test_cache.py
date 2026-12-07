@@ -79,3 +79,137 @@ def test_invalidate(tmp_path):
     assert list(cache.iterdir()) == []
     assert load_or_build(other, root=tmp_path, cache_dir=cache, use_cache=False).graph["cache"]["hit"] is False
     assert list(cache.iterdir()) == []
+
+
+# -- audit 3: same-size edits, shadowing headers, concurrent writers, planted pickles --------------
+import pickle
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+from orionparser.graph import cache as cache_module
+
+
+def test_same_size_edit_with_restored_mtime_is_seen(tmp_path):
+    source, cache = project(tmp_path), tmp_path / "cache"
+    build(source, cache)
+    header = tmp_path / "h.h"
+    stat = header.stat()
+    header.write_text("int helper(ynt);\n", encoding="utf-8")         # same length, other content
+    os.utime(header, ns=(stat.st_atime_ns, stat.st_mtime_ns))           # and the old mtime back
+    assert header.stat().st_size == stat.st_size
+    assert build(source, cache).graph["cache"]["hit"] is False
+
+
+def test_stat_mode_still_hashes_recent_files(tmp_path, monkeypatch):
+    source, cache = project(tmp_path), tmp_path / "cache"
+    build(source, cache)
+    header = tmp_path / "h.h"
+    stat = header.stat()
+    header.write_text("int helper(ynt);\n", encoding="utf-8")
+    os.utime(header, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    monkeypatch.setenv("ORION_CACHE_VERIFY", "stat")
+    # written within 2 s of the recording (racy): the hash is compared even in stat mode
+    assert build(source, cache).graph["cache"]["hit"] is False
+
+
+def _cpp():
+    from orionparser.languages.c.preprocess import PreprocessorNotFound, select_preprocessor
+    try:
+        select_preprocessor()
+    except PreprocessorNotFound:
+        return False
+    return True
+
+
+@pytest.mark.skipif(not _cpp(), reason="needs a C preprocessor")
+def test_a_header_appearing_earlier_on_the_include_path_invalidates(tmp_path):
+    (tmp_path / "first").mkdir()
+    (tmp_path / "second").mkdir()
+    (tmp_path / "second" / "conf.h").write_text("#define LEVEL 2\n", encoding="utf-8")
+    source = tmp_path / "main.c"
+    source.write_text('#include "conf.h"\nint level(void) { return LEVEL; }\n', encoding="utf-8")
+    dirs = [tmp_path / "first", tmp_path / "second"]
+    cache = tmp_path / "cache"
+    first = load_or_build(source, include_dirs=dirs, root=tmp_path, cache_dir=cache)
+    meta = next(cache.glob("*.deps.json")).read_text(encoding="utf-8")
+    assert str(tmp_path / "first" / "conf.h") in meta.replace("\\\\", "\\")          # recorded as absent
+    assert load_or_build(source, include_dirs=dirs, root=tmp_path, cache_dir=cache).graph["cache"]["hit"]
+    (tmp_path / "first" / "conf.h").write_text("#define LEVEL 1\n", encoding="utf-8")   # now shadows it
+    again = load_or_build(source, include_dirs=dirs, root=tmp_path, cache_dir=cache)
+    assert again.graph["cache"]["hit"] is False
+    raws = {d["raw"] for _, d in again.nodes(data=True) if d["kind"] == M.NUM}
+    assert raws == {"1"} and {d["raw"] for _, d in first.nodes(data=True) if d["kind"] == M.NUM} == {"2"}
+
+
+def test_a_held_entry_does_not_raise(tmp_path, monkeypatch):
+    source, cache = project(tmp_path), tmp_path / "cache"
+
+    def refuse(*_args):
+        raise PermissionError(5, "Access is denied")
+    monkeypatch.setattr(cache_module.os, "replace", refuse)
+    monkeypatch.setattr(cache_module.time, "sleep", lambda _s: None)
+    g = build(source, cache)
+    assert g.graph["cache"]["hit"] is False and "PermissionError" in g.graph["cache"]["write_error"]
+    assert "main.c::main" in g and not list(cache.glob("*.tmp")) and not list(cache.glob("*.deps.json"))
+
+
+def test_concurrent_writer_and_reader(tmp_path):
+    source, cache = project(tmp_path), tmp_path / "cache"
+    script = textwrap.dedent(f"""\
+        import sys
+        sys.path.insert(0, {str(Path(__file__).resolve().parents[2] / "src")!r})
+        from orionparser.graph.cache import load_or_build, invalidate
+        errors = 0
+        for i in range(25):
+            try:
+                g = load_or_build({str(source)!r}, root={str(tmp_path)!r}, cache_dir={str(cache)!r})
+                assert "main.c::main" in g
+                if sys.argv[1] == "writer":
+                    invalidate({str(source)!r}, cache_dir={str(cache)!r})
+            except Exception as error:
+                errors += 1
+                print(type(error).__name__, error)
+        print("errors", errors)
+        """)
+    runner = tmp_path / "run.py"
+    runner.write_text(script, encoding="utf-8")
+    processes = [subprocess.Popen([sys.executable, str(runner), role], stdout=subprocess.PIPE, text=True)
+                 for role in ("writer", "reader", "reader")]
+    outputs = [p.communicate(timeout=300)[0] for p in processes]
+    assert all(out.strip().endswith("errors 0") for out in outputs), outputs
+
+
+class _Planted:
+    def __init__(self, marker):
+        self.marker = marker
+
+    def __reduce__(self):
+        return (open, (self.marker, "w"))
+
+
+def test_planted_pickle_does_not_run(tmp_path):
+    source, cache = project(tmp_path), tmp_path / "cache"
+    entry = Path(build(source, cache).graph["cache"]["path"])
+    marker = tmp_path / "pwned.txt"
+    entry.write_bytes(pickle.dumps(_Planted(str(marker))))
+    g = build(source, cache)
+    assert not marker.exists()                                        # the payload was refused, not run
+    assert g.graph["cache"]["hit"] is False and "main.c::main" in g
+    assert build(source, cache).graph["cache"]["hit"] is True         # the entry was replaced
+
+
+def test_a_graph_whose_views_were_used_is_still_cached(tmp_path, monkeypatch):
+    from orionparser.graph import c_builder
+    original = c_builder.build_c_graph
+
+    def build_and_look(*args, **kwargs):
+        g = original(*args, **kwargs)
+        list(g.nodes(data=True)), list(g.edges)            # networkx caches these views in the instance
+        return g
+    monkeypatch.setattr(c_builder, "build_c_graph", build_and_look)
+    source, cache = project(tmp_path), tmp_path / "cache"
+    build(source, cache)
+    assert build(source, cache).graph["cache"]["hit"] is True

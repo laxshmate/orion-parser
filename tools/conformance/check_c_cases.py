@@ -11,6 +11,9 @@ check_c_graph.py does.  The outcome of a file is one of:
   mismatch        a difference (never expected: the test fails)
   orion-rejects   Clang accepts it, Orion does not parse it (the reason is recorded)
   clang-rejects   Clang rejects it in both tiers (not compared)
+
+Exit code 1 on a mismatch, or when a file's row differs from expected.json (result, tier, reasons for
+"not comparable"): a function that silently became "not comparable" is a regression too.
 """
 from __future__ import annotations
 
@@ -114,7 +117,10 @@ def main(argv=None):
     if args.write:
         expected_file.write_text(json.dumps(results, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"wrote {expected_file}")
-    return 1 if counts.get("mismatch") else 0
+    changed = [name for name, row in results.items() if not args.write and name in expected and expected[name] != row]
+    if changed:
+        print(f"  changed from expected.json: {len(changed)} — {', '.join(changed[:10])}")
+    return 1 if counts.get("mismatch") or changed else 0
 
 
 if __name__ == "__main__":

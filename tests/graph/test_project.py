@@ -169,3 +169,128 @@ def test_partial_failure_merges_the_rest_and_exits_1(tmp_path):
     assert {"caller": "c_entry", "callee": "public_fn", "certainty": "direct", "caller_file": "c.c",
             "callee_file": "b.c"} == {k: v for k, v in next(d for d in details if d["callee"] == "public_fn"
                                                                 and d["caller"] == "c_entry").items() if k != "line"}
+
+
+# -- audit 3 ---------------------------------------------------------------------------------
+def test_cmake_ninja_commands_follow_posix_shell_rules():
+    words = split_command("/usr/bin/cc -DFOO=\\\"bar\\\" '-DMSG=hello world' -I/home/u/inc "
+                          "-o CMakeFiles/z.dir/a.c.o -c /home/u/src/a.c")
+    assert words == ["/usr/bin/cc", '-DFOO="bar"', "-DMSG=hello world", "-I/home/u/inc",
+                     "-o", "CMakeFiles/z.dir/a.c.o", "-c", "/home/u/src/a.c"]
+    options, _ = parse_arguments(words, "/home/u/build", "/home/u/src/a.c")
+    assert options["defines"] == ['FOO="bar"', "MSG=hello world"]
+    assert [Path(d).as_posix() for d in options["include_dirs"]] == ["/home/u/inc"]
+
+
+def test_visual_studio_commands_follow_msvc_rules():
+    command = (r'C:\PROGRA~1\MICROS~1\cl.exe /nologo -DWIN32 /DNAME=\"x\" -IC:\src\inc /I "C:\Program Files\sdk" '
+               r'/Fo"out\a.obj" /c C:\src\a.c')
+    words = split_command(command)
+    assert words == [r"C:\PROGRA~1\MICROS~1\cl.exe", "/nologo", "-DWIN32", '/DNAME="x"', r"-IC:\src\inc",
+                     "/I", r"C:\Program Files\sdk", r"/Foout\a.obj", "/c", r"C:\src\a.c"]
+    options, _ = parse_arguments(words, r"C:\src", r"C:\src\a.c")
+    assert options["defines"] == ["WIN32", 'NAME="x"']
+    assert options["include_dirs"] == [r"C:\src\inc", r"C:\Program Files\sdk"]
+    # clang-cl: a trailing backslash before a quote
+    assert split_command(r'clang-cl.exe "/IC:\a b\\" /c x.c') == ["clang-cl.exe", "/IC:\\a b\\", "/c", "x.c"]
+
+
+def _funcs(g, name):
+    return {n: d for n, d in g.nodes(data=True) if d["kind"] == M.FUNC and d["name"] == name}
+
+
+def _call_targets(g, caller):
+    return {name: [t for t, c in targets if c == M.CERTAIN] for name, targets in calls_of(g, caller).items()}
+
+
+@needs_cpp
+def test_inline_definition_calls_go_to_the_external_definition(tmp_path):
+    write(tmp_path / "a.c", "inline int twice(int v) { return 2 * v; }\nint a_entry(void) { return twice(1); }\n")
+    write(tmp_path / "b.c", "int twice(int v) { return v + v; }\nint b_entry(void) { return twice(2); }\n")
+    write(tmp_path / "c.c", "inline int only(int v) { return v; }\nint c_entry(void) { return only(3); }\n")
+    g = build_project(tmp_path, use_cache=False)
+    assert g.nodes["a.c::twice"]["inline_definition"] is True and not g.nodes["b.c::twice"]["inline_definition"]
+    assert _call_targets(g, "a.c::a_entry") == {"twice": ["b.c::twice"]}       # the external definition
+    assert _call_targets(g, "c.c::c_entry") == {"only": ["c.c::only"]}         # no external one: its own
+    assert g.graph["warnings"] == [] and validate_graph(g) == []
+
+
+@needs_cpp
+def test_weak_definitions(tmp_path):
+    write(tmp_path / "wa.c", "__attribute__((weak)) int w(void) { return 0; }\nint wa(void) { return w(); }\n")
+    write(tmp_path / "wb.c", "int w(void) { return 1; }\nint wb(void) { return w(); }\n")
+    g = build_project(tmp_path, use_cache=False)
+    assert g.nodes["wa.c::w"]["weak"] is True and "weak" in g.nodes["wa.c::w"]["attributes"]
+    assert _call_targets(g, "wa.c::wa") == {"w": ["wb.c::w"]} and g.graph["warnings"] == []
+    (tmp_path / "wb.c").unlink()
+    write(tmp_path / "wc.c", "__attribute__((weak)) int w(void) { return 2; }\nint wc(void) { return w(); }\n")
+    g = build_project(tmp_path, use_cache=False)
+    assert _call_targets(g, "wc.c::wc") == {"w": ["wa.c::w"]}                  # the first weak one
+    assert [w["level"] for w in g.graph["warnings"]] == ["info"]
+
+
+@needs_cpp
+def test_odr_calls_stay_in_their_unit_else_the_first(tmp_path):
+    write(tmp_path / "x.c", "int dup(void) { return 1; }\n")
+    write(tmp_path / "y.c", "int dup(void) { return 2; }\nint use_y(void) { return dup(); }\n")
+    write(tmp_path / "z.c", "int dup(void);\nint use_z(void) { return dup(); }\n")
+    g = build_project(tmp_path, use_cache=False)
+    assert _call_targets(g, "y.c::use_y") == {"dup": ["y.c::dup"]}
+    assert _call_targets(g, "z.c::use_z") == {"dup": ["x.c::dup"]}
+    [warning] = g.graph["warnings"]
+    assert warning["level"] == "warn" and "x.c:1" in warning["message"] and "y.c:1" in warning["message"]
+
+
+@needs_cpp
+def test_compile_commands_duplicates_relative_directory_and_no_target(tmp_path):
+    make_project(tmp_path / "src")
+    build = tmp_path / "build"
+    build.mkdir()
+    entries = [{"directory": "../src", "file": "a.c", "command": "cc -c a.c"},
+               {"directory": "../src", "file": "c.c", "command": "cc -c c.c"},
+               {"directory": "../src", "file": "c.c", "command": "cc -DUSE_EXTRA -c c.c"}]
+    database = build / "compile_commands.json"
+    database.write_text(json.dumps(entries), encoding="utf-8")
+    g = build_project(None, compile_commands=database, use_cache=False)          # no TypeError
+    assert failed_units(g) == [] and len(g.graph["units"]) == 2                  # relative to the json
+    assert not _funcs(g, "extra")                                                # the first entry only
+    assert any("c.c" in w["message"] and w["level"] == "warn" for w in g.graph["warnings"])
+    with pytest.raises(ValueError):
+        build_project(None, use_cache=False)
+
+
+@needs_cpp
+def test_folder_scan_takes_lower_case_c_only(tmp_path):
+    write(tmp_path / "a.c", "int a(void) { return 0; }\n")
+    write(tmp_path / "b.cpp", "int b() { return 0; }\n")
+    write(tmp_path / "sub" / "C_PLUS.C", "class K {};\n")
+    g = build_project(tmp_path, use_cache=False)
+    assert [Path(u["file"]).name for u in g.graph["units"]] == ["a.c"]
+
+
+CASES_DIR = Path(__file__).resolve().parents[1] / "conformance" / "c_projects"
+
+
+def _graph_cli(*args):
+    return subprocess.run([sys.executable, "-m", "orionparser", "graph", *map(str, args), "--no-cache"],
+                          capture_output=True, text=True, encoding="utf-8",
+                          env={**__import__("os").environ, "PYTHONUTF8": "1"})
+
+
+@needs_cpp
+def test_graph_cli_symbol_choice_warnings_and_empty_folder(tmp_path):
+    p1 = CASES_DIR / "p1_statics"
+    result = _graph_cli(p1, "--kind", "calltree", "--symbol", "helper")
+    view = json.loads(result.stdout)
+    assert view["origin"]["file"] == "d.c"                                       # the external definition
+    assert any("helper" in w["message"] and "a.c:2" in w["message"] for w in view["warnings"])
+    for args in (("--symbol", "b.c::helper"), ("--symbol", "helper", "--file", "b.c")):
+        assert json.loads(_graph_cli(p1, "--kind", "calltree", *args).stdout)["origin"]["file"] == "b.c"
+    write(tmp_path / "x.c", "int dup(void) { return 1; }\n")
+    write(tmp_path / "y.c", "int dup(void) { return 2; }\n")
+    view = json.loads(_graph_cli(tmp_path, "--kind", "calltree", "--symbol", "dup", "--file", "x.c").stdout)
+    assert any("ODR" in w["message"] for w in view["warnings"])                 # project warnings shown
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    result = _graph_cli(empty, "--kind", "calltree")
+    assert result.returncode == 1 and "C ファイル" in result.stderr

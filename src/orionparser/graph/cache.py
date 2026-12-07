@@ -1,20 +1,31 @@
 """On-disk cache of C property graphs (docs/specs/c-property-graph-spec.md §12.10).
 
     g = load_or_build("src/a.c", include_dirs=["inc"], defines=["DEBUG"])
-    g.graph["cache"]  # {"hit": bool, "key": str, "path": str, "seconds": float}
+    g.graph["cache"]  # {"hit": bool, "key": str, "path": str, "seconds": float[, "write_error": str]}
     invalidate("src/a.c")   # or invalidate() for everything
 
-The key is the SHA-256 of: the input's absolute path and content hash, include dirs, defines,
+The key is the SHA-256 of: the input's absolute path and content hash, include dirs, defines, options,
 GNU mode, the preprocessor's name and version, the root and ``model.GRAPH_SCHEMA_VERSION``.
-Each entry also lists every file the unit read that Windows can open (path, mtime, size,
-SHA-256): an entry is used only if all of them are unchanged — mtime and size first, the hash
-when those differ.  A header edited behind the cache's back therefore rebuilds the graph.
-Unreadable, stale or foreign-version entries are rebuilt silently; broken files are removed.
-Writes go to a temporary file that is renamed into place.
+
+Each entry also records what the unit depended on:
+
+* ``deps``: every file it read that Windows can open (path, mtime, size, SHA-256).  On a lookup the
+  content hash of every one is compared (``ORION_CACHE_VERIFY=hash``, the default); with
+  ``ORION_CACHE_VERIFY=stat`` only mtime and size are compared, and the hash only when one differs or the
+  file changed within 2 seconds of the recording (racy-git rule).
+* ``absent``: places where a header was looked for before the place it was found (see
+  ``absent_candidates``).  If one of them exists now, a new header would shadow the old one: rebuilt.
+
+Unreadable, stale or foreign-version entries are rebuilt silently; broken files are removed.  The graph is
+read with a restricted unpickler (only networkx's MultiDiGraph besides plain data), so a planted pickle
+cannot run code.  Writes go to a temporary file renamed into place, retried while another process holds
+the target; if that keeps failing the graph is still returned, with ``write_error``.  Do not point the
+cache folder at a place others can write to.
 """
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -25,6 +36,7 @@ import time
 from . import model as M
 
 GNU_MODE = True
+RACY_SECONDS = 2.0
 
 
 def default_cache_dir():
@@ -34,6 +46,11 @@ def default_cache_dir():
     if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
         return Path(os.environ["LOCALAPPDATA"]) / "orion-parser" / "cache"
     return Path.home() / ".cache" / "orion-parser"
+
+
+def verify_mode():
+    mode = os.environ.get("ORION_CACHE_VERIFY", "hash").strip().lower()
+    return mode if mode in ("hash", "stat") else "hash"
 
 
 def _sha256(path):
@@ -85,20 +102,62 @@ def _remove(*paths):
             pass
 
 
-def _deps_fresh(deps):
-    """True if every recorded file is unchanged (mtime/size, then content); refreshes mtimes in place."""
+# -- loading only what a graph contains ------------------------------------------------
+_ALLOWED = {("networkx.classes.multidigraph", "MultiDiGraph")}
+
+
+class _GraphUnpickler(pickle.Unpickler):
+    """Plain data (dict, list, tuple, str, int, float, bool, None) and networkx's MultiDiGraph only."""
+
+    def find_class(self, module, name):
+        if (module, name) in _ALLOWED:
+            return super().find_class(module, name)
+        raise pickle.UnpicklingError(f"refused to load {module}.{name} from the graph cache")
+
+
+def _dump_graph(graph):
+    """Pickle without networkx's cached views (``g.nodes``, ``g.edges`` … are cached_property values kept
+    in the instance once used; they are rebuilt on demand and are not on the loader's allow-list)."""
+    cached = {name: value for name, value in vars(graph).items()
+              if type(value).__module__.startswith(("networkx.classes.reportviews", "networkx.classes.coreviews"))}
+    for name in cached:
+        del graph.__dict__[name]
+    try:
+        return pickle.dumps(graph, protocol=pickle.HIGHEST_PROTOCOL)
+    finally:
+        graph.__dict__.update(cached)
+
+
+def _load_graph(path):
+    with open(path, "rb") as stream:
+        return _GraphUnpickler(io.BufferedReader(stream)).load()
+
+
+# -- dependencies -------------------------------------------------------------------------
+def _deps_fresh(meta, mode=None):
+    """True if every recorded file is unchanged and no recorded absent place exists now.
+
+    Refreshes mtimes in place (second value: something to write back)."""
+    mode = mode or verify_mode()
     changed = False
-    for dep in deps:
+    for path in meta.get("absent", ()):
+        if os.path.exists(path):
+            return False, changed
+    recorded = meta.get("recorded", 0)
+    for dep in meta.get("deps", ()):
         try:
             stat = os.stat(dep["path"])
         except OSError:
             return False, changed
-        if stat.st_mtime_ns == dep["mtime_ns"] and stat.st_size == dep["size"]:
+        same_stat = stat.st_mtime_ns == dep["mtime_ns"] and stat.st_size == dep["size"]
+        racy = abs(stat.st_mtime_ns / 1e9 - recorded) < RACY_SECONDS
+        if mode == "stat" and same_stat and not racy:
             continue
         if stat.st_size != dep["size"] or _sha256(dep["path"]) != dep["sha256"]:
             return False, changed
-        dep["mtime_ns"] = stat.st_mtime_ns
-        changed = True
+        if not same_stat:
+            dep["mtime_ns"] = stat.st_mtime_ns
+            changed = True
     return True, changed
 
 
@@ -118,13 +177,58 @@ def _dependencies(path, unit):
     return deps
 
 
-def _atomic_write(target, data):
+def absent_candidates(path, unit, include_dirs=(), system_include_dirs=()):
+    """Places that, if a file appeared there, would be found before a header the unit included.
+
+    The external preprocessors do not report how an #include was written nor where they looked, so this
+    is reconstructed: for each included header found under one of the search directories (the main file's
+    folder, then -I, then -isystem, in that order), the same relative path under every directory searched
+    *before* it is a candidate.  Headers included relative to another header's folder, ``#include_next``,
+    and the preprocessor's own system directories are not covered (spec §12.10).
+    """
+    search = [Path(path).absolute().parent] + [Path(d).absolute() for d in include_dirs] \
+        + [Path(d).absolute() for d in system_include_dirs]
+    main = os.path.normcase(str(Path(path).absolute()))
+    absent = []
+    for local in unit._local_paths.values():
+        if local is None or os.path.normcase(str(Path(local).absolute())) == main:
+            continue
+        found = Path(local).absolute()
+        # the search directory it was found in: the deepest one containing it (the shortest written name)
+        matches = []
+        for index, directory in enumerate(search):
+            try:
+                matches.append((len(found.relative_to(directory).parts), index, found.relative_to(directory)))
+            except ValueError:
+                continue
+        if not matches:
+            continue
+        _, index, relative = min(matches)
+        for earlier in search[:index]:
+            candidate = earlier / relative
+            if not candidate.exists():
+                absent.append(str(candidate))
+    return sorted(set(absent))
+
+
+# -- writing ------------------------------------------------------------------------------
+def _atomic_write(target, data, attempts=8):
+    """Write via a temporary file renamed into place; retry while the target is held by a reader."""
     target.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=target.name, suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
-        os.replace(temporary, target)
+        delay = 0.01
+        for attempt in range(attempts):
+            try:
+                os.replace(temporary, target)
+                return
+            except PermissionError:
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(delay)
+                delay = min(delay * 2, 0.2)
     except BaseException:
         _remove(Path(temporary))
         raise
@@ -147,30 +251,40 @@ def load_or_build(path, include_dirs=(), defines=(), root=None, cache_dir=None, 
     if use_cache and graph_file.exists() and deps_file.exists():
         try:
             meta = json.loads(deps_file.read_text(encoding="utf-8"))
-            fresh, refreshed = _deps_fresh(meta["deps"])
+            fresh, refreshed = _deps_fresh(meta)
             if fresh and meta.get("schema") == M.GRAPH_SCHEMA_VERSION:
-                with open(graph_file, "rb") as stream:
-                    graph = pickle.load(stream)
+                graph = _load_graph(graph_file)
                 if graph.graph.get("schema") != M.GRAPH_SCHEMA_VERSION:
                     raise ValueError("schema version")
                 if refreshed:
-                    _atomic_write(deps_file, json.dumps(meta).encode())
+                    try:
+                        _atomic_write(deps_file, json.dumps(meta).encode())
+                    except OSError:
+                        pass
                 graph.graph["cache"] = {"hit": True, "key": key, "path": str(graph_file),
                                         "seconds": round(time.perf_counter() - started, 3)}
                 return graph
-        except Exception:          # unreadable / foreign / broken: rebuild and replace it
+        except Exception:          # unreadable / foreign / broken / refused: rebuild and replace it
             _remove(graph_file, deps_file)
     unit = analyze_c_unit(path, include_dirs=include_dirs, defines=defines, root=root, **options)
     graph = build_c_graph(unit, root=root)
     graph.graph["schema"] = M.GRAPH_SCHEMA_VERSION
+    info = {"hit": False, "key": key, "path": str(graph_file) if use_cache else "", "seconds": 0.0}
     if use_cache:
-        deps = _dependencies(path, unit)
-        graph.graph["cache"] = {"hit": False, "key": key, "path": str(graph_file), "seconds": 0.0}
-        _atomic_write(graph_file, pickle.dumps(graph, protocol=pickle.HIGHEST_PROTOCOL))
-        _atomic_write(deps_file, json.dumps({"schema": M.GRAPH_SCHEMA_VERSION, "source": str(path.absolute()),
-                                             "material": material, "deps": deps}).encode())
-    graph.graph["cache"] = {"hit": False, "key": key, "path": str(graph_file) if use_cache else "",
-                            "seconds": round(time.perf_counter() - started, 3)}
+        recorded = time.time()
+        meta = {"schema": M.GRAPH_SCHEMA_VERSION, "source": str(path.absolute()), "material": material,
+                "recorded": recorded, "deps": _dependencies(path, unit),
+                "absent": absent_candidates(path, unit, include_dirs, options.get("system_include_dirs", ()))}
+        graph.graph["cache"] = dict(info)
+        try:
+            _atomic_write(graph_file, _dump_graph(graph))
+            _atomic_write(deps_file, json.dumps(meta).encode())
+        except OSError as error:
+            # another process holds the entry: keep the graph, skip the cache
+            _remove(deps_file)
+            info["write_error"] = f"{type(error).__name__}: {error}"[:300]
+    info["seconds"] = round(time.perf_counter() - started, 3)
+    graph.graph["cache"] = info
     return graph
 
 

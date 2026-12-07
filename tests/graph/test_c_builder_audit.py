@@ -397,3 +397,90 @@ def test_i_input_errors_point_at_the_original_file(tmp_path):
     with pytest.raises(ValueError) as failure:
         analyze_c_unit(path, root=tmp_path)
     assert str(failure.value).startswith("orig.c:40:")
+
+
+# -- audit 3 ---------------------------------------------------------------------------------
+def test_excess_initializers_follow_c17_6_7_9(tmp_path):
+    g = graph_of(tmp_path, """\
+        int f(void);
+        struct P { int a, b; };
+        union U { int i; char c; };
+        void excess(void) { int x = { 1, f() }; }
+        void elided(void) { struct P ps[2] = { 1, 2, 3, 4, f() }; }
+        void strings(void) { char s[2] = "ab"; char t[2][3] = { "ab", "cd", f() }; }
+        void unions(void) { union U u = { 1, f() }; union U v = { .c = 2, f() }; }
+        void fits(void) { struct P ps[2] = { 1, 2, 3, f() }; int a[] = { f(), f() }; }
+        """)
+    facts = {f["name"]: f for f in facts_from_graph(g, "main.c")}
+    for name in ("excess", "elided", "strings", "unions"):
+        assert facts[name]["incomparable"] == [EXCESS] and facts[name]["kept_calls"] == [], name
+    assert facts["fits"]["incomparable"] == [] and facts["fits"]["calls"] == ["f", "f", "f"]
+    assert validate_graph(g) == []
+
+
+def test_labels_and_cases_followed_by_a_declaration(tmp_path):
+    text = """\
+        int f(int x)
+        {
+        top:
+          int y = x;
+          switch (x) { case 1: int z = 2; return z; default: int w = 3; return w; }
+          if (y) goto top;
+          return y;
+        }
+        """
+    g = graph_of(tmp_path, text)                         # GNU mode (and C23) accepts them
+    assert validate_graph(g) == [] and len(find(g, M.LABEL)) == 1
+    with pytest.raises(CParseError):
+        CPipeline().parse("int f(int x) { top: int y = x; return y; }")   # strict C17 rejects at the old place
+    with pytest.raises(CParseError):
+        CPipeline().parse("int f(int x) { switch (x) { case 1: int z = 2; } return 0; }")
+
+
+def test_static_assert_in_for_init(tmp_path):
+    g = graph_of(tmp_path, 'void f(void) { for (_Static_assert(1, "one"); ;) break; }\n')
+    assert validate_graph(g) == []
+    assert len(find(g, M.LOOP, type="for")) == 1
+
+
+def test_preprocessed_file_with_define_lines(tmp_path):
+    path = tmp_path / "m.i"
+    path.write_text('# 1 "m.c"\n#define N 3\nint a[3];\n#undef N\nint f(void) { return 3; }\n',
+                    encoding="utf-8", newline="\n")
+    (tmp_path / "m.c").write_text("#define N 3\nint a[N];\n#undef N\nint f(void) { return 3; }\n", encoding="utf-8")
+    g = build_c_graph(analyze_c_unit(path, root=tmp_path), root=tmp_path)
+    assert validate_graph(g) == [] and len(find(g, M.FUNC, name="f")) == 1
+
+
+def test_unusable_orion_cpp_is_an_error(monkeypatch):
+    from orionparser.languages.c.preprocess import PreprocessorNotFound, select_preprocessor
+    monkeypatch.setenv("ORION_CPP", "no-such-preprocessor-xyz")
+    with pytest.raises(PreprocessorNotFound, match="ORION_CPP=.*cannot be used"):
+        select_preprocessor()
+
+
+def _cpp_available():
+    from orionparser.languages.c.preprocess import PreprocessorNotFound, select_preprocessor
+    try:
+        select_preprocessor()
+    except PreprocessorNotFound:
+        return False
+    return True
+
+
+@pytest.mark.skipif(not _cpp_available(), reason="needs a C preprocessor")
+def test_src_text_stops_at_the_macro_holding_the_last_token(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "conformance"))
+    from check_c_source_text import Sources, check_graph
+    from collections import Counter
+    source = tmp_path / "m.c"
+    source.write_text("#define B 5\n#define ON (1U)\n#define MASK (0x03U)\ntypedef unsigned char u8;\n"
+                      "u8 st, raw, m;\nint f(int s) {\n  if (s >= B) s -= B;\n"
+                      "  if (st == ON) { m = (u8)(raw & MASK); }\n  return s;\n}\n", encoding="utf-8")
+    g = build_c_graph(analyze_c_unit(source, root=tmp_path), root=tmp_path)
+    conds = sorted(g.nodes[v]["src_text"] for s in find(g, M.SEL, type="if")
+                   for v, d in out(g, s, M.AST) if d["role"] == "cond")
+    assert conds == ["s >= B", "st == ON"]
+    stats, samples = Counter(), []
+    check_graph(g, Sources(), stats, samples, "m.c")
+    assert samples == []

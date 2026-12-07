@@ -181,7 +181,9 @@ def select_preprocessor():
         found, reason = _probe(requested)
         if found is not None:
             return found
-        attempts.append(f"{ENVIRONMENT}={requested!r}: {reason}")
+        # an explicit choice is never replaced silently by another preprocessor
+        raise PreprocessorNotFound(f"{ENVIRONMENT}={requested!r} cannot be used: {reason} "
+                                   f"(unset {ENVIRONMENT} to search {', '.join(NAMES)})")
     else:
         attempts.append(f"{ENVIRONMENT}: not set")
     for name in NAMES:
