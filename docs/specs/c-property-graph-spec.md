@@ -190,16 +190,18 @@ Tri-View 仕様 5 章の形に合わせる。
 | kind | ノードの `type` | 辺の `type` | 作り方 |
 |---|---|---|---|
 | `flowchart` | `start` `end` `process` `decision` `loop-start` `io` `return` `function` `variant` `merge` | `flow` `true` `false` `loop-back` | 1 関数の cfg 層。`decision`=Sel、`loop-start`=Loop、`function`=呼び出しを含む文、`io`=入出力関数を呼ぶ文、`variant`=`variants` が空でない区間の入口 |
-| `calltree` | `function` `ghost` | `call` | call 層。`ghost`=Unresolved と定義の無い関数 |
+| `calltree` | `function` `ghost` | `call` `call-indirect` | call 層。`ghost`=Unresolved と定義の無い関数。辺の `certainty` は `direct`/`candidate`、候補(関数ポインタ)は `call-indirect`(Tri-View の EdgeType) |
 | `dfd` | `process` `store` `function` `ghost` | `data-read` `data-write` `flow` | 1 変数(または 1 関数)の ref/dfg 層。`store`=Var、`process`=読み書きする文 |
-| `structgraph` | `store` | `flow` | type 層。Type とそのメンバ、メンバの型への参照 |
+| `structgraph` | `store` `ghost` | `flow` | type 層。Type とそのメンバ、メンバの型への参照。`ghost`=不完全型・未解決の型 |
 
 ### 8.1 実務規約(generate-change-design-doc の guidelines)
 
 **コールツリー(04_call_tree)**
 
 - 対象関数を中心に、呼び先・呼び元とも既定 **2 層**(`depth=2`, `caller_depth=2`)。
-- ノード数が **20 を超えたら** `warnings` に「20 ノードを超えたので図を分割すること」を入れる。
+- ノード数が **20 を超えたら** `warnings` に「ノード数 N が 20 を超えた(可読性の警告値)。判読できなければ深さを下げるか、
+  変更因果ごとに図を分割すること」を入れる(原文 04_call_tree §2.2 は 20 を「分割の条件ではなく可読性確認の警告値」と
+  しているため、分割を命じる文にはしない)。
 - 箱は 2 段: 上段 = 和名(`doc` の 1 行目)、下段 = 関数名。`label` に関数名、`detail` に和名を入れ、描画で 2 段にする。
 - 深さの上限で先を切ったノードは `cut=true` にし、描画で `⋯` を付ける。`warnings` に切った関数名を並べる。
 - 関数ポインタ経由の候補の辺は破線、確定の辺は実線。
@@ -228,8 +230,9 @@ Tri-View 仕様 5 章の形に合わせる。
 | `svg` | 自前配置の SVG。図形・2 段の箱・破線・凡例・`⋯` を含む |
 
 CLI: `orion-parser analyze <path>`(C では統合グラフから call_tree / data_flow / symbols を返す)、
-`orion-parser graph <file> --kind {calltree,flowchart,dfd,structgraph} --symbol NAME --format {json,mermaid,dot,svg} [-o FILE]`。
-解析に失敗したファイルがあれば終了コード 1。
+`orion-parser graph <file> --kind {calltree,flowchart,dfd,structgraph} [--symbol NAME] [--scope FUNC]
+--format {json,mermaid,dot,svg} [-o FILE] [-I DIR] [-D NAME[=VALUE]] [--depth N] [--caller-depth N]`(`--format` の既定は json)。
+解析に失敗したファイルがあれば終了コード 1。対象の symbol がグラフに無ければ理由を stderr に出して終了コード 1。
 
 ## 10. Tri-View 外部エンジン
 
@@ -247,8 +250,10 @@ CLI: `orion-parser analyze <path>`(C では統合グラフから call_tree / dat
 | `workspace/invalidate` | `{file}` | `{ok}` |
 | `shutdown` | — | `{ok}` |
 
-`SymbolInfo.kind` は `function`/`variable`/`parameter`/`field`/`macro`/`type`/`enumerator`。
-`line` と `column` は元ソースの位置(`column` は 0 始まり、Tri-View に合わせる)。
+`SymbolInfo.kind` は `function`/`variable`/`parameter`/`field`/`macro`/`enumerator` と、Type について
+Tri-View の SymbolKind(`src/model/Graph.ts`、仕様 4.1 の判定 #4 #6)に合わせた `struct`(struct/union)/`enum`/`typedef`。
+(当初の `type` は Tri-View の判定が受け取れないため、この 3 つに分けた。)
+`line` と `column` は元ソースの位置(`column` は 0 始まり、Tri-View に合わせる)。§12.9 も参照。
 
 ## 11. 検証
 
@@ -368,3 +373,65 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 `tools/conformance/check_c_graph.py` は (a) 起点の File ノードからの `ast` 辺(`definition=True`)を `index` 順に、
 (b) 関数の `body` 以下を `ast` 辺の `index` 順に前順で歩き、`resolved` が `direct`/`external`/`builtin` の Call について
 `call` 辺(`certainty=direct`)の先の Func の `name` を、(c) 同じ走査で Sel/Loop の `type` を数える。
+
+### 12.9 図・描画・エンジン(2026-12-07 追記)
+
+`src/orionparser/graph/views.py`・`render.py`・`src/orionparser/engine/` と `tests/graph/test_views.py`
+`test_render.py` `test_guidelines.py` `tests/engine/test_contract.py` はこの節に従う。
+
+**共通形**: §8 の形に、Tri-View の `Graph`(`src/model/Graph.ts`)にある `defines`(常に `{}`)・`origin.trigger`
+(`command`)を足す。コールツリーの箱は `wamei`(和名があるときだけ)と `signature`(Func.type)、ghost は `reason` を持つ。
+`metrics.level` はコールツリーで中心からの層(呼び元は負)。コールツリーは `options: {depth, callerDepth}` を持つ。
+`location.file` は `model.id_path(file, root)`(起点の外のシステムヘッダは先頭の `/` を落とした形)。
+
+**フローチャート**
+- 節点は関数の cfg 層の文と Entry(`start`、label=関数名、detail=和名、`metrics.complexity`)・Exit(`end`、「終了」)。
+  並びは ast の前順(ソース順)。
+- `case`/`default` の Sel と `break`/`continue`/`goto` の Jump は箱にせず辺にする: 入る辺と出る辺をつなぎ、
+  ラベルを辺に移す(`case 1, case 2`、`default / goto out`、`真 (continue)`、`break`、`fallthrough`)。種類は
+  入る辺が `flow` 以外ならそれ、`flow` なら出る辺のもの(`continue` は `loop-back`)。同じ 2 点・同じ種類の辺は 1 本にまとめる。
+- ラベル: if は条件式、switch は `switch (条件)`、ループは `while (条件)` / `for (条件)` / `do-while (条件)`
+  (for の初期化と更新式は別の箱)、局所変数は `型 宣言子`、Label は `名前:`(`merge`)、他は文の `text`(末尾の `;` を除く)。
+- `io` は `IO_FUNCTIONS`(printf/puts/fopen/read/write など)のうち、解析範囲に定義が無いものを呼ぶ文。`function` はそれ以外の呼び出しを含む文。
+- `variant`: (1) 関数の中の無効な `#if` 区間(File.inactive_regions)ごとに 1 つ。区間の後の最初の文へ入る辺のうち、
+  区間より前から来るものを variant 経由にし、variant → その文に `false`「偽(この構成)」を張る。warnings に info で区間を出す。
+  (2) 関数自身より `variants` が長い文の連なりの入口に 1 つ。variant → 先頭に `true`、連なりの出口へ `false`。
+
+**コールツリー**: 呼び先は `depth` 層、呼び元は `caller_depth` 層を幅優先でたどる。上限の層にあり、まだ呼び先(呼び元)を持つ
+定義済み関数を `cut=true` にし、名前を warnings に並べる(上限の層にある葉は切っていないので `cut` にしない)。
+同じ 2 関数の間の呼び出しは 1 本(`weight`=回数、1 つでも確定なら `direct`)。Unresolved への呼び出しごとに warn
+(理由と呼び出しの位置)、定義の無い関数は info で 1 行。`symbol` 省略時はファイル内の全定義関数と、その直接の呼び先。
+
+**DFD**: 対象が変数なら Var が `store`、ref 辺の Use を含む文(ast を上へたどった最初の cfg 節点。大域の初期化子なら
+その Var)が `process`。`write`/`readwrite` は process → store の `data-write`、`read`/`readwrite`/`addr`/`call` は
+store → process の `data-read`(`addr`・`call` はラベル付き)。初期化子のある宣言は `<Var ID>@decl` の process。
+局所変数・引数は dfg 層から process → process の `flow`「定義→使用」(同じ文から同じ文への流れは省き、件数を info で出す)。
+`address_taken` の変数は warn。同名の変数は `scope`(関数名)で選び、選ばなかった候補を info に出す。
+対象が関数なら、関数が `function`、引数と読み書きする大域変数が `store`、未解決の識別子が `ghost`。
+
+**構造体関連図**: 対象の Type から幅優先で、メンバ(`store`、label `名前 : 型[ : ビット幅][ = 値]`、辺「メンバ」)と、
+メンバ・typedef の type 辺の先の Type(辺のラベル「型」「ポインタ」「配列」「typedef」)をたどる。
+参照の深さ `max_depth`(既定 3)を超える先とシステムヘッダの型の中身は展開せず `cut` + warn。不完全型は `ghost` + warn。
+
+**差分**: `diff_views(old, new)` は、kind ごとの鍵(コールツリー=関数名、構造体=ID、DFD=(type,label,detail)、
+フローチャート=(type,label))で、両方に 1 つずつしか無い鍵を先に対応づけ、残りを列の整列(difflib)で対応づける。整列の置換
+区間で同じ type どうしは `changed`(`previous` に旧ラベル)、対応の無いものは `added`/`removed`(削除は旧図から残し、ID が
+衝突したら `@old`)。辺も `change` を持つ。`diff: {baseline, added, removed, changed}` と `baseKind` を付ける。
+フローチャートで差分ゼロかつ判断・呼び出しの並び・ループが同じなら info「図不要の条件を満たす(12_flowchart §5 …)」。
+
+**描画**: SVG はランク(逆辺を除いた最長路)・ダミー節点・重心法の並べ替え・左右から詰めた平均による横位置で配置する。
+長い辺は行の中を垂直に通り、斜めになるのは行の間だけなので箱を横切らない。1 ランクだけの逆辺は右側を回す。
+通過点(ダミー節点)が 4000 を超える図(実測: Lua の `luaV_execute` は GNU の `goto *` で cfg 辺 7943 本)では通過点を作らず、長い辺と逆辺を直線で描き、その旨を SVG の注意に出す(箱は重ならないが、線が箱を横切ることがある)。
+ノードの `<g class="node">` に `data-id` `data-type` `data-change` `data-bbox`、辺の `<g class="edge">` に `data-from`
+`data-to` を付ける(テストが重なりと接続を検査する)。差分の文字は SVG がバッジ、Mermaid/DOT が「【追加】」などの接頭辞。
+Mermaid のラベルは `" # < > & | { } [ ] ; \` と `` ` `` を実体参照(`#quot;` `#lt;` `#35;` など)にする。
+DOT は `\` → `\\`、`"` → `\"`、改行 → `\n`。
+
+**エンジン**: ファイルごとのグラフを mtime つきでキャッシュし、`workspace/invalidate {file}` で捨てる(file 省略で全部)。
+`resolve/symbol` はカーソル位置の識別子を元ソースの行から切り出し、(1) その行の同名 Use の ref 先、(2) その行で宣言された
+同名の Func/Var/Type/Macro、(3) 囲む関数の局所 → 大域・列挙定数 → 関数 → typedef → タグ → マクロ の順で引く。
+未解決(Unresolved)を指す名前とキーワードは `null`。SymbolInfo は `{name, kind, scope, line, endLine, file, detail, range,
+id, column}`(scope は局所・引数=関数名、メンバ=`struct S`、他=ファイルの相対パス)。`graph/build` の `mode`
+(`child`/`parent`)は呼び元/呼び先の深さを 0 にし、`scope` が `(global)` 以外なら DFD の変数選びに使う。図を作れない
+(symbol が無い等)ときは空の Graph に `level=error` の warning を入れて返す。`initialize` の戻りは
+`{engine: {name, version}, schemaVersion, scripts(パッケージのディレクトリ), capabilities, preprocessor, warnings}`。

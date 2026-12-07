@@ -302,6 +302,40 @@ def cmd_analyze(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_graph(args: argparse.Namespace) -> None:
+    """Draw one figure of a C file from its property graph (spec §8, §9)."""
+    from orionparser.graph.c_builder import build_c_graph
+    from orionparser.graph.render import render
+    from orionparser.graph.views import ViewError, build_view
+    from orionparser.languages.c.source_map import analyze_c_unit
+
+    path = Path(args.path)
+    if not path.is_file():
+        print(f"Error: {path} not found", file=sys.stderr)
+        raise SystemExit(1)
+    try:
+        unit = analyze_c_unit(path, include_dirs=args.include_dirs, defines=args.defines, root=path.parent)
+        g = build_c_graph(unit, root=path.parent)
+    except (ValueError, OSError) as error:
+        print(f"[FAIL] {path}: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
+    options = {"depth": args.depth, "caller_depth": args.caller_depth, "scope": args.scope}
+    try:
+        view = build_view(g, args.kind, args.symbol, **options)
+    except ViewError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
+    text = render(view, args.format)
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"Output written to {out}")
+    else:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.write(text)
+
+
 def cmd_gui(args: argparse.Namespace) -> None:
     """Launch the GUI application."""
     try:
@@ -365,6 +399,22 @@ def main() -> None:
                              help="Define a C/C++ preprocessor macro (repeatable)")
         command.add_argument("--tsconfig", type=project_argument, metavar="PATH",
                              help="TypeScript project file or directory for syntax and module options")
+
+    # graph
+    p_graph = sub.add_parser("graph", help="Draw a figure of a C file (calltree, flowchart, dfd, structgraph)")
+    p_graph.add_argument("path", help="C source file (.c or .i)")
+    p_graph.add_argument("--kind", required=True, choices=("calltree", "flowchart", "dfd", "structgraph"))
+    p_graph.add_argument("--symbol", help="Function, variable or type name (calltree/structgraph: optional)")
+    p_graph.add_argument("--scope", help="dfd: the function owning a local variable")
+    p_graph.add_argument("--format", default="json", choices=("json", "mermaid", "dot", "svg"))
+    p_graph.add_argument("-o", "--output", help="Write to file instead of stdout")
+    p_graph.add_argument("-I", dest="include_dirs", action="append", default=[], metavar="DIR",
+                         help="Add a C header search directory (repeatable)")
+    p_graph.add_argument("-D", dest="defines", action="append", default=[], metavar="NAME[=VALUE]",
+                         help="Define a preprocessor macro (repeatable)")
+    p_graph.add_argument("--depth", type=int, default=2, help="calltree: callee levels (default 2)")
+    p_graph.add_argument("--caller-depth", type=int, default=2, help="calltree: caller levels (default 2)")
+    p_graph.set_defaults(func=cmd_graph)
 
     # langs
     p_langs = sub.add_parser("langs", help="List supported languages")
