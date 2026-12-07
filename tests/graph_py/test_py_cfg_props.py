@@ -1,6 +1,13 @@
 """cfg / dfg properties decided by hand (the independent audit of 6870c07: 20 functions, 88 properties).
 
-Statements are named by their line (``def`` is line 1); E = function entry, X = function exit.
+Statements are named by their line (``def`` is line 1); E = function entry, X = function exit, R = the exit by an
+exception (``Exit(how=raise)``, spec §17).
+
+Changed after CPython's bytecode became the second oracle (check_py_cfg_bytecode.py, spec §17; the dis output is in
+the spec): ``match`` tries its cases in turn (``match_cases``: the subject goes to the first case, a failed case to
+the next, not the subject to every case; ``match_no_default``: the last case's failure leaves the ``match``), an
+uncaught ``raise`` leaves by R (``raise_uncaught``), and ``x = 2`` (LOAD_CONST / STORE_FAST) cannot raise, so the
+definition before it cannot reach the handler (``dfg_try``).
   edge a b [branch]   a direct cfg edge from a node of line a to a node of line b (with that branch)
   noedge a b          no such edge
   reach a b           a node of line b is reachable from a node of line a — over the actual nodes, so
@@ -58,13 +65,13 @@ CASES = [
         case _:
             c()
     d()
-""", ["edge 2 3 case", "edge 2 5 case", "edge 2 7 case", "noedge 2 9", "reach 4 9", "reach 6 9", "reach 8 9"]),
+""", ["edge 2 3 case", "edge 3 5 false", "edge 5 7 false", "noedge 2 9", "reach 4 9", "reach 6 9", "reach 8 9"]),
 ("match_no_default", """def f(v):
     match v:
         case 1:
             a()
     d()
-""", ["edge 2 5", "reach 4 5"]),
+""", ["edge 3 5 false", "reach 4 5"]),
 ("nested_try_except", """def f():
     try:
         try:
@@ -113,7 +120,7 @@ CASES = [
 ("raise_uncaught", """def f():
     raise ValueError
     after()
-""", ["edge 2 X raise", "noreach E 3"]),
+""", ["edge 2 R raise", "noreach E 3"]),
 ("return_in_loop_else", """def f(xs):
     while xs:
         xs.pop()
@@ -158,7 +165,7 @@ CASES = [
     except E:
         return x
     return x
-""", ["dfg 2 7 x", "dfg 4 7 x", "dfg 4 8 x", "nodfg 2 8 x"]),
+""", ["nodfg 2 7 x", "dfg 4 7 x", "dfg 4 8 x", "nodfg 2 8 x"]),
 ("dfg_with_except_as", """def f(p):
     with open(p) as h:
         d = h.read()
@@ -205,7 +212,13 @@ def func_cfg(g, name):
                 stack.append(v)
 
     def label(n):
-        return "E" if n == entry else "X" if n == exit_ else str(g.nodes[n]["line"])
+        if n == entry:
+            return "E"
+        if n == exit_:
+            return "X"
+        if g.nodes[n]["kind"] == "Exit" and g.nodes[n].get("how") == "raise":
+            return "R"
+        return str(g.nodes[n]["line"])
     by_label = defaultdict(set)
     for n in seen:
         by_label[label(n)].add(n)

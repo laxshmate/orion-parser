@@ -1,6 +1,7 @@
 """Test flowchart in directory mode — file selection, function switching."""
 
 import os
+import tempfile
 import sys
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -18,7 +19,7 @@ from orionparser.gui.widgets.graph_canvas import _FlowchartNodeItem
 from orionparser.registry import get_pipeline
 from orionparser.core.encoding import read_file
 
-SS = Path(__file__).parent / "screenshots" / "flowchart_dir"
+SS = Path(os.environ.get("ORION_GUI_SCREENSHOTS") or Path(tempfile.gettempdir()) / "orion-gui-screenshots") / "flowchart_dir"
 SS.mkdir(parents=True, exist_ok=True)
 
 issues: list[str] = []

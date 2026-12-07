@@ -60,7 +60,7 @@ tools/conformance/
 |---|---|---|
 | `ast` | 構文上の包含 | `role`, `index` |
 | `cfg` | 実行順 | `branch`(`flow`/`true`/`false`/`case`/`loop-back`/`break`/`continue`/`return`/`raise`/`except`/`finally`/`else`) |
-| `ref` | Use → Var/Func/Type | `access` |
+| `ref` | Use → Var/Func/Type(束縛する `Func` / `Type` / `Import` → Var は `access=bind`、`obj.x = …` → `Var(attr)` は `maybe-write`。§17.7) | `access` |
 | `dfg` | 定義 → 使用(関数内の到達定義) | `var` |
 | `call` | Call → Func/Type/Unresolved | `certainty`(`direct`/`candidate`/`unresolved`), `via` |
 | `type` | Type → Type(継承)、Var/Func → 注釈 | `relation`(`inherits`/`annotation`/`returns`/`decorated-by`) |
@@ -94,18 +94,25 @@ CPython の規則どおりに解く。モジュール・クラス本体・関数
 
 ### 4.3 cfg
 
-文を節点とし、スコープ(モジュール・クラス本体・関数)ごとに `Entry` から `Exit` までをつなぐ。
+文を節点とし、スコープ(モジュール・クラス本体・関数・lambda・生成式・PEP 695 のスコープ)ごとに `Entry` から `Exit`
+(正常な出口)と `Exit(how=raise)`(例外による出口)までをつなぐ。CPython 3.13 が実際に作るバイトコードと一致させる
+(正解役: `check_py_cfg_bytecode.py` と `check_py_flow_runtime.py`。細部は §17)。
 
-- `if` / `elif` / `else`、`while` / `for` とその `else`、`break` / `continue`、`return`、`raise`。
-- `try`: 本体の各文から、対応する `except` の先頭へ `except` の辺(例外はどの文からでも起きうる)。`else` は本体の正常終了後、
-  `finally` はすべての出口を通す。
-- `with`: 本体の前後に入口と出口。`match`: 対象から各 `case` へ `case`。
+- `if` / `elif` / `else`、`while` / `for` とその `else`、`break` / `continue`、`return`、`raise`。定数の条件(`if 0:`、
+  `while True:` …)は CPython と同じく畳み、到達しない文は辺を持たず `reachable=False`。
+- 例外: 例外を起こしうる文(§17.3 の規則)から、最も内側の処理先(`except` 節の先頭、`finally` の例外用の写し、`with` の
+  `__exit__`)へ、無ければ `Exit(how=raise)` へ。辺は `exc=True`、`raise` 文以外の例外は `implicit=True`。
+  `else` は本体の正常終了後、`finally` はすべての出口を通す(出口の種類ごとの写し)。
+- `with`: 入口と出口(`__exit__`)。本体の例外は `__exit__`(`how=exception` の写し)へ行き、そこから握りつぶし
+  (`branch=suppress`、with の後へ)か再送出。`match`: 対象から最初の `case` へ、合わない `case` から次の `case` へ。
 - `complexity` = 分岐点 + 1。分岐点は `if`・`elif`・`for`・`while`・`except`・`case`・`and`/`or`・条件式・内包表記の `for` と `if`・`assert`。
 
 ### 4.4 dfg
 
 関数内の到達定義。定義は 代入・拡張代入・注釈つき代入・`for` の反復変数・`with … as`・`except … as`・`import`・引数・`:=`・`del`。
 属性と添字への代入(`a.x = …`、`a[i] = …`)は `a` の「部分的な書き込み」として印を付け、`a` の定義は消さない。
+例外の辺・`for` の尽きた出口・合わない `except` / `case` は文の束縛の前の状態を運ぶ。条件つきの `:=`(内包表記の中・
+`and` / `or` の右・条件式の枝)は前の定義を消さない。同じ文の `:=` の後の読みは、その `:=` を見る(§17.3)。
 
 ## 5. 図
 
@@ -520,7 +527,7 @@ CPython の symtable とコンパイラの段のエラー(関数の外の return
 内包表記、ループの外の break / continue、`__debug__` への代入、global / nonlocal の誤用、繰り返したキーワード引数、
 型引数・型別名・ジェネリックの定義の中の yield / await / `:=`、`from __future__` の位置と未知の機能)。パイプラインの
 `ParseResult.errors` に `Semantic error:` として入る(木は返す、`success` は False)。`check_py_rejections` は自作の判定に
-これを含める。
+これを含める(§16.4 で CPython の後段の移植 `compile_stage.py` に置き換えた。`semantic.check` はその入口)。
 
 ### 15.4 検査の追加
 
@@ -543,7 +550,7 @@ CPython の symtable とコンパイラの段のエラー(関数の外の return
   ハッシュつき、読み込みは何も実行しない)。失敗の後の作り直しはしない。
 - `languages/python/source.py`: PEP 263(BOM、2 行目までの coding 宣言、既定 UTF-8)を自前で。パイプラインもグラフも
   これで読む。
-- 一つの `with` の `__exit__` が例外を握りつぶす(`contextlib.suppress`)経路と、try の外で文が暗黙に例外を出して関数を
+- (§17 で置き換え: 握りつぶしと暗黙の例外は cfg に出す)一つの `with` の `__exit__` が例外を握りつぶす(`contextlib.suppress`)経路と、try の外で文が暗黙に例外を出して関数を
   抜ける経路は cfg に出さない(監査の性質「with の中の return は with の後に届かない」と両立させるため、と、全文から
   出口への辺を避けるため)。
 
@@ -570,9 +577,23 @@ symtable はインライン化された内包表記をクラスのテーブル�
 ジェネリック関数の既定値は外側のスコープで評価される(`def g[T](x=T)` は `LOAD_NAME T` がモジュールのコードにあり、
 `<generic parameters of g>` は `.defaults` を引数で受け取るだけ)。注釈とクラスの基底は型引数のスコープの中。
 
-命令が無い名前は「比較不能」として理由ごとに件数を出す(アクセスの種類は比較する): 注釈だけの名前(`x: T`)、
-評価されない注釈(`from __future__ import annotations`)、定数で畳まれた・到達しないコード、暗黙のセル
-(`__class__` ほか: symtable もグラフもクラスに Var を持たない)。
+どの名前も次の優先順位のどれかで必ず決める(決められない名前は不一致として数える。「比較不能」の枠は無い)。
+出力に、判定役ごとの件数を出す。
+
+1. バイトコード(上の規則)。`LOAD_FAST` が自由変数・セルの枠を読むものは `LOAD_CLOSURE`(3.13 で `LOAD_FAST` に
+   なる。クロージャを作るためにセルを積むだけ)なので名前の読みに数えない。`__class__` / `__classdict__` は
+   クラス本体のコードが持つセル(`co_cellvars`)。
+2. `from __future__ import annotations` で評価されない注釈: その行を同じ長さの `pass` にしたソースをコンパイルした
+   命令(3.14 の `__annotate__` と同じ字句的な評価)。
+3. symtable(命令が無い名前: 注釈だけの名前 `x: T`、定数で畳まれた・到達しないコード)。
+4. それでも決まらない名前(関数の中の変数の注釈など、`__future__` を外しても評価されないもの): `__future__` を
+   外したソースに 1.〜3. を当てた結果。
+
+グラフ側の規則: インライン化された内包表記の名前はその内包表記を含むコードのスコープの名前(`table_var`)。
+評価されない注釈の名前は字句的に解決する(注釈を持つスコープ、外側の関数、型引数のスコープの順。クラス本体は注釈が
+直接その中にあるときだけで、格納された名前だけを見る。モジュールは束縛するときだけ。どこにも無ければ注釈を持つ
+スコープの名前。そのスコープに Var が無ければ `postponed` の Var を作る。symbol の辺は張らない)。`__class__` の
+読みはクラスの `implicit_cell` の Var に結ぶ(symbol の辺は張らない。CPython の symtable にはクラス側の項目が無い)。
 
 ### 15.7 その他(第三段階)
 
@@ -581,8 +602,249 @@ symtable はインライン化された内包表記をクラスのテーブル�
   走らせる。それで足りない入力は `TooDeepError`(最も深い入れ子の行つき)。
 - プロジェクトの `super()`: 別モジュールのサブクラスを含めた C3 MRO で、そのクラスの次に `m` を持つクラスのメソッド
   (`Resolver.resolve_supers`)。
-- `with` の `__exit__` による例外の握りつぶしは cfg に出さず、`check_py_flow_runtime` が実行時に見つけたら
-  「with による握りつぶし」として数える(仕様 §15.5)。
+- (§17 で置き換え: 握りつぶしは `suppress` の辺で説明し、別枠は無い)`with` の `__exit__` による例外の握りつぶしは
+  cfg に出さず、`check_py_flow_runtime` が実行時に見つけたら「with による握りつぶし」として数える(仕様 §15.5)。
 - `check_py_mutations`: 検査は 1 プロセス(`--jobs 1`)で、小さな固定コーパス(`tests/conformance/py_mutation_corpus.txt`
   + 検査用の事例)を使い、壊し方ごとに検出しうる検査だけを順に回して最初の検出で次へ進む(`--full` で全検査の表)。
   差し替えた関数が初めて呼ばれたときに「走った」を記録する(multiprocessing の子は atexit を通らない)。
+
+## 16. CPython の構文エラーを再現する(2026-12-08)
+
+自作のパーサ(PLY、LALR(1))は CPython が受理するコードで木・位置・トークンが CPython と一致するが、誤りの報告の
+仕組み(PEG の 2 回目のパスと `invalid_` 規則)は LALR では再現できない。そこで CPython の構文解析の段と後段を
+そのまま移植し、`compile(source, "<file>", "exec")` が投げる例外と出す警告を再現する。
+
+### 16.1 正解と比べる項目
+
+- 正解は CPython 自身: `compile(source, "<file>", "exec")`(`bytes` はバイト列のまま。BOM と PEP 263 の宣言のため)が
+  投げる例外の `type(e).__name__`、`lineno`、`offset`、`end_lineno`、`end_offset`、`msg` の 6 項目(値はそのまま。
+  None / 0 / -1 も比べる)。SyntaxError 以外の例外(構文解析のスタックあふれの MemoryError、コンパイラの
+  RecursionError、`(unicode error)` にならない UnicodeDecodeError)も同じ 6 項目で比べる。
+- 警告は `warnings.catch_warnings(record=True)` + `simplefilter("always")` で集めた (種類, 文言, 行) の列(順序込み)。
+  `compile()` の呼び出し元に帰せられる警告(定数の畳み込みの `~True` の DeprecationWarning)の行は None。
+- 自作の答え: `verdict.cpython_view(source)`。`ParseOutcome.syntax_error`(構文解析の段)/ 後段のエラー、
+  `ParseOutcome.warnings` + 後段の警告。パイプラインでは `ParseResult.syntax_error` / `ParseResult.warnings` と、
+  `ParseResult.errors[0]`(`"<型>: <行>:<桁>-<終端行>:<終端桁>: <文言>"`。2 件目以降は自作の回復の情報)。
+
+### 16.2 構文解析の段(`languages/python/syntax_errors/`)
+
+- `lexer.py`: Parser/lexer/lexer.c・state.c、tokenizer/helpers.c・string_tokenizer.c・utf8_tokenizer.c の移植。
+  UTF-8 のバイト列の上で CPython の状態(`buf` / `cur` / `inp` / `line_start` / `lineno` / `col_offset` /
+  かっこの積み / f-string のモードの積み)を持ち、構文解析器が求めたときに 1 トークンずつ作る(誤りの位置は
+  その時点の状態で決まる)。改行の正規化、末尾の改行の補い、`compile(str)` は宣言を見ない / `compile(bytes)` は
+  BOM と宣言を見る、NUL で文字列が終わること、警告(数値の直後のキーワード、f-string の `\{`)も同じ。
+- `generated_parser.py`: `Grammar/python.gram` から `_build.py` が作る(CPython の文法道具
+  `Tools/peg_generator/pegen` で文法を読み、C の生成器と同じ補助規則 `_loop0_N` / `_gather_N` / `_tmp_N`・
+  メモ化する規則・左再帰の主規則・`invalid_` の代替の囲い・`*_without_invalid` を使う)。生成されるのは C の
+  生成器の出力を 1 行ずつなぞる Python: トークンを読む時機(`p->fill`)、メモ表(`(memo)` の規則と左再帰の
+  主規則だけ。鍵に `call_invalid_rules` を含めない)、アクションが NULL を返したら残りの代替を試さずに失敗、
+  `~`(cut)、`&&`(強制)、先読み、ソフトキーワード(`strncmp` の前方一致まで)、`MAXSTACK = 6000`。
+  C のアクションは `_build.translate` が Python の式に訳す(キャスト・`->v.X.f`・三項演算子・`CHECK*` などを処理)。
+- `runtime.py`: Parser/pegen.c・pegen_errors.c・action_helpers.c・string_parser.c の移植。1 回目のパス
+  (`invalid_` なし)が失敗したら 2 回目(`invalid_` あり)、どれも成立しなければ 1 回目で最も遠くまで読んだ
+  トークンで `invalid syntax` / INDENT・DEDENT なら IndentationError、構文エラーの後は残りを字句解析して字句エラーを
+  優先(f-string の中を除く)・閉じていないかっこは誤りの行より前に開いたときだけ。位置は `RAISE_*` の各マクロ
+  どおり、桁はバイト → 文字の換算(誤りの行の取り方 = `tok->lineno <= lineno` なら字句解析器の現在の行の
+  バッファ、そうでなければ文字列の該当行。C 文字列の終端 NUL を数える `len + 1` への切り詰めも)。
+  文字列の復号(エスケープの誤り・警告、bytes の非 ASCII、bytes と str の連結)、巨大な整数リテラル、
+  f-string の変換文字・書式指定も同じ。誤りは Python の例外で巻き戻す(C は `error_indicator` で全規則が NULL を
+  返す。最初に出た誤りが報告されることは同じ)。各誤りは出どころ(`site`: 文法の規則と代替、または C のファイルと
+  関数)を持つ。
+- `python.gram` は取り込まない(`_build.py` が CPython のソースから読む)。生成物と移植したコードは CPython の
+  派生物なので、`syntax_errors/LICENSE-PSF.txt`(CPython 3.13.1 の LICENSE)を置き、各ファイルの冒頭に出どころと
+  PSF License Agreement を書いた。
+
+### 16.3 自作のパーサとのつなぎ方(`verdict.py`)
+
+- 正常系は従来どおり PLY が木を作る。PLY が誤りを見つけたとき、または PLY が受理しても CPython の構文解析器の
+  判断が要る入力(PLY の文法が読んだ文字列に CPython が警告する不正なエスケープ、数値の直後のキーワード
+  `1if`、`<>`、4300 桁を超える整数、f-string の `! r`、NUL、`str` の先頭の BOM、`bytes` で復号・宣言に問題が
+  あるもの)のときだけ `syntax_errors.diagnose` を走らせる。
+- `ParseOutcome.errors[0]` は CPython の誤り (行, 桁 - 1, 文言)、2 件目以降は PLY の回復の誤り(グラフの構築が読む)。
+- 木が深い(文・式の入れ子が 150 を超える)ときは CPython の構文解析器も走らせる(MAXSTACK のあふれの MemoryError を
+  見るため。受理されればその木で後段を回す)。
+- PLY の回復は、全文の再解析の回数を文の長さで制限した(合計 60 万文字程度)。
+- PLY の修正: 字下げの中の行継続(`\` + 改行)は CPython どおり最初の行継続の桁が字下げになる、書式指定の中の改行で
+  式に戻る、単独の `*a` を Tuple にしない(CPython の木は Starred。後段が「can't use starred expression here」)、
+  `match *a:` を誤りにする、f-string と bytes の連結を誤りにする。
+
+### 16.4 後段(`compile_stage.py`、`to_cpython_ast.py`)
+
+- `to_cpython_ast.convert`: 自作の木を CPython の AST の形(`runtime` のノード、桁は UTF-8 のバイト)に変換する
+  (`check_py_ast` の対応を写したもの。標準ライブラリの直下の 151 ファイルで PEG の木と位置まで一致)。
+- `compile_stage.run`: CPython の順に Python/future.c(未知の機能・`braces`)→ ast_opt.c(定数の畳み込み。警告が
+  見る形を変える: `x is -1` が警告になる、`not (a is b)` → `a is not b`、`"%s" % (x,)` → f-string、`__debug__` →
+  True。再帰の上限 = Windows の `Py_C_RECURSION_LIMIT` 3000、開始の深さ 3 は `check_py_rejections` の呼び出し方で
+  実測)→ symtable.c(1 回目の走査の誤り → ブロックの解析の誤り。名前の変形 `_Cls__x` も)→ compile.c のコード生成の
+  走査(バイトコードは作らず、誤りと警告の経路だけ。`while` の条件と `finally` の本体は CPython と同じく複数回
+  コンパイルされるので警告も複数回、ブロックの入れ子の上限 21、パターンの検査、`__debug__` の禁止、警告 6 種)。
+  位置はこれらの段の報告どおり(桁はバイト + 1 で文字に換算しない)。
+- `semantic.check` はこの段の入口(互換の (行, 桁, 文言) と、`detailed=True` で 6 項目 + 警告)。
+
+### 16.5 検査
+
+- `tools/conformance/check_py_rejections.py`(作り直し): 入力 1 件ごとに 6 項目と警告を比べ、1 項目でも違えば
+  不一致。入力は (a) CPython の `Lib/test` から `extract_cpython_syntax_cases.py` が機械的に抜き出したもの
+  (doctest の例、文字列の定数、定数だけの式 `"(" * 200` / `textwrap.dedent("...")` / `%` / `.format` /
+  f-string を評価したもの。CPython にかけて「拒否」「受理」「他の例外」に分ける)、(b) 正しいファイル(標準
+  ライブラリ・このリポジトリの 15 KB 以下、種固定)のトークンを 1 つ 消す / 重複 / 隣と入れ替え / 別の種類に
+  置き換えた変異を 13 の種類(区切り子・`:`・かっこ・演算子・キーワード・名前・数・文字列・引用符・字下げ・
+  改行・行継続・f-string)× 4 の操作で層別(各 42 本の拒否 + 8 本の受理まで)、(c) `tests/conformance/
+  py_invalid_cases/*.jsonl`。集計は出どころ別・項目別・6 項目すべて一致・警告・受理/拒否の取り違え・クラッシュ・
+  時間切れ(30 秒)と不一致の全件。`--only`、`--kind`、`--file`、`--json`。
+- `tests/conformance/py_invalid_cases/core.jsonl`: 自作の不正な入力(文法の `invalid_` 規則の raise ごとに典型と境界の
+  2 本以上、字句段の全種類、字下げ、エンコーディング・BOM・NUL・制御文字、f-string、深すぎる入れ子、symtable・
+  コンパイラの段の全種類、後段の順序)。`expected.json` は CPython 3.13.1 の答え。
+- `tools/conformance/list_cpython_syntax_errors.py`: CPython のソースから raise の箇所を機械的に洗い出し(文法は
+  pegen で読み、`RAISE_*` を含む代替と強制トークン、C は誤り・警告を出す呼び出しと書式 — マクロと局所変数を
+  解決)、py_invalid_cases を自作に通して誤りの出どころ(`site`)で各行に結び、
+  `docs/conformance/python-3.13-syntax-errors.tsv` を書く。到達できない箇所は理由つき(`UNREACHABLE`)。`--check` は
+  テストも理由も無い行があれば終了コード 1。
+- `tests/languages/python/test_syntax_errors.py`: py_invalid_cases の全件を、保存した 3.13.1 の答えと、実行時の
+  CPython(3.13 以外なら「版が違う」で失敗)の両方と比べる。
+- `check_py_mutations.py` に壊し方 13 種(`se_*`)を足した。
+
+## 17. cfg と dfg を CPython のバイトコードと実行に合わせる(2026-12-08)
+
+cfg / dfg は `graph/py_flow.py`(`ScopeFlow`)が作る。正解役は二つ: CPython のバイトコード
+(`tools/conformance/check_py_cfg_bytecode.py`、全コーパス)と実行(`tools/conformance/check_py_flow_runtime.py`、
+`tests/conformance/py_flow_cases/`)。どちらも「比較不能」「別枠」の枠を持たない。
+
+### 17.1 比べ方(バイトコード)
+
+- 単位は **ラベル**: 文はその最初の行(`case` はパターンの行、lambda・生成式・PEP 695 のスコープは式の行)、
+  スコープの入口 `E`、正常な出口 `X`、例外による出口 `R`。両側を三つ組 `(A, B, 例外か)` の集合にして **一致**を求める
+  (A ≠ B。同じラベルの中の移りは両側とも捨てる。短絡評価・条件式・内包表記のループ・連鎖比較は文の中)。
+- バイトコード側: `compile(source, path, "exec", dont_inherit=True, optimize=0)` の全コードオブジェクト。命令を、
+  そのコードのスコープの文のうち位置(`co_positions`)を含む最も内側の文のラベルにする。最初の `RESUME` までと、
+  `RESUME` と同じ位置の命令(クラス本体の `__module__` などの格納、本体にコードの無い def の暗黙の return)は `E`。
+  位置の無い命令は透過(前後のラベルをつなぐ)。後続は、次の命令(無条件ジャンプ・return・`RAISE_VARARGS`・`RERAISE`
+  の後を除く)、ジャンプ先、`RETURN_VALUE` / `RETURN_CONST` → `X`、例外を起こしうる命令 → 例外表のハンドラ(無ければ
+  `R`)。三つ組の「例外か」は経路のどこかが例外の移り。
+- 例外を起こしうる命令: CPython 自身の表(`Include/internal/pycore_opcode_metadata.h` の `HAS_ERROR_FLAG` /
+  `HAS_ERROR_NO_POP_FLAG`、3.13.1)から、非同期の例外だけの `RESUME` / `JUMP_BACKWARD`(シグナル)と、確保の失敗
+  (`MemoryError`)だけの `BUILD_TUPLE` / `BUILD_LIST` / `BUILD_SLICE` / `BUILD_STRING` / `BUILD_CONST_KEY_MAP` /
+  `LIST_APPEND` / `MAKE_FUNCTION` / `MAKE_CELL` / `RETURN_GENERATOR` / `STORE_GLOBAL` / `LOAD_LOCALS` /
+  `CALL_INTRINSIC_1`(`LIST_TO_TUPLE`・`ASYNC_GEN_WRAP`)を除き、`YIELD_VALUE`(`throw()` / `close()`)を足したもの。
+  直前の命令で決まる例外: `BUILD_MAP 0` / `BUILD_SET 0`、定数(`LOAD_CONST` の直後)の `LIST_EXTEND` / `SET_UPDATE`、
+  作ったばかり(`BUILD_TUPLE n`)か定数の同じ長さのタプルの `UNPACK_SEQUENCE n` は起こさない(「直前」= その命令への道が
+  それしか無い: ジャンプ先でもハンドラでもない)。`DELETE_FAST` は局所が未束縛のときだけ失敗するので、検査側で CPython の
+  未束縛解析(`flowgraph.c` の `add_checks_for_loads_of_uninitialized_variables` と 64 個目以降の局所の
+  `fast_scan_many_locals`)をバイトコードの上でやり直して決める。この解析は全コードオブジェクトの全 `LOAD_FAST` /
+  `LOAD_FAST_CHECK` の選び方を再現することを毎回確かめる(1 件でも違えば不一致)。
+- `except*`: 節の本体で起きた例外は必ず再送出される(`LIST_APPEND 3` で再送出のリストに入るので `PREP_RERAISE_STAR`
+  の結果は None にならない)。最初の節が合わないときも例外全体が残る。その経路では「再送出するものが無い」分岐を通らない
+  (`POP_JUMP_IF_NOT_NONE` は必ず跳ぶ)。どちらも実行では起きない辺で、この規則が無いと実行の被覆が 100% にならない。
+- グラフ側: スコープの節点の `Entry` / `Exit` / `Exit(how=raise)` に cfg の辺で(向きを問わず)つながる全節点
+  (何も例外を投げ込まない `except` 節も CPython は残すので、入る辺の無い節点も含む)。ラベルは節点の `line`
+  (`stmt_line` があればそれ: 括弧で始まる式文、パターンが次の行から始まる `case`)、`With(part=exit)` とその写しは
+  `with` の行。`no_code=True` の節点は透過。
+- コードオブジェクトとグラフのスコープは、コードの定数の木とスコープの木に沿って(名前、最初の行)で対応させ、同じ行に
+  複数あるときは位置の包含で選ぶ。CPython が到達しないコードとして消した def / lambda / class / 生成式はコードオブジェクトを
+  持たない: グラフはそのスコープの節点に `reachable=False` を付け、検査はその一致も確かめる。
+- `maybe_unbound`: CPython が `LOAD_FAST_CHECK` にした読みの集合(位置と名前)とグラフの `Use(maybe_unbound=True)`
+  の集合が一致すること。
+
+### 17.2 グラフの形(`PY_GRAPH_SCHEMA_VERSION` 15、16 は §17.7)
+
+- 各スコープに `Exit(how="raise")`(スコープの節点から ast 辺 `raise`)。生成式と PEP 695 のスコープ(型引数・上限 /
+  既定値・型別名の値)にも `Entry` / `Exit` / `Exit(how=raise)`。生成式のコードは `Block(part="genexpr-code")`
+  (ast 辺 `code`)を 1 節点とする(`Ope(Comprehension)` は外側の文の節点を兼ねることがあるため)。
+- cfg 辺の属性: `branch`(`suppress` を追加)、`exc=True`(例外が通る)、`implicit=True`(`raise` 文以外の例外)。
+- 節点の属性: `reachable=False`(CPython が消すコード)、`no_code=True`(命令の無い文: `global` / `nonlocal`、def の
+  docstring、関数の中の値なしの注釈 `x: int`、`del ()`、`else:` / `finally:` の印)、`Use.maybe_unbound=True`、
+  `With.how`(出口の写し: return / break / continue / exception)、`stmt_line`。
+
+### 17.3 cfg の作り方(`graph/py_flow.py`)
+
+- 文(と文の部分: `for` の反復対象と `FOR_ITER`、`with` の各項目の入口と格納、各 `__exit__`、`except` 節、`case`)を
+  **単位**にし、単位ごとに CPython のコード生成の順で命令の列を評価する小さなプログラム(`Eval`)を持つ。プログラムが
+  決めるもの: 例外を起こしうるか(上の命令表を構文に写したもの: 定数・束縛の確定した局所の読み・`is`・タプル /
+  リストの組み立て・lambda / def の生成などは起こさない、名前の読み〔大域・組込み・セル〕・属性・添字・呼び出し・演算・
+  比較・真偽値への変換・反復・アンパック・`import`・`yield` / `await` は起こす)、`LOAD_FAST_CHECK`、定数の畳み込み
+  (`ast_opt.c` の定数化と `flowgraph.c` の `LOAD_CONST` + 条件ジャンプの畳み込み)。
+- 例外の行き先は **領域**: `try` の `except` 節、`finally` の例外用の写し、`with` の `__exit__`、`except ... as e` の
+  後始末(`e = None; del e`)、ルート(`R`)。ハンドラの後始末(`POP_EXCEPT` + `RERAISE`)は透過の領域。
+- 到達可能性: 通常の辺と、到達可能な単位が設置するハンドラ(`SETUP_FINALLY` / `SETUP_WITH` が到達可能ならハンドラも
+  残る)。到達しない単位の節点は `reachable=False` で辺を持たない。
+- `maybe_unbound`: CPython の解析を単位の上で再現(引数以外は入口で未束縛、`del` と内包表記の退避で未束縛、格納と
+  読みで束縛、保護された範囲の全命令の状態がハンドラへ、64 個目以降の局所は基本ブロックの中だけ)。
+- dfg: 例外の辺・`for` の尽きた出口・合わない `except` / `case` は束縛の前の状態を運ぶ。条件つきの `:=` は前の定義を
+  消さない。同じ文の中で `:=` の後に読む名前は、`Eval` の順序どおりその `:=`(と、通らなかったかもしれないときは文の前の
+  定義)を見る。
+
+### 17.4 実行による確認(`check_py_flow_runtime.py`)
+
+- `sys.settrace` の `line` / `call` / `return` イベント(行の遷移と `f_locals`)に、`sys.monitoring`(道具 ID 4)の
+  `RAISE` / `RERAISE` / `PY_THROW` / `EXCEPTION_HANDLED` / `INSTRUCTION` を併用する。settrace の `exception` は
+  再送出を報告せず、`yield from` が `SEND` の中で処理する `StopIteration` を報告するので使わない。`EXCEPTION_HANDLED`
+  のハンドラが直前の行と同じ行なら(`__exit__`、`END_ASYNC_FOR`、内包表記の後始末)、その例外は同じラベルの中の移り。
+  `SEND` の `StopIteration` は例外に数えない。`return` イベントの命令が `RETURN_VALUE` / `RETURN_CONST` なら `X`、
+  `YIELD_VALUE` / `RESUME`(例外なし)なら中断、それ以外は `R`。
+- 関数ごとに、観測した三つ組の集合とグラフの三つ組の集合(`graph_pairs`、§17.1 と同じ)が一致すること(説明できない
+  遷移 0・実行で通らない辺 0)。dfg: 読みの時点の最後の束縛(`f_locals` の同一性)が dfg の定義元に含まれ、dfg の全辺が
+  どれかの実行で起きること。部分的な書き込みは `repr` の変化で、`case` のガードと同じ行の `:=` の後の読みは次の行
+  イベントでの束縛と `INSTRUCTION`(その読みの命令が実際に走ったか)で、内包表記の変数は読みの命令の実行で、大域
+  (`global` 宣言)と自由変数は関数の外の値なら対象外として数える。lambda も関数として数える。
+- 事例: 16 モジュール 211 関数(`_helpers.py` の `X` / `Ctx` / `Seq` / `BadLen` / `BadClass` / `Mimic` などで、
+  どの文でも例外を起こせる入力を作る)。CPython 3.12+ の `close()` は、`try` / `with` の外の `yield` で止まった生成器の
+  フレームを走らせない(例外の辺は `throw()` で通す)。
+
+### 17.5 変異(`check_py_mutations.py`)
+
+`fl_*` の 15 種(握りつぶしの辺を落とす、暗黙の例外を全部張る / 全部落とす / 逆にする、定数を畳まない、finally の写しを
+1 つにする、到達しない文に辺、`maybe_unbound` を全部 / 無し、ループの else、`yield` の再開、`match` の合わない出口、
+dfg の例外の辺を束縛の後に、`except*` の再送出しない出口、何も投げ込まない `except` 節を消す)を足し、検査
+`cfg_bytecode` を足した。既存の `exc_after_binding` は `ScopeFlow.dataflow` に付け替えた。
+
+### 17.6 図(`py_views.py` のフローチャート)
+
+- 暗黙の例外の辺は既定で描かない。`except` 節へ入る辺だけは描く(try の形)。`show_implicit=True` で全部描く
+  (関数の外へ出る例外は「例外で終了」の箱)。
+- 握りつぶしの辺は辺の種類 `suppress`(破線、ラベル「握りつぶし」。`render.py` に種類を追加)。
+- 到達しない文は `ghost`(薄い破線の箱)で詳細に「到達しない」、警告(info)も出す。何も投げ込まない `except` 節は
+  出口の辺とともに描く。
+
+### 17.7 書き込み箇所の ref と、実行で全部の読みを判定する(2026-12-08 追補、`PY_GRAPH_SCHEMA_VERSION` 16)
+
+- **ref の追加(スキーマ 16)**: Use を持たない束縛 — `def` / `class` / `import` / 型別名(`type X = …`)— は、
+  その文の節点(`Func` / `Type` / `Import`)から束縛する `Var` へ `ref(access=bind)`。`self` 以外の受け手の属性への
+  書き込み `obj.x = …` / `obj.x += …` は、モジュールの全クラスの `Var(role=attr, name=x)` へ
+  `ref(access=maybe-write)`(`del obj.x` は `maybe-del`。受け手の型は静的に決まらないので「書きうる」)。
+  これで Var の **書き込み箇所** = `ref` の入り辺のうち access が `write` / `readwrite` / `bind` / `maybe-write` の
+  節点、になる。既存の access(`read` / `write` / `readwrite` / `del` / `call` / `global` / `closure`)の意味は変えない。
+- **実行での判定(`check_py_flow_runtime.py`)**: 事例モジュールを自分で `compile` し、全コードオブジェクト(モジュール本体・
+  クラス本体を含む)に `INSTRUCTION` を張ってから実行する。走った読みの命令は次のどれか 1 つで判定し、判定しない枠は無い
+  (走った読みの命令の集合 = 判定した集合 ∪ ソースの名前を読まないコンパイラの読み。後者は クラス本体の `__name__`、
+  `super()` の `__class__` と暗黙の第 1 引数、生成式の `.0`、クロージャを作るためのセルの `LOAD_FAST` だけ):
+  1. **関数内の dfg(行)**: 関数の局所(と、関数自身が束縛した `global` / 自由変数)。行イベント時点の最後の束縛の行が
+     dfg の定義元に含まれる。行イベントの間に束縛された名前は、その行の束縛で判定する。
+  2. **関数内の dfg(命令)**: 内包表記の変数と、同じ行で束縛もされる局所(1 行ループ)。その読みの直前にその名前を
+     束縛した `STORE_FAST`(無ければ引数)が dfg の定義元。重ね命令(`LOAD_FAST_LOAD_FAST` など)の 2 つ目の名前は、
+     後に続いて値を使う命令の範囲の中の読みとする。
+  3. **ref 層(書き込み箇所)**: 大域(`LOAD_GLOBAL` / `LOAD_NAME`)、セル・自由変数(`LOAD_DEREF`)、クラス本体の名前、
+     `Var(role=attr)` を持つ `self.x`。その値を作った命令(どの関数・モジュール本体・クラス本体のものでも:
+     `STORE_GLOBAL` / `STORE_NAME` / `STORE_DEREF`、属性はオブジェクトごとに最後に `obj.x = …` を実行した文 —
+     モジュールの全クラスに記録用の `__setattr__` / `__delattr__` を `__build_class__` で差し込む)の位置が、読みの
+     Var の書き込み箇所のどれかの範囲に入ること。組込み・import の仕組みが設定したモジュール属性は書き込み箇所が無いこと。
+     セルの引数は `Var(role=param)`。インスタンスに無い属性の値はクラス変数で、そのクラス本体の書き込み箇所。
+     入力の `deepcopy` は、元のオブジェクトの属性の束縛箇所を写しに引き継ぐ。
+  4. **未束縛の主張**: 読みが `NameError` / `UnboundLocalError` を起こした(未束縛だった)なら、局所は
+     `Use(maybe_unbound=True)`、大域・セル・属性はその文に暗黙の例外の辺があること。
+  行イベントの候補のうち、その行イベントで読みの命令が走らなかったもの(条件式のもう一方、短絡で評価されない被演算子)は
+  読みではないので判定に数えない(件数は別に出す)。
+- **同じ行への再入(A → A)**: 原因を列(`co_positions`)で同定して判定する。行イベントが後ろ向きジャンプ
+  (`JUMP_BACKWARD`)と一緒に来たら、ジャンプとその先を含む最も内側のループ: `for` / `while` / `async for` なら同じ
+  ラベルの節点からそのループへの cfg 辺 `loop_back` / `continue` があること、内包表記のループならその節点があること。
+  `JUMP_BACKWARD_NO_INTERRUPT`(`await` / `yield from` の `SEND` ループ、`async with` / `async for` の暗黙の await)
+  ならその節点があること。同じラベルのハンドラ(`EXCEPTION_HANDLED`)なら、ラベルの中に cfg の例外の経路があること
+  (`with` の `__exit__`)、または内包表記・`await` / `yield from` の後始末で、文から例外の辺が出ていること。
+- 事例 `f17_refs.py`(1 行ループ 4 種、別の関数で束縛・削除される大域、未定義の大域、`nonlocal` のセル、未束縛の自由変数、
+  複数の書き込み箇所と外からの書き込みを持つ属性、クラス変数への退避、入力として渡すインスタンス)を足して 17 モジュール
+  235 関数。
+- 変異 `rf_*` の 4 種(属性の書き込み箇所を 1 つ落とす、大域の書き込みを読みにする、`bind` を落とす、1 行ループの
+  `loop_back` を落とす)を足した。
+- `check_py_cfg_bytecode.py` は除外したファイルを 1 件ずつ理由つきで出す。除外は CPython が拒否するファイルだけ
+  (stdlib 5 件: `bad_coding.py` / `bad_coding2.py` / `badsyntax_3131.py` / `badsyntax_pep3120.py` は読み込みか字句で、
+  `test_future_stmt/badsyntax_future.py` は `compile` で拒否。最後の 1 件は `ast.parse` が受理するので ast + symtable を
+  正解役にする `check_py_graph.py` では比較の対象になり、除外が 4 件になる)。

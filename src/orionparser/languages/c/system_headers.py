@@ -29,6 +29,14 @@ def header_tokens(tokens, grammar, extensions):
         if spelling not in _ALIASES and spelling not in _GROUPED and spelling != "__extension__":
             yield token
             continue
+        if spelling == "__extension__" and gnu:
+            # GNU mode: the parser decides (tokens_for_parse): a unary operator in an expression
+            # (Clang's UnaryOperator ``__extension__``), dropped before a declaration.
+            extensions.append({"spelling": spelling, "offset": token.lexpos})
+            token.spelling = spelling
+            token.type = "GNU_EXTENSION"
+            yield token
+            continue
 
         end = token.lexpos + len(spelling)
         if spelling in _GROUPED:

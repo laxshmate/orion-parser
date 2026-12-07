@@ -17,7 +17,7 @@ from orionparser.languages.c.source_map import analyze_c_unit
 from test_c_builder import child, find, graph_of, one, out, ref, var
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "conformance"))
-from check_c_graph import EXCESS, HIDDEN_BOUND, REORDERED, compare, facts_from_graph  # noqa: E402
+from check_c_graph import compare, facts_from_graph  # noqa: E402
 
 
 def at(g, node):
@@ -62,7 +62,8 @@ def test_expressions_in_types_are_nodes_and_comparable_where_clang_shows_them(tm
     check = one(g, M.OPE, type="StaticAssert")
     assert g.nodes[child(g, check, "message")]["raw"] == '"size"'
     width = child(g, var(g, "b", role="field"), "width")
-    assert g.nodes[width]["type"] == "Sizeof" and g.nodes[var(g, "b", role="field")]["bit_width"] is None
+    # sizeof is a constant with the target's type layout (int: 4 bytes) — graph/c_constant.py
+    assert g.nodes[width]["type"] == "Sizeof" and g.nodes[var(g, "b", role="field")]["bit_width"] == 4
     typedef = one(g, M.TYPE, name="T", category="typedef")
     (bound, edge), = out(g, typedef, M.AST, role="size")
     assert g.nodes[bound]["callee_name"] == "dim2" and edge["derivation"] == "[]"
@@ -71,10 +72,11 @@ def test_expressions_in_types_are_nodes_and_comparable_where_clang_shows_them(tm
     # Clang 18.1.8 lists exactly these calls for this body (StaticAssertDecl, EnumConstantDecl,
     # FieldDecl width, TypedefDecl's VariableArrayType, sizeof's VLA bound).
     facts, = facts_from_graph(g, "main.c")
-    assert facts["calls"] == ["f", "f", "f", "dim2", "dim"] and facts["incomparable"] == []
+    assert facts["calls"] == ["f", "f", "f", "dim2", "dim"] and facts["problems"] == []
+    assert facts["syntactic_calls"] == ["f", "f", "f", "dim2", "dim"]
 
 
-def test_vla_declarator_and_reordered_initializers_are_not_comparable(tmp_path):
+def test_vla_declarator_and_reordered_initializers_are_read_both_ways(tmp_path):
     g = graph_of(tmp_path, """\
         int f(int); int g(int); int dim(int);
         struct P { int a, b, c; };
@@ -84,19 +86,23 @@ def test_vla_declarator_and_reordered_initializers_are_not_comparable(tmp_path):
         int ordered(void) { struct P s = { .a = f(1), .c = g(2) }; int x[3] = { [0] = f(3), g(4) }; return s.a + x[0]; }
         """)
     facts = {f["name"]: f for f in facts_from_graph(g, "main.c")}
-    assert facts["vla"]["incomparable"] == [HIDDEN_BOUND]
-    assert facts["reorder"]["incomparable"] == [REORDERED]
-    assert facts["override"]["incomparable"] == [REORDERED]
-    assert facts["ordered"]["incomparable"] == []
+    # semantic (clang's JSON): no bound written in a declarator, initializers in subobject order, overridden dropped
+    assert facts["vla"]["calls"] == [] and facts["vla"]["syntactic_calls"] == ["dim"]
+    assert facts["reorder"]["calls"] == ["g", "f"] and facts["reorder"]["syntactic_calls"] == ["f", "g"]
+    assert facts["override"]["calls"] == ["g"] and facts["override"]["syntactic_calls"] == ["f", "g"]
+    assert facts["ordered"]["calls"] == facts["ordered"]["syntactic_calls"] == ["f", "g", "f", "g"]
+    assert all(not f["problems"] for f in facts.values())
     lists = {g.nodes[n]["text"]: g.nodes[n].get("reordered", False) for n in find(g, M.INIT, type="list")}
     assert lists["{ .b = f(1), .a = g(2) }"] is True and lists["{ .a = f(1), .c = g(2) }"] is False
-    # compare() does not count an incomparable function as a match: it is reported separately
-    expected = [{"name": n, "calls": [], "counts": dict.fromkeys(["if", "switch", "case", "default", "for",
-                                                                    "while", "do"], 0)} for n in facts]
-    skipped = []
-    mismatches = compare(expected, list(facts.values()), skipped)
-    assert sorted(name for name, _ in skipped) == ["override", "reorder", "vla"]
-    assert mismatches == [("ordered", "calls", [], ["f", "g", "f", "g"])]
+    overridden = [(g.nodes[n]["kind"], g.nodes[n]["line"]) for n, d in g.nodes(data=True) if d.get("overridden")]
+    assert overridden == [(M.INIT, 5)]                    # the item `.a = f(1)` of override()
+    # every function is compared (there is no "not comparable"); with libclang's syntactic reading too
+    counts = dict.fromkeys(["if", "switch", "case", "default", "for", "while", "do"], 0)
+    expected = [{"name": n, "calls": f["calls"], "counts": counts} for n, f in facts.items()]
+    syntactic = [{"name": n, "calls": f["syntactic_calls"], "counts": counts} for n, f in facts.items()]
+    assert compare(expected, list(facts.values()), syntactic) == []
+    expected[0] = dict(expected[0], calls=["dim"])
+    assert compare(expected, list(facts.values()), syntactic) == [("vla", "calls", ["dim"], [])]
 
 
 # -- 4. unresolved types and values that are not solved -----------------------------
@@ -122,9 +128,9 @@ def test_unresolved_types_and_unsolved_values(tmp_path):
     assert unresolved_of("Missing") == M.REASON_INCOMPLETE_USED       # m->field needs the definition
     typeof = [v for v, d in out(g, var(g, "t"), M.TYPE_LAYER)]
     assert [(g.nodes[v]["kind"], g.nodes[v]["reason"]) for v in typeof] == [(M.UNRESOLVED, M.REASON_TYPEOF)]
-    # values are given only when solved: no guessing
-    assert "value" not in g.nodes[var(g, "A")] and "value" not in g.nodes[var(g, "B")]
-    assert g.nodes[var(g, "w", role="field")]["bit_width"] is None
+    # values are given only when solved (sizeof with the target layout is); an unknown type gives none
+    assert (g.nodes[var(g, "A")]["value"], g.nodes[var(g, "B")]["value"]) == (4, 5)
+    assert g.nodes[var(g, "w", role="field")]["bit_width"] == 4
     assert g.nodes[var(g, "k", role="field")]["bit_width"] == 3
     assert g.nodes[one(g, M.NUM, raw="0x10")]["value"] == 16
     assert validate_graph(g) == []
@@ -368,7 +374,7 @@ def test_single_designator_is_comparable_and_conditional_folds(tmp_path):
     assert not any(d.get("reordered") for _, d in g.nodes(data=True))
     assert (g.nodes[var(g, "E")]["value"], g.nodes[var(g, "F")]["value"]) == (5, 7)
     facts, = facts_from_graph(g, "main.c")
-    assert facts["calls"] == ["g"] and facts["incomparable"] == []
+    assert facts["calls"] == ["g"] and facts["problems"] == []
 
 
 def test_excess_initializers_are_marked(tmp_path):
@@ -380,8 +386,8 @@ def test_excess_initializers_are_marked(tmp_path):
         """)
     excess = [g.nodes[n]["text"] for n, d in g.nodes(data=True) if d.get("excess")]
     assert excess == ["h()"]                                     # i15 fills 4 slots by brace elision
-    facts = {f["name"]: f["incomparable"] for f in facts_from_graph(g, "main.c")}
-    assert facts == {"i13": [EXCESS], "i15": []}
+    facts = {f["name"]: (f["calls"], f["syntactic_calls"]) for f in facts_from_graph(g, "main.c")}
+    assert facts == {"i13": (["f", "g"], ["f", "g", "h"]), "i15": (["f", "g", "h"], ["f", "g", "h"])}
 
 
 def test_static_typedef_name_declares_nothing_in_gnu_mode(tmp_path):
@@ -413,8 +419,10 @@ def test_excess_initializers_follow_c17_6_7_9(tmp_path):
         """)
     facts = {f["name"]: f for f in facts_from_graph(g, "main.c")}
     for name in ("excess", "elided", "strings", "unions"):
-        assert facts[name]["incomparable"] == [EXCESS] and facts[name]["kept_calls"] == [], name
-    assert facts["fits"]["incomparable"] == [] and facts["fits"]["calls"] == ["f", "f", "f"]
+        assert facts[name]["calls"] == [] and "f" in facts[name]["syntactic_calls"], name
+    assert facts["fits"]["calls"] == facts["fits"]["syntactic_calls"] == ["f", "f", "f"]
+    a = var(g, "a", role="local")
+    assert g.nodes[a]["array_lengths"] == [2]            # int a[] = { f(), f() }: completed from the initializer
     assert validate_graph(g) == []
 
 

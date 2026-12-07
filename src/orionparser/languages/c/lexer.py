@@ -23,7 +23,7 @@ class LexicalRules:
         **{word: word.upper() for word in "if else while for return break continue do switch case default goto _Generic static sizeof _Alignof _Alignas _Atomic struct union enum _Static_assert".split()},
     }
     tokens = tuple(sorted(set(keywords.values()) | {
-        "BUILTIN_VA_ARG", "BUILTIN_OFFSETOF", "BUILTIN_TYPES_COMPATIBLE", "GNU_BLOCK_OPEN", "GNU_TYPEOF", "NAME", "DECL_NAME", "MEMBER_NAME", "LABEL_NAME", "TAG_NAME", "ENUM_NAME", "TYPEDEF_NAME", "BLOCK_OPEN", "FUNCTION_OPEN", "PARAM_OPEN", "NUMBER", "CHARACTER", "STRING", "INC", "DEC", "ARROW", "SHIFT", "COMPARE",
+        "BUILTIN_VA_ARG", "BUILTIN_OFFSETOF", "BUILTIN_TYPES_COMPATIBLE", "GNU_BLOCK_OPEN", "GNU_EXTENSION", "GNU_TYPEOF", "NAME", "DECL_NAME", "MEMBER_NAME", "LABEL_NAME", "TAG_NAME", "ENUM_NAME", "TYPEDEF_NAME", "BLOCK_OPEN", "FUNCTION_OPEN", "PARAM_OPEN", "NUMBER", "CHARACTER", "STRING", "INC", "DEC", "ARROW", "SHIFT", "COMPARE",
         "EQUAL", "AND", "OR", "ASSIGN_OP", "ELLIPSIS",
     }))
     literals = "{}[]();,:?~!%^&*+-=/<>|."
@@ -83,7 +83,16 @@ class LexicalRules:
         return self.check_literal(token)
 
     def t_NAME(self, token):
-        r"(?:[A-Za-z_]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|[^\x00-\x7f])(?:[A-Za-z_0-9]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|[^\x00-\x7f])*"
+        r"(?:[A-Za-z_$]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|[^\x00-\x7f])(?:[A-Za-z_0-9$]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|[^\x00-\x7f])*"
+        # ``$`` in an identifier is the GNU extension -fdollars-in-identifiers, on by default in GCC and
+        # Clang.  Clang 18 reports it only under -pedantic ("'$' in identifier"
+        # [-Wdollar-in-identifier-extension], an error with -pedantic-errors) and never inside a
+        # system header: the strict C17 parse rejects it; GNU mode and system headers accept it.
+        # The UCN ``\u0024`` stays outside identifiers in every mode, as in Clang 18 ("character '$'
+        # cannot be specified by a universal character name"); it is not in Annex D.
+        dollar_ok = getattr(self, "gnu_extensions", False) or self.in_system_header
+        if "$" in token.value and not dollar_ok:
+            raise self.error(token.lexpos + token.value.index("$"), "'$' in identifier (GNU extension) outside GNU mode")
         if "\\" in token.value or not token.value.isascii():
             chars = []
             pos = 0

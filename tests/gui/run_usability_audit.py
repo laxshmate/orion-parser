@@ -1,6 +1,7 @@
 """Usability audit — launch GUI, interact with every feature, report issues."""
 
 import os
+import tempfile
 import sys
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -15,7 +16,7 @@ app = QApplication([])
 
 from orionparser.gui.main_window import MainWindow
 
-SCREENSHOT_DIR = Path(__file__).parent / "screenshots" / "usability"
+SCREENSHOT_DIR = Path(os.environ.get("ORION_GUI_SCREENSHOTS") or Path(tempfile.gettempdir()) / "orion-gui-screenshots") / "usability"
 SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
 
 issues: list[str] = []

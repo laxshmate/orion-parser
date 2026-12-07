@@ -123,7 +123,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             symbols.append(rule.name)
 
     def unexpected(self, offset):
-        match = re.match(r"[A-Za-z_]\w*|\S", self.source[offset:offset + 200])
+        match = re.match(r"[A-Za-z_$][\w$]*|\S", self.source[offset:offset + 200])
         raise self.error(offset, f"unexpected {match[0] if match else 'end of file'!r}")
 
     def require_gnu(self, offset, what):
@@ -268,6 +268,43 @@ class CGrammar(DeclarationRules, LexicalRules):
             p[0] = {"type": "UnaryExpression", "operator": p[1], "operand": p[len(p)-2] if len(p) == 5 else p[2],
                     "prefix": True}
 
+    def p_gnu_extension(self, p):
+        "unary : GNU_EXTENSION cast"
+        self.require_gnu(p.lexpos(1), "__extension__")
+        p[0] = {"type": "UnaryExpression", "operator": "__extension__", "operand": p[2], "prefix": True}
+
+    _DECLARATION_START = frozenset({"TYPE", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC", "STRUCT", "UNION",
+                                    "ENUM", "_ALIGNAS", "_ATOMIC", "_STATIC_ASSERT", "GNU_TYPEOF"})
+
+    def gnu_extension_run(self, token, tokens, parser):
+        """A run of ``__extension__`` (GNU mode only; the header adapter drops them in strict C17).
+
+        As in Clang: where an expression cannot start (file scope, a member list, a parameter list) the
+        markers are dropped; at the start of a block item they are dropped before a declaration, and
+        otherwise the first one is the unary operator ``__extension__`` (Clang consumes the rest of the
+        run, ParseExpressionWithLeadingExtension); inside an expression every one is an operator.
+        Returns the next token to process and the (possibly extended) token stream."""
+        import itertools
+        run = [token]
+        following = next(tokens, None)
+        while following is not None and following.type == "GNU_EXTENSION":
+            run.append(following)
+            following = next(tokens, None)
+        keep = []
+        if self.stack_prefix(parser, "GNU_EXTENSION") is not None:
+            if self.stack_prefix(parser, "STORAGE") is not None:      # the start of a block item
+                declaration = following is not None and (
+                    following.type in self._DECLARATION_START
+                    or (following.type == "NAME" and self.is_typedef(following.value, parser.symstack)))
+                keep = [] if declaration else run[:1]
+            else:
+                keep = run
+        for item in keep:
+            item.decided = True
+        rest = keep + ([following] if following is not None else [])
+        tokens = itertools.chain(rest, tokens)
+        return next(tokens, None), tokens
+
     def p_compound_literal(self, p):
         """postfix : '(' type_name ')' '{' initializers '}'
                    | '(' type_name ')' '{' initializers ',' '}'"""
@@ -411,6 +448,11 @@ class CGrammar(DeclarationRules, LexicalRules):
         previous = None
         token = next(tokens, None)
         while token is not None:
+            if token.type == "GNU_EXTENSION" and not getattr(token, "decided", False):
+                token, tokens = self.gnu_extension_run(token, tokens, parser)
+                if token is None:
+                    break
+                continue
             if (token.type == ";" and getattr(self, "gnu_extensions", False)
                     and self.stack_prefix(parser, ";") is None
                     and (self.stack_prefix(parser, "TYPE") or 99) <= 2):

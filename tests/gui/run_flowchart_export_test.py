@@ -1,6 +1,7 @@
 """Test flowchart export from GUI — every format."""
 
 import os
+import tempfile
 import sys
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -17,7 +18,7 @@ from orionparser.gui.main_window import MainWindow
 from orionparser.registry import get_pipeline
 from orionparser.core.encoding import read_file
 
-SS = Path(__file__).parent / "screenshots" / "flowchart_export"
+SS = Path(os.environ.get("ORION_GUI_SCREENSHOTS") or Path(tempfile.gettempdir()) / "orion-gui-screenshots") / "flowchart_export"
 SS.mkdir(parents=True, exist_ok=True)
 
 issues: list[str] = []

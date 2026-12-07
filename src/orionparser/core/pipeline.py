@@ -18,6 +18,10 @@ class ParseResult:
     errors: list[str] = field(default_factory=list)
     tokens: list[dict[str, Any]] = field(default_factory=list)
     stats: dict[str, Any] = field(default_factory=dict)
+    # Python: the exception CPython's compile() raises for the file ({"type", "msg", "lineno", "offset",
+    # "end_lineno", "end_offset"}) or None, and the warnings it emits [(category, message, lineno)]
+    syntax_error: dict[str, Any] | None = None
+    warnings: list[Any] = field(default_factory=list)
 
 
 class BasePipeline(ABC):

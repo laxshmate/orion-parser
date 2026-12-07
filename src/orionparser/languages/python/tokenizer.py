@@ -165,6 +165,8 @@ class _Lexer:
             if at_line_start and not parens and not continued:
                 at_line_start = False
                 col = alt = 0
+                cont_col = 0               # CPython: the first backslash continuation fixes the indentation
+                line_begin = i             # the INDENT token starts on the line its text is on
                 j = i
                 while j < n:
                     c = text[j]
@@ -176,9 +178,20 @@ class _Lexer:
                         alt += 1
                     elif c == "\x0c":
                         col = alt = 0
+                    elif c == "\\" and j + 1 < n and text[j + 1] == "\n":
+                        # indentation cannot be split over lines with backslashes (lexer.c): the column at the
+                        # first one counts, and the scan goes on on the next line
+                        cont_col = cont_col or col
+                        j += 2
+                        line_begin = j
+                        if j >= n:
+                            self.error("unexpected EOF while parsing", j - 1)
+                        continue
                     else:
                         break
                     j += 1
+                if cont_col:
+                    col = alt = cont_col
                 if j >= n:
                     i = j
                     break
@@ -203,7 +216,7 @@ class _Lexer:
                         self.error("too many levels of indentation", i)
                     indents.append(col)
                     altindents.append(alt)
-                    self.emit("INDENT", i, j)
+                    self.emit("INDENT", line_begin, j)
                 elif col < indents[-1]:
                     while col < indents[-1]:
                         indents.pop()
@@ -407,6 +420,14 @@ class _Lexer:
                 fstrings.pop()
                 return j + len(quote)
             if c == "\n" and len(quote) == 1:
+                if mode[0] == "spec" and not mode[2]:
+                    # a newline ends a format spec (lexer.c) — not after a nested field, which ends the spec
+                    # state there: back to the replacement field's expression
+                    if j > start:
+                        self.emit("FSTRING_MIDDLE", start, j)
+                    mode[0] = "expr"
+                    del mode[2:]
+                    return j
                 self.error("unterminated f-string literal", start)
                 if j > start:
                     self.emit("FSTRING_MIDDLE", start, j)

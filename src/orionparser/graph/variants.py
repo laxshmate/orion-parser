@@ -646,6 +646,7 @@ def select_config(graph, defines, undefines=None, layers=None):
     out.graph["warnings"] = [w for w in graph.graph.get("warnings", ()) if "は構成ごとに解析する" not in w["message"]]
     out.graph["files"] = list(unit.files)
     out.graph["selected_config"] = {"defines": list(defines), "from": "all-branch graph"}
+    out.graph.pop("variants_reason", None)
     for node in sorted(kept, key=lambda n: graph.nodes[n]["_order"]):
         data = node_attrs[node]
         if data["kind"] == M.FILE and data.get("inactive_regions") is not None and data["file"] in unit.files:
@@ -848,3 +849,45 @@ def _renumber(graph, kept):
             used.add(candidate)
             renamed[node] = candidate
     return renamed
+
+
+# -- the one entry point ---------------------------------------------------------------------------------------------
+def graph_for_config(full, defines, undefines=None, layers=None):
+    """The graph of the configuration ``defines`` (the complete -D list) — never NotExtractable.
+
+    Taken from the all-branch graph ``full`` when ``select_config`` can do it; otherwise the file is
+    preprocessed again with those definitions and analyzed as usual.  Either way the result is the graph
+    ``build_c_graph`` makes for that configuration (the same IDs, attributes and edges);
+    ``g.graph["variants_source"]`` says which way it was made ("select_config" / "repreprocessed", with
+    ``variants_reason`` for the second).  A configuration that cannot be preprocessed or parsed at all raises
+    the analyzer's ValueError, as an ordinary analysis of it does.
+    """
+    try:
+        graph = select_config(full, defines, undefines=undefines, layers=layers)
+        graph.graph["variants_source"] = "select_config"
+        return graph
+    except NotExtractable as refused:
+        reason = refused.reasons[0] if refused.reasons else str(refused)
+    graph = _analyze_again(full, defines, undefines)
+    if layers is not None:
+        wanted = set(layers)
+        graph.remove_edges_from([(u, v, k) for u, v, k, d in graph.edges(keys=True, data=True)
+                                 if d["layer"] not in wanted])
+    graph.graph["variants_source"] = "repreprocessed"
+    graph.graph["variants_reason"] = reason
+    graph.graph["selected_config"] = {"defines": list(defines), "from": "preprocessed again"}
+    return graph
+
+
+def _analyze_again(full, defines, undefines=None):
+    from orionparser.languages.c.source_map import analyze_c_unit
+    from .c_builder import build_c_graph
+    settings = dict(full.graph["variants"]["settings"])
+    root = settings.pop("root")
+    include_dirs = settings.pop("include_dirs", ())
+    settings.pop("defines", None)
+    if undefines is not None:
+        settings["undefines"] = list(undefines)
+    unit = analyze_c_unit(full.graph["source"], include_dirs=include_dirs, defines=list(defines), root=root,
+                          **settings)
+    return build_c_graph(unit, root=root)

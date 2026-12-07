@@ -22,6 +22,7 @@ import re
 import networkx as nx
 
 from . import model as M
+from .c_constant import Evaluator, _string_length
 
 _STORAGE = {"typedef", "extern", "static", "auto", "register", "_Thread_local"}
 _FUNCSPEC = {"inline", "_Noreturn"}
@@ -108,10 +109,20 @@ class CGraphBuilder:
         self.typedef_dims = {}        # typedef Type -> lengths of its leading array derivations
         self.func_flags = {}          # Func -> [(inline, extern)] of its file-scope declarations
         self.list_node_of = {}        # id(InitializerList ast) -> its Init(list) node
+        self.block_decls = {}         # Func -> [(place, parameter places)] of block-scope declarations
         self.designated_value = {}    # designated item node -> its value node
         self.init_depth = 0
         self.list_items = {}          # Init(list) -> its item nodes in order
         self.implicit_calls = []      # (Call, Use, name, callee ast): resolved at the end of the unit
+        self.completed = None         # length of the array of unknown size the last initializer completed
+        self.enum_members = defaultdict(list)   # enum Type -> its enumerator Vars
+        self.bitfield_vars = set()    # field Vars declared with a bit width
+        self.layout_items = defaultdict(list)   # struct / union Type -> its field Vars in order (unnamed bit-fields too)
+        self.field_aligns = {}        # field Var -> its _Alignas value
+        # integer constant expressions with the target's type layout (sizeof, _Alignof, offsetof)
+        tool = getattr(self.recorded, "tool", None) if self.recorded is not None else None
+        profile = getattr(tool, "profile", None)
+        self.evaluator = Evaluator(self, getattr(profile, "type_layout", None))
 
     # -- locations ------------------------------------------------------------
     @staticmethod
@@ -603,6 +614,7 @@ class CGraphBuilder:
         self.type_edge(node, ct)
         self.unresolved_type_edge(node, ct)
         _, chain = self.chain(type_name["declarator"])
+        self.attach_typeof(node, type_name["specifiers"], start=start - 10)
         self.bounds(node, chain, start=start)
         return ct
 
@@ -694,10 +706,17 @@ class CGraphBuilder:
             if not member["members"]:
                 for nested in info["created"]:
                     if self.nodes[nested]["anonymous"] and self.nodes[nested]["category"] in _STRUCTS:
-                        self.fields[node].append((None, self.field_holder(node, nested, member, label)))
+                        holder = self.field_holder(node, nested, member, label)
+                        self.fields[node].append((None, holder))
+                        self.layout_items[node].append(holder)
+                        self.ast(node, holder, "member", index)      # Clang's unnamed FieldDecl
+                        index += 1
                 continue
+            first_field = True
             for field in member["members"]:
                 if field["declarator"] is None:
+                    if field.get("width") is not None:
+                        index = self.unnamed_bitfield(node, field, member, info, label, index)
                     continue
                 name, chain = self.chain(field["declarator"])
                 ct = (info["base"][0], self.derivs(chain) + info["base"][1])
@@ -715,19 +734,59 @@ class CGraphBuilder:
                 self.edge(node, var, M.TYPE_LAYER, relation=M.MEMBER)
                 self.type_edge(var, ct)
                 self.fields[node].append((name, var))
+                self.layout_items[node].append(var)
+                if first_field:
+                    self.attach_typeof(var, member["specifiers"])
+                    first_field = False
                 saved = self.owner
                 if self.fn is None:
                     self.owner = (self.nodes[var]["file"], f"{label}.{name}")
                 self.var_dims[var] = self.array_dims(chain)
+                self.nodes[var]["array_lengths"] = self.var_dims[var]
                 self.bounds(var, chain)
                 if width is not None:
+                    self.bitfield_vars.add(var)
                     self.ast(var, self.expr(width), "width", 90)
+                explicit = [self.alignment_value(a) for a in info["align"]]
+                if explicit:
+                    self.field_aligns[var] = max((a for a in explicit if a), default=0) or None
                 self.alignments(var, info["align"])
                 self.owner = saved
         for member in spec["members"]:
             if member["type"] == "StaticAssertion":
                 self.ast(node, self.static_assert(member), "member", index)
                 index += 1
+
+    def unnamed_bitfield(self, node, field, member, info, label, index):
+        """``int : 3;`` — no member to initialize or name, but a place in the layout (and Clang's FieldDecl):
+        Var(role field, name "", unnamed=True), placed where Clang places it (the start of the member
+        declaration)."""
+        width = field["width"]
+        loc = self.loc(member)
+        ct = (info["base"][0], info["base"][1])
+        idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.:{index}")
+        var = self.add(M.VAR, None, idspec, loc=self.where(loc), name="", type=info["words"], role="field",
+                       storage="", qualifiers=info["quals"], pointer_depth=0, array_dims=[],
+                       bit_width=self.constant(width), scope=label, unnamed=True)
+        self.ctype[var] = ct
+        self.ast(node, var, "member", index)
+        self.edge(node, var, M.TYPE_LAYER, relation=M.MEMBER)
+        self.bitfield_vars.add(var)
+        self.layout_items[node].append(var)
+        saved = self.owner
+        if self.fn is None:
+            self.owner = (self.nodes[var]["file"], f"{label}.:")
+        self.ast(var, self.expr(width), "width", 90)
+        self.owner = saved
+        return index + 1
+
+    def alignment_value(self, operand):
+        """The value of ``_Alignas(type)`` / ``_Alignas(constant)``, or None."""
+        if operand.get("type") == "TypeName":
+            found = self.evaluator.size_align(self.type_name(operand),
+                                              self.array_dims(self.chain(operand["declarator"])[1]))
+            return None if found is None else found[1]
+        return self.constant(operand)
 
     def field_holder(self, owner, nested, member, label):
         """An anonymous struct/union member: a nameless field Var typed by the nested Type."""
@@ -753,6 +812,7 @@ class CGraphBuilder:
                            scope=self.fn.name if self.fn is not None else "file")
             if value is not None:
                 self.nodes[var]["value"] = value
+            self.enum_members[node].append(var)
             self.ctype[var] = ("int", ())
             self.ast(node, var, "member", index)
             self.edge(node, var, M.TYPE_LAYER, relation=M.MEMBER)
@@ -766,43 +826,8 @@ class CGraphBuilder:
             value = value + 1 if isinstance(value, int) else None
 
     def constant(self, node):
-        """Integer value of a constant expression made of literals and enumerators, else None."""
-        kind = node["type"]
-        if kind == "NumericLiteral":
-            value = _number(node["raw"])
-            return value if isinstance(value, int) else None
-        if kind == "CharacterLiteral":
-            return _character(node["raw"])
-        if kind == "Identifier":
-            found = self.lookup(node["name"])
-            return self.nodes[found].get("value") if found is not None and self.nodes[found].get(
-                "role") == "enumerator" else None
-        if kind == "UnaryExpression" and node["operator"] in ("-", "+", "~", "!"):
-            inner = self.constant(node["operand"])
-            if inner is None:
-                return None
-            return {"-": -inner, "+": inner, "~": ~inner, "!": int(not inner)}[node["operator"]]
-        if kind == "ConditionalExpression":
-            test = self.constant(node["test"])
-            if test is None:
-                return None
-            if node["consequent"] is None:          # GNU `a ?: b`
-                return test if test else self.constant(node["alternate"])
-            return self.constant(node["consequent"] if test else node["alternate"])
-        if kind == "BinaryExpression":
-            left, right = self.constant(node["left"]), self.constant(node["right"])
-            if left is None or right is None:
-                return None
-            op = node["operator"]
-            try:
-                return {"+": lambda: left + right, "-": lambda: left - right, "*": lambda: left * right,
-                        "<<": lambda: left << right, ">>": lambda: left >> right, "|": lambda: left | right,
-                        "&": lambda: left & right, "^": lambda: left ^ right,
-                        "/": lambda: int(left / right), "%": lambda: left - int(left / right) * right,
-                        }.get(op, lambda: None)()
-            except (ZeroDivisionError, ValueError, OverflowError):
-                return None
-        return None
+        """Integer value of an integer constant expression (C17 6.6, graph/c_constant.py), else None."""
+        return self.evaluator.value(node)
 
     def dims(self, chain):
         return [self.raw(d["size"]) if d.get("size") is not None else "" for d in chain
@@ -819,16 +844,32 @@ class CGraphBuilder:
                 if isinstance(spec, dict) and spec["type"] in ("StructSpecifier", "UnionSpecifier") \
                         and spec["members"] is None and spec["tag"]:
                     out.append(self.tags[-1][spec["tag"]])
-        for item in decl["declarators"]:
+        for position, item in enumerate(decl["declarators"]):
             name, chain = self.chain(item["declarator"])
             derivs = self.derivs(chain)
             if "typedef" in info["storage"]:
                 out.append(self.typedef(name, info, chain, item))
             elif derivs[:1] == (FUN,):
                 out.append(self.declare_func(name, info, chain, decl, item))
+                continue
             else:
                 out.append(self.declare_var(name, info, chain, item))
+            if position == 0:
+                self.attach_typeof(out[-1], decl["specifiers"])
         return out
+
+    def attach_typeof(self, node, specifiers, start=-60):
+        """The operand of ``__typeof__(expr)`` in a declaration's specifiers / a type name: an unevaluated expression
+        written in the type → ``ast(typeof)`` children of the first node declared (the declarators share it)."""
+        index = start
+        for spec in specifiers:
+            if isinstance(spec, dict) and spec.get("type") == "GNUTypeof" and spec["operand"].get("type") != "TypeName":
+                saved = self.owner
+                if self.fn is None and self.owner is None:
+                    self.owner = (self.nodes[node]["file"], self.nodes[node].get("name") or "typeof")
+                self.ast(node, self.expr(spec["operand"]), "typeof", index)
+                self.owner = saved
+                index += 1
 
     def typedef(self, name, info, chain, item):
         loc = self.where(self.declarator_loc(item, item["declarator"]))
@@ -838,6 +879,7 @@ class CGraphBuilder:
         base = info["base"]
         self.typedef_ct[node] = (base[0], self.derivs(chain) + base[1])
         self.typedef_dims[node] = self.array_dims(chain)
+        self.nodes[node]["array_lengths"] = self.typedef_dims[node]
         target, _ = self.type_target(base)
         if target is not None:
             self.edge(node, target, M.TYPE_LAYER, relation=M.ALIAS, pointer_depth=self.derivs(chain).count(PTR))
@@ -876,8 +918,51 @@ class CGraphBuilder:
                 data["inline"] = True
         if self.fn is None:          # file-scope declarations decide an inline definition (C17 6.7.4p7)
             self.func_flags.setdefault(node, []).append(("inline" in info["funcspecs"], "extern" in info["storage"]))
+        elif item is not None:
+            # a block-scope declaration: the Func is the one of its linkage; the place of this declaration
+            # (its name, as Clang's FunctionDecl loc) and of its parameters go on the decl edge (block())
+            params = []
+            for param in chain[0]["parameters"]:
+                if param["type"] != "Parameter" or (param["declarator"] is None
+                                                    and len(chain[0]["parameters"]) == 1 and self.is_void(param)):
+                    continue
+                params.append(self.place_dict(self.where(self.parameter_name_loc(param))))
+            place = self.place_dict(self.where(self.declarator_loc(item, item["declarator"])))
+            self.block_decls.setdefault(node, []).append((place, params))
         self.scopes[-1][name] = node
         return node
+
+    @staticmethod
+    def place_dict(loc):
+        """Line, column and macro origin of a location, as an edge attribute."""
+        out = {"line": loc[1], "col": loc[2]}
+        extra = getattr(loc, "extra", None) or {}
+        out.update({k: v for k, v in extra.items() if k in ("spelling_file", "spelling_line", "spelling_col",
+                                                            "from_arg", "macro_stack")})
+        return out
+
+    def is_void(self, param):
+        return [s for s in param["specifiers"] if isinstance(s, str)] == ["void"]
+
+    def parameter_name_loc(self, param):
+        """Where a parameter's name is, or would be in an abstract declarator (Clang's ParmVarDecl loc: the
+        token where the identifier would start — after the pointers, before ``[`` or ``(``)."""
+        declarator = param["declarator"]
+        name, _ = self.chain(declarator) if declarator is not None else (None, [])
+        if name is not None:
+            return self.declarator_loc(param, declarator)
+        inner, last = declarator, param
+        while inner is not None:
+            last, inner = inner, inner.get("declarator")
+        span = self.positions.get(id(last))
+        if span is None:
+            return None
+        if last is param or last["type"] == "PointerDeclarator":
+            at = span[1]
+            while at < len(self.source) and self.source[at].isspace():
+                at += 1
+            return self.loc_at(at, at + 1)
+        return self.loc_at(span[0], span[0] + 1)
 
     def declare_var(self, name, info, chain, item):
         base = info["base"]
@@ -919,6 +1004,7 @@ class CGraphBuilder:
                 self.linkage[name] = node
             self.scopes[-1][name] = node
             self.var_dims[node] = self.array_dims(chain)
+            self.nodes[node]["array_lengths"] = self.var_dims[node]
             if init is not None or info["align"] or \
                     any(d["type"] == "ArrayDeclarator" and d.get("size") is not None for d in chain):
                 saved = self.owner
@@ -937,6 +1023,7 @@ class CGraphBuilder:
         if init is not None:
             self.fn.var_init.add(node)
         self.var_dims[node] = self.array_dims(chain)
+        self.nodes[node]["array_lengths"] = self.var_dims[node]
         self.push_ctx()
         self.var_children(node, chain, init, ct, info["align"])
         self.pop_ctx(node)
@@ -945,7 +1032,17 @@ class CGraphBuilder:
     def var_children(self, node, chain, init, ct, aligns=()):
         index = self.bounds(node, chain)
         if init is not None:
+            self.completed = None
             self.ast(node, self.initializer(init, ct, [node], self.var_dims.get(node)), "init", index)
+            dims = self.var_dims.get(node)
+            if dims and dims[0] is None:
+                # C17 6.7.9p22: an array of unknown size gets its length from the initializer
+                length = self.completed if init["type"] == "InitializerList" else (
+                    _string_length(init["parts"]) if init["type"] == "StringLiteral" else None)
+                if length is not None:
+                    dims = [length] + list(dims[1:])
+                    self.var_dims[node] = dims
+                    self.nodes[node]["array_lengths"] = dims
         self.alignments(node, aligns)
 
     def alignments(self, node, aligns):
@@ -1203,6 +1300,11 @@ class CGraphBuilder:
                     self.ctype[node] = derived
             if child in self.flow:
                 self.flow[node] = self.flow[child]
+        elif op == "__extension__":     # GNU: the operand's value, unchanged (Clang's UnaryOperator)
+            if ct is not None:
+                self.ctype[node] = ct
+            if child in self.flow:
+                self.flow[node] = self.flow[child]
         elif ct is not None and op in ("++", "--", "+", "-", "~"):
             self.ctype[node] = ct
         return node
@@ -1211,7 +1313,8 @@ class CGraphBuilder:
         node = self.ope(e, "Cast", f"({self.type_text(e['target'])})")
         child = self.expr(e["operand"])
         self.ast(node, child, "operand", 0)
-        ct = self.type_name_of(node, e["target"], record=False)
+        # the array bounds of the type name come first, as written (and as libclang's TypeLoc walk)
+        ct = self.type_name_of(node, e["target"], start=-50, record=False)
         self.ctype[node] = ct
         if child in self.flow:
             self.flow[node] = self.flow[child]
@@ -1343,15 +1446,14 @@ class CGraphBuilder:
 
     def e_CompoundLiteral(self, e, access, partial):
         node = self.ope(e, "CompoundLiteral", f"({self.type_text(e['target'])})")
-        ct = self.type_name_of(node, e["target"], record=False)
+        ct = self.type_name_of(node, e["target"], start=-50, record=False)
         dims = self.array_dims(self.chain(e["target"]["declarator"])[1])
         self.init_depth += 1
         try:
-            self.ast(node, self.init_list(e, e["elements"], ct, [], dims), "init", 0)
+            self.ast(node, self.init_list(e, e["elements"], ct, [], dims, loc=self.brace_loc(e)), "init", 0)
         finally:
             self.init_depth -= 1
-        if self.init_depth == 0:
-            self.check_initializer(e, ct, dims)
+        self.check_initializer(e, ct, dims)     # its own object, also inside another initializer
         self.ctype[node] = ct
         return node
 
@@ -1385,18 +1487,30 @@ class CGraphBuilder:
         return node
 
     def designation(self, member):
-        """offsetof member designator → Init nodes (field / index) in order."""
+        """offsetof member designator → Init nodes (field / index) in order: the first field at its name, a later
+        field at its ".", an index at its "[" (Clang's OffsetOfNode ranges)."""
         kind = member["type"]
         if kind == "Identifier":
             return [self.add(M.INIT, member, self.num(), type="field", name=member["name"])]
         parts = self.designation(member["base"])
+        base = self.positions.get(id(member["base"]))
+        span = self.positions.get(id(member))
+        punct = self.token_after(base[1], "." if kind == "MemberExpression" else "[") if base else None
+        loc = self.loc_at(punct, span[1]) if punct is not None and span is not None else None
         if kind == "MemberExpression":
-            parts.append(self.add(M.INIT, member, self.num(), type="field", name=member["member"]))
+            parts.append(self.add(M.INIT, member, self.num(), loc=loc, type="field", name=member["member"]))
         else:
-            index = self.add(M.INIT, member, self.num(), type="index", name="")
+            index = self.add(M.INIT, member, self.num(), loc=loc, type="index", name="")
             self.ast(index, self.expr(member["index"]), "index", 0)
             parts.append(index)
         return parts
+
+    def token_after(self, offset, wanted):
+        """The offset of ``wanted`` as the next character after ``offset`` (whitespace skipped), or None."""
+        at = offset
+        while at < len(self.source) and self.source[at].isspace():
+            at += 1
+        return at if self.source.startswith(wanted, at) else None
 
     def e_GenericSelection(self, e, access, partial):
         node = self.ope(e, "Generic", "_Generic")
@@ -1449,8 +1563,23 @@ class CGraphBuilder:
                 self.assigns.append((slot, values))
         return node
 
-    def init_list(self, src, elements, ct, slots, dims=None):
-        node = self.add(M.INIT, src, self.num(), type="list", name="")
+    def brace_loc(self, e):
+        """The ``{`` … ``}`` of a compound literal ``(T){…}`` (Clang's InitListExpr begins at the brace)."""
+        span = self.positions.get(id(e))
+        target = self.positions.get(id(e["target"]))
+        if span is None or target is None:
+            return None
+        at = target[1]
+        for wanted in ")", "{":
+            while at < span[1] and self.source[at].isspace():
+                at += 1
+            if at >= span[1] or self.source[at] != wanted:
+                return None
+            at += 1
+        return self.loc_at(at - 1, span[1])
+
+    def init_list(self, src, elements, ct, slots, dims=None, loc=None):
+        node = self.add(M.INIT, src, self.num(), loc=loc, type="list", name="")
         dims = list(dims or [])
         resolved = self.resolve(ct)
         struct = self.struct_of(resolved)
@@ -1563,13 +1692,58 @@ class CGraphBuilder:
         return element is not None and not element[1] and isinstance(element[0], str) and "char" in element[0]
 
     def check_initializer(self, ast, ct, dims):
-        """Mark the initializers Clang drops (``excess=True``); ``length_unknown`` if a type is not known."""
+        """The semantic form Clang builds of a brace-enclosed initializer (C17 6.7.9), from the syntactic one.
+
+        Every item is placed in the subobject it initializes — a path of member / element indices, brace
+        elision and designators followed.  ``excess=True`` marks an item that initializes nothing,
+        ``overridden=True`` one whose subobject a later item initializes again (both are dropped from the
+        semantic form); every kept value gets ``semantic_index``, its position(s) in the semantic order
+        (subobject order; a GNU range ``[a ... b] = v`` places one value at several indices), and the list
+        ``semantic_count``.  ``length_unknown`` if a type is not known (then none of this is set)."""
         node = self.list_node_of.get(id(ast))
+        self.placements = []
+        shape = self.shape(ct, list(dims or []))
         try:
-            self.walk_list(ast, self.shape(ct, list(dims or [])))
+            self.walk_list(ast, shape, ())
         except _UnknownShape:
             if node is not None:
                 self.nodes[node]["length_unknown"] = True
+            self.placements = None
+            return
+        alive = {}                      # index path -> item, of the placements not overridden (yet)
+        designated = any(kind == "designated" for kind, _, _ in self.placements)
+        for kind, path, item in self.placements:
+            if kind == "designated":
+                continue
+            indices = tuple(index for index, _ in path)
+            alive.pop(indices, None)
+            if designated and (kind != "value" or any(union for _, union in path)):
+                unions = [depth for depth, (_, union) in enumerate(path) if union]
+                for other in [p for p in alive
+                              if p[:len(indices)] == indices
+                              or any(p[:d] == indices[:d] and len(p) > d and p[d] != indices[d] for d in unions)]:
+                    del alive[other]
+            if kind != "reset":
+                alive[indices] = item
+        kept = set()
+        for position, indices in enumerate(sorted(alive)):
+            item = alive[indices]
+            self.nodes[self.value_node(item)].setdefault("semantic_index", []).append(position)
+            kept.add(item)
+        for kind, _, item in self.placements:
+            if kind in ("value", "whole") and item not in kept and not self.nodes[item].get("excess"):
+                self.nodes[item]["overridden"] = True
+        if node is not None:
+            self.nodes[node]["semantic_count"] = len(alive)
+        # the length an array of unknown size gets (C17 6.7.9p22): one past the largest index initialized
+        if shape is not None and shape[0] == "array":
+            elements = ast["elements"]
+            if self.is_char_array(shape) and elements and elements[0]["type"] == "StringLiteral":
+                self.completed = _string_length(elements[0]["parts"])
+            else:
+                indices = [path[0][0] for kind, path, _ in self.placements if kind != "designated" and path]
+                self.completed = max(indices) + 1 if indices else 0
+        self.placements = None
 
     def member(self, frame):
         shape, index = frame
@@ -1602,53 +1776,65 @@ class CGraphBuilder:
             stack.pop()
             self.consumed(stack)
 
-    def walk_list(self, ast, shape):
-        """One brace-enclosed list initializing an object of ``shape``."""
+    def walk_list(self, ast, shape, base):
+        """One brace-enclosed list initializing an object of ``shape`` at the path ``base``."""
         node = self.list_node_of.get(id(ast))
         items = self.list_items.get(node, [])
         elements = ast["elements"]
         if shape is None:
             raise _UnknownShape()
+        self.placements.append(("reset", base, node))
         if shape[0] == "scalar" or (self.is_char_array(shape) and elements
                                     and elements[0]["type"] == "StringLiteral"):
             # `int x = {f(), g()}` / `char s[4] = {"abc", …}`: the first one initializes, the rest is dropped
             for position, (element, item) in enumerate(zip(elements, items)):
                 if position == 0:
                     if element["type"] == "InitializerList":
-                        self.walk_list(element, shape)
+                        self.walk_list(element, shape, base)
+                    else:
+                        self.placements.append(("value" if shape[0] == "scalar" else "whole", base, item))
                 else:
                     self.nodes[item]["excess"] = True
             return
         stack = [[shape, 0]]
         for element, item in zip(elements, items):
             if element["type"] == "DesignatedInitializer":
-                designated = self.designate(shape, element["designators"])
-                if designated is None:
+                self.placements.append(("designated", base, item))
+                stacks = self.designate(shape, element["designators"])
+                if not stacks:
                     raise _UnknownShape()
-                stack = designated
-                self.place(stack, self.member(stack[-1]), element["value"], item)
+                for designated in stacks:        # a GNU range: one subobject per index, in order
+                    self.place(designated, self.member(designated[-1]), element["value"], item, base)
+                stack = stacks[-1]               # the next item follows the last subobject designated
                 continue
             if not self.advance(stack):
                 self.nodes[item]["excess"] = True
                 continue
-            self.place(stack, self.member(stack[-1]), element, item)
+            self.place(stack, self.member(stack[-1]), element, item, base)
 
-    def place(self, stack, target, element, item):
+    @staticmethod
+    def path_of(base, stack):
+        return base + tuple((frame[1], frame[0][0] == "union") for frame in stack)
+
+    def place(self, stack, target, element, item, base):
         """``element`` initializes the subobject ``target`` (the current member of ``stack[-1]``)."""
         if target is None:
             raise _UnknownShape()
         kind = element["type"]
+        path = self.path_of(base, stack)
         if kind == "InitializerList":
-            self.walk_list(element, target)
+            self.walk_list(element, target, path)
             self.consumed(stack)
             return
         if kind == "StringLiteral" and self.is_char_array(target):
+            self.placements.append(("whole", path, item))
             self.consumed(stack)
             return
         if target[0] != "scalar":
             whole = self.ctype.get(self.value_node(item))
             if whole is not None and self.same_aggregate(whole, target):
-                self.consumed(stack)                # an expression of the subaggregate's own type
+                self.placements.append(("whole", path, item))     # an expression of the subaggregate's type
+                self.consumed(stack)
                 return
             # brace elision: the expression initializes the first scalar inside, the rest follows
             while target[0] != "scalar" and not (kind == "StringLiteral" and self.is_char_array(target)):
@@ -1658,6 +1844,8 @@ class CGraphBuilder:
                 target = self.member(stack[-1])
                 if target is None:
                     raise _UnknownShape()
+            path = self.path_of(base, stack)
+        self.placements.append(("value" if target[0] == "scalar" else "whole", path, item))
         self.consumed(stack)
 
     def value_node(self, item):
@@ -1671,29 +1859,54 @@ class CGraphBuilder:
         return self.shape(resolved, []) == target
 
     def designate(self, shape, designators):
-        """The frame stack of a designation (``.a.b[2]``) from the list's object, or None if unknown."""
-        stack = []
-        current = shape
+        """The frame stacks of a designation (``.a.b[2]``) from the list's object — one per subobject (a GNU
+        range ``[a ... b]`` designates several) — or None if it cannot be followed."""
+        stacks = [([], shape)]
         for designator in designators:
-            if current is None:
-                return None
-            if designator["type"] == "FieldDesignator":
-                if current[0] not in _STRUCTS:
+            following = []
+            for stack, current in stacks:
+                if current is None:
                     return None
-                names = self.member_names(current)
-                if designator["name"] not in names:
-                    return None                    # through an anonymous member: not followed
-                index = names.index(designator["name"])
-            else:
-                if current[0] != "array" or designator.get("last") is not None:
+                if designator["type"] == "FieldDesignator":
+                    if current[0] not in _STRUCTS:
+                        return None
+                    found = self.member_path(current, designator["name"])
+                    if found is None:
+                        return None
+                    frames, current = [list(f) for f in stack], current
+                    for index in found:         # through anonymous members down to the named one
+                        frames.append([current, index])
+                        current = self.member(frames[-1])
+                    following.append((frames, current))
+                    continue
+                if current[0] != "array":
                     return None
-                index = self.constant(designator["index"])
-                if not isinstance(index, int):
+                first = self.constant(designator["index"])
+                last = self.constant(designator["last"]) if designator.get("last") is not None else first
+                if not isinstance(first, int) or not isinstance(last, int) or last < first:
                     return None
-            stack.append([current, index])
-            current = self.member(stack[-1]) if (current[0] != "array" or
-                                                 index < self.frame_length(current)) else None
-        return stack
+                for index in range(first, last + 1):
+                    frames = [list(f) for f in stack] + [[current, index]]
+                    following.append((frames, self.member(frames[-1]) if index < self.frame_length(current)
+                                      else None))
+            stacks = following
+        return [stack for stack, _ in stacks]
+
+    def member_path(self, shape, name, depth=0):
+        """Member indices from a struct / union shape to the member ``name`` (through anonymous members)."""
+        names = self.member_names(shape)
+        if name in names:
+            return [names.index(name)]
+        if depth > 20:
+            return None
+        for index, member in enumerate(names):
+            if member is None:
+                inner = self.member([shape, index])
+                if inner is not None and inner[0] in _STRUCTS:
+                    rest = self.member_path(inner, name, depth + 1)
+                    if rest is not None:
+                        return [index] + rest
+        return None
 
     @staticmethod
     def member_names(shape):
@@ -1709,6 +1922,11 @@ class CGraphBuilder:
         for item in compound["items"]:
             for child, role in self.statement(item):
                 self.ast(node, child, role, index)
+                pending = self.block_decls.get(child) if role == "decl" else None
+                if pending:
+                    place, params = pending.pop(0)
+                    self.edges[-1][2]["decl_place"] = place
+                    self.edges[-1][2]["param_places"] = params
                 index += 1
         self.pop()
         self.depth = saved
@@ -1730,6 +1948,7 @@ class CGraphBuilder:
         if self.owner is None:
             self.owner = (self.placed(s)[0], "_Static_assert")
         node = self.ope(s, "StaticAssert", "_Static_assert")
+        self.nodes[node]["value"] = self.constant(s["test"])
         self.ast(node, self.expr(s["test"]), "cond", 0)
         self.ast(node, self.expr(s["message"]), "message", 1)
         self.owner = saved
@@ -1769,9 +1988,11 @@ class CGraphBuilder:
             if s["test"] is not None:
                 fn.complexity += 1
                 self.cond(node, s["test"], "value", 0)
+                self.nodes[node]["value"] = self.constant(s["test"])
             if s.get("last") is not None:     # GNU `case a ... b:` is one case (one CaseStmt in Clang)
                 self.cond(node, s["last"], "value", 0)
                 self.nodes[node]["range"] = True
+                self.nodes[node]["last_value"] = self.constant(s["last"])
             self.sub(node, s["body"], "body", 1)
         elif kind == "WhileStatement":
             node = self.add(M.LOOP, s, self.num(), type="while")

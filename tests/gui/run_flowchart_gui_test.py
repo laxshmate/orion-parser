@@ -1,9 +1,11 @@
 """Full GUI flowchart interaction test — launch, click, switch functions, verify."""
 
 import os
+import tempfile
 import sys
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+sys.stdout.reconfigure(encoding="utf-8")     # the messages hold "—" (cp932 consoles could not print a failure)
 
 from pathlib import Path
 
@@ -17,7 +19,7 @@ from orionparser.gui.widgets.graph_canvas import _FlowchartNodeItem
 from orionparser.registry import get_pipeline
 from orionparser.core.encoding import read_file
 
-SS = Path(__file__).parent / "screenshots" / "flowchart_gui"
+SS = Path(os.environ.get("ORION_GUI_SCREENSHOTS") or Path(tempfile.gettempdir()) / "orion-gui-screenshots") / "flowchart_gui"
 SS.mkdir(parents=True, exist_ok=True)
 
 issues: list[str] = []
@@ -62,7 +64,7 @@ source = (
     "    return output\n"
 )
 
-p = Path("_fc_gui_test.py")
+p = Path(tempfile.mkdtemp(prefix="orion-fc-gui-")) / "_fc_gui_test.py"
 p.write_text(source, encoding="utf-8")
 pipeline = get_pipeline(p)
 result = pipeline.analyze_file(p)
@@ -228,8 +230,19 @@ if real_p.exists():
     QTest.qWait(300)
     real_nodes = len(canvas._node_items)
     print(f"    Real code nodes: {real_nodes}")
-    check("real_code_has_nodes", real_nodes > 3, f"got {real_nodes}")
+    # the first def of symbols.py is SymbolTable.all, whose body is one return statement: start / return / end
+    check("real_code_has_nodes", real_nodes >= 3, f"got {real_nodes}")
     grab(win, "07_real_code_flowchart")
+    # a def with several statements (an if, a loop) draws more than the three boxes
+    for i in range(func_combo.count()):
+        if func_combo.itemData(i) == "extract_symbols":
+            func_combo.setCurrentIndex(i)
+            win._graph_view._on_focus_selected(i)
+            QTest.qWait(200)
+            break
+    big = len(canvas._node_items)
+    print(f"    extract_symbols nodes: {big}")
+    check("real_code_function_has_nodes", big > 3, f"got {big}")
 
     # Switch functions
     for i in range(func_combo.count()):

@@ -208,9 +208,9 @@ def test_if_elif_else():
     assert sorted(d["is_elif"] for _, d in ifs) == [False, True]
     first = next(n for n, d in ifs if not d["is_elif"])
     second = next(n for n, d in ifs if d["is_elif"])
-    branches = {(g.nodes[v]["kind"], d["branch"]) for v, d in out(g, first, M.CFG)}
+    branches = {(g.nodes[v]["kind"], d["branch"]) for v, d in out(g, first, M.CFG) if not d.get("exc")}
     assert branches == {(M.OPE, "true"), (M.SEL, "false")}
-    assert {d["branch"] for _, d in out(g, second, M.CFG)} == {"true", "false"}
+    assert {d["branch"] for _, d in out(g, second, M.CFG) if not d.get("exc")} == {"true", "false"}
     ret = one(g, kind=M.JUMP, type="return")[0]
     assert len(into(g, ret, M.CFG)) == 3
     assert g.nodes["m.py::f"]["complexity"] == 3
@@ -232,7 +232,7 @@ def test_loops_with_else_break_continue():
     cont = one(g, kind=M.JUMP, type="continue")[0]
     brk = one(g, kind=M.JUMP, type="break")[0]
     assert out(g, cont, M.CFG)[0] == (loop, {"layer": "cfg", "branch": "continue"})
-    assert {d["branch"] for _, d in out(g, loop, M.CFG)} == {"true", "else"}
+    assert {d["branch"] for _, d in out(g, loop, M.CFG) if not d.get("exc")} == {"true", "else"}
     after = one(g, kind=M.LOOP, type="while")[0]
     assert (brk, "break") in {(u, d["branch"]) for u, d in into(g, after, M.CFG)}
     w = one(g, kind=M.LOOP, type="while")[0]
@@ -316,8 +316,12 @@ def test_match_literal_capture_class_and_guard():
                     return None
     ''')
     match_id = one(g, kind=M.SEL, type="match")[0]
-    cases = [v for v, d in out(g, match_id, M.CFG) if d["branch"] == "case"]
+    # CPython tries the cases in turn: the subject goes to the first case, a failed case to the next (spec §17)
+    cases = [v for v, d in out(g, match_id, M.AST, role="case")]
     assert len(cases) == 4
+    assert [v for v, d in out(g, match_id, M.CFG) if d["branch"] == "case"] == [cases[0]]
+    for a, b in zip(cases[:-1], cases[1:-1]):
+        assert (b, "false") in {(v, d["branch"]) for v, d in out(g, a, M.CFG)}
     assert one(g, kind=M.OPE, type="Pattern", name="class")[1]["line"] == 5
     assert not nodes(g, kind=M.CALL, callee="Point")   # a class pattern is not a call
     assert var(g, "f#1", "yy")[1]["flags"] == "def_local+use"

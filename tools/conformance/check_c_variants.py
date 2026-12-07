@@ -89,8 +89,9 @@ def corpus_configs(full, defines, max_flips):
         if any(d.split("=")[0] == name for d in defs):
             return [d for d in defs if d.split("=")[0] != name]
         return list(defs) + [name]
-    singles = [(f"flip {n}", flip(defines, n)) for n in names[:max_flips]]
-    pairs = [(f"flip {a} {b}", flip(flip(defines, a), b)) for a, b in itertools.combinations(names[:max_flips], 2)]
+    names = names[:max_flips] if max_flips else names
+    singles = [(f"flip {n}", flip(defines, n)) for n in names]
+    pairs = [(f"flip {a} {b}", flip(flip(defines, a), b)) for a, b in itertools.combinations(names, 2)]
     return [("default", list(defines))] + singles, pairs
 
 
@@ -114,8 +115,9 @@ def case_configs(path):
 
 
 def check_file(job):
+    import traceback
     from orionparser.graph.c_builder import build_c_graph
-    from orionparser.graph.variants import NotExtractable, build_all_variants, select_config
+    from orionparser.graph.variants import build_all_variants, graph_for_config
     from orionparser.languages.c.source_map import analyze_c_unit
     name, file, settings, mode, max_flips = job
     defines = settings["defines"]
@@ -124,8 +126,8 @@ def check_file(job):
     started = time.time()
     try:
         full = build_all_variants(file, defines=defines, **common)
-    except ValueError as error:
-        row["error"] = str(error)[:300]
+    except Exception as error:          # the default configuration itself cannot be analyzed
+        row["error"] = f"{type(error).__name__}: {error}"[:300]
         return row
     row["build_seconds"] = round(time.time() - started, 2)
     row["runs"] = full.graph["variants"]["runs"]
@@ -139,16 +141,26 @@ def check_file(job):
             fresh = None
             record["fresh_error"] = str(error).splitlines()[0][:160]
         try:
-            selected = select_config(full, defs)
-        except NotExtractable as error:
-            record["result"] = "n/a" if fresh is None else "refused"
-            record["reason"] = error.reasons[0][:240]
+            entry = graph_for_config(full, defs)
+        except ValueError as error:
+            entry = None
+            record["entry_error"] = str(error).splitlines()[0][:160]
+        except Exception as error:      # never a crash of the check: an entry that breaks is a difference
+            entry = None
+            record["entry_error"] = f"{type(error).__name__}: {error} | " + \
+                traceback.format_exc(limit=2).replace(chr(10), " ")[-300:]
+        if fresh is None and entry is None:
+            record["result"] = "n/a"          # not analyzable: the ordinary analysis fails too
             return record
-        if fresh is None:
+        if fresh is None or entry is None:
             record["result"] = "different"
-            record["diffs"] = [("graph", "*", "*", "select_config returned a graph", "the fresh build fails")]
+            record["diffs"] = [("graph", "*", "*", record.get("entry_error", "the entry returned a graph"),
+                                record.get("fresh_error", "the fresh build succeeds"))]
             return record
-        diffs = differences(selected, fresh)
+        record["source"] = entry.graph.get("variants_source")
+        if record["source"] == "repreprocessed":
+            record["reason"] = entry.graph.get("variants_reason", "")[:240]
+        diffs = differences(entry, fresh)
         record["result"] = "equal" if not diffs else "different"
         record["diffs"] = diffs
         return record
@@ -158,15 +170,8 @@ def check_file(job):
             row["configs"].append(try_config(label, defs))
     else:
         firsts, pairs = corpus_configs(full, defines, max_flips)
-        for label, defs in firsts:
+        for label, defs in firsts + pairs:
             row["configs"].append(try_config(label, defs))
-        extracted = sum(1 for c in row["configs"][1:] if c["result"] == "equal")
-        for label, defs in pairs:
-            if extracted >= 5:
-                break
-            record = try_config(label, defs)
-            row["configs"].append(record)
-            extracted += record["result"] == "equal"
     row["seconds"] = round(time.time() - started, 2)
     return row
 
@@ -191,8 +196,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--corpus", action="append", help="default: vscode-triview-samples and zlib")
     parser.add_argument("--cases", action="store_true", help="the cases of tests/conformance/c_variants/")
-    parser.add_argument("--max-flips", type=int, default=12)
-    parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--max-flips", type=int, default=0, help="corpus: at most this many macros (0: all)")
+    parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--show", type=int, default=40)
     args = parser.parse_args(argv)
     jobs = []
@@ -207,19 +212,23 @@ def main(argv=None):
                         "undefines": [d.split("=")[0] for d in OVERRIDE], "root": corpus["root"]}
             jobs += [(name, f, settings, "corpus", args.max_flips) for f in corpus["files"]]
     started = time.time()
-    with multiprocessing.Pool(args.jobs) as pool:
+    with multiprocessing.Pool(args.jobs, maxtasksperchild=1) as pool:
         rows = pool.map(check_file, jobs, chunksize=1)
     bad = 0
-    print(f"{'corpus':<26} {'files':>5} {'runs':>5} {'configs':>7} {'equal':>5} {'differ':>6} {'refused':>7} {'n/a':>4}")
+    print(f"{'corpus':<26} {'files':>5} {'runs':>5} {'configs':>7} {'equal':>6} {'differ':>6} {'(select':>8} "
+          f"{'reproc.)':>8} {'n/a':>5}")
     for name in dict.fromkeys(r["corpus"] for r in rows):
         mine = [r for r in rows if r["corpus"] == name]
-        counts = Counter(c["result"] for r in mine for c in r["configs"])
+        configs = [c for r in mine for c in r["configs"]]
+        counts = Counter(c["result"] for c in configs)
+        sources = Counter(c.get("source") for c in configs if c["result"] == "equal")
         bad += counts["different"] + sum(1 for r in mine if r["error"])
-        print(f"{name:<26} {len(mine):>5} {sum(r.get('runs', 0) for r in mine):>5} "
-              f"{sum(len(r['configs']) for r in mine):>7} {counts['equal']:>5} {counts['different']:>6} "
-              f"{counts['refused']:>7} {counts['n/a']:>4}")
-    print("(equal = select_config gives the graph built afresh, every node, edge and attribute; refused = "
-          "NotExtractable with a reason; n/a = the configuration cannot be built at all, and was refused)")
+        print(f"{name:<26} {len(mine):>5} {sum(r.get('runs', 0) for r in mine):>5} {len(configs):>7} "
+              f"{counts['equal']:>6} {counts['different']:>6} {sources['select_config']:>8} "
+              f"{sources['repreprocessed']:>8} {counts['n/a']:>5}")
+    print("(configs = every configuration tried; equal / differ = the entry point graph_for_config against the "
+          "graph built afresh, every node, edge and attribute; select / reproc. = how the entry made the equal "
+          "ones; n/a = the configuration cannot be analyzed at all, by the entry nor afresh)")
     shown = 0
     for r in rows:
         if r["error"]:
@@ -231,23 +240,22 @@ def main(argv=None):
                         print(f"  DIFF {Path(r['file']).name} [{c['label']}] {d[0]} {str(d[1])[:120]} {d[2]}: "
                               f"selected={str(d[3])[:80]} fresh={str(d[4])[:80]}")
                     shown += 1
-    print("\nrefused, by reason:")
-    reasons = Counter(reason_kind(c["reason"]) for r in rows for c in r["configs"] if c["result"] in ("refused", "n/a"))
+    print("\npreprocessed again (the all-branch graph could not give them), by reason:")
+    reasons = Counter(reason_kind(c.get("reason", "")) for r in rows for c in r["configs"]
+                      if c.get("source") == "repreprocessed")
     for kind, count in reasons.most_common():
         print(f"  {count:5}  {kind}")
+    pairs = [c for r in rows for c in r["configs"] if len(c["defines"]) - len(r["configs"][0]["defines"]) >= 2
+             or c["label"].count(" ") >= 2]
+    print(f"two-group configurations taken from the all-branch graph: "
+          f"{sum(1 for c in pairs if c.get('source') == 'select_config')} of {len(pairs)}")
     if args.cases:
-        print("\nper case (configurations: equal / refused / n/a):")
+        print("\nper case (configurations: equal by select / equal preprocessed again / n/a / differ):")
         for r in rows:
-            counts = Counter(c["result"] for c in r["configs"])
-            refused = "; ".join(f"[{c['label']}] {c['reason'][:90]}" for c in r["configs"] if c["result"] == "refused")
-            print(f"  {Path(r['file']).name:<26} {counts['equal']:>2} / {counts['refused']:>2} / {counts['n/a']:>2}"
-                  + (f"   {refused[:300]}" if refused else ""))
-    else:
-        few = [r for r in rows if sum(1 for c in r["configs"][1:] if c["result"] == "equal") < 5]
-        print("\nfiles with fewer than 5 configurations besides the default taken from the all-branch graph:")
-        for r in few:
-            tried = ", ".join(f"{c['label']}={c['result']}" for c in r["configs"][1:]) or "(no macro in conditions)"
-            print(f"  {Path(r['file']).name}: {tried[:300]}")
+            counts = Counter((c["result"], c.get("source")) for c in r["configs"])
+            print(f"  {Path(r['file']).name:<26} {counts[('equal', 'select_config')]:>2} / "
+                  f"{counts[('equal', 'repreprocessed')]:>2} / {counts[('n/a', None)]:>2} / "
+                  f"{sum(v for (res, _), v in counts.items() if res == 'different'):>2}")
     regions = [(r["file"], region) for r in rows for region in r["config_only"]]
     distinct = {(g["file"], g["start_line"], g["end_line"], g["condition"]) for _, g in regions}
     print(f"\nconfig_only_regions: {len(distinct)} distinct regions, {len(regions)} over all translation units")

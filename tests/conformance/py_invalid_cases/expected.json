@@ -1,0 +1,6303 @@
+{
+"core:bytes-bad-ascii-decode": {
+"error": {
+"end_lineno": null,
+"end_offset": null,
+"lineno": 0,
+"msg": "'ascii' codec can't decode byte 0xe9 in position 21: ordinal not in range(128)",
+"offset": -1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-bad-utf8-ident": {
+"error": {
+"end_lineno": 1,
+"end_offset": -1,
+"lineno": 1,
+"msg": "(unicode error) 'utf-8' codec can't decode byte 0xff in position 1: invalid start byte",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-bad-utf8-string": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "(unicode error) 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-bom-ascii": {
+"error": {
+"end_lineno": null,
+"end_offset": null,
+"lineno": 0,
+"msg": "encoding problem: ascii with BOM",
+"offset": -1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-bom-latin1": {
+"error": {
+"end_lineno": null,
+"end_offset": null,
+"lineno": 0,
+"msg": "encoding problem: iso-8859-1 with BOM",
+"offset": -1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-bom-ok-error": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "invalid syntax",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-cr": {
+"error": {
+"end_lineno": 1,
+"end_offset": 0,
+"lineno": 1,
+"msg": "'(' was never closed",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-crlf": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-latin1-ok-error": {
+"error": {
+"end_lineno": 2,
+"end_offset": 11,
+"lineno": 2,
+"msg": "invalid syntax",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-unknown-enc": {
+"error": {
+"end_lineno": null,
+"end_offset": null,
+"lineno": 0,
+"msg": "unknown encoding: nope",
+"offset": -1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-unknown-enc-2": {
+"error": {
+"end_lineno": null,
+"end_offset": null,
+"lineno": 0,
+"msg": "unknown encoding: foo",
+"offset": -1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:bytes-utf8-col": {
+"error": {
+"end_lineno": 1,
+"end_offset": 0,
+"lineno": 1,
+"msg": "'(' was never closed",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "iterable argument unpacking follows keyword argument unpacking",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 20,
+"lineno": 1,
+"msg": "iterable argument unpacking follows keyword argument unpacking",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-1c": {
+"error": {
+"end_lineno": 2,
+"end_offset": 8,
+"lineno": 1,
+"msg": "iterable argument unpacking follows keyword argument unpacking",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "Generator expression must be parenthesized",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 20,
+"lineno": 1,
+"msg": "Generator expression must be parenthesized",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "invalid syntax. Maybe you meant '==' or ':=' instead of '='?",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "invalid syntax. Maybe you meant '==' or ':=' instead of '='?",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-4a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "expected argument value expression",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-4b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "expected argument value expression",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-5a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 18,
+"lineno": 1,
+"msg": "Generator expression must be parenthesized",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-5b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 26,
+"lineno": 1,
+"msg": "Generator expression must be parenthesized",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-6a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 18,
+"lineno": 1,
+"msg": "Generator expression must be parenthesized",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-6b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 22,
+"lineno": 1,
+"msg": "Generator expression must be parenthesized",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-6c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 20,
+"lineno": 1,
+"msg": "Generator expression must be parenthesized",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-6d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 20,
+"lineno": 1,
+"msg": "Generator expression must be parenthesized",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-7a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "positional argument follows keyword argument",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-7b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "positional argument follows keyword argument unpacking",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-args-7c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "positional argument follows keyword argument",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-arith-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "'not' after an operator must be parenthesized",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-arith-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "'not' after an operator must be parenthesized",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-aspat-1a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 16,
+"lineno": 2,
+"msg": "cannot use '_' as a target",
+"offset": 15,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-aspat-1b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 22,
+"lineno": 2,
+"msg": "cannot use '_' as a target",
+"offset": 21,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-aspat-2a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 16,
+"lineno": 2,
+"msg": "invalid pattern target",
+"offset": 15,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-aspat-2b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 17,
+"lineno": 2,
+"msg": "invalid syntax",
+"offset": 16,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "only single target (not list) can be annotated",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "only single target (not tuple) can be annotated",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "only single target (not tuple) can be annotated",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "only single target (not tuple) can be annotated",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "illegal target for annotation",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "illegal target for annotation",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-4a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "cannot assign to function call here. Maybe you meant '==' instead of '='?",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-4b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "cannot assign to function call here. Maybe you meant '==' instead of '='?",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-4c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "cannot assign to function call",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-4d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "cannot assign to expression",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-5a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "cannot assign to yield expression here. Maybe you meant '==' instead of '='?",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-5b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "cannot assign to yield expression",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-5c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "assignment to yield expression not possible",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-5d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "assignment to yield expression not possible",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-6a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "'function call' is an illegal expression for augmented assignment",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-6b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "'tuple' is an illegal expression for augmented assignment",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-assign-6c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "'list' is an illegal expression for augmented assignment",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-block-1a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 5,
+"lineno": 2,
+"msg": "expected an indented block after 'if' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-block-1b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 2,
+"lineno": 2,
+"msg": "expected an indented block after 'with' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-case-1a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 12,
+"lineno": 2,
+"msg": "expected ':'",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-case-1b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 17,
+"lineno": 2,
+"msg": "expected ':'",
+"offset": 16,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-case-2a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 9,
+"lineno": 3,
+"msg": "expected an indented block after 'case' statement on line 2",
+"offset": 5,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-case-2b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 9,
+"lineno": 3,
+"msg": "expected an indented block after 'case' statement on line 2",
+"offset": 5,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-class-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-class-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-class-2a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 5,
+"lineno": 2,
+"msg": "expected an indented block after class definition on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-class-2b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 2,
+"lineno": 2,
+"msg": "expected an indented block after class definition on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-classpat-1a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 18,
+"lineno": 2,
+"msg": "positional patterns follow keyword patterns",
+"offset": 17,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-classpat-1b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 24,
+"lineno": 2,
+"msg": "positional patterns follow keyword patterns",
+"offset": 20,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-comp-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "iterable unpacking cannot be used in comprehension",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-comp-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "iterable unpacking cannot be used in comprehension",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-comp-1c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "iterable unpacking cannot be used in comprehension",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-comp-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "did you forget parentheses around the comprehension target?",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-comp-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "did you forget parentheses around the comprehension target?",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-comp-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "did you forget parentheses around the comprehension target?",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-comp-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "did you forget parentheses around the comprehension target?",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-comp-inner-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 32,
+"lineno": 1,
+"msg": "comprehension inner loop cannot rebind assignment expression target 'j'",
+"offset": 31,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-comp-inner-d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 35,
+"lineno": 1,
+"msg": "comprehension inner loop cannot rebind assignment expression target 'k'",
+"offset": 34,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-conv-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "f-string: invalid conversion character 'r1': expected 's', 'r', or 'a'",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-conv-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "f-string: invalid conversion character 'z': expected 's', 'r', or 'a'",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-conv-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "f-string: conversion type must come right after the exclamanation mark",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-conv-2b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 2,
+"lineno": 1,
+"msg": "f-string: conversion type must come right after the exclamanation mark",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-def-1a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 5,
+"lineno": 2,
+"msg": "expected an indented block after function definition on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-def-1b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 7,
+"lineno": 2,
+"msg": "expected an indented block after function definition on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-def-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "expected '('",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-def-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "expected '('",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-def-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-def-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 16,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 15,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-default-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "expected default value expression",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-default-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "expected default value expression",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-del-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "cannot delete function call",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-del-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "cannot delete literal",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-del-1c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "cannot delete starred",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-dictcomp-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "dict unpacking cannot be used in dict comprehension",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-dictcomp-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "dict unpacking cannot be used in dict comprehension",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-dsk-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "cannot use a starred expression in a dictionary value",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-dsk-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "cannot use a starred expression in a dictionary value",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-dsk-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "expression expected after dictionary key and ':'",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-dsk-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "expression expected after dictionary key and ':'",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-elif-1a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 8,
+"lineno": 3,
+"msg": "expected ':'",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-elif-1b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 10,
+"lineno": 3,
+"msg": "expected ':'",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-elif-2a": {
+"error": {
+"end_lineno": 4,
+"end_offset": 5,
+"lineno": 4,
+"msg": "expected an indented block after 'elif' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-elif-2b": {
+"error": {
+"end_lineno": 6,
+"end_offset": 2,
+"lineno": 6,
+"msg": "expected an indented block after 'elif' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-else-1a": {
+"error": {
+"end_lineno": 4,
+"end_offset": 5,
+"lineno": 4,
+"msg": "expected an indented block after 'else' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-else-1b": {
+"error": {
+"end_lineno": 4,
+"end_offset": 2,
+"lineno": 4,
+"msg": "expected an indented block after 'else' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-except-1a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 12,
+"lineno": 3,
+"msg": "multiple exception types must be parenthesized",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-except-1b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 18,
+"lineno": 3,
+"msg": "multiple exception types must be parenthesized",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-except-2a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 10,
+"lineno": 3,
+"msg": "expected ':'",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-except-2b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 15,
+"lineno": 3,
+"msg": "expected ':'",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-except-3a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 8,
+"lineno": 3,
+"msg": "expected ':'",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-except-3b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 10,
+"lineno": 3,
+"msg": "expected ':'",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-except-4a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 10,
+"lineno": 3,
+"msg": "expected one or more exception types",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-except-4b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 9,
+"lineno": 3,
+"msg": "expected one or more exception types",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-excepti-1a": {
+"error": {
+"end_lineno": 4,
+"end_offset": 5,
+"lineno": 4,
+"msg": "expected an indented block after 'except' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-excepti-1b": {
+"error": {
+"end_lineno": 4,
+"end_offset": 2,
+"lineno": 4,
+"msg": "expected an indented block after 'except' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-excepti-2a": {
+"error": {
+"end_lineno": 4,
+"end_offset": 5,
+"lineno": 4,
+"msg": "expected an indented block after 'except' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-excepti-2b": {
+"error": {
+"end_lineno": 5,
+"end_offset": 2,
+"lineno": 5,
+"msg": "expected an indented block after 'except' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-exceptsi-1a": {
+"error": {
+"end_lineno": 4,
+"end_offset": 5,
+"lineno": 4,
+"msg": "expected an indented block after 'except*' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-exceptsi-1b": {
+"error": {
+"end_lineno": 4,
+"end_offset": 2,
+"lineno": 4,
+"msg": "expected an indented block after 'except*' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-expr-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "invalid syntax. Perhaps you forgot a comma?",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-expr-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "invalid syntax. Perhaps you forgot a comma?",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-expr-1c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "invalid syntax. Perhaps you forgot a comma?",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-expr-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "expected 'else' after 'if' expression",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-expr-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "expected 'else' after 'if' expression",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-expr-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "f-string: lambda expressions are not allowed without parentheses",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-expr-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "f-string: lambda expressions are not allowed without parentheses",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-factor-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "'not' after an operator must be parenthesized",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-factor-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "'not' after an operator must be parenthesized",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-finally-1a": {
+"error": {
+"end_lineno": 4,
+"end_offset": 5,
+"lineno": 4,
+"msg": "expected an indented block after 'finally' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-finally-1b": {
+"error": {
+"end_lineno": 5,
+"end_offset": 2,
+"lineno": 5,
+"msg": "expected an indented block after 'finally' statement on line 3",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-for-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-for-1b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 22,
+"lineno": 2,
+"msg": "expected ':'",
+"offset": 21,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-for-2a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 5,
+"lineno": 2,
+"msg": "expected an indented block after 'for' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-for-2b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 9,
+"lineno": 3,
+"msg": "expected an indented block after 'for' statement on line 2",
+"offset": 5,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-forced-else-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 6,
+"lineno": 3,
+"msg": "expected ':'",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-forced-else-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 10,
+"lineno": 3,
+"msg": "expected ':'",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-forced-finally-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 9,
+"lineno": 3,
+"msg": "expected ':'",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-forced-finally-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 13,
+"lineno": 3,
+"msg": "expected ':'",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-forced-try-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-forced-try-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-forced-try-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-forif-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "'in' expected after for-loop variables",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-forif-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 17,
+"lineno": 1,
+"msg": "'in' expected after for-loop variables",
+"offset": 16,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-fortarget-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "cannot assign to function call",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-fortarget-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "cannot assign to literal",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-fortarget-1c": {
+"error": {
+"end_lineno": 2,
+"end_offset": 20,
+"lineno": 2,
+"msg": "cannot assign to expression",
+"offset": 15,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-group-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "cannot use starred expression here",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-group-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "cannot use starred expression here",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-group-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "cannot use double starred expression here",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-group-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "cannot use double starred expression here",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-if-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-if-1b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 8,
+"lineno": 2,
+"msg": "expected ':'",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-if-2a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 5,
+"lineno": 2,
+"msg": "expected an indented block after 'if' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-if-2b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 11,
+"lineno": 3,
+"msg": "expected an indented block after 'if' statement on line 2",
+"offset": 5,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-import-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 16,
+"lineno": 1,
+"msg": "Did you mean to use 'from ... import ...' instead?",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-import-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 23,
+"lineno": 1,
+"msg": "Did you mean to use 'from ... import ...' instead?",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-import-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "Expected one or more names after 'import'",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-import-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "Expected one or more names after 'import'",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-importfrom-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 18,
+"lineno": 1,
+"msg": "trailing comma not allowed without surrounding parentheses",
+"offset": 17,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-importfrom-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 21,
+"lineno": 1,
+"msg": "trailing comma not allowed without surrounding parentheses",
+"offset": 20,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-importfrom-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "Expected one or more names after 'import'",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-importfrom-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "Expected one or more names after 'import'",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kv-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 0,
+"lineno": 1,
+"msg": "':' expected after dictionary key",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kv-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 0,
+"lineno": 1,
+"msg": "':' expected after dictionary key",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kv-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "cannot use a starred expression in a dictionary value",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kv-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "cannot use a starred expression in a dictionary value",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kv-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "expression expected after dictionary key and ':'",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kv-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "expression expected after dictionary key and ':'",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwarg-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "cannot assign to True",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwarg-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "cannot assign to None",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwarg-1c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "cannot assign to False",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwarg-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "invalid syntax. Maybe you meant '==' or ':=' instead of '='?",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwarg-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "invalid syntax. Maybe you meant '==' or ':=' instead of '='?",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwarg-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "expression cannot contain assignment, perhaps you meant \"==\"?",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwarg-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "expression cannot contain assignment, perhaps you meant \"==\"?",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwarg-3c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "expression cannot contain assignment, perhaps you meant \"==\"?",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwarg-4a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "cannot assign to keyword argument unpacking",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwarg-4b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "cannot assign to keyword argument unpacking",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwds-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "var-keyword argument cannot have default value",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwds-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 21,
+"lineno": 1,
+"msg": "var-keyword argument cannot have default value",
+"offset": 20,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwds-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "arguments cannot follow var-keyword argument",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwds-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "arguments cannot follow var-keyword argument",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwds-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "arguments cannot follow var-keyword argument",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-kwds-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "arguments cannot follow var-keyword argument",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-legacy-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "Missing parentheses in call to 'print'. Did you mean print(...)?",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-legacy-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 18,
+"lineno": 1,
+"msg": "Missing parentheses in call to 'exec'. Did you mean exec(...)?",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-legacy-1c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "Missing parentheses in call to 'print'. Did you mean print(...)?",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lkwds-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "var-keyword argument cannot have default value",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lkwds-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "var-keyword argument cannot have default value",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lkwds-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "arguments cannot follow var-keyword argument",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lkwds-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "arguments cannot follow var-keyword argument",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lkwds-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "arguments cannot follow var-keyword argument",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lkwds-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "arguments cannot follow var-keyword argument",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "invalid syntax",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "at least one argument must precede /",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 18,
+"lineno": 1,
+"msg": "/ may appear only once",
+"offset": 17,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 22,
+"lineno": 1,
+"msg": "/ may appear only once",
+"offset": 21,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "parameter without a default follows parameter with a default",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 20,
+"lineno": 1,
+"msg": "parameter without a default follows parameter with a default",
+"offset": 19,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-4a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "Lambda expression parameters cannot be parenthesized",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-4b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "Lambda expression parameters cannot be parenthesized",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-5a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "/ must be ahead of *",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-5b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "/ must be ahead of *",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-6a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "expected comma between / and *",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lparams-6b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 16,
+"lineno": 1,
+"msg": "expected comma between / and *",
+"offset": 15,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lstar-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "named arguments must follow bare *",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lstar-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "named arguments must follow bare *",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lstar-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "var-positional argument cannot have default value",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lstar-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "var-positional argument cannot have default value",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lstar-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "* argument may appear only once",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-lstar-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "* argument may appear only once",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-match-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-match-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-match-2a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 5,
+"lineno": 2,
+"msg": "expected an indented block after 'match' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-match-2b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 5,
+"lineno": 3,
+"msg": "expected an indented block after 'match' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-named-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "cannot use assignment expressions with attribute",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-named-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "cannot use assignment expressions with subscript",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-named-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "invalid syntax. Maybe you meant '==' or ':=' instead of '='?",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-named-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "invalid syntax. Maybe you meant '==' or ':=' instead of '='?",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-named-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "cannot assign to attribute here. Maybe you meant '==' instead of '='?",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-named-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "invalid syntax",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "invalid syntax",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "at least one argument must precede /",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 17,
+"lineno": 1,
+"msg": "/ may appear only once",
+"offset": 16,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 21,
+"lineno": 1,
+"msg": "/ may appear only once",
+"offset": 20,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "parameter without a default follows parameter with a default",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 19,
+"lineno": 1,
+"msg": "parameter without a default follows parameter with a default",
+"offset": 18,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-4a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "Function parameters cannot be parenthesized",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-4b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "Function parameters cannot be parenthesized",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-5a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "/ must be ahead of *",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-5b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "/ must be ahead of *",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-6a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "expected comma between / and *",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-params-6b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "expected comma between / and *",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-10a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "f-string: expecting ':' or '}'",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-10b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "f-string: expecting ':' or '}'",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-11a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "f-string: expecting '}', or format specs",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-11b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "f-string: expecting '}', or format specs",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-12a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "f-string: expecting '}'",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-12b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "f-string: expecting '}'",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "f-string: valid expression required before '='",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "f-string: valid expression required before '='",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "f-string: valid expression required before '!'",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "f-string: valid expression required before '!'",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "f-string: valid expression required before ':'",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "f-string: valid expression required before ':'",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-4a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "f-string: valid expression required before '}'",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-4b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "f-string: valid expression required before '}'",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-5a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "f-string: expecting a valid expression after '{'",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-5b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "f-string: unmatched ')'",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-6a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "invalid syntax. Perhaps you forgot a comma?",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-6b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "invalid syntax. Perhaps you forgot a comma?",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-6c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "f-string: expecting '=', or '!', or ':', or '}'",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-6d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "f-string: expecting '=', or '!', or ':', or '}'",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-7a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "f-string: expecting '!', or ':', or '}'",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-7b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "f-string: expecting '!', or ':', or '}'",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-8a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "f-string: missing conversion character",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-8b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "f-string: missing conversion character",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-9a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "f-string: invalid conversion character",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-9b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "f-string: invalid conversion character",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-9c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "f-string: expecting ':' or '}'",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-rf-9d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "f-string: expecting ':' or '}'",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-star-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "named arguments must follow bare *",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-star-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "named arguments must follow bare *",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-star-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "var-positional argument cannot have default value",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-star-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 22,
+"lineno": 1,
+"msg": "var-positional argument cannot have default value",
+"offset": 21,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-star-4a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "* argument may appear only once",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-star-4b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "* argument may appear only once",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-starred-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "cannot assign to iterable argument unpacking",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-starred-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "cannot assign to iterable argument unpacking",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-starred-3a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "Invalid star expression",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-starred-3b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "Invalid star expression",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-try-1a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 5,
+"lineno": 2,
+"msg": "expected an indented block after 'try' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-try-1b": {
+"error": {
+"end_lineno": 4,
+"end_offset": 2,
+"lineno": 4,
+"msg": "expected an indented block after 'try' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-try-2a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 2,
+"lineno": 3,
+"msg": "expected 'except' or 'finally' block",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-try-2b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 5,
+"lineno": 3,
+"msg": "expected 'except' or 'finally' block",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-try-3a": {
+"error": {
+"end_lineno": 5,
+"end_offset": 8,
+"lineno": 5,
+"msg": "cannot have both 'except' and 'except*' on the same 'try'",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-try-3b": {
+"error": {
+"end_lineno": 5,
+"end_offset": 9,
+"lineno": 5,
+"msg": "cannot have both 'except' and 'except*' on the same 'try'",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-try-4a": {
+"error": {
+"end_lineno": 5,
+"end_offset": 7,
+"lineno": 5,
+"msg": "cannot have both 'except' and 'except*' on the same 'try'",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-try-4b": {
+"error": {
+"end_lineno": 5,
+"end_offset": 7,
+"lineno": 5,
+"msg": "cannot have both 'except' and 'except*' on the same 'try'",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-typeparam-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "cannot use bound with TypeVarTuple",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-typeparam-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 24,
+"lineno": 1,
+"msg": "cannot use constraints with TypeVarTuple",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-typeparam-4a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "cannot use bound with ParamSpec",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-typeparam-4b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 19,
+"lineno": 1,
+"msg": "cannot use constraints with ParamSpec",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-typeparams-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "Type parameter list cannot be empty",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-typeparams-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "Type parameter list cannot be empty",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-unindent-gram-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": -1,
+"lineno": 3,
+"msg": "unexpected unindent",
+"offset": 0,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-unindent-gram-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": -1,
+"lineno": 3,
+"msg": "unexpected unindent",
+"offset": 0,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-while-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-while-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-while-2a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 5,
+"lineno": 2,
+"msg": "expected an indented block after 'while' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-while-2b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 6,
+"lineno": 3,
+"msg": "expected an indented block after 'while' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-with-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-with-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 21,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 20,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-with-2a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-with-2b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 16,
+"lineno": 1,
+"msg": "expected ':'",
+"offset": 15,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-withi-1a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 5,
+"lineno": 2,
+"msg": "expected an indented block after 'with' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-withi-1b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 9,
+"lineno": 3,
+"msg": "expected an indented block after 'with' statement on line 2",
+"offset": 5,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-withi-2a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 5,
+"lineno": 2,
+"msg": "expected an indented block after 'with' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-withi-2b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 5,
+"lineno": 3,
+"msg": "expected an indented block after 'with' statement on line 1",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:gram-withitem-1a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "cannot assign to literal",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:gram-withitem-1b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "cannot assign to function call",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-alias-walrus-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 17,
+"lineno": 1,
+"msg": "named expression cannot be used within a type alias",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-alias-yield-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 16,
+"lineno": 1,
+"msg": "yield expression cannot be used within a type alias",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-annot-global-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 11,
+"lineno": 3,
+"msg": "annotated name 'x' can't be global",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-annot-global-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 13,
+"lineno": 3,
+"msg": "annotated name 'x' can't be global",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-annot-nonlocal-a": {
+"error": {
+"end_lineno": 5,
+"end_offset": 19,
+"lineno": 5,
+"msg": "annotated name 'x' can't be nonlocal",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-annot-nonlocal-b": {
+"error": {
+"end_lineno": 4,
+"end_offset": 19,
+"lineno": 4,
+"msg": "annotated name 'y' can't be nonlocal",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-annotation-await-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 12,
+"lineno": 2,
+"msg": "await expression cannot be used within an annotation",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-annotation-walrus-c": {
+"error": {
+"end_lineno": 2,
+"end_offset": 19,
+"lineno": 2,
+"msg": "named expression cannot be used within an annotation",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-annotation-yield-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 16,
+"lineno": 2,
+"msg": "yield expression cannot be used within an annotation",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-assert-tuple-a": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"assertion is always true, perhaps remove parentheses?",
+1
+]
+]
+},
+"core:later-assert-tuple-b": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"assertion is always true, perhaps remove parentheses?",
+1
+]
+]
+},
+"core:later-assign-global-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 13,
+"lineno": 3,
+"msg": "name 'x' is assigned to before global declaration",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-assign-global-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 9,
+"lineno": 2,
+"msg": "name 'x' is assigned to before global declaration",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-assign-nonlocal-a": {
+"error": {
+"end_lineno": 5,
+"end_offset": 19,
+"lineno": 5,
+"msg": "name 'x' is assigned to before nonlocal declaration",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-assign-nonlocal-b": {
+"error": {
+"end_lineno": 5,
+"end_offset": 19,
+"lineno": 5,
+"msg": "name 'x' is assigned to before nonlocal declaration",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-async-comp-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 25,
+"lineno": 2,
+"msg": "asynchronous comprehension outside of an asynchronous function",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-async-comp-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 27,
+"lineno": 1,
+"msg": "asynchronous comprehension outside of an asynchronous function",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-async-for-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 27,
+"lineno": 2,
+"msg": "'async for' outside async function",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-async-for-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 23,
+"lineno": 1,
+"msg": "'async for' outside async function",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-async-with-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 23,
+"lineno": 2,
+"msg": "'async with' outside async function",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-async-with-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 27,
+"lineno": 1,
+"msg": "'async with' outside async function",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-attr-repeat-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 20,
+"lineno": 2,
+"msg": "attribute name repeated in class pattern: a",
+"offset": 19,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-attr-repeat-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 28,
+"lineno": 2,
+"msg": "attribute name repeated in class pattern: b",
+"offset": 27,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-await-async-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 12,
+"lineno": 2,
+"msg": "'await' outside async function",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-await-async-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 20,
+"lineno": 2,
+"msg": "'await' outside async function",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-await-out-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "'await' outside function",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-await-out-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 12,
+"lineno": 2,
+"msg": "'await' outside function",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-blocks-a": {
+"error": {
+"end_lineno": 23,
+"end_offset": 27,
+"lineno": 22,
+"msg": "too many statically nested blocks",
+"offset": 22,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-blocks-b": {
+"error": {
+"end_lineno": 22,
+"end_offset": 28,
+"lineno": 22,
+"msg": "too many statically nested blocks",
+"offset": 27,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-blocks-c": {
+"error": null,
+"warnings": []
+},
+"core:later-break-out-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "'break' outside loop",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-break-out-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 14,
+"lineno": 3,
+"msg": "'break' outside loop",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-capture-unreachable-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 11,
+"lineno": 2,
+"msg": "name capture 'y' makes remaining patterns unreachable",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-capture-unreachable-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 12,
+"lineno": 2,
+"msg": "name capture 'y' makes remaining patterns unreachable",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-comp-inner-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 8,
+"lineno": 3,
+"msg": "assignment expression cannot rebind comprehension iteration variable 'x'",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-comp-inner-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "assignment expression cannot rebind comprehension iteration variable 'j'",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-continue-out-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "'continue' not properly in loop",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-continue-out-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 17,
+"lineno": 3,
+"msg": "'continue' not properly in loop",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-debug-assign-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "cannot assign to __debug__",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-debug-assign-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 16,
+"lineno": 1,
+"msg": "cannot assign to __debug__",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-debug-assign-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "cannot assign to __debug__",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-debug-assign-d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "cannot assign to __debug__",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-debug-assign-e": {
+"error": {
+"end_lineno": 1,
+"end_offset": 17,
+"lineno": 1,
+"msg": "cannot assign to __debug__",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-debug-assign-f": {
+"error": {
+"end_lineno": 2,
+"end_offset": 19,
+"lineno": 2,
+"msg": "cannot assign to __debug__",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-debug-assign-g": {
+"error": {
+"end_lineno": 1,
+"end_offset": 22,
+"lineno": 1,
+"msg": "cannot assign to __debug__",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-debug-del-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "cannot delete __debug__",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-debug-del-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "cannot assign to __debug__",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-dup-arg-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "duplicate argument 'a' in function definition",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-dup-arg-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "duplicate argument 'x' in function definition",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-dup-tp-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "duplicate type parameter 'T'",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-dup-tp-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 14,
+"lineno": 1,
+"msg": "duplicate type parameter 'T'",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-except-last-a": {
+"error": {
+"end_lineno": 4,
+"end_offset": 9,
+"lineno": 3,
+"msg": "default 'except:' must be last",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-except-last-b": {
+"error": {
+"end_lineno": 4,
+"end_offset": 6,
+"lineno": 3,
+"msg": "default 'except:' must be last",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-exceptstar-break-a": {
+"error": {
+"end_lineno": 5,
+"end_offset": 14,
+"lineno": 5,
+"msg": "'break', 'continue' and 'return' cannot appear in an except* block",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-exceptstar-continue-c": {
+"error": {
+"end_lineno": 5,
+"end_offset": 17,
+"lineno": 5,
+"msg": "'break', 'continue' and 'return' cannot appear in an except* block",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-exceptstar-return-b": {
+"error": {
+"end_lineno": 5,
+"end_offset": 17,
+"lineno": 5,
+"msg": "'break', 'continue' and 'return' cannot appear in an except* block",
+"offset": 16,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-future-braces-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 30,
+"lineno": 1,
+"msg": "not a chance",
+"offset": 24,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-future-braces-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 11,
+"lineno": 2,
+"msg": "not a chance",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-future-late-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 35,
+"lineno": 2,
+"msg": "from __future__ imports must occur at the beginning of the file",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-future-late-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 79,
+"lineno": 1,
+"msg": "from __future__ imports must occur at the beginning of the file",
+"offset": 48,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-future-undef-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 28,
+"lineno": 1,
+"msg": "future feature nope is not defined",
+"offset": 24,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-future-undef-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 44,
+"lineno": 2,
+"msg": "future feature braces2 is not defined",
+"offset": 37,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-generic-walrus-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 20,
+"lineno": 1,
+"msg": "named expression cannot be used within the definition of a generic",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-generic-yield-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 18,
+"lineno": 1,
+"msg": "'yield' outside function",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-generic-yield-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 18,
+"lineno": 1,
+"msg": "yield expression cannot be used within the definition of a generic",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-import-global-ok": {
+"error": null,
+"warnings": []
+},
+"core:later-import-star-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 21,
+"lineno": 2,
+"msg": "import * only allowed at module level",
+"offset": 20,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-import-star-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 21,
+"lineno": 2,
+"msg": "import * only allowed at module level",
+"offset": 20,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-indices-a": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"list indices must be integers or slices, not str; perhaps you missed a comma?",
+1
+]
+]
+},
+"core:later-indices-b": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"str indices must be integers or slices, not float; perhaps you missed a comma?",
+1
+]
+]
+},
+"core:later-indices-c": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"tuple indices must be integers or slices, not tuple; perhaps you missed a comma?",
+1
+]
+]
+},
+"core:later-is-literal-a": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"\"is\" with 'int' literal. Did you mean \"==\"?",
+1
+]
+]
+},
+"core:later-is-literal-b": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"\"is not\" with 'str' literal. Did you mean \"!=\"?",
+1
+]
+]
+},
+"core:later-is-literal-c": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"\"is\" with 'tuple' literal. Did you mean \"==\"?",
+1
+]
+]
+},
+"core:later-is-literal-d": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"\"is\" with 'int' literal. Did you mean \"==\"?",
+1
+],
+[
+"SyntaxWarning",
+"\"is\" with 'int' literal. Did you mean \"==\"?",
+1
+]
+]
+},
+"core:later-kw-repeat-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "keyword argument repeated: a",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-kw-repeat-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 33,
+"lineno": 1,
+"msg": "keyword argument repeated: metaclass",
+"offset": 22,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-mapping-dup-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 22,
+"lineno": 2,
+"msg": "mapping pattern checks duplicate key (1)",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-mapping-dup-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 31,
+"lineno": 2,
+"msg": "mapping pattern checks duplicate key ('k')",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-mapping-dup-c": {
+"error": {
+"end_lineno": 2,
+"end_offset": 25,
+"lineno": 2,
+"msg": "mapping pattern checks duplicate key (1)",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-mapping-keys-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 19,
+"lineno": 2,
+"msg": "mapping pattern keys may only match literals and attribute lookups",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-mapping-keys-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 21,
+"lineno": 2,
+"msg": "mapping pattern keys may only match literals and attribute lookups",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-multi-star-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "multiple starred expressions in assignment",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-multi-star-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "multiple starred expressions in assignment",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-multi-star-pat-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 18,
+"lineno": 2,
+"msg": "multiple starred names in sequence pattern",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-multi-star-pat-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 21,
+"lineno": 2,
+"msg": "multiple starred names in sequence pattern",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nondefault-tp-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "non-default type parameter 'U' follows default type parameter",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nondefault-tp-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 20,
+"lineno": 1,
+"msg": "non-default type parameter 'P' follows default type parameter",
+"offset": 17,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nondefault-tp-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 17,
+"lineno": 1,
+"msg": "non-default type parameter 'U' follows default type parameter",
+"offset": 15,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nonlocal-global-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 13,
+"lineno": 2,
+"msg": "name 'x' is nonlocal and global",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nonlocal-global-b": {
+"error": {
+"end_lineno": 4,
+"end_offset": 19,
+"lineno": 4,
+"msg": "name 'x' is nonlocal and global",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nonlocal-module-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "nonlocal declaration not allowed at module level",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nonlocal-module-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 15,
+"lineno": 3,
+"msg": "nonlocal declaration not allowed at module level",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nonlocal-nobind-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 15,
+"lineno": 2,
+"msg": "no binding for nonlocal 'x' found",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nonlocal-nobind-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 21,
+"lineno": 3,
+"msg": "no binding for nonlocal '_C__x' found",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nonlocal-typeparam-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 19,
+"lineno": 3,
+"msg": "nonlocal binding not allowed for type parameter 'T'",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-nonlocal-typeparam-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 19,
+"lineno": 3,
+"msg": "nonlocal binding not allowed for type parameter 'T'",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-not-callable-a": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"'tuple' object is not callable; perhaps you missed a comma?",
+1
+]
+]
+},
+"core:later-not-callable-b": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"'str' object is not callable; perhaps you missed a comma?",
+1
+]
+]
+},
+"core:later-not-callable-c": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"'list' object is not callable; perhaps you missed a comma?",
+1
+]
+]
+},
+"core:later-not-callable-d": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"'str' object is not callable; perhaps you missed a comma?",
+1
+]
+]
+},
+"core:later-not-subscriptable-a": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"'NoneType' object is not subscriptable; perhaps you missed a comma?",
+1
+]
+]
+},
+"core:later-not-subscriptable-b": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"'set' object is not subscriptable; perhaps you missed a comma?",
+1
+]
+]
+},
+"core:later-not-subscriptable-c": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"'function' object is not subscriptable; perhaps you missed a comma?",
+1
+]
+]
+},
+"core:later-or-names-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 19,
+"lineno": 2,
+"msg": "alternative patterns bind different names",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-or-names-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 25,
+"lineno": 2,
+"msg": "alternative patterns bind different names",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-order-future-compile": {
+"error": {
+"end_lineno": 1,
+"end_offset": 30,
+"lineno": 1,
+"msg": "not a chance",
+"offset": 24,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-order-future-symtable": {
+"error": {
+"end_lineno": 1,
+"end_offset": 28,
+"lineno": 1,
+"msg": "future feature nope is not defined",
+"offset": 24,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-order-parser-later": {
+"error": {
+"end_lineno": 2,
+"end_offset": 0,
+"lineno": 2,
+"msg": "'(' was never closed",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-order-symtable-compile": {
+"error": {
+"end_lineno": 3,
+"end_offset": 13,
+"lineno": 3,
+"msg": "name 'x' is parameter and global",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-param-global-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 13,
+"lineno": 2,
+"msg": "name 'x' is parameter and global",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-param-global-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 13,
+"lineno": 3,
+"msg": "name 'b' is parameter and global",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-param-nonlocal-a": {
+"error": {
+"end_lineno": 4,
+"end_offset": 19,
+"lineno": 4,
+"msg": "name 'x' is parameter and nonlocal",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-param-nonlocal-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 19,
+"lineno": 3,
+"msg": "name 'a' is parameter and nonlocal",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-parser-stack": {
+"error": {
+"end_lineno": null,
+"end_offset": null,
+"lineno": null,
+"msg": "Parser stack overflowed - Python source too complex to parse",
+"offset": null,
+"type": "MemoryError"
+},
+"warnings": []
+},
+"core:later-pattern-dup-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 15,
+"lineno": 2,
+"msg": "multiple assignments to name 'a' in pattern",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-pattern-dup-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 21,
+"lineno": 2,
+"msg": "multiple assignments to name 'a' in pattern",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-pattern-dup-c": {
+"error": {
+"end_lineno": 2,
+"end_offset": 12,
+"lineno": 2,
+"msg": "name capture 'a' makes remaining patterns unreachable",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-pattern-unpack-many": {
+"error": {
+"end_lineno": 2,
+"end_offset": 1440,
+"lineno": 2,
+"msg": "too many expressions in star-unpacking sequence pattern",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-pattern-value-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 14,
+"lineno": 2,
+"msg": "patterns may only match literals and attribute lookups",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-pattern-value-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 20,
+"lineno": 2,
+"msg": "patterns may only match literals and attribute lookups",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-ps-default-f": {
+"error": {
+"end_lineno": 1,
+"end_offset": 20,
+"lineno": 1,
+"msg": "named expression cannot be used within a ParamSpec default",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-recursion-compile": {
+"error": {
+"end_lineno": null,
+"end_offset": null,
+"lineno": null,
+"msg": "maximum recursion depth exceeded during compilation",
+"offset": null,
+"type": "RecursionError"
+},
+"warnings": []
+},
+"core:later-return-agen-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 13,
+"lineno": 3,
+"msg": "'return' with value in async generator",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-return-agen-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 13,
+"lineno": 2,
+"msg": "'return' with value in async generator",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-return-out-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "'return' outside function",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-return-out-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 11,
+"lineno": 2,
+"msg": "'return' outside function",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-starred-here-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "can't use starred expression here",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-starred-here-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "can't use starred expression here",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-starred-here-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "can't use starred expression here",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-starred-target-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 3,
+"lineno": 1,
+"msg": "starred assignment target must be in a list or tuple",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-starred-target-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "starred assignment target must be in a list or tuple",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-tvt-default-e": {
+"error": {
+"end_lineno": 1,
+"end_offset": 19,
+"lineno": 1,
+"msg": "yield expression cannot be used within a TypeVarTuple default",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-typevar-await-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 20,
+"lineno": 1,
+"msg": "await expression cannot be used within a TypeVar bound",
+"offset": 13,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-typevar-constraint-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 22,
+"lineno": 1,
+"msg": "yield expression cannot be used within a TypeVar constraint",
+"offset": 17,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-typevar-default-d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 17,
+"lineno": 1,
+"msg": "yield expression cannot be used within a TypeVar default",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-typevar-yield-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 16,
+"lineno": 1,
+"msg": "yield expression cannot be used within a TypeVar bound",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-unpack-many-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1429,
+"lineno": 1,
+"msg": "too many expressions in star-unpacking assignment",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-unpack-many-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1695,
+"lineno": 1,
+"msg": "too many expressions in star-unpacking assignment",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-use-global-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 13,
+"lineno": 3,
+"msg": "name 'x' is used prior to global declaration",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-use-global-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 9,
+"lineno": 2,
+"msg": "name 'x' is used prior to global declaration",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-use-nonlocal-a": {
+"error": {
+"end_lineno": 5,
+"end_offset": 19,
+"lineno": 5,
+"msg": "name 'x' is used prior to nonlocal declaration",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-use-nonlocal-b": {
+"error": {
+"end_lineno": 5,
+"end_offset": 19,
+"lineno": 5,
+"msg": "name 'y' is assigned to before nonlocal declaration",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-alias-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "assignment expression within a comprehension cannot be used in a type alias",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-alias-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 16,
+"lineno": 1,
+"msg": "assignment expression within a comprehension cannot be used in a type alias",
+"offset": 15,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-bound-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "assignment expression within a comprehension cannot be used in a TypeVar bound",
+"offset": 12,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-bound-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "assignment expression within a comprehension cannot be used in a TypeVar bound",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-class-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 8,
+"lineno": 2,
+"msg": "assignment expression within a comprehension cannot be used in a class body",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-class-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 8,
+"lineno": 3,
+"msg": "assignment expression within a comprehension cannot be used in a class body",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-generic-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 18,
+"lineno": 1,
+"msg": "assignment expression within a comprehension cannot be used within the definition of a generic",
+"offset": 17,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-generic-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 15,
+"lineno": 1,
+"msg": "assignment expression within a comprehension cannot be used within the definition of a generic",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-iter-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 25,
+"lineno": 1,
+"msg": "assignment expression cannot be used in a comprehension iterable expression",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-iter-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 31,
+"lineno": 1,
+"msg": "assignment expression cannot be used in a comprehension iterable expression",
+"offset": 25,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-rebind-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "assignment expression cannot rebind comprehension iteration variable 'i'",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-walrus-rebind-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "assignment expression cannot rebind comprehension iteration variable 'y'",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-wildcard-unreachable-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 11,
+"lineno": 2,
+"msg": "wildcard makes remaining patterns unreachable",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-wildcard-unreachable-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 15,
+"lineno": 2,
+"msg": "wildcard makes remaining patterns unreachable",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yield-dictcomp-c": {
+"error": {
+"end_lineno": 2,
+"end_offset": 15,
+"lineno": 2,
+"msg": "'yield' inside dict comprehension",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yield-genexp-d": {
+"error": {
+"end_lineno": 2,
+"end_offset": 12,
+"lineno": 2,
+"msg": "'yield' inside generator expression",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yield-listcomp-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 14,
+"lineno": 2,
+"msg": "'yield' inside list comprehension",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yield-out-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "'yield' outside function",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yield-out-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 14,
+"lineno": 2,
+"msg": "'yield' outside function",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yield-setcomp-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 12,
+"lineno": 2,
+"msg": "'yield' inside set comprehension",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yieldfrom-async-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 17,
+"lineno": 2,
+"msg": "'yield from' inside async function",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yieldfrom-async-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 21,
+"lineno": 2,
+"msg": "'yield from' inside async function",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yieldfrom-genexp-e": {
+"error": {
+"end_lineno": 2,
+"end_offset": 23,
+"lineno": 2,
+"msg": "'yield' inside generator expression",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yieldfrom-out-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "'yield from' outside function",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:later-yieldfrom-out-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 17,
+"lineno": 2,
+"msg": "'yield from' outside function",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-eof-cont": {
+"error": {
+"end_lineno": 1,
+"end_offset": -1,
+"lineno": 1,
+"msg": "unexpected EOF while parsing",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-eof-cont-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": -1,
+"lineno": 2,
+"msg": "unexpected EOF while parsing",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-escape-warn-a": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid escape sequence '\\d'",
+1
+]
+]
+},
+"core:lex-escape-warn-b": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid escape sequence '\\q'",
+1
+]
+]
+},
+"core:lex-escape-warn-c": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid octal escape sequence '\\777'",
+1
+]
+]
+},
+"core:lex-escape-warn-d": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid escape sequence '\\{'",
+1
+]
+]
+},
+"core:lex-escape-warn-e": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid escape sequence '\\d'",
+1
+]
+]
+},
+"core:lex-escape-warn-f": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid escape sequence '\\d'",
+1
+]
+]
+},
+"core:lex-escape-warn-g": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid escape sequence '\\d'",
+1
+],
+[
+"SyntaxWarning",
+"invalid escape sequence '\\e'",
+2
+]
+]
+},
+"core:lex-escape-warn-h": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid octal escape sequence '\\400'",
+1
+]
+]
+},
+"core:lex-fstring-deep-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "f-string: expressions nested too deeply",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-fstring-deep-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "f-string: expressions nested too deeply",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-fstring-expect-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "f-string: expecting '}'",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-fstring-expect-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 12,
+"lineno": 1,
+"msg": "f-string: expecting '}', or format specs",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-fstring-single-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 3,
+"lineno": 1,
+"msg": "f-string: single '}' is not allowed",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-fstring-single-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "f-string: single '}' is not allowed",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-fstring-unmatched-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "f-string: unmatched ')'",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-fstring-unmatched-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "f-string: unmatched ']'",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-bin-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 3,
+"lineno": 1,
+"msg": "invalid digit '2' in binary literal",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-bin-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "invalid digit '5' in binary literal",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-bin-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "invalid binary literal",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-bin-d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 3,
+"lineno": 1,
+"msg": "invalid binary literal",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-char-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "invalid character '\u20ac' (U+20AC)",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-char-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "invalid character '\u2019' (U+2019)",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-char-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "invalid character '\u20ac' (U+20AC)",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-dec-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "invalid decimal literal",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-dec-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "invalid decimal literal",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-dec-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "invalid decimal literal",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-dec-d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "invalid decimal literal",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-dec-e": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "invalid decimal literal",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-dec-f": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "invalid decimal literal",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-dec-g": {
+"error": {
+"end_lineno": 1,
+"end_offset": 3,
+"lineno": 1,
+"msg": "invalid decimal literal",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-hex-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "invalid hexadecimal literal",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-hex-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 3,
+"lineno": 1,
+"msg": "invalid hexadecimal literal",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-hex-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 3,
+"lineno": 1,
+"msg": "invalid hexadecimal literal",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-imag-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "invalid imaginary literal",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-imag-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 4,
+"lineno": 1,
+"msg": "invalid imaginary literal",
+"offset": 4,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-np-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "invalid non-printable character U+000B",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-np-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "invalid non-printable character U+200B",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-np-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "invalid non-printable character U+007F",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-oct-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 3,
+"lineno": 1,
+"msg": "invalid digit '8' in octal literal",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-oct-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "invalid digit '9' in octal literal",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-oct-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "invalid octal literal",
+"offset": 2,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-invalid-oct-d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 3,
+"lineno": 1,
+"msg": "invalid octal literal",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-leading-zero-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 2,
+"lineno": 1,
+"msg": "leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-leading-zero-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-linecont-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 0,
+"lineno": 1,
+"msg": "unexpected character after line continuation character",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-linecont-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 0,
+"lineno": 1,
+"msg": "unexpected character after line continuation character",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-mismatch-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "closing parenthesis ']' does not match opening parenthesis '('",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-mismatch-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 3,
+"lineno": 2,
+"msg": "closing parenthesis ')' does not match opening parenthesis '[' on line 1",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-mismatch-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 7,
+"lineno": 1,
+"msg": "closing parenthesis '}' does not match opening parenthesis '('",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-never-closed-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 0,
+"lineno": 1,
+"msg": "'(' was never closed",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-never-closed-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 0,
+"lineno": 2,
+"msg": "'[' was never closed",
+"offset": 3,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-never-closed-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 0,
+"lineno": 1,
+"msg": "'{' was never closed",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-never-closed-d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 0,
+"lineno": 1,
+"msg": "'(' was never closed",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-tab-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": 0,
+"lineno": 3,
+"msg": "inconsistent use of tabs and spaces in indentation",
+"offset": 1,
+"type": "TabError"
+},
+"warnings": []
+},
+"core:lex-tab-b": {
+"error": {
+"end_lineno": 3,
+"end_offset": 0,
+"lineno": 3,
+"msg": "inconsistent use of tabs and spaces in indentation",
+"offset": 1,
+"type": "TabError"
+},
+"warnings": []
+},
+"core:lex-tab-c": {
+"error": {
+"end_lineno": 3,
+"end_offset": 0,
+"lineno": 3,
+"msg": "inconsistent use of tabs and spaces in indentation",
+"offset": 1,
+"type": "TabError"
+},
+"warnings": []
+},
+"core:lex-too-many-fstrings": {
+"error": {
+"end_lineno": 1,
+"end_offset": 449,
+"lineno": 1,
+"msg": "too many nested f-strings",
+"offset": 449,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-too-many-parens": {
+"error": {
+"end_lineno": 1,
+"end_offset": 201,
+"lineno": 1,
+"msg": "too many nested parentheses",
+"offset": 201,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-toodeep": {
+"error": {
+"end_lineno": 101,
+"end_offset": 0,
+"lineno": 101,
+"msg": "too many levels of indentation",
+"offset": 1,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:lex-unexpected-indent-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": -1,
+"lineno": 2,
+"msg": "unexpected indent",
+"offset": 4,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:lex-unexpected-indent-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": -1,
+"lineno": 1,
+"msg": "unexpected indent",
+"offset": 2,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:lex-unexpected-unindent?": {
+"error": {
+"end_lineno": 3,
+"end_offset": -1,
+"lineno": 3,
+"msg": "unindent does not match any outer indentation level",
+"offset": 4,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:lex-unindent-a": {
+"error": {
+"end_lineno": 3,
+"end_offset": -1,
+"lineno": 3,
+"msg": "unindent does not match any outer indentation level",
+"offset": 6,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:lex-unindent-b": {
+"error": {
+"end_lineno": 4,
+"end_offset": -1,
+"lineno": 4,
+"msg": "unindent does not match any outer indentation level",
+"offset": 6,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:lex-unmatched-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "unmatched ')'",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unmatched-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "unmatched ']'",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unmatched-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "unmatched '}'",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unterminated-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "unterminated string literal (detected at line 1)",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unterminated-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "unterminated string literal (detected at line 1); perhaps you escaped the end quote?",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unterminated-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "unterminated string literal (detected at line 1)",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unterminated-f-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "unterminated f-string literal (detected at line 1)",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unterminated-f-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "unterminated f-string literal (detected at line 1)",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unterminated-ftq-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "unterminated triple-quoted f-string literal (detected at line 1)",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unterminated-ftq-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "unterminated triple-quoted f-string literal (detected at line 2)",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unterminated-tq-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "unterminated triple-quoted string literal (detected at line 2)",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-unterminated-tq-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 1,
+"lineno": 1,
+"msg": "unterminated triple-quoted string literal (detected at line 2)",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:lex-warn-lit-a": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid decimal literal",
+1
+]
+]
+},
+"core:lex-warn-lit-b": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid hexadecimal literal",
+1
+]
+]
+},
+"core:lex-warn-lit-c": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid octal literal",
+1
+]
+]
+},
+"core:lex-warn-lit-d": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid imaginary literal",
+1
+]
+]
+},
+"core:lex-warn-lit-e": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid binary literal",
+1
+]
+]
+},
+"core:lex-warn-lit-f": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid decimal literal",
+1
+],
+[
+"SyntaxWarning",
+"\"is\" with 'float' literal. Did you mean \"==\"?",
+1
+]
+]
+},
+"core:lex-warn-lit-g": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "invalid syntax",
+"offset": 6,
+"type": "SyntaxError"
+},
+"warnings": [
+[
+"SyntaxWarning",
+"invalid decimal literal",
+1
+]
+]
+},
+"core:lex-warn-lit-h": {
+"error": null,
+"warnings": [
+[
+"SyntaxWarning",
+"invalid decimal literal",
+1
+]
+]
+},
+"core:peg-bytes-ascii-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 5,
+"lineno": 1,
+"msg": "bytes can only contain ASCII literal characters",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-bytes-ascii-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 13,
+"lineno": 1,
+"msg": "bytes can only contain ASCII literal characters",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-complex-a": {
+"error": {
+"end_lineno": 2,
+"end_offset": 15,
+"lineno": 2,
+"msg": "imaginary number required in complex literal",
+"offset": 14,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-complex-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 18,
+"lineno": 2,
+"msg": "imaginary number required in complex literal",
+"offset": 15,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-complex-c": {
+"error": {
+"end_lineno": 2,
+"end_offset": 12,
+"lineno": 2,
+"msg": "real number required in complex literal",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-complex-d": {
+"error": {
+"end_lineno": 2,
+"end_offset": 13,
+"lineno": 2,
+"msg": "real number required in complex literal",
+"offset": 11,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-decode-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "(unicode error) 'unicodeescape' codec can't decode bytes in position 0-2: truncated \\xXX escape",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-decode-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "(unicode error) 'unicodeescape' codec can't decode bytes in position 0-7: unknown Unicode character name",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-decode-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "(value error) invalid \\x escape at position 0",
+"offset": 1,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-decode-d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 18,
+"lineno": 1,
+"msg": "(unicode error) 'unicodeescape' codec can't decode bytes in position 10-19: illegal Unicode character",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-huge-int-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 0,
+"lineno": 1,
+"msg": "Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use sys.set_int_max_str_digits() to increase the limit - Consider hexadecimal for huge integer literals to avoid decimal conversion limits.",
+"offset": 0,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-huge-int-b": {
+"error": {
+"end_lineno": 2,
+"end_offset": 0,
+"lineno": 2,
+"msg": "Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; use sys.set_int_max_str_digits() to increase the limit - Consider hexadecimal for huge integer literals to avoid decimal conversion limits.",
+"offset": 0,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-invalid-syntax-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "invalid syntax",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-invalid-syntax-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 8,
+"lineno": 1,
+"msg": "invalid syntax",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-invalid-syntax-c": {
+"error": {
+"end_lineno": 1,
+"end_offset": 6,
+"lineno": 1,
+"msg": "invalid syntax",
+"offset": 5,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-invalid-syntax-d": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "invalid syntax",
+"offset": 7,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-invalid-syntax-e": {
+"error": {
+"end_lineno": 1,
+"end_offset": 9,
+"lineno": 1,
+"msg": "invalid syntax",
+"offset": 8,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-mix-a": {
+"error": {
+"end_lineno": 1,
+"end_offset": 10,
+"lineno": 1,
+"msg": "cannot mix bytes and nonbytes literals",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-mix-b": {
+"error": {
+"end_lineno": 1,
+"end_offset": 11,
+"lineno": 1,
+"msg": "cannot mix bytes and nonbytes literals",
+"offset": 10,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-mix-c": {
+"error": {
+"end_lineno": 2,
+"end_offset": 10,
+"lineno": 2,
+"msg": "cannot mix bytes and nonbytes literals",
+"offset": 9,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-null-a": {
+"error": {
+"end_lineno": null,
+"end_offset": null,
+"lineno": null,
+"msg": "source code string cannot contain null bytes",
+"offset": null,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-null-b": {
+"error": {
+"end_lineno": null,
+"end_offset": null,
+"lineno": null,
+"msg": "source code string cannot contain null bytes",
+"offset": null,
+"type": "SyntaxError"
+},
+"warnings": []
+},
+"core:peg-unexpected-indent-gram": {
+"error": {
+"end_lineno": 3,
+"end_offset": -1,
+"lineno": 3,
+"msg": "unexpected indent",
+"offset": 8,
+"type": "IndentationError"
+},
+"warnings": []
+},
+"core:peg-unexpected-unindent": {
+"error": {
+"end_lineno": 3,
+"end_offset": -1,
+"lineno": 3,
+"msg": "unindent does not match any outer indentation level",
+"offset": 4,
+"type": "IndentationError"
+},
+"warnings": []
+}
+}

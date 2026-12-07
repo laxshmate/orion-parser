@@ -33,12 +33,19 @@ class DFDPanel(BaseGraphPanel):
         self._selected_func: str = ""
 
     def build_graph(self, result: Any) -> Any:
-        ast = getattr(result, "ast", None)
-        if ast is None:
-            return None
+        from orionparser.graph import py_legacy
 
-        from orionparser.analysis.dfd import extract_dfd
-        self._all_dfd = extract_dfd(ast)
+        if py_legacy.is_python(getattr(result, "file_path", "")):
+            # Python: the property graph (every binding and read with its line, calls resolved to defs)
+            g, ix = py_legacy.graph_of_result(result)
+            self._all_dfd = py_legacy.dfd(ix, ix.files[0]) if ix.files else {"functions": {}}
+        else:
+            ast = getattr(result, "ast", None)
+            if ast is None:
+                return None
+
+            from orionparser.analysis.dfd import extract_dfd
+            self._all_dfd = extract_dfd(ast)
 
         funcs = self._all_dfd.get("functions", {})
         if not funcs:
@@ -56,9 +63,18 @@ class DFDPanel(BaseGraphPanel):
 
         from pathlib import Path
         from orionparser.analysis.dfd import extract_dfd
+        from orionparser.graph import py_legacy
 
         merged: dict[str, Any] = {"functions": {}, "cross_function_flows": []}
         for parse_result, source, file_path in results:
+            if py_legacy.is_python(file_path):
+                g, ix = py_legacy.graph_of_result(parse_result)
+                if not ix.files:
+                    continue
+                dfd = py_legacy.dfd(ix, ix.files[0])
+                merged["functions"].update(dfd.get("functions", {}))
+                merged["cross_function_flows"].extend(dfd.get("cross_function_flows", []))
+                continue
             ast = getattr(parse_result, "ast", None)
             if ast is None:
                 continue

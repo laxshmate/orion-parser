@@ -2,259 +2,310 @@
  "a01_kr.c": {
   "tier": "strict",
   "functions": 5,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a02_funcret.c": {
   "tier": "strict",
   "functions": 6,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a03_fparr.c": {
   "tier": "strict",
   "functions": 5,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a04_blockextern.c": {
   "tier": "strict",
   "functions": 6,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a05_switch.c": {
   "tier": "strict",
   "functions": 3,
+  "constants": 16,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a06_goto.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a07_macro.c": {
   "tier": "strict",
   "functions": 5,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a08_exprs.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a09_vla.c": {
   "tier": "strict",
   "functions": 1,
-  "result": "match",
-  "not_comparable": {
-   "vla": [
-    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
-   ]
-  }
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [
+   "vla"
+  ],
+  "result": "match"
  },
  "a10_init.c": {
   "tier": "strict",
   "functions": 1,
-  "result": "match",
-  "not_comparable": {
-   "inits": [
-    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)",
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ]
-  }
+  "constants": 2,
+  "dropped": 3,
+  "syntactic_differs": [
+   "inits"
+  ],
+  "result": "match"
  },
  "a11_names.c": {
   "tier": "strict",
   "functions": 4,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a12_stmtexpr.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a13_builtins.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a13b_builtins.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a14_line.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a15_misc.c": {
   "tier": "strict",
   "functions": 4,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a16_implicit.c": {
   "tier": "lenient",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a17_unresolved.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a18_gnu.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [
+   "gnu"
+  ],
   "result": "match"
  },
  "a18b_caserange.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a18c_typeof.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [
+   "g2"
+  ],
   "result": "match"
  },
  "a18d_computed.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a19_static_assert.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 3,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "a20_header.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b01_block_exprstmt.c": {
   "tier": "strict",
   "functions": 2,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b02_file_implicit.c": {
   "tier": "lenient",
   "functions": 2,
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b03_kr_then.c": {
   "tier": "lenient",
   "functions": 4,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b04_typedef_forms.c": {
   "tier": "lenient",
   "functions": 4,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b05_fnptr_arr.c": {
   "tier": "lenient",
   "functions": 2,
-  "result": "match",
-  "not_comparable": {
-   "t": [
-    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
-   ]
-  }
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [
+   "t"
+  ],
+  "result": "match"
  },
  "b06_inline_attr.c": {
   "tier": "lenient",
   "functions": 8,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b07_init_nest.c": {
   "tier": "strict",
   "functions": 8,
-  "result": "match",
-  "not_comparable": {
-   "t1": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t2": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t3": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t4": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t5": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t6": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t8": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ]
-  }
+  "constants": 8,
+  "dropped": 7,
+  "syntactic_differs": [
+   "t1",
+   "t2",
+   "t3",
+   "t4",
+   "t5",
+   "t6",
+   "t8"
+  ],
+  "result": "match"
  },
  "b08_init_len.c": {
   "tier": "strict",
   "functions": 9,
-  "result": "match",
-  "not_comparable": {
-   "t1": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t2": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t3": [
-    "初期化子の要素数を定数で解けず、過剰な初期化子かどうか判定できない"
-   ],
-   "t5": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t6": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t7": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t8": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t9": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ]
-  }
+  "constants": 10,
+  "dropped": 8,
+  "syntactic_differs": [
+   "t1",
+   "t2",
+   "t3",
+   "t5",
+   "t6",
+   "t7",
+   "t8",
+   "t9"
+  ],
+  "result": "match"
  },
  "b09_init_desig.c": {
   "tier": "strict",
   "functions": 8,
-  "result": "match",
-  "not_comparable": {
-   "t1": [
-    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
-   ],
-   "t2": [
-    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
-   ],
-   "t3": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t4": [
-    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
-   ],
-   "t5": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t6": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t7": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ]
-  }
+  "constants": 4,
+  "dropped": 7,
+  "syntactic_differs": [
+   "t1",
+   "t2",
+   "t3",
+   "t4",
+   "t5",
+   "t6",
+   "t7"
+  ],
+  "result": "match"
  },
  "b10_align.c": {
   "tier": "strict",
   "functions": 2,
+  "constants": 9,
+  "dropped": 0,
+  "syntactic_differs": [
+   "t"
+  ],
   "result": "match"
  },
  "b11_later_static.c": {
@@ -270,6 +321,9 @@
  "b13_later_ok.c": {
   "tier": "lenient",
   "functions": 8,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b14_later_sig2.c": {
@@ -280,21 +334,33 @@
  "b15_block_storage.c": {
   "tier": "lenient",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b16_star_assign.c": {
   "tier": "lenient",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b17_static_assert_pos.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 8,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b18_label_sa.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b19_filescope_call.c": {
@@ -305,59 +371,69 @@
  "b20_kr_mix.c": {
   "tier": "lenient",
   "functions": 3,
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b21_attr_decl.c": {
   "tier": "lenient",
   "functions": 3,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b22_macro_implicit.c": {
   "tier": "lenient",
   "functions": 3,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b23_init_more.c": {
   "tier": "strict",
   "functions": 8,
-  "result": "match",
-  "not_comparable": {
-   "t1": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t2": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t3": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t4": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t5": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t6": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "t7": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ]
-  }
+  "constants": 5,
+  "dropped": 7,
+  "syntactic_differs": [
+   "t1",
+   "t2",
+   "t3",
+   "t4",
+   "t5",
+   "t6",
+   "t7"
+  ],
+  "result": "match"
  },
  "b24_implicit_more.c": {
   "tier": "lenient",
   "functions": 3,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b25_hidden_pos.c": {
   "tier": "strict",
   "functions": 3,
+  "constants": 3,
+  "dropped": 0,
+  "syntactic_differs": [
+   "p1",
+   "p2",
+   "t"
+  ],
   "result": "match"
  },
  "b26_implicit_args.c": {
   "tier": "lenient",
   "functions": 3,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "b27_for_sa.c": {
@@ -368,86 +444,129 @@
  "b28_kr_tricky.c": {
   "tier": "lenient",
   "functions": 3,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "d01_dollar.c": {
+  "tier": "strict",
+  "functions": 3,
+  "constants": 4,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "d02_dollar_header.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "m1_scalar_brace.c": {
   "tier": "strict",
   "functions": 1,
-  "result": "match",
-  "not_comparable": {
-   "t": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ]
-  }
+  "constants": 0,
+  "dropped": 1,
+  "syntactic_differs": [
+   "t"
+  ],
+  "result": "match"
  },
  "m2_brace_scalar.c": {
   "tier": "strict",
   "functions": 1,
-  "result": "match",
-  "not_comparable": {
-   "t": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ]
-  }
+  "constants": 1,
+  "dropped": 1,
+  "syntactic_differs": [
+   "t"
+  ],
+  "result": "match"
  },
  "m3_str_elide.c": {
   "tier": "strict",
   "functions": 1,
-  "result": "match",
-  "not_comparable": {
-   "t": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ]
-  }
+  "constants": 2,
+  "dropped": 1,
+  "syntactic_differs": [
+   "t"
+  ],
+  "result": "match"
  },
  "m4_strptr_elide.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "m5_union_desig.c": {
   "tier": "strict",
   "functions": 1,
-  "result": "match",
-  "not_comparable": {
-   "t": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ]
-  }
+  "constants": 0,
+  "dropped": 1,
+  "syntactic_differs": [
+   "t"
+  ],
+  "result": "match"
  },
  "m6_label_sa.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "m7_label_decl.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "m8_src_text.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "m9_paren_macro.c": {
   "tier": "strict",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r01_implicit_int.c": {
   "tier": "lenient",
   "functions": 5,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r01v_implicit_int.c": {
   "tier": "lenient",
   "functions": 6,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r02_typedef_amb.c": {
   "tier": "lenient",
   "functions": 4,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r02v_typedef_amb.c": {
@@ -458,11 +577,17 @@
  "r02w_typedef_amb.c": {
   "tier": "lenient",
   "functions": 4,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r03_implicit_call.c": {
   "tier": "lenient",
   "functions": 8,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r03b_implicit_static.c": {
@@ -483,11 +608,17 @@
  "r04_elvis.c": {
   "tier": "strict",
   "functions": 10,
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r05_caserange.c": {
   "tier": "strict",
   "functions": 4,
+  "constants": 13,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r05b_caserange_bad.c": {
@@ -503,57 +634,45 @@
  "r06_builtins.c": {
   "tier": "strict",
   "functions": 8,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [
+   "b1",
+   "b7"
+  ],
   "result": "match"
  },
  "r07_init.c": {
   "tier": "strict",
   "functions": 16,
-  "result": "match",
-  "not_comparable": {
-   "i4": [
-    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
-   ],
-   "i5": [
-    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
-   ],
-   "i6": [
-    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
-   ],
-   "i10": [
-    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
-   ],
-   "i12": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "i13": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "i14": [
-    "過剰な初期化子 (clang は意味上の形で捨てる)"
-   ],
-   "i16": [
-    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
-   ]
-  }
+  "constants": 11,
+  "dropped": 4,
+  "syntactic_differs": [
+   "i4",
+   "i5",
+   "i6",
+   "i10",
+   "i12",
+   "i13",
+   "i14",
+   "i16"
+  ],
+  "result": "match"
  },
  "r08_vla.c": {
   "tier": "strict",
   "functions": 14,
-  "result": "match",
-  "not_comparable": {
-   "v1": [
-    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
-   ],
-   "v6": [
-    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
-   ],
-   "v12": [
-    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
-   ],
-   "v16": [
-    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
-   ]
-  }
+  "constants": 11,
+  "dropped": 0,
+  "syntactic_differs": [
+   "v1",
+   "v4",
+   "v6",
+   "v9",
+   "v12",
+   "v16"
+  ],
+  "result": "match"
  },
  "r08b_vla_generic.c": {
   "result": "clang-rejects",
@@ -563,16 +682,25 @@
  "r09_callshapes.c": {
   "tier": "strict",
   "functions": 6,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r10_shadow.c": {
   "tier": "lenient",
   "functions": 11,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r11_control.c": {
   "tier": "strict",
   "functions": 11,
+  "constants": 12,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r11b_dupdefault.c": {
@@ -583,51 +711,75 @@
  "r12_pp.c": {
   "tier": "strict",
   "functions": 4,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r13_line.c": {
   "tier": "strict",
   "functions": 2,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r14_kr_mix.c": {
   "tier": "lenient",
   "functions": 6,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r15_generic.c": {
   "tier": "strict",
   "functions": 3,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r16_stmtexpr.c": {
   "tier": "strict",
   "functions": 4,
-  "result": "match",
-  "not_comparable": {
-   "t2": [
-    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
-   ]
-  }
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [
+   "t2"
+  ],
+  "result": "match"
  },
  "r18_fpret.c": {
   "tier": "lenient",
   "functions": 4,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r19_gnu_misc.c": {
   "tier": "strict",
   "functions": 4,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r20_main_forms.c": {
   "tier": "lenient",
   "functions": 2,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r21_typedef_elvis.c": {
   "tier": "strict",
   "functions": 3,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r22_conflict.c": {
@@ -638,16 +790,25 @@
  "r23_implicit_fnptr_decl.c": {
   "tier": "lenient",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r23v_implicit_decls.c": {
   "tier": "lenient",
   "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  },
  "r24_mix.c": {
   "tier": "lenient",
   "functions": 8,
+  "constants": 9,
+  "dropped": 0,
+  "syntactic_differs": [],
   "result": "match"
  }
 }

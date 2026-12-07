@@ -42,7 +42,9 @@ def make_canvas(qtbot):
     return _make
 
 
-SCREENSHOT_DIR = Path(__file__).parent / "screenshots" / "call_tree"
+from tests.gui import screenshot_dir
+
+SCREENSHOT_DIR = screenshot_dir("call_tree")
 
 
 @pytest.fixture(autouse=True)

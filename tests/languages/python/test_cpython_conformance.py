@@ -22,7 +22,8 @@ from check_py_ast import Own, cpython_canonical  # noqa: E402
 
 
 def canonical_pair(source):
-    outcome = parse_detailed(source)
+    # a byte order mark is a file's (bytes): compile(str) refuses it (U+FEFF), as the project does for a str (§16)
+    outcome = parse_detailed(source.encode("utf-8") if source.startswith("﻿") else source)
     assert outcome.errors == [], outcome.errors
     text = outcome.text
     lines_bytes = [line.encode("utf-8") for line in text.split("\n")]

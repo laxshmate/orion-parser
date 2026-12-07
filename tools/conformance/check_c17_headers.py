@@ -1,10 +1,18 @@
-"""Check all C17 standard library headers on a hosted implementation."""
+"""Check all C17 standard library headers on a hosted implementation.
+
+On a Linux host Clang uses its native target headers.  Elsewhere (Windows) there are none, so Clang
+reads the system headers of a target profile (``orion-parser target make``): ``--sysroot`` gives the
+Clang driver for x86_64-unknown-linux-gnu the same search list as a Linux install (its own resource
+headers, then <sysroot>/usr/local/include, <sysroot>/usr/include/x86_64-linux-gnu, <sysroot>/usr/include),
+and Orion's built-in preprocessor uses the same profile.  ``--target`` names the profile folder;
+without it the profile Orion would choose (``ORION_C_TARGET``, then the targets folder) is used.
+"""
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
 
-from check_c17 import DEFAULT_CLANG, FLAGS, check_version
+from check_c17 import DEFAULT_CLANG, FLAGS, check_version, target_sysroot, TARGET_HELP
 from orionparser.registry import get_pipeline
 
 
@@ -29,14 +37,17 @@ MACRO_BODIES = {
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--clang", default=DEFAULT_CLANG)
-    compiler = cli.parse_args().clang
+    cli.add_argument("--target", type=Path, help=TARGET_HELP)
+    args = cli.parse_args()
+    compiler = args.clang
     check_version(compiler)
+    sysroot = target_sysroot(args.target)
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "include.c"
         for header in HEADERS:
             body = MACRO_BODIES.get(header, "")
             path.write_text(f"#include <{header}.h>\n{body}\nint main(void) {{ return 0; }}\n")
-            subprocess.run([compiler, *FLAGS, "-fsyntax-only", str(path)], check=True)
+            subprocess.run([compiler, *FLAGS, *sysroot, "-fsyntax-only", str(path)], check=True)
             result = get_pipeline(path).analyze_file(path)
             if not result.success:
                 raise ValueError(f"{header}.h: {result.errors}")

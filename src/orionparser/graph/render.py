@@ -68,7 +68,8 @@ TYPE_STYLE = {     # (fill, stroke)
     "ghost": ("#f5f5f5", "#9e9e9e"), "note": ("#fffde7", "#9e9d24"),
 }
 EDGE_COLOR = {"true": "#2e7d32", "false": "#c62828", "loop-back": "#6a1b9a", "data-read": "#00838f",
-              "data-write": "#ef6c00", "call-indirect": "#616161", "exception": "#b71c1c"}
+              "data-write": "#ef6c00", "call-indirect": "#616161", "exception": "#b71c1c",
+              "suppress": "#6a1b9a"}
 FONT = "Meiryo, 'Yu Gothic', 'Noto Sans CJK JP', 'Hiragino Sans', sans-serif"
 FONT_SIZE = 13
 SMALL = 11
@@ -143,7 +144,8 @@ def to_mermaid(view):
             continue
         label = _edge_label(edge)
         change = edge.get("change", "same")
-        dashed = edge["type"] in ("call-indirect", "exception") or edge.get("certainty") in ("candidate", "unresolved")
+        dashed = edge["type"] in ("call-indirect", "exception", "suppress") or \
+            edge.get("certainty") in ("candidate", "unresolved")
         arrow = "-.->" if dashed else "-->"
         text = f'|"{mermaid_text(label)}"|' if label else ""
         lines.append(f"  {ids[edge['from']]} {arrow}{text} {ids[edge['to']]}")
@@ -231,7 +233,8 @@ def to_dot(view):
         change = edge.get("change", "same")
         mark = diff_scheme(view["kind"]).get(change)
         attrs = [f'label="{dot_text(label)}"'] if label else []
-        if edge["type"] == "call-indirect" or edge.get("certainty") == "candidate" or (mark and mark["edge_dash"]):
+        if edge["type"] in ("call-indirect", "suppress") or edge.get("certainty") == "candidate" or \
+                (mark and mark["edge_dash"]):
             attrs.append("style=dashed")
         elif edge.get("certainty") == "unresolved" or edge["type"] == "exception":
             attrs.append("style=dotted")
@@ -695,7 +698,7 @@ def _edge_style(kind, edge):
     change = edge.get("change", "same")
     mark = diff_scheme(kind).get(change)
     certainty = edge.get("certainty")
-    if certainty == "candidate" or edge["type"] == "call-indirect":
+    if certainty == "candidate" or edge["type"] in ("call-indirect", "suppress"):
         dash = CANDIDATE_DASH
     elif certainty == "unresolved" or edge["type"] == "exception":
         dash = UNRESOLVED_DASH

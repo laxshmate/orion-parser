@@ -36,6 +36,13 @@ class ParseOutcome:
         self.alive = alive             # keeps the positioned dicts referenced (ids stay unique)
         self.errors = errors           # [(line, col, message)]
         self.text = text               # the newline-normalised text the offsets refer to
+        # CPython's verdict on the parser stage (verdict.py; python-property-graph-spec.md §16): the exception
+        # ``compile(source)`` raises while parsing ({"type", "msg", "lineno", "offset", "end_lineno",
+        # "end_offset"}) or None, and the warnings it emits [(category, message, lineno)]; when there is an
+        # error, ``errors[0]`` is it (line, offset - 1, msg) and the project's own errors follow
+        self.syntax_error = None
+        self.warnings = []
+        self.escape_warning = False
 
 
 class _Recorder:
@@ -421,6 +428,10 @@ def error_kind(message):
 
 
 RECOVERY_ATTEMPTS = 60
+# each recovery attempt parses the whole text again: a long text with many errors gets fewer attempts (about
+# RECOVERY_BUDGET characters parsed in all, at least RECOVERY_MIN attempts) so that the worst case stays bounded
+RECOVERY_BUDGET = 600_000
+RECOVERY_MIN = 3
 _INDENT_ERRORS = ("unindent does not match", "unexpected indent", "inconsistent use of tabs")
 
 
@@ -457,7 +468,8 @@ def _recover(parser, first):
     tried = {}
     outcome = first
     seen_errors = Counter()
-    for _ in range(RECOVERY_ATTEMPTS):
+    attempts = max(RECOVERY_MIN, min(RECOVERY_ATTEMPTS, RECOVERY_BUDGET // max(1, len(first.text))))
+    for _ in range(attempts):
         if not outcome.errors:
             break
         line, _, message = outcome.errors[0]
@@ -628,6 +640,7 @@ class PythonParser:
         _RECORDER = recorder
         grammar.STATE["text"] = text
         grammar.STATE["errors"] = []
+        grammar.STATE["escape_warning"] = False
         grammar.STATE["recorder"] = recorder
         stream = iter(plytokens)
         try:
@@ -704,7 +717,10 @@ class PythonParser:
                 value["_line"] = line_of(span[0])
         if tree is None:
             self._reset()          # a fresh LR parser after a failure (the tables are shared, not rebuilt)
-        return ParseOutcome(tree, recorder.positions, recorder.alive, errors, text, recorder.extra)
+        outcome = ParseOutcome(tree, recorder.positions, recorder.alive, errors, text, recorder.extra)
+        # an escape sequence CPython warns about was read (verdict.py runs CPython's parser for the warnings)
+        outcome.escape_warning = bool(grammar.STATE.get("escape_warning"))
+        return outcome
 
     def parse(self, source: str) -> dict[str, Any] | None:
         """Parse Python source into AST dict."""
@@ -741,10 +757,19 @@ def parse_source(source: str) -> dict[str, Any] | None:
         return _parser().parse(source)
 
 
-def parse_detailed(source: str) -> ParseOutcome:
-    """Tree, positions and errors of ``source``."""
+def parse_detailed(source: str | bytes) -> ParseOutcome:
+    """Tree, positions and errors of ``source`` (``str``, or ``bytes`` read as CPython reads a file: BOM and
+    coding declaration), with CPython's verdict on the parser stage (``syntax_error`` / ``warnings``)."""
+    from orionparser.languages.python import verdict
+
+    text = source
+    if isinstance(source, (bytes, bytearray)):
+        from orionparser.languages.python.source import decode_source
+        text = decode_source(bytes(source))[0]
     with _lock:
-        return _parser().parse_detailed(source)
+        outcome = _parser().parse_detailed(text)
+    verdict.parser_stage(outcome, source)
+    return outcome
 
 
 def last_errors() -> list[Any]:

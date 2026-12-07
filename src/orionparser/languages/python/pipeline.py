@@ -45,11 +45,11 @@ class PythonPipeline(BasePipeline):
 
         from orionparser.languages.python.source import read_source
 
-        # PEP 263 as CPython reads it (BOM, coding declaration, UTF-8), not chardet (audit L9)
-        source, _, decode_error = read_source(path)
+        # PEP 263 as CPython reads it (BOM, coding declaration, UTF-8), not chardet (audit L9); CPython's
+        # verdict is on the bytes, as compile(bytes) (python-property-graph-spec.md §16)
+        raw = Path(path).read_bytes()
+        source, _, _decode_error = read_source(path)
         errors: list[str] = []
-        if decode_error:
-            errors.append(f"Syntax error: 1:1: {decode_error}")
 
         tokens: list[dict[str, Any]] = []
         try:
@@ -58,15 +58,27 @@ class PythonPipeline(BasePipeline):
             errors.extend([f"Lexer error: {e}"])
 
         ast = None
+        syntax_error = None
+        warnings: list[Any] = []
         try:
-            outcome = parse_detailed(source)
+            from orionparser.languages.python import verdict
+
+            outcome = parse_detailed(raw)
             ast = outcome.tree
-            errors.extend([f"Syntax error: {line}:{col + 1}: {message}" for line, col, message in outcome.errors])
+            syntax_error = outcome.syntax_error
+            warnings = list(outcome.warnings)
+            own_errors = list(outcome.errors)
+            if syntax_error is not None:
+                errors.append(verdict.format_error(syntax_error))
+                own_errors = own_errors[1:]           # errors[0] of the outcome is CPython's
+            errors.extend([f"Syntax error: {line}:{col + 1}: {message}" for line, col, message in own_errors])
             if ast is not None and not outcome.errors:
-                # the errors of CPython's later stages (symtable / compiler): the tree is kept (audit L3)
-                from orionparser.languages.python.semantic import check as semantic_check
-                errors.extend([f"Semantic error: {line}:{col + 1}: {message}"
-                               for line, col, message in semantic_check(ast, outcome.positions, outcome.text)])
+                # CPython's later stages (future, symtable, compiler): the tree is kept (audit L3)
+                later, later_warnings = verdict.later_stages(outcome, raw)
+                warnings.extend(later_warnings)
+                if later is not None:
+                    syntax_error = later
+                    errors.append(verdict.format_error(later))
         except Exception as e:  # noqa: BLE001 - reported in ParseResult.errors
             errors.extend([f"Parser error: {e}"])
 
@@ -97,4 +109,6 @@ class PythonPipeline(BasePipeline):
             ast=ast,
             errors=errors,
             tokens=tokens,
+            syntax_error=syntax_error,
+            warnings=warnings,
         )

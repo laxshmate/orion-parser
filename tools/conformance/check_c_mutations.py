@@ -23,15 +23,18 @@ PY = sys.executable
 
 CHECKS = {
     "cases": [PY, str(HERE / "check_c_cases.py")],
-    "graph": [PY, str(HERE / "check_c_graph.py"), "--jobs", "3", "--show", "3"],
+    "graph": [PY, str(HERE / "check_c_graph.py"), "--jobs", "2", "--show", "3"],
     "project": [PY, str(HERE / "check_c_project.py"), "--cases", "--show", "3"],
     "cache": [PY, str(HERE / "check_c_cache.py")],
     "pytest": [PY, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "tests/graph"],
-    "macro": [PY, str(HERE / "check_c_macro_origin.py"), "--jobs", "3", "--no-write", "--show", "3",
+    "macro": [PY, str(HERE / "check_c_macro_origin.py"), "--jobs", "2", "--no-write", "--show", "3",
               "--corpus", "zlib", "--corpus", "lua", "--corpus", "vscode-triview-samples"],
     "variants": [PY, str(HERE / "check_c_variants.py"), "--corpus", "vscode-triview-samples"],
     "var_cases": [PY, str(HERE / "check_c_variants.py"), "--cases"],
     "pp_cases": [PY, str(HERE / "check_c_preprocessor.py"), "--cases", "--no-gnu"],
+    "all_nodes": [PY, str(HERE / "check_c_macro_origin.py"), "--all-nodes", "--jobs", "2", "--corpus", "zlib",
+                  "--corpus", "lua", "--corpus", "vscode-triview-samples"],
+    "node_cases": [PY, str(HERE / "check_c_macro_origin.py"), "--all-nodes", "--cases", "--jobs", "2"],
 }
 
 MUTATIONS = {
@@ -69,6 +72,17 @@ MUTATIONS = {
     "recorded-call-line-def": "a node from a macro is seen at the #define line, not the invocation",
     "from-arg-flipped": "from_arg is negated",
     "select-ignores-nesting": "select_config enables a nested branch whose outer branch is not taken",
+    "entry-default-when-refused": "graph_for_config returns the default configuration when select_config refuses",
+    # 100% oracle round
+    "extension-node-dropped": "the __extension__ operator leaves no node",
+    "member-at-base": "the member name of a.b is placed at the base expression",
+    "excess-shifted": "the excess mark is put on the item before the excess one",
+    "semantic-order-kept": "designated initializers keep the written order as their semantic order",
+    "vla-size-dropped": "the array lengths inside declarators and type names are not in the tree",
+    "sizeof-plus-one": "sizeof of a type is one more than the target's",
+    "case-value-off": "the value of a case label is one more",
+    "constant-unsolved": "an integer constant expression with sizeof is left unsolved",
+    "line-splice-place": "a token right after a line splice is placed after the splice, not at the backslash",
 }
 
 
@@ -326,12 +340,105 @@ def apply(name):
             graph = graph.copy()
             groups = graph.graph["variants"]["groups"]
             nested = {gk for gk, m in groups.items() if m.get("context")}
-            for _, _, data in list(graph.nodes(data=True)) + list(graph.edges(data=True)):
+            for data in [d for _, d in graph.nodes(data=True)] + [d for _, _, d in graph.edges(data=True)]:
                 constraints = data.get("variant_constraints") or {}
                 if nested & set(constraints):
                     data.pop("variant_constraints")        # the nested branch's elements: always there
             return original(graph, *args, **kwargs)
         variants.select_config = select_config
+        # …and does not notice that those nodes have no tokens in the configuration (else it would refuse and
+        # the entry point would preprocess again: an equivalent mutation)
+        places = variants._replace_places
+
+        def _replace_places(graph, unit, kept, node_attrs, reasons):
+            places(graph, unit, kept, node_attrs, reasons)
+            reasons[:] = [r for r in reasons if "トークン" not in r]
+        variants._replace_places = _replace_places
+    elif name == "entry-default-when-refused":
+        from orionparser.graph import variants
+        variants._analyze_again = lambda full, defines, undefines=None: variants.select_config(
+            full, full.graph["variants"]["settings"]["defines"])
+    elif name == "extension-node-dropped":
+        def change(g):
+            for node, data in list(g.nodes(data=True)):
+                if data["kind"] == M.OPE and "__extension__" in (data.get("op"), data.get("name")):
+                    parents = [(u, d) for u, _, d in g.in_edges(node, data=True) if d["layer"] == M.AST]
+                    children = [(v, d) for _, v, d in g.out_edges(node, data=True) if d["layer"] == M.AST]
+                    g.remove_node(node)
+                    for (u, du), (v, _) in zip(parents, children):
+                        g.add_edge(u, v, **du)            # the operand takes the operator's place
+        _after_build(change)
+    elif name == "member-at-base":
+        def change(g):
+            for node, data in g.nodes(data=True):
+                if data["kind"] == M.USE and any(d["layer"] == M.AST and d.get("role") == "member"
+                                                 for _, _, d in g.in_edges(node, data=True)):
+                    parent = next(u for u, _, d in g.in_edges(node, data=True) if d["layer"] == M.AST)
+                    data["line"], data["col"] = g.nodes[parent]["line"], g.nodes[parent]["col"]
+        _after_build(change)
+    elif name == "excess-shifted":
+        def change(g):
+            for node, data in list(g.nodes(data=True)):
+                if data.get("excess"):
+                    parent = next((u for u, _, d in g.in_edges(node, data=True) if d["layer"] == M.AST), None)
+                    if parent is None:
+                        continue
+                    index = next(d.get("index", 0) for u, _, d in g.in_edges(node, data=True) if d["layer"] == M.AST)
+                    before = [v for _, v, d in g.out_edges(parent, data=True)
+                              if d["layer"] == M.AST and d.get("index") == index - 1]
+                    if before:
+                        data.pop("excess")
+                        g.nodes[before[0]]["excess"] = True
+                        return
+        _after_build(change)
+    elif name == "semantic-order-kept":
+        def change(g):
+            for _, data in g.nodes(data=True):
+                data.pop("overridden", None)
+            items = sorted((d["line"], d["col"], n) for n, d in g.nodes(data=True) if "semantic_index" in d)
+            for _, _, node in items:
+                g.nodes[node]["semantic_index"] = sorted(g.nodes[node]["semantic_index"])
+            for parent in {u for _, _, n in items for u, _, d in g.in_edges(n, data=True) if d["layer"] == M.AST}:
+                kids = sorted((g.nodes[v]["line"], g.nodes[v]["col"], v) for _, v, d in g.out_edges(parent, data=True)
+                              if d["layer"] == M.AST and "semantic_index" in g.nodes[v])
+                for position, (_, _, v) in enumerate(kids):
+                    g.nodes[v]["semantic_index"] = [position]
+        _after_build(change)
+    elif name == "vla-size-dropped":
+        def change(g):
+            for u, v, k, d in list(g.edges(keys=True, data=True)):
+                if d["layer"] == M.AST and d.get("role") == "size":
+                    g.remove_edge(u, v, k)
+        _after_build(change)
+    elif name == "sizeof-plus-one":
+        from orionparser.graph import c_constant
+        original = c_constant.Evaluator.size_align
+
+        def size_align(self, ct, dims=(), depth=0):
+            found = original(self, ct, dims, depth)
+            if isinstance(found, tuple) and found and isinstance(found[0], int) and depth == 0:
+                return (found[0] + 1,) + tuple(found[1:])
+            return found
+        c_constant.Evaluator.size_align = size_align
+    elif name == "case-value-off":
+        def change(g):
+            for _, data in g.nodes(data=True):
+                if data["kind"] == M.SEL and data.get("type") == "case" and isinstance(data.get("value"), int):
+                    data["value"] += 1
+        _after_build(change)
+    elif name == "constant-unsolved":
+        from orionparser.graph import c_constant
+        original = c_constant.Evaluator.evaluate
+
+        def evaluate(self, e, depth=0):
+            if isinstance(e, dict) and e.get("type") in ("UnaryExpression", "SizeofExpression") and \
+                    "sizeof" in str(e.get("operator", "")) + str(e.get("type")):
+                return None
+            return original(self, e, depth)
+        c_constant.Evaluator.evaluate = evaluate
+    elif name == "line-splice-place":
+        from orionparser.languages.c import recorded
+        recorded.Recorded.lexer_place = lambda self, key, line, col: (line, col)
     else:
         raise SystemExit(f"unknown mutation {name}")
 
@@ -358,6 +465,10 @@ def run(check, mutation):
         os.unlink(log)
         failed = "UNKNOWN" in lines or "HOOK-ERROR" in lines
         applied = sum(int(x) for x in lines if x.isdigit())
+    if "Traceback (most recent call last)" in done.stdout:
+        # the check crashed: that is not a detection (a detection is a reported difference)
+        failed = "CRASH"
+        tail = [next((line for line in reversed(done.stdout.splitlines()) if "Error" in line), "traceback")]
     return done.returncode, round(time.time() - started), tail[0][:90], applied, failed
 
 
@@ -398,7 +509,7 @@ def main(argv=None):
         for c in checks:
             code, _, _, applied, failed = results[c]
             if failed:
-                cells.append("ERROR")
+                cells.append("CRASH" if failed == "CRASH" else "ERROR")
             elif not applied:
                 cells.append("n/a")        # the patched code never ran in this check
             elif code:
@@ -407,7 +518,7 @@ def main(argv=None):
                 cells.append(f"-:{min(applied, 99999)}")
         print(f"{mutation:{width}} " + " ".join(f"{x:>9}" for x in cells) + f"  {'yes' if detected and not errors else 'NO'}")
     print("\n(DET:n = the check exited non-zero and the patched code ran n times in it; -:n = it ran n times and "
-          "the check passed; n/a = the patch never ran in that check; ERROR = the mutation could not be applied)")
+          "the check passed; n/a = the patch never ran in that check; ERROR = the mutation could not be applied; CRASH = the check died with a traceback, which is not a detection)")
     for mutation, results, _, _ in rows:
         print(f"  {mutation}: " + "; ".join(f"{c}: {results[c][2]}" for c in checks if results[c][0]))
     print(f"undetected mutations, hook errors or failing unmutated checks: {failures}")

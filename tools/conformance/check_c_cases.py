@@ -4,20 +4,32 @@
     python tools/conformance/check_c_cases.py --write    # (re)write expected.json from the current result
 
 Each ``*.c`` is preprocessed (GNU cpp, same GCC-version override as fetch_c_corpus.CPP_FLAGS),
-checked by the Clang oracle (strict, then lenient), turned into a graph, and compared exactly as
-check_c_graph.py does.  The outcome of a file is one of:
+checked by the Clang oracle (strict, then lenient), turned into a graph, and every function is compared
+with two oracles (docs/specs/c-property-graph-spec.md §12.8, §12.14):
 
-  match           every function compared and equal (``not_comparable`` lists skipped functions)
+  * clang -ast-dump=json (the semantic form): the calls / branch counts of the function body read the
+    semantic way (initializers in their semantic order, excess / overridden items dropped, no expression
+    written inside a type) — check_c_graph.compare;
+  * libclang (the syntactic form, c_libclang_oracle): the same read as written, with the expressions in types;
+  * the items clang drops from the semantic form (libclang's syntactic items whose value the JSON's semantic
+    form does not have) are exactly those Orion marks ``excess`` / ``overridden``;
+  * the integer constants (array lengths, enumerators, case values, bit widths, _Static_assert) equal
+    clang's (libclang), check_c_graph.compare_constants.
+
+The outcome of a file is one of:
+
+  match           every function compared both ways and equal
   mismatch        a difference (never expected: the test fails)
   orion-rejects   Clang accepts it, Orion does not parse it (the reason is recorded)
   clang-rejects   Clang rejects it in both tiers (not compared)
 
-Exit code 1 on a mismatch, or when a file's row differs from expected.json (result, tier, reasons for
-"not comparable"): a function that silently became "not comparable" is a regression too.
+There is no "not comparable" outcome.  libclang is required (pip libclang==18.1.1 and the LLVM dll): without it the
+run fails with "libclang の正解役が無い".  Exit code 1 on a mismatch, or when a file's row differs from expected.json.
 """
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -44,8 +56,98 @@ def available():
     return True
 
 
+def _json_init_places(ipath, flags):
+    """{(.i line, col)} of the expression nodes inside the semantic form of every InitListExpr of the unit (clang's
+    JSON), and the multiset of the InitListExpr places — what clang kept."""
+    import subprocess
+    import c_clang_oracle as oracle
+    run = subprocess.run(["clang", *oracle.CLANG_FLAGS, *flags, str(ipath)], capture_output=True)
+    data = json.loads(run.stdout)
+    state = oracle._LocState()
+    state.walk(data)
+    kept, lists = Counter(), Counter()
+    stack = [(data, False)]
+    while stack:
+        node, inside = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        kind = node.get("kind", "")
+        if kind == "InitListExpr":
+            inside = True
+        if inside and kind and not kind.endswith("Type") and kind != "ImplicitValueInitExpr":
+            begin = oracle._begin(node)
+            at = begin.get("_at") if begin else None
+            if at is not None and at[1] is not None:
+                (lists if kind == "InitListExpr" else kept)[(at[1], begin.get("col"))] += 1
+        stack.extend((child, inside) for child in oracle.children(node))
+    return kept, lists
+
+
+def _libclang_dropped(ipath, flags, kept, lists, main):
+    """Per InitListExpr of the syntactic form (libclang, preorder), the item flags: True = clang dropped it (no
+    node of the item's value is in the semantic form: excess or overridden)."""
+    import c_libclang_oracle as lc
+    base = [f for f in __import__("c_clang_oracle").CLANG_FLAGS if f not in ("-fsyntax-only", "-Xclang", "-ast-dump=json")]
+    tu, errors = lc.parse(str(ipath), [*base, *flags])
+    if errors:
+        raise ValueError(errors[0])
+    tree = lc.Tree(tu)
+    out = []
+
+    def places(node):
+        found = []
+        stack = [node]
+        while stack:
+            n = stack.pop()
+            _, line, col = tree.expansion(n.begin)
+            if n.kind == "INIT_LIST_EXPR":
+                found.append(("list", line, col))
+            elif n.cursor.kind.is_expression() and n.kind not in ("UNEXPOSED_EXPR", "PAREN_EXPR"):
+                found.append(("expr", line, col))
+            stack.extend(n.children)
+        return found
+
+    from c_clang_oracle import norm_path
+    for cursor in tu.cursor.get_children():
+        name, _, _ = lc.presumed(cursor.location)
+        if not name or norm_path(name) != norm_path(main):
+            continue
+        root = lc._tree(cursor)
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            if node.kind == "INIT_LIST_EXPR":
+                flags_ = []
+                for item in node.children:
+                    value = item
+                    if item.kind == "UNEXPOSED_EXPR" and lc.token_text(tree, item.begin) in (".", "["):
+                        value = item.children[-1]
+                    found = places(value)
+                    present = any((kept if k == "expr" else lists)[(line, col)] for k, line, col in found)
+                    flags_.append(not present)
+                out.append(flags_)
+            stack.extend(reversed(node.children))
+    return out
+
+
+def _orion_dropped(graph, main):
+    """Per Init(list) of the origin file in preorder (by position), the item flags excess / overridden."""
+    import check_c_graph as check
+    from orionparser.graph import model as M
+    files = [d["file"] for _, d in graph.nodes(data=True) if d["kind"] == M.FILE and check._origin_matches(d, main)]
+    lists = sorted((d["line"], d["col"], n) for n, d in graph.nodes(data=True)
+                   if d["kind"] == M.INIT and d.get("type") == "list" and files and d["file"] == files[0])
+    out = []
+    for _, _, node in lists:
+        items = sorted((e["index"], v) for _, v, e in graph.out_edges(node, data=True)
+                       if e["layer"] == M.AST and e["role"] == "item")
+        out.append([bool(graph.nodes[v].get("excess") or graph.nodes[v].get("overridden")) for _, v in items])
+    return out
+
+
 def run_case(path, work):
     import c_clang_oracle as oracle
+    import c_libclang_oracle as lc
     import check_c_graph as check
     from orionparser.graph.c_builder import build_c_graph, validate_graph
     from orionparser.languages.c.preprocess import select_preprocessor
@@ -74,15 +176,27 @@ def run_case(path, work):
     if actual is None:
         row.update(result="mismatch", mismatches=[["*", "origin", str(path), "no File node"]])
         return row
-    skipped = []
-    mismatches = check.compare(res["functions"], actual, skipped)
+    flags = oracle.LENIENT_FLAGS if res["tier"] == "lenient" else ()
+    constants = []
+    # the second oracle (libclang: the syntactic form) is required: without it the check fails, it is not skipped
+    syntactic = lc.syntactic_facts(ipath, str(path), flags, constants=constants)
+    mismatches = check.compare(res["functions"], actual, syntactic)
+    mismatches += check.compare_constants(constants, check.constants_from_graph(graph, str(path)))
+    # the items clang drops from the semantic form (excess, overridden) = the ones Orion marks
+    kept, lists = _json_init_places(ipath, flags)
+    theirs = _libclang_dropped(ipath, flags, kept, lists, str(path))
+    ours = _orion_dropped(graph, str(path))
+    if theirs != ours:
+        mismatches.append(("*", "dropped initializers (excess / overridden)", theirs, ours))
+    row["constants"] = len(constants)
+    row["dropped"] = sum(sum(flags_) for flags_ in theirs)
+    row["syntactic_differs"] = [f["name"] for f in actual
+                                if f["calls"] != f["syntactic_calls"] or f["counts"] != f["syntactic_counts"]]
     problems = validate_graph(graph)
     if mismatches or problems:
         row.update(result="mismatch", mismatches=[list(map(str, m)) for m in mismatches][:10], problems=problems[:3])
     else:
         row["result"] = "match"
-    if skipped:
-        row["not_comparable"] = {name: reasons for name, reasons in skipped}
     return row
 
 
@@ -98,22 +212,30 @@ def main(argv=None):
     if not available():
         print("clang or a C preprocessor is missing")
         return 2
+    import c_libclang_oracle as lc
+    try:
+        lc.load()
+    except lc.OracleMissing as error:
+        print(f"FAILED: {error}")            # the second oracle is required: not a skip
+        return 1
     results = run_all()
     expected_file = CASES / "expected.json"
     expected = json.loads(expected_file.read_text(encoding="utf-8")) if expected_file.exists() else {}
-    from collections import Counter
     print(f"{'file':28} {'tier':8} {'funcs':>5}  result")
     for name, row in results.items():
-        extra = row.get("reason") or (", ".join(f"{f}: {'; '.join(r)}" for f, r in row.get("not_comparable", {}).items()))
+        extra = row.get("reason") or ""
         print(f"{name:28} {row.get('tier', '-'):8} {row.get('functions', '-'):>5}  {row['result']}"
               + (f"  [{extra}]" if extra else "") + ("" if expected.get(name) in (None, row) else "  (CHANGED)"))
         for m in row.get("mismatches", []):
             print(f"      {m}")
     counts = Counter(row["result"] for row in results.values())
-    reasons = Counter(r for row in results.values() for rs in row.get("not_comparable", {}).values() for r in rs)
+    compared = [row for row in results.values() if row["result"] in ("match", "mismatch")]
     print(f"\ntotal {len(results)}: {dict(counts)}")
-    for reason, count in reasons.items():
-        print(f"  not comparable: {count} functions — {reason}")
+    print(f"functions compared with both oracles (JSON: semantic form; libclang: syntactic form): "
+          f"{sum(row['functions'] for row in compared)}, of which the two forms differ: "
+          f"{sum(len(row.get('syntactic_differs', [])) for row in compared)}; "
+          f"items clang drops (excess / overridden) checked: {sum(row.get('dropped', 0) for row in compared)}; "
+          f"constant expressions compared: {sum(row.get('constants', 0) for row in compared)}")
     if args.write:
         expected_file.write_text(json.dumps(results, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"wrote {expected_file}")

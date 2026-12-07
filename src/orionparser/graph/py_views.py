@@ -534,38 +534,59 @@ def _comprehensions(ix, node):
 EDGE_MAP = {M.TRUE: ("true", "真"), M.FALSE: ("false", "偽"), M.LOOP_BACK: ("loop-back", ""),
             M.CONTINUE: ("loop-back", "continue"), M.BREAK: ("flow", "break"), M.RETURN: ("flow", "return"),
             M.CASE: ("flow", "case"), P.ELSE: ("flow", "else"), P.FINALLY: ("flow", "finally"),
-            P.EXCEPT: ("exception", "例外"), P.RAISE: ("exception", "例外")}
+            P.EXCEPT: ("exception", "例外"), P.RAISE: ("exception", "例外"), P.SUPPRESS: ("suppress", "握りつぶし")}
 
 
-def _flowchart(ix, symbol, line=None, **_):
+def _shown(ix, data, target, show_implicit):
+    """A cfg edge of the flowchart: an implicit exception (no raise statement) is drawn only into an except
+    clause, unless ``show_implicit`` (python-property-graph-spec.md §17.7)."""
+    if not data.get("implicit") or show_implicit:
+        return True
+    tdata = ix.g.nodes[target]
+    return tdata["kind"] == M.SEL and tdata.get("type") == "except"
+
+
+def _flowchart(ix, symbol, line=None, show_implicit=False, **_):
     g = ix.g
     scope, warnings = pick_scope(ix, symbol or ("<module>" if not line else None), line, SCOPE_KINDS, "スコープ")
     entry = next((v for role, _, v in ix.children[scope] if role == "entry"), None)
     exit_ = next((v for role, _, v in ix.children[scope] if role == "exit"), None)
     if entry is None or exit_ is None:
         raise ViewError(f"{ix.name_of(scope)} の cfg(入口・出口)がグラフに無い")
+    raise_exit = next((v for role, _, v in ix.children[scope] if role == "raise"), None)
     seen = [entry]
     members = {entry}
     stack = [entry]
     while stack:
         node = stack.pop()
         for target, data in ix.out.get((node, M.CFG), []):
-            if target not in members:
+            if target not in members and _shown(ix, data, target, show_implicit):
                 members.add(target)
                 seen.append(target)
                 stack.append(target)
     owner = ix.owner
+    unreachable = set()
     for node in ix.region(scope):
-        if node not in members and owner.get(node) == scope and ix.out.get((node, M.CFG)):
+        if node in members or owner.get(node) != scope:
+            continue
+        if g.nodes[node].get("reachable") is False:
+            # code CPython removes: drawn faded, marked 到達しない
+            members.add(node)
+            unreachable.add(node)
+            warnings.append(_warn(f"到達しない文: {_statement_label(ix, node)}", "info", ix.location(node)))
+        elif ix.out.get((node, M.CFG)) and not g.nodes[node].get("no_code"):
+            # a handler nothing raises into (CPython keeps it): drawn with its way out
             members.add(node)
             seen.append(node)
-            warnings.append(_warn(f"到達しない文: {_statement_label(ix, node)}", "info", ix.location(node)))
-    statements = sorted(members, key=lambda n: (n != entry, n == exit_, ix.position(ix.copy_of.get(n, n)), n))
+    statements = sorted(members, key=lambda n: (n != entry, n in (exit_, raise_exit),
+                                                ix.position(ix.copy_of.get(n, n)), n))
     flow = []
     for u in statements:
         for v, data in ix.out.get((u, M.CFG), []):
-            if v in members:
+            if v in members and _shown(ix, data, v, show_implicit):
                 edge_type, label = EDGE_MAP.get(data["branch"], ("flow", ""))
+                if data.get("exc") and edge_type not in ("exception",):
+                    edge_type, label = "exception", "例外"
                 flow.append([u, v, edge_type, label])
     # the docstring is the box's second tier, not a statement
     sdata0 = g.nodes[scope]
@@ -614,6 +635,9 @@ def _flowchart(ix, symbol, line=None, **_):
         if node == exit_:
             out_nodes.append(_node(ix, node, "終了", "end", node))
             continue
+        if node == raise_exit:
+            out_nodes.append(_node(ix, node, "例外で終了", "end", node))
+            continue
         t = data.get("type")
         calls = _statement_calls(ix, node)
         if kind == M.SEL and t in ("if", "match", "case", "except"):
@@ -649,7 +673,12 @@ def _flowchart(ix, symbol, line=None, **_):
                 parts.append(f"{g.nodes[comp]['name']}: for " + "; for ".join(_short(l, 40) for l in loops))
             detail = " / ".join(parts)
         if ix.copy_of.get(node):
-            detail = " ".join(x for x in (detail, f"(finally の写し: {data.get('copy_reason')} の経路)") if x)
+            how = data.get("how") or data.get("copy_reason")
+            what = "with の __exit__" if kind == P.WITH else "finally の写し"
+            detail = " ".join(x for x in (detail, f"({what}: {how} の経路)") if x)
+        if node in unreachable:
+            node_type = "ghost"
+            detail = " ".join(x for x in (detail, "到達しない") if x)
         metrics = {"calls": len(calls)} if calls else {}
         out_nodes.append(_node(ix, node, _statement_label(ix, node), node_type, node, detail=detail,
                                metrics=metrics, **extra))

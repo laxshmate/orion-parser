@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from . import model as M
 
-PY_GRAPH_SCHEMA_VERSION = 12
+PY_GRAPH_SCHEMA_VERSION = 16
 
 # -- node kinds (§3) ------------------------------------------------------------------------
 WITH = "With"
@@ -42,8 +42,18 @@ PY_AST_ROLES = M.AST_ROLES + ("target", "iter", "decorator", "default", "annotat
 
 # -- cfg branches ----------------------------------------------------------------------------------
 RAISE, EXCEPT, FINALLY, ELSE = "raise", "except", "finally", "else"
+SUPPRESS = "suppress"    # a with's __exit__ swallowed the exception: on after the with statement (§17)
 PY_BRANCHES = (M.FLOW, M.TRUE, M.FALSE, M.CASE, M.LOOP_BACK, M.BREAK, M.CONTINUE, M.RETURN, RAISE, EXCEPT,
-               FINALLY, ELSE)
+               FINALLY, ELSE, SUPPRESS)
+# cfg edge attributes besides ``branch`` (§17): ``exc`` (an exception travels the edge), ``implicit`` (an
+# exception no ``raise`` statement raises).  Node attributes: ``reachable=False`` (code CPython removes),
+# ``no_code=True`` (a statement CPython emits no instruction for: global / nonlocal, a function's docstring,
+# a bare annotation in a function), ``Exit.how="raise"`` (the scope's exit by an exception),
+# ``With.how`` (exit nodes: return / break / continue / exception), ``Use.maybe_unbound=True``.
+# ref-edge access (§17.7, schema 16): besides read / write / readwrite / del / call / global / closure, ``bind``
+# (a def / class / import / type alias statement's node -> the Var it binds) and ``maybe-write`` / ``maybe-del``
+# (``obj.x = ...`` on a receiver other than a method's self -> every Var(role=attr) named x of the module).
+REF_BIND, REF_MAYBE_WRITE, REF_MAYBE_DEL = "bind", "maybe-write", "maybe-del"
 
 # -- Call.resolved (§4.2) ----------------------------------------------------------------------------
 R_DIRECT, R_CLASS, R_METHOD, R_IMPORTED, R_BUILTIN, R_DYNAMIC, R_UNKNOWN = (

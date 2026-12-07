@@ -248,7 +248,8 @@ class TestFlowchartRendering:
         canvas.set_graph(graph, layout="flowchart", node_colors=colors)
         canvas.fit_to_view()
 
-        ss_dir = Path(__file__).parent / "screenshots" / "flowchart"
+        from tests.gui import screenshot_dir
+        ss_dir = screenshot_dir("flowchart")
         ss_dir.mkdir(parents=True, exist_ok=True)
         canvas.grab().save(str(ss_dir / "process_flowchart.png"))
 

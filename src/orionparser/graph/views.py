@@ -1280,14 +1280,14 @@ def _build_view(graph, kind, symbol=None, file=None, baseline=None, **options):
         # branches in variant colour
         if not (graph.graph.get("variants") or {}).get("mode") == "all":
             raise ViewError("variants=all には全分岐グラフ (build_all_variants / --all-variants) が要る")
-        from .variants import select_config
+        from .variants import graph_for_config
         full = graph
-        graph = select_config(full, full.graph["variants"]["settings"]["defines"])
+        graph = graph_for_config(full, full.graph["variants"]["settings"]["defines"])
     elif variants != "active":
         raise ViewError(f"variants は active / all のどちらか: {variants}")
     elif (graph.graph.get("variants") or {}).get("mode") == "all":
-        from .variants import select_config     # an all-branch graph drawn as usual: its default configuration
-        graph = select_config(graph, graph.graph["variants"]["settings"]["defines"])
+        from .variants import graph_for_config  # an all-branch graph drawn as usual: its default configuration
+        graph = graph_for_config(graph, graph.graph["variants"]["settings"]["defines"])
 
     def index(g):
         ix = _Index(g, file)

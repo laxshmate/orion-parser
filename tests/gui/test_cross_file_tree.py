@@ -220,7 +220,8 @@ class TestDirectoryGraphInMainWindow:
         win._switch_mode(1)
         QTest.qWait(200)
 
-        ss_dir = Path(__file__).parent / "screenshots" / "cross_file"
+        from tests.gui import screenshot_dir
+        ss_dir = screenshot_dir("cross_file")
         ss_dir.mkdir(parents=True, exist_ok=True)
         win.grab().save(str(ss_dir / "cross_file_call_tree.png"))
         print(f"  Cross-file nodes: {len(win._graph_view.canvas._node_items)}")

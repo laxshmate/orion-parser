@@ -10,6 +10,16 @@ import pytest
 # Force offscreen rendering for CI / headless environments
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# Screenshots of the tests (and of the run_*.py scripts they start) go to a temporary folder, or to
+# $ORION_GUI_SCREENSHOTS when set: the tracked tests/gui/screenshots/ is never rewritten by a test run
+from tests.gui import screenshot_dir  # noqa: E402
+
+screenshot_dir()
+
+# run_*.py are scripts run by hand (they open windows and call sys.exit): never collected as tests
+# (run_all_graph_types_test.py matches pytest's *_test.py pattern and stopped collection with SystemExit)
+collect_ignore_glob = ["run_*.py"]
+
 
 @pytest.fixture(scope="session")
 def sample_source() -> str:

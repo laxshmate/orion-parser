@@ -3,10 +3,12 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 
@@ -257,6 +259,29 @@ def first_difference(want, got):
     return None
 
 
+TARGET_HELP = ("target profile folder whose sysroot gives Clang the x86_64 Linux system headers "
+               "(default: the native headers on a Linux host, else the profile Orion selects)")
+
+
+def target_sysroot(folder):
+    """Clang options for the headers of a target profile; none for the native headers of Linux."""
+    from orionparser.languages.c.targets import TARGET_ENVIRONMENT, find_target
+    if folder is None:
+        if sys.platform.startswith("linux"):
+            return []
+        folder, how = find_target()
+        if folder is None:
+            raise SystemExit(f"no native x86_64 Linux headers on {sys.platform} and no target profile ({how}): "
+                             "make one with 'orion-parser target make' or pass --target")
+    profile = json.loads((Path(folder) / "profile.json").read_text(encoding="utf-8"))
+    sysroot = Path(folder) / profile["sysroot"]
+    if not (sysroot / "usr/include/stdio.h").is_file():
+        raise SystemExit(f"{sysroot}: no usr/include/stdio.h")
+    os.environ[TARGET_ENVIRONMENT] = str(folder)       # Orion's built-in preprocessor reads the same profile
+    print(f"target headers: {sysroot} ({profile.get('compiler', '?')}; {profile.get('libc', '?')})")
+    return ["--sysroot=" + str(sysroot)]
+
+
 def check_version(compiler):
     version = subprocess.check_output([compiler, "--version"], text=True).splitlines()[0]
     if not re.search(r"\bclang version 18\.1\.8\b", version):
@@ -324,6 +349,7 @@ def main():
     cli.add_argument("--zlib", type=Path, help="pinned zlib 1.3.1 source archive")
     cli.add_argument("--clang-tests", type=Path, help="directory of pinned LLVM Parser fixtures")
     cli.add_argument("--expressions", action="store_true", help="compare precedence and associativity of operator pairs")
+    cli.add_argument("--target", type=Path, help=TARGET_HELP + "; used by the hosted zlib configuration")
     args = cli.parse_args()
     check_version(args.clang)
     total = compare((ROOT / "tests/languages/c/sum.i").read_bytes(), args.clang)
@@ -348,9 +374,10 @@ def main():
                 total += count
                 print(f"{path.name}: {count} matching functions via .i and .c")
             defines = ["HAVE_UNISTD_H", "_POSIX_C_SOURCE=200809L"]
+            sysroot = target_sysroot(args.target)
             for stem in (*SOLO_SOURCES, "gzclose", "gzlib", "gzread", "gzwrite"):
                 path = Path(directory) / ZLIB / (stem + ".c")
-                source = subprocess.check_output([args.clang, *FLAGS, *["-D" + d for d in defines], "-E", str(path)])
+                source = subprocess.check_output([args.clang, *FLAGS, *sysroot, *["-D" + d for d in defines], "-E", str(path)])
                 count = compare(source, args.clang, line_markers=True)
                 result = get_pipeline(path, c_defines=defines).analyze_file(path)
                 if not result.success:

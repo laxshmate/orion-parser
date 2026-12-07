@@ -1,8 +1,9 @@
 """Per-construct regression corpus checked against Clang (tests/conformance/c_cases/, expected.json).
 
 Each case is preprocessed, judged by the Clang oracle (strict, then lenient), turned into a graph and
-compared like check_c_graph.py.  expected.json pins the outcome of every file: match (with the
-functions that are not comparable and why), orion-rejects, clang-rejects.  No file may mismatch.
+compared like check_c_graph.py with both oracles (the JSON's semantic form, libclang's syntactic form; libclang
+missing = failure, not a skip).  expected.json pins the outcome of every file: match, orion-rejects,
+clang-rejects.  No file may mismatch and no function is "not comparable".
 """
 import importlib.util
 import json
@@ -30,6 +31,7 @@ def test_every_case_has_its_expected_outcome(results):
     changed = {name: (EXPECTED[name], row) for name, row in results.items() if row != EXPECTED[name]}
     assert changed == {}
     assert not [name for name, row in results.items() if row["result"] == "mismatch"]
+    assert not [name for name, row in results.items() if "not_comparable" in row]
 
 
 def test_the_corpus_covers_gnu_conditional_and_case_range(results):

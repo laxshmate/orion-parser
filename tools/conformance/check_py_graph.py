@@ -281,7 +281,7 @@ def graph_facts(g):
             "names": names, "complexity": complexity, "inherits": inherits}
 
 
-NOT_COMPARABLE = Counter()       # names whose binding scope has no run-time answer: reason -> count
+JUDGES = Counter()      # judge of each name: bytecode / annotation evaluated / symtable (priority order)
 
 
 def compare(expected, actual):
@@ -320,18 +320,18 @@ def compare(expected, actual):
                 mismatches.append((key, item[:-2] if item == "classes" else "decorators", expected[item].get(key),
                                    actual[item].get(key)))
     accesses = {"Load": ("read", "call"), "Store": ("write", "readwrite", "annotate"), "Del": ("del",)}
-    for line, col, name, ctx, key in expected.get("names", ()):
+    for line, col, name, ctx, key, stage in expected.get("names", ()):
+        JUDGES[stage] += 1
         found = actual["names"].get((line, col, name))
-        incomparable = isinstance(key, (tuple, list))
-        if found is None:
-            mismatches.append((key if not incomparable else "<module>#1", f"name {name} {line}:{col + 1}", ctx, None))
-        elif found[0] not in accesses[ctx]:
-            mismatches.append((key if not incomparable else "<module>#1", f"name {name} {line}:{col + 1}",
-                               (ctx, key), found))
-        elif incomparable:
-            NOT_COMPARABLE[key[1]] += 1         # the access is compared; the binding scope has no run-time answer
-        elif found[1] != key:
-            mismatches.append((key, f"name {name} {line}:{col + 1}", (ctx, key), found))
+        undecided = isinstance(key, (tuple, list))
+        where = key if not undecided else "<module>#1"
+        if undecided:
+            # every name is decided by one of the judges; one that none decides is a failure, not set aside
+            mismatches.append((where, f"name {name} {line}:{col + 1}", (ctx, key), found))
+        elif found is None:
+            mismatches.append((where, f"name {name} {line}:{col + 1}", ctx, None))
+        elif found[0] not in accesses[ctx] or found[1] != key:
+            mismatches.append((where, f"name {name} {line}:{col + 1}", (ctx, key, stage), found))
     for key, value in expected.get("complexity", {}).items():
         if actual["complexity"].get(key) != value:
             mismatches.append((key, "complexity", value, actual["complexity"].get(key)))
@@ -493,9 +493,9 @@ def _check_one(job):
         return result
     problems = validate_py_graph(graph)
     actual = graph_facts(graph)
-    NOT_COMPARABLE.clear()
+    JUDGES.clear()
     result["mismatches"] = compare(expected, actual)
-    result["not_comparable"] = dict(NOT_COMPARABLE)
+    result["judges"] = dict(JUDGES)
     if problems:
         result["mismatches"].append(("<module>#1", "validate_py_graph", [], problems[:5]))
     result["scopes"] = len(expected["scopes"])
@@ -556,12 +556,12 @@ def main(argv=None):
               f"  corpus {corpus_digest(plan[name])}")
         if count or failures:
             failed = True
-        apart = Counter()
+        judges = Counter()
         for r in rows:
-            apart.update(r.get("not_comparable") or {})
-        if apart:
-            print(f"    {name}: names whose binding scope has no run-time answer (access still compared): "
-                  + ", ".join(f"{reason} {n}" for reason, n in apart.most_common()))
+            judges.update(r.get("judges") or {})
+        if judges:
+            print(f"    {name}: names by judge (priority: bytecode -> annotation evaluated -> symtable): "
+                  + ", ".join(f"{judge} {n}" for judge, n in judges.most_common()))
     for name in plan:
         rows = results[name]
         root_of = {r["file"]: r["root"] for r in rows}

@@ -67,6 +67,7 @@ def decode_escapes(body, is_bytes=False):
             continue
         i += 1
         if i >= n:
+            STATE["escape_warning"] = True     # (an f-string's "\{": CPython's tokenizer warns)
             out.append("\\")
             break
         c = body[i]
@@ -81,6 +82,8 @@ def decode_escapes(body, is_bytes=False):
             while j < n and j < i + 3 and body[j] in "01234567":
                 j += 1
             value = int(body[i:j], 8)
+            if value > 0o377:
+                STATE["escape_warning"] = True     # CPython: "invalid octal escape sequence" (SyntaxWarning)
             out.append(chr(value & 0xFF) if is_bytes else chr(value))
             i = j
         elif c == "x":
@@ -100,6 +103,7 @@ def decode_escapes(body, is_bytes=False):
             out.append(unicodedata.lookup(body[i + 2:close]))
             i = close + 1
         else:
+            STATE["escape_warning"] = True         # CPython: "invalid escape sequence" (SyntaxWarning)
             out.append("\\" + c)
             i += 1
     return "".join(out)
@@ -161,6 +165,9 @@ def _finish_parts(parts, owner, key):
 
 def _make_str(pieces, line):
     node = {"type": "Str", "value": " ".join(piece["raw"] for piece in pieces), "_line": line}
+    if any(piece["bytes"] for piece in pieces) and not all(piece["bytes"] for piece in pieces):
+        # also an f-string next to a bytes literal (CPython: _PyPegen_concatenate_strings)
+        _error(None, "cannot mix bytes and nonbytes literals")
     if any(piece["f"] for piece in pieces):
         parts = []
         for piece in pieces:
@@ -170,8 +177,6 @@ def _make_str(pieces, line):
             _add_part(parts, items)
         node["parts"] = _finish_parts(parts, node, "parts")
         return node
-    if any(piece["bytes"] for piece in pieces) and not all(piece["bytes"] for piece in pieces):
-        _error(None, "cannot mix bytes and nonbytes literals")
     if pieces[0]["bytes"]:
         # JSON-safe: the bytes value as a str of code points 0-255 (latin-1); "bytes": true says so
         node["s"] = b"".join(piece["value"] if piece["bytes"] else piece["value"].encode()
@@ -1092,6 +1097,9 @@ def p_subject(p):
     """subject : star_named_list
                | star_named_list COMMA"""
     items = p[1]
+    if len(p) == 2 and len(items) == 1 and items[0].get("type") == "Starred":
+        # CPython's subject_expr: a lone starred subject needs a comma (`match *a:` is invalid syntax)
+        _error(p.slice[1], "invalid syntax")
     p[0] = _seq(items, len(p) == 3 or (len(items) == 1 and items[0].get("type") == "Starred"))
 
 
@@ -1325,7 +1333,8 @@ def p_star_expressions(p):
     """star_expressions : star_expr_list
                         | star_expr_list COMMA"""
     items = p[1]
-    p[0] = _seq(items, len(p) == 3 or (len(items) == 1 and items[0].get("type") == "Starred"))
+    # a lone `*a` stays a Starred (CPython's AST; the compiler then says "can't use starred expression here")
+    p[0] = _seq(items, len(p) == 3)
 
 
 def p_star_expr_list(p):
@@ -1364,7 +1373,8 @@ def p_exprlist(p):
     """exprlist : exprlist_items
                 | exprlist_items COMMA"""
     items = p[1]
-    p[0] = _seq(items, len(p) == 3 or (len(items) == 1 and items[0].get("type") == "Starred"))
+    # a lone starred target stays a Starred (CPython: "starred assignment target must be in a list or tuple")
+    p[0] = _seq(items, len(p) == 3)
 
 
 def p_exprlist_items(p):

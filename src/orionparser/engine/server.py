@@ -364,14 +364,20 @@ class Server:
                                    "seconds": round(time.perf_counter() - started, 4)})
                 return hit[1]
             if tuple(defines) != tuple(self.defines):
-                # another configuration (graph/build variants): taken from the all-branch graph when it can
-                # be, else preprocessed again (stats.graphs[].variants_source says which)
-                selected, note = self._from_all_branches(rel, path, mtime, defines)
-                if selected is not None:
-                    self._graphs[(rel, defines)] = (mtime, selected)
-                    self._last.append({"file": rel, "cache": "all-branch", "variants_source": "select_config",
-                                       "seconds": round(time.perf_counter() - started, 4)})
-                    return selected
+                # another configuration (graph/build variants): through the one entry point
+                # graph.variants.graph_for_config (taken from the all-branch graph when it can be, else
+                # preprocessed again; stats.graphs[].variants_source says which)
+                full, note = self._all_branch_graph(rel, path, mtime)
+                if full is not None:
+                    from orionparser.graph.variants import graph_for_config
+                    graph = graph_for_config(full, list(defines))
+                    self._graphs[(rel, defines)] = (mtime, graph)
+                    record = {"file": rel, "cache": "all-branch", "variants_source": graph.graph["variants_source"],
+                              "seconds": round(time.perf_counter() - started, 4)}
+                    if graph.graph.get("variants_reason"):
+                        record["variants_reason"] = graph.graph["variants_reason"][:200]
+                    self._last.append(record)
+                    return graph
                 self._variant_note = note
             disk = _disk_cache() if self.use_cache else None
             if disk is not None:          # layer 2: the on-disk cache (headers are checked by it)
@@ -399,10 +405,10 @@ class Server:
 
     ALL_BRANCH_MAX_NODES = 60000      # larger files are preprocessed again (the all-branch graph is too slow)
 
-    def _from_all_branches(self, rel, path, mtime, defines):
-        """(graph, None) from select_config, or (None, why not)."""
+    def _all_branch_graph(self, rel, path, mtime):
+        """(the file's all-branch graph, None), or (None, why there is none)."""
         try:
-            from orionparser.graph.variants import NotExtractable, build_all_variants, select_config
+            from orionparser.graph.variants import build_all_variants
             from orionparser.languages.c.preprocess import OrionCpp, select_preprocessor
         except ImportError:
             return None, "全分岐グラフが使えない"
@@ -420,10 +426,7 @@ class Server:
             except (ValueError, OSError) as error:
                 return None, f"全分岐グラフを作れない: {str(error)[:160]}"
             cache[rel] = hit = (mtime, full)
-        try:
-            return select_config(hit[1], list(defines)), None
-        except NotExtractable as error:
-            return None, error.reasons[0][:200]
+        return hit[1], None
 
     def project_graph(self, file: str, defines: tuple[str, ...]):
         """The file merged with every file of workspace/analyze (§7), and how many files that is."""

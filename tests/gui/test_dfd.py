@@ -298,7 +298,8 @@ class TestDFDGUI:
         qtbot.addWidget(canvas)
         canvas.set_graph(graph, layout="dfd", node_colors=colors)
 
-        ss = Path(__file__).parent / "screenshots" / "dfd"
+        from tests.gui import screenshot_dir
+        ss = screenshot_dir("dfd")
         ss.mkdir(parents=True, exist_ok=True)
         ok = canvas.export_png_from_scene(str(ss / "process_dfd.png"))
         assert ok

@@ -450,10 +450,11 @@ def all_node_places(function):
     return out
 
 
-def run_source(c_path, profile_dir, include_dirs=(), options=(), extra_flags=(), clang="clang", work=None,
-               all_nodes=False):
-    """Clang on the .c with GNU cpp's predefined macros: [{name, calls, counts, origins}] of the functions
-    defined in the .c, and the diagnostics.  ``options``: ordered ("U", name) / ("D", definition)."""
+def source_flags(profile_dir, include_dirs=(), options=(), extra_flags=(), work=None):
+    """(flags, forced include file, sysroot) to have clang preprocess a .c as GNU cpp with the target profile:
+    -undef -nostdinc, the profile's predefined macros, ``options`` (ordered ("U", name) / ("D", definition)) and
+    the pre-include from a forced include, the profile's system directories with -isystem.  The caller removes
+    the forced include file."""
     profile = json.loads(open(os.path.join(profile_dir, "profile.json"), encoding="utf-8").read())
     sysroot = os.path.join(profile_dir, profile.get("sysroot", "sysroot"))
     # clang's own feature-test macros GNU cpp does not have (sqlite tests `__has_extension(c_atomic)`)
@@ -480,6 +481,15 @@ def run_source(c_path, profile_dir, include_dirs=(), options=(), extra_flags=(),
         flags += ["-I", d]
     for d in profile["system_dirs"]:
         flags += ["-isystem", os.path.join(sysroot, *d["path"].strip("/").split("/"))]
+    return flags, predef, sysroot
+
+
+def run_source(c_path, profile_dir, include_dirs=(), options=(), extra_flags=(), clang="clang", work=None,
+               all_nodes=False):
+    """Clang on the .c with GNU cpp's predefined macros: [{name, calls, counts, origins}] of the functions
+    defined in the .c, and the diagnostics.  ``options``: ordered ("U", name) / ("D", definition).
+    ``all_nodes``: True adds ``nodes`` (all_node_places); a callable(FunctionDecl JSON) adds what it returns."""
+    flags, predef, sysroot = source_flags(profile_dir, include_dirs, options, extra_flags, work)
     main_n = os.path.normcase(os.path.abspath(c_path))
     proc = subprocess.Popen([clang, *flags, c_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             bufsize=1 << 20)
@@ -503,8 +513,12 @@ def run_source(c_path, profile_dir, include_dirs=(), options=(), extra_flags=(),
             if at[0] is None or os.path.normcase(os.path.abspath(at[0])) != main_n:
                 continue
             calls, counts, origins = analyze_body_origins(body)
-            functions.append({"name": node.get("name"), "calls": calls, "counts": counts, "origins": origins,
-                              **({"nodes": all_node_places(node)} if all_nodes else {})})
+            entry = {"name": node.get("name"), "calls": calls, "counts": counts, "origins": origins}
+            if callable(all_nodes):
+                entry["nodes"] = all_nodes(node)
+            elif all_nodes:
+                entry["nodes"] = all_node_places(node)
+            functions.append(entry)
     finally:
         err = proc.stderr.read()
         rc = proc.wait()

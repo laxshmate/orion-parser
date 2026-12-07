@@ -397,3 +397,52 @@ def test_every_format_renders_deterministically(py_graph, kind, symbol, fmt):
     assert text.strip() and render(build_py_view(py_graph(source), kind, symbol), fmt) == text
     if fmt == "svg":
         ET.fromstring(text)
+
+
+# -- spec §17.7: implicit exception edges, the with that swallows, unreachable statements -------------------------
+FLOW_16 = '''\
+    def f(x, cm):
+        y = x + 1
+        try:
+            z = y * 2
+        except ValueError:
+            z = 0
+        with cm:
+            w = z // x
+        return w
+        print("never")
+    '''
+
+
+def test_flowchart_hides_implicit_exception_edges_except_into_handlers(py_graph):
+    g = py_graph(FLOW_16)
+    view = build_py_view(g, "flowchart", "f")
+    ids = {n["id"]: n["label"] for n in view["nodes"]}
+    # into the except clause: drawn (the try's structure); to the function's exit by an exception: not drawn
+    exc = [(ids[e["from"]], ids[e["to"]]) for e in view["edges"] if e["type"] == "exception"]
+    assert ("z = y * 2", "except ValueError") in exc
+    # the except clause that does not match re-raises (drawn); `y = x + 1` failing leaves the function (not drawn)
+    assert ("except ValueError", "例外で終了") in exc
+    assert ("y = x + 1", "例外で終了") not in exc
+    full = build_py_view(g, "flowchart", "f", show_implicit=True)
+    full_ids = {n["id"]: n["label"] for n in full["nodes"]}
+    assert any(full_ids[e["to"]] == "例外で終了" and full_ids[e["from"]] == "y = x + 1" for e in full["edges"])
+
+
+def test_flowchart_suppress_edge_is_dashed_and_labelled(py_graph):
+    view = build_py_view(py_graph(FLOW_16), "flowchart", "f", show_implicit=True)
+    ids = {n["id"]: n for n in view["nodes"]}
+    suppress = [e for e in view["edges"] if e["type"] == "suppress"]
+    assert suppress and all(e["label"] == "握りつぶし" for e in suppress)
+    assert {ids[e["to"]]["label"] for e in suppress} == {"return w"}
+    for fmt in FORMATS:
+        out = render(view, fmt)
+        assert out
+    assert "stroke-dasharray" in render(view, "svg")
+
+
+def test_flowchart_draws_unreachable_statements_faded(py_graph):
+    view = build_py_view(py_graph(FLOW_16), "flowchart", "f")
+    never = node(view, 'print("never")')
+    assert never["type"] == "ghost" and "到達しない" in never.get("detail", "")
+    assert any("到達しない文" in w["message"] for w in view["warnings"])

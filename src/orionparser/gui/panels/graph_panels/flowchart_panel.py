@@ -38,13 +38,21 @@ class FlowchartPanel(BaseGraphPanel):
         self._selected_func: str = ""
 
     def build_graph(self, result: Any) -> Any:
-        ast = getattr(result, "ast", None)
-        if ast is None:
-            return None
+        from orionparser.graph import py_legacy
 
-        from orionparser.analysis.control_flow import extract_control_flow
+        if py_legacy.is_python(getattr(result, "file_path", "")):
+            # Python: the property graph's cfg per def (exceptions, finally, unreachable statements), drawn
+            # with the JIS symbols; the module body last
+            g, ix = py_legacy.graph_of_result(result)
+            cf = py_legacy.control_flow(ix, ix.files[0]) if ix.files else {"functions": {}}
+        else:
+            ast = getattr(result, "ast", None)
+            if ast is None:
+                return None
 
-        cf = extract_control_flow(ast)
+            from orionparser.analysis.control_flow import extract_control_flow
+
+            cf = extract_control_flow(ast)
         self._all_cfgs = cf.get("functions", {})
 
         if not self._all_cfgs:
@@ -81,7 +89,7 @@ class FlowchartPanel(BaseGraphPanel):
             node_order = node_order + [nid]
 
         for edge in cfg["edges"]:
-            g.add_edge(edge["from"], edge["to"], label=edge.get("label", ""))
+            g.add_edge(edge["from"], edge["to"], label=edge.get("label", ""), kind=edge.get("kind", ""))
 
         g.graph["node_order"] = node_order
         g.graph["flowchart_func"] = func_name
@@ -114,6 +122,8 @@ class FlowchartPanel(BaseGraphPanel):
             lines = lines + [f"  内容: {label}"]
         if line:
             lines = lines + [f"  行: {line}"]
+        if data.get("unreachable"):
+            lines = lines + ["  到達しない (CPython はこの文のコードを作らない)"]
 
         succs = list(graph.successors(node_id))
         if succs:

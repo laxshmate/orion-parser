@@ -640,17 +640,59 @@ def oracle_for_source(source, filename="<source>"):
         if isinstance(node, ast.AnnAssign) and node.value is None and isinstance(node.target, ast.Name):
             annotated_only.add(id(node.target))
 
-    def explain(node, answer):
-        if isinstance(answer, tuple) and answer[1].startswith("バイトコードに命令が無い"):
-            if id(node) in annotated_only:
-                return (None, "注釈だけの名前 (x: T): 代入の命令が無い")
-            if id(node) in in_annotation:
-                return (None, "評価されない注釈 (from __future__ import annotations ほか)")
-            return (None, "命令が無い: 定数で畳まれた・到達しないコード")
-        return answer
-    names = [(node.lineno, char_col(node.lineno, node.col_offset), node.id, type(node.ctx).__name__,
-              explain(node, by_bytecode(node, mangle(record["private"], node.id), record)))
-             for node, record in collector.names]
+    # the second judge: the annotations evaluated as 3.14's __annotate__ evaluates them (lexically) = the
+    # same source compiled with `from __future__ import annotations` blanked out (same lines and columns)
+    unpostponed = None
+    future = [n for n in tree.body if isinstance(n, ast.ImportFrom) and n.module == "__future__"
+              and any(a.name == "annotations" for a in n.names)]
+    if future:
+        lines_ = source.split("\n")
+        for stmt in future:
+            for line in range(stmt.lineno, stmt.end_lineno + 1):
+                text = lines_[line - 1]
+                start = stmt.col_offset if line == stmt.lineno else 0
+                end = stmt.end_col_offset if line == stmt.end_lineno else len(text.encode("utf-8"))
+                raw = text.encode("utf-8")
+                filler = (b"pass" if line == stmt.lineno else b"") .ljust(end - start)
+                lines_[line - 1] = (raw[:start] + filler + raw[end:]).decode("utf-8")
+        unpostponed_source = "\n".join(lines_)
+        try:
+            unpostponed = resolve_names(unpostponed_source, filename, bound_in_module)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            unpostponed = None
+    else:
+        unpostponed_source = None
+    unpostponed_names = None
+
+    def judge(node, record):
+        """(key, judge): the bytecode; else the annotations evaluated lexically; else symtable."""
+        name = mangle(record["private"], node.id)
+        answer = by_bytecode(node, name, record)
+        if not isinstance(answer, tuple):
+            return answer, "bytecode"
+        if isinstance(answer, tuple) and not answer[1].startswith("バイトコードに命令が無い"):
+            return answer, "bytecode"                      # an implicit cell / an ambiguous instruction
+        if unpostponed is not None and id(node) in in_annotation:
+            second = unpostponed(node, name, record)
+            if not isinstance(second, tuple):
+                return second, "annotation evaluated (bytecode without the __future__ import)"
+        third = resolved_in(node, record)
+        if third != "?":
+            return third, "symtable"
+        nonlocal unpostponed_names
+        if unpostponed_source is not None:
+            # a postponed annotation the compiler never evaluates (a local variable's): the whole oracle on
+            # the unpostponed source (its symtable visits the annotation)
+            if unpostponed_names is None:
+                other = oracle_for_source(unpostponed_source, filename)
+                unpostponed_names = {(n[0], n[1], n[2]): n[4] for n in other["names"] if not isinstance(n[4], tuple)}
+            found = unpostponed_names.get((node.lineno, char_col(node.lineno, node.col_offset), node.id))
+            if found is not None:
+                return found, "symtable of the unpostponed source"
+        return (None, "どの判定役も決められない"), "none"
+    judged = [(node, record, *judge(node, record)) for node, record in collector.names]
+    names = [(node.lineno, char_col(node.lineno, node.col_offset), node.id, type(node.ctx).__name__, key, stage)
+             for node, record, key, stage in judged]
     complexity = {}
     for record in ordered:
         if record["kind"] in ("def", "async def", "lambda"):

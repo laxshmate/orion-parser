@@ -453,6 +453,7 @@ class GraphAnalysisView(QWidget):
                 label = first_line[:30] + ("..." if len(first_line) > 30 else "")
             else:
                 label = func_name
+            label = f"{nd.get('label_prefix', '')}{label}"
 
             if cc > 1:
                 label = f"{label} (x{cc})"

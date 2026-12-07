@@ -8,7 +8,14 @@ from orionparser.analysis.call_tree import extract_call_tree
 logging.disable(logging.WARNING)
 
 
+ENGINE = "legacy"     # set per test by conftest.py: "legacy" or "graph"
+
+
 def _call_tree(source: str) -> dict:
+    if ENGINE == "graph":
+        from orionparser.graph import py_legacy
+        ix, file = py_legacy.analyze_source(source)
+        return py_legacy.call_tree(ix, file)
     ast = parse_source(source)
     assert ast is not None
     return extract_call_tree(ast)

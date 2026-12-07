@@ -273,9 +273,9 @@ def test_local_class_interface_enum_and_record():
 
 def test_java21_identifier_version_and_malformed_numeric_tokens(tmp_path):
     path = tmp_path / "Keys.java"
-    path.write_text("class \U00031350 {}")
+    path.write_text("class \U00031350 {}", encoding="utf-8")
     assert cli(path).returncode == 0
-    path.write_text("class \U0002ebf0 {}")
+    path.write_text("class \U0002ebf0 {}", encoding="utf-8")
     assert cli(path).returncode != 0
     path.write_text("class A { double n = 1e+_3; }")
     result = cli(path, "tokens")

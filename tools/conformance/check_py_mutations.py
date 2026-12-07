@@ -588,5 +588,314 @@ def main(argv=None):
     return 1 if failures else 0
 
 
+# =============================================================================================
+# CPython's syntax errors (python-property-graph-spec.md §16): breaks of the PEG port (syntax_errors/) and of
+# the later stages (compile_stage.py); check_py_rejections must notice every one
+# =============================================================================================
+SYNTAX_ERROR_MUTATIONS = {
+    "se_col_plus1": "the column of a parser error one too far",
+    "se_end_dropped": "the end of a parser error dropped (end_lineno / end_offset None)",
+    "se_msg_char": "one character of every parser error message changed",
+    "se_invalid_rule_off": "the invalid_named_expression rule never matches",
+    "se_rule_order": "invalid_named_expression tries its third alternative first",
+    "se_tokenizer_priority_off": "no tokenizing of the rest after a parser error (no tokenizer error preferred)",
+    "se_warning_dropped": "the compiler's '\"is\" with a literal' warning is not emitted",
+    "se_later_order": "the later stages check the future imports last",
+    "se_indent_as_syntax": "IndentationError reported as SyntaxError",
+    "se_no_second_pass": "no second pass: the invalid_ rules never run",
+    "se_columns_bytes": "parser error columns in UTF-8 bytes (no conversion to characters)",
+    "se_debug_unchecked": "assignments to __debug__ not refused by the compiler stage",
+    "se_escape_warning_off": "the string parser's invalid escape sequence warnings are not emitted",
+}
+MUTATIONS.update(SYNTAX_ERROR_MUTATIONS)
+RELEVANT.update({name: ["rejections", "pytest_lang"] for name in SYNTAX_ERROR_MUTATIONS})
+_apply_before_syntax_errors = apply
+
+
+def apply(name):  # noqa: F811 - extends apply() above with the syntax-error breaks
+    if name not in SYNTAX_ERROR_MUTATIONS:
+        return _apply_before_syntax_errors(name)
+    import inspect
+    import re as _re
+    from orionparser.languages.python import compile_stage as cs
+    from orionparser.languages.python.syntax_errors import runtime as R
+    from orionparser.languages.python.syntax_errors.generated_parser import GeneratedParser as GP
+
+    if name == "se_col_plus1":
+        original = R.byte_offset_to_character_offset
+        R.byte_offset_to_character_offset = lambda line, col: original(line, col) + 1
+    elif name == "se_end_dropped":
+        original_as_dict = R.Err.as_dict
+
+        def as_dict(self):
+            out = original_as_dict(self)
+            out["end_lineno"] = out["end_offset"] = None
+            return out
+        R.Err.as_dict = as_dict
+    elif name == "se_msg_char":
+        original_cformat = R.cformat
+        R.cformat = lambda fmt, args: "?" + original_cformat(fmt, args)[1:]
+    elif name == "se_invalid_rule_off":
+        GP.r_invalid_named_expression = lambda p: None
+    elif name == "se_rule_order":
+        original_rule = GP.r_invalid_named_expression
+        tmps = _re.findall(r"p\.r__tmp_(\d+)", inspect.getsource(original_rule))
+        first_tmp, last_tmp = getattr(GP, f"r__tmp_{tmps[-2]}"), getattr(GP, f"r__tmp_{tmps[-1]}")
+
+        def r_invalid_named_expression(p):
+            hit, res = p.is_memoized("invalid_named_expression!")      # own memo: without it, exponential
+            if hit:
+                return res
+            mark = p.mark
+            if p.lookahead(0, first_tmp, p) and (a := p.r_bitwise_or()) is not None and \
+                    p.expect_token(22) is not None and p.r_bitwise_or() is not None and p.lookahead(0, last_tmp, p):
+                res = R.RAISE_SYNTAX_ERROR_KNOWN_LOCATION(
+                    p, a, "cannot assign to %s here. Maybe you meant '==' instead of '='?", R._PyPegen_get_expr_name(a))
+            else:
+                p.mark = mark
+                res = original_rule(p)
+            p.insert_memo(mark, "invalid_named_expression!", res)
+            return res
+        GP.r_invalid_named_expression = r_invalid_named_expression
+    elif name == "se_tokenizer_priority_off":
+        R.ParserBase.tokenize_full_source_to_check_for_errors = lambda self: 0
+    elif name == "se_warning_dropped":
+        cs.Codegen.check_compare = lambda self, e: None
+    elif name == "se_later_order":
+        def run(mod):
+            warnings = []
+            try:
+                try:
+                    features, location = cs.future_from_ast(mod)
+                    future_error = None
+                except cs._Stop as stop:          # kept for the end: the later stages' order reversed
+                    features, location, future_error = 0, (-1, -1, -1, -1), stop
+                cs._Optimizer(features, warnings).module(mod)
+                st = cs.Symtable(features)
+                st.build(mod)
+                cs.Codegen(st, features, location, warnings).module(mod)
+                if future_error is not None:
+                    raise future_error
+            except cs._Stop as stop:
+                return dict(stop.error), warnings
+            return None, warnings
+        cs.run = run
+    elif name == "se_indent_as_syntax":
+        R.RAISE_INDENTATION_ERROR = lambda p, msg, *args: p.raise_error("SyntaxError", 0, msg, *args)
+    elif name == "se_no_second_pass":
+        original_set = R.ParserBase.set_syntax_error
+
+        def set_syntax_error(self, last_token):
+            self.call_invalid_rules = 0
+            return original_set(self, last_token)
+        R.ParserBase.set_syntax_error = set_syntax_error
+        original_r_file = GP.r_file
+        GP.r_file = lambda p: original_r_file(p) if not p.call_invalid_rules else None
+    elif name == "se_columns_bytes":
+        R.byte_offset_to_character_offset = lambda line, col: col
+    elif name == "se_debug_unchecked":
+        cs.Codegen.forbidden_name = lambda self, loc, name_, ctx: None
+    elif name == "se_escape_warning_off":
+        R.warn_invalid_escape_sequence = lambda p, first, t: 0
+
+
+# =============================================================================================
+# the cfg / dfg against CPython's bytecode and runs (python-property-graph-spec.md §17): breaks of py_flow.py;
+# check_py_cfg_bytecode (the mutation corpus) and check_py_flow_runtime must notice every one
+# =============================================================================================
+CHECKS["cfg_bytecode"] = [PY, str(HERE / "check_py_cfg_bytecode.py"), "--corpus", "mutation", "--jobs", "1",
+                          "--show", "2"]
+FLOW_MUTATIONS = {
+    "fl_no_suppress": "a with's __exit__ never swallows: no suppress edge",
+    "fl_implicit_all": "every statement can raise (an implicit exception edge everywhere)",
+    "fl_implicit_none": "no statement raises but a raise statement (no implicit exception edge)",
+    "fl_raise_inverted": "the statements that can raise and those that cannot swap",
+    "fl_no_const_fold": "constant conditions are not folded (if 0 / while True keep both ways)",
+    "fl_finally_one_copy": "one copy of a finally body for every way out (no copy per exit)",
+    "fl_unreachable_edges": "unreachable statements get their edges",
+    "fl_unbound_all": "every read of a fast local is maybe_unbound",
+    "fl_unbound_none": "no read is maybe_unbound",
+    "fl_loop_else_dropped": "a loop's exhaustion does not go to its else",
+    "fl_yield_resume_dropped": "a yield statement does not go on to the next statement (no resumption)",
+    "fl_match_nomatch_dropped": "the last case's failure does not leave the match",
+    "fl_dfg_exc_after": "exception edges carry the state after the statement's binding",
+    "fl_star_none_kept": "an exception raised in the last except* clause may end the statement (not re-raised)",
+    "fl_handler_unreachable": "an except clause nothing raises into is dropped (CPython keeps it)",
+}
+MUTATIONS.update(FLOW_MUTATIONS)
+RELEVANT.update({name: ["cfg_bytecode", "flow", "pytest_graph"] for name in FLOW_MUTATIONS})
+# exc_after_binding (above) patched the former _Flow class; py_flow.ScopeFlow carries the dfg now
+RELEVANT["exc_after_binding"] = ["flow", "pytest_graph"]
+_apply_before_flow = apply
+
+
+def apply(name):  # noqa: F811 - extends apply() above with the cfg / dfg breaks
+    if name not in FLOW_MUTATIONS and name != "exc_after_binding":
+        return _apply_before_flow(name)
+    from orionparser.graph import py_flow as F
+
+    if name in ("exc_after_binding", "fl_dfg_exc_after"):
+        original = F.ScopeFlow.dataflow
+
+        def dataflow(self):
+            # every edge carries the state after its source
+            self.graph_edges = [(u, v, False) for u, v, _ in self.graph_edges]
+            return original(self)
+        F.ScopeFlow.dataflow = dataflow
+    elif name == "fl_no_suppress":
+        original = F.ScopeFlow.link
+
+        def link(self, preds, unit):
+            original(self, [p for p in preds if p[2] != F.SUPPRESS], unit)
+        F.ScopeFlow.link = link
+    elif name in ("fl_implicit_all", "fl_implicit_none", "fl_raise_inverted"):
+        original = F.ScopeFlow.analyze
+
+        def analyze(self):
+            original(self)
+            for u in self.units:
+                if u.always_raise or u.virtual or u.node in (self.entry, self.exit, self.raise_exit):
+                    continue
+                u.raising = {"fl_implicit_all": True, "fl_implicit_none": False}.get(name, not u.raising)
+        F.ScopeFlow.analyze = analyze
+    elif name == "fl_no_const_fold":
+        original = F.const_value
+        F.const_value = lambda e: F.NOT_CONST if isinstance(e, dict) and e.get("type") in (
+            "Num", "Constant", "Name") else original(e)
+    elif name == "fl_finally_one_copy":
+        original = F.ScopeFlow.node_of
+
+        def node_of(self, key):
+            if self.copies is not None and self.copy_label and self.copy_label.rsplit(".", 1)[-1] in (
+                    "return", "break", "continue"):
+                saved, self.copies = self.copies, None
+                try:
+                    return original(self, key)      # the normal path's own nodes again
+                finally:
+                    self.copies = saved
+            return original(self, key)
+        F.ScopeFlow.node_of = node_of
+    elif name == "fl_unreachable_edges":
+        original = F.ScopeFlow.analyze
+
+        def analyze(self):
+            original(self)
+            for u in self.units:
+                u.reach = True
+        F.ScopeFlow.analyze = analyze
+    elif name in ("fl_unbound_all", "fl_unbound_none"):
+        original = F.ScopeFlow.emit
+
+        def emit(self):
+            if name == "fl_unbound_none":
+                self.checks = set()
+            else:
+                b = self.b
+                self.checks = {b.use_at[key] for key, (table, mangled) in b.name_info.items()
+                               if key in b.use_at and b.nodes[b.use_at[key]].get("access") in ("read", "call")
+                               and self.kind_of(table, mangled) == "fast"}
+            return original(self)
+        F.ScopeFlow.emit = emit
+    elif name == "fl_loop_else_dropped":
+        original = F.ScopeFlow.for_stmt
+
+        def for_stmt(self, s, node, preds, is_async):
+            out = original(self, s, node, preds, is_async)
+            for u in self.units:
+                if u.kind == "for-head":
+                    u.succ = [t for t in u.succ if t[1] != "false"]
+            return out
+        F.ScopeFlow.for_stmt = for_stmt
+    elif name == "fl_yield_resume_dropped":
+        original = F.ScopeFlow.stmt
+
+        def stmt(self, s, preds):
+            out = original(self, s, preds)
+            if isinstance(s, dict) and (s.get("type") in ("Yield", "YieldFrom") or (
+                    s.get("type") == "Expr" and isinstance(s.get("value"), dict) and
+                    s["value"].get("type") in ("Yield", "YieldFrom"))):
+                return []
+            return out
+        F.ScopeFlow.stmt = stmt
+    elif name == "fl_match_nomatch_dropped":
+        original = F.ScopeFlow.match_stmt
+
+        def match_stmt(self, s, node, preds):
+            out = original(self, s, node, preds)
+            return [p for p in out if p[1] != "false"]
+        F.ScopeFlow.match_stmt = match_stmt
+    elif name == "fl_star_none_kept":
+        original = F.ScopeFlow.emit
+
+        def emit(self):
+            for u in self.units:
+                if u.kind == "star-final-raised":
+                    u.kind = "star-final"
+            return original(self)
+        F.ScopeFlow.emit = emit
+    elif name == "fl_handler_unreachable":
+        original = F.ScopeFlow.analyze
+
+        def analyze(self):
+            for u in self.units:
+                u.owned = [v for v in u.owned if v.kind != "except"]
+            return original(self)
+        F.ScopeFlow.analyze = analyze
+    else:
+        raise SystemExit(f"unknown mutation {name}")
+
+
+# =============================================================================================
+# the ref layer's write sites and one-line loops (python-property-graph-spec.md §17.7): check_py_flow_runtime
+# judges every global / cell / attribute read by the instruction that bound it and every A -> A re-entry
+# =============================================================================================
+REF_MUTATIONS = {
+    "rf_attr_write_dropped": "an attribute with several write sites loses its last one (ref to Var(role=attr))",
+    "rf_global_write_as_read": "the writes of module-level variables are recorded as reads (ref access)",
+    "rf_bind_dropped": "def / class / import bind no Var (no ref access=bind)",
+    "rf_oneline_loop_back_dropped": "a loop whose body is on its own line loses the loop_back / continue edge",
+}
+MUTATIONS.update(REF_MUTATIONS)
+RELEVANT.update({name: ["flow", "pytest_graph"] for name in REF_MUTATIONS})
+_apply_before_ref = apply
+
+
+def apply(name):  # noqa: F811 - extends apply() above with the ref-layer / one-line-loop breaks
+    if name not in REF_MUTATIONS:
+        return _apply_before_ref(name)
+    from collections import defaultdict
+    from orionparser.graph import model as M
+
+    def ref_edges(g, accesses):
+        return [(u, v, k, e) for u, v, k, e in g.edges(keys=True, data=True)
+                if e["layer"] == M.REF and e.get("access") in accesses and g.nodes[v]["kind"] == "Var"]
+    if name == "rf_attr_write_dropped":
+        def drop(g):
+            sites = defaultdict(list)
+            for u, v, k, e in ref_edges(g, ("write", "maybe-write")):
+                if g.nodes[v].get("role") == "attr":
+                    sites[v].append((g.nodes[u]["line"], u, k))
+            for v, found in sites.items():
+                if len(found) > 1:
+                    _, u, k = max(found)
+                    g.remove_edge(u, v, k)
+        _after_graph(drop)
+    elif name == "rf_global_write_as_read":
+        def as_read(g):
+            for u, v, k, e in ref_edges(g, ("write", "readwrite")):
+                if g.nodes[v].get("role") == "global" and g.nodes[u]["kind"] == "Use":
+                    e["access"] = "read"
+        _after_graph(as_read)
+    elif name == "rf_bind_dropped":
+        _after_graph(lambda g: [g.remove_edge(u, v, k) for u, v, k, _ in ref_edges(g, ("bind",))])
+    elif name == "rf_oneline_loop_back_dropped":
+        def drop_back(g):
+            for u, v, k in [(u, v, k) for u, v, k, e in g.edges(keys=True, data=True)
+                            if e["layer"] == M.CFG and e.get("branch") in (M.LOOP_BACK, M.CONTINUE)
+                            and g.nodes[u]["line"] == g.nodes[v]["line"]]:
+                g.remove_edge(u, v, k)
+        _after_graph(drop_back)
+
+
 if __name__ == "__main__":
     sys.exit(main())

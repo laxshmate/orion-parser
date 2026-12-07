@@ -1257,7 +1257,7 @@ def test_concatenated_user_defined_strings(tmp_path):
     assert literals["character"]["userDefined"] == {"kind": "character", "suffix": "_code"}
 
     path = tmp_path / "unicode.ii"
-    path.write_text(r'constexpr int operator""_α(const char*, unsigned long){return 1;} auto n="a"_\u03B1 "b"_α;')
+    path.write_text(r'constexpr int operator""_α(const char*, unsigned long){return 1;} auto n="a"_\u03B1 "b"_α;', encoding="utf-8")
     _, variable = parsed(path)["declarations"]
     assert variable["initializer"]["userDefined"]["suffix"] == "_α"
     assert variable["initializer"]["parts"] == [r'"a"_\u03B1', '"b"_α']
@@ -1277,7 +1277,7 @@ def test_prefixed_character_code_units(tmp_path):
                                 ("wide", "L", 0x1F642), ("newline", "u", 10), ("escaped_quote", "U", 39)]:
         assert (by_name[name]["encodingPrefix"], by_name[name]["codeUnit"]) == (prefix, value)
     path = tmp_path / "physical.ii"
-    path.write_text("constexpr int operator\"\"_c(char16_t c){return c;} auto n=u'界'_c;")
+    path.write_text("constexpr int operator\"\"_c(char16_t c){return c;} auto n=u'界'_c;", encoding="utf-8")
     _, decl = parsed(path)["declarations"]
     assert decl["initializer"]["codeUnit"] == ord("界") and decl["initializer"]["userDefined"]["suffix"] == "_c"
 

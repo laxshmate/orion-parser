@@ -14,7 +14,8 @@ Work is done in passes over the AST:
 2. ``_Builder`` — nodes (one operator = one node) and ast / ref edges; names are
    resolved with the tables of pass 1; definitions and statement nodes are recorded.
 3. calls are resolved (``Call.resolved`` / call edges) once all defs and classes are known.
-4. ``_Flow`` — cfg per scope (module, class body, def, lambda) and reaching definitions (dfg).
+4. ``py_flow.ScopeFlow`` — cfg per scope (module, class body, def, lambda, generator expression, PEP 695
+   scopes), CPython's maybe-unbound analysis and reaching definitions (dfg).
 """
 from __future__ import annotations
 
@@ -898,12 +899,18 @@ class _Builder:
         self.stmt_of = {}                     # id(AST statement) -> cfg node
         self.cur_stmt = None
         self.comp_targets = []                # stack of {name: [Use write nodes]} of enclosing comprehensions
-        self.flows = []                       # (table, body statements or lambda body, entry, exit)
+        self.flows = []                       # {table, kind, entry, exit, raise, body | expr + node}
+        self.name_info = {}                   # id(AST Name / target) -> (table, mangled name)
+        self.use_at = {}                      # id(AST Name) -> its Use node
+        self.docstring_stmt = {}              # id(statement) -> True: a def's docstring (no code)
+        self.used_ids = set()
+        self.created_scopes = set()           # id(AST) of the defs / classes / lambdas ... whose code is built
         self.class_tables = {}                # Type node -> Table
         self.func_tables = {}                 # Func node -> Table
         self.unresolved = {}
         self.attr_vars = {}                   # (class Type node, attr) -> Var node
         self.attr_refs = []                   # ((id(class table), attr), Ope node, access) read before written
+        self.attr_external = []               # (attr, Ope node, access): obj.x = ... not on a method's self
         self.attr_owner = {}
         self.pending_binds = []               # (table, mangled name, site, kind, info, decorated, stmt)
         self.pending_uses = []                # (Use, table, mangled name, access, stmt, comprehension frame)
@@ -912,6 +919,7 @@ class _Builder:
         self.param_vars = defaultdict(list)   # Func node -> its parameter Vars in order
         self.first_param_of = {}              # Var of a def's first parameter -> the def's table
         self.stmt_defs = defaultdict(list)    # cfg node -> [(site, Var)] (def / class / import)
+        self.bind_refs = set()                # (site, Var) of the ref(access=bind) edges
         self.walrus_vars = {}
         self.use_var = {}
         self.comp_frames = []
@@ -924,7 +932,11 @@ class _Builder:
         self.receiver_of = {}                 # Call -> (class Type node, method, how): for the project
         self.type_checking = 0                # inside `if TYPE_CHECKING:` (imports only for type checkers)
         self.walrus_uses = set()              # Use nodes bound by `:=`
+        self.walrus_maybe = set()             # ... of them, those whose binding may not happen
+        self.conditional = 0
         self.implicit_sites = []
+        self.postponed_depth = 0
+        self.postponed_uses = set()           # Use nodes inside postponed annotations
         self.super_of = {}                    # Call -> (class Type node, method): super().method()              # (node, receiver expr, special method, table, kind): audit L10
 
     # -- source & locations ------------------------------------------------------------------
@@ -1139,12 +1151,18 @@ class _Builder:
         return var
 
     def table_var(self, table, name):
-        """The Var of ``name`` in the symbol table view of ``table`` (inlined comps → their owner)."""
-        if table.inlined:
-            if name in table.copied:
-                return self.table_var(table.parent, name)
-            return self.comp_own_var(table, name)
-        return self.var_of.get((id(table), name))
+        """The Var of ``name`` in ``table``; an inlined comprehension has no code object of its own, so its names
+        are those of the table that owns its code (CPython 3.12+ compiles them as slots of the enclosing code
+        object: LOAD_FAST_AND_CLEAR / STORE_FAST there).  ``comp_own_var`` is kept for the comprehension's
+        own view but not used for the ref layer."""
+        while table is not None:
+            var = self.var_of.get((id(table), name))
+            if var is not None:
+                return var
+            if not table.inlined:
+                return None
+            table = table.parent
+        return None
 
     @staticmethod
     def has_name(table, name):
@@ -1192,11 +1210,13 @@ class _Builder:
         exit_ = self.add(M.EXIT, None, f"{self.file}::<module>#exit", loc=(last, 1, last, 1, ""))
         self.ast_edge(self.file_node, entry, "entry")
         self.ast_edge(self.file_node, exit_, "exit")
+        raise_exit = self.raise_exit(f"{self.file}::<module>", self.file_node, (last, 1, last, 1, ""))
         self.table = self.st.top
         body = root.get("body") or []
         # scope nodes are created during the walk; Vars once every scope node exists
         self.block(body, self.file_node, "body", 0)
-        self.flows.append((self.st.top, body, entry, exit_, None))
+        self.flows.append({"table": self.st.top, "kind": "module", "body": body, "entry": entry, "exit": exit_,
+                           "raise": raise_exit})
         self.make_vars()
         self.bind_params()
         self.flush_uses()
@@ -1206,9 +1226,26 @@ class _Builder:
         self.resolve_calls()
         self.type_layer()
         self.include_layer()
-        for table, body, entry, exit_, lam in self.flows:
-            flow = _Flow(self, table, entry, exit_)
-            flow.run(body, lam)
+        from .py_flow import ScopeFlow
+        for f in self.flows:
+            ScopeFlow(self, f["table"], f["entry"], f["exit"], f["raise"], f["kind"], body=f.get("body"),
+                      expr=f.get("expr"), expr_node=f.get("node")).run()
+        # a def / class / lambda / generator expression in code CPython removes as unreachable: no code object
+        memo = {}
+
+        def created(table):
+            """The scope's code object exists: its creator ran in reachable code of a scope that exists."""
+            if table is None or table.kind == "module":
+                return True
+            if table.inlined or table.block == "type variable":
+                return created(table.parent)
+            if id(table) not in memo:
+                memo[id(table)] = id(table.node) in self.created_scopes and created(table.parent)
+            return memo[id(table)]
+        for f in self.flows:
+            table = f["table"]
+            if f["kind"] != "module" and table.graph_node is not None and not created(table):
+                self.nodes[table.graph_node]["reachable"] = False
         self.complexities()
         return self.graph()
 
@@ -1254,6 +1291,9 @@ class _Builder:
             if kind == "ErrorNode":
                 return self.error_stmt(s, loc)
             node = self._stmt(s, kind, loc)
+            if node is not None and self.nodes[node]["line"] != loc[0]:
+                # an expression statement whose node is the expression: the statement starts earlier, at a "("
+                self.nodes[node]["stmt_line"] = loc[0]
             if node is not None and s.get("error"):
                 # a header the parser put in place of a broken one (parser._recover): the block is real
                 self.nodes[node]["parse_error"] = s["error"]
@@ -1431,6 +1471,7 @@ class _Builder:
                              depth=0, qualname=alias.qualname, scope_key=alias.key, scope_kind="type alias")
             alias.graph_node = block
             self.ast_edge(holder, block, "value", 0)
+            self.expression_flow(block, alias, "type alias", s["value"], block, loc)
             # the value is evaluated lazily, in the alias's own scope
             self.table = alias
             self.ast_edge(block, self.expr(s["value"]), "value", 0)
@@ -1520,6 +1561,10 @@ class _Builder:
             self.loc_stack.append(cloc)
             cnode = self.add(M.SEL, None, self.numbered(self.table), loc=cloc, type="case",
                              irrefutable=case.get("guard") is None and _irrefutable(case["pattern"]))
+            ploc = self.loc(case["pattern"]) if isinstance(case.get("pattern"), dict) else None
+            if ploc is not None and ploc[0] != cloc[0]:
+                # CPython's code for a case sits at its pattern: `case (` on its own line starts at the next line
+                self.nodes[cnode]["stmt_line"] = ploc[0]
             self.stmt_of[id(case)] = cnode
             self.cur_stmt = cnode
             self.ast_edge(node, cnode, "case", k)
@@ -1612,12 +1657,17 @@ class _Builder:
         exit_ = self.add(M.EXIT, None, f"{node_id}#exit", loc=end)
         self.ast_edge(node, entry, "entry")
         self.ast_edge(node, exit_, "exit")
+        raise_exit = self.raise_exit(node_id, node, end)
         saved_stmt = self.cur_stmt
         saved_comp = self.comp_targets
         self.comp_targets = []
         self.cur_stmt = entry
-        self.block(s.get("body"), node, "body", 0)
-        self.flows.append((table, s.get("body") or [], entry, exit_, None))
+        body = s.get("body") or []
+        if body and _is_docstring_stmt(body[0]):
+            self.docstring_stmt[id(body[0])] = True     # a def's docstring is not compiled (no instruction)
+        self.block(body, node, "body", 0)
+        self.flows.append({"table": table, "kind": "function", "body": body, "entry": entry, "exit": exit_,
+                           "raise": raise_exit})
         self.comp_targets = saved_comp
         self.cur_stmt = saved_stmt
         self.table = outer
@@ -1631,6 +1681,7 @@ class _Builder:
                         qualname=table.qualname, scope_key=table.key, scope_kind="type params")
         table.graph_node = node
         self.ast_edge(owner, node, "type_params", 0)
+        self.expression_flow(node, table, "type params", None, node, loc)
         outer = self.table
         self.table = table
         for k, param in enumerate(s.get("type_params") or ()):
@@ -1645,6 +1696,7 @@ class _Builder:
                                  type_param=param["name"], which=which)
                 variable.graph_node = block
                 self.ast_edge(node, block, which, k)
+                self.expression_flow(block, variable, "type variable", expr, block, vloc)
                 self.table = variable
                 self.ast_edge(block, self.expr(expr), "value", 0)
                 self.table = table
@@ -1696,12 +1748,14 @@ class _Builder:
         exit_ = self.add(M.EXIT, None, f"{node_id}#exit", loc=self.end_loc(s, loc))
         self.ast_edge(node, entry, "entry")
         self.ast_edge(node, exit_, "exit")
+        raise_exit = self.raise_exit(node_id, node, self.end_loc(s, loc))
         saved_stmt = self.cur_stmt
         saved_comp = self.comp_targets
         self.comp_targets = []
         self.cur_stmt = entry
         self.block(s.get("body"), node, "body", 0)
-        self.flows.append((table, s.get("body") or [], entry, exit_, None))
+        self.flows.append({"table": table, "kind": "class", "body": s.get("body") or [], "entry": entry,
+                           "exit": exit_, "raise": raise_exit})
         self.comp_targets = saved_comp
         self.cur_stmt = saved_stmt
         self.table = outer
@@ -1739,9 +1793,12 @@ class _Builder:
             self.fallbacks += 1
             loc = self.here()
         self.loc_stack.append(loc)
+        postponed = annotation and self.future_annotations
+        self.postponed_depth += postponed
         try:
             return self._expr(e, e.get("type"), access, loc)
         finally:
+            self.postponed_depth -= postponed
             self.loc_stack.pop()
 
     def _expr(self, e, kind, access, loc):
@@ -1827,7 +1884,9 @@ class _Builder:
         if kind == "BoolOp":
             node = self.add(M.OPE, None, num, loc=loc, type="Bool", name=e["op"])
             self.ast_edge(node, self.expr(e["left"]), "lhs", 0)
+            self.conditional += 1           # the right operand may not run (a := there may not bind)
             self.ast_edge(node, self.expr(e["right"]), "rhs", 0)
+            self.conditional -= 1
             return node
         if kind == "UnaryOp":
             node = self.add(M.OPE, None, num, loc=loc, type="Unary", name=e["op"])
@@ -1836,14 +1895,20 @@ class _Builder:
         if kind == "IfExp":
             node = self.add(M.OPE, None, num, loc=loc, type="Ternary", name="if-else")
             self.ast_edge(node, self.expr(e["test"]), "cond", 0)
+            self.conditional += 1
             self.ast_edge(node, self.expr(e["body"]), "then", 0)
             self.ast_edge(node, self.expr(e["orelse"]), "else", 0)
+            self.conditional -= 1
             return node
         if kind == "NamedExpr":
             node = self.add(M.OPE, None, num, loc=loc, type="NamedExpr", name=":=")
             value = self.expr(e["value"])
             target = self.walrus_target(e["target"], loc)
             self.walrus_uses.add(target)        # binds in the middle of its statement (dfg, audit M8)
+            if self.conditional or self.table.comp is not None:
+                # inside a comprehension, the right operand of and / or or a branch of a conditional expression:
+                # the binding may not happen, so it does not kill the definitions before it
+                self.walrus_maybe.add(target)
             self.ast_edge(node, target, "lhs", 0)
             self.ast_edge(node, value, "rhs", 0)
             return node
@@ -1881,7 +1946,12 @@ class _Builder:
     def name_node(self, name, src, access, loc):
         table = self.table
         node = self.add(M.USE, None, self.numbered(table), loc=loc, name=name, access=access)
+        if self.postponed_depth:
+            self.postponed_uses.add(node)     # in an annotation `from __future__ import annotations` postpones
         mangled = mangle(table.private, name)
+        if isinstance(src, dict):
+            self.name_info[id(src)] = (table, mangled)
+            self.use_at[id(src)] = node
         frame = None
         for candidate in reversed(self.comp_targets):
             if mangled in candidate["names"]:
@@ -1909,31 +1979,39 @@ class _Builder:
         while owner.comp is not None:
             owner = owner.parent
         mangled = mangle(owner.private, name)
+        self.name_info[id(target)] = (owner if owner.kind != "class" else table, mangled)
+        self.use_at[id(target)] = node
         self.pending_uses.append((node, owner if owner.kind != "class" else table, mangled, "write",
                                   self.cur_stmt, None))
         self.pending_binds.append((owner, mangled, node, "walrus", None, False, self.cur_stmt))
         return node
 
     def attribute_var(self, e, node, access):
-        """``self.x`` inside a method: the instance attribute ``x`` of the class (role attr)."""
+        """``self.x`` inside a method: the instance attribute ``x`` of the class (role attr).  Any other
+        ``obj.x = ...`` / ``obj.x += ...`` / ``del obj.x`` may write the instance attribute ``x`` of every class of
+        the module (§17.7: ref(access=maybe-write / maybe-del), resolved at the end)."""
+        if not self.self_attribute_var(e, node, access) and access in ("write", "readwrite", "del"):
+            self.attr_external.append((e["attr"], node, access))
+
+    def self_attribute_var(self, e, node, access):
         base = e.get("value")
         if not isinstance(base, dict) or base.get("type") != "Name":
-            return
+            return False
         method = self.table
         while method.comp is not None or method.is_lambda:
             method = method.parent
         if method.kind != "function" or method.lexical_parent is None or method.lexical_parent.kind != "class":
-            return
+            return False
         first = _first_param(method.node)
         if first is None or base["id"] != first:
-            return
+            return False
         cls = method.lexical_parent
         key = (id(cls), e["attr"])
         var = self.attr_vars.get(key)
         if var is None:
             if access not in ("write",):
                 self.attr_refs.append((key, node, access))
-                return
+                return True
             loc = self.loc(e) or self.here()
             node_id = self.ids.scoped(self.file, f"{cls.qualname}.{e['attr']}")
             var = self.add(M.VAR, None, node_id, loc=loc[:4] + (e["attr"],), name=e["attr"], role="attr",
@@ -1942,6 +2020,7 @@ class _Builder:
             self.attr_vars[key] = var
             self.attr_owner[var] = cls
         self.edge(node, var, M.REF, access=access)
+        return True
 
 
     def call(self, e, loc, num):
@@ -1988,13 +2067,15 @@ class _Builder:
         exit_ = self.add(M.EXIT, None, f"{node_id}#exit", loc=self.end_loc(e, loc))
         self.ast_edge(node, entry, "entry")
         self.ast_edge(node, exit_, "exit")
+        raise_exit = self.raise_exit(node_id, node, self.end_loc(e, loc))
         saved_stmt = self.cur_stmt
         saved_comp = self.comp_targets
         self.comp_targets = []
         self.claim = ("lambda", id(e))
         body = self.expr(e["body"])
         self.ast_edge(node, body, "body", 0)
-        self.flows.append((table, None, entry, exit_, body))
+        self.flows.append({"table": table, "kind": "lambda", "expr": e["body"], "node": body, "entry": entry,
+                           "exit": exit_, "raise": raise_exit})
         self.comp_targets = saved_comp
         self.cur_stmt = saved_stmt
         self.table = outer
@@ -2009,6 +2090,12 @@ class _Builder:
         node = self.add(M.OPE, None, num, loc=loc, type="Comprehension", name=table.comp,
                         qualname=table.qualname, scope_key=table.key)
         table.graph_node = node
+        if not table.inlined:
+            # a generator expression has a code object of its own: a cfg Entry -> its body -> Exit; the body is a
+            # node of its own (the Ope node may be the cfg node of the enclosing statement)
+            body = self.add(M.BLOCK, None, f"{self.node_ids[node]}#code", loc=loc, depth=0, part="genexpr-code")
+            self.ast_edge(node, body, "code", 0)
+            self.expression_flow(node, table, "genexpr", e, body, loc)
         generators = e["generators"]
         # the first iterable is evaluated in the enclosing scope
         first_iter = self.expr(generators[0]["iter"])
@@ -2139,16 +2226,67 @@ class _Builder:
                 self.param_vars[func].append(var)
 
 
-    def table_var(self, table, name):
-        """The Var of ``name`` in ``table`` (or in the table an inlined comprehension belongs to)."""
-        while table is not None:
-            var = self.var_of.get((id(table), name))
-            if var is not None:
-                return var
-            if not getattr(table, "inlined", False):
-                return None
-            table = table.parent
-        return None
+    def class_cell_var(self, table, name):
+        """``__class__`` (and ``__classdict__``) used in a method: the cell belongs to the class body's code (the
+        compiler makes it there; CPython's symtable shows only the method's free name).  A Var of the class
+        table, ``implicit_cell``, without a symbol edge."""
+        current = table.parent
+        while current is not None and current.kind != "class":
+            current = current.parent
+        if current is None:
+            return None
+        key = (id(current), name)
+        var = self.var_of.get(key)
+        if var is None:
+            data = self.nodes[current.graph_node] if current.graph_node is not None else {"line": 1, "col": 1}
+            loc = (data["line"], data.get("col", 1), data["line"], data.get("col", 1), name)
+            node_id = self.ids.scoped(self.file, f"{current.qualname}:{name}@cell")
+            var = self.add(M.VAR, None, node_id, loc=loc, name=name, role="cell", scope=current.key,
+                           binding="cell", flags="implicit", annotation=None, param_kind=None, has_default=False,
+                           implicit_cell=True)
+            self.var_of[key] = var
+        return var
+
+    def postponed_var(self, table, name, use):
+        """The Var a name of a postponed annotation reaches, as 3.14's __annotate__ evaluates it: the nearest
+        scope (the annotation's own, then the enclosing functions; class bodies only when the annotation is
+        directly in them) that binds it, else the module when the module binds it, else the name of the
+        annotation's own scope (a Var made for it, ``postponed``, when the scope has none: no symbol edge,
+        CPython's symtable has no entry for it)."""
+        def binds(var, kind):
+            data = self.nodes[var]
+            if data.get("postponed"):
+                return False
+            if self.site_defs(var) or data.get("role") == "param":
+                return True
+            # a class body binds only what it stores (an annotation alone stores nothing: LOAD_NAME misses it)
+            return kind != "class" and data.get("binding") in ("local", "cell")
+
+        current, first = table, True
+        while current is not None:
+            if first or current.kind not in ("class", "module"):
+                var = self.var_of.get((id(current), name))
+                if var is not None and binds(var, current.kind):
+                    return var
+            first = False
+            current = current.parent
+        top = self.var_of.get((id(self.st.top), name))
+        if top is not None and binds(top, "module"):
+            return top
+        own = self.table_var(table, name)
+        if own is not None:
+            return own
+        key = (id(table), name)
+        var = self.var_of.get(key)
+        if var is None:
+            data = self.nodes[use]
+            loc = (data["line"], data["col"], data["end_line"], data["end_col"], name)
+            node_id = self.ids.scoped(self.file, f"{table.qualname}:{name}@postponed")
+            var = self.add(M.VAR, None, node_id, loc=loc, name=name, role="global", scope=table.key,
+                           binding="global-implicit", flags="use", annotation=None, param_kind=None,
+                           has_default=False, postponed=True)
+            self.var_of[key] = var
+        return var
 
     def flush_uses(self):
         # bindings first (call resolution reads them), then the uses
@@ -2159,6 +2297,12 @@ class _Builder:
             self.defs[var].append(_Def(kind, site, table, decorated, info))
             if kind in ("def", "class", "import") and stmt is not None:
                 self.stmt_defs[stmt].append((site, var))
+            if kind in ("def", "class", "import") or (kind == "assign" and self.nodes[site]["kind"] == M.TYPE):
+                # a binding no Use node carries (def / class / import / type alias): the statement's node -> the
+                # Var it binds, ref(access=bind) (§17.7: every write site of a Var is in the ref layer)
+                if (site, var) not in self.bind_refs:
+                    self.bind_refs.add((site, var))
+                    self.edge(site, var, M.REF, access="bind")
             if kind == "walrus":
                 self.walrus_vars[site] = var
         for node, table, mangled, access, stmt, local in self.pending_uses:
@@ -2168,6 +2312,12 @@ class _Builder:
                 var = self.binder_for_write(table, mangled)
             else:
                 var = self.binder(table, mangled)
+            if mangled in IMPLICIT_CELLS and (var is None or self.nodes[var].get("role") == "free"):
+                var = self.class_cell_var(table, mangled) or var
+            if node in self.postponed_uses:
+                # CPython's symtable leaves postponed annotations out: the name is resolved as 3.14's
+                # __annotate__ evaluates it (lexically, from the scope that holds the annotation)
+                var = self.postponed_var(table, mangled, node)
             self.use_var[node] = var
             if var is not None:
                 self.edge(node, var, M.REF, access=access)
@@ -2205,6 +2355,13 @@ class _Builder:
             var = self.attr_vars.get(key)
             if var is not None:
                 self.edge(node, var, M.REF, access=access)
+        if self.attr_external:
+            by_name = defaultdict(list)
+            for (_, attr), var in self.attr_vars.items():
+                by_name[attr].append(var)
+            for attr, node, access in self.attr_external:
+                for var in by_name.get(attr, ()):
+                    self.edge(node, var, M.REF, access="maybe-del" if access == "del" else "maybe-write")
 
 
     def binder_for_write(self, table, name):
@@ -2865,17 +3022,63 @@ class _Builder:
                 self.edge(self.file_node, target, M.INCLUDE, line=data["line"], names=list(data["names"]))
 
     def copy_node(self, node, label):
-        """A cfg-only copy of a statement node (a finally body laid again for one kind of exit)."""
+        """A cfg-only copy of a statement node (a finally body laid again for one kind of exit, the exits of a
+        with statement); ``copy_of`` is the original's id even for a copy of a copy."""
+        node = self.copy_of.get(node, node)
         data = dict(self.nodes[node])
-        for key in ("scope_key", "qualname"):
+        for key in ("scope_key", "qualname", "reachable"):
             data.pop(key, None)
         data["copy_of"] = self.node_ids[node]
-        data["copy_reason"] = label
+        data["copy_reason"] = label.rsplit(".", 1)[-1]
         index = len(self.nodes)
         self.nodes.append(data)
-        self.node_ids.append(self.ids.scoped(self.file, f"{self.node_ids[node].split('::', 1)[1]}@{label}"))
+        base = f"{self.node_ids[node].split('::', 1)[1]}@{label}"
+        candidate = base
+        k = 1
+        while candidate in self.used_ids:
+            k += 1
+            candidate = f"{base}#{k}"
+        self.used_ids.add(candidate)
+        self.node_ids.append(self.ids.scoped(self.file, candidate))
         self.copy_of[index] = node
         return index
+
+    def raise_exit(self, node_id, scope_node, loc):
+        """The scope's exit by an exception (``Exit(how=raise)``, ast edge ``raise``)."""
+        node = self.add(M.EXIT, None, f"{node_id}#raise", loc=loc[:4] + ("",), how="raise")
+        self.ast_edge(scope_node, node, "raise")
+        return node
+
+    def expression_flow(self, scope_node, table, kind, expr, node, loc):
+        """Entry / Exit / Exit(how=raise) of a scope whose code is one expression (generator expression,
+        PEP 695 scopes); its cfg is laid by ``py_flow.ScopeFlow``."""
+        node_id = self.node_ids[scope_node]
+        entry = self.add(M.ENTRY, None, f"{node_id}#entry", loc=loc)
+        exit_ = self.add(M.EXIT, None, f"{node_id}#exit", loc=loc)
+        self.ast_edge(scope_node, entry, "entry")
+        self.ast_edge(scope_node, exit_, "exit")
+        raise_exit = self.raise_exit(node_id, scope_node, loc)
+        self.flows.append({"table": table, "kind": kind, "expr": expr, "node": node, "entry": entry, "exit": exit_,
+                           "raise": raise_exit})
+
+    def mangle_in(self, table, name):
+        return mangle(table.private, name)
+
+    def scope_params(self, table, kind):
+        """The parameters of a scope's code (initialised locals of CPython's maybe-unbound analysis)."""
+        if kind in ("function", "lambda"):
+            out = []
+            for param in (table.node.get("params") or ()) if isinstance(table.node, dict) else ():
+                raw = param.get("name")
+                if not raw or raw in ("*", "/"):
+                    continue
+                out.append(mangle(table.private, _param_name(raw)[0]))
+            return out
+        if kind == "genexpr":
+            return [".0"]
+        if kind == "type params":
+            return [".defaults", ".kwdefaults"]
+        return []
 
     # -- complexity --------------------------------------------------------------------------------
     def complexities(self):
@@ -2956,367 +3159,12 @@ class _Builder:
         return g
 
 
-# =============================================================================================
-# cfg and reaching definitions
-# =============================================================================================
-class _Flow:
-    """cfg of one scope (spec §4.3, §12.7).
-
-    ``finally`` / ``with`` are *frames*: a ``return`` / ``break`` / ``continue`` / exception inside
-    them is recorded and, when the frame closes, routed through it.  A ``with`` has an exit node
-    (``With(part=exit)``, ``__exit__``) for the normal way out and a cfg-only copy of it
-    (``copy_of``, ``copy_reason`` = return / break / continue / raise) per other way out.  A ``finally`` body is laid once for
-    the normal path and once more per kind of exit that crosses it, as cfg-only copies of its
-    statement nodes (``copy_of`` = the original; no ast edges), so that each path leaves the
-    ``finally`` towards its own destination.
-    """
-
-    def __init__(self, builder, table, entry, exit_):
-        self.b = builder
-        self.table = table
-        self.entry = entry
-        self.exit = exit_
-        self.order = []
-        self.seen = set()
-        self.preds = defaultdict(list)
-        self.exc_preds = defaultdict(list)   # target -> sources of its exceptional edges (an exception
-        #                                      leaves a statement before its binding: dfg, audit M8)
-        self.loops = []          # [head, break list, number of frames open at the loop]
-        self.exc = []            # exception targets: ("handlers", first except node) / ("frame", frame)
-        self.frames = []         # open finally / with frames
-        self.copies = None       # original node -> copy while a finally body is laid again
-
-    def visit(self, node):
-        if node not in self.seen:
-            self.seen.add(node)
-            self.order.append(node)
-
-    def link(self, preds, node):
-        self.visit(node)
-        for source, branch in preds:
-            self.b.edges.append((source, node, {"layer": M.CFG, "branch": branch}))
-            self.preds[node].append(source)
-
-    def node_of(self, key):
-        node = self.b.stmt_of.get(key)
-        if node is None or self.copies is None:
-            return node
-        found = self.copies.get(node)
-        if found is None:
-            found = self.b.copy_node(node, self.copy_label)
-            self.copies[node] = found
-        return found
-
-    def place(self, node, preds):
-        self.link(preds, node)
-        if self.exc:
-            kind, target = self.exc[-1]
-            if kind == "handlers":
-                self.link_exc(node, target, P.EXCEPT)
-                self.exc_preds[target].append(node)
-            else:
-                target["pending"]["raise"].append((node, P.FINALLY if target["kind"] == "finally" else P.RAISE))
-
-    def link_exc(self, node, target, branch):
-        self.visit(target)
-        self.b.edges.append((node, target, {"layer": M.CFG, "branch": branch}))
-        self.preds[target].append(node)
-
-    def run(self, body, lam):
-        self.visit(self.entry)
-        if lam is not None:
-            self.link([(self.entry, M.FLOW)], lam)
-            self.link([(lam, M.RETURN)], self.exit)
-        else:
-            out = self.items(body, [(self.entry, M.FLOW)])
-            self.link(out, self.exit)
-        self.dataflow()
-
-    def items(self, body, preds):
-        for stmt in body or ():
-            preds = self.stmt(stmt, preds)
-        return preds
-
-    # -- leaving a block -----------------------------------------------------------------------
-    def leave(self, node, kind):
-        """``node`` leaves by ``kind`` (return / break / continue / raise): through the open frames."""
-        frames = self.frames
-        if kind in ("break", "continue"):
-            if not self.loops:
-                return
-            loop = self.loops[-1]
-            frames = self.frames[loop[2]:]
-            if not frames:
-                if kind == "break":
-                    loop[1].append((node, M.BREAK))
-                else:
-                    self.link_exc(node, loop[0], M.CONTINUE)
-                return
-        if kind == "raise":
-            self.raise_to(node, P.RAISE)
-            return
-        if frames:
-            frames[-1]["pending"][kind].append((node, kind))
-            return
-        self.link_exc(node, self.exit, M.RETURN)
-
-    def raise_to(self, node, branch):
-        if self.exc:
-            kind, target = self.exc[-1]
-            if kind == "handlers":
-                self.link_exc(node, target, branch)
-            else:
-                target["pending"]["raise"].append((node, branch))
-        else:
-            self.link_exc(node, self.exit, branch)
-
-    def open_frame(self, kind, node):
-        frame = {"kind": kind, "node": node, "pending": defaultdict(list)}
-        self.frames.append(frame)
-        self.exc.append(("frame", frame))
-        return frame
-
-    def close_frame(self, frame):
-        self.exc.pop()
-        self.frames.pop()
-
-    # -- statements ----------------------------------------------------------------------------------
-    def stmt(self, s, preds):
-        if not isinstance(s, dict):
-            return preds
-        kind = s.get("type")
-        node = self.node_of(id(s))
-        if node is None:
-            return preds
-        if kind == "If":
-            self.place(node, preds)
-            then = self.items(s.get("body"), [(node, M.TRUE)])
-            orelse = s.get("orelse") or []
-            other = self.items(orelse, [(node, M.FALSE)]) if orelse else [(node, M.FALSE)]
-            return then + other
-        if kind == "While" or kind in ("For", "AsyncFor"):
-            self.place(node, preds)
-            frame = [node, [], len(self.frames)]
-            self.loops.append(frame)
-            out = self.items(s.get("body"), [(node, M.TRUE)])
-            self.link([(p, M.LOOP_BACK if br == M.FLOW else br) for p, br in out], node)
-            self.loops.pop()
-            orelse = s.get("orelse") or []
-            if orelse:
-                done = self.items(orelse, [(node, P.ELSE)])
-            else:
-                done = [(node, M.FALSE)]
-            return done + frame[1]
-        if kind in ("Break", "Continue"):
-            self.place(node, preds)
-            self.leave(node, kind.lower())
-            return []
-        if kind == "Return":
-            self.place(node, preds)
-            self.leave(node, "return")
-            return []
-        if kind == "Raise":
-            self.place(node, preds)
-            self.raise_to(node, P.RAISE)
-            return []
-        if kind == "Try":
-            return self.try_stmt(s, node, preds)
-        if kind in ("With", "AsyncWith"):
-            self.place(node, preds)
-            exit_node = self.node_of(("with-exit", id(s)))
-            frame = self.open_frame("with", exit_node)
-            out = self.items(s.get("body"), [(node, M.FLOW)])
-            self.close_frame(frame)
-            # __exit__ runs on every way out of the body
-            self.link(out, exit_node)
-            for pending in ("return", "break", "continue", "raise"):
-                sources = frame["pending"].get(pending)
-                if not sources:
-                    continue
-                # one __exit__ per way out, so that a return does not seem to reach the code after the
-                # with (audit L15): cfg-only copies of the exit node, like the copies of a finally body
-                original = self.b.copy_of.get(exit_node, exit_node)
-                way_out = self.b.copy_node(original, pending)
-                for source, branch in sources:
-                    self.link_exc(source, way_out, branch)
-                    if pending == "raise":
-                        self.exc_preds[way_out].append(source)
-                self.leave(way_out, pending)
-            # (an __exit__ that suppresses the exception is not modelled: the exception's way out leaves
-            # the with; the audit's property "a return in a with does not reach the code after it")
-            return [(exit_node, M.FLOW)]
-        if kind == "Match":
-            self.place(node, preds)
-            out = []
-            irrefutable = False
-            previous = None
-            for case in s.get("cases") or ():
-                cnode = self.node_of(id(case))
-                self.link([(node, M.CASE)], cnode)
-                if previous is not None:
-                    # the previous case's pattern (or guard) failed: CPython tries this one next (flow
-                    # runtime check, audit follow-up); the subject -> case edges stay
-                    self.link([(previous, M.FALSE)], cnode)
-                out += self.items(case.get("body"), [(cnode, M.TRUE)])
-                if self.b.nodes[cnode].get("irrefutable"):
-                    irrefutable = True
-                    previous = None
-                    break
-                previous = cnode
-            if not irrefutable:
-                out.append((node, M.FALSE))
-                if previous is not None:
-                    out.append((previous, M.FALSE))
-            return out
-        self.place(node, preds)
-        return [(node, M.FLOW)]
-
-    def try_stmt(self, s, node, preds):
-        self.place(node, preds)
-        handlers = s.get("handlers") or []
-        fin_node = self.node_of(("finally", id(s)))
-        frame = self.open_frame("finally", fin_node) if fin_node is not None else None
-        hnodes = [self.node_of(id(h)) for h in handlers]
-        if hnodes:
-            self.exc.append(("handlers", hnodes[0]))
-        out = self.items(s.get("body"), [(node, M.FLOW)])
-        if hnodes:
-            self.exc.pop()
-        else_node = self.node_of(("else", id(s)))
-        if else_node is not None:
-            self.link([(p, P.ELSE if br == M.FLOW else br) for p, br in out], else_node)
-            out = self.items(s.get("orelse"), [(else_node, M.FLOW)])
-        for k, (handler, hnode) in enumerate(zip(handlers, hnodes)):
-            self.visit(hnode)
-            out += self.items(handler.get("body"), [(hnode, M.TRUE)])
-            if handler.get("exc_type") is not None:
-                if k + 1 < len(hnodes):
-                    self.link_exc(hnode, hnodes[k + 1], M.FALSE)
-                else:
-                    self.raise_to(hnode, P.RAISE)
-        if frame is None:
-            return out
-        self.close_frame(frame)
-        # the normal path through the finally body
-        self.link([(p, P.FINALLY if br == M.FLOW else br) for p, br in out], fin_node)
-        out = list(self.items(s.get("finalbody"), [(fin_node, M.FLOW)]))
-        # one more copy of the finally body per kind of exit that crosses it
-        for pending in ("return", "break", "continue", "raise"):
-            sources = frame["pending"].get(pending)
-            if not sources:
-                continue
-            saved_copies, saved_label = self.copies, getattr(self, "copy_label", None)
-            self.copies = {}
-            self.copy_label = pending
-            copy_fin = self.node_of(("finally", id(s)))
-            for source, branch in sources:
-                self.link_exc(source, copy_fin, branch)
-                if pending == "raise":
-                    self.exc_preds[copy_fin].append(source)
-            ends = self.items(s.get("finalbody"), [(copy_fin, M.FLOW)])
-            self.copies, self.copy_label = saved_copies, saved_label
-            for end, _ in ends:
-                self.leave(end, pending)
-        return out
-
-    # -- reaching definitions --------------------------------------------------------------------
-    def dataflow(self):
-        b = self.b
-        nodes = b.nodes
-        defs = []
-        gen = {}
-        kill = {}
-        masks = defaultdict(int)
-        uses_at = {}
-        params = b.param_vars.get(self.table.graph_node, []) if self.table.kind != "module" else []
-        mid_binding = set()          # statements with a `:=`: an exception may leave after that binding
-        for node in self.order:
-            sites = []
-            if node == self.entry:
-                sites = [(var, var, True) for var in params]
-            original = b.copy_of.get(node, node)
-            for site, var in b.stmt_defs.get(original, ()):
-                sites.append((site, var, True))
-            reads = []
-            for use, var, access, partial in b.stmt_uses.get(original, ()):
-                if access in ("write", "del", "readwrite"):
-                    sites.append((use, var, True))
-                if partial:
-                    sites.append((use, var, False))
-                if access in ("read", "call", "readwrite") or partial:
-                    reads.append((use, var))
-            if reads:
-                uses_at[node] = reads
-            gen_bits = 0
-            kill_vars = set()
-            last_full = {}
-            for position, (site, var, full) in enumerate(sites):
-                if full:
-                    last_full[var] = position
-            for position, (site, var, full) in enumerate(sites):
-                defs.append((site, var))
-                bit = len(defs) - 1
-                masks[var] |= 1 << bit
-                if var in last_full and position < last_full[var]:
-                    continue
-                gen_bits |= 1 << bit
-                if full:
-                    kill_vars.add(var)
-            gen[node] = gen_bits
-            kill[node] = kill_vars
-            if any(site in b.walrus_uses for site, _, _ in sites):
-                mid_binding.add(node)
-        if not defs:
-            return
-        kill_mask = {node: _sum_masks(masks, vars_) for node, vars_ in kill.items()}
-        incoming = {node: 0 for node in self.order}
-        outgoing = {node: gen.get(node, 0) for node in self.order}
-        preds = self.preds
-        # an exceptional edge leaves its statement before the statement's binding: it carries the
-        # definitions reaching the statement (and those of a `:=` inside it), not the statement's own
-        exceptional = {node: Counter(sources) for node, sources in self.exc_preds.items()}
-        changed = True
-        while changed:
-            changed = False
-            for node in self.order:
-                value = 0
-                exc = exceptional.get(node)
-                if exc is None:
-                    for pred in preds.get(node, ()):
-                        value |= outgoing.get(pred, 0)
-                else:
-                    left = Counter(exc)
-                    for pred in preds.get(node, ()):
-                        if left.get(pred):
-                            left[pred] -= 1
-                            value |= incoming.get(pred, 0)
-                            if pred in mid_binding:
-                                value |= outgoing.get(pred, 0)
-                        else:
-                            value |= outgoing.get(pred, 0)
-                if value != incoming[node]:
-                    changed = True          # exceptional edges read `incoming` of their source
-                incoming[node] = value
-                out = gen.get(node, 0) | (value & ~kill_mask.get(node, 0))
-                if out != outgoing[node]:
-                    outgoing[node] = out
-                    changed = True
-        edges = b.edges
-        node_ids = b.node_ids
-        for node, reads in uses_at.items():
-            reaching = incoming[node]
-            original = b.copy_of.get(node, node)
-            if nodes[original].get("kind") == M.SEL and nodes[original].get("type") == "case":
-                reaching = outgoing[node]     # the guard runs after the pattern bound its captures
-            if not reaching:
-                continue
-            for use, var in reads:
-                bits = reaching & masks[var]
-                while bits:
-                    low = bits & -bits
-                    bit = low.bit_length() - 1
-                    bits ^= low
-                    edges.append((defs[bit][0], use, {"layer": M.DFG, "var": node_ids[var]}))
+def _is_docstring_stmt(s):
+    if not isinstance(s, dict) or s.get("type") != "Expr":
+        return False
+    value = s.get("value")
+    return isinstance(value, dict) and value.get("type") == "Str" and not value.get("parts") \
+        and not value.get("bytes") and "s" in value
 
 
 def _origin(defs, attrs):
@@ -3395,6 +3243,9 @@ BINARY_DUNDERS = {"+": "__add__", "-": "__sub__", "*": "__mul__", "@": "__matmul
                   "//": "__floordiv__", "%": "__mod__", "**": "__pow__", "<<": "__lshift__", ">>": "__rshift__",
                   "&": "__and__", "|": "__or__", "^": "__xor__"}
 COMPARE_DUNDERS = {"==": "__eq__", "!=": "__ne__", "<": "__lt__", "<=": "__le__", ">": "__gt__", ">=": "__ge__"}
+
+
+IMPLICIT_CELLS = ("__class__", "__classdict__", "__classdictcell__")
 
 
 def _builtin_type(name):

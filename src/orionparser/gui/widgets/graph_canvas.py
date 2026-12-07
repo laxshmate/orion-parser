@@ -483,6 +483,8 @@ class GraphCanvas(QGraphicsView):
             item = _FlowchartNodeItem(nid, label, CENTER_X, y, color, nw, NH, shape)
             if tooltip:
                 item.setToolTip(tooltip)
+            if nd.get("unreachable"):
+                item.setOpacity(0.45)       # a statement CPython removes (never runs)
             self._scene.addItem(item)
             self._node_items[nid] = item
             cur_row += 1
@@ -504,6 +506,14 @@ class GraphCanvas(QGraphicsView):
         ex, ey = dst.pos().x(), dst.pos().y()
 
         pen = QPen(QColor("#3C5A99"), 1.5)
+        # the property graph's edge kinds (Python): an exception path dotted dark red, a with's swallowed
+        # exception dashed (python-property-graph-spec.md §14.1, §17.6)
+        data = self._graph.get_edge_data(u, v) if self._graph is not None else None
+        kind = (data or {}).get("kind", "")
+        if kind == "exception":
+            pen = QPen(QColor("#8B1A1A"), 1.5, Qt.PenStyle.DotLine)
+        elif kind == "suppress":
+            pen = QPen(QColor("#3C5A99"), 1.5, Qt.PenStyle.DashLine)
 
         is_no = label in ("False", "NO")
 
@@ -583,6 +593,15 @@ class GraphCanvas(QGraphicsView):
         if src is None or dst is None:
             return
 
+        # the property graph's certainty of the call (Python): candidate = dashed, unresolved / by name = dotted
+        style = Qt.PenStyle.SolidLine
+        data = self._graph.get_edge_data(u, v) if self._graph is not None else None
+        certainty = (data or {}).get("certainty", "")
+        if certainty == "candidate":
+            style = Qt.PenStyle.DashLine
+        elif certainty in ("unresolved", "name"):
+            style = Qt.PenStyle.DotLine
+
         # Start from right edge of parent
         sx = src.pos().x() + src._width / 2
         sy = src.pos().y()
@@ -600,7 +619,7 @@ class GraphCanvas(QGraphicsView):
         path.lineTo(QPointF(ex, ey))         # horizontal to child
 
         edge_item = QGraphicsPathItem(path)
-        edge_item.setPen(QPen(QColor("#666666"), 1.2))
+        edge_item.setPen(QPen(QColor("#666666"), 1.2, style))
         self._scene.addItem(edge_item)
 
         # Arrow at child end

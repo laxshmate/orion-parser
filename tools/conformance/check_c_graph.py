@@ -14,6 +14,13 @@ graph* (its ast / call edges and node attributes) and compared, exactly, with
   (c) per function, the number of if / switch / case / default / for / while / do
       (Sel / Loop nodes under the function's body).
 
+(b) and (c) are read twice and compared with two oracles (spec §12.8): the semantic reading (initializers in
+their semantic order, nothing written inside a type) with the JSON oracle, the syntactic reading (everything as
+written, the parameters' array bounds too) with libclang's cursors of the same .i (c_libclang_oracle; required —
+without it every file fails with "libclang の正解役が無い").  (d) The integer constants of the origin file's
+declarations (array lengths, enumerators, case values, bit widths, _Static_assert) are compared with libclang's.
+No function is set aside as "not comparable".
+
 Files Clang rejected and files the preprocessor could not produce are reported
 as out of scope with their reason; a file Orion fails to parse is a mismatch.
 Exit code 1 if anything differs.
@@ -33,6 +40,7 @@ import traceback
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "src"))
+sys.path.insert(0, str(HERE))
 
 ROOT = Path(os.environ.get("ORION_C_CORPUS", "C:/tmp/orion-c-corpus"))
 KINDS = ("if", "switch", "case", "default", "for", "while", "do")
@@ -60,13 +68,14 @@ def ast_children(g, node):
     return [(child, index) for index, _, child in children]
 
 
-# Constructs whose calls / branches Clang's JSON does not show in the form the oracle reads,
-# found from the graph (spec §12.8).  A function containing one with a counted node below it is
-# "not comparable" and is reported in its own bucket instead of being compared.
-HIDDEN_BOUND = "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
-REORDERED = "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
-EXCESS = "過剰な初期化子 (clang は意味上の形で捨てる)"
-LENGTH_UNKNOWN = "初期化子の要素数を定数で解けず、過剰な初期化子かどうか判定できない"
+# Two readings of a function body, for the two Clang oracles (spec §12.8, §12.14):
+#   semantic  — what clang -ast-dump=json shows: no expression written inside a type (array lengths of
+#               declarators, casts, …: the TypeLocs), and every brace-enclosed initializer in its semantic form
+#               (Orion's Init semantic_index: subobject order, overridden / excess items dropped, a GNU range
+#               value once per index);
+#   syntactic — what libclang shows (c_libclang_oracle): every node as written, in source order.
+# Every function is compared with both; nothing is set aside as "not comparable".
+REORDERED = "比較不能"    # no function may be set aside: compare() reports any "incomparable" mark as a mismatch
 
 
 def _origin_matches(data, origin):
@@ -78,24 +87,94 @@ def _origin_matches(data, origin):
     return str(data.get("path", "")).replace("\\", "/").lower() == wanted
 
 
-def _hidden(g, parent, data, M):
-    """Why the subtree under this ast edge is not in Clang's JSON, or None."""
-    if data["role"] == "size":
-        kind = g.nodes[parent]["kind"]
-        if kind == M.TYPE:                      # typedef: the type tree is dumped
-            return None
-        if kind == M.OPE and g.nodes[parent]["type"] in ("Sizeof", "Alignof") \
-                and set(data.get("derivation", "").replace("[]", "")) == set():
-            return None                         # sizeof(T[n]...): the VLA bounds are its children
-        return HIDDEN_BOUND
-    return None
+def _in_type(g, parent, data, M):
+    """True if the subtree under this ast edge is an expression written inside a type the JSON does not show."""
+    if data["role"] == "typeof":            # the operand of __typeof__(expr): only in the TypeLoc
+        return True
+    if data["role"] != "size":
+        return False
+    kind = g.nodes[parent]["kind"]
+    if kind == M.TYPE:                      # typedef: the type tree is dumped
+        return False
+    if kind == M.OPE and g.nodes[parent]["type"] in ("Sizeof", "Alignof") \
+            and set(data.get("derivation", "").replace("[]", "")) == set():
+        return False                        # sizeof(T[n]...): the VLA bounds are its children
+    return True
+
+
+def _ordered_children(g, node, M):
+    children = [(d["index"], order, child, d) for order, (_, child, d) in
+                enumerate(g.out_edges(node, data=True)) if d["layer"] == M.AST]
+    children.sort(key=lambda c: (c[0], c[1]))
+    return [(child, d) for _, _, child, d in children]
+
+
+def _semantic_values(g, init, M):
+    """The values of a top-level Init list in its semantic order (a value placed at several indices repeated)."""
+    count = g.nodes[init].get("semantic_count")
+    if count is None:
+        return None
+    slots = [None] * count
+    stack = [init]
+    while stack:
+        node = stack.pop()
+        for child, data in _ordered_children(g, node, M):
+            d = g.nodes[child]
+            if "semantic_index" in d:
+                for index in d["semantic_index"]:
+                    slots[index] = child
+            elif d["kind"] == M.INIT and data["role"] in ("item", "value"):
+                stack.append(child)
+    return slots if all(slot is not None for slot in slots) else None
+
+
+def _walk(g, body, semantic, M):
+    """(calls, call nodes, callee definition lines, counts, problems) of a function body read one way."""
+    calls, call_nodes, call_defs = [], [], []
+    counts = dict.fromkeys(KINDS, 0)
+    problems = []
+    stack = list(reversed(body))
+    while stack:
+        node = stack.pop()
+        data = g.nodes[node]
+        kind = data["kind"]
+        if kind in (M.SEL, M.LOOP):
+            counts[data["type"]] += 1
+        elif kind == M.CALL and data["resolved"] in M.DIRECT_RESOLUTIONS:
+            # direct/external/builtin: the Func at the end of the certain call edge; implicit (no declaration
+            # anywhere in the unit): the Unresolved callee, named as called
+            edges = [(d["certainty"], v) for _, v, d in g.out_edges(node, data=True) if d["layer"] == M.CALL_LAYER]
+            targets = [v for c, v in edges if c == M.CERTAIN] or \
+                ([v for c, v in edges if c == M.UNRESOLVED_CALL] if data["resolved"] == M.IMPLICIT else [])
+            target = g.nodes[targets[0]] if targets else None
+            calls.append(target["name"] if target is not None else "<no call edge>")
+            call_nodes.append(node)
+            defined = target is not None and target["kind"] == M.FUNC and target.get("is_definition") \
+                and not target.get("builtin")
+            call_defs.append(target["line"] if defined else None)
+        if semantic and kind == M.INIT and "semantic_count" in data:
+            values = _semantic_values(g, node, M)
+            if values is None:
+                problems.append(f"初期化子の意味上の形を求められない ({data['line']}:{data['col']})")
+                values = []
+            stack.extend(reversed(values))
+            continue
+        if semantic and kind == M.INIT and data.get("length_unknown"):
+            problems.append(f"初期化子の型が分からず意味上の形を求められない ({data['line']}:{data['col']})")
+        # semantic: no expression written in a type; syntactic: no _Alignas(expr) — libclang does not visit the
+        # arguments of attributes (AlignedAttr); the JSON shows them and the semantic reading compares them
+        children = [(child, d) for child, d in _ordered_children(g, node, M)
+                    if not (_in_type(g, node, d, M) if semantic else d["role"] == "align")]
+        stack.extend(child for child, _ in reversed(children))
+    return calls, call_nodes, call_defs, counts, problems
 
 
 def facts_from_graph(g, origin):
-    """(a), (b), (c) of the module docstring, read from the graph only.
+    """(a), (b), (c) of the module docstring, read from the graph only, both ways.
 
-    Each function also gets ``incomparable``: the reasons (above) found in its body, if any.
-    """
+    ``calls`` / ``counts`` / ``call_defs`` / ``call_nodes``: the semantic reading (the JSON oracle);
+    ``syntactic_calls`` / ``syntactic_counts``: the syntactic reading (the libclang oracle);
+    ``problems``: what kept the semantic reading from being computed (a mismatch when compared)."""
     from orionparser.graph import model as M
 
     files = [n for n, d in g.nodes(data=True) if d["kind"] == M.FILE and _origin_matches(d, origin)]
@@ -110,76 +189,84 @@ def facts_from_graph(g, origin):
     definitions.sort()
     functions = []
     for _, func in definitions:
-        body = [child for child, _ in ast_children(g, func)
-                if any(d["layer"] == M.AST and d["role"] == "body" for d in g.get_edge_data(func, child).values())]
-        calls = []
-        call_nodes = []                    # the Call node of each entry of ``calls``
-        call_defs = []                     # line of the callee's definition in this unit, or None
-        counts = dict.fromkeys(KINDS, 0)
-        kept_calls, kept_counts = [], dict.fromkeys(KINDS, 0)   # without the excess initializers
-        incomparable = set()
-        stack = [(child, None, False) for child in reversed(body)]
-        while stack:
-            node, hidden, dropped = stack.pop()
-            data = g.nodes[node]
-            kind = data["kind"]
-            dropped = dropped or bool(data.get("excess"))
-            if kind == M.INIT and data.get("reordered"):
-                hidden = hidden or REORDERED
-            if kind == M.INIT and data.get("length_unknown"):
-                hidden = hidden or LENGTH_UNKNOWN
-            if data.get("excess"):
-                hidden = hidden or EXCESS
-            counted = False
-            if kind in (M.SEL, M.LOOP):
-                counts[data["type"]] += 1
-                if not dropped:
-                    kept_counts[data["type"]] += 1
-                counted = True
-            elif kind == M.CALL and data["resolved"] in M.DIRECT_RESOLUTIONS:
-                # direct/external/builtin: the Func at the end of the certain call edge;
-                # implicit (no declaration): the Unresolved callee, named as called
-                # the Func at the end of the certain call edge; an implicit call with no declaration
-                # anywhere in the unit has only the unresolved edge to its Unresolved callee
-                edges = [(d["certainty"], v) for _, v, d in g.out_edges(node, data=True)
-                         if d["layer"] == M.CALL_LAYER]
-                targets = [v for c, v in edges if c == M.CERTAIN] or \
-                    ([v for c, v in edges if c == M.UNRESOLVED_CALL] if data["resolved"] == M.IMPLICIT else [])
-                target = g.nodes[targets[0]] if targets else None
-                calls.append(target["name"] if target is not None else "<no call edge>")
-                call_nodes.append(node)
-                defined = target is not None and target["kind"] == M.FUNC and target.get("is_definition") \
-                    and not target.get("builtin")
-                call_defs.append(target["line"] if defined else None)
-                if not dropped:
-                    kept_calls.append(calls[-1])
-                counted = True
-            if counted and hidden:
-                incomparable.add(hidden)
-            children = [(d["index"], order, child, d) for order, (_, child, d) in
-                        enumerate(g.out_edges(node, data=True)) if d["layer"] == M.AST]
-            children.sort(key=lambda c: (c[0], c[1]))
-            stack.extend((child, hidden or _hidden(g, node, d, M), dropped) for _, _, child, d in reversed(children))
-        functions.append({"name": g.nodes[func]["name"], "calls": calls, "counts": counts,
-                          "call_defs": call_defs, "incomparable": sorted(incomparable), "call_nodes": call_nodes,
-                          "kept_calls": kept_calls, "kept_counts": kept_counts})
+        roles = {child: {d["role"] for d in g.get_edge_data(func, child).values() if d["layer"] == M.AST}
+                 for child, _ in ast_children(g, func)}
+        body = [child for child, _ in ast_children(g, func) if "body" in roles[child]]
+        # the JSON oracle reads the body; libclang the whole definition (a VLA bound of a parameter)
+        whole = [child for child, _ in ast_children(g, func) if roles[child] & {"param", "body"}]
+        calls, call_nodes, call_defs, counts, problems = _walk(g, body, True, M)
+        s_calls, s_nodes, _, s_counts, _ = _walk(g, whole, False, M)
+        functions.append({"name": g.nodes[func]["name"], "calls": calls, "counts": counts, "call_defs": call_defs,
+                          "call_nodes": call_nodes, "problems": problems,
+                          "syntactic_calls": s_calls, "syntactic_counts": s_counts, "syntactic_call_nodes": s_nodes})
     return functions
 
 
-def compare(expected, actual, skipped=None):
+def constants_from_graph(g, origin):
+    """(category, line, name, value) of the integer constants Orion computed for the declarations of the origin file
+    (c_libclang_oracle.constant_facts gives clang's): array lengths of variable definitions / fields / typedefs
+    (``array_lengths``), enumerator values, case values, bit widths, _Static_assert conditions."""
+    from orionparser.graph import model as M
+    files = [d["file"] for _, d in g.nodes(data=True) if d["kind"] == M.FILE and _origin_matches(d, origin)]
+    if not files:
+        return []
+    main = files[0]
+    out = []
+    for node, d in g.nodes(data=True):
+        if d.get("file") != main:
+            continue
+        kind = d["kind"]
+        if kind == M.VAR:
+            role = d.get("role")
+            if d.get("array_lengths") and role in ("local", "field") or \
+                    (role == "global" and d.get("array_lengths") and d.get("is_definition")):
+                out.append(("array", d["line"], d["name"], list(d["array_lengths"])))
+            if role == "enumerator":
+                out.append(("enumerator", d["line"], d["name"], d.get("value")))
+            if role == "field" and any(e.get("role") == "width" for _, _, e in g.out_edges(node, data=True)):
+                out.append(("bit-width", d["line"], d["name"], d.get("bit_width")))
+        elif kind == M.TYPE and d.get("category") == "typedef" and d.get("array_lengths"):
+            out.append(("array", d["line"], d["name"], list(d["array_lengths"])))
+        elif kind == M.SEL and d.get("type") == "case":
+            out.append(("case", d["line"], "", [d.get("value")] + ([d.get("last_value")] if d.get("range") else [])))
+        elif kind == M.OPE and d.get("type") == "StaticAssert":
+            out.append(("static-assert", d["line"], "", d.get("value")))
+    return out
+
+
+def compare_constants(theirs, ours):
+    """Mismatch records for the constants (both sides as multisets of (category, line, name, value))."""
+    a = Counter((c, line, name, repr(value)) for c, line, name, value in theirs)
+    b = Counter((c, line, name, repr(value)) for c, line, name, value in ours)
+    out = []
+    for item in sorted((a - b).elements()):
+        out.append((item[2] or item[0], f"constant {item[0]} (line {item[1]})", item[3],
+                    next((v for c, l, n, v in b if (c, l, n) == item[:3]), "-")))
+    for item in sorted((b - a).elements()):
+        if not any((c, l, n) == item[:3] for c, l, n, _ in a):
+            out.append((item[2] or item[0], f"constant {item[0]} (line {item[1]})", "-", item[3]))
+    return out
+
+
+def compare(expected, actual, syntactic=None):
     """Mismatch records: (function, item, expected, actual).
 
-    Functions with ``incomparable`` reasons are not compared item by item; they are appended to
-    ``skipped`` as (function, reasons) when a list is given.
-    """
+    ``expected``: the JSON oracle's functions (semantic reading); ``syntactic``: libclang's (name, calls, counts)
+    per function (c_libclang_oracle.syntactic_facts), compared with the syntactic reading — every function both
+    ways."""
     out = []
     names_e = [f["name"] for f in expected]
     names_a = [f["name"] for f in actual]
     if names_e != names_a:
         out.append(("*", "functions", names_e, names_a))
+    if syntactic is not None and [f["name"] for f in syntactic] != names_a:
+        out.append(("*", "functions (libclang)", [f["name"] for f in syntactic], names_a))
     by_name = defaultdict(list)
     for function in actual:
         by_name[function["name"]].append(function)
+    lc_by_name = defaultdict(list)
+    for function in syntactic or ():
+        lc_by_name[function["name"]].append(function)
     seen = Counter()
     for function in expected:
         name = function["name"]
@@ -187,20 +274,13 @@ def compare(expected, actual, skipped=None):
         if seen[name] >= len(candidates):
             continue
         mine = candidates[seen[name]]
+        theirs = lc_by_name.get(name, [])
+        lc = theirs[seen[name]] if seen[name] < len(theirs) else None
         seen[name] += 1
+        for problem in mine.get("problems") or ():
+            out.append((name, "semantic form", "computed", problem))
         if mine.get("incomparable"):
-            if mine["incomparable"] == [EXCESS]:
-                # not hidden behind "not comparable": without the dropped initializers it must equal clang
-                if function["calls"] != mine["kept_calls"]:
-                    out.append((name, "calls (excess initializers removed)", function["calls"], mine["kept_calls"]))
-                    continue
-                for kind in KINDS:
-                    if function["counts"].get(kind, 0) != mine["kept_counts"][kind]:
-                        out.append((name, kind + " (excess initializers removed)", function["counts"].get(kind, 0),
-                                    mine["kept_counts"][kind]))
-            if skipped is not None:
-                skipped.append((name, mine["incomparable"]))
-            continue
+            out.append((name, "not comparable", [], mine["incomparable"]))
         if function["calls"] != mine["calls"]:
             out.append((name, "calls", function["calls"], mine["calls"]))
         elif "call_defs" in function and function["call_defs"] != mine.get("call_defs"):
@@ -209,6 +289,17 @@ def compare(expected, actual, skipped=None):
         for kind in KINDS:
             if function["counts"].get(kind, 0) != mine["counts"][kind]:
                 out.append((name, kind, function["counts"].get(kind, 0), mine["counts"][kind]))
+        if syntactic is None:
+            continue
+        if lc is None:
+            out.append((name, "libclang", "function", "missing"))
+            continue
+        if lc["calls"] != mine["syntactic_calls"]:
+            out.append((name, "calls (syntactic, libclang)", lc["calls"], mine["syntactic_calls"]))
+        for kind in KINDS:
+            if lc["counts"].get(kind, 0) != mine["syntactic_counts"][kind]:
+                out.append((name, kind + " (syntactic, libclang)", lc["counts"].get(kind, 0),
+                            mine["syntactic_counts"][kind]))
     return out
 
 
@@ -224,8 +315,8 @@ def check_one(job):
     oracle = json.loads(Path(opath).read_text(encoding="utf-8"))
     result = {"corpus": name, "file": file, "functions": len(oracle["functions"]),
               "clang_version": oracle.get("clang_version"), "mismatches": [], "problems": 0,
-              "nodes": 0, "edges": 0, "incomparable": [], "tier": oracle.get("tier", "strict"),
-              "flags": oracle.get("flags", [])}
+              "nodes": 0, "edges": 0, "tier": oracle.get("tier", "strict"),
+              "flags": oracle.get("flags", []), "libclang_seconds": 0.0}
     started = time.time()
     try:
         if source is not None:
@@ -243,16 +334,34 @@ def check_one(job):
         result["nodes"], result["edges"] = graph.number_of_nodes(), graph.number_of_edges()
         result["fallbacks"] = graph.graph.get("location_fallbacks", 0)
         actual = facts_from_graph(graph, origin)
+        orion_constants = constants_from_graph(graph, origin)
+        del graph
+        result["seconds"] = round(time.time() - started, 2)       # Orion's own time (the graph)
         if actual is None:
             result["mismatches"].append(("*", "origin", origin, "no File node"))
         else:
-            result["mismatches"] = compare(oracle["functions"], actual, result["incomparable"])
+            # the second oracle: libclang's syntactic form of the same .i (c_libclang_oracle)
+            import c_libclang_oracle as lco
+            from c_clang_oracle import LENIENT_FLAGS
+            lc_started = time.time()
+            constants = []
+            try:
+                syntactic = lco.syntactic_facts(ipath, origin, LENIENT_FLAGS if result["tier"] == "lenient" else (),
+                                                constants=constants)
+            except lco.OracleMissing as error:
+                syntactic = None
+                result["mismatches"].append(("*", "oracle", "libclang", str(error)))
+            result["libclang_seconds"] = round(time.time() - lc_started, 2)
+            result["mismatches"] += compare(oracle["functions"], actual, syntactic)
+            if syntactic is not None:
+                result["constants"] = Counter(c for c, _, _, _ in constants)
+                result["mismatches"] += compare_constants(constants, orion_constants)
     except Exception as error:  # parse failure etc. counts as a mismatch
         message = f"{type(error).__name__}: {error}"
         if not isinstance(error, ValueError):
             message += " | " + traceback.format_exc(limit=3).replace("\n", " ")[-400:]
         result["mismatches"].append(("*", "parse", "accepted by clang", message[:600]))
-    result["seconds"] = round(time.time() - started, 2)
+    result.setdefault("seconds", round(time.time() - started, 2))
     return result
 
 
@@ -270,8 +379,6 @@ def main(argv=None):
     parser.add_argument("--json", help="write the per-file results here")
     parser.add_argument("--from-source", action="store_true",
                         help="analyze each .c with the default (built-in) preprocessor instead of reading the .i")
-    parser.add_argument("--max-not-comparable", type=int, default=0,
-                        help="exit code 1 if more functions than this are not comparable (default 0)")
     args = parser.parse_args(argv)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
@@ -323,11 +430,11 @@ def main(argv=None):
     lenient_flags = sorted({" ".join(r["flags"]) for r in results if r["tier"] == "lenient"})
     for flags in lenient_flags:
         print(f"lenient tier (only for files the strict flags reject): clang {flags}")
-    header = (f"{'corpus':<30} {'files':>5} {'strict':>6} {'lenient':>7} {'part.':>5} {'mism.':>5} {'incmp':>5} "
+    header = (f"{'corpus':<30} {'files':>5} {'strict':>6} {'lenient':>7} {'mism.':>5} "
               f"{'excl.':>5} {'funcs':>6} {'nopos':>5} {'nodes':>9} {'edges':>9}")
-    print("files = compared files; strict / lenient = files whose every function matches, by the clang tier that "
-          "accepted them; part. = files without a mismatch but with functions not comparable; mism. = files with "
-          "a mismatch; incmp = functions not comparable; excl. = files out of scope")
+    print("files = compared files; strict / lenient = files whose every function matches both oracles (the JSON "
+          "for the semantic reading, libclang for the syntactic one), by the clang tier that accepted them; "
+          "mism. = files with a mismatch; excl. = files out of scope")
     print(header)
     print("-" * len(header))
     total_mismatch = 0
@@ -337,12 +444,11 @@ def main(argv=None):
         if not rows and not excluded[name]:
             continue
         total_mismatch += sum(len(r["mismatches"]) for r in rows)
-        full = [r for r in rows if not r["mismatches"] and not r["incomparable"]]
+        full = [r for r in rows if not r["mismatches"]]
         strict = sum(1 for r in full if r["tier"] == "strict")
         lenient = sum(1 for r in full if r["tier"] == "lenient")
-        partial = sum(1 for r in rows if not r["mismatches"] and r["incomparable"])
-        print(f"{name:<30} {len(rows):>5} {strict:>6} {lenient:>7} {partial:>5} {sum(1 for r in rows if r['mismatches']):>5} "
-              f"{sum(len(r['incomparable']) for r in rows):>5} {len(excluded[name]):>5} "
+        print(f"{name:<30} {len(rows):>5} {strict:>6} {lenient:>7} {sum(1 for r in rows if r['mismatches']):>5} "
+              f"{len(excluded[name]):>5} "
               f"{sum(r['functions'] for r in rows):>6} {sum(r['problems'] for r in rows):>5} "
               f"{sum(r['nodes'] for r in rows):>9} {sum(r['edges'] for r in rows):>9}")
     for name in order:
@@ -358,14 +464,6 @@ def main(argv=None):
                     print(f"  {rel_of(manifest['corpora'][name], r['file'])} ({r['tier']}) :: {function} :: {item}\n"
                           f"      clang: {short(expected)}\n      orion: {short(actual)}")
                     shown += 1
-        skipped = [(r, function, reasons) for r in results if r["corpus"] == name
-                   for function, reasons in r["incomparable"]]
-        if skipped:
-            print(f"\n[{name}] not comparable (not counted as a match): {len(skipped)} functions")
-            for reason, count in Counter(x for _, _, reasons in skipped for x in reasons).most_common():
-                print(f"  {count:>4}  {reason}")
-            for r, function, reasons in skipped:      # every one of them, with its reasons
-                print(f"    {rel_of(manifest['corpora'][name], r['file'])} :: {function} :: {'; '.join(reasons)}")
         stubbed = sorted(rel_of(manifest["corpora"][name], r["file"]) for r in results
                          if r["corpus"] == name and r["file"] in stub_used)
         if stubbed:
@@ -386,16 +484,20 @@ def main(argv=None):
     fallbacks = sum(r.get("fallbacks", 0) for r in results)
     print(f"\nnodes placed at the previous location (AST dict without a position): {fallbacks}")
     slow = sorted(results, key=lambda r: -r["seconds"])[:3]
+    constants = Counter()
+    for r in results:
+        constants.update(r.get("constants") or {})
+    print(f"\nconstant expressions compared with clang (libclang: array lengths, enumerators, case values, bit widths, "
+          f"_Static_assert): {sum(constants.values())} {dict(sorted(constants.items()))}; not solved by Orion: "
+          f"{sum(1 for r in results for m in r['mismatches'] if m[1].startswith('constant') and m[3] in (None, '?'))}")
     print(f"\nfiles checked: {len(results)}  out of scope: {sum(len(v) for v in excluded.values())}  "
-          f"mismatches: {total_mismatch}  not comparable: {sum(len(r['incomparable']) for r in results)} functions  "
-          f"seconds: {time.time() - started:.1f}")
-    print("slowest: " + ", ".join(f"{Path(r['file']).name} {r['seconds']}s" for r in slow))
+          f"functions compared with both oracles: {sum(r['functions'] for r in results)}  "
+          f"mismatches: {total_mismatch}  seconds: {time.time() - started:.1f}")
+    print("slowest (Orion: preprocessing, parse, graph; libclang separately): " +
+          ", ".join(f"{Path(r['file']).name} {r['seconds']}s (libclang {r['libclang_seconds']}s)" for r in slow))
     if args.json:
         Path(args.json).write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
-    not_comparable = sum(len(r["incomparable"]) for r in results)
-    if not_comparable > args.max_not_comparable:
-        print(f"not comparable: {not_comparable} functions > --max-not-comparable {args.max_not_comparable}")
-    return 1 if total_mismatch or nopos or not_comparable > args.max_not_comparable else 0
+    return 1 if total_mismatch or nopos else 0
 
 
 if __name__ == "__main__":

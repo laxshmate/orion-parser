@@ -44,14 +44,30 @@ class SymbolsPanel(BasePanel):
 
     def set_data(self, result: object, source: str) -> None:
         from orionparser.analysis.symbols import extract_symbols
+        from orionparser.graph import py_legacy
 
         ast = getattr(result, "ast", None)
         if ast is None:
             self.clear()
             return
 
-        table = extract_symbols(ast)
         self._all_symbols = []
+        if py_legacy.is_python(getattr(result, "file_path", "")):
+            # Python: the property graph (every def / class / assignment / import, CPython's lines)
+            table = py_legacy.symbols_of_result(result)
+            for kind in ("functions", "classes", "variables", "imports"):
+                for sym in table[kind]:
+                    self._all_symbols = self._all_symbols + [{
+                        "name": sym["name"],
+                        "kind": sym["kind"],
+                        "scope": sym["scope"],
+                        "line": sym["line"],
+                        "docstring": sym.get("docstring") or "",
+                    }]
+            self._rebuild()
+            return
+
+        table = extract_symbols(ast)
         for sym in table.all:
             self._all_symbols = self._all_symbols + [{
                 "name": sym.name,

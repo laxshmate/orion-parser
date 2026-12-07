@@ -8,7 +8,14 @@ from orionparser.analysis.data_flow import extract_data_flow
 logging.disable(logging.WARNING)
 
 
+ENGINE = "legacy"     # set per test by conftest.py: "legacy" or "graph"
+
+
 def _data_flow(source: str) -> dict:
+    if ENGINE == "graph":
+        from orionparser.graph import py_legacy
+        ix, file = py_legacy.analyze_source(source)
+        return py_legacy.data_flow(ix, file)
     ast = parse_source(source)
     assert ast is not None
     return extract_data_flow(ast)

@@ -276,6 +276,8 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     all_calls: list[list[str]] = []
     all_variables: dict[str, Any] = {}
     all_flows: list[Any] = []
+    py_project = None          # Python: the folder's merged property graph (built at the first .py file)
+    py_call_details: list[Any] = []
 
     for f in files:
         if f.suffix in _C_SUFFIXES:
@@ -298,11 +300,21 @@ def cmd_analyze(args: argparse.Namespace) -> None:
                 output["symbols"] = summary["symbols"]
             all_output.append(output)
             continue
-        if f.suffix == ".py" and getattr(args, "engine", "legacy") == "graph":
-            from orionparser.graph.py_cli import analyze_python   # python-property-graph-spec §14.5
-            all_output.append(analyze_python(f, args, want_ct, want_df, want_sym))
-            all_functions += all_output[-1].get("call_tree", {}).get("functions", [])
-            all_calls += all_output[-1].get("call_tree", {}).get("calls", [])
+        if f.suffix == ".py" and getattr(args, "engine", "graph") == "graph":
+            # Python: the legacy keys and shapes made from the property graph (graph/py_legacy.py); a folder's
+            # files are read from its merged graph (imports resolved across files)
+            from orionparser.graph import py_legacy
+            if py_project is None:
+                py_project = py_legacy.project_graph(args.path, files) or False
+            output = py_legacy.analyze_python_file(f, want_ct, want_df, want_sym, project=py_project or None)
+            all_output.append(output)
+            if want_ct:
+                all_functions = all_functions + output["call_tree"]["functions"]
+                all_calls = all_calls + output["call_tree"]["calls"]
+                py_call_details = py_call_details + output["call_tree"]["call_details"]
+            if want_df:
+                all_variables.update(output["data_flow"]["variables"])
+                all_flows = all_flows + output["data_flow"]["flows"]
             continue
         pipeline = _pipeline(f, args)
         result = pipeline.analyze_file(f)
@@ -355,6 +367,8 @@ def cmd_analyze(args: argparse.Namespace) -> None:
             merged["call_tree"] = {"functions": unique_funcs, "calls": unique_calls}
             if project is not None:
                 merged["call_tree"]["call_details"] = project["call_details"]
+            if py_call_details:
+                merged["call_tree"]["call_details"] = merged["call_tree"].get("call_details", []) + py_call_details
         if want_df:
             merged["data_flow"] = {"variables": all_variables, "flows": all_flows}
         all_output = all_output + [merged]
@@ -610,8 +624,8 @@ def main() -> None:
     p_analyze.add_argument("--symbols", action="store_true", help="Extract symbols")
     p_analyze.add_argument("--all", action="store_true", help="All analyses")
     p_analyze.add_argument("-o", "--output", help="Write JSON to file instead of stdout")
-    p_analyze.add_argument("--engine", choices=("legacy", "graph"), default=os.environ.get("ORION_PY_ENGINE") or "legacy",
-                           help="Python: legacy analysis (default) or the property graph ($ORION_PY_ENGINE)")
+    p_analyze.add_argument("--engine", choices=("legacy", "graph"), default=os.environ.get("ORION_PY_ENGINE") or "graph",
+                           help="Python: the property graph (default) or the legacy analysis ($ORION_PY_ENGINE)")
     p_analyze.set_defaults(func=cmd_analyze)
 
     from orionparser.languages.typescript.options import project_argument

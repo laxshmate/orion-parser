@@ -13,7 +13,9 @@ import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 
-SCREENSHOT_DIR = Path(__file__).parent / "screenshots"
+from tests.gui import screenshot_dir
+
+SCREENSHOT_DIR = screenshot_dir()
 
 
 @pytest.fixture(autouse=True)

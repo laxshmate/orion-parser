@@ -12,7 +12,14 @@ from orionparser.languages.python.preprocess import run_pipeline
 logging.disable(logging.WARNING)
 
 
+ENGINE = "legacy"     # set per test by conftest.py: "legacy" or "graph"
+
+
 def _symbols(source: str):
+    if ENGINE == "graph":
+        from orionparser.graph import py_legacy
+        ix, file = py_legacy.analyze_source(source)
+        return py_legacy.symbol_table(py_legacy.symbols(ix, file))
     preprocessed, _, _ = run_pipeline(source)
     ast = parse_source(preprocessed)
     assert ast is not None, "Parse failed for source"

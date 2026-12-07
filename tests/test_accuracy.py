@@ -7,6 +7,9 @@ children, and attached comments.
 """
 
 import logging
+import sys
+
+import pytest
 
 from orionparser.languages.python.parser import parse_source
 from orionparser.languages.python.preprocess import run_pipeline
@@ -30,6 +33,43 @@ def _full_parse(source: str) -> dict:
         result = pipeline.analyze_file(Path(f.name))
     assert result.success, f"Parse failed: {result.errors}"
     return result.ast
+
+
+class _SourceTree(dict):
+    """The parser's tree, remembering the text it was parsed from (for the graph engine)."""
+    source = ""
+
+
+@pytest.fixture(params=["legacy", "graph"])
+def engine(request, monkeypatch):
+    """The analysis tests below run on both engines of the Python analysis: the legacy analysis and the
+    property graph in the legacy shapes (graph/py_legacy.py: what analyze, the GUI and the VS Code bridge
+    use).  The expectations are the same for both."""
+    if request.param == "graph":
+        from orionparser.graph import py_legacy
+
+        module = sys.modules[__name__]
+        real_parse, real_full = parse_source, _full_parse
+
+        def parse(source):
+            tree = _SourceTree(real_parse(source))
+            tree.source = source
+            return tree
+
+        def full(source):
+            tree = _SourceTree(real_full(source))
+            tree.source = source
+            return tree
+
+        monkeypatch.setattr(module, "parse_source", parse)
+        monkeypatch.setattr(module, "_full_parse", full)
+        monkeypatch.setattr(module, "extract_symbols", lambda tree: py_legacy.symbol_table(
+            py_legacy.symbols(*py_legacy.analyze_source(tree.source))))
+        monkeypatch.setattr(module, "extract_call_tree",
+                            lambda tree: py_legacy.call_tree(*py_legacy.analyze_source(tree.source)))
+        monkeypatch.setattr(module, "extract_data_flow",
+                            lambda tree: py_legacy.data_flow(*py_legacy.analyze_source(tree.source)))
+    return request.param
 
 
 # ============================================================
@@ -367,6 +407,7 @@ y = 1
 # ============================================================
 
 
+@pytest.mark.usefixtures("engine")
 class TestSymbolAccuracyComplex:
     SOURCE = """\
 import logging
@@ -455,6 +496,7 @@ def create_server(host: str = "localhost") -> Server:
 # ============================================================
 
 
+@pytest.mark.usefixtures("engine")
 class TestCallTreeAccuracy:
     SOURCE = """\
 def validate(data):
@@ -505,6 +547,7 @@ def main():
 # ============================================================
 
 
+@pytest.mark.usefixtures("engine")
 class TestDataFlowAccuracy:
     SOURCE = """\
 x = 10
@@ -545,6 +588,7 @@ z = y * x
 # ============================================================
 
 
+@pytest.mark.usefixtures("engine")
 class TestDocstringAttachment:
     def test_module_docstring(self):
         source = '"""Module docstring."""\nx = 1\n'

@@ -28,6 +28,7 @@ class CallTreePanel(BaseGraphPanel):
         docstrings: dict[str, str] | None = None,
         file_map: dict[str, str] | None = None,
         multi_file: bool = False,
+        certainty: dict[tuple[str, str], str] | None = None,
     ) -> Any:
         if not HAS_NETWORKX:
             return None
@@ -94,20 +95,22 @@ class CallTreePanel(BaseGraphPanel):
             ffile = (file_map or {}).get(func_name, "")
             doc = docs.get(func_name, "")
 
-            # Label: just the function name
-            label = func_name
+            # Label: the function name ([file] first when several files are shown)
+            prefix = f"[{ffile}] " if multi_file and ffile else ""
+            label = f"{prefix}{func_name}"
             if cc > 1:
-                label = f"{func_name} (x{cc})"
+                label = f"{label} (x{cc})"
 
             tree.add_node(uid, label=label, func_name=func_name,
-                          depth=depth, call_count=cc, file=ffile, docstring=doc)
+                          depth=depth, call_count=cc, file=ffile, docstring=doc, label_prefix=prefix)
             node_order.append(uid)
 
             if depth < MAX_DEPTH and func_name not in ancestors:
                 new_ancestors = ancestors | {func_name}
                 for child_name in children.get(func_name, []):
                     child_uid = _expand(child_name, depth + 1, new_ancestors)
-                    tree.add_edge(uid, child_uid)
+                    tree.add_edge(uid, child_uid,
+                                  certainty=(certainty or {}).get((func_name, child_name), "direct"))
             return uid
 
         _expand("<module>", 0, frozenset())
@@ -143,6 +146,16 @@ class CallTreePanel(BaseGraphPanel):
         return docs
 
     def build_graph(self, result: Any) -> Any:
+        from orionparser.graph import py_legacy
+
+        if py_legacy.is_python(getattr(result, "file_path", "")):
+            # Python: the property graph (calls resolved to their defs; method / import calls included)
+            g, ix = py_legacy.graph_of_result(result)
+            functions, calls, certainty, docs, _ = py_legacy.gui_call_tree(ix, ix.files)
+            if not functions and not calls:
+                return None
+            return self._build_tree_from_calls(functions, calls, docstrings=docs, certainty=certainty)
+
         ast = getattr(result, "ast", None)
         if ast is None:
             return None
@@ -165,13 +178,27 @@ class CallTreePanel(BaseGraphPanel):
 
         from pathlib import Path
         from orionparser.analysis.call_tree import extract_call_tree
+        from orionparser.graph import py_legacy
 
         all_functions: list[str] = []
         all_calls: list[tuple[str, str]] = []
         file_map: dict[str, str] = {}
         all_docs: dict[str, str] = {}
+        certainty: dict[tuple[str, str], str] = {}
+
+        # Python files: one merged property graph (imports resolved across the files)
+        g, ix = py_legacy.project_of_results(results)
+        if ix is not None:
+            functions, calls, certainty, docs, files = py_legacy.gui_call_tree(ix, ix.files)
+            all_functions = all_functions + functions
+            all_calls = all_calls + calls
+            all_docs.update(docs)
+            for func, stem in files.items():
+                file_map.setdefault(func, stem)
 
         for parse_result, source, file_path in results:
+            if ix is not None and py_legacy.is_python(file_path):
+                continue
             ast = getattr(parse_result, "ast", None)
             if ast is None:
                 continue
@@ -194,7 +221,7 @@ class CallTreePanel(BaseGraphPanel):
         unique_functions = list(dict.fromkeys(all_functions))
         return self._build_tree_from_calls(
             unique_functions, all_calls, docstrings=all_docs,
-            file_map=file_map, multi_file=True,
+            file_map=file_map, multi_file=True, certainty=certainty,
         )
 
     # 階層別カラーパレット — 20色
@@ -225,6 +252,12 @@ class CallTreePanel(BaseGraphPanel):
         lines = [func]
         if ffile:
             lines = lines + [f"  ファイル: {ffile}"]
+        how = {"candidate": "候補 (実行時に変わりうる)", "name": "名前の一致のみ (解決できない)",
+               "unresolved": "未解決"}
+        for pred in graph.predecessors(node_id):
+            c = graph.edges[pred, node_id].get("certainty", "direct")
+            if c in how:
+                lines = lines + [f"  呼び出しの確度: {how[c]}"]
         lines = lines + [f"  階層: {depth + 1}"]
         if doc:
             lines = lines + [f"  説明: {doc[:100]}"]

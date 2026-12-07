@@ -451,6 +451,7 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 | `__alignof__(式 / 型)`、`__alignof` | 字句段で `sizeof` のトークンにする(綴りは `__alignof__`) | `UnaryExpression{operator: "__alignof__"}` |
 | ラベル・`case`・`default` の直後の宣言(`l: int y;`、C23 で標準化) | `statement : LABEL_NAME ':' declaration \| CASE conditional ':' declaration \| DEFAULT ':' declaration`(厳密モードは `:` の直後の宣言の先頭トークンで `unexpected`) | `LabeledStatement` の `body` が `Declaration` |
 | for の初期化部の `_Static_assert` | 既存の `declaration` 規則(グラフは `static_assert` ノードで cfg に出さない) | `StaticAssertion` |
+| 識別子の中の `$`(`int $x;`、マクロ名・関数名・メンバ名も) | 字句段(lexer.py の `t_NAME`)。厳密 C17 では clang の `-std=c17 -pedantic-errors` と同じ位置で拒否、システムヘッダの中は受理。UCN の `$` は全モードで拒否(clang と同じ) | 通常の識別子 |
 | 宣言子の無い `static T;`(T は typedef 名) | GNU モードでは「宣言が何も宣言しない」検査を省く | `Declaration{declarators: []}` |
 | `_Float32` `_Float64` `_Float32x` `_Float64x` `_Float128x` `_Float16` `__float128` | GNU モードの名前の分類: 型名として typedef 済みならその typedef、宣言子の位置で後ろが `;`/`,` なら宣言される名前、それ以外は型指定子(GCC 7 以降の glibc はこれらを型として使い、それ以前は typedef する) | — |
 
@@ -643,31 +644,39 @@ check の出力に「スタブヘッダ使用: N ファイル」と出す)。`ge
 正解側(`c_clang_oracle.py`)は `inner` に加えて `array_filler` を辿る(clang の JSON はフィラーの後ろの初期化子も
 `array_filler` の下に入れる)。`OpaqueValueExpr` の下は辿らない(`a ?: b` の `a` の写しで、評価は 1 回)。
 
-clang の JSON に出ない構文は比べられない。走査の途中で次の下に数える対象(直接呼び出し・Sel・Loop)があれば、その関数を
-「比較不能(理由)」として一致・不一致とは別枠で件数を出す(一致扱いにしない):
+**正解役は 2 つ、比較不能の枠は無い**(2026-12-08 改訂): clang の JSON に出ない構文(宣言子・キャスト・複合リテラル・
+`va_arg`・`__typeof__(式)` などの型の中に書かれた式、指示付き初期化子の並べ替え・上書き・GNU の範囲、過剰な初期化子)が
+あっても、どの関数も必ず比べる。関数の本体を 2 通りに読む(`check_c_graph.facts_from_graph`):
 
-| 構文 | 実測(clang 18.1.8) |
-|---|---|
-| 宣言子の配列要素数(`int a[dim(n)]`、`int (*p)[dim(n)]`)、キャスト・複合リテラル・`va_arg`・`offsetof`・`_Generic` の型名の要素数、`sizeof` の型名でポインタ等の後ろにある要素数 | VarDecl の型は JSON にも `-ast-dump` テキストにも式として出ない |
-| `reordered=True` の初期化子の並び | clang は意味上の形(フィールド順・上書き後)を出す |
+| 読み方 | 正解役 | 読む範囲 |
+|---|---|---|
+| 意味上の形 (`calls` / `counts`) | clang `-ast-dump=json`(`c_clang_oracle`) | 本体。型の中に書かれた式(`role=size` のうち typedef と `sizeof`/`_Alignof` の型名の外側から連続した要素数を除くもの、`role=typeof`)は読まない。初期化子は Init の `semantic_index` の順(部分オブジェクトの順、GNU の範囲は添字ごとに同じ値を繰り返す)で、`excess` / `overridden` の項目は読まない |
+| 構文上の形 (`syntactic_calls` / `syntactic_counts`) | libclang(`c_libclang_oracle.syntactic_facts`。カーソルの木 = 構文上の形と TypeLoc) | 引数と本体を書かれたとおりに全部(型の中の式、過剰・上書きされた初期化子も)。`_Alignas(式)`(`role=align`)だけは読まない: libclang は属性の引数を辿らない(JSON には `AlignedAttr` の下に出るので意味上の形で比べる) |
 
-| 過剰な初期化子(`int a[2] = { f(), g(), h() }`、`struct P p = { .y = f(), g() }`) | clang は意味上の形で捨てる。グラフは書かれた式を残し、過剰と分かった要素のノードに `excess=True` |
-| 要素数を定数で解けない初期化子の並び(`length_unknown=True`: 要素数が定数でない、typedef の配列、要素数の分からない型へのかっこ省略、後ろに位置で並ぶ要素が続く入れ子の指示子) | 過剰かどうか判定できない |
-| GNU の範囲指示子 `[a ... b] = x` | clang は意味上の形で要素ごとに `x` を写す |
+型名の要素数の並びは書かれた順(キャスト・複合リテラルは型名の要素数を被演算子・初期化子より前、`index` -50 から)。
+意味上の形が求められない関数(型の分からない初期化子)は「semantic form」の不一致に数える(別枠にしない)。
 
-typedef の要素数(`TypedefDecl` の `VariableArrayType` の下に出る)と `sizeof(T[n]…)` の外側からの連続した要素数
-(`UnaryExprOrTypeTraitExpr` の子に出る)、`_Alignas(式)`(`Var -ast(align)->`、clang の `AlignedAttr` の下に出る)は比べる。
-`_Alignas(型名)` の中の要素数は宣言子と同じく比較不能。指示子が 1 つだけの並び(後続が無く並べ替えが起きえない)は比べる。
-過剰の判定は C17 6.7.9 の手順そのもの(2026-12-07 改訂): 現在のオブジェクトの積み重ね、かっこ省略(17〜20 項)、
-指示子による位置の付け直し(17 項)、共用体は最初のメンバ(指示子があればそのメンバ)、文字配列を初期化する文字列
-リテラル(14 項。かっこで囲んでもよい)、typedef の配列の要素数、柔軟配列メンバ(要素数の上限なし)を順に辿り、
-入る場所の無い初期化子に `excess=True`。スカラーをかっこで囲んだ `int x = {1, f()}` の 2 つ目も過剰。
-要素数が定数で解けない場合だけ `length_unknown=True`(比較不能)。
+**初期化子の意味上の形**(`CGraphBuilder.check_initializer`): C17 6.7.9 の手順で項目ごとに入る部分オブジェクト
+(メンバ・要素の添字の列。かっこ省略、指示子による付け直し、無名のメンバを通る指示子、GNU の範囲 `[a ... b]` は添字ごと)を
+求め、後の項目が同じ部分オブジェクト(またはそれを含むもの、共用体の別のメンバ)を初期化したら前の項目に
+`overridden=True`、入る場所の無い項目に `excess=True`。残った値の部分オブジェクト順の位置を値のノードの `semantic_index`
+(範囲なら複数)、項目数を Init(list) の `semantic_count` に入れる。複合リテラルの並びは外側の初期化子の中にあっても
+自分の対象について求める。大きさの書かれていない配列は初期化子から要素数が決まる(`int a[] = {f(), f()}` は 2、
+文字列は終端込みの長さ。C17 6.7.9p22。Var の `array_lengths` に入る)。
 
-**過剰だけが理由の関数も検証する**: 過剰な初期化子だけが理由で比較不能になった関数は、過剰と印の付いた部分木を除いた
-呼び出しの並びと Sel/Loop の数が clang と一致しなければ「calls (excess initializers removed)」の不一致に数える
-(「比較不能」で隠さない)。`c_cases` の b07/b08/b09/b23/m1〜m5 はこの検査つきで一致(b08 の t3 は `sizeof(int)/2` を
-定数として畳まないので `length_unknown`)。
+**落とされた項目の検査**(`check_c_cases.py`): libclang の構文上の形の各 InitListExpr の項目のうち、値のノードが clang の
+JSON の意味上の形に 1 つも無いもの(= clang が捨てた・上書きで消した項目)の並びが、Orion の `excess` / `overridden` の
+並びと完全一致すること。
+
+**定数式の突き合わせ**(`check_c_graph.compare_constants`): 起点のファイルの宣言について、配列の要素数(変数の定義・
+メンバ・typedef。`extern` の宣言は除く)、列挙子の値、case の値(範囲は 2 つ)、ビット幅(無名のビットフィールドも)、
+`_Static_assert` の条件の値を、libclang(型の `get_array_size`、`enum_value`、`get_bitfield_width`、
+`clang_Cursor_Evaluate`)と比べる。Orion の値は `graph/c_constant.py`(§12.15)。解けない定数式も不一致に数える。
+
+libclang が無い環境では「libclang の正解役が無い」として失敗する(skip しない)。導入: `pip install libclang==18.1.1`
+(Python バインディング)と LLVM 18.1.8 の `libclang.dll`(既定 `C:/Program Files/LLVM/bin/libclang.dll`、`ORION_LIBCLANG` で
+変更)。カーソルの同一性は `CXCursor.data`(文・式は Stmt*、宣言は Decl*、参照は参照先と位置)で判定する
+(`clang_hashCursor` は 32 ビットのハッシュで、sqlite3.c の規模では衝突する)。
 
 **呼び先の定義行**: oracle は呼び出しごとに、呼び先の定義(その翻訳単位の FunctionDecl の本体つき)の行
 (`call_defs`。無ければ null)も記録し、呼び先名が一致した関数ではこれも比べる(暗黙に宣言された呼び出しが後方の
@@ -679,13 +688,13 @@ typedef の要素数(`TypedefDecl` の `VariableArrayType` の下に出る)と `
 どれが終了コード非 0 になったかを表にする。壊していない状態で全検査が通り、かつ全パッチがどれかの検査に検出されて
 終了コード 0。`check_c_cases.py` は `expected.json` からの行の変化(比較不能の理由が増えたなど)も終了コード 1 にする。
 
-`check_c_graph.py` の表は、全関数が一致したファイルだけを「一致」(strict / lenient)に数え、比較不能の関数を含むファイルは
-`part.` 欄に分ける。比較不能の関数は 1 つ残らず(ファイル・関数・理由)出し、その総数が `--max-not-comparable`
-(既定 0)を超えたら終了コード 1。
+`check_c_graph.py` の表は、全関数が両方の正解役と一致したファイルだけを「一致」(strict / lenient)に数える。
+比較不能の欄と `--max-not-comparable` は廃止(2026-12-08)。秒数は Orion の解析(前処理・構文解析・グラフ)だけで、
+libclang の時間は別に出す。
 
 構文別の小さな回帰コーパス(`tests/conformance/c_cases/`、`tools/conformance/check_c_cases.py`): 検証役の自作ファイル
-(再監査 34 本・前回 24 本)を写し、各ファイルを前処理 → oracle(厳密→寛容)→ グラフ → 比較し、結果(一致と比較不能の関数・
-理由 / Orion が受理できない / clang が拒否)を `expected.json` に固定する(`tests/conformance/test_c_cases.py`、clang か
+(再監査 34 本・前回 24 本)を写し、各ファイルを前処理 → oracle(厳密→寛容)→ グラフ → 両方の正解役と比較し、結果(一致 /
+Orion が受理できない / clang が拒否)を `expected.json` に固定する(`tests/conformance/test_c_cases.py`、clang か
 前処理系が無ければ skip)。大きなコーパスに 1 件も無い `?:` 省略形・case の範囲もここで守る(case の範囲を 2 個と数える、
 `?:` の条件を 2 回数える、と壊すとこのテストが落ちることを確認済み)。
 
@@ -878,6 +887,14 @@ DFD 0.08 秒、構造体関連図 0.001 秒、2,986 ノードの sqlite3VdbeExec
 `graph --all-variants`。**既定は「既定の構成だけ」**(全分岐はオプション。理由は性能: 枝ごとに 1 回解析し直すので
 sqlite3.c のような条件の多いファイルでは現実的でない)。
 
+**構成を指定してグラフを得る入口は 1 つ**(2026-12-08): `graph_for_config(全分岐グラフ, defines)`。`select_config` で取り出せれば
+それを、取り出せなければ(`NotExtractable`)その構成で前処理し直して普通に解析したグラフを返す。どちらでも戻りは
+`build_c_graph` のグラフと同一(ノード ID まで)で、`g.graph["variants_source"]` に `select_config` / `repreprocessed`
+(後者は `variants_reason` も)を記録する。呼び出し側に NotExtractable は漏れない。前処理・解析そのものができない構成だけは、
+普通の解析と同じ ValueError。エンジンの graph/build の `variants`、`build_view(…, variants=…)`、CLI の `--all-variants` は
+すべてこの入口を通る。検査 `check_c_variants.py` はこの入口の結果と前処理し直したグラフを全ノード・全辺・全属性で比べ、
+コーパスでは条件に現れるマクロの 1 つずつの反転と 2 つずつの組合せの全部を試す。
+
 **select_config の契約**(2026-12-07 再監査で改訂): 返すグラフは、その `-D` で前処理し直して `build_c_graph` で作ったグラフと
 **ノード ID・全ノードの全属性・全辺(多重集合)の全属性が同一**。保証できない構成は `NotExtractable`(理由の列)で断り、
 近似を返さない。
@@ -968,7 +985,8 @@ pytest: `tests/conformance/test_c_variants.py`(差 0 と、4 種類の図が同�
 変更**: 依頼の「clang には従来の .i を渡す」は、.i にマクロの情報が無い(clang の JSON に expansionLoc が出ない)ため不可能。
 clang には .c を、`-undef -nostdinc`・ターゲット設定の定義済みマクロと `-U`/`-D` と stdc-predef.h を入れた強制取り込み・
 sysroot の `-isystem` で前処理させ、.c からの clang の関数名・呼び出し列・分岐数が .i の正解と一致することを確かめてから
-比べる(違えば理由つきで比較不能)。結果は oracle の JSON に関数ごとの `macro_calls` として加える(他の項目は変えない)。
+比べる(違えば理由つきで失敗。比較不能という結果は無い)。結果は oracle の JSON に関数ごとの `macro_calls` として加える
+(他の項目は変えない)。
 
 
 ### 12.14 再監査 (audit4) での由来・位置の補足(2026-12-07 追記)
@@ -989,16 +1007,69 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
   `col` 0 件、`end_line` 8 件(複数行のマクロ呼び出しを GNU cpp は先頭行に展開して出すので、推定の経路では末尾が先頭行になる)、
   include 辺 1,601 本は記録の経路にだけある(include guard で中に入らなかった `#include` も辺にするため。推定の経路は行マーカーの
   出入りだけを見る)。マクロ由来のノードの `col` / `from_macro` は経路で定義が違う(§4・§12.13)。
-- **全ノード種の突き合わせ** `check_c_macro_origin.py --all-nodes`: 関数の木の全ノード(Call・Use・Ope・Num・Str・Sel・Loop・
-  Jump・Var)について、展開位置の行・桁、綴りのファイル・行・桁、引数由来を clang の対応するノード(対応表
-  `c_clang_oracle.NODE_KINDS`。VAArgExpr・OffsetOfExpr は Ope、PredefinedExpr は Use)と多重集合で比べる。`<scratch space>` は
-  行・桁を比べず、定義済みマクロ・`-D` の本体は `<predefined>` として比べる(clang 側は強制取り込みで与えるため)。対応の無い差は
-  「同じ位置に別の種類のノード(木の形の違い)」「clang の __extension__ 演算子(Orion は読み飛ばす)」などに分類し、分類できない
-  ものが 1 件でもあれば終了コード 1。`macro_stack` そのものは clang の JSON から取れない(展開位置と綴りの両端だけ)ので比べない。
-  `--cases` は `tests/conformance/c_origin_cases/`(検証役の 23 本)。
+- **全ノード種の突き合わせ** `check_c_macro_origin.py --all-nodes`(2026-12-08 改訂): 関数の木(引数と本体)の **全** ノードについて、
+  展開位置の行・桁、綴りのファイル・行・桁、引数由来を、種類ごとの多重集合で clang と完全一致させる。種類の対応は
+  `tools/conformance/c_node_kinds.tsv`(clang の JSON・libclang・Orion の 3 つの側の行。透過する包み、対応する Orion の種類、
+  比べる位置 begin / loc / end / dot)。表に無い種類が 1 つでも出たら失敗。分類して残す差は無い。
+  - clang の JSON(意味上の形)が出さないものは libclang から取る: 型の中に書かれた式(宣言子・キャスト・複合リテラル・`sizeof`/
+    `_Alignof`・`va_arg`・`__builtin_types_compatible_p` の型名の要素数、`__typeof__(式)`。カーソルが 2 回現れる
+    `sizeof(int[n])` の境界は 1 回、JSON にも子として出る VLA の境界は JSON の方を数える)、InitListExpr と
+    `__builtin_offsetof` の部分木(構文上の形: 過剰・上書き・並べ替えの項目と指示子をそのまま)。InitListExpr / OffsetOfExpr
+    の下の JSON のノードは、libclang の構文上の形の同じ位置に全部あることを確かめる(コーパスで 9,243 件、食い違い 0)。
+    `_Generic` の関連の型名の要素数は libclang も辿らないので clang-query(`expr(hasParent(typeLoc()), …)`)から取る
+    (テキストの dump は綴りの位置だけなので、マクロの関わらない `_Generic` に限る。マクロが関わるものは失敗にする)。
+  - libclang の位置: 展開位置は `clang_getExpansionLocation`。綴りの位置は libclang が直接出さない(`clang_getSpellingLocation`
+    は getFileLoc)ので、`clang_tokenize` が範囲 [L, L] を `getDecomposedSpellingLoc` から字句解析することを使い、返る最初の
+    トークンの位置とする。引数由来(isMacroArgExpansion)は、位置 L で作ったトークンの `clang_getTokenExtent` の末尾がマクロの
+    位置のまま残るのは引数の展開のときだけ(translateSourceRange)であることを使う。どちらも推定ではない。
+  - 対応の主なもの: `a.b` / `a->b` は MemberExpr(Ope、range.begin)とメンバ名(Use、range.end = メンバ名のトークン)、
+    `&&label` は AddrLabelExpr(Ope)とラベル名(Use、range.end)、無名のメンバを通る MemberExpr(名前が空)は透過、
+    `__extension__` は UnaryOperator(Ope)、`_Generic` は GenericSelectionExpr(Ope。選ばれなかった関連も `inner` にある)、
+    文式は StmtExpr(Block。中の CompoundStmt は透過)、指示子は `.` / `[` の位置の Init、`offsetof` の部材は最初の名前と後の
+    `.` / `[` の位置の Init、ブロック内の関数宣言は FunctionDecl(Func。Orion は宣言の位置と引数の位置を decl 辺の
+    `decl_place` / `param_places` に持つ。名前の無い引数は名前が来る位置 = clang の ParmVarDecl の loc)、無名の構造体・
+    共用体のメンバは clang の名前の無い FieldDecl と Orion の `anonymous=True` の Var、無名のビットフィールドは名前の無い
+    FieldDecl と `unnamed=True` の Var(宣言の先頭)、`_Alignas` の `AlignedAttr` は透過(GNU の `aligned` 属性は Orion が
+    持たないので読まない)、`__func__` の暗黙の Var は比べない(宣言がソースに無い。参照の Use は PredefinedExpr と比べる)。
+  - 結果(2026-12-08): コーパス 423 ファイル・4,991 関数で 554,586 ノード全一致、`--cases`(`c_origin_cases` 23 本と、
+    clang が厳密に受理する `c_cases` 56 本)で 3,930 ノード全一致。
+  - `macro_stack` そのもの(外側と内側の間のマクロの連鎖)は clang の JSON にも libclang にも無いので比べない(両端と引数由来は比べる)。
 - CLI の `analyze` / `graph` は `-U NAME`、`-std STD`、`-iquote DIR`、`-isystem DIR`、`-idirafter DIR`、`-include FILE`、
   `-imacros FILE` を受け付け、compile_commands.json の `-iquote` / `-idirafter` / `-imacros` も読み替えずにそのまま渡す。
 - ターゲット設定が無いときは stderr に 1 回だけ警告を出し、`preprocessor` に `"target": "minimal"` と `"warning"` を入れる
   (エンジンは initialize の `warnings` にも)。
 - `check_c_mutations.py`: 壊し方ごとに、差し替えた関数が各検査の中で呼ばれた回数を数える(0 なら「n/a」で検出と数えない)。
   壊し方を適用できないとき(名前の誤り、差し替えの失敗)は ERROR として失敗にする。
+
+### 12.15 定数式・`__extension__`・字句位置の補足(2026-12-08 追記)
+
+- **整数定数式**(`graph/c_constant.py`、`CGraphBuilder.constant` が使う): C17 6.6 の整数定数式を、値の型(幅・符号)を
+  持って通常の算術変換で評価する(`-1U`、`1 << 31`、`(unsigned char)300`、`'a'` は対象の char の符号で int に、
+  整数リテラルの型は C17 6.4.4.1 の候補の列)。`sizeof` / `_Alignof` / `__alignof__` / `__builtin_offsetof` はターゲットの
+  型の配置で求める: スカラーの大きさと整列は `profile.json` の `type_layout`、構造体・共用体は System V の規則(メンバは
+  整列に合わせて並べ、ビットフィールドは宣言の型の単位をまたがない位置に詰め、幅 0 は次の単位へ。名前の無いビット
+  フィールドは整列に効かない。`_Alignas` も効く)、列挙型は値が int に収まれば 4 バイト。`sizeof` の式は式の型を求めて
+  (変数・メンバ・添字・`*`・`&`・キャスト・算術の変換・文字列リテラルの長さ)。浮動小数点の定数のキャストは clang と同じく
+  畳む。GNU の `__attribute__((aligned/packed))` は Orion が持たないので反映されない。
+- **`type_layout`**: `profile.json` の任意の項目(形式は 2 のまま。無ければ定義済みマクロ `__SIZEOF_*__` から整列 = 大きさで
+  作り、それも無ければ x86_64-linux-gnu の値)。`make_target` は書き出す。既存の 2 か所(コーパスの
+  `C:/tmp/orion-c-corpus/target/gnu-11.4-glibc-2.35` と `%LOCALAPPDATA%/orion-parser/targets/gnu-11.4-glibc-2.35`)に追加済み。
+  `.i` の入力(ターゲット設定が無い)は x86_64-linux-gnu の値。
+- 定数の結果はノードに: Var の `array_lengths`(先頭の配列の要素数: 整数 / 定数でない `"?"` / 書かれていない `null`。
+  初期化子で決まる分は決めた値)、typedef の Type の `array_lengths`、Sel(case)の `value` / `last_value`、
+  Ope(StaticAssert)の `value`、列挙子の `value`、メンバの `bit_width`。
+- **`__extension__`**(GNU モード): 式の中では単項演算子(Ope Unary、`name` `__extension__`。値・型・データの流れは
+  被演算子のまま)。ブロックの項目の先頭では、後ろが宣言(型指定子・記憶域クラス・typedef 名など)なら読み捨て、そうでなければ
+  連続する `__extension__` のうち最初の 1 つだけが演算子(clang の ParseExpressionWithLeadingExtension)。式を書けない場所
+  (ファイルの先頭・メンバの並び・引数の並び)では読み捨て。厳密な C17 では従来どおり(システムヘッダでは読み捨て、
+  利用者のコードでは名前)。文法に `unary : GNU_EXTENSION cast` を足した(C17 の表は 241 生成規則・474 状態・競合 0)。
+- **行継続の直後のトークンの位置**: clang の字句解析は、行継続(`\` と改行。間に空白が無い)の直後から始まるトークンを
+  その `\` の位置に置く(続けて行継続があれば最初の `\`)。GNU cpp は文字そのものの位置。グラフの `line`/`col` と
+  `spelling_line`/`spelling_col` は clang の位置(`recorded.Recorded.lexer_place`。`#define X \` の次の行頭の `{` など)。
+- **複合リテラルの初期化子の並び**(Init list)の位置は `{`(clang の InitListExpr)。`offsetof` の部材の Init は、最初の
+  名前はその位置、後の部材は `.` / `[` の位置。
+- **`__typeof__(式)`** の被演算子は、宣言の最初の宣言子(変数・typedef・メンバ)または型名を使う演算子のノードの下の
+  `ast(typeof)`(`index` は要素数より前)。評価されない式で、clang の JSON には出ない(libclang の TypeLoc に出る)。
+- **無名のビットフィールド** `int : 3;` は Var(`role=field`、`name=""`、`unnamed=True`、`bit_width`)。初期化の対象の
+  メンバ(`fields`)には入れない(C17 6.7.9p9)。無名の構造体・共用体のメンバの Var(`anonymous=True`)にも構造体の Type
+  から `ast(member)` 辺を張る。

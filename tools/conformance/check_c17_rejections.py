@@ -65,6 +65,76 @@ def check_semantic_diagnostics(pipeline, compiler):
     print(f"{len(cases)} type-dependent diagnostics distinguished from syntax rejection")
 
 
+# '$' in an identifier (GNU -fdollars-in-identifiers): Clang 18 accepts it by default and reports
+# "'$' in identifier" only under -pedantic (an error with -pedantic-errors, never in a system header).
+# The strict parse must reject it at the same line and column as Clang; GNU mode and a system
+# header (line marker flag 3) must accept it, as Clang does without -pedantic-errors.
+DOLLAR_IDENTIFIERS = (
+    "int $x;",
+    "int a$b = 1;",
+    "int f$(void) { return 0; }",
+    "struct s$ { int m; };",
+    "struct s { int m$; };",
+    "int f(void) { l$: return 0; }",
+    "enum { E$ };",
+    "typedef int t$;",
+    "int f(int p$) { return p$; }",
+    "int $;",
+    "int a$1$, $2;",
+    "int f(void) { struct { int $m; } $v; return $v.$m + f(); }",
+)
+# The UCN spelling of '$' is not an identifier character in Clang 18 in any mode ("character '$'
+# cannot be specified by a universal character name"), so every Orion mode rejects it too.
+DOLLAR_UCNS = ("int \\u0024y;", "int y\\U00000024;")
+
+
+def clang_error(compiler, flags, source):
+    result = subprocess.run([compiler, *flags, "-x", "cpp-output", "-fsyntax-only", "-"], input=source + "\n",
+                            capture_output=True, text=True, encoding="utf-8")
+    return result.returncode, result.stderr
+
+
+def check_dollar_identifiers(pipeline, compiler):
+    position = re.compile(r"<stdin>:(\d+):(\d+): error: '\$' in identifier \[-Werror,-Wdollar-in-identifier-extension\]")
+    marker = '# 1 "/usr/include/x.h" 1 3 4\n'
+    default_flags = [*FLAGS[:-1], "-Werror"]                     # no -pedantic: every other warning is an error
+    system_flags = [*FLAGS, "-Wno-gnu-line-marker"]
+    for source in DOLLAR_UCNS:
+        for gnu, prefix in ((False, ""), (True, ""), (False, marker)):
+            try:
+                pipeline.parse_with_positions(prefix + source, gnu_extensions=gnu)
+            except CParseError:
+                pass
+            else:
+                raise ValueError(f"Orion accepted {prefix + source!r} (gnu_extensions={gnu})")
+        for flags, prefix in ((FLAGS, ""), (default_flags, ""), (system_flags, marker)):
+            rc, stderr = clang_error(compiler, flags, prefix + source)
+            if not rc or "character '$' cannot be specified by a universal character name" not in stderr:
+                raise ValueError(f"Clang reference changed for {prefix + source!r}: {stderr}")
+    for source in DOLLAR_IDENTIFIERS:
+        try:
+            pipeline.parse(source)
+        except CParseError as error:
+            orion = (error.line, error.column)
+            if "'$' in identifier" not in error.message:
+                raise ValueError(f"unexpected Orion diagnostic for {source!r}: {error.message}") from error
+        else:
+            raise ValueError(f"strict parse accepted {source!r}")
+        rc, stderr = clang_error(compiler, FLAGS, source)
+        first = position.search(stderr)
+        if not rc or first is None or (int(first[1]), int(first[2])) != orion:
+            raise ValueError(f"Clang -pedantic-errors differs for {source!r} (Orion {orion}): {stderr}")
+        pipeline.parse_with_positions(source, gnu_extensions=True)
+        pipeline.parse_with_positions(marker + source)
+        for flags, prefix in ((default_flags, ""), (system_flags, marker)):
+            rc, stderr = clang_error(compiler, flags, prefix + source)
+            if rc:
+                raise ValueError(f"Clang rejects {prefix + source!r} with {flags}: {stderr}")
+    print(f"{len(DOLLAR_IDENTIFIERS)} '$' identifiers rejected by the strict parse at Clang's -pedantic-errors "
+          f"position and accepted in GNU mode and system headers as by Clang; {len(DOLLAR_UCNS)} UCN spellings "
+          "of '$' rejected in every mode by both")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--clang", default=DEFAULT_CLANG)
@@ -84,6 +154,7 @@ def main():
     for source in ("int * _Atomic (p);", "int f(int [const *]);"):
         check_rejection(pipeline, compiler, source, reference_accepts=True)
     print("2 C17 declarator differences reproduced against Clang")
+    check_dollar_identifiers(pipeline, compiler)
     check_semantic_diagnostics(pipeline, compiler)
 
 

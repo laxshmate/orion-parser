@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from check_c17 import DEFAULT_CLANG, FLAGS, ROOT, check_version, name
+from check_c17 import DEFAULT_CLANG, FLAGS, ROOT, TARGET_HELP, check_version, name, target_sysroot
 from orionparser.languages.c.pipeline import CPipeline
 from orionparser.registry import get_pipeline
 
@@ -31,8 +31,8 @@ def orion_signatures(unit):
     return signatures
 
 
-def check(path, compiler, exceptions):
-    flags = [compiler, *FLAGS, "-Wno-strict-prototypes", "-Wno-deprecated-non-prototype"]
+def check(path, compiler, exceptions, sysroot=()):
+    flags = [compiler, *FLAGS, *sysroot, "-Wno-strict-prototypes", "-Wno-deprecated-non-prototype"]
     reference = subprocess.run([*flags, "-fsyntax-only", "-Xclang", "-ast-dump=json", str(path)],
                                capture_output=True, text=True)
     actual = get_pipeline(path).analyze_file(path)
@@ -65,8 +65,10 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("archive", type=Path)
     cli.add_argument("--clang", default=DEFAULT_CLANG)
+    cli.add_argument("--target", type=Path, help=TARGET_HELP)
     args = cli.parse_args()
     check_version(args.clang)
+    sysroot = target_sysroot(args.target)
     if hashlib.sha256(args.archive.read_bytes()).hexdigest() != DIGEST:
         cli.error("unexpected c-testsuite archive digest")
     with (ROOT / "docs/conformance/c17-public-differences.tsv").open() as stream:
@@ -76,7 +78,7 @@ def main():
         cases = sorted((Path(directory) / ("c-testsuite-" + COMMIT) / "tests/single-exec").glob("*.c"))
         if len(cases) != 220 or exceptions.keys() - {path.name for path in cases}:
             raise ValueError("unexpected c-testsuite inventory")
-        functions = sum(check(path, args.clang, exceptions) for path in cases)
+        functions = sum(check(path, args.clang, exceptions, sysroot) for path in cases)
     print(f"{len(cases)-len(exceptions)} accepted files, {functions} matching function signatures "
           f"via .c and .i, {len(exceptions)} classified reference rejections")
 

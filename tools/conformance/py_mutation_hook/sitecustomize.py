@@ -17,6 +17,13 @@ MODULES = ("orionparser.languages.python.tokenizer", "orionparser.languages.pyth
            "orionparser.languages.python.lexer", "orionparser.languages.python.positions",
            "orionparser.languages.python.pipeline", "orionparser.languages.python.semantic",
            "orionparser.graph.py_dynamic", "orionparser.graph.py_builder", "orionparser.graph.py_project")
+# CPython's syntax errors (python-property-graph-spec.md §16): the PEG port and the later stages
+MODULES += ("orionparser.languages.python.syntax_errors.lexer", "orionparser.languages.python.syntax_errors.runtime",
+            "orionparser.languages.python.syntax_errors.generated_parser",
+            "orionparser.languages.python.compile_stage", "orionparser.languages.python.verdict",
+            "orionparser.languages.python.to_cpython_ast")
+# the cfg / dfg of a scope (python-property-graph-spec.md §17)
+MODULES += ("orionparser.graph.py_flow",)
 
 
 def _record(text):

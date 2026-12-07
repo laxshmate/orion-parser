@@ -4,9 +4,9 @@
 
 * ``orion-parser graph`` → ``wants_python(args)`` / ``cmd_graph_python(args)``: a ``.py`` / ``.pyi`` file, a
   folder holding ``.py`` files and no C file, or ``--lang python``;
-* ``orion-parser analyze --engine graph`` (or ``ORION_PY_ENGINE=graph``) → ``analyze_python(path, …)``: the
-  call tree / data flow / symbols of a Python file read from its property graph.  The default stays the
-  legacy analysis (the GUI and the VS Code extension read it).
+* ``orion-parser analyze`` on ``.py`` files reads the property graph by default (``py_legacy.analyze_python_file``:
+  the legacy keys and shapes, made from the graph); ``--engine legacy`` (or ``ORION_PY_ENGINE=legacy``) keeps
+  the legacy analysis.  ``analyze_python`` below is the earlier graph summary (kept for callers of it).
 """
 from __future__ import annotations
 
@@ -119,7 +119,7 @@ def cmd_graph_python(args):
 # analyze --engine graph
 # =============================================================================================
 def engine_of(args):
-    return getattr(args, "engine", None) or os.environ.get(ENGINE_ENV) or "legacy"
+    return getattr(args, "engine", None) or os.environ.get(ENGINE_ENV) or "graph"
 
 
 def analyze_python(path, args, want_ct=True, want_df=True, want_sym=True):

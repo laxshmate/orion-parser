@@ -157,6 +157,7 @@ class Recorded:
         first = self.tokens[i0]
         last = self.tokens[i1]
         ref, line, col = self.visible_start(first)
+        line, col = self.lexer_place(self.key(ref), line, col)
         end_ref, end_line, end_col = self.visible_end(last)
         file = self.key(ref)
         system = self.is_system(ref)
@@ -164,7 +165,11 @@ class Recorded:
         stack = [e.macro for e in chain]
         # a token made by ##, # or a built-in macro (__LINE__ …) is spelled nowhere: "<scratch space>" (as Clang)
         spelled_file = "<scratch space>" if first.flags & (PASTED | SYNTH) else self.key(first.ref)
-        extra = {"spelling_file": spelled_file, "spelling_line": first.line, "spelling_col": first.col,
+        if first.flags & (PASTED | SYNTH):
+            spelling_line, spelling_col = first.line, first.col
+        else:
+            spelling_line, spelling_col = self.lexer_place(self.key(first.ref), first.line, first.col)
+        extra = {"spelling_file": spelled_file, "spelling_line": spelling_line, "spelling_col": spelling_col,
                  "macro_stack": stack,
                  "macro_calls": [[self.key(e.call_ref), e.call_line, e.call_col] for e in chain],
                  # reached the output as a macro argument (the innermost expansion; Clang's isMacroArgExpansion)
@@ -181,6 +186,30 @@ class Recorded:
                 src_text = self._slice(originals(file), line, col, end_line, end_col, self.skipped_lines(file))
         visible_end_line = end_line if self.key(end_ref) == file else line
         return file, line, col, max(line, visible_end_line), system, stack, src_text, exact, extra
+
+    def lexer_place(self, key, line, col):
+        """Where a token starts for Clang's lexer: a token whose first character comes right after a line
+        splice (backslash-newline, with no whitespace after it) starts at that backslash — the lexer is at
+        the backslash when it begins the token (several splices in a row: the first backslash).  GNU cpp
+        gives the character itself; Clang's place is the one the graph reports (line/col and spelling)."""
+        if col != 1 or line <= 1 or key is None:
+            return line, col
+        cache = self.__dict__.setdefault("_lexer_places", {})
+        found = cache.get((key, line))
+        if found is None:
+            code = self._originals(key) if self._originals is not None else None
+            found = (line, col)
+            at = line
+            while code is not None and at > 1 and at - 1 <= len(code):
+                previous = code[at - 2].rstrip(" " + chr(9) + chr(12) + chr(11))
+                if not previous.endswith("\\"):
+                    break
+                found = (at - 1, len(previous))
+                if len(previous) != 1:
+                    break
+                at -= 1
+            cache[(key, line)] = found
+        return found
 
     def skipped_lines(self, file):
         """Lines of the file in branches no inclusion took (they are not part of any node's text)."""

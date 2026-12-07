@@ -26,6 +26,7 @@ unreachable, annotations it does not evaluate) are "not comparable" with that re
 """
 from __future__ import annotations
 
+import ast
 import dis
 import types
 
@@ -96,6 +97,9 @@ def resolve_names(source, filename, module_binds):
                     continue
                 pos = ins.positions
                 op = ins.opname
+                if op == "LOAD_FAST" and ins.arg is not None and ins.arg >= len(code.co_varnames) and (
+                        name in code.co_cellvars or name in code.co_freevars):
+                    continue        # LOAD_CLOSURE compiled to LOAD_FAST (3.13): the cell for a closure, not a read
                 if op in DEREF and _is_free_slot(code, ins.arg) and ins.arg not in rebound:
                     op = "FREE:" + op            # the free variable of that name, not the code's own cell
                 if pos and pos.lineno is not None:
@@ -140,15 +144,28 @@ def resolve_names(source, filename, module_binds):
                 return None
         return current["key"]
 
+    def comprehension_binds(record, name):
+        """An inlined comprehension that binds ``name`` (its iteration targets), from ``record`` outwards."""
+        current = record
+        while current is not None and current["kind"] in INLINED:
+            node = current["node"]
+            for gen in getattr(node, "generators", ()):
+                for target in ast.walk(gen.target):
+                    if isinstance(target, ast.Name) and target.id == name:
+                        return current
+            current = current["parent"]
+        return None
+
     def kind_to_key(op, code_id, name, record):
         free = op.startswith("FREE:")
         op = op[5:] if free else op
         own = code_owner(record)
         if op in FAST:
+            # an inlined comprehension has no code object: its fast locals are slots of the enclosing code
+            # object (LOAD_FAST_AND_CLEAR saves and restores them around the comprehension)
             return own["key"]
         if op in DEREF:
-            if name in ("__class__", "__classdict__", "__classdictcell__"):
-                return (None, "暗黙のセル (__class__ ほか): symtable もグラフもクラスに Var を持たない")
+            # __class__ / __classdict__: the cell the compiler makes in the class body's code (co_cellvars)
             return cell_owner(record, name, code_id, free) or own["key"]
         if op in GLOBAL:
             return module_record(record)["key"] if module_binds(name) else own["key"]

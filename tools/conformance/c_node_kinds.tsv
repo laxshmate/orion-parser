@@ -1,0 +1,165 @@
+# Node-kind correspondence for check_c_macro_origin.py --all-nodes (docs/specs/c-property-graph-spec.md §12.13).
+# side	kind	when	orion	place	rule
+#   side: json = clang -ast-dump=json (semantic form), libclang = cursors of the syntactic form / TypeLocs, orion = graph
+#   when: a condition on the node (see c_node_map.CONDITIONS); "-" always
+#   orion: the Orion kind it counts as; "-" none
+#   place: begin = range.begin, loc = loc, end = range.end (the last token), dot = the "." / "[" before the token,
+#          transparent = no node, its children are walked, skip = neither the node nor its children,
+#          libclang = the subtree is taken from libclang (syntactic form), compared = an Orion kind that is compared
+# A kind met on either side that has no row here makes the check fail.
+#
+# -- clang JSON: expressions -----------------------------------------------------------------------------------
+json	CallExpr	-	Call	begin	call
+json	DeclRefExpr	-	Use	begin	name of a variable / function / enumerator
+json	PredefinedExpr	-	Use	begin	__func__ & co.: Orion's Use of the predefined variable (its StringLiteral is not walked)
+json	MemberExpr	named	Ope	begin	a.b / a->b
+json	MemberExpr	named	Use	end	the member name b (range.end is the member-name token; Orion: Use, role member)
+json	MemberExpr	anonymous	-	transparent	access through an anonymous struct/union member: written nowhere (Clang makes it implicitly)
+json	AddrLabelExpr	-	Ope	begin	&&label
+json	AddrLabelExpr	-	Use	end	the label name of &&label (Orion: Use, access addr)
+json	BinaryOperator	-	Ope	begin	binary operator, assignment, comma
+json	CompoundAssignOperator	-	Ope	begin	+= …
+json	UnaryOperator	-	Ope	begin	prefix / postfix operators, GNU __extension__ (opcode __extension__)
+json	ConditionalOperator	-	Ope	begin	a ? b : c
+json	BinaryConditionalOperator	-	Ope	begin	GNU a ?: b (its OpaqueValueExpr copies of a are not walked)
+json	CStyleCastExpr	-	Ope	begin	(T) x
+json	ArraySubscriptExpr	-	Ope	begin	a[i]
+json	UnaryExprOrTypeTraitExpr	-	Ope	begin	sizeof / _Alignof / __alignof__
+json	CompoundLiteralExpr	-	Ope	begin	(T){…}
+json	GenericSelectionExpr	-	Ope	begin	_Generic: every association (selected or not) is in "inner"; types are not walked
+json	VAArgExpr	-	Ope	begin	__builtin_va_arg (Orion: Ope Builtin)
+json	OffsetOfExpr	-	Ope	libclang	__builtin_offsetof: the member designators are not in the JSON; the subtree comes from libclang
+json	ChooseExpr	-	Ope	begin	__builtin_choose_expr (Orion: Ope Builtin, a call of an undeclared __builtin_ name)
+json	TypeTraitExpr	-	Ope	begin	__builtin_types_compatible_p (Orion: Ope Builtin)
+json	AtomicExpr	-	Ope	begin	__c11_atomic_* / __atomic_* builtins (Orion: Ope Builtin)
+json	StmtExpr	-	Block	begin	GNU ({ … }) (Orion: one Block for the statement expression and its braces)
+json	CompoundStmt	in_stmtexpr	-	transparent	the braces of ({ … }): part of Orion's Block above
+json	IntegerLiteral	-	Num	begin
+json	FloatingLiteral	-	Num	begin
+json	CharacterLiteral	-	Num	begin
+json	ImaginaryLiteral	-	-	transparent	GNU 2i: the FloatingLiteral / IntegerLiteral inside is the Num
+json	StringLiteral	-	Str	begin
+json	InitListExpr	-	Init	libclang	the JSON shows the semantic form; the syntactic form comes from libclang
+json	ImplicitCastExpr	-	-	transparent
+json	ParenExpr	-	-	transparent	Orion has no node for parentheses
+json	ConstantExpr	-	-	transparent
+json	FullExpr	-	-	transparent
+json	ExprWithCleanups	-	-	transparent
+json	OpaqueValueExpr	-	-	skip	a reference to an expression shown elsewhere (BinaryConditionalOperator)
+json	ImplicitValueInitExpr	-	-	skip	semantic-form filler (never reached: InitListExpr comes from libclang)
+# -- clang JSON: statements ------------------------------------------------------------------------------------
+json	CompoundStmt	-	Block	begin	{ … }
+json	IfStmt	-	Sel	begin
+json	SwitchStmt	-	Sel	begin
+json	CaseStmt	-	Sel	begin	case (a GNU case range is one CaseStmt, one Sel)
+json	DefaultStmt	-	Sel	begin
+json	ForStmt	-	Loop	begin
+json	WhileStmt	-	Loop	begin
+json	DoStmt	-	Loop	begin
+json	ReturnStmt	-	Jump	begin
+json	BreakStmt	-	Jump	begin
+json	ContinueStmt	-	Jump	begin
+json	GotoStmt	-	Jump	begin
+json	IndirectGotoStmt	-	Jump	begin	goto *p
+json	LabelStmt	-	Label	begin
+json	DeclStmt	-	-	transparent	Orion puts the declared nodes under the enclosing Block
+json	NullStmt	-	-	skip	a lone ";" (Orion has no node)
+json	AttributedStmt	-	-	transparent	the attribute itself is skipped below
+# -- clang JSON: declarations inside a function ----------------------------------------------------------------
+json	ParmVarDecl	-	Var	loc	parameter (also of a block-scope function declaration)
+json	VarDecl	explicit	Var	loc	local / static / extern variable
+json	VarDecl	implicit	-	skip
+json	FieldDecl	-	Var	loc	member of a struct / union declared in the function (an unnamed bit-field too: Orion's Var unnamed=True)
+json	IndirectFieldDecl	-	-	skip	implicit name of a member of an anonymous struct / union
+json	EnumConstantDecl	-	Var	loc	enumerator of an enum declared in the function
+json	RecordDecl	-	Type	begin	struct / union declared in the function
+json	EnumDecl	-	Type	begin	enum declared in the function
+json	TypedefDecl	-	Type	loc	typedef in the function
+json	FunctionDecl	nested	Func	loc	block-scope function declaration (Orion: Func, reached by a decl edge carrying this place)
+json	StaticAssertDecl	-	Ope	begin	_Static_assert (Orion: Ope StaticAssert)
+json	AlignedAttr	alignas	-	transparent	_Alignas(…) (the token at its place is _Alignas): its operand is compared (Orion: ast(align))
+json	*Attr	-	-	skip	attributes (GNU __attribute__ — aligned too — is not kept by Orion)
+json	FullComment	-	-	skip	a documentation comment attached to a declaration (not code)
+json	*Type	-	-	skip	types: the expressions written in them come from libclang (TypeLocs)
+json	QualType	-	-	skip
+json	(association)	-	-	transparent	an entry of GenericSelectionExpr's "inner"
+# -- libclang: subtrees the JSON does not show -----------------------------------------------------------------
+#   (a) the expressions written inside a type (TypeLocs: array lengths of declarators, casts, compound literals,
+#       sizeof / _Alignof / va_arg / _Generic / __builtin_types_compatible_p type names, block-scope prototypes):
+#       an expression child of VAR_DECL, PARM_DECL, FIELD_DECL, TYPEDEF_DECL, FUNCTION_DECL, CSTYLE_CAST_EXPR,
+#       COMPOUND_LITERAL_EXPR, CXX_UNARY_EXPR, GENERIC_SELECTION_EXPR or a builtin's UNEXPOSED_EXPR that is followed by
+#       "]" (it is an array length), with its whole subtree; a cursor met twice (sizeof(int[f()])) counts once
+#   (b) InitListExpr (syntactic form) and OffsetOfExpr: the whole subtree
+libclang	CALL_EXPR	-	Call	begin
+libclang	DECL_REF_EXPR	-	Use	begin
+libclang	MEMBER_REF_EXPR	named	Ope	begin
+libclang	MEMBER_REF_EXPR	named	Use	loc	the member name
+libclang	MEMBER_REF_EXPR	anonymous	-	transparent
+libclang	INTEGER_LITERAL	-	Num	begin
+libclang	FLOATING_LITERAL	-	Num	begin
+libclang	CHARACTER_LITERAL	-	Num	begin
+libclang	IMAGINARY_LITERAL	-	-	transparent
+libclang	STRING_LITERAL	literal	Str	begin
+libclang	STRING_LITERAL	predefined	Use	begin	__func__: libclang shows the PredefinedExpr's string; its token is the name
+libclang	UNARY_OPERATOR	-	Ope	begin
+libclang	BINARY_OPERATOR	-	Ope	begin
+libclang	COMPOUND_ASSIGNMENT_OPERATOR	-	Ope	begin
+libclang	CONDITIONAL_OPERATOR	-	Ope	begin
+libclang	CSTYLE_CAST_EXPR	-	Ope	begin
+libclang	ARRAY_SUBSCRIPT_EXPR	-	Ope	begin
+libclang	CXX_UNARY_EXPR	-	Ope	begin	sizeof / _Alignof
+libclang	COMPOUND_LITERAL_EXPR	-	Ope	begin
+libclang	GENERIC_SELECTION_EXPR	-	Ope	begin
+libclang	ADDR_LABEL_EXPR	-	Ope	begin
+libclang	LABEL_REF	in_addr_label	Use	loc	the label name of &&label
+libclang	StmtExpr	-	Block	begin
+libclang	COMPOUND_STMT	in_stmtexpr	-	transparent
+libclang	PAREN_EXPR	-	-	transparent
+libclang	INIT_LIST_EXPR	-	Init	begin	brace-enclosed list (syntactic form: excess, overridden and reordered items kept)
+libclang	UNEXPOSED_EXPR	designated	-	transparent	DesignatedInitExpr: designators below, then the value (last child)
+libclang	MEMBER_REF	designator	Init	dot	field designator .name (Orion: Init field at the ".")
+libclang	(array designator)	designator	Init	dot	array designator [i] / [a ... b] (Orion: Init index at the "["; the index expressions are compared too)
+libclang	MEMBER_REF	offsetof	Init	dot	component of __builtin_offsetof (first one: at its name; later ones: at the ".")
+libclang	(array component)	offsetof	Init	dot	[i] component of __builtin_offsetof (at the "[")
+libclang	UNEXPOSED_EXPR	builtin	Ope	begin	__builtin_va_arg / __builtin_offsetof / __builtin_choose_expr / __builtin_types_compatible_p
+libclang	UNEXPOSED_EXPR	wrapper	-	transparent	implicit cast / ConstantExpr / FullExpr / PredefinedExpr wrapper (same extent as its only child)
+libclang	UNEXPOSED_EXPR	binary-conditional	Ope	begin	GNU a ?: b (BinaryConditionalOperator: several children, the first one starts with it)
+libclang	COMPOUND_STMT	-	Block	begin	statements inside a statement expression written in an initializer / a type
+libclang	IF_STMT	-	Sel	begin
+libclang	SWITCH_STMT	-	Sel	begin
+libclang	CASE_STMT	-	Sel	begin
+libclang	DEFAULT_STMT	-	Sel	begin
+libclang	FOR_STMT	-	Loop	begin
+libclang	WHILE_STMT	-	Loop	begin
+libclang	DO_STMT	-	Loop	begin
+libclang	RETURN_STMT	-	Jump	begin
+libclang	BREAK_STMT	-	Jump	begin
+libclang	CONTINUE_STMT	-	Jump	begin
+libclang	GOTO_STMT	-	Jump	begin
+libclang	INDIRECT_GOTO_STMT	-	Jump	begin
+libclang	LABEL_STMT	-	Label	begin
+libclang	DECL_STMT	-	-	transparent
+libclang	NULL_STMT	-	-	skip
+libclang	VAR_DECL	-	Var	loc
+libclang	TYPEDEF_DECL	-	Type	loc
+libclang	TYPE_REF	-	-	skip
+libclang	STRUCT_DECL	-	-	skip	the type of a declarator (its own declaration is compared from the JSON)
+libclang	UNION_DECL	-	-	skip
+libclang	ENUM_DECL	-	-	skip
+libclang	PARM_DECL	-	-	skip	a parameter of a function type inside a type (only its array lengths are taken)
+# -- Orion: the kinds compared (every node of the function's ast subtree) ----------------------------------------
+orion	Call	-	Call	compared
+orion	Use	-	Use	compared
+orion	Ope	-	Ope	compared
+orion	Num	-	Num	compared
+orion	Str	-	Str	compared
+orion	Sel	-	Sel	compared
+orion	Loop	-	Loop	compared
+orion	Jump	-	Jump	compared
+orion	Label	-	Label	compared
+orion	Block	-	Block	compared
+orion	Init	-	Init	compared
+orion	Type	-	Type	compared
+orion	Func	-	Func	compared	block-scope function declaration (at the place on its decl edge)
+orion	Var	explicit	Var	compared
+orion	Var	implicit	-	skip	the implicit variable behind __func__ (no declaration in the source; its uses are compared)

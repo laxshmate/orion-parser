@@ -42,7 +42,7 @@ import sys
 import tarfile
 import time
 
-from .target import FORMAT
+from .target import type_layout_from_macros, FORMAT
 
 STD = "c17"
 # canonical standard name (std.py) -> how -std= spells it for GCC 11
@@ -375,6 +375,9 @@ def make_target(out=None, reuse_sysroot=False, scan=(), echo=print):
         "has_cpp_attribute": has["cpp_attribute"],
         "types": {"char_bits": 8, "char_signed": True, "int_bits": 32, "wchar_bits": 32, "wchar_signed": True,
                   "char16_bits": 16, "char32_bits": 32, "intmax_bits": 64},
+        "type_layout": type_layout_from_macros(builtins),
+        "type_layout_note": "[size, alignment] in bytes for sizeof / _Alignof / offsetof in constant expressions: "
+                            "sizes from the __SIZEOF_*__ macros, alignment = size (System V x86_64)",
         "sysroot": "sysroot",
         "sysroot_files": files,
         "sysroot_bytes": size,

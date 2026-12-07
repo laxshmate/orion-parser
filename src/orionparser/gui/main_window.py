@@ -324,12 +324,19 @@ class MainWindow(QMainWindow):
         ast = getattr(result, "ast", None)
         stats = ""
         if ast is not None:
-            table = extract_symbols(ast)
+            from orionparser.graph import py_legacy
+
+            if py_legacy.is_python(path):
+                counts = {k: len(v) for k, v in py_legacy.symbols_of_result(result).items()}
+            else:
+                table = extract_symbols(ast)
+                counts = {"functions": len(table.functions), "classes": len(table.classes),
+                          "variables": len(table.variables), "imports": len(table.imports)}
             stats = (
-                f"関数: {len(table.functions)}  "
-                f"クラス: {len(table.classes)}  "
-                f"変数: {len(table.variables)}  "
-                f"import: {len(table.imports)}"
+                f"関数: {counts['functions']}  "
+                f"クラス: {counts['classes']}  "
+                f"変数: {counts['variables']}  "
+                f"import: {counts['imports']}"
             )
 
         status = f"  {name}  |  {stats}" if success else f"  {name}  |  解析失敗"

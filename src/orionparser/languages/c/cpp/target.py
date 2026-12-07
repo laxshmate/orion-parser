@@ -10,6 +10,37 @@ from pathlib import Path
 FORMAT = 2
 
 
+# Sizes and alignments (bytes) of the scalar types for sizeof / _Alignof / offsetof in constant expressions
+# (graph/c_constant.py).  ``type_layout`` in profile.json is optional (format 2 still): a profile without it gets
+# the layout from its predefined ``__SIZEOF_<type>__`` macros, alignment = size (System V x86_64), and
+# ``__builtin_va_list`` 24/8; a profile without those macros (minimal) gets the x86_64-linux-gnu layout.
+X86_64_LAYOUT = {
+    "char": [1, 1], "short": [2, 2], "int": [4, 4], "long": [8, 8], "long long": [8, 8], "pointer": [8, 8],
+    "float": [4, 4], "double": [8, 8], "long double": [16, 16], "_Bool": [1, 1], "__int128": [16, 16],
+    "_Float128": [16, 16], "__builtin_va_list": [24, 8], "void": [1, 1], "function": [1, 1], "enum": [4, 4],
+    "wchar_t": [4, 4],
+}
+_SIZEOF_MACROS = {"SHORT": "short", "INT": "int", "LONG": "long", "LONG_LONG": "long long", "POINTER": "pointer",
+                  "FLOAT": "float", "DOUBLE": "double", "LONG_DOUBLE": "long double", "INT128": "__int128",
+                  "FLOAT128": "_Float128", "WCHAR_T": "wchar_t"}
+
+
+def type_layout_from_macros(predefined):
+    """{type: [size, alignment]} from ``__SIZEOF_<type>__`` macros (alignment = size); None without them."""
+    sizes = {}
+    for head, body in predefined:
+        if head.startswith("__SIZEOF_") and head.endswith("__") and str(body).strip().isdigit():
+            sizes[head[len("__SIZEOF_"):-2]] = int(body)
+    if "INT" not in sizes or "POINTER" not in sizes:
+        return None
+    out = {name: list(pair) for name, pair in X86_64_LAYOUT.items()}
+    for macro, name in _SIZEOF_MACROS.items():
+        if macro in sizes:
+            out[name] = [sizes[macro], sizes[macro]]
+    out["enum"] = list(out["int"])
+    return out
+
+
 class TargetFormatError(ValueError):
     """profile.json was written by an older (or newer) orion-parser: the target must be made again."""
 
@@ -46,7 +77,7 @@ class TargetProfile:
 
     def __init__(self, name="minimal", predefined=_C17_REQUIRED, system_dirs=(), pre_include=None, has=None,
                  types=None, specials=None, sysroot=None, compiler=None, std_predefined=None, assertions=(),
-                 case_map=None):
+                 case_map=None, type_layout=None):
         self.name = name
         self.predefined = [tuple(p) for p in predefined]
         self.std_predefined = std_predefined
@@ -62,6 +93,8 @@ class TargetProfile:
             "__has_cpp_attribute": True, "__has_c_attribute": True, "__has_builtin": True}
         self.sysroot = sysroot
         self.compiler = compiler
+        self.type_layout = {k: tuple(v) for k, v in (type_layout or type_layout_from_macros(self.predefined)
+                                                     or X86_64_LAYOUT).items()}
         self._by_std = {}
 
     @property
@@ -126,7 +159,7 @@ class TargetProfile:
                    pre_include=data.get("pre_include"), has=has, types=data.get("types"),
                    specials=data.get("specials"), sysroot=str(sysroot), compiler=data.get("compiler"),
                    std_predefined=data.get("std_predefined"), assertions=data.get("assertions", ()),
-                   case_map=case_map)
+                   case_map=case_map, type_layout=data.get("type_layout"))
 
     def __repr__(self):
         return "TargetProfile(%r, %d macros, %d system dirs)" % (self.name, len(self.predefined),

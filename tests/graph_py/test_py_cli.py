@@ -118,19 +118,21 @@ def test_cache_is_used_on_the_second_run(source, tmp_path):
     assert len(list((cache / "python").glob("*.pickle"))) == 2          # the module and the project
 
 
-def test_analyze_default_is_legacy_and_engine_graph_reads_the_graph(source, tmp_path):
-    legacy = json.loads(orion("analyze", source).stdout.decode("utf-8"))
-    assert "engine" not in legacy
-    graph = json.loads(orion("analyze", "--engine", "graph", source, "--no-cache").stdout.decode("utf-8"))
+def test_analyze_default_reads_the_graph_and_engine_legacy_is_the_old_analysis(source, tmp_path):
+    graph = json.loads(orion("analyze", source, "--no-cache").stdout.decode("utf-8"))
     assert graph["engine"] == "graph"
     assert graph["call_tree"]["functions"] == ["Store.__init__", "Store.add", "main"]
     assert ["main", "Store"] in graph["call_tree"]["calls"] and ["main", "len"] in graph["call_tree"]["calls"]
-    details = {(d["caller"], d["callee"]): d["certainty"] for d in graph["call_tree"]["call_details"]}
-    assert details[("main", "Store.add")] == "direct"
+    details = {(d["caller"], d["callee"]): d for d in graph["call_tree"]["call_details"]}
+    add = details[("main", "store.add")]
+    assert add["certainty"] == "direct" and [t["qualname"] for t in add["targets"]] == ["Store.add"]
+    assert details[("main", "len")]["certainty"] == "builtin"
     assert graph["data_flow"]["variables"]["main.store"]["definitions"] == [16]
     assert {c["name"] for c in graph["symbols"]["classes"]} == {"Store"}
-    by_env = json.loads(orion("analyze", source, "--no-cache", ORION_PY_ENGINE="graph").stdout.decode("utf-8"))
-    assert by_env["engine"] == "graph"
+    legacy = json.loads(orion("analyze", "--engine", "legacy", source).stdout.decode("utf-8"))
+    assert "engine" not in legacy
+    by_env = json.loads(orion("analyze", source, ORION_PY_ENGINE="legacy").stdout.decode("utf-8"))
+    assert "engine" not in by_env
 
 
 def test_parse_json_with_bytes_literals(tmp_path):
