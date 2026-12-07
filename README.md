@@ -17,14 +17,14 @@
 
 | 言語 | Lexer | Parser | 解析 | 実コードテスト | 状態 |
 |------|-------|--------|------|--------------|------|
-| Python 3.10-3.12 | ✅ | ✅ | ✅ | 2,458ファイル 100% | ✅ 完成 |
+| Python 3.13（3.10 以降の構文を含む） | CPython とトークン列が一致 | CPython と構文木・全ノードの位置が一致 | AST 出力・[統合グラフと図](#python-の統合グラフと図) | CPython が受理する 3,800 余りのファイル（標準ライブラリ全体ほか） | [検証した範囲](#python-の検証) |
 | JavaScript (ECMAScript 2024) | 一部対応 | 一部対応 | AST 出力 | Test262 で検証中 | [実装・検証状況](docs/conformance/README.md) |
 | TypeScript 5.9（TSX・宣言ファイルを含む） | 一部対応 | 一部対応 | AST 出力 | TypeScript 5.9.3 と比較中 | [実装・検証状況](docs/conformance/README.md) |
 | C17（.c と前処理済みの .i） | 検証済み | 標準文法581選択肢を検証 | AST 出力・[統合グラフと図](#c-の統合グラフと図) | zlib 1.3.1 の 15 ファイル・152 関数（ホスト環境） | [実装・検証状況](docs/conformance/README.md#c17-checkpoint) |
 | Java SE 21（.java） | 検証済み | 標準文法811選択肢を検証 | AST 出力 | OpenJDK 全15,405ファイルの受理・トップレベル構造を照合 | [実装・検証状況](docs/conformance/README.md#java-se-21-checkpoint) |
 | C++20（.cpp・.cppm・.ii ほか） | 検証済み | 標準文法1,020選択肢を検証 | JSON AST 出力 | fmt 10.2.1 の実装3ファイルと公開ヘッダーの利用例3件を Ubuntu・Alpine で照合 | [実装・検証状況](docs/conformance/README.md#c20-checkpoint) |
 
-C17 の `.c` は GNU cpp で前処理し、PLY yacc で解析します。ヘッダーの探索先やマクロは `orion-parser parse main.c -I include -D SIZE=8 --json` のように指定できます。前処理済みの `.i` は直接解析できます。
+C17 の `.c` は組込みのプリプロセッサで前処理し、PLY yacc で解析します。ヘッダーの探索先やマクロは `orion-parser parse main.c -I include -D SIZE=8 --json` のように指定できます。前処理済みの `.i` は直接解析できます。
 
 TypeScript の構文解析にはプロジェクト設定も指定できます。
 
@@ -33,15 +33,24 @@ orion-parser parse src/view.tsx --json --tsconfig tsconfig.json
 ```
 
 
-### Python パース実績
+### Python の検証
 
-| テストコーパス | ファイル数 | パス率 |
+Python の解析は、CPython 3.13 自身を正解役にして突き合わせています。対象は、CPython が受理するファイルすべて（標準ライブラリ全体、実コードのサンプル、このリポジトリ自身）です。CPython が拒否するファイル（エンコーディングが不正な試験用ファイルなど 6 本）は対象外です。
+
+| 何を比べるか | 正解役 | 結果 |
 |---|---|---|
-| TheAlgorithms/Python | 1,375 | 100% |
-| Flask | 83 | 100% |
-| Python 標準ライブラリ (全パッケージ) | 694 | 100% |
-| GitHub 60リポジトリ (Django, FastAPI, pandas, PyTorch 等) | 155 | 100% |
-| stdlib トップレベル | 151 | 100% |
+| トークン列（種類・綴り・位置） | `tokenize` | 全ファイル一致 |
+| 構文木の構造と、全ノードの行・桁・終端 | `ast` | 全ファイル・全ノード一致 |
+| 構文エラー（例外の種類・行・桁・終端・文言）と警告 | `compile` | 約 1.3 万個の入力で全件一致 |
+| 名前の束縛先（局所・大域・クロージャ・クラス） | バイトコード、`symtable` | 全ファイル不一致 0 |
+| 関数ごとの呼び出しの列・文の数・import・クラスの継承 | `ast` | 全ファイル不一致 0 |
+| 制御フローの辺 | バイトコードの分岐・ジャンプ・例外表 | 全コードオブジェクトで不一致 0 |
+| 制御フローとデータフロー | 小さな関数 235 個を実際に実行した記録 | 行の遷移と値の流れをすべて説明、辺の被覆 100% |
+| 呼び出しの解決 | 実行時の呼び出しの記録 | 「確定」とした辺が実行時と食い違う件数 0 |
+
+以前この欄に載せていた「2,458 ファイル 100%」は、パーサが何らかの木を返したかどうかだけを数えたもので、構文エラーから回復した木も合格に含んでいました。構文木の正しさを確かめた数字ではなかったため、上の表に置き換えました。
+
+手順と道具は [docs/conformance/README.md](docs/conformance/README.md#python-verification) にあります。構文エラーの判定には CPython の文法から生成したコードを含みます（`src/orionparser/languages/python/syntax_errors/`、PSF ライセンス。リポジトリ本体は MIT）。
 
 ## インストール
 
@@ -202,6 +211,35 @@ orion-parser graph adc.c --kind flowchart --symbol adc_poll --all-variants --for
 - **前処理済みの `.i` を渡した場合**、コマンドラインの `-D` や処理系の定義済みマクロに依る `#define` は復元できません。`.c` を直接渡すほうが正確です。
 - **`#line` 指令**を使うファイルは、行番号とファイル名が指令の値のままになります。
 - **グラフ解析では GNU 拡張を受理します**（`__attribute__`、文式、暗黙の int など）。`parse` コマンドは厳密な C17 のままです。
+
+## Python の統合グラフと図
+
+Python のソースも、C と同じ枠組みの属性つきグラフにし、そこから図を出します。仕様は [docs/specs/python-property-graph-spec.md](docs/specs/python-property-graph-spec.md) にあります。
+
+```bash
+# 解析（関数・呼び出し・変数・シンボル）。既定で統合グラフから作る
+orion-parser analyze app.py
+orion-parser analyze src/                    # フォルダ: import をファイルをまたいで解決する
+orion-parser analyze app.py --engine legacy  # 以前の解析（構文木を直接たどる方式）
+
+# 図
+orion-parser graph app.py --kind calltree   --symbol main       --format svg -o calltree.svg
+orion-parser graph app.py --kind flowchart  --symbol Store.add  --format mermaid
+orion-parser graph app.py --kind dfd        --symbol total      --format dot
+orion-parser graph app.py --kind classgraph --format json
+```
+
+- **呼び出しは 3 種類に分けて出します。** 呼び先が 1 つに決まるものは「確定」、メソッド呼び出しのようにサブクラスで上書きされうるものは「候補」、受け手の型が分からないものは理由つきの「未解決」です。`globals()` への代入や `exec`、`from m import *` など、名前が実行時に差し替わりうるモジュールでは「確定」にしません。
+- **`analyze` の出力の形は以前と同じです。** 行番号は実際の行になり（以前はすべて 0 でした）、`call_details`（確定・候補・未解決の別、呼び先、行と桁）などの項目が増えています。
+- **フローチャート**は、例外の経路を点線で、`with` による例外の握りつぶしを破線で描きます。到達しない文は薄く表示します。どの文からでも起こりうる暗黙の例外の辺は既定では描かず、`show_implicit` で表示できます。
+- **構文エラーのあるファイル**でも、エラーの箇所以外の構造と図が出ます。エラーは CPython と同じ位置・同じ文言で報告します。
+- **GUI と VS Code 拡張**も、この統合グラフの結果を表示します。
+
+### 既知の制限（Python）
+
+- 呼び出しの解決は静的な範囲に限られます。受け手の型が分からない呼び出し、デコレータが別の関数を返す場合、`getattr` による呼び出しなどは「候補」か「未解決」になります。
+- データフローは関数内の局所変数が対象です。大域変数・属性は、読み書きの箇所を名前解決の層で持ちます。
+- 意味の検査は、CPython がコンパイル時に行う範囲（関数の外の `return` など）までです。型の検査はしません。
 
 ## プロジェクト構成
 
