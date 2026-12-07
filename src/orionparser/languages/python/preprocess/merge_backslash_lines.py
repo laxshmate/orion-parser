@@ -14,11 +14,13 @@ def merge_backslash_lines(source: str) -> tuple[str, list[str]]:
     buffer = ""
     merge_start: int | None = None
 
+    in_triple = None
     for i, line in enumerate(lines):
         line_no = i + 1
         stripped = line.rstrip()
+        comment, in_triple = comment_start(line, in_triple)
 
-        if stripped.endswith("\\"):
+        if stripped.endswith("\\") and comment is None:
             if merge_start is None:
                 merge_start = line_no
             buffer = buffer + stripped[:-1]
@@ -44,3 +46,36 @@ def merge_backslash_lines(source: str) -> tuple[str, list[str]]:
         ]
 
     return "\n".join(merged) + "\n" if merged else "", logs
+
+
+def comment_start(line: str, in_triple: str | None) -> tuple[int | None, str | None]:
+    """Column of a ``#`` comment on ``line`` (outside strings), and the open triple quote after it.
+
+    A backslash at the end of a comment (``# ^\``) is not a line continuation.
+    """
+    i = 0
+    n = len(line)
+    quote = in_triple
+    while i < n:
+        c = line[i]
+        if quote is not None:
+            if c == "\\":
+                i += 2
+                continue
+            if line.startswith(quote, i):
+                i += len(quote)
+                quote = None
+                continue
+            i += 1
+            continue
+        if c == "#":
+            return i, None
+        if c in "'\"":
+            triple = line[i:i + 3]
+            quote = triple if triple in ("'''", '\"\"\"') else c
+            i += len(quote)
+            continue
+        i += 1
+    if quote is not None and len(quote) == 1:
+        quote = None   # an unterminated one-line string ends with the line (or continues with "\\")
+    return None, quote

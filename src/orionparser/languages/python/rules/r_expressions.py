@@ -197,14 +197,17 @@ def p_comp_for(p):
                | COMP_FOR comp_targets COMP_IN expression comp_iter"""
     clause = {"target": p[2], "iter": p[4], "ifs": []}
     if len(p) == 6:
-        rest = p[5]
-        if isinstance(rest, list) and rest and isinstance(rest[0], dict) and "target" in rest[0]:
-            p[0] = [clause] + rest
-        else:
-            clause["ifs"] = rest if isinstance(rest, list) else [rest]
-            p[0] = [clause]
+        rest = p[5] if isinstance(p[5], list) else [p[5]]
+        # rest: this clause's conditions (expression dicts, which have "type") followed by the
+        # following for-clauses (dicts without "type")
+        clause["ifs"] = [item for item in rest if not _is_clause(item)]
+        p[0] = [clause] + [item for item in rest if _is_clause(item)]
     else:
         p[0] = [clause]
+
+
+def _is_clause(item):
+    return isinstance(item, dict) and "type" not in item and "iter" in item
 
 
 def p_comp_targets(p):
@@ -231,11 +234,9 @@ def p_comp_if(p):
     if len(p) == 3:
         p[0] = [p[2]]
     else:
+        # the condition, then the rest (more conditions and / or the following for-clauses)
         rest = p[3]
-        if isinstance(rest, list) and rest and isinstance(rest[0], dict) and "target" in rest[0]:
-            p[0] = [p[2]]  # ifs for this clause, comp_for handled by parent
-        else:
-            p[0] = [p[2]] + (rest if isinstance(rest, list) else [rest])
+        p[0] = [p[2]] + (rest if isinstance(rest, list) else [rest])
 
 
 # --- Binary operators ---

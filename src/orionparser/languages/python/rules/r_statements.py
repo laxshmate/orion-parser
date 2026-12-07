@@ -30,6 +30,16 @@ def p_simple_stmt_multi_assign(p):
             "_line": p.lineno(2) or _expr_line(p, 1)}
 
 
+def p_simple_stmt_long_chain_assign(p):
+    """simple_stmt : expression EQUAL expression EQUAL expression EQUAL expression
+                   | expression EQUAL expression EQUAL expression EQUAL expression EQUAL expression"""
+    # a = b = c = 1  →  nested like the two-target chain
+    value = p[len(p) - 1]
+    for index in range(len(p) - 3, 2, -2):
+        value = {"type": "Assign", "target": p[index], "value": value}
+    p[0] = {"type": "Assign", "target": p[1], "value": value, "_line": p.lineno(2) or _expr_line(p, 1)}
+
+
 def p_simple_stmt_tuple_assign(p):
     """simple_stmt : targets EQUAL rhs_tuple
                    | targets EQUAL expression"""
@@ -189,6 +199,11 @@ def p_simple_stmt_yield(p):
         p[0] = {"type": "Yield", "value": p[2]}
     else:
         p[0] = {"type": "Yield", "value": None}
+
+
+def p_simple_stmt_yield_tuple(p):
+    """simple_stmt : YIELD rhs_tuple"""
+    p[0] = {"type": "Yield", "value": p[2]}
 
 
 def p_simple_stmt_yield_from(p):

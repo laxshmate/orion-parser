@@ -283,12 +283,14 @@ class PythonLexer:
             if t in ("LSQB", "LBRACE", "LPAREN"):
                 bracket_depth += 1
                 comp_depth[bracket_depth] = False
+                at_line_start = False
                 result = result + [tok]
                 continue
 
             if t in ("RSQB", "RBRACE", "RPAREN"):
                 comp_depth.pop(bracket_depth, None)
                 bracket_depth = max(0, bracket_depth - 1)
+                at_line_start = False
                 result = result + [tok]
                 continue
 
@@ -328,7 +330,8 @@ class PythonLexer:
                         if depth == 0:
                             rparen_idx = j
                             break
-                if rparen_idx > 0:
+                # only `with ( ... ):` — not `with (a / b).open() as f:`
+                if rparen_idx > 0 and rparen_idx + 1 < len(tokens) and tokens[rparen_idx + 1]["type"] == "COLON":
                     # Remove the LPAREN and RPAREN, and trailing comma before RPAREN
                     tokens[i + 1] = {"type": "_SKIP", "value": "", "line": tokens[i + 1]["line"]}
                     if tokens[rparen_idx - 1]["type"] == "COMMA":
@@ -347,7 +350,8 @@ class PythonLexer:
             if at_line_start and t == "NAME":
                 next_tok = tokens[i + 1] if i + 1 < len(tokens) else None
                 next_type = next_tok["type"] if next_tok else None
-                if tok["value"] == "match" and next_type not in ("EQUAL", "DOT", "COMMA", "NEWLINE", None):
+                if (tok["value"] == "match" and next_type not in ("EQUAL", "DOT", "COMMA", "NEWLINE", None)
+                        and _colon_before_newline(tokens, i + 1)):
                     # Disambiguate match() call vs match statement
                     is_match_stmt = True
                     if next_type == "LPAREN":
@@ -366,7 +370,8 @@ class PythonLexer:
                     if is_match_stmt:
                         result = result + [{"type": "MATCH_KW", "value": tok["value"], "line": tok["line"]}]
                         continue
-                if tok["value"] == "case" and next_type not in ("EQUAL", "DOT", "COMMA", "NEWLINE", None):
+                if (tok["value"] == "case" and next_type not in ("EQUAL", "DOT", "COMMA", "NEWLINE", None)
+                        and _colon_before_newline(tokens, i + 1)):
                     result = result + [{"type": "CASE_KW", "value": tok["value"], "line": tok["line"]}]
                     # Convert IF → COMP_IF and AS → MATCH_AS in this case clause
                     for j in range(i + 1, len(tokens)):
@@ -513,3 +518,22 @@ class PythonLexer:
         result = result + [{"type": "ENDMARKER", "value": "", "line": line}]
 
         return result
+
+
+def _colon_before_newline(tokens: list[dict[str, Any]], start: int) -> bool:
+    """A ``:`` outside brackets before the end of the logical line (``match x:`` / ``case p:``).
+
+    ``case["k"] = v`` and ``match[0] = v`` at the start of a line are ordinary statements.
+    """
+    depth = 0
+    for k in range(start, len(tokens)):
+        kind = tokens[k]["type"]
+        if kind in ("LPAREN", "LSQB", "LBRACE"):
+            depth += 1
+        elif kind in ("RPAREN", "RSQB", "RBRACE"):
+            depth -= 1
+        elif kind in ("NEWLINE", "ENDMARKER") and depth <= 0:
+            return False
+        elif kind in ("COLON", "LAMBDA") and depth == 0:
+            return kind == "COLON"
+    return False
