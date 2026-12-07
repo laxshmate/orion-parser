@@ -20,7 +20,7 @@
 | Python 3.10-3.12 | ✅ | ✅ | ✅ | 2,458ファイル 100% | ✅ 完成 |
 | JavaScript (ECMAScript 2024) | 一部対応 | 一部対応 | AST 出力 | Test262 で検証中 | [実装・検証状況](docs/conformance/README.md) |
 | TypeScript 5.9（TSX・宣言ファイルを含む） | 一部対応 | 一部対応 | AST 出力 | TypeScript 5.9.3 と比較中 | [実装・検証状況](docs/conformance/README.md) |
-| C17（.c と前処理済みの .i） | 検証済み | 標準文法581選択肢を検証 | AST 出力 | zlib 1.3.1 の 15 ファイル・152 関数（ホスト環境） | [実装・検証状況](docs/conformance/README.md#c17-checkpoint) |
+| C17（.c と前処理済みの .i） | 検証済み | 標準文法581選択肢を検証 | AST 出力・[統合グラフと図](#c-の統合グラフと図) | zlib 1.3.1 の 15 ファイル・152 関数（ホスト環境） | [実装・検証状況](docs/conformance/README.md#c17-checkpoint) |
 | Java SE 21（.java） | 検証済み | 標準文法811選択肢を検証 | AST 出力 | OpenJDK 全15,405ファイルの受理・トップレベル構造を照合 | [実装・検証状況](docs/conformance/README.md#java-se-21-checkpoint) |
 | C++20（.cpp・.cppm・.ii ほか） | 検証済み | 標準文法1,020選択肢を検証 | JSON AST 出力 | fmt 10.2.1 の実装3ファイルと公開ヘッダーの利用例3件を Ubuntu・Alpine で照合 | [実装・検証状況](docs/conformance/README.md#c20-checkpoint) |
 
@@ -83,6 +83,86 @@ python -m orionparser analyze --symbols example.py
 # 対応言語一覧
 python -m orionparser langs
 ```
+
+## C の統合グラフと図
+
+C のソースを 1 つの属性つきグラフ（構文・制御フロー・名前解決・データフロー・呼び出し・型・取り込みの 7 層）にし、そこからコールツリー・フローチャート・DFD・構造体関連図を出します。仕様は [docs/specs/c-property-graph-spec.md](docs/specs/c-property-graph-spec.md)、検証手順は [docs/conformance/README.md](docs/conformance/README.md#c-property-graph-verification) にあります。
+
+### 解析する
+
+```bash
+# 1 ファイル（関数・呼び出し・変数・シンボル。使った前処理系も出力に入る）
+orion-parser analyze main.c -I include -D SIZE=8
+
+# フォルダ全体を 1 つのグラフに結合（ファイルをまたぐ呼び出しを解決）
+orion-parser analyze src/
+
+# compile_commands.json があれば、ファイルごとの -I / -D を反映
+orion-parser graph build/compile_commands.json --kind calltree --symbol main --format svg -o main.svg
+```
+
+呼び出しは 3 種類に分けて出します。`calls` は呼び先の関数に解決できたものだけで、`call_details` に関数ポインタ経由の候補（`candidate`）と解決できなかったもの（`unresolved`）が入ります。解析に失敗したファイルがあると終了コードは 1 です。
+
+### 図を出す
+
+```bash
+orion-parser graph adc.c --kind flowchart   --symbol adc_poll --format mermaid
+orion-parser graph adc.c --kind calltree    --symbol adc_poll --format svg -o calltree.svg
+orion-parser graph adc.c --kind dfd         --symbol latch    --format dot
+orion-parser graph adc.c --kind structgraph --symbol sensor   --format json
+```
+
+| 引数 | 意味 |
+|---|---|
+| `--kind` | `calltree` / `flowchart` / `dfd` / `structgraph` |
+| `--format` | `json` / `mermaid` / `dot` / `svg`（外部プログラムは使いません） |
+| `--depth` / `--caller-depth` | コールツリーの呼び先・呼び元の層数（既定はどちらも 2） |
+| `--labels source\|expanded` | ラベルを元ソースの綴り（既定。例 `adc > TH`）で出すか、マクロ展開後（`adc > 512`）で出すか |
+| `--compare-define NAME[=V]` | その定義を足した構成との差分を 1 枚に出す（`#if` の両側の比較） |
+| `--baseline-file OLD.c` | 旧版のファイルとの差分を 1 枚に出す |
+| `--no-cache` / `--cache-dir DIR` | ディスクキャッシュを使わない / 置き場所を変える |
+
+図は変更設計書の実務規約に合わせています。コールツリーは箱が和名（関数直前のコメント）と関数名の 2 段で、20 ノードを超えると警告が出ます。差分は色と文字の両方で示し、深さで切った箇所や減らした箇所は図に明示します。
+
+### 前処理系の選ばれ方
+
+`.c` は前処理してから解析します。前処理系は次の順で探し、最初に使えたものを使います。使ったものの名前と版は `analyze` と図の JSON の `preprocessor` に入ります。
+
+1. 環境変数 `ORION_CPP` の指定
+2. PATH の `cpp`（GNU cpp）
+3. Windows の WSL にある GNU cpp（パスは自動で変換します）
+4. PATH の `clang -E`
+
+どれも無いときは、探した順と理由を並べたエラーで終了します。前処理済みの `.i` はそのまま解析します。
+
+### キャッシュ
+
+グラフはディスクにキャッシュします（既定は Windows が `%LOCALAPPDATA%/orion-parser/cache`、それ以外が `~/.cache/orion-parser`。`ORION_CACHE_DIR` で変更）。ソース・取り込んだヘッダ・`-I`/`-D`・前処理系のどれかが変わると作り直します。
+
+### Tri-View（VS Code 拡張）の外部エンジンとして使う
+
+`python -m orionparser.engine` が、Tri-View の外部エンジンの契約（JSON-RPC 2.0 over stdio）で動きます。`pip install -e .` で import できる状態にして、VS Code の設定に次を足します。
+
+```jsonc
+{
+  "triview.engine.mode": "external",
+  "triview.engine.command": ["-m", "orionparser.engine"],
+  "triview.python.path": "C:/Python313/python.exe"   // バックスラッシュではなくスラッシュで書く
+}
+```
+
+フローチャート・コールツリー・DFD・構造体関連図が、このエンジンの解析結果で表示されます。Tri-View の値域表示・到達条件・桁あふれの警告は Tri-View の内蔵解析の機能で、外部エンジンの図には付きません。
+
+### 既知の制限
+
+- **データフロー**は関数内の局所変数と引数が対象です。ポインタ経由の書き込みは追わず、アドレスを取られた変数に `address_taken` の印を付けます。
+- **`#if` の無効側**は範囲と条件だけを残し、中身は解析しません。別の構成を見るには `-D` を変えて解析し直します（`--compare-define` で差分にできます）。
+- **意味検査はしません。** case 値の重複や宣言の食い違いなど、コンパイラが拒否する入力を受理することがあります。
+- **マクロ由来**は、元の行にそのトークンの綴りがあるかどうかで判定します。同じ行に複数のマクロがあると候補のリストになります。
+- **WSL 側のシステムヘッダ**（`/usr/include`）は Windows から読めないので、そこ由来のノードは行番号だけを持ち、桁と元の綴りは空です。
+- **前処理済みの `.i` を渡した場合**、コマンドラインの `-D` や処理系の定義済みマクロに依る `#define` は復元できません。`.c` を直接渡すほうが正確です。
+- **`#line` 指令**を使うファイルは、行番号とファイル名が指令の値のままになります。
+- **グラフ解析では GNU 拡張を受理します**（`__attribute__`、文式、暗黙の int など）。`parse` コマンドは厳密な C17 のままです。
 
 ## プロジェクト構成
 

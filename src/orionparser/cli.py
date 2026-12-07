@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -87,15 +88,57 @@ def cmd_tokens(args: argparse.Namespace) -> None:
 _C_SUFFIXES = (".c", ".i")
 
 
-def _c_summary(path: Path, args: argparse.Namespace, root: Path) -> dict[str, Any]:
+def _project_calls(g) -> dict[str, Any]:
+    """Defined functions and calls of a merged project graph (spec §7): resolved pairs and every edge."""
+    from orionparser.graph import model as M
+
+    nodes = g.nodes
+    defined = sorted((d["file"], d["line"], n) for n, d in nodes(data=True)
+                     if d["kind"] == M.FUNC and d.get("is_definition") and not d.get("in_system_header"))
+    calls: list[list[str]] = []
+    details: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for _, _, func in defined:
+        name = nodes[func]["name"]
+        stack = [func]
+        while stack:
+            node = stack.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            children = []
+            for order, (_, child, data) in enumerate(g.out_edges(node, data=True)):
+                if data["layer"] == M.AST:
+                    children.append((data["index"], order, child))
+                elif data["layer"] == M.CALL_LAYER and nodes[node]["kind"] == M.CALL:
+                    callee = nodes[child]
+                    details.append({"caller": name, "callee": callee["name"], "certainty": data["certainty"],
+                                    "line": nodes[node]["line"], "caller_file": nodes[func]["file"],
+                                    "callee_file": callee["file"] if callee["kind"] == M.FUNC else None})
+                    pair = [name, callee["name"]]
+                    if data["certainty"] == M.CERTAIN and nodes[node]["resolved"] in M.RESOLVED_TO_FUNC \
+                            and pair not in calls:
+                        calls.append(pair)
+            stack.extend(child for _, _, child in sorted(children, reverse=True))
+    return {"functions": list(dict.fromkeys(nodes[f]["name"] for _, _, f in defined)), "calls": calls,
+            "call_details": details}
+
+
+def _c_summary(path: Path, args: argparse.Namespace, root: Path, options: dict | None = None) -> dict[str, Any]:
     """call_tree / data_flow / symbols of one C file, read from its property graph (spec §9)."""
     from orionparser.graph import model as M
     from orionparser.graph.c_builder import build_c_graph
     from orionparser.languages.c.source_map import analyze_c_unit
 
-    unit = analyze_c_unit(path, include_dirs=getattr(args, "include_dirs", ()), defines=getattr(args, "defines", ()),
-                          root=root)
-    g = build_c_graph(unit, root=root)
+    options = dict(options or {})
+    include_dirs = options.pop("include_dirs", None)
+    defines = options.pop("defines", None)
+    from orionparser.graph.cache import load_or_build
+
+    g = load_or_build(path, include_dirs=getattr(args, "include_dirs", ()) if include_dirs is None else include_dirs,
+                      defines=getattr(args, "defines", ()) if defines is None else defines, root=root,
+                      use_cache=not getattr(args, "no_cache", False), cache_dir=getattr(args, "cache_dir", None),
+                      **{k: v for k, v in options.items() if v})
     nodes = g.nodes
     main = g.graph["main_file"]
     main_file = next(n for n, d in nodes(data=True) if d["kind"] == M.FILE and d["file"] == main)
@@ -206,7 +249,7 @@ def _c_summary(path: Path, args: argparse.Namespace, root: Path) -> dict[str, An
             symbols["imports"].append(symbol(nodes[target]["file"], "include", "<file>", data["line"]))
     return {"functions": [nodes[f]["name"] for _, f in defined], "calls": calls, "call_details": call_details,
             "variables": variables, "flows": flows, "symbols": symbols,
-            "preprocessor": g.graph.get("preprocessor", {})}
+            "preprocessor": g.graph.get("preprocessor", {}), "graph": g}
 
 
 def cmd_analyze(args: argparse.Namespace) -> None:
@@ -214,6 +257,13 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     files = _collect_files(Path(args.path))
     c_root = Path(args.path) if Path(args.path).is_dir() else Path(args.path).parent
     c_failures = 0
+    c_graphs = []
+    c_options: dict[str, dict] = {}
+    if Path(args.path).is_dir() and any(f.suffix in _C_SUFFIXES for f in files):
+        # per-file flags of the folder's compile_commands.json (if any), plus -I / -D of the command line
+        from orionparser.graph.project import collect_units
+        units, _ = collect_units(Path(args.path), getattr(args, "include_dirs", ()), getattr(args, "defines", ()))
+        c_options = {os.path.normcase(str(p.absolute())): options for p, options in units}
     want_ct = args.call_tree or args.all or not (args.call_tree or args.data_flow or args.symbols)
     want_df = args.data_flow or args.all or not (args.call_tree or args.data_flow or args.symbols)
     want_sym = args.symbols or args.all or not (args.call_tree or args.data_flow or args.symbols)
@@ -228,7 +278,7 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     for f in files:
         if f.suffix in _C_SUFFIXES:
             try:
-                summary = _c_summary(f, args, c_root)
+                summary = _c_summary(f, args, c_root, c_options.get(os.path.normcase(str(f.absolute()))))
             except (ValueError, OSError) as error:
                 c_failures += 1
                 print(f"[FAIL] {f}: {error}", file=sys.stderr)
@@ -237,8 +287,7 @@ def cmd_analyze(args: argparse.Namespace) -> None:
             if want_ct:
                 output["call_tree"] = {"functions": summary["functions"], "calls": summary["calls"],
                                        "call_details": summary["call_details"]}
-                all_functions = all_functions + summary["functions"]
-                all_calls = all_calls + summary["calls"]
+            c_graphs.append(summary["graph"])
             if want_df:
                 output["data_flow"] = {"variables": summary["variables"], "flows": summary["flows"]}
                 all_variables.update(summary["variables"])
@@ -279,6 +328,13 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     # For directories with multiple files, add a merged cross-file summary
     if len(files) > 1 and all_output:
         merged: dict[str, Any] = {"file": "(cross-file merged)"}
+        project = None
+        if c_graphs:
+            # C: from the merged project graph (spec §7), so a call reaches the definition in its own file
+            from orionparser.graph.project import merge_graphs
+            project = _project_calls(merge_graphs(c_graphs))
+            all_functions = all_functions + project["functions"]
+            all_calls = all_calls + project["calls"]
         if want_ct:
             unique_funcs = list(dict.fromkeys(all_functions))
             seen_calls: set[tuple[str, str]] = set()
@@ -289,6 +345,8 @@ def cmd_analyze(args: argparse.Namespace) -> None:
                     seen_calls.add(key)
                     unique_calls = unique_calls + [c]
             merged["call_tree"] = {"functions": unique_funcs, "calls": unique_calls}
+            if project is not None:
+                merged["call_tree"]["call_details"] = project["call_details"]
         if want_df:
             merged["data_flow"] = {"variables": all_variables, "flows": all_flows}
         all_output = all_output + [merged]
@@ -310,25 +368,62 @@ def cmd_analyze(args: argparse.Namespace) -> None:
 
 
 def cmd_graph(args: argparse.Namespace) -> None:
-    """Draw one figure of a C file from its property graph (spec §8, §9)."""
+    """Draw one figure of a C file, or of a whole project, from its property graph (spec §7, §8, §9)."""
     from orionparser.graph.c_builder import build_c_graph
     from orionparser.graph.render import render
     from orionparser.graph.views import ViewError, build_view
     from orionparser.languages.c.source_map import analyze_c_unit
 
+    from orionparser.graph.cache import load_or_build
+
     path = Path(args.path)
-    if not path.is_file():
-        print(f"Error: {path} not found", file=sys.stderr)
-        raise SystemExit(1)
+    failed = []
+    use_cache = not getattr(args, "no_cache", False)
+    cache_dir = getattr(args, "cache_dir", None)
+
+    def single(source, defines):
+        """One file's graph (through the cache); exit code 1 with the message if it cannot be built."""
+        try:
+            return load_or_build(source, include_dirs=args.include_dirs, defines=defines, root=source.parent,
+                                 use_cache=use_cache, cache_dir=cache_dir)
+        except (ValueError, OSError) as error:
+            print(f"[FAIL] {source}: {error}", file=sys.stderr)
+            raise SystemExit(1) from error
+
+    baseline = None
+    if path.is_dir() or path.name == "compile_commands.json" or getattr(args, "project", False):
+        from orionparser.graph.project import build_project, failed_units
+        if not path.exists():
+            print(f"Error: {path} not found", file=sys.stderr)
+            raise SystemExit(1)
+        g = build_project(path if path.is_dir() or path.name == "compile_commands.json" else [path],
+                          include_dirs=args.include_dirs, defines=args.defines, jobs=getattr(args, "jobs", 1),
+                          use_cache=use_cache, cache_dir=cache_dir)
+        failed = failed_units(g)
+        for unit in failed:
+            print(f"[FAIL] {unit['file']}: {unit['error']}", file=sys.stderr)
+        if not any(not unit.get("error") for unit in g.graph["units"]):
+            raise SystemExit(1)
+    else:
+        if not path.is_file():
+            print(f"Error: {path} not found", file=sys.stderr)
+            raise SystemExit(1)
+        if getattr(args, "compare_define", None):
+            # two configurations of one file: baseline = -D only, compared = -D plus --compare-define
+            baseline = single(path, args.defines)
+            g = single(path, list(args.defines) + list(args.compare_define))
+        else:
+            g = single(path, args.defines)
+    if getattr(args, "baseline_file", None):
+        old = Path(args.baseline_file)
+        if not old.is_file():
+            print(f"Error: {old} not found", file=sys.stderr)
+            raise SystemExit(1)
+        baseline = single(old, args.defines)
+    options = {"depth": args.depth, "caller_depth": args.caller_depth, "scope": args.scope,
+               "labels": getattr(args, "labels", "source")}
     try:
-        unit = analyze_c_unit(path, include_dirs=args.include_dirs, defines=args.defines, root=path.parent)
-        g = build_c_graph(unit, root=path.parent)
-    except (ValueError, OSError) as error:
-        print(f"[FAIL] {path}: {error}", file=sys.stderr)
-        raise SystemExit(1) from error
-    options = {"depth": args.depth, "caller_depth": args.caller_depth, "scope": args.scope}
-    try:
-        view = build_view(g, args.kind, args.symbol, **options)
+        view = build_view(g, args.kind, args.symbol, baseline=baseline, **options)
     except ViewError as error:
         print(f"Error: {error}", file=sys.stderr)
         raise SystemExit(1) from error
@@ -341,6 +436,8 @@ def cmd_graph(args: argparse.Namespace) -> None:
     else:
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stdout.write(text)
+    if failed:
+        raise SystemExit(1)
 
 
 def cmd_gui(args: argparse.Namespace) -> None:
@@ -412,7 +509,15 @@ def main() -> None:
 
     # graph
     p_graph = sub.add_parser("graph", help="Draw a figure of a C file (calltree, flowchart, dfd, structgraph)")
-    p_graph.add_argument("path", help="C source file (.c or .i)")
+    p_graph.add_argument("path", help="C source file (.c or .i), a folder (project) or compile_commands.json")
+    p_graph.add_argument("--project", action="store_true",
+                         help="treat a single file as a one-file project (folders and compile_commands.json always are)")
+    p_graph.add_argument("--jobs", type=int, default=1, help="project: translation units built in parallel")
+    p_graph.add_argument("--labels", choices=("source", "expanded"), default="source",
+                         help="node labels: source spelling before macro expansion (default) or the expanded text")
+    p_graph.add_argument("--compare-define", action="append", default=[], metavar="NAME[=VALUE]",
+                         help="diff against the same file built with these extra -D (repeatable)")
+    p_graph.add_argument("--baseline-file", metavar="OLD.c", help="diff against this older version of the file")
     p_graph.add_argument("--kind", required=True, choices=("calltree", "flowchart", "dfd", "structgraph"))
     p_graph.add_argument("--symbol", help="Function, variable or type name (calltree/structgraph: optional)")
     p_graph.add_argument("--scope", help="dfd: the function owning a local variable")
@@ -425,6 +530,10 @@ def main() -> None:
     p_graph.add_argument("--depth", type=int, default=2, help="calltree: callee levels (default 2)")
     p_graph.add_argument("--caller-depth", type=int, default=2, help="calltree: caller levels (default 2)")
     p_graph.set_defaults(func=cmd_graph)
+    for command in (p_analyze, p_graph):
+        command.add_argument("--no-cache", action="store_true", help="C: do not read or write the graph cache")
+        command.add_argument("--cache-dir", metavar="DIR",
+                             help="C: graph cache folder (default: $ORION_CACHE_DIR or the user cache folder)")
 
     # langs
     p_langs = sub.add_parser("langs", help="List supported languages")

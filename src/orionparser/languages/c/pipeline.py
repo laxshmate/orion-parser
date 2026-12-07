@@ -1,4 +1,5 @@
 """PLY grammar for preprocessed C translation units."""
+import re
 from threading import Lock, local
 
 from ply import lex, yacc
@@ -13,6 +14,8 @@ from .system_headers import header_tokens
 _BUILTINS = {"__builtin_va_arg": "BUILTIN_VA_ARG", "__builtin_offsetof": "BUILTIN_OFFSETOF"}
 # Built-ins that take type names; recognized in GNU mode only (strict C17 keeps them ordinary names).
 _GNU_BUILTINS = {"__builtin_types_compatible_p": "BUILTIN_TYPES_COMPATIBLE"}
+# GCC >= 7 knows these types; glibc then uses them, and otherwise typedefs them (`typedef float _Float32;`).
+_FLOAT_N = frozenset({"_Float16", "_Float32", "_Float64", "_Float32x", "_Float64x", "_Float128x", "__float128"})
 
 
 class CGrammar(DeclarationRules, LexicalRules):
@@ -88,6 +91,31 @@ class CGrammar(DeclarationRules, LexicalRules):
         "statement : GOTO LABEL_NAME ';'"
         self.goto_targets.setdefault(p[2], p.lexpos(2))
         p[0] = {"type": "GotoStatement", "label": p[2]}
+
+    @staticmethod
+    def at_external_start(parser, kind="TYPE"):
+        """True if, once the parser has reduced for a ``kind`` token, nothing of a new external
+        declaration is on the stack yet (only the translation unit so far)."""
+        if kind not in parser.action[parser.statestack[-1]]:
+            return False
+        states = parser.statestack.copy()
+        symbols = [symbol.type for symbol in parser.symstack]
+        while True:
+            action = parser.action[states[-1]].get(kind)
+            if action is None:
+                return False
+            if action >= 0:
+                return symbols in (["$end"], ["$end", "translation_unit"])
+            rule = parser.productions[-action]
+            if rule.len:
+                del states[-rule.len:]
+                del symbols[-rule.len:]
+            states.append(parser.goto[states[-1]][rule.name])
+            symbols.append(rule.name)
+
+    def unexpected(self, offset):
+        match = re.match(r"[A-Za-z_]\w*|\S", self.source[offset:offset + 200])
+        raise self.error(offset, f"unexpected {match[0] if match else 'end of file'!r}")
 
     def require_gnu(self, offset, what):
         if not getattr(self, "gnu_extensions", False):
@@ -393,8 +421,23 @@ class CGrammar(DeclarationRules, LexicalRules):
                     if previous == "GOTO" or (following and following.type == ":") or (
                             previous == "AND" and getattr(self, "gnu_extensions", False)):
                         token.type = "LABEL_NAME"
+                if token.type == "NAME" and token.value in _FLOAT_N and getattr(token, "system_header", False) \
+                        and not self.is_typedef(token.value, parser.symstack):
+                    if following is None:
+                        following = next(tokens, None)
+                    # `typedef float _Float32;` declares it (right after specifiers); `f(_Float32, int)` uses it
+                    declared = (following is not None and following.type in {";", ","}
+                                and previous in {"TYPE", "TYPEDEF_NAME", "QUALIFIER", "STORAGE"}
+                                and self.stack_prefix(parser, "DECL_NAME") is not None)
+                    token.type = "DECL_NAME" if declared else "TYPE"
                 if token.type == "NAME":
                     token.type = self.classify_name(token, parser)
+                    if token.type == "DECL_NAME" and not getattr(self, "gnu_extensions", False) \
+                            and self.at_external_start(parser):
+                        self.unexpected(token.lexpos)   # implicit int at file scope: strict C17 stops here
+            elif token.type in {"(", "*"} and not getattr(self, "gnu_extensions", False) \
+                    and self.at_external_start(parser):
+                self.unexpected(token.lexpos)           # `(*f)();` / `*p;` with implicit int
             elif token.type == "_ATOMIC":
                 following = next(tokens, None)
                 if following is None or following.type != "(":

@@ -23,6 +23,7 @@ analysed (``data: {file, kind}`` with kind ``not-found`` / ``preprocessor-missin
 """
 from __future__ import annotations
 
+import gc
 import json
 import os
 from pathlib import Path
@@ -53,11 +54,15 @@ PARAMS = {
                     "file": (str, "string(ワークスペース相対パス)", True), "symbol": (str, "string", False),
                     "line": (int, "integer", False), "depth": (int, "integer", False),
                     "callerDepth": (int, "integer", False), "scope": (str, "string", False),
-                    "variants": (dict, "object {スイッチ名: boolean}", False)},
+                    "variants": (dict, "object {スイッチ名: boolean}", False),
+                    "compare": (dict, "object {variants: {スイッチ名: boolean}}", False),
+                    "labels": (str, "string(source / expanded)", False)},
     "workspace/analyze": {"files": (list, "string[]", False)},
     "workspace/invalidate": {"file": (str, "string", False)},
+    "symbol/details": {},
     "initialize": {"rootPath": (str, "string", False), "includeDirs": (list, "string[]", False),
-                   "defines": (list, "string[]", False)},
+                   "defines": (list, "string[]", False), "cacheDir": (str, "string", False),
+                   "useCache": (bool, "boolean", False)},
 }
 
 
@@ -118,6 +123,32 @@ def analysis_error(file: str, error: Exception) -> RpcError:
     return RpcError(ANALYSIS_FAILED, message, {"file": file, "kind": kind})
 
 
+def _disk_cache():
+    """orionparser.graph.cache when it is installed (it is optional), else None."""
+    try:
+        from orionparser.graph import cache
+    except ImportError:
+        return None
+    return cache if hasattr(cache, "load_or_build") else None
+
+
+def _triview_labels(view: dict[str, Any]) -> None:
+    """Tri-View's vocabulary: call-tree boxes of functions are labelled ``name()`` (graphs.ts addFn)."""
+    if view.get("kind") != "calltree":
+        return
+    for node in view["nodes"]:
+        if node["type"] in ("function", "ghost") and not node["label"].endswith(")"):
+            node["label"] += "()"
+            if isinstance(node.get("previous"), dict) and node["previous"].get("label"):
+                node["previous"]["label"] += "()"
+
+
+def _describe(variants: dict[str, Any]) -> str:
+    if not variants:
+        return "既定の構成"
+    return ", ".join(f"{k}={'1' if v else '未定義'}" for k, v in sorted(variants.items()))
+
+
 TYPE_KIND = {"struct": "struct", "union": "struct", "enum": "enum", "typedef": "typedef"}
 VAR_KIND = {"global": "variable", "local": "variable", "param": "parameter", "field": "field",
             "enumerator": "enumerator"}
@@ -133,6 +164,9 @@ class Server:
         self._graphs: dict[tuple[str, tuple[str, ...]], tuple[int, Any]] = {}
         self._merged: dict[tuple, Any] = {}
         self.analyzed: list[str] = []            # files given to workspace/analyze (relative paths)
+        self.cache_dir: str | None = None        # disk cache (orionparser.graph.cache); None = its default
+        self.use_cache = True
+        self._last: list[dict[str, Any]] = []    # what graph_of did for the current request
         self._lines: dict[str, tuple[Any, dict]] = {}
         self._out = None
         self.notifications: list[dict[str, Any]] = []   # notifications sent while not on stdio
@@ -179,19 +213,48 @@ class Server:
     def notify(self, method: str, params: dict[str, Any]) -> None:
         self.send({"jsonrpc": "2.0", "method": method, "params": params})
 
+    def _log(self, message: dict[str, Any], outcome: str, seconds: float) -> None:
+        """ORION_ENGINE_LOG=<file>: one line per request (time, method, kind/symbol, outcome, ms)."""
+        target = os.environ.get("ORION_ENGINE_LOG")
+        if not target:
+            return
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        fields = [time.strftime("%Y-%m-%dT%H:%M:%S"), str(message.get("method", ""))]
+        for key in ("kind", "file", "symbol"):
+            if params.get(key) is not None:
+                fields.append(f"{key}={params[key]}")
+        fields += [outcome, f"{seconds * 1000:.1f}ms"]
+        try:
+            with open(target, "a", encoding="utf-8") as log:
+                log.write("\t".join(fields) + "\n")
+        except OSError:
+            pass
+
     def handle(self, message: dict[str, Any]) -> None:
+        started = time.perf_counter()
+        try:
+            self._handle(message)
+        finally:
+            self._log(message, getattr(self, "_outcome", "?"), time.perf_counter() - started)
+
+    def _handle(self, message: dict[str, Any]) -> None:
         msg_id = message.get("id")
+        self._outcome = "ok"
         try:
             result = self.dispatch(message.get("method", ""), message.get("params"))
         except RpcError as error:
+            self._outcome = f"error {error.code}"
             if msg_id is not None:
                 self.send({"jsonrpc": "2.0", "id": msg_id, "error": error.payload()})
             return
         except Exception as error:   # keep the process alive; report to the caller
+            self._outcome = f"error {INTERNAL_ERROR} {type(error).__name__}"
             if msg_id is not None:
                 self.send({"jsonrpc": "2.0", "id": msg_id,
                            "error": {"code": INTERNAL_ERROR, "message": f"{type(error).__name__}: {error}"}})
             return
+        if isinstance(result, dict) and result.get("unsupported"):
+            self._outcome = "unsupported"
         if msg_id is not None:
             self.send({"jsonrpc": "2.0", "id": msg_id, "result": result})
 
@@ -214,17 +277,26 @@ class Server:
             return self.build(params)
         if method == "workspace/analyze":
             return self.analyze(params.get("files") or [])
-        file = params.get("file")      # workspace/invalidate
+        if method == "symbol/details":
+            # triview_engine's contract: not provided here, so Tri-View uses its built-in details
+            return {"unsupported": True}
+        file = params.get("file")      # workspace/invalidate: memory and disk
+        disk = _disk_cache()
+        removed = 0
         if file:
             rel = self.rel(file)
             for key in [k for k in self._graphs if k[0] == rel]:
                 del self._graphs[key]
             self._merged.clear()
+            if disk is not None:
+                removed = disk.invalidate(self.root / rel, cache_dir=self.cache_dir)
         else:
             self._graphs.clear()
             self._merged.clear()
             self.analyzed = []
-        return {"ok": True}
+            if disk is not None:
+                removed = disk.invalidate(None, cache_dir=self.cache_dir)
+        return {"ok": True, "disk": removed if disk is not None else None}
 
     def initialize(self, params: dict[str, Any]) -> dict[str, Any]:
         from orionparser.languages.c.preprocess import PreprocessorNotFound, select_preprocessor
@@ -233,8 +305,12 @@ class Server:
         self.include_dirs = tuple(str(self.root / d) if not Path(d).is_absolute() else d
                                   for d in params.get("includeDirs") or ())
         self.defines = tuple(params.get("defines") or ())
+        self.cache_dir = params.get("cacheDir") or None
+        self.use_cache = params.get("useCache", True)
         self._graphs.clear()
+        self._merged.clear()
         self.warnings = []
+        started = time.perf_counter()
         try:
             self.preprocessor = select_preprocessor().info()
         except PreprocessorNotFound as error:
@@ -248,7 +324,16 @@ class Server:
                 "resolveSymbol": True, "documentSymbols": True, "blockRange": True},
             "preprocessor": self.preprocessor,
             "warnings": list(self.warnings),
+            "stats": {"cache": self.cache_info(), "seconds": round(time.perf_counter() - started, 3)},
         }
+
+    def cache_info(self) -> dict[str, Any]:
+        """The cache layers: process memory always, the disk cache when orionparser.graph.cache is there."""
+        disk = _disk_cache()
+        info: dict[str, Any] = {"memory": True, "disk": bool(disk is not None and self.use_cache)}
+        if disk is not None:
+            info["dir"] = str(self.cache_dir or disk.default_cache_dir())
+        return info
 
     # ---------------------------------------------------------------- graphs
     def rel(self, file: str) -> str:
@@ -268,16 +353,29 @@ class Server:
         rel = self.rel(file)
         defines = self.defines if defines is None else defines
         path = self.root / rel if not Path(rel).is_absolute() else Path(rel)
+        started = time.perf_counter()
         try:
             mtime = path.stat().st_mtime_ns
             hit = self._graphs.get((rel, defines))
             if hit and hit[0] == mtime:
+                self._last.append({"file": rel, "cache": "memory",
+                                   "seconds": round(time.perf_counter() - started, 4)})
                 return hit[1]
-            unit = analyze_c_unit(path, include_dirs=self.include_dirs, defines=defines, root=self.root)
-            graph = build_c_graph(unit, root=self.root)
+            disk = _disk_cache() if self.use_cache else None
+            if disk is not None:          # layer 2: the on-disk cache (headers are checked by it)
+                graph = disk.load_or_build(path, include_dirs=self.include_dirs, defines=defines, root=self.root,
+                                           cache_dir=self.cache_dir, use_cache=True)
+                layer = "disk" if (graph.graph.get("cache") or {}).get("hit") else "miss"
+            else:
+                unit = analyze_c_unit(path, include_dirs=self.include_dirs, defines=defines, root=self.root)
+                graph = build_c_graph(unit, root=self.root)
+                layer = "miss"
         except (ValueError, OSError) as error:
             raise analysis_error(rel, error) from error
         self._graphs[(rel, defines)] = (mtime, graph)
+        gc.collect()
+        gc.freeze()    # the cached graph is long-lived: keep it out of later collections (sqlite3.c: ~1M objects)
+        self._last.append({"file": rel, "cache": layer, "seconds": round(time.perf_counter() - started, 4)})
         return graph
 
     def project_graph(self, file: str, defines: tuple[str, ...]):
@@ -497,26 +595,31 @@ class Server:
             options["caller_depth"] = 0 if mode == "child" else request.get("callerDepth", 2)
         if kind == "dfd" and request.get("scope") and request["scope"] != "(global)":
             options["scope"] = request["scope"]
+        if request.get("labels"):
+            options["labels"] = request["labels"]
         variants = request.get("variants") or {}
+        compare = request.get("compare")
         notes = []
-        defines = self.defines
-        if variants:
-            on = sorted(name for name, value in variants.items() if value)
-            off = sorted(name for name, value in variants.items() if not value)
-            defines = tuple(self.defines) + tuple(name for name in on if name not in self.defines)
-            notes.append({"level": "info", "message": "スイッチを固定して前処理し直した: " + ", ".join(
-                [f"{n}=1" for n in on] + [f"{n}=未定義" for n in off])})
-            if off:
-                notes.append({"level": "info", "message": "false のスイッチは未定義として扱う(ソース内の #define は"
-                                                          "打ち消せない): " + ", ".join(off)})
+        self._last = []
+        defines = self._defines(variants, notes, "スイッチを固定して前処理し直した")
+        if compare is not None:
+            other = compare.get("variants") or {}
+            if not isinstance(other, dict):
+                raise RpcError(INVALID_PARAMS, "graph/build: compare.variants の型が違う(期待: object {スイッチ名: boolean})",
+                               {"invalid": ["compare.variants"]})
+            compare_defines = self._defines(other, notes, "比較の構成")
+        g, files = self._figure_graph(kind, rel, defines)
         if kind == "calltree":
-            g, files = self.project_graph(rel, defines)
             notes.append({"level": "info", "message": f"呼び元・呼び先は解析済みの {len(files)} ファイルの範囲"
                           "(workspace/analyze で範囲を足せる): " + ", ".join(files)})
-        else:
-            g = self.graph_of(rel, defines)
         try:
-            view = build_view(g, kind, symbol, **options)
+            if compare is not None:
+                target, _ = self._figure_graph(kind, rel, compare_defines)
+                view = build_view(target, kind, symbol, baseline=g, **options)
+                view["compare"] = {"base": _describe(variants), "target": _describe(other)}
+                view["title"] += f" (差分: {_describe(variants)} → {_describe(other)})"
+            else:
+                view = build_view(g, kind, symbol, **options)
         except ViewError as error:
             view = {"schemaVersion": "1.0", "kind": kind, "title": f"{kind}: {symbol or rel}",
                     "origin": {"file": rel, "line": int(request.get("line") or 1), "symbol": symbol or "",
@@ -530,8 +633,30 @@ class Server:
             view["defines"] = {name: "1" for name, value in variants.items() if value}
         if request.get("trigger"):
             view["origin"]["trigger"] = request["trigger"]
+        _triview_labels(view)
         view["elapsedMs"] = round((time.perf_counter() - started) * 1000, 1)
+        layers = [item["cache"] for item in self._last]
+        view["stats"] = {"cache": "miss" if "miss" in layers else ("disk" if "disk" in layers else "memory"),
+                         "graphs": list(self._last), "seconds": round(time.perf_counter() - started, 4)}
         return view
+
+    def _defines(self, variants: dict[str, Any], notes: list, title: str) -> tuple[str, ...]:
+        """The defines of one configuration: true switches are -D, false ones stay undefined."""
+        if not variants:
+            return self.defines
+        on = sorted(name for name, value in variants.items() if value)
+        off = sorted(name for name, value in variants.items() if not value)
+        notes.append({"level": "info", "message": f"{title}: " + ", ".join(
+            [f"{n}=1" for n in on] + [f"{n}=未定義" for n in off])})
+        if off:
+            notes.append({"level": "info", "message": "false のスイッチは未定義として扱う(ソース内の #define は"
+                                                      "打ち消せない): " + ", ".join(off)})
+        return tuple(self.defines) + tuple(name for name in on if name not in self.defines)
+
+    def _figure_graph(self, kind: str, rel: str, defines: tuple[str, ...]):
+        if kind == "calltree":
+            return self.project_graph(rel, defines)
+        return self.graph_of(rel, defines), [rel]
 
 
 def main() -> None:

@@ -239,7 +239,8 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
         _, bline = lmap.presumed(begin_line)
         calls, counts = analyze_body(body)
         functions.append({"name": node.get("name"), "line": pline, "line_begin": bline,
-                          "calls": calls, "counts": counts})
+                          "calls": calls, "counts": counts,
+                          "storage": node.get("storageClass", "")})   # "static" / "extern" / "" (Clang's storageClass)
     if ps is not None:
         try:
             peak_clang = max(peak_clang, ps.memory_info().rss)

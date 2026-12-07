@@ -85,10 +85,18 @@ class Preprocessor:
         return re.sub(pattern, lambda m: self.from_host(m[0]), text)
 
     # -- execution --------------------------------------------------------------
-    def run(self, path, *, standard, dialect, include_dirs=(), defines=(), extra=()):
+    def run(self, path, *, standard, dialect, include_dirs=(), defines=(), extra=(),
+            system_include_dirs=(), undefines=(), forced_includes=()):
         command = [*self.command, "-E", "-std=" + standard, "-pedantic-errors", "-x", dialect, *extra]
         command.extend("-I" + self.to_host(directory) for directory in include_dirs)
+        for directory in system_include_dirs:
+            command.extend(["-isystem", self.to_host(directory)])
+        # -U first: `-U__GNUC__ -D__GNUC__=4` replaces a built-in macro, which -D alone may not do
+        # under -pedantic-errors ("redefined" is an error).
+        command.extend("-U" + name for name in undefines)
         command.extend("-D" + definition for definition in defines)
+        for header in forced_includes:
+            command.extend(["-include", self.to_host(header)])
         command.append(self.to_host(Path(path).absolute()))
         result = subprocess.run(command, capture_output=True)
         if result.returncode:

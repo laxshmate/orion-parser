@@ -37,6 +37,7 @@ class CParseError(ValueError):
 def source_diagnostic(source, path, error):
     filename, line = str(path), 1
     for text in source.split("\n")[:error.line - 1]:
+        text = text.rstrip("\r")
         marker = re.fullmatch(r'# (\d+) "(?P<file>(?:[^"\\]|\\.)*)"(?: \d+)*', text)
         if marker:
             line, filename = int(marker[1]), re.sub(r"\\(.)", r"\1", marker["file"])
@@ -66,6 +67,9 @@ def stack_prefix(parser, kind):
 class CFamilyPipeline(BasePipeline):
     include_dirs = ()
     defines = ()
+    system_include_dirs = ()   # -isystem
+    undefines = ()             # -U
+    forced_includes = ()       # -include
 
     def preprocesses_path(self, path):
         return path.suffix in self.source_suffixes or path.suffix.lower() in self.source_suffixes
@@ -86,8 +90,12 @@ class CFamilyPipeline(BasePipeline):
             from orionparser.core.encoding import read_file
             return self.preprocess(read_file(path, prefer_utf8=True)), {"name": "none"}
         tool = self.select_preprocessor()
+        options = {}
+        for name in ("system_include_dirs", "undefines", "forced_includes"):
+            if getattr(self, name):
+                options[name] = getattr(self, name)
         text = tool.run(path, standard=self.standard, dialect=self.dialect,
-                        include_dirs=self.include_dirs, defines=self.defines, extra=extra)
+                        include_dirs=self.include_dirs, defines=self.defines, extra=extra, **options)
         return text, tool.info()
 
     def preprocess(self, source):

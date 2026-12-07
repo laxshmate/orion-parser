@@ -635,6 +635,8 @@ def _node_svg(view, box):
     location = node.get("location")
     if location:
         title += f" ({location['file']}:{location['line']})"
+    if node.get("expanded"):
+        title += f"\n展開後: {node['expanded']}"
     parts.append(f"<title>{escape(title)}</title>")
     parts.extend(_shape(box, fill, stroke, width, dashed))
     lines = []

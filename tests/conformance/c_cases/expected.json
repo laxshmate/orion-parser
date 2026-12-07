@@ -1,0 +1,348 @@
+{
+ "a01_kr.c": {
+  "tier": "strict",
+  "functions": 5,
+  "result": "match"
+ },
+ "a02_funcret.c": {
+  "tier": "strict",
+  "functions": 6,
+  "result": "match"
+ },
+ "a03_fparr.c": {
+  "tier": "strict",
+  "functions": 5,
+  "result": "match"
+ },
+ "a04_blockextern.c": {
+  "tier": "strict",
+  "functions": 6,
+  "result": "match"
+ },
+ "a05_switch.c": {
+  "tier": "strict",
+  "functions": 3,
+  "result": "match"
+ },
+ "a06_goto.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a07_macro.c": {
+  "tier": "strict",
+  "functions": 5,
+  "result": "match"
+ },
+ "a08_exprs.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a09_vla.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match",
+  "not_comparable": {
+   "vla": [
+    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
+   ]
+  }
+ },
+ "a10_init.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match",
+  "not_comparable": {
+   "inits": [
+    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)",
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ]
+  }
+ },
+ "a11_names.c": {
+  "tier": "strict",
+  "functions": 4,
+  "result": "match"
+ },
+ "a12_stmtexpr.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a13_builtins.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a13b_builtins.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a14_line.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a15_misc.c": {
+  "tier": "strict",
+  "functions": 4,
+  "result": "match"
+ },
+ "a16_implicit.c": {
+  "tier": "lenient",
+  "functions": 1,
+  "result": "match"
+ },
+ "a17_unresolved.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a18_gnu.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a18b_caserange.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a18c_typeof.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a18d_computed.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a19_static_assert.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "a20_header.c": {
+  "tier": "strict",
+  "functions": 1,
+  "result": "match"
+ },
+ "r01_implicit_int.c": {
+  "tier": "lenient",
+  "functions": 5,
+  "result": "match"
+ },
+ "r01v_implicit_int.c": {
+  "tier": "lenient",
+  "functions": 6,
+  "result": "match"
+ },
+ "r02_typedef_amb.c": {
+  "tier": "lenient",
+  "functions": 4,
+  "result": "match"
+ },
+ "r02v_typedef_amb.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "unexpected type name 'T': expected expression"
+ },
+ "r02w_typedef_amb.c": {
+  "tier": "lenient",
+  "functions": 4,
+  "result": "match"
+ },
+ "r03_implicit_call.c": {
+  "tier": "lenient",
+  "functions": 8,
+  "result": "match"
+ },
+ "r03b_implicit_static.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "static declaration of 'slater' follows non-static declaration"
+ },
+ "r03c_implicit_var.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "redefinition of 'lv' as different kind of symbol"
+ },
+ "r03d_implicit_blockvar.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "redefinition of 'bx' as different kind of symbol"
+ },
+ "r04_elvis.c": {
+  "tier": "strict",
+  "functions": 10,
+  "result": "match"
+ },
+ "r05_caserange.c": {
+  "tier": "strict",
+  "functions": 4,
+  "result": "match"
+ },
+ "r05b_caserange_bad.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "invalid suffix '..7' on floating constant"
+ },
+ "r05c_caserange_empty.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "duplicate case value '5'"
+ },
+ "r06_builtins.c": {
+  "tier": "strict",
+  "functions": 8,
+  "result": "match"
+ },
+ "r07_init.c": {
+  "tier": "strict",
+  "functions": 16,
+  "result": "match",
+  "not_comparable": {
+   "i4": [
+    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
+   ],
+   "i5": [
+    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
+   ],
+   "i6": [
+    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
+   ],
+   "i10": [
+    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
+   ],
+   "i12": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "i13": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "i14": [
+    "過剰な初期化子 (clang は意味上の形で捨てる)"
+   ],
+   "i16": [
+    "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
+   ]
+  }
+ },
+ "r08_vla.c": {
+  "tier": "strict",
+  "functions": 14,
+  "result": "match",
+  "not_comparable": {
+   "v1": [
+    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
+   ],
+   "v6": [
+    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
+   ],
+   "v12": [
+    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
+   ],
+   "v16": [
+    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
+   ]
+  }
+ },
+ "r08b_vla_generic.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "type 'int (*)[f()]' in generic association is a variably modified type"
+ },
+ "r09_callshapes.c": {
+  "tier": "strict",
+  "functions": 6,
+  "result": "match"
+ },
+ "r10_shadow.c": {
+  "tier": "lenient",
+  "functions": 11,
+  "result": "match"
+ },
+ "r11_control.c": {
+  "tier": "strict",
+  "functions": 11,
+  "result": "match"
+ },
+ "r11b_dupdefault.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "multiple default labels in one switch"
+ },
+ "r12_pp.c": {
+  "tier": "strict",
+  "functions": 4,
+  "result": "match"
+ },
+ "r13_line.c": {
+  "tier": "strict",
+  "functions": 2,
+  "result": "match"
+ },
+ "r14_kr_mix.c": {
+  "tier": "lenient",
+  "functions": 6,
+  "result": "match"
+ },
+ "r15_generic.c": {
+  "tier": "strict",
+  "functions": 3,
+  "result": "match"
+ },
+ "r16_stmtexpr.c": {
+  "tier": "strict",
+  "functions": 4,
+  "result": "match",
+  "not_comparable": {
+   "t2": [
+    "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
+   ]
+  }
+ },
+ "r18_fpret.c": {
+  "tier": "lenient",
+  "functions": 4,
+  "result": "match"
+ },
+ "r19_gnu_misc.c": {
+  "tier": "strict",
+  "functions": 4,
+  "result": "match"
+ },
+ "r20_main_forms.c": {
+  "tier": "lenient",
+  "functions": 2,
+  "result": "match"
+ },
+ "r21_typedef_elvis.c": {
+  "tier": "strict",
+  "functions": 3,
+  "result": "match"
+ },
+ "r22_conflict.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "conflicting types for 'blk2'"
+ },
+ "r23_implicit_fnptr_decl.c": {
+  "tier": "lenient",
+  "functions": 1,
+  "result": "match"
+ },
+ "r23v_implicit_decls.c": {
+  "tier": "lenient",
+  "functions": 1,
+  "result": "match"
+ },
+ "r24_mix.c": {
+  "tier": "lenient",
+  "functions": 8,
+  "result": "match"
+ }
+}

@@ -65,6 +65,8 @@ def ast_children(g, node):
 # "not comparable" and is reported in its own bucket instead of being compared.
 HIDDEN_BOUND = "配列の要素数の式が clang の JSON に出ない位置にある (宣言子・キャスト等の型の中の VLA)"
 REORDERED = "指示付き初期化子が意味上の並べ替え・上書きを受ける (clang は意味上の形を出す)"
+EXCESS = "過剰な初期化子 (clang は意味上の形で捨てる)"
+LENGTH_UNKNOWN = "初期化子の要素数を定数で解けず、過剰な初期化子かどうか判定できない"
 
 
 def _origin_matches(data, origin):
@@ -120,6 +122,10 @@ def facts_from_graph(g, origin):
             kind = data["kind"]
             if kind == M.INIT and data.get("reordered"):
                 hidden = hidden or REORDERED
+            if kind == M.INIT and data.get("length_unknown"):
+                hidden = hidden or LENGTH_UNKNOWN
+            if data.get("excess"):
+                hidden = hidden or EXCESS
             counted = False
             if kind in (M.SEL, M.LOOP):
                 counts[data["type"]] += 1
@@ -127,9 +133,12 @@ def facts_from_graph(g, origin):
             elif kind == M.CALL and data["resolved"] in M.DIRECT_RESOLUTIONS:
                 # direct/external/builtin: the Func at the end of the certain call edge;
                 # implicit (no declaration): the Unresolved callee, named as called
-                wanted = M.CERTAIN if data["resolved"] in M.RESOLVED_TO_FUNC else M.UNRESOLVED_CALL
-                targets = [g.nodes[v]["name"] for _, v, d in g.out_edges(node, data=True)
-                           if d["layer"] == M.CALL_LAYER and d["certainty"] == wanted]
+                # the Func at the end of the certain call edge; an implicit call with no declaration
+                # anywhere in the unit has only the unresolved edge to its Unresolved callee
+                edges = [(d["certainty"], g.nodes[v]["name"]) for _, v, d in g.out_edges(node, data=True)
+                         if d["layer"] == M.CALL_LAYER]
+                targets = [n for c, n in edges if c == M.CERTAIN] or \
+                    ([n for c, n in edges if c == M.UNRESOLVED_CALL] if data["resolved"] == M.IMPLICIT else [])
                 calls.extend(targets[:1] or ["<no call edge>"])
                 counted = True
             if counted and hidden:
@@ -224,6 +233,8 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--show", type=int, default=20, help="mismatch lines shown per corpus")
     parser.add_argument("--json", help="write the per-file results here")
+    parser.add_argument("--max-not-comparable", type=int, default=0,
+                        help="exit code 1 if more functions than this are not comparable (default 0)")
     args = parser.parse_args(argv)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
@@ -271,10 +282,11 @@ def main(argv=None):
     lenient_flags = sorted({" ".join(r["flags"]) for r in results if r["tier"] == "lenient"})
     for flags in lenient_flags:
         print(f"lenient tier (only for files the strict flags reject): clang {flags}")
-    header = (f"{'corpus':<30} {'files':>5} {'strict':>6} {'lenient':>7} {'mism.':>5} {'incmp':>5} {'excl.':>5} "
-              f"{'funcs':>6} {'nopos':>5} {'nodes':>9} {'edges':>9}")
-    print("files = compared files; strict / lenient = files that match, by the clang tier that accepted them; "
-          "mism. = files with a mismatch; incmp = functions not comparable; excl. = files out of scope")
+    header = (f"{'corpus':<30} {'files':>5} {'strict':>6} {'lenient':>7} {'part.':>5} {'mism.':>5} {'incmp':>5} "
+              f"{'excl.':>5} {'funcs':>6} {'nopos':>5} {'nodes':>9} {'edges':>9}")
+    print("files = compared files; strict / lenient = files whose every function matches, by the clang tier that "
+          "accepted them; part. = files without a mismatch but with functions not comparable; mism. = files with "
+          "a mismatch; incmp = functions not comparable; excl. = files out of scope")
     print(header)
     print("-" * len(header))
     total_mismatch = 0
@@ -284,9 +296,11 @@ def main(argv=None):
         if not rows and not excluded[name]:
             continue
         total_mismatch += sum(len(r["mismatches"]) for r in rows)
-        strict = sum(1 for r in rows if not r["mismatches"] and r["tier"] == "strict")
-        lenient = sum(1 for r in rows if not r["mismatches"] and r["tier"] == "lenient")
-        print(f"{name:<30} {len(rows):>5} {strict:>6} {lenient:>7} {sum(1 for r in rows if r['mismatches']):>5} "
+        full = [r for r in rows if not r["mismatches"] and not r["incomparable"]]
+        strict = sum(1 for r in full if r["tier"] == "strict")
+        lenient = sum(1 for r in full if r["tier"] == "lenient")
+        partial = sum(1 for r in rows if not r["mismatches"] and r["incomparable"])
+        print(f"{name:<30} {len(rows):>5} {strict:>6} {lenient:>7} {partial:>5} {sum(1 for r in rows if r['mismatches']):>5} "
               f"{sum(len(r['incomparable']) for r in rows):>5} {len(excluded[name]):>5} "
               f"{sum(r['functions'] for r in rows):>6} {sum(r['problems'] for r in rows):>5} "
               f"{sum(r['nodes'] for r in rows):>9} {sum(r['edges'] for r in rows):>9}")
@@ -309,8 +323,8 @@ def main(argv=None):
             print(f"\n[{name}] not comparable (not counted as a match): {len(skipped)} functions")
             for reason, count in Counter(x for _, _, reasons in skipped for x in reasons).most_common():
                 print(f"  {count:>4}  {reason}")
-            for r, function, reasons in skipped[:args.show]:
-                print(f"    {rel_of(manifest['corpora'][name], r['file'])} :: {function}")
+            for r, function, reasons in skipped:      # every one of them, with its reasons
+                print(f"    {rel_of(manifest['corpora'][name], r['file'])} :: {function} :: {'; '.join(reasons)}")
         stubbed = sorted(rel_of(manifest["corpora"][name], r["file"]) for r in results
                          if r["corpus"] == name and r["file"] in stub_used)
         if stubbed:
@@ -337,7 +351,10 @@ def main(argv=None):
     print("slowest: " + ", ".join(f"{Path(r['file']).name} {r['seconds']}s" for r in slow))
     if args.json:
         Path(args.json).write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
-    return 1 if total_mismatch or nopos else 0
+    not_comparable = sum(len(r["incomparable"]) for r in results)
+    if not_comparable > args.max_not_comparable:
+        print(f"not comparable: {not_comparable} functions > --max-not-comparable {args.max_not_comparable}")
+    return 1 if total_mismatch or nopos or not_comparable > args.max_not_comparable else 0
 
 
 if __name__ == "__main__":

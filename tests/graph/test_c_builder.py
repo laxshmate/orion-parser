@@ -396,7 +396,7 @@ def test_every_node_has_file_and_line(tmp_path):
     broken = build_c_graph(analyze_c_unit(next(tmp_path.glob("*.i")), root=tmp_path), root=tmp_path)
     broken.add_node("bad", kind=M.USE)
     assert validate_graph(broken) == ["bad: missing file, line, col, end_line, text, variants, from_macro, "
-                                      "in_system_header"]
+                                      "in_system_header, src_text, src_text_exact"]
 
 
 def test_counts_and_direct_calls_read_from_graph(tmp_path):

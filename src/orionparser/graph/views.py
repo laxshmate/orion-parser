@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 import difflib
+import gc
+import weakref
 
 from . import model as M
 
@@ -52,107 +54,245 @@ class ViewError(ValueError):
 
 
 # ----------------------------------------------------------------------------- index
+class _Shared:
+    """Lookups over one graph, built lazily and kept while the graph is unchanged.
+
+    Nothing here walks the whole graph per figure: edges are read from the graph's adjacency when a
+    node is asked about, a function body is walked once when first needed, and the by-name tables
+    (functions, variables, types, files) are one node scan each, on first use.  The object is kept
+    per graph (weak reference) and rebuilt when the node count changes (``len`` is O(1); networkx counts
+    edges by walking every node, 0.2 s on sqlite3.c).  After changing only edges of a graph that was
+    already drawn, call ``forget(g)``.
+    """
+
+    def __init__(self, g):
+        self.g = g
+        self.signature = len(g)
+        self._out, self._in = {}, {}
+        self._children, self._parent, self._cfg = {}, {}, {}
+        self._body, self._body_set, self._position, self._owner = {}, {}, {}, {}
+        self._funcs = self._vars = self._types = self._files = None
+
+    # -- adjacency, per node and layer ---------------------------------------------------------
+    def out(self, node, layer):
+        cached = self._out.get((node, layer))
+        if cached is None:
+            cached = [(v, d) for v, keyed in self.g._succ.get(node, {}).items() for d in keyed.values()
+                      if d["layer"] == layer]
+            self._out[(node, layer)] = cached
+        return cached
+
+    def into(self, node, layer):
+        cached = self._in.get((node, layer))
+        if cached is None:
+            cached = [(u, d) for u, keyed in self.g._pred.get(node, {}).items() for d in keyed.values()
+                      if d["layer"] == layer]
+            self._in[(node, layer)] = cached
+        return cached
+
+    def ast_children(self, node):
+        cached = self._children.get(node)
+        if cached is None:
+            cached = [(d.get("index", 0), k, v, d) for k, (v, d) in enumerate(self.out(node, M.AST))]
+            cached.sort(key=lambda item: (item[0], item[1]))
+            self._children[node] = cached
+        return cached
+
+    def parent(self, node):
+        if node not in self._parent:
+            found = self.into(node, M.AST)
+            self._parent[node] = found[0][0] if found else None
+        return self._parent[node]
+
+    def is_cfg(self, node):
+        cached = self._cfg.get(node)
+        if cached is None:
+            cached = bool(self.out(node, M.CFG) or self.into(node, M.CFG))
+            self._cfg[node] = cached
+        return cached
+
+    # -- functions -----------------------------------------------------------------------------
+    def body(self, func):
+        """Preorder of the ast below one function definition (not into nested Func/Type, not type roles)."""
+        cached = self._body.get(func)
+        if cached is None:
+            nodes = self.g.nodes
+            cached, seen, stack = [], set(), [func]
+            while stack:
+                node = stack.pop()
+                if node in seen:
+                    continue
+                seen.add(node)
+                cached.append(node)
+                stack.extend(child for _, _, child, data in reversed(self.ast_children(node))
+                             if data.get("role") != "type" and child not in seen
+                             and nodes[child]["kind"] not in (M.FUNC, M.TYPE))
+            cached = cached[1:]                    # the Func itself is not part of its body
+            self._body[func] = cached
+            self._body_set[func] = set(cached)
+            for position, node in enumerate(cached):
+                self._position.setdefault(node, position)
+        return cached
+
+    def owner(self, node):
+        """The function definition whose body holds ``node``, or None (file scope, types …)."""
+        if node in self._owner:
+            return self._owner[node]
+        nodes = self.g.nodes
+        found, current = None, node
+        while True:
+            up = self.parent(current)
+            if up is None:
+                break
+            data = nodes[up]
+            if data["kind"] == M.FUNC:
+                if data.get("is_definition"):
+                    self.body(up)
+                    found = up if node in self._body_set[up] else None
+                break
+            current = up
+        self._owner[node] = found
+        return found
+
+    def position(self, node):
+        owner = self.owner(node)
+        return self._position.get(node, 0) if owner is not None else 0
+
+    def calls_in(self, func):
+        nodes = self.g.nodes
+        return [n for n in self.body(func) if nodes[n]["kind"] == M.CALL]
+
+    # -- by-name tables (one node scan each) ---------------------------------------------------
+    def _scan(self):
+        funcs, variables, types, files = defaultdict(list), defaultdict(list), [], {}
+        for node, data in self.g.nodes(data=True):
+            kind = data["kind"]
+            if kind == M.FUNC:
+                funcs[data["name"]].append(node)
+            elif kind == M.VAR:
+                variables[data.get("name")].append(node)
+            elif kind == M.TYPE:
+                types.append(node)
+            elif kind == M.FILE:
+                files.setdefault(data["file"], node)
+        self._funcs, self._vars, self._types, self._files = funcs, variables, types, files
+
+    @property
+    def funcs(self):
+        if self._funcs is None:
+            self._scan()
+        return self._funcs
+
+    @property
+    def variables(self):
+        if self._vars is None:
+            self._scan()
+        return self._vars
+
+    @property
+    def types(self):
+        if self._types is None:
+            self._scan()
+        return self._types
+
+    @property
+    def files(self):
+        if self._files is None:
+            self._scan()
+        return self._files
+
+
+_SHARED = weakref.WeakKeyDictionary()
+
+
+def _shared(g):
+    found = _SHARED.get(g)
+    if found is None or found.signature != len(g):
+        found = _SHARED[g] = _Shared(g)
+    return found
+
+
+def forget(g):
+    """Drop the lookups kept for ``g`` (needed only after adding or removing edges of a drawn graph)."""
+    _SHARED.pop(g, None)
+
+
 class _Index:
-    """Lookups over one graph, computed once per ``build_view`` call."""
+    """One figure's view of a graph: the shared lookups plus the file and label mode of the request."""
 
     def __init__(self, g, file=None):
         self.g = g
         self.root = g.graph.get("root")
-        nodes = g.nodes
-        self.ast_children = defaultdict(list)
-        self.parent = {}
-        self.cfg_nodes = set()
-        self.calls_to = defaultdict(list)     # target -> [(call node, edge data)]
-        self.call_edges = defaultdict(list)   # call node -> [(target, edge data)]
-        self.refs_to = defaultdict(list)      # Var/Func -> [(use, access)]
-        self.ref_of = {}                      # use -> target
-        self.type_out = defaultdict(list)     # node -> [(target, edge data)]
-        self.dfg_out = defaultdict(list)
-        for u, v, data in g.edges(data=True):
-            layer = data["layer"]
-            if layer == M.AST:
-                self.ast_children[u].append((data.get("index", 0), len(self.ast_children[u]), v, data))
-                self.parent.setdefault(v, u)
-            elif layer == M.CFG:
-                self.cfg_nodes.add(u)
-                self.cfg_nodes.add(v)
-            elif layer == M.CALL_LAYER:
-                self.calls_to[v].append((u, data))
-                self.call_edges[u].append((v, data))
-            elif layer == M.REF:
-                self.refs_to[v].append((u, data.get("access")))
-                self.ref_of[u] = v
-            elif layer == M.TYPE_LAYER:
-                self.type_out[u].append((v, data))
-            elif layer == M.DFG:
-                self.dfg_out[u].append((v, data))
-        for children in self.ast_children.values():
-            children.sort(key=lambda item: (item[0], item[1]))
+        self.s = _shared(g)
+        self.funcs = self.s.funcs
         main = g.graph.get("main_file")
         self.file = self._rel(file) if file else (self._rel(main) if main else None)
-        # Functions: owner of every node below a function definition, and preorder position.
-        self.owner = {}
-        self.order = {}
-        self.funcs = defaultdict(list)
-        for node, data in nodes(data=True):
-            if data["kind"] == M.FUNC:
-                self.funcs[data["name"]].append(node)
-        counter = 0
-        for name in self.funcs:
-            for func in self.funcs[name]:
-                if not nodes[func].get("is_definition"):
-                    continue
-                stack = [func]
-                while stack:
-                    node = stack.pop()
-                    if node in self.owner:
-                        continue
-                    self.owner[node] = func
-                    self.order[node] = counter
-                    counter += 1
-                    stack.extend(child for _, _, child, data in reversed(self.ast_children[node])
-                                 if data.get("role") != "type" and child not in self.owner
-                                 and nodes[child]["kind"] not in (M.FUNC, M.TYPE))
-        for func_list in self.funcs.values():
-            for func in func_list:
-                self.owner.pop(func, None)
-        self._calls = defaultdict(list)
-        for node, func in self.owner.items():
-            if nodes[node]["kind"] == M.CALL:
-                self._calls[func].append(node)
-        for calls in self._calls.values():
-            calls.sort(key=lambda n: self.order[n])
+        self.labels = "source"
+
+    # adjacency by layer, as the builders use them
+    def call_edges_of(self, call):
+        return self.s.out(call, M.CALL_LAYER)
+
+    def calls_to_of(self, target):
+        return self.s.into(target, M.CALL_LAYER)
+
+    def refs_to_of(self, target):
+        return [(u, d.get("access")) for u, d in self.s.into(target, M.REF)]
+
+    def ref_of(self, use):
+        found = self.s.out(use, M.REF)
+        return found[-1][0] if found else None
+
+    def type_out(self, node):
+        return self.s.out(node, M.TYPE_LAYER)
+
+    def dfg_out(self, node):
+        return self.s.out(node, M.DFG)
+
+    def is_cfg(self, node):
+        return self.s.is_cfg(node)
+
+    def owner(self, node):
+        return self.s.owner(node)
+
+    def position(self, node):
+        return self.s.position(node)
+
+    def body(self, func):
+        return self.s.body(func)
 
     def _rel(self, file):
         return M.id_path(str(file), self.root) if file else file
 
     def location(self, node):
         data = self.g.nodes[node]
+        # No endLine: Tri-View reads Location.endLine as the box's own lines (traceLines), and the
+        # graph's end_line of an if/loop is the end of the whole statement (measured: 2 itests broke).
         return {"file": self._rel(data["file"]), "line": data["line"]}
 
     def children(self, node, role=None):
-        return [child for _, _, child, data in self.ast_children[node] if role is None or data.get("role") == role]
+        return [child for _, _, child, data in self.s.ast_children(node) if role is None or data.get("role") == role]
 
     def child(self, node, role):
         found = self.children(node, role)
         return found[0] if found else None
 
-    def subtree(self, node, stop=()):
-        """Preorder over the ast layer below ``node``; does not descend into nodes in ``stop``."""
+    def subtree(self, node, stop=None):
+        """Preorder over the ast layer below ``node``; does not descend into nodes where ``stop(n)`` holds."""
         out, stack = [], [node]
         while stack:
             current = stack.pop()
             out.append(current)
             stack.extend(child for child in reversed(self.children(current))
-                         if child not in stop and self.g.nodes[child]["kind"] not in (M.FUNC, M.TYPE))
+                         if not (stop and stop(child)) and self.g.nodes[child]["kind"] not in (M.FUNC, M.TYPE))
         return out
 
     def statement_of(self, node):
         """The cfg statement containing ``node`` (or the file-scope declaration for an initializer)."""
         nodes = self.g.nodes
         current = node
-        while current not in self.cfg_nodes:
-            up = self.parent.get(current)
+        while not self.s.is_cfg(current):
+            up = self.s.parent(current)
             if up is None or nodes[up]["kind"] in (M.FILE, M.FUNC, M.TYPE):
                 return current
             current = up
@@ -189,14 +329,14 @@ class _Index:
                 node = f"{node}@{tu}" if tu else None
             if node is None or node not in self.g or self.g.nodes[node]["kind"] != kind:
                 candidates = [n for n, d in self.g.nodes(data=True) if d["kind"] == kind and d["file"] == data["file"]
-                              and d["line"] == (data["line"] if kind == M.ENTRY else data["end_line"])]
+                              and d["line"] == (data["line"] if kind == M.ENTRY else data["end_line"])]   # rare
                 node = candidates[0] if candidates else None
             found.append(node)
         return found
 
     def calls_in(self, func):
         """Call nodes of one function body, in source (preorder) order."""
-        return self._calls.get(func, [])
+        return self.s.calls_in(func)
 
 
 def _first_line(text):
@@ -250,31 +390,34 @@ def _warn(message, level="warn", location=None):
 
 
 # ----------------------------------------------------------------------------- statement labels
-def statement_label(ix, node):
-    """A readable label for one cfg statement, from the node's ``text`` and its ast children."""
+LABEL_MODES = ("source", "expanded")
+
+
+def _statement_text(ix, node, spell):
+    """A readable label for one cfg statement; ``spell(node)`` gives the spelling of one graph node."""
     data = ix.g.nodes[node]
     kind = data["kind"]
     if kind == M.SEL:
         cond = ix.child(node, "cond")
-        cond_text = ix.g.nodes[cond]["text"] if cond else ""
+        cond_text = spell(cond) if cond else ""
         if data["type"] == "if":
             return cond_text
         if data["type"] == "switch":
             return f"switch ({cond_text})"
         if data["type"] == "case":
             value = ix.child(node, "value")
-            return "case " + (ix.g.nodes[value]["text"] if value else "")
+            return "case " + (spell(value) if value else "")
         return "default"
     if kind == M.LOOP:
         cond = ix.child(node, "cond")
-        cond_text = ix.g.nodes[cond]["text"] if cond else ""
+        cond_text = spell(cond) if cond else ""
         if data["type"] == "for":
             return f"for ({cond_text})" if cond else "for (;;)"
         if data["type"] == "do":
             return f"do-while ({cond_text})"
         return f"while ({cond_text})"
     if kind == M.VAR:
-        text = data["text"]
+        text = spell(node)
         declarator = text.split("=", 1)[0]
         if "(" in declarator or "[" in declarator:
             return text                     # the declarator spells the derivations itself
@@ -286,7 +429,45 @@ def statement_label(ix, node):
         return f"{data['name']}:"
     if kind == M.JUMP and data["type"] == "goto":
         return f"goto {data.get('label', '')}".strip()
-    return _strip_semicolon(data["text"])
+    return _strip_semicolon(spell(node))
+
+
+def statement_spelling(ix, node):
+    """(label, expanded spelling or None, labelSource) of one statement (§12.11).
+
+    The label is the original-source spelling (``src_text``, before macro expansion) when every node it
+    is made of has one, else the expanded spelling (``text``) with labelSource ``"expanded"``.  With
+    ``labels="expanded"`` the expanded spelling is always used.
+    """
+    nodes = ix.g.nodes
+    expanded = _statement_text(ix, node, lambda n: nodes[n]["text"])
+    if ix.labels == "expanded":
+        return expanded, None, "expanded"
+    missing = []
+
+    def source(n):
+        value = nodes[n].get("src_text")
+        if value is None:
+            missing.append(n)
+            return nodes[n]["text"]
+        return value
+
+    label = _statement_text(ix, node, source)
+    if missing:
+        return expanded, None, "expanded"
+    return label, (expanded if expanded != label else None), "source"
+
+
+def statement_label(ix, node):
+    return statement_spelling(ix, node)[0]
+
+
+def _spelling_fields(ix, node):
+    label, expanded, origin = statement_spelling(ix, node)
+    fields = {"labelSource": origin}
+    if expanded is not None:
+        fields["expanded"] = expanded
+    return label, fields
 
 
 def _calls_below(ix, node):
@@ -297,7 +478,7 @@ def _calls_below(ix, node):
         roots = [c for c in (ix.child(node, "cond"),) if c]
     found = []
     for root in roots:
-        for item in ix.subtree(root, stop=ix.cfg_nodes - {root}):
+        for item in ix.subtree(root, stop=lambda n, root=root: n != root and ix.is_cfg(n)):
             if ix.g.nodes[item]["kind"] == M.CALL:
                 found.append(item)
     return found
@@ -307,7 +488,7 @@ def _is_io(ix, call):
     """A call of a standard I/O function that is not defined in the analysed code."""
     if ix.g.nodes[call].get("callee_name") not in IO_FUNCTIONS:
         return False
-    return not any(ix.g.nodes[t].get("is_definition") for t, _ in ix.call_edges.get(call, ()))
+    return not any(ix.g.nodes[t].get("is_definition") for t, _ in ix.call_edges_of(call))
 
 
 # ----------------------------------------------------------------------------- flowchart
@@ -323,7 +504,7 @@ def _flowchart(ix, symbol, line=None, **_):
     entry, exit_ = ix.entry_exit(func)
     if entry is None or exit_ is None:
         raise ViewError(f"関数 {fdata['name']} の cfg(入口・出口)がグラフに無い")
-    body = sorted((n for n, f in ix.owner.items() if f == func and n in ix.cfg_nodes), key=lambda n: ix.order[n])
+    body = [n for n in ix.body(func) if ix.is_cfg(n)]
     statements = [entry] + body + [exit_]
     members = set(statements)
     edges = []
@@ -436,7 +617,14 @@ def _flowchart(ix, symbol, line=None, **_):
             extra["loop"] = data["type"]
         elif node_type == "decision":
             extra["branch"] = data["type"]
-        out_nodes.append(_node(ix, node, statement_label(ix, node), node_type, node, metrics=metrics, **extra))
+        label, spelled = _spelling_fields(ix, node)
+        if calls and node_type in ("function", "io"):
+            first = next((t for c in calls for t, _ in ix.call_edges_of(c)
+                          if nodes[t]["kind"] == M.FUNC and nodes[t].get("is_definition")), None)
+            if first is not None:
+                extra["drillTo"] = {"kind": "calltree", "file": ix._rel(nodes[first]["file"]),
+                                    "symbol": nodes[first]["name"], "line": nodes[first]["line"]}
+        out_nodes.append(_node(ix, node, label, node_type, node, metrics=metrics, **extra, **spelled))
 
     # compile-time branches: inactive #if regions inside the function, active runs with extra conditions
     out_nodes, flow = _variant_nodes(ix, func, entry, exit_, out_nodes, flow, warnings)
@@ -452,7 +640,7 @@ def _variant_nodes(ix, func, entry, exit_, out_nodes, flow, warnings):
     base_variants = list(fdata.get("variants") or [])
     by_id = {n["id"]: n for n in out_nodes}
     order = [n["id"] for n in out_nodes]
-    file_node = next((n for n, d in nodes(data=True) if d["kind"] == M.FILE and d["file"] == fdata["file"]), None)
+    file_node = ix.s.files.get(fdata["file"])
     regions = nodes[file_node].get("inactive_regions") or [] if file_node else []
     first, last = fdata["line"], fdata["end_line"]
     line_of = {n["id"]: n["location"]["line"] for n in out_nodes if "location" in n}
@@ -499,7 +687,8 @@ def _variant_nodes(ix, func, entry, exit_, out_nodes, flow, warnings):
         head = run[0]
         members = set(run)
         variant_id = f"{head}#if"
-        item = _node(ix, variant_id, f"#if {extra[-1]}", "variant", head, variants=base_variants + list(extra[:-1]))
+        item = _node(ix, variant_id, f"#if {extra[-1]}", "variant", head, detail="有効(この構成)",
+                     variants=base_variants + list(extra))   # like the inactive form: its own condition included
         exits = [e[1] for e in flow if e[0] == run[-1] and e[1] not in members] or \
                 [e[1] for e in flow if e[0] in members and e[1] not in members]
         new_flow = []
@@ -541,22 +730,41 @@ def _target_function(ix, symbol, line=None):
 
 
 # ----------------------------------------------------------------------------- calltree
+def _signature(data):
+    """``ret name(params)`` from Func.type (``ret (params)``); the type itself when it does not split."""
+    spelled, ret = data.get("type") or "", data.get("ret_type") or ""
+    if ret and spelled.startswith(ret + " ("):
+        return f"{ret} {data['name']}{spelled[len(ret) + 1:]}"
+    return spelled
+
+
 def _func_box(ix, node, level, cut=False):
+    """One call-tree box.  ``metrics.level`` uses Tri-View's numbering (graphs.ts: the centre is L1,
+    callees L2, L3 …, callers L0, L-1 …); ``wamei`` is ``''`` when there is no comment (Tri-View then
+    says 「和名未取得」) and absent only on boxes that have no 和名 tier (ghosts of Unresolved)."""
     data = ix.g.nodes[node]
     kind = data["kind"]
+    number = level + 1
     if kind == M.UNRESOLVED:
-        return _node(ix, node, data["name"], "ghost", node, detail="", metrics={"level": level},
+        return _node(ix, node, data["name"], "ghost", node, detail="", metrics={"level": number},
                      reason=data.get("reason", ""))
     ghost = not data.get("is_definition")
     wamei = _first_line(data.get("doc"))
+    metrics = {"level": number}
+    if data.get("complexity"):
+        metrics["complexity"] = data["complexity"]
+    if level == 0:
+        metrics["center"] = 1
     item = _node(ix, node, data["name"], "ghost" if ghost else "function", node, detail=wamei, cut=cut,
-                 metrics={"level": level, **({"complexity": data["complexity"]} if data.get("complexity") else {})})
-    if wamei:
-        item["wamei"] = wamei
+                 metrics=metrics)
+    item["wamei"] = wamei
     if data.get("type"):
-        item["signature"] = data["type"]
+        item["signature"] = _signature(data)
     if ghost:
         item["reason"] = "組込み関数" if data.get("builtin") else "定義が解析範囲に無い"
+    else:
+        item["drillTo"] = {"kind": "calltree", "file": ix._rel(data["file"]), "symbol": data["name"],
+                           "line": data["line"]}
     return item
 
 
@@ -564,7 +772,7 @@ def _callees(ix, func):
     """[(target, certainty, via, call node)] of one function, in call order."""
     out = []
     for call in ix.calls_in(func):
-        for target, data in ix.call_edges.get(call, ()):
+        for target, data in ix.call_edges_of(call):
             out.append((target, data.get("certainty", M.CERTAIN), data.get("via", ""), call))
     return out
 
@@ -580,11 +788,12 @@ def _call_order(ix, func):
 def _callers(ix, func):
     """[(caller function, certainty, via, call node)] in caller source order."""
     out = []
-    for call, data in ix.calls_to.get(func, ()):
-        owner = ix.owner.get(call)
+    for call, data in ix.calls_to_of(func):
+        owner = ix.owner(call)
         if owner is not None:
             out.append((owner, data.get("certainty", M.CERTAIN), data.get("via", ""), call))
-    return sorted(out, key=lambda item: (ix.g.nodes[item[0]]["file"], ix.g.nodes[item[0]]["line"], ix.order[item[3]]))
+    return sorted(out, key=lambda item: (ix.g.nodes[item[0]]["file"], ix.g.nodes[item[0]]["line"],
+                                         ix.position(item[3])))
 
 
 def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
@@ -714,7 +923,7 @@ def _dfd_target(ix, symbol, scope=None, line=None):
     nodes = ix.g.nodes
     if not symbol:
         raise ViewError("DFD の対象(変数名または関数名)を指定すること")
-    variables = [n for n, d in nodes(data=True) if d["kind"] == M.VAR and d["name"] == symbol
+    variables = [n for n in ix.s.variables.get(symbol, ()) if (d := nodes[n]) is not None
                  and d.get("role") in _DATA_ROLES and not d.get("implicit") and not d.get("in_system_header")]
     if scope:
         scoped = [v for v in variables if nodes[v].get("scope") == scope]
@@ -758,12 +967,12 @@ def _dfd(ix, symbol, scope=None, line=None, **_):
         if stmt == target:          # the declaration of a local with an initializer
             key = f"{target}@decl"
         if key not in out_nodes:
-            owner = ix.owner.get(stmt)
+            owner = ix.owner(stmt)
             detail = nodes[owner]["name"] if owner else "ファイルスコープ"
-            label = statement_label(ix, stmt)
+            label, spelled = _spelling_fields(ix, stmt)
             if stmt == target or (nodes[stmt]["kind"] == M.VAR and nodes[stmt].get("role") == "global"):
                 detail = (detail + " 初期化") if owner else "初期化"
-            out_nodes[key] = _node(ix, key, label, "process", stmt, detail=detail)
+            out_nodes[key] = _node(ix, key, label, "process", stmt, detail=detail, **spelled)
         return key
 
     def add(source, dest, edge_type, label=""):
@@ -776,7 +985,7 @@ def _dfd(ix, symbol, scope=None, line=None, **_):
     if role in ("local", "global") and ix.child(target, "init"):
         key = process(target)
         add(key, target, "data-write", "初期化")
-    uses = sorted(ix.refs_to.get(target, ()), key=lambda u: (nodes[u[0]]["file"], nodes[u[0]]["line"],
+    uses = sorted(ix.refs_to_of(target), key=lambda u: (nodes[u[0]]["file"], nodes[u[0]]["line"],
                                                             nodes[u[0]]["col"], u[0]))
     for use, access in uses:
         stmt = ix.statement_of(use)
@@ -795,7 +1004,7 @@ def _dfd(ix, symbol, scope=None, line=None, **_):
     if role in ("local", "param"):
         defs = [target] + [u for u, a in uses if a in ("write", "readwrite")]
         for definition in defs:
-            for use, data in ix.dfg_out.get(definition, ()):
+            for use, data in ix.dfg_out(definition):
                 if data.get("var") != target or use not in process_of:
                     continue
                 source = target if definition == target and role == "param" else (
@@ -812,7 +1021,7 @@ def _dfd(ix, symbol, scope=None, line=None, **_):
         warnings.append(_warn(f"{tdata['name']} はアドレスを取られているため、ポインタ経由の読み書きは図に無い(§6.3)",
                               "warn", ix.location(target)))
     if role == "global":
-        funcs = sorted({ix.owner[u] for u, _ in uses if u in ix.owner}, key=lambda f: nodes[f]["line"])
+        funcs = sorted({ix.owner(u) for u, _ in uses if ix.owner(u) is not None}, key=lambda f: nodes[f]["line"])
         if funcs:
             warnings.append(_warn("読み書きする関数: " + ", ".join(nodes[f]["name"] for f in funcs), "info"))
     origin = {"file": ix._rel(tdata["file"]), "line": tdata["line"], "symbol": tdata["name"], "trigger": "command"}
@@ -832,16 +1041,15 @@ def _dfd_function(ix, func, warnings):
             out_edges[key] = _edge(source, dest, edge_type, label)
 
     params = [v for v in ix.children(func, "param") if nodes[v]["kind"] == M.VAR] or \
-        [n for n, f in ix.owner.items() if f == func and nodes[n]["kind"] == M.VAR and nodes[n].get("role") == "param"]
-    for param in sorted(params, key=lambda p: ix.order.get(p, 0)):
+        [n for n in ix.body(func) if nodes[n]["kind"] == M.VAR and nodes[n].get("role") == "param"]
+    for param in sorted(params, key=lambda p: ix.position(p)):
         pdata = nodes[param]
         out_nodes[param] = _node(ix, param, pdata["name"], "store", param, detail=f"{pdata.get('type', '')} (引数)")
         add(param, func, "data-read", "引数")
-    uses = sorted((n for n, f in ix.owner.items() if f == func and nodes[n]["kind"] == M.USE),
-                  key=lambda n: ix.order[n])
+    uses = [n for n in ix.body(func) if nodes[n]["kind"] == M.USE]
     unresolved = set()
     for use in uses:
-        target = ix.ref_of.get(use)
+        target = ix.ref_of(use)
         if target is None:
             continue
         tdata = nodes[target]
@@ -884,7 +1092,7 @@ def _type_label(data):
 def _structgraph(ix, symbol, max_depth=3, **_):
     nodes = ix.g.nodes
     warnings = []
-    types = [n for n, d in nodes(data=True) if d["kind"] == M.TYPE]
+    types = list(ix.s.types)
     if symbol:
         name = symbol.split()[-1]
         category = symbol.split()[0] if " " in symbol.strip() else None
@@ -927,7 +1135,7 @@ def _structgraph(ix, symbol, max_depth=3, **_):
         if node_type == "ghost":
             continue
         if data.get("in_system_header") and level > 0:
-            if ix.children(type_node) or ix.type_out.get(type_node):
+            if ix.children(type_node) or ix.type_out(type_node):
                 cut_system.append(type_node)
             continue
         refs = []           # (holder node, relation, target type)
@@ -942,10 +1150,10 @@ def _structgraph(ix, symbol, max_depth=3, **_):
             out_nodes[member] = _node(ix, member, label, "store", member, detail=mdata.get("role", ""),
                                       metrics={"level": level})
             out_edges.append(_edge(type_node, member, "flow", "メンバ"))
-            for target, edge in ix.type_out.get(member, ()):
+            for target, edge in ix.type_out(member):
                 if edge.get("relation") != M.MEMBER:
                     refs.append((member, edge.get("relation"), target))
-        for target, edge in ix.type_out.get(type_node, ()):
+        for target, edge in ix.type_out(type_node):
             if edge.get("relation") not in (M.MEMBER,):
                 refs.append((type_node, edge.get("relation"), target))
         for holder, relation, target in refs:
@@ -995,6 +1203,21 @@ _BUILDERS = {"flowchart": _flowchart, "calltree": _calltree, "dfd": _dfd, "struc
 
 
 def build_view(graph, kind, symbol=None, file=None, baseline=None, **options):
+    """The common figure shape of one ``kind`` (§8); see ``_build_view`` for the options.
+
+    The cyclic garbage collector is paused while the figure is made: a graph of sqlite3.c is about a
+    million objects, and a full collection that happens to run during the walk costs 0.2 s.
+    """
+    paused = gc.isenabled()
+    gc.disable()
+    try:
+        return _build_view(graph, kind, symbol, file, baseline, **options)
+    finally:
+        if paused:
+            gc.enable()
+
+
+def _build_view(graph, kind, symbol=None, file=None, baseline=None, **options):
     """The common figure shape of one ``kind`` (§8).
 
     Options: ``depth`` / ``caller_depth`` (calltree, default 2/2), ``scope`` / ``line`` (pick a local
@@ -1004,11 +1227,20 @@ def build_view(graph, kind, symbol=None, file=None, baseline=None, **options):
     if kind not in _BUILDERS:
         raise ViewError(f"未対応の図の種類: {kind}(対応: {', '.join(KINDS)})")
     options = {k: v for k, v in options.items() if v is not None}
-    view = _BUILDERS[kind](_Index(graph, file), symbol, **options)
+    labels = options.pop("labels", "source") or "source"
+    if labels not in LABEL_MODES:
+        raise ViewError(f"labels は {' / '.join(LABEL_MODES)} のどちらか: {labels}")
+
+    def index(g):
+        ix = _Index(g, file)
+        ix.labels = labels
+        return ix
+
+    view = _BUILDERS[kind](index(graph), symbol, **options)
     view["preprocessor"] = _preprocessor(graph)
     if baseline is not None:
         try:
-            old = _BUILDERS[kind](_Index(baseline, file), symbol, **options)
+            old = _BUILDERS[kind](index(baseline), symbol, **options)
         except ViewError as error:
             old = _view(kind, view["title"], view["origin"], [], [], [_warn(f"変更前の図を作れない: {error}", "info")])
         view = diff_views(old, view)

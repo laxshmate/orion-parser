@@ -50,7 +50,7 @@ def test_a_default_depth_two_callees_two_callers(c_graph):
     assert "c3" not in labels(view) and "p3" not in labels(view)
     assert view["options"] == {"depth": 2, "callerDepth": 2}
     assert {n["label"]: n["metrics"]["level"] for n in view["nodes"]} == {
-        "center": 0, "c1": 1, "c2": 2, "p1": -1, "p2": -2}
+        "center": 1, "c1": 2, "c2": 3, "p1": 0, "p2": -1}   # Tri-View graphs.ts: centre L1, callers L0, L-1
     deeper = build_view(c_graph(CHAIN), "calltree", "center", depth=3, caller_depth=3)
     assert {"c3", "p3"} <= labels(deeper)
 
@@ -91,7 +91,7 @@ def test_c_two_tier_box_with_japanese_name(c_graph):
     assert len(divider) == 1 and ys[0] < divider[0] < ys[1]
     # a function without a comment keeps the empty upper tier (no 和名 is said, not invented)
     texts, _ = svg_node_texts(svg, node(view, "poll")["id"])
-    assert texts == ["poll"] and node(view, "poll")["detail"] == "" and "wamei" not in node(view, "poll")
+    assert texts == ["poll"] and node(view, "poll")["detail"] == "" and node(view, "poll")["wamei"] == ""   # Tri-View: 和名未取得
     mermaid = render(view, "mermaid")
     assert '"センサ値を読む<br/>read_sensor"' in mermaid
     assert "センサ値を読む\\nread_sensor" in render(view, "dot")

@@ -2,6 +2,8 @@
 
 Expected node types, edge types and source lines were derived by hand from the C text.
 """
+from pathlib import Path
+
 import pytest
 
 from orionparser.graph.views import ViewError, build_view
@@ -179,9 +181,9 @@ def test_calltree_direct_ghost_and_japanese_name(c_graph):
     nodes = {n["label"]: n for n in view["nodes"]}
     assert set(nodes) == {"mid", "leaf", "ext", "top"}
     assert (nodes["mid"]["type"], nodes["mid"]["detail"], nodes["mid"]["location"]["line"]) == ("function", "中間処理", 6)
-    assert nodes["leaf"]["detail"] == "下位処理" and nodes["leaf"]["metrics"]["level"] == 1
+    assert nodes["leaf"]["detail"] == "下位処理" and nodes["leaf"]["metrics"]["level"] == 2   # Tri-View L2
     assert nodes["ext"]["type"] == "ghost"                     # declared, no definition
-    assert nodes["top"]["metrics"]["level"] == -1               # caller
+    assert nodes["top"]["metrics"]["level"] == 0               # caller: L0
     edges = {(e["from"], e["to"]): (e["type"], e["certainty"]) for e in view["edges"]}
     assert edges == {("main.c::mid", "main.c::leaf"): ("call", "direct"),
                      ("main.c::mid", "main.c::ext"): ("call", "direct"),
@@ -416,3 +418,91 @@ def test_flowchart_diff_pairs_only_between_unchanged_statements(c_graph):
     # off(0) in the else branch is gone and off(1) at the top is new: not one "changed" box
     assert marks == {("off(1)", "added"), ("off(0)", "removed"), ("latch = adc + 1", "changed")}
     assert by_label(view, "latch = adc + 1")["previous"]["label"] == "latch = adc"
+
+
+# -- labels from the original source (src_text) and the expanded spelling (§12.11) ---------------
+LABELS = """\
+void g(int);
+void f(int a)
+{
+    if (a > 512)
+        g(a);
+    a = 3;
+}
+"""
+
+
+def _with_spelling(g, spelled):
+    """Hand-set src_text / src_text_exact on the nodes whose ``text`` is a key of ``spelled``."""
+    for node, data in g.nodes(data=True):
+        data["src_text"], data["src_text_exact"] = data["text"], True
+        if data["text"] in spelled:
+            data["src_text"], data["src_text_exact"] = spelled[data["text"]]
+    return g
+
+
+def test_labels_prefer_the_original_source_spelling(c_graph):
+    from orionparser.graph.render import render
+    g = _with_spelling(c_graph(LABELS), {"a > 512": ("a > TH", True), "512": ("TH", False),
+                                         "g(a)": (None, False)})
+    view = build_view(g, "flowchart", "f")
+    # (i) src_text present: label = original spelling, expanded = text after expansion
+    decision = by_label(view, "a > TH")
+    assert (decision["labelSource"], decision["expanded"]) == ("source", "a > 512")
+    same = by_label(view, "a = 3")
+    assert same["labelSource"] == "source" and "expanded" not in same      # only when it differs
+    # (ii) src_text None: the expanded text, said so
+    call = by_label(view, "g(a)")
+    assert call["labelSource"] == "expanded" and "expanded" not in call
+    # the SVG tooltip carries the expanded spelling
+    assert "展開後: a &gt; 512" in render(view, "svg")
+    # (iii) labels="expanded": the old display
+    old = build_view(g, "flowchart", "f", labels="expanded")
+    decision = by_label(old, "a > 512")
+    assert decision["labelSource"] == "expanded" and "expanded" not in decision
+    with pytest.raises(ViewError, match="labels"):
+        build_view(g, "flowchart", "f", labels="raw")
+
+
+def test_dfd_labels_prefer_the_original_source_spelling(c_graph):
+    g = _with_spelling(c_graph("int s;\nvoid f(void) { s = 512 + 1; }\n"), {"s = 512 + 1": ("s = TH + 1", True)})
+    view = build_view(g, "dfd", "s")
+    node = by_label(view, "s = TH + 1")
+    assert (node["type"], node["expanded"], node["labelSource"]) == ("process", "s = 512 + 1", "source")
+
+
+ADC = Path(r"C:\workspace\vscode-triview\samples\adc.c")
+
+
+def _adc(defines=()):
+    from conftest import HAS_CPP
+    if not (HAS_CPP and ADC.exists()):
+        pytest.skip("needs vscode-triview/samples/adc.c and a C preprocessor")
+    from orionparser.graph.c_builder import build_c_graph
+    from orionparser.languages.c.source_map import analyze_c_unit
+    return build_c_graph(analyze_c_unit(ADC, root=ADC.parent, defines=defines), root=ADC.parent)
+
+
+def test_adc_condition_is_labelled_with_the_macro_name():
+    view = build_view(_adc(), "flowchart", "adc_poll")
+    decision = next(n for n in view["nodes"] if n["type"] == "decision")
+    assert (decision["label"], decision["expanded"], decision["labelSource"]) == ("adc > TH", "adc > 512", "source")
+    assert decision["location"]["line"] == 63
+    loop = next(n for n in build_view(_adc(), "flowchart", "filter")["nodes"] if n["type"] == "loop-start")
+    assert (loop["label"], loop["expanded"]) == ("for (i < SAMPLE_MAX)", "for (i < 8)")
+
+
+# -- two configurations in one figure (FEATURE_A off → on) ---------------------------------------
+def test_flowchart_diff_of_two_configurations():
+    view = build_view(_adc(("FEATURE_A",)), "flowchart", "adc_poll", baseline=_adc())
+    marks = {(n["change"], n["type"], n["label"], n["location"]["line"]) for n in view["nodes"] if n["change"] != "same"}
+    assert marks == {("added", "function", "adc = filter(adc)", 61), ("changed", "variant", "#if FEATURE_A", 61)}
+    variant = by_label(view, "#if FEATURE_A")
+    # the compile-time branch is the same node in both: inactive (not analysed) before, active after
+    assert variant["previous"] == {"label": "#if FEATURE_A", "detail": "61–61 行は無効(解析外)"}
+    assert (variant["detail"], variant["variants"]) == ("有効(この構成)", ["FEATURE_A"])
+    added = by_label(view, "adc = filter(adc)")
+    assert added["variants"] == ["FEATURE_A"]
+    assert not [n for n in view["nodes"] if n["change"] == "removed"]
+    assert view["diff"]["added"] >= 1 and view["diff"]["removed"] == 0
+    assert view["kind"] == "flowchart" and view["baseKind"] == "flowchart"

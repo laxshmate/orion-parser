@@ -310,6 +310,34 @@ class CUnit:
         text = re.sub(r"\s+", " ", text).strip()
         return text if len(text) <= TEXT_LIMIT else text[:TEXT_LIMIT - 1] + "…"
 
+    def _line_scan(self, file, line, code):
+        """(tokens of an original line, indices of the parentheses of function-like macro calls) — cached.
+
+        The parentheses of a function-like macro call produce no output token: they are never matched."""
+        key = (file, line)
+        cache = self.__dict__.setdefault("_line_scans", {})
+        found = cache.get(key)
+        if found is not None:
+            return found
+        if "_function_like" not in self.__dict__:
+            self.__dict__["_function_like"] = {macro.name for macro in self.macros if macro.function_like}
+        function_like = self.__dict__["_function_like"]
+        matches = list(_TOKEN.finditer(code))
+        call_parens = set()
+        for index, match in enumerate(matches):
+            if match[0] in function_like and index + 1 < len(matches) and matches[index + 1][0] == "(":
+                depth = 0
+                for inner in range(index + 1, len(matches)):
+                    depth += matches[inner][0] == "("
+                    depth -= matches[inner][0] == ")"
+                    if depth == 0:
+                        call_parens.update((index + 1, inner))
+                        break
+                else:
+                    call_parens.add(index + 1)
+        cache[key] = (matches, call_parens)
+        return matches, call_parens
+
     def _column(self, out_line, offset, file, line):
         spelling = self._tokens.get(offset)
         original = self.original(file)
@@ -329,7 +357,10 @@ class CUnit:
         code = original.code[line - 1]
         seen = 0
         names = []
-        for match in _TOKEN.finditer(code):
+        matches, call_parens = self._line_scan(file, line, code)
+        for index, match in enumerate(matches):
+            if index in call_parens:
+                continue
             if match[0] == spelling:
                 if seen == rank:
                     return match.start() + 1, []
@@ -348,17 +379,25 @@ def _blank_directives(text):
     return "\n".join(lines)
 
 
-def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True):
+def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
+                   system_include_dirs=(), undefines=(), forced_includes=(), standard=None):
     """Preprocess (if ``.c``) and parse one C translation unit with its source map.
 
     ``gnu_extensions`` (default on, as GCC/Clang accept them) lets GNU spellings such as
     ``__attribute__`` and statement expressions appear in user code, not only in system headers.
+    The keyword-only options are the per-file flags of a compile_commands.json entry
+    (-isystem, -U, -include, -std); the grammar stays C17 whatever ``standard`` says.
     """
     path = Path(path)
     root = Path(root).absolute() if root is not None else path.absolute().parent
     pipeline = CPipeline()
     pipeline.include_dirs = tuple(include_dirs)
     pipeline.defines = tuple(defines)
+    pipeline.system_include_dirs = tuple(system_include_dirs)
+    pipeline.undefines = tuple(undefines)
+    pipeline.forced_includes = tuple(forced_includes)
+    if standard:
+        pipeline.standard = standard
     preprocessed = pipeline.preprocesses_path(path)
     raw, info = pipeline.preprocess_path(path, extra=("-dD",) if preprocessed else ())
     source = _blank_directives(raw) if preprocessed else raw
@@ -366,7 +405,12 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     try:
         tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions)
     except CParseError as error:
-        message = source_diagnostic(source, path, error) if preprocessed else str(error)
+        # A .i is reported at the original file:line:col of its line markers, like a .c
+        message = source_diagnostic(source, path, error) if preprocessed or _MARKER_ANYWHERE.search(source) \
+            else str(error)
+        mount = _WSL_MOUNT.match(message)
+        if mount and os.name == "nt":
+            message = f"{mount[1].upper()}:/{mount[2]}"
         raise ValueError(message) from error
 
     unit = CUnit(path=path, root=root, ast=tree, source=source, preprocessor=info, macros=[], files={},
@@ -383,6 +427,7 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
 
 
 _WSL_MOUNT = re.compile(r"/mnt/([A-Za-z])/(.*)$", re.S)
+_MARKER_ANYWHERE = re.compile(r'^# \d+ "', re.M)
 
 
 def _file_key(unit, name, base):
@@ -432,7 +477,9 @@ def _build_line_map(unit, raw, base):
             if not key.startswith("<") and key not in unit.files:
                 unit.files[key] = FileInfo(path=str(local) if local is not None else name)
                 unit._local_paths[key] = local if local is not None and local.exists() else None
-            if system and not key.startswith("<"):
+            if "1" in flags and system and not key.startswith("<"):
+                # entered as a system header (GCC also flags lines of a user file with 3 when they
+                # come from a system header's macro expansion; that does not make the file one)
                 unit.files[key].system = True
             line_map.append(None)
             continue
@@ -458,10 +505,37 @@ def _macros_from_originals(unit):
     """A .i has no `#define` lines: take them from the readable original files (spec §4.3).
 
     Only definitions outside the file's inactive regions are kept; system headers are skipped.
-    A name that still occurs as a token of the .i was not a macro there (it would have been
-    expanded), so a definition of it lies in a branch that was not taken and is dropped too.
+    A name that still occurs as a token of the .i *after* the definition was not a macro there (it
+    would have been expanded), so that definition lies in a branch that was not taken and is
+    dropped too.  Occurrences before the definition (a function declared, then defined as a macro)
+    say nothing.
     """
-    surviving = set(unit._tokens.values())
+    offsets = {}
+    ordered = sorted(unit._tokens)
+    for offset in ordered:
+        offsets.setdefault(unit._tokens[offset], []).append(offset)
+    output_lines = {}
+    for index, entry in enumerate(unit._line_map):
+        if entry is not None:
+            output_lines.setdefault(entry[0], []).append((entry[1], index))
+
+    def used_after(name, file, line, function_like):
+        """True if ``name`` survives as a token in the output after the definition at file:line (for a
+        function-like macro: followed by ``(``, the only use that would have been expanded)."""
+        found = offsets.get(name)
+        if not found:
+            return False
+        point = next((index for original, index in output_lines.get(file, ()) if original > line), None)
+        if point is None:
+            return False
+        start = unit._line_starts[point] if point < len(unit._line_starts) else len(unit.source)
+        for offset in found[bisect_right(found, start - 1):]:
+            if not function_like:
+                return True
+            following = bisect_right(ordered, offset)
+            if following < len(ordered) and unit._tokens[ordered[following]] == "(":
+                return True
+        return False
     for key, info in unit.files.items():
         if info.system or key.startswith("<"):
             continue
@@ -483,13 +557,14 @@ def _macros_from_originals(unit):
             if any(r["start_line"] <= first <= r["end_line"] for r in inactive):
                 continue
             definition = _DEFINE.match("#define" + directive[2].rstrip())
-            if definition is None or definition[1] in surviving:
+            if definition is None or used_after(definition[1], key, first, definition[3] is not None):
                 continue
             params = definition[3]
             unit.macros.append(MacroDef(
                 name=definition[1],
                 params=[p.strip() for p in params.split(",") if p.strip()] if params is not None else None,
-                body=(definition[4] or "").strip(), function_like=params is not None, file=key, line=first))
+                body=re.sub(r"\s+", " ", definition[4] or "").strip(), function_like=params is not None,
+                file=key, line=first))
     unit._macro_names = {macro.name for macro in unit.macros}
 
 
@@ -539,6 +614,138 @@ def _complete_from_children(unit):
         visit(unit.ast)
 
 
+_COND_TOKEN = re.compile(r"defined\s*\(\s*([A-Za-z_]\w*)\s*\)|defined\s+([A-Za-z_]\w*)|(0[xX][0-9a-fA-F]+|\d+)[uUlL]*"
+                         r"|([A-Za-z_]\w*)|(&&|\|\||==|!=|<=|>=|<<|>>|[!<>()+\-*/%&|^~])|(\S)")
+
+
+def _user_definitions(unit):
+    """{name: (status, body)} from the #define lines of the readable user files (not system headers).
+
+    status "defined": a definition outside any #if (or only under its file's include guard);
+    "maybe": every definition is conditional.  Names absent here are never defined by user files.
+    """
+    found = getattr(unit, "_user_defines", None)
+    if found is not None:
+        return found
+    found = {}
+    for key, info in unit.files.items():
+        if info.system or key.startswith("<"):
+            continue
+        original = unit._conditions(key)
+        if original is None:
+            continue
+        for number, text in enumerate(original.code, 1):
+            directive = _DIRECTIVE.match(text) if text.lstrip().startswith("#") else None
+            if directive is None or directive[1] != "define":
+                continue
+            definition = _DEFINE.match("#define" + directive[2].rstrip())
+            if definition is None:
+                continue
+            conditions = original.variants[number] if number < len(original.variants) else ()
+            guard = len(conditions) == 1 and conditions[0].startswith("!") and _BARE.fullmatch(conditions[0][1:])
+            # `#ifndef X / #define X …` defines X only if it was not defined before: that says nothing
+            # about X itself (an include guard says something about the other names of its file).
+            own = any(re.search(r"(?<!\w)" + re.escape(definition[1]) + r"(?!\w)", c) for c in conditions)
+            status = "defined" if (not conditions or guard) and not own else "maybe"
+            previous = found.get(definition[1])
+            if previous is None or (previous[0] == "maybe" and status == "defined"):
+                found[definition[1]] = (status, (definition[4] or "").strip())
+    unit._user_defines = found
+    return found
+
+
+def _evaluate(unit, condition):
+    """Value (True/False) of a normalized #if condition, or None when it depends on something unknown:
+    a reserved name (``_X``, ``__X``: compiler / system) or a macro defined only conditionally."""
+    definitions = _user_definitions(unit)
+
+    def value(name, as_number):
+        if name.startswith("_"):
+            raise LookupError(name)
+        status = definitions.get(name)
+        if status is None:
+            if as_number:
+                raise LookupError(name)   # e.g. UINT_MAX: a system header's macro is not visible here
+            return 0
+        if status[0] != "defined":
+            raise LookupError(name)
+        if not as_number:
+            return 1
+        body = status[1]
+        if re.fullmatch(r"\d+[uUlL]*", body):
+            return int(re.sub(r"[uUlL]+$", "", body))
+        raise LookupError(name)
+
+    tokens = []
+    for match in _COND_TOKEN.finditer(condition):
+        if match[6]:
+            return None
+        tokens.append(match)
+    logical = all(t[1] or t[2] or t[4] or t[5] in ("!", "&&", "||", "(", ")") for t in tokens)
+    position = 0
+    binary = [("||",), ("&&",), ("|",), ("^",), ("&",), ("==", "!="), ("<", ">", "<=", ">="),
+              ("<<", ">>"), ("+", "-"), ("*", "/", "%")]
+
+    def peek():
+        return tokens[position][5] if position < len(tokens) else None
+
+    def primary():
+        nonlocal position
+        if position >= len(tokens):
+            raise SyntaxError("end")
+        match = tokens[position]
+        position += 1
+        name = match[1] or match[2]
+        if name:
+            return value(name, False)
+        if match[3]:
+            return int(match[3], 0)
+        if match[4]:
+            # `#ifdef X` is normalized to `X`: in a purely logical condition a name is a definedness test
+            return value(match[4], not logical)
+        op = match[5]
+        if op == "(":
+            result = conditional()
+            if peek() != ")":
+                raise SyntaxError(")")
+            position += 1
+            return result
+        if op in ("!", "-", "+", "~"):
+            operand = primary()
+            return {"!": int(not operand), "-": -operand, "+": operand, "~": ~operand}[op]
+        raise SyntaxError(op)
+
+    def level(depth):
+        nonlocal position
+        if depth == len(binary):
+            return primary()
+        left = level(depth + 1)
+        while peek() in binary[depth]:
+            op = tokens[position][5]
+            position += 1
+            right = level(depth + 1)
+            left = {"||": lambda: int(bool(left) or bool(right)), "&&": lambda: int(bool(left) and bool(right)),
+                    "|": lambda: left | right, "^": lambda: left ^ right, "&": lambda: left & right,
+                    "==": lambda: int(left == right), "!=": lambda: int(left != right),
+                    "<": lambda: int(left < right), ">": lambda: int(left > right),
+                    "<=": lambda: int(left <= right), ">=": lambda: int(left >= right),
+                    "<<": lambda: left << right, ">>": lambda: left >> right,
+                    "+": lambda: left + right, "-": lambda: left - right, "*": lambda: left * right,
+                    "/": lambda: int(left / right), "%": lambda: left % right}[op]()
+        return left
+
+    def conditional():
+        return level(0)
+
+    try:
+        result = conditional()
+        if position != len(tokens):
+            return None
+        return bool(result)
+    except (LookupError, SyntaxError, ZeroDivisionError, ValueError):
+        return None
+
+
 def _inactive_regions(unit, file, defines_visible):
     original = unit._conditions(file)
     if original is None:
@@ -556,6 +763,17 @@ def _inactive_regions(unit, file, defines_visible):
                 state.append(False)
             else:
                 state.append(None)
+        if True not in state and None in state and not defines_visible:
+            # A .i shows no line of any branch: decide by the conditions, if the user files tell enough.
+            for index, (line, cond, _) in enumerate(branches):
+                value = _evaluate(unit, cond)
+                if value is None:
+                    break
+                if value:
+                    state = [i == index for i in range(len(branches))]
+                    break
+            else:
+                state = [False] * len(branches)      # every condition is false: no branch was taken
         if True in state:
             state = [s is True for s in state]
         for (line, cond, _), taken, index in zip(branches, state, range(len(branches))):

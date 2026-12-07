@@ -15,7 +15,7 @@ definitions are solved on that cfg (dfg).
 """
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 import re
 
@@ -37,6 +37,7 @@ _BUILTIN = re.compile(r"__builtin_\w+|__sync_\w+|__atomic_\w+|__c11_atomic_\w+")
 _NEWLINE = re.compile(r"\r\n|[\r\n]")
 _MARKER_LINE = re.compile(r'^[ \t]*#[ \t]*\d+[ \t]+".*$', re.M)
 _SPACE = re.compile(r"\s+")
+_WORD = re.compile(r"[A-Za-z_]\w*")
 TEXT_LIMIT = 120
 
 PTR, ARR, FUN = "ptr", "array", "func"
@@ -93,13 +94,137 @@ class CGraphBuilder:
         self.builtins = {}
         self._variants = {}
         self.main = next((key for key in unit.files if not key.startswith("<")), str(unit.path))
-        self.here = (self.main, 1, 0, 1, False, [], [], "")
+        self.here = (self.main, 1, 0, 1, False, [], [], "", None, False)
+        self.tok_offsets = sorted(unit._tokens)
+        self.macro_defs = {macro.name: macro for macro in unit.macros}
+        self.macro_bodies = {macro.name: _SPACE.sub(" ", macro.body) for macro in unit.macros}
+        self._invocations = {}
         self.file_nodes = {}
         self.depth = 0
         self.fallbacks = 0      # nodes whose AST dict had no position (they take the previous location)
         self.needs_complete = set()   # incomplete Types used where a complete type is required
+        self.var_dims = {}            # Var -> lengths of its leading array derivations
+        self.list_items = {}          # Init(list) -> its item nodes in order
+        self.implicit_calls = []      # (Call, Use, name, callee ast): resolved at the end of the unit
 
     # -- locations ------------------------------------------------------------
+    @staticmethod
+    def clip(text):
+        text = _SPACE.sub(" ", text).strip()
+        return text if len(text) <= TEXT_LIMIT else text[:TEXT_LIMIT - 1] + "…"
+
+    def invocations(self, file, line):
+        """[(start, end, name)] of macro invocations on an original line (0-based character indices)."""
+        key = (file, line)
+        found = self._invocations.get(key)
+        if found is not None:
+            return found
+        found = []
+        original = self.unit.original(file)
+        code = original.code[line - 1] if original is not None and 1 <= line <= len(original.code) else ""
+        if not code.lstrip().startswith("#"):
+            names = self.unit._macro_names
+            for match in _WORD.finditer(code):
+                name = match[0]
+                if name not in names:
+                    continue
+                end = match.end()
+                definition = self.macro_defs.get(name)
+                if definition is not None and definition.function_like:
+                    j = end
+                    while j < len(code) and code[j] in " \t":
+                        j += 1
+                    if j < len(code) and code[j] == "(":
+                        depth = 0
+                        while j < len(code):
+                            depth += code[j] == "("
+                            depth -= code[j] == ")"
+                            j += 1
+                            if depth == 0:
+                                break
+                        end = j
+                found.append((match.start(), end, name))
+        self._invocations[key] = found
+        return found
+
+    def pick_invocation(self, file, line, text, after=0):
+        """The invocation a node inside an expansion came from: the first one (at or after ``after``)
+        whose macro body contains the node's first token, else the first one."""
+        candidates = [inv for inv in self.invocations(file, line) if inv[0] >= after]
+        first = text.split(" ", 1)[0] if text else ""
+        for inv in candidates:
+            if first and first in self.macro_bodies.get(inv[2], ""):
+                return inv
+        return candidates[0] if candidates else None
+
+    def source_text(self, start, end, file, line, col, system, text):
+        """(src_text, src_text_exact) of the range [start, end): the original spelling before macro expansion.
+
+        Exact when the first and the last token are both found on their original lines of one file.
+        A node inside a macro expansion gets the spelling of that invocation (``MAX(a, b)``), not exact.
+        """
+        if system or file.startswith("<"):
+            return None, False
+        original = self.unit.original(file)
+        if original is None:
+            return None, False
+        code = original.code
+        index = bisect_left(self.tok_offsets, end) - 1
+        if index < 0 or self.tok_offsets[index] < start:
+            return None, False
+        last = self.tok_offsets[index]
+        spelling = self.unit._tokens[last]
+        if last == start:
+            line_e, col_e, same_file = line, col, True
+        else:
+            out = bisect_right(self.starts, last) - 1
+            mapped = self.line_map[out]
+            if mapped is None:
+                return None, False
+            same_file = mapped[0] == file
+            line_e = mapped[1] if same_file else line
+            col_e = self.unit._column(out, last, mapped[0], mapped[1])[0] if same_file else 0
+        if not (1 <= line <= len(code) and 1 <= line_e <= len(code)) or line_e < line:
+            return None, False
+        if col > 0:
+            s_index = col - 1
+        else:
+            inv = self.pick_invocation(file, line, text)
+            if inv is None:
+                return None, False
+            s_index = inv[0]
+        if col_e > 0:
+            e_index = col_e - 1 + len(spelling)
+        elif same_file:
+            after = s_index if line_e == line else 0
+            invs = [inv for inv in self.invocations(file, line_e) if inv[0] >= after]
+            # the invocation the last token came from: the last one whose body has that token
+            holding = [inv for inv in invs if spelling in self.macro_bodies.get(inv[2], "")]
+            e_index = (holding or invs)[-1][1] if invs else len(code[line_e - 1])
+        else:
+            e_index = len(code[line_e - 1])
+        exact = col > 0 and col_e > 0 and same_file
+        if not exact:
+            # a range that starts or ends inside a macro call is widened to the whole call
+            for inv in self.invocations(file, line):
+                if inv[0] < s_index < inv[1]:
+                    s_index = inv[0]
+                    if line_e == line:
+                        e_index = max(e_index, inv[1])
+            if same_file:
+                for inv in self.invocations(file, line_e):
+                    if inv[0] < e_index < inv[1] and (line_e > line or inv[0] >= s_index):
+                        e_index = inv[1]
+        if line_e == line:
+            if e_index <= s_index:
+                return None, False
+            parts = [code[line - 1][s_index:e_index]]
+        else:
+            parts = [code[line - 1][s_index:]]
+            parts += [code[n - 1] for n in range(line + 1, line_e) if not code[n - 1].lstrip().startswith("#")]
+            parts.append(code[line_e - 1][:e_index])
+        return self.clip(" ".join(parts)), exact
+
     def text(self, start, end):
         cut = min(end, start + 4 * TEXT_LIMIT)
         while True:
@@ -145,7 +270,8 @@ class CGraphBuilder:
         end_line = tail[1] if tail is not None and tail[0] == file else line
         col, macros = self.unit._column(first, start, file, line)
         text = self.text(start if text_start is None else min(start, text_start), end)
-        loc = (file, line, col, end_line, system, macros, self.variants(file, line), text)
+        src_text, exact = self.source_text(start, end, file, line, col, system, text)
+        loc = (file, line, col, end_line, system, macros, self.variants(file, line), text, src_text, exact)
         self.here = loc
         return loc
 
@@ -194,9 +320,10 @@ class CGraphBuilder:
             if loc is None:
                 self.fallbacks += 1
                 loc = self.here
-        file, line, col, end_line, system, macros, variants, text = loc
+        file, line, col, end_line, system, macros, variants, text, src_text, exact = loc
         data = {"kind": kind, "file": file, "line": line, "col": col, "end_line": end_line, "text": text,
-                "variants": variants, "from_macro": macros, "in_system_header": system}
+                "variants": variants, "from_macro": macros, "in_system_header": system, "src_text": src_text,
+                "src_text_exact": exact}
         data.update(attrs)
         self.nodes.append(data)
         self.idspec.append(idspec)
@@ -349,7 +476,7 @@ class CGraphBuilder:
 
     def specs(self, specs, standalone=False):
         """Storage, qualifiers, function specifiers, base ctype and the Type nodes defined here."""
-        storage, quals, funcspecs, created = [], [], [], []
+        storage, quals, funcspecs, created, aligns = [], [], [], [], []
         base = None
         for spec in specs:
             if isinstance(spec, str):
@@ -374,6 +501,8 @@ class CGraphBuilder:
                 base = self.type_name(spec["target"])
             elif kind == "GNUTypeof":
                 base = ((self.raw(spec) or "typeof", M.REASON_TYPEOF, spec), ())
+            elif kind == "AlignmentSpecifier":
+                aligns.append(spec["operand"])
         words = self.spec_words(specs)
         if base is None:
             plain = " ".join(w for w in words.split() if w not in _QUALS)
@@ -383,7 +512,7 @@ class CGraphBuilder:
                 words = (words + " int").strip()
             base = (plain, ())
         return {"storage": storage, "quals": quals, "funcspecs": funcspecs, "base": base, "words": words,
-                "created": created}
+                "created": created, "align": aligns}
 
     def type_name(self, type_name):
         info = self.specs(type_name["specifiers"])
@@ -467,7 +596,7 @@ class CGraphBuilder:
     def relocate(self, node, loc):
         data = self.nodes[node]
         (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"], data["from_macro"],
-         data["variants"], data["text"]) = loc
+         data["variants"], data["text"], data["src_text"], data["src_text_exact"]) = loc
         spec = self.idspec[node]
         if spec[0] == "s":
             self.idspec[node] = ("s", loc[0], spec[2])
@@ -515,9 +644,11 @@ class CGraphBuilder:
                 saved = self.owner
                 if self.fn is None:
                     self.owner = (self.nodes[var]["file"], f"{label}.{name}")
+                self.var_dims[var] = self.array_dims(chain)
                 self.bounds(var, chain)
                 if width is not None:
                     self.ast(var, self.expr(width), "width", 90)
+                self.alignments(var, info["align"])
                 self.owner = saved
         for member in spec["members"]:
             if member["type"] == "StaticAssertion":
@@ -577,6 +708,13 @@ class CGraphBuilder:
             if inner is None:
                 return None
             return {"-": -inner, "+": inner, "~": ~inner, "!": int(not inner)}[node["operator"]]
+        if kind == "ConditionalExpression":
+            test = self.constant(node["test"])
+            if test is None:
+                return None
+            if node["consequent"] is None:          # GNU `a ?: b`
+                return test if test else self.constant(node["alternate"])
+            return self.constant(node["consequent"] if test else node["alternate"])
         if kind == "BinaryExpression":
             left, right = self.constant(node["left"]), self.constant(node["right"])
             if left is None or right is None:
@@ -681,11 +819,15 @@ class CGraphBuilder:
             if node is not None and self.nodes[node]["kind"] == M.VAR and self.nodes[node]["role"] == "global":
                 data = self.nodes[node]
                 definition = init is not None or "extern" not in info["storage"]
+                if init is not None and data.get("tentative"):
+                    data["is_definition"] = False     # the initialized definition replaces the tentative one
+                if init is not None:
+                    data["tentative"] = False
                 if definition and not data["is_definition"]:
                     loc = self.declarator_loc(item, item["declarator"])
                     if loc is not None:
                         (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"],
-                         data["from_macro"], data["variants"], data["text"]) = loc
+                         data["from_macro"], data["variants"], data["text"], data["src_text"], data["src_text_exact"]) = loc
                     data["is_definition"] = True
                     data["type"] = attrs["type"]
                     data["array_dims"] = attrs["array_dims"]
@@ -693,17 +835,20 @@ class CGraphBuilder:
             else:
                 node = self.add(M.VAR, None, ("e",), loc=self.where(self.declarator_loc(item, item["declarator"])),
                                 role="global", scope="file",
-                                is_definition=init is not None or "extern" not in info["storage"], **attrs)
+                                is_definition=init is not None or "extern" not in info["storage"],
+                                tentative=init is None and "extern" not in info["storage"], **attrs)
                 self.ctype[node] = ct
                 self.type_edge(node, ct)
                 self.unresolved_type_edge(node, ct)
                 self.linkage[name] = node
             self.scopes[-1][name] = node
-            if init is not None or any(d["type"] == "ArrayDeclarator" and d.get("size") is not None for d in chain):
+            self.var_dims[node] = self.array_dims(chain)
+            if init is not None or info["align"] or \
+                    any(d["type"] == "ArrayDeclarator" and d.get("size") is not None for d in chain):
                 saved = self.owner
                 if self.fn is None:
                     self.owner = (self.nodes[node]["file"], name)
-                self.var_children(node, chain, init, ct)
+                self.var_children(node, chain, init, ct, info["align"])
                 self.owner = saved
             return node
         node = self.add(M.VAR, None, self.num(), loc=self.where(self.declarator_loc(item, item["declarator"])),
@@ -715,15 +860,40 @@ class CGraphBuilder:
         self.scopes[-1][name] = node   # in scope from its own initializer on
         if init is not None:
             self.fn.var_init.add(node)
+        self.var_dims[node] = self.array_dims(chain)
         self.push_ctx()
-        self.var_children(node, chain, init, ct)
+        self.var_children(node, chain, init, ct, info["align"])
         self.pop_ctx(node)
         return node
 
-    def var_children(self, node, chain, init, ct):
+    def var_children(self, node, chain, init, ct, aligns=()):
         index = self.bounds(node, chain)
         if init is not None:
-            self.ast(node, self.initializer(init, ct, [node]), "init", index)
+            self.ast(node, self.initializer(init, ct, [node], self.var_dims.get(node)), "init", index)
+        self.alignments(node, aligns)
+
+    def alignments(self, node, aligns):
+        """``_Alignas(expr)`` → ``ast(align)``; ``_Alignas(type)`` → its array bounds (``size``)."""
+        for operand in aligns:
+            if operand.get("type") == "TypeName":
+                _, chain = self.chain(operand["declarator"])
+                self.bounds(node, chain, start=980)
+            else:
+                self.ast(node, self.expr(operand), "align", 990)
+
+    def array_dims(self, chain):
+        """Lengths of the leading array derivations: int, "?" (not a constant) or None (``[]``)."""
+        dims = []
+        for d in chain:
+            if d["type"] != "ArrayDeclarator":
+                break
+            size = d.get("size")
+            if size is None:
+                dims.append(None)
+            else:
+                value = self.constant(size)
+                dims.append(value if isinstance(value, int) else "?")
+        return dims
 
     def bounds(self, node, chain, innermost_first=False, start=0):
         """Array bound expressions of a declarator → ``ast(size)`` children.
@@ -923,7 +1093,7 @@ class CGraphBuilder:
     def e_UnaryExpression(self, e, access, partial):
         op = e["operator"]
         operand = e["operand"]
-        if op in ("sizeof", "_Alignof"):
+        if op in ("sizeof", "_Alignof", "__alignof__"):
             node = self.ope(e, "Sizeof" if op == "sizeof" else "Alignof", op, True)
             if operand["type"] == "TypeName":
                 self.type_name_of(node, operand)
@@ -1041,11 +1211,12 @@ class CGraphBuilder:
                     data["resolved"] = M.BUILTIN
                     self.edge(node, target, M.CALL_LAYER, certainty=M.CERTAIN)
                 else:
-                    # C89 implicit declaration `int name()`: Clang makes an implicit FunctionDecl
-                    target = self.unresolved_named(M.WHAT_CALLEE, name, callee, M.REASON_IMPLICIT)
+                    # C89 implicit declaration `int name()`: Clang makes an implicit FunctionDecl.
+                    # Whether a declaration comes later in the unit is known only at its end.
                     data["resolved"] = M.IMPLICIT
                     data["reason"] = M.REASON_IMPLICIT
-                    self.edge(node, target, M.CALL_LAYER, certainty=M.UNRESOLVED_CALL)
+                    self.implicit_calls.append((node, use, name, callee))
+                    target = None
             elif self.nodes[target]["kind"] == M.FUNC:
                 if self.nodes[target].get("builtin"):
                     data["resolved"] = M.BUILTIN
@@ -1061,7 +1232,8 @@ class CGraphBuilder:
                     if self.fn is not None and target in self.fn.locals and self.ctx:
                         self.ctx[-1][0].append((use, target))
                 self.fptr_calls.append((node, self.flow.get(use, set()), self.owner, use))
-            self.edge(use, target, M.REF, access="call")
+            if target is not None:
+                self.edge(use, target, M.REF, access="call")
             callee_node = use
         else:
             callee_node = self.expr(callee)
@@ -1094,7 +1266,8 @@ class CGraphBuilder:
     def e_CompoundLiteral(self, e, access, partial):
         node = self.ope(e, "CompoundLiteral", f"({self.type_text(e['target'])})")
         ct = self.type_name_of(node, e["target"], record=False)
-        self.ast(node, self.init_list(e, e["elements"], ct, []), "init", 0)
+        dims = self.array_dims(self.chain(e["target"]["declarator"])[1])
+        self.ast(node, self.init_list(e, e["elements"], ct, [], dims), "init", 0)
         self.ctype[node] = ct
         return node
 
@@ -1154,9 +1327,30 @@ class CGraphBuilder:
         return node
 
     # -- initializers ---------------------------------------------------------
-    def initializer(self, init, ct, slots):
+    def capacity(self, ct, dims):
+        """Number of scalars an object of this type takes in a brace-elided initializer, or None."""
+        resolved = self.resolve(ct)
+        if resolved is None:
+            return None
+        if resolved[1][:1] == (ARR,):
+            if not dims or not isinstance(dims[0], int):
+                return None
+            inner = self.capacity((resolved[0], resolved[1][1:]), dims[1:])
+            return None if inner is None else dims[0] * inner
+        struct = self.struct_of(resolved)
+        if struct is None:
+            return 1
+        fields = self.fields.get(struct, ())
+        if not fields:
+            return None
+        sizes = [self.capacity(self.ctype.get(var), self.var_dims.get(var, [])) for _, var in fields]
+        if any(size is None for size in sizes):
+            return None
+        return sizes[0] if self.nodes[struct]["category"] == "union" else sum(sizes)
+
+    def initializer(self, init, ct, slots, dims=None):
         if init["type"] == "InitializerList":
-            return self.init_list(init, init["elements"], ct, slots)
+            return self.init_list(init, init["elements"], ct, slots, dims)
         node = self.expr(init)
         values = self.flow.get(node)
         if values:
@@ -1164,8 +1358,9 @@ class CGraphBuilder:
                 self.assigns.append((slot, values))
         return node
 
-    def init_list(self, src, elements, ct, slots):
+    def init_list(self, src, elements, ct, slots, dims=None):
         node = self.add(M.INIT, src, self.num(), type="list", name="")
+        dims = list(dims or [])
         resolved = self.resolve(ct)
         struct = self.struct_of(resolved)
         element = (resolved[0], resolved[1][1:]) if resolved is not None and resolved[1][:1] == (ARR,) else None
@@ -1182,19 +1377,80 @@ class CGraphBuilder:
                 paths.append([top] if top is not None else None)
                 top = top + 1 if top is not None else None
                 if element is not None:
-                    child = self.initializer(item, element, slots)
+                    child = self.initializer(item, element, slots, dims[1:])
                 elif struct is not None:
                     field = fields[cursor][1] if cursor < len(fields) else None
                     child = self.initializer(item, self.ctype.get(field) if field is not None else None,
-                                             [field] if field is not None else [])
+                                             [field] if field is not None else [],
+                                             self.var_dims.get(field) if field is not None else None)
                     cursor += 1
                 else:
                     child = self.initializer(item, resolved, slots)
             self.ast(node, child, "item", index)
-        if any(e["type"] == "DesignatedInitializer" for e in elements) and _reordered(paths):
+            self.list_items.setdefault(node, []).append(child)
+        ranged = any(d.get("last") is not None for e in elements if e["type"] == "DesignatedInitializer"
+                     for d in e["designators"])
+        if any(e["type"] == "DesignatedInitializer" for e in elements) and (ranged or _reordered(paths)):
+            # (a GNU range `[a ... b] = x` is copied once per element in the semantic list)
             # The semantic initializer list (what Clang dumps) orders, merges or drops these items.
             self.nodes[node]["reordered"] = True
+        self.mark_excess(node, elements, resolved, dims, paths)
         return node
+
+    def mark_excess(self, node, elements, resolved, dims, paths):
+        """Items beyond the object (``int a[2] = {f(), g(), h()}``) get ``excess=True``: Clang drops them
+        from the semantic list.  If the length cannot be solved, the list gets ``length_unknown=True``."""
+        if resolved is None or len(elements) < 2:
+            return
+        is_array = resolved[1][:1] == (ARR,)
+        struct = self.struct_of(resolved)
+        if is_array:
+            length = dims[0] if dims else "?"
+            if length is None:
+                return                              # `T a[] = {…}`: the list sets the length
+            element = (resolved[0], resolved[1][1:])
+            unit = self.capacity(element, dims[1:])
+            slots = [unit] * length if isinstance(length, int) and unit is not None else None
+        elif struct is not None:
+            fields = self.fields.get(struct, ())
+            sizes = [self.capacity(self.ctype.get(var), self.var_dims.get(var, [])) for _, var in fields]
+            slots = None if any(size is None for size in sizes) else sizes
+            if slots is not None and self.nodes[struct]["category"] == "union":
+                slots = slots[:1]
+        else:
+            return
+        if slots is None:
+            self.nodes[node]["length_unknown"] = True
+            return
+        starts = [sum(slots[:i]) for i in range(len(slots))]
+        total = sum(slots)
+        used = 0
+        items = self.list_items[node]
+        for position, (item, element, path) in enumerate(zip(items, elements, paths)):
+            braced = element["type"] in ("InitializerList", "DesignatedInitializer") or \
+                element["type"] == "StringLiteral"
+            if element["type"] == "DesignatedInitializer":
+                follows = any(e["type"] != "DesignatedInitializer" for e in elements[position + 1:])
+                if path is None or path[0] is None or (len(path) > 1 and follows):
+                    # unknown position, or a nested designator followed by items that continue inside it
+                    self.nodes[node]["length_unknown"] = True
+                    return
+                if path[0] >= len(slots):
+                    self.nodes[item]["excess"] = True
+                    continue
+                used = starts[path[0]] + slots[path[0]]
+                continue
+            if braced:
+                index = next((i for i, start in enumerate(starts) if start >= used), None)
+                if index is None:
+                    self.nodes[item]["excess"] = True
+                    continue
+                used = starts[index] + slots[index]
+            else:
+                if used >= total:
+                    self.nodes[item]["excess"] = True
+                    continue
+                used += 1
 
     def designated(self, item, ct, slots, fields, cursor):
         first = None
@@ -1373,7 +1629,7 @@ class CGraphBuilder:
         data = self.nodes[node]
         loc = self.placed(definition)
         (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"], data["from_macro"],
-         data["variants"], data["text"]) = loc
+         data["variants"], data["text"], data["src_text"], data["src_text_exact"]) = loc
         data["is_definition"] = True
         if "static" in info["storage"]:
             data["storage"] = "static"
@@ -1391,8 +1647,8 @@ class CGraphBuilder:
         self.fn = fn
         self.owner = (loc[0], name)
         self.depth = 0
-        entry_loc = (loc[0], loc[1], loc[2], loc[1], loc[4], loc[5], loc[6], "entry")
-        exit_loc = (loc[0], loc[3], 0, loc[3], loc[4], [], self.variants(loc[0], loc[3]), "exit")
+        entry_loc = (loc[0], loc[1], loc[2], loc[1], loc[4], loc[5], loc[6], "entry", None, False)
+        exit_loc = (loc[0], loc[3], 0, loc[3], loc[4], [], self.variants(loc[0], loc[3]), "exit", None, False)
         fn.entry = self.add(M.ENTRY, None, ("s", loc[0], f"{name}#entry"), loc=entry_loc)
         fn.exit = self.add(M.EXIT, None, ("s", loc[0], f"{name}#exit"), loc=exit_loc)
         function = chain[0]
@@ -1461,10 +1717,9 @@ class CGraphBuilder:
     # -- translation unit -----------------------------------------------------
     def build(self):
         unit = self.unit
-        system_files = {entry[0] for entry in self.line_map if entry is not None and entry[2]}
-        system_files |= {key for key, info in unit.files.items() if getattr(info, "system", False)}
+        system_files = {key for key, info in unit.files.items() if getattr(info, "system", False)}
         for key, info in unit.files.items():
-            loc = (key, 1, 1, 1, key in system_files, [], [], key)
+            loc = (key, 1, 1, 1, key in system_files, [], [], key, None, False)
             self.file_nodes[key] = self.add(M.FILE, None, ("f", key), loc=loc, path=info.path,
                                             inactive_regions=info.inactive_regions)
         if self.main not in self.file_nodes:
@@ -1485,8 +1740,12 @@ class CGraphBuilder:
             body = f"#define {macro.name}" + (f"({', '.join(macro.params)})" if macro.params is not None else "") + \
                 (f" {macro.body}" if macro.body else "")
             text = body if len(body) <= TEXT_LIMIT else body[:TEXT_LIMIT - 1] + "…"
+            original = self.unit.original(macro.file)
+            line_text = original.code[macro.line - 1] if original is not None and \
+                1 <= macro.line <= len(original.code) else None
             loc = (macro.file, macro.line, self.macro_col(macro), macro.line, False, [],
-                   self.variants(macro.file, macro.line), text)
+                   self.variants(macro.file, macro.line), text,
+                   self.clip(line_text) if line_text is not None else None, line_text is not None)
             node = self.add(M.MACRO, None, ("s", macro.file, f"#define {macro.name}"), loc=loc, name=macro.name,
                             params=macro.params, body=macro.body, function_like=macro.function_like)
             self.ast(self.file_nodes[macro.file], node, "decl", macro_index[macro.file])
@@ -1517,6 +1776,16 @@ class CGraphBuilder:
         return found.start(1) + 1 if found else 0
 
     def finish(self):
+        for call, use, name, callee in self.implicit_calls:
+            target = self.linkage.get(name)
+            if target is not None and self.nodes[target]["kind"] == M.FUNC:
+                # declared or defined later in the unit (or in a block): that function is the callee
+                self.nodes[call]["declared_later"] = True
+                self.edge(call, target, M.CALL_LAYER, certainty=M.CERTAIN)
+            else:
+                target = self.unresolved_named(M.WHAT_CALLEE, name, callee, M.REASON_IMPLICIT)
+                self.edge(call, target, M.CALL_LAYER, certainty=M.UNRESOLVED_CALL)
+            self.edge(use, target, M.REF, access="call")
         for call, target in self.direct_calls:
             self.nodes[call]["resolved"] = M.DIRECT if self.nodes[target]["is_definition"] else M.EXTERNAL
         for func, index, values in self.arg_binds:
@@ -1558,7 +1827,7 @@ class CGraphBuilder:
             self.nodes[call]["reason"] = reason
             data = self.nodes[callee]   # the Unresolved stands where the callee expression is
             loc = (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"],
-                   data["from_macro"], data["variants"], data["text"])
+                   data["from_macro"], data["variants"], data["text"], data["src_text"], data["src_text_exact"])
             data = self.nodes[call]
             target = self.add(M.UNRESOLVED, None, ("n",) + owner if owner else ("s", self.main, "?callee"),
                               loc=loc, name=data["callee_name"], what=M.WHAT_CALLEE, reason=reason)
@@ -1583,7 +1852,7 @@ class CGraphBuilder:
             needed = node in objects or node in self.needs_complete
             reason = M.REASON_INCOMPLETE_USED if needed else M.REASON_INCOMPLETE
             loc = (data["file"], data["line"], data["col"], data["end_line"], data["in_system_header"],
-                   data["from_macro"], data["variants"], data["text"])
+                   data["from_macro"], data["variants"], data["text"], data["src_text"], data["src_text_exact"])
             label = f"{data['category']} {data['name']}" if data["name"] else self.type_label(node)
             target = self.add(M.UNRESOLVED, None, ("s", self.main, f"?type:{label}") if self.idspec[node][0] != "n"
                               else self.idspec[node], loc=loc, name=label, what=M.WHAT_TYPE, reason=reason)
@@ -1621,6 +1890,7 @@ class CGraphBuilder:
         unit = self.unit
         g.graph.update({
             "language": "c",
+            "schema": M.GRAPH_SCHEMA_VERSION,
             "preprocessor": unit.preprocessor,
             "main_file": self.main,
             "tu": path(self.main),
@@ -1880,7 +2150,11 @@ class _Flow:
 
 
 def _reordered(paths):
-    """True unless every item initializes a later, non-overlapping subobject than the one before."""
+    """True unless every item initializes a later, non-overlapping subobject than the one before.
+
+    A list of one item cannot be reordered, whatever its designator."""
+    if len(paths) <= 1:
+        return False
     for before, after in zip(paths, paths[1:]):
         if before is None or after is None:
             return True

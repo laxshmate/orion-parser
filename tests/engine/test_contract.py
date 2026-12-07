@@ -33,9 +33,9 @@ pytestmark = pytest.mark.skipif(_ready() is not None, reason=str(_ready()))
 
 
 @pytest.fixture(scope="module")
-def server():
+def server(tmp_path_factory):
     s = Server()
-    info = s.dispatch("initialize", {"rootPath": str(ROOT)})
+    info = s.dispatch("initialize", {"rootPath": str(ROOT), "cacheDir": str(tmp_path_factory.mktemp("cache"))})
     s.info = info
     return s
 
@@ -88,7 +88,7 @@ def test_same_steps_as_triview_engine_test(server):
 def test_calltree_structgraph_supported_and_others_not(server):
     tree = server.dispatch("graph/build", {"kind": "calltree", "file": SAMPLE, "symbol": "adc_poll"})
     assert not tree.get("unsupported") and {n["label"] for n in tree["nodes"]} == {
-        "adc_poll", "read_adc", "set_flag", "clear_flag", "sensor_task"}
+        "adc_poll()", "read_adc()", "set_flag()", "clear_flag()", "sensor_task()"}   # Tri-View: name()
     struct = server.dispatch("graph/build", {"kind": "structgraph", "file": SAMPLE, "symbol": "sensor"})
     assert not struct.get("unsupported") and "struct sensor" in {n["label"] for n in struct["nodes"]}
     for kind in ("macrograph", "typegraph", "filegraph", "dossier", "difflens", "testitems"):
@@ -117,7 +117,7 @@ def test_resolve_symbol_kinds(server):
 def test_cache_invalidate_and_analyze_progress(server):
     server.dispatch("document/symbols", {"file": SAMPLE})
     assert ("samples/adc.c", ()) in server._graphs
-    assert server.dispatch("workspace/invalidate", {"file": SAMPLE}) == {"ok": True}
+    assert server.dispatch("workspace/invalidate", {"file": SAMPLE})["ok"] is True
     assert not [k for k in server._graphs if k[0] == "samples/adc.c"]
     server.notifications.clear()
     assert server.dispatch("workspace/analyze", {"files": [SAMPLE]}) == {"analyzed": 1, "failed": []}
@@ -141,7 +141,7 @@ def _read_frames(data):
     return frames
 
 
-def test_stdio_round_trip():
+def test_stdio_round_trip(tmp_path):
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootPath": str(ROOT)}},
         {"jsonrpc": "2.0", "id": 2, "method": "graph/build",
@@ -152,7 +152,8 @@ def test_stdio_round_trip():
         {"jsonrpc": "2.0", "id": 4, "method": "shutdown"},
     ]
     src = str(Path(__file__).resolve().parents[2] / "src")
-    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", ""),
+           "ORION_CACHE_DIR": str(tmp_path / "cache")}
     result = subprocess.run([sys.executable, "-m", "orionparser.engine"], input=b"".join(map(_frame, requests)),
                             capture_output=True, timeout=120, env=env)
     assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
@@ -192,7 +193,7 @@ def test_error_codes(server, tmp_path):
     assert (error.code, error.data) == (-32001, {"file": "samples/none.c", "kind": "not-found"})
 
     other = Server()
-    other.dispatch("initialize", {"rootPath": str(tmp_path)})
+    other.dispatch("initialize", {"rootPath": str(tmp_path), "cacheDir": str(tmp_path / "cache")})
     (tmp_path / "bad.c").write_text("int ok;\nint f( {\n", encoding="utf-8")
     error = rpc_error(other, "graph/build", {"kind": "flowchart", "file": "bad.c", "symbol": "f"})
     assert (error.code, error.data) == (-32001, {"file": "bad.c", "kind": "syntax"})
@@ -230,13 +231,77 @@ def test_calltree_callers_from_analyzed_files(tmp_path):
     (tmp_path / "a.c").write_text("void g(void);\nvoid f(void) { g(); }\n", encoding="utf-8")
     (tmp_path / "b.c").write_text("void g(void) { }\nvoid local(void) { g(); }\n", encoding="utf-8")
     s = Server()
-    s.dispatch("initialize", {"rootPath": str(tmp_path)})
+    s.dispatch("initialize", {"rootPath": str(tmp_path), "cacheDir": str(tmp_path / "cache")})
     alone = s.dispatch("graph/build", {"kind": "calltree", "file": "b.c", "symbol": "g"})
-    assert {n["label"] for n in alone["nodes"]} == {"g", "local"}
+    assert {n["label"] for n in alone["nodes"]} == {"g()", "local()"}
     assert any("解析済みの 1 ファイルの範囲" in w["message"] for w in alone["warnings"])
     assert s.dispatch("workspace/analyze", {"files": ["a.c", "b.c"]}) == {"analyzed": 2, "failed": []}
     both = s.dispatch("graph/build", {"kind": "calltree", "file": "b.c", "symbol": "g"})
-    assert {n["label"] for n in both["nodes"]} == {"g", "local", "f"}
-    f = next(n for n in both["nodes"] if n["label"] == "f")
-    assert f["location"] == {"file": "a.c", "line": 2} and f["metrics"]["level"] == -1
+    assert {n["label"] for n in both["nodes"]} == {"g()", "local()", "f()"}
+    f = next(n for n in both["nodes"] if n["label"] == "f()")
+    assert f["location"] == {"file": "a.c", "line": 2} and f["metrics"]["level"] == 0
     assert any("解析済みの 2 ファイルの範囲" in w["message"] and "a.c" in w["message"] for w in both["warnings"])
+
+
+# -- two configurations in one figure, labels, cache layers ----------------------------------------
+def test_graph_build_compare_two_configurations(server):
+    graph = server.dispatch("graph/build", {"kind": "flowchart", "file": SAMPLE, "symbol": "adc_poll",
+                                            "compare": {"variants": {"FEATURE_A": True}}})
+    marks = {(n["change"], n["label"], n["location"]["line"]) for n in graph["nodes"] if n["change"] != "same"}
+    assert marks == {("added", "adc = filter(adc)", 61), ("changed", "#if FEATURE_A", 61)}
+    assert graph["compare"] == {"base": "既定の構成", "target": "FEATURE_A=1"}
+    assert graph["title"] == "フローチャート: adc_poll (差分: 既定の構成 → FEATURE_A=1)"
+    assert graph["diff"]["added"] >= 1 and graph["diff"]["removed"] == 0
+    assert any(w["message"] == "比較の構成: FEATURE_A=1" for w in graph["warnings"])
+    # the reverse direction removes the node
+    back = server.dispatch("graph/build", {"kind": "flowchart", "file": SAMPLE, "symbol": "adc_poll",
+                                           "variants": {"FEATURE_A": True}, "compare": {"variants": {}}})
+    assert {(n["change"], n["label"]) for n in back["nodes"] if n["change"] == "removed"} == {
+        ("removed", "adc = filter(adc)")}
+    error = rpc_error(server, "graph/build", {"kind": "flowchart", "file": SAMPLE, "compare": {"variants": [1]}})
+    assert error.code == -32602
+
+
+def test_graph_build_labels_source_and_expanded(server):
+    graph = server.dispatch("graph/build", {"kind": "flowchart", "file": SAMPLE, "symbol": "adc_poll"})
+    decision = next(n for n in graph["nodes"] if n["type"] == "decision")
+    assert (decision["label"], decision["expanded"], decision["labelSource"]) == ("adc > TH", "adc > 512", "source")
+    old = server.dispatch("graph/build", {"kind": "flowchart", "file": SAMPLE, "symbol": "adc_poll",
+                                          "labels": "expanded"})
+    assert next(n for n in old["nodes"] if n["type"] == "decision")["label"] == "adc > 512"
+
+
+def test_cache_layers_in_stats(tmp_path):
+    import shutil
+    (tmp_path / "w").mkdir()
+    shutil.copy(ROOT / SAMPLE, tmp_path / "w" / "adc.c")
+    cache = tmp_path / "cache"
+    first = Server()
+    info = first.dispatch("initialize", {"rootPath": str(tmp_path / "w"), "cacheDir": str(cache)})
+    assert info["stats"]["cache"]["memory"] is True and info["stats"]["cache"]["dir"] == str(cache)
+    request = {"kind": "flowchart", "file": "adc.c", "symbol": "adc_poll"}
+    assert first.dispatch("graph/build", request)["stats"]["cache"] == "miss"
+    assert first.dispatch("graph/build", request)["stats"]["cache"] == "memory"
+    if not info["stats"]["cache"]["disk"]:
+        pytest.skip("orionparser.graph.cache is not installed: the disk layer is not there")
+    second = Server()                      # a new process: memory is empty, the disk cache answers
+    second.dispatch("initialize", {"rootPath": str(tmp_path / "w"), "cacheDir": str(cache)})
+    stats = second.dispatch("graph/build", request)["stats"]
+    assert stats["cache"] == "disk" and stats["graphs"][0]["file"] == "adc.c"
+    # invalidate drops both layers
+    assert second.dispatch("workspace/invalidate", {"file": "adc.c"}) == {"ok": True, "disk": 1}
+    assert second.dispatch("graph/build", request)["stats"]["cache"] == "miss"
+
+
+def test_symbol_details_is_unsupported_so_triview_uses_its_own(server):
+    assert server.dispatch("symbol/details", {"file": SAMPLE, "symbol": "latch", "kind": "variable"}) == {
+        "unsupported": True}
+
+
+def test_calltree_box_fields_for_triview(server):
+    tree = server.dispatch("graph/build", {"kind": "calltree", "file": SAMPLE, "symbol": "adc_poll"})
+    box = {n["label"]: n for n in tree["nodes"]}
+    assert box["adc_poll()"]["metrics"]["center"] == 1 and box["adc_poll()"]["metrics"]["level"] == 1
+    assert box["read_adc()"]["metrics"]["level"] == 2 and box["sensor_task()"]["metrics"]["level"] == 0
+    assert box["read_adc()"]["wamei"] == "" and box["read_adc()"]["signature"] == "adc_t read_adc(void)"
+    assert box["read_adc()"]["drillTo"] == {"kind": "calltree", "file": SAMPLE, "symbol": "read_adc", "line": 29}

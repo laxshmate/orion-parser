@@ -7,6 +7,8 @@ _ALIASES = {
     "__inline": ("FUNCTION_SPEC", "inline"), "__inline__": ("FUNCTION_SPEC", "inline"),
     "__auto_type": ("TYPE", "__auto_type"), "__typeof__": ("GNU_TYPEOF", "__typeof__"),
     "_Float128": ("TYPE", "_Float128"),
+    # GNU __alignof__ takes an expression or a type name, like sizeof: parsed by the sizeof rules
+    "__alignof__": ("SIZEOF", "__alignof__"), "__alignof": ("SIZEOF", "__alignof__"),
     "__signed__": ("TYPE", "signed"), "__builtin_va_list": ("TYPE", "__builtin_va_list"),
 }
 _GROUPED = {"__attribute", "__attribute__", "__asm", "__asm__"}

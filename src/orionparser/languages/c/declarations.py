@@ -37,14 +37,38 @@ class DeclarationRules:
 
     def p_gnu_implicit_head(self, p):
         "implicit_head : declarator"
-        # C89 implicit int at file scope: `main() { … }`, `f(a) int a; { … }` (GNU mode only).
-        self.require_gnu(p.lexpos(1), "implicit int")
+        # C89 implicit int at file scope: `main() { … }`, `f(a) int a; { … }`, `x, *y = 0;` (GNU mode only;
+        # the strict parse stops at the first token already, in tokens_for_parse).
+        self.require_gnu(self.lookahead_offset, "implicit int")
         self.declare(p.stack, p[1], False)
         p[0] = {"type": "Declaration", "specifiers": [],
                 "declarators": [{"type": "InitDeclarator", "declarator": p[1], "initializer": None}]}
 
+    def p_gnu_implicit_declaration(self, p):
+        """external : implicit_declared ';'
+           implicit_declared : implicit_head
+                             | implicit_head '=' initializer
+                             | implicit_declared ',' declarator
+                             | implicit_declared ',' declarator '=' initializer"""
+        if p.slice[0].type == "external":
+            p[0] = p[1]
+            return
+        if p.slice[1].type == "implicit_head":
+            p[0] = p[1]
+            if len(p) == 4:
+                p[0]["declarators"][-1]["initializer"] = p[3]
+            return
+        self.declare(p.stack, p[3], False)
+        p[1]["declarators"].append({"type": "InitDeclarator", "declarator": p[3],
+                                    "initializer": p[5] if len(p) == 6 else None})
+        p[0] = p[1]
+
     def p_gnu_implicit_old_head(self, p):
         "implicit_old_head : implicit_head"
+        constructor = self.definition_declarator(p[1], self.lookahead_offset)
+        if not constructor["parameters"] or constructor["parameters"][0]["type"] != "Identifier":
+            raise self.error(self.lookahead_offset, "expected ';', '=' or a function body after an implicit-int "
+                                                    "declarator (parameter declarations need an identifier list)")
         self.p_old_head(p)
 
     def p_old_head(self, p):
@@ -115,7 +139,8 @@ class DeclarationRules:
         "specifiers : modifiers"
         # C89 implicit int after a storage class or qualifier: `static x;`, `const y = 1;` (GNU mode only).
         p.set_lexpos(0, p.lexpos(1))
-        self.require_gnu(p.lexpos(1), "implicit int")
+        if not getattr(self, "gnu_extensions", False):
+            self.unexpected(self.lookahead_offset)   # where the strict parse always stopped
         if len(self.storage_classes(p[1])) > 1:
             raise self.error(p.lexpos(1), "incompatible storage-class specifiers")
         p[0] = p[1]
@@ -421,7 +446,8 @@ class DeclarationRules:
         if p.slice[1].type != "specifiers":
             p[0] = p[1]
             return
-        if not self.declares_tag_or_enumerators(p[1]):
+        if not self.declares_tag_or_enumerators(p[1]) and not getattr(self, "gnu_extensions", False):
+            # GNU mode: `static T;` (T a typedef) declares nothing; GCC and Clang only warn
             raise self.error(p.lexpos(2), "declaration requires a declarator, tag or enumerators")
         p[0] = {"type": "Declaration", "specifiers": p[1], "declarators": []}
 

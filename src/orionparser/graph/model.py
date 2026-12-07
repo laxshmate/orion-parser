@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import re
 
+# Version of the graph's shape (node kinds, attributes, edges).  Raise it whenever the builder
+# changes what it produces: cached graphs of another version are rebuilt (graph/cache.py).
+GRAPH_SCHEMA_VERSION = 3
+
 # -- node kinds (§5) ------------------------------------------------------------
 FILE = "File"
 FUNC = "Func"
@@ -32,7 +36,8 @@ NODE_KINDS = (FILE, FUNC, VAR, TYPE, MACRO, BLOCK, SEL, LOOP, JUMP, LABEL, OPE, 
               UNRESOLVED, ENTRY, EXIT)
 
 # Attributes every node carries (§5).
-COMMON_ATTRS = ("kind", "file", "line", "col", "end_line", "text", "variants", "from_macro", "in_system_header")
+COMMON_ATTRS = ("kind", "file", "line", "col", "end_line", "text", "variants", "from_macro", "in_system_header",
+                "src_text", "src_text_exact")
 
 # -- edge layers (§6) -----------------------------------------------------------
 AST = "ast"

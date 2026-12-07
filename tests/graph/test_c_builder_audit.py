@@ -17,7 +17,7 @@ from orionparser.languages.c.source_map import analyze_c_unit
 from test_c_builder import child, find, graph_of, one, out, ref, var
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "conformance"))
-from check_c_graph import HIDDEN_BOUND, REORDERED, compare, facts_from_graph  # noqa: E402
+from check_c_graph import EXCESS, HIDDEN_BOUND, REORDERED, compare, facts_from_graph  # noqa: E402
 
 
 def at(g, node):
@@ -270,11 +270,130 @@ def test_implicit_int_and_implicit_function_declaration(tmp_path):
     calls = {g.nodes[c]["callee_name"]: c for c in find(g, M.CALL)}
     assert {n: g.nodes[c]["resolved"] for n, c in calls.items()} == {
         "twice": "direct", "later": "implicit", "getch": "implicit"}
-    for name in ("later", "getch"):
-        (target, edge), = out(g, calls[name], M.CALL_LAYER)
-        assert (g.nodes[target]["kind"], g.nodes[target]["reason"], edge["certainty"]) == (
-            M.UNRESOLVED, M.REASON_IMPLICIT, "unresolved")
+    # `later` is defined further down: the implicit call reaches that Func; getch has no declaration at all
+    assert out(g, calls["later"], M.CALL_LAYER) == [(one(g, M.FUNC, name="later"),
+                                                     {"layer": "call", "certainty": "direct"})]
+    assert g.nodes[calls["later"]]["declared_later"] is True
+    (target, edge), = out(g, calls["getch"], M.CALL_LAYER)
+    assert (g.nodes[target]["kind"], g.nodes[target]["reason"], edge["certainty"]) == (
+        M.UNRESOLVED, M.REASON_IMPLICIT, "unresolved")
     # §6.1: an identifier callee not bound to an object is a direct call, implicit ones included
     facts = {f["name"]: f["calls"] for f in facts_from_graph(g, "main.c")}
     assert facts["main"] == ["twice", "later", "getch"]
     assert [f for f in facts] == ["twice", "old", "main", "later"]
+
+
+# -- src_text / src_text_exact (spec §12.3) ----------------------------------------------
+SAMPLES = Path("C:/workspace/vscode-triview/samples")
+
+
+def _cpp():
+    from orionparser.languages.c.preprocess import PreprocessorNotFound, select_preprocessor
+    try:
+        select_preprocessor()
+    except PreprocessorNotFound:
+        return False
+    return True
+
+
+@pytest.mark.skipif(not (_cpp() and (SAMPLES / "adc.c").exists()), reason="needs cpp and the Tri-View samples")
+def test_src_text_is_the_spelling_before_expansion():
+    g = build_c_graph(analyze_c_unit(SAMPLES / "adc.c"))
+    compare = one(g, M.OPE, name=">", text="adc > 512")
+    assert (g.nodes[compare]["src_text"], g.nodes[compare]["src_text_exact"]) == ("adc > TH", False)
+    sel = next(n for n, d in g.nodes(data=True) if d["kind"] == M.SEL and d["text"].startswith("if (adc > 512)"))
+    assert g.nodes[sel]["src_text"].startswith("if (adc > TH) {")
+    expansion = one(g, M.NUM, raw="512")
+    assert (g.nodes[expansion]["src_text"], g.nodes[expansion]["src_text_exact"]) == ("TH", False)
+    statement = next(n for n, d in g.nodes(data=True) if d["kind"] == M.OPE and d["text"] == "latch = adc")
+    assert (g.nodes[statement]["src_text"], g.nodes[statement]["src_text_exact"]) == ("latch = adc", True)
+    declaration = var(g, "acc")
+    assert (g.nodes[declaration]["src_text"], g.nodes[declaration]["src_text_exact"]) == ("acc = 0", True)
+    system = [d for _, d in g.nodes(data=True) if d["in_system_header"]]
+    assert system and all(d["src_text"] is None and d["src_text_exact"] is False for d in system)
+    assert validate_graph(g) == []
+
+
+@pytest.mark.skipif(not _cpp(), reason="needs a C preprocessor")
+def test_src_text_of_function_like_macro(tmp_path):
+    (tmp_path / "m.c").write_text(
+        "#define MAX(a, b) ((a) > (b) ? (a) : (b))\n#define LIMIT 10\n"
+        "int f(int x, int y)\n{\n    return MAX(x, y) + LIMIT;\n}\n", encoding="utf-8", newline="\n")
+    g = build_c_graph(analyze_c_unit(tmp_path / "m.c", root=tmp_path), root=tmp_path)
+    ternary = one(g, M.OPE, type="Ternary")
+    assert (g.nodes[ternary]["src_text"], g.nodes[ternary]["src_text_exact"]) == ("MAX(x, y)", False)
+    plus = one(g, M.OPE, name="+")
+    assert (g.nodes[plus]["src_text"], g.nodes[plus]["src_text_exact"]) == ("MAX(x, y) + LIMIT", False)
+    assert g.nodes[one(g, M.NUM, raw="10")]["src_text"] == "LIMIT"
+    ret = one(g, M.JUMP, type="return")
+    assert g.nodes[ret]["src_text"] == "return MAX(x, y) + LIMIT;"
+    x = next(n for n, d in g.nodes(data=True) if d["kind"] == M.USE and d["name"] == "x" and d["col"] > 0)
+    assert (g.nodes[x]["src_text"], g.nodes[x]["src_text_exact"]) == ("x", True)
+
+
+# -- re-audit: implicit calls, single designators, `static T;`, .i diagnostics ------------
+def test_implicit_call_to_a_later_declaration_reaches_it(tmp_path):
+    g = graph_of(tmp_path, """\
+        int a(void) { return later(); }
+        int later(void) { return 0; }
+        int b(void) { zz(); { extern int zz(void); zz(); } return 0; }
+        int c(void) { return nowhere(); }
+        """)
+    call = one(g, M.CALL, callee_name="later")
+    assert (g.nodes[call]["resolved"], g.nodes[call].get("declared_later")) == ("implicit", True)
+    assert out(g, call, M.CALL_LAYER) == [(one(g, M.FUNC, name="later"), {"layer": "call", "certainty": "direct"})]
+    zz = [v for c in find(g, M.CALL, callee_name="zz") for v, _ in out(g, c, M.CALL_LAYER)]
+    assert zz == [one(g, M.FUNC, name="zz")] * 2                  # one callee, not a Func and an Unresolved
+    assert [g.nodes[n]["name"] for n in find(g, M.UNRESOLVED)] == ["nowhere"]
+    facts = {f["name"]: f["calls"] for f in facts_from_graph(g, "main.c")}
+    assert facts == {"a": ["later"], "later": [], "b": ["zz", "zz"], "c": ["nowhere"]}
+
+
+def test_project_links_an_implicit_call_to_another_units_definition(tmp_path):
+    from orionparser.graph.project import merge_graphs
+    x = graph_of(tmp_path, "int use(void) { return helper(); }\n", name="x.c")
+    y = graph_of(tmp_path, "int helper(void) { return 1; }\n", name="y.c")
+    g = merge_graphs([x, y])
+    call = one(g, M.CALL, callee_name="helper")
+    assert out(g, call, M.CALL_LAYER) == [("y.c::helper", {"layer": "call", "certainty": "direct"})]
+    assert g.nodes[call]["linked"] is True and not find(g, M.UNRESOLVED)
+
+
+def test_single_designator_is_comparable_and_conditional_folds(tmp_path):
+    g = graph_of(tmp_path, """\
+        int g(void);
+        int f(void) { int a[3] = { [1 ?: 0] = g() }; return a[1]; }
+        enum { E = 0 ?: 5, F = 2 ? 7 : 9 };
+        """)
+    assert not any(d.get("reordered") for _, d in g.nodes(data=True))
+    assert (g.nodes[var(g, "E")]["value"], g.nodes[var(g, "F")]["value"]) == (5, 7)
+    facts, = facts_from_graph(g, "main.c")
+    assert facts["calls"] == ["g"] and facts["incomparable"] == []
+
+
+def test_excess_initializers_are_marked(tmp_path):
+    g = graph_of(tmp_path, """\
+        int f(void); int g(void); int h(void);
+        struct P { int x, y; };
+        void i13(void) { int a[2] = { f(), g(), h() }; (void)a; }
+        void i15(void) { int a[2][2] = { f(), g(), h() }; (void)a; }
+        """)
+    excess = [g.nodes[n]["text"] for n, d in g.nodes(data=True) if d.get("excess")]
+    assert excess == ["h()"]                                     # i15 fills 4 slots by brace elision
+    facts = {f["name"]: f["incomparable"] for f in facts_from_graph(g, "main.c")}
+    assert facts == {"i13": [EXCESS], "i15": []}
+
+
+def test_static_typedef_name_declares_nothing_in_gnu_mode(tmp_path):
+    g = graph_of(tmp_path, "typedef int T;\nvoid q(void) { static T; }\n")
+    assert validate_graph(g) == []
+    with pytest.raises(CParseError):
+        CPipeline().parse("typedef int T;\nvoid q(void) { static T; }\n")
+
+
+def test_i_input_errors_point_at_the_original_file(tmp_path):
+    path = tmp_path / "bad.i"
+    path.write_text('# 1 "orig.c"\nint a;\n# 40 "orig.c"\nint f( {\n', encoding="utf-8")
+    with pytest.raises(ValueError) as failure:
+        analyze_c_unit(path, root=tmp_path)
+    assert str(failure.value).startswith("orig.c:40:")
