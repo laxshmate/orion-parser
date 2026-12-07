@@ -329,12 +329,12 @@ def test_h_unresolved_callee_is_ghost_with_reason(c_graph):
     view = build_view(g, "calltree", "run")
     ghosts = {n["label"]: n for n in view["nodes"] if n["type"] == "ghost"}
     assert set(ghosts) == {"nowhere", "cb"}
-    assert ghosts["nowhere"]["reason"] == "宣言が見つからない"
+    assert ghosts["nowhere"]["reason"] == "宣言が無い (暗黙の関数宣言)"
     certainty = {e["to"]: e["certainty"] for e in view["edges"]}
     assert certainty[ghosts["nowhere"]["id"]] == "unresolved"       # never "direct" (dotted line, not solid)
     assert certainty[ghosts["cb"]["id"]] == "unresolved"         # a pointer with no assignment is not a candidate
     warnings = {w["message"]: w.get("location") for w in view["warnings"]}
-    assert warnings["呼び先 nowhere を解決できない: 宣言が見つからない"] == {"file": "main.c", "line": 3}
+    assert warnings["呼び先 nowhere を解決できない: 宣言が無い (暗黙の関数宣言)"] == {"file": "main.c", "line": 3}
     assert warnings["呼び先 cb を解決できない: 関数ポインタの代入元が見つからない"] == {"file": "main.c", "line": 4}
     _, group = svg_node_texts(render(view, "svg"), ghosts["nowhere"]["id"])
     assert group.get("data-type") == "ghost"

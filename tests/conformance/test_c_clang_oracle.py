@@ -165,6 +165,23 @@ int h(void)
     assert brief(res) == [("h", 2, ["f", "g", "f", "g"], counts())]
 
 
+def test_lenient_tier_only_after_strict_rejection(tmp_path):
+    lenient = tmp_path / "old.i"
+    lenient.write_bytes(b'# 1 "/t/main.c"\nvoid main() { helper(1); }\nhelper(x) { return x; }\n')
+    res = oracle.run_tiered(str(lenient), "/t/main.c")
+    assert (res["accepted"], res["tier"]) == (True, "lenient")
+    assert res["flags"][-len(oracle.LENIENT_FLAGS):] == oracle.LENIENT_FLAGS and res["strict_diagnostics"]
+    assert brief(res) == [("main", 1, ["helper"], counts()), ("helper", 2, [], counts())]
+    strict = tmp_path / "ok.i"
+    strict.write_bytes(b'# 1 "/t/main.c"\nint z(void) { return 0; }\n')
+    assert oracle.run_tiered(str(strict), "/t/main.c")["tier"] == "strict"
+    broken = tmp_path / "bad.i"
+    broken.write_bytes(b'# 1 "/t/main.c"\nint z(void) { return undeclared_name; }\n')
+    res = oracle.run_tiered(str(broken), "/t/main.c")
+    assert (res["accepted"], res["tier"]) == (False, "lenient")
+    assert "undeclared_name" in res["diagnostics"][0]["message"]
+
+
 def test_children_helper():
     node = {"kind": "InitListExpr", "array_filler": [{"kind": "ImplicitValueInitExpr"}, {"kind": "CallExpr"}]}
     assert [c["kind"] for c in oracle.children(node)] == ["ImplicitValueInitExpr", "CallExpr"]

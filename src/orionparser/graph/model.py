@@ -54,9 +54,14 @@ CASE, DEFAULT, FALLTHROUGH = "case", "default", "fallthrough"
 LOOP_BACK, BREAK, CONTINUE, GOTO, RETURN = "loop-back", "break", "continue", "goto", "return"
 BRANCHES = (FLOW, TRUE, FALSE, CASE, DEFAULT, FALLTHROUGH, LOOP_BACK, BREAK, CONTINUE, GOTO, RETURN)
 
-# Call.resolved; the first three are the "direct call" edges of §6.1 / §11.
-DIRECT, EXTERNAL, BUILTIN, FUNCPTR, UNKNOWN = "direct", "external", "builtin", "funcptr", "unknown"
-DIRECT_RESOLUTIONS = (DIRECT, EXTERNAL, BUILTIN)
+# Call.resolved.  A "direct call" (§6.1 / §11) is a call whose callee is an identifier not bound to an
+# object: direct / external / builtin / implicit (C89 implicit declaration: no declaration at all).
+# funcptr: the callee is an object or an expression.  unknown: an identifier bound to something that
+# is neither a function nor an object (not produced for C17 input that Clang accepts).
+DIRECT, EXTERNAL, BUILTIN, IMPLICIT = "direct", "external", "builtin", "implicit"
+FUNCPTR, UNKNOWN = "funcptr", "unknown"
+DIRECT_RESOLUTIONS = (DIRECT, EXTERNAL, BUILTIN, IMPLICIT)
+RESOLVED_TO_FUNC = (DIRECT, EXTERNAL, BUILTIN)   # those with a call edge (certainty=direct) to a Func
 
 # call-edge certainty: resolved (direct), a function-pointer candidate, or not resolved (→ Unresolved)
 CERTAIN, CANDIDATE, UNRESOLVED_CALL = "direct", "candidate", "unresolved"
@@ -70,6 +75,7 @@ WHAT_CALLEE, WHAT_TYPE, WHAT_SYMBOL = "callee", "type", "symbol"
 
 # Unresolved.reason (fixed wording so that views and tests can rely on it)
 REASON_UNDECLARED = "宣言が見つからない"
+REASON_IMPLICIT = "宣言が無い (暗黙の関数宣言)"
 REASON_NO_ASSIGNMENT = "関数ポインタの代入元が見つからない"
 REASON_UNTYPED_CALLEE = "呼び先の式の型・代入先を解決できない"
 REASON_UNKNOWN_MEMBER = "メンバの属する構造体を解決できない"

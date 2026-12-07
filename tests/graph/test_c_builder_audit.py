@@ -243,3 +243,38 @@ def test_cli_call_details_and_preprocessor(tmp_path):
     plain = subprocess.run([sys.executable, "-m", "orionparser", "parse", "--json", str(source)],
                            capture_output=True, text=True, encoding="utf-8")
     assert "preprocessor" not in plain.stdout                         # --json stays the bare AST
+
+
+# -- C89 forms Clang accepts in its lenient tier ----------------------------------------
+def test_implicit_int_and_implicit_function_declaration(tmp_path):
+    for snippet in ("main() { return 0; }", "f(a) { return a; }", "static x;",
+                    "int h(void) { register r = 1; return r; }"):
+        with pytest.raises(CParseError):
+            CPipeline().parse(snippet)          # strict C17 still rejects implicit int
+    g = graph_of(tmp_path, """\
+        static counter;
+        twice(a) { return a * 2; }
+        old(a, b) char *b; { return a + *b; }
+        void main()
+        {
+            static total = 0;
+            total += twice(later(1));
+            total += getch();
+        }
+        later(x) { return x; }
+        """)
+    assert [g.nodes[v]["type"] for v in (var(g, "counter"), var(g, "total"))] == ["int", "int"]
+    assert g.nodes[one(g, M.FUNC, name="twice")]["ret_type"] == "int"
+    params = {g.nodes[v]["name"]: g.nodes[v]["type"] for v in find(g, M.VAR, role="param")}
+    assert params == {"a": "int", "b": "char *", "x": "int"}   # undeclared K&R parameters are int
+    calls = {g.nodes[c]["callee_name"]: c for c in find(g, M.CALL)}
+    assert {n: g.nodes[c]["resolved"] for n, c in calls.items()} == {
+        "twice": "direct", "later": "implicit", "getch": "implicit"}
+    for name in ("later", "getch"):
+        (target, edge), = out(g, calls[name], M.CALL_LAYER)
+        assert (g.nodes[target]["kind"], g.nodes[target]["reason"], edge["certainty"]) == (
+            M.UNRESOLVED, M.REASON_IMPLICIT, "unresolved")
+    # §6.1: an identifier callee not bound to an object is a direct call, implicit ones included
+    facts = {f["name"]: f["calls"] for f in facts_from_graph(g, "main.c")}
+    assert facts["main"] == ["twice", "later", "getch"]
+    assert [f for f in facts] == ["twice", "old", "main", "later"]

@@ -112,7 +112,7 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
 | `Jump` | 飛び越し | `type`(`return`/`break`/`continue`/`goto`), `label` |
 | `Label` | ラベル | `name` |
 | `Ope` | 演算子 1 つ | `type`(`Assign`/`Binary`/`Unary`/`Ternary`/`Cast`/`Sizeof`/`Alignof`/`Index`/`Member`/`Comma`/`Generic`/`CompoundLiteral`/`Builtin`/`StaticAssert`), `name`(`+`, `->`, `+=` など), `prefix` |
-| `Call` | 関数呼び出し | `callee_name`, `resolved`(`direct`/`funcptr`/`external`/`builtin`/`unknown`), `reason` |
+| `Call` | 関数呼び出し | `callee_name`, `resolved`(`direct`/`funcptr`/`external`/`builtin`/`implicit`/`unknown`), `reason` |
 | `Use` | 識別子の使用 | `name`, `access`(`read`/`write`/`readwrite`/`addr`/`call`) |
 | `Num` | 数値・文字定数 | `raw`, `value`(解けたときだけ) |
 | `Str` | 文字列 | `raw` |
@@ -144,9 +144,16 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
     初期化・引数渡しされている箇所が翻訳単位内にあれば、その関数へ `certainty=candidate` の辺を張る。
     候補が無ければ `Unresolved`(`reason` に「関数ポインタの代入元が見つからない」など)。
   - `external`: 宣言はあるが定義がこの解析範囲に無い。辺は宣言の Func へ張る(`is_definition=False`)。
-  - `unknown`: 宣言も無い。`Unresolved` へ `certainty=unresolved` の辺を張る(関数ポインタで候補が無いときも `unresolved`)。
-- 「直接呼び出しの辺」とは、`resolved` が `direct`/`external`/`builtin` の Call について
-  (呼び出し元の関数名, 呼び先名)を並べたものをいう。clang との突き合わせ(§11)はこの定義で行う。
+  - `implicit`: 呼び先が識別子で、宣言がどこにも無い(C89 の暗黙の関数宣言 `int 名前()`。clang は寛容な設定で
+    暗黙の FunctionDecl を作る)。`Unresolved`(`what=callee`、`reason=宣言が無い (暗黙の関数宣言)`)へ
+    `certainty=unresolved` の辺を張る。2026-12-07 の初版で `unknown` としていたものはこれに改めた。
+  - `unknown`: 呼び先の識別子が関数でもオブジェクトでもないものに束縛されている(clang が受理する入力では出ない)。
+  - 関数ポインタで候補が無いときの Unresolved への辺も `certainty=unresolved`。
+- 「直接呼び出し」とは、呼び先が識別子で、オブジェクト(変数・引数)に束縛されていない Call、つまり `resolved` が
+  `direct`/`external`/`builtin`/`implicit` のものをいう。(呼び出し元の関数名, 呼び先名)を並べたものが直接呼び出しの辺で、
+  clang との突き合わせ(§11)はこの定義で行う。呼び先名は、`implicit` では Unresolved の `name`、それ以外は `call` 辺
+  (`certainty=direct`)の先の Func の `name`。CLI `analyze` の `calls` は Func に解決できたもの(`direct`/`external`/
+  `builtin`)だけで、`call_details` に `certainty` つきで全部を出す。
 
 ### 6.2 cfg
 
@@ -318,9 +325,12 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 | 範囲指示子 `[a ... b]` | `designator : '[' conditional ELLIPSIS conditional ']'` | `IndexDesignator{index, last}` |
 | 被演算子を省いた条件式 `a ?: b` | `conditional : logical_or '?' ':' conditional` | `ConditionalExpression{consequent: null}` |
 | case の範囲 `case a ... b:` | `statement : CASE conditional ELLIPSIS conditional ':' statement` | `CaseStatement{test, last}` |
+| 暗黙の int(ファイルスコープの関数定義 `main() {…}`、`f(a) int a; {…}`) | `external : implicit_head FUNCTION_OPEN items '}'`、`implicit_old_head old_declarations …`、`implicit_head : declarator` | `FunctionDefinition{specifiers: []}` |
+| 暗黙の int(記憶域クラス・修飾子だけ `static x;`、`register r = 1;`) | `specifiers : modifiers` | 型指定子の無い `specifiers` |
+| 宣言の無い K&R 引数 `f(a) { … }` | 字句段の検査を GNU モードでは省く(引数は int) | `parameters: [Identifier]` |
 | `__builtin_types_compatible_p(型, 型)` | `primary : BUILTIN_TYPES_COMPATIBLE '(' type_name ',' type_name ')'` | `BuiltinExpression` |
 
-生成規則は 217 → 227、状態は 427 → 451、LALR 競合 0(`check_tables.py`)。追加規則の動作は `gnu_extensions` が偽なら
+生成規則は 217 → 232、状態は 427 → 461、LALR 競合 0(`check_tables.py`)。追加規則の動作は `gnu_extensions` が偽なら
 位置つきの `CParseError` を出す。`__builtin_types_compatible_p` を組込みのトークンにするのも GNU モードだけ。
 
 グラフでは `a ?: b` は `Ope(Ternary, omitted_operand=True)` で `cond` と `else` の 2 辺(`a` は 1 回だけ評価される)、
@@ -425,9 +435,23 @@ WSL の cpp で作った `.i` の行マーカーは `/mnt/<d>/…` になる。W
 ### 12.8 §11 の検証の読み方
 
 `tools/conformance/check_c_graph.py` は (a) 起点の File ノードからの `ast` 辺(`definition=True`)を `index` 順に、
-(b) 関数の `body` 以下を `ast` 辺の `index` 順に前順で歩き、`resolved` が `direct`/`external`/`builtin` の Call について
-`call` 辺(`certainty=direct`)の先の Func の `name` を、(c) 同じ走査で Sel/Loop の `type` を数える。起点の File は
+(b) 関数の `body` 以下を `ast` 辺の `index` 順に前順で歩き、`resolved` が `direct`/`external`/`builtin`/`implicit` の
+Call について呼び先名(§6.1: `call` 辺 `certainty=direct` の先の Func の `name`、`implicit` は `certainty=unresolved` の先の
+Unresolved の `name`)を、(c) 同じ走査で Sel/Loop の `type` を数える。起点の File は
 `file` が行マーカーの綴りと同じもの、または `/mnt/<d>/` を `<D>:/` と読んだ `path` が同じもの。
+
+正解は 2 段。第 1 段(厳密)は §11 の設定のまま。第 1 段で拒否されたファイルだけを第 2 段(寛容)にかける:
+`-ffreestanding -Wno-error=implicit-int -Wno-error=implicit-function-declaration -Wno-error=return-type
+-Wno-error=int-conversion -Wno-error=incompatible-pointer-types`(`main` の戻り値・引数の型は freestanding では検査されず、
+残りは clang 16 以降で警告からエラーに格上げされたものを戻すだけ。どちらも AST はエラー回復を経ない完全なもの)。
+oracle の JSON に `tier`(`strict`/`lenient`)と使った `flags` を記録し、第 2 段でも拒否されたものは対象外(理由と行つき)。
+エラー回復後の AST とは比べない。`check_c_graph.py` は 厳密で一致 / 寛容で一致 / 不一致 / 比較不能 / 対象外 を分け、
+対象外は 1 件ずつ ファイル:行: 理由 を出す。
+
+非標準ヘッダ(`conio.h`)を取り込むサンプルは、コーパスの取得先 `C:/tmp/orion-c-corpus/stub-include/` に置いた中身が空の
+ヘッダを `-I` で足して前処理する(beginners だけ。manifest の `stub_headers` と `pp_report.json` の `stub_used` に記録し、
+check の出力に「スタブヘッダ使用: N ファイル」と出す)。`getch()` などは暗黙の関数宣言になり、寛容の段で比べる。
+サンプルのリポジトリには何も書かない。
 
 正解側(`c_clang_oracle.py`)は `inner` に加えて `array_filler` を辿る(clang の JSON はフィラーの後ろの初期化子も
 `array_filler` の下に入れる)。`OpaqueValueExpr` の下は辿らない(`a ?: b` の `a` の写しで、評価は 1 回)。

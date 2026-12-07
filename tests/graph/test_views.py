@@ -195,7 +195,7 @@ def test_calltree_whole_file(c_graph):
     labels = [n["label"] for n in view["nodes"]]
     assert labels[:3] == ["leaf", "mid", "top"] and set(labels) == {"leaf", "mid", "top", "ext", "missing"}
     ghost = by_label(view, "missing")
-    assert ghost["type"] == "ghost" and ghost["reason"] == "宣言が見つからない"
+    assert ghost["type"] == "ghost" and ghost["reason"] == "宣言が無い (暗黙の関数宣言)"
 
 
 # -- dfd ---------------------------------------------------------------------------------

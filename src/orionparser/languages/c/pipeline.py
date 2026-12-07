@@ -421,9 +421,10 @@ class CGrammar(DeclarationRules, LexicalRules):
             yield token
             if token.type == "FUNCTION_OPEN":
                 # The header has reduced before the first body token is read.
-                head = next(sym for sym in reversed(parser.symstack) if sym.type in {"first_head", "old_head"})
+                head = next(sym for sym in reversed(parser.symstack)
+                            if sym.type in {"first_head", "old_head", "implicit_head", "implicit_old_head"})
                 constructor = self.definition_declarator(head.value, token.lexpos)
-                if head.type == "old_head":
+                if head.type in {"old_head", "implicit_old_head"}:
                     declarations = next(sym.value for sym in reversed(parser.symstack) if sym.type == "old_declarations")
                     self.check_identifier_declarations(constructor["parameters"], declarations, token.lexpos)
                     del self.identifier_lists[id(constructor)]
@@ -431,7 +432,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                 else:
                     parameters = constructor["parameters"]
                     if parameters and parameters[0]["type"] == "Identifier":
-                        raise self.error(token.lexpos, "missing declarations for identifier-list parameters")
+                        if not getattr(self, "gnu_extensions", False):
+                            raise self.error(token.lexpos, "missing declarations for identifier-list parameters")
+                        # GNU / C89: `f(a, b) { … }` — undeclared parameters are int.
+                        self.identifier_lists.pop(id(constructor), None)
                     if len(parameters) != 1 or id(parameters[0]) not in self.void_parameters:
                         for param in parameters:
                             if param["type"] == "Parameter" and self.declarator_name(param["declarator"]) is None:

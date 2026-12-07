@@ -219,7 +219,7 @@ def test_function_pointer_candidate_and_unresolved(tmp_path):
     calls = {g.nodes[c]["text"]: c for c in find(g, M.CALL)}
     assert {t: g.nodes[c]["resolved"] for t, c in calls.items()} == {
         "p(1)": "funcptr", "o->cb(2)": "funcptr", "fn(3)": "funcptr", "(*h)(4)": "funcptr", "(h)(5)": "direct",
-        "undeclared(6)": "unknown"}
+        "undeclared(6)": "implicit"}
     h, gfun = one(g, M.FUNC, name="h"), one(g, M.FUNC, name="g")
     assert out(g, calls["p(1)"], M.CALL_LAYER) == [(h, {"layer": "call", "certainty": "candidate", "via": "p"})]
     assert out(g, calls["o->cb(2)"], M.CALL_LAYER) == [(gfun, {"layer": "call", "certainty": "candidate", "via": "cb"})]
@@ -231,9 +231,9 @@ def test_function_pointer_candidate_and_unresolved(tmp_path):
     assert g.nodes[target]["reason"] == M.REASON_NO_ASSIGNMENT == g.nodes[calls["fn(3)"]]["reason"]
     (target, edge), = out(g, calls["undeclared(6)"], M.CALL_LAYER)
     assert (g.nodes[target]["kind"], g.nodes[target]["what"], g.nodes[target]["reason"]) == (
-        M.UNRESOLVED, "callee", M.REASON_UNDECLARED)
+        M.UNRESOLVED, "callee", M.REASON_IMPLICIT)
     assert edge["certainty"] == "unresolved"      # "direct" only for calls that were resolved
-    assert g.nodes[calls["undeclared(6)"]]["reason"] == M.REASON_UNDECLARED
+    assert g.nodes[calls["undeclared(6)"]]["reason"] == M.REASON_IMPLICIT
 
 
 def test_external_builtin_and_argument_binding(tmp_path):

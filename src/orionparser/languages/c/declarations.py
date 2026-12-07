@@ -30,6 +30,23 @@ class DeclarationRules:
             if len(p) == 6:
                 p[0]["parameterDeclarations"] = p[2]
 
+    def p_gnu_implicit_external(self, p):
+        """external : implicit_head FUNCTION_OPEN items '}'
+                    | implicit_old_head old_declarations FUNCTION_OPEN items '}'"""
+        self.p_external(p)
+
+    def p_gnu_implicit_head(self, p):
+        "implicit_head : declarator"
+        # C89 implicit int at file scope: `main() { … }`, `f(a) int a; { … }` (GNU mode only).
+        self.require_gnu(p.lexpos(1), "implicit int")
+        self.declare(p.stack, p[1], False)
+        p[0] = {"type": "Declaration", "specifiers": [],
+                "declarators": [{"type": "InitDeclarator", "declarator": p[1], "initializer": None}]}
+
+    def p_gnu_implicit_old_head(self, p):
+        "implicit_old_head : implicit_head"
+        self.p_old_head(p)
+
     def p_old_head(self, p):
         "old_head : first_head"
         p[0] = p[1]
@@ -58,7 +75,7 @@ class DeclarationRules:
                 if name not in pending or item["initializer"] is not None:
                     raise self.error(offset, f"invalid declaration of parameter {name!r}")
                 pending.remove(name)
-        if pending:
+        if pending and not getattr(self, "gnu_extensions", False):   # GNU / C89: the rest are int
             raise self.error(offset, "missing parameter declaration for " + ", ".join(sorted(pending)))
 
     def p_old_declarations(self, p):
@@ -93,6 +110,15 @@ class DeclarationRules:
         value = {"type": "TypedefName", "name": last.value} if last.type == "TYPEDEF_NAME" else last.value
         p[0] = [] if len(p) == 2 else p[1]
         p[0].append(value)
+
+    def p_gnu_implicit_specifiers(self, p):
+        "specifiers : modifiers"
+        # C89 implicit int after a storage class or qualifier: `static x;`, `const y = 1;` (GNU mode only).
+        p.set_lexpos(0, p.lexpos(1))
+        self.require_gnu(p.lexpos(1), "implicit int")
+        if len(self.storage_classes(p[1])) > 1:
+            raise self.error(p.lexpos(1), "incompatible storage-class specifiers")
+        p[0] = p[1]
 
     def p_type_specifier(self, p):
         """type_specifier : TYPE

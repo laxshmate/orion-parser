@@ -119,7 +119,7 @@ def _c_summary(path: Path, args: argparse.Namespace, root: Path) -> dict[str, An
                     call_details.append({"caller": name, "callee": callee, "certainty": data["certainty"],
                                          "line": nodes[node]["line"]})
                     pair = [name, callee]
-                    resolved = data["certainty"] == M.CERTAIN and nodes[node]["resolved"] in M.DIRECT_RESOLUTIONS
+                    resolved = data["certainty"] == M.CERTAIN and nodes[node]["resolved"] in M.RESOLVED_TO_FUNC
                     if resolved and pair not in calls:
                         calls.append(pair)
             stack.extend(child for _, _, child in sorted(children, reverse=True))

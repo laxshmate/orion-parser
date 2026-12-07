@@ -67,6 +67,11 @@ DEFINES = {"zlib": ["HAVE_UNISTD_H", "_POSIX_C_SOURCE=200809L"], "sqlite": ["_PO
 # Why the GCC version is overridden: glibc 2.35 headers assume GCC features Clang 18 lacks: for
 # __GNUC__ >= 11 they emit __attribute__((__malloc__ (dealloc, n))), for >= 7 they use the native
 # _Float32/_Float64 types.  Claiming GCC 4.2.1 (what Clang itself reports) selects the portable spellings.
+# Empty stand-ins for non-standard headers that some local samples include (MS-DOS <conio.h>).
+# The directory lives under ROOT, never in the sample repository; it is added with -I only for the
+# corpora listed here.  getch() & co. then become implicit function declarations (lenient tier).
+STUB_HEADERS = {"beginners-C-program-examples": ["conio.h"]}
+STUB_DIR = ROOT / "stub-include"
 CPP_FLAGS = ["-E", "-std=c17", "-D__GNUC__=4", "-D__GNUC_MINOR__=2", "-D__GNUC_PATCHLEVEL__=1"]
 
 
@@ -155,6 +160,15 @@ def cmd_fetch(_args):
             "root": str(path).replace("\\", "/"), "files": [str(p).replace("\\", "/") for p in files],
             "include_dirs": [], "defines": DEFINES.get(name, []),
         }
+        if name in STUB_HEADERS:
+            STUB_DIR.mkdir(parents=True, exist_ok=True)
+            for header in STUB_HEADERS[name]:
+                (STUB_DIR / header).write_text("", encoding="utf-8")
+            stub = str(STUB_DIR).replace(chr(92), "/")
+            manifest["corpora"][name]["include_dirs"].append(stub)
+            manifest["corpora"][name]["stub_headers"] = {
+                "dir": stub, "headers": STUB_HEADERS[name],
+                "note": "empty headers standing in for non-standard ones; not part of the sample tree"}
     for c in manifest["corpora"].values():
         c["origin_markers"] = {f: to_wsl(f) for f in c["files"]}  # path spelled in the .i line markers
     (ROOT / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -204,8 +218,16 @@ def preprocess_one(args):
     if r.returncode != 0:
         if out.exists():
             out.unlink()
-        return name, f, None, classify(r.stderr), r.stderr.strip()[:400]
-    return name, f, str(out).replace("\\", "/"), None, None
+        errors = [line for line in r.stderr.splitlines() if "error" in line]   # keep file:line: error: …
+        return name, f, None, classify(r.stderr), "\n".join(errors or [r.stderr.strip()])[:400]
+    stub = corpus.get("stub_headers")
+    used = []
+    if stub:
+        marker = to_wsl(stub["dir"]).encode()
+        with open(out, "rb") as handle:
+            used = sorted({line.split(b'"')[1].decode().rsplit("/", 1)[-1] for line in handle
+                           if line.startswith(b"#") and marker in line})
+    return name, f, str(out).replace(chr(92), "/"), None, used
 
 
 def cmd_preprocess(args):
@@ -226,6 +248,8 @@ def cmd_preprocess(args):
             if out:
                 report["ok"][name] += 1
                 report["files"][f] = out
+                if err:
+                    report.setdefault("stub_used", {})[f] = err
             else:
                 report["fail"][name] += 1
                 report["reasons"][name][reason] += 1
@@ -253,11 +277,11 @@ def _load_oracle():
 def oracle_one(job):
     name, rel, i, main, out = job
     mod = _load_oracle()
-    res = mod.run(i, main)
+    res = mod.run_tiered(i, main)
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
     return name, rel, res["accepted"], res["diagnostics"][:1], len(res["functions"]), \
-        sum(len(f["calls"]) for f in res["functions"]), res["stats"]
+        sum(len(f["calls"]) for f in res["functions"]), res["stats"], res["tier"]
 
 
 def cmd_oracle(args):
@@ -278,8 +302,9 @@ def cmd_oracle(args):
     for j in big:   # huge TUs one at a time (clang + stream parser memory)
         rows.append(oracle_one(j))
     summary = {}
-    for name, rel, ok, diag, nf, nc, st in rows:
-        s = summary.setdefault(name, {"files": 0, "accepted": 0, "rejected": 0, "functions": 0, "calls": 0,
+    for name, rel, ok, diag, nf, nc, st, tier in rows:
+        s = summary.setdefault(name, {"files": 0, "accepted": 0, "accepted_lenient": 0, "rejected": 0,
+                                      "functions": 0, "calls": 0,
                                       "functions_accepted_only": 0, "calls_accepted_only": 0,
                                       "reject_reasons": collections.Counter(), "rejected_files": [],
                                       "presumed_mismatch": 0})
@@ -289,6 +314,7 @@ def cmd_oracle(args):
         s["presumed_mismatch"] += st["presumed_mismatch"]
         if ok:
             s["accepted"] += 1
+            s["accepted_lenient"] += tier == "lenient"
             s["functions_accepted_only"] += nf
             s["calls_accepted_only"] += nc
         else:
@@ -304,8 +330,9 @@ def cmd_oracle(args):
     for name, s in summary.items():
         if name.startswith("_"):
             continue
-        print("%-32s files=%-4d accepted=%-4d rejected=%-4d functions=%-6d calls=%-7d (accepted only: %d / %d) mismatch=%d"
-              % (name, s["files"], s["accepted"], s["rejected"], s["functions"], s["calls"],
+        print("%-32s files=%-4d accepted=%-4d (lenient %d) rejected=%-4d functions=%-6d calls=%-7d "
+              "(accepted only: %d / %d) mismatch=%d"
+              % (name, s["files"], s["accepted"], s["accepted_lenient"], s["rejected"], s["functions"], s["calls"],
                  s["functions_accepted_only"], s["calls_accepted_only"], s["presumed_mismatch"]))
         for k, v in s["reject_reasons"].items():
             print("      %4d  %s" % (v, k))

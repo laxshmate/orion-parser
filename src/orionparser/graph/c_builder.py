@@ -378,8 +378,10 @@ class CGraphBuilder:
         if base is None:
             plain = " ".join(w for w in words.split() if w not in _QUALS)
             if not plain:
-                plain = "int"   # C89 implicit int (Clang rejects it; kept so that the graph stays whole)
-            base = (plain or "int", ())
+                # C89 implicit int (`main()`, `static x;`; GNU mode): the type is int
+                plain = "int"
+                words = (words + " int").strip()
+            base = (plain, ())
         return {"storage": storage, "quals": quals, "funcspecs": funcspecs, "base": base, "words": words,
                 "created": created}
 
@@ -1039,9 +1041,10 @@ class CGraphBuilder:
                     data["resolved"] = M.BUILTIN
                     self.edge(node, target, M.CALL_LAYER, certainty=M.CERTAIN)
                 else:
-                    target = self.unresolved_named(M.WHAT_CALLEE, name, callee, M.REASON_UNDECLARED)
-                    data["resolved"] = M.UNKNOWN
-                    data["reason"] = M.REASON_UNDECLARED
+                    # C89 implicit declaration `int name()`: Clang makes an implicit FunctionDecl
+                    target = self.unresolved_named(M.WHAT_CALLEE, name, callee, M.REASON_IMPLICIT)
+                    data["resolved"] = M.IMPLICIT
+                    data["reason"] = M.REASON_IMPLICIT
                     self.edge(node, target, M.CALL_LAYER, certainty=M.UNRESOLVED_CALL)
             elif self.nodes[target]["kind"] == M.FUNC:
                 if self.nodes[target].get("builtin"):

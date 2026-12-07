@@ -125,8 +125,11 @@ def facts_from_graph(g, origin):
                 counts[data["type"]] += 1
                 counted = True
             elif kind == M.CALL and data["resolved"] in M.DIRECT_RESOLUTIONS:
+                # direct/external/builtin: the Func at the end of the certain call edge;
+                # implicit (no declaration): the Unresolved callee, named as called
+                wanted = M.CERTAIN if data["resolved"] in M.RESOLVED_TO_FUNC else M.UNRESOLVED_CALL
                 targets = [g.nodes[v]["name"] for _, v, d in g.out_edges(node, data=True)
-                           if d["layer"] == M.CALL_LAYER and d["certainty"] == M.CERTAIN]
+                           if d["layer"] == M.CALL_LAYER and d["certainty"] == wanted]
                 calls.extend(targets[:1] or ["<no call edge>"])
                 counted = True
             if counted and hidden:
@@ -183,7 +186,8 @@ def check_one(job):
     oracle = json.loads(Path(opath).read_text(encoding="utf-8"))
     result = {"corpus": name, "file": file, "functions": len(oracle["functions"]),
               "clang_version": oracle.get("clang_version"), "mismatches": [], "problems": 0,
-              "nodes": 0, "edges": 0, "incomparable": []}
+              "nodes": 0, "edges": 0, "incomparable": [], "tier": oracle.get("tier", "strict"),
+              "flags": oracle.get("flags", [])}
     started = time.time()
     try:
         unit = analyze_c_unit(ipath, root=root)
@@ -224,7 +228,8 @@ def main(argv=None):
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     pp = json.loads((ROOT / "pp_report.json").read_text(encoding="utf-8"))
-    pp_fail = {x["file"]: x["reason"] for x in pp["failures"]}
+    pp_fail = {x["file"]: x for x in pp["failures"]}
+    stub_used = pp.get("stub_used", {})
     wanted = {str(Path(f)).lower() for f in args.file or ()}
 
     jobs, excluded = [], defaultdict(list)
@@ -236,13 +241,17 @@ def main(argv=None):
             if wanted and str(Path(file)).lower() not in wanted and str(ipath).lower() not in wanted:
                 continue
             if file not in pp["files"]:
-                excluded[name].append((rel_of(corpus, file), "preprocess: " + pp_fail.get(file, "no .i")))
+                failure = pp_fail.get(file, {})
+                where = re.search(r":(\d+):\d+: (?:fatal )?error: (.*)", failure.get("stderr") or "")
+                excluded[name].append((rel_of(corpus, file), where[1] if where else "?",
+                                       "前処理: " + (where[2] if where else failure.get("reason", "no .i"))))
                 continue
             opath = oracle_path(name, corpus, file)
             oracle = json.loads(opath.read_text(encoding="utf-8"))
             if not oracle["accepted"]:
-                diag = oracle["diagnostics"][0]["message"] if oracle["diagnostics"] else "rejected"
-                excluded[name].append((rel_of(corpus, file), "clang: " + diag))
+                diag = (oracle["diagnostics"] or [{"line": "?", "message": "rejected"}])[0]
+                tiers = "厳密・寛容の両方で" if oracle.get("tier") == "lenient" else "厳密で"
+                excluded[name].append((rel_of(corpus, file), diag["line"], f"clang ({tiers}拒否): {diag['message']}"))
                 continue
             jobs.append((name, file, str(ipath), str(opath), corpus["origin_markers"][file], corpus["root"]))
 
@@ -259,7 +268,13 @@ def main(argv=None):
 
     versions = sorted({r["clang_version"] for r in results if r["clang_version"]})
     print(f"oracle: clang {', '.join(versions) or '?'}  corpus root: {ROOT}")
-    header = f"{'corpus':<30} {'files':>5} {'match':>5} {'funcs':>6} {'mism.':>6} {'incmp':>5} {'excl.':>5} {'nopos':>5} {'nodes':>9} {'edges':>9}"
+    lenient_flags = sorted({" ".join(r["flags"]) for r in results if r["tier"] == "lenient"})
+    for flags in lenient_flags:
+        print(f"lenient tier (only for files the strict flags reject): clang {flags}")
+    header = (f"{'corpus':<30} {'files':>5} {'strict':>6} {'lenient':>7} {'mism.':>5} {'incmp':>5} {'excl.':>5} "
+              f"{'funcs':>6} {'nopos':>5} {'nodes':>9} {'edges':>9}")
+    print("files = compared files; strict / lenient = files that match, by the clang tier that accepted them; "
+          "mism. = files with a mismatch; incmp = functions not comparable; excl. = files out of scope")
     print(header)
     print("-" * len(header))
     total_mismatch = 0
@@ -268,13 +283,13 @@ def main(argv=None):
         rows = [r for r in results if r["corpus"] == name]
         if not rows and not excluded[name]:
             continue
-        mism = sum(len(r["mismatches"]) for r in rows)
-        total_mismatch += mism
-        print(f"{name:<30} {len(rows):>5} {sum(1 for r in rows if not r['mismatches']):>5} "
-              f"{sum(r['functions'] for r in rows):>6} {mism:>6} {sum(len(r['incomparable']) for r in rows):>5} "
-              f"{len(excluded[name]):>5} "
-              f"{sum(r['problems'] for r in rows):>5} {sum(r['nodes'] for r in rows):>9} "
-              f"{sum(r['edges'] for r in rows):>9}")
+        total_mismatch += sum(len(r["mismatches"]) for r in rows)
+        strict = sum(1 for r in rows if not r["mismatches"] and r["tier"] == "strict")
+        lenient = sum(1 for r in rows if not r["mismatches"] and r["tier"] == "lenient")
+        print(f"{name:<30} {len(rows):>5} {strict:>6} {lenient:>7} {sum(1 for r in rows if r['mismatches']):>5} "
+              f"{sum(len(r['incomparable']) for r in rows):>5} {len(excluded[name]):>5} "
+              f"{sum(r['functions'] for r in rows):>6} {sum(r['problems'] for r in rows):>5} "
+              f"{sum(r['nodes'] for r in rows):>9} {sum(r['edges'] for r in rows):>9}")
     for name in order:
         rows = [r for r in results if r["corpus"] == name and r["mismatches"]]
         if rows:
@@ -285,7 +300,7 @@ def main(argv=None):
                 for function, item, expected, actual in r["mismatches"]:
                     if shown >= args.show:
                         break
-                    print(f"  {rel_of(manifest['corpora'][name], r['file'])} :: {function} :: {item}\n"
+                    print(f"  {rel_of(manifest['corpora'][name], r['file'])} ({r['tier']}) :: {function} :: {item}\n"
                           f"      clang: {short(expected)}\n      orion: {short(actual)}")
                     shown += 1
         skipped = [(r, function, reasons) for r in results if r["corpus"] == name
@@ -296,11 +311,18 @@ def main(argv=None):
                 print(f"  {count:>4}  {reason}")
             for r, function, reasons in skipped[:args.show]:
                 print(f"    {rel_of(manifest['corpora'][name], r['file'])} :: {function}")
+        stubbed = sorted(rel_of(manifest["corpora"][name], r["file"]) for r in results
+                         if r["corpus"] == name and r["file"] in stub_used)
+        if stubbed:
+            stub = manifest["corpora"][name].get("stub_headers", {})
+            print(f"\n[{name}] スタブヘッダ使用: {len(stubbed)} ファイル (中身が空の "
+                  f"{', '.join(stub.get('headers', []))} を {stub.get('dir', '?')} から -I で追加)")
+            for rel in stubbed:
+                print(f"    {rel}: {', '.join(stub_used[next(r['file'] for r in results if rel_of(manifest['corpora'][name], r['file']) == rel)])}")
         if excluded[name]:
-            reasons = Counter(reason for _, reason in excluded[name])
             print(f"\n[{name}] out of scope: {len(excluded[name])} files")
-            for reason, count in reasons.most_common():
-                print(f"  {count:>4}  {short(reason, 110)}")
+            for rel, line, reason in sorted(excluded[name]):
+                print(f"    {rel}:{line}: {reason}")
     nopos = [r for r in results if r["problems"]]
     if nopos:
         print("\nnodes/edges failing validate_graph:")

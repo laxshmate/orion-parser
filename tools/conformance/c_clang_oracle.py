@@ -29,6 +29,12 @@ import time
 
 CLANG_FLAGS = ["--target=x86_64-linux-gnu", "-std=c17", "-x", "cpp-output",
                "-fsyntax-only", "-w", "-Xclang", "-ast-dump=json"]
+# Second ("lenient") tier, used only for files the strict flags reject.  -ffreestanding stops the
+# hosted checks on main (return type, parameter types); the rest turn diagnostics that Clang 16+
+# raised from warnings to errors (C89 implicit int / implicit function declarations, ...) back
+# into warnings, which -w hides.  The AST of such a file is complete (no error recovery).
+LENIENT_FLAGS = ["-ffreestanding", "-Wno-error=implicit-int", "-Wno-error=implicit-function-declaration",
+                 "-Wno-error=return-type", "-Wno-error=int-conversion", "-Wno-error=incompatible-pointer-types"]
 COUNTED = {"IfStmt": "if", "SwitchStmt": "switch", "CaseStmt": "case",
            "DefaultStmt": "default", "ForStmt": "for", "WhileStmt": "while",
            "DoStmt": "do"}
@@ -261,15 +267,32 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
     return result
 
 
+def run_tiered(i_path, main=None, clang="clang"):
+    """Strict flags first; only if Clang rejects the file, once more with LENIENT_FLAGS.
+
+    The result records ``tier`` ("strict" or "lenient": the last tier tried) and ``flags``; a file
+    rejected by both stays ``accepted: false`` and keeps the strict diagnostics as well.
+    """
+    result = run(i_path, main, clang)
+    result["tier"], result["flags"] = "strict", list(CLANG_FLAGS)
+    if result["accepted"]:
+        return result
+    lenient = run(i_path, main, clang, extra_flags=LENIENT_FLAGS)
+    lenient["tier"], lenient["flags"] = "lenient", CLANG_FLAGS + LENIENT_FLAGS
+    lenient["strict_diagnostics"] = result["diagnostics"]
+    return lenient
+
+
 def main_cli(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("input", help="preprocessed .i file")
     ap.add_argument("--main", help="origin file path as spelled in the line markers "
                                    "(default: first marker of the .i); C:\\ paths are mapped to /mnt/c/")
     ap.add_argument("--clang", default="clang")
+    ap.add_argument("--tiered", action="store_true", help="retry a rejected file with the lenient flags")
     ap.add_argument("-o", "--output")
     args = ap.parse_args(argv)
-    res = run(args.input, args.main, args.clang)
+    res = run_tiered(args.input, args.main, args.clang) if args.tiered else run(args.input, args.main, args.clang)
     text = json.dumps(res, ensure_ascii=False, indent=1)
     if args.output:
         os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
