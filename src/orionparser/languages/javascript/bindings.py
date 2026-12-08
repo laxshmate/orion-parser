@@ -100,7 +100,7 @@ class BindingRules:
         if len(p) == 2:
             value = key
         elif shorthand:
-            value = {"type": "AssignmentPattern", "left": key, "right": p[3]}
+            value = {"type": "AssignmentPattern", "left": key, "right": p[3], "range": self.span_of(p, 1, 3)}
         else:
             value = p[3]
         p[0] = {"type": "Property", "key": key, "computed": computed, "value": value,
@@ -108,6 +108,11 @@ class BindingRules:
 
     def invalid_shorthand_binding(self, p, offset):
         raise self.error(offset, "invalid shorthand binding")
+
+
+def copy_range(node):
+    span = node.get("range")
+    return list(span) if span is not None else None
 
 
 def assignment_pattern(grammar, node, offset, nested=False, *, allow_expression=False):
@@ -121,7 +126,7 @@ def assignment_pattern(grammar, node, offset, nested=False, *, allow_expression=
         raise grammar.error(offset, "parenthesized destructuring pattern")
     if nested and kind == "AssignmentExpression" and node["operator"] == "=":
         target = assignment_pattern(grammar, node["left"], offset, nested=True, allow_expression=allow_expression)
-        return {"type": "AssignmentPattern", "left": target, "right": node["right"]}
+        return {"type": "AssignmentPattern", "left": target, "right": node["right"], "range": copy_range(node)}
     if nested and kind in {"ArrayPattern", "ObjectPattern"}:
         return node
     if kind not in {"ArrayExpression", "ObjectExpression"}:
@@ -141,7 +146,7 @@ def assignment_pattern(grammar, node, offset, nested=False, *, allow_expression=
             target = assignment_pattern(grammar, item["argument"], offset, nested=allow_expression, allow_expression=allow_expression)
             if not allow_expression and not is_array and not grammar.is_simple_target(target, offset):
                 raise grammar.error(offset, "invalid object rest target")
-            children.append({"type": "RestElement", "argument": target})
+            children.append({"type": "RestElement", "argument": target, "range": copy_range(item)})
         elif is_array:
             children.append(assignment_pattern(grammar, item, offset, nested=True, allow_expression=allow_expression))
         else:
@@ -154,7 +159,7 @@ def assignment_pattern(grammar, node, offset, nested=False, *, allow_expression=
             value = assignment_pattern(grammar, item["value"], offset, nested=True, allow_expression=allow_expression)
             children.append({**item, "value": value})
     grammar.cover_errors.pop(id(node), None)
-    pattern = {"type": "ArrayPattern" if is_array else "ObjectPattern", field: children}
+    pattern = {"type": "ArrayPattern" if is_array else "ObjectPattern", field: children, "range": copy_range(node)}
     if node.get("trailingComma"):
         pattern["trailingComma"] = True
     return pattern

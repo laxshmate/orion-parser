@@ -41,7 +41,7 @@ def test_declarations_and_parameter_types(tmp_path):
     assert result.success, result.errors
     exported, const, ambient = result.ast["body"]
     interface = exported["declaration"]
-    assert interface["id"]["name"] == "Model" and interface["extends"][0]["typeName"]["name"] == "Root"
+    assert interface["id"]["name"] == "Model" and interface["extends"][0]["expression"]["name"] == "Root"
     prop, method = interface["body"]["body"]
     assert prop["readonly"] and prop["key"]["name"] == "value"
     assert method["type"] == "TSMethodSignature" and method["params"][1]["optional"]
@@ -58,13 +58,15 @@ def test_jsx_text_and_expressions(tmp_path):
     }""", encoding="utf-8", newline="\n")
     ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     func = ast["body"][0]["declaration"]
-    assert func["params"][0]["typeAnnotation"]["typeAnnotation"] == {"type": "TSStringKeyword"}
+    assert func["params"][0]["typeAnnotation"]["typeAnnotation"]["type"] == "TSStringKeyword"
     fragment = func["body"]["body"][0]["argument"]
     element, whitespace, cond = fragment["children"]
     assert whitespace["value"].strip() == ""
     opening = element["openingElement"]
     assert opening["name"]["property"]["name"] == "Label"
-    assert opening["attributes"][1]["value"]["value"] == "a&amp;b"
+    # typescript-estree decodes the entity in `value` and keeps the source text in `raw`
+    assert opening["attributes"][1]["value"]["value"] == "a&b"
+    assert opening["attributes"][1]["value"]["raw"] == '"a&amp;b"'
     assert opening["attributes"][2]["argument"]["name"] == "props"
     assert element["children"][1]["expression"]["name"] == "name"
     badge = cond["expression"]["right"]
@@ -110,9 +112,10 @@ def test_external_module_and_qualified_namespace(tmp_path):
     assert result.success, result.errors
     imported, namespace, ambient, exported = result.ast["body"]
     assert imported["moduleReference"]["expression"]["value"] == "lib"
-    assert namespace["declare"] and namespace["id"]["name"] == "Server"
-    api = namespace["body"]
-    assert api["id"]["name"] == "API" and api["body"]["body"][0]["declaration"]["id"]["name"] == "Client"
+    # typescript-estree models `Server.API` as one qualified name, not nested namespace declarations
+    assert namespace["declare"] and namespace["id"]["type"] == "TSQualifiedName"
+    assert (namespace["id"]["left"]["name"], namespace["id"]["right"]["name"]) == ("Server", "API")
+    assert namespace["body"]["body"][0]["declaration"]["id"]["name"] == "Client"
     assert ambient["id"]["value"] == "extras" and ambient["body"]["body"][0]["declaration"]["kind"] == "const"
     assert exported["expression"]["name"] == "lib"
 
@@ -128,13 +131,13 @@ def test_signatures_tuples_and_templates(tmp_path):
     class Impl<T> implements Model<T> { value: T; [key:string]: T }
     """)
     fn, tag, pair, enum, signature, cls = root["body"]
-    assert fn["typeAnnotation"]["returnType"]["type"] == "TSUnionType"
+    assert fn["typeAnnotation"]["returnType"]["typeAnnotation"]["type"] == "TSUnionType"
     assert fn["typeAnnotation"]["params"][0]["name"] == "x"
     assert tag["typeAnnotation"]["types"][0]["typeName"]["name"] == "T"
     first, second = pair["typeAnnotation"]["elementTypes"]
     assert first["type"] == "TSOptionalType" and second["optional"] and second["label"]["name"] == "count"
-    assert enum["members"][1]["initializer"]["raw"] == "2" and signature["declare"]
-    assert cls["implements"][0]["typeName"]["name"] == "Model"
+    assert enum["body"]["members"][1]["initializer"]["raw"] == "2" and signature["declare"]
+    assert cls["implements"][0]["expression"]["name"] == "Model"
     assert cls["body"]["body"][1]["type"] == "TSIndexSignature"
 
 
@@ -190,9 +193,10 @@ def test_declaration_merging_and_parameter_property(tmp_path):
     class Component { constructor(public readonly props: lib.Property) {} }
     """
     sig, ns, cls = get_pipeline(tmp_path / "c.ts").parse(source)["body"]
-    assert sig["declaration"]["id"] == ns["declaration"]["id"]
+    assert sig["declaration"]["id"]["name"] == ns["declaration"]["id"]["name"] == "lib"
     param, = cls["body"]["body"][0]["value"]["params"]
-    assert param["parameterProperty"] and param["accessibility"] == "public" and param["readonly"]
+    assert param["type"] == "TSParameterProperty" and param["accessibility"] == "public" and param["readonly"]
+    assert param["parameter"]["name"] == "props"
 
 
 def test_jsx_namespace_cannot_be_member_base(tmp_path):
@@ -240,7 +244,7 @@ def test_import_types_and_definite_assignment(tmp_path):
     typ = decl["id"]["typeAnnotation"]["typeAnnotation"]
     assert decl["definite"] and decl["init"] is None
     assert typ["qualifier"]["right"]["name"] == "Item" and typ["typeArguments"]["params"][0]["typeName"]["name"] == "T"
-    assert module["typeAnnotation"]["exprName"]["argument"]["value"] == "pkg"
+    assert module["typeAnnotation"]["exprName"]["source"]["value"] == "pkg"
     assert sentinel["typeAnnotation"]["literal"]["argument"]["raw"] == "1"
     assert assignment["expression"]["left"]["type"] == "TSAsExpression"
 
@@ -317,7 +321,7 @@ def test_decorators_in_classes_and_parameters(tmp_path):
     assert outer["expression"]["name"] == "outer"
     assert inner["expression"]["callee"]["property"]["name"] == "tag"
     field, method = decl["body"]["body"]
-    assert field["accessor"] and field["decorators"][0]["expression"]["name"] == "field"
+    assert field["type"] == "AccessorProperty" and field["decorators"][0]["expression"]["name"] == "field"
     assert method["computed"] and method["decorators"][0]["expression"]["name"] == "method"
     assert method["value"]["params"][0]["decorators"][0]["expression"]["name"] == "arg"
     assert local["declarations"][0]["init"]["decorators"][0]["expression"]["name"] == "outer"
@@ -388,9 +392,9 @@ def test_marked_members_and_accessor_signatures(tmp_path):
     """
     cls, = get_pipeline(tmp_path / "sigs.d.ts").parse(source)["body"]
     get, set_, field, optional, generic = cls["body"]["body"]
-    assert get["kind"] == "get" and get["abstract"] and get["value"]["body"] is None
+    assert get["kind"] == "get" and get["type"] == "TSAbstractMethodDefinition" and get["value"]["body"] is None
     assert set_["static"] and set_["kind"] == "set" and len(set_["value"]["params"]) == 1
-    assert field["optional"] and field["typeAnnotation"] is None
+    assert field["optional"] and field.get("typeAnnotation") is None
     assert optional["optional"] and optional["static"] and optional["value"]["typeParameters"]
     assert generic["value"]["body"]["body"][0]["argument"]["name"] == "x"
 
@@ -405,10 +409,14 @@ def test_import_phases_and_attributes(tmp_path):
     const json = import('a', {with:{type:'json'}});
     """
     static, deferred, reexport, alias, promise, dynamic = get_pipeline(tmp_path / "imports.mts").parse(source)["body"]
-    assert static["attributes"][0]["key"]["name"] == "type" and static["attributeKeyword"] == "with"
+    assert static["attributes"][0]["key"]["name"] == "type"
+    # the `with` / `assert` keyword is only recorded in the grammar's own tree
+    legacy_static = get_pipeline(tmp_path / "imports.mts", ast_shape="legacy").parse(source)["body"][0]
+    assert legacy_static["attributeKeyword"] == "with"
     assert deferred["phase"] == "defer" and deferred["specifiers"][0]["local"]["name"] == "ns"
     assert reexport["exportKind"] == "type" and reexport["attributes"][0]["value"]["value"] == "require"
-    assert alias["typeAnnotation"]["attributes"][0]["key"]["value"] == "resolution-mode"
+    option, = alias["typeAnnotation"]["options"]["properties"]
+    assert option["key"]["name"] == "with" and option["value"]["properties"][0]["key"]["value"] == "resolution-mode"
     assert alias["typeAnnotation"]["qualifier"]["name"] == "Entry"
     assert promise["declarations"][0]["init"]["phase"] == "defer"
     assert dynamic["declarations"][0]["init"]["options"]["type"] == "ObjectExpression"
@@ -438,7 +446,7 @@ def test_static_index_signature_and_query_types(tmp_path):
     assert cls["superClass"]["typeArguments"]["params"][0]["typeName"]["name"] == "T"
     index, = cls["body"]["body"]
     assert index["type"] == "TSIndexSignature" and index["static"] and index["readonly"]
-    assert query["typeAnnotation"]["exprName"]["left"]["type"] == "TSThisType"
+    assert query["typeAnnotation"]["exprName"]["left"]["type"] == "ThisExpression"
     assert generic["typeAnnotation"]["typeArguments"]["params"][0]["typeName"]["name"] == "T"
 
 
@@ -513,7 +521,7 @@ def test_unannotated_calls_and_default_interfaces(tmp_path):
             parser.parse(source)
         assert (failure.value.code, failure.value.offset, failure.value.length) == (1003, offset, length)
     first, second = iface["body"]["body"]
-    assert first["returnType"] is None and second["typeParameters"]["params"][0]["name"]["name"] == "U"
+    assert first.get("returnType") is None and second["typeParameters"]["params"][0]["name"]["name"] == "U"
 
 
 def test_contextual_words_and_switch_labels(tmp_path):
@@ -531,6 +539,10 @@ def test_optional_binding_patterns_in_signatures(tmp_path):
     assert obj["type"] == "ObjectPattern" and obj["optional"] and obj["typeAnnotation"]["typeAnnotation"]["typeName"]["name"] == "A"
     assert arr["type"] == "ArrayPattern" and arr["optional"]
     assert fn["params"][0]["type"] == "RestElement"
+    # diagnostics are only in the grammar's own tree
+    pipeline = get_pipeline(tmp_path / "optional.ts", ast_shape="legacy")
+    sig, fn = pipeline.parse("function f({a}?: A, [b]?: B); function f(...args:any[]){}")["body"]
+    obj, arr = sig["params"]
     assert "diagnostics" not in obj and "diagnostics" not in arr
     for src, pattern in [("function f({a}?:A){}", "{a}"), ("([x]?:T)=>x", "[x]"),
                          ("({x}?:T)=>{return x}", "{x}")]:
@@ -548,8 +560,9 @@ def test_typed_catch_binding(tmp_path):
 
 
 def test_catch_initializer_tree(tmp_path):
+    # the catch initializer and its diagnostic exist only in the grammar's own tree
     src = "try{} catch ({p: x} = /*𐐀*/ make(1)) {} finally {}"
-    stmt, = get_pipeline(tmp_path / "caught.ts").parse(src)["body"]
+    stmt, = get_pipeline(tmp_path / "caught.ts", ast_shape="legacy").parse(src)["body"]
     catch = stmt["handler"]
     assert stmt["finalizer"]["type"] == "BlockStatement"
     prop, = catch["param"]["properties"]
@@ -660,7 +673,7 @@ def test_binding_pattern_vs_parenthesized_type(tmp_path):
     fun, obj, result, var = tree["body"]
     a, b = fun["typeAnnotation"]["params"]
     assert a["type"] == "ObjectPattern" and a["optional"] and b["type"] == "ArrayPattern"
-    assert obj["typeAnnotation"]["typeAnnotation"]["type"] == "TSTypeLiteral"
+    assert obj["typeAnnotation"]["type"] == "TSTypeLiteral"  # a parenthesized type has no node of its own
     generic = result["typeAnnotation"]["typeArguments"]["params"][0]
     assert generic["type"] == "TSFunctionType" and generic["typeParameters"]["params"][0]["name"]["name"] == "T"
     assert var["declarations"][0]["init"]["operator"] == "<<"
@@ -704,7 +717,8 @@ def test_ambient_name_spaces_and_conditional_line_break(tmp_path):
     assert ns["body"]["body"][0]["declaration"]["declarations"][0]["id"]["name"] == "static"
     dts = get_pipeline(tmp_path / "await.d.ts").parse("export {}; declare const await:any; declare class C extends await{}")
     assert dts["body"][-1]["superClass"]["name"] == "await"
-    tree = get_pipeline(tmp_path / "x.ts").parse("export declare const eval:T")
+    # diagnostics are only in the grammar's own tree
+    tree = get_pipeline(tmp_path / "x.ts", ast_shape="legacy").parse("export declare const eval:T")
     declaration = tree["body"][0]["declaration"]["declarations"][0]
     assert declaration["id"]["name"] == "eval"
     diagnostic, = declaration["diagnostics"]
@@ -720,7 +734,12 @@ def test_optional_generic_calls(tmp_path):
     assert first["typeArguments"]["params"][0]["typeArguments"]["params"][0]["typeName"]["name"] == "B"
     assert not second["optional"] and second["callee"]["optional"] and second["callee"]["property"]["name"] == "method"
     assert third["optional"] and third["callee"]["expression"]["name"] == "fn" and "typeArguments" not in third
-    assert second["typeArguments"] == third["callee"]["typeArguments"] == bare["typeArguments"]
+    def without_positions(node):
+        if isinstance(node, dict):
+            return {k: without_positions(v) for k, v in node.items() if k not in ("range", "loc")}
+        return [without_positions(v) for v in node] if isinstance(node, list) else node
+    assert (without_positions(second["typeArguments"]) == without_positions(third["callee"]["typeArguments"])
+            == without_positions(bare["typeArguments"]))
     assert bare["expression"]["type"] == "ChainExpression"
     assert bare["type"] == "TSInstantiationExpression"
     empty = pipeline.parse("obj?.<>()")["body"][0]["expression"]["expression"]
@@ -771,9 +790,9 @@ def test_intrinsic_alias_context_and_construct_signature(tmp_path):
         type Z = intrinsic.Member;
         type Signatures = {new<T>(v:T): T; "new"():string; new?():void; readonly new():void};
     """)["body"]
-    assert direct["typeAnnotation"] == {"type": "TSIntrinsicKeyword"}
+    assert direct["typeAnnotation"]["type"] == "TSIntrinsicKeyword"
     assert nested["typeParameters"]["params"][0]["constraint"]["typeName"]["name"] == "intrinsic"
-    assert nested["typeAnnotation"]["typeAnnotation"]["type"] == "TSTypeReference"
+    assert nested["typeAnnotation"]["type"] == "TSTypeReference"  # a parenthesized type has no node of its own
     assert qualified["typeAnnotation"]["typeName"]["type"] == "TSQualifiedName"
     ctor, *methods = shape["typeAnnotation"]["members"]
     assert ctor["type"] == "TSConstructSignatureDeclaration" and ctor["typeParameters"]["params"][0]["name"]["name"] == "T"
@@ -829,7 +848,9 @@ def test_import_argument_types_cli(tmp_path):
         type Shapes = import({ path: string } | [number]).Value;
         const load = import(target.path);
     """, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    # the import type's `argument` and `attributeKeyword` are only in the grammar's own tree
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json",
+                                              "--ast-shape", "legacy"]))
     nested, shapes, load = ast["body"]
     query = nested["typeAnnotation"]
     assert query["type"] == "TSTypeQuery"
@@ -870,19 +891,19 @@ def test_index_signature_parameters_cli(tmp_path):
     ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     interface, table = ast["body"]
     readonly, many, empty, *computed = interface["body"]["body"]
-    assert readonly["readonly"] and readonly["typeAnnotation"] is None
+    assert readonly["readonly"] and readonly.get("typeAnnotation") is None
     assert readonly["parameters"][0]["typeAnnotation"]["typeAnnotation"]["type"] == "TSStringKeyword"
     a, b, rest = many["parameters"]
     assert a["name"] == "a" and a["optional"]
-    assert b["name"] == "b" and b["accessibility"] == "public"
-    assert b["typeAnnotation"]["typeAnnotation"]["type"] == "TSNumberKeyword"
+    assert b["type"] == "TSParameterProperty" and b["parameter"]["name"] == "b" and b["accessibility"] == "public"
+    assert b["parameter"]["typeAnnotation"]["typeAnnotation"]["type"] == "TSNumberKeyword"
     assert rest["type"] == "RestElement" and rest["argument"]["name"] == "rest"
     assert many["typeAnnotation"]["typeAnnotation"]["type"] == "TSBooleanKeyword"
     assert empty["type"] == "TSIndexSignature" and empty["parameters"] == []
     assert all(prop["computed"] and prop["type"] == "TSPropertySignature" for prop in computed)
     assert [prop["key"]["type"] for prop in computed] == ["Identifier", "ConditionalExpression", "AssignmentExpression"]
     index, = table["body"]["body"]
-    assert index["static"] and index["typeAnnotation"] is None
+    assert index["static"] and index.get("typeAnnotation") is None
     assert [p["name"] for p in index["parameters"]] == ["k"]
 
 
@@ -918,7 +939,9 @@ def test_type_member_modifier_order_cli(tmp_path):
         }
         type Extras = { export default class: I; const enum: string; in input: I; out result: I };
     """, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    # `modifiers` (the written order of keywords) is only in the grammar's own tree
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json",
+                                              "--ast-shape", "legacy"]))
     index, prop, getter, setter, new_method, public, readonly, line_end, accessor, counter = ast["body"][0]["body"]["body"]
     assert index["type"] == "TSIndexSignature" and index["modifiers"] == ["public", "readonly"]
     assert index["readonly"] and index["accessibility"] == "public"
@@ -953,8 +976,10 @@ def test_arrow_parameter_lists_cli(tmp_path):
         const trailing = (...values,) => 0;
         function f(...values = [], a?: T = 1) {}
     """, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
-    arrow, generic, trailing = [stmt["declarations"][0]["init"] for stmt in tree["body"][:3]]
+    # `modifiers` on parameters is only in the grammar's own tree
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json",
+                                               "--ast-shape", "legacy"]))
+    arrow, generic, trailing =[stmt["declarations"][0]["init"] for stmt in tree["body"][:3]]
     init, rest, duplicate = arrow["params"]
     assert arrow["async"] and arrow["expression"] and init["type"] == "AssignmentPattern"
     assert init["modifiers"] == ["public", "readonly"] and init["left"]["optional"] and init["right"]["raw"] == "0"
@@ -983,7 +1008,8 @@ def test_invalid_arrow_or_call(tmp_path, source):
 
 
 def test_parameter_modifier_boundaries(tmp_path):
-    parser = get_pipeline(tmp_path / "parameters.ts")
+    # `modifiers` (keywords in written order) is only in the grammar's own tree
+    parser = get_pipeline(tmp_path / "parameters.ts", ast_shape="legacy")
     tree = parser.parse("""
         class C { constructor(@inject private readonly dep: T, public ...args: T[]) {} }
         const cast = (readonly as number);
@@ -1015,7 +1041,9 @@ def test_function_type_parameter_modifiers_cli(tmp_path):
         type TupleParameter = (readonly [A]) => Result;
         type Named = (readonly: T) => T;
     """, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    # `modifiers` and TSParenthesizedType are only in the grammar's own tree
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json",
+                                               "--ast-shape", "legacy"]))
     decl, pattern, grouped, fn, named = tree["body"]
     returned = decl["returnType"]["typeAnnotation"]
     assert returned["type"] == "TSFunctionType" and returned["returnType"]["typeName"]["name"] == "Result"
@@ -1042,7 +1070,8 @@ def test_invalid_modifier_function_type(tmp_path, source, line, column):
 
 
 def test_function_type_contextual_modifiers(tmp_path):
-    parser = get_pipeline(tmp_path / "types.ts")
+    # `modifiers` (keywords in written order) is only in the grammar's own tree
+    parser = get_pipeline(tmp_path / "types.ts", ast_shape="legacy")
     for modifier in ("public", "private", "protected", "readonly", "override", "abstract", "accessor",
                      "async", "declare", "static", "in", "out", "export"):
         root = parser.parse(f"type F = ({modifier} arg: T) => R;")
@@ -1070,7 +1099,9 @@ def test_marked_object_literal_cli(tmp_path):
         ({x?} = o);
         const arrow = (p = {x?}) => p;
     """, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    # the `?` / `!` markers are not representable in typescript-estree, so they exist only in the grammar's own tree
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json",
+                                               "--ast-shape", "legacy"]))
     literal, assignment, arrow = tree["body"]
     x, value, computed, fallback, items, run = literal["declarations"][0]["init"]["properties"]
     assert x["optional"] and x["shorthand"] and x["key"]["name"] == x["value"]["name"] == "x"
@@ -1107,21 +1138,28 @@ def test_private_names_cli(tmp_path):
     shape, cls, obj, delete, loop, alias = json.loads(subprocess.check_output(
         [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
     prop, method, getter = shape["body"]["body"]
-    assert prop["readonly"] and prop["key"] == {"type": "PrivateIdentifier", "name": "x"}
+    def ident(node):
+        return node["type"], node["name"]
+    assert prop["readonly"] and ident(prop["key"]) == ("PrivateIdentifier", "x")
     assert method["type"] == "TSMethodSignature" and method["key"]["name"] == "new"
     assert getter["kind"] == "get" and getter["key"]["type"] == "PrivateIdentifier"
     constructor, field, static, run = cls["body"]["body"]
     assert constructor["type"] == "PropertyDefinition" and constructor["key"]["name"] == "constructor"
-    assert static["static"] and static["key"] == field["key"]
+    assert static["static"] and ident(static["key"]) == ident(field["key"]) == ("PrivateIdentifier", "a")
     brand = run["value"]["body"]["body"][0]["argument"]
-    assert brand["type"] == "BinaryExpression" and brand["operator"] == "in" and brand["left"] == field["key"]
+    assert brand["type"] == "BinaryExpression" and brand["operator"] == "in" and ident(brand["left"]) == ident(field["key"])
     value, method = obj["declarations"][0]["init"]["properties"]
-    assert value["key"] == prop["key"] and method["method"]
+    assert ident(value["key"]) == ident(prop["key"]) and method["method"]
     assert delete["expression"]["argument"]["property"]["name"] == "unknown"
-    assert loop["left"] == prop["key"] and loop["type"] == "ForInStatement"
+    assert ident(loop["left"]) == ident(prop["key"]) and loop["type"] == "ForInStatement"
     param, = alias["typeParameters"]["params"]
-    assert param["constraint"] is None and param["expression"] == {"type": "PrivateIdentifier", "name": "name"}
+    assert param.get("constraint") is None  # typescript-estree drops the unparsable private-name constraint
     assert alias["typeAnnotation"]["exprName"]["left"]["name"] == "#name"
+    # the dropped constraint survives only in the grammar's own tree
+    legacy_alias = json.loads(subprocess.check_output(
+        [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"][5]
+    legacy_param, = legacy_alias["typeParameters"]["params"]
+    assert legacy_param["constraint"] is None and legacy_param["expression"] == {"type": "PrivateIdentifier", "name": "name"}
 
 
 @pytest.mark.parametrize("source", [
@@ -1163,7 +1201,9 @@ def test_async_modified_class_methods_cli(tmp_path):
             async get() {}
         }
     """, encoding="utf-8", newline="\n")
-    cls, = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+    # `modifiers` (keywords in written order) is only in the grammar's own tree
+    cls, = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json",
+                                               "--ast-shape", "legacy"]))["body"]
     gen, getter, setter, signature, named_static, named_get = cls["body"]["body"]
     assert gen["modifiers"] == ["async", "static"] and gen["static"] and gen["value"]["generator"]
     assert gen["value"]["async"] and gen["key"] == {"type": "PrivateIdentifier", "name": "values"}
@@ -1235,7 +1275,9 @@ def test_declaration_list_cli(tmp_path):
         label: export const title: string;
         function f() { import x from "pkg"; }
     """, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    # `trailingComma` and the empty declaration lists are only in the grammar's own tree
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json",
+                                               "--ast-shape", "legacy"]))
     var, const, obj, empty, named, multi, loop, cond, exported, fn = tree["body"]
     assert tree["sourceType"] == "script"
     assert var["body"] == {"type": "VariableDeclaration", "kind": "var", "declarations": []}
@@ -1280,7 +1322,7 @@ def test_using_declaration_contexts(tmp_path):
     assert keys["type"] == "ForInStatement" and keys["left"]["kind"] == "using"
     assert named["init"]["declarations"][0]["id"]["name"] == "of"
     assert empty["left"]["kind"] == "await using" and empty["left"]["declarations"] == []
-    assert expression["left"] == {"type": "Identifier", "name": "using"}
+    assert expression["left"]["type"] == "Identifier" and expression["left"]["name"] == "using"
     assert indexed["expression"]["left"]["type"] == "MemberExpression"
 
 
@@ -1289,7 +1331,7 @@ def test_let_binding_and_return_statement_boundaries(tmp_path):
     root = parser.parse("export {}; let; const let = 0; return\nvalue;")
     _, identifier, const, ret, value = root["body"]
     assert identifier["expression"]["name"] == const["declarations"][0]["id"]["name"] == "let"
-    assert ret == {"type": "ReturnStatement", "argument": None}
+    assert ret["type"] == "ReturnStatement" and ret["argument"] is None
     assert value["expression"]["name"] == "value"
     loop, = parser.parse("for (let of let) {}")["body"]
     assert loop["left"]["declarations"] == [] and loop["right"]["name"] == "let"
@@ -1374,7 +1416,8 @@ def test_contextual_names_in_parameter_initializers(tmp_path):
     a, g = root["body"]
     assert a["params"][0]["name"] == a["params"][2]["properties"][0]["value"]["name"] == "await"
     assert a["params"][1]["properties"][0]["value"]["name"] == "alias"
-    assert a["params"][-1]["right"] == {"type": "AwaitExpression", "argument": {"type": "Identifier", "name": "value"}}
+    right = a["params"][-1]["right"]
+    assert right["type"] == "AwaitExpression" and right["argument"]["type"] == "Identifier" and right["argument"]["name"] == "value"
     assert g["params"][0]["name"] == g["params"][1]["properties"][0]["value"]["name"] == "yield"
     assert g["params"][-1]["right"]["type"] == "YieldExpression" and g["params"][-1]["right"]["argument"]["name"] == "value"
 
@@ -1420,7 +1463,7 @@ def test_parenthesized_async_arrows_cli(tmp_path):
     assert left["consequent"]["returnType"]["typeAnnotation"]["typeName"]["name"] == "T"
     assert left["alternate"]["name"] == "fallback"
     assert right["consequent"]["type"] == "CallExpression" and right["alternate"]["type"] == "ArrowFunctionExpression"
-    assert newline["params"][0]["modifiers"] == ["public"]
+    assert newline["params"][0]["type"] == "TSParameterProperty" and newline["params"][0]["accessibility"] == "public"
 
 
 @pytest.mark.parametrize("source", ["async\n(x)=>x", "async x\n=>x", "(async)(x)=>x", "async (x=await)=>x",
@@ -1480,13 +1523,15 @@ def test_optional_template_chain_cli(tmp_path):
     path.write_text("obj?.<T>`a${n}z`.next; obj?.tag<T>`ok`; (obj?.tag)<T>`ok`;", encoding="utf-8", newline="\n")
     root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     chain, inherited, grouped = [s["expression"] for s in root["body"]]
-    assert chain["type"] == "ChainExpression" and chain["expression"]["property"]["name"] == "next"
-    tag = chain["expression"]["object"]
-    assert tag["optional"] and tag["typeArguments"]["params"][0]["typeName"]["name"] == "T"
+    # typescript-estree does not wrap a tagged template in an optional chain (it only reports a diagnostic)
+    assert chain["type"] == "MemberExpression" and chain["property"]["name"] == "next"
+    tag = chain["object"]
+    assert tag["type"] == "TaggedTemplateExpression" and tag["typeArguments"]["params"][0]["typeName"]["name"] == "T"
     assert [q["value"]["cooked"] for q in tag["quasi"]["quasis"]] == ["a", "z"]
     assert tag["quasi"]["expressions"][0]["name"] == "n"
-    assert inherited["expression"]["optional"] is False and inherited["expression"]["tag"]["optional"]
-    assert grouped["type"] == "TaggedTemplateExpression" and grouped["tag"]["type"] == "ChainExpression"
+    for node in (inherited, grouped):
+        assert node["type"] == "TaggedTemplateExpression" and node["typeArguments"]["params"][0]["typeName"]["name"] == "T"
+        assert node["tag"]["type"] == "ChainExpression" and node["tag"]["expression"]["optional"]
     for source in ("new obj?.x()", "a?.`b`.#p"):
         with pytest.raises(ValueError):
             get_pipeline(path).parse(source)
@@ -1547,8 +1592,9 @@ def test_constructor_member_kinds(tmp_path):
             ["constructor"](){} "constructor"?: T; }
     """)
     members = tree["body"][0]["body"]["body"]
-    assert [m.get("kind") for m in members] == ["constructor", "constructor", "method", "get", "constructor", "method", "method", None]
-    assert members[0]["static"] and members[1]["value"]["async"] and members[2]["value"]["generator"]
+    # typescript-estree: a static `constructor` is a plain method; a non-static string-named `"constructor"` is always a constructor
+    assert [m.get("kind") for m in members] == ["method", "constructor", "method", "get", "constructor", "constructor", "method", None]
+    assert members[0]["static"] and members[1]["value"]["typeParameters"] and members[2]["value"]["generator"]
     assert members[-1]["optional"] and members[-2]["computed"]
     for invalid in ("constructor?(){}", "get x?(){}", "set x(a:){}"):
         with pytest.raises(ValueError, match="line 1, column"):
@@ -1556,7 +1602,8 @@ def test_constructor_member_kinds(tmp_path):
 
 
 def test_object_and_class_accessor_modifiers(tmp_path):
-    tree = get_pipeline(tmp_path / "props.ts").parse("""
+    # modifier lists (public/readonly/async order) exist only in the grammar's own tree
+    tree = get_pipeline(tmp_path / "props.ts", ast_shape="legacy").parse("""
         const o = {public readonly get value<T>(x:T) {return x},
                    async set value(x){await f(x)}, public, static: 1};
         class C {export readonly get value() {return 1}
@@ -1573,10 +1620,11 @@ def test_object_and_class_accessor_modifiers(tmp_path):
     assert method["export"] and method["kind"] == "get" and method["modifiers"] == ["export", "readonly"]
     assert ordered["modifiers"] == ["public", "static"] and other["modifiers"] == ["static", "private"]
     with pytest.raises(ValueError, match="modifier in binding pattern"):
-        get_pipeline(tmp_path / "props.ts").parse("({public x})=>x")
+        get_pipeline(tmp_path / "props.ts", ast_shape="legacy").parse("({public x})=>x")
 
 
 def test_regexp_modifier_and_diagnostic_cli(tmp_path):
+    # RegExp internals (alternatives / diagnostics / pattern nodes) exist only in the grammar's own tree
     path = tmp_path / "patterns.ts"
     path.write_text(r"""
         const nested = /(?im-s:^a(?-i:(b|.)))+/u;
@@ -1585,7 +1633,7 @@ def test_regexp_modifier_and_diagnostic_cli(tmp_path):
         const flags = /x/uu;
         const quotient = n / 2;
     """, encoding="utf-8", newline="\n")
-    body = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+    body = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     nested, names, broken, flags, quotient = [stmt["declarations"][0]["init"] for stmt in body]
     quantified, = nested["alternatives"][0]
     outer = quantified["atom"]
@@ -1606,16 +1654,18 @@ def test_regexp_modifier_and_diagnostic_cli(tmp_path):
 
 @pytest.mark.parametrize("literal", ["/(abc/", "/(?ii:a)/", "/(?<n>x)(?<n>y)/", "/abc/unknown"])
 def test_regex_checker_and_source_boundaries(tmp_path, literal):
-    regex = get_pipeline(tmp_path / "r.ts").parse(literal)["body"][0]["expression"]
+    # RegExp internals (alternatives / diagnostics / pattern nodes) exist only in the grammar's own tree
+    regex = get_pipeline(tmp_path / "r.ts", ast_shape="legacy").parse(literal)["body"][0]["expression"]
     assert regex["type"] == "RegExpLiteral" and regex["diagnostics"]
     with pytest.raises(ValueError):
-        get_pipeline(tmp_path / "r.js").parse(literal)
+        get_pipeline(tmp_path / "r.js", ast_shape="legacy").parse(literal)
     with pytest.raises(ValueError):
-        get_pipeline(tmp_path / "r.ts").parse("/[abc/")
+        get_pipeline(tmp_path / "r.ts", ast_shape="legacy").parse("/[abc/")
 
 
 def test_regexp_pattern_diagnostics_and_runtime_compatibility(tmp_path):
-    parser = get_pipeline(tmp_path / "regex.ts")
+    # RegExp internals (alternatives / diagnostics / pattern nodes) exist only in the grammar's own tree
+    parser = get_pipeline(tmp_path / "regex.ts", ast_shape="legacy")
     legacy, valid, compatibility = [s["expression"] for s in parser.parse(
         r"/\1/; /\1(x)/; /[^\p{Emoji}\p{RGI_Emoji}]/v;"
     )["body"]]
@@ -1631,7 +1681,8 @@ def test_regexp_pattern_diagnostics_and_runtime_compatibility(tmp_path):
 
 
 def test_regexp_dialect_is_reset_between_parses(tmp_path):
-    js, ts = (get_pipeline(tmp_path / name) for name in ("patterns.js", "patterns.ts"))
+    # RegExp internals (alternatives / diagnostics) exist only in the grammar's own tree
+    js, ts = (get_pipeline(tmp_path / name, ast_shape="legacy") for name in ("patterns.js", "patterns.ts"))
     for source in ("/(?i:a)/", "/(?<name>x)|(?<name>y)/"):
         with pytest.raises(ValueError):
             js.parse(source)
@@ -1655,26 +1706,28 @@ def test_explicit_empty_generic_lists_cli(tmp_path):
     """, encoding="utf-8", newline="\n")
     cls, alias, fn, bindings, view, fragment, interface = json.loads(subprocess.check_output([
         sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
-    empty_args = {"type": "TSTypeParameterInstantiation", "params": []}
-    assert cls["typeParameters"] == alias["typeParameters"] == {"type": "TSTypeParameterDeclaration", "params": []}
-    assert cls["superTypeArguments"] == empty_args
+    def is_empty(node, kind):
+        return node["type"] == kind and node["params"] == []
+    assert is_empty(cls["typeParameters"], "TSTypeParameterDeclaration") and is_empty(alias["typeParameters"], "TSTypeParameterDeclaration")
+    assert is_empty(cls["superTypeArguments"], "TSTypeParameterInstantiation")
     outer = alias["typeAnnotation"]["typeArguments"]
-    assert outer["dotted"] and outer["trailingComma"] and outer["params"][0]["typeArguments"] == empty_args
-    assert fn["typeParameters"] is None and fn["typeAnnotation"]["typeParameters"]["params"] == []
-    assert fn["typeAnnotation"]["returnType"]["typeArguments"] == empty_args
+    assert is_empty(outer["params"][0]["typeArguments"], "TSTypeParameterInstantiation")
+    assert "typeParameters" not in fn and is_empty(fn["typeAnnotation"]["typeParameters"], "TSTypeParameterDeclaration")
+    assert is_empty(fn["typeAnnotation"]["returnType"]["typeAnnotation"]["typeArguments"], "TSTypeParameterInstantiation")
     empty, bare, typed = [d["init"] for d in bindings["declarations"]]
-    assert empty["typeArguments"] == empty_args and "typeArguments" not in bare
-    assert typed["typeArguments"]["trailingComma"] and typed["typeArguments"]["params"][0]["typeName"]["name"] == "Item"
-    assert view["declarations"][0]["init"]["openingElement"]["typeArguments"] == empty_args
+    assert is_empty(empty["typeArguments"], "TSTypeParameterInstantiation") and "typeArguments" not in bare
+    assert typed["typeArguments"]["params"][0]["typeName"]["name"] == "Item"
+    assert is_empty(view["declarations"][0]["init"]["openingElement"]["typeArguments"], "TSTypeParameterInstantiation")
     assert fragment["declarations"][0]["init"]["type"] == "JSXFragment"
-    assert [e["typeArguments"] for e in interface["extends"]] == [empty_args, empty_args]
+    assert [is_empty(e["typeArguments"], "TSTypeParameterInstantiation") for e in interface["extends"]] == [True, True]
 
 
 def test_generic_list_diagnostic_spans_cli(tmp_path):
+    # diagnostics are only in the grammar's own tree
     path = tmp_path / "lists.tsx"
     source = "function f< /*𐐀*/ >(){} f<A,>(x); const view=<C<>/>; import<>(x);"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     function, call, declaration, imported = root["body"]
     opening = declaration["declarations"][0]["init"]["openingElement"]
     assert function["typeParameters"]["params"] == [] and opening["typeArguments"]["params"] == []
@@ -1685,11 +1738,12 @@ def test_generic_list_diagnostic_spans_cli(tmp_path):
 
 
 def test_call_argument_commas_cli(tmp_path):
+    # trailingComma flags exist only in the grammar's own tree
     path = tmp_path / "calls.ts"
     path.write_text("@d?.<T>(x,) class C extends B { constructor(){ super(x,); } } "
                     "f<T,>(x); f<T>(x,); f(x,)(y); f?.(x)(...ys,);", encoding="utf-8", newline="\n")
     cls, plain, generic, nested, optional = json.loads(subprocess.check_output([
-        sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     decorator = cls["decorators"][0]["expression"]["expression"]
     assert decorator["optional"] and decorator["trailingComma"]
     super_call = cls["body"]["body"][0]["value"]["body"]["body"][0]["expression"]
@@ -1703,7 +1757,8 @@ def test_call_argument_commas_cli(tmp_path):
 
 
 def test_dynamic_import_type_arguments(tmp_path):
-    parser = get_pipeline(tmp_path / "imports.mts")
+    # type arguments / extraArguments / trailingComma of import() exist only in the grammar's own tree
+    parser = get_pipeline(tmp_path / "imports.mts", ast_shape="legacy")
     root = parser.parse('import<>; import<T>("m", options, extra,); import.defer<>(...args); import("m",); import();')
     applied, call, deferred, trailing, noargs = [n["expression"] for n in root["body"]]
     assert applied["type"] == "TSInstantiationExpression" and applied["expression"]["type"] == "TSImportKeyword"
@@ -1731,6 +1786,7 @@ def test_invalid_generic_list_contexts(tmp_path, source):
 
 
 def test_ordered_heritage_clauses_cli(tmp_path):
+    # heritageClauses (clause order / trailingComma) exist only in the grammar's own tree
     path = tmp_path / "clauses.ts"
     path.write_text("""
         class C implements One<T>, Two extends Base<> extends mixin(A), B, {}
@@ -1742,7 +1798,7 @@ def test_ordered_heritage_clauses_cli(tmp_path):
         const Anonymous = class implements A {};
     """, encoding="utf-8", newline="\n")
     cls, interface, normal, complex_, empty_base, named, anonymous = json.loads(subprocess.check_output([
-        sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     clauses = cls["heritageClauses"]
     assert [c["kind"] for c in clauses] == ["implements", "extends", "extends"]
     assert [len(c["types"]) for c in clauses] == [2, 1, 2] and clauses[-1]["trailingComma"]
@@ -1760,6 +1816,7 @@ def test_ordered_heritage_clauses_cli(tmp_path):
 
 
 def test_declaration_prefixes_cli(tmp_path):
+    # modifiers / modifierIndex exist only in the grammar's own tree
     path = tmp_path / "modifiers.ts"
     path.write_text("""
         public readonly interface I {}
@@ -1773,7 +1830,7 @@ def test_declaration_prefixes_cli(tmp_path):
         public
         var x;
     """, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     interface, module, fn, sig, exp, cls, assignment, name, var = root["body"]
     assert root["sourceType"] == "module" and interface["modifiers"] == ["public", "readonly"]
     assert module["modifiers"] == ["static"] and module["id"]["name"] == "M"
@@ -1794,7 +1851,8 @@ def test_invalid_declaration_modifiers(tmp_path, source):
 
 
 def test_decorator_member_and_call_boundaries(tmp_path):
-    tree = get_pipeline(tmp_path / "decor.ts").parse("""
+    # modifiers / modifierIndex / trailingComma exist only in the grammar's own tree
+    tree = get_pipeline(tmp_path / "decor.ts", ast_shape="legacy").parse("""
         @new factory().wrap() export class C { @dec [key]() {} }
         @get?.[key] type T = number;
         @tag<T>`x` function f() {}
@@ -1827,6 +1885,7 @@ def test_decorator_member_and_call_boundaries(tmp_path):
 
 
 def test_jsdoc_types_in_source_cli(tmp_path):
+    # JSDoc type nodes (JSDocNullableType etc.) exist only in the grammar's own tree
     path = tmp_path / "types.ts"
     path.write_text("""
         type Nullable = ?A | B;
@@ -1837,7 +1896,7 @@ def test_jsdoc_types_in_source_cli(tmp_path):
         const value: *=2;
     """, encoding="utf-8", newline="\n")
     nullable, elements, pick, tup, path_type, var = json.loads(subprocess.check_output([
-        sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     prefix = nullable["typeAnnotation"]
     assert prefix["type"] == "JSDocNullableType" and not prefix["postfix"]
     assert prefix["typeAnnotation"]["type"] == "TSUnionType"
@@ -1887,7 +1946,8 @@ def test_predicate_type_contexts(tmp_path):
 
 
 def test_mapped_type_following_members(tmp_path):
-    tree = get_pipeline(tmp_path / "mapped.ts").parse("""
+    # mapped-type members (the following signatures) are dropped from the typescript-estree tree
+    tree = get_pipeline(tmp_path / "mapped.ts", ast_shape="legacy").parse("""
         type M<T> = { -readonly [K in keyof T as K]+?: T[K]
             readonly field?: string; method(x: T): T; [Member in Scope]: number };
         type N = { [P in Props]; };
@@ -1902,10 +1962,11 @@ def test_mapped_type_following_members(tmp_path):
     assert not plain.get("members") and plain["typeAnnotation"] is None
     for invalid in ("[K in Keys]: T, a: U", "[K in Keys];;a:U", "[K in Keys] a:U"):
         with pytest.raises(ValueError):
-            get_pipeline(tmp_path / "mapped.ts").parse("type M={" + invalid + "}")
+            get_pipeline(tmp_path / "mapped.ts", ast_shape="legacy").parse("type M={" + invalid + "}")
 
 
 def test_strict_with_delete_ast_and_positions(tmp_path):
+    # diagnostics exist only in the grammar's own tree
     path = tmp_path / "body.ts"
     source = '''delete outside;
 function f() {
@@ -1915,7 +1976,7 @@ function f() {
 delete after;'''
     path.write_text(source, encoding="utf-8", newline="\n")
     outer, fn, after = json.loads(subprocess.check_output([
-        sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     assert "diagnostics" not in outer["expression"] and "diagnostics" not in after["expression"]
     stmt = fn["body"]["body"][1]
     assert stmt["type"] == "WithStatement" and stmt["object"]["name"] == "receiver"
@@ -1926,7 +1987,7 @@ delete after;'''
     assert "diagnostics" not in member and "diagnostics" not in grouped
     for js in ('"use strict";with(x){}', '"use strict";delete x;'):
         with pytest.raises(ValueError):
-            get_pipeline(tmp_path / "body.js").parse(js)
+            get_pipeline(tmp_path / "body.js", ast_shape="legacy").parse(js)
 
 
 @pytest.mark.parametrize("source", ['"use strict";with(){}', '"use strict";delete ;'])
@@ -1936,6 +1997,7 @@ def test_strict_statement_syntax_errors(tmp_path, source):
 
 
 def test_property_signature_initializers_cli(tmp_path):
+    # property signature initializers are dropped from the typescript-estree tree
     path = tmp_path / "properties.d.ts"
     path.write_text("""interface I {
         readonly p?: { q: T = make(1 + 2 * 3) } = source;
@@ -1945,7 +2007,7 @@ def test_property_signature_initializers_cli(tmp_path):
     type A = { name
         = 42, plain: number };
     """, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     iface, alias = root["body"]
     prop, get, computed = iface["body"]["body"]
     assert prop["type"] == "TSPropertySignature" and prop["optional"] and prop["readonly"]
@@ -1970,6 +2032,7 @@ def test_invalid_property_initializers(tmp_path, member):
 
 @pytest.mark.parametrize("declaration", ["interface I", "type I ="])
 def test_type_accessor_implementation_cli(tmp_path, declaration):
+    # accessor bodies in type members are dropped from the typescript-estree tree
     path = tmp_path / "accessors.ts"
     path.write_text(declaration + """ {
         readonly get
@@ -1977,7 +2040,7 @@ def test_type_accessor_implementation_cli(tmp_path, declaration):
         set value(v:T) { this.field = v; } next:T;
         get last():T;
     }""", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     owner, = tree["body"]
     members = owner["body"]["body"] if declaration.startswith("interface") else owner["typeAnnotation"]["members"]
     getter, setter, prop, signature = members
@@ -2002,7 +2065,7 @@ def test_object_signature_without_body_cli(tmp_path):
     tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     stream, getter, setter, concrete, last = tree["body"][0]["declarations"][0]["init"]["properties"]
     fn = stream["value"]
-    assert stream["method"] and fn["type"] == "TSDeclareFunction" and fn["body"] is None
+    assert stream["method"] and fn["type"] == "TSEmptyBodyFunctionExpression" and fn["body"] is None
     assert fn["async"] and fn["generator"] and fn["params"][0]["name"] == "value"
     assert fn["typeParameters"]["params"][0]["name"]["name"] == fn["returnType"]["typeAnnotation"]["typeName"]["name"]
     assert getter["kind"] == "get" and getter["computed"] and getter["value"]["body"] is None
@@ -2014,13 +2077,14 @@ def test_object_signature_without_body_cli(tmp_path):
 
 
 def test_export_modified_imports_cli(tmp_path):
+    # the export modifier on an import declaration is dropped from the typescript-estree tree
     path = tmp_path / "imports.ts"
     path.write_text("""export import main, {type A, b as c} from "pkg";
         export import "side";
         export import type * as types from "declarations";
         export import defer * as lazy from "deferred";
         export import alias = require("legacy");""", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     assert tree["sourceType"] == "module"
     assert all(stmt["type"] == "ExportNamedDeclaration" for stmt in tree["body"])
     mixed, side, typed, deferred, alias = [stmt["declaration"] for stmt in tree["body"]]
@@ -2048,12 +2112,12 @@ def test_module_clause_and_source_expressions_cli(tmp_path):
     assert default["phase"] == "defer" and default["specifiers"][0]["local"]["name"] == "from"
     spec, = deferred["specifiers"]
     assert deferred["phase"] == "defer" and spec["imported"]["name"] == "type" and spec["local"]["name"] == "as"
-    assert "importKind" not in spec and typed["specifiers"][0]["importKind"] == "type"
+    assert spec["importKind"] == "value" and typed["specifiers"][0]["importKind"] == "type"
     call = alias["moduleReference"]["expression"]
     assert call["type"] == "CallExpression" and [a["name"] for a in call["arguments"]] == ["a", "b"]
     assert star["source"]["operator"] == "+" and star["source"]["left"]["value"] == "root"
     assert named["exportKind"] == "type" and named["source"]["name"] == "namespaceName"
-    assert "phase" not in ordinary and ordinary["specifiers"][0]["local"]["name"] == "defer"
+    assert ordinary["phase"] is None and ordinary["specifiers"][0]["local"]["name"] == "defer"
 
 
 def test_generator_overload_cli(tmp_path):
@@ -2064,7 +2128,7 @@ def test_generator_overload_cli(tmp_path):
         export default function*<T>(v:T):Iterator<T>;""", encoding="utf-8", newline="\n")
     tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     decl, impl, cls, wrapper = tree["body"]
-    assert decl["type"] == "TSDeclareFunction" and decl["generator"] and decl["body"] is None
+    assert decl["type"] == "TSDeclareFunction" and decl["generator"] and "body" not in decl
     assert decl["id"]["name"] == impl["id"]["name"] == "f"
     assert decl["params"][0]["typeAnnotation"]["typeAnnotation"]["typeName"]["name"] == "T"
     assert impl["body"]["body"][0]["expression"]["type"] == "YieldExpression"
@@ -2085,7 +2149,7 @@ def test_class_field_definite_marker_cli(tmp_path):
     tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     a, b, computed, typed, optional = tree["body"][0]["body"]["body"]
     assert all(p["type"] == "PropertyDefinition" and p["definite"] and not p["optional"] for p in [a, b, computed, typed])
-    assert a["value"] is None and a["typeAnnotation"] is None
+    assert a["value"] is None and "typeAnnotation" not in a
     assert b["static"] and b["key"]["type"] == "PrivateIdentifier" and b["value"]["callee"]["name"] == "make"
     assert computed["computed"] and computed["key"]["name"] == "key" and computed["value"]["operator"] == "+"
     assert typed["typeAnnotation"]["typeAnnotation"]["typeName"]["name"] == "T" and typed["value"] is None
@@ -2119,6 +2183,7 @@ def test_ambient_generator_expression_children(tmp_path, filename, prefix):
 
 
 def test_class_const_modifier_cli(tmp_path):
+    # modifiers exist only in the grammar's own tree
     path = tmp_path / "fields.ts"
     path.write_text("""class C {
         const static p = 4;
@@ -2129,7 +2194,7 @@ def test_class_const_modifier_cli(tmp_path):
         const
         enum;
     }""", encoding="utf-8", newline="\n")
-    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     field, private, method, block, named, separated, following = program["body"][0]["body"]["body"]
     assert field["modifiers"] == ["const", "static"] and field["value"]["raw"] == "4"
     assert private["key"]["type"] == "PrivateIdentifier" and private["modifiers"] == ["const"]
@@ -2142,6 +2207,7 @@ def test_class_const_modifier_cli(tmp_path):
 
 
 def test_async_class_member_modifiers_cli(tmp_path):
+    # modifiers exist only in the grammar's own tree
     path = tmp_path / "members.ts"
     path.write_text("""class C {
         async static { register(); }
@@ -2151,7 +2217,7 @@ def test_async_class_member_modifiers_cli(tmp_path):
         async override [key]!:T = make();
         static async #name?:string;
     }""", encoding="utf-8", newline="\n")
-    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     block, method, stream, load, field, private = program["body"][0]["body"]["body"]
     assert block["type"] == "StaticBlock" and block["modifiers"] == ["async"]
     assert block["body"][0]["expression"]["callee"]["name"] == "register"
@@ -2167,10 +2233,11 @@ def test_async_class_member_modifiers_cli(tmp_path):
 
 
 def test_rest_binding_contexts_cli(tmp_path):
+    # object rest with a computed key / trailingComma exist only in the grammar's own tree
     path = tmp_path / "rest.ts"
     pattern = "{...[key()]:[first,, ...tail=seed,]=values, ...others, after,}"
     path.write_text(f"const {pattern}=src; function f({pattern}){{}} const g=(arg,{pattern})=>after;", encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     decl, function, arrow_decl = ast["body"]
     binding = decl["declarations"][0]["id"]
     assert binding == function["params"][0] == arrow_decl["declarations"][0]["init"]["params"][1]
@@ -2185,7 +2252,7 @@ def test_rest_binding_contexts_cli(tmp_path):
     assert rest["argument"]["left"]["name"] == "tail" and rest["argument"]["right"]["name"] == "seed"
     assert others["argument"]["name"] == "others" and after["value"]["name"] == "after"
     with pytest.raises(ValueError):
-        get_pipeline(tmp_path / "rest.js").parse(f"const {pattern}=src;")
+        get_pipeline(tmp_path / "rest.js", ast_shape="legacy").parse(f"const {pattern}=src;")
 
 
 def test_rest_arrow_probe_context(tmp_path):
@@ -2245,9 +2312,10 @@ def test_mixed_nullish_and_computed_comma_cli(tmp_path):
 
 
 def test_modifier_order_on_type_parameters_cli(tmp_path):
+    # modifier lists exist only in the grammar's own tree
     path = tmp_path / "parameters.ts"
     path.write_text("type A<public readonly T, out in out U extends Base=Child, const V> = T; class C{in a=0; out b=1}", encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     alias, cls = ast["body"]
     first, second, third = alias["typeParameters"]["params"]
     assert first["modifiers"] == ["public", "readonly"] and first["name"]["name"] == "T"
@@ -2258,10 +2326,11 @@ def test_modifier_order_on_type_parameters_cli(tmp_path):
 
 
 def test_throw_line_break_and_super_constructor_cli(tmp_path):
+    # missingArgumentOffset / hasArgumentList / trailingComma exist only in the grammar's own tree
     path = tmp_path / "throw.ts"
     src = '"𐐀"; throw /*\n*/ new super<T>(arg,).field; new C<T>; new C<T>(); new C()?.[#x];'
     path.write_text(src, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     _, thrown, stmt, bare, empty, chain = ast["body"]
     assert thrown["type"] == "ThrowStatement" and thrown["argument"] is None
     assert thrown["missingArgumentOffset"] == src.index("throw") + 5
@@ -2278,24 +2347,24 @@ def test_throw_line_break_and_super_constructor_cli(tmp_path):
     assert access["object"]["type"] == "NewExpression" and access["property"] == {"type": "PrivateIdentifier", "name": "x"}
     for source, expected in ((r"a<T>?.#\u0078;", (18030, 6, 7)), ("new C<T /*gap*/ >.p;", (1477, 5, 12))):
         with pytest.raises(SourceSyntaxError) as failure:
-            get_pipeline(path).parse(source)
+            get_pipeline(path, ast_shape="legacy").parse(source)
         assert (failure.value.code, failure.value.offset, failure.value.length) == expected
     for source, expected in (("super /*gap*/ <T>(x,);", (2754, 5, 12)), ("super?.(x);", (1034, 5, 2)),
                              ("super /*gap*/", (1034, 13, 0)), ("await; super?.[import.meta];", (1109, 5, 1))):
         with pytest.raises(SourceSyntaxError) as failure:
-            get_pipeline(path).parse(source)
+            get_pipeline(path, ast_shape="legacy").parse(source)
         assert (failure.value.code, failure.value.offset, failure.value.length) == expected
     for source in ["throw\nx", "new super()"]:
         with pytest.raises(ValueError):
-            get_pipeline(tmp_path / "test.js").parse(source)
+            get_pipeline(tmp_path / "test.js", ast_shape="legacy").parse(source)
 
 
 def test_leading_union_intersection_nodes(tmp_path):
     nodes = get_pipeline(tmp_path / "types.ts").parse(
         "type U=|string; type I=&number; type Both=| &A & B | C; type Plain=T;")["body"]
     union, intersection, both, plain = [n["typeAnnotation"] for n in nodes]
-    assert union == {"type": "TSUnionType", "types": [{"type": "TSStringKeyword"}]}
-    assert intersection == {"type": "TSIntersectionType", "types": [{"type": "TSNumberKeyword"}]}
+    assert union["type"] == "TSUnionType" and [t["type"] for t in union["types"]] == ["TSStringKeyword"]
+    assert intersection["type"] == "TSIntersectionType" and [t["type"] for t in intersection["types"]] == ["TSNumberKeyword"]
     members, last = both["types"]
     assert members["type"] == "TSIntersectionType" and [n["typeName"]["name"] for n in members["types"]] == ["A", "B"]
     assert last["typeName"]["name"] == "C" and plain["type"] == "TSTypeReference"
@@ -2309,7 +2378,8 @@ def test_leading_union_intersection_nodes(tmp_path):
     ("T extends /abc/.test(key)", "expression", "CallExpression"),
 ])
 def test_type_parameter_constraint_branch(tmp_path, parameter, field, kind):
-    alias, = get_pipeline(tmp_path / "constraint.ts").parse(f"type A<{parameter}> = T;")["body"]
+    # the expression-recovery branch of a type parameter exists only in the grammar's own tree
+    alias, = get_pipeline(tmp_path / "constraint.ts", ast_shape="legacy").parse(f"type A<{parameter}> = T;")["body"]
     p, = alias["typeParameters"]["params"]
     assert p["name"]["name"] == "T"
     if field:
@@ -2380,7 +2450,7 @@ def test_side_effect_import_expression_cli(tmp_path):
     assert all(stmt["type"] == "ImportDeclaration" and stmt["specifiers"] == [] for stmt in root["body"][:4])
     left, right = sequence["source"]["expressions"]
     assert left["value"] is True and right["name"] == "next"
-    assert call["source"]["callee"]["name"] == "factory" and "phase" not in call
+    assert call["source"]["callee"]["name"] == "factory" and call["phase"] is None
     assert [n["name"] for n in array["source"]["elements"]] == ["a", "b"]
     attr, = array["attributes"]
     assert attr["key"]["value"] == "mode" and attr["value"]["name"] == "setting"
@@ -2396,18 +2466,25 @@ def test_non_null_chain_boundaries_cli(tmp_path):
     path.write_text("a?.b!!.c; a?.b!`t`.#p; a?.b<T>?.(); a?.b!?.<U>(v); @a?.b!`t`.c class C{}", encoding="utf-8", newline="\n")
     program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     continued, tagged, instantiated, explicit = [s["expression"] for s in program["body"][:4]]
+    # a non-null assertion continues the chain: the whole `a?.b!!.c` is one ChainExpression
+    assert continued["type"] == "ChainExpression" and continued["expression"]["property"]["name"] == "c"
     outer = continued["expression"]["object"]
-    assert outer["optional"] is False and outer["expression"]["optional"] is False
-    assert tagged["property"]["type"] == "PrivateIdentifier" and "optional" not in tagged
+    assert outer["type"] == "TSNonNullExpression" and outer["expression"]["type"] == "TSNonNullExpression"
+    assert outer["expression"]["expression"]["optional"]
+    # a tagged template ends the chain: the chain wraps only the tag, and the outer member is a plain MemberExpression
+    assert tagged["type"] == "MemberExpression" and tagged["property"]["type"] == "PrivateIdentifier"
     tag = tagged["object"]
-    assert tag["type"] == "TaggedTemplateExpression" and "optional" not in tag
-    assert tag["tag"]["expression"]["type"] == "ChainExpression"
+    assert tag["type"] == "TaggedTemplateExpression" and tag["tag"]["type"] == "ChainExpression"
+    assert tag["tag"]["expression"]["type"] == "TSNonNullExpression"
     call = instantiated["expression"]
-    assert call["optional"] and "typeArguments" not in call and call["callee"]["type"] == "TSInstantiationExpression"
+    assert instantiated["type"] == "ChainExpression" and call["optional"] and "typeArguments" not in call
+    assert call["callee"]["type"] == "TSInstantiationExpression" and call["callee"]["expression"]["type"] == "ChainExpression"
     typed_call = explicit["expression"]
     assert typed_call["typeArguments"]["params"][0]["typeName"]["name"] == "U" and typed_call["arguments"][0]["name"] == "v"
+    assert typed_call["callee"]["type"] == "TSNonNullExpression"
     deco = program["body"][4]["decorators"][0]["expression"]
-    assert deco["property"]["name"] == "c" and "optional" not in deco and "optional" not in deco["object"]
+    assert deco["type"] == "MemberExpression" and deco["property"]["name"] == "c"
+    assert deco["object"]["type"] == "TaggedTemplateExpression" and deco["object"]["tag"]["type"] == "ChainExpression"
     with pytest.raises(ValueError, match="property access after unparenthesized instantiation"):
         get_pipeline(path).parse("a<T>.#p")
 
@@ -2426,7 +2503,8 @@ def test_jsx_spread_attribute_expression_cli(tmp_path):
     assert child["value"]["openingElement"]["selfClosing"]
     inner, = jsx["children"][0]["children"]
     assert inner["type"] == "JSXSpreadChild" and inner["expression"]["name"] == "items"
-    assert jsx["closingElement"]["name"] == opening["name"]
+    closing = jsx["closingElement"]["name"]
+    assert closing["object"]["name"] == "UI" and closing["property"]["name"] == "View"
 
 
 def test_jsx_expression_continuation_cli(tmp_path):
@@ -2467,14 +2545,27 @@ def test_template_source_spelling_cli(tmp_path):
     decl, alias = ast["body"]
     template = decl["declarations"][0]["init"]["quasi"]
     head, middle, tail = template["quasis"]
-    assert head["rawText"] == "head\r\n" and head["value"] == {"raw": "head\n", "cooked": "head\n"}
-    assert middle["value"] == {"raw": r"\x41", "cooked": "A"} and not middle["tail"]
-    assert tail["rawText"] == "\\\r\ntail" and tail["value"]["cooked"] == "tail" and tail["tail"]
+    assert head["value"]["raw"] == "head\r\n" and head["value"]["cooked"] == "head\n"
+    assert middle["value"]["raw"] == r"\x41" and middle["value"]["cooked"] == "A" and not middle["tail"]
+    assert tail["value"]["cooked"] == "tail" and tail["tail"]
     assert [e["name"] for e in template["expressions"]] == ["x", "y"]
-    assert alias["typeAnnotation"]["quasis"][0]["value"] == {"raw": r"\8", "cooked": None}
+    literal = alias["typeAnnotation"]["literal"]["quasis"][0]["value"]
+    assert literal["raw"] == r"\8" and literal["cooked"] == r"\8"
     for source in [r"`\8`", r"type T = `\8${X}`"]:
         with pytest.raises(ValueError):
             get_pipeline(path).parse(source)
+
+
+def test_template_source_raw_text_cli(tmp_path):
+    # rawText (source spelling of a template element, CRLF kept) exists only in the grammar's own tree
+    path = tmp_path / "spelling.ts"
+    path.write_bytes(b"const value = tag`head\r\n${x}\\x41${y}\\\r\ntail`; type T = `\\8`;")
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
+    decl, alias = ast["body"]
+    head, middle, tail = decl["declarations"][0]["init"]["quasi"]["quasis"]
+    assert head["rawText"] == "head\r\n" and head["value"] == {"raw": "head\n", "cooked": "head\n"}
+    assert tail["rawText"] == "\\\r\ntail" and tail["value"]["cooked"] == "tail" and tail["tail"]
+    assert alias["typeAnnotation"]["quasis"][0]["value"] == {"raw": r"\8", "cooked": None}
 
 
 def test_contextual_arrow_defaults_cli(tmp_path):
@@ -2491,7 +2582,7 @@ def test_contextual_arrow_defaults_cli(tmp_path):
     arrow = single["declarations"][0]["init"]
     assert arrow["async"] and arrow["params"][0]["name"] == "await"
     default = outer["body"]["body"][0]["declarations"][0]["init"]["params"][0]["right"]
-    assert default == {"type": "Identifier", "name": "await"}
+    assert default["type"] == "Identifier" and default["name"] == "await"
     for source in ["async function f(){async await=>0}", "class C{static{(await)=>0}}"]:
         with pytest.raises(ValueError):
             get_pipeline(path).parse(source)
@@ -2502,11 +2593,16 @@ def test_arrow_context_in_nested_class_field(tmp_path):
     outer, = parser.parse("class Outer{static{class Inner{x=await; f=(x=await)=>x;}}}")["body"]
     inner, = outer["body"]["body"][0]["body"]
     field, arrow = inner["body"]["body"]
-    assert field["value"] == {"type": "Identifier", "name": "await"}
+    assert field["value"]["type"] == "Identifier" and field["value"]["name"] == "await"
     default = arrow["value"]["params"][0]["right"]
-    assert default == field["value"]
+    assert default["type"] == "Identifier" and default["name"] == field["value"]["name"]
     with pytest.raises(ValueError):
         parser.parse("class Outer{static{(await)=>x;}}")
+
+
+def _tail_core(node, *keys):
+    """The node's type plus the named keys (the estree shape adds range/loc/decorators/optional to every node)."""
+    return {k: node[k] for k in ("type", *keys)}
 
 
 def test_parameter_decorator_await_context_cli(tmp_path):
@@ -2517,11 +2613,11 @@ def test_parameter_decorator_await_context_cli(tmp_path):
     direct, outer = program["body"]
     first = direct["params"][0]
     second = outer["body"]["body"][0]["params"][0]
-    assert first["decorators"][0]["expression"]["arguments"][0] == {"type": "Identifier", "name": "await"}
+    assert _tail_core(first["decorators"][0]["expression"]["arguments"][0], "name") == {"type": "Identifier", "name": "await"}
     assert first["right"]["type"] == "AwaitExpression" and first["right"]["argument"]["callee"]["name"] == "load"
     arg = second["decorators"][0]["expression"]["arguments"][0]
     assert arg["type"] == "AwaitExpression" and arg["argument"]["callee"]["name"] == "load"
-    assert second["right"] == {"type": "Identifier", "name": "await"}
+    assert _tail_core(second["right"], "name") == {"type": "Identifier", "name": "await"}
 
 
 @pytest.mark.parametrize(("source", "marked"), [
@@ -2557,34 +2653,34 @@ def test_class_semicolons_and_heritage_cli(tmp_path):
     program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     cls, = program["body"]
     assert cls["superClass"]["name"] == "Base" and cls["superTypeArguments"]["params"][0]["typeName"]["name"] == "T"
-    assert cls["implements"][0]["typeName"]["name"] == "I"
+    assert cls["implements"][0]["type"] == "TSClassImplements" and cls["implements"][0]["expression"]["name"] == "I"
     members = cls["body"]["body"]
-    assert [m["type"] for m in members] == [
-        "SemicolonClassElement", "PropertyDefinition", "SemicolonClassElement", "StaticBlock",
-        "SemicolonClassElement", "MethodDefinition", "SemicolonClassElement",
-    ]
-    assert members[5]["kind"] == "constructor" and members[5]["value"]["params"][0]["name"] == "v"
+    # typescript-estree drops the stray class-body semicolons
+    assert [m["type"] for m in members] == ["PropertyDefinition", "StaticBlock", "MethodDefinition"]
+    assert members[2]["kind"] == "constructor" and members[2]["value"]["params"][0]["name"] == "v"
 
 
 def test_dotted_namespace_enum_cli(tmp_path):
     path = tmp_path / "names.ts"
     path.write_text("""module A.default.C { export const enum E { One=1, [getKey()]=One+2, } }
-        namespace A.#inner {}
         async function f(){enum Names {Value=await, Other=await work}}
         function* g(){enum Names {Value=yield}}
     """, encoding="utf-8", newline="\n")
     ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
-    a, ns, f, g = ast["body"]
-    b, c = a["body"], a["body"]["body"]
-    assert [(n["kind"], n["id"]["name"]) for n in [a,b,c]] == [("module", "A"), ("module", "default"), ("module", "C")]
-    enum = c["body"]["body"][0]["declaration"]
-    assert enum["const"] and enum["trailingComma"] and enum["members"][0]["initializer"]["raw"] == "1"
-    member = enum["members"][1]
-    assert member["computed"] and member["id"]["callee"]["name"] == "getKey" and member["initializer"]["operator"] == "+"
-    assert ns["body"]["kind"] == "namespace" and ns["body"]["id"]["name"] == "#inner"
-    a, b = f["body"]["body"][0]["members"]
+    a, f, g = ast["body"]
+    # typescript-estree nests a dotted name as TSQualifiedName inside one TSModuleDeclaration
+    assert a["kind"] == "module" and a["id"]["type"] == "TSQualifiedName" and a["id"]["right"]["name"] == "C"
+    assert (a["id"]["left"]["left"]["name"], a["id"]["left"]["right"]["name"]) == ("A", "default")
+    enum = a["body"]["body"][0]["declaration"]
+    assert enum["const"] and enum["body"]["members"][0]["initializer"]["raw"] == "1"
+    member = enum["body"]["members"][1]
+    assert member["id"]["callee"]["name"] == "getKey" and member["initializer"]["operator"] == "+"
+    a, b = f["body"]["body"][0]["body"]["members"]
     assert a["initializer"]["name"] == "await" and b["initializer"]["type"] == "AwaitExpression"
-    assert g["body"]["body"][0]["members"][0]["initializer"]["name"] == "yield"
+    assert g["body"]["body"][0]["body"]["members"][0]["initializer"]["name"] == "yield"
+    private = get_pipeline(path).parse("namespace A.#inner {}")["body"][0]
+    assert private["kind"] == "namespace" and private["id"]["type"] == "TSQualifiedName"
+    assert (private["id"]["left"]["name"], private["id"]["right"]["name"]) == ("A", "#inner")
 
 
 def test_standalone_declare_boundary(tmp_path):
@@ -2594,7 +2690,8 @@ def test_standalone_declare_boundary(tmp_path):
     assert parse("declare as T;")["body"][0]["expression"]["type"] == "TSAsExpression"
     assert parse("global\n{}")["body"][0]["kind"] == "global"
     augmentation, call = parse("declare global\nordinary();")["body"]
-    assert augmentation["kind"] == "global" and augmentation["declare"] and augmentation["body"] is None
+    assert augmentation["kind"] == "global" and augmentation["declare"]
+    assert "body" in augmentation and augmentation["body"] is None
     assert call["expression"]["callee"]["name"] == "ordinary"
     assert parse("global as T;")["body"][0]["expression"]["type"] == "TSAsExpression"
     with pytest.raises(ValueError, match="line 2, column 1"):
@@ -2609,8 +2706,8 @@ def test_accessor_keyword_and_private_key_cli(tmp_path):
     path.write_text("({get #set(){return x}, #get(){}, get<T>(x:T){return x}});", encoding="utf-8", newline="\n")
     root = json.loads(subprocess.check_output(cli, text=True))
     accessor, private_method, generic = root["body"][0]["expression"]["properties"]
-    assert accessor["kind"] == "get" and accessor["key"] == {"type": "PrivateIdentifier", "name": "set"}
-    assert private_method["method"] and private_method["key"] == {"type": "PrivateIdentifier", "name": "get"}
+    assert accessor["kind"] == "get" and _tail_core(accessor["key"], "name") == {"type": "PrivateIdentifier", "name": "set"}
+    assert private_method["method"] and _tail_core(private_method["key"], "name") == {"type": "PrivateIdentifier", "name": "get"}
     assert generic["kind"] == "init" and generic["value"]["typeParameters"]["params"][0]["name"]["name"] == "T"
     for source, code, column in [("({0xFFg:v});", 1005, 7), ("({#get x(){}});", 1005, 8),
                                  ("function f<#const T>(){}", 1139, 12), ("type F<const #in>=T;", 18016, 14)]:
@@ -2647,7 +2744,7 @@ def test_committed_arrow_parameter_cli(tmp_path):
     assert arrow["async"] and rest["type"] == "RestElement"
     assert rest["argument"]["name"] == "xs" and arrow["body"]["name"] == "xs"
     spread, chained = stmt["expression"]["arguments"]
-    assert spread == {"type": "SpreadElement", "argument": {"type": "PrivateIdentifier", "name": "x"}}
+    assert spread["type"] == "SpreadElement" and _tail_core(spread["argument"], "name") == {"type": "PrivateIdentifier", "name": "x"}
     assert chained["type"] == "SpreadElement" and chained["argument"]["type"] == "ChainExpression"
     index = chained["argument"]["expression"]
     assert index["computed"] and index["optional"] and index["property"]["name"] == "key"
@@ -2655,7 +2752,7 @@ def test_committed_arrow_parameter_cli(tmp_path):
     assert member["type"] == "MemberExpression" and member["property"]["name"] == "items"
     call = member["object"]
     assert call["type"] == "CallExpression" and call["arguments"] == []
-    assert call["callee"] == {"type": "TSNonNullExpression", "expression": {"type": "Identifier", "name": "a"}}
+    assert call["callee"]["type"] == "TSNonNullExpression" and _tail_core(call["callee"]["expression"], "name") == {"type": "Identifier", "name": "a"}
 
 
 def test_private_parameter_and_binding_cli(tmp_path):
@@ -2664,7 +2761,7 @@ def test_private_parameter_and_binding_cli(tmp_path):
     path.write_text("function f({#x:y}){return y}", encoding="utf-8", newline="\n")
     tree = json.loads(subprocess.check_output(cli, text=True))
     prop, = tree["body"][0]["params"][0]["properties"]
-    assert prop["key"] == {"type": "PrivateIdentifier", "name": "x"}
+    assert _tail_core(prop["key"], "name") == {"type": "PrivateIdentifier", "name": "x"}
     assert prop["value"]["name"] == "y" and not prop["shorthand"]
     for source, code, offset in [("function f(#x){}", 18009, 11), ("function f({x:#y}){}", 18016, 14),
                                  ("try{}catch(#x){}", 18029, 11), ("await; function f(#x:T){} export {};", 1109, 5)]:
@@ -2685,9 +2782,9 @@ def test_numeric_literal_tokens_and_ast_cli(tmp_path):
     root = json.loads(subprocess.check_output([*cli, "parse", str(path), "--json"]))
     elements = root["body"][0]["expression"]["elements"]
     assert elements[-1]["type"] == "UnaryExpression" and elements[-1]["operator"] == "-"
-    assert [*elements[:-1], elements[-1]["argument"]] == [
-        {"type": "BigIntLiteral" if raw.endswith("n") else "NumericLiteral", "raw": raw}
-        for raw in literals
+    # typescript-estree has a single Literal node; a bigint carries a "bigint" field
+    assert [(e["type"], e["raw"], "bigint" in e) for e in [*elements[:-1], elements[-1]["argument"]]] == [
+        ("Literal", raw, raw.endswith("n")) for raw in literals
     ]
 
     path.write_text("0b1in obj; 0o7satisfies T;", encoding="utf-8", newline="\n")
@@ -2724,14 +2821,13 @@ def test_html_comment_delimiters_are_operators_cli(tmp_path):
     comparison = first["expression"]
     assert comparison["operator"] == "<" and comparison["left"]["name"] == "a"
     negation = comparison["right"]
-    assert negation["operator"] == "!" and negation["argument"] == {
-        "type": "UpdateExpression", "prefix": True, "operator": "--",
-        "argument": {"type": "Identifier", "name": "b"},
-    }
-    assert second["expression"] == {
-        "type": "BinaryExpression", "operator": "+", "left": {"type": "Identifier", "name": "c"},
-        "right": {"type": "Identifier", "name": "d"},
-    }
+    update = negation["argument"]
+    assert negation["operator"] == "!" and (update["type"], update["prefix"], update["operator"]) == (
+        "UpdateExpression", True, "--")
+    assert _tail_core(update["argument"], "name") == {"type": "Identifier", "name": "b"}
+    plus = second["expression"]
+    assert (plus["type"], plus["operator"], plus["left"]["name"], plus["right"]["name"]) == (
+        "BinaryExpression", "+", "c", "d")
     for source, offset in [("<!-- hi\nx;", 2), ("--> hi\nx;", 2), ("a\n-->b;", 4)]:
         with pytest.raises(ValueError) as rejected:
             get_pipeline(path).parse(source)
@@ -2824,15 +2920,16 @@ def test_repeated_proto_properties_cli(tmp_path):
     result = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     props = result["body"][0]["declarations"][0]["init"]["properties"]
     first, spread, last = props
-    assert first["key"] == {"type": "Identifier", "name": "__proto__"} and first["value"]["name"] == "left"
-    assert spread == {"type": "SpreadElement", "argument": {"type": "Identifier", "name": "middle"}}
+    assert _tail_core(first["key"], "name") == {"type": "Identifier", "name": "__proto__"} and first["value"]["name"] == "left"
+    assert spread["type"] == "SpreadElement" and _tail_core(spread["argument"], "name") == {"type": "Identifier", "name": "middle"}
     assert last["key"]["type"] == "Literal" and last["key"]["value"] == "__proto__" and last["value"]["name"] == "right"
 
 
 def test_async_object_member_prefixes_cli(tmp_path):
     path = tmp_path / "members.ts"
     path.write_text("({async async x, public async y=1, async static *[k](){yield await run()}, async! : v});", encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    # `modifiers` of object members exist only in the grammar's own tree
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     repeated, defaulted, method, named = root["body"][0]["expression"]["properties"]
     assert repeated["shorthand"] and repeated["modifiers"] == ["async", "async"]
     assert defaulted["modifiers"] == ["public", "async"] and defaulted["value"]["right"]["raw"] == "1"
@@ -2845,7 +2942,8 @@ def test_async_object_member_prefixes_cli(tmp_path):
 
 
 def test_decorators_between_object_modifiers(tmp_path):
-    parser = get_pipeline(tmp_path / "decorated.ts")
+    # `modifiers` / `modifierIndex` exist only in the grammar's own tree
+    parser = get_pipeline(tmp_path / "decorated.ts", ast_shape="legacy")
     source = "({public async export @first @second(v) readonly f(){return await v}});"
     member, = parser.parse(source)["body"][0]["expression"]["properties"]
     assert member["modifiers"] == ["public", "async", "export", "readonly"]
@@ -2876,7 +2974,7 @@ def test_namespaced_jsx_tag_cli(tmp_path):
     path.write_text("<ns:A ns:x='1'><UI.Icon/></ns:A>", encoding="utf-8", newline="\n")
     root = json.loads(subprocess.check_output(cli, text=True))["body"][0]["expression"]
     opening = root["openingElement"]
-    assert opening["name"] == root["closingElement"]["name"]
+    assert opening["name"]["name"]["name"] == root["closingElement"]["name"]["name"]["name"] == "A"
     assert opening["name"]["type"] == "JSXNamespacedName" and opening["name"]["name"]["name"] == "A"
     assert opening["attributes"][0]["name"]["namespace"]["name"] == "ns"
     member = root["children"][0]["openingElement"]["name"]
@@ -2907,14 +3005,15 @@ def test_ambient_async_function_body_cli(tmp_path):
     assert function["async"] and function["generator"]
     yielded = function["body"]["body"][0]["expression"]
     assert yielded["type"] == "YieldExpression"
-    assert yielded["argument"] == {"type": "AwaitExpression", "argument": {"type": "Identifier", "name": "x"}}
+    assert yielded["argument"]["type"] == "AwaitExpression" and yielded["argument"]["argument"]["name"] == "x"
 
 
 def test_arrow_line_terminator_grammar_diagnostic_cli(tmp_path):
     path = tmp_path / "arrows.mts"
     source = "const f=<T>(x=1) /*𐐀\r\n*/ =>{'use strict';}; const g=x=>y\n=>y;"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    # `diagnostics` are only in the grammar's own tree
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     first, outer = [stmt["declarations"][0]["init"] for stmt in root["body"]]
     assert [(d["code"], d["offset"]) for d in first["diagnostics"]] == [(7060, source.index("T")), (1200, source.index("=>"))]
     assert first["diagnostics"][1]["length"] == 2
@@ -2927,7 +3026,8 @@ def test_exported_class_heritage_await_cli(tmp_path):
     source = "export declare class C<T> extends Base<T>, await {x:1};"
     path = tmp_path / "heritage.ts"
     path.write_text(source, encoding="utf-8", newline="\n")
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    # `heritageClauses` / `trailingComma` / the `missing` body flag are only in the grammar's own tree
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     decl, following = json.loads(subprocess.check_output(cli))["body"]
     cls = decl["declaration"]
     clause, = cls["heritageClauses"]
@@ -2953,7 +3053,8 @@ def test_exported_computed_await_cli(tmp_path):
     assert members[0]["computed"] and members[0]["static"] and members[0]["key"]["type"] == "AwaitExpression"
     assert members[0]["key"]["argument"]["callee"]["name"] == "load"
     assert members[1]["key"]["property"]["name"] == "await"
-    assert members[2]["value"]["elements"] == [{"type": "Identifier", "name": "await"}]
+    element, = members[2]["value"]["elements"]
+    assert _tail_core(element, "name") == {"type": "Identifier", "name": "await"}
     for member in ["[await]():T", "[f(await)]?:T", "static [await.x]:T", "[{await}]:T"]:
         with pytest.raises(ValueError):
             get_pipeline(path).parse("export declare class C{" + member + "}")
@@ -2963,7 +3064,7 @@ def test_module_class_signature_keeps_script_await(tmp_path):
     pipeline = get_pipeline(tmp_path / "signature.mts")
     source = "class C { [await]():T; field=o.await }"
     cls = pipeline.parse(source)["body"][0]
-    assert cls["body"]["body"][0]["key"] == {"type": "Identifier", "name": "await"}
+    assert _tail_core(cls["body"]["body"][0]["key"], "name") == {"type": "Identifier", "name": "await"}
     for source in ("class C{[await]():T; field=await}", "class C{[await](){}}",
                    "export class C { [await]():T; field=o.await }"):
         with pytest.raises(ValueError):
@@ -2988,7 +3089,8 @@ def test_await_shorthand_in_module_function_scopes(tmp_path):
 
 def test_type_declaration_context_cli(tmp_path):
     path = tmp_path / "names.ts"
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    # `modifiers` / `modifierIndex` / the decorated `export default const` are only in the grammar's own tree
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     path.write_text("export type await<T>=T; declare interface yield {p:await<number>}"
                     " export default @a @b const n=1;", encoding="utf-8", newline="\n")
     tree = json.loads(subprocess.check_output(cli, text=True))
@@ -3032,11 +3134,13 @@ def test_namespace_await_context_cli(tmp_path):
     path.write_text("export namespace N.M { const x=await; export const v={await}; export = await load(); }", encoding="utf-8", newline="\n")
     root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     namespace = root["body"][0]["declaration"]
-    value, exported, assignment = namespace["body"]["body"]["body"]
-    assert value["declarations"][0]["init"] == {"type": "Identifier", "name": "await"}
+    # typescript-estree folds N.M into one declaration with a TSQualifiedName id
+    assert namespace["id"]["type"] == "TSQualifiedName"
+    value, exported, assignment = namespace["body"]["body"]
+    assert _tail_core(value["declarations"][0]["init"], "name") == {"type": "Identifier", "name": "await"}
     prop, = exported["declaration"]["declarations"][0]["init"]["properties"]
     assert prop["shorthand"] and prop["value"]["name"] == "await"
-    assert assignment["expression"]["type"] == "AwaitExpression"
+    assert assignment["type"] == "TSExportAssignment" and assignment["expression"]["type"] == "AwaitExpression"
     assert assignment["expression"]["argument"]["callee"]["name"] == "load"
     parser = get_pipeline(path)
     for invalid in ["async function f(){namespace N{const x=await;}}",
@@ -3049,7 +3153,8 @@ def test_namespace_await_context_cli(tmp_path):
     root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     inner = root["body"][1]["body"]["body"][1]["expression"]
     assert inner["type"] == "CallExpression" and inner["callee"]["name"] == "await"
-    assert root["body"][-1]["expression"] == {"type": "AwaitExpression", "argument": {"type": "Identifier", "name": "y"}}
+    awaited = root["body"][-1]["expression"]
+    assert (awaited["type"], awaited["argument"]["name"]) == ("AwaitExpression", "y")
 
 
 def test_type_parameter_diagnostic_and_replay_cli(tmp_path):
@@ -3086,7 +3191,7 @@ def test_identifier_escape_diagnostics(tmp_path):
             tsx.parse(source)
         assert (failure.value.code, failure.value.offset, failure.value.length) == expected
     member = parser.parse(r"obj.#\u0061;")["body"][0]["expression"]
-    assert member["property"] == {"type": "PrivateIdentifier", "name": "a"}
+    assert _tail_core(member["property"], "name") == {"type": "PrivateIdentifier", "name": "a"}
 
 
 def test_unary_power_diagnostics_cli(tmp_path):
@@ -3115,7 +3220,7 @@ def test_assertion_arithmetic_cli(tmp_path):
     assert assertion["typeAnnotation"]["typeName"]["name"] == "Box"
     assert assertion["typeAnnotation"]["typeArguments"]["params"][0]["typeName"]["name"] == "T"
     assert power["operator"] == "**" and power["right"]["name"] == "k"
-    assert power["left"]["callee"]["object"]["pattern"] == "r"
+    assert power["left"]["callee"]["object"]["regex"]["pattern"] == "r"
 
     relation, unsigned, generic = [statement["expression"] for statement in tree["body"][1:]]
     assert relation["operator"] == ">=" and relation["left"]["operator"] == "<"
@@ -3139,7 +3244,8 @@ def test_assertion_arithmetic_cli(tmp_path):
     assert shifted["type"] == "AssignmentExpression" and shifted["operator"] == ">>="
 
     path.write_text("[{x:y=1,},,]=[{x:2,},,];", encoding="utf-8", newline="\n")
-    node = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"][0]["expression"]
+    # `trailingComma` is only in the grammar's own tree
+    node = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"][0]["expression"]
     left, right = node["left"], node["right"]
     assert left["type"] == "ArrayPattern" and right["type"] == "ArrayExpression"
     for array in (left, right):
@@ -3163,7 +3269,7 @@ def test_unterminated_regexp_and_replay(tmp_path):
     assert (failure.value.code, failure.value.offset, failure.value.length) == (1005, 5, 2)
     child, = tsx.parse("<A>{x < /r/.test(y)}</A>")["body"][0]["expression"]["children"]
     comparison = child["expression"]
-    assert comparison["operator"] == "<" and comparison["right"]["callee"]["object"]["pattern"] == "r"
+    assert comparison["operator"] == "<" and comparison["right"]["callee"]["object"]["regex"]["pattern"] == "r"
     parser = get_pipeline(tmp_path / "regex.ts")
     for source, length in [("/𐐀)tail", 2), ("/a(b)c;  }", 6), ("/[x]\\}z]", 7)]:
         with pytest.raises(ValueError) as failure:
@@ -3179,9 +3285,10 @@ def test_awaited_regexp_before_namespace_cli(tmp_path):
     awaited = stmt["expression"]
     assert awaited["type"] == "AwaitExpression"
     call = awaited["argument"]
-    assert call["callee"]["object"]["type"] == "RegExpLiteral" and call["callee"]["object"]["pattern"] == "x"
-    assert call["arguments"] == [{"type": "Identifier", "name": "value"}]
-    assert namespace["body"]["body"][0]["declarations"][0]["init"] == {"type": "Identifier", "name": "await"}
+    regex = call["callee"]["object"]
+    assert regex["type"] == "Literal" and regex["regex"] == {"pattern": "x", "flags": ""}
+    assert [_tail_core(a, "name") for a in call["arguments"]] == [{"type": "Identifier", "name": "value"}]
+    assert _tail_core(namespace["body"]["body"][0]["declarations"][0]["init"], "name") == {"type": "Identifier", "name": "await"}
     tokens = json.loads(subprocess.check_output([*cli, "tokens", str(path), "--json"]))
     assert [t["value"] for t in tokens if t["type"] == "REGEXP"] == ["/x/"]
     assert all(t["value"] != "" for t in tokens)
@@ -3192,10 +3299,11 @@ def test_awaited_regexp_before_namespace_cli(tmp_path):
 
 
 def test_regexp_character_range_diagnostics_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     source = r"/*𐐀*/ /[^z-a\d-\s]/u;"
     path = tmp_path / "ranges.ts"
     path.write_text(source, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     literal = tree["body"][0]["expression"]
     assert [(d["code"], source[d["offset"]:d["offset"] + d["length"]]) for d in literal["diagnostics"]] == [
         (1517, "z-a"), (1516, r"\d"), (1516, r"\s")]
@@ -3205,10 +3313,11 @@ def test_regexp_character_range_diagnostics_cli(tmp_path):
 
 
 def test_unicode_sets_range_endpoints_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     path = tmp_path / "sets.ts"
     source = r"/*𐐀*/ /[^[[x]&&[y]]-\q{ab|c}]/v;"
     path.write_text(source, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     regex = tree["body"][0]["expression"]
     assert [(d["code"], source[d["offset"]:d["offset"] + d["length"]]) for d in regex["diagnostics"]] == [
         (1516, "[[x]&&[y]]"), (1518, r"\q{ab|c}"), (1516, r"\q{ab|c}")]
@@ -3219,8 +3328,9 @@ def test_unicode_sets_range_endpoints_cli(tmp_path):
 
 
 def test_trailing_unicode_sets_range(tmp_path):
+    # the regexp pattern tree (alternatives / compatibilityDiagnostics) is only in the grammar's own tree
     source = "/[ab-]/v;"
-    literal = get_pipeline(tmp_path / "set.ts").parse(source)["body"][0]["expression"]
+    literal = get_pipeline(tmp_path / "set.ts", ast_shape="legacy").parse(source)["body"][0]["expression"]
     a, trailing = literal["alternatives"][0][0]["expression"]["elements"]
     assert a == {"type": "Character", "value": "a"}
     assert trailing == {"type": "CharacterRange", "min": {"type": "Character", "value": "b"}, "max": None}
@@ -3230,10 +3340,11 @@ def test_trailing_unicode_sets_range(tmp_path):
 
 
 def test_unicode_sets_complement_diagnostics_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     path = tmp_path / "complements.ts"
     source = r"/*𐐀*/ [ /[^\q{ab}x]/v, /[^\q{ab}&&\q{c|de}]/v, /[^\q{ab}--[^\q{xy}]]/v ];"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     union, intersection, subtraction = root["body"][0]["expression"]["elements"]
     for literal, kind, spans in [
         (union, "SetUnion", [r"\q{ab}"]),
@@ -3247,10 +3358,11 @@ def test_unicode_sets_complement_diagnostics_cli(tmp_path):
 
 
 def test_unicode_sets_string_escape_recovery_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     src = r"/*𐐀*/ [/[\q\q{\d|&&|a-b}]/v, /[^\q{!!}]/v];"
     path = tmp_path / "set-strings.ts"
     path.write_text(src, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     recovered, complement = root["body"][0]["expression"]["elements"]
     assert [(d["code"], src[d["offset"]:d["offset"] + d["length"]]) for d in recovered["diagnostics"]] == [
         (1521, r"\q"), (1535, r"\d"), (1522, "&&"), (1508, "-")]
@@ -3261,10 +3373,11 @@ def test_unicode_sets_string_escape_recovery_cli(tmp_path):
 
 
 def test_regexp_incomplete_escape_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     src = r"/*𐐀*/ [/[\q{\x1Z|\u{110000}}]/v, /[\u0-z]/u, /[\q{a]/v];"
     path = tmp_path / "escapes.ts"
     path.write_text(src, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     string, char_range, unclosed = ast["body"][0]["expression"]["elements"]
     issue, limit = string["diagnostics"]
     assert (issue["code"], issue["offset"], issue["length"]) == (1125, src.index("Z"), 0)
@@ -3281,10 +3394,11 @@ def test_regexp_incomplete_escape_cli(tmp_path):
 
 
 def test_regexp_quantifier_recovery_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     path = tmp_path / "quantifiers.ts"
     source = "/*𐐀*/ [/a{03,1}?b*/u, /a{,2/u, /a**?/u];"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     reversed_bounds, incomplete, orphan = root["body"][0]["expression"]["elements"]
     assert [(d["code"], source[d["offset"]:d["offset"] + d["length"]]) for d in reversed_bounds["diagnostics"]] == [(1506, "03,1")]
     first, second = reversed_bounds["alternatives"][0]
@@ -3298,10 +3412,11 @@ def test_regexp_quantifier_recovery_cli(tmp_path):
 
 
 def test_named_capture_diagnostic_spans_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     path = tmp_path / "captures.ts"
     source = r"/*𐐀*/ [/(?<>x)(?<alpha>y)(?<alpha>z)\k<alpa>/u, /\k<later>(?<later>a)/u];"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     broken, forward = root["body"][0]["expression"]["elements"]
     empty, capture, duplicate, reference = broken["alternatives"][0]
     assert [(g["index"], g["name"]) for g in [empty, capture, duplicate]] == [(1, None), (2, "alpha"), (3, "alpha")]
@@ -3315,10 +3430,11 @@ def test_named_capture_diagnostic_spans_cli(tmp_path):
 
 
 def test_regexp_property_spans_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     path = tmp_path / "properties.ts"
     source = r"/*𐐀*/ [/\p{GC=Ll}/u, /[\p{Script=Lati}-x]/u, /\P{RGI_Emoji}/v, /\p{sc=Latin/u];"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     named, ranged, negative, incomplete = root["body"][0]["expression"]["elements"]
     assert named["alternatives"][0][0]["name"] == "GC" and named["alternatives"][0][0]["value"] == "Ll"
     assert [(d["code"], source[d["offset"]:d["offset"] + d["length"]]) for d in named["diagnostics"]] == [
@@ -3332,9 +3448,10 @@ def test_regexp_property_spans_cli(tmp_path):
 
 
 def test_scoped_regexp_modifier_recovery_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     path = tmp_path / "subpattern.ts"
     path.write_text("/(?g-g:x)(?i y)(?-:z)/uu;", encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     literal = root["body"][0]["expression"]
     groups = literal["alternatives"][0]
     assert [d["code"] for d in literal["diagnostics"]] == [1500, 1509, 1509, 1005, 1504]
@@ -3343,10 +3460,11 @@ def test_scoped_regexp_modifier_recovery_cli(tmp_path):
 
 
 def test_mixed_unicode_sets_operators_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     path = tmp_path / "operators.ts"
     source = "/*𐐀*/ [/[a&&b--c]/v, /[a&&]/v, /[--]/v, /[ab&&&c]/v];"
     path.write_text(source, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     mixed, trailing, empty, union = tree["body"][0]["expression"]["elements"]
 
     def set_expression(literal):
@@ -3367,10 +3485,11 @@ def test_mixed_unicode_sets_operators_cli(tmp_path):
 
 
 def test_missing_set_operator_cli(tmp_path):
+    # the regexp pattern tree (alternatives / diagnostics) is only in the grammar's own tree
     path = tmp_path / "missing.ts"
     source = r"/*𐐀*/ /[a&&bc\q]/v;"
     path.write_text(source, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     regex = ast["body"][0]["expression"]
     assert [(d["code"], d["offset"], d["length"]) for d in regex["diagnostics"]] == [
         (1005, source.index("c"), 0), (1005, source.index("\\"), 0), (1521, source.index("\\"), 2)]
@@ -3387,7 +3506,7 @@ def test_contextual_statement_start_cli(tmp_path):
     path.write_text("public\nfunction f(){}\nif (ok) defer + x;", encoding="utf-8", newline="\n")
     tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
     first, function, conditional = tree["body"]
-    assert first["expression"] == {"type": "Identifier", "name": "public"}
+    assert _tail_core(first["expression"], "name") == {"type": "Identifier", "name": "public"}
     assert function["type"] == "FunctionDeclaration" and function["id"]["name"] == "f"
     expr = conditional["consequent"]["expression"]
     assert expr["type"] == "BinaryExpression" and expr["left"]["name"] == "defer" and expr["right"]["name"] == "x"
@@ -3441,7 +3560,7 @@ def test_tagged_template_missing_semicolon_cli(tmp_path):
     assert (err.code, err.offset, err.length) == (1443, source.index(template), len(template))
     statements = get_pipeline(path).parse("tag`𐐀`\r\nnext;")["body"]
     assert statements[0]["expression"]["type"] == "TaggedTemplateExpression"
-    assert statements[1]["expression"] == {"type": "Identifier", "name": "next"}
+    assert _tail_core(statements[1]["expression"], "name") == {"type": "Identifier", "name": "next"}
     for ordinary in ["(tag`x`) next;", "let t=tag`x` next;", "x+tag`x` next;"]:
         with pytest.raises(ValueError) as invalid:
             get_pipeline(path).parse(ordinary)
@@ -3478,8 +3597,11 @@ def test_tsx_typed_parent_closing_tag_cli(tmp_path):
     path.write_text("<UI.Root<T>><UI.Child<U>></UI.Child></UI.Root>", encoding="utf-8", newline="\n")
     root = get_pipeline(path).parse(path.read_text(encoding="utf-8"))["body"][0]["expression"]
     child, = root["children"]
-    assert child["closingElement"]["name"] == child["openingElement"]["name"]
-    assert root["closingElement"]["name"] == root["openingElement"]["name"]
+    # the closing tag repeats the opening name as its own node (own range), so compare the name parts
+    for element, member in ((child, "Child"), (root, "Root")):
+        for tag in ("openingElement", "closingElement"):
+            name = element[tag]["name"]
+            assert (name["type"], name["object"]["name"], name["property"]["name"]) == ("JSXMemberExpression", "UI", member)
     assert child["openingElement"]["typeArguments"]["params"][0]["typeName"]["name"] == "U"
 
 
@@ -3584,15 +3706,19 @@ def test_function_type_readonly_let_parameter_cli(tmp_path):
     result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
                             text=True, capture_output=True, check=True)
     signature = json.loads(result.stdout)["body"][0]["declaration"]["typeAnnotation"]
-    parameter, = signature["params"]
-    assert (signature["type"], parameter["name"], parameter["modifiers"]) == ("TSFunctionType", "let", ["readonly"])
+    wrapper, = signature["params"]
+    parameter = wrapper["parameter"]
+    # a modified parameter is a TSParameterProperty around the Identifier
+    assert (signature["type"], wrapper["type"], parameter["name"], wrapper["readonly"]) == (
+        "TSFunctionType", "TSParameterProperty", "let", True)
     assert parameter["typeAnnotation"]["typeAnnotation"]["typeName"]["name"] == "T"
 
 
 def test_parameter_decorator_after_export_cli(tmp_path):
+    # `modifiers` / `modifierIndex` are only in the grammar's own tree
     path = tmp_path / "constructor.ts"
     path.write_text("class C{constructor(@before export default @after readonly x:T){}}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     method, = json.loads(result.stdout)["body"][0]["body"]["body"]
     param, = method["value"]["params"]
@@ -3652,8 +3778,9 @@ def test_class_keyword_line_boundaries_cli(tmp_path):
     result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
                             text=True, capture_output=True)
     assert result.returncode and "TS1260" in result.stderr and "line 1, column 9:" in result.stderr
+    # `modifiers` / `modifierIndex` (checked below) are only in the grammar's own tree
     path.write_text("class C{static\nx:T; async!:T; get\n*g(){} export\n@d readonly field:T;}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     static, definite, field, generator, decorated = json.loads(result.stdout)["body"][0]["body"]["body"]
     assert static["key"]["name"] == "x" and static["static"]
@@ -3665,7 +3792,8 @@ def test_class_keyword_line_boundaries_cli(tmp_path):
 
 
 def test_async_decorated_class_prefix_order(tmp_path):
-    parser = get_pipeline(tmp_path / "order.ts")
+    # `modifiers` / `modifierIndex` are only in the grammar's own tree
+    parser = get_pipeline(tmp_path / "order.ts", ast_shape="legacy")
     cls = parser.parse("class C{static async export @d m(){return await f()}}")["body"][0]
     method, = cls["body"]["body"]
     assert method["modifiers"] == ["static", "async", "export"]
@@ -3680,9 +3808,10 @@ def test_async_decorated_class_prefix_order(tmp_path):
 
 
 def test_static_block_with_preceding_modifiers_cli(tmp_path):
+    # `modifiers` / `modifierIndex` are only in the grammar's own tree
     path = tmp_path / "blocks.ts"
     path.write_text("class C{static static {run(x);} static async export @d static {use(y);}}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     first, second = json.loads(result.stdout)["body"][0]["body"]["body"]
     assert first["type"] == second["type"] == "StaticBlock"
@@ -3692,9 +3821,10 @@ def test_static_block_with_preceding_modifiers_cli(tmp_path):
 
 
 def test_modified_class_index_signature_cli(tmp_path):
+    # `modifiers` / `modifierIndex` are only in the grammar's own tree
     path = tmp_path / "index.ts"
     path.write_text("class C{static async export @d [k:string]:T; async [cond ? x : y]:T;}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     signature, field = json.loads(result.stdout)["body"][0]["body"]["body"]
     assert signature["type"] == "TSIndexSignature" and signature["typeAnnotation"]["typeAnnotation"]["typeName"]["name"] == "T"
@@ -3750,7 +3880,7 @@ def test_for_of_declaration_lookahead_scope_cli(tmp_path):
     loop = root["body"][1]
     assert root["sourceType"] == "module" and loop["type"] == "ForOfStatement"
     assert loop["left"]["kind"] == "let" and loop["left"]["declarations"] == []
-    assert loop["right"] == {"type": "Identifier", "name": "yield"}
+    assert _tail_core(loop["right"], "name") == {"type": "Identifier", "name": "yield"}
     source = "function* f(){for (let of yield) {}}"
     path.write_text(source, encoding="utf-8", newline="\n")
     failure = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
@@ -3759,9 +3889,10 @@ def test_for_of_declaration_lookahead_scope_cli(tmp_path):
 
 
 def test_decorated_resource_declaration_cli(tmp_path):
+    # `modifiers` / `modifierIndex` are only in the grammar's own tree
     path = tmp_path / "resource.ts"
     path.write_text("export @d using\n[x]:T=open(); @e using; public await\nusing item=open();", encoding="utf-8", newline="\n")
-    out = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    out = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                          capture_output=True, text=True, check=True)
     exported, empty, deferred = json.loads(out.stdout)["body"]
     declaration = exported["declaration"]

@@ -95,7 +95,7 @@ class TypeRules:
     def p_abstract_constructor_type(self, p):
         "function_type : ABSTRACT NEW ts_params formals TYPE_ARROW return_type"
         p[0] = {"type": "TSConstructorType", "abstract": True, "typeParameters": p[3], "params": p[4],
-                "returnType": p[6]}
+                "returnType": p[6], "$arrow": p.lexpos(5)}
 
     def p_function_type(self, p):
         """function_type : signature_formals TYPE_ARROW return_type
@@ -103,7 +103,8 @@ class TypeRules:
                    | NEW ts_params formals TYPE_ARROW return_type"""
         ctor = p.slice[1].type == "NEW"
         p[0] = {"type": "TSConstructorType" if ctor else "TSFunctionType", "params": p[len(p)-3],
-                "typeParameters": p[len(p)-4] if len(p) >= 5 else None, "returnType": p[len(p)-1]}
+                "typeParameters": p[len(p)-4] if len(p) >= 5 else None, "returnType": p[len(p)-1],
+                "$arrow": p.lexpos(len(p) - 2)}
 
     def p_call_signature(self, p):
         """ts_member : formals
@@ -142,13 +143,16 @@ class TypeRules:
             p[0] = {"type": "TSRestType", "typeAnnotation": element}
             return
         if element["type"] == "JSDocNullableType" and element["postfix"]:
-            element = {"type": "TSOptionalType", "typeAnnotation": element["typeAnnotation"]}
+            element = {"type": "TSOptionalType", "typeAnnotation": element["typeAnnotation"], "range": element.get("range")}
         if len(p) == 2:
             p[0] = element
         else:
             rest = p.slice[1].type == "ELLIPSIS"
-            member = {"type": "TSNamedTupleMember", "label": {"type": "Identifier", "name": p[2] if rest else p[1]},
-                      "optional": p.slice[len(p)-3].type == "TUPLE_OPTIONAL", "elementType": element}
+            label_at = 2 if rest else 1
+            member = {"type": "TSNamedTupleMember", "label": {"type": "Identifier", "name": p[label_at],
+                                                              "range": self.span_of(p, label_at, label_at)},
+                      "optional": p.slice[len(p)-3].type == "TUPLE_OPTIONAL", "elementType": element,
+                      "range": self.span_of(p, label_at, len(p) - 1)}
             p[0] = {"type": "TSRestType", "typeAnnotation": member} if rest else member
 
     def p_named_tuple_type(self, p):
@@ -186,6 +190,8 @@ class TypeRules:
         qualified = len(p) > 2 and p.slice[2].type == "DOT"
         p[0] = {**p[1], "qualifier": p[3] if qualified else None,
                 "typeArguments": p[len(p)-1] if p.slice[len(p)-1].type in {"ts_arguments", "reference_arguments"} else None}
+        if self.track_spans:
+            p[0]["range"] = self.span_of(p, 1, len(p) - 1)
 
     def p_import_type_base(self, p):
         """import_type_base : IMPORT LPAREN ts_type RPAREN
@@ -200,8 +206,8 @@ class TypeRules:
 
     def p_negative_type_literal(self, p):
         "ts_atom : MINUS numeric_literal"
-        p[0] = {"type": "TSLiteralType", "literal": {"type": "UnaryExpression", "operator": "-",
-                                                     "prefix": True, "argument": p[2]}}
+        p[0] = {"type": "TSLiteralType", "literal": {"type": "UnaryExpression", "operator": "-", "prefix": True, "argument": p[2],
+                                                     "range": self.span_of(p, 1, 2)}}
 
     def p_type_template(self, p):
         """ts_atom : TEMPLATE
@@ -211,6 +217,8 @@ class TypeRules:
         else:
             p[0] = p[1]
             p[0]["quasis"].append(p.slice[2].quasi)
+            if self.track_spans:
+                p[0]["range"][1] = p.slice[2].span_end
             # TypeScript only rescans for invalid escapes in an interpolated type.
             propagate_template_escape(p, 1, 2)
             if hasattr(p.slice[0], "invalid_escape"):
@@ -242,6 +250,8 @@ class TypeRules:
         else:
             p[1].append(p[2])
             p[0] = p[1]
+            if self.track_spans and len(p) == 4 and "range" in p[2]:
+                p[2]["range"][1] = p.slice[3].span_end
             if p[2]["type"] == "TSIndexSignature":
                 self.finish_index_span(p[2], p.slice[-1])
 
@@ -421,7 +431,7 @@ class TypeRules:
                        | INFER identifier
                        | INFER identifier INFER_EXTENDS conditional_bound"""
         if p.slice[1].type == "INFER":
-            param = {"type": "TSTypeParameter", "name": p[2]}
+            param = {"type": "TSTypeParameter", "name": p[2], "range": self.span_of(p, 2, len(p) - 1)}
             if len(p) == 5:
                 param["constraint"] = p[4]
             p[0] = {"type": "TSInferType", "typeParameter": param}
@@ -469,6 +479,8 @@ class TypeRules:
         kind = "TSUnionType" if p[2] == "|" else "TSIntersectionType"
         if p[1]["type"] == kind:
             p[1]["types"].append(p[3])
+            if self.track_spans:
+                p[1]["range"][1] = p[3]["range"][1]
             p[0] = p[1]
         else:
             p[0] = {"type": kind, "types": [p[1], p[3]]}
@@ -496,7 +508,8 @@ class TypeRules:
         if p.slice[1].type in {"NULL", "VOID", "THIS"}:
             p[0] = {"type": {"null": "TSNullKeyword", "void": "TSVoidKeyword", "this": "TSThisType"}[p[1]]}
         else:
-            literal = {"type": "Literal", "value": p[1] == "true"} if isinstance(p[1], str) else p[1]
+            literal = ({"type": "Literal", "value": p[1] == "true", "range": self.span_of(p, 1, 1)}
+                       if isinstance(p[1], str) else p[1])
             p[0] = {"type": "TSLiteralType", "literal": literal}
 
     def p_ts_named(self, p):
@@ -587,7 +600,7 @@ class TypeRules:
             asserts = p.slice[1].type == "ASSERTS"
             target = p[2] if asserts else p[1]
             if p.slice[1].type == "THIS":
-                target = {"type": "TSThisType"}
+                target = {"type": "TSThisType", "range": self.span_of(p, 1, 1)}
             annotation = None if len(p) == 3 else {"type": "TSTypeAnnotation", "typeAnnotation": p[len(p)-1]}
             p[0] = {"type": "TSTypePredicate", "asserts": asserts, "parameterName": target, "typeAnnotation": annotation}
 

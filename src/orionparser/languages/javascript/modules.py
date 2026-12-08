@@ -49,7 +49,7 @@ class ModuleRules:
             p[0] = p[1]
         else:
             self.check_import_binding(p[1], p.lexpos(1))
-            p[0] = [{"type": "ImportDefaultSpecifier", "local": p[1]}]
+            p[0] = [{"type": "ImportDefaultSpecifier", "local": p[1], "range": self.span_of(p, 1, 1)}]
             if len(p) == 4:
                 p[0].extend(p[3])
 
@@ -67,7 +67,7 @@ class ModuleRules:
                          | LBRACE import_names COMMA RBRACE"""
         if p.slice[1].type == "MULTIPLY":
             self.check_import_binding(p[3], p.lexpos(3))
-            p[0] = [{"type": "ImportNamespaceSpecifier", "local": p[3]}]
+            p[0] = [{"type": "ImportNamespaceSpecifier", "local": p[3], "range": self.span_of(p, 1, 3)}]
         else:
             p[0] = [] if len(p) == 3 else p[2]
 
@@ -151,7 +151,8 @@ class ModuleRules:
             if self.check_meta_early_errors and (self.source_type != "module" or p[3]["name"] != "meta"
                     or not self.source.startswith("meta", p.lexpos(3))):
                 raise self.error(p.lexpos(1), "invalid import.meta")
-            p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": "import"}, "property": p[3]}
+            p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": "import", "range": self.span_of(p, 1, 1)},
+                    "property": p[3]}
         else:
             p[0] = {"type": "ImportExpression", "source": p[3]}
 

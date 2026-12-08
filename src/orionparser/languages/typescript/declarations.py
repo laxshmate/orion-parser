@@ -62,10 +62,12 @@ class DeclarationRules:
             raise self.error(offset, "field named constructor")
 
     def class_method_kind(self, key, computed, static, offset, kind, generator, is_async, *, optional=False, generic=False):
-        if kind != "method" or generator or self.class_key(key, computed, static, offset) != "constructor":
+        if kind != "method" or self.class_key(key, computed, static, offset) != "constructor":
             return kind
         if key["type"] == "Literal":
-            return "method" if optional or generic else "constructor"
+            return "constructor"      # typescript-estree: a string-named "constructor" is one, even generic, optional or a generator
+        if generator:
+            return kind
         if optional or not self.source.startswith("constructor", offset):
             raise self.error(offset, "invalid constructor name")
         return "constructor"
@@ -885,7 +887,8 @@ class DeclarationRules:
         if len(p) == 2:
             p[0] = p[1]
         else:
-            name = {"type": "Identifier", "name": "#" + p[3]} if p.slice[3].type == "PRIVATE_NAME" else p[3]
+            name = ({"type": "Identifier", "name": "#" + p[3], "range": [p.lexpos(3), p.lexpos(3) + 1 + len(p[3])]}
+                    if p.slice[3].type == "PRIVATE_NAME" else p[3])
             p[0] = {"type": "TSQualifiedName", "left": p[1], "right": name}
 
     def p_ts_namespace(self, p):
@@ -896,11 +899,11 @@ class DeclarationRules:
                         | GLOBAL LBRACE module_items RBRACE
                         | GLOBAL SEMICOLON"""
         if p.slice[1].type == "GLOBAL":
-            ident = {"type": "Identifier", "name": "global"}
-            body = {"type": "TSModuleBlock", "body": p[3]} if len(p) == 5 else None
+            ident = {"type": "Identifier", "name": "global", "range": self.span_of(p, 1, 1)}
+            body = {"type": "TSModuleBlock", "body": p[3], "range": self.span_of(p, 2, 4)} if len(p) == 5 else None
         else:
             ident = p[2]
-            body = None if len(p) == 4 else {"type": "TSModuleBlock", "body": p[4]}
+            body = None if len(p) == 4 else {"type": "TSModuleBlock", "body": p[4], "range": self.span_of(p, 3, 5)}
         while ident["type"] == "TSQualifiedName":
             body = {"type": "TSModuleDeclaration", "kind": p[1], "id": ident["right"], "body": body}
             ident = ident["left"]
@@ -914,7 +917,7 @@ class DeclarationRules:
         """ts_enum : TS_ENUM identifier ENUM_OPEN enum_body RBRACE
                    | CONST TS_ENUM identifier ENUM_OPEN enum_body RBRACE"""
         p[0] = {"type": "TSEnumDeclaration", "id": p[len(p)-4], "const": p.slice[1].type == "CONST",
-                "members": p[len(p)-2]}
+                "members": p[len(p)-2], "$bodyRange": self.span_of(p, len(p)-3, len(p)-1)}
         if p.slice[len(p)-2].trailing:
             p[0]["trailingComma"] = True
 
@@ -944,7 +947,7 @@ class DeclarationRules:
         """ts_interface : INTERFACE identifier ts_params heritage_clauses LBRACE type_members RBRACE
            default_declaration : DEFAULT_INTERFACE identifier ts_params heritage_clauses LBRACE type_members RBRACE"""
         p[0] = {"type": "TSInterfaceDeclaration", "id": p[2], "typeParameters": p[3], **self.heritage_fields(p[4], interface=True),
-                "body": {"type": "TSInterfaceBody", "body": p[6]}}
+                "body": {"type": "TSInterfaceBody", "body": p[6], "range": self.span_of(p, 5, 7)}}
         if self.first_pass_contexts is not None and p[2]["name"] == "await":
             self.first_pass_contexts[id(p[0])] = p.lexpos(1)
 
@@ -984,13 +987,19 @@ class DeclarationRules:
         if base["type"] == "Identifier" and id(base) not in self.grouped_patterns and all(q["type"] == "Identifier" for q in parts):
             for right in reversed(parts):
                 base = {"type": "TSQualifiedName", "left": base, "right": right}
-            return {"type": "TSTypeReference", "typeName": base, "typeArguments": arguments}
-        return {"type": "TSExpressionWithTypeArguments", "expression": expr, "typeArguments": arguments}
+            node = {"type": "TSTypeReference", "typeName": base, "typeArguments": arguments}
+            if self.track_spans:
+                node["$expression"] = expr
+        else:
+            node = {"type": "TSExpressionWithTypeArguments", "expression": expr, "typeArguments": arguments}
+        if self.track_spans and "range" in expr and "range" in (arguments or expr):
+            node["range"] = [expr["range"][0], (arguments or expr)["range"][1]]
+        return node
 
     def p_alias(self, p):
         """ts_alias : TYPE_ALIAS identifier ts_params ASSIGN ts_type SEMICOLON
                     | TYPE_ALIAS identifier ts_params ASSIGN INTRINSIC_ALIAS SEMICOLON"""
-        value = {"type": "TSIntrinsicKeyword"} if p.slice[5].type == "INTRINSIC_ALIAS" else p[5]
+        value = ({"type": "TSIntrinsicKeyword", "range": self.span_of(p, 5, 5)} if p.slice[5].type == "INTRINSIC_ALIAS" else p[5])
         p[0] = {"type": "TSTypeAliasDeclaration", "id": p[2], "typeParameters": p[3], "typeAnnotation": value}
         if self.first_pass_contexts is not None and p[2]["name"] == "await":
             self.first_pass_contexts[id(p[0])] = p.lexpos(1)
@@ -1033,6 +1042,7 @@ class DeclarationRules:
                          | BIND_ARRAY binding_prefix binding_element RBRACKET
                          | BIND_ARRAY binding_prefix binding_rest RBRACKET"""
         super().p_binding_array(p)
+        p[0]["$binding"] = True
         p.slice[0].name_end = p.slice[-1].lexpos + 1
         if len(p) == 4 and p[2]:
             p[0]["trailingComma"] = True
@@ -1112,8 +1122,7 @@ class DeclarationRules:
     def apply_parameter_modifier(self, parameter, modifier):
         for decorator in parameter.get("decorators", ()):
             decorator["modifierIndex"] = decorator.get("modifierIndex", 0) + 1
-        if modifier in {"public", "private", "protected", "readonly", "override"}:
-            parameter["parameterProperty"] = True
+        parameter["parameterProperty"] = True   # any modifier makes a TSParameterProperty in the reference
         parameter.setdefault("modifiers", []).insert(0, modifier)
         if modifier in {"public", "private", "protected"}:
             parameter["accessibility"] = modifier
@@ -1157,7 +1166,7 @@ class DeclarationRules:
            generator_body : return_annotation GEN_OPEN function_scope body RBRACE
            async_gen_body : return_annotation ASYNC_GEN_OPEN function_scope body RBRACE"""
         self.function_depth -= 1
-        p[0] = {"type": "BlockStatement", "body": p[4]}
+        p[0] = {"type": "BlockStatement", "body": p[4], "range": self.span_of(p, 2, 5)}
         self.function_ends[id(p[0])] = p.lexpos(5)
         self.return_types[id(p[0])] = p[1]
 

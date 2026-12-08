@@ -8,8 +8,10 @@ from orionparser.languages.typescript.options import SyntaxOptions
 from orionparser.registry import get_pipeline
 
 
-def parse_cli(path, config):
-    return subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json",
+def parse_cli(path, config, shape=None):
+    # shape="legacy" is for tests that read the grammar's own tree (diagnostics, regex internals, ...)
+    flags = ["--ast-shape", shape] if shape else []
+    return subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", *flags,
                            "--tsconfig", str(config)], capture_output=True, text=True)
 
 
@@ -24,7 +26,7 @@ def test_import_grammar_tsconfig_cli(tmp_path, filename, options, source, expect
     path, config = tmp_path / filename, tmp_path / "tsconfig.json"
     path.write_text(source, encoding="utf-8", newline="\n")
     config.write_text(json.dumps({"compilerOptions": options}), encoding="utf-8", newline="\n")
-    result = parse_cli(path, config)
+    result = parse_cli(path, config, "legacy")  # diagnostics are only in the grammar's own tree
     assert result.returncode == 0, result.stderr
     call = json.loads(result.stdout)["body"][0]["expression"]
     assert call["type"] == "ImportExpression"
@@ -38,13 +40,13 @@ def test_jsonc_inheritance_and_strict_override(tmp_path):
     config.write_text('{"extends": "./base", /* strict inherited */ "compilerOptions":{"moduleDetection":"legacy"}}', encoding="utf-8", newline="\n")
     src = tmp_path / "script.ts"
     src.write_text("let eval = 1;", encoding="utf-8", newline="\n")
-    diagnosed = parse_cli(src, config)
+    diagnosed = parse_cli(src, config, "legacy")  # diagnostics are only in the grammar's own tree
     assert diagnosed.returncode == 0, diagnosed.stderr
     declaration = json.loads(diagnosed.stdout)["body"][0]["declarations"][0]
     diagnostic, = declaration["diagnostics"]
     assert declaration["id"]["name"] == "eval" and (diagnostic["code"], diagnostic["offset"]) == (1100, 4)
     config.write_text('{"extends":["./base"],"compilerOptions":{"alwaysStrict":false}}', encoding="utf-8", newline="\n")
-    accepted = parse_cli(src, tmp_path)
+    accepted = parse_cli(src, tmp_path, "legacy")
     assert accepted.returncode == 0
     program = json.loads(accepted.stdout)
     assert program["sourceType"] == "script" and "diagnostics" not in program["body"][0]["declarations"][0]
@@ -76,11 +78,12 @@ def test_node_package_boundary(tmp_path):
 
 
 def test_declarations_and_module_file_restrictions(tmp_path):
+    # diagnostics are only in the grammar's own tree
     opts = SyntaxOptions(module_detection="force")
-    result = get_pipeline(tmp_path / "pkg.d.mts", typescript_options=opts).parse("declare const v:T;")
+    result = get_pipeline(tmp_path / "pkg.d.mts", typescript_options=opts, ast_shape="legacy").parse("declare const v:T;")
     assert result["sourceType"] == "script" and result["declarationFile"]
     for ext in (".cts", ".mts"):
-        parser = get_pipeline(tmp_path / ("pkg" + ext))
+        parser = get_pipeline(tmp_path / ("pkg" + ext), ast_shape="legacy")
         arrow = parser.parse("<T>(x:T)=>x")["body"][0]["expression"]
         assert arrow["type"] == "ArrowFunctionExpression" and arrow["diagnostics"][0]["code"] == 7060
         assert arrow["diagnostics"][0]["offset"] == 1
@@ -116,7 +119,7 @@ def test_strict_directive_parameter_target(tmp_path, target, diagnose):
     cfg.write_text(json.dumps({"compilerOptions": {"target": target}}), encoding="utf-8", newline="\n")
     src = tmp_path / "args.ts"
     src.write_text('function f(x=1){"use strict";return x}', encoding="utf-8", newline="\n")
-    outcome = parse_cli(src, cfg)
+    outcome = parse_cli(src, cfg, "legacy")  # diagnostics are only in the grammar's own tree
     assert outcome.returncode == 0, outcome.stderr
     function = json.loads(outcome.stdout)["body"][0]
     parameter = function["params"][0]
@@ -138,7 +141,7 @@ def test_parameter_list_trailing_comma_cli(tmp_path):
     path.write_text(source, encoding="utf-8", newline="\n")
     cfg = tmp_path / "tsconfig.json"
     cfg.write_text("{}", encoding="utf-8", newline="\n")
-    result = parse_cli(path, cfg)
+    result = parse_cli(path, cfg, "legacy")  # diagnostics / parameterListTrailingComma are only in the grammar's own tree
     assert result.returncode == 0, result.stderr
     fn, ambient, interface = json.loads(result.stdout)["body"]
     index, = interface["body"]["body"]
@@ -155,14 +158,14 @@ def test_parameter_list_trailing_comma_cli(tmp_path):
         ("function f(... /*gap*/ {x,y}:T=v,){}", [(1048, "{x,y}"), (1013, ",)")]),
         ("declare function f(...x?:T[],):void;", [(1047, "?")]),
     ):
-        function = get_pipeline(path).parse(source)["body"][0]
+        function = get_pipeline(path, ast_shape="legacy").parse(source)["body"][0]
         nodes = [function, *function["params"]]
         spans = sorted((d["code"], d["offset"], d["length"]) for n in nodes for d in n.get("diagnostics", []))
         assert spans == sorted((code, source.index(text), 1 if text == ",)" else len(text)) for code, text in expected)
 
 
 def test_index_signature_grammar_spans(tmp_path):
-    parser = get_pipeline(tmp_path / "index.ts")
+    parser = get_pipeline(tmp_path / "index.ts", ast_shape="legacy")  # diagnostics are only in the grammar's own tree
     for source, expected in (
         ("interface I{[firstKey:string,b:number]:T}", [(1096, "firstKey")]),
         ("declare interface I{readonly []:Box<T> /*gap*/ ;}", [(1096, "readonly []:Box<T> /*gap*/ ;")]),
@@ -191,7 +194,8 @@ def test_strict_directive_arrow_parameter_nodes(tmp_path):
     path = tmp_path / "parameters.ts"
     source = 'const fn=(/*𐐀*/[x]:T, y=1, ...z:R[])=>{"first"; "use strict"; "use strict"}'
     path.write_text(source, encoding="utf-8", newline="\n")
-    arrow = get_pipeline(path).parse(source)["body"][0]["declarations"][0]["init"]
+    # diagnostics are only in the grammar's own tree
+    arrow = get_pipeline(path, ast_shape="legacy").parse(source)["body"][0]["declarations"][0]["init"]
     assert arrow["type"] == "ArrowFunctionExpression"
     assert [p["type"] for p in arrow["params"]] == ["ArrayPattern", "AssignmentPattern", "RestElement"]
     for param, spelling in zip(arrow["params"], ["[x]", "y=1", "...z"], strict=True):
@@ -211,7 +215,7 @@ def test_strict_name_diagnostic_owners(tmp_path):
     path = tmp_path / "scopes.ts"
     source = 'export {}; class C{ f({p:eval}) {arguments++;} } function eval(arguments){}'
     path.write_text(source, encoding="utf-8", newline="\n")
-    tree = get_pipeline(path).parse(source)
+    tree = get_pipeline(path, ast_shape="legacy").parse(source)  # diagnostics are only in the grammar's own tree
     assert "_strict" not in json.dumps(tree)
     _, cls, function = tree["body"]
     method = cls["body"]["body"][0]["value"]
@@ -232,9 +236,10 @@ def test_class_initializer_arguments_tree(tmp_path):
         "function f(){class C{x=arguments; static {const n=()=>arguments;}}}")["body"]
     cls, = function["body"]["body"]
     field, block = cls["body"]["body"]
-    assert field["value"] == {"type": "Identifier", "name": "arguments"}
+    assert (field["value"]["type"], field["value"]["name"]) == ("Identifier", "arguments")
     arrow = block["body"][0]["declarations"][0]["init"]
-    assert arrow["type"] == "ArrowFunctionExpression" and arrow["body"] == field["value"]
+    assert arrow["type"] == "ArrowFunctionExpression"
+    assert (arrow["body"]["type"], arrow["body"]["name"]) == ("Identifier", "arguments")
 
 
 def test_optional_pattern_and_catch_initializer_cli(tmp_path):
@@ -243,7 +248,7 @@ def test_optional_pattern_and_catch_initializer_cli(tmp_path):
     path.write_text(source, encoding="utf-8", newline="\n")
     config = tmp_path / "tsconfig.json"
     config.write_text('{"compilerOptions":{"target":"es2016"}}', encoding="utf-8", newline="\n")
-    outcome = parse_cli(path, config)
+    outcome = parse_cli(path, config, "legacy")  # diagnostics / catch initializer are only in the grammar's own tree
     assert outcome.returncode == 0, outcome.stderr
     fn, = json.loads(outcome.stdout)["body"]
     parameter, = fn["params"]
@@ -310,7 +315,7 @@ def test_regexp_target_diagnostic_spans_cli(tmp_path):
         ("es2018", [(1501, 21, 1)]), ("es2022", []),
     ]:
         config.write_text(json.dumps({"compilerOptions": {"target": target}}), encoding="utf-8", newline="\n")
-        regex = json.loads(parse_cli(path, config).stdout)["body"][0]["expression"]
+        regex = json.loads(parse_cli(path, config, "legacy").stdout)["body"][0]["expression"]
         assert regex["alternatives"][0][0]["name"] == "n"
         assert regex["alternatives"][0][1]["modifiers"]["enable"] == "s"
         assert [(d["code"], d["offset"], d["length"]) for d in regex.get("diagnostics", [])] == expected

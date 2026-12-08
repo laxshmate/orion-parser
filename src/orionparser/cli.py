@@ -24,7 +24,27 @@ def _collect_files(path: Path) -> list[Path]:
 
 def _pipeline(path, args):
     return get_pipeline(path, typescript_options=getattr(args, "tsconfig", None),
-                        c_includes=getattr(args, "include_dirs", ()), c_defines=getattr(args, "defines", ()))
+                        c_includes=getattr(args, "include_dirs", ()), c_defines=getattr(args, "defines", ()),
+                        ast_shape=getattr(args, "ast_shape", "estree"))
+
+
+def _null_non_finite(tree) -> None:
+    """JSON has no Infinity: a numeric literal such as 1e999 gets `value: null`, as JSON.stringify writes it."""
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+                    node[key] = None
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+                    node[index] = None
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
 
 
 def cmd_parse(args: argparse.Namespace) -> None:
@@ -50,6 +70,7 @@ def cmd_parse(args: argparse.Namespace) -> None:
 
     if structured:
         payload = entries[0]["ast"] if len(entries) == 1 else entries
+        _null_non_finite(payload)
         from orionparser.graph.py_deep import dumps_deep   # deep trees too (python spec §14.9)
         text = dumps_deep(payload, indent=2)
         if args.output:
@@ -679,6 +700,9 @@ def main() -> None:
     p_parse.add_argument("path", help="Source file or directory")
     p_parse.add_argument("--json", action="store_true", help="JSON output")
     p_parse.add_argument("-o", "--output", help="Write JSON to file instead of stdout")
+    p_parse.add_argument("--ast-shape", choices=("estree", "legacy"), default="estree",
+                         help="JavaScript/TypeScript tree: estree (acorn / typescript-estree shape with range and loc, "
+                              "tokens, comments; default) or legacy (the earlier internal shape)")
     p_parse.set_defaults(func=cmd_parse)
 
     # tokens

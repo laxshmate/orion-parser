@@ -22,6 +22,7 @@ from .functions import FunctionAndObjectRules
 from .strict import STRICT_IDENTIFIERS, StrictRules
 from .identifiers import identifier_char, scan_identifier
 from .strings import read_string
+from .estree_shape import Shaper
 
 
 _LINE_BREAK = re.compile(r"\r\n|[\n\r\u2028\u2029]")
@@ -37,6 +38,9 @@ class SourceSyntaxError(ValueError):
 
 class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRules, ArrowRules, ClassRules, TemplateRules, ModuleRules):
     identifier_char = staticmethod(identifier_char)
+    track_spans = True
+    # symbols that, written before a pass-through declaration, belong to it (modifiers and decorators of TypeScript)
+    widen_left = frozenset()
     check_duplicate_proto = True
     allow_html_comments = True
     allow_legacy_numeric_literals_and_escapes = True
@@ -222,6 +226,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         token.lexer.lineno += breaks
         if breaks:
             self.line_has_token = False
+        self.comments[token.lexpos] = token.value
 
     def t_html_comment(self, token):
         r"<!--|-->"
@@ -229,6 +234,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         if self.allow_html_comments and self.source_type == "script" and (opener or not self.line_has_token):
             end = _LINE_BREAK.search(self.source, token.lexer.lexpos)
             token.lexer.lexpos = end.start() if end else len(self.source)
+            self.comments[token.lexpos] = self.source[token.lexpos:token.lexer.lexpos]
             return
         token.type, token.value = ("RELATION", "<") if opener else ("DECREMENT", "--")
         token.lexer.lexpos = token.lexpos + len(token.value)
@@ -597,7 +603,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         "member : NEW DOT property_name"
         if self.check_meta_early_errors and (p[3]["name"] != "target" or not self.source.startswith("target", p.lexpos(3))):
             raise self.error(p.lexpos(3), "expected target after new.")
-        p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": "new"}, "property": p[3]}
+        p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": "new", "range": self.span_of(p, 1, 1)}, "property": p[3]}
         self.meta_locations[id(p[0])] = (0, p.lexpos(1))
 
     def p_private_member(self, p):
@@ -617,12 +623,12 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
     def p_super_member(self, p):
         """member : SUPER DOT property_name
                   | SUPER LBRACKET expression RBRACKET"""
-        p[0] = {"type": "MemberExpression", "object": {"type": "Super"}, "property": p[3], "computed": len(p) == 5}
+        p[0] = {"type": "MemberExpression", "object": {"type": "Super", "range": self.span_of(p, 1, 1)}, "property": p[3], "computed": len(p) == 5}
         self.meta_locations[id(p[0])] = (1, p.lexpos(1))
 
     def p_super_call(self, p):
         "call : SUPER call_arguments"
-        p[0] = {"type": "CallExpression", "callee": {"type": "Super"}, "arguments": p[2]}
+        p[0] = {"type": "CallExpression", "callee": {"type": "Super", "range": self.span_of(p, 1, 1)}, "arguments": p[2]}
         self.meta_locations[id(p[0])] = (2, p.lexpos(1))
 
     def p_new(self, p):
@@ -870,10 +876,20 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         self.reset(source, source_type)
         self.lexer = lex.lex(module=self)
 
+    def span_of(self, p, first, last):
+        """[start, end) of right-hand-side symbols first..last, for nodes a production builds inline."""
+        if not self.track_spans:
+            return None
+        head, tail = p.slice[first], p.slice[last]
+        start = getattr(head, "span_start", None)
+        return [head.lexpos if start is None else start, tail.span_end]
+
     def goal_token(self):
         return "MODULE_GOAL" if self.source_type == "module" else "SCRIPT_GOAL"
 
     def reset(self, source, source_type):
+        self.comments = {}
+        self.cover_spans = {}
         self.async_calls = {}
         self.async_identifiers = {}
         self.arguments_offsets = {}
@@ -1152,7 +1168,8 @@ def statement_tokens(grammar, parser, collected):
         if token.type in grammar.lexical_dialect_types:
             original_kind = token.type
         if collected is not None and not getattr(token, "missing_identifier", False):
-            collected.append({"type": original_kind, "value": token.value, "line": token.lineno, "offset": token.lexpos})
+            collected.append({"type": original_kind, "value": token.value, "line": token.lineno, "offset": token.lexpos,
+                              "end": getattr(token, "end_pos", token.lexpos + len(token.value))})
         if modifier and accepts_lookahead(parser, modifier):
             token.type = modifier
         if dialect_token:
@@ -1209,24 +1226,90 @@ def inserted_token(previous, kind, value):
     token.type = kind
     token.value = value
     token.lineno = previous.lineno
-    token.lexpos = getattr(previous, "end_pos", previous.lexpos + len(previous.value))
+    token.lexpos = token.end_pos = getattr(previous, "end_pos", previous.lexpos + len(previous.value))
     return token
+
+
+def comment_value(text):
+    if text.startswith("/*"):
+        return text[2:-2]
+    if text.startswith("<!--"):
+        return text[4:]
+    if text.startswith("-->"):
+        return text[3:]
+    return text[2:]
+
+
+def span_action(action, size, closes_statement=False, widen_left=frozenset()):
+    """Record the source span [start, end) (code points) of every production's result.
+
+    A node dict gets `range` unless it already has one (pass-through and parenthesised nodes keep theirs).
+    Tokens contribute (lexpos, span_end); empty productions contribute nothing.
+    """
+    if size == 0:
+        return action
+
+    def run(p):
+        action(p)
+        slice_ = p.slice
+        # the span runs from the first to the last right-hand symbol that has one (empty productions have none)
+        start = getattr(slice_[1], "span_start", None)
+        end = getattr(slice_[size], "span_end", None)
+        if start is None or end is None:
+            start = end = None
+            for index in range(1, size + 1):
+                item = slice_[index]
+                item_end = getattr(item, "span_end", None)
+                if item_end is None:
+                    continue
+                if start is None:
+                    start = item.span_start
+                end = item_end
+        if start is not None:
+            head = slice_[0]
+            head.span_start, head.span_end = start, end
+            value = head.value
+            if value.__class__ is dict and "type" in value:
+                if "range" not in value:
+                    value["range"] = [start, end]
+                else:
+                    # a node that came through from the right-hand side keeps its range, except:
+                    for index in range(1, size + 1):
+                        if slice_[index].value is value:
+                            span = value["range"]
+                            if closes_statement and span[1] < end:
+                                # the terminating semicolon belongs to the statement
+                                span[1] = end
+                            if index > 1 and start < span[0] and slice_[1].type in widen_left:
+                                # modifiers and decorators written before a pass-through declaration belong to it
+                                span[0] = start
+                            break
+    return run
+
+
+def install_spans(parser, widen_left):
+    for rule in parser.productions:
+        if rule.callable:
+            rule.callable = span_action(rule.callable, rule.len, bool(rule.prod) and rule.prod[-1] in ("SEMICOLON", "DO_SEMI"),
+                                        widen_left)
 
 
 _thread_parser = threading.local()
 _build_lock = threading.Lock()
 
 
-def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0):
+def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0, spans=True):
     # PLY binds production actions to the grammar instance. Each thread owns
     # its stacks and lexer, and only table construction uses PLY's globals.
     if not hasattr(_thread_parser, "drivers"):
         _thread_parser.drivers = {}
-    key = grammar_class, level
+    spans = spans and getattr(grammar_class, "track_spans", False)   # the legacy tree needs no positions
+    key = grammar_class, level, spans
     if key not in _thread_parser.drivers:
         with _build_lock:
             grammar = grammar_class(source, source_type)
-            base = _thread_parser.drivers.get((grammar_class, 0))
+            grammar.track_spans = spans
+            base = _thread_parser.drivers.get((grammar_class, 0, spans))
             if level and base:
                 # PLY's automaton can be shared; nested parsing needs its own
                 # lexer, semantic actions, error callback and parse stacks.
@@ -1239,6 +1322,8 @@ def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0):
                 parser.errorok = True
             else:
                 parser = yacc.yacc(module=grammar, write_tables=False, debug=False)
+            if spans:
+                install_spans(parser, grammar_class.widen_left)
         grammar.parser = parser
         _thread_parser.drivers[key] = grammar, parser
     grammar, parser = _thread_parser.drivers[key]
@@ -1268,13 +1353,34 @@ class JavaScriptPipeline(BasePipeline):
     def analyze_file(self, path):
         tokens = []
         try:
-            ast = self._parse(self.preprocess(read_file(path)), tokens)
+            text = self.preprocess(read_file(path))
+            ast = self.finish(self._parse(text, tokens), text, tokens)
             return ParseResult(file_path=str(path), success=True, ast=ast, tokens=tokens)
         except (ValueError, OSError) as error:
             return ParseResult(file_path=str(path), success=False, errors=[str(error)], tokens=tokens)
 
     def parse(self, source):
-        return self._parse(source, None)
+        collected = []
+        tree = self._parse(source, collected)
+        return self.finish(tree, source, collected)
+
+    # "estree": reference-parser shape with range/loc, tokens and comments (CLI default);
+    # "legacy": the internal tree as before (the default of direct parse() calls).
+    ast_shape = "legacy"
+    shaper_class = Shaper
+    last_comments = ()
+
+    def finish(self, tree, source, collected):
+        """ESTree form of a parse (or, with ast_shape == "legacy", the internal tree) with positions."""
+        from .estree import finish_tree, strip_ranges
+        if self.ast_shape == "legacy":
+            return strip_ranges(tree)
+        if self.ast_shape == "internal":
+            return tree
+        comments = [{"type": "Block" if text.startswith("/*") else "Line", "value": comment_value(text),
+                     "range": [start, start + len(text)]} for start, text in sorted(self.last_comments.items())
+                    if not (text.startswith("#!") and self.shaper_class.shebang_is_trivia)]
+        return finish_tree(tree, source, self.shaper_class(source), collected, comments)
 
     def _parse(self, source, collected):
         return self._parse_goal(source, collected, self.source_type)
@@ -1283,10 +1389,22 @@ class JavaScriptPipeline(BasePipeline):
         grammar.declaration_file = self.declaration_file
 
     def _parse_goal(self, source, collected, goal, **grammar_options):
-        grammar, parser = parser_for_thread(source, goal, self.grammar_class)
+        grammar, parser = parser_for_thread(source, goal, self.grammar_class, spans=self.ast_shape != "legacy")
         self.configure_grammar(grammar, **grammar_options)
         tokens = statement_tokens(grammar, parser, collected)
-        body = parser.parse(lexer=grammar.lexer, tokenfunc=lambda: next(tokens, None))
+        if grammar.track_spans:
+            def next_token():
+                token = next(tokens, None)
+                if token is not None:
+                    token.span_start = token.lexpos
+                    token.span_end = getattr(token, "end_pos", None)
+                    if token.span_end is None:
+                        token.span_end = token.lexpos + len(token.value)
+                return token
+        else:
+            def next_token():
+                return next(tokens, None)
+        body = parser.parse(lexer=grammar.lexer, tokenfunc=next_token)
         if goal == "module" and grammar.check_declaration_early_errors:
             check_exports(grammar, body)
         if grammar.check_private_name_early_errors and grammar.private_offsets:
@@ -1301,6 +1419,7 @@ class JavaScriptPipeline(BasePipeline):
             raise grammar.error(offset, reason)
         if grammar.check_control_flow_early_errors and grammar.jump_offsets:
             validate_jumps(body, grammar.jump_offsets, grammar.error)
+        self.last_comments = grammar.comments
         return {"type": "Program", "sourceType": goal, "body": body}
 
 

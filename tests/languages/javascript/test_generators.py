@@ -11,6 +11,15 @@ def parse(source):
     return JavaScriptPipeline().parse(source)["body"]
 
 
+def positionless(node):
+    """A tree without the positions, tokens and comments the ESTree shape adds (range, loc, tokens, comments)."""
+    if isinstance(node, dict):
+        return {key: positionless(value) for key, value in node.items() if key not in ("range", "loc", "tokens", "comments")}
+    if isinstance(node, list):
+        return [positionless(value) for value in node]
+    return node
+
+
 def test_generator_cli(tmp_path):
     path = tmp_path / "gen.mjs"
     path.write_text("function* walk(xs){yield* xs; yield\n+1; return yield 2}")
@@ -18,7 +27,7 @@ def test_generator_cli(tmp_path):
     decl, = json.loads(subprocess.check_output(command))["body"]
     assert decl["generator"] and decl["id"]["name"] == "walk"
     delegate, bare, plus, returned = decl["body"]["body"]
-    assert delegate["expression"] == {"type": "YieldExpression", "argument": {"type": "Identifier", "name": "xs"}, "delegate": True}
+    assert positionless(delegate["expression"]) == {"type": "YieldExpression", "argument": {"type": "Identifier", "name": "xs"}, "delegate": True}
     assert bare["expression"]["argument"] is None and plus["expression"]["operator"] == "+"
     assert returned["argument"]["argument"]["raw"] == "2"
 

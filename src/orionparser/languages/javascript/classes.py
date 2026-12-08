@@ -61,7 +61,7 @@ class ClassRules:
         if p.slice[1].type == "PRIVATE_NAME":
             if p[1] == "constructor":
                 raise self.error(p.lexpos(1), "private name #constructor")
-            p[0] = ({"type": "PrivateIdentifier", "name": p[1]}, False, False, p.lexpos(1))
+            p[0] = ({"type": "PrivateIdentifier", "name": p[1], "range": self.span_of(p, 1, 1)}, False, False, p.lexpos(1))
         else:
             p[0] = p[1]
 

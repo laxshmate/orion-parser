@@ -192,3 +192,5 @@ class ImportAttributeRules:
         """type_import_options : COMMA LBRACE ATTRIBUTE_KEYWORD COLON attribute_object RBRACE
                                | COMMA LBRACE ATTRIBUTE_KEYWORD COLON attribute_object COMMA RBRACE"""
         p[0] = {"attributeKeyword": p[3], "attributes": p[5]}
+        if self.track_spans:
+            p[0]["$options"] = (self.span_of(p, 2, len(p) - 1), self.span_of(p, 3, 3), self.span_of(p, 5, 5))

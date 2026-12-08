@@ -7,6 +7,15 @@ import pytest
 from orionparser.languages.javascript.pipeline import JavaScriptPipeline, JavaScriptModulePipeline
 
 
+def positionless(node):
+    """A tree without the positions, tokens and comments the ESTree shape adds (range, loc, tokens, comments)."""
+    if isinstance(node, dict):
+        return {key: positionless(value) for key, value in node.items() if key not in ("range", "loc", "tokens", "comments")}
+    if isinstance(node, list):
+        return [positionless(value) for value in node]
+    return node
+
+
 def test_function_object_cli(tmp_path):
     path = tmp_path / "objects.mjs"
     path.write_text("""function factory(a = 0, ...rest) {
@@ -17,7 +26,8 @@ def test_function_object_cli(tmp_path):
     assert declaration["type"] == "FunctionDeclaration" and declaration["id"]["name"] == "factory"
     default, rest = declaration["params"]
     assert default["type"] == "AssignmentPattern" and default["right"]["raw"] == "0"
-    assert rest == {"type": "RestElement", "argument": {"type": "Identifier", "name": "rest"}}
+    assert positionless(rest) == {"type": "RestElement", "argument": {"type": "Identifier", "name": "rest"}}
+    assert rest["range"] == [24, 31] and rest["loc"]["start"] == {"line": 1, "column": 24}
     shorthand, computed, method, spread = declaration["body"]["body"][0]["argument"]["properties"]
     assert shorthand["shorthand"] and shorthand["key"]["name"] == "a"
     assert computed["computed"] and computed["value"]["id"]["name"] == "inner"
