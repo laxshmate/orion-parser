@@ -156,8 +156,23 @@ def program(self, node):
 @handler("Identifier", "ObjectPattern", "ArrayPattern", "RestElement")
 def annotated(self, node):
     kind = node["type"]
+    if kind == "ArrayPattern":
+        # `[...x = a]`: the reference reads the element as a binding element with an initializer
+        elements = node.get("elements") or ()
+        for index, element in enumerate(elements):
+            argument = element.get("argument") if element is not None and element.get("type") == "RestElement" else None
+            if argument is not None and argument.get("type") == "AssignmentPattern":
+                elements[index] = {"type": "AssignmentPattern", "left": argument["left"], "right": argument["right"],
+                                   "range": list(element.get("range") or argument["range"])}
     if kind == "RestElement":
         argument = node.get("argument")
+        if "propertyName" in node:
+            # `{ ...a: b }`: the reference takes the property name as the rest's argument
+            argument = node["argument"] = node.pop("propertyName")
+            node.pop("computed", None)
+        elif argument is not None and argument.get("type") == "AssignmentPattern":
+            # `...x = 1` (a parameter): the initializer is dropped
+            argument = node["argument"] = argument["left"]
         if argument is not None and "typeAnnotation" in argument:
             node["typeAnnotation"] = argument.pop("typeAnnotation")
         if argument is not None and argument.get("optional"):
@@ -227,6 +242,25 @@ def non_null(self, node):
             (inner.get("range") or inner["expression"]["range"])[1]:node["range"][1]]:
         node["expression"] = inner["expression"]
         return {"type": "ChainExpression", "expression": node, "range": list(node["range"])}
+
+
+@handler("ChainExpression")
+def chain_expression(self, node):
+    """`a?.b`t``: the reference puts the chain around the tag only (and none for `a?.`t``, which has no optional access)."""
+    tagged = node["expression"]
+    if tagged.get("type") != "TaggedTemplateExpression":
+        return None
+    tag = tagged["tag"]
+    probe = tag
+    optional = False
+    while probe is not None and probe.get("type") in ("MemberExpression", "CallExpression", "TSNonNullExpression"):
+        if probe.get("optional"):
+            optional = True
+            break
+        probe = probe.get("object") or probe.get("callee") or probe.get("expression")
+    if optional:
+        tagged["tag"] = {"type": "ChainExpression", "expression": tag, "range": list(tag["range"])}
+    return tagged
 
 
 @handler("TSParenthesizedType")
@@ -455,6 +489,8 @@ def function_node(self, node):
 
 
 def parameter_property(self, param):
+    if param["type"] == "RestElement" and param.get("decorators"):
+        param["range"][0] = min(param["range"][0], param["decorators"][0]["range"][0])
     inner = param["left"] if param["type"] == "AssignmentPattern" else param
     end = max(param["range"][1], inner["typeAnnotation"]["range"][1] if inner.get("typeAnnotation") else 0)
     if inner.get("optional") and not inner.get("typeAnnotation"):
@@ -466,6 +502,8 @@ def parameter_property(self, param):
                "override": param.pop("override", False), "static": param.pop("static", False)}
     if "accessibility" in param:
         wrapper["accessibility"] = param.pop("accessibility")
+    if param["type"] == "RestElement":
+        return wrapper        # a rest parameter is the whole parameter node, modifiers and decorators included
     # the parameter itself starts after its decorators and modifiers
     position = param["range"][0]
     if wrapper["decorators"]:
@@ -546,6 +584,8 @@ def wrap_parameter_properties(self, node, key):
         for index, item in enumerate(items):
             if item.get("parameterProperty"):
                 items[index] = parameter_property(self, item)
+            elif item.get("decorators") and "range" in item and item["type"] == "RestElement":
+                item["range"][0] = min(item["range"][0], item["decorators"][0]["range"][0])
             elif item.get("decorators") and "range" in item:
                 item["range"][0] = max(item["range"][0], self.skip_trivia(item["decorators"][-1]["range"][1]))
 
@@ -566,8 +606,22 @@ def import_keyword(self, node):
     node["id"] = 0
 
 
+def as_pattern(node):
+    """`a = 1` where the reference converts a pattern: an AssignmentPattern (tsc parses it as a binary expression)."""
+    if node is not None and node.get("type") == "AssignmentExpression" and node.get("operator") == "=":
+        return {"type": "AssignmentPattern", "left": node["left"], "right": node["right"], "range": node["range"]}
+    return node
+
+
+@handler("ForInStatement", "ForOfStatement")
+def for_in_of(self, node):
+    node["left"] = as_pattern(node["left"])
+
+
 @handler("Property")
 def object_property(self, node):
+    if node.get("shorthand"):
+        node["value"] = as_pattern(node.get("value"))      # `{ a = 1 }` outside a pattern (a recovered error)
     node["optional"] = bool(node.get("optional") and node.get("method"))   # `{ m?() {} }` only
     value = node.get("value")
     if value is not None and value.get("type") == "TSDeclareFunction":
