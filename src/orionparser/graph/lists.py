@@ -29,7 +29,8 @@ FORMATS = ("json", "csv", "tsv", "markdown")
 COMMON = ("name", "kind", "file", "line", "col", "type", "storage", "definition", "refs", "callers", "callees")
 # columns of single kinds, in the order they are shown after the common ones
 EXTRA = ("members", "params", "body", "function_like", "undefined", "undef_at", "included", "header", "angled",
-         "entered", "directive", "caller", "callee", "callee_file", "resolved", "certainty", "inline", "system")
+         "entered", "directive", "caller", "callee", "callee_file", "resolved", "certainty", "candidates",
+         "complete", "fallback", "inline", "system")
 ANONYMOUS = "(anonymous)"
 
 
@@ -279,6 +280,12 @@ def _call_rows(g, want_system, sites):
         row = _row(data, kind="call", name=data.get("callee_name"), caller=nodes[func]["name"],
                    callee=data.get("callee_name"), resolved=data.get("resolved"), certainty=certainty,
                    callee_file=nodes[direct[0]]["file"] if direct else None)
+        indirect = data.get("indirect")
+        if indirect is not None:             # a call through a function pointer: the candidate callees
+            names = lambda ids: "; ".join(sorted({nodes[n]["name"] if n in nodes else str(n) for n in ids}))
+            row["candidates"] = names(t for t, e in targets if e.get("resolution") == "indirect")
+            row["complete"] = bool(indirect.get("complete"))
+            row["fallback"] = names(indirect.get("fallback") or ())
         if want_system:
             row["system"] = _system(data)
         rows.append(row)
@@ -355,7 +362,11 @@ def render_rows(rows, fmt="json"):
         lines += ["| " + " | ".join(clean(cell) for cell in line) + " |" for line in table]
         return "\n".join(lines) + "\n"
     buffer = io.StringIO()
-    writer = csv.writer(buffer, delimiter="," if fmt == "csv" else "\t", lineterminator="\n")
+    if fmt == "csv":
+        writer = csv.writer(buffer, delimiter=",", lineterminator="\n")
+    else:                                    # tsv: cells as they are (tabs and newlines become spaces)
+        writer = csv.writer(buffer, delimiter="\t", lineterminator="\n", quoting=csv.QUOTE_NONE,
+                            quotechar=None, escapechar=None)
     writer.writerow(columns)
     for line in table:
         writer.writerow([cell.replace("\t", " ").replace("\n", " ") if fmt == "tsv" else cell for cell in line])

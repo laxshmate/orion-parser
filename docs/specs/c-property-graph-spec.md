@@ -202,7 +202,7 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
 | `cfg` | 先 → 後 | 実行順(文の単位) | `branch`(`flow`/`true`/`false`/`case`/`default`/`fallthrough`/`loop-back`/`break`/`continue`/`goto`/`return`) |
 | `ref` | Use → Var/Func | 名前解決 | `access` |
 | `dfg` | 定義 → 使用 | 到達定義 | `var`(Var ノードの ID) |
-| `call` | Call → Func/Unresolved | 呼び出し | `certainty`(`direct`=解決できた / `candidate`=関数ポインタの候補 / `unresolved`=Unresolved へ), `via`(関数ポインタ変数の名前) |
+| `call` | Call → Func/Unresolved | 呼び出し | `certainty`(`direct`=解決できた / `candidate`=関数ポインタの候補 / `unresolved`=Unresolved へ), `via`(関数ポインタ変数の名前), 間接呼び出しの候補には `resolution`(`indirect`)・`complete`・`evidence`(§6.4) |
 | `type` | Var/Func/Type/Ope → Type/Unresolved | 型の参照 | `relation`(`of`/`pointer-to`/`array-of`/`member`/`alias`/`returns`/`unresolved`) |
 | `include` | File → File | 取り込み | `line` |
 
@@ -212,8 +212,8 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
 - `Call` の `resolved`:
   - `direct`: 呼び先が識別子で、関数の宣言または定義に解決した。`call` 辺の `certainty=direct`。
   - `builtin`: 宣言の無い `__builtin_` 始まりの名前。
-  - `funcptr`: 呼び先が変数・引数・メンバ・式。**直接呼び出しには数えない。** その変数に関数名が代入・
-    初期化・引数渡しされている箇所が翻訳単位内にあれば、その関数へ `certainty=candidate` の辺を張る。
+  - `funcptr`: 呼び先が変数・引数・メンバ・式。**直接呼び出しには数えない。** 呼び先の候補の集合を §6.4 の
+    解析で求め、関数ごとに `certainty=candidate`・`resolution=indirect` の辺を張る(翻訳単位をまたぐ)。
     候補が無ければ `Unresolved`(`reason` に「関数ポインタの代入元が見つからない」など)。
   - `external`: 宣言はあるが定義がこの解析範囲に無い。辺は宣言の Func へ張る(`is_definition=False`)。
   - `implicit`: 呼び先が識別子で、呼び出しの時点で宣言が見えない(C89 の暗黙の関数宣言 `int 名前()`。clang は寛容な
@@ -230,6 +230,60 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
   clang との突き合わせ(§11)はこの定義で行う。呼び先名は、`implicit` では Unresolved の `name`、それ以外は `call` 辺
   (`certainty=direct`)の先の Func の `name`(`implicit` で Func が無いときは Unresolved の `name`)。CLI `analyze` の
   `calls` は Func に解決できたもの(`direct`/`external`/`builtin`)だけで、`call_details` に `certainty` つきで全部を出す。
+
+### 6.4 関数ポインタ経由の呼び先(間接呼び出し)
+
+実装は `graph/c_flow.py`(ビルダが値の流れの事実を集める)と `graph/c_indirect.py`(解く)。事実は
+`g.graph["fp_ir"]`(キャッシュと結合の対象。`GRAPH_SCHEMA_VERSION` は 5)に入り、翻訳単位ごとに解いたあと、
+`merge_graphs` が事実を結合して解き直す(`resolve_indirect` は何度呼んでも同じ結果)。
+
+**解き方(文の順序を見ない集合の解析)**
+- 値は「関数のアドレス」「入れ物のアドレス」「入れ物の中身」「未知」の集合。入れ物は、変数(局所・大域・引数)、
+  関数の戻り値、引数の位置(関数 + 番号)、構造体のメンバ(構造体の型 + メンバ名で 1 つ。共用体のメンバは全部で
+  1 つ)、配列(要素の全体で 1 つ)、`*p` / `p[i]` の読み取り、複合リテラルの実体、ヒープ(`malloc` の返す領域)。
+- 流れの元: `p = f` / `p = &f`、初期化子(位置・指示・範囲指示・入れ子・配列・複合リテラル)、`return`、
+  代入、`?:`(GNU `?:` も)、`,`、キャスト(関数ポインタ ⇄ `void *` ⇄ 別の関数ポインタ型)、文式、`&x`・配列の
+  ポインタへの変換(ポインタのポインタ: `*pp = f`、出力引数、`fill(table)`)、実引数 → 仮引数、戻り値 → 呼び元。
+- 間接呼び出しの呼び先の集合が増えるたびに、その呼び出しの実引数を呼び先の仮引数へ、呼び先の戻り値を呼び出しの
+  値へつなぐ(解きながら呼び先を増やす)。直接呼び出しも同じ規則で引数・戻り値をつなぐ(定義がある関数だけ)。
+- 関数の値は「オブジェクトへのポインタ」(`T *`、`T` が `void`・関数・ポインタ以外)の入れ物には入らない
+  (`TString *` の変数に `lua_CFunction` は入らない。共用体のメンバは例外)。
+
+**`complete`(集合が閉じているか)** 呼び先の式の値に「未知」が混ざりうるときは `complete=False` で、理由は
+`Call.indirect["reasons"]`(`model.WHY_*`):
+| 理由 | 起きる場所 |
+|---|---|
+| 整数からポインタへのキャスト | `(fn_t)raw`(`0` `1` `-1` の定数は `SIG_DFL` `SIG_IGN` `SIG_ERR` として除く) |
+| 可変長引数から取り出した値 | `va_arg` |
+| 解析していない外部関数の戻り値 | 定義の無い関数が返す `void *`・関数ポインタ・ポインタのポインタ(`signal` の戻り値、`dlsym`)。`malloc` 系はヒープ、`bsearch` などは引数の指す先 |
+| 解析していない外部関数へ渡した領域 | 定義の無い関数へ構造体のアドレス(または関数ポインタを持つ入れ物のアドレス)を渡した。その構造体のメンバ(と、メンバが指す構造体)は未知。`printf` `memset` `qsort` など書き込まない既知の関数と、同じ構造体型どうしの `memcpy` は除く |
+| 外部から呼ばれる関数の引数 | 外部の関数に渡された(`qsort` `signal` `atexit` `sigaction` の構造体など)関数の引数。**`main` の無い解析では、`static` でない関数すべて** |
+| 解析範囲に定義が無い外部変数 | 宣言だけの大域変数 |
+`complete=True` で候補が 0 件なら、解析範囲では何も代入されていない(`Unresolved` の辺を従来どおり張る)。
+
+**予備の候補(`fallback`)** `complete=False` の呼び出しには、アドレスを取られた(関数名を呼び先以外の位置に書いた、
+または外部へ渡った、`main` の無い解析では外部リンケージの)関数のうち、引数の数(`f()` と可変長は任意)と戻り値の
+種類(整数 / float / double / ポインタ / 構造体 / void)が合うもの全部を `Call.indirect["fallback"]`(Func の ID の
+列)に入れる。`complete=True` では空。
+
+**辺と属性** 呼び出しごとに、候補の関数へ `layer=call`・`certainty=candidate`・`via`(呼び先の式が読む変数・メンバの
+名前、従来と同じ)・`resolution=indirect`・`complete`・`evidence`(その関数のアドレスを書いた位置 `file:line` の
+カンマ区切り)を張る。Call には `indirect = {complete, reasons, candidates, fallback}` が付く(間接呼び出しの Call だけ)。
+`g.graph["indirect"]` に `whole_program`(`main` を定義していれば True)・件数・`address_taken`・`escaped`。
+直接呼び出しの辺と属性、`resolved`、`reason`(候補が無いときの従来の値)は変えない。
+従来の `certainty=candidate` の辺(変数の名前だけで引いた集合)は、この解析の結果に置き換えた(属性が増えた)。
+
+**図** コールツリーの辺は間接のとき `type=call-indirect`・`certainty=candidate`・`resolution=indirect`・`complete`
+(False のときは `note` に理由)を持つ。破線(Mermaid `-.->`、DOT `style=dashed`、SVG `stroke-dasharray`)で、
+`complete=False` のラベルに「(候補は不完全)」を足す(SVG は `data-complete="false"`)。`warnings` には閉じていない
+呼び出しごとに info 1 件(理由と予備の候補の数)。CLI の `analyze` の `call_tree.calls` には、既存の要素のあとに
+`[呼び元, 呼び先, "indirect"]` が付き、`call_details` の候補には `resolution` と `complete` が付く。
+
+**限界(分かっているもの)** 構造体のメンバは型ごとに 1 つなので、同じ型の別オブジェクトの `cb` は混ざる(過大な
+候補。誤りではない)。`char *` のバイト列として写され、別の型で読み直された関数ポインタは追えない(漏れうる)。
+`memcpy` / `memmove` は、写し先・写し元が `void *` やポインタの配列なら指す先の中身を写す扱い、同じ構造体型どうしなら
+メンバが型ごとなので何もしない、型の違う構造体へなら写し先のメンバを未知にする。`complete=True` は「解析範囲の外部からの流入が無い」という意味で、`main` のある解析範囲が実行される
+全体であることを前提にする。検証は `tools/conformance/check_c_indirect_calls.py`(§11)。
 
 ### 6.2 cfg
 
@@ -410,6 +464,7 @@ Tri-View の SymbolKind(`src/model/Graph.ts`、仕様 4.1 の判定 #4 #6)に合
 | 関数一覧(定義された関数の名前と並び) | clang 18.1.8 `-Xclang -ast-dump=json` | `tools/conformance/check_c_graph.py` |
 | 直接呼び出しの辺(§6.1 の定義) | 同上: `CallExpr` の呼び先が、括弧と暗黙変換を外すと `FunctionDecl` を指す `DeclRefExpr` | 同上 |
 | 関数ごとの分岐数・ループ数 | 同上: `IfStmt` `CaseStmt` `DefaultStmt` `SwitchStmt` `ForStmt` `WhileStmt` `DoStmt` の数 | 同上 |
+| 関数ポインタ経由の呼び先(§6.4) | 実行時の記録: GCC `-finstrument-functions` + `addr2line` で「呼び出し箇所(ファイル・行) → 呼ばれた関数」。記録された全件が `complete=True` の箇所では候補、`False` の箇所では候補か予備の候補に入る。外部から呼ばれた関数は、アドレスを取られた関数に限る | `tools/conformance/check_c_indirect_calls.py`(自作事例 `tests/conformance/c_indirect_cases/` は箇所ごとの期待集合も照合、zlib の minigzip と example、Lua の短いスクリプト) |
 | 構文ごとのノードと辺 | 期待値を固定 | `tests/graph/` の pytest |
 | 図の実務規約 | §8.1 の各項 | `tests/graph/test_guidelines.py` |
 | エンジン契約 | §10 | `tests/engine/test_contract.py` |
@@ -572,8 +627,8 @@ WSL の cpp で作った `.i` の行マーカーは `/mnt/<d>/…` になる。W
 - 関数の `direct`/`external` は翻訳単位の末尾で決める(後方に定義があれば `direct`)。ブロック内の関数宣言・`extern` 宣言は
   ファイルスコープの同名の実体を指す。
 - `builtin` は宣言の無い `__builtin_*` / `__sync_*` / (`AtomicExpr` でない)`__atomic_*` / `__c11_atomic_*` の呼び出し。
-- 関数ポインタの候補は、代入・初期化(構造体の初期化子の並び・指示子を含む)・この翻訳単位で定義された関数への引数渡し、
-  および変数から変数への代入の推移(不動点)で集める。`(*f)(x)` や `(&f)(x)` の `f` が関数なら、それ自体が候補になる。
+- 関数ポインタの候補は §6.4 の解析で集める(初版は変数名だけで引く推移閉包だったが、置き換えた)。`(*f)(x)` や
+  `(&f)(x)` の `f` が関数なら、それ自体が候補になる。
   呼び先が式で型も代入先も解けないときの `reason` は「呼び先の式の型・代入先を解決できない」。
 - メンバの解決は基底式の型を追う(変数・メンバ・添字・`*`・`&`・キャスト・呼び出しの戻り値・`?:`・`,`・ポインタ演算・文式)。
   解けないメンバ名は `Unresolved(what=symbol, reason=メンバの属する構造体を解決できない)` へ `ref` を張る。

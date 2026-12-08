@@ -33,6 +33,7 @@ import shlex
 import networkx as nx
 
 from . import model as M
+from .c_indirect import remap_facts, resolve_indirect
 
 
 _NUMBERED = re.compile(r"#\d+$")
@@ -165,6 +166,7 @@ def merge_graphs(graphs):
         representative[key] = name
     seen_edges = set()
     include_edges = {}
+    facts = {}
     units = []
     for position, g in enumerate(graphs):
         tu = g.graph.get("tu", str(position))
@@ -201,6 +203,7 @@ def merge_graphs(graphs):
                 continue
             seen_edges.add(signature)
             merged.add_edge(mapping[u], mapping[v], **attrs)
+        facts.update(dict.fromkeys(remap_facts(g.graph.get(M.FP_IR_KEY, ()), mapping)))
     # calls to an inline definition go to the external definition when the project has one (C17 6.7.4p7);
     # calls to a weak definition the linker does not pick go to the chosen one
     moves = [(node, representative.get((M.FUNC, data["name"]))) for node, data in merged.nodes(data=True)
@@ -224,11 +227,13 @@ def merge_graphs(graphs):
     for g in graphs:
         for macro in g.graph.get("header_macros", ()):
             header_macros.setdefault((macro["file"], macro["line"], macro["name"]), macro)
+    merged.graph[M.FP_IR_KEY] = list(facts)
     merged.graph.update({"language": "c", "units": units, "warnings": warnings,
                          "schema": M.GRAPH_SCHEMA_VERSION, "header_macros": list(header_macros.values())})
     roots = {g.graph.get("root") for g in graphs if g.graph.get("root")}
     if len(roots) == 1:
         merged.graph["root"] = roots.pop()
+    resolve_indirect(merged)       # candidate callees of function-pointer calls, across the units
     return merged
 
 

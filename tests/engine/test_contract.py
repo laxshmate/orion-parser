@@ -243,6 +243,28 @@ def test_calltree_callers_from_analyzed_files(tmp_path):
     assert any("解析済みの 2 ファイルの範囲" in w["message"] and "a.c" in w["message"] for w in both["warnings"])
 
 
+def test_calltree_shows_indirect_candidates_across_files(tmp_path):
+    (tmp_path / "a.c").write_text("typedef int (*fn_t)(int);\nint apply(fn_t cb, int v);\n"
+                                  "static int k(int x) { return x; }\nint main(void) { return apply(k, 1); }\n",
+                                  encoding="utf-8")
+    (tmp_path / "b.c").write_text("typedef int (*fn_t)(int);\nint apply(fn_t cb, int v) { return cb(v); }\n",
+                                  encoding="utf-8")
+    s = Server()
+    s.dispatch("initialize", {"rootPath": str(tmp_path), "cacheDir": str(tmp_path / "cache")})
+    assert s.dispatch("workspace/analyze", {"files": ["a.c", "b.c"]}) == {"analyzed": 2, "failed": []}
+    tree = s.dispatch("graph/build", {"kind": "calltree", "file": "b.c", "symbol": "apply"})
+    (edge,) = [e for e in tree["edges"] if e["type"] == "call-indirect"]
+    assert edge["resolution"] == "indirect" and edge["complete"] is True and edge["certainty"] == "candidate"
+    assert edge["label"] == "via cb" and edge["to"].endswith("::k") and "note" not in edge
+    # without a.c the parameter's callers are not known: the set is not closed
+    alone = Server()
+    alone.dispatch("initialize", {"rootPath": str(tmp_path), "cacheDir": str(tmp_path / "cache2")})
+    tree = alone.dispatch("graph/build", {"kind": "calltree", "file": "b.c", "symbol": "apply"})
+    assert not [e for e in tree["edges"] if e["type"] == "call-indirect"]
+    assert any(e["certainty"] == "unresolved" for e in tree["edges"])
+    assert any("候補は閉じていない" in w["message"] for w in tree["warnings"])
+
+
 # -- two configurations in one figure, labels, cache layers ----------------------------------------
 def test_graph_build_compare_two_configurations(server):
     graph = server.dispatch("graph/build", {"kind": "flowchart", "file": SAMPLE, "symbol": "adc_poll",

@@ -23,6 +23,7 @@ import networkx as nx
 
 from . import model as M
 from .c_constant import Evaluator, _string_length
+from .c_flow import FlowFacts, R   # noqa: F401
 
 _STORAGE = {"typedef", "extern", "static", "auto", "register", "_Thread_local"}
 _FUNCSPEC = {"inline", "_Noreturn"}
@@ -65,8 +66,9 @@ class _Fn:
         self.implicit = {}
 
 
-class CGraphBuilder:
+class CGraphBuilder(FlowFacts):
     def __init__(self, unit, root=None):
+        self.flow_init()
         self.unit = unit
         self.root = root if root is not None else unit.root
         self.source = unit.source
@@ -78,7 +80,6 @@ class CGraphBuilder:
         self.idspec = []
         self.edges = []
         self.ctype = {}
-        self.flow = {}
         self.typedef_ct = {}
         self.fields = defaultdict(list)
         self.scopes = [{}]
@@ -88,10 +89,6 @@ class CGraphBuilder:
         self.owner = None
         self.ctx = []
         self.direct_calls = []
-        self.fptr_calls = []
-        self.assigns = []
-        self.arg_binds = []
-        self.def_params = {}
         self.unresolved = {}
         self.builtins = {}
         self._variants = {}
@@ -746,6 +743,9 @@ class CGraphBuilder:
                 self.edge(node, var, M.TYPE_LAYER, relation=M.MEMBER)
                 self.type_edge(var, ct)
                 self.fields[node].append((name, var))
+                self.field_owner[var] = node
+                if self.nodes[node].get("category") == "union":
+                    self.union_fields.add(var)
                 self.layout_items[node].append(var)
                 if first_field:
                     self.attach_typeof(var, member["specifiers"])
@@ -920,6 +920,7 @@ class CGraphBuilder:
                             inline="inline" in info["funcspecs"], doc="", complexity=None,
                             type=self.render(info["words"], chain))
             self.ctype[node] = ct
+            self.flow_sig(node, chain, ct)
             self.type_edge(node, (base[0], self.derivs(chain[1:]) + base[1]), relation=M.RETURNS)
             self.unresolved_type_edge(node, (base[0], self.derivs(chain[1:]) + base[1]), M.RETURNS)
             self.linkage[name] = node
@@ -1225,8 +1226,8 @@ class CGraphBuilder:
             target = self.unresolved_named(M.WHAT_SYMBOL, name, e, M.REASON_UNDECLARED)
         else:
             data = self.nodes[target]
+            self.flow_identifier(node, target)
             if data["kind"] == M.VAR:
-                self.flow[node] = {("v", target)}
                 ct = self.ctype.get(target)
                 if ct is not None:
                     self.ctype[node] = ct
@@ -1235,7 +1236,6 @@ class CGraphBuilder:
                 if self.fn is not None and target in self.fn.locals and self.ctx:
                     self.ctx[-1][0].append((node, target))
             elif data["kind"] == M.FUNC:
-                self.flow[node] = {("f", target)}
                 self.ctype[node] = self.ctype.get(target)
         self.edge(node, target, M.REF, access=access)
         return node
@@ -1306,6 +1306,7 @@ class CGraphBuilder:
                 if ct is not None and ct[1][:1] in ((PTR,), (ARR,)):
                     self.ctype[node] = (ct[0], (PTR,) + ct[1][1:])
                     break
+        self.flow_binary(node, op, left, right)
         return node
 
     def e_AssignmentExpression(self, e, access, partial):
@@ -1317,13 +1318,7 @@ class CGraphBuilder:
         self.ast(node, right, "rhs", 1)
         if self.ctype.get(left) is not None:
             self.ctype[node] = self.ctype[left]
-        if op == "=":
-            values = self.flow.get(right)
-            if values:
-                for kind, target in self.flow.get(left, ()):
-                    if kind == "v":
-                        self.assigns.append((target, values))
-                self.flow[node] = values
+        self.flow_assign(node, op, left, right)
         return node
 
     def e_ConditionalExpression(self, e, access, partial):
@@ -1340,9 +1335,7 @@ class CGraphBuilder:
             parts = [self.expr(e["test"]), self.expr(e["consequent"]), self.expr(e["alternate"])]
             for index, (role, child) in enumerate(zip(("cond", "then", "else"), parts)):
                 self.ast(node, child, role, index)
-        values = self.flow.get(parts[1], set()) | self.flow.get(parts[2], set())
-        if values:
-            self.flow[node] = values
+        self.flow_value(node, parts[1], parts[2])
         ct = self.ctype.get(parts[1]) or self.ctype.get(parts[2])
         if ct is not None:
             self.ctype[node] = ct
@@ -1354,8 +1347,9 @@ class CGraphBuilder:
         right = self.expr(e["right"], access, partial)
         self.ast(node, left, "lhs", 0)
         self.ast(node, right, "rhs", 1)
-        if right in self.flow:
-            self.flow[node] = self.flow[right]
+        self.flow_value(node, right)
+        if right in self.lv:
+            self.lv[node] = self.lv[right]
         if self.ctype.get(right) is not None:
             self.ctype[node] = self.ctype[right]
         return node
@@ -1383,8 +1377,6 @@ class CGraphBuilder:
         if op == "&":
             if ct is not None:
                 self.ctype[node] = (ct[0], (PTR,) + ct[1])
-            if child in self.flow:
-                self.flow[node] = self.flow[child]
         elif op == "*":
             ct = self.resolve(ct)
             if ct is not None and ct[1][:1] == (FUN,):
@@ -1393,15 +1385,12 @@ class CGraphBuilder:
                 derived = self.deref(ct)
                 if derived is not None:
                     self.ctype[node] = derived
-            if child in self.flow:
-                self.flow[node] = self.flow[child]
         elif op == "__extension__":     # GNU: the operand's value, unchanged (Clang's UnaryOperator)
             if ct is not None:
                 self.ctype[node] = ct
-            if child in self.flow:
-                self.flow[node] = self.flow[child]
         elif ct is not None and op in ("++", "--", "+", "-", "~"):
             self.ctype[node] = ct
+        self.flow_unary(node, op, child)
         return node
 
     def e_CastExpression(self, e, access, partial):
@@ -1411,8 +1400,7 @@ class CGraphBuilder:
         # the array bounds of the type name come first, as written (and as libclang's TypeLoc walk)
         ct = self.type_name_of(node, e["target"], start=-50, record=False)
         self.ctype[node] = ct
-        if child in self.flow:
-            self.flow[node] = self.flow[child]
+        self.flow_cast(node, child, ct)
         return node
 
     def is_array(self, e):
@@ -1432,8 +1420,7 @@ class CGraphBuilder:
         ct = self.deref(self.ctype.get(base)) or self.deref(self.ctype.get(index))
         if ct is not None:
             self.ctype[node] = ct
-        if base in self.flow:
-            self.flow[node] = self.flow[base]
+        self.flow_subscript(node, base, index)
         return node
 
     def e_MemberExpression(self, e, access, partial):
@@ -1460,9 +1447,9 @@ class CGraphBuilder:
             target = self.unresolved_named(M.WHAT_SYMBOL, "." + e["member"], e, M.REASON_UNKNOWN_MEMBER)
         else:
             target = field
-            self.flow[node] = {("v", field)}
             if self.ctype.get(field) is not None:
                 self.ctype[node] = self.ctype[field]
+        self.flow_member(node, field, e["member"])
         self.edge(member, target, M.REF, access=access)
         return node
 
@@ -1503,11 +1490,10 @@ class CGraphBuilder:
             else:
                 data["resolved"] = M.FUNCPTR
                 if self.nodes[target]["kind"] == M.VAR:
-                    self.flow[use] = {("v", target)}
+                    self.flow_identifier(use, target)
                     self.ctype[use] = self.ctype.get(target)
                     if self.fn is not None and target in self.fn.locals and self.ctx:
                         self.ctx[-1][0].append((use, target))
-                self.fptr_calls.append((node, self.flow.get(use, set()), self.owner, use))
             if target is not None:
                 self.edge(use, target, M.REF, access="call")
             callee_node = use
@@ -1515,19 +1501,20 @@ class CGraphBuilder:
             callee_node = self.expr(callee)
             data["callee_name"] = self.raw(callee)
             data["resolved"] = M.FUNCPTR
-            self.fptr_calls.append((node, self.flow.get(callee_node, set()), self.owner, callee_node))
         self.ast(node, callee_node, "callee", 0)
         direct = callee["type"] == "Identifier" and data["resolved"] != M.FUNCPTR
         target_func = self.lookup(callee["name"]) if direct else None
+        if target_func is not None and self.nodes[target_func]["kind"] != M.FUNC:
+            target_func = None
+        arguments = []
         for index, argument in enumerate(e["arguments"]):
             child = self.expr(argument)
             self.ast(node, child, "arg", index + 1)
-            values = self.flow.get(child)
-            if values and target_func is not None:
-                self.arg_binds.append((target_func, index, values))
+            arguments.append(child)
         ct = self.returned(self.ctype.get(callee_node))
         if ct is not None:
             self.ctype[node] = ct
+        self.flow_call(node, callee_node, callee["name"] if direct else "", target_func, arguments)
         return node
 
     def builtin_func(self, name, src):
@@ -1543,9 +1530,10 @@ class CGraphBuilder:
         node = self.ope(e, "CompoundLiteral", f"({self.type_text(e['target'])})")
         ct = self.type_name_of(node, e["target"], start=-50, record=False)
         dims = self.array_dims(self.chain(e["target"]["declarator"])[1])
+        slot = self.flow_object(node, ct)
         self.init_depth += 1
         try:
-            self.ast(node, self.init_list(e, e["elements"], ct, [], dims, loc=self.brace_loc(e)), "init", 0)
+            self.ast(node, self.init_list(e, e["elements"], ct, [slot], dims, loc=self.brace_loc(e)), "init", 0)
         finally:
             self.init_depth -= 1
         self.check_initializer(e, ct, dims)     # its own object, also inside another initializer
@@ -1561,6 +1549,8 @@ class CGraphBuilder:
             root = self.fn.stmt_map.get(id(items[-1])) if self.fn is not None else None
             if root is not None and self.ctype.get(root) is not None:
                 self.ctype[node] = self.ctype[root]
+            if root is not None:
+                self.flow_value(node, root)
         return node
 
     def e_BuiltinExpression(self, e, access, partial):
@@ -1569,6 +1559,7 @@ class CGraphBuilder:
         if name == "__builtin_va_arg":
             self.ast(node, self.expr(e["arguments"][0], "readwrite"), "arg", 0)
             self.ctype[node] = self.type_name_of(node, e["arguments"][1])
+            self.flow_va_arg(node)
         elif name == "__builtin_types_compatible_p":   # GNU, takes two type names; a constant int
             self.nodes[node]["operand_type"] = ", ".join(self.type_text(t) for t in e["arguments"])
             for position, target in enumerate(e["arguments"]):
@@ -1613,6 +1604,7 @@ class CGraphBuilder:
         for index, association in enumerate(e["associations"], 1):
             target = association["target"]
             child = self.expr(association["expression"])
+            self.flow_value(node, child, *([node] if node in self.val else []))
             self.edges.append((node, child, {"layer": M.AST, "role": "value", "index": index,
                                              "association": "default" if target is None else self.type_text(target)}))
             if target is not None:
@@ -1652,10 +1644,11 @@ class CGraphBuilder:
                 self.check_initializer(init, ct, dims)
             return node
         node = self.expr(init)
-        values = self.flow.get(node)
-        if values:
+        terms = self.terms(node)
+        if terms:
+            site = self.site(node)
             for slot in slots:
-                self.assigns.append((slot, values))
+                self.flow_slot(slot, terms, site)
         return node
 
     def brace_loc(self, e):
@@ -2032,6 +2025,7 @@ class CGraphBuilder:
         child = self.expr(expression)
         self.pop_ctx(node)
         self.ast(node, child, role, index)
+        return child
 
     def sub(self, node, statement, role, index):
         for child, _ in self.statement(statement):
@@ -2128,7 +2122,8 @@ class CGraphBuilder:
         elif kind == "ReturnStatement":
             node = self.add(M.JUMP, s, self.num(), type="return", label="")
             if s["expression"] is not None:
-                self.cond(node, s["expression"], "value", 0)
+                value = self.cond(node, s["expression"], "value", 0)
+                self.flow_return(value, self.site(node))
         elif kind in ("BreakStatement", "ContinueStatement"):
             node = self.add(M.JUMP, s, self.num(), type="break" if kind == "BreakStatement" else "continue",
                             label="")
@@ -2170,6 +2165,7 @@ class CGraphBuilder:
         data["doc"] = self.unit.doc_before(loc[0], loc[1])
         base = info["base"]
         self.ctype[node] = (base[0], self.derivs(chain) + base[1])
+        self.flow_sig(node, chain, self.ctype[node])
         data["type"] = self.render(info["words"], chain)
         data["ret_type"] = self.render(info["words"], chain[1:])
         for created in info["created"]:
@@ -2223,11 +2219,11 @@ class CGraphBuilder:
             self.unresolved_type_edge(var, ct)
             self.bounds(var, pchain)
             self.ast(node, var, "param", position)
+            self.flow_param(node, position, var, ct)
             position += 1
             fn.locals.add(var)
             fn.params.append(var)
             self.scopes[-1][pname] = var
-        self.def_params[node] = fn.params
         body = self.block(definition["body"], 1)
         self.ast(node, body, "body", position)
         self.pop()
@@ -2362,49 +2358,7 @@ class CGraphBuilder:
             self.edge(use, target, M.REF, access="call")
         for call, target in self.direct_calls:
             self.nodes[call]["resolved"] = M.DIRECT if self.nodes[target]["is_definition"] else M.EXTERNAL
-        for func, index, values in self.arg_binds:
-            params = self.def_params.get(func)
-            if params and index < len(params):
-                self.assigns.append((params[index], values))
-        sources = defaultdict(set)
-        for target, values in self.assigns:
-            sources[target] |= values
-        holds = {}
-        changed = True
-        while changed:
-            changed = False
-            for target, values in sources.items():
-                new = set()
-                for kind, item in values:
-                    if kind == "f":
-                        new.add(item)
-                    else:
-                        new |= holds.get(item, set())
-                if new != holds.get(target, set()):
-                    holds[target] = new
-                    changed = True
-        for call, values, owner, callee in self.fptr_calls:
-            funcs = set()
-            vias = []
-            for kind, item in sorted(values):
-                if kind == "f":
-                    funcs.add(item)
-                else:
-                    funcs |= holds.get(item, set())
-                    vias.append(self.nodes[item]["name"])
-            via = ",".join(vias)
-            if funcs:
-                for func in sorted(funcs):
-                    self.edge(call, func, M.CALL_LAYER, certainty=M.CANDIDATE, via=via)
-                continue
-            reason = M.REASON_NO_ASSIGNMENT if vias else M.REASON_UNTYPED_CALLEE
-            self.nodes[call]["reason"] = reason
-            data = self.nodes[callee]   # the Unresolved stands where the callee expression is
-            loc = _loc_of(data)
-            data = self.nodes[call]
-            target = self.add(M.UNRESOLVED, None, ("n",) + owner if owner else ("s", self.main, "?callee"),
-                              loc=loc, name=data["callee_name"], what=M.WHAT_CALLEE, reason=reason)
-            self.edge(call, target, M.CALL_LAYER, certainty=M.UNRESOLVED_CALL, via=via)
+        self.flow_finish()
         self.incomplete_types()
 
     def incomplete_types(self):
@@ -2481,6 +2435,7 @@ class CGraphBuilder:
                 "numbered_ids": [ids[i] for i, spec in enumerate(self.idspec) if spec[0] == "n"]}
                if getattr(self, "keep_token_spans", False) else {}),
         })
+        g.graph[M.FP_IR_KEY] = self.flow_encode(ids)
         self.ids = ids
         self.nodes = self.edges = self.idspec = None
         return g
@@ -2907,7 +2862,10 @@ def build_c_graph(unit, root=None, token_spans=False):
     range each node's location came from (used by graph.variants)."""
     builder = CGraphBuilder(unit, root)
     builder.keep_token_spans = token_spans
-    return builder.build()
+    g = builder.build()
+    from .c_indirect import resolve_indirect
+    resolve_indirect(g)
+    return g
 
 
 # -- validation -----------------------------------------------------------------
