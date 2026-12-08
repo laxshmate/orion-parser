@@ -174,20 +174,27 @@ orion-parser list main.c --kind includes --include-system -I include -D DEBUG --
 
 `.c` は前処理してから解析します。既定では、組込みのプリプロセッサ `orion-cpp` を使います。WSL・cpp・clang などの外部ツールは要りません。使った前処理系の名前と版は、`analyze` と図の JSON の `preprocessor` に入ります。
 
-`orion-cpp` の出力は、検証用コーパスの 429 ファイルで GNU cpp 11.4.0 の出力とトークン単位で一致します（[検証手順](docs/conformance/README.md#c-property-graph-verification)）。
+`orion-cpp` の出力は、検証用コーパスの 429 ファイルで GNU cpp 11.4.0 の出力とトークン単位で一致します（[検証手順](docs/conformance/README.md#c-property-graph-verification)）。組込みターゲット（musl のヘッダ）でも、zlib・Lua・c-testsuite・SQLite・Tri-View のサンプル（x86_64 は 284 ファイル、`-undef -nostdinc -isystem` で同じヘッダを読ませた GNU cpp と、トークン・行・診断の差 0。arm は 282 ファイル、差 0）と、Clang の AST との照合（`tools/conformance/check_c_graph.py --from-source --target builtin:x86_64`、不一致 0）を通しています。
 
 **ターゲット設定（標準ヘッダと定義済みマクロ）**
 
 `#include <stdio.h>` のような標準ヘッダを取り込むには、ターゲット設定が要ります。定義済みマクロの一覧と、標準ヘッダの写しをまとめたフォルダです。
 
 ```bash
-orion-parser target make    # GNU cpp から取り出して作る（1 回だけ。Windows では WSL を使う）
-orion-parser target list    # 一覧と、いま使われるもの
+orion-parser target make    # 手元の GNU cpp から取り出して作る（1 回だけ。Windows では WSL を使う）
+orion-parser target list    # 一覧（組込みも）と、いま使われるもの
 ```
 
-- 置き場所は Windows が `%LOCALAPPDATA%/orion-parser/targets/<名前>`、それ以外が `~/.cache/orion-parser/targets/<名前>` です（`ORION_TARGETS_DIR` で変更）。
-- 使うものは `--target DIR`、環境変数 `ORION_C_TARGET`、置き場所の順に探します。
-- ターゲット設定が無くても、標準ヘッダを取り込まないファイルは解析できます。そのときは最小の設定（`__GNUC__` などは未定義）で動き、その旨の警告を出します。標準ヘッダを取り込むファイルは、位置つきで作り方を案内するエラーになります。黙って外部の前処理系に切り替えることはしません。
+- 使うものは、次の順で最初に見つかったものです。
+  1. `--target DIR`、環境変数 `ORION_C_TARGET`（フォルダ、または `builtin:x86_64` / `builtin:arm`）。
+  2. 置き場所のターゲット（Windows が `%LOCALAPPDATA%/orion-parser/targets/<名前>`、それ以外が `~/.cache/orion-parser/targets/<名前>`。`ORION_TARGETS_DIR` で変更。複数あれば `default` ファイルの名前、無ければ名前順の先頭）。
+  3. パッケージに同梱した**組込みターゲット**（`builtin:x86_64`）。1 と 2 が何も無いときだけ使います。
+- **組込みターゲット**は、musl libc のヘッダ（MIT ライセンス。ライセンスの節を参照）と、そのターゲットの定義済みマクロです。GCC の無い PC でも、`pip install` しただけで `#include <stdio.h>` を含むファイルを解析できます。
+  - `builtin:x86_64`（64 ビット、LP64。既定）と `builtin:arm`（32 ビット ARM EABI、ILP32。`char` は符号なし、`long` と `void *` は 4 バイト、`long double` は 8 バイト）。
+  - `__GNUC__` は 4（`__GNUC_MINOR__` 2、`__GNUC_PATCHLEVEL__` 1）と名乗ります。Clang が自分で名乗る値と同じで、GNU 拡張を受け付けつつ新しい GCC 専用の書き方には進みません。`__clang__` は定義しません。定義済みマクロは `clang --target=x86_64-linux-musl` / `arm-linux-musleabi` の `-dM` の出力から Clang 専用の名前を除いたものです。
+  - 組込みを使ったときは、出力の `preprocessor` に `"builtin_target": true` と、組込みが「何も無かったので」選ばれた旨の `note` が入ります（Tri-View 用エンジンでは `warnings` にも入ります）。`--target builtin:…` で明示したときは `note` を付けません。
+  - これはユーザのターゲットの代わりではありません。システム固有のヘッダ（`<sys/…>` の一部、`<linux/…>`、glibc 固有の拡張）や、自分の環境の GCC / glibc に依存するコードは、`orion-parser target make` で自分のターゲットを作ってください。作ったものがあれば、そちらが優先されます（既存の環境の結果は変わりません）。
+- 組込みターゲットも置き場所のターゲットも無い（パッケージにターゲットが入っていない）ときだけ、最小の設定（`__GNUC__` などは未定義）で動き、その旨の警告を出します。標準ヘッダを取り込むファイルは、位置つきで作り方を案内するエラーになります。黙って外部の前処理系に切り替えることはしません。
 - ターゲット設定の形式は版 2 です。古い版で作ったものは `orion-parser target make` で作り直してください。
 
 **コンパイラのオプション**
@@ -246,6 +253,7 @@ orion-parser graph adc.c --kind flowchart --symbol adc_poll --all-variants --for
 - **マクロ由来**は、組込みのプリプロセッサでは記録から取ります。外部の前処理系と `.i` では、元の行にそのトークンの綴りがあるかどうかの推定になります。
 - **組込みのプリプロセッサの既知の差**（GNU cpp との違い）: `#pragma once` は内容ではなくパスで同じファイルを判定します。生文字列の中の行継続、C90 モードの `#if 0` の中の `//` の後の `/*`、診断の桁の数え方に差があります。GNU cpp が `-pedantic` のときだけ出す警告（マクロ引数の中の指令など）は既定では出しません。それ以外の pedantic な違反は、GNU cpp の `-pedantic-errors` と同じくエラーにします。C++ は従来どおり外部の g++ で前処理します。
 - **`$` を含む識別子**はパーサが受け付けません。
+- **組込みターゲットは musl のヘッダです。** glibc 固有の宣言（`_GNU_SOURCE` で増える一部、`<sys/queue.h>` など musl に無いヘッダ）は取り込めず、`No such file or directory` になります。そのときは `orion-parser target make` で手元のターゲットを作ってください。組込みの `builtin:arm` は 32 ビット ARM の型の大きさと `char` の符号を表しますが、検証は前処理とグラフの照合までで、実機のコンパイラとの照合は Clang が `--target=arm-linux-musleabi` で受理するかまでです。
 - **前処理済みの `.i` を渡した場合**、コマンドラインの `-D` や処理系の定義済みマクロに依る `#define` は復元できません。`.c` を直接渡すほうが正確です。
 - **`#line` 指令**を使うファイルは、行番号とファイル名が指令の値のままになります。
 - **グラフ解析では GNU 拡張を受理します**（`__attribute__`、文式、暗黙の int など）。`parse` コマンドは厳密な C17 のままです。
@@ -313,4 +321,6 @@ pytest
 
 ## ライセンス
 
-MIT
+orion-parser 本体は MIT です。
+
+パッケージには、musl libc 1.2.5 の公式配布物（<https://musl.libc.org/releases/musl-1.2.5.tar.gz>、SHA-256 `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`）から `make install-headers` で生成した C ヘッダ（`src/orionparser/languages/c/builtin_targets/<arch>/sysroot/usr/include/`、アーキテクチャごとに 218 ファイル）を同梱しています。musl は MIT ライセンスで、著作権表示と許諾文は `src/orionparser/languages/c/builtin_targets/COPYRIGHT.musl`（musl の `COPYRIGHT` そのもの）にあります。同ファイルには、musl の実装（同梱しない）が由来する第三者の著作権表示も載っています。ヘッダの中に個別の著作権表示はありません。GCC の `stddef.h` などの GPL / GCC ランタイム例外つきのファイルは含みません。同梱物の作り方は `tools/conformance/make_builtin_targets.py` です。

@@ -320,6 +320,8 @@ class Server:
             self.preprocessor = select_preprocessor().info()
             if self.preprocessor.get("warning"):          # orion-cpp without a target profile
                 self.warnings.append(self.preprocessor["warning"])
+            if self.preprocessor.get("note"):             # orion-cpp with the built-in target
+                self.warnings.append(self.preprocessor["note"])
         except PreprocessorNotFound as error:
             self.preprocessor = None
             self.warnings.append(f"前処理系が見つからない(.c は解析できない、.i は可): {error}")

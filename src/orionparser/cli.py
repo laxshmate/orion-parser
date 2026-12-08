@@ -638,7 +638,7 @@ def _print_result(result) -> None:
 
 def cmd_target(args: argparse.Namespace) -> None:
     """``target make`` / ``target list``: target profiles of the built-in C preprocessor (spec §3)."""
-    from orionparser.languages.c.targets import default_targets_dir, find_target, list_targets
+    from orionparser.languages.c.targets import default_targets_dir, find_target, list_builtin_targets, list_targets
     if args.action == "make":
         from orionparser.languages.c.cpp.make_target import make_target
         try:
@@ -658,6 +658,9 @@ def cmd_target(args: argparse.Namespace) -> None:
     for name, folder in list_targets(directory):
         mark = "*" if chosen is not None and Path(chosen).resolve() == folder.resolve() else " "
         print(f" {mark} {name}  ({folder})")
+    for name, folder in list_builtin_targets():
+        mark = "*" if chosen is not None and Path(chosen).resolve() == folder.resolve() else " "
+        print(f" {mark} {name}  ({folder})  [built-in, musl]")
     print(f"in use: {chosen if chosen is not None else 'minimal (no system headers)'}  [{how}]")
 
 
@@ -740,8 +743,9 @@ def main() -> None:
         add_c_options(command)
     for command in (p_parse, p_tokens, p_analyze, p_graph):
         command.add_argument("--target", metavar="DIR",
-                             help="C: target profile of the built-in preprocessor (default: $ORION_C_TARGET, "
-                                  "else the targets folder; see 'orion-parser target list')")
+                             help="C: target profile of the built-in preprocessor: a folder or builtin:x86_64 / "
+                                  "builtin:arm (default: $ORION_C_TARGET, else the targets folder, else "
+                                  "builtin:x86_64; see 'orion-parser target list')")
 
     # list
     from orionparser.graph.lists import FORMATS as list_formats, KINDS as list_kinds
@@ -763,8 +767,9 @@ def main() -> None:
                         help="C: graph cache folder (default: $ORION_CACHE_DIR or the user cache folder)")
     add_c_options(p_list)
     p_list.add_argument("--target", metavar="DIR",
-                        help="C: target profile of the built-in preprocessor (default: $ORION_C_TARGET, "
-                             "else the targets folder; see 'orion-parser target list')")
+                        help="C: target profile of the built-in preprocessor: a folder or builtin:x86_64 / "
+                             "builtin:arm (default: $ORION_C_TARGET, else the targets folder, else "
+                             "builtin:x86_64; see 'orion-parser target list')")
     p_list.set_defaults(func=cmd_list)
 
     # target
@@ -797,5 +802,6 @@ def main() -> None:
         except TargetNotFound as error:
             print(f"Error: {error}", file=sys.stderr)
             sys.exit(1)
-        os.environ[TARGET_ENVIRONMENT] = str(Path(args.target).absolute())   # project workers inherit it
+        from orionparser.languages.c.targets import BUILTIN_PREFIX
+        os.environ[TARGET_ENVIRONMENT] = args.target if args.target.startswith(BUILTIN_PREFIX)             else str(Path(args.target).absolute())   # project workers inherit it
     args.func(args)
