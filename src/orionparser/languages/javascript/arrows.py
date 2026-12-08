@@ -16,9 +16,10 @@ class ArrowRules:
         if len(items) > 1:
             p[0] = {"type": "SequenceExpression", "expressions": items}
             if self.track_spans:
-                first = self.cover_spans.get(id(items[0]), items[0]["range"])
-                last = self.cover_spans.get(id(items[-1]), items[-1]["range"])
-                p[0]["range"] = [first[0], last[1]]
+                first = self.cover_spans.get(id(items[0])) or items[0].get("range")
+                last = self.cover_spans.get(id(items[-1])) or items[-1].get("range")
+                if first and last:
+                    p[0]["range"] = [first[0], last[1]]
         else:
             p[0] = items[0]
         self.grouped_patterns[id(p[0])] = p[0]

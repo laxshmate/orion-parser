@@ -989,7 +989,7 @@ class DeclarationRules:
                 node["$expression"] = expr
         else:
             node = {"type": "TSExpressionWithTypeArguments", "expression": expr, "typeArguments": arguments}
-        if self.track_spans:
+        if self.track_spans and "range" in expr and "range" in (arguments or expr):
             node["range"] = [expr["range"][0], (arguments or expr)["range"][1]]
         return node
 

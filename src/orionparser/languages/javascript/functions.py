@@ -229,8 +229,7 @@ class FunctionAndObjectRules:
         value = key if shorthand else p[key_index + 2]
         if initialized:
             value = {"type": "AssignmentExpression", "operator": "=", "left": key, "right": p[key_index + 2]}
-            if self.track_spans:
-                value["range"] = [key["range"][0], p.slice[key_index + 2].span_end]
+            value["range"] = self.span_of(p, key_index, key_index + 2)
         if method:
             value = self.function_node("FunctionExpression", None, p[key_index + 1], p[key_index + 2], p.lexpos(key_index + 1), method=True)
         p[0] = {"type": "Property", "kind": "init", "key": key, "value": value,

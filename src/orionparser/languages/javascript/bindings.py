@@ -100,7 +100,7 @@ class BindingRules:
         if len(p) == 2:
             value = key
         elif shorthand:
-            value = {"type": "AssignmentPattern", "left": key, "right": p[3], "range": [key["range"][0], p.slice[3].span_end] if self.track_spans else None}
+            value = {"type": "AssignmentPattern", "left": key, "right": p[3], "range": self.span_of(p, 1, 3)}
         else:
             value = p[3]
         p[0] = {"type": "Property", "key": key, "computed": computed, "value": value,
