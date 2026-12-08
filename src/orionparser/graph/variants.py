@@ -252,6 +252,13 @@ def _misaligned(parent, parent_sigs, parent_parent, run, run_sigs, key, region):
         if (run_sigs.get(a) if a is not None else None) != (parent_sigs.get(b) if b is not None else None):
             d = run.nodes[node]
             return f"枝の外のノードの親が変わる {d['kind']} {d['file']}:{d['line']} '{str(d.get('text'))[:40]}'"
+    # a declaration written inside the branch of a node that is outside it (its definition, an earlier
+    # declaration): the ordinary analysis makes one node of them, placed where its first declaration is
+    for node in mine.values():
+        for decl in run.nodes[node].get("decls") or ():
+            if isinstance(decl, dict) and decl.get("file") == key and decl.get("line") in region:
+                d = run.nodes[node]
+                return f"枝の中の宣言が枝の外のノードにまとまる {d['kind']} {d['file']}:{d['line']} '{str(d.get('name'))[:40]}'"
     return None
 
 
@@ -712,6 +719,16 @@ def _name_links(graph, groups, deviating):
             if common:
                 return [f"{a} の枝が宣言する名前 ({sorted(common)[0]}) を {b} の枝が使う "
                         "(2 つの枝は互いを既定の構成のまま解析している)"]
+    # the same name declared in both: an extern declaration and the definition, a type or a function declared
+    # again.  The ordinary analysis merges them into one node; each group alone saw the other at its default
+    for a in sorted(declared):
+        for b in sorted(declared):
+            if a >= b or a in groups[b].get("context", {}) or b in groups[a].get("context", {}):
+                continue
+            common = declared[a] & declared[b]
+            if common:
+                return [f"{a} と {b} の枝が同じ名前 ({sorted(common)[0]}) を宣言する "
+                        "(通常の解析では 1 つのノードにまとまる)"]
     return []
 
 
