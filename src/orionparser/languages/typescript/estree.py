@@ -48,6 +48,7 @@ class Shaper(JavaScriptShaper):
         self.member_name_starts = set()
         self.keyword_starts = set()   # words the scanner reports as keywords although a node names them
         self.jsx_spans = []
+        self.empty_tokens = []        # offsets of the empty identifiers the reference makes for missing expressions
 
     def note(self, node):
         kind = node["type"]
@@ -69,6 +70,10 @@ class Shaper(JavaScriptShaper):
                 leftmost = leftmost["object"]
             if leftmost.get("name") == "this" and "range" in leftmost:
                 self.keyword_starts.add(leftmost["range"][0])   # `<this.Tag>`: ThisKeyword
+        elif kind in ("JSXOpeningElement", "JSXClosingElement"):
+            name = node.get("name")
+            if name is not None and name.get("type") == "JSXIdentifier" and name.get("name") == "this" and "range" in name:
+                self.keyword_starts.add(name["range"][0])   # `<this />`: the name is ThisKeyword
         elif kind == "JSXNamespacedName":
             self.namespaced_starts.add(node["namespace"]["range"][0])
             self.namespaced_starts.add(node["name"]["range"][0])
@@ -137,6 +142,11 @@ class Shaper(JavaScriptShaper):
             else:
                 label = "Punctuator"
             tokens.append({"type": label, "value": text[1:] if label == "PrivateIdentifier" else text, "range": [start, end]})
+        for offset in self.empty_tokens:
+            at = 0
+            while at < len(tokens) and tokens[at]["range"][0] < offset:
+                at += 1
+            tokens.insert(at, {"type": "Identifier", "value": "", "range": [offset, offset]})
         return tokens
 
 def handler(*types):
@@ -220,6 +230,15 @@ def class_member(self, node):
         # modifiers): with only decorators in front, that token is the `@` of the first decorator
         if not any(node.get(flag) for flag in ("accessibility", "static", "override", "abstract")):
             node["key"]["range"] = [node["range"][0], node["range"][0] + 1]
+            if value is not None:
+                # the function starts at the parenthesis after the real `constructor` word
+                position = self.skip_trivia(node["decorators"][-1]["range"][1])
+                if self.source.startswith("constructor", position):
+                    position = self.skip_trivia(position + 11)
+                    if value.get("range") is None:
+                        value["range"] = [position, node["range"][1]]
+                    else:
+                        value["range"][0] = max(value["range"][0], position)
         node["decorators"] = []
     if kind == "MethodDefinition" and value is not None:
         if value["type"] == "TSDeclareFunction":
@@ -261,6 +280,15 @@ def chain_expression(self, node):
     if optional:
         tagged["tag"] = {"type": "ChainExpression", "expression": tag, "range": list(tag["range"])}
     return tagged
+
+
+@handler("ThrowStatement")
+def throw_statement(self, node):
+    """`throw` ending its line: the reference parses a missing expression as an empty identifier (and a token for it)."""
+    offset = node.pop("missingArgumentOffset", None)
+    if node.get("argument") is None and offset is not None:
+        node["argument"] = {"type": "Identifier", "name": "", "range": [offset, offset]}
+        self.empty_tokens.append(offset)
 
 
 @handler("TSParenthesizedType")
@@ -463,6 +491,20 @@ def module_declaration(self, node):
 
 def heritage(self, items, kind):
     for item in items:
+        span = item.get("range")
+        if span is not None:
+            # `extends (typeof A)`: the clause entry spans the parentheses, its expression does not
+            start, end = span
+            while True:
+                before = start
+                while before > 0 and self.source[before - 1].isspace():
+                    before -= 1
+                after = self.skip_trivia(end)
+                if before > 0 and self.source[before - 1] == "(" and self.source[after:after + 1] == ")":
+                    start, end = before - 1, after + 1
+                else:
+                    break
+            item["range"] = [start, end]
         if item["type"] == "TSTypeReference":
             item["type"] = kind
             item["expression"] = item.pop("$expression", None) or member_chain(item.pop("typeName"))
