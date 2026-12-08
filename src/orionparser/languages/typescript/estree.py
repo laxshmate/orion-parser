@@ -272,6 +272,22 @@ def non_null(self, node):
 def chain_expression(self, node):
     """`a?.b`t``: the reference puts the chain around the tag only (and none for `a?.`t``, which has no optional access)."""
     tagged = node["expression"]
+    # `a?.b!?.(c)`: one chain; the grammar's inner chain around `a?.b` (from the `!`) is not a separate chain
+    probe, optional = tagged, False
+    while probe is not None and probe.get("type") in ("MemberExpression", "CallExpression", "TSNonNullExpression"):
+        optional = optional or bool(probe.get("optional"))
+        key = "object" if probe["type"] == "MemberExpression" else "callee" if probe["type"] == "CallExpression" else "expression"
+        child = probe.get(key)
+        if (child is not None and child.get("type") == "TSNonNullExpression" and child["expression"].get("type") == "ChainExpression"
+                and "range" in child):
+            inner = child["expression"]
+            end = (inner.get("range") or inner["expression"]["range"])[1]
+            if ")" not in self.source[end:child["range"][1]]:
+                child["expression"] = inner["expression"]
+        probe = probe.get(key)
+    if not optional and tagged.get("type") != "TaggedTemplateExpression":
+        # no optional access is left in the chain (`a?.`t`.b`): the reference has no chain
+        return tagged
     if tagged.get("type") != "TaggedTemplateExpression":
         return None
     tag = tagged["tag"]
@@ -677,9 +693,56 @@ def jsx_attribute(self, node):
         value["value"] = unescape_entities(value["raw"][1:-1])
 
 
+_SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v"}
+_HEX = "0123456789abcdefABCDEF"
+
+
+def lenient_cook(raw):
+    """tsc's text of a template without a tag or an error report: an invalid escape stays as written."""
+    out = []
+    i, n = 0, len(raw)
+    while i < n:
+        char = raw[i]
+        if char != "\\":
+            out.append(char)
+            i += 1
+            continue
+        i += 1
+        if i >= n:
+            out.append("\\")
+            break
+        code = raw[i]
+        i += 1
+        if code in _SIMPLE_ESCAPES:
+            out.append(_SIMPLE_ESCAPES[code])
+        elif code == "0" and not (i < n and raw[i].isdigit()):
+            out.append("\0")
+        elif code == "\n":
+            pass
+        elif code == "x" and i + 1 < n and raw[i] in _HEX and raw[i + 1] in _HEX:
+            out.append(chr(int(raw[i:i + 2], 16)))
+            i += 2
+        elif code == "u" and all(c in _HEX for c in raw[i:i + 4]) and len(raw[i:i + 4]) == 4:
+            out.append(chr(int(raw[i:i + 4], 16)))
+            i += 4
+        elif code == "u" and raw[i:i + 1] == "{" and raw.find("}", i) > i + 1 and all(
+                c in _HEX for c in raw[i + 1:raw.find("}", i)]) and int(raw[i + 1:raw.find("}", i)], 16) <= 0x10FFFF:
+            end = raw.find("}", i)
+            out.append(chr(int(raw[i + 1:end], 16)))
+            i = end + 1
+        elif code in "0123456789xu":
+            out.append("\\" + code)       # invalid escape: kept as written
+        else:
+            out.append(code)
+    return "".join(out)
+
+
 @handler("TSTemplateLiteralType")
 def template_literal_type(self, node):
     if not node["types"]:
+        for quasi in node["quasis"]:
+            if quasi["value"].get("cooked") is None:
+                quasi["value"]["cooked"] = lenient_cook(quasi["value"]["raw"])
         # a template without substitutions is a literal type holding a TemplateLiteral
         literal = {"type": "TemplateLiteral", "quasis": node["quasis"], "expressions": [], "range": list(node["range"])}
         return {"type": "TSLiteralType", "literal": literal, "range": list(node["range"])}

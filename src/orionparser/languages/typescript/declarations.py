@@ -62,10 +62,12 @@ class DeclarationRules:
             raise self.error(offset, "field named constructor")
 
     def class_method_kind(self, key, computed, static, offset, kind, generator, is_async, *, optional=False, generic=False):
-        if kind != "method" or generator or self.class_key(key, computed, static, offset) != "constructor":
+        if kind != "method" or self.class_key(key, computed, static, offset) != "constructor":
             return kind
         if key["type"] == "Literal":
-            return "method" if optional or generic else "constructor"
+            return "constructor"      # typescript-estree: a string-named "constructor" is one, even generic, optional or a generator
+        if generator:
+            return kind
         if optional or not self.source.startswith("constructor", offset):
             raise self.error(offset, "invalid constructor name")
         return "constructor"
