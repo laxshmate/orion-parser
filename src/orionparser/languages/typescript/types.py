@@ -143,7 +143,7 @@ class TypeRules:
             p[0] = {"type": "TSRestType", "typeAnnotation": element}
             return
         if element["type"] == "JSDocNullableType" and element["postfix"]:
-            element = {"type": "TSOptionalType", "typeAnnotation": element["typeAnnotation"]}
+            element = {"type": "TSOptionalType", "typeAnnotation": element["typeAnnotation"], "range": element.get("range")}
         if len(p) == 2:
             p[0] = element
         else:

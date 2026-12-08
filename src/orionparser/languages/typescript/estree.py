@@ -157,7 +157,9 @@ def annotated(self, node):
         argument = node.get("argument")
         if argument is not None and "typeAnnotation" in argument:
             node["typeAnnotation"] = argument.pop("typeAnnotation")
-            argument.pop("optional", None)
+        if argument is not None and argument.get("optional"):
+            node["optional"] = True
+            argument["optional"] = False
     if kind == "Identifier":
         node.setdefault("decorators", [])
         node.setdefault("optional", False)
@@ -187,6 +189,10 @@ def class_member(self, node):
     node.pop("async", None)
     node.pop("method", None)
     value = node.get("value")
+    if node["type"] in ("TSAbstractPropertyDefinition", "TSAbstractAccessorProperty"):
+        node["value"] = None           # the reference drops the initializer of an abstract property
+    if kind == "MethodDefinition" and node.get("kind") == "constructor" and value is not None:
+        value["async"] = False
     if kind == "MethodDefinition" and node.get("kind") == "constructor" and node.get("decorators"):
         # typescript-estree reads the constructor's name from the first token after the modifiers (decorators are not
         # modifiers): with only decorators in front, that token is the `@` of the first decorator
@@ -442,6 +448,10 @@ def function_node(self, node):
 def parameter_property(self, param):
     inner = param["left"] if param["type"] == "AssignmentPattern" else param
     end = max(param["range"][1], inner["typeAnnotation"]["range"][1] if inner.get("typeAnnotation") else 0)
+    if inner.get("optional") and not inner.get("typeAnnotation"):
+        mark = self.skip_trivia(inner["range"][1])
+        if self.source.startswith("?", mark):
+            end = max(end, mark + 1)
     wrapper = {"type": "TSParameterProperty", "range": [param["range"][0], end], "parameter": param,
                "decorators": param.pop("decorators", []), "readonly": param.pop("readonly", False),
                "override": param.pop("override", False), "static": param.pop("static", False)}
@@ -540,3 +550,15 @@ def signature_node(self, node):
 @handler("TSModuleBlock")
 def module_block(self, node):
     self.directives(node["body"])
+
+
+@handler("TSImportKeyword")
+def import_keyword(self, node):
+    node["id"] = 0
+
+
+@handler("Property")
+def object_property(self, node):
+    node["optional"] = False
+    from ..javascript.estree_shape import property_node as shared
+    shared(self, node)
