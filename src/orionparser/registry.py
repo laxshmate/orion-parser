@@ -38,7 +38,7 @@ def get_language(path: Path) -> str | None:
     return None
 
 
-def get_pipeline(path: Path, *, typescript_options=None, c_includes=(), c_defines=()) -> BasePipeline:
+def get_pipeline(path: Path, *, typescript_options=None, c_includes=(), c_defines=(), ast_shape="estree") -> BasePipeline:
     """Return the appropriate pipeline for a file."""
     import importlib
 
@@ -51,6 +51,8 @@ def get_pipeline(path: Path, *, typescript_options=None, c_includes=(), c_define
     module = importlib.import_module(module_path)
     pipeline_class = getattr(module, class_name)
     pipeline = pipeline_class.from_path(path)
+    if hasattr(pipeline, "ast_shape"):
+        pipeline.ast_shape = ast_shape
     if typescript_options is not None and hasattr(pipeline, "syntax_options"):
         pipeline.syntax_options = typescript_options
     if ext == ".c" or ext in _CPP_SUFFIXES:

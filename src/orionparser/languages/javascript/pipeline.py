@@ -37,6 +37,7 @@ class SourceSyntaxError(ValueError):
 
 class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRules, ArrowRules, ClassRules, TemplateRules, ModuleRules):
     identifier_char = staticmethod(identifier_char)
+    track_spans = True
     check_duplicate_proto = True
     allow_html_comments = True
     allow_legacy_numeric_literals_and_escapes = True
@@ -222,6 +223,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         token.lexer.lineno += breaks
         if breaks:
             self.line_has_token = False
+        self.comments[token.lexpos] = token.value
 
     def t_html_comment(self, token):
         r"<!--|-->"
@@ -229,6 +231,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         if self.allow_html_comments and self.source_type == "script" and (opener or not self.line_has_token):
             end = _LINE_BREAK.search(self.source, token.lexer.lexpos)
             token.lexer.lexpos = end.start() if end else len(self.source)
+            self.comments[token.lexpos] = self.source[token.lexpos:token.lexer.lexpos]
             return
         token.type, token.value = ("RELATION", "<") if opener else ("DECREMENT", "--")
         token.lexer.lexpos = token.lexpos + len(token.value)
@@ -874,6 +877,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         return "MODULE_GOAL" if self.source_type == "module" else "SCRIPT_GOAL"
 
     def reset(self, source, source_type):
+        self.comments = {}
         self.async_calls = {}
         self.async_identifiers = {}
         self.arguments_offsets = {}
@@ -1152,7 +1156,8 @@ def statement_tokens(grammar, parser, collected):
         if token.type in grammar.lexical_dialect_types:
             original_kind = token.type
         if collected is not None and not getattr(token, "missing_identifier", False):
-            collected.append({"type": original_kind, "value": token.value, "line": token.lineno, "offset": token.lexpos})
+            collected.append({"type": original_kind, "value": token.value, "line": token.lineno, "offset": token.lexpos,
+                              "end": getattr(token, "end_pos", token.lexpos + len(token.value))})
         if modifier and accepts_lookahead(parser, modifier):
             token.type = modifier
         if dialect_token:
@@ -1213,6 +1218,49 @@ def inserted_token(previous, kind, value):
     return token
 
 
+def comment_value(text):
+    if text.startswith("/*"):
+        return text[2:-2]
+    if text.startswith("<!--"):
+        return text[4:]
+    return text[2:]
+
+
+def span_action(action, size):
+    """Record the source span [start, end) (code points) of every production's result.
+
+    A node dict gets `range` unless it already has one (pass-through and parenthesised nodes keep theirs).
+    Tokens contribute (lexpos, span_end); empty productions contribute nothing.
+    """
+    def run(p):
+        action(p)
+        slice_ = p.slice
+        start = end = None
+        for index in range(1, size + 1):
+            item = slice_[index]
+            item_end = getattr(item, "span_end", None)
+            if item_end is None:
+                continue
+            if start is None:
+                start = getattr(item, "span_start", None)
+                if start is None:
+                    start = item.lexpos
+            end = item_end
+        if start is not None:
+            head = slice_[0]
+            head.span_start, head.span_end = start, end
+            value = head.value
+            if value.__class__ is dict and "type" in value and "range" not in value:
+                value["range"] = [start, end]
+    return run
+
+
+def install_spans(parser):
+    for rule in parser.productions:
+        if rule.callable:
+            rule.callable = span_action(rule.callable, rule.len)
+
+
 _thread_parser = threading.local()
 _build_lock = threading.Lock()
 
@@ -1239,6 +1287,8 @@ def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0):
                 parser.errorok = True
             else:
                 parser = yacc.yacc(module=grammar, write_tables=False, debug=False)
+            if grammar_class.track_spans:
+                install_spans(parser)
         grammar.parser = parser
         _thread_parser.drivers[key] = grammar, parser
     grammar, parser = _thread_parser.drivers[key]
@@ -1268,13 +1318,34 @@ class JavaScriptPipeline(BasePipeline):
     def analyze_file(self, path):
         tokens = []
         try:
-            ast = self._parse(self.preprocess(read_file(path)), tokens)
+            text = self.preprocess(read_file(path))
+            ast = self.finish(self._parse(text, tokens), text, tokens)
             return ParseResult(file_path=str(path), success=True, ast=ast, tokens=tokens)
         except (ValueError, OSError) as error:
             return ParseResult(file_path=str(path), success=False, errors=[str(error)], tokens=tokens)
 
     def parse(self, source):
-        return self._parse(source, None)
+        collected = []
+        tree = self._parse(source, collected)
+        return self.finish(tree, source, collected)
+
+    # "estree": reference-parser shape with range/loc, tokens and comments (CLI default);
+    # "legacy": the internal tree as before (the default of direct parse() calls).
+    ast_shape = "legacy"
+    shape_fixers = {}
+    last_comments = ()
+
+    def finish(self, tree, source, collected):
+        """ESTree form of a parse (or, with ast_shape == "legacy", the internal tree) with positions."""
+        from .estree import finish_tree, strip_ranges
+        if self.ast_shape == "legacy":
+            return strip_ranges(tree)
+        comments = [{"type": "Block" if text.startswith("/*") else "Line", "value": comment_value(text),
+                     "range": [start, start + len(text)]} for start, text in sorted(self.last_comments.items())]
+        return finish_tree(tree, source, self.ast_shape, self.shape_fixers, self.make_tokens(source, collected), comments)
+
+    def make_tokens(self, source, collected):
+        return []
 
     def _parse(self, source, collected):
         return self._parse_goal(source, collected, self.source_type)
@@ -1286,7 +1357,19 @@ class JavaScriptPipeline(BasePipeline):
         grammar, parser = parser_for_thread(source, goal, self.grammar_class)
         self.configure_grammar(grammar, **grammar_options)
         tokens = statement_tokens(grammar, parser, collected)
-        body = parser.parse(lexer=grammar.lexer, tokenfunc=lambda: next(tokens, None))
+        if grammar.track_spans:
+            def next_token():
+                token = next(tokens, None)
+                if token is not None:
+                    token.span_start = token.lexpos
+                    token.span_end = getattr(token, "end_pos", None)
+                    if token.span_end is None:
+                        token.span_end = token.lexpos + len(token.value)
+                return token
+        else:
+            def next_token():
+                return next(tokens, None)
+        body = parser.parse(lexer=grammar.lexer, tokenfunc=next_token)
         if goal == "module" and grammar.check_declaration_early_errors:
             check_exports(grammar, body)
         if grammar.check_private_name_early_errors and grammar.private_offsets:
@@ -1301,6 +1384,7 @@ class JavaScriptPipeline(BasePipeline):
             raise grammar.error(offset, reason)
         if grammar.check_control_flow_early_errors and grammar.jump_offsets:
             validate_jumps(body, grammar.jump_offsets, grammar.error)
+        self.last_comments = grammar.comments
         return {"type": "Program", "sourceType": goal, "body": body}
 
 

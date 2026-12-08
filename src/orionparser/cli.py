@@ -24,7 +24,8 @@ def _collect_files(path: Path) -> list[Path]:
 
 def _pipeline(path, args):
     return get_pipeline(path, typescript_options=getattr(args, "tsconfig", None),
-                        c_includes=getattr(args, "include_dirs", ()), c_defines=getattr(args, "defines", ()))
+                        c_includes=getattr(args, "include_dirs", ()), c_defines=getattr(args, "defines", ()),
+                        ast_shape=getattr(args, "ast_shape", "estree"))
 
 
 def cmd_parse(args: argparse.Namespace) -> None:
@@ -676,6 +677,9 @@ def main() -> None:
     p_parse.add_argument("path", help="Source file or directory")
     p_parse.add_argument("--json", action="store_true", help="JSON output")
     p_parse.add_argument("-o", "--output", help="Write JSON to file instead of stdout")
+    p_parse.add_argument("--ast-shape", choices=("estree", "legacy"), default="estree",
+                         help="JavaScript/TypeScript tree: estree (acorn / typescript-estree shape with range and loc, "
+                              "tokens, comments; default) or legacy (the earlier internal shape)")
     p_parse.set_defaults(func=cmd_parse)
 
     # tokens

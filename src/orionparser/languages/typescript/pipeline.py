@@ -3491,6 +3491,7 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
 
 
 class TypeArgumentProbe(TypeScriptGrammar):
+    track_spans = False
     def dialect_token(self, parser, token, previous, peek, upcoming):
         if self.goal_token() == "TYPE_ARGS_GOAL":
             # TypeScript can commit a speculative list even when it diagnosed
@@ -3547,6 +3548,7 @@ class BindingProbe(TypeArgumentProbe):
 
 
 class ArrowHeadProbe(TypeScriptGrammar):
+    track_spans = False
     def goal_token(self):
         return "ORDINARY_ARROW_PROBE" if self.ordinary_arrow_probe else "ARROW_PROBE"
 
