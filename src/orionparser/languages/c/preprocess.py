@@ -291,6 +291,12 @@ class OrionCpp:
         if self.folder is None:
             out["target"] = "minimal"
             out["warning"] = MINIMAL_WARNING
+        else:
+            from .targets import BUILTIN_NOTE, default_targets_dir, is_builtin
+            if is_builtin(self.folder):
+                out["builtin_target"] = True        # shipped with the package (musl headers), not made by the user
+                if str(self.source).startswith("built-in"):          # chosen because nothing else was set up
+                    out["note"] = BUILTIN_NOTE.format(dir=default_targets_dir(), name=self.profile.name)
         return out
 
     # paths as wsl-gnu-cpp shows them

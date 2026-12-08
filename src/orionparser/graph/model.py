@@ -10,7 +10,7 @@ import re
 
 # Version of the graph's shape (node kinds, attributes, edges).  Raise it whenever the builder
 # changes what it produces: cached graphs of another version are rebuilt (graph/cache.py).
-GRAPH_SCHEMA_VERSION = 4
+GRAPH_SCHEMA_VERSION = 6
 
 # -- node kinds (§5) ------------------------------------------------------------
 FILE = "File"
@@ -71,6 +71,12 @@ RESOLVED_TO_FUNC = (DIRECT, EXTERNAL, BUILTIN)   # those with a call edge (certa
 # call-edge certainty: resolved (direct), a function-pointer candidate, or not resolved (→ Unresolved)
 CERTAIN, CANDIDATE, UNRESOLVED_CALL = "direct", "candidate", "unresolved"
 
+# call-edge resolution: an edge from a function-pointer Call to a candidate callee (docs/specs §6.4).  The
+# edge keeps certainty=candidate and adds resolution=indirect, complete (is the candidate set closed?),
+# evidence (where the function's address was taken, "file:line,...").  Call.indirect holds the verdict.
+INDIRECT = "indirect"
+FP_IR_KEY = "fp_ir"          # graph.graph[...]: the value-flow facts the resolver (graph.c_indirect) solves
+
 # type-edge relations
 OF, POINTER_TO, ARRAY_OF, MEMBER, ALIAS, RETURNS = "of", "pointer-to", "array-of", "member", "alias", "returns"
 INCOMPLETE = "unresolved"   # Type(is_complete=False) -> Unresolved(what=type)
@@ -88,6 +94,15 @@ REASON_TYPE_NAME = "型名を解決できない"
 REASON_TYPEOF = "typeof の型を求めていない"
 REASON_INCOMPLETE = "翻訳単位内に定義が無い(不完全型)"
 REASON_INCOMPLETE_USED = "定義が無いのに完全型として使われている(不完全型)"
+
+# Call.indirect["reasons"]: why a function-pointer call's candidate set is not closed (complete=False)
+WHY_INT_CAST = "整数からポインタへのキャスト"
+WHY_EXTERNAL_RETURN = "解析していない外部関数の戻り値"
+WHY_EXTERNAL_VAR = "解析範囲に定義が無い外部変数"
+WHY_EXTERNAL_CALLER = "外部から呼ばれる関数の引数"
+WHY_EXPOSED = "解析していない外部関数へ渡した(または外部から受け取った)領域"
+WHY_VA_ARG = "可変長引数から取り出した値"
+WHY_UNKNOWN_CALLEE = "呼び先が閉じていない間接呼び出しの戻り値"
 
 # Ope.type
 OPE_TYPES = ("Assign", "Binary", "Unary", "Ternary", "Cast", "Sizeof", "Alignof", "Index", "Member", "Comma",

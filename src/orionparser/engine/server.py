@@ -59,6 +59,9 @@ PARAMS = {
                     "labels": (str, "string(source / expanded)", False)},
     "workspace/analyze": {"files": (list, "string[]", False)},
     "workspace/invalidate": {"file": (str, "string", False)},
+    "workspace/list": {"kind": (str, "string(functions/globals/macros/typedefs/structs/enums/includes/calls/all)", True),
+                       "files": (list, "string[](既定: workspace/analyze 済みのファイル)", False),
+                       "includeSystem": (bool, "boolean", False)},
     "symbol/details": {},
     "initialize": {"rootPath": (str, "string", False), "includeDirs": (list, "string[]", False),
                    "defines": (list, "string[]", False), "cacheDir": (str, "string", False),
@@ -277,6 +280,8 @@ class Server:
             return self.build(params)
         if method == "workspace/analyze":
             return self.analyze(params.get("files") or [])
+        if method == "workspace/list":
+            return self.list_symbols(params["kind"], params.get("files") or [], bool(params.get("includeSystem")))
         if method == "symbol/details":
             # triview_engine's contract: not provided here, so Tri-View uses its built-in details
             return {"unsupported": True}
@@ -315,6 +320,8 @@ class Server:
             self.preprocessor = select_preprocessor().info()
             if self.preprocessor.get("warning"):          # orion-cpp without a target profile
                 self.warnings.append(self.preprocessor["warning"])
+            if self.preprocessor.get("note"):             # orion-cpp with the built-in target
+                self.warnings.append(self.preprocessor["note"])
         except PreprocessorNotFound as error:
             self.preprocessor = None
             self.warnings.append(f"前処理系が見つからない(.c は解析できない、.i は可): {error}")
@@ -465,6 +472,24 @@ class Server:
                 failed.append({"file": file, "message": error.message, "kind": error.data["kind"]})
         self.notify("$/progress", {"message": "done", "percentage": 100})
         return {"analyzed": total - len(failed), "failed": failed}
+
+    def list_symbols(self, kind: str, files: list[str], include_system: bool) -> dict[str, Any]:
+        """``workspace/list``: the rows ``orion-parser list --kind`` prints (graph/lists.py), of ``files``
+        (default: every file given to workspace/analyze) merged as one project."""
+        from orionparser.graph.lists import ListError, build_rows, columns_of
+        from orionparser.graph.project import merge_graphs
+
+        names = list(dict.fromkeys(self.rel(f) for f in files)) or list(self.analyzed)
+        if not names:
+            raise RpcError(INVALID_PARAMS, "一覧にするファイルが無い: files を渡すか、先に workspace/analyze を呼ぶ",
+                           {"kind": "no-files"})
+        graphs = [self.graph_of(name) for name in names]
+        graph = graphs[0] if len(graphs) == 1 else merge_graphs(graphs)
+        try:
+            rows = build_rows(graph, kind, include_system=include_system)
+        except ListError as error:
+            raise RpcError(INVALID_PARAMS, str(error), {"kind": "unknown-kind"}) from error
+        return {"kind": kind, "files": names, "columns": columns_of(rows), "rows": rows}
 
     # ---------------------------------------------------------------- symbols
     def _symbol(self, g, node: str, rel: str) -> dict[str, Any] | None:

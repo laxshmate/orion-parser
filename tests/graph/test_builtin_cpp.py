@@ -77,17 +77,22 @@ def test_analyze_and_graph_with_python_only(tmp_path):
     assert run(["graph", source, "--kind", "calltree", "--no-cache"], env).returncode == 0
 
 
-def test_without_target_angled_include_says_how_to_make_one(tmp_path):
+def test_without_target_the_builtin_one_gives_the_standard_headers(tmp_path):
     source = tmp_path / "hello.c"
     source.write_text(SOURCE, encoding="utf-8")
-    plain = tmp_path / "plain.c"
-    plain.write_text("#define N 3\nint f(void) { return N; }\n", encoding="utf-8")
     env = python_only_env(ORION_TARGETS_DIR=str(tmp_path / "no-targets"), ORION_CACHE_DIR=str(tmp_path / "cache"))
-    ok = run(["graph", plain, "--kind", "flowchart", "--symbol", "f"], env)          # no <...>: minimal profile
+    ok = run(["graph", source, "--kind", "calltree", "--symbol", "main"], env)   # musl headers shipped in the package
     assert ok.returncode == 0, ok.stderr
-    failed = run(["graph", source, "--kind", "calltree"], env)
-    assert failed.returncode == 1
-    assert "hello.c:1:" in failed.stderr and "stdio.h" in failed.stderr and "target make" in failed.stderr
+    assert "printf" in ok.stdout
+
+
+def test_minimal_profile_angled_include_says_how_to_make_one(tmp_path):
+    """Without a built-in target (a broken installation) the minimal profile is the last resort."""
+    from orionparser.languages.c import preprocess
+    source = tmp_path / "hello.c"
+    source.write_text(SOURCE, encoding="utf-8")
+    with pytest.raises(ValueError, match=r"hello\.c:1:.*stdio\.h.*target make"):
+        preprocess.OrionCpp(None, "none").preprocess(source)
 
 
 def test_explicit_target_without_profile_is_an_error(tmp_path):
@@ -107,13 +112,12 @@ def test_real_target_with_python_only(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
-def test_minimal_profile_is_announced(tmp_path):
+def test_builtin_target_is_announced(tmp_path):
     plain = tmp_path / "plain.c"
     plain.write_text("int f(void) { return 0; }" + chr(10), encoding="utf-8")
     env = python_only_env(ORION_TARGETS_DIR=str(tmp_path / "no-targets"), ORION_CACHE_DIR=str(tmp_path / "cache"))
     result = run(["analyze", plain, "--all"], env)
     assert result.returncode == 0, result.stderr
-    assert result.stderr.count("no target profile") == 1
     data = json.loads(result.stdout)
     info = (data[0] if isinstance(data, list) else data)["preprocessor"]
-    assert info["target"] == "minimal" and "target make" in info["warning"]
+    assert info["target"] == "builtin:x86_64" and info["builtin_target"] and "target make" in info["note"]

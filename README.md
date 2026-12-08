@@ -110,7 +110,19 @@ orion-parser analyze src/
 orion-parser graph build/compile_commands.json --kind calltree --symbol main --format svg -o main.svg
 ```
 
-呼び出しは 3 種類に分けて出します。`calls` は呼び先の関数に解決できたものだけで、`call_details` に関数ポインタ経由の候補（`candidate`）と解決できなかったもの（`unresolved`）が入ります。解析に失敗したファイルがあると終了コードは 1 です。
+呼び出しは 3 種類に分けて出します。`calls` は呼び先の関数に解決できたもの（関数名を直接書いた呼び出し）が `[呼び元, 呼び先]` で並び、そのあとに関数ポインタ経由の候補が `[呼び元, 呼び先, "indirect"]` で付きます（既存の要素は変わりません）。`call_details` には全部が入り、候補は `certainty: "candidate"` に `resolution: "indirect"` と `complete` が付き、解決できなかったものは `unresolved` です。解析に失敗したファイルがあると終了コードは 1 です。
+
+### 関数ポインタ経由の呼び先（間接呼び出し）
+
+`p(x)`・`o->cb(x)`・`table[i](x)`・`(*f)(x)` のような、関数名を直接書かない呼び出しは、呼び先の候補の集合を出します（仕様 §6.4）。文の順序は見ず、関数のアドレスが入りうる入れ物（変数・引数・戻り値・構造体のメンバ・配列）を集合として解きます。
+
+- 流れの元: `p = f`・`p = &f`・初期化子（指示つき・入れ子・関数の表）・実引数 → 仮引数（翻訳単位をまたぐ）・`return`・入れ物から入れ物への代入・`?:`・キャスト・`void *` の往復・ポインタのポインタ（`*pp = f`）・`malloc` した領域。
+- 構造体のメンバは「構造体の型 + メンバ名」で 1 つの入れ物です。同じ型の別々のオブジェクトの `cb` は区別せず、共用体のメンバは全部で 1 つ、配列は全体で 1 つです。
+- 候補は呼び出しごとに `Call → Func` の辺（`certainty: candidate`、`resolution: indirect`、`complete`、`via`＝読んだ変数名、`evidence`＝その関数のアドレスを書いた位置 `file:line`）と、Call の属性 `indirect`（`complete`・`reasons`・`candidates`・`fallback`）に入ります。直接呼び出しの辺と属性は変わりません。
+- **`complete: false`**（集合が閉じていない）になるのは、整数からのキャスト、`va_arg`、解析していない外部関数が返した値・書き込める領域（構造体や配列のアドレスを渡した）、外部から呼ばれる関数の引数（`qsort` や `signal` に渡した関数、`main` の無い解析での公開関数）、定義が解析範囲に無い外部変数です。理由は `reasons`、型（引数の数と戻り値の種類）が合う「アドレスを取られた関数」全部が `fallback` に入ります。`complete: true` で候補が 0 件なら、解析範囲では何も代入されていません（従来どおり Unresolved の辺を張ります）。
+- `main` が無い解析（ライブラリ 1 ファイルなど）では、外部リンケージの関数の引数は呼び元が分からないので開いたままです。プロジェクト全体（`main` を含む）で解析すると閉じます。
+- コールツリーでは間接の辺を破線にし、`complete: false` の辺には「(候補は不完全)」を付けます（json は `resolution`・`complete`・`note`、警告に理由と予備の候補の数）。Tri-View のエンジンも同じです。
+- 検証は、GCC の `-finstrument-functions` で実際に動かして「呼び出し箇所 → 呼ばれた関数」を記録し、候補に入っていることを確かめます（`python tools/conformance/check_c_indirect_calls.py`、WSL が要ります）。自作の事例（`tests/conformance/c_indirect_cases/`）は箇所ごとの期待集合も照合します。
 
 ### 図を出す
 
@@ -133,24 +145,56 @@ orion-parser graph adc.c --kind structgraph --symbol sensor   --format json
 
 図は変更設計書の実務規約に合わせています。コールツリーは箱が和名（関数直前のコメント）と関数名の 2 段で、20 ノードを超えると警告が出ます。差分は色と文字の両方で示し、深さで切った箇所や減らした箇所は図に明示します。
 
+### 一覧を出す（`list`）
+
+関数・グローバル変数・マクロ・typedef・構造体・列挙型・取り込み・呼び出しを、表（JSON / CSV / TSV / Markdown）で出します。同じグラフから作るので、図と数が合います。
+
+```bash
+orion-parser list adc.c --kind functions                       # 既定は JSON
+orion-parser list src/ --kind macros --format csv -o macros.csv  # フォルダ全体（プロジェクト）
+orion-parser list build/compile_commands.json --kind all --format markdown
+orion-parser list main.c --kind includes --include-system -I include -D DEBUG --format tsv
+```
+
+| `--kind` | 1 行が表すもの |
+|---|---|
+| `functions` | 関数の宣言と定義ごと（プロトタイプと本体は別の行）。型は戻り値と引数を含む（`int (int, int)`） |
+| `globals` | ファイルスコープの変数の宣言と定義ごと（`extern` の宣言と本体は別の行） |
+| `macros` | `#define` ごと。引数・本体・定義位置・`#undef` の有無と位置 |
+| `typedefs` | typedef ごと（型は `type` 列） |
+| `structs` | struct / union ごと。`members` にメンバ（名前・型・ビット幅）が順に入る |
+| `enums` | 列挙型ごと。`members` に列挙子と値 |
+| `includes` | `#include` ごと（取り込む側・取り込まれた側・行・`<>` か `""` か・実際に読んだか） |
+| `calls` | 呼び出しごと（呼び出し元・呼び先・行・解決の種類） |
+| `all` | 上のすべて（`kind` 列で区別） |
+
+どの行にも `name` `kind` `file` `line` `col`（名前の位置。タグは `struct` / `enum` の語の位置）`type` `storage`（`static` / `extern` / 空）`definition`（`definition` か `declaration`）`refs`（参照された回数）`callers` `callees`（関数の呼び出し元・呼び先の数）が入ります。数は 1 つの実体につき定義の行（無ければ最初の宣言）だけに付きます。種類ごとの列（`members` `params` `body` `undefined` `included` `caller` …）は後ろに続きます。ユーザのファイルのものだけが既定で、システムヘッダのものも出すには `--include-system`（`system` 列が付く）。`-I` `-D` `-U` `--std` `--target` などの前処理の指定は `graph` と同じです。Tri-View 用エンジンには同じ一覧を返す `workspace/list`（`kind`、`files`、`includeSystem`）があります。Clang と GNU cpp との全件照合は `tools/conformance/check_c_lists.py` です。
+
 ### 前処理（組込みのプリプロセッサ）
 
 `.c` は前処理してから解析します。既定では、組込みのプリプロセッサ `orion-cpp` を使います。WSL・cpp・clang などの外部ツールは要りません。使った前処理系の名前と版は、`analyze` と図の JSON の `preprocessor` に入ります。
 
-`orion-cpp` の出力は、検証用コーパスの 429 ファイルで GNU cpp 11.4.0 の出力とトークン単位で一致します（[検証手順](docs/conformance/README.md#c-property-graph-verification)）。
+`orion-cpp` の出力は、検証用コーパスの 429 ファイルで GNU cpp 11.4.0 の出力とトークン単位で一致します（[検証手順](docs/conformance/README.md#c-property-graph-verification)）。組込みターゲット（musl のヘッダ）でも、zlib・Lua・c-testsuite・SQLite・Tri-View のサンプル（x86_64 は 284 ファイル、`-undef -nostdinc -isystem` で同じヘッダを読ませた GNU cpp と、トークン・行・診断の差 0。arm は 282 ファイル、差 0）と、Clang の AST との照合（`tools/conformance/check_c_graph.py --from-source --target builtin:x86_64`、不一致 0）を通しています。
 
 **ターゲット設定（標準ヘッダと定義済みマクロ）**
 
 `#include <stdio.h>` のような標準ヘッダを取り込むには、ターゲット設定が要ります。定義済みマクロの一覧と、標準ヘッダの写しをまとめたフォルダです。
 
 ```bash
-orion-parser target make    # GNU cpp から取り出して作る（1 回だけ。Windows では WSL を使う）
-orion-parser target list    # 一覧と、いま使われるもの
+orion-parser target make    # 手元の GNU cpp から取り出して作る（1 回だけ。Windows では WSL を使う）
+orion-parser target list    # 一覧（組込みも）と、いま使われるもの
 ```
 
-- 置き場所は Windows が `%LOCALAPPDATA%/orion-parser/targets/<名前>`、それ以外が `~/.cache/orion-parser/targets/<名前>` です（`ORION_TARGETS_DIR` で変更）。
-- 使うものは `--target DIR`、環境変数 `ORION_C_TARGET`、置き場所の順に探します。
-- ターゲット設定が無くても、標準ヘッダを取り込まないファイルは解析できます。そのときは最小の設定（`__GNUC__` などは未定義）で動き、その旨の警告を出します。標準ヘッダを取り込むファイルは、位置つきで作り方を案内するエラーになります。黙って外部の前処理系に切り替えることはしません。
+- 使うものは、次の順で最初に見つかったものです。
+  1. `--target DIR`、環境変数 `ORION_C_TARGET`（フォルダ、または `builtin:x86_64` / `builtin:arm`）。
+  2. 置き場所のターゲット（Windows が `%LOCALAPPDATA%/orion-parser/targets/<名前>`、それ以外が `~/.cache/orion-parser/targets/<名前>`。`ORION_TARGETS_DIR` で変更。複数あれば `default` ファイルの名前、無ければ名前順の先頭）。
+  3. パッケージに同梱した**組込みターゲット**（`builtin:x86_64`）。1 と 2 が何も無いときだけ使います。
+- **組込みターゲット**は、musl libc のヘッダ（MIT ライセンス。ライセンスの節を参照）と、そのターゲットの定義済みマクロです。GCC の無い PC でも、`pip install` しただけで `#include <stdio.h>` を含むファイルを解析できます。
+  - `builtin:x86_64`（64 ビット、LP64。既定）と `builtin:arm`（32 ビット ARM EABI、ILP32。`char` は符号なし、`long` と `void *` は 4 バイト、`long double` は 8 バイト）。
+  - `__GNUC__` は 4（`__GNUC_MINOR__` 2、`__GNUC_PATCHLEVEL__` 1）と名乗ります。Clang が自分で名乗る値と同じで、GNU 拡張を受け付けつつ新しい GCC 専用の書き方には進みません。`__clang__` は定義しません。定義済みマクロは `clang --target=x86_64-linux-musl` / `arm-linux-musleabi` の `-dM` の出力から Clang 専用の名前を除いたものです。
+  - 組込みを使ったときは、出力の `preprocessor` に `"builtin_target": true` と、組込みが「何も無かったので」選ばれた旨の `note` が入ります（Tri-View 用エンジンでは `warnings` にも入ります）。`--target builtin:…` で明示したときは `note` を付けません。
+  - これはユーザのターゲットの代わりではありません。システム固有のヘッダ（`<sys/…>` の一部、`<linux/…>`、glibc 固有の拡張）や、自分の環境の GCC / glibc に依存するコードは、`orion-parser target make` で自分のターゲットを作ってください。作ったものがあれば、そちらが優先されます（既存の環境の結果は変わりません）。
+- 組込みターゲットも置き場所のターゲットも無い（パッケージにターゲットが入っていない）ときだけ、最小の設定（`__GNUC__` などは未定義）で動き、その旨の警告を出します。標準ヘッダを取り込むファイルは、位置つきで作り方を案内するエラーになります。黙って外部の前処理系に切り替えることはしません。
 - ターゲット設定の形式は版 2 です。古い版で作ったものは `orion-parser target make` で作り直してください。
 
 **コンパイラのオプション**
@@ -203,11 +247,13 @@ orion-parser graph adc.c --kind flowchart --symbol adc_poll --all-variants --for
 ### 既知の制限
 
 - **データフロー**は関数内の局所変数と引数が対象です。ポインタ経由の書き込みは追わず、アドレスを取られた変数に `address_taken` の印を付けます。
+- **関数ポインタの候補**は、順序を見ない集合の解析です。同じ構造体型の別のオブジェクトの同名メンバ、配列の別の要素、共用体の別のメンバは区別しないので、実際には呼ばれない関数が候補に入ります（誤りではなく過大な候補）。逆に**漏れうる**のは、関数ポインタを含む領域を `char *` / `unsigned char *` のバイト列として写し、別の型で読み直す書き方（`void *` どうしの `memcpy` は、指す先の中身を写す扱いで追います）と、名前を書かずに関数のアドレスを得る書き方（`dlsym` は戻り値が外部のものなので `complete: false` になります）です。整数へキャストして戻す書き方は `complete: false` で、型の合う関数が `fallback` に入ります。解析していない外部関数が関数ポインタを呼ぶこと（`qsort` の比較関数など）は、その関数の引数を開いて表します。
 - **`#if` の無効側**は、既定では範囲と条件だけを残し、中身は解析しません。`--all-variants` で無効側も解析できますが、上の「`#if` の全分岐」の制限があります。
 - **意味検査はしません。** case 値の重複や宣言の食い違いなど、コンパイラが拒否する入力を受理することがあります。
 - **マクロ由来**は、組込みのプリプロセッサでは記録から取ります。外部の前処理系と `.i` では、元の行にそのトークンの綴りがあるかどうかの推定になります。
 - **組込みのプリプロセッサの既知の差**（GNU cpp との違い）: `#pragma once` は内容ではなくパスで同じファイルを判定します。生文字列の中の行継続、C90 モードの `#if 0` の中の `//` の後の `/*`、診断の桁の数え方に差があります。GNU cpp が `-pedantic` のときだけ出す警告（マクロ引数の中の指令など）は既定では出しません。それ以外の pedantic な違反は、GNU cpp の `-pedantic-errors` と同じくエラーにします。C++ は従来どおり外部の g++ で前処理します。
 - **`$` を含む識別子**はパーサが受け付けません。
+- **組込みターゲットは musl のヘッダです。** glibc 固有の宣言（`_GNU_SOURCE` で増える一部、`<sys/queue.h>` など musl に無いヘッダ）は取り込めず、`No such file or directory` になります。そのときは `orion-parser target make` で手元のターゲットを作ってください。組込みの `builtin:arm` は 32 ビット ARM の型の大きさと `char` の符号を表しますが、検証は前処理とグラフの照合までで、実機のコンパイラとの照合は Clang が `--target=arm-linux-musleabi` で受理するかまでです。
 - **前処理済みの `.i` を渡した場合**、コマンドラインの `-D` や処理系の定義済みマクロに依る `#define` は復元できません。`.c` を直接渡すほうが正確です。
 - **`#line` 指令**を使うファイルは、行番号とファイル名が指令の値のままになります。
 - **グラフ解析では GNU 拡張を受理します**（`__attribute__`、文式、暗黙の int など）。`parse` コマンドは厳密な C17 のままです。
@@ -275,4 +321,6 @@ pytest
 
 ## ライセンス
 
-MIT
+orion-parser 本体は MIT です。
+
+パッケージには、musl libc 1.2.5 の公式配布物（<https://musl.libc.org/releases/musl-1.2.5.tar.gz>、SHA-256 `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`）から `make install-headers` で生成した C ヘッダ（`src/orionparser/languages/c/builtin_targets/<arch>/sysroot/usr/include/`、アーキテクチャごとに 218 ファイル）を同梱しています。musl は MIT ライセンスで、著作権表示と許諾文は `src/orionparser/languages/c/builtin_targets/COPYRIGHT.musl`（musl の `COPYRIGHT` そのもの）にあります。同ファイルには、musl の実装（同梱しない）が由来する第三者の著作権表示も載っています。ヘッダの中に個別の著作権表示はありません。GCC の `stddef.h` などの GPL / GCC ランタイム例外つきのファイルは含みません。同梱物の作り方は `tools/conformance/make_builtin_targets.py` です。

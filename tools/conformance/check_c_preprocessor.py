@@ -45,6 +45,13 @@ sys.path.insert(0, str(REPO / "src"))
 
 ROOT = Path(os.environ.get("ORION_C_CORPUS", "C:/tmp/orion-c-corpus"))
 TARGET = ROOT / "target" / "gnu-11.4-glibc-2.35"
+if os.environ.get("ORION_C_CHECK_TARGET"):       # --target (corpus mode): a folder or builtin:<name>
+    _spec = os.environ["ORION_C_CHECK_TARGET"]
+    if _spec.startswith("builtin:"):
+        from orionparser.languages.c.targets import builtin_target
+        TARGET = builtin_target(_spec)
+    else:
+        TARGET = Path(_spec)
 CHECK_DIR = ROOT / "target" / "pp_check"   # GNU stderr per file (the only place this tool writes besides pp/)
 
 _MARKER = re.compile(r'# (\d+) "((?:[^"\\]|\\.)*)"((?: \d)*)$')
@@ -138,6 +145,17 @@ def gnu_diagnostics(stderr):
     return out
 
 
+def _after_preamble(text, path, fetch):
+    """In a root made by ``fetch_c_corpus.py derive`` GNU cpp reads the target's macros from ``-include predef.h``,
+    which prints its own line markers before the main file; ours defines them internally.  Compared from the
+    main file's first marker on (every other root: the whole text)."""
+    if not (ROOT / "predef.h").is_file():
+        return text
+    marker = '# 1 "%s"' % fetch.to_wsl(path)
+    start = text.find(chr(10) + marker)
+    return text if start < 0 else text[start + 1:]
+
+
 def check_one(job):
     name, corpus, f, stored, key, do_refresh, examples = job
     from orionparser.languages.c.cpp import Preprocessor, PreprocessError, TargetProfile
@@ -153,6 +171,10 @@ def check_one(job):
         stderr = p.read_text(encoding="utf-8") if p.exists() else ""
         res["refresh"] = "not checked"
     gnu_text = Path(stored).read_bytes().decode("utf-8", "surrogateescape")
+    # a built-in target is given to GNU cpp as -isystem <package folder>/sysroot/usr/include: its file names are
+    # spelled as the target's own /usr/include (what ours prints)
+    host = fetch.to_wsl(str(TARGET / "sysroot"))
+    gnu_text, stderr = gnu_text.replace(host, ""), stderr.replace(host, "")
     defines = [d[2:] for d in fetch.CPP_FLAGS if d.startswith("-D")] + list(corpus["defines"])
     pp = Preprocessor(profile=TargetProfile.load(TARGET), include_dirs=corpus["include_dirs"], defines=defines,
                       path_style="posix-mnt", strict=False)
@@ -167,7 +189,7 @@ def check_one(job):
     m = tokens_of(r.text)
     res["gnu_tokens"] = len(g)
     res["mine_tokens"] = len(m)
-    res["text_identical"] = normalized_text(gnu_text) == normalized_text(r.text)
+    res["text_identical"] = normalized_text(_after_preamble(gnu_text, f, fetch)) ==         normalized_text(_after_preamble(r.text, f, fetch))
     first = None
     for i in range(min(len(g), len(m))):
         if g[i][0] != m[i][0]:
@@ -224,8 +246,17 @@ def main(argv=None):
     ap.add_argument("--cases-dir", type=Path, default=CASES_DIR, help="(with --cases) the cases folder")
     ap.add_argument("--regenerate", action="store_true", help="(with --cases) rewrite expected/ from GNU cpp")
     ap.add_argument("--no-gnu", action="store_true", help="(with --cases) compare with expected/ only")
-    ap.add_argument("--target", type=Path, help="(with --cases) the target profile (default: the corpus one)")
+    ap.add_argument("--target", help="the target profile, a folder or builtin:<name> (default: the corpus one); "
+                                     "for the corpus run it is also exported to the workers")
     args = ap.parse_args(argv)
+    global TARGET
+    if args.target:
+        os.environ["ORION_C_CHECK_TARGET"] = args.target
+        if args.target.startswith("builtin:"):
+            from orionparser.languages.c.targets import builtin_target
+            args.target = builtin_target(args.target)
+        args.target = Path(args.target)
+        TARGET = args.target
     if args.cases:
         return cases_main(args)
     fetch = _fetch()

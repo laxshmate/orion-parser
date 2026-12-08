@@ -187,6 +187,8 @@ def _edge_label(edge):
     change = edge.get("change", "same")
     if change in ("added", "removed", "changed"):
         label = f"{label} 【{CHANGE_TEXT[change]}】".strip()
+    if edge.get("complete") is False:       # an indirect call whose candidate set is not closed (§6.4)
+        label = f"{label} (候補は不完全)".strip()
     return label
 
 
@@ -726,6 +728,7 @@ def _edge_svg(kind, edge, points, slot=0):
     attrs = (f'class="edge" data-from={quoteattr(edge["from"])} data-to={quoteattr(edge["to"])} '
              f'data-type="{edge["type"]}" data-change="{change}"'
              + (f' data-certainty="{certainty}"' if certainty else "")
+             + (' data-complete="false"' if edge.get("complete") is False else "")
              + (f' data-weight="{edge["weight"]}"' if edge.get("weight", 1) > 1 else ""))
     parts = [f"<g {attrs}>",
              f'<polyline points="{_pts(points)}" fill="none" stroke="{color}" stroke-width="1.4"{dash} '

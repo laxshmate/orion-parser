@@ -93,6 +93,7 @@ python tools/conformance/fetch_c_corpus.py oracle       # Clang -> oracle/<corpu
 python tools/conformance/check_c_graph.py --jobs 4      # per-file comparison
 python tools/conformance/check_c_project.py             # cross-file call edges (zlib, Lua)
 python tools/conformance/check_c_cases.py               # per-construct cases
+python tools/conformance/check_c_indirect_calls.py      # function-pointer candidates vs what really runs (WSL gcc)
 python -m pytest -q tests/graph tests/engine tests/conformance
 ```
 
@@ -105,6 +106,8 @@ Current result: 423 files compared (392 strict, 31 lenient), 4,991 functions, 0 
 A function is reported as not comparable, never as matching, when it contains a construct whose calls or branches Clang's JSON does not show in source form: an array size expression in a declarator or cast, designated initializers that Clang reorders or overrides, and excess initializers that Clang drops. `check_c_graph.py` exits non-zero when the number of such functions exceeds `--max-not-comparable` (default 0).
 
 `check_c_project.py` builds one merged graph per project from the `.c` files and compares cross-file direct call edges with the edges obtained by joining Clang's per-file results: zlib has 56 edges (101 calls) and Lua 1,768 edges (2,211 calls); both match, as do the counts of same-file calls, calls leaving the project and static functions. `check_c_cases.py` runs 58 small files written by two independent audits, one construct family per file; 49 match and Clang rejects 9.
+
+`check_c_indirect_calls.py` checks the candidate callees of function-pointer calls (spec §6.4) against the program itself: each target is built with GCC in WSL (`-g -O0 -finstrument-functions` plus a small recorder), run, and every recorded "call site (file, line) → function entered" must be a candidate of that site (`complete=True`) or a candidate or fallback of it (`complete=False`); functions entered from code outside the sources (a `qsort` comparator, a signal handler) must have their address taken. Targets are the hand-written cases in `tests/conformance/c_indirect_cases/` (the `/*@ f g */` comments are the exact expected candidate sets), zlib (minigzip, example) and Lua (the scripts in `tools/conformance/c_indirect_lua/`).
 
 The graph analysis accepts GNU extensions that the strict `parse` command rejects (attributes in user code, statement expressions, label addresses, computed goto, empty structures and initializers, range designators and case ranges, the conditional with omitted operand, type-taking builtins and implicit int). With these additions the C parser table has 240 productions and 472 states and still no reported yacc conflicts. The graph does no semantic checking, so it accepts some inputs that Clang rejects, such as duplicate case values.
 
@@ -119,6 +122,16 @@ python tools/conformance/check_c_graph.py --jobs 4 --from-source   # graph from 
 python tools/conformance/check_c_macro_origin.py --jobs 4   # macro-expanded calls against Clang
 python tools/conformance/check_c_variants.py            # all-branches graph against per-configuration graphs
 python tools/conformance/check_c_mutations.py           # every seeded fault must be caught by some check
+```
+
+Built-in targets (musl headers shipped in the package, spec §3.1): `make_builtin_targets.py` regenerates them. Each is checked on a second corpus root over the same sources, with GNU cpp reading the same headers (`-undef -nostdinc -isystem <headers> -include predef.h`) and Clang (`--target=x86_64-linux-musl` / `arm-linux-musleabi`) as the oracle:
+
+```sh
+export ORION_C_CORPUS=C:/tmp/orion-musl-x86_64 ORION_TARGETS_DIR=<an empty folder>
+python tools/conformance/fetch_c_corpus.py derive --target builtin:x86_64   # manifest.json + predef.h
+python tools/conformance/fetch_c_corpus.py preprocess && python tools/conformance/fetch_c_corpus.py oracle
+python tools/conformance/check_c_graph.py --from-source --target builtin:x86_64
+python tools/conformance/check_c_preprocessor.py --target builtin:x86_64
 ```
 
 `check_c_preprocessor.py` preprocesses the 429 corpus files that GNU cpp accepts with both tools under the same flags and compares the preprocessing-token streams and the (file, line) of every token. Only `__DATE__`, `__TIME__`, `__TIMESTAMP__` and the line-marker lines are normalized. Current result: 429 of 429 files match (2,141,688 tokens), and the preprocessed text is byte-identical.

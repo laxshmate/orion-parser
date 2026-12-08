@@ -845,6 +845,7 @@ def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
     warnings = []
     boxes, levels, edges = {}, {}, {}
     warned_calls = set()
+    open_calls = set()
 
     rank = {M.CERTAIN: 0, M.CANDIDATE: 1, UNRESOLVED_CERTAINTY: 2}
 
@@ -856,15 +857,35 @@ def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
         if nodes[target]["kind"] == M.UNRESOLVED:
             certainty = UNRESOLVED_CERTAINTY      # a call to an Unresolved node is never resolved
         if current is None:
-            edges[key] = {"certainty": certainty, "via": set([via] if via else []), "count": 1,
-                          "order": _call_order(ix, source).get(target, 0)}
+            current = edges[key] = {"certainty": certainty, "via": set([via] if via else []), "count": 1,
+                                    "order": _call_order(ix, source).get(target, 0), "open": set()}
         else:
             current["count"] += 1
             if rank[certainty] < rank[current["certainty"]]:
                 current["certainty"] = certainty
             if via:
                 current["via"].add(via)
+        verdict = nodes[call].get("indirect") if certainty == M.CANDIDATE else None
+        if verdict is not None and not verdict["complete"]:
+            current["open"].update(verdict["reasons"])      # the candidate set of this call is not closed (§6.4)
+            if call not in open_calls:
+                open_calls.add(call)
+                warnings.append(_warn(f"間接呼び出し {nodes[call]['text']} の候補は閉じていない"
+                                      f"({' / '.join(verdict['reasons'])})。型の合う予備の候補 "
+                                      f"{len(verdict['fallback'])} 件(Call.indirect.fallback)",
+                                      "info", ix.location(call)))
         target_data = nodes[target]
+        verdict = nodes[call].get("indirect") if target_data["kind"] == M.UNRESOLVED else None
+        if verdict is not None and not verdict["complete"] and call not in open_calls:
+            open_calls.add(call)
+            warnings.append(_warn(f"間接呼び出し {nodes[call]['text']} の候補は閉じていない"
+                                  f"({' / '.join(verdict['reasons'])})。型の合う予備の候補 "
+                                  f"{len(verdict['fallback'])} 件(Call.indirect.fallback)",
+                                  "info", ix.location(call)))
+        if verdict is not None and verdict["complete"] and call not in open_calls:
+            open_calls.add(call)
+            warnings.append(_warn(f"間接呼び出し {nodes[call]['text']} の候補は 0 件で、集合は閉じている"
+                                  "(解析範囲に代入が無い)", "info", ix.location(call)))
         if target_data["kind"] == M.UNRESOLVED and call not in warned_calls:
             warned_calls.add(call)
             warnings.append(_warn(f"呼び先 {target_data['name']} を解決できない: {target_data.get('reason', '')}",
@@ -948,9 +969,15 @@ def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
         parts = [("via " + ",".join(sorted(info["via"]))) if candidate and info["via"] else ""]
         if info["count"] > 1:
             parts.append(f"×{info['count']}")     # several calls between the same two functions
+        extra = {}
+        if candidate:
+            extra["resolution"] = M.INDIRECT
+            extra["complete"] = not info["open"]
+            if info["open"]:
+                extra["note"] = "候補が閉じていない: " + " / ".join(sorted(info["open"]))
         out_edges.append(_edge(source, target, "call-indirect" if candidate else "call",
                                " ".join(x for x in parts if x), certainty=info["certainty"],
-                               weight=info["count"], order=info["order"]))
+                               weight=info["count"], order=info["order"], **extra))
     if len(boxes) > SPLIT_THRESHOLD:
         warnings.insert(0, _warn(MSG_SPLIT.format(count=len(boxes))))
     return _view("calltree", title, origin, list(boxes.values()), out_edges, warnings,

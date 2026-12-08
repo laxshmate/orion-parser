@@ -221,9 +221,18 @@ def test_function_pointer_candidate_and_unresolved(tmp_path):
         "p(1)": "funcptr", "o->cb(2)": "funcptr", "fn(3)": "funcptr", "(*h)(4)": "funcptr", "(h)(5)": "direct",
         "undeclared(6)": "implicit"}
     h, gfun = one(g, M.FUNC, name="h"), one(g, M.FUNC, name="g")
-    assert out(g, calls["p(1)"], M.CALL_LAYER) == [(h, {"layer": "call", "certainty": "candidate", "via": "p"})]
-    assert out(g, calls["o->cb(2)"], M.CALL_LAYER) == [(gfun, {"layer": "call", "certainty": "candidate", "via": "cb"})]
-    assert out(g, calls["(*h)(4)"], M.CALL_LAYER) == [(h, {"layer": "call", "certainty": "candidate", "via": ""})]
+    # a candidate edge is an indirect edge (§6.4): resolution, complete (is the candidate set closed?), evidence
+    # (where the address was written); `run` is exported and the unit has no main, so what comes in through
+    # its parameter `o` is not closed
+    assert out(g, calls["p(1)"], M.CALL_LAYER) == [(h, {"layer": "call", "certainty": "candidate", "via": "p",
+                                                         "resolution": "indirect", "complete": True,
+                                                         "evidence": "main.c:6"})]
+    assert out(g, calls["o->cb(2)"], M.CALL_LAYER) == [(gfun, {"layer": "call", "certainty": "candidate",
+                                                                "via": "cb", "resolution": "indirect",
+                                                                "complete": False, "evidence": "main.c:7"})]
+    assert out(g, calls["(*h)(4)"], M.CALL_LAYER) == [(h, {"layer": "call", "certainty": "candidate", "via": "",
+                                                            "resolution": "indirect", "complete": True,
+                                                            "evidence": "main.c:8"})]
     assert out(g, calls["(h)(5)"], M.CALL_LAYER) == [(h, {"layer": "call", "certainty": "direct"})]
     # nothing is ever assigned to the parameter fn
     (target, edge), = out(g, calls["fn(3)"], M.CALL_LAYER)
@@ -248,7 +257,9 @@ def test_external_builtin_and_argument_binding(tmp_path):
     cb_call = one(g, M.CALL, callee_name="cb")
     # `twice` passed as the argument of apply's parameter cb
     assert out(g, cb_call, M.CALL_LAYER) == [(one(g, M.FUNC, name="twice"),
-                                              {"layer": "call", "certainty": "candidate", "via": "cb"})]
+                                              {"layer": "call", "certainty": "candidate", "via": "cb",
+                                               "resolution": "indirect", "complete": True,
+                                               "evidence": "main.c:4"})]
     assert g.nodes[one(g, M.FUNC, name="__builtin_expect")]["builtin"] is True
 
 

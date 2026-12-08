@@ -66,6 +66,9 @@ class FileInfo:
     path: str
     inactive_regions: list[dict] = field(default_factory=list)
     includes: list[tuple[int, str]] = field(default_factory=list)
+    # (line, included file key) -> {header, angled, skipped, directive, col}: what the recorded preprocessor
+    # knows about each #include (empty for inferred input)
+    include_info: dict = field(default_factory=dict)
     system: bool = False   # announced with flag 3 (a system header), even if no line of it survives
 
 
@@ -496,10 +499,12 @@ def _attach_records(unit, result, tool, base):
     unit.macros = recorded.macros(MacroDef)
     unit._macro_names = {macro.name for macro in unit.macros}
     includes = recorded.includes()
+    details = recorded.include_details()
     for file, info_ in unit.files.items():
         if info_.path.startswith("<"):
             continue
         info_.includes = sorted(set(includes.get(file, ())))
+        info_.include_info = details.get(file, {})
         if unit._local_paths.get(file) is not None and not info_.system:
             info_.inactive_regions = recorded.inactive_regions(file)
     unit.preprocess_result = result
