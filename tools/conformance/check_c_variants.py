@@ -105,7 +105,9 @@ def corpus_configs(full, defines, max_flips, main_file=None, scope="all", sample
     names = names[:max_flips] if max_flips else names
     singles = [(f"flip {n}", flip(defines, n)) for n in names]
     combos = list(itertools.combinations(names, 2))
-    if scope == "own":
+    if scope == "none":
+        combos = []
+    elif scope == "own":
         chosen = [c for c in combos if c[0] in own or c[1] in own]
         rest = [c for c in combos if c[0] not in own and c[1] not in own]
         if sample and rest:
@@ -230,8 +232,8 @@ def main(argv=None):
     parser.add_argument("--max-flips", type=int, default=0, help="corpus: at most this many macros (0: all)")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--show", type=int, default=40)
-    parser.add_argument("--pairs", choices=("all", "own"), default="all",
-                        help="corpus: which pairs of flips to try. all: every pair. own: every pair with at "
+    parser.add_argument("--pairs", choices=("all", "own", "none"), default="all",
+                        help="corpus: which pairs of flips to try. all: every pair. none: no pairs. own: every pair with at "
                         "least one macro from a condition in the .c file itself, plus --pair-sample pairs of "
                         "header-only macros chosen with a fixed seed")
     parser.add_argument("--pair-sample", type=int, default=0)
