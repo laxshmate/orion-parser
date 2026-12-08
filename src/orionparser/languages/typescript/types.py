@@ -190,6 +190,8 @@ class TypeRules:
         qualified = len(p) > 2 and p.slice[2].type == "DOT"
         p[0] = {**p[1], "qualifier": p[3] if qualified else None,
                 "typeArguments": p[len(p)-1] if p.slice[len(p)-1].type in {"ts_arguments", "reference_arguments"} else None}
+        if self.track_spans:
+            p[0]["range"] = self.span_of(p, 1, len(p) - 1)
 
     def p_import_type_base(self, p):
         """import_type_base : IMPORT LPAREN ts_type RPAREN

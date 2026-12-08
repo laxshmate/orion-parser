@@ -211,8 +211,9 @@ def method_signature(self, node):
 @handler("ExportNamedDeclaration", "ExportDefaultDeclaration", "ExportAllDeclaration")
 def export_node(self, node):
     declaration = node.get("declaration")
-    if declaration is not None and declaration.get("type") in ("ImportDeclaration", "TSImportEqualsDeclaration") and (
-            node["type"] == "ExportNamedDeclaration"):
+    if declaration is not None and node["type"] == "ExportNamedDeclaration" and (
+            declaration.get("type") == "ImportDeclaration"
+            or (declaration.get("type") == "TSImportEqualsDeclaration" and declaration.get("declare"))):
         # `export import x from "m"` (invalid): the reference keeps the import alone, from the `export` keyword
         declaration["range"] = list(node["range"])
         return self.fix(declaration)
@@ -246,12 +247,43 @@ def export_node(self, node):
 @handler("TSImportType")
 def import_type(self, node):
     node["source"] = node.pop("argument")
+    keyword = node.pop("attributeKeyword", None)
+    if keyword is not None:
+        # import("m", { with: { key: "value" } }) : the options are an object expression
+        attributes = node.pop("attributes")
+        outer, name, inner = node.pop("$options")
+        properties = [{"type": "Property", "key": a["key"], "value": a["value"], "kind": "init", "computed": False, "method": False,
+                       "shorthand": False, "range": [a["range"][0], a["range"][1]]} for a in attributes]
+        node["options"] = {"type": "ObjectExpression", "range": outer, "properties": [
+            {"type": "Property", "key": {"type": "Identifier", "name": keyword, "range": name}, "computed": False, "kind": "init",
+             "method": False, "shorthand": False, "range": [name[0], inner[1]],
+             "value": {"type": "ObjectExpression", "range": inner, "properties": properties}}]}
     end = node["range"][1]
     for key in ("qualifier", "typeArguments"):
         child = node.get(key)
         if child is not None and "range" in child:
             end = max(end, child["range"][1])
     node["range"][1] = end
+
+
+@handler("TSTypeParameter")
+def type_parameter(self, node):
+    """`const`, `in` and `out` are part of the parameter's range."""
+    position = node["name"]["range"][0] if "range" in node["name"] else None
+    if position is not None and (node.get("const") or node.get("in") or node.get("out")):
+        start = position
+        for _ in range(3):
+            before = start
+            while before > 0 and self.source[before - 1].isspace():
+                before -= 1
+            for word in ("const", "in", "out"):
+                if self.source.endswith(word, 0, before) and not (before - len(word) > 0 and (
+                        self.source[before - len(word) - 1].isalnum() or self.source[before - len(word) - 1] in "_$")):
+                    start = before - len(word)
+                    break
+            else:
+                break
+        node["range"][0] = min(node["range"][0], start)
 
 
 @handler("TSTypeAnnotation")
