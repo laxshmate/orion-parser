@@ -255,6 +255,9 @@ def test_cli_is_tolerant_by_default_and_strict_on_request(tmp_path):
     assert done.returncode == 0 and "解析できない範囲" in done.stdout
     done = run_cli("analyze", "--no-cache", str(path))
     assert done.returncode == 0 and "mul" in done.stdout
+    report = json.loads(done.stdout)
+    report = report[0] if isinstance(report, list) else report
+    assert [e["message"] for e in report["errors"]] == ["unexpected ';'"]
 
 
 def test_the_parse_command_stays_strict(tmp_path):

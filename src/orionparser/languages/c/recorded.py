@@ -254,6 +254,9 @@ class Recorded:
             record["active"] = record["active"] or group.active
             for index, branch in enumerate(group.branches):
                 if branch.end_line is None:
+                    # an #if that is never closed (tolerant preprocessing): its branch runs to the end of the file
+                    if group.end_line is None and index == len(group.branches) - 1:
+                        branches[key].add((branch.start_line, 1 << 30, branch.normalized))
                     continue
                 branches[key].add((branch.start_line, branch.end_line, branch.normalized))
                 if branch.taken and group.active:

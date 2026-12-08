@@ -2160,8 +2160,10 @@ class CGraphBuilder(FlowFacts):
             text = text if text is not None else ""
             loc = (error.file, error.line, error.col, error.end_line, False, [],
                    self.variants(error.file, error.line), self.clip(text.strip()), self.clip(text.strip()), True)
-            end_col = len(text) + 1
-            spelling = text
+            lines = [(original.line(n) if original is not None else None) or ""
+                     for n in range(error.line, error.end_line + 1)]
+            end_col = len(lines[-1].rstrip()) + 1
+            spelling = "\n".join(lines) if len(lines) > 1 else text
         else:
             if src is None:
                 src = {"type": "Error"}
@@ -2176,7 +2178,10 @@ class CGraphBuilder(FlowFacts):
             offset = self.tok_offsets[index] if index >= 0 else error.start
             width = len(self.unit._tokens.get(offset) or " ")
             last = self.loc_at(offset, offset + width)
-            end_col = (last[2] + width) if last is not None and last[0] == loc[0] and last[1] == loc[3]                 else loc[2] + 1
+            if offset >= error.start and last is not None and last[0] == loc[0] and last[1] == loc[3]:
+                end_col = last[2] + width
+            else:               # no token of the range was kept (a dropped lexical error): the range's own length
+                end_col = loc[2] + max(error.end - error.start, 1)
             original = unit.original(loc[0])
             if loc[5] or (last is not None and last[5]):
                 # tokens of a macro expansion carry the place of the invocation: the range ends at the line's end

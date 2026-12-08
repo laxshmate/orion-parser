@@ -891,6 +891,8 @@ def run_r3_case(args, ctx, index, case, texts, baseline, oracle):
         def only_before(data, line=site[0][0], main=main):
             if data.get("decls"):         # a declaration after the breakage is not one "before" it
                 data = dict(data, decls=[x for x in data["decls"] if x["file"] != main or x["line"] < line])
+            if data.get("undef_at") and data["undef_at"][0] == main and data["undef_at"][1] >= line:
+                data = dict(data, undef_at=None)          # the #undef is after the breakage
             return data
         diff = graph_diff(base, graph, skip=lambda n, d: n not in before, fast=True, normalize=only_before)
         if diff:
@@ -907,7 +909,13 @@ def run_r3_case(args, ctx, index, case, texts, baseline, oracle):
         mine = definitions(graph, main_key(graph))
         after = [f for f in result["functions"] if f["line"] > site[1][0]]
         row["clang_after"] = len(after)
-        missed = [(f["name"], f["line"]) for f in after if (f["name"], f["line"]) not in mine]
+        if re.search(r"^[ \t]*#[ \t]*line\b", original, re.M):
+            # a #line directive: Clang's line is the presumed one, Orion's the physical one (spec §12): by name
+            row["line_directive"] = True
+            names = {name for name, _ in mine}
+            missed = [(f["name"], f["line"]) for f in after if f["name"] not in names]
+        else:
+            missed = [(f["name"], f["line"]) for f in after if (f["name"], f["line"]) not in mine]
         if missed:
             row["clang_missed"] = missed[:5]
         theirs = {(f["name"], f["line"]) for f in result["functions"]}

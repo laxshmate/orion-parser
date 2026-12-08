@@ -18,6 +18,10 @@ def header_tokens(tokens, grammar, extensions):
     # ``gnu_extensions`` (graph analysis only) applies the same adapter to every token,
     # as GCC/Clang accept these spellings in user code too. The plain C17 parse leaves it off.
     gnu = getattr(grammar, "gnu_extensions", False)
+    tolerant = getattr(grammar, "tolerant", False)       # a broken group is noted in ``notes`` instead of raising
+    notes = getattr(grammar, "lex_notes", None)
+    if notes is None:
+        notes = grammar.lex_notes = []
     for token in tokens:
         token.system_header = grammar.in_system_header or gnu
         if getattr(token, "gnu_imaginary", False):
@@ -39,12 +43,23 @@ def header_tokens(tokens, grammar, extensions):
             continue
 
         end = token.lexpos + len(spelling)
+        resume = None            # tolerant mode: the token that ended a group that was never closed
         if spelling in _GROUPED:
             opening = next(tokens, None)
             if opening is None or opening.type != "(":
-                raise grammar.error(token.lexpos, f"expected ( after {spelling}")
+                if not tolerant:
+                    raise grammar.error(token.lexpos, f"expected ( after {spelling}")
+                notes.append((token.lexpos, f"expected ( after {spelling}"))
+                if opening is not None:
+                    yield opening                 # the word is dropped, what follows is read as it is
+                continue
             depth = 1
             for item in tokens:
+                if tolerant and item.type in (";", "{", "}"):
+                    # an attribute does not hold a `;` or a brace: the group is taken to end before it
+                    notes.append((token.lexpos, f"unclosed {spelling}"))
+                    resume = item
+                    break
                 if item.type == "(":
                     depth += 1
                 elif item.type == ")":
@@ -53,9 +68,13 @@ def header_tokens(tokens, grammar, extensions):
                         end = item.lexpos + 1
                         break
             else:
-                raise grammar.error(token.lexpos, f"unclosed {spelling}")
+                if not tolerant:
+                    raise grammar.error(token.lexpos, f"unclosed {spelling}")
+                notes.append((token.lexpos, f"unclosed {spelling}"))
         extensions.append({"spelling": grammar.source[token.lexpos:end], "offset": token.lexpos})
         if spelling in _ALIASES:
             token.spelling = spelling  # keeps the source extent for position tables
             token.type, token.value = _ALIASES[spelling]
             yield token
+        if resume is not None:
+            yield resume

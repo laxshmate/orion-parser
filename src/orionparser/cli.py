@@ -304,6 +304,8 @@ def cmd_analyze(args: argparse.Namespace) -> None:
                 output["call_tree"] = {"functions": summary["functions"], "calls": summary["calls"],
                                        "call_details": summary["call_details"]}
             c_graphs.append(summary["graph"])
+            if summary["graph"].graph.get("errors"):
+                output["errors"] = summary["graph"].graph["errors"]     # tolerant mode: what was skipped (spec §13)
             if want_df:
                 output["data_flow"] = {"variables": summary["variables"], "flows": summary["flows"]}
                 all_variables.update(summary["variables"])

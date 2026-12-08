@@ -512,14 +512,23 @@ def _preprocess_errors(unit, result, base, tool=None):
         line = diagnostic.physical_line or diagnostic.line
         original = unit.original(key)
         text = original.line(line) if original is not None else None
+        macro = re.match(r'macro "(\w+)"', diagnostic.message)
+        if macro and original is not None:
+            # a bad macro call is reported where it ends: the range starts at the line where its name stands
+            for earlier in range(line, max(line - 30, 0), -1):
+                line_text = original.line(earlier) or ""
+                if re.search(r"\b" + macro[1] + r"\b", line_text):
+                    line, text = earlier, line_text
+                    break
         col = (len(text) - len(text.lstrip()) + 1) if text else (diagnostic.col or 1)     # the whole line
         message = diagnostic.message
         if tool is not None:
             # the preprocessor's own hint (a missing system header without a target profile: how to make one)
             full = tool._message(diagnostic.file, diagnostic.line, diagnostic.col, "error", message)
             message += full[full.index(message) + len(message):] if message in full else ""
+        end_line = diagnostic.physical_line or diagnostic.line
         error = RangeError(0, 0, message, "preprocess", "statement", None, None,
-                           file=key, line=line, col=col, end_line=line)
+                           file=key, line=line, col=col, end_line=max(end_line, line))
         error.index = len(unit.errors)
         unit.errors.append(error)
 

@@ -20,6 +20,8 @@ from bisect import bisect_left, bisect_right
 import copy
 from dataclasses import dataclass
 import os
+from pathlib import Path
+import re
 import time
 
 from ply.yacc import YaccProduction, YaccSymbol
@@ -58,6 +60,51 @@ class _TrialDone(Exception):
     pass
 
 
+_NEWLINES = re.compile(r"\r\n|[\r\n]")
+_MARKER = re.compile(r'#[ \t]*(\d+)[ \t]+"((?:[^"\\\r\n]|\\.)*)"')
+_MOUNT = re.compile(r"/mnt/([A-Za-z])/(.*)$", re.S)
+
+
+class _Origins:
+    """Which line of which original file each line of the preprocessed text came from (from its line markers),
+    to tell whether a token starts in column 1 of the *original* source."""
+
+    def __init__(self, source):
+        from orionparser.core.encoding import read_file
+        from .preprocess import unescape_marker_path
+        self.read_file = read_file
+        self.source = source
+        self.starts = [0] + [m.end() for m in _NEWLINES.finditer(source)]
+        self.where = []                       # per preprocessed line: (file name, line number) or None
+        self.files = {}
+        file, line = None, 0
+        for number in range(len(self.starts)):
+            end = self.starts[number + 1] if number + 1 < len(self.starts) else len(source)
+            text = source[self.starts[number]:end]
+            marker = _MARKER.match(text) if text.startswith("#") else None
+            if marker:
+                file, line = unescape_marker_path(marker[2]), int(marker[1])
+                self.where.append(None)
+                continue
+            self.where.append((file, line) if file is not None else None)
+            line += 1
+
+    def original_line(self, number):
+        place = self.where[number] if number < len(self.where) else None
+        if place is None or place[0].startswith("<"):
+            return None
+        name = place[0]
+        if name not in self.files:
+            mount = _MOUNT.match(name)
+            path = Path(f"{mount[1].upper()}:/{mount[2]}") if mount and os.name == "nt" else Path(name)
+            try:
+                self.files[name] = _NEWLINES.split(self.read_file(path, prefer_utf8=True))
+            except (OSError, ValueError):
+                self.files[name] = None
+        lines = self.files[name]
+        return lines[place[1] - 1] if lines is not None and 0 < place[1] <= len(lines) else None
+
+
 class _Checkpoint:
     __slots__ = ("idx", "offset", "states", "symbols", "ndecl", "marks")
 
@@ -82,6 +129,7 @@ class TolerantParse:
         self.started = time.monotonic()
         self.deadline = None
         self.internal_error = None
+        self.origins = None
 
     # -- lexing --------------------------------------------------------------------------------------
     def _lex_error(self, error, lexer):
@@ -115,6 +163,7 @@ class TolerantParse:
 
         source = raw()
         norm = self.norm
+        grammar.lex_notes = []
         while True:
             try:
                 for token in header_tokens(source, grammar, self.extensions):
@@ -122,6 +171,8 @@ class TolerantParse:
                 break
             except CParseError as error:
                 self._lex_error(error, lexer)
+        for offset, message in grammar.lex_notes:      # an attribute that was not closed / had no parentheses
+            self.errors.append(RangeError(offset, offset + 1, message, "lex", "token"))
         self._reindex()
 
     def _reindex(self):
@@ -133,8 +184,17 @@ class TolerantParse:
         return token.lexpos + len(getattr(token, "spelling", None) or token.value)
 
     def _col1(self, i):
+        """The token is the first of its line and the line of the original source starts in column 1."""
         pos = self.norm[i].lexpos
-        return pos == 0 or self.source[pos - 1] in "\r\n"
+        if self.origins is None:
+            self.origins = _Origins(self.source)
+        number = bisect_right(self.origins.starts, pos) - 1
+        if self.source[self.origins.starts[number]:pos].strip():
+            return False
+        origin = self.origins.original_line(number)
+        if origin is None:
+            return pos == self.origins.starts[number]
+        return bool(origin) and not origin[0].isspace()
 
     def _first_on_line(self, i):
         pos = self.norm[i].lexpos
@@ -354,11 +414,11 @@ class TolerantParse:
         junk = s == e or (e < n and s > e)
         if junk:
             # the error is at the first token of a declaration: skip to the next line that starts one
-            stop = next((j for j in range(e + 1, n) if self._starts_declaration(j)), None)
-            if stop is not None:
-                self._cut(s, stop, "declaration", message)
-            else:
-                self._cut(s, max(end, s + 1), "declaration", message)
+            # (no such line: what is left is all junk, and cut whole; otherwise each of its statements would be read
+            # as an implicit-int declaration of its own, which redeclares the variables written before)
+            stop = next((j for j in range(e + 1, n) if self._starts_declaration(j) or (
+                norm[j - 1].type in (";", "}") and norm[j].type in _DECL_START)), n)
+            self._cut(s, stop, "declaration", message)
             return cp
         if body is not None:
             ob, cb = body
@@ -502,8 +562,13 @@ class TolerantParse:
         i = a
         parens = []
         control_close = False
+        ifs = 0                     # `if`s of this statement that have no `else` yet
         while i < limit:
             kind = norm[i].type
+            if kind == "IF" and not parens:
+                ifs += 1
+            elif kind == "ELSE" and not parens:
+                ifs -= 1
             if kind == "(":
                 parens.append(i > 0 and norm[i - 1].type in _CONTROL)
             elif kind == ")":
@@ -518,13 +583,13 @@ class TolerantParse:
                 if not parens and self._block_brace(i, control_close):
                     i = close + 1
                     following = norm[i].type if i < limit else None
-                    if following == "ELSE" or first == "DO":
+                    if (following == "ELSE" and ifs > 0) or first == "DO":
                         continue
                     return i
                 i = close
             elif kind == ";" and not parens:
                 i += 1
-                if i < limit and norm[i].type == "ELSE":
+                if i < limit and norm[i].type == "ELSE" and ifs > 0:
                     continue
                 return i
             i += 1
@@ -543,6 +608,8 @@ class TolerantParse:
                 b = max(min(self._stmt_end(a, hi), hi), a + 1)
                 if a <= e < b:
                     statement = (a, b)
+                    if norm[a].type == "ELSE" and last is not None and last[1] == a:
+                        statement = (last[0], b)      # `else` without its `if`: the statement before it is part of it
                     break
                 if a > e:
                     break
@@ -572,7 +639,7 @@ class TolerantParse:
                         parens.pop()
                         control_close = True
                     if not parens and self._block_brace(i, control_close):
-                        if i < e < close:
+                        if i < e <= close:
                             levels.append((i, close))
                             lo, hi = i + 1, close
                             descended = True
@@ -595,7 +662,11 @@ class TolerantParse:
         candidates = []
         if statement is not None:
             a, b = statement
-            if e > a and self._first_on_line(e) and norm[e - 1].type not in (";", "{", "}"):
+            header = self._header_end(a, b, e)
+            if header is not None:
+                candidates.append((a, header, "statement"))
+            if e > a and self._first_on_line(e) and norm[e - 1].type not in (";", "{", "}") \
+                    and not self._body_starts_at(a, e):
                 b = e
             candidates.append((a, b, "statement"))
         for open_, close in reversed(levels[1:]):
@@ -606,6 +677,42 @@ class TolerantParse:
             self._cut(a, b, granularity, message, function)
             return
         self._cut_body(s, ob, cb, message, close=False)
+
+    def _body_starts_at(self, a, e):
+        """The token at ``e`` is the body of the statement that starts at ``a`` (after ``if (…)`` / ``while (…)`` /
+        ``for (…)`` / ``switch (…)``, ``else``, ``do`` or a label): not the start of a statement after a missing ``;``."""
+        norm = self.norm
+        before = norm[e - 1].type
+        if before in ("ELSE", "DO", ":"):
+            return True
+        if before == ")" and norm[a].type in _CONTROL and a + 1 < e and norm[a + 1].type == "(":
+            depth = 0
+            for j in range(a + 1, e):
+                depth += 1 if norm[j].type == "(" else -1 if norm[j].type == ")" else 0
+                if depth == 0:
+                    return j == e - 1
+        return False
+
+    def _header_end(self, a, b, e):
+        """``if (…) {…}`` / ``while`` / ``for`` / ``switch`` with the error inside the parentheses: the index just
+        after the ``)``, if a block follows (the header alone is cut, the block stays as a plain block)."""
+        norm = self.norm
+        if norm[a].type not in _CONTROL or a + 1 >= b or norm[a + 1].type != "(":
+            return None
+        depth = 0
+        for j in range(a + 1, b):
+            kind = norm[j].type
+            if kind == "(":
+                depth += 1
+            elif kind == ")":
+                depth -= 1
+                if depth == 0:
+                    if e <= j and j + 1 < b and norm[j + 1].type == "{" and self._match(j + 1, b) is not None:
+                        return j + 1
+                    return None
+            elif kind in ("{", "}", ";") and depth == 1 and norm[a].type != "FOR":
+                return None
+        return None
 
     # -- unknown type names ---------------------------------------------------------------------------
     def _assume_type(self, cp, s, end, e, offset):
@@ -643,10 +750,38 @@ class TolerantParse:
         return False
 
     # -- result ---------------------------------------------------------------------------------------
+    def _drop_implicit_redeclarations(self, tree):
+        """After an early end of a function, what is left of its body reads as implicit-int declarations
+        (``b = g;``); one that declares a name already declared in the file is a statement, not a declaration."""
+        grammar = self.grammar
+        positions = grammar.positions
+        declared = set()
+        kept = []
+        for declaration in tree["declarations"]:
+            kind = declaration["type"]
+            if kind == "Declaration":
+                names = [grammar.declarator_name(item["declarator"]) for item in declaration["declarators"]]
+                names = [name for name in names if name]
+                span = positions.get(id(declaration))
+                if not declaration["specifiers"] and names and span is not None \
+                        and any(name in declared for name in names):
+                    self.errors.append(RangeError(span[0], span[1], "statement outside a function", "parse",
+                                                  "declaration"))
+                    continue
+                declared.update(names)
+            elif kind == "FunctionDefinition":
+                name = grammar.declarator_name(declaration["declarator"])
+                if name:
+                    declared.add(name)
+            kept.append(declaration)
+        tree["declarations"][:] = kept
+
     def _finish(self, tree):
         """Mark the placeholder statements of the tree and number the errors."""
         grammar = self.grammar
         positions = grammar.positions
+        if self.errors:
+            self._drop_implicit_redeclarations(tree)
         marked = {}
         for error in self.errors:
             if error.token is not None:
