@@ -921,6 +921,7 @@ class _Builder:
         self.stmt_defs = defaultdict(list)    # cfg node -> [(site, Var)] (def / class / import)
         self.bind_refs = set()                # (site, Var) of the ref(access=bind) edges
         self.walrus_vars = {}
+        self.assign_sites = defaultdict(list)  # module / class Var -> [[line, col, access, annotation text, name as written]] (lists)
         self.use_var = {}
         self.comp_frames = []
         self.star_import = False
@@ -2216,6 +2217,9 @@ class _Builder:
                 data = self.nodes[var]
                 data["param_kind"] = pkind
                 data["has_default"] = param.get("default") is not None
+                if param.get("default") is not None:
+                    data["default"] = self.text_of(param["default"])
+                data["written"] = name                  # as written (``name`` is mangled in a class: _C__x)
                 if param.get("annotation") is not None:
                     data["annotation"] = self.text_of(param["annotation"])
                     self.annotated[var] = param["annotation"]
@@ -2288,6 +2292,14 @@ class _Builder:
             self.var_of[key] = var
         return var
 
+    def _assign_site(self, var, table, node, access, annotation):
+        """A write (or bare annotation) of a name at module / class level, for the ``globals`` / class variable
+        lists: ``table`` is the block the statement is in; a function's ``global x`` or a comprehension's
+        iteration variable is no such site."""
+        if table.comp is None and table.kind in ("module", "class") and self.nodes[var].get("scope") == table.key:
+            data = self.nodes[node]
+            self.assign_sites[var].append([data["line"], data["col"], access, annotation, data["name"]])
+
     def flush_uses(self):
         # bindings first (call resolution reads them), then the uses
         for table, mangled, site, kind, info, decorated, stmt in self.pending_binds:
@@ -2305,6 +2317,8 @@ class _Builder:
                     self.edge(site, var, M.REF, access="bind")
             if kind == "walrus":
                 self.walrus_vars[site] = var
+            if kind == "assign" and self.nodes[site]["kind"] == M.TYPE:
+                self._assign_site(var, table, site, "assign", None)
         for node, table, mangled, access, stmt, local in self.pending_uses:
             if access == "write" and node in self.walrus_vars:
                 var = self.walrus_vars[node]
@@ -2319,6 +2333,9 @@ class _Builder:
                 # __annotate__ evaluates it (lexically, from the scope that holds the annotation)
                 var = self.postponed_var(table, mangled, node)
             self.use_var[node] = var
+            if var is not None and access in ("write", "readwrite", "annotate"):
+                note = self.annotated.get(node)
+                self._assign_site(var, table, node, access, None if note is None else self.text_of(note))
             if var is not None:
                 self.edge(node, var, M.REF, access=access)
             else:
@@ -3135,6 +3152,8 @@ class _Builder:
                         item["type_checking"] = True
                 bindings.append(item)
             self.nodes[var]["bindings"] = bindings
+        for var, sites in self.assign_sites.items():
+            self.nodes[var]["assigned_at"] = sorted(sites, key=lambda r: (r[0], r[1], r[2], r[3] or ""))
         self.nodes[self.file_node]["all_names"] = self.all_names
         if self.dynamic["reasons"]:
             # python-property-graph-spec §14.7: what may rebind module names behind the static bindings

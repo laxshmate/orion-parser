@@ -281,6 +281,24 @@ orion-parser graph app.py --kind classgraph --format json
 - **構文エラーのあるファイル**でも、エラーの箇所以外の構造と図が出ます。エラーは CPython と同じ位置・同じ文言で報告します。
 - **GUI と VS Code 拡張**も、この統合グラフの結果を表示します。
 
+### 一覧（Python）
+
+C と同じ `list` コマンドが Python の `.py` ファイル・フォルダ（プロジェクト）でも動きます。言語は拡張子で決まり、`--lang python` で指定することもできます（`graph` と同じ決め方）。
+
+```bash
+orion-parser list app.py --kind functions                          # 関数・メソッド（引数、戻り値の注釈、デコレータ、async / generator）
+orion-parser list src/ --kind classes --format csv -o classes.csv   # クラス（基底、メタクラス、デコレータ、メソッド数、クラス変数）
+orion-parser list app.py --kind globals --format markdown           # モジュール直下の変数（代入された行、注釈）
+orion-parser list src/ --kind imports --format tsv                  # import と from-import（別名、相対の段数、解決できたファイル）
+orion-parser list src/ --kind calls                                 # 呼び出し（呼び出し元、呼び先、行、direct かどうか）
+orion-parser list src/ --kind all --format json
+```
+
+- `--kind` は `functions` `classes` `globals` `imports` `calls` `all`。形式は `json`（既定）`csv` `tsv` `markdown`。C 専用の `macros` などと `-I` `-D` は Python ではエラーです。
+- 名前・種類・ファイル・行・桁・参照回数・呼び出し元数・呼び先数の列は C の一覧と同じ名前です。種類ごとの列（`qualname` `params` `bases` `assigned_lines` `resolved_file` `direct` など）が後ろに付きます。
+- Tri-View のエンジンの `workspace/list` も、`files` に `.py` を渡すと同じ行を返します（C と Python のファイルは混ぜられません）。
+- CPython の `ast` と `symtable` との照合は `python tools/conformance/check_py_lists.py` です。仕様は [Python 仕様書](docs/specs/python-property-graph-spec.md) の 18 章。
+
 ### 既知の制限（Python）
 
 - 呼び出しの解決は静的な範囲に限られます。受け手の型が分からない呼び出し、デコレータが別の関数を返す場合、`getattr` による呼び出しなどは「候補」か「未解決」になります。

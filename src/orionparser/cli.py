@@ -558,6 +558,9 @@ def cmd_list(args: argparse.Namespace) -> None:
     from orionparser.graph.cache import load_or_build
     from orionparser.graph.lists import KINDS, ListError, build_rows, render_rows
 
+    from orionparser.graph.py_cli import cmd_list_python, wants_python
+    if wants_python(args):      # Python: graph/py_cli.py + graph/py_lists.py (python-property-graph-spec §18)
+        return cmd_list_python(args)
     path = Path(args.path)
     if not path.exists():
         print(f"Error: {path} not found", file=sys.stderr)
@@ -749,10 +752,18 @@ def main() -> None:
 
     # list
     from orionparser.graph.lists import FORMATS as list_formats, KINDS as list_kinds
+    from orionparser.graph.py_lists import KINDS as py_list_kinds
     p_list = sub.add_parser("list", help="List the functions, globals, macros, typedefs, structs, enums, includes "
-                                         "or calls of a C file / project")
-    p_list.add_argument("path", help="C source file (.c, .i, .h), a folder (project) or compile_commands.json")
-    p_list.add_argument("--kind", required=True, choices=list_kinds + ("all",))
+                                         "or calls of a C file / project; the functions, classes, globals, imports "
+                                         "or calls of a Python file / project")
+    p_list.add_argument("path", help="C source file (.c, .i, .h), Python file (.py), a folder (project) or "
+                                     "compile_commands.json")
+    p_list.add_argument("--kind", required=True,
+                        choices=tuple(dict.fromkeys(list_kinds + py_list_kinds)) + ("all",),
+                        help="C: functions globals macros typedefs structs enums includes calls; "
+                             "Python: functions classes globals imports calls; all")
+    p_list.add_argument("--lang", choices=("auto", "c", "python"), default="auto",
+                        help="language of a folder (default: by the files; .py files and no C file = python)")
     p_list.add_argument("--format", default="json", choices=list_formats)
     p_list.add_argument("-o", "--output", help="Write to file instead of stdout")
     p_list.add_argument("--include-system", action="store_true", help="also list what the system headers declare")
