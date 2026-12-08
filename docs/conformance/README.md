@@ -93,6 +93,8 @@ python tools/conformance/fetch_c_corpus.py oracle       # Clang -> oracle/<corpu
 python tools/conformance/check_c_graph.py --jobs 4      # per-file comparison
 python tools/conformance/check_c_project.py             # cross-file call edges (zlib, Lua)
 python tools/conformance/check_c_cases.py               # per-construct cases
+python tools/conformance/check_c_recovery.py            # tolerant mode (spec section 13): R1 same graph for valid files, R2 locality of one broken function,
+                                                         # R3 broken nesting / truncation vs Clang's recovery, R4 unknown types, R5 every prefix; resumable, one process
 python tools/conformance/check_c_indirect_calls.py      # function-pointer candidates vs what really runs (WSL gcc)
 python -m pytest -q tests/graph tests/engine tests/conformance
 ```

@@ -168,6 +168,7 @@ def merge_graphs(graphs):
     include_edges = {}
     facts = {}
     units = []
+    errors, seen_errors, assumed = [], set(), {}
     for position, g in enumerate(graphs):
         tu = g.graph.get("tu", str(position))
         units.append({k: g.graph.get(k) for k in ("tu", "main_file", "source", "preprocessor")})
@@ -204,6 +205,13 @@ def merge_graphs(graphs):
             seen_edges.add(signature)
             merged.add_edge(mapping[u], mapping[v], **attrs)
         facts.update(dict.fromkeys(remap_facts(g.graph.get(M.FP_IR_KEY, ()), mapping)))
+        for error in g.graph.get("errors", ()):
+            place = (error["file"], error["line"], error["col"], error["message"])
+            if place not in seen_errors:
+                seen_errors.add(place)
+                errors.append({**error, "id": mapping.get(error["id"], error["id"]), "unit": tu})
+        for item in g.graph.get("assumed_types", ()):
+            assumed.setdefault(item["name"], item)
     # calls to an inline definition go to the external definition when the project has one (C17 6.7.4p7);
     # calls to a weak definition the linker does not pick go to the chosen one
     moves = [(node, representative.get((M.FUNC, data["name"]))) for node, data in merged.nodes(data=True)
@@ -229,7 +237,8 @@ def merge_graphs(graphs):
             header_macros.setdefault((macro["file"], macro["line"], macro["name"]), macro)
     merged.graph[M.FP_IR_KEY] = list(facts)
     merged.graph.update({"language": "c", "units": units, "warnings": warnings,
-                         "schema": M.GRAPH_SCHEMA_VERSION, "header_macros": list(header_macros.values())})
+                         "schema": M.GRAPH_SCHEMA_VERSION, "header_macros": list(header_macros.values()),
+                         "errors": errors, "assumed_types": list(assumed.values())})
     roots = {g.graph.get("root") for g in graphs if g.graph.get("root")}
     if len(roots) == 1:
         merged.graph["root"] = roots.pop()
@@ -444,6 +453,8 @@ def collect_units(target, include_dirs=(), defines=(), compile_commands=None, **
         for name, value in common.items():
             if name == "standard":
                 options[name] = options.get(name) or value
+            elif name == "tolerant":
+                options[name] = bool(value)
             elif value:
                 options[name] = list(options.get(name) or []) + list(value)
         out.append((Path(path), options))

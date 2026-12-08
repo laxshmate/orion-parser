@@ -58,6 +58,6 @@ def test_missing_symbol_exits_1_with_reason(source):
 def test_syntax_error_exits_1(tmp_path):
     bad = tmp_path / "bad.i"
     bad.write_text('# 1 "bad.c"\nint f( {\n', encoding="utf-8")
-    result = orion("graph", bad, "--kind", "calltree", "--format", "json")
+    result = orion("graph", bad, "--kind", "calltree", "--format", "json", "--strict")
     assert result.returncode == 1
     assert "bad" in result.stderr.decode("utf-8", "replace")

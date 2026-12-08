@@ -204,14 +204,14 @@ def recorded_absent(unit, include_dirs=(), system_include_dirs=()):
         + [d.host for d in profile.system_dirs]
     absent = set()
     for include in result.includes:
-        if include.resolved is None or include.kind == "include_next" or not include.header \
-                or os.path.isabs(include.header):
+        if include.kind == "include_next" or not include.header or os.path.isabs(include.header):
             continue
         dirs = ([os.path.dirname(include.file)] if not include.system and include.file else []) + chain
-        found = os.path.normcase(os.path.abspath(include.resolved))
+        # a header that was not found (tolerant mode) is "absent" in every place it was looked for
+        found = os.path.normcase(os.path.abspath(include.resolved)) if include.resolved is not None else None
         for directory in dirs:
             candidate = os.path.join(directory, include.header)
-            if os.path.normcase(os.path.abspath(candidate)) == found:
+            if found is not None and os.path.normcase(os.path.abspath(candidate)) == found:
                 break
             if not os.path.exists(candidate):
                 absent.add(os.path.abspath(candidate))

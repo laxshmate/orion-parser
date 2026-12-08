@@ -252,6 +252,8 @@ class CUnit:
     _line_tokens: dict | None = field(repr=False, default=None)
     recorded: object = field(repr=False, default=None)   # recorded.Recorded with the built-in preprocessor
     provenance: str = "inferred"                           # "recorded" | "inferred" (spec §4)
+    errors: list = field(repr=False, default_factory=list)          # recovery.RangeError (tolerant mode, spec §13)
+    assumed_types: list = field(repr=False, default_factory=list)   # [{"name", "offset"}]
 
     # -- original sources --------------------------------------------------------
     def original(self, file):
@@ -417,13 +419,18 @@ def _blank_directives(text):
 
 def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
                    system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None,
-                   quote_dirs=(), after_dirs=(), imacros=()):
+                   quote_dirs=(), after_dirs=(), imacros=(), tolerant=False):
     """Preprocess (if ``.c``) and parse one C translation unit with its source map.
 
     ``gnu_extensions`` (default on, as GCC/Clang accept them) lets GNU spellings such as
     ``__attribute__`` and statement expressions appear in user code, not only in system headers.
     The keyword-only options are the per-file flags of a compile_commands.json entry
     (-isystem, -U, -include, -std); the grammar stays C17 whatever ``standard`` says.
+
+    ``tolerant`` (spec §13): what cannot be preprocessed or parsed is cut out and listed in ``unit.errors``
+    (and an identifier taken for a type name in ``unit.assumed_types``) instead of failing the file; a unit
+    without errors is the same as the strict one.  Only the built-in preprocessor goes on after a preprocessing
+    error; an external one still stops there.
     """
     path = Path(path)
     root = Path(root).absolute() if root is not None else path.absolute().parent
@@ -448,7 +455,7 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
         result = tool.preprocess(path, standard=pipeline.standard, include_dirs=include_dirs, defines=defines,
                                  system_include_dirs=system_include_dirs, undefines=undefines,
                                  forced_includes=forced_includes, force=force, quote_dirs=quote_dirs,
-                                 after_dirs=after_dirs, imacros=imacros)
+                                 after_dirs=after_dirs, imacros=imacros, tolerant=tolerant)
         raw, info = result.text, tool.info()
     else:
         raw, info = pipeline.preprocess_path(path, extra=("-dD",) if preprocessed else ())
@@ -456,8 +463,13 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     with_defines = result is None and (preprocessed or _DEFINE_LINE.search(raw) is not None)
     source = _blank_directives(raw) if with_defines else raw
     tokens = []
+    errors, assumed = [], []
     try:
-        tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions)
+        if tolerant:
+            tree, positions, alive, errors, assumed = pipeline.parse_tolerant(source, tokens,
+                                                                               gnu_extensions=gnu_extensions)
+        else:
+            tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions)
     except CParseError as error:
         # A .i is reported at the original file:line:col of its line markers, like a .c
         message = source_diagnostic(source, path, error) if preprocessed or _MARKER_ANYWHERE.search(source) \
@@ -470,7 +482,10 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     unit = CUnit(path=path, root=root, ast=tree, source=source, preprocessor=info, macros=[], files={},
                  positions=positions, _alive=alive, _tokens={t["offset"]: t["value"] for t in tokens})
     base = path.absolute().parent
+    unit.errors, unit.assumed_types = errors, assumed
     _build_line_map(unit, raw, base=base)
+    if tolerant and result is not None:
+        _preprocess_errors(unit, result, base, tool)
     _complete_function_bodies(unit)
     _complete_from_children(unit)
     if result is not None:
@@ -482,6 +497,31 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     if not with_defines:
         _macros_from_originals(unit)
     return unit
+
+
+def _preprocess_errors(unit, result, base, tool=None):
+    """Errors the preprocessor recorded (tolerant mode) become ``unit.errors`` of stage "preprocess"."""
+    from .recovery import RangeError
+    for diagnostic in result.diagnostics:
+        if diagnostic.severity not in ("error", "pedwarn"):
+            continue
+        name = diagnostic.path or diagnostic.file
+        if not name or name.startswith("<"):
+            continue
+        key, _ = _file_key(unit, name, base)
+        line = diagnostic.physical_line or diagnostic.line
+        original = unit.original(key)
+        text = original.line(line) if original is not None else None
+        col = (len(text) - len(text.lstrip()) + 1) if text else (diagnostic.col or 1)     # the whole line
+        message = diagnostic.message
+        if tool is not None:
+            # the preprocessor's own hint (a missing system header without a target profile: how to make one)
+            full = tool._message(diagnostic.file, diagnostic.line, diagnostic.col, "error", message)
+            message += full[full.index(message) + len(message):] if message in full else ""
+        error = RangeError(0, 0, message, "preprocess", "statement", None, None,
+                           file=key, line=line, col=col, end_line=line)
+        error.index = len(unit.errors)
+        unit.errors.append(error)
 
 
 def _attach_records(unit, result, tool, base):

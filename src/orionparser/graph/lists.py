@@ -25,12 +25,15 @@ import re
 from . import model as M
 
 KINDS = ("functions", "globals", "macros", "typedefs", "structs", "enums", "includes", "calls")
+ERRORS = "errors"       # the ranges the tolerant mode could not analyze (spec §13); not part of ``all``
+CHOICES = KINDS + (ERRORS,)
 FORMATS = ("json", "csv", "tsv", "markdown")
 COMMON = ("name", "kind", "file", "line", "col", "type", "storage", "definition", "refs", "callers", "callees")
 # columns of single kinds, in the order they are shown after the common ones
 EXTRA = ("members", "params", "body", "function_like", "undefined", "undef_at", "included", "header", "angled",
          "entered", "directive", "caller", "callee", "callee_file", "resolved", "certainty", "candidates",
-         "complete", "fallback", "inline", "system")
+         "complete", "fallback", "inline", "partial", "end_line", "end_col", "stage", "granularity", "function",
+         "spelling", "system")
 ANONYMOUS = "(anonymous)"
 
 
@@ -155,6 +158,7 @@ def _declaration_rows(g, kind, role, want_system, counts, table=None):
                     row["callers"], row["callees"] = len(table[1].get(node, ())), len(table[0].get(node, ()))
             if kind == "function":
                 row["inline"] = bool(decl.get("inline"))
+                row["partial"] = bool(data.get("partial")) and bool(decl.get("is_definition"))
             if want_system:
                 row["system"] = _system(decl)
             rows.append(row)
@@ -292,6 +296,17 @@ def _call_rows(g, want_system, sites):
     return rows
 
 
+def _error_rows(g):
+    rows = []
+    for _, data in g.nodes(data=True):
+        if data["kind"] != M.ERROR:
+            continue
+        rows.append(_row(data, kind="error", name=data.get("message"), end_line=data.get("end_line"),
+                         end_col=data.get("end_col"), stage=data.get("stage"), granularity=data.get("granularity"),
+                         function=data.get("function"), spelling=data.get("spelling")))
+    return rows
+
+
 def build_rows(g, kind, include_system=False):
     """The rows of ``kind`` ('all' = every kind in turn), user files first, in source order."""
     if kind == "all":
@@ -299,9 +314,11 @@ def build_rows(g, kind, include_system=False):
         for one in KINDS:
             rows += build_rows(g, one, include_system)
         return rows
-    if kind not in KINDS:
-        raise ListError(f"unknown kind {kind!r}: choose one of {', '.join(KINDS + ('all',))}")
-    if kind in ("functions", "globals"):
+    if kind not in CHOICES:
+        raise ListError(f"unknown kind {kind!r}: choose one of {', '.join(CHOICES + ('all',))}")
+    if kind == ERRORS:
+        rows = _error_rows(g)
+    elif kind in ("functions", "globals"):
         counts = _ref_counts(g)
         table = _call_table(g, _call_sites(g)) if kind == "functions" else None
         rows = _declaration_rows(g, "function" if kind == "functions" else "global", None, include_system, counts, table)

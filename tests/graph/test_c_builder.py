@@ -530,7 +530,7 @@ def test_cli_analyze_c(tmp_path):
     assert [f["name"] for f in data["symbols"]["functions"]] == ["add", "main"]
     bad = tmp_path / "bad.i"
     bad.write_text('# 1 "bad.c"\nint f( {\n', encoding="utf-8")
-    failed = subprocess.run([sys.executable, "-m", "orionparser", "analyze", str(tmp_path)],
+    failed = subprocess.run([sys.executable, "-m", "orionparser", "analyze", "--strict", str(tmp_path)],
                             capture_output=True, text=True, encoding="utf-8")
     assert failed.returncode == 1 and "[FAIL]" in failed.stderr
     listed = json.loads(failed.stdout)   # the good file is still reported, then the merged summary

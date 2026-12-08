@@ -429,6 +429,9 @@ def _statement_text(ix, node, spell):
         return f"{base} {text}".strip()
     if kind == M.LABEL:
         return f"{data['name']}:"
+    if kind == M.ERROR:
+        first, last = data["line"], data.get("end_line") or data["line"]
+        return f"解析できない範囲（行 {first}–{last}）" if last != first else f"解析できない範囲（行 {first}）"
     if kind == M.JUMP and data["type"] == "goto":
         return f"goto {data.get('label', '')}".strip()
     return _strip_semicolon(spell(node))
@@ -602,6 +605,8 @@ def _flowchart(ix, symbol, line=None, **_):
             node_type = "return"
         elif kind == M.LABEL:
             node_type = "merge"
+        elif kind == M.ERROR:
+            node_type = "error"
         else:
             calls = _calls_below(ix, node)
             if any(_is_io(ix, c) for c in calls):
@@ -620,6 +625,8 @@ def _flowchart(ix, symbol, line=None, **_):
         elif node_type == "decision":
             extra["branch"] = data["type"]
         label, spelled = _spelling_fields(ix, node)
+        if kind == M.ERROR:
+            extra["detail"] = f"{data.get('message', '')} ({data.get('stage')}, {data.get('granularity')})"
         if calls and node_type in ("function", "io"):
             first = next((t for c in calls for t, _ in ix.call_edges_of(c)
                           if nodes[t]["kind"] == M.FUNC and nodes[t].get("is_definition")), None)

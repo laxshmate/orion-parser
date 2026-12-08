@@ -70,6 +70,9 @@ class CGraphBuilder(FlowFacts):
     def __init__(self, unit, root=None):
         self.flow_init()
         self.unit = unit
+        self.error_done = set()       # indices of unit.errors that have an Error node
+        self.error_nodes = []
+        self.error_keep = []
         self.root = root if root is not None else unit.root
         self.source = unit.source
         self.positions = unit.positions
@@ -2055,6 +2058,10 @@ class CGraphBuilder(FlowFacts):
         if kind == "StaticAssertion":
             return [(self.static_assert(s), "decl")]
         if kind == "ExpressionStatement":
+            if s.get("error") is not None:
+                node = self.error_node(self.unit.errors[s["error"]], s)
+                fn.stmt_map[id(s)] = node
+                return [(node, "item")]
             if s["expression"] is None:
                 fn.stmt_map[id(s)] = None
                 return []
@@ -2143,11 +2150,56 @@ class CGraphBuilder(FlowFacts):
         return [(node, "item")]
 
     # -- functions ------------------------------------------------------------
+    def error_node(self, error, src=None):
+        """The Error node of one ``unit.errors`` entry (spec §13): ``src`` is the placeholder statement."""
+        unit = self.unit
+        self.error_done.add(error.index)
+        if error.stage == "preprocess":
+            original = unit.original(error.file)
+            text = original.line(error.line) if original is not None else None
+            text = text if text is not None else ""
+            loc = (error.file, error.line, error.col, error.end_line, False, [],
+                   self.variants(error.file, error.line), self.clip(text.strip()), self.clip(text.strip()), True)
+            end_col = len(text) + 1
+            spelling = text
+        else:
+            if src is None:
+                src = {"type": "Error"}
+                self.positions[id(src)] = (error.start, max(error.end, error.start + 1))
+                self.error_keep.append(src)
+            loc = self.loc(src)
+            if loc is None:
+                self.fallbacks += 1
+                loc = self.here
+            # the last token of the range: its column and its length give the end column
+            index = bisect_right(self.tok_offsets, max(error.start, error.end - 1)) - 1
+            offset = self.tok_offsets[index] if index >= 0 else error.start
+            width = len(self.unit._tokens.get(offset) or " ")
+            last = self.loc_at(offset, offset + width)
+            end_col = (last[2] + width) if last is not None and last[0] == loc[0] and last[1] == loc[3]                 else loc[2] + 1
+            original = unit.original(loc[0])
+            if loc[5] or (last is not None and last[5]):
+                # tokens of a macro expansion carry the place of the invocation: the range ends at the line's end
+                tail = original.line(loc[3]) if original is not None else None
+                end_col = max(end_col, len(tail.rstrip()) + 1) if tail is not None else end_col
+            spelling = "\n".join(original.line(n) or "" for n in range(loc[1], loc[3] + 1)) \
+                if original is not None else loc[7]
+        owner = self.owner
+        idspec = ("n",) + owner if owner is not None else ("n", loc[0], "@error")
+        node = self.add(M.ERROR, None, idspec, loc=loc, stage=error.stage, granularity=error.granularity,
+                        message=error.message, end_col=end_col, spelling=spelling,
+                        function=owner[1] if owner is not None else None,
+                        assumed_type=bool(error.assumed_type))
+        self.error_nodes.append(node)
+        return node
+
     def function(self, definition, index):
         info = self.specs(definition["specifiers"])
         name, chain = self.chain(definition["declarator"])
         node = self.declare_func(name, info, chain, definition, None)
         data = self.nodes[node]
+        if definition.get("errors"):
+            data["partial"] = True
         loc = self.placed(definition)
         _set_loc(data, loc)
         data["is_definition"] = True
@@ -2319,6 +2371,12 @@ class CGraphBuilder(FlowFacts):
                                 data["type_value"] = _mode_type(data["type"], mode) or data["type_value"]
                 elif declaration["type"] == "StaticAssertion":
                     self.ast(root, self.static_assert(declaration), "decl", index)
+            count = len(unit.ast["declarations"])
+            for error in unit.errors:
+                if error.index not in self.error_done:
+                    self.owner = None
+                    self.ast(root, self.error_node(error), "decl", count)
+                    count += 1
         self.finish()
         return self.graph()
 
@@ -2435,6 +2493,17 @@ class CGraphBuilder(FlowFacts):
                 "numbered_ids": [ids[i] for i, spec in enumerate(self.idspec) if spec[0] == "n"]}
                if getattr(self, "keep_token_spans", False) else {}),
         })
+        g.graph["errors"] = [{"id": ids[n], **{key: self.nodes[n][key] for key in (
+            "file", "line", "col", "end_line", "end_col", "stage", "granularity", "message", "spelling", "function",
+            "assumed_type")}}
+            for n in sorted(self.error_nodes, key=lambda n: (self.nodes[n]["file"], self.nodes[n]["line"],
+                                                              self.nodes[n]["col"]))]
+        assumed = []
+        for item in getattr(unit, "assumed_types", None) or ():
+            where = self.loc_at(item["offset"], item["offset"] + len(item["name"]))
+            assumed.append({"name": item["name"], "file": where[0] if where else None,
+                            "line": where[1] if where else None, "col": where[2] if where else None})
+        g.graph["assumed_types"] = assumed
         g.graph[M.FP_IR_KEY] = self.flow_encode(ids)
         self.ids = ids
         self.nodes = self.edges = self.idspec = None

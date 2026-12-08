@@ -85,9 +85,13 @@ def test_without_target_angled_include_says_how_to_make_one(tmp_path):
     env = python_only_env(ORION_TARGETS_DIR=str(tmp_path / "no-targets"), ORION_CACHE_DIR=str(tmp_path / "cache"))
     ok = run(["graph", plain, "--kind", "flowchart", "--symbol", "f"], env)          # no <...>: minimal profile
     assert ok.returncode == 0, ok.stderr
-    failed = run(["graph", source, "--kind", "calltree"], env)
+    failed = run(["graph", source, "--kind", "calltree", "--strict"], env)
     assert failed.returncode == 1
     assert "hello.c:1:" in failed.stderr and "stdio.h" in failed.stderr and "target make" in failed.stderr
+    # the tolerant default goes on and says the same as a warning
+    warned = run(["graph", source, "--kind", "calltree", "--no-cache"], env)
+    assert warned.returncode == 0, warned.stderr
+    assert "hello.c:1:" in warned.stderr and "stdio.h" in warned.stderr and "target make" in warned.stderr
 
 
 def test_explicit_target_without_profile_is_an_error(tmp_path):

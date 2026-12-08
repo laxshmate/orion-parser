@@ -88,6 +88,8 @@ class FlowFacts:
         if isinstance(base, int):
             category = self.nodes[base].get("category")
             return "S" if category in _STRUCTS else "I" if category == "enum" else "?"
+        if isinstance(base, tuple):          # a type name that has no declaration (spec §13: assumed type): unknown
+            return "?"
         if base == "void":
             return "V"
         if base == "float":

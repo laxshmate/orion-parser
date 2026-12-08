@@ -50,7 +50,7 @@ def cmd_parse(args: argparse.Namespace) -> None:
 
     if structured:
         payload = entries[0]["ast"] if len(entries) == 1 else entries
-        from orionparser.graph.py_deep import dumps_deep   # deep trees too (python spec §14.9)
+        from orionparser.graph.py_deep import dumps_deep   # deep trees too (python spec §13.9)
         text = dumps_deep(payload, indent=2)
         if args.output:
             out = Path(args.output)
@@ -144,7 +144,9 @@ def _c_summary(path: Path, args: argparse.Namespace, root: Path, options: dict |
     g = load_or_build(path, include_dirs=getattr(args, "include_dirs", ()) if include_dirs is None else include_dirs,
                       defines=getattr(args, "defines", ()) if defines is None else defines, root=root,
                       use_cache=not getattr(args, "no_cache", False), cache_dir=getattr(args, "cache_dir", None),
-                      **{k: v for k, v in options.items() if v})
+                      tolerant=not getattr(args, "strict", False),
+                      **{k: v for k, v in options.items() if v and k != "tolerant"})
+    _report_errors(g)
     nodes = g.nodes
     main = g.graph["main_file"]
     main_file = next(n for n, d in nodes(data=True) if d["kind"] == M.FILE and d["file"] == main)
@@ -429,8 +431,17 @@ def _c_cli_options(args):
     found = {"undefines": getattr(args, "undefines", None), "system_include_dirs": getattr(args, "isystem", None),
              "quote_dirs": getattr(args, "iquote", None), "after_dirs": getattr(args, "idirafter", None),
              "forced_includes": getattr(args, "include", None), "imacros": getattr(args, "imacros", None),
-             "standard": getattr(args, "std", None)}
+             "standard": getattr(args, "std", None), "tolerant": not getattr(args, "strict", False)}
     return {k: v for k, v in found.items() if v}
+
+
+def _report_errors(g):
+    """Tolerant mode (spec §13): one warning line per range that could not be analyzed, on stderr."""
+    for error in g.graph.get("errors", ()):
+        where = f"{error['file']}:{error['line']}:{error['col']}"
+        print(f"[WARN] {where}: {error['message']} ({error['stage']}, {error['granularity']}"
+              + (f", in {error['function']}" if error.get("function") else "") + ")", file=sys.stderr)
+    # (a name taken for a type is one of the errors above: "assumed type name 'x'")
 
 
 def add_c_options(command):
@@ -447,6 +458,9 @@ def add_c_options(command):
                          help="C: process FILE first, as if #included")
     command.add_argument("-imacros", dest="imacros", action="append", default=[], metavar="FILE",
                          help="C: take the macros of FILE (its output is discarded)")
+    command.add_argument("--strict", action="store_true",
+                         help="C: fail on the first syntax / preprocessing error (default: skip what cannot be "
+                              "analyzed, warn on stderr and continue)")
 
 
 def cmd_graph(args: argparse.Namespace) -> None:
@@ -459,7 +473,7 @@ def cmd_graph(args: argparse.Namespace) -> None:
     from orionparser.graph.cache import load_or_build
 
     from orionparser.graph.py_cli import cmd_graph_python, wants_python
-    if wants_python(args):      # Python: graph/py_cli.py (python-property-graph-spec §14.5)
+    if wants_python(args):      # Python: graph/py_cli.py (python-property-graph-spec §13.5)
         return cmd_graph_python(args)
     if args.kind == "classgraph":
         print("Error: --kind classgraph は Python 専用(C の構造体の図は --kind structgraph)", file=sys.stderr)
@@ -476,12 +490,14 @@ def cmd_graph(args: argparse.Namespace) -> None:
     def single(source, defines):
         """One file's graph (through the cache); exit code 1 with the message if it cannot be built."""
         try:
-            return load_or_build(source, include_dirs=args.include_dirs, defines=defines, root=source.parent,
-                                 **_c_cli_options(args),
-                                 use_cache=use_cache, cache_dir=cache_dir)
+            built = load_or_build(source, include_dirs=args.include_dirs, defines=defines, root=source.parent,
+                                  **_c_cli_options(args),
+                                  use_cache=use_cache, cache_dir=cache_dir)
         except (ValueError, OSError) as error:
             print(f"[FAIL] {source}: {error}", file=sys.stderr)
             raise SystemExit(1) from error
+        _report_errors(built)
+        return built
 
     baseline = None
     if path.is_dir() or path.name == "compile_commands.json" or getattr(args, "project", False):
@@ -496,6 +512,7 @@ def cmd_graph(args: argparse.Namespace) -> None:
         failed = failed_units(g)
         for unit in failed:
             print(f"[FAIL] {unit['file']}: {unit['error']}", file=sys.stderr)
+        _report_errors(g)
         if not g.graph["units"]:
             print(f"Error: {path} に解析する C ファイル (.c) が無い", file=sys.stderr)
             raise SystemExit(1)
@@ -577,6 +594,7 @@ def cmd_list(args: argparse.Namespace) -> None:
         failed = failed_units(g)
         for unit in failed:
             print(f"[FAIL] {unit['file']}: {unit['error']}", file=sys.stderr)
+        _report_errors(g)
         if not g.graph["units"]:
             print(f"Error: {path} に解析する C ファイル (.c) が無い", file=sys.stderr)
             raise SystemExit(1)
@@ -590,6 +608,7 @@ def cmd_list(args: argparse.Namespace) -> None:
         except (ValueError, OSError) as error:
             print(f"[FAIL] {path}: {error}", file=sys.stderr)
             raise SystemExit(1) from error
+        _report_errors(g)
     try:
         rows = build_rows(g, args.kind, include_system=args.include_system)
         text = render_rows(rows, args.format)
@@ -744,7 +763,7 @@ def main() -> None:
                                   "else the targets folder; see 'orion-parser target list')")
 
     # list
-    from orionparser.graph.lists import FORMATS as list_formats, KINDS as list_kinds
+    from orionparser.graph.lists import FORMATS as list_formats, CHOICES as list_kinds
     p_list = sub.add_parser("list", help="List the functions, globals, macros, typedefs, structs, enums, includes "
                                          "or calls of a C file / project")
     p_list.add_argument("path", help="C source file (.c, .i, .h), a folder (project) or compile_commands.json")

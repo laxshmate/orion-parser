@@ -57,15 +57,16 @@ PARAMS = {
                     "variants": (dict, "object {スイッチ名: boolean}", False),
                     "compare": (dict, "object {variants: {スイッチ名: boolean}}", False),
                     "labels": (str, "string(source / expanded)", False)},
+    "document/errors": {"file": (str, "string(ワークスペース相対パス)", True)},
     "workspace/analyze": {"files": (list, "string[]", False)},
     "workspace/invalidate": {"file": (str, "string", False)},
-    "workspace/list": {"kind": (str, "string(functions/globals/macros/typedefs/structs/enums/includes/calls/all)", True),
+    "workspace/list": {"kind": (str, "string(functions/globals/macros/typedefs/structs/enums/includes/calls/errors/all)", True),
                        "files": (list, "string[](既定: workspace/analyze 済みのファイル)", False),
                        "includeSystem": (bool, "boolean", False)},
     "symbol/details": {},
     "initialize": {"rootPath": (str, "string", False), "includeDirs": (list, "string[]", False),
                    "defines": (list, "string[]", False), "cacheDir": (str, "string", False),
-                   "useCache": (bool, "boolean", False)},
+                   "useCache": (bool, "boolean", False), "strict": (bool, "boolean", False)},
 }
 
 
@@ -169,6 +170,8 @@ class Server:
         self.analyzed: list[str] = []            # files given to workspace/analyze (relative paths)
         self.cache_dir: str | None = None        # disk cache (orionparser.graph.cache); None = its default
         self.use_cache = True
+        self.strict = False                      # False: a syntax error skips the broken range (spec §13)
+        self._envelope: dict[str, Any] = {}      # extra members of the response being built (``errors``)
         self._last: list[dict[str, Any]] = []    # what graph_of did for the current request
         self._lines: dict[str, tuple[Any, dict]] = {}
         self._out = None
@@ -243,6 +246,7 @@ class Server:
     def _handle(self, message: dict[str, Any]) -> None:
         msg_id = message.get("id")
         self._outcome = "ok"
+        self._envelope = {}
         try:
             result = self.dispatch(message.get("method", ""), message.get("params"))
         except RpcError as error:
@@ -259,7 +263,7 @@ class Server:
         if isinstance(result, dict) and result.get("unsupported"):
             self._outcome = "unsupported"
         if msg_id is not None:
-            self.send({"jsonrpc": "2.0", "id": msg_id, "result": result})
+            self.send({"jsonrpc": "2.0", "id": msg_id, "result": result, **self._envelope})
 
     # ---------------------------------------------------------------- dispatch
     def dispatch(self, method: str, params: Any = None) -> Any:
@@ -274,6 +278,8 @@ class Server:
             return self.resolve_symbol(params["file"], params["line"], params.get("column", 0))
         if method == "document/symbols":
             return self.document_symbols(params["file"])
+        if method == "document/errors":
+            return self.document_errors(params["file"])
         if method == "resolve/blockRange":
             return self.block_range(params["file"], params["line"])
         if method == "graph/build":
@@ -312,6 +318,7 @@ class Server:
         self.defines = tuple(params.get("defines") or ())
         self.cache_dir = params.get("cacheDir") or None
         self.use_cache = params.get("useCache", True)
+        self.strict = bool(params.get("strict", False))
         self._graphs.clear()
         self._merged.clear()
         self.warnings = []
@@ -387,10 +394,11 @@ class Server:
             disk = _disk_cache() if self.use_cache else None
             if disk is not None:          # layer 2: the on-disk cache (headers are checked by it)
                 graph = disk.load_or_build(path, include_dirs=self.include_dirs, defines=defines, root=self.root,
-                                           cache_dir=self.cache_dir, use_cache=True)
+                                           cache_dir=self.cache_dir, use_cache=True, tolerant=not self.strict)
                 layer = "disk" if (graph.graph.get("cache") or {}).get("hit") else "miss"
             else:
-                unit = analyze_c_unit(path, include_dirs=self.include_dirs, defines=defines, root=self.root)
+                unit = analyze_c_unit(path, include_dirs=self.include_dirs, defines=defines, root=self.root,
+                                      tolerant=not self.strict)
                 graph = build_c_graph(unit, root=self.root)
                 layer = "miss"
         except (ValueError, OSError) as error:
@@ -469,7 +477,15 @@ class Server:
             except RpcError as error:
                 failed.append({"file": file, "message": error.message, "kind": error.data["kind"]})
         self.notify("$/progress", {"message": "done", "percentage": 100})
-        return {"analyzed": total - len(failed), "failed": failed}
+        errors = {}
+        for file in files:
+            hit = self._graphs.get((self.rel(file), tuple(self.defines)))
+            if hit and hit[1].graph.get("errors"):
+                errors[self.rel(file)] = hit[1].graph["errors"]
+        result = {"analyzed": total - len(failed), "failed": failed}
+        if errors:
+            result["errors"] = errors        # files with ranges that could not be analyzed (spec §13)
+        return result
 
     def list_symbols(self, kind: str, files: list[str], include_system: bool) -> dict[str, Any]:
         """``workspace/list``: the rows ``orion-parser list --kind`` prints (graph/lists.py), of ``files``
@@ -487,7 +503,10 @@ class Server:
             rows = build_rows(graph, kind, include_system=include_system)
         except ListError as error:
             raise RpcError(INVALID_PARAMS, str(error), {"kind": "unknown-kind"}) from error
-        return {"kind": kind, "files": names, "columns": columns_of(rows), "rows": rows}
+        result = {"kind": kind, "files": names, "columns": columns_of(rows), "rows": rows}
+        if graph.graph.get("errors"):
+            result["errors"] = graph.graph["errors"]
+        return result
 
     # ---------------------------------------------------------------- symbols
     def _symbol(self, g, node: str, rel: str) -> dict[str, Any] | None:
@@ -530,8 +549,16 @@ class Server:
                 return data["line"], data["end_line"]
         return None
 
+    def document_errors(self, file: str) -> dict[str, Any]:
+        """``document/errors``: what the tolerant mode skipped in ``file`` (spec §13)."""
+        g = self.graph_of(file)
+        return {"file": self.rel(file), "errors": list(g.graph.get("errors", ())),
+                "assumedTypes": list(g.graph.get("assumed_types", ()))}
+
     def document_symbols(self, file: str) -> list[dict[str, Any]]:
         g = self.graph_of(file)
+        if g.graph.get("errors"):
+            self._envelope["errors"] = list(g.graph["errors"])    # the result stays a list; errors ride beside it
         rel = self.rel(file)
         out = []
         for node, data in g.nodes(data=True):
@@ -701,6 +728,12 @@ class Server:
                     "warnings": [{"level": "error", "message": str(error)}],
                     "preprocessor": _preprocessor(g)}
         view["warnings"] = list(view["warnings"]) + notes
+        if g.graph.get("errors"):
+            errors = g.graph["errors"]
+            view["errors"] = list(errors)
+            view["warnings"].append({"level": "warn", "message": f"解析できない範囲が {len(errors)} 箇所あり飛ばした: "
+                                     + ", ".join(f"{e['file']}:{e['line']}" for e in errors[:5])
+                                     + (" …" if len(errors) > 5 else "")})
         if variants:
             view["variantState"] = {name: bool(value) for name, value in variants.items()}
             view["defines"] = {name: "1" for name, value in variants.items() if value}

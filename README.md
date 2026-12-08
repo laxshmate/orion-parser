@@ -166,6 +166,7 @@ orion-parser list main.c --kind includes --include-system -I include -D DEBUG --
 | `enums` | 列挙型ごと。`members` に列挙子と値 |
 | `includes` | `#include` ごと（取り込む側・取り込まれた側・行・`<>` か `""` か・実際に読んだか） |
 | `calls` | 呼び出しごと（呼び出し元・呼び先・行・解決の種類） |
+| `errors` | 寛容モードで飛ばした範囲ごと（メッセージ・段・粒度・終了位置・元の綴り）。`all` には含めない |
 | `all` | 上のすべて（`kind` 列で区別） |
 
 どの行にも `name` `kind` `file` `line` `col`（名前の位置。タグは `struct` / `enum` の語の位置）`type` `storage`（`static` / `extern` / 空）`definition`（`definition` か `declaration`）`refs`（参照された回数）`callers` `callees`（関数の呼び出し元・呼び先の数）が入ります。数は 1 つの実体につき定義の行（無ければ最初の宣言）だけに付きます。種類ごとの列（`members` `params` `body` `undefined` `included` `caller` …）は後ろに続きます。ユーザのファイルのものだけが既定で、システムヘッダのものも出すには `--include-system`（`system` 列が付く）。`-I` `-D` `-U` `--std` `--target` などの前処理の指定は `graph` と同じです。Tri-View 用エンジンには同じ一覧を返す `workspace/list`（`kind`、`files`、`includeSystem`）があります。Clang と GNU cpp との全件照合は `tools/conformance/check_c_lists.py` です。
@@ -217,6 +218,37 @@ orion-parser graph adc.c --kind flowchart --symbol adc_poll --all-variants --for
 - 到達すると `#error` になる枝
 - 同じ関数の中で、名前やデータの流れでつながる 2 つの条件を同時に切り替える構成
 
+### 構文エラーのあるファイル（寛容モード）
+
+エディタで開いているファイルは書きかけが普通なので、`graph` / `list` / `analyze` と Tri-View 用エンジンは**既定で寛容モード**です。構文エラーや前処理のエラーがあっても、そこだけを飛ばして残りを全部出します。
+
+```c
+int add(int a, int b) { return a + b; }
+int bad(int a) {
+    return a + ;          // ← ここだけ飛ばす
+}
+int mul(int a, int b) { return a * b; }
+```
+
+```bash
+$ orion-parser list x.c --kind functions --format tsv
+[WARN] x.c:3:5: unexpected ';' (parse, statement, in bad)        # 標準エラー。終了コードは 0
+name  kind      file  line  col  type            ...  partial
+add   function  x.c   1     5    int (int, int)  ...  false
+bad   function  x.c   2     5    int (int)       ...  true
+mul   function  x.c   5     5    int (int, int)  ...  false
+
+$ orion-parser list x.c --kind errors --format tsv
+name              kind   file  line  col  ...  end_line  end_col  stage  granularity  function  spelling
+unexpected ';'    error  x.c   3     5    ...  3         17       parse  statement    bad       "    return a + ;"
+```
+
+- 飛ばした範囲ごとに `Error` ノード（ファイル・開始と終了の行と桁・メッセージ・段 `preprocess` / `lex` / `parse`・粒度 `statement` / `block` / `body` / `declaration` / `token`・元の綴り）ができ、`graph.graph["errors"]` にも一覧が入ります。文・ブロック・本体の Error は、その関数のフローチャートに「解析できない範囲（行 a–b）」の点線の箱として元の位置に入ります（json / mermaid / dot / svg）。エラーを含む関数には `partial: true`（`list --kind functions` の `partial` 列）が付きます。
+- 直し方は「切り出して解析し直す」です。まず識別子を未知の型名と仮定し（ヘッダが見つからないときの `uint8_t x;` など。`assumed_types` に出ます）、だめなら関数の本体の中の**文**だけを空文に置き換え、繰り返し失敗したら外側のブロック、最後は本体全体を `{}` にします（シグネチャは残るので、他の関数からの呼び出しは解決できます）。関数でない宣言と関数の頭は宣言ごと取り除きます。波括弧が崩れたとき・途中で切れたときは、桁 1 から始まる次の宣言までを壊れた範囲にします。エラーの無いファイルの結果は厳密モードと完全に同じです。
+- 前処理では、見つからない `#include`・`#error`・閉じていない `#if` / コメント / 文字列を記録して続けます（組込みの前処理系のとき。外部の前処理系は従来どおり最初のエラーで止まります）。
+- `--strict` を付けると従来どおり最初のエラーで失敗します（`[FAIL] x.c:3:16: unexpected ';'`）。`parse` コマンドは厳密のままです。エンジンは `initialize` の `strict`。`document/symbols` の応答には結果の配列のまま `errors` が付き、`document/errors` / `graph/build` の `errors` / `workspace/analyze` / `workspace/list` でも取れます。
+- 検証は `tools/conformance/check_c_recovery.py`（正しいファイルの同一性、1 関数の壊れ方の局所性、括弧の崩れ・切断を Clang の回復と突き合わせ、システムヘッダを消した版、途中まで書いたファイルの全状態）です。仕様は [仕様書 §13](docs/specs/c-property-graph-spec.md)。
+
 ### キャッシュ
 
 グラフはディスクにキャッシュします（既定は Windows が `%LOCALAPPDATA%/orion-parser/cache`、それ以外が `~/.cache/orion-parser`。`ORION_CACHE_DIR` で変更）。ソース・取り込んだヘッダ・`-I`/`-D`・前処理系のどれかが変わると作り直します。
@@ -248,6 +280,7 @@ orion-parser graph adc.c --kind flowchart --symbol adc_poll --all-variants --for
 - **`$` を含む識別子**はパーサが受け付けません。
 - **前処理済みの `.i` を渡した場合**、コマンドラインの `-D` や処理系の定義済みマクロに依る `#define` は復元できません。`.c` を直接渡すほうが正確です。
 - **`#line` 指令**を使うファイルは、行番号とファイル名が指令の値のままになります。
+- **寛容モードで飛ばした範囲の情報は他へ響きます**: 飛ばした文に書かれていた `&x`（`address_taken`）・関数ポインタの代入（間接呼び出しの候補 `indirect`）・組込み関数や暗黙の関数の最初の使用位置は、その文が無い分だけ他のノードの属性に出ません。ファイル全体の波括弧が崩れていると、桁 1 から始まる行を宣言の始まりとみなして立ち直るので、本体が桁 1 から書かれている関数があると、そこで壊れた範囲が早く閉じます。関数の外に出た文は GNU の暗黙の int の宣言として読まれることがあります（`x = 0;` が変数 `x` の宣言になる）。
 - **グラフ解析では GNU 拡張を受理します**（`__attribute__`、文式、暗黙の int など）。`parse` コマンドは厳密な C17 のままです。
 
 ## Python の統合グラフと図

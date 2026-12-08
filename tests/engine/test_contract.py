@@ -193,7 +193,7 @@ def test_error_codes(server, tmp_path):
     assert (error.code, error.data) == (-32001, {"file": "samples/none.c", "kind": "not-found"})
 
     other = Server()
-    other.dispatch("initialize", {"rootPath": str(tmp_path), "cacheDir": str(tmp_path / "cache")})
+    other.dispatch("initialize", {"rootPath": str(tmp_path), "cacheDir": str(tmp_path / "cache"), "strict": True})
     (tmp_path / "bad.c").write_text("int ok;\nint f( {\n", encoding="utf-8")
     error = rpc_error(other, "graph/build", {"kind": "flowchart", "file": "bad.c", "symbol": "f"})
     assert (error.code, error.data) == (-32001, {"file": "bad.c", "kind": "syntax"})

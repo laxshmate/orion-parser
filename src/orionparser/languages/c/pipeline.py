@@ -18,8 +18,52 @@ _GNU_BUILTINS = {"__builtin_types_compatible_p": "BUILTIN_TYPES_COMPATIBLE"}
 _FLOAT_N = frozenset({"_Float16", "_Float32", "_Float64", "_Float32x", "_Float64x", "_Float128x", "__float128"})
 
 
+class JournaledDict(dict):
+    """dict that logs each assignment so a failed attempt can be rolled back (tolerant parsing)."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.log = []
+
+    def __setitem__(self, key, value):
+        self.log.append((key, key in self, self.get(key)))
+        super().__setitem__(key, value)
+
+    def mark(self):
+        return len(self.log)
+
+    def rollback(self, mark):
+        while len(self.log) > mark:
+            key, had, old = self.log.pop()
+            if had:
+                dict.__setitem__(self, key, old)
+            else:
+                self.pop(key, None)
+
+
+class JournaledSet(set):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.log = []
+
+    def add(self, item):
+        if item not in self:
+            self.log.append(item)
+        super().add(item)
+
+    def mark(self):
+        return len(self.log)
+
+    def rollback(self, mark):
+        while len(self.log) > mark:
+            self.discard(self.log.pop())
+
+
 class CGrammar(DeclarationRules, LexicalRules):
     start = "translation_unit"
+    tolerant = False                  # journaled scopes + checkpoints for languages/c/recovery.py
+    checkpoint_hook = None            # called with the first token of every external declaration
+    assumed_types = frozenset()       # identifiers taken for typedef names (an unknown type)
 
     def p_block(self, p):
         """block : BLOCK_OPEN items '}'"""
@@ -404,7 +448,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         for symbol in reversed(stack):
             if hasattr(symbol, "scope") and name in symbol.scope:
                 return symbol.scope[name]
-        return self.file_scope.get(name, False)
+        return self.file_scope.get(name, name in self.assumed_types)
 
     def is_typedef(self, name, stack):
         return bool(self.name_binding(name, stack))
@@ -434,16 +478,26 @@ class CGrammar(DeclarationRules, LexicalRules):
             raise self.error(offset, "function definition requires a function declarator")
         return constructor
 
-    def tokens_for_parse(self, tokens, parser):
-        self.file_scope = {}
+    def reset_scopes(self):
+        make_dict, make_set = (JournaledDict, JournaledSet) if self.tolerant else (dict, set)
+        self.file_scope = make_dict()
+        self.prototype_openings = make_dict()
+        self.parameter_arrays = make_dict()
+        self.identifier_lists = make_dict()
+        self.void_parameters = make_set()
+        self.void_declarations = make_set()
+
+    def journals(self):
+        return (self.file_scope, self.prototype_openings, self.parameter_arrays, self.identifier_lists,
+                self.void_parameters, self.void_declarations)
+
+    def tokens_for_parse(self, tokens, parser, resume=False):
         self.labels = {}
         self.goto_targets = {}
         self.after_colon = 0
-        self.prototype_openings = {}
-        self.parameter_arrays = {}
-        self.identifier_lists = {}
-        self.void_parameters = set()
-        self.void_declarations = set()
+        if not resume:
+            self.reset_scopes()
+        hook = self.checkpoint_hook
         following = None
         previous = None
         token = next(tokens, None)
@@ -512,6 +566,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                         break
             if token.type in {"FUNCTION_OPEN", "BLOCK_OPEN", "GNU_BLOCK_OPEN", "PARAM_OPEN", "FOR", "IF", "WHILE", "DO", "SWITCH"}:
                 token.scope = {}
+            if hook is not None and len(parser.statestack) <= 3 and hasattr(token, "idx")                     and self.at_external_start(parser, token.type):
+                hook(token)
             self.lookahead_offset = token.lexpos
             yield token
             if token.type == "FUNCTION_OPEN":
@@ -672,6 +728,9 @@ def parser_state(source, positioned=False, gnu_extensions=False):
     _state.grammar.alive = []
     _state.grammar.in_system_header = False
     _state.grammar.gnu_extensions = gnu_extensions
+    _state.grammar.tolerant = False
+    _state.grammar.checkpoint_hook = None
+    _state.grammar.assumed_types = frozenset()
     _state.lexer.lineno = 1
     _state.lexer.input(source)
     return _state
@@ -708,6 +767,24 @@ class CPipeline(CFamilyPipeline):
         finally:
             state.grammar.positions = {}
             state.grammar.alive = []
+
+    def parse_tolerant(self, source, collected=None, gnu_extensions=True):
+        """Like :meth:`parse_with_positions`, but errors are cut out instead of raised.
+
+        Returns (tree, positions, alive, errors, assumed_types): ``errors`` is a list of
+        :class:`orionparser.languages.c.recovery.RangeError`; a unit without errors is the strict parse."""
+        from .recovery import TolerantParse
+        state = parser_state(source, positioned=True, gnu_extensions=gnu_extensions)
+        try:
+            run = TolerantParse(state, source, collected, self.token_record)
+            tree = run.run()
+            return tree, state.grammar.positions, state.grammar.alive, run.errors, run.assumed_types
+        finally:
+            state.grammar.positions = {}
+            state.grammar.alive = []
+            state.grammar.tolerant = False
+            state.grammar.checkpoint_hook = None
+            state.grammar.assumed_types = frozenset()
 
     def _parse_tree(self, state, source, collected):
 

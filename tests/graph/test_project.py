@@ -156,12 +156,13 @@ def test_partial_failure_merges_the_rest_and_exits_1(tmp_path):
     assert [Path(u["file"]).name for u in failures] == ["broken.c"] and "unexpected" in failures[0]["error"]
     assert "b.c::public_fn" in g
     result = subprocess.run([sys.executable, "-m", "orionparser", "graph", str(tmp_path), "--kind", "calltree",
-                             "--symbol", "c_entry", "--no-cache"], capture_output=True, text=True, encoding="utf-8")
+                             "--symbol", "c_entry", "--no-cache", "--strict"], capture_output=True, text=True,
+                            encoding="utf-8")
     assert result.returncode == 1 and "[FAIL]" in result.stderr and "broken.c" in result.stderr
     view = json.loads(result.stdout)
     assert {n["label"] for n in view["nodes"]} >= {"c_entry", "public_fn"}
-    analyzed = subprocess.run([sys.executable, "-m", "orionparser", "analyze", "--call-tree", str(tmp_path)],
-                              capture_output=True, text=True, encoding="utf-8")
+    analyzed = subprocess.run([sys.executable, "-m", "orionparser", "analyze", "--call-tree", "--strict",
+                               str(tmp_path)], capture_output=True, text=True, encoding="utf-8")
     assert analyzed.returncode == 1
     merged = json.loads(analyzed.stdout)[-1]
     assert merged["file"] == "(cross-file merged)"

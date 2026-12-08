@@ -363,7 +363,7 @@ class Preprocessor:
 
     def __init__(self, profile=None, include_dirs=(), defines=(), undefines=(), forced_includes=(),
                  system_dirs=(), path_style="native", strict=True, line_markers=True, options=None,
-                 std=None, pedantic=False, quote_dirs=(), after_dirs=(), imacros=()):
+                 std=None, pedantic=False, quote_dirs=(), after_dirs=(), imacros=(), tolerant=False):
         if path_style not in ("native", "posix-mnt"):
             raise ValueError("path_style must be 'native' or 'posix-mnt'")
         self.profile = profile if profile is not None else TargetProfile.minimal()
@@ -388,6 +388,8 @@ class Preprocessor:
         self.system_dirs = [str(d) for d in system_dirs]
         self.path_style = path_style
         self.strict = strict
+        # tolerant (needs strict=False): a missing header is recorded and skipped instead of stopping like GNU cpp
+        self.tolerant = bool(tolerant)
         self.line_markers = line_markers
 
     def preprocess(self, path, force=None):
@@ -716,7 +718,7 @@ class _Run:
             raise error
         self.diagnostics.append(d)
         self.had_error = True
-        if fatal:
+        if fatal and not self.cfg.tolerant:
             raise _Stop()
 
     def warn(self, at, message, severity="warning", pedantic=False):

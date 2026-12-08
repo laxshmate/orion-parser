@@ -65,7 +65,7 @@ TYPE_STYLE = {     # (fill, stroke)
     "process": ("#ffffff", "#37474f"), "function": ("#ffffff", "#37474f"), "decision": ("#fff8e1", "#ef6c00"),
     "loop-start": ("#fff8e1", "#ef6c00"), "loop-end": ("#fff8e1", "#ef6c00"), "variant": ("#f3e5f5", "#7b1fa2"),
     "io": ("#e8f5e9", "#2e7d32"), "merge": ("#eceff1", "#607d8b"), "store": ("#e0f7fa", "#00838f"),
-    "ghost": ("#f5f5f5", "#9e9e9e"), "note": ("#fffde7", "#9e9d24"),
+    "ghost": ("#f5f5f5", "#9e9e9e"), "note": ("#fffde7", "#9e9d24"), "error": ("#fdecea", "#c62828"),
 }
 EDGE_COLOR = {"true": "#2e7d32", "false": "#c62828", "loop-back": "#6a1b9a", "data-read": "#00838f",
               "data-write": "#ef6c00", "call-indirect": "#616161", "exception": "#b71c1c",
@@ -117,7 +117,7 @@ _MERMAID_SHAPE = {
     "start": ('(["', '"])'), "end": ('(["', '"])'), "return": ('(["', '"])'), "process": ('["', '"]'),
     "function": ('[["', '"]]'), "decision": ('{"', '"}'), "variant": ('{"', '"}'), "loop-start": ('{{"', '"}}'),
     "loop-end": ('{{"', '"}}'), "io": ('[/"', '"/]'), "merge": ('(("', '"))'), "store": ('[("', '")]'),
-    "ghost": ('["', '"]'), "note": ('>"', '"]'),
+    "ghost": ('["', '"]'), "note": ('>"', '"]'), "error": ('["', '"]'),
 }
 
 
@@ -134,7 +134,7 @@ def to_mermaid(view):
         text = "<br/>".join(mermaid_text(r) for r in rows if r != "" or view["kind"] == "calltree")
         opening, closing = _MERMAID_SHAPE.get(node["type"], ('["', '"]'))
         lines.append(f"  {ids[node['id']]}{opening}{text}{closing}")
-        for name in (node["type"] if node["type"] in ("ghost", "variant") else None,
+        for name in (node["type"] if node["type"] in ("ghost", "variant", "error") else None,
                      change if change in CHANGE_TEXT else None):
             if name:
                 classes.setdefault(name, []).append(ids[node["id"]])
@@ -160,6 +160,7 @@ def to_mermaid(view):
     lines.extend(styles)
     lines.append("  classDef ghost stroke-dasharray:4 3,opacity:0.6")
     lines.append("  classDef variant stroke-dasharray:4 3,stroke:#7b1fa2")
+    lines.append("  classDef error stroke-dasharray:4 3,stroke:#c62828,fill:#fdecea")
     for name, mark in scheme.items():
         extra = (f",stroke-dasharray:{mark['dash']}" if mark["dash"] else "") + \
             (",text-decoration:line-through" if mark["strike"] else "")
@@ -206,6 +207,7 @@ _DOT_SHAPE = {
     "loop-end": 'shape=hexagon, style="filled"', "io": 'shape=parallelogram, style="filled"',
     "merge": 'shape=circle, style="filled"', "store": 'shape=cylinder, style="filled"',
     "ghost": 'shape=box, style="dashed,filled", fontcolor="#757575"', "note": 'shape=note, style="filled"',
+    "error": 'shape=box, style="dashed,filled"',
 }
 
 
@@ -631,7 +633,7 @@ def _node_svg(view, box):
     mark = diff_scheme(view["kind"]).get(change)
     if mark:
         fill, stroke, width = mark["fill"], mark["stroke"], mark["width"]
-    dashed = node["type"] in ("ghost", "variant") or bool(mark and mark["dash"])
+    dashed = node["type"] in ("ghost", "variant", "error") or bool(mark and mark["dash"])
     strike = bool(mark and mark["strike"])
     attrs = (f'class="node" data-id={quoteattr(node["id"])} data-type="{node["type"]}" '
              f'data-change="{change}" data-bbox="{_num(box.x)} {_num(box.y)} {_num(box.w)} {_num(box.h)}"')

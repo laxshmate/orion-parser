@@ -322,7 +322,7 @@ class OrionCpp:
 
     def preprocess(self, path, *, standard="c17", include_dirs=(), defines=(), system_include_dirs=(),
                    undefines=(), forced_includes=(), force=None, options=None, quote_dirs=(), after_dirs=(),
-                   imacros=(), pedantic=False):
+                   imacros=(), pedantic=False, tolerant=False):
         from .cpp import PreprocessError, Preprocessor as Engine
         from .cpp.std import standard as known_standard
         if self.folder is None:
@@ -333,8 +333,9 @@ class OrionCpp:
             [("U", name) for name in undefines] + [("D", d) for d in defines]
         engine = Engine(profile=self.profile, include_dirs=include_dirs, options=ordered,
                         forced_includes=forced_includes, system_dirs=system_include_dirs,
-                        path_style="posix-mnt" if self.posix else "native", strict=True, std=standard,
-                        pedantic=pedantic, quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros)
+                        path_style="posix-mnt" if self.posix else "native", strict=not tolerant, std=standard,
+                        pedantic=pedantic, quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros,
+                        tolerant=tolerant)
         try:
             result = engine.preprocess(path, force=force)
         except PreprocessError as error:
@@ -343,7 +344,7 @@ class OrionCpp:
             if first is not None:
                 raise ValueError(self._message(first.file, first.line, first.col, "error", first.message)) from error
             raise ValueError(self._message(error.file, error.line, error.col, "error", error.message)) from error
-        for diagnostic in result.diagnostics:
+        for diagnostic in ([] if tolerant else result.diagnostics):
             if diagnostic.severity in ("error", "pedwarn"):
                 raise ValueError(self._message(diagnostic.file, diagnostic.line, diagnostic.col, "error",
                                                diagnostic.message))

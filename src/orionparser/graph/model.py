@@ -10,7 +10,7 @@ import re
 
 # Version of the graph's shape (node kinds, attributes, edges).  Raise it whenever the builder
 # changes what it produces: cached graphs of another version are rebuilt (graph/cache.py).
-GRAPH_SCHEMA_VERSION = 6
+GRAPH_SCHEMA_VERSION = 7
 
 # -- node kinds (§5) ------------------------------------------------------------
 FILE = "File"
@@ -32,8 +32,13 @@ INIT = "Init"
 UNRESOLVED = "Unresolved"
 ENTRY = "Entry"
 EXIT = "Exit"
+ERROR = "Error"       # a range the tolerant mode could not analyze (spec §13); a pass-through node in the cfg
 NODE_KINDS = (FILE, FUNC, VAR, TYPE, MACRO, BLOCK, SEL, LOOP, JUMP, LABEL, OPE, CALL, USE, NUM, STR, INIT,
-              UNRESOLVED, ENTRY, EXIT)
+              UNRESOLVED, ENTRY, EXIT, ERROR)
+
+# Error.stage / Error.granularity (spec §13)
+ERROR_STAGES = ("preprocess", "lex", "parse")
+ERROR_GRANULARITIES = ("statement", "block", "body", "declaration", "token")
 
 # Attributes every node carries (§5).
 COMMON_ATTRS = ("kind", "file", "line", "col", "end_line", "text", "variants", "from_macro", "in_system_header",

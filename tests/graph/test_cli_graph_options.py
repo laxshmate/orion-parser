@@ -58,7 +58,7 @@ def test_baseline_file(tmp_path):
     assert any("clear_flag(1)" in label for label in added)
     broken = tmp_path / "old.c"
     broken.write_text("int f( {\n", encoding="utf-8")
-    failed = graph(new, "--kind", "flowchart", "--symbol", "adc_poll", "--baseline-file", broken)
+    failed = graph(new, "--kind", "flowchart", "--symbol", "adc_poll", "--baseline-file", broken, "--strict")
     assert failed.returncode == 1 and "[FAIL]" in failed.stderr
 
 
