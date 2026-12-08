@@ -9,6 +9,13 @@
 // for acorn they are normalised to the same shape.
 'use strict';
 const fs = require('node:fs');
+const {Worker, isMainThread} = require('node:worker_threads');
+if (isMainThread) {
+  const worker = new Worker(__filename, {argv: process.argv.slice(2), resourceLimits: {stackSizeMb: 900, maxOldGenerationSizeMb: 6144}});
+  worker.on('error', e => { console.error(e); process.exit(1); });
+  worker.on('exit', code => process.exit(code));
+  return;
+}
 const path = require('node:path');
 const mode = process.argv[2];
 const cases = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));

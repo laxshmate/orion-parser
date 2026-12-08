@@ -39,7 +39,8 @@ class SourceSyntaxError(ValueError):
 class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRules, ArrowRules, ClassRules, TemplateRules, ModuleRules):
     identifier_char = staticmethod(identifier_char)
     track_spans = True
-    widen_left = False   # modifiers and decorators written before a pass-through declaration extend its range (TypeScript)
+    # symbols that, written before a pass-through declaration, belong to it (modifiers and decorators of TypeScript)
+    widen_left = frozenset()
     check_duplicate_proto = True
     allow_html_comments = True
     allow_legacy_numeric_literals_and_escapes = True
@@ -1237,7 +1238,7 @@ def comment_value(text):
     return text[2:]
 
 
-def span_action(action, size, closes_statement=False, widen_left=False):
+def span_action(action, size, closes_statement=False, widen_left=frozenset()):
     """Record the source span [start, end) (code points) of every production's result.
 
     A node dict gets `range` unless it already has one (pass-through and parenthesised nodes keep theirs).
@@ -1272,8 +1273,7 @@ def span_action(action, size, closes_statement=False, widen_left=False):
                             if closes_statement and span[1] < end:
                                 # the terminating semicolon belongs to the statement
                                 span[1] = end
-                            if (widen_left and index > 1 and start < span[0] and getattr(slice_[1], "value", None) != "("
-                                    and slice_[1].type != "cover_parens"):
+                            if index > 1 and start < span[0] and slice_[1].type in widen_left:
                                 # modifiers and decorators written before a pass-through declaration belong to it
                                 span[0] = start
                             break
@@ -1369,7 +1369,8 @@ class JavaScriptPipeline(BasePipeline):
         if self.ast_shape == "internal":
             return tree
         comments = [{"type": "Block" if text.startswith("/*") else "Line", "value": comment_value(text),
-                     "range": [start, start + len(text)]} for start, text in sorted(self.last_comments.items())]
+                     "range": [start, start + len(text)]} for start, text in sorted(self.last_comments.items())
+                    if not (text.startswith("#!") and self.shaper_class.shebang_is_trivia)]
         return finish_tree(tree, source, self.shaper_class(source), collected, comments)
 
     def _parse(self, source, collected):

@@ -43,6 +43,7 @@ def bigint_value(raw):
 class Shaper:
     handlers = {}
     # per node type, from the reference parser's trees (see tools/conformance/gen_estree_defaults.py)
+    shebang_is_trivia = False   # typescript-estree reports no comment for a `#!` line
     always = ALWAYS      # attributes always present (null kept)
     defaults = DEFAULTS  # attribute -> value when the grammar has none
     keys = KEYS          # every attribute the reference ever writes; others are dropped

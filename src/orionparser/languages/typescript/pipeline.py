@@ -188,7 +188,10 @@ _IDENTIFIER_EXCLUDED_SCOPES = {
 
 
 class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, JSDocTypeRules, TypeRules, Grammar):
-    widen_left = True
+    widen_left = frozenset({"CLASS_MODIFIER", "CLASS_STATIC", "DECL_MODIFIER", "DECLARE", "ABSTRACT", "TYPE_MEMBER_MODIFIER",
+                            "declaration_decorator", "element_decorator", "expression_decorator", "COVER_MODIFIER",
+                            "cover_modifiers", "TYPE_OR", "TYPE_AND", "type_member_modifiers", "PARAM_MODIFIER",
+                            "parameter_decorator"})
     require_simple_strict_parameters = False
     diagnose_strict_parameters = False
     check_duplicate_proto = False

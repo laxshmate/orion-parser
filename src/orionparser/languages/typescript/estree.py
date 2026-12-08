@@ -5,6 +5,8 @@ the reference always writes (estree_table.py), turns modifier lists into the fla
 reference, completes ranges the grammar cannot know (leading modifiers, type annotations, method values)
 and nests nodes as the reference does.  A handler works on one node before its children are visited.
 """
+from bisect import bisect_right
+
 from ..javascript.estree_shape import Shaper as JavaScriptShaper, method_value
 from .estree_table import ALWAYS, DEFAULTS, KEYS
 
@@ -22,11 +24,15 @@ _KEYWORDS = frozenset(
     "break case catch class const continue debugger default delete do else enum export extends finally for function if import "
     "in instanceof new return super switch this throw try typeof var void while with implements interface let package private "
     "protected public static yield".split())
-_MODIFIER_WORDS = ("public", "private", "protected", "readonly", "override")
+_MODIFIER_WORDS = ("public", "private", "protected", "readonly", "override", "static", "declare", "abstract", "async", "export",
+                   "accessor")
+_TYPE_RENAMES = {"JSDocNullableType": "TSJSDocNullableType", "JSDocNonNullableType": "TSJSDocNonNullableType",
+                 "JSDocAllType": "TSJSDocAllType", "JSDocUnknownType": "TSJSDocUnknownType"}
 
 
 class Shaper(JavaScriptShaper):
     handlers = dict(JavaScriptShaper.handlers)
+    shebang_is_trivia = True
     always = ALWAYS
     keys = KEYS
     defaults = {kind: {**DEFAULTS.get(kind, {}), **_EXTRA_DEFAULTS.get(kind, {})} for kind in set(DEFAULTS) | set(_EXTRA_DEFAULTS)}
@@ -37,6 +43,8 @@ class Shaper(JavaScriptShaper):
         self.jsx_string_starts = set()
         self.meta_starts = set()
         self.namespaced_starts = set()
+        self.member_name_starts = set()
+        self.jsx_spans = []
 
     def note(self, node):
         kind = node["type"]
@@ -45,6 +53,13 @@ class Shaper(JavaScriptShaper):
             return
         if kind in ("Identifier", "JSXIdentifier", "PrivateIdentifier"):
             self.identifier_starts[span[0]] = kind
+        elif kind == "MemberExpression" and not node.get("computed"):
+            # typescript-estree: names of a property access inside JSX are JSXIdentifier tokens
+            for part in (node["object"], node["property"]):
+                if part.get("type") == "Identifier" and "range" in part:
+                    self.member_name_starts.add(part["range"][0])
+        elif kind in ("JSXElement", "JSXFragment"):
+            self.jsx_spans.append(tuple(span))
         elif kind == "JSXNamespacedName":
             self.namespaced_starts.add(node["namespace"]["range"][0])
             self.namespaced_starts.add(node["name"]["range"][0])
@@ -60,6 +75,13 @@ class Shaper(JavaScriptShaper):
         source = self.source
         tokens = []
         identifiers = self.identifier_starts
+        covered = []
+        for start, end in sorted(self.jsx_spans):
+            if covered and start <= covered[-1][1]:
+                covered[-1][1] = max(covered[-1][1], end)
+            else:
+                covered.append([start, end])
+        cover_starts = [c[0] for c in covered]
         for item in collected:
             start, end = item["offset"], item["end"]
             if end <= start:
@@ -89,6 +111,10 @@ class Shaper(JavaScriptShaper):
                 identifier = identifiers.get(start)
                 if identifier is not None and start not in self.meta_starts:
                     label = "Identifier" if start in self.namespaced_starts else identifier
+                    if label == "Identifier" and start in self.member_name_starts and covered:
+                        at = bisect_right(cover_starts, start) - 1
+                        if at >= 0 and start < covered[at][1]:
+                            label = "JSXIdentifier"
                 elif text == "null":
                     label = "Null"
                 elif text in ("true", "false"):
@@ -185,6 +211,11 @@ def method_signature(self, node):
 @handler("ExportNamedDeclaration", "ExportDefaultDeclaration", "ExportAllDeclaration")
 def export_node(self, node):
     declaration = node.get("declaration")
+    if declaration is not None and declaration.get("type") in ("ImportDeclaration", "TSImportEqualsDeclaration") and (
+            node["type"] == "ExportNamedDeclaration"):
+        # `export import x from "m"` (invalid): the reference keeps the import alone, from the `export` keyword
+        declaration["range"] = list(node["range"])
+        return self.fix(declaration)
     if declaration is not None:
         if node["type"] == "ExportNamedDeclaration" and (
                 declaration.get("type") in ("TSInterfaceDeclaration", "TSTypeAliasDeclaration") or declaration.get("declare")):
@@ -335,7 +366,21 @@ def parameter_property(self, param):
         for word in _MODIFIER_WORDS:
             after = self.source[position + len(word):position + len(word) + 1]
             if self.source.startswith(word, position) and not (after.isalnum() or after in "_$"):
-                position = self.skip_trivia(position + len(word))
-                changed = True
+                following = self.skip_trivia(position + len(word))
+                if self.source[following:following + 1] not in (":", ",", ")", "=", "?", ";", ""):
+                    position = following
+                    changed = True
     param["range"][0] = position
     return wrapper
+
+
+@handler("BigIntLiteral")
+def bigint_literal(self, node):
+    from ..javascript.estree_shape import bigint_literal as shared
+    shared(self, node)
+    node["bigint"] = str(node["value"])
+
+
+@handler(*_TYPE_RENAMES)
+def jsdoc_type(self, node):
+    node["type"] = _TYPE_RENAMES[node["type"]]

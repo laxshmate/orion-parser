@@ -77,7 +77,13 @@ def run_oracle(mode, cases_path, start, end, goal):
         command.append(goal)
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=HERE, bufsize=1 << 20)
     for line in process.stdout:
-        yield json.loads(line)
+        try:
+            yield json.loads(line)
+        except RecursionError:
+            # trees nested deeper than the C scanner allows (very long operator chains)
+            sys.path.insert(0, str(HERE.parents[1] / "src"))
+            from orionparser.graph.py_deep import loads_deep
+            yield loads_deep(line.decode("utf-8"))
     process.wait()
     if process.returncode:
         raise SystemExit("oracle failed: " + process.stderr.read().decode("utf-8", "replace")[:2000])
@@ -157,7 +163,7 @@ def summarize(label, rows, total):
         for item in r.get("items", ()):
             key = (item["kind"], item["type"], item["key"])
             categories[key] += 1
-            examples.setdefault(key, (r["name"], item))
+            examples.setdefault(key, (f'{r["name"]}#{r["i"]}', item))
     print(f"\n== {label} ==")
     for key, count in categories.most_common(SHOW):
         name, item = examples[key]
@@ -168,7 +174,7 @@ def summarize(label, rows, total):
         if r["status"] in ("orion-exception", "oracle-error"):
             key = (r["status"], (r.get("error") or "")[:90])
             errors[key] += 1
-            error_examples.setdefault(key, r["name"])
+            error_examples.setdefault(key, f'{r["name"]}#{r["i"]}')
     for key, count in errors.most_common(15):
         print(f"{count:6d} {key} e.g. {error_examples[key]}")
     print(f"status: {dict(status)}")
@@ -180,6 +186,23 @@ def summarize(label, rows, total):
 
 
 def main(mode):
+    """Run in a thread with a large stack: deep trees (long operator chains) recurse in json and in Orion."""
+    import threading
+    result = []
+    for megabytes in (512, 256, 128, 64):
+        try:
+            threading.stack_size(megabytes * 1024 * 1024)
+            break
+        except ValueError:
+            continue
+    sys.setrecursionlimit(1_000_000)
+    worker = threading.Thread(target=lambda: result.append(_main(mode)))
+    worker.start()
+    worker.join()
+    raise SystemExit(result[0] if result else 1)
+
+
+def _main(mode):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("cases")
     parser.add_argument("--state", required=True)
@@ -192,7 +215,6 @@ def main(mode):
     parser.add_argument("--keep-worktrees", action="store_true", help="do not drop cases under .claude/worktrees")
     parser.add_argument("--label")
     args = parser.parse_args()
-    sys.setrecursionlimit(20000)
     cases_path = Path(args.cases).resolve()
     cases = json.loads(cases_path.read_text(encoding="utf-8"))
     selected = [i for i, c in enumerate(cases) if args.keep_worktrees or ".claude" + os.sep + "worktrees" not in c.get("path", "")
@@ -225,4 +247,4 @@ def main(mode):
         print(f"  {min(start + args.chunk, len(todo))}/{len(todo)}", flush=True)
     rows = [done[i] for i in selected]
     ok = summarize(args.label or cases_path.stem, rows, len(selected))
-    raise SystemExit(0 if ok else 1)
+    return 0 if ok else 1

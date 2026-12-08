@@ -204,8 +204,8 @@ class TypeRules:
 
     def p_negative_type_literal(self, p):
         "ts_atom : MINUS numeric_literal"
-        p[0] = {"type": "TSLiteralType", "literal": {"type": "UnaryExpression", "operator": "-",
-                                                     "prefix": True, "argument": p[2]}}
+        p[0] = {"type": "TSLiteralType", "literal": {"type": "UnaryExpression", "operator": "-", "prefix": True, "argument": p[2],
+                                                     "range": self.span_of(p, 1, 2)}}
 
     def p_type_template(self, p):
         """ts_atom : TEMPLATE
