@@ -1005,8 +1005,8 @@ python tools/conformance/js_ast_cases.py test262 TEST262.tgz CASES.json    # Tes
 
 | corpus | files compared | nodes | tokens | files with a difference |
 |---|---|---|---|---|
-| TypeScript tests/cases/conformance | 6,357 | 536,739 | 659,137 | 21 |
-| TypeScript tests/cases/compiler | 7,690 | 726,659 | 883,762 | 17 |
+| TypeScript tests/cases/conformance | 6,357 | 536,758 | 659,137 | 0 |
+| TypeScript tests/cases/compiler | 7,690 | 726,688 | 883,762 | 0 |
 | node_modules and workspace `.d.ts` | 2,996 | 867,832 | 967,353 | 0 |
 | TypeScript lib `*.d.ts` and compiler API | 101 | 228,786 | 257,336 | 0 |
 | TypeScript src/compiler | 77 | 836,242 | 1,055,374 | 0 |
@@ -1016,7 +1016,7 @@ python tools/conformance/js_ast_cases.py test262 TEST262.tgz CASES.json    # Tes
 | acorn distribution | 3 | 64,352 | 82,923 | 0 |
 | node_modules .js/.mjs/.cjs sample | 2,995 | 3,997,234 | 5,256,806 | 0 |
 
-The 38 TypeScript files with a difference are all erroneous programs that tsc parses with recovery: a rest parameter with an initializer or an optional marker, modifiers or decorators in positions the grammar does not allow (`export export`, `async static {}`, `public T` as a type parameter), optional chains used as a template tag, , `import(T)` with a non-literal argument, `throw` followed by a line break, a constructor named by a decorator. conformance: classStaticBlock20, decoratorOnClassConstructor1, destructuringParameterDeclaration4, restElementWithInitializer1, file3, objectLiteralErrors, taggedTemplateChain, app.tsx, override5, override7, parserConstructorDeclaration2, parserInterfaceDeclaration6, parserParameterList10, parser509668, parser618973, parserForStatement4, usage, chainer (2), importTypeNonString, varianceAnnotations, and jsdocDisallowedInTypescript, where typescript-estree itself fails (`Cannot set properties of null`). compiler: accessorBodyInTypeContext, declarationEmitInterfaceWithNonEntityNameExpressionHeritage, exportAlreadySeen, exportAssignmentWithDeclareAndExportModifiers, fatarrowfunctionsOptionalArgsErrors1, functionsWithModifiersInBlocks1, jsxComponentTypeErrors, objectBindingPattern_restElementWithPropertyName, privacyImportParseErrors, restParamAsOptional, restParamModifier2, restParameterWithBindingPattern3, shorthandPropertyAssignmentsInDestructuring (2), sourceMapValidationDecorators, throwWithoutNewLine2, varArgConstructorMemberParameter.
+Every file for which typescript-estree produces a tree now matches, including the erroneous programs that tsc parses with recovery: a rest parameter with an initializer, an optional marker or modifiers (`...x = 1`, `[...x = a]`, `public ...rest`, `{ ...a: b }`), `export export` / `declare export` and the other modifier orders (the declaration starts at the token after the first `export`), `async static {}` and `public T` as a type parameter, `a?.`t`` and other chains without an optional access, `{ a = 1 }` and `for (a = 1 in b)` as assignment patterns, accessor bodies in type members, `throw` followed by a line break (an empty identifier and its token), a decorated constructor, `<this />` in JSX, parenthesised heritage entries. `jsdocDisallowedInTypescript.ts` is the one file typescript-estree itself cannot convert (`Cannot set properties of null`, because a JSDoc function type's parameter has no name); `python tools/conformance/check_tsc_nodes.py FILE.ts` compares it with tsc's own tree (identifiers, literals, declarations: kind, start, end) and reports no difference.
 
 The Node.js 24.20.0 requirement of `check_js_acorn.py` and `check_js_exponentiation.py` is unchanged: running them needs that binary, which `npm ci` installs under `tools/conformance/node_modules/node/bin`.
 
