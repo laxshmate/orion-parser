@@ -562,7 +562,7 @@ def import_keyword(self, node):
 
 @handler("Property")
 def object_property(self, node):
-    node["optional"] = False
+    node["optional"] = bool(node.get("optional") and node.get("method"))   # `{ m?() {} }` only
     value = node.get("value")
     if value is not None and value.get("type") == "TSDeclareFunction":
         value["type"] = "TSEmptyBodyFunctionExpression"      # `{ get foo() }`

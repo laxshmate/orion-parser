@@ -1246,20 +1246,25 @@ def span_action(action, size, closes_statement=False, widen_left=frozenset()):
     A node dict gets `range` unless it already has one (pass-through and parenthesised nodes keep theirs).
     Tokens contribute (lexpos, span_end); empty productions contribute nothing.
     """
+    if size == 0:
+        return action
+
     def run(p):
         action(p)
         slice_ = p.slice
-        start = end = None
-        for index in range(1, size + 1):
-            item = slice_[index]
-            item_end = getattr(item, "span_end", None)
-            if item_end is None:
-                continue
-            if start is None:
-                start = getattr(item, "span_start", None)
+        # the span runs from the first to the last right-hand symbol that has one (empty productions have none)
+        start = getattr(slice_[1], "span_start", None)
+        end = getattr(slice_[size], "span_end", None)
+        if start is None or end is None:
+            start = end = None
+            for index in range(1, size + 1):
+                item = slice_[index]
+                item_end = getattr(item, "span_end", None)
+                if item_end is None:
+                    continue
                 if start is None:
-                    start = item.lexpos
-            end = item_end
+                    start = item.span_start
+                end = item_end
         if start is not None:
             head = slice_[0]
             head.span_start, head.span_end = start, end
