@@ -164,7 +164,8 @@ class JSDocTypeRules:
     def p_doc_parameter(self, p):
         """doc_parameter : doc_parameter_type
                          | DOC_RECEIVER COLON doc_parameter_type"""
-        name = {"type": "Identifier", "name": p[1]} if len(p) == 4 else None
+        name = ({"type": "Identifier", "name": p[1], "range": [p.lexpos(1), p.lexpos(1) + len(p[1])]}
+                if len(p) == 4 else None)
         p[0] = {"type": "JSDocParameter", "name": name, "typeAnnotation": p[len(p)-1]}
 
     def p_doc_namepath(self, p):

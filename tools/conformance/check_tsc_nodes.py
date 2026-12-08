@@ -24,7 +24,8 @@ def main(path):
     pipeline.ast_shape = "estree"
     tree = pipeline.parse(source)
     found = set()
-    stack = [tree]
+    # the token and comment lists are not tree nodes (a contextual keyword such as `number` is an Identifier *token*)
+    stack = [{key: value for key, value in tree.items() if key not in ("tokens", "comments")}]
     while stack:
         node = stack.pop()
         if isinstance(node, dict):
