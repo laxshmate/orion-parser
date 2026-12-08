@@ -15,7 +15,7 @@ from orionparser.registry import get_pipeline
 def test_alias_cli(tmp_path, suffix, kind, declaration):
     path = tmp_path / ("model" + suffix)
     path.write_text("export type Choice<T extends Root = Leaf> = Box<Inner<T>>[] | T & null;", encoding="utf-8", newline="\n")
-    command = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    command = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     root = json.loads(subprocess.check_output(command))
     assert root["sourceType"] == "module" and root["scriptKind"] == kind and root["declarationFile"] == declaration
     alias = root["body"][0]["declaration"]
@@ -56,7 +56,7 @@ def test_jsx_text_and_expressions(tmp_path):
       return <><UI.Label enabled title="a&amp;b" {...props}>Hi {name}</UI.Label>
         {ok && <ns:badge>{...children}</ns:badge>}</>
     }""", encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     func = ast["body"][0]["declaration"]
     assert func["params"][0]["typeAnnotation"]["typeAnnotation"] == {"type": "TSStringKeyword"}
     fragment = func["body"]["body"][0]["argument"]
@@ -829,7 +829,7 @@ def test_import_argument_types_cli(tmp_path):
         type Shapes = import({ path: string } | [number]).Value;
         const load = import(target.path);
     """, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     nested, shapes, load = ast["body"]
     query = nested["typeAnnotation"]
     assert query["type"] == "TSTypeQuery"
@@ -867,7 +867,7 @@ def test_index_signature_parameters_cli(tmp_path):
         }
         declare class Table { static [k: string,]; }
     """, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     interface, table = ast["body"]
     readonly, many, empty, *computed = interface["body"]["body"]
     assert readonly["readonly"] and readonly["typeAnnotation"] is None
@@ -918,7 +918,7 @@ def test_type_member_modifier_order_cli(tmp_path):
         }
         type Extras = { export default class: I; const enum: string; in input: I; out result: I };
     """, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     index, prop, getter, setter, new_method, public, readonly, line_end, accessor, counter = ast["body"][0]["body"]["body"]
     assert index["type"] == "TSIndexSignature" and index["modifiers"] == ["public", "readonly"]
     assert index["readonly"] and index["accessibility"] == "public"
@@ -953,7 +953,7 @@ def test_arrow_parameter_lists_cli(tmp_path):
         const trailing = (...values,) => 0;
         function f(...values = [], a?: T = 1) {}
     """, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     arrow, generic, trailing = [stmt["declarations"][0]["init"] for stmt in tree["body"][:3]]
     init, rest, duplicate = arrow["params"]
     assert arrow["async"] and arrow["expression"] and init["type"] == "AssignmentPattern"
@@ -1015,7 +1015,7 @@ def test_function_type_parameter_modifiers_cli(tmp_path):
         type TupleParameter = (readonly [A]) => Result;
         type Named = (readonly: T) => T;
     """, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     decl, pattern, grouped, fn, named = tree["body"]
     returned = decl["returnType"]["typeAnnotation"]
     assert returned["type"] == "TSFunctionType" and returned["returnType"]["typeName"]["name"] == "Result"
@@ -1070,7 +1070,7 @@ def test_marked_object_literal_cli(tmp_path):
         ({x?} = o);
         const arrow = (p = {x?}) => p;
     """, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     literal, assignment, arrow = tree["body"]
     x, value, computed, fallback, items, run = literal["declarations"][0]["init"]["properties"]
     assert x["optional"] and x["shorthand"] and x["key"]["name"] == x["value"]["name"] == "x"
@@ -1105,7 +1105,7 @@ def test_private_names_cli(tmp_path):
         type Private<T extends #name> = typeof #name.Inner;
     """, encoding="utf-8", newline="\n")
     shape, cls, obj, delete, loop, alias = json.loads(subprocess.check_output(
-        [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     prop, method, getter = shape["body"]["body"]
     assert prop["readonly"] and prop["key"] == {"type": "PrivateIdentifier", "name": "x"}
     assert method["type"] == "TSMethodSignature" and method["key"]["name"] == "new"
@@ -1163,7 +1163,7 @@ def test_async_modified_class_methods_cli(tmp_path):
             async get() {}
         }
     """, encoding="utf-8", newline="\n")
-    cls, = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+    cls, = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     gen, getter, setter, signature, named_static, named_get = cls["body"]["body"]
     assert gen["modifiers"] == ["async", "static"] and gen["static"] and gen["value"]["generator"]
     assert gen["value"]["async"] and gen["key"] == {"type": "PrivateIdentifier", "name": "values"}
@@ -1193,7 +1193,7 @@ def test_jump_structure_cli(tmp_path):
         continue /* newline
         */ next;
     """, encoding="utf-8", newline="\n")
-    nodes = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+    nodes = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     outer, interface, const, brk, next1, cont, next2 = nodes
     assert outer["label"]["name"] == outer["body"]["label"]["name"] == "outer"
     fn, switch = outer["body"]["body"]["body"]["body"]
@@ -1235,7 +1235,7 @@ def test_declaration_list_cli(tmp_path):
         label: export const title: string;
         function f() { import x from "pkg"; }
     """, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     var, const, obj, empty, named, multi, loop, cond, exported, fn = tree["body"]
     assert tree["sourceType"] == "script"
     assert var["body"] == {"type": "VariableDeclaration", "kind": "var", "declarations": []}
@@ -1312,7 +1312,7 @@ def test_colliding_declarations_cli(tmp_path):
         try {} catch ({a, a}) { let a; }
         class C { constructor() {} constructor() {} }
     """, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     imp, decl, refs, first, second, block, fn, caught, cls = root["body"]
     assert root["sourceType"] == "module"
     assert [(s["imported"]["name"], s["local"]["name"]) for s in imp["specifiers"]] == [("X", "local"), ("Y", "local")]
@@ -1354,7 +1354,7 @@ def test_contextual_import_bindings_cli(tmp_path):
         import type { await as private } from 'types';
         function read({public: value}, [protected]) { return value }
     """, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     default, namespace, named, typed, function = root["body"]
     assert root["sourceType"] == "module"
     assert default["specifiers"][0]["local"]["name"] == "await"
@@ -1408,7 +1408,7 @@ def test_parenthesized_async_arrows_cli(tmp_path):
         const newline = async (public x: T)
           => x;
     """, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     fn, left, right, newline = [n["declarations"][0]["init"] for n in root["body"]]
     assert fn["type"] == "ArrowFunctionExpression" and fn["async"] and fn["params"][0]["name"] == "await"
     nested = fn["params"][1]["right"]
@@ -1444,7 +1444,7 @@ def test_update_and_assignment_operands_cli(tmp_path):
         a
         ++b;
     """, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     prefix, postfix, group, compound, meta, array = [s["expression"] for s in root["body"][:6]]
     assert prefix["prefix"] and prefix["operator"] == "--" and prefix["argument"]["raw"] == "1"
     assert not postfix["prefix"] and postfix["operator"] == "++"
@@ -1478,7 +1478,7 @@ def test_malformed_target_syntax(tmp_path, source):
 def test_optional_template_chain_cli(tmp_path):
     path = tmp_path / "tags.ts"
     path.write_text("obj?.<T>`a${n}z`.next; obj?.tag<T>`ok`; (obj?.tag)<T>`ok`;", encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     chain, inherited, grouped = [s["expression"] for s in root["body"]]
     assert chain["type"] == "ChainExpression" and chain["expression"]["property"]["name"] == "next"
     tag = chain["expression"]["object"]
@@ -1516,7 +1516,7 @@ def test_generic_accessor_cli(tmp_path):
         declare class D { get item<T>(): T; }
     """, encoding="utf-8", newline="\n")
     interface, cls, const, declared = json.loads(subprocess.check_output([
-        sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     get_sig, set_sig = interface["body"]["body"]
     assert get_sig["kind"] == "get" and get_sig["typeParameters"]["params"][0]["name"]["name"] == "T"
     assert [p["name"] for p in get_sig["params"]] == ["this", "key"]
@@ -1585,7 +1585,7 @@ def test_regexp_modifier_and_diagnostic_cli(tmp_path):
         const flags = /x/uu;
         const quotient = n / 2;
     """, encoding="utf-8", newline="\n")
-    body = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+    body = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     nested, names, broken, flags, quotient = [stmt["declarations"][0]["init"] for stmt in body]
     quantified, = nested["alternatives"][0]
     outer = quantified["atom"]
@@ -1654,7 +1654,7 @@ def test_explicit_empty_generic_lists_cli(tmp_path):
         interface I extends ns.Base<>, object<> {}
     """, encoding="utf-8", newline="\n")
     cls, alias, fn, bindings, view, fragment, interface = json.loads(subprocess.check_output([
-        sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     empty_args = {"type": "TSTypeParameterInstantiation", "params": []}
     assert cls["typeParameters"] == alias["typeParameters"] == {"type": "TSTypeParameterDeclaration", "params": []}
     assert cls["superTypeArguments"] == empty_args
@@ -1674,7 +1674,7 @@ def test_generic_list_diagnostic_spans_cli(tmp_path):
     path = tmp_path / "lists.tsx"
     source = "function f< /*𐐀*/ >(){} f<A,>(x); const view=<C<>/>; import<>(x);"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     function, call, declaration, imported = root["body"]
     opening = declaration["declarations"][0]["init"]["openingElement"]
     assert function["typeParameters"]["params"] == [] and opening["typeArguments"]["params"] == []
@@ -1689,7 +1689,7 @@ def test_call_argument_commas_cli(tmp_path):
     path.write_text("@d?.<T>(x,) class C extends B { constructor(){ super(x,); } } "
                     "f<T,>(x); f<T>(x,); f(x,)(y); f?.(x)(...ys,);", encoding="utf-8", newline="\n")
     cls, plain, generic, nested, optional = json.loads(subprocess.check_output([
-        sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     decorator = cls["decorators"][0]["expression"]["expression"]
     assert decorator["optional"] and decorator["trailingComma"]
     super_call = cls["body"]["body"][0]["value"]["body"]["body"][0]["expression"]
@@ -1742,7 +1742,7 @@ def test_ordered_heritage_clauses_cli(tmp_path):
         const Anonymous = class implements A {};
     """, encoding="utf-8", newline="\n")
     cls, interface, normal, complex_, empty_base, named, anonymous = json.loads(subprocess.check_output([
-        sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     clauses = cls["heritageClauses"]
     assert [c["kind"] for c in clauses] == ["implements", "extends", "extends"]
     assert [len(c["types"]) for c in clauses] == [2, 1, 2] and clauses[-1]["trailingComma"]
@@ -1773,7 +1773,7 @@ def test_declaration_prefixes_cli(tmp_path):
         public
         var x;
     """, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     interface, module, fn, sig, exp, cls, assignment, name, var = root["body"]
     assert root["sourceType"] == "module" and interface["modifiers"] == ["public", "readonly"]
     assert module["modifiers"] == ["static"] and module["id"]["name"] == "M"
@@ -1837,7 +1837,7 @@ def test_jsdoc_types_in_source_cli(tmp_path):
         const value: *=2;
     """, encoding="utf-8", newline="\n")
     nullable, elements, pick, tup, path_type, var = json.loads(subprocess.check_output([
-        sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     prefix = nullable["typeAnnotation"]
     assert prefix["type"] == "JSDocNullableType" and not prefix["postfix"]
     assert prefix["typeAnnotation"]["type"] == "TSUnionType"
@@ -1915,7 +1915,7 @@ function f() {
 delete after;'''
     path.write_text(source, encoding="utf-8", newline="\n")
     outer, fn, after = json.loads(subprocess.check_output([
-        sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"]
+        sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     assert "diagnostics" not in outer["expression"] and "diagnostics" not in after["expression"]
     stmt = fn["body"]["body"][1]
     assert stmt["type"] == "WithStatement" and stmt["object"]["name"] == "receiver"
@@ -1945,7 +1945,7 @@ def test_property_signature_initializers_cli(tmp_path):
     type A = { name
         = 42, plain: number };
     """, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     iface, alias = root["body"]
     prop, get, computed = iface["body"]["body"]
     assert prop["type"] == "TSPropertySignature" and prop["optional"] and prop["readonly"]
@@ -1977,7 +1977,7 @@ def test_type_accessor_implementation_cli(tmp_path, declaration):
         set value(v:T) { this.field = v; } next:T;
         get last():T;
     }""", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     owner, = tree["body"]
     members = owner["body"]["body"] if declaration.startswith("interface") else owner["typeAnnotation"]["members"]
     getter, setter, prop, signature = members
@@ -1999,7 +1999,7 @@ def test_object_signature_without_body_cli(tmp_path):
         set size(v:number);,
         concrete(){return 1}, last?()
     }""", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     stream, getter, setter, concrete, last = tree["body"][0]["declarations"][0]["init"]["properties"]
     fn = stream["value"]
     assert stream["method"] and fn["type"] == "TSDeclareFunction" and fn["body"] is None
@@ -2020,7 +2020,7 @@ def test_export_modified_imports_cli(tmp_path):
         export import type * as types from "declarations";
         export import defer * as lazy from "deferred";
         export import alias = require("legacy");""", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     assert tree["sourceType"] == "module"
     assert all(stmt["type"] == "ExportNamedDeclaration" for stmt in tree["body"])
     mixed, side, typed, deferred, alias = [stmt["declaration"] for stmt in tree["body"]]
@@ -2043,7 +2043,7 @@ def test_module_clause_and_source_expressions_cli(tmp_path):
         export * from ("root" + suffix);
         export type {K} from namespaceName;
         import defer from "ordinary";""", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     default, deferred, typed, alias, star, named, ordinary = tree["body"]
     assert default["phase"] == "defer" and default["specifiers"][0]["local"]["name"] == "from"
     spec, = deferred["specifiers"]
@@ -2062,7 +2062,7 @@ def test_generator_overload_cli(tmp_path):
         function* f(value){yield value}
         declare class C {static async *[key]?<T>(v:T): AsyncIterator<T>; *constructor(): Iterator<number>;}
         export default function*<T>(v:T):Iterator<T>;""", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     decl, impl, cls, wrapper = tree["body"]
     assert decl["type"] == "TSDeclareFunction" and decl["generator"] and decl["body"] is None
     assert decl["id"]["name"] == impl["id"]["name"] == "f"
@@ -2082,7 +2082,7 @@ def test_generator_overload_cli(tmp_path):
 def test_class_field_definite_marker_cli(tmp_path):
     path = tmp_path / "fields.ts"
     path.write_text("class C {a!; static #b!:T=make(); [key]! = 1 + 2; other!:T; opt?:T;}", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     a, b, computed, typed, optional = tree["body"][0]["body"]["body"]
     assert all(p["type"] == "PropertyDefinition" and p["definite"] and not p["optional"] for p in [a, b, computed, typed])
     assert a["value"] is None and a["typeAnnotation"] is None
@@ -2129,7 +2129,7 @@ def test_class_const_modifier_cli(tmp_path):
         const
         enum;
     }""", encoding="utf-8", newline="\n")
-    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     field, private, method, block, named, separated, following = program["body"][0]["body"]["body"]
     assert field["modifiers"] == ["const", "static"] and field["value"]["raw"] == "4"
     assert private["key"]["type"] == "PrivateIdentifier" and private["modifiers"] == ["const"]
@@ -2151,7 +2151,7 @@ def test_async_class_member_modifiers_cli(tmp_path):
         async override [key]!:T = make();
         static async #name?:string;
     }""", encoding="utf-8", newline="\n")
-    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     block, method, stream, load, field, private = program["body"][0]["body"]["body"]
     assert block["type"] == "StaticBlock" and block["modifiers"] == ["async"]
     assert block["body"][0]["expression"]["callee"]["name"] == "register"
@@ -2170,7 +2170,7 @@ def test_rest_binding_contexts_cli(tmp_path):
     path = tmp_path / "rest.ts"
     pattern = "{...[key()]:[first,, ...tail=seed,]=values, ...others, after,}"
     path.write_text(f"const {pattern}=src; function f({pattern}){{}} const g=(arg,{pattern})=>after;", encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     decl, function, arrow_decl = ast["body"]
     binding = decl["declarations"][0]["id"]
     assert binding == function["params"][0] == arrow_decl["declarations"][0]["init"]["params"][1]
@@ -2205,7 +2205,7 @@ def test_iteration_expression_targets_cli(tmp_path):
         for (a = 1 in b, c) {}
         for await (async of source) {}
         for (a, flag ? key in obj : other of (x,y)) {}""", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     update, assign, awaited, sequence = tree["body"]
     assert update["type"] == "ForOfStatement" and update["left"]["type"] == "UpdateExpression"
     assert not update["left"]["prefix"] and update["left"]["argument"]["name"] == "v"
@@ -2226,7 +2226,7 @@ def test_iteration_expression_targets_cli(tmp_path):
 def test_mixed_nullish_and_computed_comma_cli(tmp_path):
     path = tmp_path / "operators.ts"
     path.write_text("const o={ [first(), second]: a ?? b || c && d }; class C{ [x(),y](){return a || b ?? c;} }", encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     decl, cls = ast["body"]
     prop = decl["declarations"][0]["init"]["properties"][0]
     assert prop["computed"] and prop["key"]["type"] == "SequenceExpression"
@@ -2247,7 +2247,7 @@ def test_mixed_nullish_and_computed_comma_cli(tmp_path):
 def test_modifier_order_on_type_parameters_cli(tmp_path):
     path = tmp_path / "parameters.ts"
     path.write_text("type A<public readonly T, out in out U extends Base=Child, const V> = T; class C{in a=0; out b=1}", encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     alias, cls = ast["body"]
     first, second, third = alias["typeParameters"]["params"]
     assert first["modifiers"] == ["public", "readonly"] and first["name"]["name"] == "T"
@@ -2261,7 +2261,7 @@ def test_throw_line_break_and_super_constructor_cli(tmp_path):
     path = tmp_path / "throw.ts"
     src = '"𐐀"; throw /*\n*/ new super<T>(arg,).field; new C<T>; new C<T>(); new C()?.[#x];'
     path.write_text(src, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     _, thrown, stmt, bare, empty, chain = ast["body"]
     assert thrown["type"] == "ThrowStatement" and thrown["argument"] is None
     assert thrown["missingArgumentOffset"] == src.index("throw") + 5
@@ -2331,7 +2331,7 @@ def test_nested_try_switch_cli(tmp_path):
             default: fallback();
         }
     } catch ({cause:e}: unknown) { handle(e); } finally { outer(); }""", encoding="utf-8", newline="\n")
-    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     stmt, = program["body"]
     switch, = stmt["block"]["body"]
     one, two, default = switch["cases"]
@@ -2355,7 +2355,7 @@ def test_export_dispatch_and_declaration_lookahead_cli(tmp_path):
         export = api.current;
         export as namespace API;
         export type {A as PublicA};""", encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     alias, call, default, assignment, namespace, named = root["body"]
     assert root["sourceType"] == "module"
     assert alias["declare"] and alias["id"]["name"] == "A"
@@ -2374,7 +2374,7 @@ def test_side_effect_import_expression_cli(tmp_path):
         import defer [a,b] with {"mode": setting};
         import this.key;
         import (42);""", encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     sequence, call, array, member, dynamic = root["body"]
     assert root["sourceType"] == "module"
     assert all(stmt["type"] == "ImportDeclaration" and stmt["specifiers"] == [] for stmt in root["body"][:4])
@@ -2394,7 +2394,7 @@ def test_side_effect_import_expression_cli(tmp_path):
 def test_non_null_chain_boundaries_cli(tmp_path):
     path = tmp_path / "chains.ts"
     path.write_text("a?.b!!.c; a?.b!`t`.#p; a?.b<T>?.(); a?.b!?.<U>(v); @a?.b!`t`.c class C{}", encoding="utf-8", newline="\n")
-    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     continued, tagged, instantiated, explicit = [s["expression"] for s in program["body"][:4]]
     outer = continued["expression"]["object"]
     assert outer["optional"] is False and outer["expression"]["optional"] is False
@@ -2415,7 +2415,7 @@ def test_non_null_chain_boundaries_cli(tmp_path):
 def test_jsx_spread_attribute_expression_cli(tmp_path):
     path = tmp_path / "view.tsx"
     path.write_text("const v=<UI.View<T> {...first,second} child=<b/>><>{...items}</></UI.View>;", encoding="utf-8", newline="\n")
-    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     jsx = program["body"][0]["declarations"][0]["init"]
     opening = jsx["openingElement"]
     assert opening["name"]["object"]["name"] == "UI" and opening["name"]["property"]["name"] == "View"
@@ -2432,7 +2432,7 @@ def test_jsx_spread_attribute_expression_cli(tmp_path):
 def test_jsx_expression_continuation_cli(tmp_path):
     path = tmp_path / "continuations.tsx"
     path.write_text("<A/>\n[x]; (<B/>).key; typeof <C/> < limit; <D/> ** 2;", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     first, array, member, comparison, power = [stmt["expression"] for stmt in tree["body"]]
     assert first["type"] == "JSXElement" and array["elements"][0]["name"] == "x"
     assert member["object"]["type"] == "JSXElement" and member["property"]["name"] == "key"
@@ -2445,7 +2445,7 @@ def test_jsx_expression_continuation_cli(tmp_path):
     adjacent = "<A<T>/> /* gap */ <><B/></>\r\n<C>𐐀</C>"
     source = "const node = " + adjacent + ";"
     path.write_text(source, encoding="utf-8", newline="\n")
-    rejected = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    rejected = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                               capture_output=True, text=True)
     assert rejected.returncode and "TS2657" in rejected.stderr and json.loads(rejected.stdout) is None
     with pytest.raises(SourceSyntaxError) as failure:
@@ -2455,7 +2455,7 @@ def test_jsx_expression_continuation_cli(tmp_path):
     for source, diagnostic in (("await; <A/><B/> => v; export {};", "TS1109"),
                                ("new /*gap*/ <A/>;", "TS1109"), ("<A/>\r\n=> v;", "TS1128")):
         path.write_text(source, encoding="utf-8", newline="\n")
-        rejected = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+        rejected = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                                   capture_output=True, text=True)
         assert rejected.returncode and diagnostic in rejected.stderr and json.loads(rejected.stdout) is None
 
@@ -2463,7 +2463,7 @@ def test_jsx_expression_continuation_cli(tmp_path):
 def test_template_source_spelling_cli(tmp_path):
     path = tmp_path / "spelling.ts"
     path.write_bytes(b"const value = tag`head\r\n${x}\\x41${y}\\\r\ntail`; type T = `\\8`;")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     decl, alias = ast["body"]
     template = decl["declarations"][0]["init"]["quasi"]
     head, middle, tail = template["quasis"]
@@ -2483,7 +2483,7 @@ def test_contextual_arrow_defaults_cli(tmp_path):
         const f=(x=await work, y=yield value)=>x;
         const single=async await=>0;
         async function outer(){const g=(x=await)=>x;}""", encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     _, decl, single, outer = ast["body"]
     first, second = decl["declarations"][0]["init"]["params"]
     assert first["right"]["type"] == "AwaitExpression" and first["right"]["argument"]["name"] == "work"
@@ -2513,7 +2513,7 @@ def test_parameter_decorator_await_context_cli(tmp_path):
     path = tmp_path / "decorated.ts"
     path.write_text("""async function inn(@dec(await) value=await load()){}
         async function outer(){function inner(@dec(await load()) value=await){}}""", encoding="utf-8", newline="\n")
-    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     direct, outer = program["body"]
     first = direct["params"][0]
     second = outer["body"]["body"][0]["params"][0]
@@ -2540,7 +2540,7 @@ def test_parameter_diagnostic_offset(tmp_path, source, marked):
 def test_keyword_named_tuple_elements_cli(tmp_path):
     path = tmp_path / "tuple.ts"
     path.write_text("type R=[readonly:T, true?:U, ...default:V[], ...#private?:W[]];", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     first, optional, rest, private = tree["body"][0]["typeAnnotation"]["elementTypes"]
     assert first["label"]["name"] == "readonly" and first["elementType"]["typeName"]["name"] == "T"
     assert optional["optional"] and optional["label"]["name"] == "true"
@@ -2554,7 +2554,7 @@ def test_keyword_named_tuple_elements_cli(tmp_path):
 def test_class_semicolons_and_heritage_cli(tmp_path):
     path = tmp_path / "members.ts"
     path.write_text('class C extends Base<T> implements I {;field:T;; static {} ; "constructor"(v:T){};}', encoding="utf-8", newline="\n")
-    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    program = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     cls, = program["body"]
     assert cls["superClass"]["name"] == "Base" and cls["superTypeArguments"]["params"][0]["typeName"]["name"] == "T"
     assert cls["implements"][0]["typeName"]["name"] == "I"
@@ -2573,7 +2573,7 @@ def test_dotted_namespace_enum_cli(tmp_path):
         async function f(){enum Names {Value=await, Other=await work}}
         function* g(){enum Names {Value=yield}}
     """, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     a, ns, f, g = ast["body"]
     b, c = a["body"], a["body"]["body"]
     assert [(n["kind"], n["id"]["name"]) for n in [a,b,c]] == [("module", "A"), ("module", "default"), ("module", "C")]
@@ -2605,7 +2605,7 @@ def test_standalone_declare_boundary(tmp_path):
 
 def test_accessor_keyword_and_private_key_cli(tmp_path):
     path = tmp_path / "keys.ts"
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     path.write_text("({get #set(){return x}, #get(){}, get<T>(x:T){return x}});", encoding="utf-8", newline="\n")
     root = json.loads(subprocess.check_output(cli, text=True))
     accessor, private_method, generic = root["body"][0]["expression"]["properties"]
@@ -2621,7 +2621,7 @@ def test_accessor_keyword_and_private_key_cli(tmp_path):
 
 def test_committed_arrow_parameter_cli(tmp_path):
     path = tmp_path / "head.ts"
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     for source, code, offset in [("const f=(...#x)=>x;", 18009, 12), ("async(...x);", 1005, 11),
                                  ("await; async(...x); export {};", 1109, 5), ("const f=(#x)=>x;", 1005, 12),
                                  ("const f=(#x:T)=>x;", 1005, 11), ("([#x])=>x;", 18016, 2),
@@ -2660,7 +2660,7 @@ def test_committed_arrow_parameter_cli(tmp_path):
 
 def test_private_parameter_and_binding_cli(tmp_path):
     path = tmp_path / "binding.ts"
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     path.write_text("function f({#x:y}){return y}", encoding="utf-8", newline="\n")
     tree = json.loads(subprocess.check_output(cli, text=True))
     prop, = tree["body"][0]["params"][0]["properties"]
@@ -2682,7 +2682,7 @@ def test_numeric_literal_tokens_and_ast_cli(tmp_path):
     tokens = json.loads(subprocess.check_output([*cli, "tokens", str(path), "--json"]))
     numbers = [(t["value"], t["offset"], t["line"]) for t in tokens if t["type"] == "NUMBER"]
     assert numbers == [(raw, source.index(raw), 2) for raw in literals]
-    root = json.loads(subprocess.check_output([*cli, "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([*cli, "parse", str(path), "--json", "--ast-shape", "legacy"]))
     elements = root["body"][0]["expression"]["elements"]
     assert elements[-1]["type"] == "UnaryExpression" and elements[-1]["operator"] == "-"
     assert [*elements[:-1], elements[-1]["argument"]] == [
@@ -2691,7 +2691,7 @@ def test_numeric_literal_tokens_and_ast_cli(tmp_path):
     ]
 
     path.write_text("0b1in obj; 0o7satisfies T;", encoding="utf-8", newline="\n")
-    body = json.loads(subprocess.check_output([*cli, "parse", str(path), "--json"]))["body"]
+    body = json.loads(subprocess.check_output([*cli, "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     binary, assertion = (stmt["expression"] for stmt in body)
     assert binary["operator"] == "in" and binary["left"]["raw"] == "0b1" and binary["right"]["name"] == "obj"
     assert assertion["type"] == "TSSatisfiesExpression" and assertion["expression"]["raw"] == "0o7"
@@ -2699,7 +2699,7 @@ def test_numeric_literal_tokens_and_ast_cli(tmp_path):
                                ("1__2;", 6189, 3), ("0x_1;", 6188, 3), ("0xFFg;", 1005, 5),
                                ("0x1.;", 1003, 5)]:
         path.write_text(text, encoding="utf-8", newline="\n")
-        rejected = subprocess.run([*cli, "parse", str(path), "--json"], capture_output=True, text=True)
+        rejected = subprocess.run([*cli, "parse", str(path), "--json", "--ast-shape", "legacy"], capture_output=True, text=True)
         assert rejected.returncode and f"TS{code}" in rejected.stderr and f"column {column}:" in rejected.stderr
 
 
@@ -2719,7 +2719,7 @@ def test_legacy_string_escapes_in_ts_script(tmp_path, escape):
 def test_html_comment_delimiters_are_operators_cli(tmp_path):
     path = tmp_path / "operators.ts"
     path.write_text("a<!--b; // next expression\r\nc/*\u2028*/+d;", encoding="utf-8", newline="\n")
-    args = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    args = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     first, second = json.loads(subprocess.check_output(args))["body"]
     comparison = first["expression"]
     assert comparison["operator"] == "<" and comparison["left"]["name"] == "a"
@@ -2744,7 +2744,7 @@ def test_reference_attribute_scanning_cli(tmp_path):
                     '/// <reference types="pkg" resolution-mode="" />\n'
                     '/// <amd-dependency path="lib" name="a" name="b" />\n'
                     'const x = 1;', encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     assert ast["references"] == [{"kind": "path", "value": "first"}, {"kind": "types", "value": "pkg"},
                                  {"kind": "amd-dependency", "path": "lib", "name": "a"}]
     source = '/*𐐀*/\r\n/// <reference types="pkg" resolution-mode="bad" />'
@@ -2756,7 +2756,7 @@ def test_reference_attribute_scanning_cli(tmp_path):
 def test_jsdoc_parameter_line_leading_asterisk_cli(tmp_path):
     path = tmp_path / "signature.ts"
     path.write_text("type A = function(T\n* | U, [X,\n* Y], function\n* (Z)): Q;", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     signature = tree["body"][0]["typeAnnotation"]
     union, pair, nested = [param["typeAnnotation"] for param in signature["params"]]
     assert union["type"] == "TSUnionType" and [t["typeName"]["name"] for t in union["types"]] == ["T", "U"]
@@ -2772,7 +2772,7 @@ def test_jsx_attribute_trivia_cli(tmp_path):
     path = tmp_path / "attributes.tsx"
     source = r'''<A direct="\x41" spaced= "\x41" quoted=/*gap*/'a\'b' / /*close*/ >;'''
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     opening = root["body"][0]["expression"]["openingElement"]
     assert opening["selfClosing"]
     assert [(a["value"]["raw"], a["value"]["value"]) for a in opening["attributes"]] == [
@@ -2797,7 +2797,7 @@ def test_template_escape_offset(tmp_path, source, code, shift, length):
     with pytest.raises(ValueError) as failure:
         get_pipeline(path).parse(source)
     assert (failure.value.code, failure.value.offset, failure.value.length) == (code, source.index("\\") + shift, length)
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             capture_output=True, text=True)
     assert result.returncode and str(failure.value) in result.stderr
 
@@ -2811,7 +2811,7 @@ def test_merge_conflict_markers_cli(tmp_path):
             parser.parse(source)
         assert failure.value.offset == source.index(marker)
     path.write_text("<A>text\u2028<<<<<<< HEAD\nnext</A>;", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             capture_output=True, text=True)
     assert result.returncode and "line 2, column 1:" in result.stderr and "TS1185" in result.stderr
     ast = parser.parse("<A>\n=======\n</A>;")
@@ -2821,7 +2821,7 @@ def test_merge_conflict_markers_cli(tmp_path):
 def test_repeated_proto_properties_cli(tmp_path):
     path = tmp_path / "object.ts"
     path.write_text('const value = {__proto__: left, ...middle, "__proto__": right};', encoding="utf-8", newline="\n")
-    result = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    result = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     props = result["body"][0]["declarations"][0]["init"]["properties"]
     first, spread, last = props
     assert first["key"] == {"type": "Identifier", "name": "__proto__"} and first["value"]["name"] == "left"
@@ -2832,7 +2832,7 @@ def test_repeated_proto_properties_cli(tmp_path):
 def test_async_object_member_prefixes_cli(tmp_path):
     path = tmp_path / "members.ts"
     path.write_text("({async async x, public async y=1, async static *[k](){yield await run()}, async! : v});", encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     repeated, defaulted, method, named = root["body"][0]["expression"]["properties"]
     assert repeated["shorthand"] and repeated["modifiers"] == ["async", "async"]
     assert defaulted["modifiers"] == ["public", "async"] and defaulted["value"]["right"]["raw"] == "1"
@@ -2872,7 +2872,7 @@ def test_access_trivia_diagnostic_positions(tmp_path):
 
 def test_namespaced_jsx_tag_cli(tmp_path):
     path = tmp_path / "tags.tsx"
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     path.write_text("<ns:A ns:x='1'><UI.Icon/></ns:A>", encoding="utf-8", newline="\n")
     root = json.loads(subprocess.check_output(cli, text=True))["body"][0]["expression"]
     opening = root["openingElement"]
@@ -2901,7 +2901,7 @@ def test_dotted_jsx_name_hyphen(tmp_path):
 def test_ambient_async_function_body_cli(tmp_path):
     path = tmp_path / "declarations.d.ts"
     path.write_text("export declare const await:T; declare async function* f<T>(x:T):T{yield await x}", encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     binding, function = root["body"]
     assert binding["declaration"]["declarations"][0]["id"]["name"] == "await"
     assert function["async"] and function["generator"]
@@ -2914,7 +2914,7 @@ def test_arrow_line_terminator_grammar_diagnostic_cli(tmp_path):
     path = tmp_path / "arrows.mts"
     source = "const f=<T>(x=1) /*𐐀\r\n*/ =>{'use strict';}; const g=x=>y\n=>y;"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     first, outer = [stmt["declarations"][0]["init"] for stmt in root["body"]]
     assert [(d["code"], d["offset"]) for d in first["diagnostics"]] == [(7060, source.index("T")), (1200, source.index("=>"))]
     assert first["diagnostics"][1]["length"] == 2
@@ -2927,7 +2927,7 @@ def test_exported_class_heritage_await_cli(tmp_path):
     source = "export declare class C<T> extends Base<T>, await {x:1};"
     path = tmp_path / "heritage.ts"
     path.write_text(source, encoding="utf-8", newline="\n")
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     decl, following = json.loads(subprocess.check_output(cli))["body"]
     cls = decl["declaration"]
     clause, = cls["heritageClauses"]
@@ -2948,7 +2948,7 @@ def test_exported_class_heritage_await_cli(tmp_path):
 def test_exported_computed_await_cli(tmp_path):
     path = tmp_path / "member.d.ts"
     path.write_text("export declare class C{static [await load()]():T; [o.await]:T; value=[await]}", encoding="utf-8", newline="\n")
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     members = json.loads(subprocess.check_output(cli))["body"][0]["declaration"]["body"]["body"]
     assert members[0]["computed"] and members[0]["static"] and members[0]["key"]["type"] == "AwaitExpression"
     assert members[0]["key"]["argument"]["callee"]["name"] == "load"
@@ -2988,7 +2988,7 @@ def test_await_shorthand_in_module_function_scopes(tmp_path):
 
 def test_type_declaration_context_cli(tmp_path):
     path = tmp_path / "names.ts"
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     path.write_text("export type await<T>=T; declare interface yield {p:await<number>}"
                     " export default @a @b const n=1;", encoding="utf-8", newline="\n")
     tree = json.loads(subprocess.check_output(cli, text=True))
@@ -3016,7 +3016,7 @@ def test_type_declaration_context_cli(tmp_path):
 def test_module_shorthand_replay_cli(tmp_path):
     path = tmp_path / "keywords.ts"
     path.write_text("({await, yield}); export {};", encoding="utf-8", newline="\n")
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     tree = json.loads(subprocess.check_output(cli, text=True))
     props = tree["body"][0]["expression"]["properties"]
     assert tree["sourceType"] == "module"
@@ -3030,7 +3030,7 @@ def test_module_shorthand_replay_cli(tmp_path):
 def test_namespace_await_context_cli(tmp_path):
     path = tmp_path / "namespaces.mts"
     path.write_text("export namespace N.M { const x=await; export const v={await}; export = await load(); }", encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     namespace = root["body"][0]["declaration"]
     value, exported, assignment = namespace["body"]["body"]["body"]
     assert value["declarations"][0]["init"] == {"type": "Identifier", "name": "await"}
@@ -3046,7 +3046,7 @@ def test_namespace_await_context_cli(tmp_path):
 
     path.write_text("export {}; declare namespace N { declare const x:T; await(x); } "
                     "declare function f():number; await(y);", encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     inner = root["body"][1]["body"]["body"][1]["expression"]
     assert inner["type"] == "CallExpression" and inner["callee"]["name"] == "await"
     assert root["body"][-1]["expression"] == {"type": "AwaitExpression", "argument": {"type": "Identifier", "name": "y"}}
@@ -3054,7 +3054,7 @@ def test_namespace_await_context_cli(tmp_path):
 
 def test_type_parameter_diagnostic_and_replay_cli(tmp_path):
     path = tmp_path / "params.ts"
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     for source, code, column in [("({x<1>(){}});", 1139, 5),
                                  ("await; ({x</A>}); export {};", 1109, 6),
                                  ("type F<T extends /* comment */", 1110, 17),
@@ -3091,7 +3091,7 @@ def test_identifier_escape_diagnostics(tmp_path):
 
 def test_unary_power_diagnostics_cli(tmp_path):
     path = tmp_path / "power.ts"
-    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json"]
+    cli = [sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]
     for source, code, column in [("type F<T extends +a ** b>=T;", 17006, 18), ("<T>-x ** b;", 17007, 1),
                                  ("async function f(){return ++await(x) ** y;}", 1109, 29)]:
         path.write_text(source, encoding="utf-8", newline="\n")
@@ -3106,7 +3106,7 @@ def test_unary_power_diagnostics_cli(tmp_path):
 def test_assertion_arithmetic_cli(tmp_path):
     path = tmp_path / "assertion.tsx"
     path.write_text("x + y as Box<T> / /r/.test(z) ** k << 1; a<b>=c; a<b>>>c; f<A<B>>(v);", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     shift = tree["body"][0]["expression"]
     division = shift["left"]
     assertion, power = division["left"], division["right"]
@@ -3124,7 +3124,7 @@ def test_assertion_arithmetic_cli(tmp_path):
     assert generic["type"] == "CallExpression" and argument["typeArguments"]["params"][0]["typeName"]["name"] == "B"
 
     path.write_text("a<b>>=c;", encoding="utf-8", newline="\n")
-    rejected = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    rejected = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                               capture_output=True, text=True)
     assert rejected.returncode and "TS1005" in rejected.stderr and "column 4:" in rejected.stderr
     parser = get_pipeline(path)
@@ -3139,7 +3139,7 @@ def test_assertion_arithmetic_cli(tmp_path):
     assert shifted["type"] == "AssignmentExpression" and shifted["operator"] == ">>="
 
     path.write_text("[{x:y=1,},,]=[{x:2,},,];", encoding="utf-8", newline="\n")
-    node = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))["body"][0]["expression"]
+    node = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"][0]["expression"]
     left, right = node["left"], node["right"]
     assert left["type"] == "ArrayPattern" and right["type"] == "ArrayExpression"
     for array in (left, right):
@@ -3154,7 +3154,7 @@ def test_unterminated_regexp_and_replay(tmp_path):
     for filename in ("angle.ts", "angle.tsx"):
         path = tmp_path / filename
         path.write_text(source, encoding="utf-8", newline="\n")
-        error = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+        error = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                                capture_output=True, text=True)
         assert error.returncode and "TS1109" in error.stderr and "column 6:" in error.stderr
     tsx = get_pipeline(tmp_path / "regex.tsx")
@@ -3175,7 +3175,7 @@ def test_awaited_regexp_before_namespace_cli(tmp_path):
     path = tmp_path / "replay.ts"
     path.write_text("export {}; await /x/.test(value); namespace N {const x=await;}", encoding="utf-8", newline="\n")
     cli = [sys.executable, "-m", "orionparser"]
-    _, stmt, namespace = json.loads(subprocess.check_output([*cli, "parse", str(path), "--json"]))["body"]
+    _, stmt, namespace = json.loads(subprocess.check_output([*cli, "parse", str(path), "--json", "--ast-shape", "legacy"]))["body"]
     awaited = stmt["expression"]
     assert awaited["type"] == "AwaitExpression"
     call = awaited["argument"]
@@ -3195,7 +3195,7 @@ def test_regexp_character_range_diagnostics_cli(tmp_path):
     source = r"/*𐐀*/ /[^z-a\d-\s]/u;"
     path = tmp_path / "ranges.ts"
     path.write_text(source, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     literal = tree["body"][0]["expression"]
     assert [(d["code"], source[d["offset"]:d["offset"] + d["length"]]) for d in literal["diagnostics"]] == [
         (1517, "z-a"), (1516, r"\d"), (1516, r"\s")]
@@ -3208,7 +3208,7 @@ def test_unicode_sets_range_endpoints_cli(tmp_path):
     path = tmp_path / "sets.ts"
     source = r"/*𐐀*/ /[^[[x]&&[y]]-\q{ab|c}]/v;"
     path.write_text(source, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     regex = tree["body"][0]["expression"]
     assert [(d["code"], source[d["offset"]:d["offset"] + d["length"]]) for d in regex["diagnostics"]] == [
         (1516, "[[x]&&[y]]"), (1518, r"\q{ab|c}"), (1516, r"\q{ab|c}")]
@@ -3233,7 +3233,7 @@ def test_unicode_sets_complement_diagnostics_cli(tmp_path):
     path = tmp_path / "complements.ts"
     source = r"/*𐐀*/ [ /[^\q{ab}x]/v, /[^\q{ab}&&\q{c|de}]/v, /[^\q{ab}--[^\q{xy}]]/v ];"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     union, intersection, subtraction = root["body"][0]["expression"]["elements"]
     for literal, kind, spans in [
         (union, "SetUnion", [r"\q{ab}"]),
@@ -3250,7 +3250,7 @@ def test_unicode_sets_string_escape_recovery_cli(tmp_path):
     src = r"/*𐐀*/ [/[\q\q{\d|&&|a-b}]/v, /[^\q{!!}]/v];"
     path = tmp_path / "set-strings.ts"
     path.write_text(src, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     recovered, complement = root["body"][0]["expression"]["elements"]
     assert [(d["code"], src[d["offset"]:d["offset"] + d["length"]]) for d in recovered["diagnostics"]] == [
         (1521, r"\q"), (1535, r"\d"), (1522, "&&"), (1508, "-")]
@@ -3264,7 +3264,7 @@ def test_regexp_incomplete_escape_cli(tmp_path):
     src = r"/*𐐀*/ [/[\q{\x1Z|\u{110000}}]/v, /[\u0-z]/u, /[\q{a]/v];"
     path = tmp_path / "escapes.ts"
     path.write_text(src, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     string, char_range, unclosed = ast["body"][0]["expression"]["elements"]
     issue, limit = string["diagnostics"]
     assert (issue["code"], issue["offset"], issue["length"]) == (1125, src.index("Z"), 0)
@@ -3284,7 +3284,7 @@ def test_regexp_quantifier_recovery_cli(tmp_path):
     path = tmp_path / "quantifiers.ts"
     source = "/*𐐀*/ [/a{03,1}?b*/u, /a{,2/u, /a**?/u];"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     reversed_bounds, incomplete, orphan = root["body"][0]["expression"]["elements"]
     assert [(d["code"], source[d["offset"]:d["offset"] + d["length"]]) for d in reversed_bounds["diagnostics"]] == [(1506, "03,1")]
     first, second = reversed_bounds["alternatives"][0]
@@ -3301,7 +3301,7 @@ def test_named_capture_diagnostic_spans_cli(tmp_path):
     path = tmp_path / "captures.ts"
     source = r"/*𐐀*/ [/(?<>x)(?<alpha>y)(?<alpha>z)\k<alpa>/u, /\k<later>(?<later>a)/u];"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     broken, forward = root["body"][0]["expression"]["elements"]
     empty, capture, duplicate, reference = broken["alternatives"][0]
     assert [(g["index"], g["name"]) for g in [empty, capture, duplicate]] == [(1, None), (2, "alpha"), (3, "alpha")]
@@ -3318,7 +3318,7 @@ def test_regexp_property_spans_cli(tmp_path):
     path = tmp_path / "properties.ts"
     source = r"/*𐐀*/ [/\p{GC=Ll}/u, /[\p{Script=Lati}-x]/u, /\P{RGI_Emoji}/v, /\p{sc=Latin/u];"
     path.write_text(source, encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     named, ranged, negative, incomplete = root["body"][0]["expression"]["elements"]
     assert named["alternatives"][0][0]["name"] == "GC" and named["alternatives"][0][0]["value"] == "Ll"
     assert [(d["code"], source[d["offset"]:d["offset"] + d["length"]]) for d in named["diagnostics"]] == [
@@ -3334,7 +3334,7 @@ def test_regexp_property_spans_cli(tmp_path):
 def test_scoped_regexp_modifier_recovery_cli(tmp_path):
     path = tmp_path / "subpattern.ts"
     path.write_text("/(?g-g:x)(?i y)(?-:z)/uu;", encoding="utf-8", newline="\n")
-    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    root = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     literal = root["body"][0]["expression"]
     groups = literal["alternatives"][0]
     assert [d["code"] for d in literal["diagnostics"]] == [1500, 1509, 1509, 1005, 1504]
@@ -3346,7 +3346,7 @@ def test_mixed_unicode_sets_operators_cli(tmp_path):
     path = tmp_path / "operators.ts"
     source = "/*𐐀*/ [/[a&&b--c]/v, /[a&&]/v, /[--]/v, /[ab&&&c]/v];"
     path.write_text(source, encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     mixed, trailing, empty, union = tree["body"][0]["expression"]["elements"]
 
     def set_expression(literal):
@@ -3370,7 +3370,7 @@ def test_missing_set_operator_cli(tmp_path):
     path = tmp_path / "missing.ts"
     source = r"/*𐐀*/ /[a&&bc\q]/v;"
     path.write_text(source, encoding="utf-8", newline="\n")
-    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    ast = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     regex = ast["body"][0]["expression"]
     assert [(d["code"], d["offset"], d["length"]) for d in regex["diagnostics"]] == [
         (1005, source.index("c"), 0), (1005, source.index("\\"), 0), (1521, source.index("\\"), 2)]
@@ -3385,7 +3385,7 @@ def test_missing_set_operator_cli(tmp_path):
 def test_contextual_statement_start_cli(tmp_path):
     path = tmp_path / "starts.ts"
     path.write_text("public\nfunction f(){}\nif (ok) defer + x;", encoding="utf-8", newline="\n")
-    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json"]))
+    tree = json.loads(subprocess.check_output([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"]))
     first, function, conditional = tree["body"]
     assert first["expression"] == {"type": "Identifier", "name": "public"}
     assert function["type"] == "FunctionDeclaration" and function["id"]["name"] == "f"
@@ -3399,7 +3399,7 @@ def test_invalid_contextual_statement_start_diagnostics_cli(tmp_path):
     path = tmp_path / "statements.ts"
     source = "/*𐐀*/\r\nswitch(k){case 1: readonly value;}"
     path.write_bytes(source.encode("utf-8"))
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             capture_output=True, text=True)
     assert result.returncode and "line 2, column 19:" in result.stderr and "TS1129" in result.stderr
     parser = get_pipeline(path)
@@ -3416,7 +3416,7 @@ def test_statement_keyword_suggestion_cli(tmp_path):
     for spelling, suggestion in [("fuction", "function"), ("constvariable", "const variable")]:
         source = f"/*𐐀*/ {spelling} value;"
         path.write_text(source, encoding="utf-8", newline="\n")
-        result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+        result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                                 capture_output=True, text=True)
         assert result.returncode and "TS1435" in result.stderr and f"'{suggestion}'" in result.stderr
         assert "line 1, column 7:" in result.stderr
@@ -3432,7 +3432,7 @@ def test_tagged_template_missing_semicolon_cli(tmp_path):
     template = "`outer\r\n${inner`𐐀`}tail`"
     source = "throw tag<T> /*𐐀*/ " + template + " next;"
     path.write_bytes(source.encode("utf-8"))
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             capture_output=True, text=True)
     assert result.returncode and "TS1443" in result.stderr
     with pytest.raises(ValueError) as rejected:
@@ -3461,7 +3461,7 @@ def test_class_field_separator_diagnostics_cli(tmp_path):
         assert (rejected.value.code, rejected.value.offset, rejected.value.length) == (
             code, source.index(target), len(target))
     path.write_bytes("class C{𐐀:T\r\n() }".encode("utf-8"))
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             capture_output=True, text=True)
     assert result.returncode and "line 2, column 1:" in result.stderr and "TS1441" in result.stderr
     first, other = parser.parse("class C{x:T\n@dec y}")["body"][0]["body"]["body"]
@@ -3472,7 +3472,7 @@ def test_class_field_separator_diagnostics_cli(tmp_path):
 def test_tsx_typed_parent_closing_tag_cli(tmp_path):
     path = tmp_path / "view.tsx"
     path.write_text("<UI.Root<T>>\n  <UI.Child<U>>\n</UI.Root>", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True)
     assert result.returncode and "line 2, column 4:" in result.stderr and "TS17008" in result.stderr
     path.write_text("<UI.Root<T>><UI.Child<U>></UI.Child></UI.Root>", encoding="utf-8", newline="\n")
@@ -3486,7 +3486,7 @@ def test_tsx_typed_parent_closing_tag_cli(tmp_path):
 def test_tsx_missing_closing_tag_at_eof_cli(tmp_path):
     path = tmp_path / "unfinished.tsx"
     path.write_text("const x = <Outer>\n  <  UI.Inner<T>>text", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True)
     assert result.returncode and "line 2, column 6:" in result.stderr and "TS17008" in result.stderr
     for source, code, offset, length in [
@@ -3501,7 +3501,7 @@ def test_tsx_missing_closing_tag_at_eof_cli(tmp_path):
 def test_tsx_attribute_hex_escape_position_cli(tmp_path):
     path = tmp_path / "escape.tsx"
     path.write_text(r'<A value= "\xZ"/>', encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True)
     assert result.returncode and "TS1125" in result.stderr and "line 1, column 14:" in result.stderr
     path.write_text(r'<A value="\xZ"/>', encoding="utf-8", newline="\n")
@@ -3527,11 +3527,11 @@ def test_nested_template_errors_and_eof(tmp_path):
 def test_template_type_rejects_call_at_open_parenthesis_cli(tmp_path):
     path = tmp_path / "call.ts"
     path.write_text("type T = `h${F(x)}`;", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True)
     assert result.returncode and "TS1005" in result.stderr and "line 1, column 15:" in result.stderr
     path.write_text("const t = `h${F(x)}`;", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     expression, = json.loads(result.stdout)["body"][0]["declarations"][0]["init"]["expressions"]
     assert expression["type"] == "CallExpression" and expression["callee"]["name"] == "F"
@@ -3558,7 +3558,7 @@ def test_reference_diagnostic_precedence_and_span(tmp_path):
 def test_reserved_type_list_start_and_comparison_cli(tmp_path):
     path = tmp_path / "list.ts"
     path.write_text("class C extends B { m(){return f<super.x>(a);} }", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     method, = json.loads(result.stdout)["body"][0]["body"]["body"]
     expression = method["value"]["body"]["body"][0]["argument"]
@@ -3581,7 +3581,7 @@ def test_reserved_type_list_start_and_comparison_cli(tmp_path):
 def test_function_type_readonly_let_parameter_cli(tmp_path):
     path = tmp_path / "signature.d.mts"
     path.write_text("export type F=(readonly let:T)=>R;", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     signature = json.loads(result.stdout)["body"][0]["declaration"]["typeAnnotation"]
     parameter, = signature["params"]
@@ -3592,7 +3592,7 @@ def test_function_type_readonly_let_parameter_cli(tmp_path):
 def test_parameter_decorator_after_export_cli(tmp_path):
     path = tmp_path / "constructor.ts"
     path.write_text("class C{constructor(@before export default @after readonly x:T){}}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     method, = json.loads(result.stdout)["body"][0]["body"]["body"]
     param, = method["value"]["params"]
@@ -3609,7 +3609,7 @@ def test_parameter_decorator_after_export_cli(tmp_path):
 def test_escaped_type_keyword_and_speculative_call_cli(tmp_path):
     path = tmp_path / "escape.ts"
     path.write_text(r"type X = \u0074rue;", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True)
     assert result.returncode and "TS1260" in result.stderr and "line 1, column 10:" in result.stderr
     parser = get_pipeline(path)
@@ -3626,7 +3626,7 @@ def test_escaped_type_keyword_and_speculative_call_cli(tmp_path):
 def test_escaped_let_for_initializer_cli(tmp_path):
     path = tmp_path / "loop.ts"
     path.write_text(r"for (\u006cet of xs) {}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             capture_output=True, text=True)
     assert result.returncode and "TS1260" in result.stderr and "line 1, column 6:" in result.stderr
     parser = get_pipeline(path)
@@ -3638,7 +3638,7 @@ def test_escaped_let_for_initializer_cli(tmp_path):
 def test_multiline_await_using_cli(tmp_path):
     path = tmp_path / "resources.ts"
     path.write_text("await\nusing let = open();\nfor (await /*𐐀\n*/ using item of items) consume(item);", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             capture_output=True, text=True, check=True)
     declaration, loop = json.loads(result.stdout)["body"]
     assert declaration["kind"] == loop["left"]["kind"] == "await using"
@@ -3649,11 +3649,11 @@ def test_multiline_await_using_cli(tmp_path):
 def test_class_keyword_line_boundaries_cli(tmp_path):
     path = tmp_path / "members.ts"
     path.write_text("class C{" + r"\u0073tatic" + "\nx:T;}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True)
     assert result.returncode and "TS1260" in result.stderr and "line 1, column 9:" in result.stderr
     path.write_text("class C{static\nx:T; async!:T; get\n*g(){} export\n@d readonly field:T;}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     static, definite, field, generator, decorated = json.loads(result.stdout)["body"][0]["body"]["body"]
     assert static["key"]["name"] == "x" and static["static"]
@@ -3682,7 +3682,7 @@ def test_async_decorated_class_prefix_order(tmp_path):
 def test_static_block_with_preceding_modifiers_cli(tmp_path):
     path = tmp_path / "blocks.ts"
     path.write_text("class C{static static {run(x);} static async export @d static {use(y);}}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     first, second = json.loads(result.stdout)["body"][0]["body"]["body"]
     assert first["type"] == second["type"] == "StaticBlock"
@@ -3694,7 +3694,7 @@ def test_static_block_with_preceding_modifiers_cli(tmp_path):
 def test_modified_class_index_signature_cli(tmp_path):
     path = tmp_path / "index.ts"
     path.write_text("class C{static async export @d [k:string]:T; async [cond ? x : y]:T;}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     signature, field = json.loads(result.stdout)["body"][0]["body"]["body"]
     assert signature["type"] == "TSIndexSignature" and signature["typeAnnotation"]["typeAnnotation"]["typeName"]["name"] == "T"
@@ -3718,7 +3718,7 @@ def test_module_first_diagnostic_cli(tmp_path):
         ("namespace N{export {};} await; throw;", 36),
     ]:
         path.write_text(source, encoding="utf-8", newline="\n")
-        result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+        result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                                 text=True, capture_output=True)
         assert result.returncode and "TS1109" in result.stderr and f"line 1, column {offset + 1}:" in result.stderr
 
@@ -3744,7 +3744,7 @@ def test_missing_declarator_preserves_script_diagnostic(tmp_path):
 def test_for_of_declaration_lookahead_scope_cli(tmp_path):
     path = tmp_path / "loop.ts"
     path.write_text("export {}; for (let of yield) {}", encoding="utf-8", newline="\n")
-    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    result = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                             text=True, capture_output=True, check=True)
     root = json.loads(result.stdout)
     loop = root["body"][1]
@@ -3753,7 +3753,7 @@ def test_for_of_declaration_lookahead_scope_cli(tmp_path):
     assert loop["right"] == {"type": "Identifier", "name": "yield"}
     source = "function* f(){for (let of yield) {}}"
     path.write_text(source, encoding="utf-8", newline="\n")
-    failure = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    failure = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                              text=True, capture_output=True)
     assert failure.returncode and "TS1005" in failure.stderr and f"column {source.index('yield') + 1}:" in failure.stderr
 
@@ -3761,7 +3761,7 @@ def test_for_of_declaration_lookahead_scope_cli(tmp_path):
 def test_decorated_resource_declaration_cli(tmp_path):
     path = tmp_path / "resource.ts"
     path.write_text("export @d using\n[x]:T=open(); @e using; public await\nusing item=open();", encoding="utf-8", newline="\n")
-    out = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json"],
+    out = subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy"],
                          capture_output=True, text=True, check=True)
     exported, empty, deferred = json.loads(out.stdout)["body"]
     declaration = exported["declaration"]

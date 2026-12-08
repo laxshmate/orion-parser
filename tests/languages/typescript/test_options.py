@@ -9,7 +9,7 @@ from orionparser.registry import get_pipeline
 
 
 def parse_cli(path, config):
-    return subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json",
+    return subprocess.run([sys.executable, "-m", "orionparser", "parse", str(path), "--json", "--ast-shape", "legacy",
                            "--tsconfig", str(config)], capture_output=True, text=True)
 
 
