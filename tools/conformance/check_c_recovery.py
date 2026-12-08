@@ -388,6 +388,7 @@ class Log:
         self.stream.flush()
 
 
+MID_RUN_FLOOR_GB = 2.0      # between two cases of a running check (a check is started with 6 GB free)
 _LAST_MEMORY_CHECK = [0.0]
 
 
@@ -453,7 +454,7 @@ def check_r1(args, ctx):
         if case_id in log.done:
             row = log.done[case_id]
         else:
-            wait_for_memory()
+            wait_for_memory(MID_RUN_FLOOR_GB)
             options = ctx.mirror.options(name)
             path = ctx.mirror.path(name, file)
             row = {"id": case_id, "file": os.path.relpath(file, corpus["root"]).replace("\\", "/")}
@@ -595,7 +596,7 @@ def check_r2(args, ctx):
         if case["id"] in log.done and not args.only:
             row = log.done[case["id"]]
         else:
-            wait_for_memory()
+            wait_for_memory(MID_RUN_FLOOR_GB)
             row = run_r2_case(args, ctx, index, case, texts, baseline)
             if args.only:
                 show_case(ctx, case, texts, row, BODY_KINDS)
@@ -803,7 +804,7 @@ def check_r3(args, ctx):
         if case["id"] in log.done and not args.only:
             row = log.done[case["id"]]
         else:
-            wait_for_memory()
+            wait_for_memory(MID_RUN_FLOOR_GB)
             row = run_r3_case(args, ctx, index, case, texts, baseline, c_clang_oracle)
             if args.only:
                 show_case(ctx, case, texts, row, NESTING_KINDS)
@@ -898,6 +899,8 @@ def run_r3_case(args, ctx, index, case, texts, baseline, oracle):
         if diff:
             row["before_differs"] = len(diff)
             row["first"] = [list(map(str, d))[:4] for d in diff[:3]]
+            row["diff_kinds"] = sorted({d[0] for d in diff})
+            row["diff_keys"] = sorted({key for d in diff if d[0] == "attributes differ" for key in d[2]})
         # Clang's recovery on the same preprocessed text
         ipath = ctx.work / "r3.i"
         ipath.write_text(unit.source, encoding="utf-8", errors="surrogateescape", newline="")
@@ -966,7 +969,7 @@ def _r4(args, ctx, label, keep):
             if case_id in log.done:
                 row = log.done[case_id]
             else:
-                wait_for_memory()
+                wait_for_memory(MID_RUN_FLOOR_GB)
                 row = {"id": case_id, "file": rel.replace("\\", "/")}
                 try:
                     base, _, _ = analyze(pristine / rel, ctx.mirror.options(name), tolerant=False)
@@ -1042,7 +1045,7 @@ def check_r5(args, ctx):
                     row = log.done[case_id]
                 else:
                     if k % 200 == 0:
-                        wait_for_memory()
+                        wait_for_memory(MID_RUN_FLOOR_GB)
                     path.write_text(original[:token.end], encoding="utf-8", errors="surrogateescape", newline="")
                     row = {"id": case_id}
                     started = time.perf_counter()
@@ -1096,13 +1099,20 @@ def main(argv=None):
     parser.add_argument("--r5-states", type=int, default=10000, help="R5: prefix states at least")
     parser.add_argument("--r5-max-tokens", type=int, default=900, help="R5: largest file (tokens)")
     parser.add_argument("--show", type=int, default=20)
+    parser.add_argument("--resume", action="store_true",
+                        help="continue a run that was started with 6 GB free: do not wait for it again (the floor "
+                             "between two cases stays)")
     parser.add_argument("--only", nargs="*", default=[], help="R2 / R3: run only these case ids (e.g. R2:79) and show them")
     args = parser.parse_args(argv)
     ctx = Context(args)
-    wait_for_memory()
+    if not args.resume:
+        wait_for_memory()
     ctx.mirror.prepare()
     results = {}
     for name in args.check:
+        if not args.resume:
+            _LAST_MEMORY_CHECK[0] = 0.0
+            wait_for_memory()
         started = time.time()
         results[name] = {"R1": check_r1, "R2": check_r2, "R3": check_r3, "R4": check_r4, "R5": check_r5}[name](args, ctx)
         print(f"  ({name}: {time.time() - started:.0f} s)", flush=True)
