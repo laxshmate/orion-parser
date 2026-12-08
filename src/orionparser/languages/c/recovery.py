@@ -205,10 +205,19 @@ class TolerantParse:
         norm = self.norm
         return norm[i].type if 0 <= i < len(norm) else None
 
-    def _starts_declaration(self, i):
-        """A line-initial token that starts a top-level declaration (the resynchronisation points)."""
+    def _file_at(self, i):
+        """The original file the token at ``i`` was written in (None: unknown)."""
+        if self.origins is None:
+            self.origins = _Origins(self.source)
+        number = bisect_right(self.origins.starts, self.norm[i].lexpos) - 1
+        place = self.origins.where[number] if number < len(self.origins.where) else None
+        return place[0] if place is not None else None
+
+    def _starts_declaration(self, i, file=None):
+        """A line-initial token that starts a top-level declaration (the resynchronisation points); with ``file``,
+        only one written in that file (an #include inside a function body is not a place to start again)."""
         norm = self.norm
-        if not self._col1(i):
+        if not self._col1(i) or (file is not None and self._file_at(i) != file):
             return False
         token = norm[i]
         kind = token.type
@@ -409,6 +418,10 @@ class TolerantParse:
             s = cp.idx
             end, body, balanced = self._extent(s, error_at=e)
         message = error.message
+        if self._stray and e < n and norm[e].type == "}" and e > s:
+            # a `}` that closes nothing inside a declaration (`typedef } signed char t;`): only it is dropped
+            self._cut(e, e + 1, "token", message)
+            return cp
         if not self.coarse and self._assume_type(cp, s, end, e, offset):
             return cp
         junk = s == e or (e < n and s > e)
@@ -416,7 +429,8 @@ class TolerantParse:
             # the error is at the first token of a declaration: skip to the next line that starts one
             # (no such line: what is left is all junk, and cut whole; otherwise each of its statements would be read
             # as an implicit-int declaration of its own, which redeclares the variables written before)
-            stop = next((j for j in range(e + 1, n) if self._starts_declaration(j) or (
+            file = self._file_at(min(e, n - 1))
+            stop = next((j for j in range(e + 1, n) if self._starts_declaration(j, file) or (
                 norm[j - 1].type in (";", "}") and norm[j].type in _DECL_START)), n)
             self._cut(s, stop, "declaration", message)
             return cp
@@ -467,7 +481,8 @@ class TolerantParse:
             i += 1
         # braces never closed: cut where a new top-level declaration starts
         first = (opener if opener is not None else s) + 1
-        stop = next((j for j in range(first, n) if self._starts_declaration(j)), n)
+        file = self._file_at(s)
+        stop = next((j for j in range(first, n) if self._starts_declaration(j, file)), n)
         return stop, ((opener, stop) if opener is not None else None), False
 
     # -- cuts -----------------------------------------------------------------------------------------
