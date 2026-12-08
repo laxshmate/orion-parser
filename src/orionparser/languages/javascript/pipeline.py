@@ -1313,7 +1313,7 @@ def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0):
                 parser.errorok = True
             else:
                 parser = yacc.yacc(module=grammar, write_tables=False, debug=False)
-            if grammar_class.track_spans:
+            if getattr(grammar_class, "track_spans", False):
                 install_spans(parser, grammar_class.widen_left)
         grammar.parser = parser
         _thread_parser.drivers[key] = grammar, parser
