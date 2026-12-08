@@ -120,6 +120,11 @@ def _project_calls(g) -> dict[str, Any]:
                     if data["certainty"] == M.CERTAIN and nodes[node]["resolved"] in M.RESOLVED_TO_FUNC \
                             and pair not in calls:
                         calls.append(pair)
+                    elif data.get("resolution") == M.INDIRECT:
+                        # a function-pointer candidate (§6.4): marked, so a reader of `calls` can tell it apart
+                        details[-1].update(resolution=M.INDIRECT, complete=data["complete"])
+                        if pair + [M.INDIRECT] not in calls:
+                            calls.append(pair + [M.INDIRECT])
             stack.extend(child for _, _, child in sorted(children, reverse=True))
     return {"functions": list(dict.fromkeys(nodes[f]["name"] for _, _, f in defined)), "calls": calls,
             "call_details": details}
@@ -166,6 +171,11 @@ def _c_summary(path: Path, args: argparse.Namespace, root: Path, options: dict |
                     resolved = data["certainty"] == M.CERTAIN and nodes[node]["resolved"] in M.RESOLVED_TO_FUNC
                     if resolved and pair not in calls:
                         calls.append(pair)
+                    elif data.get("resolution") == M.INDIRECT:
+                        # a function-pointer candidate (§6.4): marked, so a reader of `calls` can tell it apart
+                        call_details[-1].update(resolution=M.INDIRECT, complete=data["complete"])
+                        if pair + [M.INDIRECT] not in calls:
+                            calls.append(pair + [M.INDIRECT])
             stack.extend(child for _, _, child in sorted(children, reverse=True))
 
     def var_key(var: str) -> str:
