@@ -6,9 +6,11 @@ reference, completes ranges the grammar cannot know (leading modifiers, type ann
 and nests nodes as the reference does.  A handler works on one node before its children are visited.
 """
 from bisect import bisect_right
+import re
 
 from ..javascript.estree_shape import Shaper as JavaScriptShaper, method_value
 from .estree_table import ALWAYS, DEFAULTS, KEYS
+from .jsx_entities import ENTITIES
 
 _DROPPED = frozenset({"modifiers", "modifierIndex", "trailingComma", "hasArgumentList", "parameterListTrailingComma",
                       "parameterProperty"})
@@ -44,6 +46,7 @@ class Shaper(JavaScriptShaper):
         self.meta_starts = set()
         self.namespaced_starts = set()
         self.member_name_starts = set()
+        self.keyword_starts = set()   # words the scanner reports as keywords although a node names them
         self.jsx_spans = []
 
     def note(self, node):
@@ -109,7 +112,9 @@ class Shaper(JavaScriptShaper):
                 label = "PrivateIdentifier"
             elif first.isalpha() or first in "_$\\" or ord(first) > 127:
                 identifier = identifiers.get(start)
-                if identifier is not None and start not in self.meta_starts:
+                if start in self.keyword_starts:
+                    label = "Keyword" if text in _KEYWORDS else "Identifier"
+                elif identifier is not None and start not in self.meta_starts:
                     label = "Identifier" if start in self.namespaced_starts else identifier
                     if label == "Identifier" and start in self.member_name_starts and covered:
                         at = bisect_right(cover_starts, start) - 1
@@ -197,6 +202,7 @@ def parenthesized_type(self, node):
 
 @handler("TSFunctionType", "TSConstructorType")
 def function_type(self, node):
+    wrap_parameter_properties(self, node, "params")
     arrow = node.pop("$arrow", None)
     result = node.get("returnType")
     if arrow is not None and result is not None and result.get("type") != "TSTypeAnnotation":
@@ -205,6 +211,7 @@ def function_type(self, node):
 
 @handler("TSMethodSignature")
 def method_signature(self, node):
+    wrap_parameter_properties(self, node, "params")
     node.setdefault("kind", "method")
 
 
@@ -254,6 +261,7 @@ def import_type(self, node):
         outer, name, inner = node.pop("$options")
         properties = [{"type": "Property", "key": a["key"], "value": a["value"], "kind": "init", "computed": False, "method": False,
                        "shorthand": False, "range": [a["range"][0], a["range"][1]]} for a in attributes]
+        self.keyword_starts.add(name[0])
         node["options"] = {"type": "ObjectExpression", "range": outer, "properties": [
             {"type": "Property", "key": {"type": "Identifier", "name": keyword, "range": name}, "computed": False, "kind": "init",
              "method": False, "shorthand": False, "range": [name[0], inner[1]],
@@ -304,6 +312,8 @@ def this_name(self, node):
         child = node.get(key)
         if child is not None and child.get("type") == "TSThisType":
             child["type"] = "ThisExpression"
+            if "range" in child:  # tsc parses `this` in an entity name as an identifier
+                self.identifier_starts[child["range"][0]] = "Identifier"
 
 
 @handler("TSModuleDeclaration")
@@ -416,3 +426,52 @@ def bigint_literal(self, node):
 @handler(*_TYPE_RENAMES)
 def jsdoc_type(self, node):
     node["type"] = _TYPE_RENAMES[node["type"]]
+
+
+_ENTITY = re.compile(r"&(?:#\d+|#x[\da-fA-F]+|[0-9a-zA-Z]+);")
+
+
+def unescape_entities(text):
+    """typescript-estree's unescapeStringLiteralText: numeric references and the XHTML entity names."""
+    def replace(match):
+        entity = match.group()
+        item = entity[1:-1]
+        if item[0] == "#":
+            code = int(item[2:], 16) if item[1] == "x" else int(item[1:], 10)
+            return entity if code > 0x10FFFF else chr(code)
+        return ENTITIES.get(item) or entity
+    return _ENTITY.sub(replace, text) if "&" in text else text
+
+
+@handler("JSXText")
+def jsx_text(self, node):
+    node["value"] = unescape_entities(node["raw"])
+
+
+@handler("JSXAttribute")
+def jsx_attribute(self, node):
+    value = node.get("value")
+    if value is not None and value.get("type") == "Literal" and isinstance(value.get("value"), str):
+        value["value"] = unescape_entities(value["raw"][1:-1])
+
+
+@handler("TSTemplateLiteralType")
+def template_literal_type(self, node):
+    if not node["types"]:
+        # a template without substitutions is a literal type holding a TemplateLiteral
+        literal = {"type": "TemplateLiteral", "quasis": node["quasis"], "expressions": [], "range": list(node["range"])}
+        return {"type": "TSLiteralType", "literal": literal, "range": list(node["range"])}
+
+
+def wrap_parameter_properties(self, node, key):
+    items = node.get(key)
+    if items:
+        for index, item in enumerate(items):
+            if item.get("parameterProperty"):
+                items[index] = parameter_property(self, item)
+
+
+@handler("TSIndexSignature", "TSCallSignatureDeclaration", "TSConstructSignatureDeclaration")
+def signature_node(self, node):
+    wrap_parameter_properties(self, node, "params")
+    wrap_parameter_properties(self, node, "parameters")

@@ -5,6 +5,7 @@
   "dependencies": {
     "@typescript-eslint/typescript-estree": "8.75.0",
     "acorn": "8.14.1",
+    "node": "24.20.0",
     "typescript": "5.9.3"
   }
 }

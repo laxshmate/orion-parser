@@ -28,6 +28,25 @@ def _pipeline(path, args):
                         ast_shape=getattr(args, "ast_shape", "estree"))
 
 
+def _null_non_finite(tree) -> None:
+    """JSON has no Infinity: a numeric literal such as 1e999 gets `value: null`, as JSON.stringify writes it."""
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+                    node[key] = None
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+                    node[index] = None
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
+
+
 def cmd_parse(args: argparse.Namespace) -> None:
     """Parse file(s) and display the AST."""
     files = _collect_files(Path(args.path))
@@ -51,6 +70,7 @@ def cmd_parse(args: argparse.Namespace) -> None:
 
     if structured:
         payload = entries[0]["ast"] if len(entries) == 1 else entries
+        _null_non_finite(payload)
         from orionparser.graph.py_deep import dumps_deep   # deep trees too (python spec §14.9)
         text = dumps_deep(payload, indent=2)
         if args.output:
