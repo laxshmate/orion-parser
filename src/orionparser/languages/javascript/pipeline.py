@@ -1298,16 +1298,18 @@ _thread_parser = threading.local()
 _build_lock = threading.Lock()
 
 
-def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0):
+def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0, spans=True):
     # PLY binds production actions to the grammar instance. Each thread owns
     # its stacks and lexer, and only table construction uses PLY's globals.
     if not hasattr(_thread_parser, "drivers"):
         _thread_parser.drivers = {}
-    key = grammar_class, level
+    spans = spans and getattr(grammar_class, "track_spans", False)   # the legacy tree needs no positions
+    key = grammar_class, level, spans
     if key not in _thread_parser.drivers:
         with _build_lock:
             grammar = grammar_class(source, source_type)
-            base = _thread_parser.drivers.get((grammar_class, 0))
+            grammar.track_spans = spans
+            base = _thread_parser.drivers.get((grammar_class, 0, spans))
             if level and base:
                 # PLY's automaton can be shared; nested parsing needs its own
                 # lexer, semantic actions, error callback and parse stacks.
@@ -1320,7 +1322,7 @@ def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0):
                 parser.errorok = True
             else:
                 parser = yacc.yacc(module=grammar, write_tables=False, debug=False)
-            if getattr(grammar_class, "track_spans", False):
+            if spans:
                 install_spans(parser, grammar_class.widen_left)
         grammar.parser = parser
         _thread_parser.drivers[key] = grammar, parser
@@ -1387,7 +1389,7 @@ class JavaScriptPipeline(BasePipeline):
         grammar.declaration_file = self.declaration_file
 
     def _parse_goal(self, source, collected, goal, **grammar_options):
-        grammar, parser = parser_for_thread(source, goal, self.grammar_class)
+        grammar, parser = parser_for_thread(source, goal, self.grammar_class, spans=self.ast_shape != "legacy")
         self.configure_grammar(grammar, **grammar_options)
         tokens = statement_tokens(grammar, parser, collected)
         if grammar.track_spans:
