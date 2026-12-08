@@ -194,8 +194,12 @@ def class_member(self, node):
     value = node.get("value")
     if node["type"] in ("TSAbstractPropertyDefinition", "TSAbstractAccessorProperty"):
         node["value"] = None           # the reference drops the initializer of an abstract property
-    if kind == "MethodDefinition" and node.get("kind") == "constructor" and value is not None:
-        value["async"] = False
+    if kind == "MethodDefinition" and node.get("kind") == "constructor" and node.get("static"):
+        node["kind"] = "method"       # `static constructor() {}` is an ordinary method
+    if kind == "MethodDefinition" and node.get("kind") == "constructor":
+        node["override"] = False
+        if value is not None:
+            value["async"] = False
     if kind == "MethodDefinition" and node.get("kind") == "constructor" and node.get("decorators"):
         # typescript-estree reads the constructor's name from the first token after the modifiers (decorators are not
         # modifiers): with only decorators in front, that token is the `@` of the first decorator
@@ -289,6 +293,8 @@ def export_node(self, node):
 @handler("TSImportType")
 def import_type(self, node):
     node["source"] = node.pop("argument")
+    if node["source"].get("type") != "Literal":
+        del node["source"]            # import(T): the reference keeps no source
     keyword = node.pop("attributeKeyword", None)
     if keyword is not None:
         # import("m", { with: { key: "value" } }) : the options are an object expression
