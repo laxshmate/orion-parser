@@ -280,12 +280,48 @@ def function_type(self, node):
 @handler("TSMethodSignature")
 def method_signature(self, node):
     wrap_parameter_properties(self, node, "params")
+    body = node.get("body")
+    if body is not None and "range" in body and "range" in node:
+        node["range"][1] = max(node["range"][1], body["range"][1])    # `get x() {}` in a type: the reference keeps the body's extent
     node.setdefault("kind", "method")
+
+
+def widen_over_modifiers(self, node):
+    """A node starts at its first modifier word (the grammar may begin it at a later one)."""
+    modifiers = node.get("modifiers")
+    span = node.get("range")
+    if not modifiers or span is None:
+        return
+    position = span[0]
+    for _ in range(len(modifiers)):
+        before = position
+        while before > 0 and self.source[before - 1].isspace():
+            before -= 1
+        match = re.search(r"[A-Za-z]+$", self.source[:before])
+        if match is None or match.group() not in modifiers:
+            break
+        position = match.start()
+    span[0] = min(span[0], position)
+
+
+@handler("TSExportAssignment", "StaticBlock")
+def modifier_start(self, node):
+    widen_over_modifiers(self, node)
 
 
 @handler("ExportNamedDeclaration", "ExportDefaultDeclaration", "ExportAllDeclaration")
 def export_node(self, node):
     declaration = node.get("declaration")
+    if (declaration is not None and node["type"] == "ExportDefaultDeclaration" and "range" in node
+            and (declaration.get("modifiers") or []).count("export") > 1):
+        # `export export default function () {}`: `default` is only a modifier of the second `export`'s declaration
+        return self.fix({"type": "ExportNamedDeclaration", "declaration": declaration, "specifiers": [], "source": None,
+                         "attributes": [], "range": node["range"]})
+    if (declaration is not None and node["type"] == "ExportNamedDeclaration" and declaration.get("modifiers")
+            and declaration["modifiers"][0] != "export" and "range" in node):
+        # `declare export function f() {}`: the reference sees no leading `export`, so there is no export declaration
+        declaration["range"] = list(node["range"])
+        return self.fix(declaration)
     if declaration is not None and node["type"] == "ExportNamedDeclaration" and (
             declaration.get("type") == "ImportDeclaration"
             or (declaration.get("type") == "TSImportEqualsDeclaration" and declaration.get("declare"))):
@@ -315,8 +351,24 @@ def export_node(self, node):
         after = self.skip_trivia(node["range"][0] + 6) if self.source.startswith("export", node["range"][0]) else None
         if after is not None and node["type"] == "ExportDefaultDeclaration" and self.source.startswith("default", after):
             after = self.skip_trivia(after + 7)
+        if after is not None and node["type"] == "ExportDefaultDeclaration" and decorators:
+            # `export @dec default class {}`: the declaration starts after `default`, the decorators stay outside
+            position = after
+            for decorator in decorators:
+                if self.skip_trivia(position) == decorator["range"][0]:
+                    position = decorator["range"][1]
+                else:
+                    break
+            position = self.skip_trivia(position)
+            if position > after and self.source.startswith("default", position):
+                after = self.skip_trivia(position + 7)
+                decorators = [d for d in decorators if d["range"][0] >= after]
         if after is not None and declaration.get("range") and declaration["range"][0] < after:
             declaration["range"][0] = after
+        elif (after is not None and declaration.get("range") and declaration["range"][0] > after
+              and re.match(r"[a-z]+", self.source[after:after + 10]) and re.match(r"[a-z]+", self.source[after:after + 10]).group()
+              in _MODIFIER_WORDS):
+            declaration["range"][0] = after   # `export export class C {}`: the second `export` belongs to the declaration
         if after is not None and decorators and "range" in declaration:
             # decorators written after `export [default]` belong to the declaration's range
             inside = [d["range"][0] for d in decorators if d["range"][0] >= after]
@@ -353,13 +405,13 @@ def import_type(self, node):
 def type_parameter(self, node):
     """`const`, `in` and `out` are part of the parameter's range."""
     position = node["name"]["range"][0] if "range" in node["name"] else None
-    if position is not None and (node.get("const") or node.get("in") or node.get("out")):
+    if position is not None:
         start = position
-        for _ in range(3):
+        for _ in range(6):
             before = start
             while before > 0 and self.source[before - 1].isspace():
                 before -= 1
-            for word in ("const", "in", "out"):
+            for word in ("const", "in", "out") + _MODIFIER_WORDS:
                 if self.source.endswith(word, 0, before) and not (before - len(word) > 0 and (
                         self.source[before - len(word) - 1].isalnum() or self.source[before - len(word) - 1] in "_$")):
                     start = before - len(word)
