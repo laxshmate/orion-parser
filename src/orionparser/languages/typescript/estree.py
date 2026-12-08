@@ -287,6 +287,14 @@ def chain_expression(self, node):
     return tagged
 
 
+@handler("TSInstantiationExpression")
+def instantiation_expression(self, node):
+    """`a?.b<T>`: the chain inside the instantiation spans the expression it wraps."""
+    chain = node.get("expression")
+    if chain is not None and chain.get("type") == "ChainExpression" and "range" not in chain and "range" in chain["expression"]:
+        chain["range"] = list(chain["expression"]["range"])
+
+
 @handler("ThrowStatement")
 def throw_statement(self, node):
     """`throw` ending its line: the reference parses a missing expression as an empty identifier (and a token for it)."""
