@@ -1262,14 +1262,18 @@ def span_action(action, size, closes_statement=False):
                 if "range" not in value:
                     value["range"] = [start, end]
                 else:
-                    span = value["range"]
-                    if closes_statement and span[1] < end:
-                        # the terminating semicolon belongs to the statement
-                        span[1] = end
-                    if (start < span[0] and value is not slice_[1].value and getattr(slice_[1], "value", None) != "("
-                            and slice_[1].type != "cover_parens"):
-                        # modifiers and decorators written before a pass-through declaration belong to it
-                        span[0] = start
+                    # a node that came through from the right-hand side keeps its range, except:
+                    for index in range(1, size + 1):
+                        if slice_[index].value is value:
+                            span = value["range"]
+                            if closes_statement and span[1] < end:
+                                # the terminating semicolon belongs to the statement
+                                span[1] = end
+                            if (index > 1 and start < span[0] and getattr(slice_[1], "value", None) != "("
+                                    and slice_[1].type != "cover_parens"):
+                                # modifiers and decorators written before a pass-through declaration belong to it
+                                span[0] = start
+                            break
     return run
 
 
@@ -1362,10 +1366,7 @@ class JavaScriptPipeline(BasePipeline):
             return tree
         comments = [{"type": "Block" if text.startswith("/*") else "Line", "value": comment_value(text),
                      "range": [start, start + len(text)]} for start, text in sorted(self.last_comments.items())]
-        return finish_tree(tree, source, self.shaper_class(source), self.make_tokens(source, collected), comments)
-
-    def make_tokens(self, source, collected):
-        return []
+        return finish_tree(tree, source, self.shaper_class(source), collected, comments)
 
     def _parse(self, source, collected):
         return self._parse_goal(source, collected, self.source_type)

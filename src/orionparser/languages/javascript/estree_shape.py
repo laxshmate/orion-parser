@@ -42,6 +42,12 @@ class Shaper:
                 return replacement
         return node
 
+    def note(self, node):
+        """Called for every node before it is rewritten (collects what the token classification needs)."""
+
+    def make_tokens(self, collected):
+        return []
+
     def text(self, node):
         start, end = node["range"]
         return self.source[start:end]

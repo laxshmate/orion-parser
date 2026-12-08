@@ -55,7 +55,7 @@ def unshare(root):
                     stack.append((node, index, child))
 
 
-def finish_tree(root, source, shaper, tokens, comments):
+def finish_tree(root, source, shaper, collected, comments):
     """Rewrite `root` in place (and return it).  `shaper.fix(node)` returns the node's reference form."""
     positions = Positions(source)
     u16 = positions.u16
@@ -70,6 +70,7 @@ def finish_tree(root, source, shaper, tokens, comments):
                     if child.__class__ in (dict, list):
                         stack.append((node, child_key, child))
                 continue
+            shaper.note(node)
             replacement = shaper.fix(node)
             if replacement is not node:
                 node = replacement
@@ -87,7 +88,7 @@ def finish_tree(root, source, shaper, tokens, comments):
             for index, child in enumerate(node):
                 if child.__class__ in (dict, list):
                     stack.append((node, index, child))
-    root["tokens"] = [_with_loc(t, u16, loc) for t in tokens]
+    root["tokens"] = [_with_loc(t, u16, loc) for t in shaper.make_tokens(collected)]
     root["comments"] = [_with_loc(c, u16, loc) for c in comments]
     return root
 

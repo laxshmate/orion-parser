@@ -18,6 +18,10 @@ _EXTRA_DEFAULTS = {
     "ImportSpecifier": {"importKind": "value"},
     "TSImportEqualsDeclaration": {"importKind": "value"},
 }
+_KEYWORDS = frozenset(
+    "break case catch class const continue debugger default delete do else enum export extends finally for function if import "
+    "in instanceof new return super switch this throw try typeof var void while with implements interface let package private "
+    "protected public static yield".split())
 _MODIFIER_WORDS = ("public", "private", "protected", "readonly", "override")
 
 
@@ -48,6 +52,66 @@ class Shaper(JavaScriptShaper):
                 if key not in node:
                     node[key] = [] if value == [] else value
         return node
+
+    def __init__(self, source):
+        super().__init__(source)
+        self.identifier_starts = {}
+        self.jsx_string_starts = set()
+        self.meta_starts = set()
+
+    def note(self, node):
+        kind = node["type"]
+        span = node.get("range")
+        if span is None:
+            return
+        if kind in ("Identifier", "JSXIdentifier", "PrivateIdentifier"):
+            self.identifier_starts[span[0]] = kind
+        elif kind == "MetaProperty":
+            self.meta_starts.add(node["meta"]["range"][0])
+        elif kind == "JSXAttribute":
+            value = node.get("value")
+            if value is not None and value.get("type") == "Literal" and "range" in value:
+                self.jsx_string_starts.add(value["range"][0])
+
+    def make_tokens(self, collected):
+        """typescript-estree's token list: kinds follow the tree (an identifier node makes a word an Identifier)."""
+        source = self.source
+        tokens = []
+        identifiers = self.identifier_starts
+        for item in collected:
+            start, end = item["offset"], item["end"]
+            if end <= start:
+                continue
+            text = source[start:end]
+            kind = item["type"]
+            first = text[0]
+            if kind in ("TEMPLATE", "TEMPLATE_HEAD", "TEMPLATE_MIDDLE", "TEMPLATE_TAIL", "UNTAGGED_TEMPLATE_HEAD",
+                        "UNTAGGED_TEMPLATE_MIDDLE", "UNTAGGED_TEMPLATE_TAIL"):
+                label = "Template"
+            elif kind == "STRING":
+                label = "JSXText" if start in self.jsx_string_starts else "String"
+            elif kind == "NUMBER":
+                label = "Numeric"
+            elif kind == "REGEXP":
+                label = "RegularExpression"
+            elif kind == "PRIVATE_NAME":
+                label = "PrivateIdentifier"
+            elif first.isalpha() or first in "_$\\" or ord(first) > 127:
+                identifier = identifiers.get(start)
+                if identifier is not None and start not in self.meta_starts:
+                    label = identifier
+                elif text == "null":
+                    label = "Null"
+                elif text in ("true", "false"):
+                    label = "Boolean"
+                elif text in _KEYWORDS:
+                    label = "Keyword"
+                else:
+                    label = "Identifier"
+            else:
+                label = "Punctuator"
+            tokens.append({"type": label, "value": text[1:] if label == "PrivateIdentifier" else text, "range": [start, end]})
+        return tokens
 
     # --- source scanning -------------------------------------------------------------------------
     def skip_trivia(self, pos):
