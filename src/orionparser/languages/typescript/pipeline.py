@@ -188,6 +188,7 @@ _IDENTIFIER_EXCLUDED_SCOPES = {
 
 
 class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, JSDocTypeRules, TypeRules, Grammar):
+    widen_left = True
     require_simple_strict_parameters = False
     diagnose_strict_parameters = False
     check_duplicate_proto = False

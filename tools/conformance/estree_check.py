@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from estree_compare import Diffs, LineTable, compare_flat, compare_tree, revive  # noqa: E402
 
-REQUIRED_MEMORY_GB = 6
+REQUIRED_MEMORY_GB = float(os.environ.get("ESTREE_MIN_FREE_GB", "6"))
 SHOW = int(os.environ.get("ESTREE_SHOW", "40"))
 
 
@@ -187,7 +187,8 @@ def main(mode):
     parser.add_argument("--end", type=int, default=10**9)
     parser.add_argument("--chunk", type=int, default=200)
     parser.add_argument("--limit", type=int, default=8, help="differences kept per kind and case")
-    parser.add_argument("--goal", choices=("script", "module", "auto"), default="auto", help="JavaScript source type")
+    parser.add_argument("--goal", choices=("script", "module", "auto"), default="auto",
+                        help="JavaScript source type: auto = script when acorn accepts it as a script, else module (a case may carry its own goal)")
     parser.add_argument("--keep-worktrees", action="store_true", help="do not drop cases under .claude/worktrees")
     parser.add_argument("--label")
     args = parser.parse_args()
@@ -202,37 +203,20 @@ def main(mode):
     done = load_state(state_path)
     todo = [i for i in selected if i not in done]
     print(f"{len(selected)} cases selected, {len(todo)} to do", flush=True)
-    goals = ("script", "module") if mode == "js" and args.goal == "auto" else (args.goal,)
+    wait_for_memory(REQUIRED_MEMORY_GB)
     for start in range(0, len(todo), args.chunk):
         batch = todo[start:start + args.chunk]
-        wait_for_memory(REQUIRED_MEMORY_GB)
         sub_path = state_path.with_suffix(".cases.json")
         sub_path.write_text(json.dumps([cases[i] for i in batch]), encoding="utf-8")
         results = {}
-        for goal in goals:
-            for position, reference in enumerate(run_oracle(mode, sub_path, 0, len(batch), goal)):
-                i = batch[position]
-                case = cases[i]
-                if mode == "js" and args.goal == "auto":
-                    # acorn accepts the file under this goal?  Compare only the goals it accepts.
-                    if not reference["ok"]:
-                        results.setdefault(i, {"i": i, "name": case["name"], "status": "reference-rejects", "goals": []})
-                        continue
-                outcome = check_case(mode, case, reference, goal, args.limit)
-                outcome.update(i=i, name=case["name"])
-                if mode == "js":
-                    previous = results.get(i)
-                    if previous and previous["status"] == "compared":
-                        for key in ("nodes", "tokens", "comments", "tree", "token", "comment", "range"):
-                            previous[key] = previous.get(key, 0) + outcome.get(key, 0)
-                        previous["items"] = previous.get("items", []) + outcome.get("items", [])
-                        previous["orion_seconds"] = previous.get("orion_seconds", 0) + outcome.get("orion_seconds", 0)
-                        previous["goals"].append(goal)
-                        continue
-                    outcome["goals"] = [goal]
-                    if previous and outcome["status"] != "compared":
-                        continue
-                results[i] = outcome
+        for position, reference in enumerate(run_oracle(mode, sub_path, 0, len(batch), args.goal)):
+            i = batch[position]
+            case = cases[i]
+            outcome = check_case(mode, case, reference, reference.get("goal") or args.goal, args.limit)
+            outcome.update(i=i, name=case["name"])
+            if reference.get("goal"):
+                outcome["goal"] = reference["goal"]
+            results[i] = outcome
         with state_path.open("a", encoding="utf-8") as handle:
             for i in batch:
                 row = results.get(i) or {"i": i, "name": cases[i]["name"], "status": "oracle-error", "error": "no result"}

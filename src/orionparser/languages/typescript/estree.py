@@ -5,7 +5,7 @@ the reference always writes (estree_table.py), turns modifier lists into the fla
 reference, completes ranges the grammar cannot know (leading modifiers, type annotations, method values)
 and nests nodes as the reference does.  A handler works on one node before its children are visited.
 """
-from ..javascript.estree_shape import Shaper as JavaScriptShaper
+from ..javascript.estree_shape import Shaper as JavaScriptShaper, method_value
 from .estree_table import ALWAYS, DEFAULTS, KEYS
 
 _DROPPED = frozenset({"modifiers", "modifierIndex", "trailingComma", "hasArgumentList", "parameterListTrailingComma",
@@ -27,31 +27,9 @@ _MODIFIER_WORDS = ("public", "private", "protected", "readonly", "override")
 
 class Shaper(JavaScriptShaper):
     handlers = dict(JavaScriptShaper.handlers)
-
-    def fix(self, node):
-        handler = self.handlers.get(node["type"])
-        if handler is not None:
-            replacement = handler(self, node)
-            if replacement is not None:
-                node = replacement
-        return self.apply_table(node)
-
-    def apply_table(self, node):
-        kind = node["type"]
-        always = ALWAYS.get(kind)
-        if always is None:
-            for key in [k for k in node if k[:1] == "$" or k in _DROPPED]:
-                del node[key]
-            return node
-        allowed = KEYS[kind]
-        for key in [k for k, v in node.items() if k in _DROPPED or k[:1] == "$" or (k != "range" and k != "type" and k not in allowed)
-                    or (v is None and k not in always)]:
-            del node[key]
-        for table in (DEFAULTS, _EXTRA_DEFAULTS):
-            for key, value in table.get(kind, {}).items():
-                if key not in node:
-                    node[key] = [] if value == [] else value
-        return node
+    always = ALWAYS
+    keys = KEYS
+    defaults = {kind: {**DEFAULTS.get(kind, {}), **_EXTRA_DEFAULTS.get(kind, {})} for kind in set(DEFAULTS) | set(_EXTRA_DEFAULTS)}
 
     def __init__(self, source):
         super().__init__(source)
@@ -124,28 +102,6 @@ class Shaper(JavaScriptShaper):
             tokens.append({"type": label, "value": text[1:] if label == "PrivateIdentifier" else text, "range": [start, end]})
         return tokens
 
-    # --- source scanning -------------------------------------------------------------------------
-    def skip_trivia(self, pos):
-        source = self.source
-        n = len(source)
-        while pos < n:
-            c = source[pos]
-            if c.isspace() or c == "﻿":
-                pos += 1
-            elif source.startswith("//", pos):
-                while pos < n and source[pos] not in "\n\r  ":
-                    pos += 1
-            elif source.startswith("/*", pos):
-                end = source.find("*/", pos + 2)
-                pos = n if end < 0 else end + 2
-            elif pos == 0 and source.startswith("#!"):
-                while pos < n and source[pos] not in "\n\r  ":
-                    pos += 1
-            else:
-                break
-        return pos
-
-
 def handler(*types):
     def register(function):
         for kind in types:
@@ -157,20 +113,7 @@ def handler(*types):
 @handler("Program")
 def program(self, node):
     node["range"] = [0, len(self.source)]
-    directives(self, node["body"])
-
-
-def directives(self, body):
-    """`directive` on the string-literal statements that open a body."""
-    for statement in body:
-        expression = statement.get("expression") if statement.get("type") == "ExpressionStatement" else None
-        if (expression is None or expression.get("type") != "Literal" or not isinstance(expression.get("value"), str)
-                or expression["range"][0] != statement["range"][0] and False):
-            break
-        raw = self.text(expression)
-        if raw[:1] not in "'\"" or statement["range"][0] != expression["range"][0]:
-            break
-        statement["directive"] = raw[1:-1]
+    self.directives(node["body"])
 
 
 @handler("Identifier", "ObjectPattern", "ArrayPattern", "RestElement")
@@ -216,22 +159,9 @@ def class_member(self, node):
         method_value(self, node, value)
 
 
-def method_value(self, node, value):
-    """A method's function starts at its type parameters or parenthesis, after key, brackets and `?`."""
-    if "range" not in value:
-        position = self.skip_trivia(node["key"]["range"][1])
-        if node.get("computed") and self.source.startswith("]", position):
-            position = self.skip_trivia(position + 1)
-        while self.source[position:position + 1] in ("?", "!"):
-            position = self.skip_trivia(position + 1)
-        value["range"] = [position, node["range"][1]]
-
-
-@handler("Property")
-def property_node(self, node):
-    value = node.get("value")
-    if value is not None and value.get("type") == "FunctionExpression" and (node.get("method") or node.get("kind") in ("get", "set")):
-        method_value(self, node, value)
+@handler("TemplateElement")
+def template_element(self, node):
+    """typescript-estree keeps the delimiters in the element's range."""
 
 
 @handler("TSParenthesizedType")
@@ -384,7 +314,7 @@ def function_node(self, node):
                 params[index] = parameter_property(self, param)
     body = node.get("body")
     if body is not None and body.get("type") == "BlockStatement":
-        directives(self, body["body"])
+        self.directives(body["body"])
 
 
 def parameter_property(self, param):

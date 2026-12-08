@@ -110,6 +110,12 @@ def _equal_scalar(a, b):
         return a is b
     if isinstance(a, float) and isinstance(b, float) and a != a and b != b:
         return True
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not (isinstance(a, int) and isinstance(b, int)):
+        # a JSON integer beyond 2**53 stands for the double that prints as it
+        try:
+            return float(a) == float(b)
+        except OverflowError:
+            return False
     return a == b
 
 

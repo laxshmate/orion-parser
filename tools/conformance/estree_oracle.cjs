@@ -13,7 +13,7 @@ const path = require('node:path');
 const mode = process.argv[2];
 const cases = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const start = +process.argv[4], end = Math.min(+process.argv[5], cases.length);
-const goal = process.argv[6] || 'script';
+const goal = process.argv[6] || 'auto';
 const ts = require('typescript');
 if (ts.version !== '5.9.3') throw new Error('typescript version ' + ts.version);
 const estree = mode === 'ts' ? require('@typescript-eslint/typescript-estree') : null;
@@ -57,7 +57,32 @@ function walk(starts, node) {
     }
   }
 }
+// acorn emits a template as `, chunk, ${ ... } chunk ... `; typescript-estree (and Orion) one token per piece.
+function mergeTemplates(tokens, src) {
+  const out = [], stack = [];
+  const label = t => t.type.label;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (label(t) === '`' || (label(t) === '}' && stack[stack.length - 1] === 'tpl')) {
+      if (label(t) === '}') stack.pop();
+      const start = t.start;
+      let end = t.end;
+      i++;
+      if (tokens[i] && label(tokens[i]) === 'template') { end = tokens[i].end; i++; }
+      if (tokens[i] && label(tokens[i]) === '${') stack.push('tpl');
+      end = tokens[i].end;
+      out.push({type: {label: 'template-piece'}, start, end});
+    } else {
+      if (label(t) === '{') stack.push('brace');
+      else if (label(t) === '}') stack.pop();
+      out.push(t);
+    }
+  }
+  return out;
+}
+
 function acornKind(t, value, src) {
+  if (t.type.label === 'template-piece') return 'Template';
   const l = t.type.label;
   if (l === 'name') return 'Identifier';
   if (l === 'privateId') return 'PrivateIdentifier';
@@ -80,7 +105,7 @@ function replacer(key, value) {
 const out = process.stdout;
 for (let i = start; i < end; i++) {
   const c = cases[i];
-  let line, diagnostics = 0, strictError = null;
+  let line, diagnostics = 0, strictError = null, usedGoal = null;
   try {
     locBad = 0; locBadFirst = null;
     let ast;
@@ -97,12 +122,21 @@ for (let i = start; i < end; i++) {
         ast = estree.parse(c.source, {...options, allowInvalidAST: true});
       }
     } else {
-      const tokens = [], comments = [];
-      ast = acorn.parse(c.source, {ecmaVersion: 2024, sourceType: goal, locations: true, ranges: true,
-        allowHashBang: true, allowReturnOutsideFunction: false,
-        onToken: t => { if (t.type.label !== 'eof') tokens.push(t); },
-        onComment: (block, text, s, e) => comments.push({type: block ? 'Block' : 'Line', value: text, start: s, end: e})});
-      ast.tokens = tokens.map(t => ({type: acornKind(t, c.source.slice(t.start, t.end)), value: c.source.slice(t.start, t.end), range: [t.start, t.end], loc: t.loc}));
+      let tokens, comments;
+      const wanted = c.goal || goal;
+      const attempt = (sourceType) => {
+        tokens = []; comments = [];
+        return acorn.parse(c.source, {ecmaVersion: 2024, sourceType, locations: true, ranges: true,
+          allowHashBang: true, allowReturnOutsideFunction: false,
+          onToken: t => { if (t.type.label !== 'eof') tokens.push(t); },
+          onComment: (block, text, s, e) => comments.push({type: block ? 'Block' : 'Line', value: text, start: s, end: e})});
+      };
+      if (wanted === 'auto') {
+        try { ast = attempt('script'); usedGoal = 'script'; } catch (e) { ast = attempt('module'); usedGoal = 'module'; }
+      } else {
+        ast = attempt(wanted); usedGoal = wanted;
+      }
+      ast.tokens = mergeTemplates(tokens, c.source).map(t => ({type: acornKind(t, c.source.slice(t.start, t.end)), value: c.source.slice(t.start, t.end), range: [t.start, t.end], loc: t.loc}));
       ast.comments = comments.map(k => ({type: k.type, value: k.value, range: [k.start, k.end]}));
       ast.__acorn = true;
       delete ast.start; delete ast.end;
@@ -118,7 +152,7 @@ for (let i = start; i < end; i++) {
     }
     const starts = lineTable(c.source);
     walk(starts, ast);
-    line = JSON.stringify({i, ok: true, diagnostics, strictError, ast, locBad, locBadFirst}, replacer);
+    line = JSON.stringify({i, ok: true, diagnostics, strictError, goal: usedGoal, ast, locBad, locBadFirst}, replacer);
   } catch (e) {
     line = JSON.stringify({i, ok: false, diagnostics, error: String(e && e.message || e).slice(0, 300)});
   }

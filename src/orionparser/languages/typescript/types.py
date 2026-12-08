@@ -598,7 +598,7 @@ class TypeRules:
             asserts = p.slice[1].type == "ASSERTS"
             target = p[2] if asserts else p[1]
             if p.slice[1].type == "THIS":
-                target = {"type": "TSThisType"}
+                target = {"type": "TSThisType", "range": self.span_of(p, 1, 1)}
             annotation = None if len(p) == 3 else {"type": "TSTypeAnnotation", "typeAnnotation": p[len(p)-1]}
             p[0] = {"type": "TSTypePredicate", "asserts": asserts, "parameterName": target, "typeAnnotation": annotation}
 

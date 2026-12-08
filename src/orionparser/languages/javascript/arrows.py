@@ -2,6 +2,9 @@
 from .bindings import assignment_pattern, bound_names
 
 
+from .bindings import copy_range
+
+
 class ArrowRules:
     check_rest_parameter_rules = True
 
@@ -13,7 +16,9 @@ class ArrowRules:
         if len(items) > 1:
             p[0] = {"type": "SequenceExpression", "expressions": items}
             if self.track_spans:
-                p[0]["range"] = [items[0]["range"][0], items[-1]["range"][1]]
+                first = self.cover_spans.get(id(items[0]), items[0]["range"])
+                last = self.cover_spans.get(id(items[-1]), items[-1]["range"])
+                p[0]["range"] = [first[0], last[1]]
         else:
             p[0] = items[0]
         self.grouped_patterns[id(p[0])] = p[0]
@@ -38,6 +43,8 @@ class ArrowRules:
         """cover_item : assignment
                       | ELLIPSIS assignment"""
         p[0] = p[1] if len(p) == 2 else {"type": "RestElement", "argument": p[2]}
+        if self.track_spans and len(p) == 2:
+            self.cover_spans[id(p[0])] = (p.slice[1].span_start, p.slice[1].span_end)
 
     def p_async_head(self, p):
         """async_head : ASYNC_SINGLE identifier
@@ -73,7 +80,7 @@ class ArrowRules:
                     arg = self.arrow_binding(node["argument"], offset)
                     if self.check_rest_parameter_rules and arg["type"] == "AssignmentPattern":
                         raise self.error(offset, "rest parameter with initializer")
-                    params.append({"type": "RestElement", "argument": arg})
+                    params.append({"type": "RestElement", "argument": arg, "range": copy_range(node)})
                 else:
                     params.append(self.arrow_binding(node, offset))
         p[0] = self.arrow_node(params, p[3], is_async, offset, arrow_token=p.slice[2])

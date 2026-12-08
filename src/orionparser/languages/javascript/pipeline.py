@@ -39,6 +39,7 @@ class SourceSyntaxError(ValueError):
 class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRules, ArrowRules, ClassRules, TemplateRules, ModuleRules):
     identifier_char = staticmethod(identifier_char)
     track_spans = True
+    widen_left = False   # modifiers and decorators written before a pass-through declaration extend its range (TypeScript)
     check_duplicate_proto = True
     allow_html_comments = True
     allow_legacy_numeric_literals_and_escapes = True
@@ -887,6 +888,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
 
     def reset(self, source, source_type):
         self.comments = {}
+        self.cover_spans = {}
         self.async_calls = {}
         self.async_identifiers = {}
         self.arguments_offsets = {}
@@ -1235,7 +1237,7 @@ def comment_value(text):
     return text[2:]
 
 
-def span_action(action, size, closes_statement=False):
+def span_action(action, size, closes_statement=False, widen_left=False):
     """Record the source span [start, end) (code points) of every production's result.
 
     A node dict gets `range` unless it already has one (pass-through and parenthesised nodes keep theirs).
@@ -1270,7 +1272,7 @@ def span_action(action, size, closes_statement=False):
                             if closes_statement and span[1] < end:
                                 # the terminating semicolon belongs to the statement
                                 span[1] = end
-                            if (index > 1 and start < span[0] and getattr(slice_[1], "value", None) != "("
+                            if (widen_left and index > 1 and start < span[0] and getattr(slice_[1], "value", None) != "("
                                     and slice_[1].type != "cover_parens"):
                                 # modifiers and decorators written before a pass-through declaration belong to it
                                 span[0] = start
@@ -1278,10 +1280,11 @@ def span_action(action, size, closes_statement=False):
     return run
 
 
-def install_spans(parser):
+def install_spans(parser, widen_left):
     for rule in parser.productions:
         if rule.callable:
-            rule.callable = span_action(rule.callable, rule.len, bool(rule.prod) and rule.prod[-1] in ("SEMICOLON", "DO_SEMI"))
+            rule.callable = span_action(rule.callable, rule.len, bool(rule.prod) and rule.prod[-1] in ("SEMICOLON", "DO_SEMI"),
+                                        widen_left)
 
 
 _thread_parser = threading.local()
@@ -1311,7 +1314,7 @@ def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0):
             else:
                 parser = yacc.yacc(module=grammar, write_tables=False, debug=False)
             if grammar_class.track_spans:
-                install_spans(parser)
+                install_spans(parser, grammar_class.widen_left)
         grammar.parser = parser
         _thread_parser.drivers[key] = grammar, parser
     grammar, parser = _thread_parser.drivers[key]
