@@ -64,8 +64,11 @@ class Shaper(JavaScriptShaper):
         elif kind in ("JSXElement", "JSXFragment"):
             self.jsx_spans.append(tuple(span))
         elif kind == "JSXMemberExpression":
-            if node["object"].get("name") == "this" and "range" in node["object"]:
-                self.keyword_starts.add(node["object"]["range"][0])   # `<this.Tag>`: ThisKeyword
+            leftmost = node["object"]
+            while leftmost.get("type") == "JSXMemberExpression":
+                leftmost = leftmost["object"]
+            if leftmost.get("name") == "this" and "range" in leftmost:
+                self.keyword_starts.add(leftmost["range"][0])   # `<this.Tag>`: ThisKeyword
         elif kind == "JSXNamespacedName":
             self.namespaced_starts.add(node["namespace"]["range"][0])
             self.namespaced_starts.add(node["name"]["range"][0])
@@ -560,5 +563,10 @@ def import_keyword(self, node):
 @handler("Property")
 def object_property(self, node):
     node["optional"] = False
+    value = node.get("value")
+    if value is not None and value.get("type") == "TSDeclareFunction":
+        value["type"] = "TSEmptyBodyFunctionExpression"      # `{ get foo() }`
+        value.pop("range", None)
+        method_value(self, node, value)
     from ..javascript.estree_shape import property_node as shared
     shared(self, node)
