@@ -25,6 +25,7 @@ dependencies = [
     "ply>=3.11",
     "rich>=13.0",
     "chardet>=5.0",
+    "networkx>=3.0",   # the C property graph (graph/c_builder.py) is a networkx graph
 ]
 
 [project.optional-dependencies]
@@ -42,6 +43,8 @@ Repository = "https://github.com/KoyoYeager/orion-parser"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/orionparser"]
+# data files of the package: the built-in C targets (musl libc headers + profile.json, see README "License")
+artifacts = ["src/orionparser/languages/c/builtin_targets/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

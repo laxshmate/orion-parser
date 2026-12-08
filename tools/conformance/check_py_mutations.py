@@ -897,5 +897,82 @@ def apply(name):  # noqa: F811 - extends apply() above with the ref-layer / one-
         _after_graph(drop_back)
 
 
+# =============================================================================================
+# the lists (python-property-graph-spec.md §18): check_py_lists compares every row with ast / symtable
+# =============================================================================================
+LIST_MUTATIONS = {
+    "ls_default_dropped": "the default values of parameters are lost (Var.default)",
+    "ls_first_assign_dropped": "the first module / class level write of every name is not recorded (Var.assigned_at)",
+    "ls_assign_anywhere": "a function's `global x = ...` and a comprehension variable count as module-level writes",
+    "ls_param_kind_swapped": "keyword-only parameters listed as positional-or-keyword",
+    "ls_methods_off_by_one": "every class lists one method too many",
+    "ls_direct_flag_inverted": "the direct flag of the call rows is inverted",
+    "ls_import_alias_dropped": "import rows lose their alias",
+    "ls_class_scope_wrong": "a def's scope is its own qualname instead of the enclosing scope",
+}
+MUTATIONS.update(LIST_MUTATIONS)
+RELEVANT.update({name: ["lists", "pytest_graph"] for name in LIST_MUTATIONS})
+CHECKS["lists"] = [PY, str(HERE / "check_py_lists.py"), "--corpus", "mutation", "--jobs", "1", "--show", "2"]
+_apply_before_lists = apply
+
+
+def apply(name):  # noqa: F811 - extends apply() above with the list breaks
+    if name not in LIST_MUTATIONS:
+        return _apply_before_lists(name)
+    from orionparser.graph import py_builder as pb
+    from orionparser.graph import py_lists as pl
+
+    def rows_after(function_name, change):
+        original = getattr(pl, function_name)
+
+        def patched(*args, **kwargs):
+            rows = original(*args, **kwargs)
+            change(rows)
+            return rows
+        setattr(pl, function_name, patched)
+
+    if name == "ls_default_dropped":
+        _after_graph(lambda g: [d.pop("default", None) for _, d in g.nodes(data=True)])
+    elif name == "ls_first_assign_dropped":
+        def drop_first(g):
+            for _, d in g.nodes(data=True):
+                if d.get("assigned_at"):
+                    d["assigned_at"] = d["assigned_at"][1:]
+        _after_graph(drop_first)
+    elif name == "ls_assign_anywhere":
+        def assign_site(self, var, table, node, access, annotation):
+            data = self.nodes[node]
+            if self.nodes[var].get("role") == "global":
+                self.assign_sites[var].append([data["line"], data["col"], access, annotation, data["name"]])
+        pb._Builder._assign_site = assign_site
+    elif name == "ls_param_kind_swapped":
+        def swap(rows):
+            for row in rows:
+                for param in row["params"]:
+                    if param["kind"] == "keyword-only":
+                        param["kind"] = "positional-or-keyword"
+        rows_after("_function_rows", swap)
+    elif name == "ls_methods_off_by_one":
+        def plus(rows):
+            for row in rows:
+                row["methods"] += 1
+        rows_after("_class_rows", plus)
+    elif name == "ls_direct_flag_inverted":
+        def invert(rows):
+            for row in rows:
+                row["direct"] = not row["direct"]
+        rows_after("_call_rows", invert)
+    elif name == "ls_import_alias_dropped":
+        def drop_alias(rows):
+            for row in rows:
+                row["alias"] = None
+        rows_after("_import_rows", drop_alias)
+    elif name == "ls_class_scope_wrong":
+        def own(rows):
+            for row in rows:
+                row["scope"] = row["qualname"]
+        rows_after("_function_rows", own)
+
+
 if __name__ == "__main__":
     sys.exit(main())

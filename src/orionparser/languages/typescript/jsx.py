@@ -9,9 +9,22 @@ from orionparser.languages.javascript.pipeline import accepts_lookahead, inserte
 from orionparser.languages.javascript.strings import read_string
 
 _LINE_BREAKS = re.compile(r"\r\n|[\r\n\u2028\u2029]")
+_TRIVIA_COMMENT = re.compile(r"/\*[\s\S]*?\*/|//[^\n\r\u2028\u2029]*")
 _TAG_SPACE = re.compile(r"(?:[ \t\v\f\r\n\u0085\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+|/\*[\s\S]*?\*/|//[^\n\r\u2028\u2029]*)+")
 CONFLICT_MARKER = re.compile(r"(?<![^\r\n\u2028\u2029])(?:<{7}(?=[ ])|>{7}(?=[ ])|\|{7}(?=[ ])|={7}(?=[\s\S]))")
 _TEXT = re.compile(r"[^<>{}]+")
+
+
+
+def same_name(left, right):
+    """JSX tag names are equal when they spell the same (positions aside)."""
+    if left["type"] != right["type"]:
+        return False
+    if left["type"] == "JSXIdentifier":
+        return left["name"] == right["name"]
+    if left["type"] == "JSXMemberExpression":
+        return same_name(left["object"], right["object"]) and same_name(left["property"], right["property"])
+    return same_name(left["namespace"], right["namespace"]) and same_name(left["name"], right["name"])
 
 
 class JsxRules:
@@ -210,12 +223,19 @@ class JsxRules:
         token.end_line = self.lexer.lineno
         return token
 
+    def record_comments(self, text, offset):
+        """Comments inside a tag are skipped with the white space; keep them for the comment list."""
+        if "/" in text:
+            for comment in _TRIVIA_COMMENT.finditer(text):
+                self.comments[offset + comment.start()] = comment.group()
+
     def scan_jsx(self):
         start = self.lexer.lexpos
         source = self.source
         if self.jsx_mode != "text":
             space = _TAG_SPACE.match(source, start)
             if space:
+                self.record_comments(space[0], start)
                 self.lexer.lineno += len(_LINE_BREAKS.findall(space[0]))
                 self.lexer.lexpos = start = space.end()
         if start >= len(source):
@@ -250,6 +270,8 @@ class JsxRules:
             return self.jsx_token("JSX_TEXT", start, match.end())
         if char == "/" and self.jsx_mode == "tag":
             trivia = _TAG_SPACE.match(source, start + 1)
+            if trivia:
+                self.record_comments(trivia[0], start + 1)
             closing = trivia.end() if trivia else start + 1
             if closing == len(source):
                 raise self.error(closing, "expected '>' after JSX slash", code=1005, length=0)
@@ -385,9 +407,9 @@ class JsxRules:
         # the current opening element and its children, including at EOF
         # immediately after the closing tag.
         opening = p.stack[-2]
-        if p[2] != opening.value["name"]:
+        if not same_name(p[2], opening.value["name"]):
             parent = p.stack[-4] if len(p.stack) >= 4 and p.stack[-3].type == "jsx_children" else None
-            if parent and parent.type in {"jsx_opening", "jsx_typed_opening"} and parent.value["name"] == p[2]:
+            if parent and parent.type in {"jsx_opening", "jsx_typed_opening"} and same_name(parent.value["name"], p[2]):
                 error = self.error(opening.name_start, "unclosed JSX element", code=17008,
                                    length=opening.name_end - opening.name_start)
                 if self.script_pass is None:
@@ -421,9 +443,12 @@ class JsxRules:
         self.set_jsx_span(p)
         if p.slice[1].type == "jsx_opening":
             p[0] = {"type": "JSXElement", "openingElement": p[1], "children": p[2], "closingElement": p[3]}
+            if self.track_spans:
+                p[3]["range"][1] = p.slice[4].span_end
         else:
             p[0] = {"type": "JSXElement", "openingElement": {"type": "JSXOpeningElement", "name": p[2],
-                    "attributes": p[3], "selfClosing": True}, "children": [], "closingElement": None}
+                    "attributes": p[3], "selfClosing": True, "range": self.span_of(p, 1, 4)},
+                    "children": [], "closingElement": None}
 
     def p_jsx_type_arguments(self, p):
         """jsx_type_arguments : JSX_TYPE_LT JSX_TYPE_GT
@@ -437,9 +462,11 @@ class JsxRules:
         self.set_jsx_span(p)
         if p.slice[1].type == "jsx_typed_opening":
             p[0] = {"type": "JSXElement", "openingElement": p[1], "children": p[2], "closingElement": p[3]}
+            if self.track_spans:
+                p[3]["range"][1] = p.slice[4].span_end
         else:
             p[0] = {"type": "JSXElement", "openingElement": {"type": "JSXOpeningElement", "name": p[2],
-                    "attributes": p[4], "typeArguments": p[3], "selfClosing": True},
+                    "attributes": p[4], "typeArguments": p[3], "selfClosing": True, "range": self.span_of(p, 1, 5)},
                     "children": [], "closingElement": None}
 
     def p_jsx_unclosed(self, p):
@@ -460,8 +487,8 @@ class JsxRules:
     def p_jsx_fragment(self, p):
         "jsx : JSX_LT JSX_GT jsx_children JSX_CLOSE_LT JSX_GT"
         self.set_jsx_span(p)
-        p[0] = {"type": "JSXFragment", "openingFragment": {"type": "JSXOpeningFragment"},
-                "closingFragment": {"type": "JSXClosingFragment"}, "children": p[3]}
+        p[0] = {"type": "JSXFragment", "openingFragment": {"type": "JSXOpeningFragment", "range": self.span_of(p, 1, 2)},
+                "closingFragment": {"type": "JSXClosingFragment", "range": self.span_of(p, 4, 5)}, "children": p[3]}
 
     def p_jsx_attributes(self, p):
         """jsx_attributes :
@@ -494,6 +521,8 @@ class JsxRules:
         """jsx_expression : JSX_EXPR_OPEN expression JSX_EXPR_END
                           | JSX_EXPR_OPEN JSX_EXPR_END"""
         expr = p[2] if len(p) == 4 else {"type": "JSXEmptyExpression"}
+        if len(p) == 3 and self.track_spans:
+            expr["range"] = [p.slice[1].span_end, p.slice[2].span_start]
         p[0] = {"type": "JSXExpressionContainer", "expression": expr}
 
     def p_jsx_children(self, p):

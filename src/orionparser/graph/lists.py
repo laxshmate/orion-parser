@@ -339,10 +339,10 @@ def build_rows(g, kind, include_system=False):
 
 
 # -- output ---------------------------------------------------------------------------------------------------
-def columns_of(rows):
-    """The common columns, then the extra ones some row has a value for."""
+def columns_of(rows, extra=None):
+    """The common columns, then the extra ones some row has a value for (``extra``: the language's own, in order)."""
     used = {key for row in rows for key, value in row.items() if value is not None}
-    return list(COMMON) + [c for c in EXTRA if c in used]
+    return list(COMMON) + [c for c in (EXTRA if extra is None else extra) if c in used]
 
 
 def _cell(value, key=None):
@@ -353,8 +353,22 @@ def _cell(value, key=None):
     if isinstance(value, list):
         if key == "members":
             return "; ".join(_member_text(m) for m in value)
+        if key == "params" and value and isinstance(value[0], dict):          # Python: a, b=2, *args, **kw
+            return ", ".join(_param_text(p) for p in value)
         return ", ".join(str(v) for v in value)
     return str(value)
+
+
+_PARAM_PREFIX = {"var-positional": "*", "var-keyword": "**"}
+
+
+def _param_text(param):
+    text = _PARAM_PREFIX.get(param.get("kind"), "") + param["name"]
+    if param.get("annotation") is not None:
+        text += f": {param['annotation']}"
+    if param.get("default") is not None:
+        text += (" = " if param.get("annotation") is not None else "=") + param["default"]
+    return text
 
 
 def _member_text(member):
@@ -364,14 +378,14 @@ def _member_text(member):
     return text + (f" : {member['bit_width']}" if member.get("bit_width") is not None else "")
 
 
-def render_rows(rows, fmt="json"):
+def render_rows(rows, fmt="json", extra=None):
     """``rows`` as json (all keys of each row), csv, tsv or a markdown table (the shared columns)."""
     if fmt == "json":
         return json.dumps(rows, ensure_ascii=False, indent=2) + "\n"
     if fmt not in FORMATS:
         raise ListError(f"unknown format {fmt!r}: choose one of {', '.join(FORMATS)}")
-    columns = columns_of(rows)
-    table = [[_cell(row.get(c), c) for c in columns] for row in rows]
+    columns = columns_of(rows, extra)
+    table =[[_cell(row.get(c), c) for c in columns] for row in rows]
     if fmt == "markdown":
         def clean(text):
             return text.replace("|", "\\|").replace("\n", " ")

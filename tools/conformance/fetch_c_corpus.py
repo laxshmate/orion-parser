@@ -3,6 +3,11 @@
     python tools/conformance/fetch_c_corpus.py [fetch]      download, verify SHA-256, extract, write manifest.json
     python tools/conformance/fetch_c_corpus.py preprocess   WSL GNU cpp -E -> <root>/pp/<corpus>/<rel>.i
     python tools/conformance/fetch_c_corpus.py oracle       Clang oracle on every .i -> <root>/oracle/<corpus>/<rel>.json
+    python tools/conformance/fetch_c_corpus.py derive --target builtin:x86_64 [--corpus NAME ...] [--from-root DIR]
+        a second corpus root (ORION_C_CORPUS=<new root>) over the same sources for a built-in target: manifest.json
+        (the chosen corpora; cpp_flags = ``-undef -nostdinc -isystem <the target's headers> -include predef.h``,
+        clang_target = the oracle's triple) and predef.h (the target's predefined macros); then run
+        preprocess / oracle with that ORION_C_CORPUS.
 
 The root is ``C:/tmp/orion-c-corpus`` (override with ORION_C_CORPUS); it is never inside the repository.
 Local corpora (beginners-C-program-examples, vscode-triview/samples) are referenced in place and never modified.
@@ -73,6 +78,11 @@ DEFINES = {"zlib": ["HAVE_UNISTD_H", "_POSIX_C_SOURCE=200809L"], "sqlite": ["_PO
 STUB_HEADERS = {"beginners-C-program-examples": ["conio.h"]}
 STUB_DIR = ROOT / "stub-include"
 CPP_FLAGS = ["-E", "-std=c17", "-D__GNUC__=4", "-D__GNUC_MINOR__=2", "-D__GNUC_PATCHLEVEL__=1"]
+# a root made by ``derive`` carries its own flags (the original manifest holds exactly the list above)
+try:
+    CPP_FLAGS = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8")).get("cpp_flags", CPP_FLAGS)
+except (OSError, ValueError):
+    pass
 
 
 def to_wsl(path):
@@ -286,6 +296,8 @@ def oracle_one(job):
 
 def cmd_oracle(args):
     manifest = load_manifest()
+    if manifest.get("clang_target"):
+        os.environ["ORION_CLANG_TARGET"] = manifest["clang_target"]     # read by c_clang_oracle in the workers
     pp = json.loads((ROOT / "pp_report.json").read_text(encoding="utf-8"))["files"]
     jobs = []
     for name, c in manifest["corpora"].items():
@@ -342,12 +354,47 @@ def cmd_oracle(args):
     return 0
 
 
+# macros GNU cpp keeps with -undef (it defines them itself, from -std): not written to predef.h
+_KEPT_BY_UNDEF = {"__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__", "__STDC_UTF_16__", "__STDC_UTF_32__"}
+
+
+def cmd_derive(args):
+    """A root for a built-in target: the same sources, flags that make GNU cpp use the target's headers."""
+    sys.path.insert(0, str(HERE.parents[1] / "src"))
+    from orionparser.languages.c.targets import find_target
+    folder, _ = find_target(args.target)
+    profile = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
+    source = json.loads((Path(args.from_root) / "manifest.json").read_text(encoding="utf-8"))
+    ROOT.mkdir(parents=True, exist_ok=True)
+    lines = ["#define %s %s" % (head, body) for head, body in profile["predefined"]
+             if head.split("(")[0] not in _KEPT_BY_UNDEF]
+    lines.append("#include <%s>" % profile["pre_include"])
+    (ROOT / "predef.h").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    include = os.path.join(str(folder), profile.get("sysroot", "sysroot"),
+                           *profile["system_dirs"][0]["path"].strip("/").split("/"))
+    triple = profile["clang_target"]
+    manifest = {"root": str(ROOT).replace("\\", "/"), "target": args.target, "clang_target": triple,
+                "cpp_flags": ["-E", "-std=c17", "-undef", "-nostdinc", "-isystem", to_wsl(include),
+                              "-include", to_wsl(ROOT / "predef.h")], "corpora": {}}
+    for name, corpus in source["corpora"].items():
+        if args.corpus and name not in args.corpus:
+            continue
+        manifest["corpora"][name] = corpus
+    (ROOT / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
+    print("derived %s: %d corpora, %s, flags %s" % (ROOT, len(manifest["corpora"]), triple, manifest["cpp_flags"]))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", nargs="?", default="fetch", choices=["fetch", "preprocess", "oracle"])
+    ap.add_argument("command", nargs="?", default="fetch", choices=["fetch", "preprocess", "oracle", "derive"])
     ap.add_argument("-j", "--jobs", type=int, default=8)
+    ap.add_argument("--target", help="derive: builtin:<name> or a target folder")
+    ap.add_argument("--corpus", action="append", help="derive: only these corpora (default: all)")
+    ap.add_argument("--from-root", default="C:/tmp/orion-c-corpus", help="derive: the root to copy the sources from")
     args = ap.parse_args(argv)
-    return {"fetch": cmd_fetch, "preprocess": cmd_preprocess, "oracle": cmd_oracle}[args.command](args)
+    return {"fetch": cmd_fetch, "preprocess": cmd_preprocess, "oracle": cmd_oracle,
+            "derive": cmd_derive}[args.command](args)
 
 
 if __name__ == "__main__":

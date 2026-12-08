@@ -24,6 +24,8 @@ MODULES += ("orionparser.languages.python.syntax_errors.lexer", "orionparser.lan
             "orionparser.languages.python.to_cpython_ast")
 # the cfg / dfg of a scope (python-property-graph-spec.md §17)
 MODULES += ("orionparser.graph.py_flow",)
+# the lists of what a file defines (python-property-graph-spec.md §18)
+MODULES += ("orionparser.graph.py_lists",)
 
 
 def _record(text):

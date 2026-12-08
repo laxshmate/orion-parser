@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import hashlib
 import itertools
 import json
 import multiprocessing
@@ -75,15 +76,27 @@ def differences(selected, fresh, limit=20):
     return out[:limit]
 
 
-def corpus_configs(full, defines, max_flips):
+def corpus_configs(full, defines, max_flips, main_file=None, scope="all", sample=0):
+    """The configurations to try: the default, every single flip, and pairs of flips.
+
+    scope "all": every pair.  scope "own": every pair in which at least one macro occurs in a condition
+    written in the translation unit's own .c file, plus `sample` pairs of header-only macros drawn with a
+    fixed seed (the file name), so the set is the same on every run."""
     names = []
+    own = set()
+    main_name = Path(main_file).name if main_file else None
     for meta in full.graph["variants"]["groups"].values():
         if meta.get("status") == "include guard":
             continue
+        in_main = main_name is not None and Path(str(meta.get("file", ""))).name == main_name
         for branch in meta["branches"]:
             for name in WORD.findall(branch["condition"]):
-                if name not in NOT_MACROS and name not in names:
+                if name in NOT_MACROS:
+                    continue
+                if name not in names:
                     names.append(name)
+                if in_main:
+                    own.add(name)
 
     def flip(defs, name):
         if any(d.split("=")[0] == name for d in defs):
@@ -91,7 +104,18 @@ def corpus_configs(full, defines, max_flips):
         return list(defs) + [name]
     names = names[:max_flips] if max_flips else names
     singles = [(f"flip {n}", flip(defines, n)) for n in names]
-    pairs = [(f"flip {a} {b}", flip(flip(defines, a), b)) for a, b in itertools.combinations(names, 2)]
+    combos = list(itertools.combinations(names, 2))
+    if scope == "none":
+        combos = []
+    elif scope == "own":
+        chosen = [c for c in combos if c[0] in own or c[1] in own]
+        rest = [c for c in combos if c[0] not in own and c[1] not in own]
+        if sample and rest:
+            import random
+            picker = random.Random(main_name or "")
+            chosen += picker.sample(rest, min(sample, len(rest)))
+        combos = chosen
+    pairs = [(f"flip {a} {b}", flip(flip(defines, a), b)) for a, b in combos]
     return [("default", list(defines))] + singles, pairs
 
 
@@ -119,9 +143,10 @@ def check_file(job):
     from orionparser.graph.c_builder import build_c_graph
     from orionparser.graph.variants import build_all_variants, graph_for_config
     from orionparser.languages.c.source_map import analyze_c_unit
-    name, file, settings, mode, max_flips = job
+    name, file, settings, mode, max_flips = job[:5]
+    chunk = job[5] if len(job) > 5 else None          # (index, size): only that slice of the configurations
     defines = settings["defines"]
-    common = {k: v for k, v in settings.items() if k != "defines"}
+    common = {k: v for k, v in settings.items() if k not in ("defines", "pair_scope", "pair_sample")}
     row = {"corpus": name, "file": file, "configs": [], "config_only": [], "error": None}
     started = time.time()
     try:
@@ -169,8 +194,16 @@ def check_file(job):
         for label, defs in case_configs(Path(file)):
             row["configs"].append(try_config(label, defs))
     else:
-        firsts, pairs = corpus_configs(full, defines, max_flips)
-        for label, defs in firsts + pairs:
+        firsts, pairs = corpus_configs(full, defines, max_flips, main_file=file,
+                                       scope=settings.get("pair_scope", "all"),
+                                       sample=settings.get("pair_sample", 0))
+        row["singles"] = len(firsts) - 1
+        row["pairs"] = len(pairs)
+        todo = firsts + pairs
+        row["total_configs"] = len(todo)
+        if chunk:
+            todo = todo[chunk[0] * chunk[1]:(chunk[0] + 1) * chunk[1]]
+        for label, defs in todo:
             row["configs"].append(try_config(label, defs))
     row["seconds"] = round(time.time() - started, 2)
     return row
@@ -199,6 +232,17 @@ def main(argv=None):
     parser.add_argument("--max-flips", type=int, default=0, help="corpus: at most this many macros (0: all)")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--show", type=int, default=40)
+    parser.add_argument("--pairs", choices=("all", "own", "none"), default="all",
+                        help="corpus: which pairs of flips to try. all: every pair. none: no pairs. own: every pair with at "
+                        "least one macro from a condition in the .c file itself, plus --pair-sample pairs of "
+                        "header-only macros chosen with a fixed seed")
+    parser.add_argument("--pair-sample", type=int, default=0)
+    parser.add_argument("--file", action="append", help="corpus: only the files with this name (e.g. zutil.c)")
+    parser.add_argument("--chunk", type=int, default=0,
+                        help="corpus, with --state: save after every CHUNK configurations of a file, so that a "
+                        "stopped run resumes inside the file (each chunk rebuilds the all-branch graph)")
+    parser.add_argument("--state", help="folder that keeps each finished file's result; a later run with the same "
+                        "folder skips the files already done (the run can be stopped and resumed)")
     args = parser.parse_args(argv)
     jobs = []
     if args.cases:
@@ -209,11 +253,65 @@ def main(argv=None):
         for name in args.corpus or ["vscode-triview-samples", "zlib"]:
             corpus = manifest["corpora"][name]
             settings = {"defines": OVERRIDE + list(corpus["defines"]), "include_dirs": corpus["include_dirs"],
-                        "undefines": [d.split("=")[0] for d in OVERRIDE], "root": corpus["root"]}
-            jobs += [(name, f, settings, "corpus", args.max_flips) for f in corpus["files"]]
+                        "undefines": [d.split("=")[0] for d in OVERRIDE], "root": corpus["root"],
+                        "pair_scope": args.pairs, "pair_sample": args.pair_sample}
+            jobs += [(name, f, settings, "corpus", args.max_flips) for f in corpus["files"]
+                     if not args.file or Path(f).name in args.file]
     started = time.time()
+    done = {}
+    state = Path(args.state) if args.state else None
+
+    def key_of(job):
+        return (job[0], job[1], job[4], job[5][0] if len(job) > 5 else None)
+
+    def save(job, row):
+        row = dict(row, max_flips=job[4], chunk=key_of(job)[3])
+        digest = hashlib.sha256("|".join(str(part) for part in key_of(job)).encode("utf-8")).hexdigest()[:16]
+        temporary = state / (digest + ".tmp")
+        temporary.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(state / (digest + ".json"))
+
+    if state:
+        state.mkdir(parents=True, exist_ok=True)
+        for saved in state.glob("*.json"):
+            row = json.loads(saved.read_text(encoding="utf-8"))
+            done[(row["corpus"], row["file"], row.get("max_flips", 0), row.get("chunk"))] = row
+        print(f"state {state}: {len(done)} saved results", flush=True)
+    rows = []
     with multiprocessing.Pool(args.jobs, maxtasksperchild=1) as pool:
-        rows = pool.map(check_file, jobs, chunksize=1)
+        if state and args.chunk and not args.cases:
+            for job in jobs:                               # one file after the other, chunk by chunk
+                whole = done.get(key_of(job))              # a result saved for the whole file
+                if whole is not None:
+                    rows.append(whole)
+                    continue
+                parts, index = [], 0
+                while True:
+                    part_job = job + ((index, args.chunk),)
+                    row = done.get(key_of(part_job))
+                    if row is None:
+                        row = pool.apply(check_file, (part_job,))
+                        save(part_job, row)
+                        done[key_of(part_job)] = row
+                        print(f"  done {Path(job[1]).name} chunk {index}: {len(row['configs'])} configurations"
+                              f"{' ERROR ' + str(row['error']) if row.get('error') else ''}", flush=True)
+                    parts.append(row)
+                    index += 1
+                    if row.get("error") or index * args.chunk >= row.get("total_configs", 0):
+                        break
+                merged = dict(parts[0])
+                merged["configs"] = [c for part in parts for c in part["configs"]]
+                merged["error"] = next((part["error"] for part in parts if part.get("error")), merged.get("error"))
+                merged["seconds"] = round(sum(part.get("seconds", 0) for part in parts), 2)
+                rows.append(merged)
+        else:
+            todo = [j for j in jobs if key_of(j) not in done]
+            for job, row in zip(todo, pool.imap(check_file, todo, chunksize=1)):
+                done[key_of(job)] = row
+                if state:
+                    save(job, row)
+                    print(f"  done {Path(job[1]).name}: {len(row['configs'])} configurations", flush=True)
+            rows = [done[key_of(j)] for j in jobs]
     bad = 0
     print(f"{'corpus':<26} {'files':>5} {'runs':>5} {'configs':>7} {'equal':>6} {'differ':>6} {'(select':>8} "
           f"{'reproc.)':>8} {'n/a':>5}")
@@ -270,6 +368,10 @@ def main(argv=None):
     for kind, count in by_reason.most_common():
         print(f"  {count:5}  {kind}")
     print(f"\nfiles: {len(rows)}  differences: {bad}  seconds: {time.time() - started:.1f}")
+    if not args.cases:
+        print(f"configurations per file: the default, every single flip ({sum(r.get('singles', 0) for r in rows)} "
+              f"in all) and pairs of flips ({sum(r.get('pairs', 0) for r in rows)} in all; --pairs {args.pairs}, "
+              f"--pair-sample {args.pair_sample})")
     return 1 if bad else 0
 
 

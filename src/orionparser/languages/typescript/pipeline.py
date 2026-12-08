@@ -16,6 +16,7 @@ from orionparser.languages.javascript.identifiers import IDENTIFIER_ESCAPE, scan
 from orionparser.languages.javascript.strict import STRICT_IDENTIFIERS
 
 from .declarations import DeclarationRules
+from .estree import Shaper
 from .decorators import DecoratorRules
 from . import es5_identifiers
 from .imports import ImportAttributeRules
@@ -187,6 +188,11 @@ _IDENTIFIER_EXCLUDED_SCOPES = {
 
 
 class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, JSDocTypeRules, TypeRules, Grammar):
+    widen_left = frozenset({"CLASS_MODIFIER", "CLASS_STATIC", "DECL_MODIFIER", "DECLARE", "ABSTRACT", "TYPE_MEMBER_MODIFIER",
+                            "declaration_decorator", "element_decorator", "expression_decorator", "COVER_MODIFIER",
+                            "cover_modifiers", "TYPE_OR", "TYPE_AND", "type_member_modifiers", "PARAM_MODIFIER", "OBJECT_MODIFIER",
+                            "OBJECT_DECORATED_MODIFIER",
+                            "parameter_decorator"})
     require_simple_strict_parameters = False
     diagnose_strict_parameters = False
     check_duplicate_proto = False
@@ -2890,8 +2896,8 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
                   | NEW DOT PRIVATE_NAME
            decorator_member : IMPORT DOT PRIVATE_NAME
                             | NEW DOT PRIVATE_NAME"""
-        p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": p[1]},
-                "property": {"type": "Identifier", "name": "#" + p[3]}}
+        p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": p[1], "range": self.span_of(p, 1, 1)},
+                "property": {"type": "Identifier", "name": "#" + p[3], "range": self.span_of(p, 3, 3)}}
 
     def p_private_property_key(self, p):
         "property_key : private_reference"
@@ -3299,7 +3305,7 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
     def p_invalid_super(self, p):
         """primary : SUPER applied_arguments
                    | SUPER MISSING_SUPER_MEMBER"""
-        p[0] = {"type": "Super"}
+        p[0] = {"type": "Super", "range": self.span_of(p, 1, 1)}
         if p.slice[2].type == "applied_arguments":
             start = getattr(p.slice[1], "end_pos", p.lexpos(1) + len(p[1]))
             _, end = self.applied_argument_spans[id(p[2])]
@@ -3311,7 +3317,7 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
 
     def p_super_value(self, p):
         "primary : SUPER_VALUE"
-        p[0] = {"type": "Super"}
+        p[0] = {"type": "Super", "range": self.span_of(p, 1, 1)}
 
     def p_line_break_after_throw(self, p):
         "statement : BARE_THROW SEMICOLON"
@@ -3491,6 +3497,7 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
 
 
 class TypeArgumentProbe(TypeScriptGrammar):
+    track_spans = False
     def dialect_token(self, parser, token, previous, peek, upcoming):
         if self.goal_token() == "TYPE_ARGS_GOAL":
             # TypeScript can commit a speculative list even when it diagnosed
@@ -3547,6 +3554,7 @@ class BindingProbe(TypeArgumentProbe):
 
 
 class ArrowHeadProbe(TypeScriptGrammar):
+    track_spans = False
     def goal_token(self):
         return "ORDINARY_ARROW_PROBE" if self.ordinary_arrow_probe else "ARROW_PROBE"
 
@@ -3693,6 +3701,7 @@ class TsxArrowHeadProbe(TsxGrammar, ArrowHeadProbe):
 
 class TypeScriptPipeline(JavaScriptPipeline):
     grammar_class = TypeScriptGrammar
+    shaper_class = Shaper
 
     def __init__(self, filename="input.ts"):
         self.path = Path(filename)
@@ -3766,6 +3775,15 @@ class TypeScriptPipeline(JavaScriptPipeline):
         tokens = []
         self._parse(source, tokens)
         return tokens
+
+    def finish(self, tree, source, collected):
+        # a CommonJS file (.cts) is parsed with the module goal but only counts as a module for the reference
+        # (sourceType "module") when it has an import or export of its own
+        script = self.path.name.endswith(".cts") and not self.is_external_module(tree, source)
+        tree = super().finish(tree, source, collected)
+        if script and self.ast_shape == "estree":
+            tree["sourceType"] = "script"
+        return tree
 
     def _parse(self, source, collected):
         # An import/export makes a .ts or .tsx file an external module. Replay

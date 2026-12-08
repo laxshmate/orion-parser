@@ -377,11 +377,19 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--show", type=int, default=20, help="mismatch lines shown per corpus")
     parser.add_argument("--json", help="write the per-file results here")
+    parser.add_argument("--target", metavar="SPEC",
+                        help="the target the corpus root was made for (a folder or builtin:<name>; "
+                             "fetch_c_corpus.py derive): sets ORION_C_TARGET for the analysis; the oracle's "
+                             "triple comes from the manifest's clang_target (default: unchanged)")
     parser.add_argument("--from-source", action="store_true",
                         help="analyze each .c with the default (built-in) preprocessor instead of reading the .i")
     args = parser.parse_args(argv)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("clang_target"):
+        os.environ["ORION_CLANG_TARGET"] = manifest["clang_target"]     # c_clang_oracle / c_libclang_oracle flags
+    if args.target:
+        os.environ["ORION_C_TARGET"] = args.target                       # inherited by the worker processes
     pp = json.loads((ROOT / "pp_report.json").read_text(encoding="utf-8"))
     pp_fail = {x["file"]: x for x in pp["failures"]}
     stub_used = pp.get("stub_used", {})
@@ -416,6 +424,9 @@ def main(argv=None):
     if args.from_source:
         from orionparser.languages.c.preprocess import select_preprocessor
         print(f"input: .c through {select_preprocessor().info()}")
+    else:
+        from orionparser.languages.c.preprocess import select_preprocessor
+        print(f"target of the analysis: {select_preprocessor().info().get('target')}")
     small = [j for j in jobs if j not in big]
     results = []
     if args.jobs > 1 and len(small) > 1:

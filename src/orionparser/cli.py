@@ -24,7 +24,27 @@ def _collect_files(path: Path) -> list[Path]:
 
 def _pipeline(path, args):
     return get_pipeline(path, typescript_options=getattr(args, "tsconfig", None),
-                        c_includes=getattr(args, "include_dirs", ()), c_defines=getattr(args, "defines", ()))
+                        c_includes=getattr(args, "include_dirs", ()), c_defines=getattr(args, "defines", ()),
+                        ast_shape=getattr(args, "ast_shape", "estree"))
+
+
+def _null_non_finite(tree) -> None:
+    """JSON has no Infinity: a numeric literal such as 1e999 gets `value: null`, as JSON.stringify writes it."""
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+                    node[key] = None
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+                    node[index] = None
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
 
 
 def cmd_parse(args: argparse.Namespace) -> None:
@@ -50,7 +70,8 @@ def cmd_parse(args: argparse.Namespace) -> None:
 
     if structured:
         payload = entries[0]["ast"] if len(entries) == 1 else entries
-        from orionparser.graph.py_deep import dumps_deep   # deep trees too (python spec §13.9)
+        _null_non_finite(payload)
+        from orionparser.graph.py_deep import dumps_deep   # deep trees too (python spec §14.9)
         text = dumps_deep(payload, indent=2)
         if args.output:
             out = Path(args.output)
@@ -577,6 +598,9 @@ def cmd_list(args: argparse.Namespace) -> None:
     from orionparser.graph.cache import load_or_build
     from orionparser.graph.lists import KINDS, ListError, build_rows, render_rows
 
+    from orionparser.graph.py_cli import cmd_list_python, wants_python
+    if wants_python(args):      # Python: graph/py_cli.py + graph/py_lists.py (python-property-graph-spec §18)
+        return cmd_list_python(args)
     path = Path(args.path)
     if not path.exists():
         print(f"Error: {path} not found", file=sys.stderr)
@@ -659,7 +683,7 @@ def _print_result(result) -> None:
 
 def cmd_target(args: argparse.Namespace) -> None:
     """``target make`` / ``target list``: target profiles of the built-in C preprocessor (spec §3)."""
-    from orionparser.languages.c.targets import default_targets_dir, find_target, list_targets
+    from orionparser.languages.c.targets import default_targets_dir, find_target, list_builtin_targets, list_targets
     if args.action == "make":
         from orionparser.languages.c.cpp.make_target import make_target
         try:
@@ -679,6 +703,9 @@ def cmd_target(args: argparse.Namespace) -> None:
     for name, folder in list_targets(directory):
         mark = "*" if chosen is not None and Path(chosen).resolve() == folder.resolve() else " "
         print(f" {mark} {name}  ({folder})")
+    for name, folder in list_builtin_targets():
+        mark = "*" if chosen is not None and Path(chosen).resolve() == folder.resolve() else " "
+        print(f" {mark} {name}  ({folder})  [built-in, musl]")
     print(f"in use: {chosen if chosen is not None else 'minimal (no system headers)'}  [{how}]")
 
 
@@ -694,6 +721,9 @@ def main() -> None:
     p_parse.add_argument("path", help="Source file or directory")
     p_parse.add_argument("--json", action="store_true", help="JSON output")
     p_parse.add_argument("-o", "--output", help="Write JSON to file instead of stdout")
+    p_parse.add_argument("--ast-shape", choices=("estree", "legacy"), default="estree",
+                         help="JavaScript/TypeScript tree: estree (acorn / typescript-estree shape with range and loc, "
+                              "tokens, comments; default) or legacy (the earlier internal shape)")
     p_parse.set_defaults(func=cmd_parse)
 
     # tokens
@@ -761,15 +791,24 @@ def main() -> None:
         add_c_options(command)
     for command in (p_parse, p_tokens, p_analyze, p_graph):
         command.add_argument("--target", metavar="DIR",
-                             help="C: target profile of the built-in preprocessor (default: $ORION_C_TARGET, "
-                                  "else the targets folder; see 'orion-parser target list')")
+                             help="C: target profile of the built-in preprocessor: a folder or builtin:x86_64 / "
+                                  "builtin:arm (default: $ORION_C_TARGET, else the targets folder, else "
+                                  "builtin:x86_64; see 'orion-parser target list')")
 
     # list
     from orionparser.graph.lists import FORMATS as list_formats, CHOICES as list_kinds
+    from orionparser.graph.py_lists import KINDS as py_list_kinds
     p_list = sub.add_parser("list", help="List the functions, globals, macros, typedefs, structs, enums, includes "
-                                         "or calls of a C file / project")
-    p_list.add_argument("path", help="C source file (.c, .i, .h), a folder (project) or compile_commands.json")
-    p_list.add_argument("--kind", required=True, choices=list_kinds + ("all",))
+                                         "or calls of a C file / project; the functions, classes, globals, imports "
+                                         "or calls of a Python file / project")
+    p_list.add_argument("path", help="C source file (.c, .i, .h), Python file (.py), a folder (project) or "
+                                     "compile_commands.json")
+    p_list.add_argument("--kind", required=True,
+                        choices=tuple(dict.fromkeys(list_kinds + py_list_kinds)) + ("all",),
+                        help="C: functions globals macros typedefs structs enums includes calls; "
+                             "Python: functions classes globals imports calls; all")
+    p_list.add_argument("--lang", choices=("auto", "c", "python"), default="auto",
+                        help="language of a folder (default: by the files; .py files and no C file = python)")
     p_list.add_argument("--format", default="json", choices=list_formats)
     p_list.add_argument("-o", "--output", help="Write to file instead of stdout")
     p_list.add_argument("--include-system", action="store_true", help="also list what the system headers declare")
@@ -784,8 +823,9 @@ def main() -> None:
                         help="C: graph cache folder (default: $ORION_CACHE_DIR or the user cache folder)")
     add_c_options(p_list)
     p_list.add_argument("--target", metavar="DIR",
-                        help="C: target profile of the built-in preprocessor (default: $ORION_C_TARGET, "
-                             "else the targets folder; see 'orion-parser target list')")
+                        help="C: target profile of the built-in preprocessor: a folder or builtin:x86_64 / "
+                             "builtin:arm (default: $ORION_C_TARGET, else the targets folder, else "
+                             "builtin:x86_64; see 'orion-parser target list')")
     p_list.set_defaults(func=cmd_list)
 
     # target
@@ -818,5 +858,6 @@ def main() -> None:
         except TargetNotFound as error:
             print(f"Error: {error}", file=sys.stderr)
             sys.exit(1)
-        os.environ[TARGET_ENVIRONMENT] = str(Path(args.target).absolute())   # project workers inherit it
+        from orionparser.languages.c.targets import BUILTIN_PREFIX
+        os.environ[TARGET_ENVIRONMENT] = args.target if args.target.startswith(BUILTIN_PREFIX)             else str(Path(args.target).absolute())   # project workers inherit it
     args.func(args)
