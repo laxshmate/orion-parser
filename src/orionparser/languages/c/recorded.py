@@ -304,6 +304,22 @@ class Recorded:
             found[self.key_of_host(include.file)].append((include.line, self.key_of_host(include.resolved)))
         return found
 
+    def include_details(self):
+        """{file key: {(line, included file key): {header, angled, skipped, directive, col}}}: the operand
+        searched for, whether it was ``<...>``, whether the guard / #pragma once kept it from being entered."""
+        found = defaultdict(dict)
+        for include in self.result.includes:
+            if include.resolved is None or include.file is None or include.file.startswith("<"):
+                continue
+            key = (include.line, self.key_of_host(include.resolved))
+            places = found[self.key_of_host(include.file)]
+            if key in places:           # a header read again (included from several places): entered if once was
+                places[key]["skipped"] = places[key]["skipped"] and bool(include.skipped_by_guard)
+                continue
+            places[key] = {"header": include.header or include.spelling, "angled": bool(include.system),
+                           "skipped": bool(include.skipped_by_guard), "directive": include.kind, "col": include.col}
+        return found
+
     def macros(self, make):
         """Source-map MacroDef records (``make``) of every definition in order, with #undef / redefinition."""
         out = []
@@ -317,6 +333,7 @@ class Recorded:
             definition = make(name=m.name, params=list(m.params) if m.params is not None else None, body=body,
                               function_like=m.function_like, file=file, line=m.line)
             definition.col = m.col
+            definition.variadic = bool(m.variadic)
             definition.undef_at = [self.key_of_host(m.undef_at[0]) if not str(m.undef_at[0]).startswith("<")
                                    else m.undef_at[0], m.undef_at[1]] if m.undef_at else None
             redefined = getattr(m, "redefined_at", None)

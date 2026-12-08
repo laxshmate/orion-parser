@@ -543,6 +543,61 @@ def cmd_graph(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_list(args: argparse.Namespace) -> None:
+    """List what a C file or project declares (functions, globals, macros, typedefs, structs, enums, includes, calls)."""
+    from orionparser.graph.cache import load_or_build
+    from orionparser.graph.lists import KINDS, ListError, build_rows, render_rows
+
+    path = Path(args.path)
+    if not path.exists():
+        print(f"Error: {path} not found", file=sys.stderr)
+        raise SystemExit(1)
+    if path.is_file() and path.suffix not in (".c", ".i", ".h") and path.name != "compile_commands.json":
+        print(f"Error: {path} は対応していない言語のファイル ({path.suffix or '拡張子なし'}): orion-parser list は "
+              "C (.c / .i / .h、フォルダ、compile_commands.json) だけを扱う", file=sys.stderr)
+        raise SystemExit(1)
+    use_cache = not getattr(args, "no_cache", False)
+    cache_dir = getattr(args, "cache_dir", None)
+    failed = []
+    if path.is_dir() or path.name == "compile_commands.json" or getattr(args, "project", False):
+        from orionparser.graph.project import build_project, failed_units
+        g = build_project(path if path.is_dir() or path.name == "compile_commands.json" else [path],
+                          include_dirs=args.include_dirs, defines=args.defines, jobs=getattr(args, "jobs", 1),
+                          **_c_cli_options(args), use_cache=use_cache, cache_dir=cache_dir)
+        failed = failed_units(g)
+        for unit in failed:
+            print(f"[FAIL] {unit['file']}: {unit['error']}", file=sys.stderr)
+        if not g.graph["units"]:
+            print(f"Error: {path} に解析する C ファイル (.c) が無い", file=sys.stderr)
+            raise SystemExit(1)
+        if not any(not unit.get("error") for unit in g.graph["units"]):
+            print(f"Error: {path} のどの翻訳単位も解析できなかった", file=sys.stderr)
+            raise SystemExit(1)
+    else:
+        try:
+            g = load_or_build(path, include_dirs=args.include_dirs, defines=args.defines, root=path.parent,
+                              **_c_cli_options(args), use_cache=use_cache, cache_dir=cache_dir)
+        except (ValueError, OSError) as error:
+            print(f"[FAIL] {path}: {error}", file=sys.stderr)
+            raise SystemExit(1) from error
+    try:
+        rows = build_rows(g, args.kind, include_system=args.include_system)
+        text = render_rows(rows, args.format)
+    except ListError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8", newline="")
+        print(f"Output written to {out} ({len(rows)} rows)")
+    else:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.write(text)
+    if failed:
+        raise SystemExit(1)
+
+
 def cmd_gui(args: argparse.Namespace) -> None:
     """Launch the GUI application."""
     try:
@@ -677,6 +732,30 @@ def main() -> None:
         command.add_argument("--target", metavar="DIR",
                              help="C: target profile of the built-in preprocessor (default: $ORION_C_TARGET, "
                                   "else the targets folder; see 'orion-parser target list')")
+
+    # list
+    from orionparser.graph.lists import FORMATS as list_formats, KINDS as list_kinds
+    p_list = sub.add_parser("list", help="List the functions, globals, macros, typedefs, structs, enums, includes "
+                                         "or calls of a C file / project")
+    p_list.add_argument("path", help="C source file (.c, .i, .h), a folder (project) or compile_commands.json")
+    p_list.add_argument("--kind", required=True, choices=list_kinds + ("all",))
+    p_list.add_argument("--format", default="json", choices=list_formats)
+    p_list.add_argument("-o", "--output", help="Write to file instead of stdout")
+    p_list.add_argument("--include-system", action="store_true", help="also list what the system headers declare")
+    p_list.add_argument("--project", action="store_true", help="treat a single file as a one-file project")
+    p_list.add_argument("--jobs", type=int, default=1, help="project: translation units built in parallel")
+    p_list.add_argument("-I", dest="include_dirs", action="append", default=[], metavar="DIR",
+                        help="Add a C header search directory (repeatable)")
+    p_list.add_argument("-D", dest="defines", action="append", default=[], metavar="NAME[=VALUE]",
+                        help="Define a preprocessor macro (repeatable)")
+    p_list.add_argument("--no-cache", action="store_true", help="C: do not read or write the graph cache")
+    p_list.add_argument("--cache-dir", metavar="DIR",
+                        help="C: graph cache folder (default: $ORION_CACHE_DIR or the user cache folder)")
+    add_c_options(p_list)
+    p_list.add_argument("--target", metavar="DIR",
+                        help="C: target profile of the built-in preprocessor (default: $ORION_C_TARGET, "
+                             "else the targets folder; see 'orion-parser target list')")
+    p_list.set_defaults(func=cmd_list)
 
     # target
     p_target = sub.add_parser("target", help="Make or list target profiles of the built-in C preprocessor")

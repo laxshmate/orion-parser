@@ -1073,3 +1073,35 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
 - **無名のビットフィールド** `int : 3;` は Var(`role=field`、`name=""`、`unnamed=True`、`bit_width`)。初期化の対象の
   メンバ(`fields`)には入れない(C17 6.7.9p9)。無名の構造体・共用体のメンバの Var(`anonymous=True`)にも構造体の Type
   から `ast(member)` 辺を張る。
+
+### 12.16 一覧 `list`(2026-12-08 追記)
+
+`orion-parser list <path> --kind K [--format json|csv|tsv|markdown] [-o 出力] [--include-system]` と、エンジンの
+`workspace/list`(`kind`, `files`, `includeSystem`)。実装は `graph/lists.py`(`build_rows` / `render_rows`)。入力は `graph`
+と同じ(`.c`、フォルダ、`compile_commands.json`、`-I -D -U --std --target …`)。`analyze` の出力は変えない。
+
+**グラフに足した属性**(既存のノード・辺の数と他の属性は変えない。`GRAPH_SCHEMA_VERSION` は 4 → 5):
+
+| 場所 | 属性 | 内容 |
+|---|---|---|
+| Func / ファイルスコープの Var(`role=global`) | `decls` | ファイルスコープの宣言ごとの記録 `{file, line, col, in_system_header, type, storage, is_definition[, inline]}`(`line`/`col` は名前の位置、由来の `spelling_*` つき)。ノード自体は 1 実体に併合されたまま。ブロック内の `extern` 宣言と、ビルトイン・暗黙の関数は記録しない |
+| Type | `file_scope`、typedef・メンバの `type_value` | ファイルスコープか。`type_value` は配列長を定数式の値で書いた型(`char[15*sizeof(int)]` → `char[20]`)。`typedef … __attribute__((mode(M)))` は mode を反映した整数型(`register_t` は `long`) |
+| Macro | `undef_at`、`variadic` | `#undef` の位置(`[file, line]` か None)、`...` / `name...` の引数を持つか |
+| `graph.graph` | `header_macros` | システムヘッダの `#define`(ノードにすると数が変わるのでグラフ属性。`{name, params, body, function_like, variadic, file, line, col, undef_at}`)。プロジェクト結合では和集合 |
+| include 辺 | `header`, `angled`, `skipped`, `directive`, `col` | 探した名前、`<>` か、ガード / `#pragma once` で読まなかったか、`include` / `include_next` / `import`、`#` の桁。同じ(取り込む側, 取り込まれた側, 行)を何度も読んだときは 1 本で、`skipped` は 1 度でも読んだら偽。プロジェクト結合では全翻訳単位で読まなかったときだけ真 |
+
+**行の決め方**:
+
+- `functions` / `globals` は `decls` の 1 件が 1 行(名前の位置)。`type` は宣言の書かれた型で、再宣言は Clang と同じく前の宣言の綴りを受け継ぐ
+  (複合型 C17 6.2.7: `uLong` と書かれた宣言の後の `unsigned long` の定義は `uLong` のまま。`int a[]` の後の `a[3]` は `[3]`、
+  初期化子で長さが決まる `int a[] = {1, 2}` は `int[2]`、`int f();` の後のプロトタイプはプロトタイプ)。
+- `structs` / `enums` は型(タグ)ごとに 1 行。位置は `struct` / `union` / `enum` の語。定義があればその位置、無ければ最初の宣言。無名は `(anonymous)`、
+  `typedef struct { … } T;` の型は `struct T`(Clang の綴り)。`members` は宣言順。
+- `includes` は取り込む側のファイルがユーザのものを既定とする。`entered` は実際にファイルを読んだか(読まなかったのは `#include` の行はあるが
+  ガードで読み飛ばしたもの)。
+- 数: `refs` は Func / Var は `ref` 辺の数、Type は `type` 辺(メンバ・不完全型の辺を除く)の数、Macro は `from_macro` にその名前を持つノードの数。
+  `callers` / `callees` は直接呼び出し(`certainty=direct`)の相手の関数の数(重複なし)。
+
+**検証**(`tools/conformance/check_c_lists.py`): コーパスの各 `.c` を Clang(`-ast-dump=json`)・`clang -E -dD`・libclang・WSL の GNU cpp(`-E -dI`)で
+読み、`--include-system` の行(システムヘッダも含む)と全件比較する。型の文字列の正規化規則 T1〜T9 は検査の冒頭に書いてある。
+

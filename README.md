@@ -133,6 +133,31 @@ orion-parser graph adc.c --kind structgraph --symbol sensor   --format json
 
 図は変更設計書の実務規約に合わせています。コールツリーは箱が和名（関数直前のコメント）と関数名の 2 段で、20 ノードを超えると警告が出ます。差分は色と文字の両方で示し、深さで切った箇所や減らした箇所は図に明示します。
 
+### 一覧を出す（`list`）
+
+関数・グローバル変数・マクロ・typedef・構造体・列挙型・取り込み・呼び出しを、表（JSON / CSV / TSV / Markdown）で出します。同じグラフから作るので、図と数が合います。
+
+```bash
+orion-parser list adc.c --kind functions                       # 既定は JSON
+orion-parser list src/ --kind macros --format csv -o macros.csv  # フォルダ全体（プロジェクト）
+orion-parser list build/compile_commands.json --kind all --format markdown
+orion-parser list main.c --kind includes --include-system -I include -D DEBUG --format tsv
+```
+
+| `--kind` | 1 行が表すもの |
+|---|---|
+| `functions` | 関数の宣言と定義ごと（プロトタイプと本体は別の行）。型は戻り値と引数を含む（`int (int, int)`） |
+| `globals` | ファイルスコープの変数の宣言と定義ごと（`extern` の宣言と本体は別の行） |
+| `macros` | `#define` ごと。引数・本体・定義位置・`#undef` の有無と位置 |
+| `typedefs` | typedef ごと（型は `type` 列） |
+| `structs` | struct / union ごと。`members` にメンバ（名前・型・ビット幅）が順に入る |
+| `enums` | 列挙型ごと。`members` に列挙子と値 |
+| `includes` | `#include` ごと（取り込む側・取り込まれた側・行・`<>` か `""` か・実際に読んだか） |
+| `calls` | 呼び出しごと（呼び出し元・呼び先・行・解決の種類） |
+| `all` | 上のすべて（`kind` 列で区別） |
+
+どの行にも `name` `kind` `file` `line` `col`（名前の位置。タグは `struct` / `enum` の語の位置）`type` `storage`（`static` / `extern` / 空）`definition`（`definition` か `declaration`）`refs`（参照された回数）`callers` `callees`（関数の呼び出し元・呼び先の数）が入ります。数は 1 つの実体につき定義の行（無ければ最初の宣言）だけに付きます。種類ごとの列（`members` `params` `body` `undefined` `included` `caller` …）は後ろに続きます。ユーザのファイルのものだけが既定で、システムヘッダのものも出すには `--include-system`（`system` 列が付く）。`-I` `-D` `-U` `--std` `--target` などの前処理の指定は `graph` と同じです。Tri-View 用エンジンには同じ一覧を返す `workspace/list`（`kind`、`files`、`includeSystem`）があります。Clang と GNU cpp との全件照合は `tools/conformance/check_c_lists.py` です。
+
 ### 前処理（組込みのプリプロセッサ）
 
 `.c` は前処理してから解析します。既定では、組込みのプリプロセッサ `orion-cpp` を使います。WSL・cpp・clang などの外部ツールは要りません。使った前処理系の名前と版は、`analyze` と図の JSON の `preprocessor` に入ります。

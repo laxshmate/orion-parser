@@ -74,6 +74,17 @@ def _strength(data):
     return 2
 
 
+def _merge_decls(node, decls):
+    """Add the file-scope declaration records of another unit's node to the merged node (each declaration once)."""
+    have = node.setdefault("decls", [])
+    seen = {(d["file"], d["line"], d["col"]) for d in have}
+    for record in decls:
+        place = (record["file"], record["line"], record["col"])
+        if place not in seen:
+            seen.add(place)
+            have.append(dict(record))
+
+
 def merge_graphs(graphs):
     """Merge unit graphs (from ``build_c_graph``) into one ``nx.MultiDiGraph``.
 
@@ -149,8 +160,11 @@ def merge_graphs(graphs):
     for key, (position, node) in best.items():
         name = node if node not in merged else f"{node}@{graphs[position].graph.get('tu', position)}"
         merged.add_node(name, **graphs[position].nodes[node])
+        if "decls" in merged.nodes[name]:
+            merged.nodes[name]["decls"] = [dict(d) for d in merged.nodes[name]["decls"]]
         representative[key] = name
     seen_edges = set()
+    include_edges = {}
     units = []
     for position, g in enumerate(graphs):
         tu = g.graph.get("tu", str(position))
@@ -160,12 +174,26 @@ def merge_graphs(graphs):
             key = key_of(position, node, data)
             if key is not None:
                 mapping[node] = representative[key]
+                if data.get("decls"):
+                    _merge_decls(merged.nodes[representative[key]], data["decls"])
                 continue
             name = node if node not in merged else f"{node}@{tu}"
             merged.add_node(name, **data)
             mapping[node] = name
         for u, v, data in g.edges(data=True):
             attrs = dict(data)
+            if attrs["layer"] == M.INCLUDE:
+                # one edge per (includer, included, line); `skipped` (a guard kept the file from being entered)
+                # holds only if it held in every unit
+                place = (mapping[u], mapping[v], attrs["line"])
+                if place in include_edges:
+                    edge = include_edges[place]
+                    if "skipped" in edge and "skipped" in attrs:
+                        edge["skipped"] = edge["skipped"] and attrs["skipped"]
+                    continue
+                key = merged.add_edge(mapping[u], mapping[v], **attrs)
+                include_edges[place] = merged[mapping[u]][mapping[v]][key]
+                continue
             if "var" in attrs and attrs["var"] in mapping:
                 attrs["var"] = mapping[attrs["var"]]
             signature = (mapping[u], mapping[v], tuple(sorted(attrs.items())))
@@ -192,8 +220,12 @@ def merge_graphs(graphs):
                 if edge["layer"] == M.CALL_LAYER and merged.nodes[target].get("is_definition"):
                     data["resolved"] = M.DIRECT
     _link_implicit_calls(merged)
+    header_macros = {}
+    for g in graphs:
+        for macro in g.graph.get("header_macros", ()):
+            header_macros.setdefault((macro["file"], macro["line"], macro["name"]), macro)
     merged.graph.update({"language": "c", "units": units, "warnings": warnings,
-                         "schema": M.GRAPH_SCHEMA_VERSION})
+                         "schema": M.GRAPH_SCHEMA_VERSION, "header_macros": list(header_macros.values())})
     roots = {g.graph.get("root") for g in graphs if g.graph.get("root")}
     if len(roots) == 1:
         merged.graph["root"] = roots.pop()
