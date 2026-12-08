@@ -237,6 +237,7 @@ def main(argv=None):
                         "least one macro from a condition in the .c file itself, plus --pair-sample pairs of "
                         "header-only macros chosen with a fixed seed")
     parser.add_argument("--pair-sample", type=int, default=0)
+    parser.add_argument("--file", action="append", help="corpus: only the files with this name (e.g. zutil.c)")
     parser.add_argument("--chunk", type=int, default=0,
                         help="corpus, with --state: save after every CHUNK configurations of a file, so that a "
                         "stopped run resumes inside the file (each chunk rebuilds the all-branch graph)")
@@ -254,7 +255,8 @@ def main(argv=None):
             settings = {"defines": OVERRIDE + list(corpus["defines"]), "include_dirs": corpus["include_dirs"],
                         "undefines": [d.split("=")[0] for d in OVERRIDE], "root": corpus["root"],
                         "pair_scope": args.pairs, "pair_sample": args.pair_sample}
-            jobs += [(name, f, settings, "corpus", args.max_flips) for f in corpus["files"]]
+            jobs += [(name, f, settings, "corpus", args.max_flips) for f in corpus["files"]
+                     if not args.file or Path(f).name in args.file]
     started = time.time()
     done = {}
     state = Path(args.state) if args.state else None
