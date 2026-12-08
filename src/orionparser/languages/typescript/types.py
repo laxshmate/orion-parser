@@ -148,8 +148,11 @@ class TypeRules:
             p[0] = element
         else:
             rest = p.slice[1].type == "ELLIPSIS"
-            member = {"type": "TSNamedTupleMember", "label": {"type": "Identifier", "name": p[2] if rest else p[1]},
-                      "optional": p.slice[len(p)-3].type == "TUPLE_OPTIONAL", "elementType": element}
+            label_at = 2 if rest else 1
+            member = {"type": "TSNamedTupleMember", "label": {"type": "Identifier", "name": p[label_at],
+                                                              "range": self.span_of(p, label_at, label_at)},
+                      "optional": p.slice[len(p)-3].type == "TUPLE_OPTIONAL", "elementType": element,
+                      "range": self.span_of(p, label_at, len(p) - 1)}
             p[0] = {"type": "TSRestType", "typeAnnotation": member} if rest else member
 
     def p_named_tuple_type(self, p):
@@ -212,6 +215,8 @@ class TypeRules:
         else:
             p[0] = p[1]
             p[0]["quasis"].append(p.slice[2].quasi)
+            if self.track_spans:
+                p[0]["range"][1] = p.slice[2].span_end
             # TypeScript only rescans for invalid escapes in an interpolated type.
             propagate_template_escape(p, 1, 2)
             if hasattr(p.slice[0], "invalid_escape"):
@@ -243,7 +248,7 @@ class TypeRules:
         else:
             p[1].append(p[2])
             p[0] = p[1]
-            if len(p) == 4 and "range" in p[2]:
+            if self.track_spans and len(p) == 4 and "range" in p[2]:
                 p[2]["range"][1] = p.slice[3].span_end
             if p[2]["type"] == "TSIndexSignature":
                 self.finish_index_span(p[2], p.slice[-1])
@@ -424,7 +429,7 @@ class TypeRules:
                        | INFER identifier
                        | INFER identifier INFER_EXTENDS conditional_bound"""
         if p.slice[1].type == "INFER":
-            param = {"type": "TSTypeParameter", "name": p[2]}
+            param = {"type": "TSTypeParameter", "name": p[2], "range": self.span_of(p, 2, len(p) - 1)}
             if len(p) == 5:
                 param["constraint"] = p[4]
             p[0] = {"type": "TSInferType", "typeParameter": param}
@@ -472,7 +477,8 @@ class TypeRules:
         kind = "TSUnionType" if p[2] == "|" else "TSIntersectionType"
         if p[1]["type"] == kind:
             p[1]["types"].append(p[3])
-            p[1]["range"][1] = p.slice[3].span_end
+            if self.track_spans:
+                p[1]["range"][1] = p[3]["range"][1]
             p[0] = p[1]
         else:
             p[0] = {"type": kind, "types": [p[1], p[3]]}
@@ -500,7 +506,8 @@ class TypeRules:
         if p.slice[1].type in {"NULL", "VOID", "THIS"}:
             p[0] = {"type": {"null": "TSNullKeyword", "void": "TSVoidKeyword", "this": "TSThisType"}[p[1]]}
         else:
-            literal = {"type": "Literal", "value": p[1] == "true"} if isinstance(p[1], str) else p[1]
+            literal = ({"type": "Literal", "value": p[1] == "true", "range": self.span_of(p, 1, 1)}
+                       if isinstance(p[1], str) else p[1])
             p[0] = {"type": "TSLiteralType", "literal": literal}
 
     def p_ts_named(self, p):

@@ -30,6 +30,7 @@ sys.path.insert(0, str(HERE))
 from estree_compare import Diffs, LineTable, compare_flat, compare_tree, revive  # noqa: E402
 
 REQUIRED_MEMORY_GB = 6
+SHOW = int(os.environ.get("ESTREE_SHOW", "40"))
 
 
 def free_memory_gb():
@@ -158,9 +159,18 @@ def summarize(label, rows, total):
             categories[key] += 1
             examples.setdefault(key, (r["name"], item))
     print(f"\n== {label} ==")
-    for key, count in categories.most_common(60):
+    for key, count in categories.most_common(SHOW):
         name, item = examples[key]
         print(f"{count:6d} {key} e.g. {name}:{item['path']} orion={item['orion']} oracle={item['oracle']}")
+    errors = collections.Counter()
+    error_examples = {}
+    for r in rows:
+        if r["status"] in ("orion-exception", "oracle-error"):
+            key = (r["status"], (r.get("error") or "")[:90])
+            errors[key] += 1
+            error_examples.setdefault(key, r["name"])
+    for key, count in errors.most_common(15):
+        print(f"{count:6d} {key} e.g. {error_examples[key]}")
     print(f"status: {dict(status)}")
     print(f"RESULT {label}: files={len(rows)}/{total} compared={len(compared)} nodes={nodes} tokens={tokens} comments={comments} "
           f"files_with_mismatch={files_bad} tree_mismatch={tree} token_mismatch={token} comment_mismatch={comment} "

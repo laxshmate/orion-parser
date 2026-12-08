@@ -601,7 +601,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         "member : NEW DOT property_name"
         if self.check_meta_early_errors and (p[3]["name"] != "target" or not self.source.startswith("target", p.lexpos(3))):
             raise self.error(p.lexpos(3), "expected target after new.")
-        p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": "new"}, "property": p[3]}
+        p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": "new", "range": self.span_of(p, 1, 1)}, "property": p[3]}
         self.meta_locations[id(p[0])] = (0, p.lexpos(1))
 
     def p_private_member(self, p):
@@ -874,9 +874,10 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         self.reset(source, source_type)
         self.lexer = lex.lex(module=self)
 
-    @staticmethod
-    def span_of(p, first, last):
+    def span_of(self, p, first, last):
         """[start, end) of right-hand-side symbols first..last, for nodes a production builds inline."""
+        if not self.track_spans:
+            return None
         head, tail = p.slice[first], p.slice[last]
         start = getattr(head, "span_start", None)
         return [head.lexpos if start is None else start, tail.span_end]

@@ -85,7 +85,8 @@ class TemplateRules:
             result = p[1]
             result["quasis"].append(p.slice[2].quasi)
             result["expressions"].append(p[3])
-        result["range"] = [result["quasis"][0]["range"][0], p.slice[len(p) - 1].span_end]
+        if self.track_spans:
+            result["range"] = [result["quasis"][0]["range"][0], p.slice[len(p) - 1].span_end]
         p.set_lexpos(0, p.lexpos(1))
         propagate_template_escape(p, 1, 2)
         p[0] = result
@@ -96,7 +97,8 @@ class TemplateRules:
         p.set_lexpos(0, p.lexpos(1))
         check_template_size(len(p[1]["quasis"]) + 1, p.lexpos(1), self.error)
         p[1]["quasis"].append(p.slice[2].quasi)
-        p[1]["range"][1] = p.slice[2].span_end
+        if self.track_spans:
+            p[1]["range"][1] = p.slice[2].span_end
         propagate_template_escape(p, 1, 2)
         p[0] = p[1]
 

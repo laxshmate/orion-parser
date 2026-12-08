@@ -11,7 +11,9 @@ class ArrowRules:
         if not items or trailing or any(node["type"] == "RestElement" for node in items):
             raise self.error(offset, "invalid parenthesized expression")
         if len(items) > 1:
-            p[0] = {"type": "SequenceExpression", "expressions": items, "range": [items[0]["range"][0], items[-1]["range"][1]]}
+            p[0] = {"type": "SequenceExpression", "expressions": items}
+            if self.track_spans:
+                p[0]["range"] = [items[0]["range"][0], items[-1]["range"][1]]
         else:
             p[0] = items[0]
         self.grouped_patterns[id(p[0])] = p[0]

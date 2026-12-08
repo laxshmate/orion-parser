@@ -896,7 +896,7 @@ class DeclarationRules:
                         | GLOBAL LBRACE module_items RBRACE
                         | GLOBAL SEMICOLON"""
         if p.slice[1].type == "GLOBAL":
-            ident = {"type": "Identifier", "name": "global"}
+            ident = {"type": "Identifier", "name": "global", "range": self.span_of(p, 1, 1)}
             body = {"type": "TSModuleBlock", "body": p[3], "range": self.span_of(p, 2, 4)} if len(p) == 5 else None
         else:
             ident = p[2]
@@ -984,10 +984,14 @@ class DeclarationRules:
         if base["type"] == "Identifier" and id(base) not in self.grouped_patterns and all(q["type"] == "Identifier" for q in parts):
             for right in reversed(parts):
                 base = {"type": "TSQualifiedName", "left": base, "right": right}
-            return {"type": "TSTypeReference", "typeName": base, "typeArguments": arguments, "$expression": expr,
-                    "range": [expr["range"][0], (arguments or expr)["range"][1]]}
-        return {"type": "TSExpressionWithTypeArguments", "expression": expr, "typeArguments": arguments,
-                "range": [expr["range"][0], (arguments or expr)["range"][1]]}
+            node = {"type": "TSTypeReference", "typeName": base, "typeArguments": arguments}
+            if self.track_spans:
+                node["$expression"] = expr
+        else:
+            node = {"type": "TSExpressionWithTypeArguments", "expression": expr, "typeArguments": arguments}
+        if self.track_spans:
+            node["range"] = [expr["range"][0], (arguments or expr)["range"][1]]
+        return node
 
     def p_alias(self, p):
         """ts_alias : TYPE_ALIAS identifier ts_params ASSIGN ts_type SEMICOLON

@@ -151,7 +151,8 @@ class ModuleRules:
             if self.check_meta_early_errors and (self.source_type != "module" or p[3]["name"] != "meta"
                     or not self.source.startswith("meta", p.lexpos(3))):
                 raise self.error(p.lexpos(1), "invalid import.meta")
-            p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": "import"}, "property": p[3]}
+            p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": "import", "range": self.span_of(p, 1, 1)},
+                    "property": p[3]}
         else:
             p[0] = {"type": "ImportExpression", "source": p[3]}
 

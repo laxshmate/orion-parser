@@ -20,7 +20,12 @@ def number_value(raw):
         if value.is_integer() and abs(value) < 2 ** 53:
             return int(value)
         return value
-    return value if value < 2 ** 53 else float(value)
+    if value < 2 ** 53:
+        return value
+    try:
+        return float(value)
+    except OverflowError:
+        return float("inf")
 
 
 def bigint_value(raw):

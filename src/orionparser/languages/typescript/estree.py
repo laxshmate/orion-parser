@@ -58,6 +58,7 @@ class Shaper(JavaScriptShaper):
         self.identifier_starts = {}
         self.jsx_string_starts = set()
         self.meta_starts = set()
+        self.namespaced_starts = set()
 
     def note(self, node):
         kind = node["type"]
@@ -66,6 +67,9 @@ class Shaper(JavaScriptShaper):
             return
         if kind in ("Identifier", "JSXIdentifier", "PrivateIdentifier"):
             self.identifier_starts[span[0]] = kind
+        elif kind == "JSXNamespacedName":
+            self.namespaced_starts.add(node["namespace"]["range"][0])
+            self.namespaced_starts.add(node["name"]["range"][0])
         elif kind == "MetaProperty":
             self.meta_starts.add(node["meta"]["range"][0])
         elif kind == "JSXAttribute":
@@ -85,11 +89,18 @@ class Shaper(JavaScriptShaper):
             text = source[start:end]
             kind = item["type"]
             first = text[0]
+            if kind in ("JSX_SLASH_GT", "JSX_CLOSE_LT"):
+                # tsc scans `/>` and `</` as two tokens
+                tokens.append({"type": "Punctuator", "value": text[0], "range": [start, start + 1]})
+                tokens.append({"type": "Punctuator", "value": text[1], "range": [start + 1, end]})
+                continue
             if kind in ("TEMPLATE", "TEMPLATE_HEAD", "TEMPLATE_MIDDLE", "TEMPLATE_TAIL", "UNTAGGED_TEMPLATE_HEAD",
                         "UNTAGGED_TEMPLATE_MIDDLE", "UNTAGGED_TEMPLATE_TAIL"):
                 label = "Template"
             elif kind == "STRING":
                 label = "JSXText" if start in self.jsx_string_starts else "String"
+            elif kind in ("JSX_STRING", "JSX_TEXT"):
+                label = "JSXText"
             elif kind == "NUMBER":
                 label = "Numeric"
             elif kind == "REGEXP":
@@ -99,7 +110,7 @@ class Shaper(JavaScriptShaper):
             elif first.isalpha() or first in "_$\\" or ord(first) > 127:
                 identifier = identifiers.get(start)
                 if identifier is not None and start not in self.meta_starts:
-                    label = identifier
+                    label = "Identifier" if start in self.namespaced_starts else identifier
                 elif text == "null":
                     label = "Null"
                 elif text in ("true", "false"):
@@ -245,10 +256,76 @@ def method_signature(self, node):
 def export_node(self, node):
     declaration = node.get("declaration")
     if declaration is not None:
-        if declaration.get("type") in ("TSInterfaceDeclaration", "TSTypeAliasDeclaration"):
+        if node["type"] == "ExportNamedDeclaration" and (
+                declaration.get("type") in ("TSInterfaceDeclaration", "TSTypeAliasDeclaration") or declaration.get("declare")):
             node["exportKind"] = "type"
+        elif node["type"] == "ExportDefaultDeclaration":
+            node["exportKind"] = "value"
         if declaration.get("type") == "VariableDeclaration" and "range" in declaration:
             declaration["range"][1] = max(declaration["range"][1], node["range"][1])
+        # decorators written before `export` are outside the export's range; the declaration starts after `export [default]`
+        decorators = declaration.get("decorators")
+        position = node["range"][0]
+        if decorators and decorators[0]["range"][0] == position:
+            for decorator in decorators:
+                if self.skip_trivia(position) == decorator["range"][0]:
+                    position = decorator["range"][1]
+                else:
+                    break
+            position = self.skip_trivia(position)
+            if self.source.startswith("export", position):
+                node["range"][0] = position
+        after = self.skip_trivia(node["range"][0] + 6) if self.source.startswith("export", node["range"][0]) else None
+        if after is not None and node["type"] == "ExportDefaultDeclaration" and self.source.startswith("default", after):
+            after = self.skip_trivia(after + 7)
+        if after is not None and declaration.get("range") and declaration["range"][0] < after:
+            declaration["range"][0] = after
+
+
+@handler("TSImportType")
+def import_type(self, node):
+    node["source"] = node.pop("argument")
+    end = node["range"][1]
+    for key in ("qualifier", "typeArguments"):
+        child = node.get(key)
+        if child is not None and "range" in child:
+            end = max(end, child["range"][1])
+    node["range"][1] = end
+
+
+@handler("TSTypeAnnotation")
+def type_annotation(self, node):
+    if "range" not in node:
+        node["range"] = list(node["typeAnnotation"]["range"])
+
+
+@handler("TSMappedType")
+def mapped_type(self, node):
+    if node.get("readonly") is False:
+        del node["readonly"]
+
+
+@handler("TSQualifiedName", "TSTypeQuery")
+def this_name(self, node):
+    for key in ("left", "exprName"):
+        child = node.get(key)
+        if child is not None and child.get("type") == "TSThisType":
+            child["type"] = "ThisExpression"
+
+
+@handler("TSModuleDeclaration")
+def module_declaration(self, node):
+    node.pop("async", None)
+    node["global"] = node.get("kind") == "global"
+    body = node.get("body")
+    if body is not None and body.get("type") == "TSModuleDeclaration":
+        # namespace A.B.C { } is one declaration with a qualified name
+        name = node["id"]
+        while body is not None and body.get("type") == "TSModuleDeclaration":
+            right = body["id"]
+            name = {"type": "TSQualifiedName", "left": name, "right": right, "range": [name["range"][0], right["range"][1]]}
+            body = body.get("body")
+        node["id"], node["body"] = name, body
 
 
 def heritage(self, items, kind):
@@ -293,11 +370,9 @@ def class_body(self, node):
     node["body"] = [m for m in node["body"] if m.get("type") != "SemicolonClassElement"]
 
 
-@handler("TSModuleDeclaration", "TSTypeAliasDeclaration", "VariableDeclaration", "FunctionDeclaration", "TSDeclareFunction")
+@handler("TSTypeAliasDeclaration", "VariableDeclaration")
 def declaration_flags(self, node):
-    node.pop("async", None) if node["type"] in ("TSModuleDeclaration", "TSTypeAliasDeclaration", "VariableDeclaration") else None
-    if node["type"] == "TSModuleDeclaration":
-        node["global"] = node.get("kind") == "global"
+    node.pop("async", None)
 
 
 @handler("FunctionExpression", "FunctionDeclaration", "TSDeclareFunction", "TSEmptyBodyFunctionExpression", "ArrowFunctionExpression")

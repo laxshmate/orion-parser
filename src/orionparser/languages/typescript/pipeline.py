@@ -2891,8 +2891,8 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
                   | NEW DOT PRIVATE_NAME
            decorator_member : IMPORT DOT PRIVATE_NAME
                             | NEW DOT PRIVATE_NAME"""
-        p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": p[1]},
-                "property": {"type": "Identifier", "name": "#" + p[3]}}
+        p[0] = {"type": "MetaProperty", "meta": {"type": "Identifier", "name": p[1], "range": self.span_of(p, 1, 1)},
+                "property": {"type": "Identifier", "name": "#" + p[3], "range": self.span_of(p, 3, 3)}}
 
     def p_private_property_key(self, p):
         "property_key : private_reference"
