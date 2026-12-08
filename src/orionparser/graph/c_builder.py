@@ -2187,10 +2187,7 @@ class CGraphBuilder(FlowFacts):
                 src = {"type": "Error"}
                 self.positions[id(src)] = (error.start, max(error.end, error.start + 1))
                 self.error_keep.append(src)
-            loc = self.loc(src)
-            if loc is None:
-                self.fallbacks += 1
-                loc = self.here
+            loc = self.loc(src) or self.here        # (not counted in location_fallbacks: an Error is no node of the program)
             # the last token of the range: its column and its length give the end column
             index = bisect_right(self.tok_offsets, max(error.start, error.end - 1)) - 1
             offset = self.tok_offsets[index] if index >= 0 else error.start
@@ -2201,14 +2198,18 @@ class CGraphBuilder(FlowFacts):
             else:               # no token of the range was kept (a dropped lexical error): the range's own length
                 end_col = loc[2] + max(error.end - error.start, 1)
             original = unit.original(loc[0])
-            if loc[5] or (last is not None and last[5]):
+            if error.stage == "lex" and error.message.startswith("unexpected character") and not loc[5]:
+                end_col = loc[2] + 1         # one character of the file's own text, whatever tokens stand next to it
+            elif loc[5] or (last is not None and last[5]):
                 # tokens of a macro expansion carry the place of the invocation: the range ends at the line's end
                 tail = original.line(loc[3]) if original is not None else None
                 end_col = max(end_col, len(tail.rstrip()) + 1) if tail is not None else end_col
             spelling = "\n".join(original.line(n) or "" for n in range(loc[1], loc[3] + 1)) \
                 if original is not None else loc[7]
         owner = self.owner
-        idspec = ("n",) + owner if owner is not None else ("n", loc[0], "@error")
+        # an Error has an ID of its own (``path::function@error#k``) so that it takes no number of the function's
+        # ordinary nodes: without the Error nodes the IDs are those of the strict analysis (spec §13.2)
+        idspec = ("x", owner[0], f"{owner[1]}@error") if owner is not None else ("x", loc[0], "@error")
         node = self.add(M.ERROR, None, idspec, loc=loc, stage=error.stage, granularity=error.granularity,
                         message=error.message, end_col=end_col, spelling=spelling,
                         function=owner[1] if owner is not None else None,
@@ -2365,6 +2366,11 @@ class CGraphBuilder(FlowFacts):
         if unit.ast is not None:
             attributes = _attribute_names(unit.ast.get("systemHeaderExtensions") or ())
             modes = _attribute_modes(unit.ast.get("systemHeaderExtensions") or ())
+            cuts = [(e.start, e.end) for e in unit.errors
+                    if e.stage == "parse" and (e.token is not None or e.granularity in ("declaration", "body"))]
+            if cuts:      # what was written in a range that was cut is no attribute of the declaration after it
+                attributes = [(o, n) for o, n in attributes if not any(x <= o < y for x, y in cuts)]
+                modes = [(o, m) for o, m in modes if not any(x <= o < y for x, y in cuts)]
             previous_end = 0
             for index, declaration in enumerate(unit.ast["declarations"]):
                 span = self.positions.get(id(declaration)) or (previous_end, previous_end)
@@ -2487,6 +2493,9 @@ class CGraphBuilder(FlowFacts):
                 ids[index] = allocator.scoped(path(spec[1]), spec[2])
         for index, spec in enumerate(self.idspec):
             if spec[0] == "n":
+                ids[index] = allocator.numbered(path(spec[1]), spec[2])
+        for index, spec in enumerate(self.idspec):
+            if spec[0] == "x":
                 ids[index] = allocator.numbered(path(spec[1]), spec[2])
         g = nx.MultiDiGraph()
         spans = {}

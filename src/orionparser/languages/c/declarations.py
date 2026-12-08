@@ -132,6 +132,9 @@ class DeclarationRules:
             return
         last = p.slice[-1]
         value = {"type": "TypedefName", "name": last.value} if last.type == "TYPEDEF_NAME" else last.value
+        if last.type == "TYPEDEF_NAME":        # where the name stands (an unknown type name is reported there)
+            self.positions[id(value)] = (last.lexpos, last.lexpos + len(getattr(last, "spelling", None) or last.value))
+            self.alive.append(value)
         p[0] = [] if len(p) == 2 else p[1]
         p[0].append(value)
 

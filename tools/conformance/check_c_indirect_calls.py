@@ -20,7 +20,7 @@ built from the same sources (the merged project graph, so a call can reach anoth
   (3) precision: candidates per call (mean, max), the share of complete calls, and, for the executed complete
       sites, the candidates that were never called there.
 
-Exit code 0 only when there is no miss and every case matches.  Free memory of 6 GB is expected for zlib/lua.
+Exit code 0 only when there is no miss and every case matches.  Waits (checks between targets) while less than 3 GB of memory is free.
 """
 from __future__ import annotations
 
@@ -412,8 +412,8 @@ def main(argv=None):
     candidates, per_group = [], defaultdict(lambda: defaultdict(int))
     exit_code = 0
     for target in targets:
-        while target.group != "cases" and free_memory_gb() < 6.0:
-            print("   waiting for 6 GB of free memory …", flush=True)
+        while target.group != "cases" and free_memory_gb() < 3.0:
+            print("   waiting for 3 GB of free memory …", flush=True)
             time.sleep(30)
         stats, problems = check_target(target, args, lambda text: print(text, flush=True))
         for key in ("calls", "complete", "records", "pairs", "external", "misses", "expect_bad", "never",

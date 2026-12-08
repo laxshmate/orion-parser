@@ -332,3 +332,105 @@ def test_a_header_that_turns_up_later_rebuilds_the_cached_graph(tmp_path):
     (tmp_path / "later.h").write_text("typedef int T;\n", encoding="utf-8", newline="\n")
     again = load_or_build(tmp_path / "x.c", root=tmp_path, cache_dir=cache, tolerant=True)
     assert not again.graph["cache"]["hit"] and again.graph["errors"] == [] and again.graph["assumed_types"] == []
+
+
+# -- the equivalence of §13.4: the tolerant graph is the strict graph of the file with the Error ranges rewritten ------
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "conformance"))
+import recovery_equiv as equiv      # noqa: E402
+
+
+def equivalence(tmp_path, text, name="x.c", **options):
+    """-> (differences, tolerant graph): the strict graph of the rewritten file against the tolerant graph."""
+    path = tmp_path / name
+    path.write_text(textwrap.dedent(text), encoding="utf-8", newline="\n")
+    broken = path.read_text(encoding="utf-8")
+    unit = analyze_c_unit(path, root=tmp_path, tolerant=True, **options)
+    tolerant = build_c_graph(unit, root=tmp_path)
+    in_macro = any(d["kind"] == M.ERROR and d["from_macro"] for _, d in tolerant.nodes(data=True))
+    edit = None
+    if in_macro:
+        new, assumed = equiv.rewrite_preprocessed(unit.source, unit.errors)
+        edit = (lambda source: new)
+    else:
+        new, assumed = equiv.rewrite(broken, tolerant.graph["errors"], tolerant.graph["main_file"])
+        path.write_text(new, encoding="utf-8", newline="\n")
+        assert new.count("\n") == broken.count("\n")                  # no line is added or removed
+    forced = ()
+    if assumed:
+        (tmp_path / "assumed_types.h").write_text("".join(f"typedef int {n};\n" for n in assumed), encoding="utf-8")
+        forced = (str(tmp_path / "assumed_types.h"),)
+    strict = build_c_graph(analyze_c_unit(path, root=tmp_path, tolerant=False, forced_includes=forced,
+                                          edit_preprocessed=edit, **options), root=tmp_path)
+    key = next((d["file"] for _, d in strict.nodes(data=True) if str(d.get("file", "")).endswith("assumed_types.h")),
+               None)
+    return equiv.equivalence_diff(strict, tolerant, key, sorted(set(assumed))), tolerant
+
+
+EQUIVALENCE_CASES = {
+    "statement": THREE,
+    "stray else keeps the if chain": """\
+        int f(int k, int *p) {
+            *p = 1;
+            else if (k == 0)
+                return 0;
+            else
+                return 1;
+        }
+        """,
+    "error in the body of a for": """\
+        int f(int n, int *p) {
+            int i;
+            for (i = 0; i < n; i++)
+                p[i] = i + ;
+            return n;
+        }
+        """,
+    "error in the condition of an if": """\
+        int f(int n) {
+            if (n > ) return 1;
+            else return 2;
+        }
+        """,
+    "doubled keyword": """\
+        int f(int n) {
+            if if (n > 1) return 1;
+            return 0;
+        }
+        """,
+    "unknown type": "int h(void) {\n    foo_t y;\n    return 1;\n}\n",
+    "lexical error": "int h(int x) {\n    return x + @ 1;\n}\nint k(void) { return 2; }\n",
+    "missing header": '#include "nowhere.h"\nint f(T a) { return a; }\nint g(void) { return 1; }\n',
+    "macro call with too few arguments": "#define ADD(a, b) ((a) + (b))\nint f(int x) {\n    ADD(x);\n    return x;\n}\n",
+    "unclosed body": "int f(int a) {\n    int x = a;\n    x = x + 1;\nint g(void) { return 1; }\n",
+    "stray closing brace": "int f(void) { return 1; }\n}\nint g(void) { return 2; }\n",
+    "truncated in a statement": "int f(int a) {\n    int x = a;\n    if (x > 1) { x = x +",
+    "head of a function": "int f(int a, ) { return a; }\nint g(void) { return 1; }\n",
+    "declaration": "struct s { int a; int ; };\nint g(void) { return 1; }\n",
+    "error inside a macro expansion": """\
+        #define SET(p, v) { int *q_ = (p); *q_ = (v); }
+        int f(int *p) {
+            SET(p, else 1);
+            return *p;
+        }
+        """,
+}
+
+
+@pytest.mark.parametrize("text", list(EQUIVALENCE_CASES.values()), ids=list(EQUIVALENCE_CASES))
+def test_the_tolerant_graph_is_the_strict_graph_of_the_rewritten_file(tmp_path, text):
+    differences, tolerant = equivalence(tmp_path, text)
+    assert differences == []
+    assert tolerant.graph["errors"]
+
+
+def test_a_smaller_statement_is_cut_when_the_error_is_in_the_body_of_a_control_statement(tmp_path):
+    g = build(tmp_path, EQUIVALENCE_CASES["error in the body of a for"])
+    assert [(e["granularity"], e["line"], e["end_line"]) for e in g.graph["errors"]] == [("statement", 4, 4)]
+    g = build(tmp_path, EQUIVALENCE_CASES["stray else keeps the if chain"], name="y.c")
+    assert [(e["granularity"], e["line"], e["end_line"]) for e in g.graph["errors"]] == [("statement", 3, 3)]
+    assert sum(1 for _, d in g.nodes(data=True) if d["kind"] == M.JUMP) == 2          # both returns kept
+
+
+def test_the_error_ids_take_no_number_of_the_functions_nodes(tmp_path):
+    broken = build(tmp_path, EQUIVALENCE_CASES["error in the body of a for"])
+    assert [n for n in broken.nodes if "@error" in n] == ["x.c::f@error#1"]

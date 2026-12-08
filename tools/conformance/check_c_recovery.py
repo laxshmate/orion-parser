@@ -50,6 +50,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "src"))
 sys.path.insert(0, str(HERE))
 
+import recovery_equiv as equiv                     # noqa: E402  (the equivalence of the two modes)
+from recovery_equiv import graph_diff               # noqa: E402
+
 ROOT = Path(os.environ.get("ORION_C_CORPUS", "C:/tmp/orion-c-corpus"))
 TARGET = ROOT / "target" / "gnu-11.4-glibc-2.35"
 os.environ.setdefault("ORION_C_TARGET", str(TARGET))
@@ -127,13 +130,14 @@ class Mirror:
                 "undefines": [d.split("=")[0] for d in GCC_OVERRIDE], "root": str(self.mirror / name)}
 
 
-def analyze(path, options, tolerant, keep_unit=False):
+def analyze(path, options, tolerant, keep_unit=False, forced=(), edit=None):
     """(graph, unit-or-None, seconds): the file through analyze_c_unit and build_c_graph."""
     from orionparser.graph.c_builder import build_c_graph
     from orionparser.languages.c.source_map import analyze_c_unit
     started = time.perf_counter()
     unit = analyze_c_unit(path, include_dirs=options["include_dirs"], defines=options["defines"],
-                          undefines=options["undefines"], root=options["root"], tolerant=tolerant)
+                          undefines=options["undefines"], root=options["root"], tolerant=tolerant,
+                          forced_includes=forced, edit_preprocessed=edit)
     graph = build_c_graph(unit, root=options["root"])
     return graph, unit if keep_unit else None, time.perf_counter() - started
 
@@ -320,50 +324,114 @@ def main_key(g):
     return g.graph["main_file"]
 
 
-def graph_diff(a, b, skip=lambda node, data: False, skip_edge=lambda u, v, d: False, fast=False,
-               normalize=lambda data: data):
-    """Differences of two graphs (node attributes, edges as a multiset), after dropping what ``skip`` says."""
-    problems = []
-    na = {n: d for n, d in a.nodes(data=True) if not skip(n, d)}
-    nb = {n: d for n, d in b.nodes(data=True) if not skip(n, d)}
-    # edges between two nodes of system headers (most of a graph) are compared by their number only
-    system_a = {n for n, d in na.items() if d.get("in_system_header")} if fast else set()
-    system_b = {n for n, d in nb.items() if d.get("in_system_header")} if fast else set()
-
-    def clean(d):
-        return normalize({k: v for k, v in d.items() if k not in ("path",)})
-    for n, d in na.items():
-        other = nb.get(n)
-        if other is None:
-            problems.append(("missing node", n))
-            continue
-        if clean(d) != clean(other):
-            left, right = clean(d), clean(other)
-            keys = sorted(k for k in set(left) | set(right) if left.get(k) != right.get(k))
-            problems.append(("attributes differ", n, keys))
-    for n in nb:
-        if n not in na:
-            problems.append(("extra node", n))
-    def edge_key(u, v, d):
-        return (u, v, json.dumps(d, sort_keys=True, default=str))
-    system_edges_a = sum(1 for u, v, d in a.edges(data=True) if u in system_a and v in system_a)
-    system_edges_b = sum(1 for u, v, d in b.edges(data=True) if u in system_b and v in system_b)
-    if system_edges_a != system_edges_b:
-        problems.append(("system header edges differ", str(system_edges_a), str(system_edges_b)))
-    ea = Counter(edge_key(u, v, d) for u, v, d in a.edges(data=True)
-                 if u in na and v in na and not (u in system_a and v in system_a) and not skip_edge(u, v, d))
-    eb = Counter(edge_key(u, v, d) for u, v, d in b.edges(data=True)
-                 if u in nb and v in nb and not (u in system_b and v in system_b) and not skip_edge(u, v, d))
-    for key, count in (ea - eb).items():
-        problems.append(("missing edge", key[0], key[1], key[2][:80]))
-    for key, count in (eb - ea).items():
-        problems.append(("extra edge", key[0], key[1], key[2][:80]))
-    return problems
-
-
 def validate(g):
     from orionparser.graph.c_builder import validate_graph
     return validate_graph(g)
+
+
+FORCED_NAME = "orion_assumed_types.h"
+
+
+def _tokens_of(text):
+    """The tokens of a text (comments and preprocessor lines do not count)."""
+    return [t for t in tokenize(text) if t.kind != "pp"]
+
+
+def check_equivalence(ctx, path, options, graph, broken_text, row, unit=None):
+    try:
+        _check_equivalence(ctx, path, options, graph, broken_text, row, unit)
+    except Exception:
+        row["exception"] = "equivalence: " + traceback.format_exc()[-500:]
+
+
+def _check_equivalence(ctx, path, options, graph, broken_text, row, unit=None):
+    errors = graph.graph.get("errors", [])
+    # an Error that starts or ends inside a macro expansion has no place in the file's own text: the same rewriting
+    # is then done on the preprocessed text (same length, so the recorded origins hold)
+    # (a lexical error is found after the preprocessing: blanking its character in the file's text could change what
+    # a macro call before it expands to, so it is rewritten on the preprocessed text too)
+    macro_names = getattr(unit, "_macro_names", None) or ()
+    in_macro = unit is not None and (
+        any(d["kind"] == "Error" and d.get("from_macro") for _, d in graph.nodes(data=True))
+        or any(e["stage"] == "lex" for e in errors)
+        # (the range of an Error that has a macro call in it is not the text that was cut: the call is one token run)
+        or any(e["stage"] == "parse" and not e.get("assumed_type") and set(re.findall(r"\w+", e["spelling"])) & set(macro_names)
+               for e in errors))
+    edit = None
+    preprocess_errors = False
+    try:
+        if in_macro:
+            text, assumed = equiv.rewrite_preprocessed(unit.source, unit.errors)
+            preprocess_errors = any(e["stage"] == "preprocess" for e in errors)
+            original_source = unit.source
+
+            def edit(source, new=text, old=original_source):
+                # with a forced header (assumed type names) the unit starts with the header's text: the same
+                # rewriting applies to the tail that is the unit without it
+                if source == old:
+                    return new
+                k = 0                                    # the common tail of the two texts: the unit itself
+                limit = min(len(source), len(old))
+                while k < limit and source[-1 - k] == old[-1 - k]:
+                    k += 1
+                head = len(old) - k                      # what differs in front (the markers around the header)
+                if new[:head] != old[:head]:
+                    raise ValueError("a rewritten range lies in the part the forced header changes")
+                return source[:len(source) - k] + new[head:]
+            text = broken_text
+            row["equiv_path"] = "preprocessed"
+        else:
+            text, assumed = equiv.rewrite(broken_text, errors, graph.graph["main_file"])
+    except equiv.Unconstructible as error:
+        row["equiv_unconstructible"] = str(error)[:200]
+        return
+    # the names taken for types, also those whose first use lies in a range that was cut (they have no Error then)
+    assumed = sorted(set(assumed) | {a["name"] for a in graph.graph.get("assumed_types", ())})
+    if os.environ.get("ORION_EQUIV_DEBUG"):
+        for error in errors:
+            print("   error:", {k: error[k] for k in ("line", "col", "end_line", "end_col", "stage", "granularity", "message")})
+        for number, (x, y) in enumerate(zip(broken_text.splitlines(), text.splitlines()), 1):
+            if x != y:
+                print(f"   {number}: broken : {x}")
+                print(f"   {number}: rewrite: {y}")
+    forced = ()
+    if assumed:
+        header = ctx.work / "forced" / FORCED_NAME
+        header.parent.mkdir(parents=True, exist_ok=True)
+        header.write_text("".join(f"typedef int {name};\n" for name in assumed), encoding="utf-8")
+        forced = (str(header),)
+    path.write_text(text, encoding="utf-8", errors="surrogateescape", newline="")
+    try:
+        strict, _, _ = analyze(path, options, tolerant=bool(edit is not None and preprocess_errors), forced=forced,
+                               edit=edit)
+    except Exception as error:
+        if str(error).endswith(": unexpected end of file"):
+            # nothing is left of the file: the strict analysis does not take an empty translation unit; the tolerant
+            # graph must hold no declaration of the file either
+            row["equiv_empty"] = True
+            main = graph.graph["main_file"]
+            if any(d["kind"] not in ("File", "Macro", "Error") and d["file"] == main for _, d in graph.nodes(data=True)):
+                row["equiv_differs"] = 1
+                row["equiv_first"] = [["declarations from a file rewritten to nothing"]]
+            return
+        row["equiv_strict_failed"] = f"{type(error).__name__}: {str(error)[:200]}"
+        return
+    key = next((d["file"] for _, d in strict.nodes(data=True) if os.path.basename(str(d.get("file", ""))) == FORCED_NAME),
+               None) if assumed else None
+    diff = equiv.equivalence_diff(strict, graph, key, assumed)
+    if diff and os.environ.get("ORION_EQUIV_DEBUG"):
+        for item in diff[:14]:
+            print("   diff:", [str(x)[-110:] for x in item])
+    if diff:
+        row["equiv_differs"] = len(diff)
+        row["equiv_first"] = [list(map(str, d))[:4] for d in diff[:3]]
+        row["equiv_kinds"] = sorted({d[0] for d in diff})
+        row["equiv_keys"] = sorted({key for d in diff if d[0] == "attributes differ" for key in d[2]})
+    if assumed:
+        row["equiv_assumed"] = len(assumed)
+
+
+EQUIV_FLAGS = ("equiv_unconstructible", "equiv_strict_failed", "equiv_differs")
 
 
 # -- result files -------------------------------------------------------------------------------------------
@@ -388,11 +456,11 @@ class Log:
         self.stream.flush()
 
 
-MID_RUN_FLOOR_GB = 2.0      # between two cases of a running check (a check is started with 6 GB free)
+MID_RUN_FLOOR_GB = 3.0      # between two cases of a running check (a check is started with 3 GB free as well)
 _LAST_MEMORY_CHECK = [0.0]
 
 
-def wait_for_memory(minimum_gb=6.0):
+def wait_for_memory(minimum_gb=3.0):
     """The checks run one by one; start only with ``minimum_gb`` of free memory (waits otherwise).
 
     Asking Windows takes a second or two, so it is asked at most every 20 seconds."""
@@ -589,7 +657,8 @@ def check_r2(args, ctx):
     kept, total_other = 0, 0
     worst_time = 0.0
     failures = []
-    diff_keys, diff_kinds = Counter(), Counter()
+    diff_keys, diff_kinds, equiv_keys = Counter(), Counter(), Counter()
+    exceeded, exceeded_examples, partial_cases = Counter(), {}, []
     for number, case in enumerate(cases):
         if args.only and case["id"] not in args.only:
             continue
@@ -604,43 +673,69 @@ def check_r2(args, ctx):
                 log.add(row)
         stats["cases"] += 1
         worst_time = max(worst_time, row.get("seconds", 0))
-        for flag in ("exception", "no_range", "outside_differs", "function_lost", "invalid", "late", "no_error",
-                     "valid_differs"):
+        for flag in R2_FAIL_FLAGS + ("ref_outside_differs", "exceeded", "no_error"):
             if row.get(flag):
                 stats[flag] += 1
-        if row.get("outside_differs"):
-            if row["diff_kinds"] == ["attributes differ"]:
+        if row.get("ref_outside_differs"):
+            if row["ref_diff_kinds"] == ["attributes differ"]:
                 stats["only_attributes"] += 1
-            for key in row.get("diff_keys", ()):
+            for key in row.get("ref_diff_keys", ()):
                 diff_keys[key] += 1
-            for kind in row["diff_kinds"]:
+            for kind in row["ref_diff_kinds"]:
                 diff_kinds[kind] += 1
+        if row.get("exceeded"):
+            exceeded[tuple(row["exceeded"])] += 1
+            exceeded_examples.setdefault(tuple(row["exceeded"]), []).append(row["id"])
         if row.get("valid_mutation"):
             stats["still_valid"] += 1
+        if row.get("equiv_assumed"):
+            stats["with_assumed"] += 1
+        for key in row.get("equiv_keys", ()):
+            equiv_keys[key] += 1
         kept += row.get("kept", 0)
         total_other += row.get("other", 0)
-        if any(row.get(f) for f in ("exception", "no_range", "outside_differs", "function_lost", "invalid", "late",
-                                    "valid_differs")):
+        if row.get("kept", 0) < row.get("other", 0):
+            partial_cases.append(row)
+        if any(row.get(f) for f in R2_FAIL_FLAGS):
             failures.append(row)
         if (number + 1) % 100 == 0:
             print(f"  R2 {number + 1}/{len(cases)} failures={len(failures)}", flush=True)
     for row in failures[:args.show]:
         print("  R2 FAIL", row["id"], row["file"], row["function"], row["kind"],
-              {k: row[k] for k in row if k in ("exception", "no_range", "outside_differs", "function_lost", "invalid",
-                                              "late", "first", "valid_differs", "diff_keys")})
+              {k: row[k] for k in row if k in R2_FAIL_FLAGS + ("first", "equiv_first", "equiv_keys", "equiv_kinds")})
     by_kind = Counter(c["kind"] for c in cases)
     print("  R2 kinds: " + ", ".join(f"{k}={by_kind[k]}" for k in BODY_KINDS), flush=True)
-    print(f"  R2 outside differences: kinds={dict(diff_kinds)} attributes={dict(diff_keys)} "
+    print(f"  R2 equivalence: cases_with_assumed_types={stats['with_assumed']} "
+          f"unconstructible={stats['equiv_unconstructible']} strict_failed={stats['equiv_strict_failed']} "
+          f"graph_differences={stats['equiv_differs']} attributes={dict(equiv_keys)}", flush=True)
+    print(f"  R2 locality: cases_with_errors={stats['cases'] - stats['still_valid']} "
+          f"error_range_misses_the_breakage={stats['no_range']} range_outside_the_function={stats['outside_function']} "
+          f"range_larger_than_the_smallest_statement={stats['exceeded']}", flush=True)
+    for key, count in sorted(exceeded.items(), key=lambda item: -item[1]):
+        print(f"    larger than the smallest statement: {count:4d}  breakage={key[0]} error={key[1]} side={key[2]} "
+              f"statement={key[3]}  e.g. {', '.join(exceeded_examples[key][:3])}", flush=True)
+    print(f"  R2 other statements kept: {kept}/{total_other}; cases that lose some: {len(partial_cases)}", flush=True)
+    for row in partial_cases[:args.show]:
+        print(f"    {row['id']} {row['file']} {row['function']} {row['kind']} kept={row.get('kept')}/{row.get('other')}"
+              f" errors={row.get('error_shapes')}", flush=True)
+    print(f"  R2 reference (the old criterion: the graph outside the broken function equals the unbroken file's): "
+          f"outside_differences={stats['ref_outside_differs']} kinds={dict(diff_kinds)} attributes={dict(diff_keys)} "
           f"cases_with_attribute_differences_only={stats['only_attributes']}", flush=True)
     ok = not failures and len(cases) >= min(args.count, 3000)
     ratio = kept / total_other if total_other else 1.0
     print(f"R2: cases={stats['cases']} exceptions={stats['exception']} range_misses={stats['no_range']} "
-          f"outside_differences={stats['outside_differs']} function_lost={stats['function_lost']} "
-          f"strict_valid_but_graph_differs={stats['valid_differs']} "
+          f"outside_function={stats['outside_function']} function_lost={stats['function_lost']} "
+          f"equivalence_unconstructible={stats['equiv_unconstructible']} "
+          f"equivalence_strict_failed={stats['equiv_strict_failed']} equivalence_differences={stats['equiv_differs']} "
           f"invalid_graphs={stats['invalid']} too_slow={stats['late']} strict_still_valid={stats['still_valid']} "
-          f"other_statements_kept={kept}/{total_other} ({ratio:.4f}) max_seconds={worst_time:.2f} "
+          f"larger_than_smallest_statement={stats['exceeded']} "
+          f"other_statements_kept={kept}/{total_other} ({ratio:.4f}) "
+          f"ref_outside_differences={stats['ref_outside_differs']} max_seconds={worst_time:.2f} "
           f"{'PASS' if ok else 'FAIL'}", flush=True)
     return ok
+
+
+R2_FAIL_FLAGS = ("exception", "no_range", "outside_function", "function_lost", "invalid", "late") + EQUIV_FLAGS
 
 
 def run_r2_case(args, ctx, index, case, texts, baseline):
@@ -668,21 +763,10 @@ def run_r2_case(args, ctx, index, case, texts, baseline):
             row["exception"] = traceback.format_exc()[-500:]
             return row
         row["seconds"] = round(time.perf_counter() - started, 2)
-        # the tolerant analysis reports an error exactly when the strict one fails
         strict_valid = not graph.graph.get("errors")
-        if strict_valid:
-            # nothing was cut: the tolerant graph must be the strict graph of the broken file
-            try:
-                strict_graph, _, _ = analyze(path, options, tolerant=False)
-                diff = graph_diff(strict_graph, graph, fast=True)
-                if diff:
-                    row["valid_differs"] = len(diff)
-                    row["first"] = [list(map(str, d))[:4] for d in diff[:3]]
-            except Exception:
-                row["valid_differs"] = -1
-                row["first"] = [traceback.format_exc()[-300:]]
         try:
             row.update(check_r2_graph(base, graph, unit, main, function, site, strict_valid, strict_seconds, row))
+            check_equivalence(ctx, path, options, graph, text, row, unit)
         except Exception:
             row["exception"] = traceback.format_exc()[-500:]
         return row
@@ -694,6 +778,29 @@ def contains(error, site):
     """The error range reaches the place of the breakage ``site`` = (first, last) (an overlap, ends included)."""
     first, last = (error["line"], error["col"]), (error["end_line"], error["end_col"] + 1)
     return first <= site[1] and site[0] <= last
+
+
+STATEMENT_PARENTS = ("Block", "Sel", "Loop", "Label")
+STATEMENT_ROLES = ("item", "decl", "then", "else", "body")
+
+
+def smallest_statement(base, main, function, place):
+    """(line, col, end_line, kind) of the smallest statement or declaration of ``function`` (in the unbroken
+    file's graph) that holds ``place`` = (line, col); the function's body if none does."""
+    best = None
+    for u, v, d in base.edges(data=True):
+        if d["layer"] != "ast" or d["role"] not in STATEMENT_ROLES or base.nodes[u]["kind"] not in STATEMENT_PARENTS:
+            continue
+        node = base.nodes[v]
+        end = node.get("end_line") or node["line"]
+        if node["file"] != main or node.get("in_system_header") or node["line"] < function["line"] \
+                or end > function["end_line"] or node["kind"] in ("Entry", "Exit"):
+            continue
+        if (node["line"], node["col"]) <= place and place[0] <= end:
+            rank = (node["line"], node["col"], -end)
+            if best is None or rank > best[0]:
+                best = (rank, (node["line"], node["col"], end, node["kind"]))
+    return best[1] if best else (function["line"], 0, function["end_line"], "Func")
 
 
 def check_r2_graph(base, graph, unit, main, function, site, strict_valid, strict_seconds, row):
@@ -709,6 +816,22 @@ def check_r2_graph(base, graph, unit, main, function, site, strict_valid, strict
     elif not any(contains(e, site) for e in errors if e["file"] == main):
         out["no_range"] = {"site": list(site), "errors": [(e["line"], e["col"], e["end_line"], e["end_col"]) for e in errors]}
     out["errors"] = len(errors)
+    # locality: where the ranges lie, and how large they are against the smallest statement the breakage is in
+    cut = [e for e in errors if e["file"] == main and not e.get("assumed_type")]
+    if any(e["line"] < function["line"] or e["end_line"] > function["end_line"] for e in cut):
+        out["outside_function"] = [[e["line"], e["end_line"], e["granularity"]] for e in cut
+                                   if e["line"] < function["line"] or e["end_line"] > function["end_line"]][:3]
+    if cut:
+        out["error_shapes"] = [[e["granularity"], e["line"], e["end_line"]] for e in cut][:4]
+        statement = smallest_statement(base, main, function, site[0])
+        # (a declaration's node stands at its name: only its line says where the statement begins)
+        before = any((e["line"], e["col"] if statement[3] != "Var" else 0) < (statement[0], statement[1] if statement[3] != "Var" else 0)
+                     for e in cut)
+        after = any(e["end_line"] > statement[2] for e in cut)
+        if before or after:
+            widest = max(cut, key=lambda e: (e["end_line"] - e["line"], e["line"] == statement[0]))["granularity"]
+            out["exceeded"] = [row["kind"], widest, "both" if before and after else "before" if before else "after",
+                               statement[3]]
     inside = _function_nodes(base, main, function)
     func_id = next(n for n, d in base.nodes(data=True) if d["kind"] == "Func" and d["name"] == function["name"]
                    and d.get("is_definition") and d["file"] == main)
@@ -717,12 +840,9 @@ def check_r2_graph(base, graph, unit, main, function, site, strict_valid, strict
 
     def skip(n, d):
         return n in gone
-
-    def skip_edge(u, v, d):
-        return False
     if strict_valid:
-        out["valid_mutation"] = True
-        return out        # nothing was cut: the program is just another one (a use may be gone); no locality to check
+        return out        # nothing was cut: the equivalence check (the strict graph of this very file) is all there is
+    # the old criterion, kept as a reference: everything outside the function equals the UNBROKEN file's graph
     diff = graph_diff(base, graph, skip=skip, fast=True)
     # edges into the function from outside must stay (they point at the Func node)
     incoming = Counter((u, json.dumps(d, sort_keys=True, default=str)) for u, v, d in base.in_edges(func_id, data=True)
@@ -740,10 +860,10 @@ def check_r2_graph(base, graph, unit, main, function, site, strict_valid, strict
             if old.get(key) != new.get(key):
                 diff.append(("signature differs", key, str(old.get(key)), str(new.get(key))))
     if diff:
-        out["outside_differs"] = len(diff)
+        out["ref_outside_differs"] = len(diff)
         out["first"] = [list(map(str, d))[:4] for d in diff[:3]]
-        out["diff_kinds"] = sorted({d[0] for d in diff})
-        out["diff_keys"] = sorted({key for d in diff if d[0] == "attributes differ" for key in d[2]})
+        out["ref_diff_kinds"] = sorted({d[0] for d in diff})
+        out["ref_diff_keys"] = sorted({key for d in diff if d[0] == "attributes differ" for key in d[2]})
     # how many of the function's other statements keep their cfg node
     before = _statement_keys(base, inside)
     after = _statement_keys(graph, new_inside)
@@ -757,6 +877,9 @@ def check_r2_graph(base, graph, unit, main, function, site, strict_valid, strict
 
 def corrupt_files(args, ctx, seed_offset):
     """The files R3 breaks, with their tokens (cached)."""
+
+
+R3_FAIL_FLAGS = ("exception", "late", "clang_missed", "invalid") + EQUIV_FLAGS
 
 
 def check_r3(args, ctx):
@@ -797,6 +920,7 @@ def check_r3(args, ctx):
     stats = Counter()
     failures = []
     worst = 0.0
+    ref_keys, equiv_keys = Counter(), Counter()
     clang_total = orion_only = 0
     for number, case in enumerate(cases):
         if args.only and case["id"] not in args.only:
@@ -812,26 +936,39 @@ def check_r3(args, ctx):
                 log.add(row)
         stats["cases"] += 1
         worst = max(worst, row.get("seconds", 0))
-        for flag in ("exception", "late", "before_differs", "clang_missed", "invalid", "clang_failed"):
+        for flag in R3_FAIL_FLAGS + ("ref_before_differs", "clang_failed"):
             if row.get(flag):
                 stats[flag] += 1
+        if row.get("ref_before_differs"):
+            for key in row.get("ref_diff_keys", ()):
+                ref_keys[key] += 1
+        for key in row.get("equiv_keys", ()):
+            equiv_keys[key] += 1
+        stats["with_assumed"] += bool(row.get("equiv_assumed"))
         clang_total += row.get("clang_after", 0)
         orion_only += row.get("orion_only", 0)
-        if any(row.get(f) for f in ("exception", "late", "before_differs", "clang_missed", "invalid")):
+        if any(row.get(f) for f in R3_FAIL_FLAGS):
             failures.append(row)
         if (number + 1) % 100 == 0:
             print(f"  R3 {number + 1}/{len(cases)} failures={len(failures)}", flush=True)
     for row in failures[:args.show]:
         print("  R3 FAIL", row["id"], row["file"], row["kind"],
-              {k: row[k] for k in row if k in ("exception", "late", "before_differs", "clang_missed", "invalid",
-                                              "first")})
+              {k: row[k] for k in row if k in R3_FAIL_FLAGS + ("first", "equiv_first", "equiv_keys", "equiv_kinds")})
     by_kind = Counter(c["kind"] for c in cases)
     print("  R3 kinds: " + ", ".join(f"{k}={by_kind[k]}" for k in NESTING_KINDS), flush=True)
     ok = not failures and len(cases) >= min(args.count3, 2000)
+    print(f"  R3 equivalence: cases_with_assumed_types={stats['with_assumed']} "
+          f"unconstructible={stats['equiv_unconstructible']} strict_failed={stats['equiv_strict_failed']} "
+          f"graph_differences={stats['equiv_differs']} attributes={dict(equiv_keys)}", flush=True)
+    print(f"  R3 reference (the old criterion: the declarations before the breakage equal the unbroken file's): "
+          f"before_differences={stats['ref_before_differs']} attributes={dict(ref_keys)}", flush=True)
     print(f"R3: cases={stats['cases']} exceptions={stats['exception']} too_slow={stats['late']} "
-          f"before_differences={stats['before_differs']} clang_found_orion_missed={stats['clang_missed']} "
+          f"equivalence_unconstructible={stats['equiv_unconstructible']} "
+          f"equivalence_strict_failed={stats['equiv_strict_failed']} equivalence_differences={stats['equiv_differs']} "
+          f"clang_found_orion_missed={stats['clang_missed']} "
           f"clang_functions_after={clang_total} orion_only_functions={orion_only} clang_failed={stats['clang_failed']} "
-          f"invalid_graphs={stats['invalid']} max_seconds={worst:.2f} {'PASS' if ok else 'FAIL'}", flush=True)
+          f"invalid_graphs={stats['invalid']} ref_before_differences={stats['ref_before_differs']} "
+          f"max_seconds={worst:.2f} {'PASS' if ok else 'FAIL'}", flush=True)
     return ok
 
 
@@ -897,10 +1034,11 @@ def run_r3_case(args, ctx, index, case, texts, baseline, oracle):
             return data
         diff = graph_diff(base, graph, skip=lambda n, d: n not in before, fast=True, normalize=only_before)
         if diff:
-            row["before_differs"] = len(diff)
+            row["ref_before_differs"] = len(diff)
             row["first"] = [list(map(str, d))[:4] for d in diff[:3]]
-            row["diff_kinds"] = sorted({d[0] for d in diff})
-            row["diff_keys"] = sorted({key for d in diff if d[0] == "attributes differ" for key in d[2]})
+            row["ref_diff_kinds"] = sorted({d[0] for d in diff})
+            row["ref_diff_keys"] = sorted({key for d in diff if d[0] == "attributes differ" for key in d[2]})
+        check_equivalence(ctx, path, options, graph, text, row, unit)
         # Clang's recovery on the same preprocessed text
         ipath = ctx.work / "r3.i"
         ipath.write_text(unit.source, encoding="utf-8", errors="surrogateescape", newline="")
@@ -972,12 +1110,23 @@ def _r4(args, ctx, label, keep):
                 wait_for_memory(MID_RUN_FLOOR_GB)
                 row = {"id": case_id, "file": rel.replace("\\", "/")}
                 try:
+                    import c_clang_oracle
                     base, _, _ = analyze(pristine / rel, ctx.mirror.options(name), tolerant=False)
                     expected = definitions(base, main_key(base))
-                    graph, _, seconds = analyze(sandbox / rel, options, tolerant=True)
+                    graph, unit, seconds = analyze(sandbox / rel, options, tolerant=True, keep_unit=True)
                     found = definitions(graph, main_key(graph))
+                    # the oracle: Clang's own recovery on the same text (the header-less file, preprocessed)
+                    ipath = ctx.work / f"{label.lower()}.i"
+                    ipath.write_text(unit.source, encoding="utf-8", errors="surrogateescape", newline="")
+                    theirs = c_clang_oracle.run(str(ipath))["functions"]
+                    if re.search(r"^[ \t]*#[ \t]*line\b", slurp(sandbox / rel), re.M):   # presumed lines: by name (spec §12)
+                        names_found = {n for n, _ in found}
+                        missed = [[f["name"], f["line"]] for f in theirs if f["name"] not in names_found]
+                    else:
+                        missed = [[f["name"], f["line"]] for f in theirs if (f["name"], f["line"]) not in found]
                     notes = [e for e in graph.graph.get("errors", ()) if e.get("assumed_type")]
-                    row.update(functions=len(expected), missing=sorted(map(list, expected - found)),
+                    row.update(clang_functions=len(theirs), missing=missed,
+                               ref_functions=len(expected), ref_missing=sorted(map(list, expected - found)),
                                extra=sorted(map(list, found - expected)),
                                assumed=[a["name"] for a in graph.graph.get("assumed_types", ())],
                                errors=len(graph.graph.get("errors", ())) - len(notes), seconds=round(seconds, 2))
@@ -988,8 +1137,11 @@ def _r4(args, ctx, label, keep):
                 log.add(row)
             results.append(row)
             stats["files"] += 1
-            stats["functions"] += row.get("functions", 0)
+            stats["functions"] += row.get("clang_functions", 0)
             stats["missing"] += len(row.get("missing", ()))
+            stats["ref_functions"] += row.get("ref_functions", 0)
+            stats["ref_missing"] += len(row.get("ref_missing", ()))
+            stats["ref_files_missing"] += bool(row.get("ref_missing"))
             stats["extra"] += len(row.get("extra", ()))
             stats["exceptions"] += bool(row.get("exception"))
             stats["assumed"] += len(row.get("assumed", ()))
@@ -997,14 +1149,20 @@ def _r4(args, ctx, label, keep):
             stats["with_assumed"] += bool(row.get("assumed"))
             stats["files_missing"] += bool(row.get("missing"))
     for row in results:
-        if row.get("exception") or row.get("missing") or row.get("extra"):
-            print(f"  {label} FAIL", row["file"], {k: row[k] for k in ("exception", "missing", "extra", "messages")
+        if row.get("exception") or row.get("missing"):
+            print(f"  {label} FAIL", row["file"], {k: row[k] for k in ("exception", "missing", "messages")
                                                   if k in row}, flush=True)
-    ok = not (stats["missing"] or stats["extra"] or stats["exceptions"])
-    print(f"{label}: files={stats['files']} functions={stats['functions']} missing_functions={stats['missing']} "
-          f"(files: {stats['files_missing']}) extra_functions={stats['extra']} exceptions={stats['exceptions']} "
+    for row in results:
+        if row.get("ref_missing"):
+            print(f"  {label} reference: the original file has these functions, the header-less one has not:",
+                  row["file"], row["ref_missing"], flush=True)
+    ok = not (stats["missing"] or stats["exceptions"])
+    print(f"{label}: files={stats['files']} clang_functions={stats['functions']} clang_found_orion_missed={stats['missing']} "
+          f"(files: {stats['files_missing']}) exceptions={stats['exceptions']} "
           f"files_with_assumed_types={stats['with_assumed']} assumed_type_names={stats['assumed']} "
-          f"other_errors={stats['errors']} {'PASS' if ok else 'FAIL'}", flush=True)
+          f"other_errors={stats['errors']} ref_original_functions={stats['ref_functions']} "
+          f"ref_missing_functions={stats['ref_missing']} (files: {stats['ref_files_missing']}) "
+          f"ref_extra_functions={stats['extra']} {'PASS' if ok else 'FAIL'}", flush=True)
     return ok
 
 
@@ -1031,6 +1189,7 @@ def check_r5(args, ctx):
     stats = Counter()
     worst = 0.0
     failures = []
+    equiv_keys = Counter()
     for name, file, tokens in picked:
         path = ctx.mirror.path(name, file)
         options = ctx.mirror.options(name)
@@ -1046,16 +1205,20 @@ def check_r5(args, ctx):
                 else:
                     if k % 200 == 0:
                         wait_for_memory(MID_RUN_FLOOR_GB)
-                    path.write_text(original[:token.end], encoding="utf-8", errors="surrogateescape", newline="")
+                    prefix = original[:token.end]
+                    path.write_text(prefix, encoding="utf-8", errors="surrogateescape", newline="")
                     row = {"id": case_id}
                     started = time.perf_counter()
                     try:
-                        graph, _, _ = analyze(path, options, tolerant=True)
+                        graph, unit, _ = analyze(path, options, tolerant=True, keep_unit=True)
                         row["seconds"] = round(time.perf_counter() - started, 3)
                         row["errors"] = len(graph.graph.get("errors", ()))
                         problems = validate(graph)
                         if problems:
                             row["invalid"] = problems[:2]
+                        check_equivalence(ctx, path, options, graph, prefix, row, unit)
+                        if row.get("exception"):
+                            raise RuntimeError(row.pop("exception"))
                     except Exception:
                         row["seconds"] = round(time.perf_counter() - started, 3)
                         row["exception"] = traceback.format_exc()[-500:]
@@ -1064,18 +1227,25 @@ def check_r5(args, ctx):
                     log.add(row)
                 stats["states"] += 1
                 worst = max(worst, row["seconds"])
-                for flag in ("exception", "late", "invalid"):
+                for flag in ("exception", "late", "invalid") + EQUIV_FLAGS:
                     if row.get(flag):
                         stats[flag] += 1
                         failures.append((rel, k, row))
+                for key in row.get("equiv_keys", ()):
+                    equiv_keys[key] += 1
+                stats["with_assumed"] += bool(row.get("equiv_assumed"))
                 stats["with_errors"] += bool(row.get("errors"))
         finally:
             path.write_text(original, encoding="utf-8", errors="surrogateescape", newline="")
         print(f"  R5 {rel}: {len(tokens)} states, failures so far {len(failures)}", flush=True)
     for rel, k, row in failures[:args.show]:
-        print("  R5 FAIL", rel, k, {x: row[x] for x in ("exception", "late", "invalid") if x in row})
+        print("  R5 FAIL", rel, k, {x: row[x] for x in ("exception", "late", "invalid", "equiv_first", "equiv_keys",
+                                                      "equiv_kinds") + EQUIV_FLAGS if x in row})
     ok = not failures and stats["states"] >= 10000 and len(picked) >= 20
+    print(f"  R5 equivalence: states_with_assumed_types={stats['with_assumed']} attributes={dict(equiv_keys)}", flush=True)
     print(f"R5: files={len(picked)} states={stats['states']} exceptions={stats['exception']} too_slow={stats['late']} "
+          f"equivalence_unconstructible={stats['equiv_unconstructible']} "
+          f"equivalence_strict_failed={stats['equiv_strict_failed']} equivalence_differences={stats['equiv_differs']} "
           f"invalid_graphs={stats['invalid']} states_with_errors={stats['with_errors']} max_seconds={worst:.2f} "
           f"{'PASS' if ok else 'FAIL'}", flush=True)
     return ok
@@ -1092,7 +1262,7 @@ class Context:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", nargs="*", default=["R1", "R2", "R3", "R4", "R5"])
-    parser.add_argument("--work", default="C:/tmp/orion-recovery")
+    parser.add_argument("--work", default="C:/tmp/orion-recovery2")
     parser.add_argument("--seed", type=int, default=20261208)
     parser.add_argument("--count", type=int, default=3000, help="R2: breakages")
     parser.add_argument("--count3", type=int, default=2000, help="R3: breakages")
@@ -1100,7 +1270,7 @@ def main(argv=None):
     parser.add_argument("--r5-max-tokens", type=int, default=900, help="R5: largest file (tokens)")
     parser.add_argument("--show", type=int, default=20)
     parser.add_argument("--resume", action="store_true",
-                        help="continue a run that was started with 6 GB free: do not wait for it again (the floor "
+                        help="continue a run that was started with 3 GB free: do not wait for it again (the floor "
                              "between two cases stays)")
     parser.add_argument("--only", nargs="*", default=[], help="R2 / R3: run only these case ids (e.g. R2:79) and show them")
     args = parser.parse_args(argv)

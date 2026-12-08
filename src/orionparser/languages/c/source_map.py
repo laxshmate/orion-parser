@@ -419,7 +419,7 @@ def _blank_directives(text):
 
 def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
                    system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None,
-                   quote_dirs=(), after_dirs=(), imacros=(), tolerant=False):
+                   quote_dirs=(), after_dirs=(), imacros=(), tolerant=False, edit_preprocessed=None):
     """Preprocess (if ``.c``) and parse one C translation unit with its source map.
 
     ``gnu_extensions`` (default on, as GCC/Clang accept them) lets GNU spellings such as
@@ -431,6 +431,9 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     (and an identifier taken for a type name in ``unit.assumed_types``) instead of failing the file; a unit
     without errors is the same as the strict one.  Only the built-in preprocessor goes on after a preprocessing
     error; an external one still stops there.
+
+    ``edit_preprocessed`` (for ``tools/conformance/check_c_recovery.py`` only) is a function from the preprocessed
+    text to a text of the same length that is parsed instead: the strict analysis of what the tolerant analysis kept.
     """
     path = Path(path)
     root = Path(root).absolute() if root is not None else path.absolute().parent
@@ -462,6 +465,8 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     # a .i made with -dD carries its #define / #undef lines: like a .c, they are the macro source
     with_defines = result is None and (preprocessed or _DEFINE_LINE.search(raw) is not None)
     source = _blank_directives(raw) if with_defines else raw
+    if edit_preprocessed is not None:
+        source = edit_preprocessed(source)
     tokens = []
     errors, assumed = [], []
     try:
@@ -512,8 +517,11 @@ def _preprocess_errors(unit, result, base, tool=None):
         line = diagnostic.physical_line or diagnostic.line
         original = unit.original(key)
         text = original.line(line) if original is not None else None
-        macro = re.match(r'macro "(\w+)"', diagnostic.message)
-        if macro and original is not None:
+        macro = re.search(r'macro "(\w+)"', diagnostic.message)
+        call_at = getattr(diagnostic, "call_at", None)
+        if macro and call_at is not None and call_at[0] <= line:
+            line, text = call_at[0], (original.line(call_at[0]) if original is not None else None) or ""
+        elif macro and original is not None:
             # a bad macro call is reported where it ends: the range starts at the line where its name stands
             for earlier in range(line, max(line - 30, 0), -1):
                 line_text = original.line(earlier) or ""
@@ -706,7 +714,11 @@ def _complete_function_bodies(unit):
     """A function body dict is built inside the definition's action; give it the braces' span."""
     if not unit.ast:
         return
-    braces = sorted((offset, value) for offset, value in unit._tokens.items() if value in {"{", "}", "<%", "%>"})
+    # (the braces of the tokens that were cut out do not count; the closing brace the analysis made does)
+    cuts = [(e.start, e.end, e.closer) for e in unit.errors
+            if e.stage == "parse" and (e.token is not None or e.granularity in ("declaration", "body"))]
+    braces = sorted((offset, value) for offset, value in unit._tokens.items() if value in {"{", "}", "<%", "%>"}
+                    and not any(a <= offset < b and offset != c for a, b, c in cuts))
     offsets = [offset for offset, _ in braces]
     for node in unit.ast["declarations"]:
         if node.get("type") != "FunctionDefinition" or id(node["body"]) in unit.positions:

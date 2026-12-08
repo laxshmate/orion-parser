@@ -432,6 +432,7 @@ class _Run:
         self.dpos = 0
         self.prevent_expansion = 0
         self.parsing_args = 0
+        self.failed_invocation = False
         self.skipping = False
         self.mi_valid = False
         self.mi_cmacro = None
@@ -981,6 +982,12 @@ class _Run:
             self.parsing_args = 0
             self.prevent_expansion -= 1
             if args is None:
+                if self.failed_invocation:
+                    # a call with the wrong number of arguments: the tolerant mode drops the whole call (the name
+                    # and the arguments it read), as if its line were empty (spec §13.1); GNU cpp leaves the name
+                    self.failed_invocation = False
+                    if self.cfg.tolerant:
+                        return 2
                 return 0
             close = self.last_close
             if m.nparams:
@@ -1055,6 +1062,10 @@ class _Run:
                 if tok is not _EOF_DIR:
                     self.backup(tok)
             self.error(self.here(), 'unterminated argument list invoking macro "%s"' % m.name)
+            self.failed_invocation = True
+            if not self.strict:        # where the call starts (the tolerant mode drops it from here on)
+                at, _ = self._diag((name.ref, name.line, name.col), "error", "")
+                self.diagnostics[-1].call_at = (at.physical_line or at.line, at.col)
             return None
         argc = len(args)
         if argc == 1 and nparams == 0 and not args[0].first:
@@ -1071,6 +1082,10 @@ class _Run:
                 else:
                     msg = 'macro "%s" passed %d arguments, but takes just %d' % (m.name, argc, nparams)
                 self.error(self.here(), msg)
+                self.failed_invocation = True
+                if not self.strict:
+                    at, _ = self._diag((name.ref, name.line, name.col), "error", "")
+                    self.diagnostics[-1].call_at = (at.physical_line or at.line, at.col)
                 return None
         elif variadic and argc == 1 and not args[0].first and self.std.gnu:
             args[0].omitted = True       # GNU: ", ## __VA_ARGS__" loses the comma for F() of F(...)

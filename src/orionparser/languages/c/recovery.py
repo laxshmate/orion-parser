@@ -37,6 +37,7 @@ FUNCTION_ATTEMPTS = 12        # statement-level cuts in one function before its 
 _DECL_START = frozenset({"TYPE", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC", "STRUCT", "UNION", "ENUM",
                          "_ALIGNAS", "_ATOMIC", "_STATIC_ASSERT", "GNU_TYPEOF"})
 _CONTROL = frozenset({"IF", "WHILE", "FOR", "SWITCH"})
+_STATEMENT_KEYWORDS = frozenset({"IF", "WHILE", "FOR", "SWITCH", "DO", "RETURN", "GOTO", "BREAK", "CONTINUE"})
 
 
 @dataclass
@@ -54,6 +55,7 @@ class RangeError:
     col: int | None = None
     end_line: int | None = None
     assumed_type: bool = False
+    closer: int | None = None     # a body closed by the analysis: where its closing brace stands
 
 
 class _TrialDone(Exception):
@@ -136,6 +138,8 @@ class TolerantParse:
         offset = error.offset
         message = error.message
         end = max(offset + 1, lexer.lexpos if lexer.lexpos > offset else 0)
+        if message.startswith("unexpected character"):
+            end = offset + 1                  # the one character (the lexer may have read on past blanks)
         if message.startswith("unterminated block comment"):
             lexer.lexpos = len(self.source)
             end = len(self.source)
@@ -172,7 +176,8 @@ class TolerantParse:
             except CParseError as error:
                 self._lex_error(error, lexer)
         for offset, message in grammar.lex_notes:      # an attribute that was not closed / had no parentheses
-            self.errors.append(RangeError(offset, offset + 1, message, "lex", "token"))
+            word = re.match(r"\w+", self.source[offset:offset + 64])        # the whole word (`__attribute__`)
+            self.errors.append(RangeError(offset, offset + (len(word[0]) if word else 1), message, "lex", "token"))
         self._reindex()
 
     def _reindex(self):
@@ -540,7 +545,10 @@ class TolerantParse:
             closer.lexpos = max(stop - 1, start)
             closer.__dict__.pop("spelling", None)
             norm[ob + 1:end] = [token, closer]
-            self.errors.append(RangeError(start, max(stop, start + 1), message, "parse", "body", function, token))
+            if self.collected is not None:        # the closing brace is a token of the unit like any other
+                self.collected.append(self.token_record(closer))
+            self.errors.append(RangeError(start, max(stop, start + 1), message, "parse", "body", function, token,
+                                          closer=closer.lexpos))
             self._reindex()
             return
         a, b = interior
@@ -623,8 +631,6 @@ class TolerantParse:
                 b = max(min(self._stmt_end(a, hi), hi), a + 1)
                 if a <= e < b:
                     statement = (a, b)
-                    if norm[a].type == "ELSE" and last is not None and last[1] == a:
-                        statement = (last[0], b)      # `else` without its `if`: the statement before it is part of it
                     break
                 if a > e:
                     break
@@ -634,37 +640,87 @@ class TolerantParse:
                 statement = last           # the last statement of the block has no terminator: `return x }`
             if statement is None:
                 return None, levels
-            # a block inside the statement that holds e: descend
-            a, b = statement
-            parens = []
-            control_close = False
-            descended = False
-            i = a
-            while i < b:
-                kind = norm[i].type
-                if kind == "(":
-                    parens.append(i > 0 and norm[i - 1].type in _CONTROL)
-                elif kind == ")":
-                    control_close = parens.pop() if parens else False
-                elif kind == "{":
-                    close = self._match(i, b)
-                    if close is None:
-                        break
-                    if parens and parens[-1] and norm[i - 1].type not in ("=", ",", "(", "?", ":") and len(parens) == 1:
-                        parens.pop()
-                        control_close = True
-                    if not parens and self._block_brace(i, control_close):
-                        if i < e <= close:
-                            levels.append((i, close))
-                            lo, hi = i + 1, close
-                            descended = True
+            # a block inside the statement that holds e: descend; else the body statement of an if / for / while /
+            # switch / do / label that holds e is the smallest statement (and is searched for blocks in turn)
+            while True:
+                a, b = statement
+                parens = []
+                control_close = False
+                descended = False
+                i = a
+                while i < b:
+                    kind = norm[i].type
+                    if kind == "(":
+                        parens.append(i > 0 and norm[i - 1].type in _CONTROL)
+                    elif kind == ")":
+                        control_close = parens.pop() if parens else False
+                    elif kind == "{":
+                        close = self._match(i, b)
+                        if close is None:
                             break
-                        i = close
-                    else:
-                        i = close
-                i += 1
-            if not descended:
-                return statement, levels
+                        if parens and parens[-1] and norm[i - 1].type not in ("=", ",", "(", "?", ":") \
+                                and len(parens) == 1:
+                            parens.pop()
+                            control_close = True
+                        if not parens and self._block_brace(i, control_close):
+                            if i < e <= close:
+                                levels.append((i, close))
+                                lo, hi = i + 1, close
+                                descended = True
+                                break
+                            i = close
+                        else:
+                            i = close
+                    i += 1
+                if descended:
+                    break
+                inner = self._inner_statement(a, b, e)
+                if inner is None:
+                    return statement, levels
+                statement = inner
+
+    def _inner_statement(self, a, b, e):
+        """The body statement (not a block) of the control statement ``[a, b)`` that holds ``e``, or None: ``if`` /
+        ``else`` / ``while`` / ``for`` / ``switch`` bodies, the body of ``do``, of a label and of ``case``."""
+        norm = self.norm
+        kind = norm[a].type
+        parts = []
+        if kind in _CONTROL and a + 1 < b and norm[a + 1].type == "(":
+            depth = 0
+            close = None
+            for j in range(a + 1, b):
+                depth += 1 if norm[j].type == "(" else -1 if norm[j].type == ")" else 0
+                if depth == 0:
+                    close = j
+                    break
+            if close is None or close + 1 >= b:
+                return None
+            end = max(min(self._stmt_end(close + 1, b), b), close + 2)
+            parts.append((close + 1, end))
+            if kind == "IF" and end < b and norm[end].type == "ELSE" and end + 1 < b:
+                parts.append((end + 1, b))
+        elif kind == "DO" and a + 1 < b:
+            parts.append((a + 1, max(min(self._stmt_end(a + 1, b), b), a + 2)))
+        elif kind == "ELSE" and a + 1 < b:
+            parts.append((a + 1, b))
+        elif (kind == "LABEL_NAME" or kind == "DEFAULT") and a + 2 < b and norm[a + 1].type == ":":
+            parts.append((a + 2, b))
+        elif kind == "CASE":
+            ternary = 0
+            for j in range(a + 1, b):
+                t = norm[j].type
+                if t == "?":
+                    ternary += 1
+                elif t == ":":
+                    if ternary == 0:
+                        if j + 1 < b:
+                            parts.append((j + 1, b))
+                        break
+                    ternary -= 1
+        for x, y in parts:
+            if x <= e < y and norm[x].type != "{":
+                return (x, y)
+        return None
 
     def _fix_function(self, s, ob, cb, e, message):
         norm = self.norm
@@ -675,11 +731,22 @@ class TolerantParse:
             return
         statement, levels = self._chain(ob, cb, e)
         candidates = []
+        if statement is not None and norm[statement[0]].type == "DO":
+            a, b = statement
+            body_end = max(min(self._stmt_end(a + 1, b), b), a + 2) if a + 1 < b else b
+            if e >= body_end and body_end < b and norm[body_end].type == "WHILE":
+                # the error is in the `while (…);` that ends a do statement: the tail and the `do` go, the body stays
+                self._cut(body_end, b, "statement", message, function)
+                self._cut(a, a + 1, "statement", message, function)
+                return
         if statement is not None:
             a, b = statement
             header = self._header_end(a, b, e)
             if header is not None:
                 candidates.append((a, header, "statement"))
+            stray = self._stray_prefix(a, e)
+            if stray is not None:
+                candidates.append((a, stray, "statement"))
             if e > a and self._first_on_line(e) and norm[e - 1].type not in (";", "{", "}") \
                     and not self._body_starts_at(a, e):
                 b = e
@@ -708,9 +775,38 @@ class TolerantParse:
                     return j == e - 1
         return False
 
+    def _stray_prefix(self, a, e):
+        """The index up to which the statement that starts at ``a`` is junk in front of a statement of its own at
+        ``e``: a stray ``else`` (just the keyword), a control keyword that is followed by anything but ``(``, or the
+        unfinished tokens (no brackets among them) before a statement keyword (``int if (…) …``, ``x = while (…) …``).
+        None if the error is not of that kind."""
+        norm = self.norm
+        if e == a:
+            if norm[a].type == "ELSE":
+                return a + 1
+            if norm[a].type in ("CASE", "DEFAULT"):          # a label outside a switch: the label alone goes
+                ternary = 0
+                for j in range(a + 1, len(norm)):
+                    kind = norm[j].type
+                    if kind == "?":
+                        ternary += 1
+                    elif kind == ":":
+                        if ternary == 0:
+                            return j + 1
+                        ternary -= 1
+                    elif kind in (";", "{", "}"):
+                        break
+            return None
+        if e == a + 1 and norm[a].type in _CONTROL | {"DO"} and norm[e].type != "(" and norm[a].type != "DO":
+            return e
+        if norm[e].type in _STATEMENT_KEYWORDS and not any(
+                t.type in ("(", ")", "{", "}", "[", "]", ";") for t in norm[a:e]):
+            return e
+        return None
+
     def _header_end(self, a, b, e):
-        """``if (…) {…}`` / ``while`` / ``for`` / ``switch`` with the error inside the parentheses: the index just
-        after the ``)``, if a block follows (the header alone is cut, the block stays as a plain block)."""
+        """``if (…) …`` / ``while`` / ``for`` / ``switch`` with the error inside the parentheses: the index just
+        after the ``)``, if a body follows (the header alone is cut, the body stays as a plain statement)."""
         norm = self.norm
         if norm[a].type not in _CONTROL or a + 1 >= b or norm[a + 1].type != "(":
             return None
@@ -722,7 +818,7 @@ class TolerantParse:
             elif kind == ")":
                 depth -= 1
                 if depth == 0:
-                    if e <= j and j + 1 < b and norm[j + 1].type == "{" and self._match(j + 1, b) is not None:
+                    if e <= j and j + 1 < b and (norm[j + 1].type != "{" or self._match(j + 1, b) is not None):
                         return j + 1
                     return None
             elif kind in ("{", "}", ";") and depth == 1 and norm[a].type != "FOR":

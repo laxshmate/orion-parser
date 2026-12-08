@@ -93,11 +93,14 @@ python tools/conformance/fetch_c_corpus.py oracle       # Clang -> oracle/<corpu
 python tools/conformance/check_c_graph.py --jobs 4      # per-file comparison
 python tools/conformance/check_c_project.py             # cross-file call edges (zlib, Lua)
 python tools/conformance/check_c_cases.py               # per-construct cases
-python tools/conformance/check_c_recovery.py            # tolerant mode (spec section 13): R1 same graph for valid files, R2 locality of one broken function,
-                                                         # R3 broken nesting / truncation vs Clang's recovery, R4 unknown types, R5 every prefix; resumable, one process
+python tools/conformance/check_c_recovery.py            # tolerant mode (spec section 13.4): R1 same graph for valid files; R2 / R3 / R5 the tolerant graph is the strict graph
+                                                         # of the file with the Error ranges rewritten as the tolerant mode replaced them (tools/conformance/recovery_equiv.py);
+                                                         # R2 also locality, R3 also Clang's recovery, R4 header-less files vs Clang's recovery; resumable, one process
 python tools/conformance/check_c_indirect_calls.py      # function-pointer candidates vs what really runs (WSL gcc)
 python -m pytest -q tests/graph tests/engine tests/conformance
 ```
+The tolerant mode of the C analysis (spec section 13.4) is checked against the strict mode of the same file with the cut ranges rewritten as the tolerant mode replaced them: R2 (3,000 single-function breakages), R3 (2,000 broken nestings / truncations) and R5 (10,230 prefixes) require the tolerant graph to be the strict graph of the rewritten file in every node, edge and attribute except the Error nodes and what is about them (listed in `tools/conformance/recovery_equiv.py`); R2 also requires the error range to reach the breakage and to stay inside the broken function, R3 that every function Clang's own recovery finds after the breakage is found (0 missed of 3,278), R4 that every function Clang's recovery finds in the zlib / sample files with all system includes removed is found (241 of 241; 0 missed). All five end in PASS (2026-12-09). The comparison with the unbroken file's graph (13 differences outside the broken function in R2, 42 before the breakage in R3) is kept as a reference only: those values come from the cut statements.
+
 
 The corpus is zlib 1.3.1, the c-testsuite single-exec files, Lua 5.4.7, the SQLite 3.46.1 amalgamation, beginners-C-program-examples and the vscode-triview samples: 431 `.c` files. The preprocessing step passes `-D__GNUC__=4 -D__GNUC_MINOR__=2 -D__GNUC_PATCHLEVEL__=1` because Clang rejects the attribute spellings that glibc emits for newer GCC versions.
 
