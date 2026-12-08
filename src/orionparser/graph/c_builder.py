@@ -119,7 +119,8 @@ class CGraphBuilder(FlowFacts):
         # integer constant expressions with the target's type layout (sizeof, _Alignof, offsetof)
         tool = getattr(self.recorded, "tool", None) if self.recorded is not None else None
         profile = getattr(tool, "profile", None)
-        self.evaluator = Evaluator(self, getattr(profile, "type_layout", None))
+        self.evaluator = Evaluator(self, getattr(profile, "type_layout", None),
+                                   (getattr(profile, "types", None) or {}).get("char_signed", True))
 
     # -- locations ------------------------------------------------------------
     @staticmethod
@@ -864,11 +865,28 @@ class CGraphBuilder(FlowFacts):
             elif derivs[:1] == (FUN,):
                 out.append(self.declare_func(name, info, chain, decl, item))
                 continue
+            elif not derivs and self.typeof_redeclaration(name, decl["specifiers"]) is not None:
+                # `__typeof__(time) time __asm__("__time64");` (musl's __REDIR): the function itself again
+                out.append(self.typeof_redeclaration(name, decl["specifiers"]))
+                self.scopes[-1][name] = out[-1]
+                continue
             else:
                 out.append(self.declare_var(name, info, chain, item))
             if position == 0:
                 self.attach_typeof(out[-1], decl["specifiers"])
         return out
+
+    def typeof_redeclaration(self, name, specifiers):
+        """The Func ``name`` when the specifiers are ``__typeof__(name)``: a declarator without parentheses whose
+        type is that of the function is a redeclaration of it, not a variable (musl's ``__REDIR``)."""
+        for spec in specifiers:
+            if isinstance(spec, dict) and spec.get("type") == "GNUTypeof":
+                operand = spec["operand"]
+                if operand.get("type") == "Identifier" and operand.get("name") == name:
+                    node = self.linkage.get(name)
+                    if node is not None and self.nodes[node]["kind"] == M.FUNC:
+                        return node
+        return None
 
     def attach_typeof(self, node, specifiers, start=-60):
         """The operand of ``__typeof__(expr)`` in a declaration's specifiers / a type name: an unevaluated expression

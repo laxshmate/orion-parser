@@ -124,6 +124,16 @@ python tools/conformance/check_c_variants.py            # all-branches graph aga
 python tools/conformance/check_c_mutations.py           # every seeded fault must be caught by some check
 ```
 
+Built-in targets (musl headers shipped in the package, spec §3.1): `make_builtin_targets.py` regenerates them. Each is checked on a second corpus root over the same sources, with GNU cpp reading the same headers (`-undef -nostdinc -isystem <headers> -include predef.h`) and Clang (`--target=x86_64-linux-musl` / `arm-linux-musleabi`) as the oracle:
+
+```sh
+export ORION_C_CORPUS=C:/tmp/orion-musl-x86_64 ORION_TARGETS_DIR=<an empty folder>
+python tools/conformance/fetch_c_corpus.py derive --target builtin:x86_64   # manifest.json + predef.h
+python tools/conformance/fetch_c_corpus.py preprocess && python tools/conformance/fetch_c_corpus.py oracle
+python tools/conformance/check_c_graph.py --from-source --target builtin:x86_64
+python tools/conformance/check_c_preprocessor.py --target builtin:x86_64
+```
+
 `check_c_preprocessor.py` preprocesses the 429 corpus files that GNU cpp accepts with both tools under the same flags and compares the preprocessing-token streams and the (file, line) of every token. Only `__DATE__`, `__TIME__`, `__TIMESTAMP__` and the line-marker lines are normalized. Current result: 429 of 429 files match (2,141,688 tokens), and the preprocessed text is byte-identical.
 
 `check_c_macro_origin.py` compares, for every function, the direct calls that come from a macro expansion: callee name, line of the expansion, file and line of the spelling, and whether the call came from a macro argument. Clang's side is read from `spellingLoc`, `expansionLoc` and `isMacroArgExpansion` in the JSON AST of the `.c` file preprocessed by Clang under the same flags, after confirming that this gives the same call lists and branch counts as the `.i` oracle. Current result: 423 files, 2,993 macro-expanded calls, 0 mismatches.

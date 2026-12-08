@@ -27,7 +27,10 @@ import sys
 import tempfile
 import time
 
-CLANG_FLAGS = ["--target=x86_64-linux-gnu", "-std=c17", "-x", "cpp-output",
+# ORION_CLANG_TARGET: the target triple of the oracle (fetch_c_corpus.py derive sets it from the manifest, e.g.
+# x86_64-linux-musl / arm-linux-musleabi for the built-in targets); the default is the glibc corpus.
+CLANG_TARGET = os.environ.get("ORION_CLANG_TARGET") or "x86_64-linux-gnu"
+CLANG_FLAGS = ["--target=" + CLANG_TARGET, "-std=c17", "-x", "cpp-output",
                "-fsyntax-only", "-w", "-Xclang", "-ast-dump=json"]
 # Second ("lenient") tier, used only for files the strict flags reject.  -ffreestanding stops the
 # hosted checks on main (return type, parameter types); the rest turn diagnostics that Clang 16+

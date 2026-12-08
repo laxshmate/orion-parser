@@ -49,7 +49,9 @@ src/orionparser/engine/
 - **ターゲット設定**(定義済みマクロ・システムヘッダの写し `sysroot/`・`__has_*` の値。`profile.json`)の探し方:
   `--target DIR` → 環境変数 `ORION_C_TARGET` → 置き場所(`%LOCALAPPDATA%/orion-parser/targets/<名前>`、Windows 以外は
   `~/.cache/orion-parser/targets/<名前>`、`ORION_TARGETS_DIR` で変更。複数あれば置き場所の `default` ファイルに書いた名前、
-  無ければ名前順で最初)。明示した場所に `profile.json` が無ければエラー。どこにも無ければ C17 が要求するマクロだけの最小設定で
+  無ければ名前順で最初)→ **組込みターゲット**(§3.1。置き場所に何も無いときだけ。`builtin:x86_64`)。`--target` /
+  `ORION_C_TARGET` は `builtin:x86_64` / `builtin:arm` も受ける。明示した場所に `profile.json` が無い、または知らない
+  `builtin:` 名ならエラー。パッケージに組込みターゲットも無い(壊れた導入)ときだけ、C17 が要求するマクロだけの最小設定で
   動き、`#include <…>` が見つからないときは位置つきで「ターゲット設定の作り方(`orion-parser target make`)と置き場所」を出す。
   外部前処理系には落とさない。
 - ターゲット設定は `orion-parser target make [--out DIR]` で作る(GNU cpp が 1 回だけ要る: Windows では WSL)。
@@ -95,7 +97,12 @@ src/orionparser/engine/
   `#include` は大文字小文字を区別する: `<STDIO.H>` は見つからない。利用者のファイルは OS のまま)。make_target が書いた
   版 1 の設定は「作り直してください」の `TargetFormatError` で止まる(手で書いた `compiler` / `sysroot_files` の無い設定は
   そのまま読む)。
-- **ターゲット設定が無いとき**: 最小の設定で動き、`OrionCpp` は stderr に 1 回だけ「no target profile: preprocessing with the
+- **組込みターゲット(§3.1)**: ユーザのターゲットが 1 つも無く `--target` / `ORION_C_TARGET` も無いとき、パッケージに
+  同梱した `builtin:x86_64` を使う。`OrionCpp.info()` は `"target": "builtin:x86_64"`、`"builtin_target": true`、
+  選ばれた理由を述べる `"note"`(置き場所に何も無かったので組込みを使った、自分のターゲットの作り方)を持つ。
+  `note` は `--target builtin:…` で明示したときは付かない。エンジンは initialize の `warnings` に `note` を足す。stderr には出さない。
+  置き場所にターゲットがあれば、組込みは使われず結果は従来と同じ(`ORION_TARGETS_DIR` を空にしたときだけ組込みになる)。
+- **ターゲット設定が無いとき**(パッケージにも組込みが無いとき): 最小の設定で動き、`OrionCpp` は stderr に 1 回だけ「no target profile: preprocessing with the
   minimal one (__GNUC__ and the like are not defined); to use the standard headers, make one with 'orion-parser target make'」
   を出す。`OrionCpp.info()` は `"target": "minimal"` と `"warning"`(同じ文)を持つ。
 - 使った前処理系の名前と版を `ParseResult.stats["preprocessor"]`・`graph.graph["preprocessor"]`・`analyze` / `graph` の JSON に
@@ -116,6 +123,42 @@ src/orionparser/engine/
 - 既知の差(残り): C90 の `//` が飛ばされた `#if 0` の中で `/*` を始める場合(GCC は 2 つの `/` と読むが、ここでは
   コメント)、GNU の生文字列の中の行継続・三連文字を元に戻す処理(未対応)、`#pragma once` はパスで判定。
   `#include "C:/..."` は native では見つかる(仕様。posix-mnt では GNU と同じ)。
+
+### 3.1 組込みターゲット(パッケージに同梱)
+
+pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含む `.c` を解析できるように、
+`src/orionparser/languages/c/builtin_targets/` に 2 つのターゲット設定(形式 2。`profile.json` + `sysroot/usr/include/`)を同梱する。
+
+| 名前 | 型の大きさ | 素の `char` / `wchar_t` | 備考 |
+|---|---|---|---|
+| `builtin:x86_64`(既定) | LP64: `long` `void *` 8、`long double` 16 | 符号あり / int | `clang --target=x86_64-linux-musl` |
+| `builtin:arm` | ILP32: `long` `void *` 4、`long long` `double` は 8 整列、`long double` 8 | **符号なし** / unsigned int | `clang --target=arm-linux-musleabi`(32 ビット ARM EABI) |
+
+- **ヘッダ**: musl libc 1.2.5(MIT)。公式の配布物 `https://musl.libc.org/releases/musl-1.2.5.tar.gz`(SHA-256
+  `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`)から `make ARCH=<arch> install-headers` で生成した
+  もの(`bits/alltypes.h` などアーキテクチャ別の部分を含む。各 218 ファイル、約 460 KB)。musl は `stddef.h` `stdarg.h`
+  `limits.h` `float.h` も自前で持つので、GCC / Clang のヘッダは 1 つも入れない。著作権表示と許諾文は
+  `builtin_targets/COPYRIGHT.musl`。作り方は `tools/conformance/make_builtin_targets.py`(WSL の gcc と make、clang が 1 回だけ要る)。
+- **定義済みマクロ**: `clang --target=<triple> -dM -E -std=<版> -x c -` の出力から、Clang 専用の名前(`__clang__` `__clang_*`
+  `__CLANG_ATOMIC_*` `__llvm__` `__FPCLASS_*` `__FLT16_*` など)を除いたもの。版ごとの差分(`std_predefined`)も同じ方法で、
+  GCC 11 の版名(`c89` `iso9899:199409` `c99` … `gnu2x`)を Clang 18 に渡して求める。`__GNUC__` は 4、`__GNUC_MINOR__` 2、
+  `__GNUC_PATCHLEVEL__` 1(Clang が自分で名乗る値であり、適合検証が `.i` を作るときに強制している値と同じ。GNU 拡張は受け付け、
+  新しい GCC 専用の書き方には進まない)。`__VERSION__` は組込みであることを書いた文字列。`__has_feature` `__has_extension` は
+  GNU cpp と同じく定義しない(SQLite は無ければ 0 と定義する)。`__has_attribute` `__has_builtin` の表はヘッダと
+  コーパスで使われる名前を GNU cpp 11 で引いたもの(x86 専用の `__builtin_ia32_*` は arm から除く)。`stdc-predef.h` は musl のもの
+  (`pre_include`)。アサーションは `system=linux` `system=unix` `system=posix` と `cpu` / `machine`(`x86_64` / `arm`)。
+- **型の配置**(`type_layout`)と文字の型(`types`)はターゲットに合わせてある。グラフの整数定数式の素の `char` はターゲットの
+  `types.char_signed` に従う(`c_constant.Evaluator(char_signed=…)`)。
+- **選ばれ方**は §3 のとおり: 明示指定と置き場所のターゲットが先で、何も無いときだけ `builtin:x86_64`。使ったことは
+  `preprocessor`(`target` `builtin_target` `note`)とエンジンの `warnings` に出る。`orion-parser target list` は組込みも並べる。
+- **検証**(2026-12-08、`tools/conformance/fetch_c_corpus.py derive --target builtin:<名前>` で同じソースの別の根を作り、
+  GNU cpp に `-E -std=c17 -undef -nostdinc -isystem <同梱ヘッダ> -include predef.h`(predef.h = 組込みの定義済みマクロ)を
+  させた `.i` を作り、Clang(`--target=<triple>`)の AST を正解にする): コーパス(zlib 15、c-testsuite 220、Lua 34、SQLite 2、
+  Tri-View のサンプル 13 = 284 ファイル)を Clang 自身(自分の前処理)も両ターゲットで全部受理する。`check_c_graph.py --from-source
+  --target builtin:x86_64`(`ORION_TARGETS_DIR` を空にして組込みで前処理)の不一致は 0、`--target builtin:arm` も 0(282 ファイル。
+  SQLite は x86_64 のみ)。`check_c_preprocessor.py --target builtin:<名前>` の GNU cpp との差(トークン列・行の帰属・本文・診断)は
+  0。arm の検証で、musl の 32 ビット版が使う `__typeof__(time) time __asm__("__time64");`(`__REDIR`)が変数宣言に
+  なって `time` の呼び出しが外れる不具合が見つかり、同名の関数の `__typeof__` による再宣言は関数そのものとして扱うよう直した。
 
 ## 4. 元ソースへの対応づけ(source_map)
 
@@ -1091,8 +1134,9 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
   - `macro_stack` そのもの(外側と内側の間のマクロの連鎖)は clang の JSON にも libclang にも無いので比べない(両端と引数由来は比べる)。
 - CLI の `analyze` / `graph` は `-U NAME`、`-std STD`、`-iquote DIR`、`-isystem DIR`、`-idirafter DIR`、`-include FILE`、
   `-imacros FILE` を受け付け、compile_commands.json の `-iquote` / `-idirafter` / `-imacros` も読み替えずにそのまま渡す。
-- ターゲット設定が無いときは stderr に 1 回だけ警告を出し、`preprocessor` に `"target": "minimal"` と `"warning"` を入れる
-  (エンジンは initialize の `warnings` にも)。
+- ターゲット設定がなく組込みも無いときは stderr に 1 回だけ警告を出し、`preprocessor` に `"target": "minimal"` と
+  `"warning"` を入れる(エンジンは initialize の `warnings` にも)。組込みを使ったときは警告ではなく `"builtin_target": true` と
+  `"note"`(上の「組込みターゲット」)。
 - `check_c_mutations.py`: 壊し方ごとに、差し替えた関数が各検査の中で呼ばれた回数を数える(0 なら「n/a」で検出と数えない)。
   壊し方を適用できないとき(名前の誤り、差し替えの失敗)は ERROR として失敗にする。
 
@@ -1109,7 +1153,9 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
 - **`type_layout`**: `profile.json` の任意の項目(形式は 2 のまま。無ければ定義済みマクロ `__SIZEOF_*__` から整列 = 大きさで
   作り、それも無ければ x86_64-linux-gnu の値)。`make_target` は書き出す。既存の 2 か所(コーパスの
   `C:/tmp/orion-c-corpus/target/gnu-11.4-glibc-2.35` と `%LOCALAPPDATA%/orion-parser/targets/gnu-11.4-glibc-2.35`)に追加済み。
-  `.i` の入力(ターゲット設定が無い)は x86_64-linux-gnu の値。
+  `.i` の入力でも、選ばれたターゲット(ユーザの設定、無ければ組込み)の値を使う。最小設定(組込みも無いとき)は
+  x86_64-linux-gnu の値。素の `char` の符号はターゲットの `types.char_signed` に従う(arm の組込みは符号なし:
+  `'ÿ'` は 255、`char` の定数式は 8 ビットの符号なし)。
 - 定数の結果はノードに: Var の `array_lengths`(先頭の配列の要素数: 整数 / 定数でない `"?"` / 書かれていない `null`。
   初期化子で決まる分は決めた値)、typedef の Type の `array_lengths`、Sel(case)の `value` / `last_value`、
   Ope(StaticAssert)の `value`、列挙子の `value`、メンバの `bit_width`。

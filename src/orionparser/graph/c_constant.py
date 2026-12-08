@@ -58,8 +58,9 @@ def _common(a, b):
 class Evaluator:
     """Constant expressions of a CGraphBuilder's AST (its scopes, typedefs, struct fields and ctypes)."""
 
-    def __init__(self, builder, layout=None):
+    def __init__(self, builder, layout=None, char_signed=True):
         self.b = builder
+        self.char_signed = char_signed       # plain char of the target (profile "types": char_signed)
         self.layout = {k: tuple(v) for k, v in (layout or DEFAULT_LAYOUT).items()}
         self._structs = {}
 
@@ -74,7 +75,7 @@ class Evaluator:
             return 8, False
         if "char" in words:
             # plain char is signed on the target (profile "types": char_signed); signed / unsigned char as written
-            return self.layout["char"][0] * 8, not unsigned
+            return self.layout["char"][0] * 8, (not unsigned) if ("signed" in words or self.char_signed) else False
         if "__int128" in words:
             return 128, not unsigned
         if "short" in words:
@@ -421,7 +422,7 @@ class Evaluator:
             if value is None:
                 return None
             if raw.startswith("'"):                 # plain char constant: int with the value of a char
-                bits, signed = self.layout["char"][0] * 8, True
+                bits, signed = self.layout["char"][0] * 8, self.char_signed
                 return Int(_wrap(value, bits, signed), 32, True)
             return Int(value, 32, raw[0] == "L")
         if kind == "Identifier":
