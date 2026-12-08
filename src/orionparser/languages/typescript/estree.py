@@ -50,6 +50,14 @@ class Shaper(JavaScriptShaper):
         self.jsx_spans = []
         self.empty_tokens = []        # offsets of the empty identifiers the reference makes for missing expressions
 
+    def apply_table(self, node):
+        # `declare global` without a block: the reference writes `body: null` (a string-named module has no `body` at all)
+        bodyless_global = node["type"] == "TSModuleDeclaration" and node.get("kind") == "global" and node.get("body") is None
+        node = super().apply_table(node)
+        if bodyless_global:
+            node["body"] = None
+        return node
+
     def note(self, node):
         kind = node["type"]
         span = node.get("range")
@@ -690,7 +698,12 @@ def jsx_text(self, node):
 def jsx_attribute(self, node):
     value = node.get("value")
     if value is not None and value.get("type") == "Literal" and isinstance(value.get("value"), str):
-        value["value"] = unescape_entities(value["raw"][1:-1])
+        start = value["range"][0] if "range" in value else None
+        if start is not None and start > 0 and self.source[start - 1] != "=":
+            # tsc rescans a JSX attribute string only right after `=`; after trivia it is an ordinary string literal
+            value["value"] = unescape_entities(value["value"])
+        else:
+            value["value"] = unescape_entities(value["raw"][1:-1])
 
 
 _SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v"}

@@ -887,7 +887,8 @@ class DeclarationRules:
         if len(p) == 2:
             p[0] = p[1]
         else:
-            name = {"type": "Identifier", "name": "#" + p[3]} if p.slice[3].type == "PRIVATE_NAME" else p[3]
+            name = ({"type": "Identifier", "name": "#" + p[3], "range": [p.lexpos(3), p.lexpos(3) + 1 + len(p[3])]}
+                    if p.slice[3].type == "PRIVATE_NAME" else p[3])
             p[0] = {"type": "TSQualifiedName", "left": p[1], "right": name}
 
     def p_ts_namespace(self, p):
