@@ -1039,6 +1039,7 @@ class DeclarationRules:
                          | BIND_ARRAY binding_prefix binding_element RBRACKET
                          | BIND_ARRAY binding_prefix binding_rest RBRACKET"""
         super().p_binding_array(p)
+        p[0]["$binding"] = True
         p.slice[0].name_end = p.slice[-1].lexpos + 1
         if len(p) == 4 and p[2]:
             p[0]["trailingComma"] = True

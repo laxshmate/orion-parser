@@ -166,21 +166,26 @@ def program(self, node):
 @handler("Identifier", "ObjectPattern", "ArrayPattern", "RestElement")
 def annotated(self, node):
     kind = node["type"]
-    if kind == "ArrayPattern":
-        # `[...x = a]`: the reference reads the element as a binding element with an initializer
+    if kind == "ArrayPattern" and node.get("$binding"):
+        # `var [...x = a]`: the reference reads the element as a binding element with an initializer (an assignment
+        # target `[...x = a] = b` keeps its rest element)
         elements = node.get("elements") or ()
         for index, element in enumerate(elements):
             argument = element.get("argument") if element is not None and element.get("type") == "RestElement" else None
             if argument is not None and argument.get("type") == "AssignmentPattern":
                 elements[index] = {"type": "AssignmentPattern", "left": argument["left"], "right": argument["right"],
                                    "range": list(element.get("range") or argument["range"])}
+    if kind == "ArrayPattern" and not node.get("$binding"):
+        for element in node.get("elements") or ():
+            if element is not None and element.get("type") == "RestElement":
+                element["$assignmentTarget"] = True
     if kind == "RestElement":
         argument = node.get("argument")
         if "propertyName" in node:
             # `{ ...a: b }`: the reference takes the property name as the rest's argument
             argument = node["argument"] = node.pop("propertyName")
             node.pop("computed", None)
-        elif argument is not None and argument.get("type") == "AssignmentPattern":
+        elif argument is not None and argument.get("type") == "AssignmentPattern" and not node.get("$assignmentTarget"):
             # `...x = 1` (a parameter): the initializer is dropped
             argument = node["argument"] = argument["left"]
         if argument is not None and "typeAnnotation" in argument:

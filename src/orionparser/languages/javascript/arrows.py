@@ -144,6 +144,7 @@ class ArrowRules:
                 raise self.error(offset, "parenthesized binding")
             kind = item["type"]
             if kind == "ArrayPattern":
+                item["$binding"] = True
                 pending.extend(element for element in item["elements"] if element)
             elif kind == "ObjectPattern":
                 pending.extend(prop["value"] if prop["type"] == "Property" else prop for prop in item["properties"])
