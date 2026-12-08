@@ -996,7 +996,7 @@ class DeclarationRules:
     def p_alias(self, p):
         """ts_alias : TYPE_ALIAS identifier ts_params ASSIGN ts_type SEMICOLON
                     | TYPE_ALIAS identifier ts_params ASSIGN INTRINSIC_ALIAS SEMICOLON"""
-        value = {"type": "TSIntrinsicKeyword"} if p.slice[5].type == "INTRINSIC_ALIAS" else p[5]
+        value = ({"type": "TSIntrinsicKeyword", "range": self.span_of(p, 5, 5)} if p.slice[5].type == "INTRINSIC_ALIAS" else p[5])
         p[0] = {"type": "TSTypeAliasDeclaration", "id": p[2], "typeParameters": p[3], "typeAnnotation": value}
         if self.first_pass_contexts is not None and p[2]["name"] == "await":
             self.first_pass_contexts[id(p[0])] = p.lexpos(1)

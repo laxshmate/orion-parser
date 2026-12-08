@@ -184,6 +184,12 @@ def class_member(self, node):
     node.pop("async", None)
     node.pop("method", None)
     value = node.get("value")
+    if kind == "MethodDefinition" and node.get("kind") == "constructor" and node.get("decorators"):
+        # typescript-estree reads the constructor's name from the first token after the modifiers (decorators are not
+        # modifiers): with only decorators in front, that token is the `@` of the first decorator
+        if not any(node.get(flag) for flag in ("accessibility", "static", "override", "abstract")):
+            node["key"]["range"] = [node["range"][0], node["range"][0] + 1]
+        node["decorators"] = []
     if kind == "MethodDefinition" and value is not None:
         if value["type"] == "TSDeclareFunction":
             value["type"] = "TSEmptyBodyFunctionExpression"
@@ -192,7 +198,18 @@ def class_member(self, node):
 
 @handler("TemplateElement")
 def template_element(self, node):
-    """typescript-estree keeps the delimiters in the element's range."""
+    """typescript-estree keeps the delimiters in the element's range and the raw text exactly as written."""
+    start, end = node["range"]
+    node["value"]["raw"] = self.source[start + 1:end - (1 if node["tail"] else 2)]
+
+
+@handler("TSNonNullExpression")
+def non_null(self, node):
+    """`a?.b!` is a chain ending in a non-null assertion; `(a?.b)!` asserts the chain."""
+    inner = node["expression"]
+    if inner.get("type") == "ChainExpression" and ")" not in self.source[inner["range"][1]:node["range"][1]]:
+        node["expression"] = inner["expression"]
+        return {"type": "ChainExpression", "expression": node, "range": list(node["range"])}
 
 
 @handler("TSParenthesizedType")
@@ -297,7 +314,10 @@ def type_parameter(self, node):
 @handler("TSTypeAnnotation")
 def type_annotation(self, node):
     if "range" not in node:
-        node["range"] = list(node["typeAnnotation"]["range"])
+        inner = node["typeAnnotation"]
+        while inner["type"] == "TSParenthesizedType":
+            inner = inner["typeAnnotation"]
+        node["range"] = list(inner["range"])
 
 
 @handler("TSMappedType")
@@ -349,15 +369,39 @@ def member_chain(name):
             "property": name["right"], "range": list(name["range"])}
 
 
+def heritage_clauses(self, node, interface):
+    """Misordered or repeated clauses: the reference takes the first `extends` and `implements` clause of a class and
+    every `extends` clause of an interface."""
+    clauses = node.pop("heritageClauses", None)
+    if not clauses:
+        return
+    if interface:
+        node["extends"] = [t for clause in clauses if clause["kind"] == "extends" for t in clause["types"]]
+        return
+    extends = next((c for c in clauses if c["kind"] == "extends" and c["types"]), None)
+    implements = next((c for c in clauses if c["kind"] == "implements"), None)
+    if extends is not None:
+        first = extends["types"][0]
+        if first["type"] == "TSTypeReference":
+            node["superClass"] = first.pop("$expression", None) or member_chain(first["typeName"])
+        else:
+            node["superClass"] = first["expression"]
+        if first.get("typeArguments") is not None:
+            node["superTypeArguments"] = first["typeArguments"]
+    node["implements"] = implements["types"] if implements is not None else []
+
+
 @handler("ClassDeclaration", "ClassExpression")
 def class_node(self, node):
     node.pop("async", None)
+    heritage_clauses(self, node, False)
     heritage(self, node.get("implements", ()), "TSClassImplements")
 
 
 @handler("TSInterfaceDeclaration")
 def interface_node(self, node):
     node.pop("async", None)
+    heritage_clauses(self, node, True)
     heritage(self, node.get("extends", ()), "TSInterfaceHeritage")
 
 
@@ -380,11 +424,7 @@ def declaration_flags(self, node):
 
 @handler("FunctionExpression", "FunctionDeclaration", "TSDeclareFunction", "TSEmptyBodyFunctionExpression", "ArrowFunctionExpression")
 def function_node(self, node):
-    params = node.get("params")
-    if params:
-        for index, param in enumerate(params):
-            if param.get("parameterProperty"):
-                params[index] = parameter_property(self, param)
+    wrap_parameter_properties(self, node, "params")
     body = node.get("body")
     if body is not None and body.get("type") == "BlockStatement":
         self.directives(body["body"])
@@ -426,6 +466,10 @@ def bigint_literal(self, node):
 @handler(*_TYPE_RENAMES)
 def jsdoc_type(self, node):
     node["type"] = _TYPE_RENAMES[node["type"]]
+    node["id"] = 0     # typescript-estree leaks the compiler's node id for these
+    inner = node.get("typeAnnotation")
+    if inner is not None and inner.get("type") != "TSTypeAnnotation" and "range" in inner:
+        node["typeAnnotation"] = {"type": "TSTypeAnnotation", "typeAnnotation": inner, "range": list(inner["range"])}
 
 
 _ENTITY = re.compile(r"&(?:#\d+|#x[\da-fA-F]+|[0-9a-zA-Z]+);")
@@ -469,6 +513,8 @@ def wrap_parameter_properties(self, node, key):
         for index, item in enumerate(items):
             if item.get("parameterProperty"):
                 items[index] = parameter_property(self, item)
+            elif item.get("decorators") and "range" in item:
+                item["range"][0] = max(item["range"][0], self.skip_trivia(item["decorators"][-1]["range"][1]))
 
 
 @handler("TSIndexSignature", "TSCallSignatureDeclaration", "TSConstructSignatureDeclaration")

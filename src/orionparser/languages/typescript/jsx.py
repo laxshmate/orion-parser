@@ -9,6 +9,7 @@ from orionparser.languages.javascript.pipeline import accepts_lookahead, inserte
 from orionparser.languages.javascript.strings import read_string
 
 _LINE_BREAKS = re.compile(r"\r\n|[\r\n\u2028\u2029]")
+_TRIVIA_COMMENT = re.compile(r"/\*[\s\S]*?\*/|//[^\n\r\u2028\u2029]*")
 _TAG_SPACE = re.compile(r"(?:[ \t\v\f\r\n\u0085\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+|/\*[\s\S]*?\*/|//[^\n\r\u2028\u2029]*)+")
 CONFLICT_MARKER = re.compile(r"(?<![^\r\n\u2028\u2029])(?:<{7}(?=[ ])|>{7}(?=[ ])|\|{7}(?=[ ])|={7}(?=[\s\S]))")
 _TEXT = re.compile(r"[^<>{}]+")
@@ -222,12 +223,19 @@ class JsxRules:
         token.end_line = self.lexer.lineno
         return token
 
+    def record_comments(self, text, offset):
+        """Comments inside a tag are skipped with the white space; keep them for the comment list."""
+        if "/" in text:
+            for comment in _TRIVIA_COMMENT.finditer(text):
+                self.comments[offset + comment.start()] = comment.group()
+
     def scan_jsx(self):
         start = self.lexer.lexpos
         source = self.source
         if self.jsx_mode != "text":
             space = _TAG_SPACE.match(source, start)
             if space:
+                self.record_comments(space[0], start)
                 self.lexer.lineno += len(_LINE_BREAKS.findall(space[0]))
                 self.lexer.lexpos = start = space.end()
         if start >= len(source):
@@ -262,6 +270,8 @@ class JsxRules:
             return self.jsx_token("JSX_TEXT", start, match.end())
         if char == "/" and self.jsx_mode == "tag":
             trivia = _TAG_SPACE.match(source, start + 1)
+            if trivia:
+                self.record_comments(trivia[0], start + 1)
             closing = trivia.end() if trivia else start + 1
             if closing == len(source):
                 raise self.error(closing, "expected '>' after JSX slash", code=1005, length=0)
