@@ -3776,6 +3776,15 @@ class TypeScriptPipeline(JavaScriptPipeline):
         self._parse(source, tokens)
         return tokens
 
+    def finish(self, tree, source, collected):
+        # a CommonJS file (.cts) is parsed with the module goal but only counts as a module for the reference
+        # (sourceType "module") when it has an import or export of its own
+        script = self.path.name.endswith(".cts") and not self.is_external_module(tree, source)
+        tree = super().finish(tree, source, collected)
+        if script and self.ast_shape == "estree":
+            tree["sourceType"] = "script"
+        return tree
+
     def _parse(self, source, collected):
         # An import/export makes a .ts or .tsx file an external module. Replay
         # with Module's Await and strict contexts when the first tree proves it.

@@ -1118,8 +1118,7 @@ class DeclarationRules:
     def apply_parameter_modifier(self, parameter, modifier):
         for decorator in parameter.get("decorators", ()):
             decorator["modifierIndex"] = decorator.get("modifierIndex", 0) + 1
-        if modifier in {"public", "private", "protected", "readonly", "override"}:
-            parameter["parameterProperty"] = True
+        parameter["parameterProperty"] = True   # any modifier makes a TSParameterProperty in the reference
         parameter.setdefault("modifiers", []).insert(0, modifier)
         if modifier in {"public", "private", "protected"}:
             parameter["accessibility"] = modifier

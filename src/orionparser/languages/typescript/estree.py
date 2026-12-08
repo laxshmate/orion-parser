@@ -63,6 +63,9 @@ class Shaper(JavaScriptShaper):
                     self.member_name_starts.add(part["range"][0])
         elif kind in ("JSXElement", "JSXFragment"):
             self.jsx_spans.append(tuple(span))
+        elif kind == "JSXMemberExpression":
+            if node["object"].get("name") == "this" and "range" in node["object"]:
+                self.keyword_starts.add(node["object"]["range"][0])   # `<this.Tag>`: ThisKeyword
         elif kind == "JSXNamespacedName":
             self.namespaced_starts.add(node["namespace"]["range"][0])
             self.namespaced_starts.add(node["name"]["range"][0])
@@ -207,7 +210,8 @@ def template_element(self, node):
 def non_null(self, node):
     """`a?.b!` is a chain ending in a non-null assertion; `(a?.b)!` asserts the chain."""
     inner = node["expression"]
-    if inner.get("type") == "ChainExpression" and ")" not in self.source[inner["range"][1]:node["range"][1]]:
+    if inner.get("type") == "ChainExpression" and ")" not in self.source[
+            (inner.get("range") or inner["expression"]["range"])[1]:node["range"][1]]:
         node["expression"] = inner["expression"]
         return {"type": "ChainExpression", "expression": node, "range": list(node["range"])}
 
@@ -266,6 +270,11 @@ def export_node(self, node):
             after = self.skip_trivia(after + 7)
         if after is not None and declaration.get("range") and declaration["range"][0] < after:
             declaration["range"][0] = after
+        if after is not None and decorators and "range" in declaration:
+            # decorators written after `export [default]` belong to the declaration's range
+            inside = [d["range"][0] for d in decorators if d["range"][0] >= after]
+            if inside:
+                declaration["range"][0] = min(declaration["range"][0], min(inside))
 
 
 @handler("TSImportType")
@@ -435,7 +444,7 @@ def parameter_property(self, param):
     end = max(param["range"][1], inner["typeAnnotation"]["range"][1] if inner.get("typeAnnotation") else 0)
     wrapper = {"type": "TSParameterProperty", "range": [param["range"][0], end], "parameter": param,
                "decorators": param.pop("decorators", []), "readonly": param.pop("readonly", False),
-               "override": param.pop("override", False), "static": False}
+               "override": param.pop("override", False), "static": param.pop("static", False)}
     if "accessibility" in param:
         wrapper["accessibility"] = param.pop("accessibility")
     # the parameter itself starts after its decorators and modifiers
@@ -469,7 +478,12 @@ def jsdoc_type(self, node):
     node["id"] = 0     # typescript-estree leaks the compiler's node id for these
     inner = node.get("typeAnnotation")
     if inner is not None and inner.get("type") != "TSTypeAnnotation" and "range" in inner:
-        node["typeAnnotation"] = {"type": "TSTypeAnnotation", "typeAnnotation": inner, "range": list(inner["range"])}
+        # typescript-estree starts an annotation one character before the type's full start (where a colon would be)
+        full_start = inner["range"][0]
+        while full_start > 0 and self.source[full_start - 1].isspace():
+            full_start -= 1
+        node["typeAnnotation"] = {"type": "TSTypeAnnotation", "typeAnnotation": inner,
+                                  "range": [max(full_start - 1, 0), inner["range"][1]]}
 
 
 _ENTITY = re.compile(r"&(?:#\d+|#x[\da-fA-F]+|[0-9a-zA-Z]+);")
@@ -521,3 +535,8 @@ def wrap_parameter_properties(self, node, key):
 def signature_node(self, node):
     wrap_parameter_properties(self, node, "params")
     wrap_parameter_properties(self, node, "parameters")
+
+
+@handler("TSModuleBlock")
+def module_block(self, node):
+    self.directives(node["body"])
