@@ -29,6 +29,7 @@ class LineTable:
     """Line/column of UTF-16 offsets, for loc derivation."""
 
     def __init__(self, source: str):
+        self.source = source
         starts = [0]
         units = 0
         previous = 0
@@ -91,6 +92,14 @@ class Diffs:
                                "orion": _short(orion), "oracle": _short(oracle)})
 
 
+def _snip(table, span):
+    if not span:
+        return span
+    text = table.source[span[0]:span[1]]
+    text = text if len(text) <= 50 else text[:24] + " ... " + text[-24:]
+    return f"{span}{text!r}"
+
+
 def _short(value):
     text = repr(value)
     return text if len(text) <= 160 else text[:157] + "..."
@@ -120,7 +129,7 @@ def compare_tree(orion, oracle, diffs: Diffs, table: LineTable, *, root_extra=RO
                 continue
             if "range" in r or "range" in o:
                 if o.get("range") != r.get("range"):
-                    diffs.add("range", rtype, "range", chain, o.get("range"), r.get("range"))
+                    diffs.add("range", rtype, "range", chain, _snip(table, o.get("range")), _snip(table, r.get("range")))
                 loc = o.get("loc")
                 orange = o.get("range")
                 if orange is not None:

@@ -55,8 +55,8 @@ def unshare(root):
                     stack.append((node, index, child))
 
 
-def finish_tree(root, source, shape, fixers, tokens, comments):
-    """Rewrite `root` in place (and return it).  `fixers` maps node type to a callable(node) -> node."""
+def finish_tree(root, source, shaper, tokens, comments):
+    """Rewrite `root` in place (and return it).  `shaper.fix(node)` returns the node's reference form."""
     positions = Positions(source)
     u16 = positions.u16
     loc = positions.loc
@@ -70,14 +70,11 @@ def finish_tree(root, source, shape, fixers, tokens, comments):
                     if child.__class__ in (dict, list):
                         stack.append((node, child_key, child))
                 continue
-            if shape == "estree":
-                fixer = fixers.get(node.get("type"))
-                if fixer is not None:
-                    replacement = fixer(node)
-                    if replacement is not node:
-                        node = replacement
-                        if container is not None:
-                            container[key] = node
+            replacement = shaper.fix(node)
+            if replacement is not node:
+                node = replacement
+                if container is not None:
+                    container[key] = node
             span = node.get("range")
             if span is not None:
                 start, end = u16(span[0]), u16(span[1])
@@ -109,6 +106,8 @@ def strip_ranges(root):
         node = stack.pop()
         if node.__class__ is dict:
             node.pop("range", None)
+            for key in [k for k in node if k.__class__ is str and k.startswith("$")]:
+                del node[key]
             stack.extend(v for v in node.values() if v.__class__ in (dict, list))
         else:
             stack.extend(v for v in node if v.__class__ in (dict, list))

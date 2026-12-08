@@ -22,6 +22,7 @@ from .functions import FunctionAndObjectRules
 from .strict import STRICT_IDENTIFIERS, StrictRules
 from .identifiers import identifier_char, scan_identifier
 from .strings import read_string
+from .estree_shape import Shaper
 
 
 _LINE_BREAK = re.compile(r"\r\n|[\n\r\u2028\u2029]")
@@ -620,12 +621,12 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
     def p_super_member(self, p):
         """member : SUPER DOT property_name
                   | SUPER LBRACKET expression RBRACKET"""
-        p[0] = {"type": "MemberExpression", "object": {"type": "Super"}, "property": p[3], "computed": len(p) == 5}
+        p[0] = {"type": "MemberExpression", "object": {"type": "Super", "range": self.span_of(p, 1, 1)}, "property": p[3], "computed": len(p) == 5}
         self.meta_locations[id(p[0])] = (1, p.lexpos(1))
 
     def p_super_call(self, p):
         "call : SUPER call_arguments"
-        p[0] = {"type": "CallExpression", "callee": {"type": "Super"}, "arguments": p[2]}
+        p[0] = {"type": "CallExpression", "callee": {"type": "Super", "range": self.span_of(p, 1, 1)}, "arguments": p[2]}
         self.meta_locations[id(p[0])] = (2, p.lexpos(1))
 
     def p_new(self, p):
@@ -872,6 +873,13 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
     def __init__(self, source, source_type="script"):
         self.reset(source, source_type)
         self.lexer = lex.lex(module=self)
+
+    @staticmethod
+    def span_of(p, first, last):
+        """[start, end) of right-hand-side symbols first..last, for nodes a production builds inline."""
+        head, tail = p.slice[first], p.slice[last]
+        start = getattr(head, "span_start", None)
+        return [head.lexpos if start is None else start, tail.span_end]
 
     def goal_token(self):
         return "MODULE_GOAL" if self.source_type == "module" else "SCRIPT_GOAL"
@@ -1214,7 +1222,7 @@ def inserted_token(previous, kind, value):
     token.type = kind
     token.value = value
     token.lineno = previous.lineno
-    token.lexpos = getattr(previous, "end_pos", previous.lexpos + len(previous.value))
+    token.lexpos = token.end_pos = getattr(previous, "end_pos", previous.lexpos + len(previous.value))
     return token
 
 
@@ -1226,7 +1234,7 @@ def comment_value(text):
     return text[2:]
 
 
-def span_action(action, size):
+def span_action(action, size, closes_statement=False):
     """Record the source span [start, end) (code points) of every production's result.
 
     A node dict gets `range` unless it already has one (pass-through and parenthesised nodes keep theirs).
@@ -1250,15 +1258,25 @@ def span_action(action, size):
             head = slice_[0]
             head.span_start, head.span_end = start, end
             value = head.value
-            if value.__class__ is dict and "type" in value and "range" not in value:
-                value["range"] = [start, end]
+            if value.__class__ is dict and "type" in value:
+                if "range" not in value:
+                    value["range"] = [start, end]
+                else:
+                    span = value["range"]
+                    if closes_statement and span[1] < end:
+                        # the terminating semicolon belongs to the statement
+                        span[1] = end
+                    if (start < span[0] and value is not slice_[1].value and getattr(slice_[1], "value", None) != "("
+                            and slice_[1].type != "cover_parens"):
+                        # modifiers and decorators written before a pass-through declaration belong to it
+                        span[0] = start
     return run
 
 
 def install_spans(parser):
     for rule in parser.productions:
         if rule.callable:
-            rule.callable = span_action(rule.callable, rule.len)
+            rule.callable = span_action(rule.callable, rule.len, bool(rule.prod) and rule.prod[-1] in ("SEMICOLON", "DO_SEMI"))
 
 
 _thread_parser = threading.local()
@@ -1332,7 +1350,7 @@ class JavaScriptPipeline(BasePipeline):
     # "estree": reference-parser shape with range/loc, tokens and comments (CLI default);
     # "legacy": the internal tree as before (the default of direct parse() calls).
     ast_shape = "legacy"
-    shape_fixers = {}
+    shaper_class = Shaper
     last_comments = ()
 
     def finish(self, tree, source, collected):
@@ -1340,9 +1358,11 @@ class JavaScriptPipeline(BasePipeline):
         from .estree import finish_tree, strip_ranges
         if self.ast_shape == "legacy":
             return strip_ranges(tree)
+        if self.ast_shape == "internal":
+            return tree
         comments = [{"type": "Block" if text.startswith("/*") else "Line", "value": comment_value(text),
                      "range": [start, start + len(text)]} for start, text in sorted(self.last_comments.items())]
-        return finish_tree(tree, source, self.ast_shape, self.shape_fixers, self.make_tokens(source, collected), comments)
+        return finish_tree(tree, source, self.shaper_class(source), self.make_tokens(source, collected), comments)
 
     def make_tokens(self, source, collected):
         return []

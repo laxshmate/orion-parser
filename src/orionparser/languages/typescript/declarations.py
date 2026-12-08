@@ -897,10 +897,10 @@ class DeclarationRules:
                         | GLOBAL SEMICOLON"""
         if p.slice[1].type == "GLOBAL":
             ident = {"type": "Identifier", "name": "global"}
-            body = {"type": "TSModuleBlock", "body": p[3]} if len(p) == 5 else None
+            body = {"type": "TSModuleBlock", "body": p[3], "range": self.span_of(p, 2, 4)} if len(p) == 5 else None
         else:
             ident = p[2]
-            body = None if len(p) == 4 else {"type": "TSModuleBlock", "body": p[4]}
+            body = None if len(p) == 4 else {"type": "TSModuleBlock", "body": p[4], "range": self.span_of(p, 3, 5)}
         while ident["type"] == "TSQualifiedName":
             body = {"type": "TSModuleDeclaration", "kind": p[1], "id": ident["right"], "body": body}
             ident = ident["left"]
@@ -914,7 +914,7 @@ class DeclarationRules:
         """ts_enum : TS_ENUM identifier ENUM_OPEN enum_body RBRACE
                    | CONST TS_ENUM identifier ENUM_OPEN enum_body RBRACE"""
         p[0] = {"type": "TSEnumDeclaration", "id": p[len(p)-4], "const": p.slice[1].type == "CONST",
-                "members": p[len(p)-2]}
+                "members": p[len(p)-2], "$bodyRange": self.span_of(p, len(p)-3, len(p)-1)}
         if p.slice[len(p)-2].trailing:
             p[0]["trailingComma"] = True
 
@@ -944,7 +944,7 @@ class DeclarationRules:
         """ts_interface : INTERFACE identifier ts_params heritage_clauses LBRACE type_members RBRACE
            default_declaration : DEFAULT_INTERFACE identifier ts_params heritage_clauses LBRACE type_members RBRACE"""
         p[0] = {"type": "TSInterfaceDeclaration", "id": p[2], "typeParameters": p[3], **self.heritage_fields(p[4], interface=True),
-                "body": {"type": "TSInterfaceBody", "body": p[6]}}
+                "body": {"type": "TSInterfaceBody", "body": p[6], "range": self.span_of(p, 5, 7)}}
         if self.first_pass_contexts is not None and p[2]["name"] == "await":
             self.first_pass_contexts[id(p[0])] = p.lexpos(1)
 
@@ -984,8 +984,10 @@ class DeclarationRules:
         if base["type"] == "Identifier" and id(base) not in self.grouped_patterns and all(q["type"] == "Identifier" for q in parts):
             for right in reversed(parts):
                 base = {"type": "TSQualifiedName", "left": base, "right": right}
-            return {"type": "TSTypeReference", "typeName": base, "typeArguments": arguments}
-        return {"type": "TSExpressionWithTypeArguments", "expression": expr, "typeArguments": arguments}
+            return {"type": "TSTypeReference", "typeName": base, "typeArguments": arguments, "$expression": expr,
+                    "range": [expr["range"][0], (arguments or expr)["range"][1]]}
+        return {"type": "TSExpressionWithTypeArguments", "expression": expr, "typeArguments": arguments,
+                "range": [expr["range"][0], (arguments or expr)["range"][1]]}
 
     def p_alias(self, p):
         """ts_alias : TYPE_ALIAS identifier ts_params ASSIGN ts_type SEMICOLON
@@ -1157,7 +1159,7 @@ class DeclarationRules:
            generator_body : return_annotation GEN_OPEN function_scope body RBRACE
            async_gen_body : return_annotation ASYNC_GEN_OPEN function_scope body RBRACE"""
         self.function_depth -= 1
-        p[0] = {"type": "BlockStatement", "body": p[4]}
+        p[0] = {"type": "BlockStatement", "body": p[4], "range": self.span_of(p, 2, 5)}
         self.function_ends[id(p[0])] = p.lexpos(5)
         self.return_types[id(p[0])] = p[1]
 

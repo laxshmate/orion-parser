@@ -95,7 +95,7 @@ class TypeRules:
     def p_abstract_constructor_type(self, p):
         "function_type : ABSTRACT NEW ts_params formals TYPE_ARROW return_type"
         p[0] = {"type": "TSConstructorType", "abstract": True, "typeParameters": p[3], "params": p[4],
-                "returnType": p[6]}
+                "returnType": p[6], "$arrow": p.lexpos(5)}
 
     def p_function_type(self, p):
         """function_type : signature_formals TYPE_ARROW return_type
@@ -103,7 +103,8 @@ class TypeRules:
                    | NEW ts_params formals TYPE_ARROW return_type"""
         ctor = p.slice[1].type == "NEW"
         p[0] = {"type": "TSConstructorType" if ctor else "TSFunctionType", "params": p[len(p)-3],
-                "typeParameters": p[len(p)-4] if len(p) >= 5 else None, "returnType": p[len(p)-1]}
+                "typeParameters": p[len(p)-4] if len(p) >= 5 else None, "returnType": p[len(p)-1],
+                "$arrow": p.lexpos(len(p) - 2)}
 
     def p_call_signature(self, p):
         """ts_member : formals
@@ -242,6 +243,8 @@ class TypeRules:
         else:
             p[1].append(p[2])
             p[0] = p[1]
+            if len(p) == 4 and "range" in p[2]:
+                p[2]["range"][1] = p.slice[3].span_end
             if p[2]["type"] == "TSIndexSignature":
                 self.finish_index_span(p[2], p.slice[-1])
 
@@ -469,6 +472,7 @@ class TypeRules:
         kind = "TSUnionType" if p[2] == "|" else "TSIntersectionType"
         if p[1]["type"] == kind:
             p[1]["types"].append(p[3])
+            p[1]["range"][1] = p.slice[3].span_end
             p[0] = p[1]
         else:
             p[0] = {"type": kind, "types": [p[1], p[3]]}

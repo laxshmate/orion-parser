@@ -25,7 +25,9 @@ def main():
         for start in range(0, count, 300):
             process = subprocess.run(["node", str(HERE / "estree_oracle.cjs"), mode, cases_path, str(start), str(start + 300)],
                                      capture_output=True, cwd=HERE)
-            for line in process.stdout.decode("utf-8").splitlines():
+            for line in process.stdout.decode("utf-8").split(chr(10)):
+                if not line:
+                    continue
                 row = json.loads(line)
                 if not row.get("ok") or row.get("diagnostics"):
                     continue
@@ -57,7 +59,8 @@ def main():
             top, top_count = counter.most_common(1)[0]
             if top_count / total >= 0.5 and top in ("false", "[]", "null") or (top_count == total and top.startswith('"')):
                 entry[k] = json.loads(top)
-        table[kind] = {"count": total, "always": sorted(k for k, n in keys[kind].items() if n == total), "defaults": entry}
+        table[kind] = {"count": total, "always": sorted(k for k, n in keys[kind].items() if n == total), "defaults": entry,
+                       "keys": sorted(keys[kind])}
     json.dump(table, sys.stdout, indent=1, sort_keys=True)
 
 

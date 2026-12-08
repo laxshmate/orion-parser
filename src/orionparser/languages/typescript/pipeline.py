@@ -16,6 +16,7 @@ from orionparser.languages.javascript.identifiers import IDENTIFIER_ESCAPE, scan
 from orionparser.languages.javascript.strict import STRICT_IDENTIFIERS
 
 from .declarations import DeclarationRules
+from .estree import Shaper
 from .decorators import DecoratorRules
 from . import es5_identifiers
 from .imports import ImportAttributeRules
@@ -3299,7 +3300,7 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
     def p_invalid_super(self, p):
         """primary : SUPER applied_arguments
                    | SUPER MISSING_SUPER_MEMBER"""
-        p[0] = {"type": "Super"}
+        p[0] = {"type": "Super", "range": self.span_of(p, 1, 1)}
         if p.slice[2].type == "applied_arguments":
             start = getattr(p.slice[1], "end_pos", p.lexpos(1) + len(p[1]))
             _, end = self.applied_argument_spans[id(p[2])]
@@ -3311,7 +3312,7 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
 
     def p_super_value(self, p):
         "primary : SUPER_VALUE"
-        p[0] = {"type": "Super"}
+        p[0] = {"type": "Super", "range": self.span_of(p, 1, 1)}
 
     def p_line_break_after_throw(self, p):
         "statement : BARE_THROW SEMICOLON"
@@ -3695,6 +3696,7 @@ class TsxArrowHeadProbe(TsxGrammar, ArrowHeadProbe):
 
 class TypeScriptPipeline(JavaScriptPipeline):
     grammar_class = TypeScriptGrammar
+    shaper_class = Shaper
 
     def __init__(self, filename="input.ts"):
         self.path = Path(filename)
