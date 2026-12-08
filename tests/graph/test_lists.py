@@ -257,7 +257,7 @@ def test_cli_include_system_flag(project, tmp_path):
 def test_cli_errors(tmp_path):
     missing = orion("list", tmp_path / "nope.c", "--kind", "functions")
     assert missing.returncode == 1 and b"not found" in missing.stderr
-    other = tmp_path / "x.py"
+    other = tmp_path / "x.txt"
     other.write_text("x = 1\n", encoding="utf-8")
     assert orion("list", other, "--kind", "functions").returncode == 1
     assert orion("list", other, "--kind", "bogus").returncode != 0

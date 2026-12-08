@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from . import model as M
 
-PY_GRAPH_SCHEMA_VERSION = 16
+PY_GRAPH_SCHEMA_VERSION = 17
 
 # -- node kinds (§3) ------------------------------------------------------------------------
 WITH = "With"

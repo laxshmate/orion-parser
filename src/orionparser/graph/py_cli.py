@@ -115,6 +115,34 @@ def cmd_graph_python(args):
         raise SystemExit(1)
 
 
+def cmd_list_python(args):
+    """``orion-parser list`` for Python: the functions / classes / globals / imports / calls of a file or project."""
+    from .lists import ListError
+    from .py_lists import build_py_rows, render_py_rows
+
+    for flag in ("include_dirs", "defines", "undefines", "isystem", "iquote", "idirafter", "include", "imacros",
+                 "std"):
+        if getattr(args, flag, None):
+            _fail(f"--{flag.replace('_', '-')} は C 専用(Python では使えない)")
+    path = Path(args.path)
+    g, failed = _python_graph(path, args, not getattr(args, "no_cache", False), getattr(args, "cache_dir", None))
+    try:
+        rows = build_py_rows(g, args.kind)
+        text = render_py_rows(rows, args.format)
+    except ListError as error:
+        _fail(str(error))
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8", newline="")
+        print(f"Output written to {out} ({len(rows)} rows)")
+    else:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.write(text)
+    if failed:
+        raise SystemExit(1)
+
+
 # =============================================================================================
 # analyze --engine graph
 # =============================================================================================

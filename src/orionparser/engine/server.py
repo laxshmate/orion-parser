@@ -59,7 +59,8 @@ PARAMS = {
                     "labels": (str, "string(source / expanded)", False)},
     "workspace/analyze": {"files": (list, "string[]", False)},
     "workspace/invalidate": {"file": (str, "string", False)},
-    "workspace/list": {"kind": (str, "string(functions/globals/macros/typedefs/structs/enums/includes/calls/all)", True),
+    "workspace/list": {"kind": (str, "string(C: functions/globals/macros/typedefs/structs/enums/includes/calls, "
+                                      "Python: functions/classes/globals/imports/calls; all)", True),
                        "files": (list, "string[](既定: workspace/analyze 済みのファイル)", False),
                        "includeSystem": (bool, "boolean", False)},
     "symbol/details": {},
@@ -483,6 +484,9 @@ class Server:
         if not names:
             raise RpcError(INVALID_PARAMS, "一覧にするファイルが無い: files を渡すか、先に workspace/analyze を呼ぶ",
                            {"kind": "no-files"})
+        python = [n.lower().endswith((".py", ".pyi")) for n in names]
+        if any(python):
+            return self._list_python(kind, names, all(python))
         graphs = [self.graph_of(name) for name in names]
         graph = graphs[0] if len(graphs) == 1 else merge_graphs(graphs)
         try:
@@ -490,6 +494,25 @@ class Server:
         except ListError as error:
             raise RpcError(INVALID_PARAMS, str(error), {"kind": "unknown-kind"}) from error
         return {"kind": kind, "files": names, "columns": columns_of(rows), "rows": rows}
+
+    def _list_python(self, kind: str, names: list[str], only_python: bool) -> dict[str, Any]:
+        """``workspace/list`` of Python files: one project of them (graph/py_lists.py; ``file`` in the rows is
+        relative to the folder the files share, as ``orion-parser list`` prints it)."""
+        from orionparser.graph.lists import ListError, columns_of
+        from orionparser.graph.py_lists import PY_EXTRA, build_py_rows
+        from orionparser.graph.py_project import build_py_project
+
+        if not only_python:
+            raise RpcError(INVALID_PARAMS, "C と Python のファイルは同時に一覧にできない", {"kind": "mixed-languages"})
+        paths = [self.root / n if not Path(n).is_absolute() else Path(n) for n in names]
+        try:
+            graph = build_py_project(paths, use_cache=self.use_cache, cache_dir=self.cache_dir)
+            rows = build_py_rows(graph, kind)
+        except ListError as error:
+            raise RpcError(INVALID_PARAMS, str(error), {"kind": "unknown-kind"}) from error
+        except (ValueError, OSError) as error:
+            raise analysis_error(names[0], error) from error
+        return {"kind": kind, "files": names, "columns": columns_of(rows, PY_EXTRA), "rows": rows}
 
     # ---------------------------------------------------------------- symbols
     def _symbol(self, g, node: str, rel: str) -> dict[str, Any] | None:

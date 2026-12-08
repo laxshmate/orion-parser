@@ -848,3 +848,57 @@ dfg の例外の辺を束縛の後に、`except*` の再送出しない出口、
   (stdlib 5 件: `bad_coding.py` / `bad_coding2.py` / `badsyntax_3131.py` / `badsyntax_pep3120.py` は読み込みか字句で、
   `test_future_stmt/badsyntax_future.py` は `compile` で拒否。最後の 1 件は `ast.parse` が受理するので ast + symtable を
   正解役にする `check_py_graph.py` では比較の対象になり、除外が 4 件になる)。
+
+## 18. 一覧 `list`(2026-12-08)
+
+`orion-parser list <path> --kind K --format F` を Python でも使えるようにした(C は c-property-graph-spec.md §12.16)。
+言語は `graph` と同じ決め方(`.py` / `.pyi`、`.py` だけのフォルダ、`--lang python`)。実装は `graph/py_lists.py`、
+CLI は `graph/py_cli.py` の `cmd_list_python`、エンジンの `workspace/list` は `files` が `.py` のとき
+`build_py_project` で 1 つのプロジェクトにして同じ行を返す(`file` はそれらの共通のフォルダからの相対。C と
+Python の混在は `mixed-languages` のエラー)。
+
+### 18.1 種類と列
+
+共通の列は C と同じ名前: `name kind file line col type storage definition refs callers callees`。`storage` は使わない。
+`type` は関数では戻り値の注釈、変数では注釈。種類ごとの列は共通の列のあとに、使われているものだけ出る。
+
+| kind | 1 行が表すもの | 種類ごとの列 |
+|---|---|---|
+| `functions` | `def` / `async def`(メソッド・入れ子も。lambda は入れない)。`kind` は `function` / `method` | `qualname scope class params returns decorators async generator` |
+| `classes` | `class`。`kind` は `class` | `qualname scope bases metaclass keywords decorators methods class_vars` |
+| `globals` | モジュールの文が代入する名前。`kind` は `global` | `assigned_lines` |
+| `imports` | import した名前 1 つにつき 1 行。`kind` は `import` | `scope statement module imported alias level origin resolved_file type_checking` |
+| `calls` | 呼び出し 1 つ。`kind` は `call` | `caller callee callee_file resolved certainty direct targets via` |
+
+- `params` は `{name, kind, default, annotation}` の並び。`kind` は `positional-only` / `positional-or-keyword` /
+  `keyword-only` / `var-positional` / `var-keyword`。既定値と注釈はソースの書かれ方のまま(表形式では `a, b=2, c: int = 3, *args, **kw`)。
+- `class` はメソッドの所属クラスの修飾名、`scope` は def / class の外側(関数の中なら関数の修飾名、トップは `<module>`)。
+- `metaclass` は `metaclass=` の値、`keywords` はそれ以外のキーワード(`**kw` を含む)。`methods` はクラス本体の
+  `def` の数(`if` / `try` の中も)。`class_vars` はクラス本体が代入する名前(def / class / import を除く)。
+- `globals` は、モジュール本体の代入・拡張代入・注釈・`for` / `with` / `except as` / `match` の束縛・`:=`(内包表記の中も)・
+  `type` 文。関数の `global x` による代入、内包表記の反復変数、def / class / import は入れない。`line` `col` は最初の代入の位置、
+  `assigned_lines` は全部の行。
+- `imports` の `module` は `from` では点つき(`.a`、`os.path`)、`imported` は `from` の名前、`name` は束縛される名前(`import a.b` は
+  `a`)。`origin` は `project`(解決できた。`resolved_file` はそのファイル)/ `relative`(相対でプロジェクト内に無い)/
+  `stdlib` / `external`。
+- `calls` は C の呼び出しの一覧と同じく call 層のまま: `certainty` は辺の最良の確からしさ(`direct` / `candidate` /
+  `unresolved`、辺が無ければ空)、`direct` はそれが `direct` か、`targets` は呼び先の修飾名、`callee_file` は確定した呼び先のファイル。
+- `refs` は読みの回数: 名前を束縛する Var に届く Use(`read` / `call` / `readwrite`。関数の中の `global` / `closure` の辺を通る
+  ものも)に、`obj.m()` や別ファイルでの `f()` のように名前の Use では届かない call 層の入り辺を足したもの。
+  `callers` / `callees` は、直接(`direct`)の呼び出しで結ばれた別々のスコープ(def、lambda、class 本体、`<module>`)の数。
+
+### 18.2 グラフに足したもの(`PY_GRAPH_SCHEMA_VERSION` 17)
+
+- `Var.default`: 引数の既定値のソース。
+- `Var.assigned_at`: モジュール本体・クラス本体の書き込み(と注釈だけの宣言)の位置 `[行, 桁, access, 注釈]` の並び
+  (`globals` とクラス変数の元)。関数の `global x` による書き込みと内包表記の反復変数は入れない。
+
+既存の属性・辺は変えていない。キャッシュはスキーマ番号が変わるので作り直される。
+
+### 18.3 確認(`tools/conformance/check_py_lists.py`)
+
+正解役は CPython の `ast`(def / class / import / 代入 / 呼び出しの一覧、位置、引数、デコレータ、基底。位置は文字数の桁に直す)
+と `symtable`(関数の表の名前・行・引数がすべての `functions` の行と一致し、関数の名前が親の表で束縛されていること、
+`globals` が全部モジュールの表の代入された名前で、代入されたモジュールの名前は import / def / class と内包表記の変数以外すべて
+`globals` に入っていること、クラス変数がクラスの表の名前であること)。コーパスは `check_py_graph.py` と同じ
+(repo / fixtures / parser_sample / stdlib)。4 つの出力形式も全種類で行数を読み戻して確かめる。差があれば終了コード 1。
