@@ -75,7 +75,7 @@ function mergeTemplates(tokens, src) {
       const start = t.start;
       let end = t.end;
       i++;
-      if (tokens[i] && label(tokens[i]) === 'template') { end = tokens[i].end; i++; }
+      if (tokens[i] && (label(tokens[i]) === 'template' || label(tokens[i]) === 'invalidTemplate')) { end = tokens[i].end; i++; }
       if (tokens[i] && label(tokens[i]) === '${') stack.push('tpl');
       end = tokens[i].end;
       out.push({type: {label: 'template-piece'}, start, end});

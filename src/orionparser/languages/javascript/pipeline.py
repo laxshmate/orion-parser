@@ -1235,6 +1235,8 @@ def comment_value(text):
         return text[2:-2]
     if text.startswith("<!--"):
         return text[4:]
+    if text.startswith("-->"):
+        return text[3:]
     return text[2:]
 
 
