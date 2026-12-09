@@ -60,15 +60,21 @@ def main(argv=None):
     options = dict(include_dirs=corpus["include_dirs"], defines=OVERRIDE + corpus["defines"],
                    undefines=[d.split("=")[0] for d in OVERRIDE], root=corpus["root"])
     failures = 0
+    failed_files = 0
     rows = []
     with tempfile.TemporaryDirectory() as work:
         cache = Path(work) / "cache"
         for file in corpus["files"]:
             started = time.perf_counter()
-            built = load_or_build(file, cache_dir=cache, **options)
-            read = load_or_build(file, cache_dir=cache, **options)
-            fresh = load_or_build(file, use_cache=False, **options)
-            problems = compare(read, fresh) + compare(built, fresh)
+            try:
+                built = load_or_build(file, cache_dir=cache, **options)
+                read = load_or_build(file, cache_dir=cache, **options)
+                fresh = load_or_build(file, use_cache=False, **options)
+                problems = compare(read, fresh) + compare(built, fresh)
+            except Exception as error:      # Orion's side broke on this file: report it, go on with the others
+                print(f"FAILED {file}: {type(error).__name__}: {error}"[:400].replace("\n", " "), flush=True)
+                failed_files += 1
+                continue
             if not read.graph["cache"]["hit"]:
                 problems.append("second load was not a hit")
             rows.append((Path(file).name, read.number_of_nodes(), read.number_of_edges(),
@@ -78,25 +84,32 @@ def main(argv=None):
         scratch = Path(work) / "scratch"
         scratch.mkdir()
         (scratch / "h.h").write_text("int helper(int);\n", encoding="utf-8")
-        (scratch / "m.c").write_text('#include "h.h"\nint m(void) { return helper(1); }\n', encoding="utf-8")
-        first = load_or_build(scratch / "m.c", root=scratch, cache_dir=cache)
-        stat = (scratch / "h.h").stat()
-        os.utime(scratch / "h.h", ns=(stat.st_atime_ns, stat.st_mtime_ns + 7_000_000_000))
-        touched = load_or_build(scratch / "m.c", root=scratch, cache_dir=cache)
-        (scratch / "h.h").write_text("int helpex(int);\n", encoding="utf-8")
-        os.utime(scratch / "h.h", ns=(stat.st_atime_ns, stat.st_mtime_ns))
-        edited = load_or_build(scratch / "m.c", root=scratch, cache_dir=cache)
+        try:
+            (scratch / "m.c").write_text('#include "h.h"\nint m(void) { return helper(1); }\n', encoding="utf-8")
+            first = load_or_build(scratch / "m.c", root=scratch, cache_dir=cache)
+            stat = (scratch / "h.h").stat()
+            os.utime(scratch / "h.h", ns=(stat.st_atime_ns, stat.st_mtime_ns + 7_000_000_000))
+            touched = load_or_build(scratch / "m.c", root=scratch, cache_dir=cache)
+            (scratch / "h.h").write_text("int helpex(int);\n", encoding="utf-8")
+            os.utime(scratch / "h.h", ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            edited = load_or_build(scratch / "m.c", root=scratch, cache_dir=cache)
+        except Exception as error:      # Orion's side broke on the scratch unit
+            print(f"FAILED header scratch unit: {type(error).__name__}: {error}"[:400].replace("\n", " "), flush=True)
+            failed_files += 1
+            first = touched = edited = None
+
     print(f"{'file':<16} {'nodes':>7} {'edges':>7} {'load s':>7}  result")
     for name, nodes, edges, seconds, problems in rows:
         print(f"{name:<16} {nodes:>7} {edges:>7} {seconds:>7}  {'same' if not problems else '; '.join(problems)}")
-    header_checks = [("first build is a miss", first.graph["cache"]["hit"] is False),
-                     ("touched header (same content, new mtime) still hits", touched.graph["cache"]["hit"] is True),
-                     ("edited header (same size, old mtime) misses", edited.graph["cache"]["hit"] is False)]
+    header_checks = [] if first is None else [
+        ("first build is a miss", first.graph["cache"]["hit"] is False),
+        ("touched header (same content, new mtime) still hits", touched.graph["cache"]["hit"] is True),
+        ("edited header (same size, old mtime) misses", edited.graph["cache"]["hit"] is False)]
     for label, ok in header_checks:
         print(f"{label:<55} {'ok' if ok else 'FAILED'}")
         failures += not ok
-    print(f"files: {len(rows)}  differences: {failures}")
-    return 1 if failures else 0
+    print(f"files: {len(rows)}  differences: {failures}" + (f"  failed files: {failed_files}" if failed_files else ""))
+    return 1 if failures or failed_files else 0
 
 
 if __name__ == "__main__":

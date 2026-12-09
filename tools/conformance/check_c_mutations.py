@@ -11,10 +11,13 @@ Exit code 1 if the unmutated run fails a check or any mutation goes undetected b
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -472,11 +475,71 @@ def run(check, mutation):
     return done.returncode, round(time.time() - started), tail[0][:90], applied, failed
 
 
+_FINGERPRINT = None
+
+
+def code_fingerprint():
+    """HEAD + the diff of the code under test (src, tools/conformance) + the untracked files there."""
+    global _FINGERPRINT
+    if _FINGERPRINT is None:
+        def git(*cmd):
+            return subprocess.run(["git", *cmd], cwd=REPO, stdout=subprocess.PIPE, check=True).stdout
+        h = hashlib.sha256()
+        h.update(git("rev-parse", "HEAD"))
+        h.update(hashlib.sha256(git("diff", "HEAD", "--", "src", "tools/conformance")).digest())
+        untracked = sorted(git("ls-files", "-z", "--others", "--exclude-standard", "--", "src",
+                                "tools/conformance").decode("utf-8", "replace").split("\0"))
+        for name in filter(None, untracked):
+            h.update(name.encode("utf-8") + b"\0")
+            try:
+                h.update(hashlib.sha256((REPO / name).read_bytes()).digest())     # an edit of a new file counts too
+            except OSError:
+                pass
+        _FINGERPRINT = h.hexdigest()
+    return _FINGERPRINT
+
+
+def state_key(check, mutation):
+    return {"check": check, "mutation": mutation or "unmutated", "command": CHECKS[check],
+            "code": code_fingerprint()}
+
+
+def state_file(state, key):
+    digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()
+    return Path(state) / f"{key['check']}__{key['mutation']}__{digest[:16]}.json"
+
+
+def run_saved(check, mutation, state):
+    """run(), or the result saved under the same key in ``state``.  Returns (result, was_saved)."""
+    if not state:
+        return run(check, mutation), False
+    key = state_key(check, mutation)
+    path = state_file(state, key)
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if saved.get("key") == key:
+            return tuple(saved["result"]), True
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    result = run(check, mutation)
+    Path(state).mkdir(parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(dir=state, suffix=".tmp")
+    with os.fdopen(handle, "w", encoding="utf-8") as f:
+        json.dump({"key": key, "result": list(result)}, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, path)
+    return result, False
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mutation", action="append", choices=sorted(MUTATIONS))
     parser.add_argument("--check", action="append", choices=list(CHECKS))
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--state", metavar="DIR",
+                        help="save each finished run here and reuse it on a later run (same check, mutation, "
+                             "command line and code); lets an interrupted run continue")
     args = parser.parse_args(argv)
     if args.list:
         for name, text in MUTATIONS.items():
@@ -487,19 +550,24 @@ def main(argv=None):
     failures = 0
     print("unmutated run:")
     for check in checks:
-        code, seconds, tail, _, _ = run(check, None)
-        print(f"  {check:9} rc={code} {seconds:>4}s  {tail}", flush=True)
+        (code, seconds, tail, _, _), saved = run_saved(check, None, args.state)
+        print(f"  {check:9} rc={code} {seconds:>4}s  {tail}" + (" (saved)" if saved else ""), flush=True)
         failures += code != 0
     rows = []
     for mutation in mutations:
-        results = {check: run(check, mutation) for check in checks}
+        results, saved_count = {}, 0
+        for check in checks:
+            results[check], saved = run_saved(check, mutation, args.state)
+            saved_count += saved
         # DETECT only when the patch ran in that check (applied > 0) and the check failed; a hook that could
         # not apply the mutation (unknown name, an error while patching) is an execution error, never DETECT
         errors = [c for c, r in results.items() if r[4]]
         detected = [c for c, r in results.items() if r[0] != 0 and not r[4] and (r[3] or 0) > 0]
         rows.append((mutation, results, detected, errors))
         state = "ERROR (" + ", ".join(errors) + ")" if errors else (", ".join(detected) or "NOTHING")
-        print(f"{mutation}: detected by {state}", flush=True)
+        note = " (saved)" if checks and saved_count == len(checks) else (
+            f" ({saved_count} of {len(checks)} runs saved)" if saved_count else "")
+        print(f"{mutation}: detected by {state}{note}", flush=True)
         failures += not detected or bool(errors)
     print()
     width = max(len(m) for m in mutations)

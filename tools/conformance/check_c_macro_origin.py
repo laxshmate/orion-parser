@@ -250,9 +250,13 @@ def all_nodes_one(job):
         row["failed"] = "libclang と JSON の関数の並びが違う"
         return row
     sysroot = result["sysroot"]
-    unit = analyze_c_unit(file, include_dirs=corpus["include_dirs"], defines=defines,
-                          undefines=[d.split("=")[0] for d in OVERRIDE], root=corpus["root"])
-    g = build_c_graph(unit, root=corpus["root"])
+    try:
+        unit = analyze_c_unit(file, include_dirs=corpus["include_dirs"], defines=defines,
+                              undefines=[d.split("=")[0] for d in OVERRIDE], root=corpus["root"])
+        g = build_c_graph(unit, root=corpus["root"])
+    except Exception as error:      # Orion's side broke: the file is reported as failed, not a traceback
+        row["failed"] = f"{type(error).__name__}: {error}"[:300].replace("\n", " ")
+        return row
     paths = {d["file"]: d.get("path") for _, d in g.nodes(data=True) if d["kind"] == "File"}
     origin = corpus["origin_markers"].get(file, file) if "origin_markers" in corpus else file
     files = [n for n, d in g.nodes(data=True) if d["kind"] == "File" and check._origin_matches(d, origin)]
@@ -283,7 +287,11 @@ def all_nodes_one(job):
             found, query_unknown = generic_query
             lc_unknown |= query_unknown
             lc_list = lc_list + nm.generic_nodes_in(found, selections)
-        mine, orion_unknown = nm.orion_nodes(g, func, orion_place, table)
+        try:
+            mine, orion_unknown = nm.orion_nodes(g, func, orion_place, table)
+        except Exception as error:
+            row["failed"] = f"{type(error).__name__}: {error}"[:300].replace("\n", " ")
+            return row
         row["unknown"] |= unknown | lc_unknown | orion_unknown
         theirs = [(k, label, _key(p, sysroot)) for k, label, p in json_list]
         shown = Counter((k, key) for k, _, key in theirs)
