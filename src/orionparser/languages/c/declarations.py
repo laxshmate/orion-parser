@@ -550,8 +550,8 @@ class DeclarationRules:
         """A function declarator's parameter list as Clang's GetFullTypeForDeclarator takes it: a parameter of
         type void must be the only one ("'void' must be the first and only parameter if specified", at where its
         name is or would be), unnamed ("argument may not have 'void' type", at the name) and unqualified ("'void' as
-        parameter must not have type qualifiers", at the `(`).  (`()`, -Wstrict-prototypes, is not followed:
-        spec §12.1.3.)"""
+        parameter must not have type qualifiers", at the `(`).  (`()`, -Wstrict-prototypes: the graph analysis's
+        strict mode rejects it, ``require_prototype``; spec §12.1.3.)"""
         if not parameters or parameters[0].get("type") == "Identifier":
             return
         variadic = parameters[-1].get("type") == "Ellipsis"
@@ -657,6 +657,8 @@ class DeclarationRules:
             p[0] = p[2]
         else:
             p[0] = {"type": "FunctionDeclarator", "declarator": p[1], "parameters": p[3]}
+            if not p[3] and p.slice[3].type != "identifiers":
+                self.require_prototype(p.lexpos(2))
             self.check_function_parameters(p[3], p.lexpos(2), p.stack)
             self.prototype_openings[id(p[0])] = p.slice[2]
             if p.slice[3].type == "identifiers":
@@ -688,6 +690,8 @@ class DeclarationRules:
             p[0]["declarator"] = p[1] if len(p) == 3 else None
         else:
             p[0] = {"type": "FunctionDeclarator", "declarator": p[1] if len(p) == 5 else None, "parameters": p[len(p)-2]}
+            if not p[len(p)-2]:
+                self.require_prototype(p.lexpos(len(p)-3))
             self.check_function_parameters(p[len(p)-2], p.lexpos(len(p)-3), p.stack)
             if len(p) == 4:          # where a name would stand (Clang): the token after the `(`
                 self.name_slots[id(p[0])] = _SPACE.match(self.source, p.lexpos(1) + 1).end()

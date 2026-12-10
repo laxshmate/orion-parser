@@ -739,11 +739,18 @@ case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `
   `declared_at`、名前の無い引数の Var、`typeof` の型)。
 - 壊し方(`check_c_mutations.py`、検査 `pedantic` = `check_c_pedantic.py` を追加): `block-extern-as-global`(node_cases が検出)、
   `error-column-preprocessed`・`strict-accepts-extensions`・`extension-silences-nothing`(pedantic が検出。2 つ目は pytest も)。
-- **決めたこと**: `-Wstrict-prototypes`(`int f();` などのプロトタイプの無い関数宣言。clang 18 は `-pedantic` で
-  「deprecated in all versions of C」と報告)は **従わない**。C17 で正しい構文の非推奨の警告であり、C17 適合検証は以前から
-  `-Wno-strict-prototypes -Wno-deprecated-non-prototype` で clang と比べている(c-testsuite の K&R など)。暗黙の関数宣言
-  (`-Wimplicit-function-declaration`。clang 18 では既定でエラー)と型の検査(`sizeof(void)` の `-Wpointer-arith`、
-  修飾子を落とす代入など)は意味検査なので §12.8.1。
+- **決めたこと**(2026-12-11 に改めた。以前は従わなかった): `-Wstrict-prototypes`(`int f();` などのプロトタイプの無い
+  関数宣言子 `()`。clang 18 は `-pedantic-errors` で「a function declaration without a prototype is deprecated in all versions
+  of C」とエラーにする)に **グラフ解析の厳密モードは従う**。厳密モードは例外なく clang -std=c17 -pedantic-errors である。
+  位置はその `(`(宣言・定義・関数へのポインタ・typedef・キャストや sizeof の型名・抽象宣言子の引数 `int (int ())`、
+  マクロの中なら展開の位置)。K&R の定義(識別子の並び)は報告しない、システムヘッダと `__extension__` の中は報告しない
+  (実測、`tests/conformance/c_pedantic/sp_proto_*`)。GNU モードと寛容な段は変えない。実装は
+  `declarations.py` の宣言子の規則と `pipeline.require_prototype`、`analyze_c_unit` が `strict_prototypes=True` で
+  解析する(`gnu_extensions=False` のとき)。C17 構文の適合検証(`check_c17*.py`、`CPipeline().parse`。グラフ解析では
+  ない)は従来どおり `-Wno-strict-prototypes -Wno-deprecated-non-prototype` の clang と比べ、この規則を使わない
+  (c-testsuite の `int main()` など。比べる clang の設定が違う別の検査)。暗黙の関数宣言(`-Wimplicit-function-declaration`。
+  clang 18 では既定でエラー)と型の検査(`sizeof(void)` の `-Wpointer-arith`、修飾子を落とす代入など)は意味検査なので
+  §12.8.1 / §12.17.1。
 - 検証: `tools/conformance/check_c_pedantic.py`(`tests/conformance/c_pedantic/` の 145 本を両モードで clang の対応する設定と、
   受理と最初のエラーの (行, 文字単位の桁) で比べる。説明のつく差は `KNOWN` に理由つきで並べ、消えたらそれも失敗)。
   2026-12-10: 290 回の比較で想定外の差 0、既知 13(意味検査 3、GNU モードの前処理系が GNU cpp 11 に従うもの 4、
@@ -1723,9 +1730,13 @@ clang 18 の Sema が型の情報で拒否するものを、Orion の型の情�
 | MVE / CDE の組込み関数(`__builtin_arm_mve_*` / `__builtin_arm_cde_*`) | 型文字列が空で、clang は直接の呼び出しを「use of unknown builtin」とする(実測)。arm_mve.h / arm_cde.h の `__clang_arm_builtin_alias` の付いた overloadable な関数からだけ届き、Orion はその宣言を扱わないので、範囲の表(生成済み)は使われない |
 | AArch64 の SVE / SME の型(`__SVInt8_t` … `__SVCount_t`) | 実装: `ORION_CLANG_TARGET` が AArch64 なら clang の予約する型名(AArch64SVEACLETypes.def、`system_headers._target_types`)。実測: `-march` に SVE が無い既定のターゲットでは SVE 型の局所変数(名前)と、SVE 型の引数・戻り値の関数定義(関数の終わりに関数名で)が「SVE vector type … cannot be used in a target without sve」、`sizeof` は「sizeless type」(`check_sve_local` / `check_sve_function` / `check_sizeof_complete`) |
 | SME の ZA 状態・ストリーミングモード(`-Wundefined-arm-za`、`checkArmStreamingBuiltin`) | **警告だけ、すること無し**(実測: `__builtin_sme_svzero_mask_za(255)` は `-pedantic-errors` でも警告で受理) |
-| `__builtin_cpu_supports` / `__builtin_cpu_is` の文字列、`__builtin_arm_rsr` / `wsr` の特殊レジスタ名、排他的ロード・ストアと MTE の引数の型、NEON のポインタ引数の要素型 | 未実装(文字列の文法・ターゲットの機能表・型の対応が要る。範囲の検査ではない) |
+| `__builtin_cpu_supports` / `__builtin_cpu_is`(x86-64 だけ。ARM / AArch64 の clang 18 は「use of unknown builtin」) | 実装(`c_decls.check_special_builtin`、呼び出しの先頭)。文字列リテラルでなければ「expression is not a string literal」、一覧は llvm の X86TargetParser.def の X86_FEATURE_COMPAT と X86_MICROARCH_LEVEL(44)/ X86_VENDOR・CPU_TYPE(_ALIAS)・CPU_SUBTYPE(_ALIAS)(64)に無ければ「invalid cpu feature string for builtin」/「invalid cpu name for builtin」。3 モードともエラー |
+| ARM / AArch64 の `__builtin_arm_rsr` / `rsrp` / `wsr` / `wsrp` / `rsr64` / `wsr64`(AArch64 は `rsr128` / `wsr128` も) | 実装(`check_special_register`、clang の SemaBuiltinARMSpecialReg): 文字列リテラル、`:` で区切った欄の数(ARM の 64 ビット版は 3、他は 5、名前だけも可)、ARM の `cp`/`p` と `c` の接頭辞、各欄の範囲、AArch64 の PSTATE への書き込み(`spsel` … `tco` は [0,15]、`allint` `pm` は [0,1])。「invalid special register for builtin」は呼び出しの先頭 |
+| 排他的ロード・ストア(`__builtin_arm_ldrex` / `ldaex` / `strex` / `stlex`)と AArch64 の MTE(`__builtin_arm_irg` / `addg` / `gmi` / `ldg` / `stg` / `subp`) | 実装(`check_exclusive` / `check_memory_tagging`、clang の CheckARMBuiltinExclusiveCall / SemaBuiltinARMMemoryTaggingCall): 引数の数、アドレスがポインタか、指す型(整数・浮動小数点・ポインタ、ARM は 64 ビット・AArch64 は 128 ビットまで)、`const` / `volatile` 以外の修飾子を落とす(ExtWarn: 厳密モードだけ)、`strex` の値の変換、MTE の引数の型、`addg` の [0,15]、`subp` の互換な型。位置は呼び出しの先頭(値の変換は引数) |
+| NEON のポインタ引数の要素型(`PtrArgNum`) | 実装(`neon_pointer`、型コードの要素型へのポインタへの代入として: clang の getNeonEltType。AArch64 は多項式が unsigned、64 ビットは long)。実測: 違う要素型は「incompatible pointer types」(ExtWarn: GNU は警告で受理、厳密はエラー)、整数は int-conversion(エラー)。位置は引数 |
+| 組込み関数の引数の型(プロトタイプの引数への変換) | 実装(`builtin_signature_types`: 型文字列の各引数の型へ、普通の関数呼び出しと同じ変換の検査。ベクトル・half・va_list などの型は検査しない) |
 | 不完全な構造体の値(`*p;`、`(void)*p`、`?:` の腕、引数・代入・初期化・演算子のオペランド) | 実装(`c_types.check_value_complete`: clang の DefaultLvalueConversion「incomplete type … where a complete type is required」、式の位置)。実測: 3 モードともエラー、`&*p` は受理。不完全な型へのポインタの演算(`p + 1`、`p - q`、`p++`: 「arithmetic on a pointer to an incomplete type」、演算子)、添字(「subscript of pointer to incomplete type」、`[`)、可変長引数の不完全な型(「argument type … is incomplete」)も |
-| `-Wstrict-prototypes` | 従わない(§12.1.3)。`int f();` を含むケースの厳密モードは `check_c_pedantic.py` の KNOWN |
+| `-Wstrict-prototypes` | 従う(§12.1.3、2026-12-11 の決定): 厳密モードは `()` の `(` でエラー |
 
 **「expected ';'」の位置**(`languages/c/pipeline.py` の `expected_after_previous` / `after_previous_error`、
 `source_map._recorded_error_message`): clang の ExpectAndConsume は区切り記号を期待するとき **前のトークンの末尾**

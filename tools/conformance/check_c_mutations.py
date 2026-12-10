@@ -124,6 +124,7 @@ MUTATIONS = {
                                    "and designators are not checked",
     "semicolon-at-next-token": "a missing ';' is reported at the next token, not at the end of the previous one",
     "builtin-arguments-unchecked": "builtin calls are not checked (unknown names, prototypes, constant arguments)",
+    "prototypes-not-required": "the strict mode accepts function declarators without a prototype (`int f();`)",
 }
 
 
@@ -703,6 +704,11 @@ def apply(name):
             if isinstance(value, type) and hasattr(value, "expected_after_previous"):
                 value.expected_after_previous = lambda self, token: None
                 value.after_previous_error = lambda self, offset, message: self.error(offset, message)
+    elif name == "prototypes-not-required":
+        from orionparser.languages.c import pipeline
+        for value in vars(pipeline).values():
+            if isinstance(value, type) and hasattr(value, "require_prototype"):
+                value.require_prototype = lambda self, offset: None
     elif name == "builtin-arguments-unchecked":
         from orionparser.graph import c_decls
         from orionparser.languages.c import pipeline

@@ -5,7 +5,9 @@ Every one is an ``err_`` of Clang (an error in every mode) at Clang's place.  Mi
 TypeChecks (c_types.py), whose full types it reads."""
 from __future__ import annotations
 
-from .c_types import B, quals_of, unqual, _INT_RANK
+import re
+
+from .c_types import B, quals_of, unqual, with_quals, _INT_RANK
 
 
 class DeclChecks:
@@ -704,19 +706,20 @@ class DeclChecks:
         prototype = tables.GENERIC_ARITY.get(name) or family.get(name)
         at = self.start_of(e)
         arguments = e["arguments"]
+        open_at = self.op_after(e["callee"], "(")
         if prototype is not None:
             # (the builtin's prototype, from its type string: Clang checks the call like any other)
-            count, variadic = prototype
-            if len(arguments) < count:
-                end = self.end_of(e)
-                self.type_reject(end - 1 if end is not None and self.source[end - 1] == ")" else None,
-                                 f"too few arguments to function call, expected {'at least ' if variadic else ''}"
-                                 f"{count}, have {len(arguments)}")
+            count, variadic, signature = prototype
+            if not self.check_argument_count(e, arguments, count, variadic, open_at):
                 return
-            if len(arguments) > count and not variadic:
-                self.type_reject(self.argument_start(arguments[count], self.op_after(e["callee"], "(")),
-                                 f"too many arguments to function call, expected {count}, have {len(arguments)}")
-                return
+            parameters = self.builtin_signature_types(signature, target)
+            for index, argument in enumerate(arguments[:count]):
+                parameter = parameters[index + 1] if parameters is not None and index + 1 < len(parameters) else None
+                if parameter is not None and self.check_conversion(parameter, argument,
+                                                                   self.argument_start(argument, open_at), "pass"):
+                    return
+        if self.check_special_builtin(e, name, target, arguments, at, open_at):
+            return
         if not ice and not checks:
             return
 
@@ -747,6 +750,16 @@ class DeclChecks:
                 if len(known) != len(set(known)):
                     self.type_reject(at, "tile arguments must refer to different tiles")
                     return
+                continue
+            if kind == "neon_pointer":
+                if check[1] < len(arguments) and type_code is not None:
+                    element = self.neon_element(type_code, target)
+                    if element is not None:
+                        pointer = ("p", with_quals(element, {"const"} if check[2] else ()), frozenset())
+                        argument = arguments[check[1]]
+                        if self.check_conversion(pointer, argument, self.argument_start(argument, open_at),
+                                                 "assign"):
+                            return
                 continue
             if kind == "neon_type":
                 if not arguments:
@@ -851,3 +864,330 @@ class DeclChecks:
             if name is not None:
                 self.type_reject(offset, f"SVE vector type '{name}' cannot be used in a target without sve")
                 return
+
+    # -- the builtins Clang checks by hand (SemaChecking.cpp) ---------------------------------------------------
+    def check_argument_count(self, e, arguments, count, variadic, open_at):
+        """Clang's checkArgCount / the prototype: too few at the `)`, too many at the first extra argument.
+        False if an error was reported."""
+        if len(arguments) < count:
+            end = self.end_of(e)
+            self.type_reject(end - 1 if end is not None and self.source[end - 1] == ")" else None,
+                             f"too few arguments to function call, expected {'at least ' if variadic else ''}"
+                             f"{count}, have {len(arguments)}")
+            return False
+        if len(arguments) > count and not variadic:
+            self.type_reject(self.argument_start(arguments[count], open_at),
+                             f"too many arguments to function call, expected {count}, have {len(arguments)}")
+            return False
+        return True
+
+    def builtin_signature_types(self, signature, target):
+        """The full types of a builtin type string (Builtins.def's grammar): [returned, parameters …]; None for a
+        type Orion does not model (vectors, half, va_list, FILE …)."""
+        lp64 = target in ("x86", "aarch64")
+        out, i, n = [], 0, len(signature)
+        try:
+            while i < n and signature[i] != ".":
+                prefixes = ""
+                while i < n and signature[i] in "LZWNOSUI" and not (signature[i] == "S" and signature[i + 1:i + 2] == "J"):
+                    prefixes += signature[i]
+                    i += 1
+                c = signature[i]
+                t = None
+                if c in "VqE":
+                    i += 1
+                    while signature[i].isdigit():
+                        i += 1
+                    while signature[i] in "LZWNOSUI":
+                        i += 1
+                    i += 1
+                elif c == "X":
+                    i += 1
+                    while signature[i] in "LZWNOSUI":
+                        i += 1
+                    base = signature[i]
+                    t = B("_Complex " + ("float" if base == "f" else "double")) if base in "fd" and "L" not in prefixes \
+                        else None
+                    i += 1
+                elif c == "Q":
+                    i += 2
+                elif c == "S" and signature[i + 1:i + 2] == "J":
+                    i += 2
+                else:
+                    t = self.builtin_base_type(c, prefixes, target, lp64)
+                    i += 1
+                while i < n and signature[i] in "*&CDR0123456789":
+                    m = signature[i]
+                    if m == "*":
+                        t = ("p", t, frozenset()) if t is not None else None
+                    elif m == "&":
+                        t = None
+                    elif m in "CDR" and t is not None:
+                        t = with_quals(t, {{"C": "const", "D": "volatile", "R": "restrict"}[m]})
+                    i += 1
+                out.append(t)
+        except IndexError:
+            return None
+        return out
+
+    @staticmethod
+    def builtin_base_type(c, prefixes, target, lp64):
+        unsigned = "U" in prefixes
+        longs = prefixes.count("L")
+        if c == "v":
+            return B("void")
+        if c == "b":
+            return B("_Bool")
+        if c == "c":
+            return B("unsigned char" if unsigned else "signed char" if "S" in prefixes else "char")
+        if c == "s":
+            return B("unsigned short" if unsigned else "short")
+        if c == "i":
+            if "Z" in prefixes:
+                name = "int"
+            elif "W" in prefixes:
+                name = "long" if lp64 else "long long"
+            elif "N" in prefixes:
+                name = "int" if lp64 else "long"
+            elif "O" in prefixes:
+                name = "long long"
+            else:
+                name = {0: "int", 1: "long", 2: "long long", 3: "__int128"}[longs]
+            return B(("unsigned " + name) if unsigned else name)
+        if c == "f":
+            return B("float")
+        if c == "d":
+            return B("long double") if longs == 1 else None if longs else B("double")
+        if c == "z":
+            return B("unsigned long" if lp64 else "unsigned int")
+        if c == "Y":
+            return B("long" if lp64 else "int")
+        if c == "w":
+            return B("int" if target == "x86" else "unsigned int")
+        if c == "p":
+            return B("int")
+        return None
+
+    def neon_element(self, type_code, target):
+        """Clang's getNeonEltType: the element type a NEON type code stands for (the pointer argument)."""
+        element, unsigned = type_code & 0xF, bool(type_code & 0x10)
+        aarch64 = target == "aarch64"
+        int64 = "long" if aarch64 else "long long"
+        if element == 0:
+            return B("unsigned char" if unsigned else "signed char")
+        if element == 1:
+            return B("unsigned short" if unsigned else "short")
+        if element == 2:
+            return B("unsigned int" if unsigned else "int")
+        if element == 3:
+            return B(("unsigned " if unsigned else "") + int64)
+        if element == 4:
+            return B("unsigned char" if aarch64 else "signed char")
+        if element == 5:
+            return B("unsigned short" if aarch64 else "short")
+        if element == 6:
+            return B("unsigned " + int64)
+        if element == 9:
+            return B("float")
+        if element == 10:
+            return B("double")
+        return None
+
+    def string_literal_value(self, e):
+        """The characters of a string literal argument (its parts joined), or None if it is not one (Clang's
+        IgnoreParenImpCasts: parentheses are not nodes)."""
+        if not isinstance(e, dict) or e.get("type") != "StringLiteral":
+            return None
+        out = []
+        for part in e.get("parts") or ():
+            if '"' not in part:
+                return None
+            body = part[part.index('"') + 1:part.rindex('"')]
+            out.append(body.replace('\\\\', '\\'))
+        return "".join(out)
+
+    _EXCLUSIVE = ("__builtin_arm_ldrex", "__builtin_arm_ldaex", "__builtin_arm_strex", "__builtin_arm_stlex")
+    _PSTATE = {"spsel": 15, "daifclr": 15, "daifset": 15, "pan": 15, "uao": 15, "dit": 15, "ssbs": 15, "tco": 15,
+               "allint": 1, "pm": 1}
+
+    def check_special_builtin(self, e, name, target, arguments, at, open_at):
+        """The builtins Clang checks by hand: __builtin_cpu_supports / __builtin_cpu_is (x86), the ARM special
+        registers (rsr / wsr), the exclusive loads and stores, the AArch64 memory tagging builtins.  True if an
+        error was reported."""
+        from . import c_builtin_args as tables
+        if target == "x86" and name in ("__builtin_cpu_supports", "__builtin_cpu_is"):
+            if not arguments:
+                return False
+            value = self.string_literal_value(arguments[0])
+            if value is None:
+                self.type_reject(at, "expression is not a string literal")
+                return True
+            if name == "__builtin_cpu_supports" and value not in tables.X86_CPU_SUPPORTS:
+                self.type_reject(at, "invalid cpu feature string for builtin")
+                return True
+            if name == "__builtin_cpu_is" and value not in tables.X86_CPU_IS:
+                self.type_reject(at, "invalid cpu name for builtin")
+                return True
+            return False
+        if target not in ("arm", "aarch64"):
+            return False
+        if name in self._EXCLUSIVE:
+            return self.check_exclusive(name, target, arguments, at, open_at, e)
+        registers = ("__builtin_arm_rsr", "__builtin_arm_rsrp", "__builtin_arm_wsr", "__builtin_arm_wsrp",
+                     "__builtin_arm_rsr64", "__builtin_arm_wsr64") + (
+            ("__builtin_arm_rsr128", "__builtin_arm_wsr128") if target == "aarch64" else ())
+        if name in registers:
+            fields, allow_name = (3, False) if target == "arm" and name.endswith("64") else (5, True)
+            return self.check_special_register(name, target, arguments, at, fields, allow_name)
+        if target == "aarch64" and name in ("__builtin_arm_irg", "__builtin_arm_addg", "__builtin_arm_gmi",
+                                            "__builtin_arm_ldg", "__builtin_arm_stg", "__builtin_arm_subp"):
+            return self.check_memory_tagging(name, arguments, at, open_at, e)
+        return False
+
+    def check_special_register(self, name, target, arguments, at, expected, allow_name):
+        """Clang's SemaBuiltinARMSpecialReg: "cp<n>:<opc1>:c<CRn>:c<CRm>:<opc2>" (ARM) or "o0:op1:CRn:CRm:op2"
+        (AArch64), three fields for the ARM 64-bit forms, or a register name; an AArch64 PSTATE write takes an
+        immediate in its range."""
+        if not arguments:
+            return False
+        register = self.string_literal_value(arguments[0])
+        if register is None:
+            self.type_reject(at, "expression is not a string literal")
+            return True
+        fields = register.split(":")
+        if len(fields) != expected and not (allow_name and len(fields) == 1):
+            self.type_reject(at, "invalid special register for builtin")
+            return True
+        if len(fields) > 1:
+            valid = True
+            if target == "arm":
+                first = fields[0].lower()
+                valid = first.startswith("cp") or first.startswith("p")
+                if valid:
+                    fields[0] = fields[0][2:] if first.startswith("cp") else fields[0][1:]
+                valid = valid and fields[2].lower().startswith("c")
+                if valid:
+                    fields[2] = fields[2][1:]
+                if len(fields) == 5:
+                    valid = valid and fields[3].lower().startswith("c")
+                    if valid:
+                        fields[3] = fields[3][1:]
+            ranges = [1 if target == "aarch64" else 15, 7, 15, 15, 7] if len(fields) == 5 else [15, 7, 15]
+            for field, high in zip(fields, ranges):
+                if not re.fullmatch(r"-?[0-9]+", field) or not 0 <= int(field) <= high:
+                    valid = False
+            if not valid:
+                self.type_reject(at, "invalid special register for builtin")
+                return True
+            return False
+        if target == "aarch64" and len(arguments) == 2 and name not in ("__builtin_arm_rsr128",
+                                                                       "__builtin_arm_wsr128"):
+            limit = self._PSTATE.get(register.lower())
+            if limit is not None:
+                if self.ice_problem(arguments[1]) == "error":
+                    self.type_reject(at, f"argument to '{name}' must be a constant integer")
+                    return True
+                value = self.constant(arguments[1])
+                if isinstance(value, int) and not 0 <= value <= limit:
+                    self.type_reject(at, f"argument value {value} is outside the valid range [0, {limit}]")
+                    return True
+        return False
+
+    def type_bits(self, t, target):
+        if t is None:
+            return None
+        if t[0] == "p":
+            return 32 if target == "arm" else 64
+        name = self.integer_name(t) if t[0] in ("b", "e") else None
+        if t[0] == "b" and t[1] in ("float", "double", "long double"):
+            return {"float": 32, "double": 64, "long double": 64 if target == "arm" else 128}[t[1]]
+        if name is None:
+            return None
+        plain = name.replace("unsigned ", "").replace("signed ", "")
+        return {"_Bool": 8, "char": 8, "short": 16, "int": 32, "long": 32 if target == "arm" else 64,
+                "long long": 64, "__int128": 128}.get(plain)
+
+    def check_exclusive(self, name, target, arguments, at, open_at, e):
+        """Clang's CheckARMBuiltinExclusiveCall."""
+        load = name in ("__builtin_arm_ldrex", "__builtin_arm_ldaex")
+        if not self.check_argument_count(e, arguments, 1 if load else 2, False, open_at):
+            return True
+        pointer = self.value_ft(arguments[0 if load else 1])
+        if pointer is None or not self.known_kind(pointer):
+            return False
+        if pointer[0] != "p":
+            self.type_reject(at, f"address argument to atomic builtin must be a pointer ({self.show(pointer)} invalid)")
+            return True
+        value = pointer[1]
+        if value is None:
+            return False
+        allowed = {"volatile", "const"} if load else {"volatile"}
+        if not quals_of(value) <= allowed:
+            address = ("p", with_quals(unqual(value), allowed), frozenset())
+            self.type_reject(at, f"passing {self.show(pointer)} to parameter of type {self.show(address)} discards "
+                                 f"qualifiers", "ext")
+            return True
+        if not (self.is_integer(value) or self.is_pointer(value) or self.is_real_floating(value)):
+            if self.known_kind(value) or value[0] in ("s", "a", "f"):
+                self.type_reject(at, f"address argument to atomic builtin must be a pointer to integer, "
+                                     f"floating-point or pointer ({self.show(pointer)} invalid)")
+                return True
+            return False
+        bits = self.type_bits(value, target)
+        if bits is not None and bits > (64 if target == "arm" else 128):
+            self.type_reject(at, f"address argument to load or store exclusive builtin must be a pointer to 1,2,4 or "
+                                 f"8 byte type ({self.show(pointer)} invalid)")
+            return True
+        if not load:
+            return self.check_conversion(unqual(value), arguments[0], self.argument_start(arguments[0], open_at),
+                                         "pass")
+        return False
+
+    def check_memory_tagging(self, name, arguments, at, open_at, e):
+        """Clang's SemaBuiltinARMMemoryTaggingCall (AArch64 MTE)."""
+        counts = {"__builtin_arm_irg": 2, "__builtin_arm_addg": 2, "__builtin_arm_gmi": 2, "__builtin_arm_ldg": 1,
+                  "__builtin_arm_stg": 1}
+        if name in counts and not self.check_argument_count(e, arguments, counts[name], False, open_at):
+            return True
+        if name == "__builtin_arm_subp":
+            if len(arguments) < 2:
+                return False
+            types = [self.value_ft(a) for a in arguments[:2]]
+            nulls = [self.null_constant(a) for a in arguments[:2]]
+            for word, t, null in zip(("first", "second"), types, nulls):
+                if t is not None and self.known_kind(t) and t[0] != "p" and null is False:
+                    self.type_reject(at, f"{word} argument of MTE builtin function must be a null or a pointer "
+                                         f"({self.show(t)} invalid)")
+                    return True
+            a, b = types
+            if self.is_pointer(a) and self.is_pointer(b) and nulls[0] is False and nulls[1] is False \
+                    and a[1] is not None and b[1] is not None \
+                    and self.compatible(unqual(a[1]), unqual(b[1]), quals=False) is False:
+                self.type_reject(at, f"{self.show(a)} and {self.show(b)} are not pointers to compatible types")
+                return True
+            if a is not None and b is not None and self.known_kind(a) and self.known_kind(b) \
+                    and not self.is_pointer(a) and not self.is_pointer(b):
+                self.type_reject(at, f"at least one argument of MTE builtin function must be a pointer "
+                                     f"({self.show(a)}, {self.show(b)} invalid)")
+                return True
+            return False
+        first = self.value_ft(arguments[0])
+        if first is not None and self.known_kind(first) and first[0] != "p":
+            self.type_reject(at, f"first argument of MTE builtin function must be a pointer ({self.show(first)} "
+                                 f"invalid)")
+            return True
+        if name in ("__builtin_arm_irg", "__builtin_arm_gmi"):
+            second = self.value_ft(arguments[1]) if name == "__builtin_arm_irg" else self.expr_ft(arguments[1])
+            if second is not None and self.known_kind(second) and not self.is_integer(second):
+                self.type_reject(at, f"second argument of MTE builtin function must be an integer type "
+                                     f"({self.show(unqual(second))} invalid)")
+                return True
+        if name == "__builtin_arm_addg":
+            if self.ice_problem(arguments[1]) == "error":
+                self.type_reject(at, f"argument to '{name}' must be a constant integer")
+                return True
+            value = self.constant(arguments[1])
+            if isinstance(value, int) and not 0 <= value <= 15:
+                self.type_reject(at, f"argument value {value} is outside the valid range [0, 15]")
+                return True
+        return False

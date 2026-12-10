@@ -239,6 +239,14 @@ class CGrammar(DeclarationRules, LexicalRules):
             return
         raise self.error(offset, f"GNU extension ({what}) outside GNU mode")
 
+    def require_prototype(self, offset):
+        """A function declarator without parameters, `()` (C17 6.7.6.3p14): Clang -pedantic-errors reports
+        -Wstrict-prototypes at its `(` (spec §12.1.3, the strict mode of the graph analysis; ``strict_prototypes``),
+        except in a system header or under ``__extension__``."""
+        if not getattr(self, "strict_prototypes", False) or getattr(self, "gnu_extensions", False)                 or self.pedantic_silenced(offset):
+            return
+        raise self.error(offset, "a function declaration without a prototype is deprecated in all versions of C")
+
     def pedantic_silenced(self, offset):
         flags = getattr(self, "marker_flags", None)
         if flags:
@@ -1788,6 +1796,7 @@ def parser_state(source, positioned=False, gnu_extensions=False):
     _state.grammar.assumed_types = frozenset()
     _state.grammar.keep_undeclared = False
     _state.grammar.lenient = False
+    _state.grammar.strict_prototypes = False
     _state.lexer.lineno = 1
     _state.lexer.input(source)
     return _state
@@ -1840,7 +1849,7 @@ class CPipeline(CFamilyPipeline):
         return self._parse_tree(parser_state(source), source, collected)
 
     def parse_with_positions(self, source, collected=None, gnu_extensions=False, keep_undeclared=False,
-                             lenient=False):
+                             lenient=False, strict_prototypes=False):
         """Parse and return (tree, positions, alive).
 
         ``positions[id(node)] = (start, end)`` are offsets into ``source`` for every
@@ -1852,13 +1861,14 @@ class CPipeline(CFamilyPipeline):
         state = parser_state(source, positioned=True, gnu_extensions=gnu_extensions)
         state.grammar.keep_undeclared = keep_undeclared
         state.grammar.lenient = lenient
+        state.grammar.strict_prototypes = strict_prototypes and not gnu_extensions
         try:
             return self._parse_tree(state, source, collected), state.grammar.positions, state.grammar.alive
         finally:
             state.grammar.positions = {}
             state.grammar.alive = []
 
-    def parse_tolerant(self, source, collected=None, gnu_extensions=True, lenient=False):
+    def parse_tolerant(self, source, collected=None, gnu_extensions=True, lenient=False, strict_prototypes=False):
         """Like :meth:`parse_with_positions`, but errors are cut out instead of raised.
 
         Returns (tree, positions, alive, errors, assumed_types): ``errors`` is a list of
@@ -1866,6 +1876,7 @@ class CPipeline(CFamilyPipeline):
         from .recovery import TolerantParse
         state = parser_state(source, positioned=True, gnu_extensions=gnu_extensions)
         state.grammar.lenient = lenient
+        state.grammar.strict_prototypes = strict_prototypes and not gnu_extensions
         try:
             run = TolerantParse(state, source, collected, self.token_record)
             tree = run.run()

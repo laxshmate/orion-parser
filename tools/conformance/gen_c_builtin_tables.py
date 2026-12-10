@@ -3,7 +3,8 @@
     python tools/conformance/gen_c_builtin_tables.py SOURCES TBLGEN_OUTPUT
 
 SOURCES holds, from llvmorg-18.1.8: clang/include/clang/Basic/{Builtins,BuiltinsX86,BuiltinsX86_64,BuiltinsARM,
-BuiltinsAArch64}.def, AArch64SVEACLETypes.def (as sve_types.def) and clang/lib/Sema/SemaChecking.cpp.
+BuiltinsAArch64}.def, AArch64SVEACLETypes.def (as sve_types.def), clang/lib/Sema/SemaChecking.cpp and
+llvm/include/llvm/TargetParser/X86TargetParser.def.
 TBLGEN_OUTPUT holds arm_sve_sme_incl.td and the output of clang-tblgen 18.1.8 (-I the .td directory):
   --gen-arm-neon-sema arm_neon.td -o neon_sema.inc      --gen-arm-neon-sema arm_fp16.td -o fp16_sema.inc
   --gen-arm-sve-sema-rangechecks arm_sve.td -o sve_ranges.inc   --gen-arm-sve-builtins arm_sve.td -o sve_builtins.inc
@@ -97,7 +98,7 @@ def names_and_ice(texts, family):
                 continue
             try:
                 found = ice_args(ty)
-                ARITY[family][name] = (PARAMS[0], ty.endswith("."))
+                ARITY[family][name] = (PARAMS[0], ty.endswith("."), ty)
             except (ValueError, IndexError):
                 continue
             if found:
@@ -172,10 +173,15 @@ def parse_cases(text, prefix, tail=()):
 
 # NEON: overload masks and immediates
 neon_all = read(T + "neon_sema.inc") + read(T + "fp16_sema.inc")
-masks = {}
+masks, pointers = {}, {}
 for sec in re.findall(r"#ifdef GET_NEON_OVERLOAD_CHECK\n(.*?)#endif", neon_all, re.S):
-    for name, mask in re.findall(r"case NEON::BI(\w+): mask = (0x[0-9A-Fa-f]+)ULL;", sec):
-        masks[name] = int(mask, 16)
+    for name, body in re.findall(r"case NEON::BI(\w+): (.*?) break;", sec):
+        m = re.search(r"mask = (0x[0-9A-Fa-f]+)ULL;", body)
+        if m:
+            masks[name] = int(m[1], 16)
+        m = re.search(r"PtrArgNum = (\d+);", body)
+        if m:
+            pointers[name] = (int(m[1]), "HasConstPtr = true" in body)
 neon_imm = {}
 for sec in re.findall(r"#ifdef GET_NEON_IMMEDIATE_CHECK\n(.*?)#endif", neon_all, re.S):
     for name, body in re.findall(r"case NEON::BI(\w+): (.*?) break;", sec):
@@ -185,10 +191,12 @@ for sec in re.findall(r"#ifdef GET_NEON_IMMEDIATE_CHECK\n(.*?)#endif", neon_all,
         u = ("rft", m[1] == "true", m[2] == "true") if m else int(u, 0)
         neon_imm[name] = (int(vals.get("i", "0")), int(vals.get("l", "0")), u)
 NEON = {}
-for name in set(masks) | set(neon_imm):
+for name in set(masks) | set(neon_imm) | set(pointers):
     ops = []
     if name in masks:
         ops.append(("neon_type", masks[name]))
+    if name in pointers:
+        ops.append(("neon_pointer",) + pointers[name])
     if name in neon_imm:
         ops.append(("neon_range",) + neon_imm[name])
     NEON[name] = ops
@@ -273,6 +281,12 @@ for name, v in x_ranges.items():
 for name in ("__builtin_ia32_readeflags_u32", "__builtin_ia32_writeeflags_u32"):
     X86_CHECKS.setdefault(name, []).insert(0, ("x86_32_only",))
 
+x86_def = read(B + "X86TargetParser.def")
+CPU_SUPPORTS = set(re.findall(r'^X86_(?:FEATURE_COMPAT|MICROARCH_LEVEL)\(\w+,\s*"([^"]+)"', x86_def, re.M))
+CPU_IS = set(re.findall(r'^X86_(?:VENDOR|CPU_TYPE|CPU_TYPE_ALIAS|CPU_SUBTYPE|CPU_SUBTYPE_ALIAS)\(\w+,\s*"([^"]+)"',
+                        x86_def, re.M))
+
+
 def fmt_set(n_, s):
     items = sorted(s); lines = []; cur = "    "
     for it in items:
@@ -320,7 +334,9 @@ arm_neon / arm_fp16 / arm_sve / arm_sme sema range checks and arm_mve / arm_cde 
 ''' + fmt_dict("GENERIC_ICE", GI) + "\n" + fmt_dict("X86_ICE", XI) + "\n" + fmt_dict("ARM_ICE", AI) + "\n"
     + fmt_dict("AARCH64_ICE", A64I) + "\n" + fmt_dict("X86_CHECKS", X86_CHECKS) + "\n"
     + fmt_dict("ARM_CHECKS", ARM_CHECKS) + "\n" + fmt_dict("AARCH64_CHECKS", A64_CHECKS) + "\n"
-    + "# name -> (parameters, variadic) of the builtin's prototype (its type string; not the custom-checked ones)\n"
-    + "".join(fmt_dict(f"{family}_ARITY", table) + "\n" for family, table in ARITY.items()))
+    + "# name -> (parameters, variadic, type string) of the builtin's prototype (its type string; not the custom-checked ones)\n"
+    + "".join(fmt_dict(f"{family}_ARITY", table) + "\n" for family, table in ARITY.items())
+    + "# x86: the strings of __builtin_cpu_supports / __builtin_cpu_is (llvm/TargetParser/X86TargetParser.def)\n"
+    + fmt_set("X86_CPU_SUPPORTS", CPU_SUPPORTS) + "\n" + fmt_set("X86_CPU_IS", CPU_IS))
 print("checks", len(X86_CHECKS), len(ARM_CHECKS), len(A64_CHECKS), "neon", len(NEON), "sve", len(SVE), "mve", len(MVE), "cde", len(CDE), file=sys.stderr)
 print("sample ice", GI.get("__builtin_prefetch"), XI.get("__builtin_ia32_vec_ext_v2di"), file=sys.stderr)
