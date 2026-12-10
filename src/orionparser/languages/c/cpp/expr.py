@@ -18,10 +18,11 @@ SIGN = 1 << (BITS - 1)
 
 
 class ExprError(Exception):
-    def __init__(self, message, token=None):
+    def __init__(self, message, token=None, clang_at=None):
         super().__init__(message)
         self.message = message
         self.token = token
+        self.clang_at = clang_at        # the token where Clang reports it, when that differs (spec §3)
 
 
 def _wrap(value, unsigned):
@@ -265,7 +266,10 @@ class Evaluator:
             return ExprError("missing '(' in expression", tok)
         if self.op(tok) == ":":
             return ExprError("':' without preceding '?'", tok)
-        return ExprError('missing binary operator before token "%s"' % tok.text, tok)
+        before = self.toks[self.i - 1] if 0 < self.i <= len(self.toks) else None
+        clang_at = before if self.op(tok) == "(" and before is not None and before.kind == IDENT else None
+        # (an identifier followed by `(`: Clang's "function-like macro 'x' is not defined", at the identifier)
+        return ExprError('missing binary operator before token "%s"' % tok.text, tok, clang_at)
 
     def overflow(self):
         if not self.skip:

@@ -316,6 +316,16 @@ _CLANG_BUILTIN_MACROS = frozenset(_BUILTINS + tuple(_HAS) + (
     "__has_constexpr_builtin", "__is_identifier", "__is_target_arch", "__is_target_vendor", "__is_target_os",
     "__is_target_environment", "__is_target_variant_os", "__is_target_variant_environment", "__FILE_NAME__",
     "__building_module", "__MODULE__"))
+# Clang's built-in macros GCC 11 does not have, defined in the strict analysis (pedantic="clang") when the target has
+# Clang's tables (clang_predefined.py, spec §12.19): name -> kind of operand
+_CLANG_ONLY = {"__FILE_NAME__": None, "__has_feature": "feature", "__has_extension": "feature",
+               "__has_warning": "warning", "__has_declspec_attribute": "declspec_attribute",
+               "__has_constexpr_builtin": "constexpr_builtin", "__is_identifier": "identifier",
+               "__is_target_arch": "arch", "__is_target_vendor": "vendor", "__is_target_os": "os",
+               "__is_target_environment": "environment", "__is_target_variant_os": "variant",
+               "__is_target_variant_environment": "variant", "__building_module": "module"}
+# Clang expands the operand of these (EvaluateFeatureLikeBuiltinMacro with ExpandArgs), not of the others
+_CLANG_EXPANDED = {"attribute", "c_attribute", "cpp_attribute", "declspec_attribute"}
 _INTERNAL_PRAGMAS = {"once", "push_macro", "pop_macro"}
 _INTERNAL_GCC_PRAGMAS = {"poison", "system_header", "dependency", "warning", "error"}
 _DEFERRED_PRAGMAS = {"message", "redefine_extname", "scalar_storage_order"}
@@ -324,6 +334,20 @@ _DIRECTIVES = {"define", "include", "endif", "ifdef", "if", "else", "ifndef", "u
 _IF_DIRECTIVES = {"if", "ifdef", "ifndef"}
 _EXTENSION_DIRECTIVES = {"include_next", "warning", "ident", "import", "assert", "unassert", "sccs"}
 _COND_DIRECTIVES = {"if", "ifdef", "ifndef", "elif", "else", "endif"}
+
+
+def clang_triple(profile):
+    """The target triple whose Clang tables (clang_predefined.py) stand for ``profile`` in the strict analysis:
+    the profile's ``clang_target`` (the built-in targets), else a GCC x86-64 GNU/Linux profile is
+    x86_64-linux-gnu; None when there are no tables for it (then the profile's macros are used)."""
+    from .clang_predefined import TABLES
+    named = getattr(profile, "clang_target", None)
+    if named:
+        return named if named in TABLES else None
+    names = {n for n, _ in getattr(profile, "predefined", ())}
+    if {"__x86_64__", "__linux__", "__gnu_linux__"} <= names:
+        return "x86_64-linux-gnu"
+    return None
 
 
 def _wsl_path(native):
@@ -426,6 +450,12 @@ class _Run:
         self.lexopts = self.std.lexer(cfg.pedantic)
         self.pedantic = cfg.pedantic
         self.clang = getattr(cfg, "pedantic_clang", False)
+        self.clang_triple = clang_triple(self.profile) if self.clang else None
+        if self.clang_triple is not None:
+            from .clang_predefined import TABLES
+            self.clang_tables = TABLES[self.clang_triple]
+        else:
+            self.clang_tables = None
         self.assertions = {}     # predicate -> [answer (tuple of (text, kind, white))]
         self.had_error = False
         self.cur = None          # the last token read from a file (cpplib's cur_token[-1]): where cpp_error points
@@ -696,6 +726,9 @@ class _Run:
         file, line, col, sysp, path, pline = self._where(at)
         d = Diagnostic(file, line, col, severity, message, path, pline, fatal)
         d.display_col = self._display_col(path, pline, col)
+        # how many tokens were output before it: where in the token stream the preprocessor was (the order of
+        # Clang's single pass: a parser error at a token output before it comes first, spec §12.18-7)
+        d.out_index = len(self.printer.tokens)
         return d, sysp
 
     def _display_col(self, path, line, col):
@@ -829,6 +862,8 @@ class _Run:
             b.di = k
             if skipped and self.clang and sev != "error":
                 continue
+            if self.clang and msg == "backslash-newline at end of file":
+                continue            # (a GCC pedwarn: Clang -pedantic-errors accepts it in C17)
             if sev == "error":
                 self.error((b.ref, line, col), msg)
             else:
@@ -1103,6 +1138,7 @@ class _Run:
         nparams = m.nparams
         variadic = m.variadic
         args = []
+        commas = []          # the comma that ends each argument (but the last)
         last = name
         while True:
             arg = []
@@ -1135,6 +1171,7 @@ class _Run:
             args.append(_Arg(arg))
             if k != PUNCT or tok.canon != ",":
                 break
+            commas.append(tok)
         if k == EOF:
             if self.ctx or self.in_directive:
                 if tok is not _EOF_DIR:
@@ -1168,7 +1205,13 @@ class _Run:
                     msg = 'macro "%s" requires %d arguments, but only %d given' % (m.name, nparams, argc)
                 else:
                     msg = 'macro "%s" passed %d arguments, but takes just %d' % (m.name, argc, nparams)
-                self.error(self.here(), msg)
+                clang_at = None
+                if argc > nparams:
+                    # Clang ("too many arguments"): the first token of the first argument too many, or the comma
+                    # before it when it is empty
+                    extra = [t for t in args[nparams].first if t.kind != PADDING]
+                    clang_at = extra[0] if extra else commas[nparams - 1] if nparams else None
+                self.error(self.here(), msg, clang_at=clang_at)
                 self.failed_invocation = True
                 if not self.strict:
                     at, _ = self._diag((name.ref, name.line, name.col), "error", "")
@@ -1455,6 +1498,15 @@ class _Run:
         if kind in _HAS:
             value = self.has_operator(m.name, _HAS[kind] if kind in _HAS else kind, t)
             text, tk = str(value), NUMBER
+            if self.clang_tables is not None and kind == "__has_c_attribute" and value > 1:
+                text += "L"             # (Clang spells a standard attribute's version as a long: 201910L)
+        elif kind == "__FILE_NAME__":
+            # Clang: the presumed file name after its last path separator
+            ref, _ = self._point(t)
+            text, tk = '"%s"' % quote(re.split(r"[/\\]", ref.presumed)[-1]), STRING
+        elif kind in _CLANG_ONLY:
+            value = self.has_operator(m.name, _CLANG_ONLY[kind], t)
+            text, tk = str(value), NUMBER
         elif kind == "__LINE__":
             ref, line = self._point(t)
             text, tk = str(line + ref.delta), NUMBER
@@ -1492,6 +1544,8 @@ class _Run:
         return 1
 
     def has_operator(self, name, kind, t):
+        if kind == "warning":
+            return self.clang_has_warning(name, t)
         if kind in ("include", "include_next"):
             if not self.in_directive:
                 self.error(t, '"%s" used outside of preprocessing directive' % name)
@@ -1527,9 +1581,10 @@ class _Run:
             # (GCC: where it read the token that is no `(`; `__has_builtin(__has_builtin)` -> the `)`)
             self.error(self.here() if tok.kind != EOF else t, 'missing \'(\' after "%s"' % name)
             return 0
-        if self.clang:
+        if self.clang and not (self.clang_tables is not None and kind in _CLANG_EXPANDED):
             # Clang -pedantic-errors (pedantic="clang", the strict analysis): the operand is not macro-expanded
-            # (`__has_builtin(__has_builtin)` is 0), and a scoped attribute name `gnu::packed` is one operand
+            # (`__has_builtin(__has_builtin)` is 0; the attribute ones expand it: ExpandArgs), and a scoped attribute
+            # name `gnu::packed` is one operand
             self.prevent_expansion += 1
             try:
                 tok = self.get_nonpad()
@@ -1543,12 +1598,18 @@ class _Run:
         attr = tok.text
         tok = self.get_nonpad()
         scope = None
-        if self.clang and kind != "builtin" and tok.kind == PUNCT and tok.text == ":":
+        if self.clang and kind != "builtin" and tok.kind == PUNCT and tok.text == ":" \
+                and (self.clang_tables is None or kind == "c_attribute"):
+            # (with Clang's tables: only __has_c_attribute takes `gnu::x` in C17; `__has_attribute(gnu::x)` is
+            # "missing ')'" at the first `:`, below)
+            first = tok
             second = self.get_nonpad()
             third = self.get_nonpad() if second.kind == PUNCT and second.text == ":" else second
             if third is not second and third.kind == IDENT:
                 scope, attr = attr, third.text
                 tok = self.get_nonpad()
+            elif self.clang_tables is not None:
+                tok = first             # (`gnu:x`: Clang's "missing ')'" is at the `:`)
             else:
                 tok = second
         if tok.kind == PUNCT and tok.text == ":":       # gnu::x is not one token in C17
@@ -1556,6 +1617,8 @@ class _Run:
             return 0
         if not (tok.kind == PUNCT and tok.canon == ")"):
             self.error(tok, 'missing \')\' after "%s"' % name)
+        if self.clang_tables is not None:
+            return self.clang_answer(kind, attr, scope)
         if scope is not None and scope not in ("gnu", "__gnu__"):
             return 0                                    # (Clang: clang::... and others are not C attributes here)
         if scope is not None:
@@ -1570,6 +1633,36 @@ class _Run:
         if table:
             self.warn(t, '%s(%s) is not in the target profile; assumed 0' % (name, attr), "note")
         return 0
+
+    def clang_answer(self, kind, name, scope):
+        """Clang's value of a feature-like built-in macro (clang_predefined.py: Clang's answers, spec §12.19)."""
+        tables = self.clang_tables["has"]
+        if kind == "identifier":
+            return 0 if name in tables["keyword"] else 1
+        if kind in ("arch", "vendor", "os", "environment"):
+            from .clang_predefined_rules import is_target
+            return 1 if is_target(self.clang_triple, tables["target"], kind, name) else 0
+        if kind in ("variant", "module"):
+            return 0
+        key = name if scope is None else scope + "::" + name
+        return tables.get(kind, {}).get(key, 0)
+
+    def clang_has_warning(self, name, t):
+        """``__has_warning("-Wname")`` (Clang): 1 if Clang knows the warning option."""
+        tok = self.get_nonpad()
+        if not (tok.kind == PUNCT and tok.canon == "("):
+            self.error(t, "builtin warning check macro requires a parenthesized string")
+            return 0
+        tok = self.get_nonpad()
+        if tok.kind != STRING or not tok.text.startswith('"'):
+            self.error(tok, "builtin warning check macro requires a parenthesized string")
+            return 0
+        text = tok.text[1:-1]
+        tok = self.get_nonpad()
+        if not (tok.kind == PUNCT and tok.canon == ")"):
+            self.error(tok, "builtin warning check macro requires a parenthesized string")
+            return 0
+        return 1 if text in self.clang_tables["has"]["warning"] else 0
 
     def _call_had_space(self, expansion):
         """Clang: the first token of a macro expansion has white space before it if the macro name had (read
@@ -1622,7 +1715,9 @@ class _Run:
         saved_args, saved_prevent = self.parsing_args, self.prevent_expansion
         if saved_args:
             if self.pedantic:
-                self.warn(toks[0], "embedding a directive within macro arguments is not portable", "pedwarn")
+                # (Clang -pedantic-errors: at the directive's name, or the end of the line of a null directive)
+                at = toks[0] if not self.clang else toks[1] if len(toks) > 1 else self._eol()
+                self.warn(at, "embedding a directive within macro arguments is not portable", "pedwarn")
             self.parsing_args = 0
             self.prevent_expansion = 0
         elif self.discard:
@@ -1867,7 +1962,10 @@ class _Run:
         try:
             v, _ = _expr.evaluate(out, types, warn, directive, eof, soft)
         except _expr.ExprError as error:
-            self.error(error.token if error.token is not None else eof, error.message)
+            clang_at = error.clang_at
+            if clang_at is not None and clang_at.text in _CLANG_ONLY and self.clang_tables is None:
+                clang_at = None         # (`__has_feature(x)` in GNU mode: only GCC rejects it, at GCC's place)
+            self.error(error.token if error.token is not None else eof, error.message, clang_at=clang_at)
             return 0
         return v
 
@@ -2825,11 +2923,25 @@ class _Run:
         for name in _BUILTINS:
             m = MacroDef(name, None, False, [], "<built-in>", 0, 0, bref, builtin=name)
             self.macros[name] = m
+        clang = self.clang_tables
         for name, on in self.profile.specials.items():
-            if on and name in _HAS:
+            if on and name in _HAS and clang is None:
                 self.macros[name] = MacroDef(name, None, False, [], "<built-in>", 0, 0, bref, builtin=name)
-        for head, body in self.profile.predefined_for(self.std.name):
-            self.define_text(head + " " + body, bref)
+        if clang is not None:
+            # the strict analysis is Clang -pedantic-errors: Clang's predefined macros and built-in macros (§12.19)
+            for name in tuple(n for n in _HAS if n != "__has_cpp_attribute") + tuple(_CLANG_ONLY):   # (C++ only)
+                self.macros[name] = MacroDef(name, None, False, [], "<built-in>", 0, 0, bref, builtin=name)
+            predefined = dict(clang["predefined"])
+            delta = clang["std"].get(self.std.name, {})
+            for name in delta.get("removed", ()):
+                predefined.pop(name, None)
+            predefined.update(delta.get("set", {}))
+            # (the macros of the header Clang includes on Linux, stdc-predef.h, come from the target's copy)
+            for head, body in sorted(predefined.items()):
+                self.define_text(head + " " + body, bref)
+        else:
+            for head, body in self.profile.predefined_for(self.std.name):
+                self.define_text(head + " " + body, bref)
         for item in self.profile.assertions:
             pred, _, ans = item.partition("=")
             answer = tuple((text, kind, bool(flags & PREV_WHITE) and k > 0)
@@ -2925,8 +3037,9 @@ class _Run:
                 p.print_line("<command-line>", 0, " 2")
             self.discard -= 1
         pre = []
-        if self.profile.pre_include:
-            found = self.find_header(self.profile.pre_include, True, "include", None)
+        # (Clang 18's driver reads no stdc-predef.h, on Linux either: not in the strict analysis with Clang's macros)
+        if self.profile.pre_include and self.clang_tables is None:
+            found =self.find_header(self.profile.pre_include, True, "include", None)
             if found is not None:
                 pre.append(found)
         for f in cfg.forced_includes:

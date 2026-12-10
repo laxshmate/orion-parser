@@ -1081,6 +1081,11 @@ class CGrammar(DeclarationRules, LexicalRules):
             # the token (`typeof(g) a;` without GNU keywords: `typeof(g)` is a K&R declarator)
             return None
         if takes(";"):
+            if takes("RETURN"):
+                # the start of a statement (`{`, after a statement or a label, the body of `if` / `while` / `for`):
+                # the `;` would be an empty statement; Clang parses an expression statement there and reports the
+                # token itself ("expected expression")
+                return None
             last_for = max((i for i, k in enumerate(kinds) if k == "FOR"), default=None)
             if last_for is not None and last_for + 1 < len(kinds) and kinds[last_for + 1] == "(" \
                     and ")" not in kinds[last_for + 2:]:

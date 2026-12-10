@@ -77,8 +77,11 @@ class TargetProfile:
 
     def __init__(self, name="minimal", predefined=_C17_REQUIRED, system_dirs=(), pre_include=None, has=None,
                  types=None, specials=None, sysroot=None, compiler=None, std_predefined=None, assertions=(),
-                 case_map=None, type_layout=None):
+                 case_map=None, type_layout=None, clang_target=None):
         self.name = name
+        # the Clang target triple whose macros the profile's were made from (the built-in targets): the strict
+        # analysis takes Clang's own macros for it (clang_predefined.py, spec §12.19)
+        self.clang_target = clang_target
         self.predefined = [tuple(p) for p in predefined]
         self.std_predefined = std_predefined
         self.assertions = list(assertions)
@@ -159,7 +162,7 @@ class TargetProfile:
                    pre_include=data.get("pre_include"), has=has, types=data.get("types"),
                    specials=data.get("specials"), sysroot=str(sysroot), compiler=data.get("compiler"),
                    std_predefined=data.get("std_predefined"), assertions=data.get("assertions", ()),
-                   case_map=case_map, type_layout=data.get("type_layout"))
+                   case_map=case_map, type_layout=data.get("type_layout"), clang_target=data.get("clang_target"))
 
     def __repr__(self):
         return "TargetProfile(%r, %d macros, %d system dirs)" % (self.name, len(self.predefined),

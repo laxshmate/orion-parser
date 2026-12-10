@@ -503,4 +503,12 @@ class LexicalRules:
         return CParseError(self.source, pos, message)
 
     def t_error(self, token):
+        if ord(token.value[0]) < 128 and not getattr(self, "tolerant", False):
+            # a stray ASCII character (a backslash, a backquote, `@`, a control character): Clang lexes it as a
+            # token of its own (tok::unknown / tok::at) and the parser stops there, so the error is the parser's at
+            # that token (audit6 R24: `int a = 1 <backslash> + 2;` is "expected ';'" after the `1`)
+            token.type = "UNKNOWN"
+            token.value = token.value[0]
+            token.lexer.lexpos = token.lexpos + 1
+            return token
         raise self.error(token.lexpos, f"unexpected character {token.value[0]!r}")

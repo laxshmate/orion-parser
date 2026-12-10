@@ -161,12 +161,35 @@ def _gcc_include_name(probe, include_dirs, line, original):
     return found.rsplit("/include/", 1)[-1] if "/include/" in found else found.rsplit("/", 1)[-1]
 
 
+# Clang's built-in macros GCC 11 does not have (Preprocessor::RegisterBuiltinMacros, clang 18)
+_CLANG_ONLY_BUILTINS = ("__FILE_NAME__", "__has_feature", "__has_extension", "__has_warning", "__has_declspec_attribute",
+                        "__has_constexpr_builtin", "__is_identifier", "__is_target_arch", "__is_target_vendor",
+                        "__is_target_os", "__is_target_environment", "__is_target_variant_os",
+                        "__is_target_variant_environment", "__building_module")
+_clang_only = {}
+
+
+def clang_only_macros(flags):
+    """The names clang defines (built-in or predefined) and GNU cpp 11 does not: in clang's cpp-output mode they
+    still expand, where GCC left the identifier as it is (audit6 H6)."""
+    key = tuple(flags)
+    if key not in _clang_only:
+        run = subprocess.run(["clang", *flags, "-dM", "-E", "-x", "c", "-"], input=b"", capture_output=True)
+        theirs = set(re.findall(r"(?m)^#define (\w+)", run.stdout.decode()))
+        run = subprocess.run(["wsl", "-e", "cpp", "-dM", "-E", "-std=c17", "-"], input=b"", capture_output=True)
+        gcc = set(re.findall(r"(?m)^#define (\w+)", run.stdout.decode()))
+        _clang_only[key] = sorted((theirs - gcc) | set(_CLANG_ONLY_BUILTINS))
+    return _clang_only[key]
+
+
 def clang_on_text(text, flags, clang):
-    """``clang`` (path, flags) -> verdict, run on GCC's preprocessed ``text`` (as cpp-output)."""
+    """``clang`` (path, flags) -> verdict, run on GCC's preprocessed ``text`` (as cpp-output; the macros only clang
+    has are undefined first: they would expand in the text, GCC did not define them)."""
     handle, name = tempfile.mkstemp(suffix=".i")
     os.close(handle)
     try:
-        Path(name).write_text(text, encoding="utf-8", errors="surrogateescape")
+        undefs = "".join("#undef %s\n" % n for n in clang_only_macros(flags))
+        Path(name).write_text(undefs + text, encoding="utf-8", errors="surrogateescape")
         return clang(Path(name), [*flags, "-x", "cpp-output"])
     finally:
         os.unlink(name)
@@ -195,5 +218,9 @@ def gnu_verdict(path, flags, clang):
         return clang(path, flags)
     copy = gcc_resolved_copy(path)
     if copy is not None:
-        return clang(copy, [*flags, "-I", str(Path(path).parent)])
+        # only when clang preprocesses the copy as GCC did: a macro only clang predefines (`__FILE_NAME__`, GCC 12)
+        # would otherwise expand in clang and not in GCC (audit6 H6) - then clang parses GCC's output
+        copy_flags = [*flags, "-I", str(Path(path).parent)]
+        if same_preprocessing(copy, copy_flags, text):
+            return clang(copy, copy_flags)
     return clang_on_text(text, flags, clang)

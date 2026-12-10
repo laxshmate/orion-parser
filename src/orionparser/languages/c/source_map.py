@@ -503,10 +503,16 @@ def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, r
         except ValueError as error:
             message = str(error)
             place = getattr(error, "trigger", None) or _place_of(message)
+            index, pp_index = getattr(error, "trigger_index", None), getattr(error, "pp_index", None)
         except Exception:
             return None
     finally:
         _ORDERING.preprocessing = False
+    if index is not None and pp_index is not None:
+        # a syntax error: Clang's order is the order of processing - the parser's error comes first when the token
+        # it stopped at was output before the preprocessor raised its error (a preprocessing error raised while
+        # a macro invocation is read comes before an error at a token of that expansion: audit6 R27)
+        return message if index < pp_index else None
     if place is None or place[0] != pp_place[0] or place[1:] >= pp_place[1:]:
         return None
     return message
@@ -534,6 +540,17 @@ def _trigger_place(result, error):
     if ref is None or not getattr(ref, "path", None):
         return None
     return os.path.normcase(os.path.abspath(str(ref.path))), line, col
+
+
+def _trigger_index(result, error):
+    """The index in the output token stream of the token at which the parser stopped (``_trigger_place``)."""
+    from bisect import bisect_right
+    stopped = getattr(error, "after_previous", None)
+    stopped = error.offset if stopped is None else stopped
+    if not result.offsets or stopped >= len(result.text):
+        return None
+    i = bisect_right(result.offsets, stopped) - 1
+    return i if 0 <= i < len(result.tokens) else None
 
 
 def _blank_directives(text):
@@ -675,6 +692,10 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
         failure = ValueError(message)
         if result is not None and _tolerant_preprocessing:
             failure.trigger = _trigger_place(result, error)
+            failure.trigger_index = _trigger_index(result, error)
+            failing = ("error",) if gnu_extensions else ("error", "pedwarn")
+            first = next((d for d in result.diagnostics if d.severity in failing), None)
+            failure.pp_index = getattr(first, "out_index", None)
         raise failure from error
 
     if not gnu_extensions and not tolerant and preprocessed:
