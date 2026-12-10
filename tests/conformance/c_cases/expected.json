@@ -684,6 +684,22 @@
   ],
   "result": "match"
  },
+ "f04_attribute_line_before_definition.c": {
+  "tier": "strict",
+  "functions": 3,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "f05_c23_attributes.c": {
+  "tier": "strict",
+  "functions": 2,
+  "constants": 6,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "k01_alt_spellings.c": {
   "tier": "strict",
   "functions": 2,
