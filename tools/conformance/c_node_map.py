@@ -317,6 +317,23 @@ def _line_col(path, offset, cache={}):
     return line, len(data[start:offset].decode("utf-8", "replace")) + 1     # characters, as Orion (spec §12.3)
 
 
+def _old_style(tree, node):
+    """A GNU old-style field designator `name: value`: the expression's first token is a name followed by ':'."""
+    name, _, _, offset, _ = tree.spelling(node.begin)
+    if name is None or offset is None or str(name).startswith("<"):
+        return False
+    try:
+        data = Path(name).read_bytes()
+    except OSError:
+        return False
+    i = offset
+    while i < len(data) and (data[i:i + 1].isalnum() or data[i:i + 1] in (b"_", b"$")):
+        i += 1
+    while i < len(data) and data[i:i + 1] in (b" ", b"\t", b"\r", b"\n", b"\f", b"\v", b"\\"):
+        i += 1
+    return i > offset and data[i:i + 1] == b":"
+
+
 def _dot_place(tree, node, wanted):
     """The place of the "." / "[" right before a designator's name / index expression (same expansion)."""
     import c_libclang_oracle as lc
@@ -352,6 +369,8 @@ def _emit(tree, top, table, out, unknown):
                 # puts the implicit designators of the anonymous members first, and the DesignatedInitExpr has no
                 # location of its own (libclang 0:0)
                 when = "designated"
+            elif context == "init" and children and children[0].kind == "MEMBER_REF" and _old_style(tree, node):
+                when = "designated"     # GNU `name: value` (old-style field designator, at the name)
             elif _wrapper(node) or not children:
                 # an implicit wrapper; with no child: its child was met before (the implicit cast of a VLA bound in
                 # sizeof(int[n]...), visited through the TypeLoc and again through the type) and is not repeated
@@ -371,7 +390,10 @@ def _emit(tree, top, table, out, unknown):
                     if d.kind == "MEMBER_REF" and not d.cursor.spelling and d.begin.line == 0:
                         continue            # the implicit designator of an anonymous member (written nowhere)
                     if d.kind == "MEMBER_REF":
-                        out.append(("Init", "designator .", _dot_place(tree, d, ".") or _missing(unknown, d, tree)))
+                        place = _dot_place(tree, d, ".")
+                        if place is None and d is children[0] and _old_style(tree, node):
+                            place = lc.place(tree, d)       # (`y: 1`: Clang's field designator is the name)
+                        out.append(("Init", "designator .", place or _missing(unknown, d, tree)))
                     elif _is_expression(d):
                         place = _dot_place(tree, d, "[")
                         if place is not None:

@@ -889,6 +889,28 @@ class DeclarationRules:
                             | designators '=' initializer"""
         p[0] = p[1] if len(p) == 2 else {"type": "DesignatedInitializer", "designators": p[1], "value": p[3]}
 
+    def p_gnu_designation(self, p):
+        """initializer_item : LABEL_NAME ':' initializer
+                            | '[' conditional ']' initializer
+                            | '[' conditional ELLIPSIS conditional ']' initializer"""
+        # GNU designations Clang accepts and reports under -pedantic (Parser::ParseInitializerWithPotentialDesignator):
+        # the old-style field designator `y: 1` (at the name) and an array designator without `=`, `[1] 2` (only
+        # one designator; at the initializer, where the `=` is missing).  Represented as the written-out forms.
+        if len(p) == 4:
+            self.require_gnu(p.lexpos(1), "old-style field designator")
+            designator = {"type": "FieldDesignator", "name": p[1]}
+            self.positions[id(designator)] = (p.lexpos(1), p.lexpos(1) + len(p[1]))
+        else:
+            if len(p) == 7:
+                self.require_gnu(p.lexpos(3), "range designator")
+            self.require_gnu(p.slice[-1].span[0], "missing '=' in designator")
+            designator = {"type": "IndexDesignator", "index": p[2]} if len(p) == 5 else \
+                {"type": "IndexDesignator", "index": p[2], "last": p[4]}
+            self.positions[id(designator)] = (p.lexpos(1), p.lexpos(len(p) - 2) + 1)
+        self.alive.append(designator)
+        p[0] = {"type": "DesignatedInitializer", "designators": [designator], "value": p[len(p) - 1],
+                "gnu_syntax": True}
+
     def p_designators(self, p):
         """designators : designator
                        | designators designator"""

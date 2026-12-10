@@ -131,3 +131,38 @@ def analyze(tmp_path, text, gnu=True, name="t.c", lenient=False):
     path.write_text(text, encoding="utf-8", newline="\n")
     unit = analyze_c_unit(path, include_dirs=[tmp_path], root=tmp_path, gnu_extensions=gnu, lenient=lenient)
     return build_c_graph(unit, root=tmp_path)
+
+
+# -- 3. GNU designators: `[1] 2` and `y: 1` ----------------------------------------------------------------
+def test_gnu_designators_are_designators(tmp_path):
+    g = analyze(tmp_path, "struct P { int x, y; };\nint g(void);\n"
+                          "int f(void) { struct P p = { y: g(), x: 2 }; int a[3] = { [1] g() }; return p.x + a[1]; }\n")
+    validate_graph(g)
+    written = analyze(tmp_path, "struct P { int x, y; };\nint g(void);\n"
+                                "int f(void) { struct P p = { .y = g(), .x = 2 }; int a[3] = { [1] = g() }; "
+                                "return p.x + a[1]; }\n", name="u.c")
+    kinds = sorted((d["kind"], d.get("type")) for _, d in g.nodes(data=True) if d["kind"] == M.INIT)
+    assert kinds == sorted((d["kind"], d.get("type")) for _, d in written.nodes(data=True) if d["kind"] == M.INIT)
+    # the field designator of `y:` is at the name (Clang's FieldLoc with GNU syntax)
+    fields = sorted((d["line"], d["col"]) for _, d in g.nodes(data=True) if d["kind"] == M.INIT and d.get("type") == "field")
+    assert fields == [(3, 30), (3, 38)]
+
+
+@pytest.mark.parametrize("text, place", [
+    ("int a[3] = { [1] 2 };\n", ":1:18:"),
+    ("struct P { int x, y; };\nstruct P p = { y: 1, x: 2 };\n", ":2:16:"),
+    ("struct P { int x, y; };\nstruct P p = { y: 1 };\nint a[3] = { [1] 2 };\n", ":2:16:"),
+    ("int a[4] = { [1 ... 2] 2 };\n", ":1:17:"),
+])
+def test_gnu_designators_rejected_in_strict_mode_at_clangs_place(tmp_path, text, place):
+    analyze(tmp_path, text, gnu=True)
+    with pytest.raises(ValueError) as error:
+        analyze(tmp_path, text, gnu=False)
+    assert place in str(error.value), str(error.value)
+
+
+def test_a_second_designator_still_needs_the_equal_sign(tmp_path):
+    with pytest.raises(ValueError):
+        analyze(tmp_path, "int a[2][2] = { [1][0] 2 };\n")
+    with pytest.raises(ValueError):
+        analyze(tmp_path, "struct P { int x; } p = { .x 1 };\n")
