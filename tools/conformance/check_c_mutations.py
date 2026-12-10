@@ -538,16 +538,16 @@ _FINGERPRINT = None
 
 
 def code_fingerprint():
-    """HEAD + the diff of the code under test (src, tools/conformance) + the untracked files there."""
+    """HEAD + the diff of the code under test (src, tools/conformance, tests) + the untracked files there."""
     global _FINGERPRINT
     if _FINGERPRINT is None:
         def git(*cmd):
             return subprocess.run(["git", *cmd], cwd=REPO, stdout=subprocess.PIPE, check=True).stdout
         h = hashlib.sha256()
         h.update(git("rev-parse", "HEAD"))
-        h.update(hashlib.sha256(git("diff", "HEAD", "--", "src", "tools/conformance")).digest())
+        h.update(hashlib.sha256(git("diff", "HEAD", "--", "src", "tools/conformance", "tests")).digest())
         untracked = sorted(git("ls-files", "-z", "--others", "--exclude-standard", "--", "src",
-                                "tools/conformance").decode("utf-8", "replace").split("\0"))
+                                "tools/conformance", "tests").decode("utf-8", "replace").split("\0"))
         for name in filter(None, untracked):
             h.update(name.encode("utf-8") + b"\0")
             try:
