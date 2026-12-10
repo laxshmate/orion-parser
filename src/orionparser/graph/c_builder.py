@@ -112,6 +112,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.fields = defaultdict(list)
         self.scopes = [{}]
         self.tags = [{}]
+        self.compound_scopes = [False]   # per scope: a compound statement's (Clang's isCompoundStmtScope)
+        self.saved_scopes = {}           # id(block or for statement) -> (scope, tags) it had
         self.linkage = {}
         self.fn = None
         self.owner = None
@@ -469,13 +471,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.edges.append((u, v, {"layer": M.AST, "role": role, "index": index}))
 
     # -- scopes ---------------------------------------------------------------
-    def push(self):
+    def push(self, compound=False):
         self.scopes.append({})
         self.tags.append({})
+        self.compound_scopes.append(compound)
 
     def pop(self):
         scope = self.scopes.pop()
         self.tags.pop()
+        self.compound_scopes.pop()
         for restore in reversed(self.scope_restores.pop(id(scope), ())):
             restore()
 
@@ -1722,7 +1726,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         `__builtin_assume(0)`."""
         if target is not None and self.nodes[target].get("noreturn"):
             return True
-        if name in _NORETURN_NAMES:
+        if name in _NORETURN_NAMES and (name.startswith("__builtin_") or not getattr(self.unit, "lenient", False)):
+            # (the lenient tier is -ffreestanding: `exit` & co. are no library builtins there, declared or not -
+            # only an attribute makes them noreturn; audit6 R30)
             return True
         if name == "__builtin_assume" and len(arguments) == 1:
             return self.constant(arguments[0]) == 0
@@ -2075,12 +2081,18 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                     data["resolved"] = M.IMPLICIT
                     data["reason"] = M.REASON_IMPLICIT
                     self.implicit_calls.append((node, use, name, callee))
-                    # Clang declares it implicitly in the innermost block that has no declaration of the name
-                    # (Sema::ImplicitlyDefineFunction): one implicit declaration there, at this call's name
-                    mark = (id(self.scopes[-1]), name)
-                    if mark not in self.implicit_marks:
+                    # Clang declares it implicitly (Sema::ImplicitlyDefineFunction, at this call's name) when no
+                    # earlier implicit declaration is in scope, in the innermost compound statement (a block, a
+                    # statement expression; not the scope of an `if` / `while` body without braces, a `for` header
+                    # or a `switch` condition: isCompoundStmtScope), where the blocks inside it see it too
+                    visible = any((id(scope), name) in self.implicit_marks for scope in self.scopes)
+                    home = next((scope for scope, compound in zip(reversed(self.scopes),
+                                                                  reversed(self.compound_scopes)) if compound),
+                                self.scopes[-1])
+                    mark = (id(home), name)
+                    if not visible:
                         self.implicit_marks.add(mark)
-                        self.alive_scopes.append(self.scopes[-1])
+                        self.alive_scopes.append(home)
                         place = self.placed(callee)
                         self.implicit_places.setdefault(name, []).append({"file": place[0], "line": place[1],
                                                                           "col": place[2]})
@@ -2712,7 +2724,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         protected = len(self.fn.protected) if self.fn is not None else 0
         if src is not None and self.fn is not None:
             self.fn.protected.append(("statement expression", id(src)))
-        self.push()
+        self.push(compound=True)
         index = 0
         for item in compound["items"]:
             for child, role in self.statement(item):
@@ -2725,6 +2737,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                     if children and children[0]:
                         self.edges[-1][2]["decl_children"] = children[0]
                 index += 1
+        # (kept for the evaluator: a statement expression's statements are evaluated with their names, §12.18-1)
+        self.saved_scopes[id(compound)] = (self.scopes[-1], self.tags[-1])
         self.pop()
         self.depth = saved
         if self.fn is not None:
@@ -2793,8 +2807,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         if kind == "IfStatement":
             node = self.add(M.SEL, s, self.num(), type="if")
             fn.complexity += 1
-            fn.known[node] = self.known_condition(s["test"])
             self.cond(node, s["test"])
+            # (after the condition is built: a statement expression in it is evaluated with its own names)
+            fn.known[node] = self.known_condition(s["test"])
             self.check_condition_types(s, s["test"])
             self.sub(node, s["consequent"], "then", 1)
             if s["alternate"] is not None:
@@ -2837,16 +2852,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         elif kind == "WhileStatement":
             node = self.add(M.LOOP, s, self.num(), type="while")
             fn.complexity += 1
-            fn.known[node] = self.known_condition(s["test"])
             self.cond(node, s["test"])
+            fn.known[node] = self.known_condition(s["test"])
             self.check_condition_types(s, s["test"])
             self.sub(node, s["body"], "body", 1)
         elif kind == "DoWhileStatement":
             node = self.add(M.LOOP, s, self.num(), type="do")
             fn.complexity += 1
             self.sub(node, s["body"], "body", 0)
-            fn.known[node] = self.known_condition(s["test"])
             self.cond(node, s["test"], "cond", 1)
+            fn.known[node] = self.known_condition(s["test"])
             self.check_condition_types(s, s["test"])
         elif kind == "ForStatement":
             node = self.add(M.LOOP, s, self.num(), type="for")
@@ -2867,14 +2882,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                     fn.stmt_map[id(init)] = root
                     self.ast(node, root, "init", 0)
             if s["test"] is not None:
-                fn.known[node] = self.known_condition(s["test"], own=0)
                 self.cond(node, s["test"], "cond", 1)
+                fn.known[node] = self.known_condition(s["test"], own=0)
                 self.check_condition_types(s, s["test"])
             if s["update"] is not None:
                 root = self.stmt_expr(s["update"])
                 fn.stmt_map[id(s["update"])] = root
                 self.ast(node, root, "update", 2)
             self.sub(node, s["body"], "body", 3)
+            self.saved_scopes[id(s)] = (self.scopes[-1], self.tags[-1])
             self.pop()
         elif kind == "ReturnStatement":
             node = self.add(M.JUMP, s, self.num(), type="return", label="")

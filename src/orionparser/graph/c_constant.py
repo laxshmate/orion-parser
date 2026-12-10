@@ -1123,6 +1123,208 @@ class Evaluator:
         value = self.fold_int(e["left"] if constants[0] else e["right"])
         return True if value else None
 
+    # -- statement expressions (Clang's VisitStmtExpr / EvaluateStmt, folding: EM_IgnoreSideEffects) ----------------
+    _STEPS = 10000          # (a statement expression that runs longer is not folded: Clang's step limit)
+
+    def statement_expression(self, e, depth):
+        """The value of `({ ... })` as Clang's evaluator folds it (audit6 R29, checked form by form against clang's
+        DumpCFG): the statements before the last are evaluated - an expression statement that does not fold is
+        a side effect and is skipped; a declaration of an automatic object needs an initializer that folds (a
+        `static` one fails), `if` / loops / `switch` run with conditions that fold, `return` / `goto` / asm fail -
+        and the value is that of the last statement, which must be an expression.  An automatic object is read
+        only when it is const and not volatile (C: other objects are not constants)."""
+        body = e["body"]
+        items = body["items"]
+        if not items:
+            return None
+        if not getattr(self, "running", 0):
+            self.steps = 0              # (one budget for a statement expression and those inside it)
+        self.running = getattr(self, "running", 0) + 1
+        try:
+            return self._statement_expression(body, items, depth)
+        finally:
+            self.running -= 1
+
+    def _statement_expression(self, body, items, depth):
+        with self._scope_of(body) as ok:
+            if not ok:
+                return None
+            for item in items[:-1]:
+                if self._run(item, depth) != "ok":
+                    return None
+            last = items[-1]
+            if last["type"] != "ExpressionStatement" or last.get("expression") is None \
+                    or last.get("error") is not None:
+                return None
+            return self.evaluate(last["expression"], depth + 1)
+
+    def _scope_of(self, owner):
+        """The scope the builder made for a block (or a `for`) the statements of ``owner`` stand in, pushed while
+        they are evaluated (their names are found there); without it only a block that declares nothing."""
+        evaluator = self
+
+        class _Pushed:
+            def __enter__(self):
+                b = evaluator.b
+                saved = getattr(b, "saved_scopes", {}).get(id(owner))
+                self.pushed = saved is not None
+                if saved is not None:
+                    b.scopes.append(saved[0])
+                    b.tags.append(saved[1])
+                    b.compound_scopes.append(True)
+                    return True
+                items = owner.get("items") if owner.get("type") == "CompoundStatement" else None
+                return items is not None and not any(i.get("type") == "Declaration" for i in items)
+
+            def __exit__(self, *exc):
+                if self.pushed:
+                    b = evaluator.b
+                    b.scopes.pop()
+                    b.tags.pop()
+                    b.compound_scopes.pop()
+                return False
+        return _Pushed()
+
+    def _initializer_folds(self, init, depth):
+        if init is None:
+            return True
+        kind = init.get("type")
+        if kind == "InitializerList":
+            return all(self._initializer_folds(x, depth) for x in init["elements"])
+        if kind == "DesignatedInitializer":
+            return self._initializer_folds(init["value"], depth)
+        if kind == "StringLiteral":
+            return True
+        return self.evaluate(init, depth + 1) is not None
+
+    def _run(self, s, depth):
+        """Run one statement: "ok", "break", "continue", or None when Clang's evaluator fails on it."""
+        self.steps += 1
+        if self.steps > self._STEPS or s is None:
+            return None
+        kind = s["type"]
+        if kind == "ExpressionStatement":
+            if s.get("error") is not None:
+                return None
+            if s.get("expression") is not None and self.evaluate(s["expression"], depth + 1) is None:
+                self.side_effect = True          # (EvaluateIgnoredValue: noteSideEffect, and go on)
+            return "ok"
+        if kind == "Declaration":
+            words = [w for w in s["specifiers"] if isinstance(w, str)]
+            if "typedef" in words:
+                return "ok"
+            if "static" in words or "_Thread_local" in words:
+                return None                      # (a static local: not in a constant evaluation)
+            for item in s.get("declarators") or ():
+                if not self._initializer_folds(item.get("initializer"), depth):
+                    return None
+            return "ok"
+        if kind in ("StaticAssertion", "LocalLabelDeclaration"):
+            return "ok"
+        if kind in ("BreakStatement", "ContinueStatement"):
+            return "break" if kind == "BreakStatement" else "continue"
+        if kind in ("LabeledStatement", "CaseStatement"):
+            return self._run(s["body"], depth)
+        if kind == "CompoundStatement":
+            with self._scope_of(s) as ok:
+                if not ok:
+                    return None
+                for item in s["items"]:
+                    result = self._run(item, depth)
+                    if result != "ok":
+                        return result
+            return "ok"
+        if kind == "IfStatement":
+            truth = _truth(self.evaluate(s["test"], depth + 1))
+            if truth is None:
+                return None
+            branch = s["consequent"] if truth else s["alternate"]
+            return "ok" if branch is None else self._run(branch, depth)
+        if kind in ("WhileStatement", "DoWhileStatement"):
+            test_after = kind == "DoWhileStatement"
+            while True:
+                if not test_after:
+                    truth = _truth(self.evaluate(s["test"], depth + 1))
+                    if truth is None:
+                        return None
+                    if not truth:
+                        return "ok"
+                result = self._run(s["body"], depth)
+                if result is None:
+                    return None
+                if result == "break":
+                    return "ok"
+                if test_after:
+                    truth = _truth(self.evaluate(s["test"], depth + 1))
+                    if truth is None:
+                        return None
+                    if not truth:
+                        return "ok"
+                self.steps += 1
+                if self.steps > self._STEPS:
+                    return None
+        if kind == "ForStatement":
+            with self._scope_of(s) as ok:
+                if not ok and s.get("init") is not None and s["init"].get("type") == "Declaration":
+                    return None
+                init = s.get("init")
+                if init is not None:
+                    if init.get("type") in ("Declaration", "StaticAssertion"):
+                        if self._run(init, depth) != "ok":
+                            return None
+                    elif self.evaluate(init, depth + 1) is None:
+                        self.side_effect = True
+                while True:
+                    if s.get("test") is not None:
+                        truth = _truth(self.evaluate(s["test"], depth + 1))
+                        if truth is None:
+                            return None
+                        if not truth:
+                            return "ok"
+                    result = self._run(s["body"], depth)
+                    if result is None:
+                        return None
+                    if result == "break":
+                        return "ok"
+                    if s.get("update") is not None and self.evaluate(s["update"], depth + 1) is None:
+                        self.side_effect = True
+                    self.steps += 1
+                    if self.steps > self._STEPS:
+                        return None
+        if kind == "SwitchStatement":
+            value = self.evaluate(s["test"], depth + 1)
+            body = s["body"]
+            if not isinstance(value, Int) or body.get("type") != "CompoundStatement":
+                return None
+            with self._scope_of(body) as ok:
+                if not ok:
+                    return None
+                items = body["items"]
+                start = default = None
+                for index, item in enumerate(items):
+                    label = item
+                    while label.get("type") == "CaseStatement":
+                        if label.get("test") is None:
+                            default = index if default is None else default
+                        else:
+                            case = self.evaluate(label["test"], depth + 1)
+                            if not isinstance(case, Int):
+                                return None
+                            if case.value == value.value and start is None:
+                                start = index
+                        label = label["body"]
+                start = start if start is not None else default
+                if start is None:
+                    return "ok"
+                for item in items[start:]:
+                    result = self._run(item, depth)
+                    if result == "break":
+                        return "ok"
+                    if result != "ok":
+                        return result
+            return "ok"
+        return None             # (return, goto, asm: the evaluation stops there)
+
     def evaluate(self, e, depth=0):
         """Int, float, or None."""
         if depth > 200:
@@ -1156,12 +1358,7 @@ class Evaluator:
         if kind == "StringLiteral":
             return Ptr(("str", self.string_units(e["parts"]))) if self.folding else None
         if kind == "GNUStatementExpression" and self.folding:
-            # (Clang evaluates a statement expression; followed for the simple one, `({ expression; })`)
-            items = e["body"]["items"]
-            if len(items) == 1 and items[0]["type"] == "ExpressionStatement" \
-                    and items[0].get("expression") is not None and items[0].get("error") is None:
-                return self.evaluate(items[0]["expression"], depth + 1)
-            return None
+            return self.statement_expression(e, depth)
         if kind == "CommaExpression" and self.folding:
             # (Clang evaluates the left operand only for its side effects: one it cannot fold is one)
             if self.evaluate(e["left"], depth + 1) is None:

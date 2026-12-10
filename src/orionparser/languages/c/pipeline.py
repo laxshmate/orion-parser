@@ -1897,6 +1897,20 @@ def _positioned(action, grammar, length):
     return reduce
 
 
+def _attributes_begin_declarations(grammar):
+    """A declaration or function definition that starts with GNU attributes (`__attribute__((format(...)))` on
+    the line before `int say(...)`) begins at the first of them, as Clang's Decl::getBeginLoc (spec §12.3)."""
+    starts = getattr(grammar, "attribute_starts", None)
+    if not starts:
+        return
+    positions = grammar.positions
+    for value in grammar.alive:
+        if value.__class__ is dict and value.get("type") in ("Declaration", "FunctionDefinition"):
+            span = positions.get(id(value))
+            if span is not None and span[0] in starts:
+                positions[id(value)] = (starts[span[0]], span[1])
+
+
 def parser_state(source, positioned=False, gnu_extensions=False):
     """Per-thread lexer/parser, reset for ``source``.
 
@@ -1921,6 +1935,7 @@ def parser_state(source, positioned=False, gnu_extensions=False):
             production.callable = actions[positioned]
         _state.positioned = positioned
     _state.grammar.source = source
+    _state.grammar.attribute_starts = {}
     _state.grammar.positions = {}
     _state.grammar.alive = []
     _state.grammar.in_system_header = False
@@ -2043,4 +2058,5 @@ class CPipeline(CFamilyPipeline):
             raise state.grammar.error(offset, "identifier list outside its function definition")
         if extensions:
             unit["systemHeaderExtensions"] = extensions
+        _attributes_begin_declarations(state.grammar)
         return unit

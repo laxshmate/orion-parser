@@ -64,8 +64,15 @@ def header_tokens(tokens, grammar, extensions):
     if notes is None:
         notes = grammar.lex_notes = []
     dropped = None               # the offset of an attribute dropped right before this token
+    starts = getattr(grammar, "attribute_starts", None)
+    if starts is None:
+        starts = grammar.attribute_starts = {}
     for token in tokens:
         attribute_before, dropped = dropped, None
+        if attribute_before is not None:
+            # (where the attributes right before this token begin: a declaration that starts with them begins
+            # there, as Clang's Decl::getBeginLoc - spec §12.3)
+            starts[token.lexpos] = attribute_before[0]
         token.system_header = grammar.in_system_header or gnu
         token.in_system = grammar.in_system_header       # (a system header indeed, whatever the mode)
         if getattr(token, "gnu_imaginary", False):
@@ -160,7 +167,8 @@ def header_tokens(tokens, grammar, extensions):
             continue
         extensions.append(record)
         if spelling in _GROUPED:
-            dropped = (token.lexpos, end)
+            # (a run of attributes: from the first)
+            dropped = (attribute_before[0] if attribute_before is not None else token.lexpos, end)
         if spelling in _ALIASES:
             token.spelling = spelling  # keeps the source extent for position tables
             token.type, token.value = _ALIASES[spelling]

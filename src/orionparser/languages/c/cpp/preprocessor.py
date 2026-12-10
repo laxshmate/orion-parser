@@ -3037,22 +3037,31 @@ class _Run:
                 p.print_line("<command-line>", 0, " 2")
             self.discard -= 1
         pre = []
-        # (Clang 18's driver reads no stdc-predef.h, on Linux either: not in the strict analysis with Clang's macros)
-        if self.profile.pre_include and self.clang_tables is None:
-            found =self.find_header(self.profile.pre_include, True, "include", None)
+        predef = None
+        if self.profile.pre_include:
+            found = self.find_header(self.profile.pre_include, True, "include", None)
             if found is not None:
                 pre.append(found)
+                predef = found
         for f in cfg.forced_includes:
             pre.append(self._cmdline_file(f))
-        for host, spelled, d in pre:
+        for item in pre:
+            host, spelled, d = item
             sysp = d.sysp if d is not None else 0
             nb = self.push_file(host, spelled, sysp, cref, 0, d, True)
             if nb is None:
                 continue
+            # Clang 18's driver reads no stdc-predef.h (on Linux either): with Clang's macros (the strict analysis,
+            # spec §12.19) the file is read as GCC reads it - the same files, the same graph - but the macros it
+            # defines do not stay
+            kept = dict(self.macros) if item is predef and self.clang_tables is not None else None
             p.print_line(spelled, 1, " 1", sysp)
             self.lexer_diags(nb, 0)
             self.scan()
             p.print_line("<command-line>", 0, " 2")
+            if kept is not None:
+                self.macros.clear()
+                self.macros.update(kept)
         self.pre_depth = 0
         mb = self.push_file(main_host, main_spelled, 0, None, 0, None, False)
         self.main_ref = mb.ref
