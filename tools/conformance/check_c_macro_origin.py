@@ -209,7 +209,7 @@ def all_nodes_one(job):
            "validation": Counter(), "functions": 0, "undetermined": 0}
     defines = OVERRIDE + list(corpus["defines"])
     stored = json.loads(Path(opath).read_text(encoding="utf-8")) if opath else {"tier": "strict"}
-    extra = oracle.LENIENT_FLAGS if stored.get("tier") == "lenient" else ()
+    extra = (oracle.LENIENT_FLAGS if stored.get("tier") == "lenient" else []) + list(corpus.get("clang_flags", ()))
     options = [("U", d.split("=")[0]) for d in OVERRIDE] + [("D", d) for d in defines]
     started = time.time()
     with tempfile.TemporaryDirectory() as work:
@@ -351,7 +351,8 @@ def main_all_nodes(args):
         for path in sorted(C_CASES.glob("*.c")):
             row = expected.get(path.name, {})
             if row.get("result") == "match" and row.get("tier") == "strict":
-                corpus = {"include_dirs": [str(C_CASES)], "defines": [], "root": str(C_CASES)}
+                corpus = {"include_dirs": [str(C_CASES)], "defines": [], "root": str(C_CASES),
+                          "clang_flags": row.get("clang_flags", [])}
                 jobs.append(("c_cases", str(path), None, corpus))
     else:
         manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))

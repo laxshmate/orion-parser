@@ -10,7 +10,7 @@ import re
 
 # Version of the graph's shape (node kinds, attributes, edges).  Raise it whenever the builder
 # changes what it produces: cached graphs of another version are rebuilt (graph/cache.py).
-GRAPH_SCHEMA_VERSION = 8
+GRAPH_SCHEMA_VERSION = 9
 
 # -- node kinds (§5) ------------------------------------------------------------
 FILE = "File"
@@ -32,9 +32,10 @@ INIT = "Init"
 UNRESOLVED = "Unresolved"
 ENTRY = "Entry"
 EXIT = "Exit"
+ASM = "Asm"         # a GNU asm statement / file-scope asm (spec §12.1)
 ERROR = "Error"       # a range the tolerant mode could not analyze (spec §13); a pass-through node in the cfg
 NODE_KINDS = (FILE, FUNC, VAR, TYPE, MACRO, BLOCK, SEL, LOOP, JUMP, LABEL, OPE, CALL, USE, NUM, STR, INIT,
-              UNRESOLVED, ENTRY, EXIT, ERROR)
+              UNRESOLVED, ENTRY, EXIT, ERROR, ASM)
 
 # Error.stage / Error.granularity (spec §13)
 ERROR_STAGES = ("preprocess", "lex", "parse")
@@ -107,6 +108,7 @@ WHY_EXTERNAL_VAR = "解析範囲に定義が無い外部変数"
 WHY_EXTERNAL_CALLER = "外部から呼ばれる関数の引数"
 WHY_EXPOSED = "解析していない外部関数へ渡した(または外部から受け取った)領域"
 WHY_VA_ARG = "可変長引数から取り出した値"
+WHY_ASM_OUTPUT = "asm 文の出力"
 WHY_UNKNOWN_CALLEE = "呼び先が閉じていない間接呼び出しの戻り値"
 
 # Ope.type

@@ -14,7 +14,11 @@ with two oracles (docs/specs/c-property-graph-spec.md §12.8, §12.14):
   * the items clang drops from the semantic form (libclang's syntactic items whose value the JSON's semantic
     form does not have) are exactly those Orion marks ``excess`` / ``overridden``;
   * the integer constants (array lengths, enumerators, case values, bit widths, _Static_assert) equal
-    clang's (libclang), check_c_graph.compare_constants.
+    clang's (libclang), check_c_graph.compare_constants;
+  * the GNU asm statements of each function (place, operand expressions) equal clang's GCCAsmStmt
+    (check_c_graph.compare, c_clang_oracle.asm_facts).
+
+A case whose first line is ``// CLANG-FLAGS: …`` gives Clang (both tiers, JSON and libclang) those flags too.
 
 The outcome of a file is one of:
 
@@ -145,6 +149,15 @@ def _orion_dropped(graph, main):
     return out
 
 
+def case_clang_flags(path):
+    """The flags a case adds to Clang's on its first line, ``// CLANG-FLAGS: -fgnu-keywords`` (the oracle is
+    -std=c17, where ``asm`` is an identifier; Orion's graph analysis reads it as GCC's keyword)."""
+    import re
+    first = Path(path).read_text(encoding="utf-8").splitlines()[0]
+    m = re.match(r"// CLANG-FLAGS: (.*)", first)
+    return m.group(1).split() if m else []
+
+
 def run_case(path, work):
     import c_clang_oracle as oracle
     import c_libclang_oracle as lc
@@ -162,11 +175,14 @@ def run_case(path, work):
         return {"result": "preprocess-fails", "reason": str(error).splitlines()[0][:200]}
     ipath = Path(work) / (path.stem + ".i")
     ipath.write_text(text, encoding="utf-8", newline="\n")
-    res = oracle.run_tiered(str(ipath), str(path))
+    extra = case_clang_flags(path)
+    res = oracle.run_tiered(str(ipath), str(path), extra_flags=extra)
     if not res["accepted"]:
         diag = (res["diagnostics"] or [{"message": "rejected"}])[0]["message"]
         return {"result": "clang-rejects", "tier": res["tier"], "reason": diag[:160]}
     row = {"tier": res["tier"], "functions": len(res["functions"])}
+    if extra:
+        row["clang_flags"] = extra
     try:
         graph = build_c_graph(analyze_c_unit(ipath, root=path.parent), root=path.parent)
     except ValueError as error:
@@ -176,7 +192,7 @@ def run_case(path, work):
     if actual is None:
         row.update(result="mismatch", mismatches=[["*", "origin", str(path), "no File node"]])
         return row
-    flags = oracle.LENIENT_FLAGS if res["tier"] == "lenient" else ()
+    flags = (oracle.LENIENT_FLAGS if res["tier"] == "lenient" else []) + extra
     constants = []
     # the second oracle (libclang: the syntactic form) is required: without it the check fails, it is not skipped
     syntactic = lc.syntactic_facts(ipath, str(path), flags, constants=constants)

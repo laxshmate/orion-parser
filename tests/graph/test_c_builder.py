@@ -567,3 +567,92 @@ def test_gnu_forms_accepted_only_in_gnu_mode(tmp_path):
     assert sorted(g.nodes[a]["name"] for a in address) == ["one", "two"]
     assert g.nodes[one(g, M.TYPE, name="E")]["is_complete"] is True
     assert validate_graph(g) == []
+
+
+def _dfg(g):
+    """{(source kind, name, access, line), (target name, access, line)} of the dfg edges."""
+    def describe(n):
+        d = g.nodes[n]
+        return (d["kind"], d.get("name"), d.get("access"), d["line"])
+    return {(describe(u), describe(v)) for u, v, d in g.edges(data=True) if d["layer"] == M.DFG}
+
+
+def test_gnu_asm_statement_operands_and_data_flow(tmp_path):
+    """GNU asm (spec §12.1): an Asm node whose ast children are the output then the input expressions;
+    outputs are written ("+" read and written), inputs read, in the dfg."""
+    g = graph_of(tmp_path, """\
+        int f(int c, int v, int *p)
+        {
+          int o;
+          __asm__ __volatile__("op %0, %1" : "+r"(c), [out] "=r"(o) : "r"(v + 1), "m"(*p) : "cc", "memory");
+          return c + o;
+        }
+        """)
+    asm = one(g, M.ASM)
+    d = g.nodes[asm]
+    assert (d["type"], d["line"], d["col"], d["keyword"], d["qualifiers"]) == ("statement", 4, 3, "__asm__", ["volatile"])
+    assert (d["template"], d["outputs"], d["inputs"], d["clobbers"], d["labels"], d["basic"]) == (
+        '"op %0, %1"', ['"+r"', '[out] "=r"'], ['"r"', '"m"'], ['"cc"', '"memory"'], [], False)
+    roles = [(e["role"], g.nodes[v]["kind"], g.nodes[v].get("name"), g.nodes[v].get("access"))
+             for v, e in out(g, asm, M.AST)]
+    assert roles == [("output", "Use", "c", "readwrite"), ("output", "Use", "o", "write"),
+                     ("input", "Ope", "+", None), ("input", "Ope", "*", None)]
+    flows = _dfg(g)
+    # c: the parameter reaches the asm (read and written there), the asm's write reaches the return
+    assert (("Var", "c", None, 1), ("Use", "c", "readwrite", 4)) in flows
+    assert (("Use", "c", "readwrite", 4), ("Use", "c", "read", 5)) in flows
+    assert (("Var", "c", None, 1), ("Use", "c", "read", 5)) not in flows      # killed by the asm's write
+    # o: written by the asm only (no initializer), read by the return
+    assert (("Use", "o", "write", 4), ("Use", "o", "read", 5)) in flows
+    # the inputs are read at the asm: v from its parameter, p for *p
+    assert (("Var", "v", None, 1), ("Use", "v", "read", 4)) in flows
+    assert (("Var", "p", None, 1), ("Use", "p", "read", 4)) in flows
+    cfg = [(g.nodes[u]["kind"], g.nodes[v]["kind"], e["branch"]) for u, v, e in g.edges(data=True) if e["layer"] == M.CFG]
+    assert ("Asm", "Jump", "flow") in cfg and ("Var", "Asm", "flow") in cfg
+    assert validate_graph(g) == []
+
+
+def test_gnu_asm_goto_labels_and_other_forms(tmp_path):
+    """asm goto: a goto cfg edge to each label plus the fall-through; basic asm, `__asm volatile`, `asm volatile`
+    (GNU mode only), file-scope asm; an asm label of a declarator is no node (as before)."""
+    from orionparser.languages.c.pipeline import CPipeline
+    from orionparser.languages.c_family import CParseError
+    g = graph_of(tmp_path, """\
+        __asm__(".globl marker");
+        extern int real(void) __asm__("real_name");
+        int f(int x)
+        {
+          register int r __asm__("ebx") = x;
+          __asm__ goto("" : : "r"(x) : : out, done);
+          __asm volatile("nop");
+          asm volatile("" : "+r"(r));
+          __asm__("nop");
+          return r;
+        out:
+          return 0;
+        done:
+          return 1;
+        }
+        int g(int asm) { return asm; }
+        """)
+    asms = sorted((g.nodes[n]["line"], g.nodes[n]["type"], g.nodes[n]["keyword"], tuple(g.nodes[n]["qualifiers"]),
+                   g.nodes[n]["basic"]) for n in find(g, M.ASM))
+    assert asms == [(1, "file", "__asm__", (), True), (6, "statement", "__asm__", ("goto",), False),
+                    (7, "statement", "__asm", ("volatile",), True), (8, "statement", "asm", ("volatile",), False),
+                    (9, "statement", "__asm__", (), True)]
+    goto = one(g, M.ASM, line=6)
+    assert g.nodes[goto]["labels"] == ["out", "done"]
+    edges = sorted((g.nodes[v]["kind"], g.nodes[v].get("name"), e["branch"]) for v, e in out(g, goto, M.CFG))
+    assert edges == [("Asm", None, "flow"), ("Label", "done", "goto"), ("Label", "out", "goto")]
+    assert g.nodes[one(g, M.FUNC, name="f")]["complexity"] == 3         # two labels: two more ways out
+    assert g.nodes[one(g, M.FUNC, name="real")]["is_definition"] is False
+    assert [g.nodes[v]["name"] for v in find(g, M.VAR, name="r")] == ["r"]
+    # `asm` declared as an ordinary identifier stays an identifier
+    assert [g.nodes[u]["access"] for u in find(g, M.USE, name="asm")] == ["read"]
+    assert validate_graph(g) == []
+    with pytest.raises(CParseError):
+        CPipeline().parse("void f(void) { asm volatile(\"nop\"); }")      # strict C17: `asm` is an identifier
+    with pytest.raises(CParseError):
+        CPipeline().parse_with_positions("void f(void) { __asm__ volatile volatile(\"\"); }", gnu_extensions=True)
+    with pytest.raises(CParseError):
+        CPipeline().parse_with_positions("void f(void) { __asm__(\"\" : : : : l); l:; }", gnu_extensions=True)

@@ -1,4 +1,5 @@
 """PLY grammar for preprocessed C translation units."""
+import itertools
 import re
 from threading import Lock, local
 
@@ -195,6 +196,107 @@ class CGrammar(DeclarationRules, LexicalRules):
         "statement : GOTO '*' expression ';'"
         self.require_gnu(p.lexpos(2), "computed goto")
         p[0] = {"type": "GNUComputedGoto", "target": p[3]}
+
+    # -- GNU asm (https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html, Basic Asm) ----------------------------
+    # `asm-keyword asm-qualifiers ( template [: outputs [: inputs [: clobbers [: goto-labels]]]] ) ;`
+    # The keyword token GNU_ASM comes from the header adapter (`__asm__` / `__asm`, in system headers or GNU
+    # mode) or from tokens_for_parse (`asm`, GNU mode only); it reaches the parser only where a statement or an
+    # external declaration may start (an asm label of a declarator is dropped before).
+    def p_gnu_asm_statement(self, p):
+        "statement : GNU_ASM asm_qualifiers '(' asm_body ')' ';'"
+        qualifiers = p[2]
+        body = p[4]
+        if body["labels"] is not None and "goto" not in qualifiers:
+            raise self.error(p.lexpos(5), "asm goto labels without the goto qualifier")
+        # (`asm goto("…")` without a label list: Clang 18 accepts it, so it is accepted here too)
+        p[0] = {"type": "GNUAsmStatement", "keyword": p[1], "qualifiers": qualifiers, **body}
+
+    def p_gnu_asm_external(self, p):
+        "external : GNU_ASM '(' string_literal ')' ';'"
+        p[0] = {"type": "GNUFileScopeAsm", "keyword": p[1], "template": p[3]}
+
+    def p_asm_qualifiers(self, p):
+        """asm_qualifiers : empty
+                          | asm_qualifiers QUALIFIER
+                          | asm_qualifiers FUNCTION_SPEC
+                          | asm_qualifiers GOTO"""
+        if len(p) == 2:
+            p[0] = []
+            return
+        word = p[2]
+        if word not in ("volatile", "inline", "goto"):
+            raise self.error(p.lexpos(2), f"{word!r} is not an asm qualifier")
+        if word in p[1]:
+            raise self.error(p.lexpos(2), f"duplicate asm qualifier {word!r}")
+        p[0] = p[1] + [word]
+
+    def p_asm_body(self, p):
+        """asm_body : string_literal
+                    | string_literal ':' asm_operands
+                    | string_literal ':' asm_operands ':' asm_operands
+                    | string_literal ':' asm_operands ':' asm_operands ':' asm_clobbers
+                    | string_literal ':' asm_operands ':' asm_operands ':' asm_clobbers ':' asm_labels"""
+        n = len(p)
+        p[0] = {"template": p[1], "basic": n == 2,
+                "outputs": p[3] if n > 2 else [], "inputs": p[5] if n > 4 else [],
+                "clobbers": p[7] if n > 6 else [], "labels": p[9] if n > 8 else None}
+
+    def p_asm_operands(self, p):
+        """asm_operands : empty
+                        | asm_operand_list
+           asm_operand_list : asm_operand
+                            | asm_operand_list ',' asm_operand"""
+        if len(p) == 2:
+            p[0] = [] if p[1] is None else (p[1] if isinstance(p[1], list) else [p[1]])
+        else:
+            p[1].append(p[3])
+            p[0] = p[1]
+
+    def p_asm_operand(self, p):
+        """asm_operand : string_literal '(' expression ')'
+                       | '[' asm_name ']' string_literal '(' expression ')'"""
+        if len(p) == 5:
+            p[0] = {"type": "GNUAsmOperand", "name": None, "constraint": p[1], "expression": p[3]}
+        else:
+            p[0] = {"type": "GNUAsmOperand", "name": p[2], "constraint": p[4], "expression": p[6]}
+
+    def p_asm_clobbers(self, p):
+        """asm_clobbers : empty
+                        | asm_clobber_list
+           asm_clobber_list : string_literal
+                            | asm_clobber_list ',' string_literal"""
+        if len(p) == 2:
+            if p[1] is None:
+                p[0] = []
+            elif p.slice[1].type == "string_literal":
+                p[0] = [p[1]]
+            else:
+                p[0] = p[1]
+        else:
+            p[1].append(p[3])
+            p[0] = p[1]
+
+    def p_asm_labels(self, p):
+        """asm_labels : asm_label_list
+           asm_label_list : asm_name
+                          | asm_label_list ',' asm_name"""
+        if p.slice[0].type == "asm_labels":
+            p[0] = p[1]
+            return
+        offset = p.lexpos(len(p) - 1)
+        name = p[len(p) - 1]
+        self.goto_targets.setdefault(name, offset)
+        if len(p) == 2:
+            p[0] = [name]
+        else:
+            p[1].append(name)
+            p[0] = p[1]
+
+    def p_asm_name(self, p):
+        """asm_name : NAME
+                    | TYPEDEF_NAME"""
+        p.set_lexpos(0, p.lexpos(1))
+        p[0] = p[1]
 
     def p_gnu_label_address(self, p):
         "primary : AND LABEL_NAME"
@@ -450,6 +552,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                 return symbol.scope[name]
         return self.file_scope.get(name, name in self.assumed_types)
 
+    def ordinary_binding(self, name, stack):
+        """True if a declaration of ``name`` in the ordinary identifier name space is visible."""
+        return any(hasattr(symbol, "scope") and name in symbol.scope for symbol in stack) or name in self.file_scope
+
     def is_typedef(self, name, stack):
         return bool(self.name_binding(name, stack))
 
@@ -514,6 +620,31 @@ class CGrammar(DeclarationRules, LexicalRules):
                 token = following if following is not None else next(tokens, None)
                 following = None
                 continue
+            if token.type == "GNU_ASM":
+                if self.stack_prefix(parser, "GNU_ASM") is None:
+                    # an asm label of a declarator (`int f(void) __asm__("f_real");`): dropped with its group,
+                    # noted among the extensions as before
+                    sink, record = token.asm_record
+                    if not getattr(token, "asm_noted", False):
+                        token.asm_noted = True
+                        sink.append(record)
+                    token = following if following is not None else next(tokens, None)
+                    following = None
+                    continue
+                # a GNU asm statement / file-scope asm: the qualifiers and the parenthesized group are parsed
+                tokens = itertools.chain(token.asm_group, [following] if following is not None else [], tokens)
+                following = None
+            elif (token.type == "NAME" and token.value == "asm" and getattr(self, "gnu_extensions", False)
+                    and self.stack_prefix(parser, "GNU_ASM") is not None
+                    and not self.ordinary_binding(token.value, parser.symstack)):
+                # GNU C keyword `asm` (graph analysis only; the strict C17 parse keeps it an identifier, as
+                # Clang -std=c17 does): only where an asm statement / file-scope asm may start, followed by a
+                # qualifier or `(`, and when no declaration of an ordinary identifier `asm` is visible
+                following = next(tokens, None)
+                if following is not None and (following.type in ("(", "GOTO")
+                                              or (following.type, following.value) in (("QUALIFIER", "volatile"),
+                                                                                         ("FUNCTION_SPEC", "inline"))):
+                    token.type = "GNU_ASM"
             if token.type == "NAME":
                 builtin = _BUILTINS.get(token.value) or (
                     _GNU_BUILTINS.get(token.value) if getattr(self, "gnu_extensions", False) else None)

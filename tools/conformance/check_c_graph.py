@@ -19,6 +19,8 @@ their semantic order, nothing written inside a type) with the JSON oracle, the s
 written, the parameters' array bounds too) with libclang's cursors of the same .i (c_libclang_oracle; required —
 without it every file fails with "libclang の正解役が無い").  (d) The integer constants of the origin file's
 declarations (array lengths, enumerators, case values, bit widths, _Static_assert) are compared with libclang's.
+(e) Per function, the GNU asm statements (Asm nodes; clang's GCCAsmStmt) in preorder: line, column and the
+operand expressions (Orion kind, line, column of each output then input) — c_clang_oracle.asm_facts.
 No function is set aside as "not comparable".
 
 Files Clang rejected and files the preprocessor could not produce are reported
@@ -128,11 +130,12 @@ def _semantic_values(g, init, M):
     return slots if all(slot is not None for slot in slots) else None
 
 
-def _walk(g, body, semantic, M):
+def _walk(g, body, semantic, M, asm_out=None):
     """(calls, call nodes, callee definition lines, counts, problems) of a function body read one way."""
     calls, call_nodes, call_defs = [], [], []
     counts = dict.fromkeys(KINDS, 0)
     problems = []
+    asm = []
     stack = list(reversed(body))
     while stack:
         node = stack.pop()
@@ -140,6 +143,11 @@ def _walk(g, body, semantic, M):
         kind = data["kind"]
         if kind in (M.SEL, M.LOOP):
             counts[data["type"]] += 1
+        elif kind == M.ASM:
+            # [line, col, [[kind, line, col] of each operand]] — c_clang_oracle.asm_facts gives clang's
+            operands = [[g.nodes[child]["kind"], g.nodes[child]["line"], g.nodes[child]["col"]]
+                        for child, d in _ordered_children(g, node, M) if d["role"] in ("output", "input")]
+            asm.append([data["line"], data["col"], operands])
         elif kind == M.CALL and data["resolved"] in M.DIRECT_RESOLUTIONS:
             # direct/external/builtin: the Func at the end of the certain call edge; implicit (no declaration
             # anywhere in the unit): the Unresolved callee, named as called
@@ -166,6 +174,8 @@ def _walk(g, body, semantic, M):
         children = [(child, d) for child, d in _ordered_children(g, node, M)
                     if not (_in_type(g, node, d, M) if semantic else d["role"] == "align")]
         stack.extend(child for child, _ in reversed(children))
+    if asm_out is not None:
+        asm_out.extend(asm)
     return calls, call_nodes, call_defs, counts, problems
 
 
@@ -194,9 +204,11 @@ def facts_from_graph(g, origin):
         body = [child for child, _ in ast_children(g, func) if "body" in roles[child]]
         # the JSON oracle reads the body; libclang the whole definition (a VLA bound of a parameter)
         whole = [child for child, _ in ast_children(g, func) if roles[child] & {"param", "body"}]
-        calls, call_nodes, call_defs, counts, problems = _walk(g, body, True, M)
+        asm = []
+        calls, call_nodes, call_defs, counts, problems = _walk(g, body, True, M, asm)
         s_calls, s_nodes, _, s_counts, _ = _walk(g, whole, False, M)
         functions.append({"name": g.nodes[func]["name"], "calls": calls, "counts": counts, "call_defs": call_defs,
+                          "asm": asm,
                           "call_nodes": call_nodes, "problems": problems,
                           "syntactic_calls": s_calls, "syntactic_counts": s_counts, "syntactic_call_nodes": s_nodes})
     return functions
@@ -248,6 +260,16 @@ def compare_constants(theirs, ours):
     return out
 
 
+def _asm_equal(theirs, ours):
+    """The asm facts are equal; a column 0 on Orion's side (a node made inside a macro expansion of a .i from an
+    external preprocessor: spec §12.3, the column is not known) matches any column of clang's."""
+    def same(a, b):
+        return a[0] == b[0] and (b[1] == 0 or a[1] == b[1])
+    return len(theirs) == len(ours) and all(
+        same(a, b) and len(a[2]) == len(b[2]) and all(x[0] == y[0] and same(x[1:], y[1:]) for x, y in zip(a[2], b[2]))
+        for a, b in zip(theirs, ours))
+
+
 def compare(expected, actual, syntactic=None):
     """Mismatch records: (function, item, expected, actual).
 
@@ -289,6 +311,10 @@ def compare(expected, actual, syntactic=None):
         for kind in KINDS:
             if function["counts"].get(kind, 0) != mine["counts"][kind]:
                 out.append((name, kind, function["counts"].get(kind, 0), mine["counts"][kind]))
+        # GNU asm statements: place and operands (an oracle JSON written before the key existed counts as none:
+        # an asm statement Orion finds there shows as a difference, and the oracle is to be written again)
+        if not _asm_equal(function.get("asm", []), mine.get("asm", [])):
+            out.append((name, "asm statements", function.get("asm", []), mine.get("asm", [])))
         if syntactic is None:
             continue
         if lc is None:

@@ -62,6 +62,7 @@ json	ContinueStmt	-	Jump	begin
 json	GotoStmt	-	Jump	begin
 json	IndirectGotoStmt	-	Jump	begin	goto *p
 json	LabelStmt	-	Label	begin
+json	GCCAsmStmt	-	Asm	begin	GNU asm statement: its children are the output then the input expressions (template, constraints, clobbers and goto labels are not in the JSON; Orion keeps them as attributes)
 json	DeclStmt	-	-	transparent	Orion puts the declared nodes under the enclosing Block
 json	NullStmt	-	-	skip	a lone ";" (Orion has no node)
 json	AttributedStmt	-	-	transparent	the attribute itself is skipped below
@@ -138,6 +139,7 @@ libclang	CONTINUE_STMT	-	Jump	begin
 libclang	GOTO_STMT	-	Jump	begin
 libclang	INDIRECT_GOTO_STMT	-	Jump	begin
 libclang	LABEL_STMT	-	Label	begin
+libclang	ASM_STMT	-	Asm	begin	GNU asm statement inside a statement expression written in a type
 libclang	DECL_STMT	-	-	transparent
 libclang	NULL_STMT	-	-	skip
 libclang	VAR_DECL	-	Var	loc
@@ -157,6 +159,7 @@ orion	Sel	-	Sel	compared
 orion	Loop	-	Loop	compared
 orion	Jump	-	Jump	compared
 orion	Label	-	Label	compared
+orion	Asm	-	Asm	compared
 orion	Block	-	Block	compared
 orion	Init	-	Init	compared
 orion	Type	-	Type	compared

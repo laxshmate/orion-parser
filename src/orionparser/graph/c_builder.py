@@ -2158,6 +2158,8 @@ class CGraphBuilder(FlowFacts):
             node = self.add(M.JUMP, s, self.num(), type="goto", label="*")
             self.cond(node, s["target"], "value", 0)
             fn.computed.append(node)
+        elif kind == "GNUAsmStatement":
+            node = self.asm_statement(s)
         elif kind == "LabeledStatement":
             node = self.add(M.LABEL, s, self.num(), name=s["label"])
             fn.labels[s["label"]] = node
@@ -2166,6 +2168,51 @@ class CGraphBuilder(FlowFacts):
             self.fail(s, f"unknown statement node {kind}")
         fn.stmt_map[id(s)] = node
         return [(node, "item")]
+
+    @staticmethod
+    def asm_attributes(s):
+        """The attributes of an Asm node: what is written, as strings (the template, the operand heads
+        ``[name] "constraint"``, the clobbers); the operand expressions are its ast children."""
+        def literal(node):
+            return " ".join(node["parts"])
+
+        def head(operand):
+            return (f"[{operand['name']}] " if operand.get("name") else "") + literal(operand["constraint"])
+        return {"keyword": s["keyword"], "qualifiers": list(s.get("qualifiers", ())), "basic": s.get("basic", True),
+                "template": literal(s["template"]), "outputs": [head(o) for o in s.get("outputs", ())],
+                "inputs": [head(o) for o in s.get("inputs", ())],
+                "clobbers": [literal(c) for c in s.get("clobbers", ())], "labels": list(s.get("labels") or ())}
+
+    def asm_statement(self, s):
+        """GNU ``asm`` statement → Asm(type=statement) -output/input-> operand expressions (Clang's GCCAsmStmt:
+        its children are the output then the input expressions).  An output is written (``+`` in its constraint:
+        read and written), an input is read; a goto label is a cfg edge (spec §12.1)."""
+        fn = self.fn
+        node = self.add(M.ASM, s, self.num(), type="statement", **self.asm_attributes(s))
+        self.push_ctx()
+        index = 0
+        for operand in s["outputs"]:
+            constraint = "".join(part.strip('"') for part in operand["constraint"]["parts"])
+            child = self.expr(operand["expression"], "readwrite" if "+" in constraint else "write")
+            # what the asm stores is not known: an output that is a pointer container gets an unknown value
+            self.flow_write(child, frozenset({("x", M.WHY_ASM_OUTPUT)}), self.site(node))
+            self.ast(node, child, "output", index)
+            index += 1
+        for operand in s["inputs"]:
+            self.ast(node, self.expr(operand["expression"]), "input", index)
+            index += 1
+        self.pop_ctx(node)
+        if s.get("labels"):
+            fn.complexity += len(s["labels"])        # each label is one more way out of the statement
+        return node
+
+    def file_scope_asm(self, s):
+        """File-scope ``asm("…");`` (Clang's FileScopeAsmDecl) → Asm(type=file)."""
+        saved = self.owner
+        self.owner = (self.placed(s)[0], "asm")
+        node = self.add(M.ASM, s, self.num(), type="file", **self.asm_attributes(s))
+        self.owner = saved
+        return node
 
     # -- functions ------------------------------------------------------------
     def error_node(self, error, src=None):
@@ -2400,6 +2447,8 @@ class CGraphBuilder(FlowFacts):
                                 data["type_value"] = _mode_type(data["type"], mode) or data["type_value"]
                 elif declaration["type"] == "StaticAssertion":
                     self.ast(root, self.static_assert(declaration), "decl", index)
+                elif declaration["type"] == "GNUFileScopeAsm":
+                    self.ast(root, self.file_scope_asm(declaration), "decl", index)
             count = len(unit.ast["declarations"])
             for error in unit.errors:
                 if error.index not in self.error_done:
@@ -2705,6 +2754,12 @@ class _Flow:
             for label in dict.fromkeys(label for _, label in fn.label_refs):
                 fn.gotos.append((node, label))
             return []
+        if kind == "GNUAsmStatement":
+            # asm goto: an edge to every label, and the fall-through
+            self.place(node, preds)
+            for label in s.get("labels") or ():
+                fn.gotos.append((node, label))
+            return [(node, M.FLOW)]
         if kind == "LabeledStatement":
             self.place(node, preds)
             return self.stmt(s["body"], [(node, M.FLOW)])

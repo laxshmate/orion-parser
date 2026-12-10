@@ -13,8 +13,12 @@ same attributes.  For every file:
      extractable; ``--cases`` files — every combination of the macros named on their ``// MACROS:`` line
      (with each value of ``// VALUES:`` if any);
   3. each configuration is taken with ``select_config`` (all layers) and compared with the graph built
-     afresh.  A configuration ``select_config`` refuses is "refused" with its reason; one the fresh build
-     cannot analyze either is "n/a" (and must have been refused).
+     afresh.  A configuration ``select_config`` refuses is "refused" with its reason.  One the fresh build
+     cannot analyze either is not taken on trust: if the failure came after preprocessing (the parse or the
+     graph), Orion's preprocessed text goes to clang (c_clang_oracle's CLANG_FLAGS, then LENIENT_FLAGS, without
+     the AST dump).  Clang accepts it: "different" (reason "clang accepts, Orion rejects").  Clang rejects it
+     too: "n/a (clang rejects too)".  A preprocessing failure stays "n/a (preprocess)" with its message (the
+     preprocessor has its own oracle check).
 
 Printed: counts per corpus, every difference (file, configuration, node or edge, attribute, both values),
 the refusals by reason, ``config_only_regions`` (distinct regions and the total over translation units).
@@ -42,6 +46,10 @@ ROOT = Path(os.environ.get("ORION_C_CORPUS", "C:/tmp/orion-c-corpus"))
 CASES = HERE.parents[1] / "tests" / "conformance" / "c_variants"
 OVERRIDE = ["__GNUC__=4", "__GNUC_MINOR__=2", "__GNUC_PATCHLEVEL__=1"]
 WORD = re.compile(r"[A-Za-z_]\w*")
+# Version of the saved per-file results (--state): a result saved by another version is not reused.
+# 2: an "n/a" configuration is checked with clang (na_kind "preprocess" / "clang rejects too").
+STATE_VERSION = 2
+CLANG_ACCEPTS = "clang accepts, Orion rejects"
 NOT_MACROS = {"defined", "__GNUC__", "__GNUC_MINOR__", "__GNUC_PATCHLEVEL__", "__STDC__", "__STDC_VERSION__",
               "__cplusplus", "__has_include", "__has_attribute", "__has_builtin"}
 
@@ -138,6 +146,31 @@ def case_configs(path):
     return out
 
 
+def clang_verdict(text):
+    """(accepted, tier, first error) of clang on Orion's preprocessed text: CLANG_FLAGS without the AST dump,
+    then (only if rejected) with LENIENT_FLAGS too — the tiers of c_clang_oracle.run_tiered."""
+    import subprocess
+    import tempfile
+    import c_clang_oracle as oracle
+    base = [f for f in oracle.CLANG_FLAGS if f not in ("-Xclang", "-ast-dump=json")]
+    handle, path = tempfile.mkstemp(suffix=".i")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
+            out.write(text)
+        first = None
+        for tier, flags in (("strict", base), ("lenient", base + oracle.LENIENT_FLAGS)):
+            run = subprocess.run(["clang", *flags, path], capture_output=True, text=True, errors="replace")
+            errors = [line for line in run.stderr.splitlines() if oracle.DIAG.match(line)]
+            if run.returncode == 0 and not errors:
+                return True, tier, None
+            if first is None:
+                line = errors[0] if errors else f"clang exit code {run.returncode}"
+                first = re.sub(r"^.*?:(\d+):(\d+): ", r"line \1:\2: ", line)[:200]
+        return False, None, first
+    finally:
+        os.unlink(path)
+
+
 def check_file(job):
     import traceback
     from orionparser.graph.c_builder import build_c_graph
@@ -160,8 +193,14 @@ def check_file(job):
 
     def try_config(label, defs):
         record = {"label": label, "defines": defs}
+        preprocessed = {}
+
+        def keep(text):         # the preprocessed text the parse gets (unchanged): preprocessing succeeded
+            preprocessed["text"] = text
+            return text
         try:
-            fresh = build_c_graph(analyze_c_unit(file, defines=defs, **common), root=common["root"])
+            fresh = build_c_graph(analyze_c_unit(file, defines=defs, edit_preprocessed=keep, **common),
+                                  root=common["root"])
         except ValueError as error:
             fresh = None
             record["fresh_error"] = str(error).splitlines()[0][:160]
@@ -175,7 +214,17 @@ def check_file(job):
             record["entry_error"] = f"{type(error).__name__}: {error} | " + \
                 traceback.format_exc(limit=2).replace(chr(10), " ")[-300:]
         if fresh is None and entry is None:
-            record["result"] = "n/a"          # not analyzable: the ordinary analysis fails too
+            # not analyzable by Orion either way: an oracle decides whether that is right
+            if "text" not in preprocessed:
+                record["result"], record["na_kind"] = "n/a", "preprocess"
+                return record
+            accepted, tier, message = clang_verdict(preprocessed["text"])
+            if accepted:
+                record["result"], record["clang_tier"] = "different", tier
+                record["diffs"] = [("graph", "*", CLANG_ACCEPTS, record.get("entry_error", ""),
+                                    record.get("fresh_error", ""))]
+            else:
+                record["result"], record["na_kind"], record["clang_error"] = "n/a", "clang rejects too", message
             return record
         if fresh is None or entry is None:
             record["result"] = "different"
@@ -250,6 +299,8 @@ def main(argv=None):
             jobs.append(("c_variants", str(path), {"defines": [], "root": str(CASES)}, "cases", 0))
     else:
         manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("clang_target"):
+            os.environ["ORION_CLANG_TARGET"] = manifest["clang_target"]     # clang_verdict (c_clang_oracle)
         for name in args.corpus or ["vscode-triview-samples", "zlib"]:
             corpus = manifest["corpora"][name]
             settings = {"defines": OVERRIDE + list(corpus["defines"]), "include_dirs": corpus["include_dirs"],
@@ -265,18 +316,24 @@ def main(argv=None):
         return (job[0], job[1], job[4], job[5][0] if len(job) > 5 else None)
 
     def save(job, row):
-        row = dict(row, max_flips=job[4], chunk=key_of(job)[3])
-        digest = hashlib.sha256("|".join(str(part) for part in key_of(job)).encode("utf-8")).hexdigest()[:16]
+        row = dict(row, max_flips=job[4], chunk=key_of(job)[3], state_version=STATE_VERSION)
+        digest = hashlib.sha256("|".join(str(part) for part in key_of(job) + (f"v{STATE_VERSION}",))
+                                .encode("utf-8")).hexdigest()[:16]
         temporary = state / (digest + ".tmp")
         temporary.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
         temporary.replace(state / (digest + ".json"))
 
     if state:
         state.mkdir(parents=True, exist_ok=True)
+        stale = 0
         for saved in state.glob("*.json"):
             row = json.loads(saved.read_text(encoding="utf-8"))
+            if row.get("state_version") != STATE_VERSION:
+                stale += 1              # saved by another version of this check: done again
+                continue
             done[(row["corpus"], row["file"], row.get("max_flips", 0), row.get("chunk"))] = row
-        print(f"state {state}: {len(done)} saved results", flush=True)
+        print(f"state {state}: {len(done)} saved results"
+              + (f" ({stale} of another version ignored)" if stale else ""), flush=True)
     rows = []
     with multiprocessing.Pool(args.jobs, maxtasksperchild=1) as pool:
         if state and args.chunk and not args.cases:
@@ -314,19 +371,25 @@ def main(argv=None):
             rows = [done[key_of(j)] for j in jobs]
     bad = 0
     print(f"{'corpus':<26} {'files':>5} {'runs':>5} {'configs':>7} {'equal':>6} {'differ':>6} {'(select':>8} "
-          f"{'reproc.)':>8} {'n/a':>5}")
+          f"{'reproc.)':>8} {'(clang+':>8} {'n/a':>5} {'(pp':>5} {'clang-)':>7} {'old':>4}")
     for name in dict.fromkeys(r["corpus"] for r in rows):
         mine = [r for r in rows if r["corpus"] == name]
         configs = [c for r in mine for c in r["configs"]]
         counts = Counter(c["result"] for c in configs)
         sources = Counter(c.get("source") for c in configs if c["result"] == "equal")
-        bad += counts["different"] + sum(1 for r in mine if r["error"])
+        na = Counter(c.get("na_kind", "unchecked") for c in configs if c["result"] == "n/a")
+        accepts = sum(1 for c in configs if c["result"] == "different" and c.get("clang_tier"))
+        bad += counts["different"] + sum(1 for r in mine if r["error"]) + na["unchecked"]
         print(f"{name:<26} {len(mine):>5} {sum(r.get('runs', 0) for r in mine):>5} {len(configs):>7} "
               f"{counts['equal']:>6} {counts['different']:>6} {sources['select_config']:>8} "
-              f"{sources['repreprocessed']:>8} {counts['n/a']:>5}")
+              f"{sources['repreprocessed']:>8} {accepts:>8} {counts['n/a']:>5} {na['preprocess']:>5} "
+              f"{na['clang rejects too']:>7} {na['unchecked']:>4}")
     print("(configs = every configuration tried; equal / differ = the entry point graph_for_config against the "
           "graph built afresh, every node, edge and attribute; select / reproc. = how the entry made the equal "
-          "ones; n/a = the configuration cannot be analyzed at all, by the entry nor afresh)")
+          "ones; clang+ = of the differences, configurations Orion cannot analyze (entry nor afresh) whose "
+          "preprocessed text clang accepts (\"" + CLANG_ACCEPTS + "\"); n/a = cannot be analyzed at all, by the entry "
+          "nor afresh: pp = preprocessing fails, clang- = after preprocessing, and clang rejects the text too; "
+          "old = n/a without that check (a result of an older version: counted as a difference))")
     shown = 0
     for r in rows:
         if r["error"]:

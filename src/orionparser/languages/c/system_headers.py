@@ -12,6 +12,10 @@ _ALIASES = {
     "__signed__": ("TYPE", "signed"), "__builtin_va_list": ("TYPE", "__builtin_va_list"),
 }
 _GROUPED = {"__attribute", "__attribute__", "__asm", "__asm__"}
+_ASM = {"__asm", "__asm__"}
+# GNU asm qualifiers (`__asm__ volatile goto (…)`): the spellings that may stand between the keyword and its `(`
+_ASM_QUALIFIERS = {("QUALIFIER", "volatile"), ("FUNCTION_SPEC", "inline"), ("GOTO", "goto")}
+_ASM_QUALIFIER_NAMES = {"__volatile", "__volatile__", "__inline", "__inline__"}
 
 
 def header_tokens(tokens, grammar, extensions):
@@ -44,22 +48,33 @@ def header_tokens(tokens, grammar, extensions):
 
         end = token.lexpos + len(spelling)
         resume = None            # tolerant mode: the token that ended a group that was never closed
+        qualifiers = []          # asm: the qualifiers between the keyword and its `(`
+        group = []               # asm: the tokens from the qualifiers to the closing `)`
         if spelling in _GROUPED:
             opening = next(tokens, None)
+            while spelling in _ASM and opening is not None and (
+                    (opening.type, opening.value) in _ASM_QUALIFIERS
+                    or (opening.type == "NAME" and opening.value in _ASM_QUALIFIER_NAMES)):
+                qualifiers.append(opening)
+                opening = next(tokens, None)
             if opening is None or opening.type != "(":
                 if not tolerant:
                     raise grammar.error(token.lexpos, f"expected ( after {spelling}")
                 notes.append((token.lexpos, f"expected ( after {spelling}"))
+                yield from header_tokens(iter(qualifiers), grammar, extensions)
                 if opening is not None:
                     yield opening                 # the word is dropped, what follows is read as it is
                 continue
             depth = 1
+            group = qualifiers + [opening]
             for item in tokens:
                 if tolerant and item.type in (";", "{", "}"):
                     # an attribute does not hold a `;` or a brace: the group is taken to end before it
                     notes.append((token.lexpos, f"unclosed {spelling}"))
                     resume = item
+                    group = None
                     break
+                group.append(item)
                 if item.type == "(":
                     depth += 1
                 elif item.type == ")":
@@ -71,7 +86,18 @@ def header_tokens(tokens, grammar, extensions):
                 if not tolerant:
                     raise grammar.error(token.lexpos, f"unclosed {spelling}")
                 notes.append((token.lexpos, f"unclosed {spelling}"))
-        extensions.append({"spelling": grammar.source[token.lexpos:end], "offset": token.lexpos})
+                group = None
+        record = {"spelling": grammar.source[token.lexpos:end], "offset": token.lexpos}
+        if spelling in _ASM and group:
+            # The parser decides (tokens_for_parse): where a statement or an external declaration may start it
+            # is a GNU asm statement / file-scope asm and the group is parsed; elsewhere (an asm label of a
+            # declarator, `int f(void) __asm__("f_real");`) the word and its group are dropped as before.
+            token.type = "GNU_ASM"
+            token.asm_group = list(header_tokens(iter(group), grammar, extensions))
+            token.asm_record = (extensions, record)
+            yield token
+            continue
+        extensions.append(record)
         if spelling in _ALIASES:
             token.spelling = spelling  # keeps the source extent for position tables
             token.type, token.value = _ALIASES[spelling]

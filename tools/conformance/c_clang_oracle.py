@@ -152,6 +152,55 @@ def analyze_body(body):
     return calls, counts
 
 
+# wrappers with no Orion node: an asm operand is compared at the first node below them
+ASM_WRAPPERS = frozenset({"ImplicitCastExpr", "ParenExpr", "ConstantExpr", "FullExpr", "ExprWithCleanups"})
+
+
+def asm_facts(function, body, start_line, lmap):
+    """[[line, col, [[Orion kind, line, col] of each operand]]] of the GCCAsmStmt of a function body, in preorder
+    (presumed line and column of ``range.begin``; the operands are the statement's JSON children: the output
+    then the input expressions, each at the first node below the wrappers Orion has no node for).
+
+    The JSON's lines are delta-coded: the function is walked from the last line written before it."""
+    if not _contains_kind(body, "GCCAsmStmt"):
+        return []
+    state = _LocState()
+    state.line = start_line
+    state.walk(function)
+
+    def place(node):
+        begin = _begin(node)
+        begin = begin.get("expansionLoc", begin)
+        at = begin.get("_at")
+        return [lmap.presumed(at[1])[1] if at and at[1] is not None else None, begin.get("col")]
+    out = []
+    stack = [body]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        if node.get("kind") == "GCCAsmStmt":
+            operands = []
+            for child in children(node):
+                while child.get("kind") in ASM_WRAPPERS and children(child):
+                    child = children(child)[0]
+                operands.append([NODE_KINDS.get(child.get("kind"), child.get("kind"))] + place(child))
+            out.append(place(node) + [operands])
+        stack.extend(reversed(children(node)))
+    return out
+
+
+def _contains_kind(node, kind):
+    stack = [node]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            if item.get("kind") == kind:
+                return True
+            stack.extend(children(item))
+    return False
+
+
 def clang_version(clang="clang"):
     out = subprocess.run([clang, "--version"], capture_output=True, text=True).stdout
     m = re.search(r"clang version (\S+)", out)
@@ -249,7 +298,8 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
         calls, counts = analyze_body(body)
         functions.append({"name": node.get("name"), "line": pline, "line_begin": bline,
                           "calls": calls, "counts": counts,
-                          "storage": node.get("storageClass", "")})   # "static" / "extern" / "" (Clang's storageClass)
+                          "storage": node.get("storageClass", ""),    # "static" / "extern" / "" (Clang's storageClass)
+                          "asm": asm_facts(node, body, start_line, lmap)})
     if ps is not None:
         try:
             peak_clang = max(peak_clang, ps.memory_info().rss)
@@ -287,18 +337,19 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
     return result
 
 
-def run_tiered(i_path, main=None, clang="clang"):
+def run_tiered(i_path, main=None, clang="clang", extra_flags=()):
     """Strict flags first; only if Clang rejects the file, once more with LENIENT_FLAGS.
 
     The result records ``tier`` ("strict" or "lenient": the last tier tried) and ``flags``; a file
     rejected by both stays ``accepted: false`` and keeps the strict diagnostics as well.
     """
-    result = run(i_path, main, clang)
-    result["tier"], result["flags"] = "strict", list(CLANG_FLAGS)
+    extra_flags = list(extra_flags)
+    result = run(i_path, main, clang, extra_flags=extra_flags)
+    result["tier"], result["flags"] = "strict", list(CLANG_FLAGS) + extra_flags
     if result["accepted"]:
         return result
-    lenient = run(i_path, main, clang, extra_flags=LENIENT_FLAGS)
-    lenient["tier"], lenient["flags"] = "lenient", CLANG_FLAGS + LENIENT_FLAGS
+    lenient = run(i_path, main, clang, extra_flags=LENIENT_FLAGS + extra_flags)
+    lenient["tier"], lenient["flags"] = "lenient", CLANG_FLAGS + LENIENT_FLAGS + extra_flags
     lenient["strict_diagnostics"] = result["diagnostics"]
     return lenient
 
@@ -413,7 +464,8 @@ NODE_KINDS = {"CallExpr": "Call", "DeclRefExpr": "Use", "BinaryOperator": "Ope",
               "CaseStmt": "Sel", "DefaultStmt": "Sel", "ForStmt": "Loop", "WhileStmt": "Loop", "DoStmt": "Loop",
               "ReturnStmt": "Jump", "BreakStmt": "Jump", "ContinueStmt": "Jump", "GotoStmt": "Jump",
               "IndirectGotoStmt": "Jump", "AddrLabelExpr": "Ope", "CompoundLiteralExpr": "Ope",
-              "VarDecl": "Var", "ParmVarDecl": "Var", "VAArgExpr": "Ope", "OffsetOfExpr": "Ope"}
+              "VarDecl": "Var", "ParmVarDecl": "Var", "VAArgExpr": "Ope", "OffsetOfExpr": "Ope",
+              "GCCAsmStmt": "Asm"}
 
 
 def _place(loc):

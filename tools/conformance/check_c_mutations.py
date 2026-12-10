@@ -86,6 +86,9 @@ MUTATIONS = {
     "case-value-off": "the value of a case label is one more",
     "constant-unsolved": "an integer constant expression with sizeof is left unsolved",
     "line-splice-place": "a token right after a line splice is placed after the splice, not at the backslash",
+    # GNU asm statements
+    "asm-outputs-read": "the output operands of an asm statement are recorded as reads, not writes",
+    "asm-qualified-dropped": "an asm statement with a qualifier (volatile, inline, goto) leaves no node",
 }
 
 
@@ -442,6 +445,31 @@ def apply(name):
     elif name == "line-splice-place":
         from orionparser.languages.c import recorded
         recorded.Recorded.lexer_place = lambda self, key, line, col: (line, col)
+    elif name == "asm-outputs-read":
+        from orionparser.graph import c_builder
+        original = c_builder.CGraphBuilder.asm_statement
+
+        def asm_statement(self, s):
+            node = original(self, s)
+            outputs = {v for u, v, d in self.edges if u == node and d.get("role") == "output"}
+            for use in outputs:
+                if self.nodes[use]["kind"] == M.USE:
+                    self.nodes[use]["access"] = "read"
+            for u, _, d in self.edges:
+                if u in outputs and d["layer"] == M.REF:
+                    d["access"] = "read"
+            return node
+        c_builder.CGraphBuilder.asm_statement = asm_statement
+    elif name == "asm-qualified-dropped":
+        from orionparser.graph import c_builder
+        original = c_builder.CGraphBuilder.statement
+
+        def statement(self, s):
+            if s["type"] == "GNUAsmStatement" and s.get("qualifiers"):
+                s.clear()           # erased, as before the asm statement was parsed: an empty statement
+                s.update({"type": "ExpressionStatement", "expression": None})
+            return original(self, s)
+        c_builder.CGraphBuilder.statement = statement
     else:
         raise SystemExit(f"unknown mutation {name}")
 
