@@ -109,6 +109,12 @@ MUTATIONS = {
     "noreturn-ignored": "a call of a noreturn function does not end the flow",
     "constant-conditions-kept": "the cfg keeps the branch a constant condition never takes",
     "static-init-reaches": "a static local's initializer is a definition at every call",
+    # the third ruling of audit4 (2026-12-11)
+    "lenient-by-default": "the GNU mode takes implicit int / implicit function declarations without the lenient option",
+    "main-unchecked": "the hosted checks on main (return type, parameter types) are skipped",
+    "lenient-ignored": "the lenient option changes nothing (implicit int, implicit calls, main are rejected)",
+    "same-construct-unseen": "a constraint error before a syntax error in the same declaration is not reported",
+    "edited-places-unmapped": "an error is not placed by the preprocessor's record when the text is only looked at",
 }
 
 
@@ -615,6 +621,54 @@ def apply(name):
                 self.fn.var_init.add(node)
             return node
         c_builder.CGraphBuilder.declare_var = declare_var
+    elif name == "lenient-by-default":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.implicit_int_allowed = lambda self: getattr(self, "gnu_extensions", False)
+        original = pipeline.CGrammar.undeclared
+
+        def undeclared(self, token):
+            saved = getattr(self, "lenient", False)
+            self.lenient = True
+            try:
+                return original(self, token)
+            finally:
+                self.lenient = saved
+        pipeline.CGrammar.undeclared = undeclared
+    elif name == "main-unchecked":
+        from orionparser.graph import c_checks
+        c_checks.SemanticChecks.check_main = lambda self, info, chain, declarator: None
+    elif name == "lenient-ignored":
+        from orionparser.languages.c import pipeline, source_map
+        pipeline.CGrammar.implicit_int_allowed = lambda self: bool(self.tolerant and
+                                                                   getattr(self, "gnu_extensions", False))
+        original = source_map._analyze_c_unit
+
+        def analyze(*args, **kwargs):
+            kwargs["lenient"] = False
+            return original(*args, **kwargs)
+        source_map._analyze_c_unit = analyze
+    elif name == "same-construct-unseen":
+        from orionparser.languages.c import pipeline
+        pipeline.completion = lambda parser, states, limit=400: None
+    elif name == "edited-places-unmapped":
+        from orionparser.languages.c import source_map
+        mapped, analyze = source_map._recorded_error_message, source_map._analyze_c_unit
+        looking = []
+
+        def recorded(result, error, message):
+            return message if looking else mapped(result, error, message)
+
+        def analyze_unit(*args, **kwargs):       # (the fault of audit4's item C: an edit that only looks)
+            looking.append(kwargs.get("edit_preprocessed") is not None)
+            if not looking[-1]:
+                looking.pop()
+                return analyze(*args, **kwargs)
+            try:
+                return analyze(*args, **kwargs)
+            finally:
+                looking.pop()
+        source_map._recorded_error_message = recorded
+        source_map._analyze_c_unit = analyze_unit
     else:
         raise SystemExit(f"unknown mutation {name}")
 

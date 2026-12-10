@@ -76,6 +76,7 @@ class SemanticChecks:
         self.strict = not getattr(unit, "gnu_extensions", True)
         self.extension_depth = 0
         self.switch_cases = []
+        self.check_node = None
 
     # -- reporting ---------------------------------------------------------------------------------------------
     def reject(self, offset, message, pedantic=False):
@@ -87,7 +88,20 @@ class SemanticChecks:
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):
                 return
+        collected = getattr(self.unit, "collected_semantic", None)
+        if collected is not None:
+            # (the part of a file before a syntax error, completed: every error is kept with the end of the
+            # construct it is about; only those that end before the syntax error count)
+            node = self.check_node
+            until = self.end_of(node) if isinstance(node, dict) and self.end_of(node) is not None else offset
+            collected.append((offset, until, self.unit.diagnostic(offset, message)))
+            return
         raise SemanticError(self.unit.diagnostic(offset, message), offset)
+
+    def about(self, node):
+        """The AST node the next check is about (its end bounds where the error can be reported, see reject)."""
+        self.check_node = node
+        return node
 
     def start_of(self, e):
         span = self.positions.get(id(e)) if isinstance(e, dict) else None
@@ -159,6 +173,7 @@ class SemanticChecks:
 
     # -- pointer arithmetic, sizeof ----------------------------------------------------------------------------
     def check_pointer_arithmetic(self, e, op, left, right):
+        self.about(e)
         if not self.check_on or not self.strict or op not in ("+", "-"):
             return
         kinds = [self.pointee_kind(self.ctype.get(side)) for side in (left, right)]
@@ -172,6 +187,7 @@ class SemanticChecks:
                             pedantic=True)
 
     def check_increment(self, e, op, child):
+        self.about(e)
         if not self.check_on or not self.strict:
             return
         kind = self.pointee_kind(self.ctype.get(child))
@@ -181,6 +197,7 @@ class SemanticChecks:
                                 f"is a GNU extension", pedantic=True)
 
     def check_compound_assignment(self, e, op, left):
+        self.about(e)
         if not self.check_on or not self.strict or op not in ("+=", "-="):
             return
         kind = self.pointee_kind(self.ctype.get(left))
@@ -190,6 +207,7 @@ class SemanticChecks:
                         f"is a GNU extension", pedantic=True)
 
     def check_sizeof(self, e, op, ct, type_operand):
+        self.about(e)
         if not self.check_on or not self.strict or ct is None:
             return
         resolved = self.resolve(ct)
@@ -204,6 +222,7 @@ class SemanticChecks:
 
     # -- conditional, return -----------------------------------------------------------------------------------
     def check_conditional(self, e, then_node, else_node):
+        self.about(e)
         if not self.check_on or not self.strict or e.get("consequent") is None:
             return
         sides = [(e["consequent"], then_node), (e["alternate"], else_node)]
@@ -214,6 +233,8 @@ class SemanticChecks:
                         pedantic=True)
 
     def check_return(self, s, value):
+        # (Clang's ActOnReturnStmt runs before the `;` is looked for: the end of the value bounds it)
+        self.about(s.get("expression"))
         if not self.check_on or self.fn is None:
             return
         fct = self.resolve(self.ctype.get(self.fn.node))
@@ -226,8 +247,10 @@ class SemanticChecks:
         name = self.fn.name
         keyword = self.start_of(s)
         expression = s.get("expression")
+        # (-Wno-error=return-type, the lenient tier: GNU mode only, -pedantic-errors keeps them errors)
+        return_type = not (getattr(self.unit, "lenient", False) and not self.strict)
         if expression is None:
-            if not void_function:                # (Clang: ext_return_missing_expr, DefaultError)
+            if not void_function and return_type:      # (Clang: ext_return_missing_expr, DefaultError)
                 self.reject(keyword, f"non-void function '{name}' should return a value")
             return
         ct = self.ctype.get(value)
@@ -243,7 +266,7 @@ class SemanticChecks:
         if void_function:
             if void_value:
                 self.reject(keyword, f"void function '{name}' should not return void expression", pedantic=True)
-            else:                                # (Clang: ext_return_has_expr, DefaultError)
+            elif return_type:                    # (Clang: ext_return_has_expr, DefaultError)
                 self.reject(keyword, f"void function '{name}' should not return a value")
         elif void_value:
             self.reject(self.written_start(expression),
@@ -257,6 +280,7 @@ class SemanticChecks:
             self.reject(offset, message)
 
     def check_void_assignment(self, e, op, right):
+        self.about(e)
         if op == "=":
             self.check_void_value(self.operator_after(e["left"], op), right,
                                   "assigning from incompatible type 'void'")
@@ -266,6 +290,7 @@ class SemanticChecks:
 
     # -- inline functions (C17 6.7.4p3) ------------------------------------------------------------------------
     def check_internal_in_inline(self, e, target):
+        self.about(e)
         if not self.check_on or not self.strict or self.fn is None or self.unevaluated:
             return
         fdata = self.nodes[self.fn.node]
@@ -279,29 +304,102 @@ class SemanticChecks:
                                           f"'{data.get('name')}' is used in an inline function with external linkage",
                         pedantic=True)
 
+    # -- main (Clang's Sema::CheckMain: a hosted implementation; -ffreestanding, the lenient tier, skips it) --
+    def check_main(self, info, chain, declarator):
+        """The file-scope declarations of `main`: not `inline` (at it), not `_Noreturn` (an extension, at it),
+        returning `int` ("'main' must return 'int'", at the first type specifier), at most 3 parameters, of the
+        types `int`, `char **`, `char **` (`char const **`, `char * const *`, `char const * const *` too) — at
+        the name.  A K&R or `()` main is not checked (Clang's FunctionNoProtoType)."""
+        self.about(None)
+        if not self.check_on or self.fn is not None or getattr(self.unit, "lenient", False) \
+                or not chain or chain[0]["type"] != "FunctionDeclarator":
+            return
+        type_start, inline_at, noreturn_at = self.positions.get(("main", id(declarator)), (None, None, None))
+        name_at = self.name_offset(declarator)
+        if inline_at is not None:
+            self.reject(inline_at, "'main' is not allowed to be declared inline")
+        if noreturn_at is not None:
+            self.reject(noreturn_at, "'main' is not allowed to be declared _Noreturn", pedantic=True)
+        base = info["base"]
+        returned = self.canonical_type((base[0], tuple(self.derivs(chain[1:])) + tuple(base[1])))
+        if returned is not None and (returned[:2] != (("builtin", "int"), ()) or (len(chain) == 1 and info["quals"])):
+            self.reject(type_start if type_start is not None else name_at, "'main' must return 'int'")
+        parameters = chain[0]["parameters"]
+        if not parameters or parameters[0]["type"] == "Identifier":
+            return
+        variadic = any(p["type"] == "Ellipsis" for p in parameters)
+        parameters = [p for p in parameters if p["type"] != "Ellipsis"]
+        if len(parameters) == 1 and parameters[0]["declarator"] is None and self.is_void(parameters[0]):
+            parameters = []
+        if variadic:
+            self.reject(name_at, "'main' is not allowed to be declared variadic", pedantic=True)
+        if len(parameters) > 3:
+            self.reject(name_at, f"too many parameters ({len(parameters)}) for 'main': must be 0, 2, or 3")
+        for index, param in enumerate(parameters[:3]):
+            fits = self.main_parameter_fits(param, "int" if index == 0 else "char **")
+            if fits is False:
+                self.reject(name_at, f"{('first', 'second', 'third')[index]} parameter of 'main' "
+                                     f"({('argument count', 'argument array', 'environment')[index]}) must be of type "
+                                     f"'{'int' if index == 0 else 'char **'}'")
+
+    def main_parameter_fits(self, param, expected):
+        """True / False if the parameter's type is / is not ``expected`` as CheckMain takes it (the top-level
+        qualifiers aside; for `char **`, `const` at the inner levels too); None if it is not known."""
+        if param.get("type") != "Parameter":
+            return None
+        specs = param["specifiers"]
+        quals = {s for s in specs if isinstance(s, str) and s in ("const", "volatile", "restrict", "_Atomic")}
+        named = [s for s in specs if isinstance(s, dict)]
+        if named:
+            if len(named) > 1 or named[0].get("type") != "TypedefName":
+                return False if named[0].get("type") in ("StructSpecifier", "UnionSpecifier") else None
+            base = self.lookup(named[0]["name"])
+            if base is None or base not in self.typedef_ct:
+                return None
+        else:
+            base = " ".join(s for s in specs if isinstance(s, str) and s not in quals
+                            and s not in ("register", "auto", "static", "extern", "typedef", "_Thread_local",
+                                          "inline", "_Noreturn"))
+        _, pchain = self.chain(param["declarator"]) if param["declarator"] is not None else (None, [])
+        derivs = list(self.derivs(pchain))
+        if derivs[:1] in ([ARR], [FUN]):
+            derivs[0] = PTR                     # (a parameter of array / function type is a pointer)
+        found = self.canonical_type((base, tuple(derivs)))
+        if found is None:
+            return None
+        if expected == "int":
+            return found[:2] == (("builtin", "int"), ())
+        if found[:2] != (("builtin", "char"), (PTR, PTR)):
+            return False
+        levels = [set(node.get("qualifiers") or ()) for node in pchain]
+        inner = (levels[1] if len(levels) > 1 else set()) | quals
+        if not inner:
+            return True
+        return (inner | (levels[0] if levels else set())) <= {"const"}
+
     # -- integer constant expressions --------------------------------------------------------------------------
     def ice_problem(self, e):
         """None if ``e`` may be an integer constant expression; "error" if Clang cannot fold it (it reads an
         object that is not const, or calls a function); "fold" if Clang folds it (a const object, a comma):
         an extension; "float" for a floating constant."""
         worst = None
-        stack = [(e, False)]
+        stack = [(e, False, False)]
         while stack:
-            x, unevaluated = stack.pop()
+            x, unevaluated, guarded = stack.pop()     # (guarded: an arm not taken)
             if not isinstance(x, dict):
                 if isinstance(x, list):
-                    stack.extend((y, unevaluated) for y in x)
+                    stack.extend((y, unevaluated, guarded) for y in x)
                 continue
             kind = x.get("type")
             if kind in ("TypeName",):
                 continue
             if kind == "UnaryExpression" and x.get("operator") in ("sizeof", "_Alignof", "__alignof__"):
-                stack.append((x["operand"], True))
+                stack.append((x["operand"], True, guarded))
                 continue
             if kind == "GNUTypeof":
                 continue
             if unevaluated:
-                stack.extend((v, True) for v in x.values() if isinstance(v, (dict, list)))
+                stack.extend((v, True, guarded) for v in x.values() if isinstance(v, (dict, list)))
                 continue
             if kind == "Identifier":
                 target = self.lookup(x["name"])
@@ -314,23 +412,52 @@ class SemanticChecks:
                         and not data.get("pointer_depth") and not data.get("array_dims"):
                     worst = worst or "fold"
                     continue
-                return "error"
+                if not guarded:
+                    return "error"
+                worst = worst or "fold"     # (in an arm not taken: folded, Clang's ICEIfUnevaluated)
+                continue
             if kind in ("CallExpression",):
                 callee = x.get("callee") or {}
                 if callee.get("type") == "Identifier" and callee.get("name", "").startswith("__builtin_"):
                     continue                    # (`__builtin_constant_p` … are constants)
-                return "error"
+                if not guarded:
+                    return "error"
+                worst = worst or "fold"     # (in an arm not taken: folded, Clang's ICEIfUnevaluated)
+                continue
             if kind in ("AssignmentExpression",) or (kind == "UnaryExpression" and x.get("operator") in ("++", "--")):
-                return "error"
+                if not guarded:
+                    return "error"
+                worst = worst or "fold"     # (in an arm not taken: folded, Clang's ICEIfUnevaluated)
+                continue
             if kind == "CommaExpression":
                 worst = worst or "fold"
             if kind in ("GNUStatementExpression", "CompoundLiteral"):
-                return "error"
-            stack.extend((v, False) for k, v in x.items() if isinstance(v, (dict, list)))
+                if not guarded:
+                    return "error"
+                worst = worst or "fold"     # (in an arm not taken: folded, Clang's ICEIfUnevaluated)
+                continue
+            if kind == "ConditionalExpression" and x.get("consequent") is not None:
+                truth = self.evaluator.value(x["test"])
+                if truth is not None:           # (the arm not taken is not evaluated: `0 ? 1/0 : 2` is constant)
+                    stack.append((x["test"], False, guarded))
+                    stack.append((x["consequent"] if truth else x["alternate"], False, guarded))
+                    stack.append((x["alternate"] if truth else x["consequent"], False, True))
+                    continue
+            if kind == "BinaryExpression" and x.get("operator") in ("&&", "||"):
+                left = self.evaluator.value(x["left"])
+                if left is not None and bool(left) == (x["operator"] == "||"):
+                    stack.append((x["left"], False, guarded))
+                    stack.append((x["right"], False, True))
+                    continue
+            if kind == "BinaryExpression" and x.get("operator") in ("/", "%") and not guarded \
+                    and self.evaluator.value(x["right"]) == 0:
+                return "error"                  # (a division by zero is not a constant: Clang's CheckICE)
+            stack.extend((v, False, guarded) for k, v in x.items() if isinstance(v, (dict, list)))
         return worst
 
     def check_ice(self, e, what):
         """``what``: "case", "enumerator", "bit-field", "static-assert"."""
+        self.about(e)
         if not self.check_on or e is None:
             return
         if what == "case" and e.get("type") == "NumericLiteral" and isinstance(self.evaluator.number(e["raw"]),
@@ -344,18 +471,34 @@ class SemanticChecks:
             self.reject(self.written_start(e), "expression is not an integer constant expression; folding it to a "
                                           "constant is a GNU extension", pedantic=True)
 
+    def check_bitfield_width(self, width, value, name, offset):
+        """Clang's VerifyBitField: a negative width, a named bit-field of width zero (at the member's name, or
+        the start of the member declaration for an unnamed one).  (A width wider than the type is not checked:
+        the widths of the types are the target's.)"""
+        self.about(width)
+        if not isinstance(value, int):
+            return
+        if value < 0:
+            self.reject(offset, f"bit-field '{name}' has negative width ({value})" if name
+                        else f"anonymous bit-field has negative width ({value})")
+        elif value == 0 and name:
+            self.reject(offset, f"named bit-field '{name}' has zero width")
+
     def check_static_assert(self, s, value):
         self.check_ice(s["test"], "static-assert")
+        self.about(s)                   # (Clang acts on the static assertion after its `;`)
         if value == 0:
             self.reject(self.written_start(s["test"]), "static assertion failed")
 
     # -- array bounds ------------------------------------------------------------------------------------------
     def check_bound(self, size, value, name=None):
+        self.about(size)
         if isinstance(value, int) and value < 0:
             self.reject(self.written_start(size), f"'{name}' declared as an array with a negative size" if name
                         else "array size is negative")
 
     def check_file_scope_vla(self, chain, name, name_offset):
+        self.about(None)
         if self.fn is not None or not self.check_on:
             return
         for d in chain:
@@ -365,8 +508,9 @@ class SemanticChecks:
                     self.reject(name_offset, "variable length array declaration not allowed at file scope")
 
     # -- switch ------------------------------------------------------------------------------------------------
-    def check_switch(self, cases):
-        """Duplicate case values of one switch (Clang's ActOnFinishSwitchStmt)."""
+    def check_switch(self, cases, switch=None):
+        """Duplicate case values of one switch (Clang's ActOnFinishSwitchStmt, at the end of the switch)."""
+        self.about(switch)
         if not self.check_on:
             return
         scalars = sorted(((v, at, e) for v, last, at, e in cases if last is None and isinstance(v, int)),
@@ -407,6 +551,7 @@ class SemanticChecks:
         return None
 
     def check_typedef_redefinition(self, name, node, offset):
+        self.about(None)
         if not self.check_on or offset is None:
             return
         previous = self.scopes[-1].get(name)
@@ -429,6 +574,7 @@ class SemanticChecks:
 
     def check_ordinary_redefinition(self, name, offset):
         """An object / function named like a typedef of the same scope."""
+        self.about(None)
         if not self.check_on or offset is None:
             return
         previous = self.scopes[-1].get(name)

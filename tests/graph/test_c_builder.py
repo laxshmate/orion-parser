@@ -17,12 +17,12 @@ from orionparser.languages.c.preprocess import PreprocessorNotFound, select_prep
 from orionparser.languages.c.source_map import analyze_c_unit
 
 
-def graph_of(tmp_path, text, name="main.c"):
+def graph_of(tmp_path, text, name="main.c", lenient=False):
     """Parse ``text`` as the .i of ``name``; the original is written too, so columns can be found."""
     path = tmp_path / (Path(name).stem + ".i")
     path.write_text(f'# 1 "{name}"\n' + textwrap.dedent(text), encoding="utf-8", newline="\n")
     (tmp_path / name).write_text(textwrap.dedent(text), encoding="utf-8", newline="\n")
-    return build_c_graph(analyze_c_unit(path, root=tmp_path), root=tmp_path)
+    return build_c_graph(analyze_c_unit(path, root=tmp_path, lenient=lenient), root=tmp_path)
 
 
 def find(g, kind, **attrs):
@@ -215,7 +215,7 @@ def test_function_pointer_candidate_and_unresolved(tmp_path):
           o->cb = g;
           return p(1) + o->cb(2) + fn(3) + (*h)(4) + (h)(5) + undeclared(6);
         }
-        """)
+        """, lenient=True)          # (an implicit function declaration: Clang's lenient tier, spec §12.8)
     calls = {g.nodes[c]["text"]: c for c in find(g, M.CALL)}
     assert {t: g.nodes[c]["resolved"] for t, c in calls.items()} == {
         "p(1)": "funcptr", "o->cb(2)": "funcptr", "fn(3)": "funcptr", "(*h)(4)": "funcptr", "(h)(5)": "direct",

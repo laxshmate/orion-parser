@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import re
+import threading
 
 from orionparser.core.encoding import read_file
 from orionparser.languages.c_family import CParseError, source_diagnostic
@@ -256,6 +257,7 @@ class CUnit:
     assumed_types: list = field(repr=False, default_factory=list)   # [{"name", "offset"}]
     gnu_extensions: bool = True            # the mode it was analyzed in (spec §12.1; the strict mode is False)
     tolerant: bool = False                 # tolerant mode (spec §13): the graph builder rejects nothing
+    lenient: bool = False                  # Clang's lenient tier (spec §12.8, analyze_c_unit(lenient=True))
 
     def diagnostic(self, offset, message):
         """``file:line:col: message`` of a place in the preprocessed text, placed as a parse error is (the
@@ -423,23 +425,52 @@ class CUnit:
         return 0, names
 
 
-def _semantic_error_before(offset, path, include_dirs, defines, root, gnu_extensions, options):
-    """The message of the first constraint error the graph builder finds before ``offset`` (a syntax error's
-    place in the preprocessed text), or None."""
-    try:
-        unit = _analyze_c_unit(path, include_dirs, defines, root, gnu_extensions, tolerant=True, **options)
-    except Exception:           # (the tolerant analysis may still stop, at the preprocessor: nothing to add)
-        return None
+_ORDERING = threading.local()
+
+
+def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensions, options):
+    """The message of the first constraint error the graph builder finds that Clang reports before the syntax
+    error ``error`` (a CParseError on the preprocessed text), or None.
+
+    Two analyses are built with the checks on, every error collected with the end of the construct it is about
+    (graph.c_checks.SemanticChecks.reject): the text before the syntax error completed by the parser's tables
+    (pipeline.completion: `int a[-1] = ;` → `int a[-1] = 0 ;`), so that a constraint error earlier in the same
+    declaration or statement is seen, and the tolerant analysis (§13), which cuts the broken declaration or
+    statement out, for when the completed text does not build.  An error counts if the construct it is about
+    ends before the syntax error, as Clang's Sema acts on a construct once it is parsed."""
     from orionparser.graph.c_builder import build_c_graph
-    from orionparser.graph.c_checks import SemanticError
-    unit.force_checks = True
-    try:
-        build_c_graph(unit, root=root)
-    except SemanticError as found:
-        return str(found) if found.offset is not None and found.offset < offset else None
-    except Exception:
+    if getattr(_ORDERING, "active", False):     # (not again inside its own analyses)
         return None
-    return None
+    found = []
+    cut, completed = getattr(error, "cut", None), getattr(error, "completion", None)
+    passes = [dict(tolerant=True)]
+    if cut is not None and completed is not None:
+        def edit(source, cut=cut, completed=completed):
+            tail = " " + completed + " "
+            rest = source[cut:]
+            if len(rest) > len(tail):       # (the same length: the line map stays as it is)
+                tail += "".join(c if c in "\r\n" else " " for c in rest[len(tail):])
+            return source[:cut] + tail
+        passes.insert(0, dict(tolerant=False, edit_preprocessed=edit))
+    for extra in passes:
+        _ORDERING.active = True
+        try:
+            unit = _analyze_c_unit(path, include_dirs, defines, root, gnu_extensions, **extra, **options)
+            unit.force_checks = True
+            unit.collected_semantic = []
+            try:
+                build_c_graph(unit, root=root)
+            except Exception:
+                pass
+        except Exception:       # (the analysis may still stop, at the preprocessor or the completion: nothing)
+            continue
+        finally:
+            _ORDERING.active = False
+        found += [(at, message) for at, until, message in unit.collected_semantic
+                  if at is not None and at < error.offset and until is not None and until <= error.offset]
+        if found:
+            break
+    return min(found)[1] if found else None
 
 
 def _blank_directives(text):
@@ -454,7 +485,7 @@ def _blank_directives(text):
 def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
                    system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None,
                    quote_dirs=(), after_dirs=(), imacros=(), tolerant=False, edit_preprocessed=None,
-                   keep_undeclared=False):
+                   keep_undeclared=False, lenient=False):
     """Preprocess (if ``.c``) and parse one C translation unit with its source map.
 
     ``gnu_extensions`` (default on, as GCC/Clang accept them) lets GNU spellings such as
@@ -470,6 +501,13 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     ``edit_preprocessed`` (for ``tools/conformance/check_c_recovery.py`` only) is a function from the preprocessed
     text to a text of the same length that is parsed instead: the strict analysis of what the tolerant analysis kept.
 
+    ``lenient`` (spec §12.8): Clang's lenient tier, ``-ffreestanding -Wno-error=implicit-int
+    -Wno-error=implicit-function-declaration -Wno-error=return-type -Wno-error=int-conversion
+    -Wno-error=incompatible-pointer-types`` (tools/conformance/c_clang_oracle.LENIENT_FLAGS): C89 code is accepted
+    as Clang accepts it so — implicit int, implicit function declarations (GNU mode), a `return` that does not
+    match the function's type (GNU mode), and no hosted checks on `main` (both modes).  The default follows Clang
+    18's defaults, which reject them.
+
     ``keep_undeclared`` (the all-branch graph of §12.12 only): an identifier no declaration names is kept as an
     Unresolved symbol instead of rejected (a configuration may leave a macro undefined).
 
@@ -480,13 +518,14 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     return call_deep(_analyze_c_unit, path, include_dirs, defines, root, gnu_extensions,
                      system_include_dirs=system_include_dirs, undefines=undefines, forced_includes=forced_includes,
                      standard=standard, force=force, quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros,
-                     tolerant=tolerant, edit_preprocessed=edit_preprocessed, keep_undeclared=keep_undeclared)
+                     tolerant=tolerant, edit_preprocessed=edit_preprocessed, keep_undeclared=keep_undeclared,
+                     lenient=lenient)
 
 
 def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
                     system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None,
                     quote_dirs=(), after_dirs=(), imacros=(), tolerant=False, edit_preprocessed=None,
-                    keep_undeclared=False):
+                    keep_undeclared=False, lenient=False):
     path = Path(path)
     root = Path(root).absolute() if root is not None else path.absolute().parent
     pipeline = CPipeline()
@@ -518,35 +557,41 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
     # a .i made with -dD carries its #define / #undef lines: like a .c, they are the macro source
     with_defines = result is None and (preprocessed or _DEFINE_LINE.search(raw) is not None)
     source = _blank_directives(raw) if with_defines else raw
+    # an edit that changes the text: the errors are placed on the edited text (check_c_recovery compares them
+    # with clang on it); an edit that only looks at the text (check_c_variants) changes nothing
+    edited = False
     if edit_preprocessed is not None:
-        source = edit_preprocessed(source)
+        unedited, source = source, edit_preprocessed(source)
+        edited = source != unedited
     tokens = []
     errors, assumed = [], []
     try:
         if tolerant:
             tree, positions, alive, errors, assumed = pipeline.parse_tolerant(source, tokens,
-                                                                               gnu_extensions=gnu_extensions)
+                                                                               gnu_extensions=gnu_extensions,
+                                                                               lenient=lenient)
         else:
             tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions,
-                                                                   keep_undeclared=keep_undeclared)
+                                                                   keep_undeclared=keep_undeclared,
+                                                                   lenient=lenient)
     except CParseError as error:
         # A .i is reported at the original file:line:col of its line markers, like a .c
         message = source_diagnostic(source, path, error) if preprocessed or _MARKER_ANYWHERE.search(source) \
             else str(error)
-        if result is not None and edit_preprocessed is None:
+        if result is not None and not edited:
             message = _recorded_error_message(result, error, message)
         mount = _WSL_MOUNT.match(message)
         if mount and os.name == "nt":
             message = f"{mount[1].upper()}:/{mount[2]}"
-        if not tolerant and edit_preprocessed is None:
+        if not tolerant and not edited:
             # Clang reports in the order of the text: a constraint the graph builder checks (§12.17) that is
             # violated before the syntax error comes first.  The parts that parse (the tolerant analysis, §13,
             # which cuts the broken declaration or statement out) are built with the checks on.
-            earlier = _semantic_error_before(error.offset, path, include_dirs, defines, root, gnu_extensions,
+            earlier = _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensions,
                                              dict(system_include_dirs=system_include_dirs, undefines=undefines,
                                                   forced_includes=forced_includes, standard=standard, force=force,
                                                   quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros,
-                                                  keep_undeclared=keep_undeclared))
+                                                  keep_undeclared=keep_undeclared, lenient=lenient))
             if earlier is not None:
                 raise ValueError(earlier) from error
         raise ValueError(message) from error
@@ -560,7 +605,7 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
                  positions=positions, _alive=alive, _tokens={t["offset"]: t["value"] for t in tokens})
     base = path.absolute().parent
     unit.errors, unit.assumed_types = errors, assumed
-    unit.gnu_extensions, unit.tolerant = gnu_extensions, bool(tolerant)
+    unit.gnu_extensions, unit.tolerant, unit.lenient = gnu_extensions, bool(tolerant), bool(lenient)
     _build_line_map(unit, raw, base=base)
     if tolerant and result is not None:
         _preprocess_errors(unit, result, base, tool, pedantic=not gnu_extensions)

@@ -179,8 +179,11 @@ class DeclarationRules:
                 if name not in pending or item["initializer"] is not None:
                     raise self.error(offset, f"invalid declaration of parameter {name!r}")
                 pending.remove(name)
-        if pending and not getattr(self, "gnu_extensions", False):   # GNU / C89: the rest are int
-            raise self.error(offset, "missing parameter declaration for " + ", ".join(sorted(pending)))
+        if pending and not self.implicit_int_allowed():     # C89 (the lenient tier): the rest are int
+            first = next(param for param in parameters if param["name"] in pending)
+            raise self.error(self.name_offsets.get(id(first), offset),
+                             f"parameter '{first['name']}' was not declared, defaults to 'int'; ISO C99 and later "
+                             f"do not support implicit int")
 
     def p_old_declarations(self, p):
         """old_declarations : declaration
@@ -398,8 +401,8 @@ class DeclarationRules:
         "specifiers : modifiers"
         # C89 implicit int after a storage class or qualifier: `static x;`, `const y = 1;` (GNU mode only).
         p.set_lexpos(0, p.lexpos(1))
-        if not getattr(self, "gnu_extensions", False):
-            self.unexpected(self.lookahead_offset)   # where the strict parse always stopped
+        if not self.implicit_int_allowed():
+            self.implicit_int(self.lookahead_offset)
         if len(self.storage_classes(p[1])) > 1:
             raise self.error(p.lexpos(1), "incompatible storage-class specifiers")
         p[0] = p[1]
@@ -542,6 +545,35 @@ class DeclarationRules:
             node = node["declarator"]
         return node["name"] if node else None
 
+    def check_function_parameters(self, parameters, opening, stack):
+        """A function declarator's parameter list as Clang's GetFullTypeForDeclarator takes it: a parameter of
+        type void must be the only one ("'void' must be the first and only parameter if specified", at where its
+        name is or would be), unnamed ("argument may not have 'void' type", at the name) and unqualified ("'void' as
+        parameter must not have type qualifiers", at the `(`).  (`()`, -Wstrict-prototypes, is not followed:
+        spec §12.1.3.)"""
+        if not parameters or parameters[0].get("type") == "Identifier":
+            return
+        variadic = parameters[-1].get("type") == "Ellipsis"
+        listed = [param for param in parameters if param.get("type") == "Parameter"]
+        for param in listed:
+            declarator = param["declarator"]
+            if declarator is not None and declarator.get("type") != "Identifier":
+                continue
+            specs = param["specifiers"]
+            kept = [s for s in specs if not (isinstance(s, str) and self.keywords.get(s) in ("QUALIFIER", "STORAGE",
+                                                                                              "STATIC"))]
+            if not self.plain_void(kept, stack):
+                continue
+            if len(listed) != 1 or variadic:
+                at = self.name_offsets.get(id(declarator)) if declarator is not None else \
+                    self.parameter_offsets.get(id(param))
+                raise self.error(at if at is not None else opening,
+                                 "'void' must be the first and only parameter if specified")
+            if declarator is not None:
+                raise self.error(self.name_offsets.get(id(declarator), opening), "argument may not have 'void' type")
+            if any(isinstance(s, str) and self.keywords.get(s) == "QUALIFIER" for s in specs):
+                raise self.error(opening, "'void' as parameter must not have type qualifiers")
+
     def plain_void(self, specifiers, stack):
         if len(specifiers) != 1:
             return False
@@ -624,6 +656,7 @@ class DeclarationRules:
             p[0] = p[2]
         else:
             p[0] = {"type": "FunctionDeclarator", "declarator": p[1], "parameters": p[3]}
+            self.check_function_parameters(p[3], p.lexpos(2), p.stack)
             self.prototype_openings[id(p[0])] = p.slice[2]
             if p.slice[3].type == "identifiers":
                 self.identifier_lists[id(p[0])] = p.lexpos(2)
@@ -654,6 +687,7 @@ class DeclarationRules:
             p[0]["declarator"] = p[1] if len(p) == 3 else None
         else:
             p[0] = {"type": "FunctionDeclarator", "declarator": p[1] if len(p) == 5 else None, "parameters": p[len(p)-2]}
+            self.check_function_parameters(p[len(p)-2], p.lexpos(len(p)-3), p.stack)
             if len(p) == 4:          # where a name would stand (Clang): the token after the `(`
                 self.name_slots[id(p[0])] = _SPACE.match(self.source, p.lexpos(1) + 1).end()
 
@@ -675,6 +709,7 @@ class DeclarationRules:
         """identifiers : DECL_NAME
                        | identifiers ',' DECL_NAME"""
         name = {"type": "Identifier", "name": p[len(p)-1]}
+        self.name_offsets[id(name)] = p.lexpos(len(p)-1)
         scope = next(sym.scope for sym in reversed(p.stack) if sym.type == "PARAM_OPEN")
         if name["name"] in scope:
             raise self.error(p.lexpos(len(p)-1), "duplicate identifier-list parameter")
@@ -804,6 +839,16 @@ class DeclarationRules:
         p.slice[0].head_state = head_state
         if head_state is not None and not binding:
             self.check_storage_place(head_state, declarator, is_function, p.stack)
+            if is_function and self.declarator_name(declarator) == "main":
+                # for the checks on main (graph.c_checks.check_main): where the type specifiers start (Clang's
+                # getTypeSpecStartLoc), `inline`, `_Noreturn`
+                starts = [head_state[k][1] for k in ("width", "sign", "complex", "type") if head_state[k]]
+                mods = {}
+                for value, offset in head_state["mods"]:
+                    if isinstance(value, str):
+                        mods.setdefault(value, offset)
+                self.positions[("main", id(declarator))] = (min(starts) if starts else None, mods.get("inline"),
+                                                            mods.get("_Noreturn"))
         if len(p) == 3:
             self.check_restrict(p.slice[1], decl["specifiers"], p.stack)
         self.check_restrict_declarator(declarator, decl["specifiers"], p.stack)

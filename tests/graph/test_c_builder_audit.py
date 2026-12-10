@@ -272,7 +272,7 @@ def test_implicit_int_and_implicit_function_declaration(tmp_path):
             total += getch();
         }
         later(x) { return x; }
-        """)
+        """, lenient=True)      # (C89: Clang's lenient tier, spec §12.8)
     assert [g.nodes[v]["type"] for v in (var(g, "counter"), var(g, "total"))] == ["int", "int"]
     assert g.nodes[one(g, M.FUNC, name="twice")]["ret_type"] == "int"
     params = {g.nodes[v]["name"]: g.nodes[v]["type"] for v in find(g, M.VAR, role="param")}
@@ -348,7 +348,7 @@ def test_implicit_call_to_a_later_declaration_reaches_it(tmp_path):
         int later(void) { return 0; }
         int b(void) { zz(); { extern int zz(void); zz(); } return 0; }
         int c(void) { return nowhere(); }
-        """)
+        """, lenient=True)
     call = one(g, M.CALL, callee_name="later")
     assert (g.nodes[call]["resolved"], g.nodes[call].get("declared_later")) == ("implicit", True)
     assert out(g, call, M.CALL_LAYER) == [(one(g, M.FUNC, name="later"), {"layer": "call", "certainty": "direct"})]
@@ -361,7 +361,7 @@ def test_implicit_call_to_a_later_declaration_reaches_it(tmp_path):
 
 def test_project_links_an_implicit_call_to_another_units_definition(tmp_path):
     from orionparser.graph.project import merge_graphs
-    x = graph_of(tmp_path, "int use(void) { return helper(); }\n", name="x.c")
+    x = graph_of(tmp_path, "int use(void) { return helper(); }\n", name="x.c", lenient=True)
     y = graph_of(tmp_path, "int helper(void) { return 1; }\n", name="y.c")
     g = merge_graphs([x, y])
     call = one(g, M.CALL, callee_name="helper")

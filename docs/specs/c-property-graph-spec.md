@@ -961,7 +961,27 @@ Unresolved の `name`)を、(c) 同じ走査で Sel/Loop の `type` を数える
 -Wno-error=int-conversion -Wno-error=incompatible-pointer-types`(`main` の戻り値・引数の型は freestanding では検査されず、
 残りは clang 16 以降で警告からエラーに格上げされたものを戻すだけ。どちらも AST はエラー回復を経ない完全なもの)。
 oracle の JSON に `tier`(`strict`/`lenient`)と使った `flags` を記録し、第 2 段でも拒否されたものは対象外(理由と行つき)。
-エラー回復後の AST とは比べない。`check_c_graph.py` は 厳密で一致 / 寛容で一致 / 不一致 / 比較不能 / 対象外 を分け、
+エラー回復後の AST とは比べない。
+
+**Orion の寛容オプション**(2026-12-11、オーケストレータの裁定): Orion の既定は clang 18 の既定に従い、暗黙の int・暗黙の
+関数宣言・-Wreturn-type・`main` の検査(hosted)を clang と同じ位置で拒否する。第 2 段は明示のオプション
+`analyze_c_unit(…, lenient=True)`(CLI `--lenient`、`build_project` / `load_or_build` / `build_all_variants` も同じ
+キーワード)で、`LENIENT_FLAGS` を付けた clang が受理するものだけを受理する:
+
+| clang のフラグ | Orion の `lenient=True` |
+|---|---|
+| `-Wno-error=implicit-int` | GNU モードで暗黙の int(`main() {…}`、`static x;`、`register r;`、K&R の宣言の無い引数)を int として受理 |
+| `-Wno-error=implicit-function-declaration` | GNU モードで宣言の無い関数の呼び出しを暗黙の宣言として受理 |
+| `-Wno-error=return-type` | GNU モードで「void function should not return a value」「non-void function should return a value」を受理 |
+| `-ffreestanding` | 両モードで `main` の検査をしない(戻り値が `int` でない、`inline`、引数が 4 つ以上・型が違う。厳密では `_Noreturn`・可変長も) |
+| `-Wno-error=int-conversion` / `-Wno-error=incompatible-pointer-types` | Orion はこの型の検査をしない(§12.8.1)ので、既定でも受理する(残る差) |
+
+厳密モード(`-pedantic-errors`)では `-Wno-error=…` があっても拡張の診断はエラーのままなので、`lenient` が変えるのは `main` の
+検査だけ。寛容モード(§13)は宣言されていない識別子と同じく、暗黙の int と暗黙の関数宣言を切り落とさずに残す。
+検証は、寛容な段のファイルにだけ `lenient=True` を渡し、`LENIENT_FLAGS` を付けた clang と比べる: `check_c_graph`(.i と
+`--from-source`)、`check_c_macro_origin`(oracle の `tier`)、`check_c_cases`(`run_tiered` の段)、`check_c_project`(どれかの
+単位が寛容な段ならプロジェクト全体を `lenient`。厳密な段の単位には寛容で変わる書き方が無い)、`check_c_variants`(clang は解析と
+同じ段だけで走らせる)。`check_c_pedantic` と監査は既定どうしを比べる。`check_c_graph.py` は 厳密で一致 / 寛容で一致 / 不一致 / 比較不能 / 対象外 を分け、
 対象外は 1 件ずつ ファイル:行: 理由 を出す。
 
 非標準ヘッダ(`conio.h`)を取り込むサンプルは、コーパスの取得先 `C:/tmp/orion-c-corpus/stub-include/` に置いた中身が空の
@@ -1047,8 +1067,11 @@ clang が拒否したファイルは比較の対象外(§11)。例:
 - 可変修飾型(VLA へのポインタなど)の変数・typedef の有効範囲への `goto`、`goto *p` で保護された範囲へ飛びうるもの
   (§12.1.2)。
 - 暗黙の関数宣言(`-Wimplicit-function-declaration`、clang 18 は既定でエラー)、暗黙の int(`-Wimplicit-int`。K&R の宣言の
-  無い引数を含む)、`-Wreturn-type`(void の関数が値を返す、非 void の関数が値を返さない): clang の厳密な段は拒否し寛容な段で
-  受理する。Orion の GNU モードは受理し(§12.8 の 2 段)、厳密モードは拒否する(暗黙の int・暗黙の関数宣言・-Wreturn-type)。
+  無い引数を含む)、`-Wreturn-type`(void の関数が値を返す、非 void の関数が値を返さない)、`main` の型: clang の厳密な段は拒否し
+  寛容な段で受理する。2026-12-11 から Orion も既定で両モードとも clang の位置で拒否し、`lenient=True`(§12.8)で受理する。
+- 互換でない型(`-Wint-conversion`: `int *p = 5;`、`int x = p;`。厳密モードの `-Wincompatible-pointer-types`: `char *q = ip;`)、
+  宣言の型の衝突(`int f(void); long f(void);` の「conflicting types」): clang は拒否し、Orion は型の互換性を検査しないので
+  受理する(残る差)。
 - 型の検査(修飾子を落とす `return __func__;`、互換でない型の代入・初期化・引数など。void の値と `void *` の算術・
   `sizeof(void)` は §12.17 で検査する)。型名の見つからない `_Float32 x;` `typedef Byte Bytef;` は 2026-12-10 から clang と同じく最初の識別子で
   「unknown type name」(型指定子の前に何も無く、識別子・`*` が続くとき)。
@@ -1533,7 +1556,8 @@ clang が指す文字):
   2 つ目の `default` の位置(clang の ActOnFinishSwitchStmt の順)。前方参照の `enum E`(定義の前)は拡張(厳密はタグの位置)。
 - **宣言されていない識別子**(オーケストレータの裁定、2026-12-10): 両モードとも、どの宣言も名前を与えない識別子は
   「use of undeclared identifier」(clang の err_undeclared_var_use は警告にできないエラー)。関数呼び出し `f(…)` は GNU モードでは
-  暗黙の関数宣言として受理し(§12.8 の寛容な段)、厳密モードは「call to undeclared function」で拒否する。§12.12 の全分岐
+  暗黙の関数宣言として受理し(§12.8 の寛容な段。第 3 の裁定から `lenient=True` のときだけ)、既定は両モードとも「call to
+  undeclared function」で拒否する。§12.12 の全分岐
   グラフだけは構成によってマクロが定義されない識別子を `Unresolved` に残す(`analyze_c_unit(keep_undeclared=True)`)。
   `graph_for_config` はそのような識別子が残る構成を select_config で返さず、前処理し直して普通の解析と同じく失敗させる。
   構文エラーの直前の識別子(`u8'a'`)も同じ。
@@ -1589,10 +1613,10 @@ GNU cpp も `-pedantic-errors` なし(`STATE_VERSION` 5)。マクロ展開から
   問い合わせ、非 0 のものを足した(`refresh_has`)。x31 の `__has_attribute(nodiscard)` が表に無く 0 になっていた。組込みターゲット
   の表も同じ方法で足した(arm は `__builtin_ia32_*` を除く)。
 - **-Wreturn-type**: clang 18 の `ext_return_has_expr` / `ext_return_missing_expr` は DefaultError なので、GNU モードも拒否する
-  (x27)。暗黙の int・暗黙の関数宣言は §12.8 の寛容な段のまま(コーパスの寛容な段のファイルがこれに依る)。
+  (x27)。暗黙の int・暗黙の関数宣言も第 3 の裁定で既定は拒否、§12.8 の `lenient=True` で受理。
 - **エラーの順**: 構文エラーで止まったとき、寛容モード(§13)で解析できた部分を検査つきで組み立て、構文エラーより前に
   意味の検査のエラーがあればそれを最初のエラーとして報告する(clang は位置順)。構文エラーのある宣言・文の中の、それより前の
-  意味のエラーは寛容モードが切り落とすので見えない(残る差)。
+  意味のエラーも 2026-12-11 から報告する(下の第 3 の裁定)。
 - `__declspec(…)` は clang と同じく「'__declspec' attributes are not enabled」。型指定子の無い宣言の最初の識別子に識別子・`*` が
   続く構文エラーは「unknown type name」(その識別子)。
 - **CFG の比較は射影**(`cfgcmp.py` + `cfg_model.py`): clang の式単位のブロックと Orion の文単位の cfg を、各文の式を clang の
@@ -1602,6 +1626,31 @@ GNU cpp も `-pedantic-errors` なし(`STATE_VERSION` 5)。マクロ展開から
   被演算子が整数定数式ならその値を `value` に記録(clang が式の中で枝を刈る)、定数条件で取られない `?:` の腕の GNU 文式の文は
   cfg で到達しない(辺を張らない)、`_Generic` の関連の ast 辺に `selected`(制御式の型が分かるとき)。
 - 残る範囲外の候補: なし(上のとおり検査の側で正解役を使い分けた)。
+
+**オーケストレータの第 3 の裁定**(2026-12-11):
+- **A. 暗黙の int・暗黙の関数宣言は clang に従う**: 既定は clang 18 の既定(DefaultError)どおり拒否し、位置も clang
+  (暗黙の int は宣言子の始まり、K&R の宣言の無い引数は識別子の並びのその名前、暗黙の関数宣言は名前)。寛容な段は明示の
+  オプション `lenient=True` / `--lenient`(§12.8 の表)。寛容な段が依る DefaultError はほかに `-ffreestanding` の外す `main` の
+  検査(clang の CheckMain: 戻り値が `int` でない「'main' must return 'int'」は最初の型指定子、`inline` はその位置、引数の数・型は
+  名前。`char **` は内側の `const` も可。厳密モードでは `_Noreturn`・可変長も)で、既定は検査する。`-Wint-conversion` /
+  `-Wincompatible-pointer-types` は Orion が型の互換性を検査しないので既定でも受理する(§12.8.1、残る差)。§12.12 の全分岐グラフは
+  暗黙の関数宣言の呼び出しが残る構成を(`lenient` でなければ)select_config で返さず、解析し直して clang と同じく失敗させる。
+- **B. 同じ宣言・文の中の、構文エラーより前の意味のエラー**: 構文エラーの位置までの本文を、構文解析器の表で閉じて
+  (`)` `]` `}` `0` `;` `:` 名前 のうち表が受け取るものを、翻訳単位が終わるまで足す: `pipeline.completion`。`int a[-1] = ;` →
+  `int a[-1] = 0 ;`)、検査つきで組み立てる。検査のエラーはそれが対象とする構文(式・宣言子・`return` の値・`_Static_assert`
+  の宣言全体・switch 全体)の終わりとともに集め、終わりが構文エラーより前のものだけを数える(clang の Sema は構文を読み終えた
+  ところで検査する。重複する case は switch の終わり、`_Static_assert` は `;` の後なので数えない)。閉じられないときは従来の
+  寛容モードの組み立て。ついでに見つけて直した検査: ビットフィールドの幅(負「bit-field 'a' has negative width (-1)」、
+  名前つきで 0「named bit-field 'a' has zero width」。名前の位置、名前の無いものは宣言の始まり)、整数定数式の中の 0 での
+  除算・剰余(評価される側だけ。`0 ? 1/0 : 2` `0 && 1/0` は定数。評価されない側の変数・呼び出しは「folding」の拡張)、
+  `void` の引数(他の引数と一緒・名前つき・修飾つき)。厳密モードの `()`(`-Wstrict-prototypes`)は §12.1.3 の決めたことの
+  とおり従わない(`int main()` を clang -pedantic-errors は「deprecated in all versions of C」で拒否する。残る差)。
+- **C. ZLIB_DLL の構成の位置**: 新しく解析したときに 220:8、入口(`graph_for_config`)が 220:1 だったのは、check_c_variants が
+  前処理結果を見るために渡す `edit_preprocessed` があると、構文エラーの位置を組込み前処理系の記録(マクロ展開は呼び出しの位置、
+  clang の getFileLoc)で直す処理を飛ばしていたため。本文を変えない `edit_preprocessed` では直すようにした(本文を変えるのは
+  check_c_recovery だけで、そこは変えた本文の位置のまま)。clang は .c では 220:1(`ZEXTERN` の位置)。check_c_variants は
+  入口の位置も新しい解析の位置と比べ、.i の上の clang の位置がマクロ展開のため比べられないときは clang に .c そのもの
+  (ターゲットの sysroot と GNU cpp の定義済みマクロ、`c_clang_oracle.source_flags`)を通して比べる(`STATE_VERSION` 6)。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 

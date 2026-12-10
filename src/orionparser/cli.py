@@ -454,7 +454,8 @@ def _c_cli_options(args):
     found = {"undefines": getattr(args, "undefines", None), "system_include_dirs": getattr(args, "isystem", None),
              "quote_dirs": getattr(args, "iquote", None), "after_dirs": getattr(args, "idirafter", None),
              "forced_includes": getattr(args, "include", None), "imacros": getattr(args, "imacros", None),
-             "standard": getattr(args, "std", None), "tolerant": not getattr(args, "strict", False)}
+             "standard": getattr(args, "std", None), "tolerant": not getattr(args, "strict", False),
+             "lenient": getattr(args, "lenient", False)}
     return {k: v for k, v in found.items() if v}
 
 
@@ -481,6 +482,12 @@ def add_c_options(command):
                          help="C: process FILE first, as if #included")
     command.add_argument("-imacros", dest="imacros", action="append", default=[], metavar="FILE",
                          help="C: take the macros of FILE (its output is discarded)")
+    command.add_argument("--lenient", action="store_true",
+                         help="C: accept C89 code as Clang's lenient tier does (-ffreestanding -Wno-error=implicit-int "
+                              "-Wno-error=implicit-function-declaration -Wno-error=return-type "
+                              "-Wno-error=int-conversion -Wno-error=incompatible-pointer-types): implicit int, "
+                              "implicit function declarations, mismatched returns, no checks on main (default: "
+                              "reject them, as Clang 18 does by default)")
     command.add_argument("--strict", action="store_true",
                          help="C: fail on the first syntax / preprocessing error (default: skip what cannot be "
                               "analyzed, warn on stderr and continue)")

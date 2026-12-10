@@ -325,7 +325,7 @@ def test_h_unresolved_callee_is_ghost_with_reason(c_graph):
             nowhere(1);
             cb();
         }
-        """)
+        """, lenient=True)
     view = build_view(g, "calltree", "run")
     ghosts = {n["label"]: n for n in view["nodes"] if n["type"] == "ghost"}
     assert set(ghosts) == {"nowhere", "cb"}

@@ -185,7 +185,8 @@ def run_case(path, work):
         # rejected (an asm in a place no grammar allows, …) must stay rejected; Orion accepts some that clang
         # rejects for a semantic reason (conflicting types …: spec §12.8.1)
         try:
-            build_c_graph(analyze_c_unit(ipath, root=path.parent), root=path.parent)
+            build_c_graph(analyze_c_unit(ipath, root=path.parent, lenient=res["tier"] == "lenient"),
+                          root=path.parent)
             row["orion"] = "accepts"
         except ValueError:
             row["orion"] = "rejects"
@@ -194,7 +195,9 @@ def run_case(path, work):
     if extra:
         row["clang_flags"] = extra
     try:
-        graph = build_c_graph(analyze_c_unit(ipath, root=path.parent), root=path.parent)
+        # (clang's lenient tier: Orion's lenient option, spec §12.8)
+        graph = build_c_graph(analyze_c_unit(ipath, root=path.parent, lenient=res["tier"] == "lenient"),
+                              root=path.parent)
     except ValueError as error:
         row.update(result="orion-rejects", reason=str(error).splitlines()[0][:200])
         return row

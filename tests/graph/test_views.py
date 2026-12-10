@@ -177,7 +177,7 @@ int top(void) { return mid(1) + missing(2); }
 
 
 def test_calltree_direct_ghost_and_japanese_name(c_graph):
-    view = build_view(c_graph(CALLS), "calltree", "mid")
+    view = build_view(c_graph(CALLS, lenient=True), "calltree", "mid")
     nodes = {n["label"]: n for n in view["nodes"]}
     assert set(nodes) == {"mid", "leaf", "ext", "top"}
     assert (nodes["mid"]["type"], nodes["mid"]["detail"], nodes["mid"]["location"]["line"]) == ("function", "中間処理", 6)
@@ -193,7 +193,7 @@ def test_calltree_direct_ghost_and_japanese_name(c_graph):
 
 
 def test_calltree_whole_file(c_graph):
-    view = build_view(c_graph(CALLS), "calltree")
+    view = build_view(c_graph(CALLS, lenient=True), "calltree")
     labels = [n["label"] for n in view["nodes"]]
     assert labels[:3] == ["leaf", "mid", "top"] and set(labels) == {"leaf", "mid", "top", "ext", "missing"}
     ghost = by_label(view, "missing")
@@ -309,7 +309,7 @@ def test_structgraph_whole_file_and_enum(c_graph):
 @pytest.mark.parametrize("kind, symbol", [("flowchart", "mid"), ("calltree", "mid"), ("dfd", "v"),
                                           ("structgraph", None)])
 def test_ids_are_relative(c_graph, kind, symbol):
-    view = build_view(c_graph(CALLS + "struct s { int a; };\n"), kind, symbol)
+    view = build_view(c_graph(CALLS + "struct s { int a; };\n", lenient=True), kind, symbol)
     for node in view["nodes"]:
         assert ":" not in node["id"].split("::")[0], node["id"]
         assert not node["id"].startswith("/"), node["id"]
@@ -318,7 +318,7 @@ def test_ids_are_relative(c_graph, kind, symbol):
 
 
 def test_missing_symbol_is_an_error(c_graph):
-    g = c_graph(CALLS)
+    g = c_graph(CALLS, lenient=True)
     with pytest.raises(ViewError, match="nothing"):
         build_view(g, "flowchart", "nothing")
     with pytest.raises(ViewError, match="宣言のみ"):
@@ -335,7 +335,7 @@ def test_calltree_unresolved_certainty_three_values(c_graph):
         void other(void) { }
         void (*hook)(void) = other;
         void run(void) { known(); hook(); nowhere(1); }
-        """)
+        """, lenient=True)
     # the builder will write certainty="unresolved" on the call edge to an undeclared callee
     for u, v, data in g.edges(data=True):
         if data["layer"] == "call" and g.nodes[v]["kind"] == "Unresolved":
@@ -354,7 +354,7 @@ def test_calltree_unresolved_certainty_three_values(c_graph):
 
 
 def test_calltree_old_graphs_direct_to_unresolved_count_as_unresolved(c_graph):
-    view = build_view(c_graph("void run(void) { nowhere(1); }\n"), "calltree", "run")
+    view = build_view(c_graph("void run(void) { nowhere(1); }\n", lenient=True), "calltree", "run")
     assert [e["certainty"] for e in view["edges"]] == ["unresolved"]
 
 
@@ -374,7 +374,7 @@ def test_structgraph_unresolved_type_is_ghost_with_reason(c_graph):
 
 
 def test_view_records_the_preprocessor(c_graph):
-    g = c_graph(CALLS)
+    g = c_graph(CALLS, lenient=True)
     for kind, symbol in (("flowchart", "mid"), ("calltree", "mid"), ("dfd", "v"), ("structgraph", None)):
         view = build_view(g, kind, symbol)
         assert view["preprocessor"] == {"name": g.graph["preprocessor"]["name"],

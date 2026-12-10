@@ -142,6 +142,8 @@ orion-parser graph adc.c --kind structgraph --symbol sensor   --format json
 | `--compare-define NAME[=V]` | その定義を足した構成との差分を 1 枚に出す（`#if` の両側の比較） |
 | `--baseline-file OLD.c` | 旧版のファイルとの差分を 1 枚に出す |
 | `--no-cache` / `--cache-dir DIR` | ディスクキャッシュを使わない / 置き場所を変える |
+| `--lenient` | C89 の書き方（暗黙の int・暗黙の関数宣言・型に合わない `return`、`main` の型）を Clang の寛容な段と同じだけ受理する（既定は Clang 18 の既定どおり拒否。下の「構文エラーのあるファイル（寛容モード）」の節） |
+| `--strict` | 最初のエラーで失敗する（既定は解析できない所を飛ばして続ける） |
 
 図は変更設計書の実務規約に合わせています。コールツリーは箱が和名（関数直前のコメント）と関数名の 2 段で、20 ノードを超えると警告が出ます。差分は色と文字の両方で示し、深さで切った箇所や減らした箇所は図に明示します。
 
@@ -253,6 +255,7 @@ unexpected ';'    error  x.c   3     5    ...  3         17       parse  stateme
 - 飛ばした範囲ごとに `Error` ノード（ファイル・開始と終了の行と桁・メッセージ・段 `preprocess` / `lex` / `parse`・粒度 `statement` / `block` / `body` / `declaration` / `token`・元の綴り）ができ、`graph.graph["errors"]` にも一覧が入ります。文・ブロック・本体の Error は、その関数のフローチャートに「解析できない範囲（行 a–b）」の点線の箱として元の位置に入ります（json / mermaid / dot / svg）。エラーを含む関数には `partial: true`（`list --kind functions` の `partial` 列）が付きます。
 - 直し方は「切り出して解析し直す」です。まず識別子を未知の型名と仮定し（ヘッダが見つからないときの `uint8_t x;` など。`assumed_types` に出ます）、だめなら関数の本体の中の、壊れた所を含む**最小の文**（`for` / `if` の本体の文や、見出しだけ、迷子の `else` 1 語だけのこともあります）を空文に置き換え、繰り返し失敗したら外側のブロック、最後は本体全体を `{}` にします（シグネチャは残るので、他の関数からの呼び出しは解決できます）。関数でない宣言と関数の頭は宣言ごと取り除きます。波括弧が崩れたとき・途中で切れたときは、桁 1 から始まる次の宣言までを壊れた範囲にします。エラーの無いファイルの結果は厳密モードと完全に同じです。
 - 前処理では、見つからない `#include`・`#error`・閉じていない `#if` / コメント / 文字列を記録して続けます（組込みの前処理系のとき。外部の前処理系は従来どおり最初のエラーで止まります）。
+- `--lenient` を付けると、C89 の書き方を Clang の寛容な段（`-ffreestanding -Wno-error=implicit-int -Wno-error=implicit-function-declaration -Wno-error=return-type -Wno-error=int-conversion -Wno-error=incompatible-pointer-types`）と同じだけ受理します: 暗黙の int（`main() { … }`、`static x;`、K&R の宣言の無い引数）、暗黙の関数宣言（`#include` の無い `printf(…)`）、関数の型に合わない `return`、`main` の戻り値・引数の型の検査をしない（freestanding）。付けないときは Clang 18 の既定どおりそれらを拒否します（`--strict` のとき「call to undeclared function 'g'; ISO C99 and later do not support implicit function declarations」など、Clang と同じ位置）。寛容モード（既定）は、暗黙の int と暗黙の関数宣言を切り落とさずに残します。Python からは `analyze_c_unit(…, lenient=True)`（[仕様書 §12.8](docs/specs/c-property-graph-spec.md)）。
 - `--strict` を付けると従来どおり最初のエラーで失敗します（`[FAIL] x.c:3:16: unexpected ';'`）。`parse` コマンドは厳密のままです。エンジンは `initialize` の `strict`。`document/symbols` の応答には結果の配列のまま `errors` が付き、`document/errors` / `graph/build` の `errors` / `workspace/analyze` / `workspace/list` でも取れます。
 - 検証は `tools/conformance/check_c_recovery.py` です。基準は「**寛容モードのグラフ = 切り出した範囲を寛容モードが置き換えたとおりに書き換えたファイルの、厳密モードのグラフ**」（Error ノードとそれに関する属性だけを除いて、全ノード・全辺・全属性で同一。壊れ方 3,000 件・括弧の崩れと切断 2,000 件・途中まで書いた状態 10,000 件以上の全件）に、壊した位置を含む最小の文との大きさの比較、ヘッダを消したファイルを Clang に通した回復が拾う関数を全部拾うこと、Clang が受理する全ファイルで厳密モードと同一であることを加えたものです。基準の詳細と結果は [仕様書 §13.4](docs/specs/c-property-graph-spec.md) と [docs/conformance/README.md](docs/conformance/README.md)。
 

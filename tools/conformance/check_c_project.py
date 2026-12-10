@@ -188,10 +188,14 @@ def check_corpus(name, corpus, override, args):
     from orionparser.graph.project import build_project, failed_units
 
     defines = override + list(corpus["defines"])
+    # a unit clang takes only in its lenient tier is analyzed with Orion's lenient option (spec §12.8); one option
+    # for the project: lenient if any unit needs it (a unit the strict tier takes has nothing it changes)
+    lenient = any(json.loads((ROOT / "oracle" / name / (rel_of(corpus["root"], file)[:-2] + ".json"))
+                             .read_text(encoding="utf-8")).get("tier") == "lenient" for file in corpus["files"])
     started = time.time()
     g = build_project(corpus["files"], include_dirs=corpus["include_dirs"], defines=defines,
                       root=corpus["root"], jobs=args.jobs, use_cache=args.cache,
-                      undefines=[d.split("=", 1)[0] for d in override])
+                      undefines=[d.split("=", 1)[0] for d in override], **({"lenient": True} if lenient else {}))
     seconds = time.time() - started
     failures = failed_units(g)
     functions = {}
@@ -271,8 +275,11 @@ def check_case(source, show):
         except ValueError as error:
             print(f"== {source.name}: {error}")
             return 1
-        g = build_project(project, defines=OVERRIDE, use_cache=False, **common)
         expected = oracle_for_units(units, work)
+        # (Orion's lenient option, spec §12.8, if clang takes some unit only in its lenient tier)
+        if any(result.get("tier") == "lenient" for result in expected.values()):
+            common["lenient"] = True
+        g = build_project(project, defines=OVERRIDE, use_cache=False, **common)
         failed = {os.path.normcase(u["file"]): u["error"] for u in failed_units(g)}
         functions = {}
         disagreements = 0

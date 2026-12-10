@@ -97,8 +97,10 @@ def orion_side(job):
     from orionparser.graph.c_builder import build_c_graph
     from orionparser.languages.c.source_map import analyze_c_unit
     name, file, opath, corpus = job
+    # (a file clang takes only in its lenient tier: Orion's lenient option, spec §12.8)
+    lenient = json.loads(Path(opath).read_text(encoding="utf-8")).get("tier") == "lenient" if opath else False
     unit = analyze_c_unit(file, include_dirs=corpus["include_dirs"], defines=OVERRIDE + corpus["defines"],
-                          undefines=[d.split("=")[0] for d in OVERRIDE], root=corpus["root"])
+                          undefines=[d.split("=")[0] for d in OVERRIDE], root=corpus["root"], lenient=lenient)
     if unit.provenance != "recorded":
         raise ValueError(f"provenance is {unit.provenance}, not recorded")
     g = build_c_graph(unit, root=corpus["root"])
@@ -252,7 +254,8 @@ def all_nodes_one(job):
     sysroot = result["sysroot"]
     try:
         unit = analyze_c_unit(file, include_dirs=corpus["include_dirs"], defines=defines,
-                              undefines=[d.split("=")[0] for d in OVERRIDE], root=corpus["root"])
+                              undefines=[d.split("=")[0] for d in OVERRIDE], root=corpus["root"],
+                              lenient=stored.get("tier") == "lenient")
         g = build_c_graph(unit, root=corpus["root"])
     except Exception as error:      # Orion's side broke: the file is reported as failed, not a traceback
         row["failed"] = f"{type(error).__name__}: {error}"[:300].replace("\n", " ")

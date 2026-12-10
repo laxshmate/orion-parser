@@ -453,7 +453,7 @@ def collect_units(target, include_dirs=(), defines=(), compile_commands=None, **
         for name, value in common.items():
             if name == "standard":
                 options[name] = options.get(name) or value
-            elif name == "tolerant":
+            elif name in ("tolerant", "lenient"):
                 options[name] = bool(value)
             elif value:
                 options[name] = list(options.get(name) or []) + list(value)

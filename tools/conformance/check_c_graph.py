@@ -391,10 +391,12 @@ def check_one(job):
         if source is not None:
             # --from-source: the .c through the built-in preprocessor, with the flags the .i was made with
             unit = analyze_c_unit(file, include_dirs=source["include_dirs"], defines=GCC_OVERRIDE + source["defines"],
-                                  undefines=[d.split("=")[0] for d in GCC_OVERRIDE], root=root)
+                                  undefines=[d.split("=")[0] for d in GCC_OVERRIDE], root=root,
+                                  lenient=result["tier"] == "lenient")
             result["provenance"] = unit.provenance
         else:
-            unit = analyze_c_unit(ipath, root=root)
+            # a file clang takes only in its lenient tier: Orion's lenient option (spec §12.8)
+            unit = analyze_c_unit(ipath, root=root, lenient=result["tier"] == "lenient")
         graph = build_c_graph(unit, root=root)
         del unit
         problems = validate_graph(graph)

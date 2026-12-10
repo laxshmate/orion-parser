@@ -783,6 +783,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                 if width is not None:
                     self.check_ice(width, "bit-field")
                 bit_width = self.constant(width) if width is not None else None   # None when not solved
+                if width is not None:
+                    self.check_bitfield_width(width, bit_width, name, self.name_offset(field["declarator"]))
                 idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.{name}")
                 var = self.add(M.VAR, None, idspec, loc=self.where(self.declarator_loc(field, field["declarator"])),
                                name=name, type=self.render(info["words"], chain),
@@ -828,6 +830,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         declaration)."""
         width = field["width"]
         self.check_ice(width, "bit-field")
+        self.check_bitfield_width(width, self.constant(width), None, self.start_of(member))
         loc = self.loc(member)
         ct = (info["base"][0], info["base"][1])
         idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.:{index}")
@@ -1028,6 +1031,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
     def declare_func(self, name, info, chain, decl, item, via_typedef=False):
         outer = item if item is not None else decl
         self.check_ordinary_redefinition(name, self.name_offset(outer.get("declarator")))
+        if name == "main" and not via_typedef:
+            self.check_main(info, chain, outer.get("declarator"))
         node = self.linkage.get(name)
         if node is None or self.nodes[node]["kind"] != M.FUNC:
             loc = self.placed(decl)
@@ -1339,6 +1344,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             value = self.initializer(init, ct, [node], full)
             self.ast(node, value, "init", index)
             if init.get("type") != "InitializerList" and not self.void_type(ct):
+                self.about(init)
                 self.check_void_value(self.name_offset_of_var(node), value,
                                       "initializing with an expression of incompatible type 'void'")
             dims = self.var_dims.get(node)
@@ -2447,7 +2453,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             self.cond(node, s["test"])
             self.switch_cases.append([])
             self.sub(node, s["body"], "body", 1)
-            self.check_switch(self.switch_cases.pop())
+            self.check_switch(self.switch_cases.pop(), s)
         elif kind == "CaseStatement":
             node = self.add(M.SEL, s, self.num(), type="case" if s["test"] is not None else "default")
             if s["test"] is not None:

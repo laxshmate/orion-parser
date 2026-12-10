@@ -882,7 +882,9 @@ def graph_for_config(full, defines, undefines=None, layers=None):
     """
     try:
         graph = select_config(full, defines, undefines=undefines, layers=layers)
-        if not _undeclared_symbol(graph):
+        settings = full.graph["variants"]["settings"]
+        implicit_calls = bool(settings.get("lenient")) and settings.get("gnu_extensions", True) is not False
+        if not _undeclared_symbol(graph, implicit_calls):
             graph.graph["variants_source"] = "select_config"
             return graph
         # an identifier this configuration leaves undeclared (the all-branch graph keeps it as Unresolved): the
@@ -901,9 +903,12 @@ def graph_for_config(full, defines, undefines=None, layers=None):
     return graph
 
 
-def _undeclared_symbol(graph):
-    """Some Use reads an identifier no declaration names (not a call: that is an implicit declaration)."""
+def _undeclared_symbol(graph, implicit_calls=False):
+    """Some Use reads an identifier no declaration names, or (unless ``implicit_calls``: the lenient tier,
+    spec §12.8) some call declares its function implicitly."""
     for node, data in graph.nodes(data=True):
+        if not implicit_calls and data.get("kind") == M.CALL and data.get("resolved") == M.IMPLICIT:
+            return True
         if data.get("kind") == M.UNRESOLVED and data.get("what") == M.WHAT_SYMBOL \
                 and data.get("reason") == M.REASON_UNDECLARED:
             if any(graph.nodes[u].get("kind") == M.USE and e.get("access") != "call"

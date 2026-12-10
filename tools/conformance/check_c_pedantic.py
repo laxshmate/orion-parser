@@ -34,8 +34,6 @@ PEDANTIC = ["--target=x86_64-linux-gnu", "-std=c17", "-pedantic-errors"]
 # (file, mode) -> reason.  Mode "gnu" or "strict".
 KNOWN = {
     ("ped_p39.c", "strict"): "type check: returning `const char[2]` (__func__) as `char *` (§12.8.1, no types)",
-    ("pp_r23_pp_hash_nondirective.c", "gnu"): "implicit declaration of a function: Clang 18 rejects it by "
-                                              "default, Orion does not check declarations (§12.8.1)",
     ("err_m5.c", "gnu"): "both reject; Clang's 'expected ;' points at the end of the previous token",
     ("err_m5.c", "strict"): "both reject; Clang's 'expected ;' points at the end of the previous token",
     ("err_r17_utf8_err_col.c", "gnu"): "both reject; Clang's 'expected ;' points at the end of the previous token",

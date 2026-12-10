@@ -205,10 +205,10 @@ def test_return_type_bounds_are_nodes_of_the_function(tmp_path):
 
 
 # -- rejections at Clang's place -----------------------------------------------------------------
-def analyze(tmp_path, text, gnu=True, name="t.c"):
+def analyze(tmp_path, text, gnu=True, name="t.c", lenient=False):
     path = tmp_path / name
     path.write_text(text, encoding="utf-8", newline="\n")
-    unit = analyze_c_unit(path, include_dirs=[tmp_path], root=tmp_path, gnu_extensions=gnu)
+    unit = analyze_c_unit(path, include_dirs=[tmp_path], root=tmp_path, gnu_extensions=gnu, lenient=lenient)
     return build_c_graph(unit, root=tmp_path)
 
 
@@ -249,7 +249,6 @@ def test_rejected_where_clang_reports(tmp_path, text, gnu, place):
     "_Static_assert(1);\nint x;\n",
     "double d = 1.0q;\nint i = 1wb;\n",
     "char c = '\\e';\n",
-    "void f(void) { g(); }\n",                                         # an implicit declaration (lenient tier)
     "typedef struct s s;\nstruct s { struct s1 { int s; } s; } s2;\n",
 ])
 def test_accepted_in_gnu_mode(tmp_path, text):
@@ -281,6 +280,169 @@ def test_errors_in_the_order_of_the_text(tmp_path, text, place):
     with pytest.raises(ValueError) as error:
         analyze(tmp_path, text, True)
     assert place in str(error.value), str(error.value)
+
+
+@pytest.mark.parametrize("text, place", [
+    # a constraint error earlier in the same declaration or statement as the syntax error (Clang's places)
+    ("int a[-1] = ;\n", ":1:7:"),
+    ("int n;\nint a[n] , ;\n", ":2:5:"),
+    ("void f(void) {\n  int a[-1], b c;\n}\n", ":2:9:"),
+    ("void f(void) {\n  return 1 }\n", ":2:3:"),
+    ("typedef int T;\ntypedef long T x;\n", ":2:14:"),
+    ("void g(void);\nvoid f(void) {\n  int v = g() y;\n}\n", ":3:7:"),
+    ("void f(void) {\n  int x = (void)0 y;\n}\n", ":2:7:"),
+    ("int f(int c) {\n  switch (c) { case 1: break; case 1: break; } c = ;\n  return 0;\n}\n", ":2:36:"),
+    ("enum { A = 1 / 0, B = } ;\n", ":1:12:"),
+    ("struct S { int a : -1 ; int b : ; };\n", ":1:16:"),
+    # … but not one Clang acts on only at the end of the construct (a switch's duplicate cases)
+    ("int f(int c) {\n  switch (c) { case 1: case 1: return 0 + ; }\n  return 0;\n}\n", ":2:43:"),
+])
+def test_constraint_errors_before_a_syntax_error_in_the_same_construct(tmp_path, text, place):
+    for gnu in (True, False):
+        with pytest.raises(ValueError) as error:
+            analyze(tmp_path, text, gnu)
+        assert place in str(error.value), (gnu, str(error.value))
+
+
+@pytest.mark.parametrize("text, place", [
+    ("struct S { int a : -1; };\n", ":1:16: bit-field 'a' has negative width (-1)"),
+    ("struct S { int a : 0; };\n", ":1:16: named bit-field 'a' has zero width"),
+    ("struct S { int : -2; };\n", ":1:12: anonymous bit-field has negative width (-2)"),
+    ("enum { A = 1 % 0 };\n", ":1:12: expression is not an integer constant expression"),
+    ("enum { A = 1 ? 1 / 0 : 2 };\n", ":1:12: expression is not an integer constant expression"),
+])
+def test_bit_field_widths_and_division_by_zero_in_constants(tmp_path, text, place):
+    with pytest.raises(ValueError) as error:
+        analyze(tmp_path, text, True)
+    assert place in str(error.value), str(error.value)
+
+
+@pytest.mark.parametrize("text", [
+    "enum { A = 0 ? 1 / 0 : 2, B = 0 && 1 % 0, C = sizeof(1 / 0) };\n",
+    "int n; int f(void);\nenum { A = 0 ? n : 2, B = 0 && f(), C = 1 || (n = 1) };\n",   # folded: GNU mode takes it
+    "struct S { int : 0; int a : 1; };\n",
+])
+def test_constants_clang_accepts_in_gnu_mode(tmp_path, text):
+    analyze(tmp_path, text, True)
+
+
+# -- the third ruling: Clang's defaults, and its lenient tier as an option (spec §12.8) -------------
+_LENIENT_TIER = [
+    # (text, Clang 18's first error by default: GNU mode, strict mode; None: accepted)
+    ("f() { return 0; }\n", ":1:1:", ":1:1:"),                                    # implicit int
+    ("static x = 1;\n", ":1:8:", ":1:8:"),
+    ("const y = 2;\n", ":1:7:", ":1:7:"),
+    ("int f(void) { register r = 1; return r; }\n", ":1:24:", ":1:24:"),
+    ("int f(a) { return a; }\n", ":1:7:", ":1:7:"),                               # a K&R parameter not declared
+    ("int f(a, b) int a; { return a + b; }\n", ":1:10:", ":1:10:"),
+    ("int f(void) { return g(1); }\n", ":1:22:", ":1:22:"),                      # an implicit function declaration
+    ("int f(void) { return printf(\"x\"); }\n", ":1:22:", ":1:22:"),
+    ("int f(void) { return; }\n", ":1:15:", ":1:15:"),                            # -Wreturn-type
+    ("void f(void) { return 1; }\n", ":1:16:", ":1:16:"),
+    ("void main(void) { }\n", ":1:1:", ":1:1:"),                                  # main (hosted)
+    ("char main(void) { return 0; }\n", ":1:1:", ":1:1:"),
+    ("const int main(void) { return 0; }\n", ":1:7:", ":1:7:"),
+    ("int main(void);\nvoid main(void);\n", ":2:1:", ":2:1:"),
+    ("inline int main(void) { return 0; }\n", ":1:1:", ":1:1:"),
+    ("int main(char x) { return 0; }\n", ":1:5:", ":1:5:"),
+    ("int main(unsigned argc, char **argv) { return 0; }\n", ":1:5:", ":1:5:"),
+    ("int main(int argc, int argv) { return 0; }\n", ":1:5:", ":1:5:"),
+    ("int main(int argc, char **argv, int env) { return 0; }\n", ":1:5:", ":1:5:"),
+    ("int main(int argc, char **argv, char **env, int x) { return 0; }\n", ":1:5:", ":1:5:"),
+    ("_Noreturn int main(void) { for (;;); }\n", None, ":1:1:"),                 # (-Wmain: pedantic)
+    ("int main(int argc, char **argv, ...) { return 0; }\n", None, ":1:5:"),
+]
+
+
+@pytest.mark.parametrize("text, gnu_place, strict_place", _LENIENT_TIER)
+def test_clang_defaults_reject_c89_code(tmp_path, text, gnu_place, strict_place):
+    for gnu, place in ((True, gnu_place), (False, strict_place)):
+        if place is None:
+            analyze(tmp_path, text, gnu)
+            continue
+        with pytest.raises(ValueError) as error:
+            analyze(tmp_path, text, gnu)
+        assert place in str(error.value), (gnu, str(error.value))
+
+
+@pytest.mark.parametrize("text", [t for t, _, _ in _LENIENT_TIER if t != "int main(void);\nvoid main(void);\n"])
+def test_the_lenient_option_accepts_what_clangs_lenient_tier_accepts(tmp_path, text):
+    analyze(tmp_path, text, True, lenient=True)
+
+
+@pytest.mark.parametrize("text, place", [
+    ("f() { return 0; }\n", ":1:1:"),                   # -pedantic-errors keeps these errors
+    ("int f(void) { return g(1); }\n", ":1:22:"),
+    ("int f(void) { return; }\n", ":1:15:"),
+])
+def test_the_lenient_option_in_strict_mode(tmp_path, text, place):
+    with pytest.raises(ValueError) as error:
+        analyze(tmp_path, text, False, lenient=True)
+    assert place in str(error.value), str(error.value)
+    analyze(tmp_path, "void main(int x) { }\n", False, lenient=True)    # (-ffreestanding: no checks on main)
+
+
+@pytest.mark.parametrize("text", [
+    "int main(int argc, char *argv[]) { return 0; }\n",
+    "int main(int argc, const char **argv) { return 0; }\n",
+    "int main(int argc, char const * const * argv, char *envp[]) { return 0; }\n",
+    "int main(int argc, char ** const argv) { return 0; }\n",
+    "typedef int I; I main(void) { return 0; }\n",
+    "signed main(void) { return 0; }\n",
+    "static int main(void) { return 0; }\n",
+    "int main(int argc) { return 0; }\n",
+    "int f(void) { int main(char); return 0; }\n",             # (block scope: not the program's main)
+])
+def test_main_clang_accepts(tmp_path, text):
+    analyze(tmp_path, text, True)
+
+
+@pytest.mark.parametrize("text, place", [
+    ("int f(int, void);\n", ":1:16:"),                  # 'void' must be the first and only parameter
+    ("int f(int a, void);\n", ":1:18:"),
+    ("int f(void, ...);\n", ":1:11:"),
+    ("typedef void V; int g(V, int);\n", ":1:24:"),
+    ("int f(void x) { return 0; }\n", ":1:12:"),         # argument may not have 'void' type
+    ("int f(const void) { return 0; }\n", ":1:6:"),      # 'void' as parameter must not have type qualifiers
+])
+def test_void_parameters(tmp_path, text, place):
+    for gnu in (True, False):
+        with pytest.raises(ValueError) as error:
+            analyze(tmp_path, text, gnu)
+        assert place in str(error.value), (gnu, str(error.value))
+    analyze(tmp_path, "int f(register void);\ntypedef void V; int g(V);\n", True)
+
+
+def test_variants_reanalyze_a_configuration_with_an_implicit_call(tmp_path):
+    from orionparser.graph.variants import build_all_variants, graph_for_config
+    path = tmp_path / "v.c"
+    path.write_text("#ifdef A\nint g(int);\n#endif\nint f(void) { return g(1); }\n", encoding="utf-8",
+                    newline="\n")
+    full = build_all_variants(path, root=tmp_path)
+    assert graph_for_config(full, ["A"]).graph["variants_source"] == "select_config"
+    with pytest.raises(ValueError) as error:
+        graph_for_config(full, [])
+    assert ":4:22:" in str(error.value)
+    lenient = build_all_variants(path, root=tmp_path, lenient=True)
+    assert graph_for_config(lenient, []).graph["variants_source"] == "select_config"
+
+
+def test_an_edit_that_only_looks_keeps_the_error_place(tmp_path):
+    """audit4 item C: with edit_preprocessed returning the text unchanged (check_c_variants), a parse error in a
+    macro expansion is placed at the invocation (Clang's getFileLoc), as without it and as the entry point."""
+    from orionparser.graph.variants import build_all_variants, graph_for_config
+    path = tmp_path / "d.c"
+    path.write_text("#ifdef DLL\n#define EXT extern __declspec(dllimport)\n#else\n#define EXT extern\n#endif\n"
+                    "EXT int f(void);\n", encoding="utf-8", newline="\n")
+    places = []
+    for edit in (None, lambda text: text):
+        with pytest.raises(ValueError) as error:
+            analyze_c_unit(path, root=tmp_path, defines=["DLL"], edit_preprocessed=edit)
+        places.append(str(error.value).split(": ")[0].rsplit(":", 2)[1:])
+    with pytest.raises(ValueError) as error:
+        graph_for_config(build_all_variants(path, root=tmp_path), ["DLL"])
+    places.append(str(error.value).split(": ")[0].rsplit(":", 2)[1:])
+    assert places == [["6", "1"]] * 3
 
 
 def test_noreturn_in_the_middle_of_a_condition_ends_the_flow(tmp_path):

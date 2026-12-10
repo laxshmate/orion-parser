@@ -53,9 +53,15 @@ WORD = re.compile(r"[A-Za-z_]\w*")
 # 4: the first errors are compared by (file, line, column), clang's column in characters as Orion's.
 # 5: the GNU-mode analysis preprocesses as GNU cpp without -pedantic-errors (GCC's pedwarns, such as a macro
 #    redefined differently or extra tokens after #endif, are warnings); GNU cpp is run that way too.
-STATE_VERSION = 5
+# 6: both rejecting, the entry point's first error is compared too (it must be the fresh analysis's, at clang's
+#    place); where clang's place on the .i is not comparable (a macro expanded before it), clang on the .c itself
+#    (the target profile's sysroot and GNU cpp's predefined macros, c_clang_oracle.source_flags) decides; clang
+#    is run in the tier the analysis stands for (strict, or lenient with Orion's lenient option), not both.
+STATE_VERSION = 6
 CLANG_ACCEPTS = "clang accepts, Orion rejects"
 ELSEWHERE = "both reject, different place"
+ENTRY_ELSEWHERE = "the entry point's first error is not the fresh analysis's"
+TARGET = ROOT / "target" / "gnu-11.4-glibc-2.35"
 CPP_ACCEPTS = "GNU cpp preprocesses it, Orion does not"
 CRASH = "Orion crashed (not a diagnosed error)"
 _PLACE = re.compile(r"^(.*?):(\d+):(?:(\d+):)? ")
@@ -189,6 +195,38 @@ def clang_place(message, path):
     return place, False
 
 
+def clang_source_place(file, defs, common):
+    """(place, first error) of clang on the .c itself for the configuration (the target profile's sysroot and
+    GNU cpp's predefined macros, as check_c_macro_origin runs it: c_clang_oracle.source_flags), the place with
+    the column in characters; (None, reason) if it accepts or cannot be run.  Clang places an error in a macro
+    expansion by SourceManager::getFileLoc, which the .i cannot show."""
+    import subprocess
+    import c_clang_oracle as oracle
+    if not (TARGET / "profile.json").exists():
+        return None, f"no target profile at {TARGET}"
+    options = [("U", name) for name in common.get("undefines", ())] + [("D", d) for d in defs]
+    flags, predef, _ = oracle.source_flags(str(TARGET), common.get("include_dirs", ()), options)
+    flags = [f for f in flags if f not in ("-Xclang", "-ast-dump=json")]
+    try:
+        run = subprocess.run(["clang", *flags, file], capture_output=True, text=True, errors="replace")
+    finally:
+        os.unlink(predef)
+    errors = [line for line in run.stderr.splitlines() if oracle.DIAG.match(line)]
+    if run.returncode == 0 and not errors:
+        return None, "clang accepts the .c"
+    if not errors:
+        return None, f"clang exit code {run.returncode}"
+    place = error_place(errors[0])
+    if place is None or place[2] is None:
+        return None, errors[0][:300]
+    name = re.sub(r"^/mnt/([a-zA-Z])/", lambda g: g[1].upper() + ":/", _PLACE.match(errors[0])[1].strip())
+    lines = oracle._file_lines(name) or []
+    column = place[2]
+    if 0 < place[1] <= len(lines):         # (clang's column counts UTF-8 bytes; Orion's characters, spec §12.3)
+        column = len(lines[place[1] - 1][:place[2] - 1].decode("utf-8", "replace")) + 1
+    return (place[0], place[1], column), errors[0][:300]
+
+
 def gnu_cpp_verdict(file, defs, common):
     """(accepted, first error) of GNU cpp (WSL, as check_c_preprocessor runs it) on the configuration, without
     -pedantic-errors as the GNU-mode analysis preprocesses (spec section 3); (None, reason) if it cannot be run."""
@@ -210,11 +248,11 @@ def gnu_cpp_verdict(file, defs, common):
     return False, (errors[0] if errors else f"exit code {run.returncode}")[:200]
 
 
-def clang_verdict(text):
-    """(accepted, tier, first error) of clang on Orion's preprocessed text: CLANG_FLAGS without the AST dump,
-    then (only if rejected) with LENIENT_FLAGS too — the tiers of c_clang_oracle.run_tiered.  The first error is
-    the strict tier's, as ``file:line:col: message`` (the place clang gives through the line markers); when
-    rejected, the second value is clang_place of it."""
+def clang_verdict(text, lenient=False):
+    """(accepted, tier, first error) of clang on Orion's preprocessed text: CLANG_FLAGS without the AST dump —
+    with LENIENT_FLAGS too when the analysis is Orion's lenient option (spec §12.8: the tier Orion's analysis
+    stands for, no other).  The first error is given as ``file:line:col: message`` (the place clang gives through
+    the line markers); when rejected, the second value is clang_place of it."""
     import subprocess
     import tempfile
     import c_clang_oracle as oracle
@@ -224,7 +262,7 @@ def clang_verdict(text):
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
             out.write(text)
         first = None
-        for tier, flags in (("strict", base), ("lenient", base + oracle.LENIENT_FLAGS)):
+        for tier, flags in ((("lenient", base + oracle.LENIENT_FLAGS),) if lenient else (("strict", base),)):
             run = subprocess.run(["clang", *flags, path], capture_output=True, text=True, errors="replace")
             errors = [line for line in run.stderr.splitlines() if oracle.DIAG.match(line)]
             if run.returncode == 0 and not errors:
@@ -304,20 +342,30 @@ def check_file(job):
                     return differ(CPP_ACCEPTS)
                 record["result"], record["na_kind"] = "n/a", "preprocess"
                 return record
-            accepted, tier, message = clang_verdict(preprocessed["text"])
+            accepted, tier, message = clang_verdict(preprocessed["text"], lenient=bool(common.get("lenient")))
             record["clang_error"] = message
             if accepted:
                 record["clang_tier"] = tier
                 return differ(CLANG_ACCEPTS)
             (theirs, comparable), ours = tier, error_place(record.get("fresh_error"))
-            record["places"] = [theirs, ours]
+            entry_place = error_place(record.get("entry_error"))
+            record["places"] = [theirs, ours, entry_place]
+            if entry_place != ours:
+                return differ(ENTRY_ELSEWHERE)
             if theirs is None or ours is None or theirs[:2] != ours[:2]:
                 return differ(ELSEWHERE)
             if theirs[2] != ours[2]:
                 if comparable:
                     return differ(ELSEWHERE)
-                record["result"], record["na_kind"] = "n/a", SAME_LINE
-                return record
+                # a macro expanded before clang's place on the .i line: clang on the .c places it in the source
+                source_place, source_error = clang_source_place(file, defs, common)
+                record["clang_source_error"] = source_error
+                if source_place is None:
+                    record["result"], record["na_kind"] = "n/a", SAME_LINE
+                    return record
+                record["places"].append(source_place)
+                if source_place != ours:
+                    return differ(ELSEWHERE)
             record["result"], record["na_kind"] = "n/a", "clang rejects too"
             return record
         if fresh is None or entry is None:

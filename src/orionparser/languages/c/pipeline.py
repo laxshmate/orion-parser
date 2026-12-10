@@ -7,7 +7,7 @@ from threading import Lock, local
 from ply import lex, yacc
 from ply.lex import LexToken
 
-from orionparser.languages.c_family import CFamilyPipeline, stack_prefix
+from orionparser.languages.c_family import CFamilyPipeline, CParseError, stack_prefix
 from .declarations import DeclarationRules
 from .lexer import LexicalRules
 from .system_headers import header_tokens
@@ -213,6 +213,18 @@ class CGrammar(DeclarationRules, LexicalRules):
                 del symbols[-rule.len:]
             states.append(parser.goto[states[-1]][rule.name])
             symbols.append(rule.name)
+
+    def implicit_int_allowed(self):
+        """C89 implicit int: Clang 18 rejects it in C17 (ext_missing_type_specifier / ext_param_not_declared,
+        DefaultError); only the lenient tier (-Wno-error=implicit-int, GNU mode) takes it (spec §12.8), and the
+        tolerant analysis (§13), which keeps what it can, as it keeps an undeclared identifier."""
+        return getattr(self, "gnu_extensions", False) and (getattr(self, "lenient", False) or self.tolerant)
+
+    def implicit_int(self, offset):
+        if not getattr(self, "gnu_extensions", False):
+            self.unexpected(offset)             # (where the strict parse always stopped: the same place)
+        raise self.error(offset, "type specifier missing, defaults to 'int'; ISO C99 and later do not support "
+                                 "implicit int")
 
     def unexpected(self, offset):
         match = re.match(r"[A-Za-z_$][\w$]*|\S", self.source[offset:offset + 200])
@@ -817,16 +829,16 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def undeclared(self, token):
         """An identifier no declaration names (Clang 18, C17): an error where it stands ("use of undeclared
-        identifier"; a call: "call to undeclared function").  The strict mode reports every one.  The GNU mode
-        keeps them (an implicit function declaration for a call, as Clang's lenient tier, spec §12.8; an
-        Unresolved symbol otherwise: incomplete code and the all-branch graph of §12.12, where a configuration
-        may leave a macro undefined) and reports one only when a syntax error follows it, where Clang's first
-        error is that identifier (`u8'a'`, p_error)."""
+        identifier"; a call: "call to undeclared function", DefaultError in Clang 18).  Only the lenient tier
+        (``lenient``, GNU mode, spec §12.8) keeps a call, as an implicit function declaration.  The tolerant
+        analysis and the all-branch graph of §12.12 (``keep_undeclared``: a configuration may leave a macro
+        undefined) keep the others as Unresolved symbols."""
         end = token.lexpos + len(getattr(token, "spelling", None) or token.value)
         if self.source.startswith("(", _skip_layout(self.source, end)):
-            if getattr(self, "gnu_extensions", False):
-                return
-            raise self.error(token.lexpos, f"call to undeclared function '{token.value}'")
+            if getattr(self, "gnu_extensions", False) and getattr(self, "lenient", False):
+                return              # (-Wno-error=implicit-function-declaration: an implicit declaration)
+            raise self.error(token.lexpos, f"call to undeclared function '{token.value}'; ISO C99 and later do not "
+                                           f"support implicit function declarations")
         raise self.error(token.lexpos, f"use of undeclared identifier '{token.value}'")
 
     def check_redeclared_kind(self, token, parser):
@@ -1065,12 +1077,12 @@ class CGrammar(DeclarationRules, LexicalRules):
                         self.check_redeclared_kind(token, parser)
                     if token.type == "DECL_NAME":
                         self.declared_name_offset = token.lexpos
-                    if token.type == "DECL_NAME" and not getattr(self, "gnu_extensions", False) \
+                    if token.type == "DECL_NAME" and not self.implicit_int_allowed() \
                             and self.at_external_start(parser):
-                        self.unexpected(token.lexpos)   # implicit int at file scope: strict C17 stops here
-            elif token.type in {"(", "*"} and not getattr(self, "gnu_extensions", False) \
+                        self.implicit_int(token.lexpos)     # implicit int at file scope: C17 stops here
+            elif token.type in {"(", "*"} and not self.implicit_int_allowed() \
                     and self.at_external_start(parser):
-                self.unexpected(token.lexpos)           # `(*f)();` / `*p;` with implicit int
+                self.implicit_int(token.lexpos)             # `(*f)();` / `*p;` with implicit int
             elif token.type == "TYPE" and token.value == "__auto_type":
                 self.require_gnu(token.lexpos, "__auto_type")
             elif token.type == "_ATOMIC":
@@ -1138,9 +1150,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 else:
                     parameters = constructor["parameters"]
                     if parameters and parameters[0]["type"] == "Identifier":
-                        if not getattr(self, "gnu_extensions", False):
-                            raise self.error(token.lexpos, "missing declarations for identifier-list parameters")
-                        # GNU / C89: `f(a, b) { … }` — undeclared parameters are int.
+                        # C89: `f(a, b) { … }` — undeclared parameters are int (the lenient tier only)
+                        self.check_identifier_declarations(parameters, [], token.lexpos)
                         self.identifier_lists.pop(id(constructor), None)
                     if len(parameters) != 1 or id(parameters[0]) not in self.void_parameters:
                         for param in parameters:
@@ -1183,6 +1194,17 @@ class CGrammar(DeclarationRules, LexicalRules):
         return False
 
     def p_error(self, token):
+        try:
+            self._p_error(token)
+        except CParseError as error:
+            parser = getattr(self, "_parser", None)
+            if parser is not None:
+                # (where the parse stopped and how it could have gone on: see completion())
+                error.cut = token.lexpos if token is not None else len(self.source)
+                error.completion = completion(parser, parser.statestack)
+            raise
+
+    def _p_error(self, token):
         top = self._parser.symstack[-1] if getattr(self, "_parser", None) is not None else None
         # (not a name of a local label list, an asm operand or an asm goto label: `asm_name`)
         if top is not None and top.type == "NAME" and not self.tolerant \
@@ -1209,6 +1231,47 @@ class CGrammar(DeclarationRules, LexicalRules):
         if token is None:
             raise self.error(len(self.source), "unexpected end of file")
         raise self.error(token.lexpos, f"unexpected {token.value!r}")
+
+
+_COMPLETING = (("$end", None), (")", ")"), ("]", "]"), ("}", "}"), ("NUMBER", "0"), (";", ";"), (":", ":"),
+               ("NAME", "__orion_completion"), ("DECL_NAME", "__orion_completion"))
+
+
+def completion(parser, states, limit=400):
+    """A text that ends the translation unit from the parser state ``states`` (a syntax error's): the first
+    of `)`, `]`, `}`, `0`, `;`, `:`, a name the LR tables take, again and again, until the end is accepted; None if it
+    does not end.  The part of the file before the syntax error, completed so, is built to find the constraint
+    errors Clang reports before that syntax error (source_map._semantic_error_before)."""
+    states = list(states)
+    out = []
+
+    def takes(kind):
+        stack = states.copy()
+        while True:
+            action = parser.action[stack[-1]].get(kind)
+            if action is None:
+                return None
+            if action > 0:
+                return stack + [action]
+            if action == 0:
+                return stack
+            rule = parser.productions[-action]
+            if rule.len:
+                del stack[-rule.len:]
+            stack.append(parser.goto[stack[-1]][rule.name])
+
+    for _ in range(limit):
+        for kind, text in _COMPLETING:
+            stack = takes(kind)
+            if stack is not None:
+                break
+        else:
+            return None
+        if text is None:
+            return " ".join(out)
+        out.append(text)
+        states = stack
+    return None
 
 
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "e": "\x1b",
@@ -1602,6 +1665,7 @@ def parser_state(source, positioned=False, gnu_extensions=False):
     _state.grammar.checkpoint_hook = None
     _state.grammar.assumed_types = frozenset()
     _state.grammar.keep_undeclared = False
+    _state.grammar.lenient = False
     _state.lexer.lineno = 1
     _state.lexer.input(source)
     return _state
@@ -1653,7 +1717,8 @@ class CPipeline(CFamilyPipeline):
     def _parse(self, source, collected):
         return self._parse_tree(parser_state(source), source, collected)
 
-    def parse_with_positions(self, source, collected=None, gnu_extensions=False, keep_undeclared=False):
+    def parse_with_positions(self, source, collected=None, gnu_extensions=False, keep_undeclared=False,
+                             lenient=False):
         """Parse and return (tree, positions, alive).
 
         ``positions[id(node)] = (start, end)`` are offsets into ``source`` for every
@@ -1664,19 +1729,21 @@ class CPipeline(CFamilyPipeline):
         """
         state = parser_state(source, positioned=True, gnu_extensions=gnu_extensions)
         state.grammar.keep_undeclared = keep_undeclared
+        state.grammar.lenient = lenient
         try:
             return self._parse_tree(state, source, collected), state.grammar.positions, state.grammar.alive
         finally:
             state.grammar.positions = {}
             state.grammar.alive = []
 
-    def parse_tolerant(self, source, collected=None, gnu_extensions=True):
+    def parse_tolerant(self, source, collected=None, gnu_extensions=True, lenient=False):
         """Like :meth:`parse_with_positions`, but errors are cut out instead of raised.
 
         Returns (tree, positions, alive, errors, assumed_types): ``errors`` is a list of
         :class:`orionparser.languages.c.recovery.RangeError`; a unit without errors is the strict parse."""
         from .recovery import TolerantParse
         state = parser_state(source, positioned=True, gnu_extensions=gnu_extensions)
+        state.grammar.lenient = lenient
         try:
             run = TolerantParse(state, source, collected, self.token_record)
             tree = run.run()
