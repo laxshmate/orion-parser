@@ -187,3 +187,31 @@ def test_star_array_errors_at_clangs_place(tmp_path, text, place, message):
 
 def test_star_in_a_nested_prototype_of_a_definition_is_accepted(tmp_path):
     analyze(tmp_path, "void g(int (*fp)(int a[*])) {}\n")
+
+
+# -- 5. K&R parameters that are not declared ----------------------------------------------------------------
+@pytest.mark.parametrize("text, place", [
+    ("f(a, b) char *b; { return a + *b; }\n", ":1:3:"),
+    ("f(a, b) char *a; { return *a + b; }\n", ":1:6:"),
+    ("f(a, b) struct { int x; } *b; { return a + b->x; }\n", ":1:3:"),
+    ("int f(a, b) char *b; { return a + *b; }\n", ":1:7:"),
+])
+def test_undeclared_kr_parameter_is_the_first_error(tmp_path, text, place):
+    for gnu in (True, False):
+        for lenient in ((False, True) if not gnu else (False,)):
+            with pytest.raises(ValueError) as error:
+                analyze(tmp_path, text, gnu=gnu, lenient=lenient)
+            assert place in str(error.value) and "was not declared" in str(error.value), str(error.value)
+
+
+def test_implicit_int_kr_definition_with_every_parameter_declared(tmp_path):
+    with pytest.raises(ValueError) as error:
+        analyze(tmp_path, "f(a, b) int a, b; { return a + b; }\n")
+    assert ":1:1:" in str(error.value) and "type specifier missing" in str(error.value)
+
+
+def test_undeclared_kr_parameter_var_is_at_its_name(tmp_path):
+    g = analyze(tmp_path, "f(a, b) char *b; { return a + *b; }\nint g(c, d) char *d; { return c + *d; }\n",
+                lenient=True)
+    params = sorted((d["name"], d["line"], d["col"]) for _, d in g.nodes(data=True) if d.get("role") == "param")
+    assert params == [("a", 1, 3), ("b", 1, 15), ("c", 2, 7), ("d", 2, 19)]

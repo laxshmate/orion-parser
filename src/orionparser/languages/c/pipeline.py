@@ -221,10 +221,62 @@ class CGrammar(DeclarationRules, LexicalRules):
         return getattr(self, "gnu_extensions", False) and (getattr(self, "lenient", False) or self.tolerant)
 
     def implicit_int(self, offset):
+        undeclared = self.undeclared_kr_parameter(offset)
+        if undeclared is not None:
+            # `f(a, b) char *b; { … }`: Clang reports the parameter that is not declared first (the K&R
+            # declarations are finished before the function definition starts: ActOnFinishKNRParamDeclarations)
+            raise self.error(undeclared[0], f"parameter '{undeclared[1]}' was not declared, defaults to 'int'; "
+                                            f"ISO C99 and later do not support implicit int")
         if not getattr(self, "gnu_extensions", False):
             self.unexpected(offset)             # (where the strict parse always stopped: the same place)
         raise self.error(offset, "type specifier missing, defaults to 'int'; ISO C99 and later do not support "
                                  "implicit int")
+
+    _KR_TOKEN = re.compile(r'(?m)^[ \t]*#[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|[A-Za-z_$][\w$]*|\S')
+
+    def undeclared_kr_parameter(self, offset):
+        """For an external declaration starting at ``offset`` with implicit int that is a K&R function definition,
+        `f(a, b) char *b; {`, the first parameter of its identifier list its declarations do not declare: (offset,
+        name), else None.  (Read from the text: a parameter is declared when its name is a token of the
+        declarations before the `{`.)"""
+        if self.tolerant:
+            return None
+        tokens = (m for m in self._KR_TOKEN.finditer(self.source, offset) if not m.group().lstrip().startswith("#"))
+        name = next(tokens, None)
+        if name is None or not re.fullmatch(r"[A-Za-z_$][\w$]*", name.group()):
+            return None
+        opening = next(tokens, None)
+        if opening is None or opening.group() != "(":
+            return None
+        parameters = []
+        while True:
+            item = next(tokens, None)
+            if item is None or not re.fullmatch(r"[A-Za-z_$][\w$]*", item.group()):
+                return None
+            parameters.append(item)
+            separator = next(tokens, None)
+            if separator is None or separator.group() not in (",", ")"):
+                return None
+            if separator.group() == ")":
+                break
+        declared, depth, recent = set(), 0, []
+        for token in tokens:
+            text = token.group()
+            tagged = any(word in ("struct", "union", "enum") for word in recent[-2:])
+            recent.append(text)
+            if text == "{" and depth == 0 and not tagged:
+                break
+            if text in ("(", "[") or (text == "{" and tagged) or (text == "{" and depth):
+                depth += 1
+            elif text in (")", "]", "}"):
+                depth -= 1
+            elif text in ("{", "}", "=") and depth == 0:
+                return None                     # (not a function definition)
+            declared.add(text)
+        else:
+            return None
+        first = next((p for p in parameters if p.group() not in declared), None)
+        return None if first is None else (first.start(), first.group())
 
     def unexpected(self, offset):
         match = re.match(r"[A-Za-z_$][\w$]*|\S", self.source[offset:offset + 200])

@@ -716,6 +716,9 @@ class DeclarationRules:
                        | identifiers ',' DECL_NAME"""
         name = {"type": "Identifier", "name": p[len(p)-1]}
         self.name_offsets[id(name)] = p.lexpos(len(p)-1)
+        # (the place of an undeclared K&R parameter's Var: Clang's ParmVarDecl is at the name)
+        self.positions[id(name)] = (p.lexpos(len(p)-1), p.lexpos(len(p)-1) + len(name["name"]))
+        self.alive.append(name)
         scope = next(sym.scope for sym in reversed(p.stack) if sym.type == "PARAM_OPEN")
         if name["name"] in scope:
             raise self.error(p.lexpos(len(p)-1), "duplicate identifier-list parameter")
