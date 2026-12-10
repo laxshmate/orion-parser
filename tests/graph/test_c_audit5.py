@@ -252,11 +252,11 @@ def test_strict_preprocessor_rejects_where_clang_pedantic_does(tmp_path, text, p
 
 
 @pytest.mark.parametrize("text, place", [
-    ("#define P(a, b) a ## b\nint P(x, +);\n", ":2:7:"),          # GCC's places in GNU mode
-    ("#define H(x) #y\nint b;\n", ":1:12:"),
-    ('#if __has_include "x.h"\n#endif\nint b;\n', ":1:19:"),
+    ("#define P(a, b) a ## b\nint P(x, +);\n", ":2:5:"),          # GCC rejects too: Clang's place (spec §3)
+    ("#define H(x) #y\nint b;\n", ":1:15:"),
+    ('#if __has_include "x.h"\n#endif\nint b;\n', ":1:18:"),
 ])
-def test_gnu_preprocessor_keeps_gccs_places(tmp_path, text, place):
+def test_gnu_preprocessor_both_reject_at_clangs_place(tmp_path, text, place):
     with pytest.raises(ValueError) as error:
         analyze(tmp_path, text, gnu=True)
     assert place in str(error.value), str(error.value)

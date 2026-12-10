@@ -712,14 +712,17 @@ class DeclarationRules:
         self.check_restrict(p.slice[1], p[1], p.stack)
         p[0] = {"type": "TypeName", "specifiers": p[1], "declarator": p[2] if len(p) == 3 else None}
 
+    def place_identifier(self, name, offset):
+        """The place of an identifier-list name (an undeclared K&R parameter's Var is there: Clang's ParmVarDecl)."""
+        self.positions[id(name)] = (offset, offset + len(name["name"]))
+        self.alive.append(name)
+
     def p_identifiers(self, p):
         """identifiers : DECL_NAME
                        | identifiers ',' DECL_NAME"""
         name = {"type": "Identifier", "name": p[len(p)-1]}
         self.name_offsets[id(name)] = p.lexpos(len(p)-1)
-        # (the place of an undeclared K&R parameter's Var: Clang's ParmVarDecl is at the name)
-        self.positions[id(name)] = (p.lexpos(len(p)-1), p.lexpos(len(p)-1) + len(name["name"]))
-        self.alive.append(name)
+        self.place_identifier(name, p.lexpos(len(p)-1))
         scope = next(sym.scope for sym in reversed(p.stack) if sym.type == "PARAM_OPEN")
         if name["name"] in scope:
             raise self.error(p.lexpos(len(p)-1), "duplicate identifier-list parameter")
@@ -898,9 +901,12 @@ class DeclarationRules:
         """initializer_item : LABEL_NAME ':' initializer
                             | '[' conditional ']' initializer
                             | '[' conditional ELLIPSIS conditional ']' initializer"""
-        # GNU designations Clang accepts and reports under -pedantic (Parser::ParseInitializerWithPotentialDesignator):
-        # the old-style field designator `y: 1` (at the name) and an array designator without `=`, `[1] 2` (only
-        # one designator; at the initializer, where the `=` is missing).  Represented as the written-out forms.
+        p[0] = self.gnu_designation(p)
+
+    def gnu_designation(self, p):
+        """GNU designations Clang accepts and reports under -pedantic (Parser::ParseInitializerWithPotentialDesignator):
+        the old-style field designator `y: 1` (at the name) and an array designator without `=`, `[1] 2` (only one
+        designator; at the initializer, where the `=` is missing).  Represented as the written-out forms."""
         if len(p) == 4:
             self.require_gnu(p.lexpos(1), "old-style field designator")
             designator = {"type": "FieldDesignator", "name": p[1]}
@@ -913,7 +919,7 @@ class DeclarationRules:
                 {"type": "IndexDesignator", "index": p[2], "last": p[4]}
             self.positions[id(designator)] = (p.lexpos(1), p.lexpos(len(p) - 2) + 1)
         self.alive.append(designator)
-        p[0] = {"type": "DesignatedInitializer", "designators": [designator], "value": p[len(p) - 1],
+        return {"type": "DesignatedInitializer", "designators": [designator], "value": p[len(p) - 1],
                 "gnu_syntax": True}
 
     def p_designators(self, p):

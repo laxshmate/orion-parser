@@ -366,9 +366,11 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
     必ず評価する文(式文・宣言の初期化子・条件)は、次の文へ進まず `Exit` へ枝 `noreturn`。`?:` の枝・`&&` `||` の右辺の中に
     だけある呼び出しは、次の文への辺に加えて `Exit` へ `noreturn`(その道でだけ戻らない)。関数ポインタ経由の呼び出しは対象外
     (clang も同じ)。`quick_exit` `_longjmp` `siglongjmp` は属性が無ければ戻る(clang の Builtins.def と同じ)。
-  - clang の `CFGBuilder::tryEvaluateBool` が分かる条件(整数定数式、`0 && x` `1 || x` `x && 0` `x || 1`)の `if`・`while`・
-    `do`・`for` は、取られない側へ辺を張らない(clang はその後続を unreachable にする)。定数の `switch` は値の合う `case`
-    (無ければ `default`)にだけ辺を張る。`for (;;)` は従来どおり `false` 無し。
+  - clang の `CFGBuilder::tryEvaluateBool` が分かる条件の `if`・`while`・`do`・`for` は、取られない側へ辺を張らない(clang は
+    その後続を unreachable にする)。分かる条件は clang の評価器(`Expr::EvaluateAsBooleanCondition`、整数定数式より広い
+    畳み込み)と tryEvaluateBool の特別扱い(`0 && x` `1 || x` `x && 0` `x || 1`、`x * 0` `x & 0`、`checkIncorrect*Operator`
+    の恒真・恒偽: `x < 2 && x > 5`、`(x & 8) == 4`、`(a < b) < 2`、`x || !x`、`x | 4`)。畳み込みは §12.18。定数の
+    `switch`(`EvaluateAsRValue` で整数に畳めるもの)は値の合う `case`(無ければ `default`)にだけ辺を張る。`for (;;)` は従来どおり `false` 無し。
   - ループ条件の中の GNU 文式の文は、戻り辺(`loop-back`・`continue`)でもう一度通る(以前は初回だけ)。
   - 文単位の節点なので、式の中の分岐(`c1() ? s2() : s3();` の `?:`、`0 && c1()` の右辺が評価されないこと、条件の途中の
     noreturn 呼び出しの後ろが評価されないこと)は表さない(clang の CFG は式の途中でブロックを分ける)。
@@ -378,7 +380,9 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
 
 ### 6.3 dfg
 
-関数ごとに cfg 上で到達定義を解く。定義は、代入(複合代入・`++`/`--` を含む)・初期化・引数。`static` の局所変数の
+関数ごとに cfg 上で到達定義を解く。`Entry` から cfg で到達できる文だけが加わる(clang の CFG は到達できないブロックを
+落とす: `return` の後ろ・noreturn の呼び出しの後ろ・刈った枝の中の定義はどの読みにも届かない。2026-12-11、監査 audit5)。
+定義は、代入(複合代入・`++`/`--` を含む)・初期化・引数。`static` の局所変数の
 初期化子は定義にしない(プログラムの開始前に 1 度だけ実行される。呼び出しの入口ではそれまでの呼び出しの値が届く。2026-12-10)。
 アドレスを取られた変数(`&x`)と、ポインタ経由の書き込みは追わない。その変数の Var に `address_taken=True` を付け、
 dfg が不完全であることを示す。大域変数の関数をまたぐ流れは、Var への `ref` 辺(`access`)で表す。
@@ -582,6 +586,7 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 | 空の構造体・共用体 `struct S {}` | `aggregate : aggregate_keyword ['TAG'] '{' '}'` | `members: []` |
 | 空の初期化子 `{}`、`(T){}` | `initializer : '{' '}'`、`postfix : '(' type_name ')' '{' '}'` | `elements: []` |
 | 範囲指示子 `[a ... b]` | `designator : '[' conditional ELLIPSIS conditional ']'` | `IndexDesignator{index, last}` |
+| `=` の無い配列の指示子 `[1] 2`(指示子が 1 つで、配列・範囲のときだけ)、古い形のメンバの指示子 `y: 1`(2026-12-11) | `initializer_item : '[' conditional ']' initializer \| '[' conditional ELLIPSIS conditional ']' initializer \| LABEL_NAME ':' initializer`(`y` が `:` の前の名前なら字句アダプタが `LABEL_NAME` にする)。厳密モードは clang -pedantic-errors の位置(`=` の来る位置 = 初期化子の先頭、名前)で拒否 | 書き下した形と同じ `DesignatedInitializer{designators, value, gnu_syntax: true}`。`y:` のメンバの指示子の位置は名前(clang の GNU 構文の FieldLoc) |
 | 被演算子を省いた条件式 `a ?: b` | `conditional : logical_or '?' ':' conditional` | `ConditionalExpression{consequent: null}` |
 | case の範囲 `case a ... b:` | `statement : CASE conditional ELLIPSIS conditional ':' statement` | `CaseStatement{test, last}` |
 | 暗黙の int(ファイルスコープの関数定義 `main() {…}`、`f(a) int a; {…}`) | `external : implicit_head FUNCTION_OPEN items '}'`、`implicit_old_head old_declarations …`、`implicit_head : declarator` | `FunctionDefinition{specifiers: []}` |
@@ -607,8 +612,12 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 (2026-12-10: asm 文の前の時点で実測 241 規則・474 状態。GNU asm 文の 26 規則で 267 規則・525 状態、競合 0。さらに __label__ の 3 規則と __real__/__imag__ の 1 規則で 271 規則・533 状態、競合 0。監査 audit3 で `translation_unit : external` を `translation_unit : empty` に替えても 271 規則・533 状態、競合 0。C17 の網羅表 `c17-examples.tsv` の translation-unit の 1 つ目の選択肢の証拠はこの規則。)
 追加規則の動作は `gnu_extensions` が偽なら
 位置つきの `CParseError` を出す。`__builtin_types_compatible_p` を組込みのトークンにするのも GNU モードだけ。
-厳密モードでは、暗黙の int で始まる外部宣言は最初のトークンの位置で `unexpected 'x'` として止める(規則を足す前と同じ
-位置・文言。`uint32_t x;` は 1 桁目の `uint32_t`)。`typedef int T; f2(T);` は clang と同じく `f2` の引数が型 `T` の
+暗黙の int で始まる外部宣言(厳密モードと、寛容でない GNU モード)は、clang と同じく **宣言子が終わったところ**
+(`=` `,` `;`、または定義の本体の `{`。K&R の引数の宣言はその後)で、宣言子の名前の位置で拒否する(厳密モードの文言は
+`unexpected 'x'`、GNU モードは clang の文言。`(*hp)();` は `hp`、`uint32_t x;` は 1 桁目)。宣言子の途中の構文エラーが先
+(厳密モードの `typeof(g) a;` は `typeof(g)` が K&R の関数宣言子になり、`a` で「expected function body after function
+declarator」: clang -pedantic-errors も同じ。2026-12-11、監査 audit5 で §12.1.3 の clang -pedantic-errors に合わせた。以前は
+最初のトークンで止めていた)。K&R の定義で宣言されていない引数があれば、その引数のエラーが型の無いことより先(§12.18)。`typedef int T; f2(T);` は clang と同じく `f2` の引数が型 `T` の
 プロトタイプ(`int f2(T)`)として読む。
 
 **深い入れ子**(2026-12-10): 数千項の和・数千段の `else if` など clang が受理する深さの木は、`analyze_c_unit` と
@@ -727,7 +736,8 @@ case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `
   `__extension__` が残っている間)と、`__extension__` で始まる宣言(外部宣言・ブロックの宣言・メンバ・引数)が還元されるまで。
   字句の拡張(虚数・2 進定数・`$`)も、パーサがそのトークンを読む時点で判定する。システムヘッダ(行マーカーのフラグ 3)の中も
   報告しない。
-- **前処理**(組込み前処理系、`pedantic="clang"`): GNU cpp の `-pedantic` に加えて clang の報告に合わせる: `# 33 "f.c"` 形式の
+- **前処理**(組込み前処理系、`pedantic="clang"`): **clang -pedantic-errors そのもの**(2026-12-11、監査 audit5。GNU cpp の
+  `-pedantic-errors` と clang の `-pedantic-errors` が違うところは clang に従う。違いの一覧は §12.18)。clang の報告: `# 33 "f.c"` 形式の
   行指令(ファイル名の位置)、名前つき可変引数マクロ、可変引数の省略(clang の文言と位置、`, ## __VA_ARGS__` はカンマ / `##`
   の位置)、`__VA_OPT__` は C17 でも受理(clang と同じ)、`//` コメントの行継続(`multi-line // comment`、バックスラッシュの位置)、
   末尾に改行の無いインクルードファイル、マクロの再定義(マクロ名の位置)。`#warning` `#include_next` `#ident` `#import`
@@ -1118,7 +1128,9 @@ invalidate(path=None, cache_dir=None) -> int     # path 省略で全消去。消
 `~/.cache/orion-parser`。
 
 - キー: 入力の絶対パス・内容の SHA-256・include_dirs・defines・options・root・GNU モード・前処理系の名前と版・
-  `model.GRAPH_SCHEMA_VERSION`(グラフの形を変えたら上げる。現在 3)を JSON にした SHA-256。
+  `model.GRAPH_SCHEMA_VERSION`(グラフの形を変えたら上げる。現在 3)を JSON にした SHA-256。options は `analyze_c_unit` の
+  既定と違う値をすべて入れる(偽の値も: `gnu_extensions=False`、`lenient=True`、`tolerant=True` …。2026-12-11 まで偽の値を
+  落としていたため、厳密モードの要求が GNU モードの既定のエントリに当たっていた)。既定と同じ値は入れない(同じグラフ)。
 - 1 件 = `<key>.pickle`(グラフ)+ `<key>.deps.json`(読んだ全ファイル(Windows から開けるもの)のパス・更新時刻・
   大きさ・SHA-256 と、キーの材料)。ヒットの判定は、まず更新時刻と大きさ、違えば内容の SHA-256 を比べ、内容も違えば
   作り直す(取り込んだヘッダを直しても無効になる。更新時刻だけ変わったときは時刻を書き直してヒット)。
@@ -1136,6 +1148,10 @@ invalidate(path=None, cache_dir=None) -> int     # path 省略で全消去。消
   そこにファイルができたら作り直す。限界: ヘッダからの相対の `#include "…"`(取り込んだヘッダのフォルダ)、
   `#include_next`、前処理系の組込みのシステムディレクトリ(WSL 内の `/usr/include` など)、マクロで作ったヘッダ名の
   候補は記録しない。
+- **見た名前すべて**(2026-12-11、監査 audit5): 組込み前処理系は存在を調べたファイル名をすべて記録する(`Result.probes`:
+  `#include` / `#include_next` の探索、`__has_include` / `__has_include_next`、`-include`)。見つからなかったものは
+  `absent` に足し(できたら作り直す。探索で後のディレクトリに進んだ手前の場所も、`__has_include` が偽だった名前も)、
+  見つかったものは `present`(消えたら作り直す。真だった `__has_include` は何も読まないので `deps` に無い)。
 - **書き込みの競合**: `os.replace` が `PermissionError`(Windows で他のプロセスが開いている)なら 8 回まで待って
   やり直す。最後まで失敗してもグラフは返し、`g.graph["cache"]["write_error"]` に理由を入れる(一時ファイルは消す)。
 - **読み込みの制限**: pickle は `find_class` を制限した Unpickler で読む(許すのは実グラフで実測した
@@ -1460,7 +1476,9 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
 
 - **整数定数式**(`graph/c_constant.py`、`CGraphBuilder.constant` が使う): C17 6.6 の整数定数式を、値の型(幅・符号)を
   持って通常の算術変換で評価する(`-1U`、`1 << 31`、`(unsigned char)300`、`'a'` は対象の char の符号で int に、
-  整数リテラルの型は C17 6.4.4.1 の候補の列)。`sizeof` / `_Alignof` / `__alignof__` / `__builtin_offsetof` はターゲットの
+  整数リテラルの型は C17 6.4.4.1 の候補の列)。シフトと桁あふれは clang の評価器(ExprConstant の handleIntIntBinOp)と
+  同じ: 負の数のシフトは逆向き(`1 << -1` は `1 >> 1`)、幅以上のシフトは幅 - 1(`1 << 32` は `1 << 31` = -2147483648)、
+  符号つきの桁あふれは折り返す(`0x7fffffff + 1`、`INT_MIN / -1`。2026-12-11、監査 audit5。以前は定数でないとしていた)。`sizeof` / `_Alignof` / `__alignof__` / `__builtin_offsetof` はターゲットの
   型の配置で求める: スカラーの大きさと整列は `profile.json` の `type_layout`、構造体・共用体は System V の規則(メンバは
   整列に合わせて並べ、ビットフィールドは宣言の型の単位をまたがない位置に詰め、幅 0 は次の単位へ。名前の無いビット
   フィールドは整列に効かない。`_Alignas` も効く)、列挙型は値が int に収まれば 4 バイト。`sizeof` の式は式の型を求めて
@@ -1763,6 +1781,94 @@ clang 18 の Sema が型の情報で拒否するものを、Orion の型の情�
 `-Wknr-promoted-parameter` `d01`、`-Wgnu-pointer-arith` `c65`、同じ型へのキャスト `e12`、
 `-Wgnu-variable-sized-type-not-at-end` `dc_decl_j24`)、Orion も同じ位置で拒否する(`check_c_pedantic.py`)。
 `ext_param_not_declared` は K&R の担当(別の作業)。
+
+### 12.18 監査 audit5 を受けた変更(2026-12-11)
+
+独立監査 5 回目(162 ファイル。正解役は clang 18.1.8: GNU モードは `-std=c17 -fgnu-keywords` と前処理の GNU cpp(`-pedantic-errors`
+なし)、厳密モードは `-std=c17 -pedantic-errors`。桁は文字単位)の指摘のうち、型の互換性・Sema の検査(別の作業)以外を直した。
+
+**1. clang の畳み込み**(`graph/c_constant.py` の `Evaluator.fold` / `fold_value` / `fold_truth` / `try_bool`): 整数定数式の外で
+clang の評価器が値を出すもの。
+- const 修飾で volatile でない、初期化子が畳めるオブジェクト(局所・`static`・ファイルスコープ。整数・列挙・浮動小数点・
+  ポインタ、const の配列の要素・構造体のメンバ。配列と構造体は位置の初期化子と 1 段の指示子 `[i] =` `.f =` まで。
+  初期化子は宣言の位置の有効範囲で 1 度だけ評価して覚える: `CGraphBuilder.const_fold`)。初期化子の無いもの(`const int k;`、
+  `extern`)、`volatile`、副作用のある初期化子は畳まない。
+- アドレス: 文字列リテラル・関数・静的記憶域のオブジェクト(配列は先頭)とその要素・メンバ(`&g` `ga` `gf` `"s"` は真)。
+  自動変数のアドレスは定数でない(CheckConstantExpression)。ポインタの比較(同じ物の中の位置、別の物どうしの `==` は偽、
+  null との比較)・加減算、`(void *)0` は偽・`(void *)1` は真、ポインタの整数へのキャストはポインタの幅のときだけ。
+  文字列・const 配列の添字と `*` は要素の値(`"abc"[1]`、`*""`)。
+- カンマ演算子は右の値(左が畳めなければ副作用として記録: `EvaluateAsInt` は副作用を許さない)、`({ 式; })` は式の値、
+  `__builtin_constant_p` は畳めれば 1、畳めず副作用があれば 0、それ以外は不明(clang の CFG は刈らない。整数定数式の中では 0)。
+- CFG(`if` `while` `do` `for` の条件、`?:` `&&` `||` の被演算子)は tryEvaluateBool: 上の畳み込みに `x * 0` `x & 0`(どちらかの
+  被演算子が副作用なしに 0、かっこで包むと対象外)と `checkIncorrect{Logic,Equality,Relational,BitwiseOr}Operator`(clang 18
+  CFG.cpp をそのまま移した)。条件は文を作るとき(その有効範囲)に判定し、`_Fn.known` / `switch_value` に持つ。定数の
+  `switch` の値は `EvaluateAsRValue`(副作用があっても畳む: `switch ((s(), 1))`)。
+- case の値・列挙子・ビットフィールドの幅・`_Static_assert` の値は、GNU モードで clang が畳み込みを拡張として受理する
+  (`-Wgnu-folding-constant`)ので畳んだ値(`const int k = 2; case k:` は 2。重複する case もこの値で調べる)。厳密モードは
+  従来どおり「folding it to a constant is a GNU extension」で拒否。配列の要素数は畳まない(ブロックの中では VLA)。
+- 確かめ方: 刈る / 刈らないの各形(上のすべて、約 120 個)を clang の `-analyze -analyzer-checker=debug.DumpCFG` の到達で
+  比べて一致(`tests/graph/test_c_audit5.py` に代表)。式の中の `?:` `&&` `||` の被演算子が const の Use のとき、Orion は
+  その Use に `value` を持つが、監査の射影(`cfg_model.py`)は Use の値を列挙子からしか読まない(検査の側の限界)。
+
+**2. dfg は到達できる cfg だけ**: §6.3。`_Flow.reachable`。
+
+**3. GNU の指示子**: §12.1 の表。生成規則 272 → 275、状態 535 → 546、LALR 競合 0(`check_tables.py`)。
+`c_node_map` は libclang の `name: value` の DesignatedInitExpr を指示子として読む(`?:` と誤読しない)。
+
+**4. `[*]` の位置**: プロトタイプの外は `[` で「star modifier used outside of function prototype」(Sema::BuildArrayType)、関数定義
+の引数は、`[*]` を持つ最初の引数の名前(無ければ名前の来る位置)で「variable length array must be bound in function
+definition」(CheckParmsForFunctionDef。引数の中の関数宣言子の引数の `[*]` は対象外)。
+
+**5. K&R の宣言されていない引数**: 暗黙の int の K&R 定義では、宣言されていない最初の引数のエラー(名前の位置)が型の無い
+ことより先(clang は K&R の宣言を閉じてから定義を始める)。どのモードでも(厳密モードでも最初のトークンでは止めない)。
+寛容モードの宣言されていない引数の Var は名前の位置(clang の ParmVarDecl)。
+
+**6. 厳密モードの前処理は clang -pedantic-errors**(§12.1.3)。GNU cpp の `-pedantic-errors` と clang の `-pedantic-errors` が
+違うもの(約 90 形を両方と Orion で比べた。`ppsurvey`):
+
+| 形 | GNU cpp -pedantic-errors | clang -pedantic-errors(厳密モード) |
+|---|---|---|
+| `#if` の整数の桁あふれ(`0x7fffffffffffffff + 1`、`* 2`、単項 `-`、`/ -1`、`1 << 63`) | エラー(pedwarn) | 警告(受理) |
+| 複数文字の文字定数 `'ab'`、長すぎる `'abcde'` | 警告 | 警告(以前の Orion はエラーにしていた) |
+| ワイド・Unicode の複数文字 `L'ab'` `u'ab'` | 警告 | エラー(文字定数の先頭) |
+| 素の文字定数の非 ASCII 文字 `'é'` | 警告(複数文字) | エラー(文字定数の先頭) |
+| 範囲外・不明のエスケープ `'\777'` `'\x100'` `'\q'` | エラー(文字定数の先頭) | エラー(`\` の位置) |
+| `#if (1, 2)`(評価されるかっこの中のカンマ) | エラー(右のかっこ) | エラー(カンマ)。評価されないものは受理 |
+| `#if 1, 2`(いちばん外のカンマ) | エラー(pedwarn) | エラー「expected end of line」(カンマ。GNU モードは GCC どおり受理) |
+| `#undef __FILE__` `__STDC_VERSION__` など clang の組込み・定義済みの `__STDC*` | 受理 | エラー(名前) |
+| 指令の中の識別子の `$`(`#define $x 1`) | 受理 | エラー(`$`。本文の識別子は従来どおり C の字句段) |
+| 読み飛ばす群の中の閉じていない `'a` | エラー(pedwarn) | 受理(clang は読み飛ばす行を raw で読む) |
+| 不正な `##` | エラー(左の字句) | エラー(`##` の位置 = マクロの呼び出しの名前) |
+| `#` の後ろが引数でない | エラー(引数の並びの終わり) | エラー(`#` の次の字句) |
+| `__has_include "x.h"`(`(` が無い) | エラー(被演算子) | エラー(名前の直後) |
+| オブジェクト形式マクロが作る `defined` | エラー(pedwarn) | 受理(関数形式のときだけ報告。従来どおり) |
+
+GNU モード(GNU cpp、`-pedantic-errors` なし)の受理は変えない。両方の前処理系が拒否するもの(不正な `##`、`#` の後ろが引数
+でない、`__has_include` に `(` が無い)は §3 のとおり両モードとも clang の位置(GCC の位置から直した)。
+
+**7. エラーの順**: (a) clang は前処理と構文解析を 1 回で通すので、前処理のエラーより前に構文エラー(または構文で閉じた
+意味のエラー)があればそれが先。前処理でエラーになったら、組込み前処理系をエラーの後も続けるモードで前処理し直し、
+解析・組み立てをして、パーサが止まった字句(マクロの置換リストから来た字句は呼び出しの位置)または意味のエラーの位置が
+前処理のエラーより前ならそれを報告する(`source_map._error_before_preprocessing_error`)。(b) 暗黙の int は宣言子が
+終わったところで報告する(§12.1)。
+
+**8・9. キャッシュ**: §12.10。
+
+**10. シフトと桁あふれ**: §12.15。
+
+**11. `check_c_cases._json_init_places`**: clang の JSON の桁(バイト)を文字に直して libclang の位置と比べる
+(`c_clang_oracle.char_place`)。
+
+**残る差(監査 5 の 162 ファイルのうち)**: 型の互換性・Sema の検査の 45 ファイル(別の作業)と、`kr02_lenient.c` の
+暗黙の関数宣言(clang の寛容な段は暗黙の FunctionDecl を作るが、Orion は §6.1 の決めたとおり翻訳単位のどこにも宣言が無い
+呼び先を `Unresolved` にする。名前の参照の比較で差になる)。
+
+壊し方(`check_c_mutations.py`): `const-objects-unfolded`、`cfg-tautologies-unpruned`、`dfg-unreachable-defs`、
+`gnu-designators-rejected`、`star-error-old-places`、`kr-undeclared-late`、`kr-param-unplaced`、`pp-gcc-pedwarns`、
+`pp-errors-first`、`implicit-int-at-start`、`cache-key-drops-false`、`cache-probes-ignored`、`shift-count-unsolved`、
+`json-columns-bytes`(`constant-conditions-kept` は新しい判定 `known_condition` を壊すように直した)。
+ケース: `tests/conformance/c_cases/f01_folded_constants.c`(畳んだ定数)、`f02_utf8_init_columns.c`(UTF-8 の初期化子の桁)、
+`f03_gnu_designators.c`(GNU の指示子、`--all-nodes` も)、`tests/graph/test_c_audit5.py`、`tests/graph/test_cache.py`。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 

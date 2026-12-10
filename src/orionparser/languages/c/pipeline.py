@@ -220,6 +220,11 @@ class CGrammar(DeclarationRules, LexicalRules):
         tolerant analysis (§13), which keeps what it can, as it keeps an undeclared identifier."""
         return getattr(self, "gnu_extensions", False) and (getattr(self, "lenient", False) or self.tolerant)
 
+    @staticmethod
+    def defer_implicit_int():
+        """Implicit int is reported when the declarator ends (Clang acts on it then), not at its first token."""
+        return True
+
     def implicit_int(self, offset):
         undeclared = self.undeclared_kr_parameter(offset)
         if undeclared is not None:
@@ -1263,7 +1268,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             if hook is not None and len(parser.statestack) <= 3 and hasattr(token, "idx")                     and self.at_external_start(parser, token.type):
                 hook(token)
             self.implicit_pending = implicit is not None
-            if implicit is not None and self.tolerant:
+            if implicit is not None and (self.tolerant or not self.defer_implicit_int()):
                 self.implicit_int(implicit[0])
             if implicit is not None and token.type in ("=", ",", ";", "FUNCTION_OPEN") \
                     and (depth[0], depth[1]) == tuple(implicit[1:3]) \

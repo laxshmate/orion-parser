@@ -201,6 +201,11 @@ def char_column(name, line, col):
     return len(raw[:col - 1].decode("utf-8", "replace")) + 1
 
 
+def char_place(at, col):
+    """(line, column in characters) of a JSON location ``_at`` = (file, line, …) whose ``col`` counts UTF-8 bytes."""
+    return at[1], char_column(at[0], at[1], col)
+
+
 class _SourceColumns:
     """Whether a column of the .i is the column of the source line it stands for: the .i line and the source
     line agree up to it (no macro expanded, no comment removed before it).  Where they do not, the .i column says

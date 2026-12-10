@@ -658,6 +658,32 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "f01_folded_constants.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 12,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "f02_utf8_init_columns.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "f03_gnu_designators.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 4,
+  "dropped": 0,
+  "syntactic_differs": [
+   "f"
+  ],
+  "result": "match"
+ },
  "k01_alt_spellings.c": {
   "tier": "strict",
   "functions": 2,

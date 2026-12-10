@@ -1411,7 +1411,7 @@ class _Run:
             # (a string made by # has the place of the last token read: cpplib's _cpp_temp_token.  Clang reports at
             # the `##` of the replacement list: its file place is the macro's invocation)
             clang_at = None
-            if self.clang and lhs.expansion:
+            if lhs.expansion:
                 last = lhs.expansion[-1]
                 clang_at = lhs.copy()
                 clang_at.expansion = lhs.expansion[:-1] + (
@@ -1489,9 +1489,10 @@ class _Run:
             if paren:
                 tok = self.get_nonpad()
             else:
-                # (GCC: at the operand; Clang: right after the operator's name)
-                self.error(((t.ref, t.line, t.col + len(t.text)) if self.clang and t.ref is not None else tok),
-                           'missing \'(\' before "%s" operand' % name)
+                # (GCC: at the operand; Clang: right after the operator's name - both reject: Clang's place)
+                after = t.copy()
+                after.col = t.col + len(t.text)
+                self.error(tok, 'missing \'(\' before "%s" operand' % name, clang_at=after)
             fname = None
             angled = True
             if tok.kind == STRING and tok.text.startswith('"'):
@@ -2078,8 +2079,9 @@ class _Run:
                 following_paste = False
                 continue
             if body and fun and body[-1].kind == PUNCT and body[-1].canon == "#" and body[-1].arg == -2:
-                # (GCC: at the end of the parameter list; Clang: at the token after the `#`)
-                self.error(t if self.clang else where, "'#' is not followed by a macro parameter")
+                # (GCC: at the end of the parameter list; Clang: at the token after the `#` - both reject: the
+                # analysis reports Clang's place, spec §3)
+                self.error(where, "'#' is not followed by a macro parameter", clang_at=t)
                 return None
             if t.kind == IDENT and t.text == "__VA_ARGS__" and not variadic:
                 self.warn(t, "__VA_ARGS__ can only appear in the expansion of a C99 variadic macro", "pedwarn")

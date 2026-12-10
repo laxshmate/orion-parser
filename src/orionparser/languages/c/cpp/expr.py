@@ -95,6 +95,10 @@ def _units(body, width, warn, start=0):
                 out.append(cp - 0xDC00)
             elif narrow and cp > 0x7F:
                 out.extend(c.encode("utf-8"))
+                if start == 1:
+                    # (a plain character constant: GCC packs the bytes, a multi-character constant; Clang rejects a
+                    # character its type cannot hold)
+                    warn("character too large for enclosing character literal type", "clang-error")
             elif width == 16 and cp > 0xFFFF:
                 cp -= 0x10000
                 out += [0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF)]

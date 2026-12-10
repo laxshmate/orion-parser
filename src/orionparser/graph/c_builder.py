@@ -3515,6 +3515,21 @@ class _Flow:
         return False
 
     # -- reaching definitions (spec §6.3) --------------------------------------
+    def reachable(self):
+        """The cfg nodes Entry reaches."""
+        succ = defaultdict(list)
+        for node, sources in self.preds.items():
+            for source in sources:
+                succ[source].append(node)
+        found = {self.fn.entry}
+        stack = [self.fn.entry]
+        while stack:
+            for nxt in succ.get(stack.pop(), ()):
+                if nxt not in found:
+                    found.add(nxt)
+                    stack.append(nxt)
+        return found
+
     def dataflow(self):
         fn = self.fn
         nodes = self.b.nodes
@@ -3525,17 +3540,7 @@ class _Flow:
         uses_at = {}
         # only the statements reachable from Entry take part (Clang's CFG drops the unreachable blocks: a
         # definition after `return`, after a noreturn call or in a pruned branch reaches no use)
-        succ = defaultdict(list)
-        for node, sources in self.preds.items():
-            for source in sources:
-                succ[source].append(node)
-        reachable = {fn.entry}
-        stack = [fn.entry]
-        while stack:
-            for nxt in succ.get(stack.pop(), ()):
-                if nxt not in reachable:
-                    reachable.add(nxt)
-                    stack.append(nxt)
+        reachable = self.reachable()
         for node in self.order:
             if node not in reachable:
                 continue

@@ -125,6 +125,22 @@ MUTATIONS = {
     "semicolon-at-next-token": "a missing ';' is reported at the next token, not at the end of the previous one",
     "builtin-arguments-unchecked": "builtin calls are not checked (unknown names, prototypes, constant arguments)",
     "prototypes-not-required": "the strict mode accepts function declarators without a prototype (`int f();`)",
+    # audit5 (Clang's folding, the reachable dfg, GNU designators, error places and order, the strict
+    # preprocessor, the cache)
+    "const-objects-unfolded": "Clang's folding does not read const objects (`const int k = 0; if (k)`, `case k:`)",
+    "cfg-tautologies-unpruned": "the cfg ignores tryEvaluateBool's special cases (`x * 0`, `x < 2 && x > 5`)",
+    "dfg-unreachable-defs": "definitions in statements Entry does not reach take part in the dataflow",
+    "gnu-designators-rejected": "the GNU designators `[1] 2` and `y: 1` are syntax errors",
+    "star-error-old-places": "a [*] in a function definition's parameter is reported at the `*`",
+    "kr-undeclared-late": "an implicit-int K&R definition reports the missing type before an undeclared parameter",
+    "kr-param-unplaced": "the Var of an undeclared K&R parameter has no place of its own",
+    "pp-gcc-pedwarns": "the strict preprocessor rejects GCC's pedwarns clang accepts (overflow, multi-character)",
+    "pp-errors-first": "a preprocessing error is reported before an earlier syntax / constraint error",
+    "implicit-int-at-start": "implicit int is reported at the first token, before a syntax error in the declarator",
+    "cache-key-drops-false": "the cache key leaves out options whose value is false (gnu_extensions=False)",
+    "cache-probes-ignored": "the files __has_include looked at are not dependencies of a cache entry",
+    "shift-count-unsolved": "a shift by the width or more is not a constant (Clang: width - 1)",
+    "json-columns-bytes": "check_c_cases compares clang's JSON byte columns with libclang's character columns",
 }
 
 
@@ -620,7 +636,7 @@ def apply(name):
         c_builder.CGraphBuilder.noreturn_callee = lambda self, name, target, arguments: False
     elif name == "constant-conditions-kept":
         from orionparser.graph import c_builder
-        c_builder._Flow.known = lambda self, expression: None
+        c_builder.CGraphBuilder.known_condition = lambda self, expression, own=1: None
     elif name == "static-init-reaches":
         from orionparser.graph import c_builder
         original = c_builder.CGraphBuilder.declare_var
@@ -715,6 +731,72 @@ def apply(name):
         c_decls.DeclChecks.check_builtin_arguments = lambda self, e: None
         pipeline._implicitly_declared = lambda name: name in pipeline._IMPLICIT_NAMES or name.startswith(
             pipeline._IMPLICIT_PREFIXES)
+    elif name == "const-objects-unfolded":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.note_const_object = lambda self, node, info, chain, init, ct: None
+    elif name == "cfg-tautologies-unpruned":
+        from orionparser.graph import c_constant
+        c_constant.Evaluator.try_bool = lambda self, e, wrapped: None if e is None else self._bool_no_cache(e, wrapped)
+        for check in ("_incorrect_logic", "_incorrect_equality", "_incorrect_relational", "_incorrect_bitwise_or"):
+            setattr(c_constant.Evaluator, check, lambda self, e: None)
+    elif name == "dfg-unreachable-defs":
+        from orionparser.graph import c_builder
+        c_builder._Flow.reachable = lambda self: set(self.order)
+    elif name == "gnu-designators-rejected":
+        from orionparser.languages.c import declarations
+
+        def gnu_designation(self, p):
+            raise self.error(p.lexpos(2) if len(p) == 4 else p.lexpos(3), "unexpected token")
+        declarations.DeclarationRules.gnu_designation = gnu_designation
+    elif name == "star-error-old-places":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.star_parameter_offset = lambda self, parameters, fallback: fallback
+    elif name == "kr-undeclared-late":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.undeclared_kr_parameter = lambda self, offset: None
+    elif name == "kr-param-unplaced":
+        from orionparser.languages.c import declarations
+        declarations.DeclarationRules.place_identifier = lambda self, name_, offset: None
+    elif name == "pp-gcc-pedwarns":
+        from orionparser.languages.c.cpp import preprocessor
+        original = preprocessor._Run.warn
+
+        def warn(self, at, message, severity="warning", pedantic=False):
+            if self.clang and message in ("integer overflow in preprocessor expression",
+                                          "multi-character character constant"):
+                severity = "pedwarn"
+            return original(self, at, message, severity, pedantic)
+        preprocessor._Run.warn = warn
+    elif name == "pp-errors-first":
+        from orionparser.languages.c import source_map
+        source_map._error_before_preprocessing_error = lambda *args, **kwargs: None
+    elif name == "implicit-int-at-start":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.defer_implicit_int = lambda self: False
+    elif name == "cache-key-drops-false":
+        from orionparser.graph import cache
+        key = cache.cache_key
+
+        def cache_key(path, include_dirs=(), defines=(), root=None, **options):
+            return key(path, include_dirs, defines, root, **{n: v for n, v in options.items() if v})
+        cache.cache_key = cache_key
+    elif name == "cache-probes-ignored":
+        from orionparser.graph import cache
+        cache.probed = lambda unit: ([], [])
+    elif name == "shift-count-unsolved":
+        from orionparser.graph import c_constant
+        original = c_constant.Evaluator.evaluate
+
+        def evaluate(self, e, depth=0):
+            if isinstance(e, dict) and e.get("type") == "BinaryExpression" and e.get("operator") in ("<<", ">>"):
+                count = original(self, e["right"], depth + 1)
+                if isinstance(count, c_constant.Int) and not 0 <= count.value < 32:
+                    return None
+            return original(self, e, depth)
+        c_constant.Evaluator.evaluate = evaluate
+    elif name == "json-columns-bytes":
+        import c_clang_oracle
+        c_clang_oracle.char_place = lambda at, col: (at[1], col)
     else:
         raise SystemExit(f"unknown mutation {name}")
 
