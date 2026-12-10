@@ -1651,6 +1651,7 @@ class _Run:
                 self.mi_valid = False
                 self.do_linemarker(b, toks)
             else:
+                self._c23_conditional(b, nt)
                 self.error(nt, "invalid preprocessing directive #%s" % nt.text)
         finally:
             self.in_directive = False
@@ -1979,9 +1980,18 @@ class _Run:
         if frame.cond is not None:
             frame.cond.end_line = toks[0].line
 
+    def _c23_conditional(self, b, nt):
+        """Clang -pedantic-errors (the strict mode, spec §12.1.3): `#elifdef` / `#elifndef` are C23 directives Clang
+        knows in C17 too, with the extension pedwarn at the directive's name, in a group read or skipped (at any
+        depth).  GCC 11 (GNU mode) does not know them: an invalid directive where read, nothing where skipped."""
+        if self.clang and self.pedantic and nt.kind == IDENT and nt.text in ("elifdef", "elifndef") and b.ref.sysp <= 0:
+            self.warn(nt, "use of a '#%s' directive is a C23 extension" % nt.text, "pedwarn")
+
     def skipped_directive(self, b, idx):
         """A directive line inside a skipped group: only conditionals matter."""
         raw = b.lx.lines[idx]
+        if len(raw) >= 2 and raw[1][0] == IDENT and raw[1][1] in ("elifdef", "elifndef"):
+            self._c23_conditional(b, Token(raw[1][1], raw[1][0], b.ref, raw[1][2], raw[1][3], raw[1][4]))
         if len(raw) < 2 or raw[1][0] != IDENT or raw[1][1] not in _COND_DIRECTIVES:
             if len(raw) >= 2 and raw[1][0] == IDENT and raw[1][1] not in _DIRECTIVES:
                 pass      # unknown directives are ignored in skipped groups
@@ -2769,7 +2779,9 @@ class _Run:
 
     def pragma_gcc_error(self, rest, ref, line, b):
         msg = rest[2].text[1:-1] if len(rest) > 2 and rest[2].kind == STRING else ""
-        self.error(rest[2] if len(rest) > 2 else rest[1], msg)
+        # Clang reports it at `error` (PragmaDiagnosticHandler), from _Pragma at the `_Pragma` (its file place)
+        operator = getattr(self, "_pragma_operator", None)
+        self.error(rest[2] if len(rest) > 2 else rest[1], msg, clang_at=operator if operator is not None else rest[1])
 
     def pragma_operator(self, t):
         """_Pragma("...")."""
@@ -2795,7 +2807,11 @@ class _Run:
             toks.append(nt)
         p = self.printer
         b = self.buf
-        self.run_pragma(toks, ref, line, b, operator=True)
+        self._pragma_operator = t
+        try:
+            self.run_pragma(toks, ref, line, b, operator=True)
+        finally:
+            self._pragma_operator = None
         # destringize_and_run ends with a line_change for the token that follows (a line marker)
         cur = b.ref if b is not None else ref
         cur_line = (b.cur[-1].line if b is not None and b.cur else line)

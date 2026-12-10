@@ -1,0 +1,2 @@
+int x;
+#elifdef B

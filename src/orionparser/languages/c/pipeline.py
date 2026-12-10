@@ -241,7 +241,7 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def undeclared_kr_parameter(self, offset):
         """For an external declaration starting at ``offset`` with implicit int that is a K&R function definition,
-        `f(a, b) char *b; {`, the first parameter of its identifier list its declarations do not declare: (offset,
+        `f(a, b) char *b; {`, the last parameter of its identifier list its declarations do not declare (Clang reports from the end): (offset,
         name), else None.  (Read from the text: a parameter is declared when its name is a token of the
         declarations before the `{`.)"""
         if self.tolerant:
@@ -280,8 +280,9 @@ class CGrammar(DeclarationRules, LexicalRules):
             declared.add(text)
         else:
             return None
-        first = next((p for p in parameters if p.group() not in declared), None)
-        return None if first is None else (first.start(), first.group())
+        # the last one: ActOnFinishKNRParamDeclarations walks the identifier list from its end
+        last = next((p for p in reversed(parameters) if p.group() not in declared), None)
+        return None if last is None else (last.start(), last.group())
 
     def unexpected(self, offset):
         match = re.match(r"[A-Za-z_$][\w$]*|\S", self.source[offset:offset + 200])

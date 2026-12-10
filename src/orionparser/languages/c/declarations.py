@@ -182,7 +182,8 @@ class DeclarationRules:
                     raise self.error(offset, f"invalid declaration of parameter {name!r}")
                 pending.remove(name)
         if pending and not self.implicit_int_allowed():     # C89 (the lenient tier): the rest are int
-            first = next(param for param in parameters if param["name"] in pending)
+            # the last one: Clang's ActOnFinishKNRParamDeclarations walks the identifier list from its end
+            first = next(param for param in reversed(parameters) if param["name"] in pending)
             raise self.error(self.name_offsets.get(id(first), offset),
                              f"parameter '{first['name']}' was not declared, defaults to 'int'; ISO C99 and later "
                              f"do not support implicit int")
