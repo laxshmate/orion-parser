@@ -144,6 +144,9 @@ MUTATIONS = {
     # the orchestrator's rulings on audit5
     "implicit-func-unresolved": "a call no declaration names goes to an Unresolved, not to Clang's implicit Func",
     "va-opt-not-stringified": "the strict preprocessor rejects `#__VA_OPT__(…)` as GCC 11 does",
+    "implicit-places-dropped": "the places of Clang's implicit declarations (Func.implicit_at) are not recorded",
+    "fn-body-after-previous": "after a file-scope function declarator, a stray token is reported at the end of "
+                              "the previous one (Clang: \"expected function body\" at the token)",
 }
 
 
@@ -805,6 +808,14 @@ def apply(name):
         from orionparser.graph import model as M_
         c_builder.CGraphBuilder.implicit_func = lambda self, name_, callee: self.unresolved_named(
             M_.WHAT_CALLEE, name_, callee, M_.REASON_IMPLICIT)
+    elif name == "implicit-places-dropped":
+        def change(g):
+            for _, data in g.nodes(data=True):
+                data.pop("implicit_at", None)
+        _after_build(change)
+    elif name == "fn-body-after-previous":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.reading_function_declarator = staticmethod(lambda parser: False)
     elif name == "va-opt-not-stringified":
         from orionparser.languages.c.cpp import preprocessor
         preprocessor._Run.stringifies_va_opt = lambda self, variadic, t: False

@@ -33,9 +33,6 @@ PEDANTIC = ["--target=x86_64-linux-gnu", "-std=c17", "-pedantic-errors"]
 
 # (file, mode) -> reason.  Mode "gnu" or "strict".
 KNOWN = {
-    ("a5_pp17_splices.c", "strict"): "GNU cpp's pedwarn (multi-line // comment, line 10) is reported before the "
-                                      "constant-initializer error of line 4: the preprocessor's diagnostics come "
-                                      "first (spec §3)",
 }
 
 

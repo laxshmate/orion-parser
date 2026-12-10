@@ -145,6 +145,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         self.list_items = {}          # Init(list) -> its item nodes in order
         self.implicit_calls = []      # (Call, Use, name, callee ast): resolved at the end of the unit
         self.implicit_funcs = {}      # name -> the implicit Func of the calls with no declaration in the unit
+        self.implicit_marks = set()   # (id(block scope), name) that has an implicit declaration of the name
+        self.implicit_places = {}     # name -> places of its implicit declarations (Func.implicit_at)
+        self.alive_scopes = []        # (keeps the scope dicts of implicit_marks alive: their ids stay unique)
         self.completed = None         # length of the array of unknown size the last initializer completed
         self.enum_members = defaultdict(list)   # enum Type -> its enumerator Vars
         self.bitfield_vars = set()    # field Vars declared with a bit width
@@ -2005,6 +2008,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                     data["resolved"] = M.IMPLICIT
                     data["reason"] = M.REASON_IMPLICIT
                     self.implicit_calls.append((node, use, name, callee))
+                    # Clang declares it implicitly in the innermost block that has no declaration of the name
+                    # (Sema::ImplicitlyDefineFunction): one implicit declaration there, at this call's name
+                    mark = (id(self.scopes[-1]), name)
+                    if mark not in self.implicit_marks:
+                        self.implicit_marks.add(mark)
+                        self.alive_scopes.append(self.scopes[-1])
+                        place = self.placed(callee)
+                        self.implicit_places.setdefault(name, []).append({"file": place[0], "line": place[1],
+                                                                          "col": place[2]})
                     target = None
             elif self.nodes[target]["kind"] == M.FUNC:
                 if self.nodes[target].get("builtin"):
@@ -3138,6 +3150,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                 # the function's external definition (C99/C17 semantics; GNU89 `gnu_inline` is not modelled)
                 data["inline_definition"] = all(inline and not extern for inline, extern in flags)
         for call, use, name, callee in self.implicit_calls:
+            places = self.implicit_places.pop(name, None)
             target = self.linkage.get(name)
             if target is not None and self.nodes[target]["kind"] == M.FUNC:
                 # declared or defined later in the unit (or in a block): that function is the callee
@@ -3148,6 +3161,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                 # name, in the translation unit (spec §6.1); every later implicit call refers to it
                 target = self.implicit_func(name, callee)
                 self.edge(call, target, M.CALL_LAYER, certainty=M.CERTAIN)
+            if places:
+                # where Clang declared it implicitly (each block's first call; the Func may be declared later too)
+                self.nodes[target]["implicit_at"] = places
             self.edge(use, target, M.REF, access="call")
         for call, target in self.direct_calls:
             self.nodes[call]["resolved"] = M.DIRECT if self.nodes[target]["is_definition"] else M.EXTERNAL

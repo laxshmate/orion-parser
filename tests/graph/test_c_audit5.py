@@ -320,3 +320,13 @@ def test_strict_stringifies_va_opt(tmp_path):
     g = analyze(tmp_path, '#define F(a,...) #__VA_OPT__(a x)\nconst char *s = F(1, 2);\nconst char *t = F(1,);\n',
                 gnu=False)
     assert sorted(d["text"] for _, d in g.nodes(data=True) if d["kind"] == M.STR) == ['""', '"1 x"']
+
+
+def test_implicit_declarations_one_per_block_like_clang(tmp_path):
+    g = analyze(tmp_path, "int a(void) { return h(1) + h(2); }\nint b(void) { return h(3); }\n"
+                          "int h(int x) { return x; }\nint c(void) { { return z(1); } }\nint d(void) { return z(2); }\n",
+                lenient=True)
+    h, z = g.nodes[one(g, M.FUNC, name="h")], g.nodes[one(g, M.FUNC, name="z")]
+    assert [(p["line"], p["col"]) for p in h["implicit_at"]] == [(1, 22), (2, 22)]      # clang's warnings
+    assert not h.get("implicit") and z["implicit"] is True
+    assert [(p["line"], p["col"]) for p in z["implicit_at"]] == [(4, 24), (5, 22)]

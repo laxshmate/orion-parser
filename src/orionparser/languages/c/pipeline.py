@@ -1022,6 +1022,21 @@ class CGrammar(DeclarationRules, LexicalRules):
         error.after_previous = offset
         return error
 
+    @staticmethod
+    def reading_function_declarator(parser):
+        """The declarator being read declares a function: the derivation nearest its name is a parameter list
+        (`f(void)`, `f(x)`; not `(*f)(void)`)."""
+        stack = parser.symstack
+        for index in range(len(stack) - 1, -1, -1):
+            if getattr(stack[index], "type", None) == "PARAM_OPEN":
+                value = getattr(stack[index - 1], "value", None) if index else None
+                return isinstance(value, dict) and value.get("type") == "Identifier"
+        value = getattr(stack[-1], "value", None) if stack else None
+        nearest, node = None, value
+        while isinstance(node, dict) and node.get("type") != "Identifier":
+            nearest, node = node.get("type"), node.get("declarator")
+        return isinstance(node, dict) and nearest == "FunctionDeclarator"
+
     def expected_after_previous(self, token):
         """The message of Clang's ExpectAndConsume when the parser stops at ``token`` where Clang expects a `;`
         (after an expression statement, a declaration, a return / break / continue / goto / do-while statement,
@@ -1053,6 +1068,11 @@ class CGrammar(DeclarationRules, LexicalRules):
         top = kinds[-1] if kinds else None
         if top in _SPECIFIERS_ONLY or (top == "}" and any(k in ("aggregate_keyword", "ENUM") for k in kinds[-5:-1])):
             return None     # (declaration specifiers alone: "expected identifier or '('" … at the token)
+        if takes("FUNCTION_OPEN") and token.type not in _DECLARATION_SPECIFIER_TOKENS                 and self.reading_function_declarator(parser):
+            # Clang's ParseDeclGroup: a file-scope declarator of a function followed by anything that is neither
+            # `;` `,` `=` nor a declaration specifier: "expected function body after function declarator", at
+            # the token (`typeof(g) a;` without GNU keywords: `typeof(g)` is a K&R declarator)
+            return None
         if takes(";"):
             last_for = max((i for i, k in enumerate(kinds) if k == "FOR"), default=None)
             if last_for is not None and last_for + 1 < len(kinds) and kinds[last_for + 1] == "(" \
@@ -1417,6 +1437,8 @@ _COMPLETING = (("$end", None), (")", ")"), ("]", "]"), ("}", "}"), ("NUMBER", "0
                ("NAME", "__orion_completion"), ("DECL_NAME", "__orion_completion"))
 
 
+_DECLARATION_SPECIFIER_TOKENS = frozenset({"TYPE", "TYPEDEF_NAME", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC",
+                                           "STRUCT", "UNION", "ENUM", "_ALIGNAS", "_ATOMIC", "GNU_TYPEOF"})
 _SPECIFIERS_ONLY = frozenset({"specifiers", "TYPEDEF_NAME", "TYPE", "TAG_NAME", "STORAGE", "QUALIFIER", "STATIC",
                               "FUNCTION_SPEC", "specifier", "modifiers", "modifier", "ENUM", "STRUCT", "UNION",
                               "aggregate_keyword", "_ATOMIC", "_ALIGNAS"})

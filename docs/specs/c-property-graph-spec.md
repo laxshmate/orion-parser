@@ -286,6 +286,9 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
     (`implicit=True`、`is_definition=False`、`type="int ()"`、`ret_type="int"`。位置は最初の呼び出しの名前 = clang の
     暗黙の FunctionDecl の loc、ID は宣言と同じ `パス::名前`)を 1 つ作り、その名前の暗黙の呼び出しはすべてそれを指す
     (`certainty=direct`、Use の `ref` も。Call は `resolved=implicit`、`reason=宣言が無い (暗黙の関数宣言)` のまま)。
+    clang の暗黙の宣言そのもの(Sema::ImplicitlyDefineFunction: その名前の宣言が見えない最も内側のブロックごとに 1 つ、
+    そのブロックで最初の呼び出しの名前の位置)は、宣言が後にある場合も含めて Func の `implicit_at`(`{file, line, col}`
+    の並び)に記録する(監査の名前の比較は clang の暗黙の FunctionDecl の位置とこれを突き合わせる)。
     プロジェクト結合(§7)では Func が名前で他のファイルの外部結合の定義と一つになり、Call に `linked=True`。図(§8)
     では暗黙の Func は ghost(理由「宣言が無い (暗黙の関数宣言)」)、呼び出しの辺は未解決の点線のまま(解決していない)。
     全分岐のグラフ(§12.12)の比較では、暗黙の Func は Unresolved と同じく枝の外のノードに数えない。
@@ -1866,8 +1869,9 @@ GNU モード(GNU cpp、`-pedantic-errors` なし)の受理は変えない。両
 **11. `check_c_cases._json_init_places`**: clang の JSON の桁(バイト)を文字に直して libclang の位置と比べる
 (`c_clang_oracle.char_place`)。
 
-**暗黙の関数宣言**(オーケストレータの裁定): §6.1。clang と同じく暗黙の Func を作る。監査の名前の比較は、組込みの Func と
-同じく暗黙の Func を「ファイルに書かれた宣言」に数えない(clang の暗黙の FunctionDecl はどこにも書かれていない)。
+**暗黙の関数宣言**(オーケストレータの裁定): §6.1。clang と同じく暗黙の Func を作り、暗黙の宣言の位置を `implicit_at` に
+持つ。監査の名前の比較(検証役のハーネスの写し)は、clang の暗黙の FunctionDecl(libclang では書かれた木に無く、参照の
+`referenced` の位置 = 作った呼び出しの名前で分かる)と `implicit_at` を (名前, 行, 桁) で突き合わせる。
 
 **GCC だけが拒否する前処理エラー**: GNU モードの最初のエラーはテキスト順で最初のもの(前処理の誤りは GCC の位置、構文の
 誤りは clang の位置)。正解役 `c_gnu_pp_oracle.gnu_verdict` も、GCC だけが拒否するとき clang の最初のエラーが手前ならそれを
