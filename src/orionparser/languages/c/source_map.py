@@ -518,9 +518,12 @@ def _trigger_place(result, error):
     invocation)."""
     from bisect import bisect_right
     offsets, tokens = result.offsets, result.tokens
-    if not offsets or error.offset >= len(result.text):
+    # (an error Clang places at the end of the previous token is raised at the token that follows: ``after_previous``)
+    stopped = getattr(error, "after_previous", None)
+    stopped = error.offset if stopped is None else stopped
+    if not offsets or stopped >= len(result.text):
         return None
-    i = bisect_right(offsets, error.offset) - 1
+    i = bisect_right(offsets, stopped) - 1
     if i < 0 or i >= len(tokens):
         return None
     token = tokens[i]

@@ -330,3 +330,15 @@ def test_implicit_declarations_one_per_block_like_clang(tmp_path):
     assert [(p["line"], p["col"]) for p in h["implicit_at"]] == [(1, 22), (2, 22)]      # clang's warnings
     assert not h.get("implicit") and z["implicit"] is True
     assert [(p["line"], p["col"]) for p in z["implicit_at"]] == [(4, 24), (5, 22)]
+
+
+@pytest.mark.parametrize("text, place", [
+    ("int f(void) a;\nint b;\n", ":1:13:"),          # expected function body after function declarator
+    ("int f(x) a;\nint b;\n", ":1:10:"),
+    ("x int y;\n", ":1:1:"),                         # unknown type name 'x'
+])
+def test_file_scope_declarator_errors_at_clangs_place(tmp_path, text, place):
+    for gnu in (True, False):
+        with pytest.raises(ValueError) as error:
+            analyze(tmp_path, text, gnu=gnu)
+        assert place in str(error.value), (gnu, str(error.value))

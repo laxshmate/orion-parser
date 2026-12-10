@@ -1252,7 +1252,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                         self.declared_name_offset = token.lexpos
                     if token.type == "DECL_NAME" and not self.implicit_int_allowed() \
                             and self.at_external_start(parser):
-                        implicit = [token.lexpos, depth[0], depth[1], True]     # implicit int at file scope
+                        implicit = [token.lexpos, depth[0], depth[1], True, token.value]  # implicit int
                     elif token.type == "DECL_NAME" and implicit is not None and not implicit[3]:
                         implicit[0], implicit[3] = token.lexpos, True      # (Clang: at the declarator's name)
             elif token.type in {"(", "*"} and not self.implicit_int_allowed() \
@@ -1288,6 +1288,11 @@ class CGrammar(DeclarationRules, LexicalRules):
             if hook is not None and len(parser.statestack) <= 3 and hasattr(token, "idx")                     and self.at_external_start(parser, token.type):
                 hook(token)
             self.implicit_pending = implicit is not None
+            if implicit is not None and len(implicit) > 4 and previous_offset == implicit[0] \
+                    and token.lexpos != implicit[0] and token.type in _DECLARATION_SPECIFIER_TOKENS:
+                # `x int y;`: Clang takes the identifier before a declaration specifier for a type name it does not
+                # know (Parser::ParseDeclarationSpecifiers), at the identifier
+                raise self.error(implicit[0], f"unknown type name '{implicit[4]}'")
             if implicit is not None and (self.tolerant or not self.defer_implicit_int()):
                 self.implicit_int(implicit[0])
             if implicit is not None and token.type in ("=", ",", ";", "FUNCTION_OPEN") \
@@ -1409,7 +1414,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         name = top.value if top is not None and top.type == "DECL_NAME" else (
             top.value.get("name") if top is not None and top.type in ("direct", "declarator")
             and isinstance(top.value, dict) and top.value.get("type") == "Identifier" else None)
-        if token is not None and token.type in ("NAME", "DECL_NAME", "TYPEDEF_NAME", "*") and name is not None \
+        if token is not None and (token.type in ("NAME", "DECL_NAME", "TYPEDEF_NAME", "*")
+                                  or token.type in _DECLARATION_SPECIFIER_TOKENS) and name is not None \
                 and not self.is_typedef(name, stack) \
                 and (len(stack) < 2 or stack[-2].type in _BEFORE_UNKNOWN_TYPE or (
                     stack[-2].type == "specifiers" and all(
