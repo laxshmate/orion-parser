@@ -1223,6 +1223,7 @@ class _Run:
         vstate = 0           # __VA_OPT__: 0 outside, 1 after the name, >= 2 inside its parentheses
         vallowed = None
         vstart = None        # index of the last token of `out` when __VA_OPT__ began (-1: none)
+        vstring = None       # the `#__VA_OPT__` token whose group is stringified (Clang, C23)
         for src in body:
             if variadic:
                 upd = 0          # 0 include, 1 begin, 2 drop, 3 end
@@ -1251,6 +1252,12 @@ class _Run:
                         if prev is not None and not prev.flags & PASTE_LEFT:
                             out.append(padding(src))
                         vstart = len(out) - 1
+                        vstring = src if src.flags & STRINGIFY else None
+                    elif upd == 3 and vstring is not None:
+                        group = out[vstart + 1:]
+                        del out[vstart + 1:]
+                        out.append(self.stringify(_Arg(group), vstring, arg_chain, body_chain))
+                        vstart = vstring = None
                     elif upd == 3:
                         start = vstart
                         vstart = None
@@ -1344,6 +1351,10 @@ class _Run:
         while k < n and e[k].inv is base[k].inv:
             k += 1
         return e[:k] + base[k:] + (ea,) + e[k:]
+
+    def stringifies_va_opt(self, variadic, t):
+        """`#__VA_OPT__(…)` (C23): Clang, so the strict analysis, stringifies the group; GCC 11 rejects it."""
+        return self.clang and variadic and t.kind == IDENT and t.text == "__VA_OPT__"
 
     def stringify(self, a, src, arg_chain, body_chain):
         parts = ['"']
@@ -2079,9 +2090,17 @@ class _Run:
                 following_paste = False
                 continue
             if body and fun and body[-1].kind == PUNCT and body[-1].canon == "#" and body[-1].arg == -2:
+                if self.stringifies_va_opt(variadic, t):
+                    # `#__VA_OPT__(…)`: Clang (the strict analysis) stringifies the __VA_OPT__ group (C23)
+                    h = body.pop()
+                    n = t.copy(flags=(t.flags & ~PREV_WHITE) | STRINGIFY | (h.flags & PREV_WHITE))
+                    body.append(n)
+                    following_paste = False
+                    continue
                 # (GCC: at the end of the parameter list; Clang: at the token after the `#` - both reject: the
-                # analysis reports Clang's place, spec §3)
-                self.error(where, "'#' is not followed by a macro parameter", clang_at=t)
+                # analysis reports Clang's place, spec §3.  `#__VA_OPT__` GCC 11 alone rejects: GCC's place)
+                vaopt = variadic and t.kind == IDENT and t.text == "__VA_OPT__"
+                self.error(where, "'#' is not followed by a macro parameter", clang_at=None if vaopt else t)
                 return None
             if t.kind == IDENT and t.text == "__VA_ARGS__" and not variadic:
                 self.warn(t, "__VA_ARGS__ can only appear in the expansion of a C99 variadic macro", "pedwarn")

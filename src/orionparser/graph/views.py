@@ -814,7 +814,8 @@ def _func_box(ix, node, level, cut=False):
     if data.get("type"):
         item["signature"] = _signature(data)
     if ghost:
-        item["reason"] = "組込み関数" if data.get("builtin") else "定義が解析範囲に無い"
+        item["reason"] = "組込み関数" if data.get("builtin") else M.REASON_IMPLICIT if data.get("implicit") else \
+            "定義が解析範囲に無い"
     else:
         item["drillTo"] = {"kind": "calltree", "file": ix._rel(data["file"]), "symbol": data["name"],
                            "line": data["line"]}
@@ -865,8 +866,10 @@ def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
         current = edges.get(key)
         if certainty not in rank:
             certainty = UNRESOLVED_CERTAINTY
-        if nodes[target]["kind"] == M.UNRESOLVED:
-            certainty = UNRESOLVED_CERTAINTY      # a call to an Unresolved node is never resolved
+        if nodes[target]["kind"] == M.UNRESOLVED or nodes[target].get("implicit"):
+            # a call to an Unresolved node, or to a function no declaration names (the implicit declaration
+            # Clang makes, spec §6.1), is never resolved
+            certainty = UNRESOLVED_CERTAINTY
         if current is None:
             current = edges[key] = {"certainty": certainty, "via": set([via] if via else []), "count": 1,
                                     "order": _call_order(ix, source).get(target, 0), "open": set()}
@@ -897,10 +900,11 @@ def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
             open_calls.add(call)
             warnings.append(_warn(f"間接呼び出し {nodes[call]['text']} の候補は 0 件で、集合は閉じている"
                                   "(解析範囲に代入が無い)", "info", ix.location(call)))
-        if target_data["kind"] == M.UNRESOLVED and call not in warned_calls:
+        if (target_data["kind"] == M.UNRESOLVED or target_data.get("implicit")) and call not in warned_calls:
             warned_calls.add(call)
-            warnings.append(_warn(f"呼び先 {target_data['name']} を解決できない: {target_data.get('reason', '')}",
-                                  "warn", ix.location(call)))
+            reason = M.REASON_IMPLICIT if target_data.get("implicit") else target_data.get("reason", "")
+            warnings.append(_warn(f"呼び先 {target_data['name']} を解決できない: {reason}", "warn",
+                                  ix.location(call)))
 
     def expandable(func):
         return nodes[func]["kind"] == M.FUNC and nodes[func].get("is_definition")

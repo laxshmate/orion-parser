@@ -285,8 +285,8 @@ def test_implicit_int_and_implicit_function_declaration(tmp_path):
                                                      {"layer": "call", "certainty": "direct"})]
     assert g.nodes[calls["later"]]["declared_later"] is True
     (target, edge), = out(g, calls["getch"], M.CALL_LAYER)
-    assert (g.nodes[target]["kind"], g.nodes[target]["reason"], edge["certainty"]) == (
-        M.UNRESOLVED, M.REASON_IMPLICIT, "unresolved")
+    assert (g.nodes[target]["kind"], g.nodes[target].get("implicit"), edge["certainty"]) == (
+        M.FUNC, True, "direct")                    # Clang's implicit FunctionDecl (spec §6.1, audit5)
     # §6.1: an identifier callee not bound to an object is a direct call, implicit ones included
     facts = {f["name"]: f["calls"] for f in facts_from_graph(g, "main.c")}
     assert facts["main"] == ["twice", "later", "getch"]
@@ -354,7 +354,9 @@ def test_implicit_call_to_a_later_declaration_reaches_it(tmp_path):
     assert out(g, call, M.CALL_LAYER) == [(one(g, M.FUNC, name="later"), {"layer": "call", "certainty": "direct"})]
     zz = [v for c in find(g, M.CALL, callee_name="zz") for v, _ in out(g, c, M.CALL_LAYER)]
     assert zz == [one(g, M.FUNC, name="zz")] * 2                  # one callee, not a Func and an Unresolved
-    assert [g.nodes[n]["name"] for n in find(g, M.UNRESOLVED)] == ["nowhere"]
+    assert not find(g, M.UNRESOLVED)
+    nowhere = one(g, M.FUNC, name="nowhere")                     # Clang's implicit FunctionDecl (audit5)
+    assert g.nodes[nowhere]["implicit"] is True and (g.nodes[nowhere]["line"], g.nodes[nowhere]["col"]) == (4, 22)
     facts = {f["name"]: f["calls"] for f in facts_from_graph(g, "main.c")}
     assert facts == {"a": ["later"], "later": [], "b": ["zz", "zz"], "c": ["nowhere"]}
 

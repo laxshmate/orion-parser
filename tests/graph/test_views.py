@@ -336,14 +336,11 @@ def test_calltree_unresolved_certainty_three_values(c_graph):
         void (*hook)(void) = other;
         void run(void) { known(); hook(); nowhere(1); }
         """, lenient=True)
-    # the builder will write certainty="unresolved" on the call edge to an undeclared callee
-    for u, v, data in g.edges(data=True):
-        if data["layer"] == "call" and g.nodes[v]["kind"] == "Unresolved":
-            data["certainty"] = "unresolved"
+    # (a call to a function no declaration names: the implicit Func, spec §6.1, drawn as unresolved)
     view = build_view(g, "calltree", "run")
     certainty = {e["to"].split("::")[-1]: (e["type"], e["certainty"]) for e in view["edges"]}
     assert certainty == {"known": ("call", "direct"), "other": ("call-indirect", "candidate"),
-                         "?callee:nowhere": ("call", "unresolved")}
+                         "nowhere": ("call", "unresolved")}
     assert by_label(view, "nowhere")["type"] == "ghost"
     svg = render(view, "svg")
     import xml.etree.ElementTree as ET

@@ -255,6 +255,14 @@ def _link_implicit_calls(merged):
         if data["kind"] == M.FUNC and data.get("is_definition") and data.get("storage") != "static" \
                 and not data.get("inline_definition"):
             definitions.setdefault(data["name"], node)
+    # an implicit call refers to its unit's implicit Func (spec §6.1); merged by name with the definition of
+    # another unit, the call is linked
+    for node, data in merged.nodes(data=True):
+        if data["kind"] == M.CALL and data.get("resolved") == M.IMPLICIT and not data.get("declared_later"):
+            for _, target, edge in merged.out_edges(node, data=True):
+                if edge["layer"] == M.CALL_LAYER and merged.nodes[target]["kind"] == M.FUNC \
+                        and merged.nodes[target].get("is_definition"):
+                    data["linked"] = True
     for node, data in list(merged.nodes(data=True)):
         if data["kind"] != M.UNRESOLVED or data.get("what") != M.WHAT_CALLEE \
                 or data.get("reason") != M.REASON_IMPLICIT or data["name"] not in definitions:

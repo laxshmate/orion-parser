@@ -141,6 +141,9 @@ MUTATIONS = {
     "cache-probes-ignored": "the files __has_include looked at are not dependencies of a cache entry",
     "shift-count-unsolved": "a shift by the width or more is not a constant (Clang: width - 1)",
     "json-columns-bytes": "check_c_cases compares clang's JSON byte columns with libclang's character columns",
+    # the orchestrator's rulings on audit5
+    "implicit-func-unresolved": "a call no declaration names goes to an Unresolved, not to Clang's implicit Func",
+    "va-opt-not-stringified": "the strict preprocessor rejects `#__VA_OPT__(…)` as GCC 11 does",
 }
 
 
@@ -797,6 +800,14 @@ def apply(name):
     elif name == "json-columns-bytes":
         import c_clang_oracle
         c_clang_oracle.char_place = lambda at, col: (at[1], col)
+    elif name == "implicit-func-unresolved":
+        from orionparser.graph import c_builder
+        from orionparser.graph import model as M_
+        c_builder.CGraphBuilder.implicit_func = lambda self, name_, callee: self.unresolved_named(
+            M_.WHAT_CALLEE, name_, callee, M_.REASON_IMPLICIT)
+    elif name == "va-opt-not-stringified":
+        from orionparser.languages.c.cpp import preprocessor
+        preprocessor._Run.stringifies_va_opt = lambda self, variadic, t: False
     else:
         raise SystemExit(f"unknown mutation {name}")
 

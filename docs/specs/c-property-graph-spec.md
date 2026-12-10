@@ -282,10 +282,17 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
   - `implicit`: 呼び先が識別子で、呼び出しの時点で宣言が見えない(C89 の暗黙の関数宣言 `int 名前()`。clang は寛容な
     設定で暗黙の FunctionDecl を作る)。翻訳単位の後ろ(またはブロック内の `extern`)にその名前の関数の宣言・定義が
     あれば、その Func へ `certainty=direct` の辺を張り、Call に `declared_later=True` を付ける(`zz(); { extern int zz(void);
-    zz(); }` の 2 つの呼び出しは同じ Func へ)。翻訳単位のどこにも無いときだけ `Unresolved`(`what=callee`、
-    `reason=宣言が無い (暗黙の関数宣言)`)へ `certainty=unresolved` の辺を張る。プロジェクト結合(§7)では、
-    他のファイルに外部結合の定義があればその Func へ付け替え(`certainty=direct`、Call に `linked=True`)、
-    Unresolved は辺が無くなれば消す。2026-12-07 の初版で `unknown` としていたものはこれに改めた。
+    zz(); }` の 2 つの呼び出しは同じ Func へ)。翻訳単位のどこにも無いときは、clang と同じく暗黙の宣言の Func
+    (`implicit=True`、`is_definition=False`、`type="int ()"`、`ret_type="int"`。位置は最初の呼び出しの名前 = clang の
+    暗黙の FunctionDecl の loc、ID は宣言と同じ `パス::名前`)を 1 つ作り、その名前の暗黙の呼び出しはすべてそれを指す
+    (`certainty=direct`、Use の `ref` も。Call は `resolved=implicit`、`reason=宣言が無い (暗黙の関数宣言)` のまま)。
+    プロジェクト結合(§7)では Func が名前で他のファイルの外部結合の定義と一つになり、Call に `linked=True`。図(§8)
+    では暗黙の Func は ghost(理由「宣言が無い (暗黙の関数宣言)」)、呼び出しの辺は未解決の点線のまま(解決していない)。
+    全分岐のグラフ(§12.12)の比較では、暗黙の Func は Unresolved と同じく枝の外のノードに数えない。
+    2026-12-11(監査 audit5 のオーケストレータの裁定)まではこの場合 `Unresolved`(`what=callee`)だった。
+    寛容モード(§13、CLI の既定)も同じ扱い: §12.17 A のとおり暗黙の関数宣言を受理するのは clang の寛容な段に
+    当たる解析だけで、clang はそこで暗黙の FunctionDecl を作る(エラーを報告して回復するときも同じ)。宣言されていない
+    呼び出し以外の識別子(`Unresolved(what=symbol)`)は clang も宣言を作らないので従来どおり。
   - `unknown`: 呼び先の識別子が関数でもオブジェクトでもないものに束縛されている(clang が受理する入力では出ない)。
   - 関数ポインタで候補が無いときの Unresolved への辺も `certainty=unresolved`。
 - 「直接呼び出し」とは、呼び先が識別子で、オブジェクト(変数・引数)に束縛されていない Call、つまり `resolved` が
@@ -1859,9 +1866,16 @@ GNU モード(GNU cpp、`-pedantic-errors` なし)の受理は変えない。両
 **11. `check_c_cases._json_init_places`**: clang の JSON の桁(バイト)を文字に直して libclang の位置と比べる
 (`c_clang_oracle.char_place`)。
 
-**残る差(監査 5 の 162 ファイルのうち)**: 型の互換性・Sema の検査の 45 ファイル(別の作業)と、`kr02_lenient.c` の
-暗黙の関数宣言(clang の寛容な段は暗黙の FunctionDecl を作るが、Orion は §6.1 の決めたとおり翻訳単位のどこにも宣言が無い
-呼び先を `Unresolved` にする。名前の参照の比較で差になる)。
+**暗黙の関数宣言**(オーケストレータの裁定): §6.1。clang と同じく暗黙の Func を作る。監査の名前の比較は、組込みの Func と
+同じく暗黙の Func を「ファイルに書かれた宣言」に数えない(clang の暗黙の FunctionDecl はどこにも書かれていない)。
+
+**GCC だけが拒否する前処理エラー**: GNU モードの最初のエラーはテキスト順で最初のもの(前処理の誤りは GCC の位置、構文の
+誤りは clang の位置)。正解役 `c_gnu_pp_oracle.gnu_verdict` も、GCC だけが拒否するとき clang の最初のエラーが手前ならそれを
+採る。GCC 11 だけが拒否する形の例: `#define F(a,...) #__VA_OPT__(a)`(GCC 11 は `#` の後ろが引数でないとして拒否、
+clang は C23 の `#__VA_OPT__` を受理)。厳密モード(clang)では `#__VA_OPT__(…)` を受理して、置き換えた群を文字列にする。
+ケース `c_pedantic/a5_gcconly_*.c`、`a5_va_opt_stringify.c`。
+
+**残る差(監査 5 の 162 ファイルのうち)**: 型の互換性・Sema の検査の 45 ファイル(別の作業)。
 
 壊し方(`check_c_mutations.py`): `const-objects-unfolded`、`cfg-tautologies-unpruned`、`dfg-unreachable-defs`、
 `gnu-designators-rejected`、`star-error-old-places`、`kr-undeclared-late`、`kr-param-unplaced`、`pp-gcc-pedwarns`、

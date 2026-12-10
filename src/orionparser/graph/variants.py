@@ -234,8 +234,8 @@ def _misaligned(parent, parent_sigs, parent_parent, run, run_sigs, key, region):
 
     def outside(g, node):
         d = g.nodes[node]
-        if d["kind"] == M.UNRESOLVED or (d["kind"] == M.FUNC and d.get("builtin")):
-            return False
+        if d["kind"] == M.UNRESOLVED or (d["kind"] == M.FUNC and (d.get("builtin") or d.get("implicit"))):
+            return False                # (an implicit Func comes and goes with a declaration of the name)
         return not (d["file"] == key and d["line"] in region)
 
     mine = {run_sigs[n]: n for n in run.nodes if outside(run, n)}
@@ -707,7 +707,7 @@ def _name_links(graph, groups, deviating):
             if gk not in deviating:
                 continue
             numbered = (d.get("_id") or (None, False))[1]
-            if d["kind"] in (M.FUNC, M.VAR, M.TYPE, M.MACRO) and d.get("name") and not numbered:
+            if d["kind"] in (M.FUNC, M.VAR, M.TYPE, M.MACRO) and d.get("name") and not numbered                     and not d.get("implicit"):
                 declared[gk].add(d["name"])           # file-scope names only (locals are numbered nodes)
             for key in ("name", "callee_name"):
                 if d["kind"] in (M.USE, M.CALL, M.UNRESOLVED) and d.get(key):

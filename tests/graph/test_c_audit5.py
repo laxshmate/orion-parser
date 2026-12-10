@@ -287,3 +287,36 @@ def test_implicit_int_reported_when_the_declarator_ends(tmp_path, text, place):
         with pytest.raises(ValueError) as error:
             analyze(tmp_path, text, gnu=gnu)
         assert place in str(error.value), (gnu, str(error.value))
+
+
+# -- the orchestrator's rulings on audit5 ----------------------------------------------------------------------
+def test_implicit_call_refers_to_an_implicit_func(tmp_path):
+    for tolerant in (False, True):
+        path = tmp_path / "i.c"
+        path.write_text("int a(void) { return nowhere(1); }\nint b(void) { return nowhere(2); }\n",
+                        encoding="utf-8", newline="\n")
+        unit = analyze_c_unit(path, root=tmp_path, lenient=not tolerant, tolerant=tolerant)
+        g = build_c_graph(unit, root=tmp_path)
+        func = one(g, M.FUNC, name="nowhere")
+        data = g.nodes[func]
+        assert (data["implicit"], data["is_definition"], data["line"], data["col"]) == (True, False, 1, 22)
+        for call in find(g, M.CALL, callee_name="nowhere"):
+            assert g.nodes[call]["resolved"] == "implicit"
+            assert out(g, call, M.CALL_LAYER) == [(func, {"layer": "call", "certainty": "direct"})]
+        assert not find(g, M.UNRESOLVED)
+
+
+@pytest.mark.parametrize("text, gnu_place", [
+    ("int x = 1 +;\n#define F(a,...) #__VA_OPT__(a)\nint y;\n", ":1:12:"),      # syntax error first (clang's)
+    ("#define F(a,...) #__VA_OPT__(a)\nint x = 1 +;\nint y;\n", ":1:16:"),      # GCC's preprocessing error
+])
+def test_gcc_only_preprocessing_error_in_text_order(tmp_path, text, gnu_place):
+    with pytest.raises(ValueError) as error:
+        analyze(tmp_path, text, gnu=True)
+    assert gnu_place in str(error.value), str(error.value)
+
+
+def test_strict_stringifies_va_opt(tmp_path):
+    g = analyze(tmp_path, '#define F(a,...) #__VA_OPT__(a x)\nconst char *s = F(1, 2);\nconst char *t = F(1,);\n',
+                gnu=False)
+    assert sorted(d["text"] for _, d in g.nodes(data=True) if d["kind"] == M.STR) == ['""', '"1 x"']

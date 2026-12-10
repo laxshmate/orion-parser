@@ -238,10 +238,11 @@ def test_function_pointer_candidate_and_unresolved(tmp_path):
     (target, edge), = out(g, calls["fn(3)"], M.CALL_LAYER)
     assert g.nodes[target]["kind"] == M.UNRESOLVED and edge["certainty"] == "unresolved"
     assert g.nodes[target]["reason"] == M.REASON_NO_ASSIGNMENT == g.nodes[calls["fn(3)"]]["reason"]
+    # an implicit declaration: Clang's implicit FunctionDecl, an implicit Func (spec §6.1, audit5)
     (target, edge), = out(g, calls["undeclared(6)"], M.CALL_LAYER)
-    assert (g.nodes[target]["kind"], g.nodes[target]["what"], g.nodes[target]["reason"]) == (
-        M.UNRESOLVED, "callee", M.REASON_IMPLICIT)
-    assert edge["certainty"] == "unresolved"      # "direct" only for calls that were resolved
+    assert (g.nodes[target]["kind"], g.nodes[target]["implicit"], g.nodes[target]["is_definition"]) == (
+        M.FUNC, True, False)
+    assert edge["certainty"] == "direct"
     assert g.nodes[calls["undeclared(6)"]]["reason"] == M.REASON_IMPLICIT
 
 

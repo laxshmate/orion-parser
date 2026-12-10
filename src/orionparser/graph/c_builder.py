@@ -22,7 +22,7 @@ import re
 import networkx as nx
 
 from . import model as M
-from .c_constant import Evaluator, Int, _string_length
+from .c_constant import Evaluator, Int, _has_side_effects, _string_length
 from .c_flow import FlowFacts, R   # noqa: F401
 from .c_checks import SemanticChecks
 from .c_types import TypeChecks
@@ -144,6 +144,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         self.init_depth = 0
         self.list_items = {}          # Init(list) -> its item nodes in order
         self.implicit_calls = []      # (Call, Use, name, callee ast): resolved at the end of the unit
+        self.implicit_funcs = {}      # name -> the implicit Func of the calls with no declaration in the unit
         self.completed = None         # length of the array of unknown size the last initializer completed
         self.enum_members = defaultdict(list)   # enum Type -> its enumerator Vars
         self.bitfield_vars = set()    # field Vars declared with a bit width
@@ -1640,7 +1641,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         expression (the statement-level cfg cannot show it)."""
         if self.nodes[node].get("value") is None and self.nodes[node]["kind"] != M.NUM:
             value = self.constant(expression)
-            if not isinstance(value, int):
+            if not isinstance(value, int) and not _has_side_effects(expression):
+                # (an operand with a call in it keeps no value: it is still evaluated, `(f(), 1)`)
                 truth = self.known_condition(expression, own=0)
                 value = None if truth is None else int(truth)
             if isinstance(value, int):
@@ -3142,14 +3144,28 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                 self.nodes[call]["declared_later"] = True
                 self.edge(call, target, M.CALL_LAYER, certainty=M.CERTAIN)
             else:
-                target = self.unresolved_named(M.WHAT_CALLEE, name, callee, M.REASON_IMPLICIT)
-                self.edge(call, target, M.CALL_LAYER, certainty=M.UNRESOLVED_CALL)
+                # C89 implicit declaration `int name()`: Clang makes an implicit FunctionDecl at the first call's
+                # name, in the translation unit (spec §6.1); every later implicit call refers to it
+                target = self.implicit_func(name, callee)
+                self.edge(call, target, M.CALL_LAYER, certainty=M.CERTAIN)
             self.edge(use, target, M.REF, access="call")
         for call, target in self.direct_calls:
             self.nodes[call]["resolved"] = M.DIRECT if self.nodes[target]["is_definition"] else M.EXTERNAL
         self.flow_finish()
         self.incomplete_types()
         self.finish_checks()
+
+    def implicit_func(self, name, callee):
+        """The implicit Func of the calls of ``name`` no declaration names (Clang's implicit FunctionDecl `int
+        name()`, at the first call's name: spec §6.1)."""
+        target = self.implicit_funcs.get(name)
+        if target is None:
+            target = self.add(M.FUNC, callee, ("e",), name=name, ret_type="int", storage="", is_definition=False,
+                              variadic=False, inline=False, doc="", complexity=None, type="int ()", implicit=True)
+            self.ctype[target] = ("int", (FUN,))
+            self.implicit_funcs[name] = target
+            self.linkage[name] = target
+        return target
 
     def incomplete_types(self):
         """A struct/union/enum used but never defined in the unit → Unresolved(what=type) (spec §5, §12.4)."""

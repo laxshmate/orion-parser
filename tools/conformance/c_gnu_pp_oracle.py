@@ -185,6 +185,11 @@ def gnu_verdict(path, flags, clang):
         # only GCC rejects: GCC's place
         if clang_text(path, flags) is None:
             return clang(path, flags)
+        # only GCC rejects: the first error in the order of the text (one pass, as a compiler reads): an error clang
+        # reports at an earlier place (a syntax error before the directive GCC rejects) comes first (audit5)
+        theirs = clang(path, flags)
+        if not theirs[0] and theirs[1] is not None and place is not None and tuple(theirs[1]) < tuple(place):
+            return theirs
         return False, place, "GNU cpp: " + message
     if same_preprocessing(path, flags, text):
         return clang(path, flags)
