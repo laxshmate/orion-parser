@@ -136,7 +136,16 @@ class LayoutAttributes:
         """The alignment of ``aligned(argument)`` in bytes, or None when it is not known."""
         if argument is None or not argument.strip():
             return self.default_aligned()
-        return _integer(argument)
+
+        def scalar(match):
+            # `__alignof__(long long)`, `sizeof(double)` of a builtin type (Clang's stddef.h max_align_t)
+            found = self.evaluator.scalar_layout(" ".join(match[2].split()))
+            if found is None:
+                return match[0]
+            return str(found[0] if match[1] == "sizeof" else found[1])
+        text = re.sub(r"\b(sizeof|__alignof__|__alignof|_Alignof|alignof)\s*\(\s*([A-Za-z_ ]+?)\s*\)", scalar,
+                      argument)
+        return _integer(text)
 
     def record_layout_attrs(self, node, spec):
         """The attributes of a struct / union / enum definition: between its keyword and `{`, right after `}`."""

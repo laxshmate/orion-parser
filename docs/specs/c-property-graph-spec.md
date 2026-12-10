@@ -1509,8 +1509,8 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
   上げる、`#pragma pack` は(`aligned` も含めて)上限で切る。ビットフィールドは単位をまたぐとき型の整列まで進めるが、
   `packed` のビットフィールドは進めず(幅 0 は除く)、`#pragma pack` があるときはまたいでも進めない(幅 0 は進める)。
   構造体の `aligned` は構造体の整列を上げる。`aligned` の引数が無いときはターゲットの最大(x86-64・AArch64 は 16、32 ビット
-  ARM は 8)。`packed` の列挙型は値の入る最小の char / short / int。`aligned` の引数は整数の定数(リテラルと演算子)だけ読み、
-  読めないときは大きさを不明(None)にする。GNU の `__alignof__(式)` / `_Alignof(式)`(厳密モードは pedantic のエラー
+  ARM は 8)。`packed` の列挙型は値の入る最小の char / short / int。`aligned` の引数は整数の定数(リテラルと演算子、組込み型の
+  `sizeof` / `__alignof__`: clang の stddef.h の `max_align_t`)だけ読み、読めないときは大きさを不明(None)にする。GNU の `__alignof__(式)` / `_Alignof(式)`(厳密モードは pedantic のエラー
   「'_Alignof' applied to an expression is a GNU extension」、`_Alignof` の位置)は clang の getDeclAlign: 変数はその
   `_Alignas` / `aligned`、メンバは構造体の整列とオフセットの最下位ビットで切った整列。
 - **整数定数式の補足(監査 audit6)**: `_Generic` は選ばれた関連の値(制御式は評価しない。選択は完全な型 `c_types` で、
@@ -1945,7 +1945,9 @@ clang は C23 の `#__VA_OPT__` を受理)。厳密モード(clang)では `#__VA
 - **R2 配置**: `packed` / `aligned` / `#pragma pack`(§12.15「配置を変える属性」)。
 - **R3・R4・R5・R19・R20 定数**: 複数文字の文字定数、`_Bool` へのキャスト、浮動小数点の 0 除算、整数定数式の浮動小数点の規則と
   エラーの位置、列挙子の範囲(§12.15)。
-- **R6 `_Alignof(式)`**: 文法に `unary : _ALIGNOF unary` を足した(生成規則 +1、競合 0)。
+- **R6 `_Alignof(式)`**: 文法に `unary : _ALIGNOF unary` を足した。R23 で代入の左辺を `conditional`、`++` / `--` の被演算子を
+  `cast` にした(clang と同じく、左辺値でないものは意味のエラー)。C17 の表は生成規則 275 → 276、状態 546 → 540、LALR 競合 0
+  (`check_tables.py`)。
 - **R8・R10〜R18・R21・R23**: §12.17.1 の表の(監査 audit6)の行。
 - **可変長配列の畳み込み**(R14・R16・ty48、clang の TryToFixInvalidVariablyModifiedType): 要素数が整数定数式でない配列は VLA
   (`ice_problem` が None でない要素数も含む: `int a[(1, 2)]`、`const int k; int a[k]`)。clang が型を直す宣言 — ファイルスコープの
