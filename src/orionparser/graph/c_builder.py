@@ -22,7 +22,7 @@ import re
 import networkx as nx
 
 from . import model as M
-from .c_constant import Evaluator, _string_length
+from .c_constant import Evaluator, Int, _string_length
 from .c_flow import FlowFacts, R   # noqa: F401
 from .c_checks import SemanticChecks
 from .c_types import TypeChecks
@@ -79,6 +79,8 @@ class _Fn:
         self.noreturn = set()   # cfg nodes whose evaluation always calls a noreturn function (Clang: the block ends)
         self.maybe_noreturn = set()   # cfg nodes that call one under ?: / && / || (one more way: to Exit)
         self.dead_gnu = set()         # id(GNU statement expression) in an arm a constant condition never takes
+        self.known = {}               # if / loop node -> the truth Clang's CFG gives its condition (tryEvaluateBool)
+        self.switch_value = {}        # switch node -> the int its condition folds to (EvaluateAsRValue)
 
 
 class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
@@ -147,6 +149,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         self.bitfield_vars = set()    # field Vars declared with a bit width
         self.layout_items = defaultdict(list)   # struct / union Type -> its field Vars in order (unnamed bit-fields too)
         self.field_aligns = {}        # field Var -> its _Alignas value
+        self.const_fold = {}          # const object Var -> the value Clang's evaluator folds it to (c_constant.fold)
         # integer constant expressions with the target's type layout (sizeof, _Alignof, offsetof)
         tool = getattr(self.recorded, "tool", None) if self.recorded is not None else None
         profile = getattr(tool, "profile", None)
@@ -818,7 +821,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                 flexible.append((name, field_ft, field_at))
                 if width is not None:
                     self.check_ice(width, "bit-field")
-                bit_width = self.constant(width) if width is not None else None   # None when not solved
+                bit_width = self.folded(width) if width is not None else None   # None when not solved
                 if width is not None:
                     self.check_bitfield_width(width, bit_width, name, self.name_offset(field["declarator"]))
                 idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.{name}")
@@ -869,13 +872,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         declaration)."""
         width = field["width"]
         self.check_ice(width, "bit-field")
-        self.check_bitfield_width(width, self.constant(width), None, self.start_of(member))
+        self.check_bitfield_width(width, self.folded(width), None, self.start_of(member))
         loc = self.loc(member)
         ct = (info["base"][0], info["base"][1])
         idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.:{index}")
         var = self.add(M.VAR, None, idspec, loc=self.where(loc), name="", type=info["words"], role="field",
                        storage="", qualifiers=info["quals"], pointer_depth=0, array_dims=[],
-                       bit_width=self.constant(width), scope=label, unnamed=True)
+                       bit_width=self.folded(width), scope=label, unnamed=True)
         self.ctype[var] = ct
         self.ast(node, var, "member", index)
         self.edge(node, var, M.TYPE_LAYER, relation=M.MEMBER)
@@ -916,7 +919,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
             idspec = self.num() if self.fn is not None else ("s", (self.placed(item))[0], name)
             if item["value"] is not None:
                 self.check_ice(item["value"], "enumerator")
-                found = self.constant(item["value"])
+                found = self.folded(item["value"])
                 value = found if isinstance(found, int) else None
             var = self.add(M.VAR, item, idspec, name=name, type=self.type_label(node), role="enumerator",
                            storage="", qualifiers=[], pointer_depth=0, array_dims=[], bit_width=None,
@@ -939,6 +942,66 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
     def constant(self, node):
         """Integer value of an integer constant expression (C17 6.6, graph/c_constant.py), else None."""
         return self.evaluator.value(node)
+
+    def folded(self, node):
+        """The value Clang gives an integer constant expression it may fold (a case value, an enumerator, a bit-field
+        width, a static assertion: VerifyIntegerConstantExpression with GNU folding, `const int k = 2; case k:`): the
+        folded int without side effects, else None."""
+        return self.evaluator.fold_int(node)
+
+    def wrapped(self, e, own=0):
+        """``e`` is written inside parentheses of its own (Clang's ParenExpr), ``own`` pairs around it not counted
+        (the parentheses of `if (…)`)."""
+        start, end = self.start_of(e), self.end_of(e)
+        if start is None or end is None:
+            return False
+        source = self.source
+        levels = 0
+        while True:
+            before = start - 1
+            while before >= 0 and source[before].isspace():
+                before -= 1
+            after = end
+            while after < len(source) and source[after].isspace():
+                after += 1
+            if before >= 0 and source[before] == "(" and after < len(source) and source[after] == ")":
+                start, end = before, after + 1
+                levels += 1
+                if levels > own:
+                    return True
+            else:
+                return False
+
+    def known_condition(self, expression, own=1):
+        """The truth value Clang's CFG builder gives a condition (CFGBuilder::tryEvaluateBool), or None."""
+        top = expression
+        return self.evaluator.try_bool(expression, lambda e: self.wrapped(e, own if e is top else 0))
+
+    def object_qualifiers(self, info, chain, depth=0):
+        """The qualifiers of the object a declarator declares (of its elements for an array)."""
+        for d in chain:
+            if d["type"] == "PointerDeclarator":
+                return set(d.get("qualifiers") or ())
+            if d["type"] != "ArrayDeclarator":
+                return set()
+        quals = set(info["quals"])
+        base = info["base"][0]
+        if isinstance(base, int) and base in self.typedef_decl and depth < 32:
+            quals |= self.object_qualifiers(*self.typedef_decl[base], depth=depth + 1)
+        return quals
+
+    def note_const_object(self, node, info, chain, init, ct):
+        """A const, non-volatile object with an initializer: the value Clang's evaluator folds it to (read by
+        c_constant when it folds a condition or a case value; its initializer is evaluated where it is written)."""
+        if init is None:
+            return
+        quals = self.object_qualifiers(info, chain)
+        if "const" not in quals or "volatile" in quals:
+            return
+        dims = list(self.var_dims.get(node) or []) + list(self.extra_dims.get(node, ()))
+        value = self.evaluator.initial_value(init, ct, dims)
+        if value is not None:
+            self.const_fold[node] = value
 
     def dims(self, chain):
         return [self.raw(d["size"]) if d.get("size") is not None else "" for d in chain
@@ -1394,6 +1457,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
             self.var_dims[node] = _composite_dims(self.var_dims.get(node), self.array_dims(chain))
             self.extra_dims[node] = self.full_dims(chain, info)[len(chain):]
             self.nodes[node]["array_lengths"] = self.var_dims[node]
+            self.note_const_object(node, info, chain, init, ct)
             if init is not None or info["align"] or \
                     any(d["type"] == "ArrayDeclarator" and d.get("size") is not None for d in chain):
                 saved = self.owner
@@ -1432,6 +1496,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         if "?" in self.var_dims[node] and not set(info["storage"]) & {"static", "extern"}:
             self.fn.protected.append(("variable length array", node))
         self.nodes[node]["array_lengths"] = self.var_dims[node]
+        self.note_const_object(node, info, chain, init, ct)
         self.push_ctx()
         self.var_children(node, chain, init, ct, info["align"])
         self.pop_ctx(node)
@@ -1570,10 +1635,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
             self.fn.maybe_noreturn.add(node)
 
     def note_condition_value(self, node, expression):
-        """An operand of ?: / && / || that is an integer constant expression keeps its value (``value``): clang's
-        CFG prunes the branch it never takes inside the expression (the statement-level cfg cannot show it)."""
+        """An operand of ?: / && / || whose truth Clang's CFG builder knows (tryEvaluateBool) keeps a value
+        (``value``: the integer constant, else 1 / 0): clang's CFG prunes the branch it never takes inside the
+        expression (the statement-level cfg cannot show it)."""
         if self.nodes[node].get("value") is None and self.nodes[node]["kind"] != M.NUM:
             value = self.constant(expression)
+            if not isinstance(value, int):
+                truth = self.known_condition(expression, own=0)
+                value = None if truth is None else int(truth)
             if isinstance(value, int):
                 self.nodes[node]["value"] = value
 
@@ -1748,8 +1817,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         else:
             parts = [self.expr(e["test"])]
             self.conditional_depth += 1
-            known = self.constant(e["test"])
-            for arm, dead in ((e["consequent"], known == 0), (e["alternate"], isinstance(known, int) and known != 0)):
+            known = self.known_condition(e["test"], own=0)        # (CFGBuilder::VisitConditionalOperator)
+            for arm, dead in ((e["consequent"], known is False), (e["alternate"], known is True)):
                 self.dead_depth += dead
                 parts.append(self.expr(arm))
                 self.dead_depth -= dead
@@ -2551,7 +2620,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         if self.owner is None:
             self.owner = (self.placed(s)[0], "_Static_assert")
         node = self.ope(s, "StaticAssert", "_Static_assert")
-        self.nodes[node]["value"] = self.constant(s["test"])
+        self.nodes[node]["value"] = self.folded(s["test"])
         self.ast(node, self.expr(s["test"]), "cond", 0)
         self.check_static_assert(s, self.nodes[node]["value"])
         if s["message"] is not None:            # (`_Static_assert(cond)`: C23, a GNU-mode extension)
@@ -2596,6 +2665,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         if kind == "IfStatement":
             node = self.add(M.SEL, s, self.num(), type="if")
             fn.complexity += 1
+            fn.known[node] = self.known_condition(s["test"])
             self.cond(node, s["test"])
             self.check_condition_types(s, s["test"])
             self.sub(node, s["consequent"], "then", 1)
@@ -2603,6 +2673,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                 self.sub(node, s["alternate"], "else", 2)
         elif kind == "SwitchStatement":
             node = self.add(M.SEL, s, self.num(), type="switch")
+            found, _ = self.evaluator.fold(s["test"])
+            if isinstance(found, Int):
+                fn.switch_value[node] = found.value
             self.cond(node, s["test"])
             self.check_condition_types(s, s["test"], switch=True)
             self.switch_cases.append([])
@@ -2621,12 +2694,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                 fn.complexity += 1
                 self.check_ice(s["test"], "case")
                 self.cond(node, s["test"], "value", 0)
-                self.nodes[node]["value"] = self.constant(s["test"])
+                self.nodes[node]["value"] = self.folded(s["test"])
             if s.get("last") is not None:     # GNU `case a ... b:` is one case (one CaseStmt in Clang)
                 self.check_ice(s["last"], "case")
                 self.cond(node, s["last"], "value", 0)
                 self.nodes[node]["range"] = True
-                self.nodes[node]["last_value"] = self.constant(s["last"])
+                self.nodes[node]["last_value"] = self.folded(s["last"])
             if s["test"] is not None and self.switch_cases:
                 self.switch_cases[-1].append((self.folded_case_value(s["test"], self.nodes[node]["value"]),
                                               self.nodes[node].get("last_value")
@@ -2636,6 +2709,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         elif kind == "WhileStatement":
             node = self.add(M.LOOP, s, self.num(), type="while")
             fn.complexity += 1
+            fn.known[node] = self.known_condition(s["test"])
             self.cond(node, s["test"])
             self.check_condition_types(s, s["test"])
             self.sub(node, s["body"], "body", 1)
@@ -2643,6 +2717,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
             node = self.add(M.LOOP, s, self.num(), type="do")
             fn.complexity += 1
             self.sub(node, s["body"], "body", 0)
+            fn.known[node] = self.known_condition(s["test"])
             self.cond(node, s["test"], "cond", 1)
             self.check_condition_types(s, s["test"])
         elif kind == "ForStatement":
@@ -2664,6 +2739,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                     fn.stmt_map[id(init)] = root
                     self.ast(node, root, "init", 0)
             if s["test"] is not None:
+                fn.known[node] = self.known_condition(s["test"], own=0)
                 self.cond(node, s["test"], "cond", 1)
                 self.check_condition_types(s, s["test"])
             if s["update"] is not None:
@@ -3221,26 +3297,6 @@ class _Flow:
             self.link([(node, M.NORETURN)], self.fn.exit)
         return preds
 
-    def known(self, expression):
-        """The truth value Clang's CFG builder gives a condition (CFGBuilder::tryEvaluateBool): an integer
-        constant expression, `0 && x` / `1 || x` / `x && 0` / `x || 1`; None when not known."""
-        if expression is None:
-            return None
-        if expression.get("type") == "BinaryExpression" and expression.get("operator") in ("&&", "||"):
-            orr = expression["operator"] == "||"
-            left = self.known(expression["left"])
-            if left is not None:
-                if left == orr:
-                    return left
-                right = self.known(expression["right"])
-                return None if right is None else (left or right) if orr else (left and right)
-            right = self.known(expression["right"])
-            if right is not None and right == orr:
-                return right
-            return None
-        value = self.b.constant(expression)
-        return bool(value) if isinstance(value, int) else None
-
     def items(self, items, preds):
         for item in items:
             preds = self.stmt(item, preds)
@@ -3281,7 +3337,7 @@ class _Flow:
         # flow there (both branches unreachable).
         if kind == "IfStatement":
             self.place(node, preds)
-            value = None if node in self.fn.noreturn else self.known(s["test"])
+            value = None if node in self.fn.noreturn else self.fn.known.get(node)
             dead = node in self.fn.noreturn
             then_in = [] if dead or value is False else [(node, M.TRUE)]
             else_in = [] if dead or value is True else [(node, M.FALSE)]
@@ -3293,7 +3349,7 @@ class _Flow:
             self.place(node, preds)
             dead = node in self.fn.noreturn
             self.after(node, [])
-            value = None if dead else self.b.constant(s["test"])
+            value = None if dead else self.fn.switch_value.get(node)
             # (Clang: a constant condition reaches only its case, or the default when no case has the value)
             self.switches.append([node, False, value if isinstance(value, int) else None, dead,
                                   self.switch_matched(s["body"], value) if isinstance(value, int) else None])
@@ -3325,7 +3381,7 @@ class _Flow:
         if kind == "WhileStatement":
             entry = self.place(node, preds)
             dead = node in self.fn.noreturn
-            value = None if dead else self.known(s["test"])
+            value = None if dead else self.fn.known.get(node)
             self.after(node, [])
             self.breaks.append([])
             self.continues.append(entry)
@@ -3346,7 +3402,7 @@ class _Flow:
             for source in self.captures.pop(again):
                 self.link([(source, M.CONTINUE)], condition_entry)
             dead = node in self.fn.noreturn
-            value = None if dead else self.known(s["test"])
+            value = None if dead else self.fn.known.get(node)
             self.after(node, [])
             entries = self.captures.pop(mark)
             for entry in entries:
@@ -3365,7 +3421,7 @@ class _Flow:
                     preds = [(item, M.FLOW)]
             entry = self.place(node, preds)
             dead = node in self.fn.noreturn
-            value = None if dead or s["test"] is None else self.known(s["test"])
+            value = None if dead or s["test"] is None else self.fn.known.get(node)
             self.after(node, [])
             update = stmt_map.get(id(s["update"])) if s["update"] is not None else None
             self.breaks.append([])
@@ -3467,7 +3523,22 @@ class _Flow:
         kill = {}
         masks = defaultdict(int)
         uses_at = {}
+        # only the statements reachable from Entry take part (Clang's CFG drops the unreachable blocks: a
+        # definition after `return`, after a noreturn call or in a pruned branch reaches no use)
+        succ = defaultdict(list)
+        for node, sources in self.preds.items():
+            for source in sources:
+                succ[source].append(node)
+        reachable = {fn.entry}
+        stack = [fn.entry]
+        while stack:
+            for nxt in succ.get(stack.pop(), ()):
+                if nxt not in reachable:
+                    reachable.add(nxt)
+                    stack.append(nxt)
         for node in self.order:
+            if node not in reachable:
+                continue
             sites = []
             if node == fn.entry:
                 sites = [(param, param, True) for param in fn.params]

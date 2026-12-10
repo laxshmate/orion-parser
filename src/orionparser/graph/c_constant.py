@@ -7,10 +7,19 @@ alignments of the scalar types, from the target profile; structures laid out by 
 included).  Like Clang (GNU folding), a cast of a floating constant and arithmetic on it are folded.
 
 Anything else — a variable, a call, a pointer value, an unknown type — is "not a constant" (None).
+
+Folding (``Evaluator.fold`` / ``fold_value`` / ``fold_truth``, spec §12.5): what Clang's evaluator computes outside an
+integer constant expression (``Expr::EvaluateAsRValue`` / ``EvaluateAsBooleanCondition`` / ``EvaluateKnownConstInt`` of
+a GNU-folded case value): it also reads const-qualified, non-volatile objects with a constant initializer (scalars,
+and the elements / members of const arrays and structures), gives addresses (``Ptr``) of string literals, functions and
+objects of static storage, and the right operand of a comma whatever the left one is.  ``Evaluator.try_bool`` is the
+truth value Clang's CFG builder gives a condition (``CFGBuilder::tryEvaluateBool``).
 """
 from __future__ import annotations
 
 import re
+
+from . import model as M
 
 PTR, ARR, FUN = "ptr", "array", "func"
 _STRUCTS = ("struct", "union")
@@ -31,6 +40,100 @@ class Int:
     def __init__(self, value, bits=32, signed=True):
         self.bits, self.signed = bits, signed
         self.value = _wrap(value, bits, signed)
+
+
+class Ptr:
+    """A pointer (an lvalue of Clang's evaluator): ``base`` is ("str", code units) for a string literal, ("func",
+    node), ("var", node, static storage?) for an object, or None for an integer made a pointer (``(void *)0`` is the
+    null pointer); ``offset`` counts elements (a tuple for the address of a member)."""
+    __slots__ = ("base", "offset")
+
+    def __init__(self, base, offset=0):
+        self.base, self.offset = base, offset
+
+    def truth(self):
+        return self.base is not None or self.offset != 0
+
+    def is_global(self):
+        """Clang's IsGlobalLValue: a pointer that may be the value of a constant expression."""
+        return self.base is None or self.base[0] != "var" or self.base[2]
+
+
+def _truth(value):
+    """The truth of a folded value (HandleConversionToBool), or None."""
+    if isinstance(value, Int):
+        return value.value != 0
+    if isinstance(value, float):
+        return value != 0
+    if isinstance(value, Ptr):
+        return value.truth()
+    return None
+
+
+def _has_side_effects(e):
+    """Expr::HasSideEffects, roughly: a call, an assignment, `++` / `--` or a statement expression in ``e``."""
+    stack = [e]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            stack.extend(x)
+            continue
+        if not isinstance(x, dict):
+            continue
+        kind = x.get("type")
+        if kind in ("CallExpression", "AssignmentExpression", "GNUStatementExpression") or (
+                kind == "UnaryExpression" and x.get("operator") in ("++", "--")):
+            return True
+        if kind in ("TypeName",) or (kind == "UnaryExpression" and x.get("operator") in ("sizeof", "_Alignof",
+                                                                                         "__alignof__")):
+            continue
+        stack.extend(v for v in x.values() if isinstance(v, (dict, list)))
+    return False
+
+
+def _static_storage(data):
+    """A Var of static storage duration (its address is a constant)."""
+    return data.get("role") == "global" or (data.get("role") == "local" and data.get("storage") in ("static", "extern"))
+
+
+def _offset(pointer, index):
+    """``pointer + index`` (elements), or None."""
+    if isinstance(pointer, Ptr) and isinstance(index, Int) and isinstance(pointer.offset, int):
+        return Ptr(pointer.base, pointer.offset + index.value)
+    return None
+
+
+def _pointer_binary(op, left, right):
+    """A binary operator on folded pointers (ExprConstant's pointer arithmetic and comparisons), or None."""
+    if op in ("+", "-") and isinstance(left, Ptr) and isinstance(right, Int):
+        return _offset(left, Int(-right.value if op == "-" else right.value, 128))
+    if op == "+" and isinstance(left, Int) and isinstance(right, Ptr):
+        return _offset(right, left)
+    left = Ptr(None, left.value) if isinstance(left, Int) else left
+    right = Ptr(None, right.value) if isinstance(right, Int) else right
+    if not isinstance(left, Ptr) or not isinstance(right, Ptr):
+        return None
+    same = left.base == right.base
+    ints = isinstance(left.offset, int) and isinstance(right.offset, int)
+    if op == "-":
+        return Int(left.offset - right.offset, 64, True) if same and ints and left.base is not None else None
+    if op in ("==", "!="):
+        if same:
+            if not ints and type(left.offset) is not type(right.offset):
+                return None
+            equal = left.offset == right.offset
+        else:
+            # different objects: unequal; not a constant against an integer made a pointer, or between two literals
+            if (left.base is None and left.offset != 0) or (right.base is None and right.offset != 0):
+                return None
+            if left.base is not None and right.base is not None and "str" in (left.base[0], right.base[0]):
+                return None
+            equal = False
+        return Int(int(equal == (op == "==")))
+    if op in ("<", ">", "<=", ">=") and same and ints:
+        lv, rv = left.offset, right.offset
+        return Int(int({"<": lv < rv, ">": lv > rv, "<=": lv <= rv, ">=": lv >= rv}[op]))
+    return None
 
 
 def _wrap(value, bits, signed):
@@ -63,6 +166,8 @@ class Evaluator:
         self.char_signed = char_signed       # plain char of the target (profile "types": char_signed)
         self.layout = {k: tuple(v) for k, v in (layout or DEFAULT_LAYOUT).items()}
         self._structs = {}
+        self.folding = False                 # Clang's folding evaluator (fold()), not the ICE rules
+        self.side_effect = False             # (folding) an operand was evaluated only for its side effects
 
     # -- types ---------------------------------------------------------------------------------------------------
     def int_type(self, name):
@@ -408,6 +513,547 @@ class Evaluator:
         found = self.evaluate(e)
         return found.value if isinstance(found, Int) else None
 
+    # -- folding: Clang's evaluator outside an integer constant expression ----------------------------------------
+    def fold(self, e):
+        """(value, side effects?): the value Clang's evaluator folds ``e`` to (Int, float, Ptr, or a const
+        aggregate's list / dict; None when it cannot), and whether an operand was evaluated only for its side
+        effects (a comma's left operand it cannot fold: Expr::EvalStatus::HasSideEffects)."""
+        if e is None:
+            return None, False
+        saved = self.folding, self.side_effect
+        self.folding, self.side_effect = True, False
+        try:
+            return self.evaluate(e), self.side_effect
+        finally:
+            self.folding, self.side_effect = saved
+
+    def fold_value(self, e):
+        """Expr::EvaluateKnownConstInt of an expression Clang accepts as a folded constant (a case value, an
+        enumerator, a bit-field width, a static assertion: GNU folding): an int, or None."""
+        found, _ = self.fold(e)
+        return found.value if isinstance(found, Int) else None
+
+    def fold_int(self, e):
+        """Expr::EvaluateAsInt: an int folded without side effects, or None."""
+        found, effects = self.fold(e)
+        return found.value if isinstance(found, Int) and not effects else None
+
+    def fold_truth(self, e):
+        """Expr::EvaluateAsBooleanCondition: True / False, or None.  (The address of an automatic object is not a
+        constant: CheckConstantExpression.)"""
+        found, _ = self.fold(e)
+        if isinstance(found, Ptr) and not found.is_global():
+            return None
+        return _truth(found)
+
+    def fold_object_value(self, node):
+        """An identifier's folded value: a function's address, an array's address, the value of a const object."""
+        b = self.b
+        data = b.nodes[node]
+        if data["kind"] == M.FUNC:
+            return Ptr(("func", node))
+        if data["kind"] != M.VAR or data.get("role") not in ("global", "local", "param"):
+            return None
+        typed = self.resolve((b.ctype.get(node), list(b.var_dims.get(node) or [])))
+        if typed is not None and typed[0] is not None and typed[0][1][:1] == (ARR,):
+            return Ptr(("var", node, _static_storage(data)))
+        return b.const_fold.get(node)
+
+    def address(self, e, depth=0):
+        """The folded address of the lvalue ``e`` (operand of `&`), or None."""
+        if depth > 200:
+            return None
+        b = self.b
+        kind = e["type"]
+        if kind == "Identifier":
+            found = b.lookup(e["name"])
+            if found is None:
+                return None
+            data = b.nodes[found]
+            if data["kind"] == M.FUNC:
+                return Ptr(("func", found))
+            if data["kind"] == M.VAR and data.get("role") in ("global", "local", "param"):
+                return Ptr(("var", found, _static_storage(data)))
+            return None
+        if kind == "StringLiteral":
+            return Ptr(("str", self.string_units(e["parts"])))
+        if kind == "SubscriptExpression":
+            base, index = self.evaluate(e["base"], depth + 1), self.evaluate(e["index"], depth + 1)
+            if isinstance(index, Ptr):
+                base, index = index, base
+            return _offset(base, index)
+        if kind == "MemberExpression":
+            base = self.address(e["base"], depth + 1) if e["operator"] == "." else self.evaluate(e["base"], depth + 1)
+            return Ptr(base.base, (base.offset, e["member"])) if isinstance(base, Ptr) else None
+        if kind == "UnaryExpression" and e["operator"] == "*":
+            found = self.evaluate(e["operand"], depth + 1)
+            return found if isinstance(found, Ptr) else None
+        if kind == "UnaryExpression" and e["operator"] == "__extension__":
+            return self.address(e["operand"], depth + 1)
+        return None
+
+    def read(self, pointer):
+        """The value at a folded pointer: an element of a string literal or of a const object, or None."""
+        if not isinstance(pointer, Ptr) or pointer.base is None or not isinstance(pointer.offset, int):
+            return None
+        at = pointer.offset
+        if pointer.base[0] == "str":
+            units = pointer.base[1]
+            return units[at] if 0 <= at < len(units) else None
+        if pointer.base[0] == "var":
+            value = self.b.const_fold.get(pointer.base[1])
+            if isinstance(value, list):
+                return value[at] if 0 <= at < len(value) else None
+            return value if at == 0 else None
+        return None
+
+    def convert(self, value, ct):
+        """A folded value converted to the type ``ct`` (a cast, an initializer to its object's type), or None."""
+        resolved = self.resolve((ct, [])) if ct is not None else None
+        if resolved is None or resolved[0] is None or value is None:
+            return None
+        ct = resolved[0]
+        if ct[1][:1] == (PTR,):
+            if isinstance(value, Int):
+                return Ptr(None, value.value)
+            return value if isinstance(value, Ptr) else None
+        if ct[1]:
+            return None
+        base = ct[0]
+        if isinstance(base, int):
+            if self.b.nodes[base].get("category") != "enum":
+                return None
+            bits, signed = 32, True
+        elif isinstance(base, str):
+            words = base.split()
+            if "_Bool" in words:
+                truth = _truth(value)
+                return None if truth is None else Int(int(truth), 8, False)
+            found = self.int_type(base)
+            if found is None:
+                if any(w in words for w in ("float", "double")) and "_Complex" not in words:
+                    if isinstance(value, Int):
+                        return float(value.value)
+                    return value if isinstance(value, float) else None
+                return None
+            bits, signed = found
+        else:
+            return None
+        if isinstance(value, Ptr):
+            # (a pointer cast to an integer, CK_PointerToIntegral: Clang keeps an object's address only in an
+            # integer as wide as a pointer; an integer made a pointer gives its value back)
+            if value.base is None and isinstance(value.offset, int):
+                value = Int(value.offset, 64, False)
+            else:
+                return value if bits == self.layout["pointer"][0] * 8 else None
+        if isinstance(value, float):
+            value = Int(int(value), 128, True)
+        return Int(value.value, bits, signed) if isinstance(value, Int) else None
+
+    def zero_value(self, ct, dims, depth=0):
+        """The value of an object of type ``ct`` that its initializer does not mention (C17 6.7.9p21)."""
+        resolved = self.resolve((ct, list(dims or []))) if ct is not None and depth < 32 else None
+        if resolved is None or resolved[0] is None:
+            return None
+        ct, dims = resolved
+        if ct[1][:1] == (ARR,):
+            if not dims or not isinstance(dims[0], int):
+                return None
+            element = self.zero_value((ct[0], ct[1][1:]), dims[1:], depth + 1)
+            return None if element is None else [element] * dims[0]
+        struct = self.b.struct_of(ct)
+        if struct is not None:
+            fields = self.b.fields.get(struct, ())
+            if self.b.nodes[struct].get("category") != "struct" or any(name is None for name, _ in fields):
+                return None
+            out = {}
+            for name, field in fields:
+                out[name] = self.zero_value(self.b.ctype.get(field), self.b.var_dims.get(field, []), depth + 1)
+                if out[name] is None:
+                    return None
+            return out
+        return self.convert(Int(0), ct)
+
+    def initial_value(self, init, ct, dims, depth=0):
+        """The value Clang's evaluator gives an object of type ``ct`` (array lengths ``dims``) from its initializer
+        (VarDecl::evaluateValue): Int / float / Ptr, a list (array) or a dict (structure) of them; None when any part
+        is not a constant (or is written with a designator, a brace elision, for a union: not followed)."""
+        resolved = self.resolve((ct, list(dims or []))) if ct is not None and depth < 32 else None
+        if resolved is None or resolved[0] is None or init is None:
+            return None
+        ct, dims = resolved
+        kind = init["type"]
+        if ct[1][:1] == (ARR,):
+            element = ((ct[0], ct[1][1:]), dims[1:])
+            if kind == "StringLiteral":
+                items = [self.convert(unit, element[0]) for unit in self.string_units(init["parts"])]
+            elif kind == "InitializerList":
+                placed, at = {}, 0
+                for x in init["elements"]:
+                    if x.get("type") == "DesignatedInitializer":      # `[i] = v` (one level)
+                        designators = x["designators"]
+                        if len(designators) != 1 or designators[0].get("type") != "IndexDesignator" \
+                                or designators[0].get("last") is not None:
+                            return None
+                        at = self.value(designators[0]["index"])
+                        if at is None or at < 0:
+                            return None
+                        x = x["value"]
+                    placed[at] = self.initial_value(x, element[0], element[1], depth + 1)
+                    at += 1
+                items = [placed.get(i, False) for i in range(max(placed, default=-1) + 1)]
+            else:
+                return None
+            if any(item is None for item in items):
+                return None
+            length = dims[0] if dims and isinstance(dims[0], int) else len(items)
+            items = items[:length]
+            if len(items) < length or any(item is False for item in items):
+                zero = self.zero_value(element[0], element[1], depth + 1)
+                if zero is None:
+                    return None
+                items = [zero if item is False else item for item in items] + [zero] * (length - len(items))
+            return items
+        struct = self.b.struct_of(ct)
+        if struct is not None:
+            if kind != "InitializerList":
+                found, effects = self.fold(init)        # (`const struct P q = p;`)
+                return found if isinstance(found, dict) and not effects else None
+            fields = list(self.b.fields.get(struct, ()))
+            if self.b.nodes[struct].get("category") != "struct" or any(name is None for name, _ in fields):
+                return None
+            names = [name for name, _ in fields]
+            placed, at = {}, 0
+            for x in init["elements"]:
+                if x.get("type") == "DesignatedInitializer":          # `.f = v` (one level)
+                    designators = x["designators"]
+                    if len(designators) != 1 or designators[0].get("type") != "FieldDesignator" \
+                            or designators[0]["name"] not in names:
+                        return None
+                    at = names.index(designators[0]["name"])
+                    x = x["value"]
+                if at >= len(fields):
+                    return None
+                fct, fdims = self.b.ctype.get(fields[at][1]), self.b.var_dims.get(fields[at][1], [])
+                placed[at] = self.initial_value(x, fct, fdims, depth + 1)
+                at += 1
+            out = {}
+            for i, (name, field) in enumerate(fields):
+                out[name] = placed[i] if i in placed else self.zero_value(
+                    self.b.ctype.get(field), self.b.var_dims.get(field, []), depth + 1)
+                if out[name] is None:
+                    return None
+            return out
+        if ct[1] and ct[1][0] != PTR:
+            return None
+        if kind == "InitializerList":                       # a scalar in braces: `const int k = {0};`
+            if len(init["elements"]) != 1 or init["elements"][0].get("type") in ("InitializerList",
+                                                                                   "DesignatedInitializer"):
+                return None
+            init = init["elements"][0]
+        found, effects = self.fold(init)
+        if effects or (isinstance(found, Ptr) and not found.is_global()):
+            return None                 # (EM_ConstantFold stops at a side effect; `&local` is not constant)
+        return self.convert(found, ct)
+
+    def string_units(self, parts):
+        """The elements of the array a (concatenated) string literal makes, its terminating 0 included, as Ints of
+        its element type."""
+        prefix = next((p[:p.index('"')] for p in parts if p[:p.index('"')]), "")
+        bits, signed = {"u": (16, False), "U": (32, False), "L": (32, True)}.get(prefix, (8, self.char_signed))
+        units = []
+        for part in parts:
+            body = part[part.index('"') + 1:-1]
+            i = 0
+            while i < len(body):
+                ch = body[i]
+                if ch == "\\" and i + 1 < len(body):
+                    c = body[i + 1]
+                    if c in "01234567":
+                        j = i + 1
+                        while j < len(body) and j < i + 4 and body[j] in "01234567":
+                            j += 1
+                        units.append(int(body[i + 1:j], 8))
+                        i = j
+                        continue
+                    if c == "x":
+                        j = i + 2
+                        while j < len(body) and body[j] in "0123456789abcdefABCDEF":
+                            j += 1
+                        units.append(int(body[i + 2:j] or "0", 16))
+                        i = j
+                        continue
+                    if c in "uU":
+                        width = 4 if c == "u" else 8
+                        code = int(body[i + 2:i + 2 + width] or "0", 16)
+                        i += 2 + width
+                    else:
+                        code = {"n": 10, "t": 9, "r": 13, "a": 7, "b": 8, "f": 12, "v": 11, "e": 27}.get(c, ord(c))
+                        units.append(code)
+                        i += 2
+                        continue
+                else:
+                    code = ord(ch)
+                    i += 1
+                if bits == 8:
+                    units.extend(chr(code).encode("utf-8", "surrogatepass"))
+                elif bits == 16:
+                    units.extend(int.from_bytes(chr(code).encode("utf-16-le", "surrogatepass")[k:k + 2], "little")
+                                 for k in range(0, len(chr(code).encode("utf-16-le", "surrogatepass")), 2))
+                else:
+                    units.append(code)
+        units.append(0)
+        return tuple(Int(unit, bits, signed) for unit in units)
+
+    # -- CFGBuilder::tryEvaluateBool ---------------------------------------------------------------------------
+    def try_bool(self, e, wrapped):
+        """The truth value Clang's CFG builder gives a condition (CFGBuilder::tryEvaluateBool, clang 18 CFG.cpp), or
+        None.  ``wrapped(e)``: ``e`` is written in parentheses of its own (a ParenExpr: not a BinaryOperator)."""
+        if e is None:
+            return None
+        if e["type"] == "BinaryExpression" and not wrapped(e) and e["operator"] in ("*", "&"):
+            # `x * 0`, `x & 0`: either operand folds to 0 (EvaluateAsInt) -> false
+            for side in (e["left"], e["right"]):
+                if self.fold_int(side) == 0:
+                    return False
+        return self._bool_no_cache(e, wrapped)
+
+    def _bool_no_cache(self, e, wrapped):
+        if e["type"] == "BinaryExpression" and not wrapped(e):
+            op = e["operator"]
+            if op in ("&&", "||"):
+                orr = op == "||"
+                left = self.try_bool(e["left"], wrapped)
+                if left is not None:
+                    if left == orr:
+                        return left
+                    right = self.try_bool(e["right"], wrapped)
+                    if right is not None:
+                        return (left or right) if orr else (left and right)
+                else:
+                    right = self.try_bool(e["right"], wrapped)
+                    if right is not None:
+                        if right == orr:
+                            return right
+                    else:
+                        found = self._incorrect_logic(e)
+                        if found is not None:
+                            return found
+                return None
+            found = None
+            if op in ("==", "!="):
+                found = self._incorrect_equality(e)
+            elif op in ("<", ">", "<=", ">="):
+                found = self._incorrect_relational(e)
+            elif op == "|":
+                found = self._incorrect_bitwise_or(e)
+            if found is not None:
+                return found
+        return self.fold_truth(e)
+
+    def _literal(self, e):
+        """An IntegerLiteral: (value, bits, signed), or None."""
+        if e is not None and e.get("type") == "NumericLiteral":
+            found = self.number(e["raw"])
+            if isinstance(found, Int):
+                return found.value, found.bits, found.signed
+        return None
+
+    def _literal_subexpression(self, e):
+        """getIntegerLiteralSubexpressionValue: a literal, or +, -, ~, ! of one (APInt of the literal's width)."""
+        if e.get("type") == "UnaryExpression" and e.get("operator") in ("+", "-", "~", "!"):
+            found = self._literal(e["operand"])
+            if found is None:
+                return None
+            value, bits, _ = found
+            op = e["operator"]
+            if op == "!":
+                return int(not value), self.layout["int"][0] * 8
+            mask = (1 << bits) - 1
+            return {"+": value, "-": -value, "~": ~value}[op] & mask, bits
+        found = self._literal(e)
+        return None if found is None else (found[0], found[1])
+
+    def known_boolean(self, e, depth=0):
+        """Expr::isKnownToHaveBooleanValue (Semantic): its value is 0 or 1."""
+        if e is None or depth > 64:
+            return False
+        typed = self.type_of(e)
+        resolved = self.resolve(typed) if typed is not None else None
+        if resolved is not None and resolved[0] is not None and not resolved[0][1] \
+                and isinstance(resolved[0][0], str) and "_Bool" in resolved[0][0].split():
+            return True
+        kind = e["type"]
+        if kind == "UnaryExpression":
+            if e["operator"] == "!":
+                return True
+            return e["operator"] == "+" and self.known_boolean(e["operand"], depth + 1)
+        if kind == "BinaryExpression":
+            op = e["operator"]
+            if op in ("<", ">", "<=", ">=", "==", "!=", "&&", "||"):
+                return True
+            if op in ("&", "^", "|"):
+                return self.known_boolean(e["left"], depth + 1) and self.known_boolean(e["right"], depth + 1)
+            return False
+        if kind in ("CommaExpression", "AssignmentExpression"):
+            return e.get("operator", "=") == "=" and self.known_boolean(e["right"], depth + 1)
+        if kind == "ConditionalExpression" and e["consequent"] is not None:
+            return self.known_boolean(e["consequent"], depth + 1) and self.known_boolean(e["alternate"], depth + 1)
+        return False
+
+    def _incorrect_relational(self, e):
+        """checkIncorrectRelationalOperator: `(x < y) < 2` — a boolean compared with a literal other than 0 / 1."""
+        literal, boolean, int_first = self._literal(e["left"]), e["right"], True
+        if literal is None:
+            literal, boolean, int_first = self._literal(e["right"]), e["left"], False
+        if literal is None or not self.known_boolean(boolean) or literal[0] in (0, 1):
+            return None
+        int_larger = True                       # (an IntegerLiteral is never negative)
+        if e["operator"] in (">", ">="):
+            return int_first == int_larger
+        return int_first != int_larger
+
+    def _incorrect_equality(self, e):
+        """checkIncorrectEqualityOperator: `(x & 8) == 4`, `(x | 4) != 1`, `!x == 10`."""
+        first, boolean = self._literal_subexpression(e["left"]), e["right"]
+        if first is None:
+            first, boolean = self._literal_subexpression(e["right"]), e["left"]
+        if first is None:
+            return None
+        ne = e["operator"] == "!="
+        if boolean.get("type") == "BinaryExpression" and boolean["operator"] in ("&", "|"):
+            second = self._literal_subexpression(boolean["left"]) or self._literal_subexpression(boolean["right"])
+            if second is None or second[1] != first[1]:
+                return None
+            if (boolean["operator"] == "&" and (second[0] & first[0]) != first[0]) or \
+                    (boolean["operator"] == "|" and (second[0] | first[0]) != first[0]):
+                return ne
+            return None
+        if self.known_boolean(boolean):
+            return None if first[0] in (0, 1) else ne
+        return None
+
+    def _int_or_enum_constant(self, e):
+        """tryTransformToIntOrEnumConstant: [cast to an integer type] [-] literal, or an enumeration constant."""
+        x = e
+        if x.get("type") == "CastExpression":
+            target = self.b.type_name(x["target"])
+            resolved = self.resolve((target, [])) if target is not None else None
+            if resolved is None or resolved[0] is None or resolved[0][1] or not isinstance(resolved[0][0], str) \
+                    or self.int_type(resolved[0][0]) is None:
+                return None
+            x = x["operand"]
+        if x.get("type") == "UnaryExpression" and x.get("operator") == "-":
+            x = x["operand"]
+        if self._literal(x) is not None:
+            return ("literal", None)
+        if e.get("type") == "Identifier":
+            found = self.b.lookup(e["name"])
+            if found is not None and self.b.nodes[found].get("role") == "enumerator":
+                return ("enum", next((enum for enum, members in self.b.enum_members.items() if found in members),
+                                     None))
+        return None
+
+    def _normalized(self, e):
+        """tryNormalizeBinaryOperator: (operand, operator, constant, constant kind) with the constant on the right."""
+        flip = {">": "<", ">=": "<=", "<": ">", "<=": ">="}
+        op = e["operator"]
+        found = self._int_or_enum_constant(e["right"])
+        if found is not None:
+            return e["left"], op, e["right"], found
+        found = self._int_or_enum_constant(e["left"])
+        if found is not None:
+            return e["right"], flip.get(op, op), e["left"], found
+        return None
+
+    def same_operand(self, a, b, depth=0):
+        """Expr::isSameComparisonOperand (for C: the same variable, member chain or element with the same index)."""
+        if depth > 32 or a.get("type") != b.get("type"):
+            return False
+        kind = a["type"]
+        if kind == "Identifier":
+            x, y = self.b.lookup(a["name"]), self.b.lookup(b["name"])
+            return x is not None and x == y
+        if kind == "SubscriptExpression":
+            if not self.same_operand(a["base"], b["base"], depth + 1):
+                return False
+            ia, ib = self._literal(a["index"]), self._literal(b["index"])
+            if ia is not None and ib is not None:
+                return ia[0] == ib[0]
+            return self.same_operand(a["index"], b["index"], depth + 1)
+        if kind == "MemberExpression":
+            while a.get("type") == "MemberExpression" and b.get("type") == "MemberExpression":
+                if a["member"] != b["member"] or a["operator"] != b["operator"]:
+                    return False
+                a, b = a["base"], b["base"]
+            if a.get("type") == "Identifier" and b.get("type") == "Identifier":
+                x, y = self.b.lookup(a["name"]), self.b.lookup(b["name"])
+                return x is not None and x == y
+            return False
+        return False
+
+    def _incorrect_logic(self, e):
+        """checkIncorrectLogicOperator: `x && !x`, `x || !x`, `x < 2 && x > 5`, `x != 3 || x != 4`."""
+        orr = e["operator"] == "||"
+        left, right = e["left"], e["right"]
+        for one, other in ((left, right), (right, left)):
+            if one.get("type") == "UnaryExpression" and one.get("operator") == "!" \
+                    and self.same_operand(one["operand"], other):
+                return orr
+        compare = ("<", ">", "<=", ">=", "==", "!=")
+        if not (left.get("type") == right.get("type") == "BinaryExpression"
+                and left["operator"] in compare and right["operator"] in compare):
+            return None
+        first, second = self._normalized(left), self._normalized(right)
+        if first is None or second is None or not self.same_operand(first[0], second[0]):
+            return None
+        if first[3][0] != second[3][0] or (first[3][0] == "enum" and first[3][1] != second[3][1]):
+            return None                 # (areExprTypesCompatible)
+        values = []
+        for side, constant in ((left, first[2]), (right, second[2])):
+            typed = [self.type_of(side["left"]), self.type_of(side["right"])]
+            ints = []
+            for t in typed:
+                r = self.resolve(t) if t is not None else None
+                ct = r[0] if r is not None else None
+                if ct is not None and not ct[1] and isinstance(ct[0], int) \
+                        and self.b.nodes[ct[0]].get("category") == "enum":
+                    ints.append((32, True))
+                else:
+                    ints.append(self.int_type(ct[0]) if ct is not None and not ct[1] and isinstance(ct[0], str)
+                                else None)
+            if any(i is None for i in ints):
+                return None
+            bits, signed = _common(Int(0, *ints[0]), Int(0, *ints[1]))
+            value = self.fold_int(constant)
+            if value is None:
+                return None
+            values.append((_wrap(value, bits, signed), bits, signed))
+        (l1, bits, signed), (l2, bits2, signed2) = values
+        if (bits, signed) != (bits2, signed2):
+            return None
+        low = -(1 << (bits - 1)) if signed else 0
+        high = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+        tests = {"==": lambda v, c: v == c, "!=": lambda v, c: v != c, "<": lambda v, c: v < c,
+                 "<=": lambda v, c: v <= c, ">": lambda v, c: v > c, ">=": lambda v, c: v >= c}
+        always_true = always_false = True
+        for v in (low, l1, _wrap(min(l1, l2) + 1, bits, signed), l2, high):
+            r1, r2 = tests[first[1]](v, l1), tests[second[1]](v, l2)
+            both = (r1 or r2) if orr else (r1 and r2)
+            always_true &= both
+            always_false &= not both
+        if always_true or always_false:
+            return always_true
+        return None
+
+    def _incorrect_bitwise_or(self, e):
+        """checkIncorrectBitwiseOrOperator: `x | 4` (one operand a non-zero literal / enumeration constant)."""
+        constants = [self._int_or_enum_constant(side) is not None for side in (e["left"], e["right"])]
+        if constants[0] == constants[1]:
+            return None
+        value = self.fold_int(e["left"] if constants[0] else e["right"])
+        return True if value else None
+
     def evaluate(self, e, depth=0):
         """Int, float, or None."""
         if depth > 200:
@@ -431,10 +1077,42 @@ class Evaluator:
                 value = b.nodes[found].get("value")
                 return None if value is None else Int(value, 32 if -(1 << 31) <= value < (1 << 31) else 64,
                                                       value < (1 << 31) or value < 0)
+            if self.folding and found is not None:
+                return self.fold_object_value(found)
             return None
+        if kind == "StringLiteral":
+            return Ptr(("str", self.string_units(e["parts"]))) if self.folding else None
+        if kind == "GNUStatementExpression" and self.folding:
+            # (Clang evaluates a statement expression; followed for the simple one, `({ expression; })`)
+            items = e["body"]["items"]
+            if len(items) == 1 and items[0]["type"] == "ExpressionStatement" \
+                    and items[0].get("expression") is not None and items[0].get("error") is None:
+                return self.evaluate(items[0]["expression"], depth + 1)
+            return None
+        if kind == "CommaExpression" and self.folding:
+            # (Clang evaluates the left operand only for its side effects: one it cannot fold is one)
+            if self.evaluate(e["left"], depth + 1) is None:
+                self.side_effect = True
+            return self.evaluate(e["right"], depth + 1)
+        if kind == "SubscriptExpression" and self.folding:
+            base, index = self.evaluate(e["base"], depth + 1), self.evaluate(e["index"], depth + 1)
+            if isinstance(index, Ptr):
+                base, index = index, base
+            if isinstance(base, list) and isinstance(index, Int):        # an element of a const array's element
+                return base[index.value] if 0 <= index.value < len(base) else None
+            return self.read(_offset(base, index))
+        if kind == "MemberExpression" and self.folding:
+            base = self.evaluate(e["base"], depth + 1)
+            if e["operator"] == "->":
+                base = self.read(base)
+            return base.get(e["member"]) if isinstance(base, dict) else None
         if kind == "UnaryExpression":
             op = e["operator"]
             operand = e["operand"]
+            if op == "&":
+                return self.address(operand, depth + 1) if self.folding else None
+            if op == "*":
+                return self.read(self.evaluate(operand, depth + 1)) if self.folding else None
             if op in ("sizeof", "_Alignof", "__alignof__", "__alignof"):
                 if operand["type"] == "TypeName":
                     typed = (b.type_name(operand), b.array_dims(b.chain(operand["declarator"])[1]))
@@ -451,6 +1129,9 @@ class Evaluator:
             inner = self.evaluate(operand, depth + 1)
             if inner is None:
                 return None
+            if not isinstance(inner, (Int, float)):         # (folding: a pointer, an aggregate)
+                truth = _truth(inner)
+                return Int(int(not truth)) if op == "!" and truth is not None else None
             if isinstance(inner, float):
                 return {"-": -inner, "+": inner}.get(op, None) if op != "!" else Int(int(not inner))
             if op == "!":
@@ -472,7 +1153,9 @@ class Evaluator:
             if resolved is None:
                 return None
             ct = resolved[0]
-            if ct[1] or not isinstance(ct[0], (str, int)):
+            if self.folding and (ct[1][:1] == (PTR,) or isinstance(inner, Ptr)):
+                return self.convert(inner, ct)
+            if ct[1] or not isinstance(ct[0], (str, int)) or not isinstance(inner, (Int, float)):
                 return None
             if isinstance(ct[0], int):
                 if b.nodes[ct[0]].get("category") != "enum":
@@ -493,9 +1176,9 @@ class Evaluator:
             return Int(inner.value, bits, signed)
         if kind == "ConditionalExpression":
             test = self.evaluate(e["test"], depth + 1)
-            if test is None:
+            truth = _truth(test)
+            if truth is None:
                 return None
-            truth = test != 0 if isinstance(test, float) else test.value != 0
             if e["consequent"] is None:              # GNU `a ?: b`
                 other = self.evaluate(e["alternate"], depth + 1)
                 return test if truth else other
@@ -508,17 +1191,20 @@ class Evaluator:
         if kind == "BinaryExpression":
             op = e["operator"]
             left = self.evaluate(e["left"], depth + 1)
-            if op in ("&&", "||") and isinstance(left, Int):
-                if op == "&&" and not left.value:
-                    return Int(0)
-                if op == "||" and left.value:
-                    return Int(1)
-                right = self.evaluate(e["right"], depth + 1)
-                if right is None:
+            if op in ("&&", "||"):
+                truth = _truth(left)
+                if truth is None:
                     return None
-                return Int(int(bool(right.value if isinstance(right, Int) else right)))
+                if truth == (op == "||"):           # (the right operand is not evaluated)
+                    return Int(int(truth))
+                truth = _truth(self.evaluate(e["right"], depth + 1))
+                return None if truth is None else Int(int(truth))
             right = self.evaluate(e["right"], depth + 1)
             if left is None or right is None:
+                return None
+            if isinstance(left, Ptr) or isinstance(right, Ptr):
+                return _pointer_binary(op, left, right)
+            if not isinstance(left, (Int, float)) or not isinstance(right, (Int, float)):
                 return None
             if isinstance(left, float) or isinstance(right, float):
                 lv = left if isinstance(left, float) else left.value
@@ -534,10 +1220,13 @@ class Evaluator:
                 except ZeroDivisionError:
                     return None
             if op in ("<<", ">>"):
+                # Clang's evaluator (handleIntIntBinOp): a negative count shifts the other way, a count of the
+                # width or more is the width - 1 (`1 << 32` is INT_MIN); a signed overflow wraps
                 lp = _promote(left)
                 count = right.value
-                if count < 0 or count >= lp.bits:
-                    return None
+                if count < 0:
+                    count, op = -count, ">>" if op == "<<" else "<<"
+                count = min(count, lp.bits - 1)
                 return Int(lp.value << count if op == "<<" else lp.value >> count, lp.bits, lp.signed)
             bits, signed = _common(left, right)
             lv, rv = _wrap(left.value, bits, signed), _wrap(right.value, bits, signed)
@@ -561,7 +1250,22 @@ class Evaluator:
             name = e["callee"]["name"]
             args = e["arguments"]
             if name == "__builtin_constant_p" and len(args) == 1:
-                return Int(int(self.evaluate(args[0], depth + 1) is not None))
+                # (Clang's EvaluateBuiltinConstantP folds, side effects not allowed: true for a number, a null
+                # pointer or a string literal)
+                saved = self.folding, self.side_effect
+                self.folding, self.side_effect = True, False
+                try:
+                    found = self.evaluate(args[0], depth + 1)
+                    effects = self.side_effect
+                finally:
+                    self.folding, self.side_effect = saved
+                constant = isinstance(found, (Int, float)) or (isinstance(found, Ptr) and (
+                    found.base is None or (found.base[0] == "str" and found.offset == 0)))
+                if constant and not effects:
+                    return Int(1)
+                # (not constant: 0 in an integer constant expression or when the operand has side effects; when
+                # folding, Clang leaves it unknown — the optimizer may still find a constant)
+                return Int(0) if not self.folding or _has_side_effects(args[0]) else None
             if name == "__builtin_expect" and len(args) == 2:
                 return self.evaluate(args[0], depth + 1)
         if kind == "GenericSelection":

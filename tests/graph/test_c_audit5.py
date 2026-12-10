@@ -1,0 +1,133 @@
+"""Regressions for the fifth independent audit of the C analysis (2026-12-11, docs/specs/c-property-graph-spec.md
+§12.18): Clang's folding in the CFG and in case values, the dataflow over the reachable cfg only, the constant
+value of shifts, GNU designators, error places and order, the strict preprocessor, the cache key and its
+dependencies."""
+import pytest
+
+from orionparser.graph import model as M
+from orionparser.graph.c_builder import build_c_graph, validate_graph
+from orionparser.languages.c.source_map import analyze_c_unit
+
+from test_c_builder import find, graph_of, one, out
+
+
+def calls_reached(g):
+    """The names of the calls whose statement Entry reaches through the cfg."""
+    entry = one(g, M.ENTRY)
+    seen, stack = {entry}, [entry]
+    while stack:
+        for v, _ in out(g, stack.pop(), M.CFG):
+            if v not in seen:
+                seen.add(v)
+                stack.append(v)
+    def in_cfg(n):
+        return any(e["layer"] == M.CFG for *_, e in g.in_edges(n, data=True)) or \
+            any(e["layer"] == M.CFG for *_, e in g.out_edges(n, data=True))
+
+    names = set()
+    for n, d in g.nodes(data=True):
+        if d["kind"] == M.CALL:
+            stmt = n
+            while not in_cfg(stmt):     # (the statement the call is in)
+                parents = [u for u, _, e in g.in_edges(stmt, data=True) if e["layer"] == M.AST]
+                if not parents:
+                    break
+                stmt = parents[0]
+            if stmt in seen:
+                names.add(d["callee_name"])
+    return names
+
+
+# -- 1. Clang's folding: CFG pruning, constant switch, case values (checked against clang's DumpCFG) -------
+def test_conditions_clang_folds_prune_the_branch(tmp_path):
+    g = graph_of(tmp_path, """\
+        int s1(void); int s2(void); int s3(void); int s4(void); int s5(void); int s6(void); int s7(void);
+        int s8(void); int s9(void); int s10(void); int s11(void); int s12(void); int s13(void); int s14(void);
+        int s15(void); int s16(void); int s17(void); int s18(void); int s19(void); int s20(void);
+        int g; const int gk = 0; const int arr[2] = { 0, 1 }; const volatile int cv = 0;
+        void t(int p)
+        {
+            const int k = 0;
+            static const int sk = 1;
+            int x = 0;
+            if (k) s1(); else s2();
+            if (sk) s3(); else s4();
+            if ("s") s5(); else s6();
+            if (&g) s7(); else s8();
+            if (&x) s9(); else s10();
+            if (arr[0]) s11(); else s12();
+            if ((s1(), 0)) s13(); else s14();
+            if (p * 0) s15(); else s16();
+            if (cv) s17(); else s18();
+            while (gk) s19();
+            if (p < 2 && p > 5) s20();
+        }
+        """)
+    validate_graph(g)
+    reached = calls_reached(g)
+    for name in ("s2", "s3", "s5", "s7", "s9", "s10", "s12", "s14", "s16", "s17", "s18"):
+        assert name in reached, name
+    for name in ("s4", "s6", "s8", "s11", "s13", "s15", "s19", "s20"):
+        assert name not in reached, name
+
+
+def test_switch_on_a_constant_goes_to_the_folded_case(tmp_path):
+    g = graph_of(tmp_path, """\
+        int s1(void); int s2(void); int s3(void);
+        void t(void)
+        {
+            const int k = 2;
+            switch (2) { case k: s1(); break; default: s2(); }
+            s3();
+        }
+        """)
+    case = one(g, M.SEL, type="case")
+    assert g.nodes[case]["value"] == 2
+    reached = calls_reached(g)
+    assert "s1" in reached and "s2" not in reached and "s3" in reached
+
+
+def test_duplicate_case_sees_const_objects(tmp_path):
+    with pytest.raises(ValueError) as error:
+        analyze(tmp_path, "void f(int a) {\n  const int k = 2;\n  switch (a) { case k: ; case 2: ; }\n}\n")
+    assert ":3:31:" in str(error.value), str(error.value)
+
+
+def test_folded_enumerator_and_case_values(tmp_path):
+    g = analyze(tmp_path, "const int k = 3;\nenum { A = k + 1 };\n"
+                          "void f(int a) { const int j = 2; switch (a) { case j: ; } }\n")
+    assert g.nodes[one(g, M.VAR, name="A")]["value"] == 4
+    assert g.nodes[one(g, M.SEL, type="case")]["value"] == 2
+
+
+# -- 2. the dataflow over the reachable cfg ---------------------------------------------------------------
+@pytest.mark.parametrize("text", [
+    "int d1(void); int d2(void); void u(int);\nvoid t(void) {\n  int x = d1();\n  if (0) { x = d2(); }\n  u(x);\n}\n",
+    "_Noreturn void die(void); int d1(void); int d2(void); int d3(void); int s(void); void u(int);\n"
+    "void t(int p) {\n  int x = d1();\n  if (s()) goto L;\n  return;\n  x = d2();\nL:\n  u(x);\n"
+    "  if (p) { die(); x = d3(); }\n  u(x);\n}\n",
+    "int d1(void); int d2(void); void u(int);\nvoid t(void) {\n  int x = d1();\n  int y = ({ goto skip; 1; });\n"
+    "  x = d2();\nskip:\n  u(x);\n  (void)y;\n}\n",
+])
+def test_definitions_in_unreachable_statements_reach_no_use(tmp_path, text):
+    g = analyze(tmp_path, text)
+    validate_graph(g)
+    for u, v, d in g.edges(data=True):
+        if d["layer"] == M.DFG and g.nodes[d["var"]]["name"] == "x":
+            assert g.nodes[u]["line"] == 3, (g.nodes[u], g.nodes[v])     # only `int x = d1();` reaches
+
+
+# -- 10. shifts and overflow in integer constant expressions (Clang's values) -----------------------------
+def test_shift_and_overflow_values_follow_clang(tmp_path):
+    g = analyze(tmp_path, "enum { A = 1 << 31, B = 1 << 32, C = 1 << -1, D = 5 >> -1, E = 0x7fffffff + 1,"
+                          " F = -1 >> 40, G = (-2147483647 - 1) / -1 };\n")
+    values = {n: g.nodes[one(g, M.VAR, name=n)]["value"] for n in "ABCDEFG"}
+    assert values == {"A": -2147483648, "B": -2147483648, "C": 0, "D": 10, "E": -2147483648, "F": -1,
+                      "G": -2147483648}
+
+
+def analyze(tmp_path, text, gnu=True, name="t.c", lenient=False):
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8", newline="\n")
+    unit = analyze_c_unit(path, include_dirs=[tmp_path], root=tmp_path, gnu_extensions=gnu, lenient=lenient)
+    return build_c_graph(unit, root=tmp_path)
