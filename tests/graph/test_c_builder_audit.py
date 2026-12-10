@@ -98,7 +98,7 @@ def test_vla_declarator_and_reordered_initializers_are_read_both_ways(tmp_path):
     assert overridden == [(M.INIT, 5)]                    # the item `.a = f(1)` of override()
     # every function is compared (there is no "not comparable"); with libclang's syntactic reading too
     counts = dict.fromkeys(["if", "switch", "case", "default", "for", "while", "do"], 0)
-    expected = [{"name": n, "calls": f["calls"], "counts": counts} for n, f in facts.items()]
+    expected = [{"name": n, "calls": f["calls"], "counts": counts, "asm": []} for n, f in facts.items()]
     syntactic = [{"name": n, "calls": f["syntactic_calls"], "counts": counts} for n, f in facts.items()]
     assert compare(expected, list(facts.values()), syntactic) == []
     expected[0] = dict(expected[0], calls=["dim"])

@@ -311,12 +311,14 @@
  "b11_later_static.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "static declaration of 'later1' follows non-static declaration"
+  "reason": "static declaration of 'later1' follows non-static declaration",
+  "orion": "accepts"
  },
  "b12_later_sig.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "conflicting types for 'm1'"
+  "reason": "conflicting types for 'm1'",
+  "orion": "accepts"
  },
  "b13_later_ok.c": {
   "tier": "lenient",
@@ -329,7 +331,8 @@
  "b14_later_sig2.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "conflicting types for 'm2'"
+  "reason": "conflicting types for 'm2'",
+  "orion": "accepts"
  },
  "b15_block_storage.c": {
   "tier": "lenient",
@@ -366,7 +369,8 @@
  "b19_filescope_call.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "initializer element is not a compile-time constant"
+  "reason": "initializer element is not a compile-time constant",
+  "orion": "accepts"
  },
  "b20_kr_mix.c": {
   "tier": "lenient",
@@ -439,7 +443,8 @@
  "b27_for_sa.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "expected identifier or '('"
+  "reason": "expected identifier or '('",
+  "orion": "accepts"
  },
  "b28_kr_tricky.c": {
   "tier": "lenient",
@@ -460,13 +465,124 @@
  "c02_asm_keyword.c": {
   "tier": "strict",
   "functions": 2,
-  "clang_flags": [
-   "-fgnu-keywords"
-  ],
   "constants": 0,
   "dropped": 0,
   "syntactic_differs": [],
   "result": "match"
+ },
+ "c03_asm_operands.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "c04_asm_macros.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "c05_asm_labels.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "c10_reject_return_operand.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "expected expression",
+  "orion": "rejects"
+ },
+ "c11_reject_param_label.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "expected ')'",
+  "orion": "rejects"
+ },
+ "c12_reject_member_label.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "expected ';' at end of declaration list",
+  "orion": "rejects"
+ },
+ "c13_reject_fndef_label.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "expected ';' after top level declarator",
+  "orion": "rejects"
+ },
+ "c14_reject_attr_before_asm.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "an attribute list cannot appear here",
+  "orion": "rejects"
+ },
+ "c15_reject_volatile_label.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "meaningless 'volatile' on asm outside function",
+  "orion": "rejects"
+ },
+ "c16_reject_output_rvalue.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "invalid lvalue in asm output",
+  "orion": "rejects"
+ },
+ "c17_reject_output_constraint.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "invalid output constraint 'r' in asm",
+  "orion": "rejects"
+ },
+ "c18_reject_operand_number.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "invalid operand number in inline asm string",
+  "orion": "rejects"
+ },
+ "c19_reject_operand_name.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "unknown symbolic operand name in inline assembly string",
+  "orion": "rejects"
+ },
+ "c20_reject_dup_label.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "duplicate use of asm operand name \"L\"",
+  "orion": "rejects"
+ },
+ "c21_reject_wide_template.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "cannot use wide string literal in 'asm'",
+  "orion": "rejects"
+ },
+ "c22_reject_asm_identifier.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "expected identifier or '('",
+  "orion": "rejects"
+ },
+ "c23_reject_for_init.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "expected expression",
+  "orion": "rejects"
+ },
+ "c24_reject_cast_output.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "invalid use of a cast in a inline asm context requiring an lvalue: remove the cast or build with -fheinous-gnu-extensions",
+  "orion": "rejects"
  },
  "d01_dollar.c": {
   "tier": "strict",
@@ -591,7 +707,8 @@
  "r02v_typedef_amb.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "unexpected type name 'T': expected expression"
+  "reason": "unexpected type name 'T': expected expression",
+  "orion": "rejects"
  },
  "r02w_typedef_amb.c": {
   "tier": "lenient",
@@ -612,17 +729,20 @@
  "r03b_implicit_static.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "static declaration of 'slater' follows non-static declaration"
+  "reason": "static declaration of 'slater' follows non-static declaration",
+  "orion": "accepts"
  },
  "r03c_implicit_var.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "redefinition of 'lv' as different kind of symbol"
+  "reason": "redefinition of 'lv' as different kind of symbol",
+  "orion": "accepts"
  },
  "r03d_implicit_blockvar.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "redefinition of 'bx' as different kind of symbol"
+  "reason": "redefinition of 'bx' as different kind of symbol",
+  "orion": "accepts"
  },
  "r04_elvis.c": {
   "tier": "strict",
@@ -643,12 +763,14 @@
  "r05b_caserange_bad.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "invalid suffix '..7' on floating constant"
+  "reason": "invalid suffix '..7' on floating constant",
+  "orion": "rejects"
  },
  "r05c_caserange_empty.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "duplicate case value '5'"
+  "reason": "duplicate case value '5'",
+  "orion": "accepts"
  },
  "r06_builtins.c": {
   "tier": "strict",
@@ -696,7 +818,8 @@
  "r08b_vla_generic.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "type 'int (*)[f()]' in generic association is a variably modified type"
+  "reason": "type 'int (*)[f()]' in generic association is a variably modified type",
+  "orion": "accepts"
  },
  "r09_callshapes.c": {
   "tier": "strict",
@@ -725,7 +848,8 @@
  "r11b_dupdefault.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "multiple default labels in one switch"
+  "reason": "multiple default labels in one switch",
+  "orion": "rejects"
  },
  "r12_pp.c": {
   "tier": "strict",
@@ -804,7 +928,8 @@
  "r22_conflict.c": {
   "result": "clang-rejects",
   "tier": "lenient",
-  "reason": "conflicting types for 'blk2'"
+  "reason": "conflicting types for 'blk2'",
+  "orion": "accepts"
  },
  "r23_implicit_fnptr_decl.c": {
   "tier": "lenient",

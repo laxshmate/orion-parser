@@ -26,15 +26,26 @@ def header_tokens(tokens, grammar, extensions):
     notes = getattr(grammar, "lex_notes", None)
     if notes is None:
         notes = grammar.lex_notes = []
+    dropped = None               # the offset of an attribute dropped right before this token
     for token in tokens:
+        attribute_before, dropped = dropped, None
         token.system_header = grammar.in_system_header or gnu
         if getattr(token, "gnu_imaginary", False):
             extensions.append({"spelling": token.value, "offset": token.lexpos})
-        if not token.system_header or token.type != "NAME":
+        # `__asm__` / `__asm` are keywords in every mode (Clang -std=c17 too); `asm` only in GNU mode
+        # (Clang with -fgnu-keywords, which GNU mode stands for; spec §12.1.2)
+        is_asm = token.type == "NAME" and (token.value in _ASM or (gnu and token.value == "asm"))
+        if not is_asm and (not token.system_header or token.type != "NAME"):
             yield token
             continue
         spelling = token.value
-        if spelling not in _ALIASES and spelling not in _GROUPED and spelling != "__extension__":
+        if gnu and spelling == "typeof":
+            token.spelling = spelling           # GNU keyword `typeof` (Clang -fgnu-keywords): `__typeof__`
+            token.type, token.value = "GNU_TYPEOF", "__typeof__"
+            extensions.append({"spelling": spelling, "offset": token.lexpos})
+            yield token
+            continue
+        if not is_asm and spelling not in _ALIASES and spelling not in _GROUPED and spelling != "__extension__":
             yield token
             continue
         if spelling == "__extension__" and gnu:
@@ -50,11 +61,14 @@ def header_tokens(tokens, grammar, extensions):
         resume = None            # tolerant mode: the token that ended a group that was never closed
         qualifiers = []          # asm: the qualifiers between the keyword and its `(`
         group = []               # asm: the tokens from the qualifiers to the closing `)`
-        if spelling in _GROUPED:
+        if spelling in _GROUPED or is_asm:
             opening = next(tokens, None)
-            while spelling in _ASM and opening is not None and (
+            while is_asm and opening is not None and (
                     (opening.type, opening.value) in _ASM_QUALIFIERS
                     or (opening.type == "NAME" and opening.value in _ASM_QUALIFIER_NAMES)):
+                if opening.type == "NAME":      # `__volatile__` & co.: the qualifier, whatever the mode
+                    opening.spelling = opening.value
+                    opening.type, opening.value = _ALIASES[opening.value]
                 qualifiers.append(opening)
                 opening = next(tokens, None)
             if opening is None or opening.type != "(":
@@ -88,16 +102,26 @@ def header_tokens(tokens, grammar, extensions):
                 notes.append((token.lexpos, f"unclosed {spelling}"))
                 group = None
         record = {"spelling": grammar.source[token.lexpos:end], "offset": token.lexpos}
-        if spelling in _ASM and group:
+        if is_asm and group:
             # The parser decides (tokens_for_parse): where a statement or an external declaration may start it
-            # is a GNU asm statement / file-scope asm and the group is parsed; elsewhere (an asm label of a
-            # declarator, `int f(void) __asm__("f_real");`) the word and its group are dropped as before.
+            # is a GNU asm statement / file-scope asm and the group is parsed; right after the declarator of a
+            # declaration it is an asm label (`int f(void) __asm__("f_real");`), dropped as before; anywhere
+            # else it is an error.
             token.type = "GNU_ASM"
+            token.asm_qualifiers = qualifiers
             token.asm_group = list(header_tokens(iter(group), grammar, extensions))
             token.asm_record = (extensions, record)
+            token.after_attribute = attribute_before
             yield token
             continue
+        if is_asm:                  # tolerant mode: a broken group, dropped
+            extensions.append(record)
+            if resume is not None:
+                yield resume
+            continue
         extensions.append(record)
+        if spelling in _GROUPED:
+            dropped = token.lexpos
         if spelling in _ALIASES:
             token.spelling = spelling  # keeps the source extent for position tables
             token.type, token.value = _ALIASES[spelling]

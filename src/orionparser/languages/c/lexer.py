@@ -118,7 +118,8 @@ class LexicalRules:
     def t_NUMBER(self, token):
         r"(?:[0-9]|\.[0-9])(?:[eEpP][+-]|[a-zA-Z0-9_.]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|[^\x00-\x7f])*"
         if not (_INTEGER.fullmatch(token.value) or _FLOAT.fullmatch(token.value)):
-            if self.in_system_header and re.fullmatch(r".*[ijIJ][fFlL]?", token.value):
+            # GNU imaginary constants `2i`: in system headers, and in user code in GNU mode (Clang accepts them)
+            if (self.in_system_header or getattr(self, "gnu_extensions", False)) and re.fullmatch(r".*[ijIJ][fFlL]?", token.value):
                 real = re.sub(r"[ijIJ]([fFlL]?)$", r"\1", token.value)
                 if _FLOAT.fullmatch(real) or _INTEGER.fullmatch(real):
                     token.gnu_imaginary = True

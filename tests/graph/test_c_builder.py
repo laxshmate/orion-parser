@@ -633,7 +633,6 @@ def test_gnu_asm_goto_labels_and_other_forms(tmp_path):
         done:
           return 1;
         }
-        int g(int asm) { return asm; }
         """)
     asms = sorted((g.nodes[n]["line"], g.nodes[n]["type"], g.nodes[n]["keyword"], tuple(g.nodes[n]["qualifiers"]),
                    g.nodes[n]["basic"]) for n in find(g, M.ASM))
@@ -647,12 +646,117 @@ def test_gnu_asm_goto_labels_and_other_forms(tmp_path):
     assert g.nodes[one(g, M.FUNC, name="f")]["complexity"] == 3         # two labels: two more ways out
     assert g.nodes[one(g, M.FUNC, name="real")]["is_definition"] is False
     assert [g.nodes[v]["name"] for v in find(g, M.VAR, name="r")] == ["r"]
-    # `asm` declared as an ordinary identifier stays an identifier
-    assert [g.nodes[u]["access"] for u in find(g, M.USE, name="asm")] == ["read"]
     assert validate_graph(g) == []
+    CPipeline().parse("void f(void) { __asm__ __volatile__(\"nop\"); } int g(void) __asm__(\"h\");")  # C17 too
+    CPipeline().parse("void f(void) { int asm = 1; asm = 2; }")       # strict C17: `asm` is an identifier
     with pytest.raises(CParseError):
-        CPipeline().parse("void f(void) { asm volatile(\"nop\"); }")      # strict C17: `asm` is an identifier
+        CPipeline().parse("void f(void) { asm volatile(\"nop\"); }")
     with pytest.raises(CParseError):
         CPipeline().parse_with_positions("void f(void) { __asm__ volatile volatile(\"\"); }", gnu_extensions=True)
     with pytest.raises(CParseError):
         CPipeline().parse_with_positions("void f(void) { __asm__(\"\" : : : : l); l:; }", gnu_extensions=True)
+
+
+@pytest.mark.parametrize("snippet", [
+    # an asm where no grammar takes one (Clang rejects every one of these; tests/conformance/c_cases/c1x, c2x)
+    "int f(void) { return __asm__(\"x\") 1; }",
+    "int g(int); int f(void) { return g(__asm__(\"x\") 1); }",
+    "int f(void) { int y = __asm__(\"x\") 2; return y; }",
+    "void f(int n) { while (__asm__(\"\") n) n--; }",
+    "void f(int n) { if (__asm__(\"\") n) n--; }",
+    "void f(void) { for (__asm__(\"nop\"); ;) break; }",
+    "void g(int a __asm__(\"x\"));",
+    "struct s { int a __asm__(\"x\"); };",
+    "int f(void) __asm__(\"g\") { return 0; }",
+    "void f(void) { __attribute__((unused)) __asm__(\"nop\"); }",
+    "extern int r __asm__ volatile (\"rr\");",
+    "extern int r __asm__ goto (\"rr\");",
+    "int f(void) { register int r __asm__ volatile (\"ebx\") = 0; return r; }",
+    "int asm = 1;",
+    "void f(void (*asm)(const char *)) { asm(\"nop\"); }",
+    "void f(void) { { int asm = 0; (void)asm; } asm(\"nop\"); }",
+    # operands, constraints, template (Clang's Sema checks that need no target)
+    "void f(int a) { __asm__(\"\" : \"=r\"(a + 1)); }",
+    "void f(int a, int c) { __asm__(\"\" : \"=r\"(c ? a : c)); }",
+    "void f(long a) { __asm__(\"\" : \"=r\"((int)a)); }",
+    "void f(int a) { __asm__(\"\" : \"=r\"(a = 1)); }",
+    "void f(int a) { __asm__(\"\" : \"r\"(a)); }",
+    "void f(int a) { __asm__(\"\" : : \"=r\"(a)); }",
+    "void f(int a) { __asm__(\"\" : : \"+r\"(a)); }",
+    "void f(int a) { __asm__(\"%5\" : \"=r\"(a)); }",
+    "void f(int a) { __asm__(\"%=\" \"%2\" : \"=r\"(a) : \"r\"(a)); }",
+    "void f(int a) { __asm__(\"%\\x35\" : : \"r\"(a)); }",
+    "void f(int a) { __asm__(\"%\" : : \"r\"(a)); }",
+    "void f(int a) { __asm__(\"%q\" : : \"r\"(a)); }",
+    "void f(int a) { __asm__(\"%[nope]\" : [x] \"=r\"(a)); }",
+    "void f(int a) { __asm__(\"\" : [x] \"=r\"(a) : [x] \"r\"(a)); }",
+    "void f(void) { __asm__ goto(\"\" : : : : L, L); L:; }",
+    "void f(void) { __asm__(L\"nop\"); }",
+    "void f(void) { __asm__(u8\"nop\"); }",
+    "void f(void) { __asm__(\"\" ::: L\"cc\"); }",
+    "void f(int a, int r) { __asm__(\"\" : \"+r,m\"(r), \"=&r\"(a)); }",
+    "extern int x __asm__(L\"x\");",
+    "void f(void) { __asm__(\"\" : : : : L); L:; }",
+    "void f(void) { __asm__ goto(\"\" : : : : ); }",
+    "void f(void) { __asm__ volatile volatile(\"\"); }",
+    "void f(void) { __asm__ const(\"\"); }",
+    "__asm__ volatile(\"x\");",
+])
+def test_gnu_asm_rejected_where_clang_rejects(snippet):
+    from orionparser.languages.c.pipeline import CPipeline
+    from orionparser.languages.c_family import CParseError
+    with pytest.raises(CParseError):
+        CPipeline().parse_with_positions(snippet, gnu_extensions=True)
+
+
+def test_gnu_asm_template_references_accepted():
+    from orionparser.languages.c.pipeline import CPipeline
+    for snippet in ("void f(int x) { __asm__(\"nop %5 %\"); }",                # basic asm: no operand references
+                    "void f(int x) { __asm__(\"%1 %% %= %c0 %[a]\" : [a] \"+r\"(x)); }",   # "+": one more operand
+                    "void f(int x) { __asm__ goto(\"%l1 %l[L]\" : : \"r\"(x) : : L); L:; }",
+                    "void f(int x, int y) { __asm__(\"\" : \"=r\"(*&x), \"=m\"(((y)))); }"):
+        CPipeline().parse_with_positions(snippet, gnu_extensions=True)
+
+
+def test_gnu_asm_output_access_follows_the_first_constraint_character(tmp_path):
+    """`=` written, `+` read and written, whatever the alternatives (`"=r,+m"` is no read)."""
+    g = graph_of(tmp_path, """\
+        int f(int x, int y, int z)
+        {
+          __asm__("" : "=r"(x) : "r"(x));
+          __asm__("" : "+r,m"(y), "=&r,r"(z));
+          return x + y + z;
+        }
+        """)
+    access = {(g.nodes[u]["name"], g.nodes[u]["line"]): g.nodes[u]["access"] for u in find(g, M.USE)}
+    assert access[("x", 3)] in ("write", "read")
+    assert sorted(g.nodes[u]["access"] for u in find(g, M.USE, name="x", line=3)) == ["read", "write"]
+    assert access[("y", 4)] == "readwrite" and access[("z", 4)] == "write"
+    flows = _dfg(g)
+    assert (("Var", "x", None, 1), ("Use", "x", "read", 3)) in flows           # the input reads the parameter
+    assert (("Use", "x", "write", 3), ("Use", "x", "read", 5)) in flows
+    assert (("Var", "x", None, 1), ("Use", "x", "read", 5)) not in flows       # killed by the asm's write
+    assert (("Var", "z", None, 1), ("Use", "z", "read", 5)) not in flows
+    assert (("Var", "y", None, 1), ("Use", "y", "readwrite", 4)) in flows
+
+
+def test_gnu_asm_goto_in_the_flowchart(tmp_path):
+    """asm goto is a branch: a decision with an edge per label (`goto <label>`), counted by _structure."""
+    from orionparser.graph.views import _structure, build_view
+    g = graph_of(tmp_path, """\
+        int f(int x)
+        {
+          __asm__ goto("" : : "r"(x) : : done, other);
+          x = 5;
+        other:
+          x++;
+        done:
+          return x;
+        }
+        """)
+    view = build_view(g, "flowchart", symbol="f")
+    asm = next(n for n in view["nodes"] if n["label"].startswith("__asm__"))
+    assert (asm["type"], asm.get("branch")) == ("decision", "asm goto")
+    labels = sorted(e["label"] for e in view["edges"] if e["from"] == asm["id"])
+    assert labels == ["", "goto done", "goto other"]
+    assert _structure(view)[0] == ["asm goto"]

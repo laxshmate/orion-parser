@@ -89,6 +89,9 @@ MUTATIONS = {
     # GNU asm statements
     "asm-outputs-read": "the output operands of an asm statement are recorded as reads, not writes",
     "asm-qualified-dropped": "an asm statement with a qualifier (volatile, inline, goto) leaves no node",
+    "asm-label-anywhere": "an asm group anywhere (an expression, a parameter, a member) is dropped as an asm label",
+    "asm-operands-unchecked": "asm operands, constraints and template references are not checked",
+    "configs-rejected": "every non-default configuration is rejected after preprocessing, by the entry and afresh",
 }
 
 
@@ -470,6 +473,34 @@ def apply(name):
                 s.update({"type": "ExpressionStatement", "expression": None})
             return original(self, s)
         c_builder.CGraphBuilder.statement = statement
+    elif name == "asm-label-anywhere":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.at_declarator_end = staticmethod(lambda parser: True)
+    elif name == "asm-operands-unchecked":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.check_asm = lambda self, body: None
+    elif name == "configs-rejected":
+        from orionparser.graph import variants
+        from orionparser.languages.c import source_map
+        original = source_map.analyze_c_unit
+        select = variants.graph_for_config
+
+        def analyze_c_unit(path, *args, defines=(), edit_preprocessed=None, **kwargs):
+            if not defines:
+                return original(path, *args, defines=defines, edit_preprocessed=edit_preprocessed, **kwargs)
+
+            def edit(text):
+                if edit_preprocessed is not None:
+                    edit_preprocessed(text)
+                raise ValueError(f"{path}:1:1: injected rejection")
+            return original(path, *args, defines=defines, edit_preprocessed=edit, **kwargs)
+
+        def graph_for_config(graph, defines, *args, **kwargs):
+            if defines:
+                raise ValueError("injected rejection")
+            return select(graph, defines, *args, **kwargs)
+        source_map.analyze_c_unit = analyze_c_unit
+        variants.graph_for_config = graph_for_config
     else:
         raise SystemExit(f"unknown mutation {name}")
 

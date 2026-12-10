@@ -48,8 +48,14 @@ OVERRIDE = ["__GNUC__=4", "__GNUC_MINOR__=2", "__GNUC_PATCHLEVEL__=1"]
 WORD = re.compile(r"[A-Za-z_]\w*")
 # Version of the saved per-file results (--state): a result saved by another version is not reused.
 # 2: an "n/a" configuration is checked with clang (na_kind "preprocess" / "clang rejects too").
-STATE_VERSION = 2
+# 3: clang with -fgnu-keywords (CLANG_FLAGS); both rejecting at different places is a difference; a preprocessing
+#    failure is checked with GNU cpp; a crash of the entry or of the fresh build is always a difference.
+STATE_VERSION = 3
 CLANG_ACCEPTS = "clang accepts, Orion rejects"
+ELSEWHERE = "both reject, different place"
+CPP_ACCEPTS = "GNU cpp preprocesses it, Orion does not"
+CRASH = "Orion crashed (not a diagnosed error)"
+_PLACE = re.compile(r"^(.*?):(\d+):(?:\d+:)? ")
 NOT_MACROS = {"defined", "__GNUC__", "__GNUC_MINOR__", "__GNUC_PATCHLEVEL__", "__STDC__", "__STDC_VERSION__",
               "__cplusplus", "__has_include", "__has_attribute", "__has_builtin"}
 
@@ -146,9 +152,41 @@ def case_configs(path):
     return out
 
 
+def error_place(message):
+    """(file, line) at the start of a diagnostic ``file:line[:col]: …`` (the file normalized), or None."""
+    m = _PLACE.match(message or "")
+    if not m:
+        return None
+    name = re.sub(r"^/mnt/([a-zA-Z])/", lambda g: g[1].upper() + ":/", m[1].strip())
+    return os.path.normcase(os.path.normpath(name)), int(m[2])
+
+
+def gnu_cpp_verdict(file, defs, common):
+    """(accepted, first error) of GNU cpp (WSL, as check_c_preprocessor runs it, with the -pedantic-errors of the
+    analysis) on the configuration; (None, reason) if it cannot be run."""
+    import subprocess
+    from fetch_c_corpus import to_wsl
+    # -pedantic-errors: the analysis preprocesses that way (preprocess.py; a pedantic warning is an error there)
+    cmd = ["wsl", "-e", "cpp", "-E", "-std=c17", "-pedantic-errors"]
+    cmd += ["-U" + name for name in common.get("undefines", ())]
+    cmd += ["-D" + d for d in defs]
+    for d in common.get("include_dirs", ()):
+        cmd += ["-I", to_wsl(d)]
+    cmd += [to_wsl(file), "-o", "/dev/null"]
+    try:
+        run = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return None, f"GNU cpp did not run: {error}"[:160]
+    errors = [line for line in run.stderr.splitlines() if re.search(r": (fatal )?error: ", line)]
+    if run.returncode == 0 and not errors:
+        return True, None
+    return False, (errors[0] if errors else f"exit code {run.returncode}")[:200]
+
+
 def clang_verdict(text):
     """(accepted, tier, first error) of clang on Orion's preprocessed text: CLANG_FLAGS without the AST dump,
-    then (only if rejected) with LENIENT_FLAGS too — the tiers of c_clang_oracle.run_tiered."""
+    then (only if rejected) with LENIENT_FLAGS too — the tiers of c_clang_oracle.run_tiered.  The first error is
+    the strict tier's, as ``file:line:col: message`` (the place clang gives through the line markers)."""
     import subprocess
     import tempfile
     import c_clang_oracle as oracle
@@ -164,8 +202,7 @@ def clang_verdict(text):
             if run.returncode == 0 and not errors:
                 return True, tier, None
             if first is None:
-                line = errors[0] if errors else f"clang exit code {run.returncode}"
-                first = re.sub(r"^.*?:(\d+):(\d+): ", r"line \1:\2: ", line)[:200]
+                first = (errors[0] if errors else f"clang exit code {run.returncode}")[:300]
         return False, None, first
     finally:
         os.unlink(path)
@@ -203,7 +240,12 @@ def check_file(job):
                                   root=common["root"])
         except ValueError as error:
             fresh = None
-            record["fresh_error"] = str(error).splitlines()[0][:160]
+            record["fresh_error"] = str(error).splitlines()[0][:300]
+        except Exception as error:      # a crash is recorded, never the end of the check (and is a difference)
+            fresh = None
+            record["fresh_crash"] = True
+            record["fresh_error"] = f"{type(error).__name__}: {error} | " + \
+                traceback.format_exc(limit=2).replace(chr(10), " ")[-300:]
         try:
             entry = graph_for_config(full, defs)
         except ValueError as error:
@@ -211,20 +253,37 @@ def check_file(job):
             record["entry_error"] = str(error).splitlines()[0][:160]
         except Exception as error:      # never a crash of the check: an entry that breaks is a difference
             entry = None
+            record["entry_crash"] = True
             record["entry_error"] = f"{type(error).__name__}: {error} | " + \
                 traceback.format_exc(limit=2).replace(chr(10), " ")[-300:]
         if fresh is None and entry is None:
             # not analyzable by Orion either way: an oracle decides whether that is right
+            def differ(reason):
+                record["result"] = "different"
+                record["diffs"] = [("graph", "*", reason, record.get("entry_error", ""), record.get("fresh_error", ""))]
+                return record
+            if record.get("entry_crash") or record.get("fresh_crash"):
+                return differ(CRASH)
             if "text" not in preprocessed:
+                # preprocessing failed: GNU cpp (the preprocessor's oracle) must fail too
+                accepted, message = gnu_cpp_verdict(file, defs, common)
+                record["cpp_error"] = message
+                if accepted is None:
+                    return differ(message)
+                if accepted:
+                    return differ(CPP_ACCEPTS)
                 record["result"], record["na_kind"] = "n/a", "preprocess"
                 return record
             accepted, tier, message = clang_verdict(preprocessed["text"])
+            record["clang_error"] = message
             if accepted:
-                record["result"], record["clang_tier"] = "different", tier
-                record["diffs"] = [("graph", "*", CLANG_ACCEPTS, record.get("entry_error", ""),
-                                    record.get("fresh_error", ""))]
-            else:
-                record["result"], record["na_kind"], record["clang_error"] = "n/a", "clang rejects too", message
+                record["clang_tier"] = tier
+                return differ(CLANG_ACCEPTS)
+            theirs, ours = error_place(message), error_place(record.get("fresh_error"))
+            if theirs is None or ours is None or theirs != ours:
+                record["places"] = [theirs, ours]
+                return differ(ELSEWHERE)
+            record["result"], record["na_kind"] = "n/a", "clang rejects too"
             return record
         if fresh is None or entry is None:
             record["result"] = "different"
@@ -378,7 +437,8 @@ def main(argv=None):
         counts = Counter(c["result"] for c in configs)
         sources = Counter(c.get("source") for c in configs if c["result"] == "equal")
         na = Counter(c.get("na_kind", "unchecked") for c in configs if c["result"] == "n/a")
-        accepts = sum(1 for c in configs if c["result"] == "different" and c.get("clang_tier"))
+        accepts = sum(1 for c in configs if c["result"] == "different" and c.get("diffs")
+                      and c["diffs"][0][2] in (CLANG_ACCEPTS, ELSEWHERE, CPP_ACCEPTS, CRASH))
         bad += counts["different"] + sum(1 for r in mine if r["error"]) + na["unchecked"]
         print(f"{name:<26} {len(mine):>5} {sum(r.get('runs', 0) for r in mine):>5} {len(configs):>7} "
               f"{counts['equal']:>6} {counts['different']:>6} {sources['select_config']:>8} "
@@ -386,9 +446,11 @@ def main(argv=None):
               f"{na['clang rejects too']:>7} {na['unchecked']:>4}")
     print("(configs = every configuration tried; equal / differ = the entry point graph_for_config against the "
           "graph built afresh, every node, edge and attribute; select / reproc. = how the entry made the equal "
-          "ones; clang+ = of the differences, configurations Orion cannot analyze (entry nor afresh) whose "
-          "preprocessed text clang accepts (\"" + CLANG_ACCEPTS + "\"); n/a = cannot be analyzed at all, by the entry "
-          "nor afresh: pp = preprocessing fails, clang- = after preprocessing, and clang rejects the text too; "
+          "ones; clang+ = of the differences, configurations Orion cannot analyze (entry nor afresh) that an oracle "
+          "does not back: \"" + CLANG_ACCEPTS + "\", \"" + ELSEWHERE + "\" (first errors on different lines), \""
+          + CPP_ACCEPTS + "\", \"" + CRASH + "\"; n/a = cannot be analyzed at all, by the entry "
+          "nor afresh: pp = preprocessing fails and GNU cpp fails too, clang- = after preprocessing, and clang "
+          "rejects the text too with its first error on the same line as Orion's; "
           "old = n/a without that check (a result of an older version: counted as a difference))")
     shown = 0
     for r in rows:

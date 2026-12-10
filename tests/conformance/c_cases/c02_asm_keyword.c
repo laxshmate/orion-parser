@@ -1,5 +1,4 @@
-// CLANG-FLAGS: -fgnu-keywords
-/* the GNU keyword `asm` (Clang -std=c17 needs -fgnu-keywords for it; Orion's graph analysis takes it in GNU mode) */
+/* the GNU keyword `asm` (Orion's GNU mode and the oracle: Clang -std=c17 -fgnu-keywords) */
 asm(".globl orion_marker2\n\t.set orion_marker2, 0");
 extern int other(void) __asm__("other_real");
 

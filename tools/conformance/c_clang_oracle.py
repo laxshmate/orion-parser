@@ -30,7 +30,9 @@ import time
 # ORION_CLANG_TARGET: the target triple of the oracle (fetch_c_corpus.py derive sets it from the manifest, e.g.
 # x86_64-linux-musl / arm-linux-musleabi for the built-in targets); the default is the glibc corpus.
 CLANG_TARGET = os.environ.get("ORION_CLANG_TARGET") or "x86_64-linux-gnu"
-CLANG_FLAGS = ["--target=" + CLANG_TARGET, "-std=c17", "-x", "cpp-output",
+# -fgnu-keywords: Orion's graph analysis (GNU mode) reads `asm` and `typeof` as GCC's keywords, as Clang does with
+# this flag (-std=c17 alone keeps them identifiers); spec §12.1.2.  `__asm__` & co. are keywords either way.
+CLANG_FLAGS = ["--target=" + CLANG_TARGET, "-std=c17", "-fgnu-keywords", "-x", "cpp-output",
                "-fsyntax-only", "-w", "-Xclang", "-ast-dump=json"]
 # Second ("lenient") tier, used only for files the strict flags reject.  -ffreestanding stops the
 # hosted checks on main (return type, parameter types); the rest turn diagnostics that Clang 16+
@@ -152,14 +154,48 @@ def analyze_body(body):
     return calls, counts
 
 
-# wrappers with no Orion node: an asm operand is compared at the first node below them
-ASM_WRAPPERS = frozenset({"ImplicitCastExpr", "ParenExpr", "ConstantExpr", "FullExpr", "ExprWithCleanups"})
+# wrappers with no Orion node (c_node_kinds.tsv: transparent): an asm operand is compared at the first node below
+ASM_WRAPPERS = frozenset({"ImplicitCastExpr", "ParenExpr", "ConstantExpr", "FullExpr", "ExprWithCleanups",
+                          "ImaginaryLiteral"})
 
 
-def asm_facts(function, body, start_line, lmap):
+class _SourceColumns:
+    """Whether a column of the .i is the column of the source line it stands for: the .i line and the source
+    line agree up to it (no macro expanded, no comment removed before it).  Where they do not, the .i column says
+    nothing about the source and only the line is compared (Orion places a node of the .i by the source line;
+    exact macro positions are checked on the .c by check_c_macro_origin --all-nodes)."""
+
+    def __init__(self, i_path, lmap):
+        self.i_path, self.lmap, self.i_lines, self.sources = i_path, lmap, None, {}
+
+    def _source(self, name):
+        if name not in self.sources:
+            path = re.sub(r"^/mnt/([a-zA-Z])/", lambda m: m[1].upper() + ":/", name)
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    self.sources[name] = f.read().splitlines()
+            except OSError:
+                self.sources[name] = None
+        return self.sources[name]
+
+    def column(self, actual, col):
+        if col is None or self.i_path is None:
+            return None
+        if self.i_lines is None:
+            with open(self.i_path, encoding="utf-8", errors="replace") as f:
+                self.i_lines = f.read().splitlines()
+        name, line = self.lmap.presumed(actual)
+        source = self._source(name) if name else None
+        if not source or not 0 < line <= len(source) or not 0 < actual <= len(self.i_lines):
+            return None
+        return col if self.i_lines[actual - 1][:col] == source[line - 1][:col] else None
+
+
+def asm_facts(function, body, start_line, lmap, columns=None):
     """[[line, col, [[Orion kind, line, col] of each operand]]] of the GCCAsmStmt of a function body, in preorder
     (presumed line and column of ``range.begin``; the operands are the statement's JSON children: the output
-    then the input expressions, each at the first node below the wrappers Orion has no node for).
+    then the input expressions, each at the first node below the wrappers Orion has no node for).  A column is
+    None where the .i column is not the source column (``_SourceColumns``).
 
     The JSON's lines are delta-coded: the function is walked from the last line written before it."""
     if not _contains_kind(body, "GCCAsmStmt"):
@@ -169,10 +205,7 @@ def asm_facts(function, body, start_line, lmap):
     state.walk(function)
 
     def place(node):
-        begin = _begin(node)
-        begin = begin.get("expansionLoc", begin)
-        at = begin.get("_at")
-        return [lmap.presumed(at[1])[1] if at and at[1] is not None else None, begin.get("col")]
+        return _asm_place(node, lmap, columns)
     out = []
     stack = [body]
     while stack:
@@ -188,6 +221,16 @@ def asm_facts(function, body, start_line, lmap):
             out.append(place(node) + [operands])
         stack.extend(reversed(children(node)))
     return out
+
+
+def _asm_place(node, lmap, columns):
+    begin = _begin(node)
+    begin = begin.get("expansionLoc", begin)
+    at = begin.get("_at")
+    if not at or at[1] is None:
+        return [None, None]
+    col = columns.column(at[1], begin.get("col")) if columns is not None else begin.get("col")
+    return [lmap.presumed(at[1])[1], col]
 
 
 def _contains_kind(node, kind):
@@ -247,15 +290,20 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
     definition_lines = {}  # name -> presumed begin line of its definition (any file of the unit)
     mismatch = 0
     nchunks = 0
+    file_asm = []          # [[line, col]] of the FileScopeAsmDecl written in the origin file
+    columns = _SourceColumns(i_path, lmap)
     for chunk in stream_top_level(proc.stdout):
         nchunks += 1
-        is_fn = False
+        is_fn = is_asm = False
         for raw in chunk[:4]:
             if raw == b'      "kind": "FunctionDecl",\n':
                 is_fn = True
                 break
+            if raw == b'      "kind": "FileScopeAsmDecl",\n':
+                is_asm = True
+                break
         text = None
-        if is_fn:
+        if is_fn or is_asm:
             # every file-scope function declaration is read (linkage, inline, weak); bodies only of definitions
             text = b"".join(chunk)
         start_line = last_line
@@ -274,6 +322,19 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
             continue
         node = json.loads(text.rstrip().rstrip(b","))
         del text
+        if is_asm:
+            # file-scope asm("…"): its place, if it is written in the origin file
+            state = _LocState()
+            state.line = start_line
+            state.walk(node)
+            begin = _begin(node)
+            begin = begin.get("expansionLoc", begin)
+            at = begin.get("_at")
+            if at and at[1] is not None:
+                pfile, _ = lmap.presumed(at[1])
+                if pfile is not None and main_n is not None and norm_path(pfile) == main_n:
+                    file_asm.append(_asm_place(node, lmap, columns))
+            continue
         inner = node.get("inner") or []
         body = next((c for c in inner if isinstance(c, dict) and c.get("kind") == "CompoundStmt"), None)
         declarations.setdefault(node.get("name"), []).append({
@@ -299,7 +360,7 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
         functions.append({"name": node.get("name"), "line": pline, "line_begin": bline,
                           "calls": calls, "counts": counts,
                           "storage": node.get("storageClass", ""),    # "static" / "extern" / "" (Clang's storageClass)
-                          "asm": asm_facts(node, body, start_line, lmap)})
+                          "asm": asm_facts(node, body, start_line, lmap, columns)})
     if ps is not None:
         try:
             peak_clang = max(peak_clang, ps.memory_info().rss)
@@ -327,7 +388,7 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
                           "col": int(m.group(3)), "message": m.group(5)})
     accepted = not diags and rc == 0
     result = {"clang_version": clang_version(clang), "file": main, "accepted": accepted,
-              "diagnostics": diags[:5], "n_errors": len(diags), "functions": functions,
+              "diagnostics": diags[:5], "n_errors": len(diags), "functions": functions, "file_asm": file_asm,
               "stats": {"seconds": round(time.time() - t0, 2), "top_level_decls": nchunks,
                         "clang_rc": rc, "presumed_mismatch": mismatch,
                         "clang_peak_rss_mb": round(peak_clang / 1e6, 1)}}
@@ -465,7 +526,11 @@ NODE_KINDS = {"CallExpr": "Call", "DeclRefExpr": "Use", "BinaryOperator": "Ope",
               "ReturnStmt": "Jump", "BreakStmt": "Jump", "ContinueStmt": "Jump", "GotoStmt": "Jump",
               "IndirectGotoStmt": "Jump", "AddrLabelExpr": "Ope", "CompoundLiteralExpr": "Ope",
               "VarDecl": "Var", "ParmVarDecl": "Var", "VAArgExpr": "Ope", "OffsetOfExpr": "Ope",
-              "GCCAsmStmt": "Asm"}
+              "GCCAsmStmt": "Asm", "FileScopeAsmDecl": "Asm",
+              # as c_node_kinds.tsv reads them: ({ … }) is Orion's Block, __func__ a Use of the predefined
+              # variable, the builtins that are no CallExpr an Ope
+              "StmtExpr": "Block", "PredefinedExpr": "Use", "GenericSelectionExpr": "Ope", "ChooseExpr": "Ope",
+              "TypeTraitExpr": "Ope", "AtomicExpr": "Ope"}
 
 
 def _place(loc):

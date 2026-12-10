@@ -533,6 +533,8 @@ def _flowchart(ix, symbol, line=None, **_):
         if branch == M.BREAK:
             return "flow", "break"
         if branch == M.GOTO:
+            if nodes[u]["kind"] == M.ASM:       # asm goto: the edge to each of its labels
+                return "flow", f"goto {nodes[v].get('name', '')}".strip()
             return "flow", f"goto {nodes[u].get('label', '')}".strip()
         if branch in (M.TRUE, M.FALSE):
             return branch, BRANCH_LABEL[branch]
@@ -597,8 +599,8 @@ def _flowchart(ix, symbol, line=None, **_):
         if node == exit_:
             out_nodes.append(_node(ix, node, "終了", "end", node))
             continue
-        if kind == M.SEL and data["type"] in ("if", "switch"):
-            node_type = "decision"
+        if (kind == M.SEL and data["type"] in ("if", "switch")) or (kind == M.ASM and data.get("labels")):
+            node_type = "decision"          # asm goto branches to its labels (or falls through)
         elif kind == M.LOOP:
             node_type = "loop-start"
         elif kind == M.JUMP and data["type"] == "return":
@@ -623,7 +625,7 @@ def _flowchart(ix, symbol, line=None, **_):
         if kind == M.LOOP:
             extra["loop"] = data["type"]
         elif node_type == "decision":
-            extra["branch"] = data["type"]
+            extra["branch"] = "asm goto" if kind == M.ASM else data["type"]
         label, spelled = _spelling_fields(ix, node)
         if kind == M.ERROR:
             extra["detail"] = f"{data.get('message', '')} ({data.get('stage')}, {data.get('granularity')})"

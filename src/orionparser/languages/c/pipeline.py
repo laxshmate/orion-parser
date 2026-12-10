@@ -209,11 +209,68 @@ class CGrammar(DeclarationRules, LexicalRules):
         if body["labels"] is not None and "goto" not in qualifiers:
             raise self.error(p.lexpos(5), "asm goto labels without the goto qualifier")
         # (`asm goto("…")` without a label list: Clang 18 accepts it, so it is accepted here too)
+        self.check_asm(body)
         p[0] = {"type": "GNUAsmStatement", "keyword": p[1], "qualifiers": qualifiers, **body}
 
     def p_gnu_asm_external(self, p):
         "external : GNU_ASM '(' string_literal ')' ';'"
+        self.check_plain_literal(p[3], p.lexpos(3))
         p[0] = {"type": "GNUFileScopeAsm", "keyword": p[1], "template": p[3]}
+
+    # What Clang's Sema checks without knowing the target (the constraint letters and register names are the
+    # target's: not checked, spec §12.8.1): ordinary string literals, output constraints that start with `=` or
+    # `+` and name an lvalue, inputs without them, unique operand / label names, the operand references of the
+    # template (GCCAsmStmt::AnalyzeAsmString).
+    _LVALUES = frozenset({"Identifier", "SubscriptExpression", "MemberExpression", "CompoundLiteral", "StringLiteral"})
+
+    def check_plain_literal(self, literal, offset):
+        for part in literal["parts"]:
+            self.plain_string(part, offset)
+
+    def check_asm(self, body):
+        spots = self.asm_spots
+        self.check_plain_literal(body["template"], spots.get(id(body["template"]), 0))
+        names = {}
+        for role, operands in (("output", body["outputs"]), ("input", body["inputs"])):
+            for operand in operands:
+                at, expression_at = spots.get(id(operand), (0, 0))
+                self.check_plain_literal(operand["constraint"], at)
+                constraint = "".join(_literal_text(part) for part in operand["constraint"]["parts"])
+                if role == "output":
+                    if not constraint.startswith(("=", "+")):
+                        raise self.error(at, f"invalid output constraint {constraint!r} in asm")
+                    expression = operand["expression"]
+                    if expression["type"] == "CastExpression":
+                        raise self.error(expression_at, "invalid use of a cast in an inline asm context requiring "
+                                                        "an lvalue")
+                    if expression["type"] not in self._LVALUES and not (
+                            expression["type"] == "UnaryExpression" and expression["operator"] == "*"):
+                        raise self.error(expression_at, "invalid lvalue in asm output")
+                elif constraint.startswith(("=", "+")):
+                    raise self.error(at, f"invalid input constraint {constraint!r} in asm")
+                if operand["name"] is not None:
+                    if operand["name"] in names:
+                        raise self.error(at, f"duplicate use of asm operand name {operand['name']!r}")
+                    names[operand["name"]] = role
+        alternatives = {"".join(_literal_text(part) for part in o["constraint"]["parts"]).count(",") + 1
+                        for o in body["outputs"] + body["inputs"]}
+        if len(alternatives) > 1:
+            operand = (body["outputs"] + body["inputs"])[0]
+            raise self.error(spots.get(id(operand), (0, 0))[0], "asm constraint has an unexpected number of alternatives")
+        for clobber in body["clobbers"]:
+            self.check_plain_literal(clobber, spots.get(id(clobber), 0))
+        labels = body["labels"] or []
+        for label in labels:
+            if label in names:
+                raise self.error(self.goto_targets.get(label, 0), f"duplicate use of asm operand name {label!r}")
+            names[label] = "label"
+        if not body["basic"]:
+            count = len(body["outputs"]) + len(body["inputs"]) + len(labels) + sum(
+                1 for o in body["outputs"] if _literal_text(o["constraint"]["parts"][0]).startswith("+"))
+            problem = _asm_template_problem("".join(_literal_text(part) for part in body["template"]["parts"]),
+                                            count, names)
+            if problem:
+                raise self.error(spots.get(id(body["template"]), 0), problem)
 
     def p_asm_qualifiers(self, p):
         """asm_qualifiers : empty
@@ -237,6 +294,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                     | string_literal ':' asm_operands ':' asm_operands ':' asm_clobbers
                     | string_literal ':' asm_operands ':' asm_operands ':' asm_clobbers ':' asm_labels"""
         n = len(p)
+        self.asm_spots[id(p[1])] = p.lexpos(1)
         p[0] = {"template": p[1], "basic": n == 2,
                 "outputs": p[3] if n > 2 else [], "inputs": p[5] if n > 4 else [],
                 "clobbers": p[7] if n > 6 else [], "labels": p[9] if n > 8 else None}
@@ -259,6 +317,9 @@ class CGrammar(DeclarationRules, LexicalRules):
             p[0] = {"type": "GNUAsmOperand", "name": None, "constraint": p[1], "expression": p[3]}
         else:
             p[0] = {"type": "GNUAsmOperand", "name": p[2], "constraint": p[4], "expression": p[6]}
+        opening = p.lexpos(len(p) - 3)          # the `(` before the expression
+        match = re.compile(r"\s*").match(self.source, opening + 1)
+        self.asm_spots[id(p[0])] = (p.lexpos(len(p) - 4), match.end())
 
     def p_asm_clobbers(self, p):
         """asm_clobbers : empty
@@ -269,10 +330,12 @@ class CGrammar(DeclarationRules, LexicalRules):
             if p[1] is None:
                 p[0] = []
             elif p.slice[1].type == "string_literal":
+                self.asm_spots[id(p[1])] = p.lexpos(1)
                 p[0] = [p[1]]
             else:
                 p[0] = p[1]
         else:
+            self.asm_spots[id(p[3])] = p.lexpos(3)
             p[1].append(p[3])
             p[0] = p[1]
 
@@ -538,6 +601,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         if previous and prefix and previous != prefix:
             raise self.error(p.lexpos(2), "incompatible string literal encoding prefixes")
         p.slice[0].prefix = prefix or previous
+        p.set_lexpos(0, p.lexpos(1))
         if len(p) == 2:
             p[0] = {"type": "StringLiteral", "parts": [p[1]]}
         else:
@@ -552,9 +616,47 @@ class CGrammar(DeclarationRules, LexicalRules):
                 return symbol.scope[name]
         return self.file_scope.get(name, name in self.assumed_types)
 
-    def ordinary_binding(self, name, stack):
-        """True if a declaration of ``name`` in the ordinary identifier name space is visible."""
-        return any(hasattr(symbol, "scope") and name in symbol.scope for symbol in stack) or name in self.file_scope
+    @staticmethod
+    def at_declarator_end(parser):
+        """True if the parser has just read the declarator of a declaration (an initializer ``=`` could follow:
+        the reductions for ``=`` end with ``first_head`` / ``next_head`` on top), where GCC and Clang take an asm
+        label.  Not after a parameter, a member, an expression or a function declarator about to get a body."""
+        states = parser.statestack.copy()
+        symbols = [symbol.type for symbol in parser.symstack]
+        while True:
+            action = parser.action[states[-1]].get("=")
+            if action is None:
+                return False
+            if action >= 0:
+                return symbols[-1] in ("first_head", "next_head")
+            rule = parser.productions[-action]
+            if rule.len:
+                del states[-rule.len:]
+                del symbols[-rule.len:]
+            states.append(parser.goto[states[-1]][rule.name])
+            symbols.append(rule.name)
+
+    def asm_label(self, token):
+        """An asm label ``__asm__("name")`` (dropped; noted among the extensions as before): no qualifier, one
+        ordinary string literal (adjacent ones concatenated)."""
+        if token.asm_qualifiers:
+            first = token.asm_qualifiers[0]
+            raise self.error(first.lexpos, f"meaningless '{first.value}' on asm outside function")
+        group = token.asm_group
+        if len(group) < 3 or group[-1].type != ")" or any(item.type != "STRING" for item in group[1:-1]):
+            self.unexpected(group[1].lexpos if len(group) > 1 else token.lexpos)
+        for item in group[1:-1]:
+            self.plain_string(item.value, item.lexpos)
+        sink, record = token.asm_record
+        if not getattr(token, "asm_noted", False):
+            token.asm_noted = True
+            sink.append(record)
+
+    def plain_string(self, literal, offset):
+        prefix = literal[:literal.index('"')]
+        if prefix:
+            kind = "wide" if prefix == "L" else "unicode"
+            raise self.error(offset, f"cannot use {kind} string literal in 'asm'")
 
     def is_typedef(self, name, stack):
         return bool(self.name_binding(name, stack))
@@ -601,6 +703,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.labels = {}
         self.goto_targets = {}
         self.after_colon = 0
+        self.after_asm_label = False
+        self.asm_spots = {}
         if not resume:
             self.reset_scopes()
         hook = self.checkpoint_hook
@@ -620,31 +724,26 @@ class CGrammar(DeclarationRules, LexicalRules):
                 token = following if following is not None else next(tokens, None)
                 following = None
                 continue
+            if self.after_asm_label and token.type not in ("=", ",", ";"):
+                # after an asm label: an initializer, the next declarator or the end of the declaration
+                # (`int f(void) __asm__("g") { … }` is no function definition: Clang rejects it too)
+                self.unexpected(token.lexpos)
+            self.after_asm_label = False
             if token.type == "GNU_ASM":
-                if self.stack_prefix(parser, "GNU_ASM") is None:
-                    # an asm label of a declarator (`int f(void) __asm__("f_real");`): dropped with its group,
-                    # noted among the extensions as before
-                    sink, record = token.asm_record
-                    if not getattr(token, "asm_noted", False):
-                        token.asm_noted = True
-                        sink.append(record)
+                if self.stack_prefix(parser, "GNU_ASM") is not None:
+                    # a GNU asm statement / file-scope asm: the qualifiers and the parenthesized group are parsed
+                    if token.after_attribute is not None:
+                        raise self.error(token.after_attribute, "an attribute list cannot appear here")
+                    tokens = itertools.chain(token.asm_group, [following] if following is not None else [], tokens)
+                    following = None
+                elif self.at_declarator_end(parser):
+                    self.asm_label(token)
+                    self.after_asm_label = True
                     token = following if following is not None else next(tokens, None)
                     following = None
                     continue
-                # a GNU asm statement / file-scope asm: the qualifiers and the parenthesized group are parsed
-                tokens = itertools.chain(token.asm_group, [following] if following is not None else [], tokens)
-                following = None
-            elif (token.type == "NAME" and token.value == "asm" and getattr(self, "gnu_extensions", False)
-                    and self.stack_prefix(parser, "GNU_ASM") is not None
-                    and not self.ordinary_binding(token.value, parser.symstack)):
-                # GNU C keyword `asm` (graph analysis only; the strict C17 parse keeps it an identifier, as
-                # Clang -std=c17 does): only where an asm statement / file-scope asm may start, followed by a
-                # qualifier or `(`, and when no declaration of an ordinary identifier `asm` is visible
-                following = next(tokens, None)
-                if following is not None and (following.type in ("(", "GOTO")
-                                              or (following.type, following.value) in (("QUALIFIER", "volatile"),
-                                                                                         ("FUNCTION_SPEC", "inline"))):
-                    token.type = "GNU_ASM"
+                else:
+                    self.unexpected(token.lexpos)       # `return __asm__("x") 1;`, a parameter, a member …
             if token.type == "NAME":
                 builtin = _BUILTINS.get(token.value) or (
                     _GNU_BUILTINS.get(token.value) if getattr(self, "gnu_extensions", False) else None)
@@ -736,6 +835,77 @@ class CGrammar(DeclarationRules, LexicalRules):
         if token is None:
             raise self.error(len(self.source), "unexpected end of file")
         raise self.error(token.lexpos, f"unexpected {token.value!r}")
+
+
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "e": "\x1b",
+            "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+def _literal_text(literal):
+    """The characters of one ordinary string literal token (escapes decoded; good enough for asm templates)."""
+    body = literal[literal.index('"') + 1:-1]
+    out, i = [], 0
+    while i < len(body):
+        c = body[i]
+        if c != "\\" or i + 1 >= len(body):
+            out.append(c)
+            i += 1
+            continue
+        nxt = body[i + 1]
+        if nxt in "01234567":
+            m = re.match(r"[0-7]{1,3}", body[i + 1:])
+            out.append(chr(int(m[0], 8)))
+            i += 1 + len(m[0])
+        elif nxt == "x":
+            m = re.match(r"[0-9a-fA-F]+", body[i + 2:])
+            out.append(chr(int(m[0], 16) & 0xFF) if m else "x")
+            i += 2 + (len(m[0]) if m else 0)
+        else:
+            out.append(_ESCAPES.get(nxt, nxt))
+            i += 2
+    return "".join(out)
+
+
+def _asm_template_problem(template, count, names):
+    """Clang's GCCAsmStmt::AnalyzeAsmString on an extended asm template: ``%%`` and ``%=`` are escapes, otherwise
+    ``%`` takes an optional letter (modifier) and then an operand number below ``count`` (outputs, `+` outputs
+    once more, inputs, labels) or ``[name]`` of an operand or label.  None if the template is right."""
+    i, n = 0, len(template)
+    while i < n:
+        if template[i] != "%":
+            i += 1
+            continue
+        i += 1
+        if i >= n:
+            return "invalid % escape in inline assembly string"
+        c = template[i]
+        i += 1
+        if c in "%=":
+            continue
+        if c.isalpha() and c.isascii():
+            if i >= n:
+                return "invalid % escape in inline assembly string"
+            c = template[i]
+            i += 1
+        if c.isdigit():
+            j = i - 1
+            while i < n and template[i].isdigit():
+                i += 1
+            if int(template[j:i]) >= count:
+                return "invalid operand number in inline asm string"
+            continue
+        if c == "[":
+            end = template.find("]", i)
+            if end < 0:
+                return "unterminated symbolic operand name in inline assembly string"
+            if end == i:
+                return "empty symbolic operand name in inline assembly string"
+            if template[i:end] not in names:
+                return "unknown symbolic operand name in inline assembly string"
+            i = end + 1
+            continue
+        return "invalid % escape in inline assembly string"
+    return None
 
 
 _state = local()

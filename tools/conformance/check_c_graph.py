@@ -20,7 +20,9 @@ written, the parameters' array bounds too) with libclang's cursors of the same .
 without it every file fails with "libclang の正解役が無い").  (d) The integer constants of the origin file's
 declarations (array lengths, enumerators, case values, bit widths, _Static_assert) are compared with libclang's.
 (e) Per function, the GNU asm statements (Asm nodes; clang's GCCAsmStmt) in preorder: line, column and the
-operand expressions (Orion kind, line, column of each output then input) — c_clang_oracle.asm_facts.
+operand expressions (Orion kind, line, column of each output then input) — c_clang_oracle.asm_facts; and the
+file-scope asm of the origin file (clang's FileScopeAsmDecl): line, column.  An oracle JSON without these keys
+is out of date and counts as a mismatch (tools/conformance/c_oracle_asm.py writes them).
 No function is set aside as "not comparable".
 
 Files Clang rejected and files the preprocessor could not produce are reported
@@ -261,13 +263,35 @@ def compare_constants(theirs, ours):
 
 
 def _asm_equal(theirs, ours):
-    """The asm facts are equal; a column 0 on Orion's side (a node made inside a macro expansion of a .i from an
-    external preprocessor: spec §12.3, the column is not known) matches any column of clang's."""
+    """The asm facts are equal.  Columns are compared where both sides know the source column: clang's is None
+    where the .i column is not the source's (c_clang_oracle._SourceColumns: a macro expanded or a comment removed
+    before it on that line), Orion's is 0 for a node made inside a macro expansion of a .i from an external
+    preprocessor (spec §12.3).  The exact places of those are compared on the .c (check_c_macro_origin
+    --all-nodes)."""
     def same(a, b):
-        return a[0] == b[0] and (b[1] == 0 or a[1] == b[1])
+        return a[0] == b[0] and (a[1] is None or b[1] == 0 or a[1] == b[1])
     return len(theirs) == len(ours) and all(
         same(a, b) and len(a[2]) == len(b[2]) and all(x[0] == y[0] and same(x[1:], y[1:]) for x, y in zip(a[2], b[2]))
         for a, b in zip(theirs, ours))
+
+
+def file_asm_from_graph(g, origin):
+    """[[line, col]] of the file-scope asm (Asm type=file) of the origin file, in order."""
+    from orionparser.graph import model as M
+    files = [d["file"] for _, d in g.nodes(data=True) if d["kind"] == M.FILE and _origin_matches(d, origin)]
+    if not files:
+        return []
+    return sorted([d["line"], d["col"]] for _, d in g.nodes(data=True)
+                  if d["kind"] == M.ASM and d.get("type") == "file" and d["file"] == files[0])
+
+
+def compare_file_asm(theirs, ours):
+    """Mismatch records for the file-scope asm (clang's FileScopeAsmDecl, c_clang_oracle ``file_asm``)."""
+    if theirs is None:
+        return [("*", "file-scope asm", "oracle JSON without 'file_asm' (write it again)", ours)]
+    if len(theirs) != len(ours) or not all(_asm_equal([a + [[]]], [b + [[]]]) for a, b in zip(sorted(theirs), ours)):
+        return [("*", "file-scope asm", theirs, ours)]
+    return []
 
 
 def compare(expected, actual, syntactic=None):
@@ -311,10 +335,11 @@ def compare(expected, actual, syntactic=None):
         for kind in KINDS:
             if function["counts"].get(kind, 0) != mine["counts"][kind]:
                 out.append((name, kind, function["counts"].get(kind, 0), mine["counts"][kind]))
-        # GNU asm statements: place and operands (an oracle JSON written before the key existed counts as none:
-        # an asm statement Orion finds there shows as a difference, and the oracle is to be written again)
-        if not _asm_equal(function.get("asm", []), mine.get("asm", [])):
-            out.append((name, "asm statements", function.get("asm", []), mine.get("asm", [])))
+        # GNU asm statements: place and operands (an oracle JSON without the key is out of date: a difference)
+        if "asm" not in function:
+            out.append((name, "asm statements", "oracle JSON without 'asm' (write it again)", mine.get("asm", [])))
+        elif not _asm_equal(function["asm"], mine.get("asm", [])):
+            out.append((name, "asm statements", function["asm"], mine.get("asm", [])))
         if syntactic is None:
             continue
         if lc is None:
@@ -361,6 +386,7 @@ def check_one(job):
         result["fallbacks"] = graph.graph.get("location_fallbacks", 0)
         actual = facts_from_graph(graph, origin)
         orion_constants = constants_from_graph(graph, origin)
+        orion_file_asm = file_asm_from_graph(graph, origin)
         del graph
         result["seconds"] = round(time.time() - started, 2)       # Orion's own time (the graph)
         if actual is None:
@@ -379,6 +405,7 @@ def check_one(job):
                 result["mismatches"].append(("*", "oracle", "libclang", str(error)))
             result["libclang_seconds"] = round(time.time() - lc_started, 2)
             result["mismatches"] += compare(oracle["functions"], actual, syntactic)
+            result["mismatches"] += compare_file_asm(oracle.get("file_asm"), orion_file_asm)
             if syntactic is not None:
                 result["constants"] = Counter(c for c, _, _, _ in constants)
                 result["mismatches"] += compare_constants(constants, orion_constants)

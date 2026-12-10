@@ -2193,7 +2193,9 @@ class CGraphBuilder(FlowFacts):
         index = 0
         for operand in s["outputs"]:
             constraint = "".join(part.strip('"') for part in operand["constraint"]["parts"])
-            child = self.expr(operand["expression"], "readwrite" if "+" in constraint else "write")
+            # GCC: `=` (written) or `+` (read and written) is the first character of an output constraint and holds
+            # for every alternative (`"+r,m"`); `&` (early clobber) and the letters do not change the access
+            child = self.expr(operand["expression"], "readwrite" if constraint.startswith("+") else "write")
             # what the asm stores is not known: an output that is a pointer container gets an unknown value
             self.flow_write(child, frozenset({("x", M.WHY_ASM_OUTPUT)}), self.site(node))
             self.ast(node, child, "output", index)

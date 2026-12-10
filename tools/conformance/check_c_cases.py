@@ -25,7 +25,8 @@ The outcome of a file is one of:
   match           every function compared both ways and equal
   mismatch        a difference (never expected: the test fails)
   orion-rejects   Clang accepts it, Orion does not parse it (the reason is recorded)
-  clang-rejects   Clang rejects it in both tiers (not compared)
+  clang-rejects   Clang rejects it in both tiers (not compared; whether Orion accepts or rejects it is recorded in
+                  expected.json, so a change shows)
 
 There is no "not comparable" outcome.  libclang is required (pip libclang==18.1.1 and the LLVM dll): without it the
 run fails with "libclang の正解役が無い".  Exit code 1 on a mismatch, or when a file's row differs from expected.json.
@@ -179,7 +180,16 @@ def run_case(path, work):
     res = oracle.run_tiered(str(ipath), str(path), extra_flags=extra)
     if not res["accepted"]:
         diag = (res["diagnostics"] or [{"message": "rejected"}])[0]["message"]
-        return {"result": "clang-rejects", "tier": res["tier"], "reason": diag[:160]}
+        row = {"result": "clang-rejects", "tier": res["tier"], "reason": diag[:160]}
+        # what Orion does with it is recorded (and so checked against expected.json): a case written to be
+        # rejected (an asm in a place no grammar allows, …) must stay rejected; Orion accepts some that clang
+        # rejects for a semantic reason (conflicting types …: spec §12.8.1)
+        try:
+            build_c_graph(analyze_c_unit(ipath, root=path.parent), root=path.parent)
+            row["orion"] = "accepts"
+        except ValueError:
+            row["orion"] = "rejects"
+        return row
     row = {"tier": res["tier"], "functions": len(res["functions"])}
     if extra:
         row["clang_flags"] = extra
@@ -197,6 +207,7 @@ def run_case(path, work):
     # the second oracle (libclang: the syntactic form) is required: without it the check fails, it is not skipped
     syntactic = lc.syntactic_facts(ipath, str(path), flags, constants=constants)
     mismatches = check.compare(res["functions"], actual, syntactic)
+    mismatches += check.compare_file_asm(res.get("file_asm"), check.file_asm_from_graph(graph, str(path)))
     mismatches += check.compare_constants(constants, check.constants_from_graph(graph, str(path)))
     # the items clang drops from the semantic form (excess, overridden) = the ones Orion marks
     kept, lists = _json_init_places(ipath, flags)

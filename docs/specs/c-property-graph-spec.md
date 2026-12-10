@@ -536,7 +536,7 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 | 構文 | 実装 | 出る AST |
 |---|---|---|
 | `__attribute__((…))` `__asm__(…)` `__extension__` `__inline` など | システムヘッダ用の字句アダプタを全トークンに適用 | (読み飛ばし / 別名) |
-| GNU asm 文 `__asm__ volatile("…" : "=r"(x) : "r"(y) : "cc")`、`asm goto`、ファイルスコープの `asm("…");` | 字句アダプタが `__asm__`/`__asm` とその後ろの修飾子・かっこの組を 1 つのトークン `GNU_ASM` にまとめ、`tokens_for_parse` が文・外部宣言の始まりでだけかっこの中を構文解析にかける(それ以外の位置、つまり宣言子の asm ラベルは従来どおり読み飛ばす)。`asm` は GNU モードだけ(§12.1.2) | `GNUAsmStatement{keyword, qualifiers, template, basic, outputs, inputs, clobbers, labels}`、`GNUAsmOperand{name, constraint, expression}`、`GNUFileScopeAsm{keyword, template}` |
+| GNU asm 文 `__asm__ volatile("…" : "=r"(x) : "r"(y) : "cc")`、`asm goto`、ファイルスコープの `asm("…");` | 字句アダプタが `__asm__`/`__asm` とその後ろの修飾子・かっこの組を 1 つのトークン `GNU_ASM` にまとめ、`tokens_for_parse` が文・外部宣言の始まりではかっこの中を構文解析にかけ、宣言子の直後では asm ラベルとして読み飛ばし、それ以外の位置では拒否する。`__asm__` は厳密な C17 でも、`asm` は GNU モードだけ(§12.1.2) | `GNUAsmStatement{keyword, qualifiers, template, basic, outputs, inputs, clobbers, labels}`、`GNUAsmOperand{name, constraint, expression}`、`GNUFileScopeAsm{keyword, template}` |
 | GNU 文式 `({ … })` | 同上(`GNU_BLOCK_OPEN`) | `GNUStatementExpression` |
 | ファイルスコープの余分な `;` | 字句段で捨てる | (無し) |
 | `&&label` | 生成規則 `primary : AND LABEL_NAME` | `GNULabelAddress{label}` |
@@ -572,34 +572,59 @@ clang は `-std=c17` でも GNU 拡張を受理するため、コーパスの `.
 グラフでは `a ?: b` は `Ope(Ternary, omitted_operand=True)` で `cond` と `else` の 2 辺(`a` は 1 回だけ評価される)、
 case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `CaseStmt` 1 個と同じ数え方)。
 
-### 12.1.2 GNU asm 文(2026-12-10 追記)
+### 12.1.2 GNU asm 文(2026-12-10 追記、同日 監査を受けて改訂)
 
 文法は GCC の Extended Asm / Basic Asm: `asm-keyword asm-qualifiers ( template [: outputs [: inputs [: clobbers
-[: goto-labels]]]] ) ;`。被演算子は `[名前] "制約" (式)`。
+[: goto-labels]]]] ) ;`。被演算子は `[名前] "制約" (式)`。受理・拒否・位置・被演算子は clang 18 に合わせる。
 
-- **キーワード**: `__asm__` と `__asm` はシステムヘッダの中と GNU モード。`asm` は GNU モードだけで、しかも文・外部宣言の
-  始まりにあり、後ろが修飾子か `(` で、通常の識別子 `asm` の宣言が見えないときに限る(clang `-std=c17` では `asm` は
-  識別子なので、厳密な C17 の構文解析は従来どおり識別子として読む。clang と突き合わせるケースは `-fgnu-keywords` を足す)。
-- **修飾子**: `volatile` `__volatile__` `__volatile` `inline` `__inline__` `__inline` `goto`(重複は拒否)。ラベルの節は
-  `goto` があるときだけ書け、1 つ以上のラベルが要る(clang 18 と同じ。clang は `goto` があってラベルの節の無い
-  `asm goto("")` も受理するので、受理する)。ファイルスコープの asm に修飾子は書けない。
-- **asm ラベル**(`extern int f(void) __asm__("f_real");`、`register int r __asm__("ebx");`)は宣言子の一部なので、
-  文・外部宣言の始まりではない位置の `GNU_ASM` として従来どおり読み飛ばす(`systemHeaderExtensions` に残る)。
+- **キーワードとモード**: `__asm__` と `__asm` はどのモードでもキーワード(clang `-std=c17` と同じ。厳密な C17 の
+  `orion-parser parse` でも asm 文・asm ラベルとして読む)。`asm` と `typeof` は GNU モード(グラフ解析)だけのキーワードで、
+  GNU モードは **clang `-std=c17 -fgnu-keywords`** に当たる(`asm` を識別子に使う `int asm;` は GNU モードでは拒否。clang
+  の正解役 `c_clang_oracle.CLANG_FLAGS` も `-fgnu-keywords` を付ける。`-std=gnu17` にしないのは、それ以外の方言の差
+  (`inline` の意味など)を持ち込まないため)。GNU モードでは利用者コードの虚数定数 `2i` も受理する(clang と同じ)。
+- **書ける位置**: (1) 文の始まり → asm 文、(2) 外部宣言の始まり → ファイルスコープの asm、(3) 宣言(関数定義を除く)の
+  宣言子の直後(`=`・`,`・`;` が続くところ)→ asm ラベル(`extern int f(void) __asm__("f_real");`、`register int r
+  __asm__("ebx") = 0;`、`typedef`、for の初期化の宣言も)。それ以外(式の中・for の初期化の式・条件・引数・構造体の
+  メンバ・関数定義の宣言子 `int f(void) __asm__("g") {…}`)は拒否する(clang も拒否)。asm ラベルの後ろに来てよいのは
+  `=` `,` `;` と(字句段で落ちる)`__attribute__` だけ。asm 文の直前の `__attribute__((…))` は拒否(clang: an attribute list
+  cannot appear here)。
+- **修飾子**: `volatile` `__volatile__` `__volatile` `inline` `__inline__` `__inline` `goto`(重複は拒否)。asm ラベルと
+  ファイルスコープの asm には書けない(clang: meaningless 'volatile' on asm outside function)。ラベルの節は `goto` が
+  あるときだけ書け、1 つ以上のラベルが要る。clang は `goto` があってラベルの節の無い `asm goto("")` も受理するので受理する。
+- **意味の検査(対象に依らないもの、clang の Sema と同じ)**: 文字列はすべて普通の文字列リテラル(`L"…"` `u8"…"` などは
+  拒否。隣り合うものは連結)。出力の制約は `=` か `+` で始まり、式は左辺値(識別子・添字・メンバ・`*`・複合リテラル・
+  文字列。キャスト・`?:`・代入・演算は拒否)。入力の制約は `=`/`+` で始まらない。被演算子の制約の選択肢(`,` 区切り)の
+  数はすべて同じ。被演算子とラベルの名前は重複しない。拡張 asm(`:` が 1 つ以上)のテンプレートは clang の
+  AnalyzeAsmString と同じく読む: `%%` `%=` は文字、それ以外の `%` は省略可能な英字 1 つ(修飾子)に続けて、番号(出力 +
+  `+` の出力もう 1 回 + 入力 + ラベルの数より小さい)か `[名前]`(被演算子かラベルの名前)。基本 asm のテンプレートは読まない。
+  対象(x86_64 など)に依る検査はしない(§12.8.1)。
 - **グラフ**: 文は `Asm(type=statement)`、ファイルスコープは `Asm(type=file)`(File -ast(decl)->、ID は `パス::asm#n`)。
-  位置は clang の `GCCAsmStmt` / `FileScopeAsmDecl` の `range.begin`(キーワードの桁)。属性は書かれたままの文字列:
-  `template`、`outputs`/`inputs`(被演算子の頭 `[名前] "制約"` の並び)、`clobbers`、`labels`、`qualifiers`(正規化した語
-  `volatile`/`inline`/`goto`)、`keyword`(綴り)、`basic`(`:` が 1 つも無い基本 asm)。被演算子の式は `Asm -ast(output)->`
-  に続けて `-ast(input)->`(`index` は通し番号。clang の JSON の子と同じ順)。テンプレート・制約・破壊リスト・ラベルは
-  clang の JSON にも子として出ないので、ノードにしない。
-- **dfg**: 出力の式は書き込み(`Use.access=write`。制約に `+` があれば `readwrite`)、入力は読み。`"=m"(s.a)` などの部分的な
-  書き込みは代入の左辺と同じ規則(`partial`)。§6.4 の値の流れでは、出力の入れ物に「未知」(`asm 文の出力`)が入る。
-- **cfg**: asm 文は 1 つの節点。`asm goto` は各ラベルへ `goto`、次へ `flow`。循環的複雑度はラベル 1 つにつき 1 を足す。
-- **検証**: `check_c_graph.compare` が関数ごとに asm 文の(行, 桁, 被演算子ごとの (Orion の種類, 行, 桁))の並びを clang の
-  JSON(`c_clang_oracle.asm_facts`。被演算子は `ImplicitCastExpr`/`ParenExpr` などの包みの下の最初のノード)と比べる。外部の
-  前処理系の `.i` でマクロ展開の中にできたノードは Orion の桁が 0(§12.3)なので、そのときは行だけを比べる。全ノードの比較
-  (`check_c_macro_origin.py --all-nodes`、`c_node_kinds.tsv`)では `GCCAsmStmt` を `Asm` として位置まで比べる。ケースは
-  `tests/conformance/c_cases/c01_asm_statements.c`・`c02_asm_keyword.c`(1 行目の `// CLANG-FLAGS: -fgnu-keywords` を
-  clang の両段・libclang に渡す)。`GRAPH_SCHEMA_VERSION` は 8 → 9。
+  位置は clang の `GCCAsmStmt` / `FileScopeAsmDecl` の `range.begin`(キーワードの桁。マクロの中なら §12.3 の規則)。
+  属性は書かれたままの文字列: `template`、`outputs`/`inputs`(被演算子の頭 `[名前] "制約"` の並び)、`clobbers`、
+  `labels`、`qualifiers`(正規化した語 `volatile`/`inline`/`goto`)、`keyword`(綴り)、`basic`(`:` が 1 つも無い基本 asm)。
+  被演算子の式は `Asm -ast(output)->` に続けて `-ast(input)->`(`index` は通し番号。clang の JSON の子と同じ順)。
+  テンプレート・制約・破壊リスト・ラベルは clang の JSON にも子として出ないので、ノードにしない。asm ラベルはノードにしない。
+- **dfg**: 出力の式は書き込み。制約の **最初の文字** が `+` なら読みと書き(`readwrite`)、`=` なら書き(`write`)。GCC では
+  この印はすべての選択肢に効くので、`"+r,m"` は読み書き、`"=&r,r"` は書き。入力は読み(`"0"` のような一致制約も読み)。
+  `"=m"(s.a)` などの部分的な書き込みは代入の左辺と同じ規則(`partial`)。破壊リスト(`"memory"` `"cc"`)はモデル化しない
+  (`"memory"` はメモリ全体を書き換えうるが、ポインタ経由の書き込みと同じく dfg は追わない。§6.3)。§6.4 の値の流れでは、
+  出力の入れ物に「未知」(`asm 文の出力`)が入る。
+- **cfg**: asm 文は 1 つの節点。`asm goto` は各ラベルへ `goto`、次へ `flow`。循環的複雑度はラベル 1 つにつき 1 を足す
+  (同じラベルを 2 度書くことはできない)。フローチャートでは、ラベルのある asm goto は分岐(`decision`、`branch=asm goto`)で、
+  ラベルへの辺のラベルは `goto <ラベル名>`。12_flowchart §5 の「図が要らない」判定(`_structure`)の分岐にも数える。
+- **検証**: `check_c_graph.compare` が関数ごとに asm 文の(行, 桁, 被演算子ごとの (Orion の種類, 行, 桁))の並びを、
+  `compare_file_asm` がファイルスコープの asm の(行, 桁)を clang の JSON(`c_clang_oracle.asm_facts` / `file_asm`)と比べる。
+  被演算子は `c_node_kinds.tsv` で透過のもの(`ImplicitCastExpr` `ParenExpr` `ImaginaryLiteral` など)の下の最初のノードで、
+  種類は表と同じ読み(`StmtExpr`→Block、`PredefinedExpr`→Use、`GenericSelectionExpr`/`ChooseExpr`/`TypeTraitExpr`/
+  `AtomicExpr`→Ope)。`.i` との比較の桁: clang の `.i` の桁は、その `.i` の行が元の行とその桁まで同じとき(手前でマクロが
+  展開されず、コメントも消えていないとき)だけ比べる(`c_clang_oracle._SourceColumns`)。Orion の桁が 0(外部の前処理系の
+  `.i` でマクロ展開の中にできたノード、§12.3)のときも行だけを比べる。マクロの位置そのもの(展開位置・綴りの位置・引数か)は、
+  他のノードの種類と同じく `.c` に対する全ノードの比較(`check_c_macro_origin.py --all-nodes`、`c_node_kinds.tsv` の
+  `GCCAsmStmt`→Asm)で桁まで比べる。コーパスの oracle JSON には `asm` と `file_asm` を `tools/conformance/c_oracle_asm.py`
+  で書き足した(429 ファイル中 clang が受理する 423 ファイル、関数名・呼び出し・数が保存済みのものと同じことを確かめてから)。
+  キーの無い JSON は差として数える(古い正解を黙って使わない)。ケースは `tests/conformance/c_cases/c01`〜`c05`(受理)と
+  `c10`〜`c24`(clang も拒否する形。`check_c_cases.py` は clang が拒否したケースで Orion が受理するか拒否するかも
+  expected.json に記録する)。`GRAPH_SCHEMA_VERSION` は 8 → 9。
 
 ### 12.1.1 前処理済み `.i` と元ソース
 
@@ -842,6 +867,8 @@ clang が拒否したファイルは比較の対象外(§11)。例:
   (clang: static declaration follows non-static declaration / redefinition as different kind of symbol /
   conflicting types)。
 - `typedef int T; void q(void){ static T; }` は clang も警告つきで受理し、Orion も GNU モードで受理する(何も宣言しない)。
+- GNU asm(§12.1.2)の対象に依る検査: 制約の文字(`"rr&&"` は x86_64 では不正)、破壊リストのレジスタ名(`"notareg"`)、
+  関数名を出力にする `"=r"(f)`(型を見ないと左辺値でないと分からない)。clang は拒否し、Orion は受理する。
 
 ### 12.10 グラフのキャッシュ
 
@@ -1096,9 +1123,13 @@ pytest: `tests/conformance/test_c_variants.py`(差 0 と、4 種類の図が同�
 構文解析かグラフで失敗したときは、Orion の前処理後のテキスト(`analyze_c_unit` の `edit_preprocessed` で受け取る、
 変えないもの)を clang にかける(`c_clang_oracle.py` の `CLANG_FLAGS` から AST の出力を除いたもの、拒否されたら
 `LENIENT_FLAGS` も足した第 2 段)。clang が受理すれば「different」(理由 `clang accepts, Orion rejects`、差に数える)、
-拒否すれば「n/a (clang rejects too)」。前処理で失敗した構成は「n/a (preprocess)」でメッセージを残す(前処理系には別に
-正解役の検査がある)。表には差のうち clang が受理したもの(`clang+`)と、n/a の内訳(`pp` / `clang-`)を出す。
-`--state` の保存結果には版(`state_version` 2)を入れ、別の版の結果は使わずにやり直す(再開はできる)。
+拒否しても、clang の最初のエラーの (ファイル, 行) が Orion の最初のエラーと違えば「different」(`both reject, different
+place`)、同じときだけ「n/a (clang rejects too)」。clang の設定は `CLANG_FLAGS`(`-fgnu-keywords` つき、§12.1.2)。前処理で
+失敗した構成は、前処理系の正解役と同じ GNU cpp(WSL の `cpp -E -std=c17 -pedantic-errors`。解析の前処理と同じく GCC の pedantic な警告はエラー。構成の `-U`/`-D`/`-I`)にかけ、GNU cpp も
+失敗したときだけ「n/a (preprocess)」(通れば `GNU cpp preprocesses it, Orion does not`、走らなければその理由で差)。
+入口か新しい解析が `ValueError` 以外の例外で落ちたら、常に差(`Orion crashed`。新しい解析の例外も記録して検査を続ける)。
+表には差のうちこれらの理由のもの(`clang+`)と、n/a の内訳(`pp` / `clang-`)を出す。`--state` の保存結果には版
+(`state_version` 3)を入れ、別の版の結果は使わずにやり直す(再開はできる)。
 
 ### 12.13 組込み前処理系の記録による由来(2026-12-07 追記)
 
