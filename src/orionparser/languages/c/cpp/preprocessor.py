@@ -2206,7 +2206,8 @@ class _Run:
                             space = True
                         continue
                     if self.clang and not space and t.expansion and k >= 2 and (
-                            not exp[k - 2].expansion or exp[k - 2].expansion[0] is not t.expansion[0])                             and t.expansion[0].call_ref is not None:
+                            not exp[k - 2].expansion or exp[k - 2].expansion[0] is not t.expansion[0]) \
+                            and t.expansion[0].call_ref is not None:
                         space = self._call_had_space(t.expansion[0])
                     if t.flags & PREV_WHITE or space:
                         parts.append(" ")

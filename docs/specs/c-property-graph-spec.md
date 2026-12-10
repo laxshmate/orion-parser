@@ -755,6 +755,13 @@ case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `
 展開の内側から外へ、置換リストから来たものはその呼び出し(マクロ名)の位置へ移り、引数から来たものは引数の中の綴りの位置に
 留まる(`#define BAD(x) (x +)` の `BAD(1)` は `BAD` の位置、`ID(1 1)` は 2 つ目の `1`)。閉じていない `#if` / `#ifdef` は
 指令名の位置(GNU cpp は桁を出さないので、前処理系の診断の桁 0 はそのまま、`clang_col` に clang の桁を持つ)。
+clang の「expected ';' after …」のように前のトークンの終わりを指すエラーは、その終わりの位置(元の行の桁 + トークンの長さ)。
+
+2026-12-10(監査 audit4 の後): `c_pedantic/` に `a4_*` の 251 本(字句・型指定子・記憶域クラス・`restrict`・宣言の種類・
+意味の検査・前処理)を足し、396 本 792 回の比較で想定外の差 0、既知 14(上の 9 と、GNU モードの前処理が GNU cpp 11 に従う
+`a4_x07` `a4_x32` `a4_x33`、`-Wreturn-type` を寛容な段に合わせる `a4_x27` の GNU、宣言されていない識別子を GNU モードで
+`Unresolved` に残す `a4_sem_21` の GNU)。`ped_p42`(`sizeof(void)`)は検査するように
+なったので既知から外した。
 
 ### 12.1.1 前処理済み `.i` と元ソース
 
@@ -1522,9 +1529,11 @@ clang が指す文字):
   「redefinition of 'x' as different kind of symbol」(宣言子を読んだ時点。メンバは別の名前空間)。
 - `_Static_assert(式)`(メッセージ無し、C23)は拡張(厳密は `)` の位置で拒否)。`default` の重複は switch の終わりで、最後から
   2 つ目の `default` の位置(clang の ActOnFinishSwitchStmt の順)。前方参照の `enum E`(定義の前)は拡張(厳密はタグの位置)。
-- **宣言されていない識別子**: どの宣言も名前を与えない識別子は「use of undeclared identifier」(その位置。構文エラーより前:
-  shift 済みで reduce 前の識別子も `p_error` で報告)。関数呼び出し `f(…)` は、GNU モードでは暗黙の関数宣言として受理し
-  (clang の寛容な段、§12.8)、厳密モードは「call to undeclared function」で拒否する。clang が宣言なしで知っている名前
+- **宣言されていない識別子**: 厳密モードは、どの宣言も名前を与えない識別子を「use of undeclared identifier」(関数呼び出しは
+  「call to undeclared function」)で拒否する(その位置)。GNU モードは従来どおり受理する(呼び出しは暗黙の関数宣言で clang の
+  寛容な段と同じ、それ以外は `Unresolved(reason=undeclared)`: 不完全なコードと、構成によってマクロが定義されない §12.12 の
+  全分岐グラフのため。clang は両方の段で拒否する: 範囲外の候補)。ただし両モードとも、その識別子の直後で構文エラーになる
+  とき(shift 済みで reduce 前の識別子、`u8'a'`)は、clang の最初のエラーと同じくその識別子を報告する(`p_error`)。clang が宣言なしで知っている名前
   (`__func__` `__FUNCTION__` `__PRETTY_FUNCTION__`、`__builtin_` `__sync_` `__atomic_` `__c11_atomic_` `__scoped_atomic_`
   `__hip_atomic_` `__opencl_atomic_` で始まる組込み、`__rdtsc` `__arithmetic_fence`)は受理する(知らない `__builtin_x` も
   受理する: clang は「use of unknown builtin」で拒否。唯一の緩さ)。寛容モード(§13)では検査しない。

@@ -232,7 +232,8 @@ class DeclarationRules:
             if isinstance(last.value, str) and last.value in _STORAGE_CLASSES:
                 # Clang's DeclSpec::SetStorageClassSpec(Thread): a second storage class is an error at it, the
                 # same one again a duplicate (an extension: rejected by the strict parse)
-                kinds = ("_Thread_local",) if last.value == "_Thread_local" else tuple(_STORAGE_CLASSES - {"_Thread_local"})
+                kinds = ("_Thread_local",) if last.value == "_Thread_local" else \
+                    tuple(_STORAGE_CLASSES - {"_Thread_local"})
                 earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and v in kinds), None)
                 if earlier == last.value:
                     self.require_gnu(offset, f"duplicate '{last.value}' declaration specifier")
@@ -318,7 +319,8 @@ class DeclarationRules:
         for spec in specifiers:
             if isinstance(spec, dict) and spec.get("type") in ("GNUTypeof", "AtomicType"):
                 return                          # (not known here)
-            if isinstance(spec, dict) and spec.get("type") == "TypedefName" and                     self.name_binding(spec["name"], stack) in ("pointer", "array"):
+            if isinstance(spec, dict) and spec.get("type") == "TypedefName" and \
+                    self.name_binding(spec["name"], stack) in ("pointer", "array"):
                 return                          # (an array typedef: its element type is not known here)
         raise self.error(at, "restrict requires a pointer or reference")
 

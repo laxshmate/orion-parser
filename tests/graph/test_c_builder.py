@@ -643,7 +643,7 @@ def test_gnu_asm_goto_labels_and_other_forms(tmp_path):
     assert g.nodes[goto]["labels"] == ["out", "done"]
     edges = sorted((g.nodes[v]["kind"], g.nodes[v].get("name"), e["branch"]) for v, e in out(g, goto, M.CFG))
     assert edges == [("Asm", None, "flow"), ("Label", "done", "goto"), ("Label", "out", "goto")]
-    assert g.nodes[one(g, M.FUNC, name="f")]["complexity"] == 3         # two labels: two more ways out
+    assert g.nodes[one(g, M.FUNC, name="f")]["complexity"] == 1         # asm goto is no branch point (spec 6.2, as goto)
     assert g.nodes[one(g, M.FUNC, name="real")]["is_definition"] is False
     assert [g.nodes[v]["name"] for v in find(g, M.VAR, name="r")] == ["r"]
     assert validate_graph(g) == []

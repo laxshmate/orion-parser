@@ -43,6 +43,8 @@ KNOWN = {
                                            "not one operand in C17 there",
     ("a4_x27_return_value_void.c", "gnu"): "-Wreturn-type: the GNU mode accepts what Clang's lenient tier "
                                            "accepts (spec §12.8)",
+    ("a4_sem_21.c", "gnu"): "an undeclared identifier: the GNU mode keeps it as an Unresolved symbol (spec §12.17; "
+                            "the strict mode rejects it as Clang does)",
     ("pp_r23_pp_hash_nondirective.c", "gnu"): "implicit declaration of a function: Clang 18 rejects it by "
                                               "default, Orion does not check declarations (§12.8.1)",
     ("err_m5.c", "gnu"): "both reject; Clang's 'expected ;' points at the end of the previous token",

@@ -728,7 +728,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         if len(p) == 4:
             p[0] = p[2]
         elif p.slice[1].type == "NAME":
-            if not self.tolerant and not self.is_declared(p[1], p.stack) and not _implicitly_declared(p[1]):
+            if not self.tolerant and not getattr(self, "gnu_extensions", False) \
+                    and not self.is_declared(p[1], p.stack) and not _implicitly_declared(p[1]):
                 self.undeclared(p.slice[1])
             p[0] = {"type": "Identifier", "name": p[1]}
         elif p.slice[1].type == "string_literal":
@@ -816,9 +817,11 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def undeclared(self, token):
         """An identifier no declaration names (Clang 18, C17): an error where it stands ("use of undeclared
-        identifier"), except a call `f(…)` in GNU mode, which is an implicit function declaration (C89; Clang's
-        error since C99, but the analysis takes it as the lenient tier does, spec §12.8: -Wno-error=implicit-
-        function-declaration).  The strict mode rejects the call too ("call to undeclared function")."""
+        identifier"; a call: "call to undeclared function").  The strict mode reports every one.  The GNU mode
+        keeps them (an implicit function declaration for a call, as Clang's lenient tier, spec §12.8; an
+        Unresolved symbol otherwise: incomplete code and the all-branch graph of §12.12, where a configuration
+        may leave a macro undefined) and reports one only when a syntax error follows it, where Clang's first
+        error is that identifier (`u8'a'`, p_error)."""
         end = token.lexpos + len(getattr(token, "spelling", None) or token.value)
         if self.source.startswith("(", _skip_layout(self.source, end)):
             if getattr(self, "gnu_extensions", False):

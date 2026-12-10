@@ -214,7 +214,8 @@ def literal_problems(spelling):
     ``[(offset, message, pedantic), ...]`` in the order Clang emits them.  ``pedantic`` marks extensions that
     Clang accepts and reports only under -pedantic(-errors) (``\\e``, ``\\(``, unknown escapes, delimited and
     named escapes); the others are errors in every mode.  Offsets are within the spelling."""
-    quote = spelling.index("'") if spelling.find("'") >= 0 and (spelling.find('"') < 0 or spelling.find("'") < spelling.find('"')) else spelling.index('"')
+    single, double = spelling.find("'"), spelling.find('"')
+    quote = single if single >= 0 and (double < 0 or single < double) else double
     prefix, char = spelling[:quote], spelling[quote] == "'"
     width, largest = _WIDTH.get(prefix, 8), _LARGEST.get(prefix, 0x7F)
     problems = []

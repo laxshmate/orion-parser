@@ -88,7 +88,7 @@ def test_typedef_shadowing_and_restoration(tmp_path):
 
 @pytest.mark.parametrize(("source", "location"), [
     ("typedef int T; int f(int T, T x);", "line 1, column 29"),
-    ("int x;\r\nint y = 0x1.member;", "line 2, column 9"),
+    ("int x;\r\nint y = 0x1.member;", "line 2, column 13"),     # (clang: requires an exponent, after `0x1.`)
     ('int x;\rchar *s = "\\q";', "line 2, column 12"),
 ])
 def test_scope_and_lexical_errors(tmp_path, source, location):
@@ -303,11 +303,10 @@ def test_anonymous_members_and_unnamed_bitfield(tmp_path):
 
 
 def test_annex_g_imaginary_type_specifiers(tmp_path):
+    # Annex G is optional: Clang 18 rejects _Imaginary ("imaginary types are not supported", at the keyword)
     source = tmp_path / "imaginary.i"
     source.write_text("float _Imaginary x; double _Imaginary y; long double _Imaginary z;\n")
     result = cli(source)
-    assert result.returncode == 0, result.stderr
-    declarations = json.loads(result.stdout)["declarations"]
-    assert [d["specifiers"] for d in declarations] == [
-        ["float", "_Imaginary"], ["double", "_Imaginary"], ["long", "double", "_Imaginary"]
-    ]
+    assert result.returncode != 0 and "line 1, column 7: imaginary types are not supported" in result.stderr
+
+
