@@ -4,8 +4,9 @@
     g.graph["cache"]  # {"hit": bool, "key": str, "path": str, "seconds": float[, "write_error": str]}
     invalidate("src/a.c")   # or invalidate() for everything
 
-The key is the SHA-256 of: the input's absolute path and content hash, include dirs, defines, options,
-GNU mode, the preprocessor's name and version, the root and ``model.GRAPH_SCHEMA_VERSION``.
+The key is the SHA-256 of: the input's absolute path and content hash, include dirs, defines, every option of
+``analyze_c_unit`` that differs from its default (``gnu_extensions=False``, ``lenient=True``, -isystem, -U, ...: a
+false value is an option too), the preprocessor's name and version, the root and ``model.GRAPH_SCHEMA_VERSION``.
 
 Each entry also records what the unit depended on:
 
@@ -14,7 +15,11 @@ Each entry also records what the unit depended on:
   ``ORION_CACHE_VERIFY=stat`` only mtime and size are compared, and the hash only when one differs or the
   file changed within 2 seconds of the recording (racy-git rule).
 * ``absent``: places where a header was looked for before the place it was found (see
-  ``absent_candidates``).  If one of them exists now, a new header would shadow the old one: rebuilt.
+  ``absent_candidates``), and with the built-in preprocessor every name it looked at and did not find (an
+  ``#include`` / ``#include_next`` search, ``__has_include`` / ``__has_include_next``, ``-include``).  If one
+  of them exists now, a new header would shadow the old one or a test would change: rebuilt.
+* ``present``: the names the built-in preprocessor looked at and found (a ``__has_include`` that is true reads
+  nothing).  If one of them is gone: rebuilt.
 
 Unreadable, stale or foreign-version entries are rebuilt silently; broken files are removed.  The graph is
 read with a restricted unpickler (only networkx's MultiDiGraph besides plain data), so a planted pickle
@@ -35,7 +40,7 @@ import time
 
 from . import model as M
 
-GNU_MODE = True
+GNU_MODE = True         # the default of analyze_c_unit's gnu_extensions
 RACY_SECONDS = 2.0
 
 
@@ -78,17 +83,43 @@ def _preprocessor(path):
         return {"name": "unavailable", "error": str(error)[:200]}
 
 
+def _option_defaults():
+    """analyze_c_unit's options and their defaults."""
+    import inspect
+    from orionparser.languages.c.source_map import analyze_c_unit
+    return {name: parameter.default for name, parameter in inspect.signature(analyze_c_unit).parameters.items()
+            if parameter.default is not inspect.Parameter.empty}
+
+
+def _plain(value):
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, os.PathLike):
+        return str(value)
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return repr(value)          # (a callable such as edit_preprocessed: never equal to another one)
+
+
 def cache_key(path, include_dirs=(), defines=(), root=None, **options):
+    """Every option that changes the output is in the key: one equal to analyze_c_unit's default is left out (the
+    same graph), any other value is kept - False, or an empty list where the default is not empty, too."""
     path = Path(path).absolute()
+    defaults = _option_defaults()
+    gnu = options.pop("gnu_extensions", GNU_MODE)
+    kept = {}
+    for name, value in sorted(options.items()):
+        if name in defaults and _plain(value) == _plain(defaults[name]):
+            continue
+        kept[name] = _plain(value)
     material = {
-        "options": {name: list(value) if isinstance(value, (list, tuple)) else value
-                    for name, value in sorted(options.items()) if value},
+        "options": kept,
         "path": os.path.normcase(str(path)),
         "sha256": _sha256(path),
         "include_dirs": [os.path.normcase(str(Path(d).absolute())) for d in include_dirs],
         "defines": list(defines),
         "root": os.path.normcase(str(Path(root).absolute())) if root is not None else None,
-        "gnu": GNU_MODE,
+        "gnu": bool(gnu),
         "preprocessor": _preprocessor(path),
         "schema": M.GRAPH_SCHEMA_VERSION,
     }
@@ -147,6 +178,9 @@ def _deps_fresh(meta, mode=None):
     changed = False
     for path in meta.get("absent", ()):
         if os.path.exists(path):
+            return False, changed
+    for path in meta.get("present", ()):
+        if not os.path.isfile(path):
             return False, changed
     recorded = meta.get("recorded", 0)
     for dep in meta.get("deps", ()):
@@ -218,6 +252,14 @@ def recorded_absent(unit, include_dirs=(), system_include_dirs=()):
         else:
             continue
     return sorted(absent)
+
+
+def probed(unit):
+    """(absent, present): the names the built-in preprocessor looked at (Result.probes) and did not / did find."""
+    probes = getattr(unit.preprocess_result, "probes", None) or {}
+    absent = sorted({os.path.abspath(p) for p, found in probes.items() if not found})
+    present = sorted({os.path.abspath(p) for p, found in probes.items() if found})
+    return absent, present
 
 
 def absent_candidates(path, unit, include_dirs=(), system_include_dirs=()):
@@ -315,11 +357,14 @@ def load_or_build(path, include_dirs=(), defines=(), root=None, cache_dir=None, 
     info = {"hit": False, "key": key, "path": str(graph_file) if use_cache else "", "seconds": 0.0}
     if use_cache:
         recorded = time.time()
+        builtin = getattr(unit, "preprocess_result", None) is not None
+        absent, present = probed(unit) if builtin else ([], [])
         meta = {"schema": M.GRAPH_SCHEMA_VERSION, "source": str(path.absolute()), "material": material,
                 "recorded": recorded, "deps": _dependencies(path, unit),
-                "absent": recorded_absent(unit, include_dirs, options.get("system_include_dirs", ()))
-                if getattr(unit, "preprocess_result", None) is not None
-                else absent_candidates(path, unit, include_dirs, options.get("system_include_dirs", ()))}
+                "absent": sorted(set(recorded_absent(unit, include_dirs, options.get("system_include_dirs", ())))
+                                 | set(absent)) if builtin
+                else absent_candidates(path, unit, include_dirs, options.get("system_include_dirs", ())),
+                "present": present}
         graph.graph["cache"] = dict(info)
         try:
             _atomic_write(graph_file, _dump_graph(graph))

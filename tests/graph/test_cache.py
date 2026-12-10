@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 
+import pytest
+
 from orionparser.graph import model as M
 from orionparser.graph.cache import cache_key, invalidate, load_or_build
 
@@ -231,3 +233,75 @@ def test_same_size_edit_rebuilds_from_the_new_content(tmp_path):
     names = lambda g: {d["name"] for _, d in g.nodes(data=True) if d["kind"] == M.FUNC}
     assert "helpex" in names(again) and "helpex" not in names(first)
     assert build(source, cache).graph["cache"]["hit"] is True
+
+
+# -- audit5 (spec §12.10): every option in the key, the files whose existence was looked at ---------------
+def test_false_and_non_default_options_are_in_the_key(tmp_path):
+    source = tmp_path / "s.c"
+    source.write_text("int f(void) { return ({ 1; }); }\n", encoding="utf-8", newline="\n")
+    cache = tmp_path / "cache"
+    plain = cache_key(source)[0]
+    assert cache_key(source, gnu_extensions=True)[0] == plain           # the default: the same graph
+    assert cache_key(source, gnu_extensions=False)[0] != plain
+    assert cache_key(source, lenient=True)[0] != plain
+    assert cache_key(source, gnu_extensions=False, lenient=True)[0] not in (plain, cache_key(source, lenient=True)[0])
+    assert cache_key(source, tolerant=True)[0] != plain
+    # the GNU graph cached first: the strict request is not answered from it (clang -pedantic-errors rejects)
+    assert build(source, cache).graph["cache"]["hit"] is False
+    with pytest.raises(ValueError):
+        build(source, cache, gnu_extensions=False)
+    assert build(source, cache).graph["cache"]["hit"] is True
+
+
+def _probe_project(tmp_path):
+    (tmp_path / "there.h").write_text("int there;\n", encoding="utf-8", newline="\n")
+    source = tmp_path / "p.c"
+    source.write_text('#if __has_include("missing.h")\nint have_missing;\n#endif\n'
+                      '#if __has_include("there.h")\nint have_there;\n#endif\n'
+                      '#if __has_include_next(<nextprobe.h>)\nint have_next;\n#endif\n',
+                      encoding="utf-8", newline="\n")
+    return source
+
+
+def test_has_include_probe_created_invalidates(tmp_path):
+    source, cache = _probe_project(tmp_path), tmp_path / "cache"
+    first = build(source, cache)
+    assert "p.c::have_missing" not in first and "p.c::have_there" in first
+    assert build(source, cache).graph["cache"]["hit"] is True
+    (tmp_path / "missing.h").write_text("\n", encoding="utf-8")
+    again = build(source, cache)
+    assert again.graph["cache"]["hit"] is False and "p.c::have_missing" in again
+
+
+def test_has_include_probe_removed_invalidates(tmp_path):
+    source, cache = _probe_project(tmp_path), tmp_path / "cache"
+    build(source, cache)
+    (tmp_path / "there.h").unlink()
+    again = build(source, cache)
+    assert again.graph["cache"]["hit"] is False and "p.c::have_there" not in again
+
+
+def test_has_include_next_probe_created_invalidates(tmp_path):
+    source, cache = _probe_project(tmp_path), tmp_path / "cache"
+    inc = tmp_path / "inc"
+    inc.mkdir()
+    first = build(source, cache, include_dirs=[inc])
+    assert "p.c::have_next" not in first
+    (inc / "nextprobe.h").write_text("\n", encoding="utf-8")
+    again = build(source, cache, include_dirs=[inc])
+    assert again.graph["cache"]["hit"] is False and "p.c::have_next" in again
+
+
+def test_include_search_miss_before_the_found_header_invalidates(tmp_path):
+    first_dir, second_dir = tmp_path / "a", tmp_path / "b"
+    first_dir.mkdir()
+    second_dir.mkdir()
+    (second_dir / "cfg.h").write_text("int from_b;\n", encoding="utf-8")
+    source = tmp_path / "m.c"
+    source.write_text("#include <cfg.h>\n", encoding="utf-8", newline="\n")
+    cache = tmp_path / "cache"
+    first = build(source, cache, include_dirs=[first_dir, second_dir])
+    assert any(d.get("name") == "from_b" for _, d in first.nodes(data=True))
+    (first_dir / "cfg.h").write_text("int from_a;\n", encoding="utf-8")
+    again = build(source, cache, include_dirs=[first_dir, second_dir])
+    assert again.graph["cache"]["hit"] is False and any(d.get("name") == "from_a" for _, d in again.nodes(data=True))

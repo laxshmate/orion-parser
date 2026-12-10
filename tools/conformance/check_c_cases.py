@@ -83,7 +83,9 @@ def _json_init_places(ipath, flags):
             begin = oracle._begin(node)
             at = begin.get("_at") if begin else None
             if at is not None and at[1] is not None:
-                (lists if kind == "InitListExpr" else kept)[(at[1], begin.get("col"))] += 1
+                # (the JSON's columns count UTF-8 bytes, libclang's places here characters: spec §12.3)
+                col = oracle.char_column(at[0], at[1], begin.get("col"))
+                (lists if kind == "InitListExpr" else kept)[(at[1], col)] += 1
         stack.extend((child, inside) for child in oracle.children(node))
     return kept, lists
 

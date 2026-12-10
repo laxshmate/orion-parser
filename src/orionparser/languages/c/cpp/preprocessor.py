@@ -161,6 +161,10 @@ class Result:
     main: str = ""
     errors: bool = False          # an error was reported (with strict=False; strict raises instead)
     std: str = DEFAULT_STD        # the language standard used (canonical name, e.g. "gnu99")
+    # every file name whose existence was looked at (#include / #include_next search, __has_include,
+    # __has_include_next, -include): native path -> found.  A file appearing or disappearing at one of them may
+    # change the output (the graph cache's dependencies, spec §12.10)
+    probes: dict = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -454,6 +458,7 @@ class _Run:
         self.pre_depth = 0
         self.last_close = None
         self.exists_cache = {}
+        self.probes = {}         # native path -> os.path.isfile when it was looked at (Result.probes)
         self.list_cache = {}
         now = time.localtime()
         self.date = '"%s %2d %d"' % (time.strftime("%b", now), now.tm_mday, now.tm_year)
@@ -537,6 +542,7 @@ class _Run:
         if hit is not None:
             return hit
         ok = os.path.isfile(host)
+        self.probes[host] = ok
         if ok and exact:
             ok = self._exact_case(host)
         if ok and ".." in host:
@@ -555,7 +561,7 @@ class _Run:
             if norm.startswith(self.sysroot + os.sep):
                 posix = posixpath.normpath("/" + host[len(self.sysroot_raw) + 1:].replace("\\", "/"))
                 alt = self.case_map.get(posix)
-                if alt is not None and os.path.isfile(alt):
+                if alt is not None and self.probes.setdefault(alt, os.path.isfile(alt)):
                     return alt
         return None
 
@@ -2771,13 +2777,13 @@ class _Run:
             text = "".join(p.chunks)         # what GNU cpp has printed when it stops (no final newline)
         files = list(self.files.values())
         return Result(p.tokens, text, p.offsets, self.history, self.conditionals, self.includes, self.diagnostics,
-                      files, main_host, self.had_error, self.std.name)
+                      files, main_host, self.had_error, self.std.name, dict(self.probes))
 
     def _cmdline_file(self, f):
         """-include / -imacros: the file as given (relative: from the current folder, printed "./name" like
         GCC), else searched like #include "..." -> (host, spelled, dir)."""
         host = os.path.abspath(f)
-        if os.path.isfile(host):
+        if self.probes.setdefault(host, os.path.isfile(host)):
             if os.path.isabs(f):
                 return host, self.spell(host), None
             rel = f.replace("\\", "/") if self.posix else f.replace("/", "\\")
