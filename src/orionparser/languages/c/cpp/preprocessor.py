@@ -309,6 +309,13 @@ _BUILTINS = ("__FILE__", "__LINE__", "__DATE__", "__TIME__", "__TIMESTAMP__", "_
              "__BASE_FILE__", "_Pragma")
 _HAS = {"__has_include": "include", "__has_include_next": "include_next", "__has_attribute": "attribute",
         "__has_cpp_attribute": "cpp_attribute", "__has_c_attribute": "c_attribute", "__has_builtin": "builtin"}
+# Clang's built-in macros (Preprocessor::RegisterBuiltinMacros, clang 18; MacroInfo::isBuiltinMacro): `#undef` of one
+# is a pedantic error in Clang -pedantic-errors
+_CLANG_BUILTIN_MACROS = frozenset(_BUILTINS + tuple(_HAS) + (
+    "__has_include_next", "__has_feature", "__has_extension", "__has_warning", "__has_declspec_attribute",
+    "__has_constexpr_builtin", "__is_identifier", "__is_target_arch", "__is_target_vendor", "__is_target_os",
+    "__is_target_environment", "__is_target_variant_os", "__is_target_variant_environment", "__FILE_NAME__",
+    "__building_module", "__MODULE__"))
 _INTERNAL_PRAGMAS = {"once", "push_macro", "pop_macro"}
 _INTERNAL_GCC_PRAGMAS = {"poison", "system_header", "dependency", "warning", "error"}
 _DEFERRED_PRAGMAS = {"message", "redefine_extname", "scalar_storage_order"}
@@ -801,9 +808,10 @@ class _Run:
         self.mi_cmacro = None
         return b
 
-    def lexer_diags(self, b, upto):
+    def lexer_diags(self, b, upto, skipped=False):
         """The lexer's diagnostics of ``b`` up to physical line ``upto`` (cpplib reports them when it reads the
-        line, skipped groups included, with the file name and line in force then)."""
+        line, skipped groups included, with the file name and line in force then).  ``skipped``: the lines are in a
+        skipped group — Clang lexes them raw, without its warnings (`'a` there is no -pedantic-errors error)."""
         if self.clang and self.pedantic and b.ref.sysp <= 0:
             cache = self.__dict__.setdefault("clang_diags", {})
             extra = cache.get(id(b))
@@ -819,6 +827,8 @@ class _Run:
             line, col, sev, msg = diags[k]
             k += 1
             b.di = k
+            if skipped and self.clang and sev != "error":
+                continue
             if sev == "error":
                 self.error((b.ref, line, col), msg)
             else:
@@ -893,7 +903,7 @@ class _Run:
                 idx = d[k]
                 b.li = idx + 1
                 if b.di < len(lx.diags):
-                    self.lexer_diags(b, lx.pends[idx])
+                    self.lexer_diags(b, lx.pends[idx], skipped=True)
                 self.skipped_directive(b, idx)
                 continue
             idx = b.li
@@ -906,6 +916,16 @@ class _Run:
             if not raw:
                 continue
             ref = b.ref
+            if self.clang and self.pedantic and ref.sysp <= 0:
+                d = lx.directives
+                k = bisect_left(d, idx)
+                if k < len(d) and d[k] == idx:
+                    # Clang -pedantic-errors: a `$` in an identifier of a directive (a macro's name or body, an #if)
+                    # is reported where it is lexed, at the `$` (the C lexer reports those of the text, spec §12.1)
+                    for r in raw:
+                        if r[0] == IDENT and "$" in r[1]:
+                            self.warn((ref, r[2], r[3] + r[1].index("$")), "'$' in identifier", "pedwarn")
+                            break
             if self.warn_dollars:
                 for r in raw:
                     if (r[0] == IDENT or r[0] == NUMBER) and "$" in r[1]:
@@ -1388,10 +1408,17 @@ class _Run:
         text = lhs.spelling + sep + rhs.spelling
         r = paste_lex(text, self.lexopts)
         if r is None:
-            # (a string made by # has the place of the last token read: cpplib's _cpp_temp_token)
+            # (a string made by # has the place of the last token read: cpplib's _cpp_temp_token.  Clang reports at
+            # the `##` of the replacement list: its file place is the macro's invocation)
+            clang_at = None
+            if self.clang and lhs.expansion:
+                last = lhs.expansion[-1]
+                clang_at = lhs.copy()
+                clang_at.expansion = lhs.expansion[:-1] + (
+                    last.inv if last.from_arg and last.inv is not None else last,)
             self.error(self.here() if lhs.flags & SYNTH else lhs,
                        'pasting "%s" and "%s" does not give a valid preprocessing token' % (
-                lhs.spelling, rhs.spelling))
+                lhs.spelling, rhs.spelling), clang_at=clang_at)
             return None
         kind, flags, canon = r
         self.cur_synth = True      # cpplib re-lexes the pasted text (its location then is column 1)
@@ -1462,7 +1489,9 @@ class _Run:
             if paren:
                 tok = self.get_nonpad()
             else:
-                self.error(t, 'missing \'(\' before "%s" operand' % name)
+                # (GCC: at the operand; Clang: right after the operator's name)
+                self.error(((t.ref, t.line, t.col + len(t.text)) if self.clang and t.ref is not None else tok),
+                           'missing \'(\' before "%s" operand' % name)
             fname = None
             angled = True
             if tok.kind == STRING and tok.text.startswith('"'):
@@ -1795,9 +1824,26 @@ class _Run:
         types = self.profile.types
         if self.pedantic:
             types = dict(types, pedantic_long_long=not self.std.c99, pedantic_binary=not self.std.c2x)
+        if self.clang:
+            types = dict(types, clang=True)
 
-        def warn(msg, tok=None):
-            self.warn(tok if tok is not None else toks[0], msg, "pedwarn")
+        def warn(msg, tok=None, severity="pedwarn", at=None):
+            place = tok if tok is not None else toks[0]
+            if self.clang and at is not None and isinstance(place, Token) and place.ref is not None:
+                place = (place.ref, place.line, place.col + at)       # (Clang: at the escape's backslash)
+            if severity == "gcc-pedwarn":
+                # (Clang -pedantic-errors, the strict analysis: a warning, e.g. an overflow in #if)
+                severity = "warning" if self.clang else "pedwarn"
+            if severity == "clang-error":
+                if self.clang:
+                    self.error(place, msg)
+                    return
+                severity = "warning"
+            if severity == "clang-pedantic":        # (only Clang -pedantic reports it)
+                if not self.clang:
+                    return
+                severity = "pedwarn"
+            self.warn(place, msg, severity)
 
         def soft(msg, tok):
             self.error(tok, msg)
@@ -2032,7 +2078,8 @@ class _Run:
                 following_paste = False
                 continue
             if body and fun and body[-1].kind == PUNCT and body[-1].canon == "#" and body[-1].arg == -2:
-                self.error(where, "'#' is not followed by a macro parameter")
+                # (GCC: at the end of the parameter list; Clang: at the token after the `#`)
+                self.error(t if self.clang else where, "'#' is not followed by a macro parameter")
                 return None
             if t.kind == IDENT and t.text == "__VA_ARGS__" and not variadic:
                 self.warn(t, "__VA_ARGS__ can only appear in the expansion of a C99 variadic macro", "pedwarn")
@@ -2150,6 +2197,12 @@ class _Run:
         if t is None:
             return
         m = self.macros.get(t.text)
+        if self.clang and self.pedantic and b.ref.sysp <= 0 and (t.text in _CLANG_BUILTIN_MACROS or (
+                m is not None and (m.builtin is not None or (t.text.startswith("__STDC")
+                                                             and m.ref is self.builtin_ref)))):
+            # Clang -pedantic-errors (ext_pp_undef_builtin_macro, isLanguageDefinedBuiltin): its built-in macros
+            # and the predefined __STDC* ones, at the name; GCC only warns for some
+            self.warn(t, "undefining builtin macro", "pedwarn")
         if m is not None:
             if m.builtin is not None or m.name in ("__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__"):
                 # built-in macros: at the directive's line (no column); the others at the name

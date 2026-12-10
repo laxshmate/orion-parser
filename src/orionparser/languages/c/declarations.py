@@ -116,9 +116,10 @@ class DeclarationRules:
 
     def p_gnu_implicit_head(self, p):
         "implicit_head : declarator"
-        # C89 implicit int at file scope: `main() { … }`, `f(a) int a; { … }`, `x, *y = 0;` (GNU mode only;
-        # the strict parse stops at the first token already, in tokens_for_parse).
-        self.require_gnu(self.lookahead_offset, "implicit int")
+        # C89 implicit int at file scope: `main() { … }`, `f(a) int a; { … }`, `x, *y = 0;` (the lenient GNU
+        # mode only; otherwise tokens_for_parse reports it where Clang does, once the declarator is complete).
+        if not getattr(self, "implicit_pending", False):
+            self.require_gnu(self.lookahead_offset, "implicit int")
         self.declare(p.stack, p[1], False)
         p[0] = {"type": "Declaration", "specifiers": [],
                 "declarators": [{"type": "InitDeclarator", "declarator": p[1], "initializer": None}]}

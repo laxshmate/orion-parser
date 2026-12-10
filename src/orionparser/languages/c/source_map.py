@@ -473,6 +473,66 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     return min(found)[1] if found else None
 
 
+def _place_of(message):
+    """(normalized file, line, col) of a ``file:line:col: …`` message, or None."""
+    m = re.match(r"(.*?):(\d+):(\d+): ", message)
+    if m is None:
+        return None
+    return os.path.normcase(os.path.abspath(m[1])), int(m[2]), int(m[3])
+
+
+def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, root, gnu_extensions, options):
+    """The message of an error Clang reports before the preprocessing error ``pp_message``, or None.  Clang
+    preprocesses as it parses (one pass): a syntax error, or a constraint error of a construct that ends, earlier
+    in the text comes first (a macro called with too many arguments after a broken declaration: the declaration).
+    The text is preprocessed again going on after errors (the built-in preprocessor's tolerant mode) and parsed
+    and built as usual; an error counts if the token that raised it stands before the preprocessing error."""
+    from orionparser.graph.c_builder import build_c_graph
+    if getattr(_ORDERING, "preprocessing", False) or getattr(_ORDERING, "active", False):
+        return None
+    pp_place = _place_of(pp_message)
+    if pp_place is None:
+        return None
+    _ORDERING.preprocessing = True
+    try:
+        try:
+            unit = _analyze_c_unit(path, include_dirs, defines, root, gnu_extensions, _tolerant_preprocessing=True,
+                                   **options)
+            build_c_graph(unit, root=root)
+            return None
+        except ValueError as error:
+            message = str(error)
+            place = getattr(error, "trigger", None) or _place_of(message)
+        except Exception:
+            return None
+    finally:
+        _ORDERING.preprocessing = False
+    if place is None or place[0] != pp_place[0] or place[1:] >= pp_place[1:]:
+        return None
+    return message
+
+
+def _trigger_place(result, error):
+    """(normalized file, line, col) of the token at which the parser stopped (``error.offset``): where Clang's
+    single pass would be when it reports the error (for a token from a macro's replacement list, the
+    invocation)."""
+    from bisect import bisect_right
+    offsets, tokens = result.offsets, result.tokens
+    if not offsets or error.offset >= len(result.text):
+        return None
+    i = bisect_right(offsets, error.offset) - 1
+    if i < 0 or i >= len(tokens):
+        return None
+    token = tokens[i]
+    ref, line, col = token.ref, token.line, token.col
+    for expansion in reversed(token.expansion or ()):
+        if not expansion.from_arg:
+            ref, line, col = expansion.call_ref, expansion.call_line, expansion.call_col
+    if ref is None or not getattr(ref, "path", None):
+        return None
+    return os.path.normcase(os.path.abspath(str(ref.path))), line, col
+
+
 def _blank_directives(text):
     """Blank `-dD` directive lines so that the parser sees ordinary cpp output."""
     lines = text.split("\n")
@@ -525,7 +585,7 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
 def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
                     system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None,
                     quote_dirs=(), after_dirs=(), imacros=(), tolerant=False, edit_preprocessed=None,
-                    keep_undeclared=False, lenient=False):
+                    keep_undeclared=False, lenient=False, _tolerant_preprocessing=False):
     path = Path(path)
     root = Path(root).absolute() if root is not None else path.absolute().parent
     pipeline = CPipeline()
@@ -546,11 +606,25 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
         tool = pipeline.select_preprocessor()
     if isinstance(tool, OrionCpp):
         # the built-in preprocessor records where every token comes from: nothing is inferred
-        result = tool.preprocess(path, standard=pipeline.standard, include_dirs=include_dirs, defines=defines,
-                                 system_include_dirs=system_include_dirs, undefines=undefines,
-                                 forced_includes=forced_includes, force=force, quote_dirs=quote_dirs,
-                                 after_dirs=after_dirs, imacros=imacros, tolerant=tolerant,
-                                 pedantic=False if gnu_extensions else "clang")
+        try:
+            result = tool.preprocess(path, standard=pipeline.standard, include_dirs=include_dirs, defines=defines,
+                                     system_include_dirs=system_include_dirs, undefines=undefines,
+                                     forced_includes=forced_includes, force=force, quote_dirs=quote_dirs,
+                                     after_dirs=after_dirs, imacros=imacros,
+                                     tolerant=tolerant or _tolerant_preprocessing,
+                                     pedantic=False if gnu_extensions else "clang")
+        except ValueError as error:
+            if tolerant or edit_preprocessed is not None:
+                raise
+            # Clang reports in the order of the text, preprocessing and parsing as one pass (spec §12.18)
+            earlier = _error_before_preprocessing_error(
+                str(error), path, include_dirs, defines, root, gnu_extensions,
+                dict(system_include_dirs=system_include_dirs, undefines=undefines, forced_includes=forced_includes,
+                     standard=standard, force=force, quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros,
+                     keep_undeclared=keep_undeclared, lenient=lenient))
+            if earlier is not None:
+                raise ValueError(earlier) from error
+            raise
         raw, info = result.text, tool.info()
     else:
         raw, info = pipeline.preprocess_path(path, extra=("-dD",) if preprocessed else ())
@@ -595,7 +669,10 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
                                                   keep_undeclared=keep_undeclared, lenient=lenient))
             if earlier is not None:
                 raise ValueError(earlier) from error
-        raise ValueError(message) from error
+        failure = ValueError(message)
+        if result is not None and _tolerant_preprocessing:
+            failure.trigger = _trigger_place(result, error)
+        raise failure from error
 
     if not gnu_extensions and not tolerant and preprocessed:
         from .pipeline import strict_file_problem

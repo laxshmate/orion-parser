@@ -215,3 +215,75 @@ def test_undeclared_kr_parameter_var_is_at_its_name(tmp_path):
                 lenient=True)
     params = sorted((d["name"], d["line"], d["col"]) for _, d in g.nodes(data=True) if d.get("role") == "param")
     assert params == [("a", 1, 3), ("b", 1, 15), ("c", 2, 7), ("d", 2, 19)]
+
+
+# -- 6. the strict preprocessor is clang -pedantic-errors ----------------------------------------------------
+@pytest.mark.parametrize("text", [
+    "#if 'ab' == 0x6162\nint m = 1;\n#endif\nint b;\n",            # multi-character constant: a warning
+    "#if 'abcde'\n#endif\nint b;\n",                                # too long: a warning in both
+    "#if 0x7fffffffffffffff + 1 < 0\nint w = 1;\n#endif\nint b;\n",  # overflow: GCC pedwarn, Clang warning
+    "#if (-0x7fffffffffffffff - 1) / -1\n#endif\nint b;\n",
+    "#if 1 << 63\n#endif\nint b;\n",
+    "#if 0 && (1, 2)\n#endif\nint b;\n",                            # a comma not evaluated
+    "#if 0\n'a\n#endif\nint b;\n",                                   # unterminated in a skipped group
+])
+def test_strict_preprocessor_accepts_what_clang_pedantic_accepts(tmp_path, text):
+    analyze(tmp_path, text, gnu=False)
+    analyze(tmp_path, text, gnu=True)
+
+
+@pytest.mark.parametrize("text, place", [
+    ("#if (1, 2)\n#endif\nint b;\n", ":1:7:"),                  # comma operator in operand of #if
+    ("#if 1, 2\n#endif\nint b;\n", ":1:6:"),                    # Clang: expected end of line
+    ("#if '\\777'\n#endif\nint b;\n", ":1:6:"),                 # escapes: at the backslash
+    ("#if '\\q'\n#endif\nint b;\n", ":1:6:"),
+    ("#if L'ab'\n#endif\nint b;\n", ":1:5:"),                    # wide multi-character: a Clang error
+    ("#undef __FILE__\nint b;\n", ":1:8:"),                      # undefining builtin macro
+    ("#undef __STDC_VERSION__\nint b;\n", ":1:8:"),
+    ("#define $x 1\nint b;\n", ":1:9:"),                         # '$' in a directive's identifier
+    ("#define P(a, b) a ## b\nint P(x, +);\n", ":2:5:"),          # a bad paste: at the invocation
+    ("#define H(x) #y\nint b;\n", ":1:15:"),                     # '#' not followed by a parameter
+    ('#if __has_include "x.h"\n#endif\nint b;\n', ":1:18:"),
+])
+def test_strict_preprocessor_rejects_where_clang_pedantic_does(tmp_path, text, place):
+    with pytest.raises(ValueError) as error:
+        analyze(tmp_path, text, gnu=False)
+    assert place in str(error.value), str(error.value)
+
+
+@pytest.mark.parametrize("text, place", [
+    ("#define P(a, b) a ## b\nint P(x, +);\n", ":2:7:"),          # GCC's places in GNU mode
+    ("#define H(x) #y\nint b;\n", ":1:12:"),
+    ('#if __has_include "x.h"\n#endif\nint b;\n', ":1:19:"),
+])
+def test_gnu_preprocessor_keeps_gccs_places(tmp_path, text, place):
+    with pytest.raises(ValueError) as error:
+        analyze(tmp_path, text, gnu=True)
+    assert place in str(error.value), str(error.value)
+
+
+# -- 7. the first error in the order of the text -------------------------------------------------------------
+@pytest.mark.parametrize("text, place", [
+    ("#define m(a) a\nint x = 1 +;\nint y = m(1, 2);\n", ":2:12:"),     # syntax error before a macro error
+    ("#define m(a) a\nint a[-1];\nint y = m(1, 2);\n", ":2:7:"),        # constraint error before it
+    ("#define m(a) a\nint y = m(1, 2);\nint x = 1 +;\n", ":2:"),         # the macro error first
+])
+def test_errors_of_preprocessing_and_parsing_in_text_order(tmp_path, text, place):
+    for gnu in (True, False):
+        with pytest.raises(ValueError) as error:
+            analyze(tmp_path, text, gnu=gnu)
+        assert place in str(error.value), str(error.value)
+
+
+@pytest.mark.parametrize("text, place", [
+    ("int g;\ntypeof(g) a;\n", ":2:11:"),          # strict: typeof is an identifier, the declarator is K&R
+    ("foo(g) a;\nint b;\n", ":1:8:"),
+    ("x = 1 +;\n", ":1:1:"),                         # the missing type at the declarator's end, then the rest
+    ("(*hp)();\nint b;\n", ":1:3:"),                 # at the declarator's name
+    ("*p;\nint b;\n", ":1:2:"),
+])
+def test_implicit_int_reported_when_the_declarator_ends(tmp_path, text, place):
+    for gnu in ((False,) if "typeof" in text else (True, False)):
+        with pytest.raises(ValueError) as error:
+            analyze(tmp_path, text, gnu=gnu)
+        assert place in str(error.value), (gnu, str(error.value))

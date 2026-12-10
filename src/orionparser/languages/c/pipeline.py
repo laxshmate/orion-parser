@@ -1111,6 +1111,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         hook = self.checkpoint_hook
         following = None
         previous = None
+        implicit = None                  # (offset, paren depth, bracket depth) of an implicit-int declaration
         token = next(tokens, None)
         while token is not None:
             pedantic = getattr(token, "pedantic", None)
@@ -1226,10 +1227,12 @@ class CGrammar(DeclarationRules, LexicalRules):
                         self.declared_name_offset = token.lexpos
                     if token.type == "DECL_NAME" and not self.implicit_int_allowed() \
                             and self.at_external_start(parser):
-                        self.implicit_int(token.lexpos)     # implicit int at file scope: C17 stops here
+                        implicit = [token.lexpos, depth[0], depth[1], True]     # implicit int at file scope
+                    elif token.type == "DECL_NAME" and implicit is not None and not implicit[3]:
+                        implicit[0], implicit[3] = token.lexpos, True      # (Clang: at the declarator's name)
             elif token.type in {"(", "*"} and not self.implicit_int_allowed() \
                     and self.at_external_start(parser):
-                self.implicit_int(token.lexpos)             # `(*f)();` / `*p;` with implicit int
+                implicit = [token.lexpos, depth[0], depth[1], False]     # `(*f)();` / `*p;` with implicit int
             elif token.type == "TYPE" and token.value == "__auto_type":
                 self.require_gnu(token.lexpos, "__auto_type")
             elif token.type == "_ATOMIC":
@@ -1259,6 +1262,18 @@ class CGrammar(DeclarationRules, LexicalRules):
                 token.scope = {}
             if hook is not None and len(parser.statestack) <= 3 and hasattr(token, "idx")                     and self.at_external_start(parser, token.type):
                 hook(token)
+            self.implicit_pending = implicit is not None
+            if implicit is not None and self.tolerant:
+                self.implicit_int(implicit[0])
+            if implicit is not None and token.type in ("=", ",", ";", "FUNCTION_OPEN") \
+                    and (depth[0], depth[1]) == tuple(implicit[1:3]) \
+                    and (token.type == "FUNCTION_OPEN"
+                         or not any(sym.type == "implicit_old_head" for sym in parser.symstack)) \
+                    and self.stack_prefix(parser, token.type) is not None:
+                # Clang reports the missing type specifier once the declarator is complete (it acts on the
+                # declarator: `=` `,` `;`, or the body of a definition after its K&R declarations); a syntax error
+                # inside the declarator comes first (`typeof(g) a;` without GNU keywords: at `a`)
+                self.implicit_int(implicit[0])
             self.lookahead_offset = token.lexpos
             kind = _OPENING.get(token.type)
             if kind is not None:

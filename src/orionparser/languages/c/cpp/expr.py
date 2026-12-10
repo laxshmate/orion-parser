@@ -80,8 +80,9 @@ _SIMPLE = {"n": 10, "t": 9, "v": 11, "b": 8, "r": 13, "f": 12, "a": 7, "\\": 92,
            "e": 27, "E": 27}
 
 
-def _units(body, width, warn):
-    """Code units of the contents of a character constant (escapes interpreted)."""
+def _units(body, width, warn, start=0):
+    """Code units of the contents of a character constant (escapes interpreted).  ``start``: where ``body`` begins
+    in the token's text (an escape's diagnostic names the place of its backslash: Clang)."""
     out = []
     i, n = 0, len(body)
     limit = (1 << width) - 1
@@ -101,6 +102,7 @@ def _units(body, width, warn):
                 out.append(cp)
             i += 1
             continue
+        at = start + i                  # (the backslash)
         i += 1
         if i >= n:
             out.append(92)
@@ -112,7 +114,7 @@ def _units(body, width, warn):
                 j += 1
             v = int(body[i:j], 8)
             if v > limit:
-                warn("octal escape sequence out of range")
+                warn("octal escape sequence out of range", "pedwarn", at)
                 v &= limit
             out.append(v)
             i = j
@@ -124,7 +126,7 @@ def _units(body, width, warn):
                 raise ExprError("\\x used with no following hex digits")
             v = int(body[i + 1:j], 16)
             if v > limit:
-                warn("hex escape sequence out of range")
+                warn("hex escape sequence out of range", "pedwarn", at)
                 v &= limit
             out.append(v)
             i = j
@@ -145,7 +147,7 @@ def _units(body, width, warn):
             i += 1 + k
         else:
             if c not in _SIMPLE:
-                warn("unknown escape sequence: '\\%s'" % c)
+                warn("unknown escape sequence: '\\%s'" % c, "pedwarn", at)
                 out.append(ord(c))
             else:
                 if c in "eE":
@@ -169,7 +171,7 @@ def char_value(text, types, warn):
         width, unsigned_p = types.get("char16_bits", 16), True
     else:
         width, unsigned_p = types.get("char32_bits", 32), True
-    units = _units(body, width, warn)
+    units = _units(body, width, warn, len(prefix) + 1)
     if not units:
         raise ExprError("empty character constant")
     if prefix == "":
@@ -179,10 +181,11 @@ def char_value(text, types, warn):
         for u in units:
             result = ((result << width) | (u & mask)) & 0xFFFFFFFF
         i = len(units)
+        # (warnings in GCC and Clang alike, not pedantic: no error under -pedantic-errors)
         if i > max_chars:
-            warn("character constant too long for its type")
+            warn("character constant too long for its type", "warning")
         elif i > 1:
-            warn("multi-character character constant")
+            warn("multi-character character constant", "warning")
         if i > 1:
             unsigned_p = False
             width = int_bits
@@ -194,7 +197,9 @@ def char_value(text, types, warn):
                 result |= ~mask & 0xFFFFFFFF
     else:
         if len(units) > 1:
-            warn("character constant too long for its type")
+            # (GCC: a warning; Clang: an error, "wide / Unicode character literals may not contain multiple
+            # characters")
+            warn("character constant too long for its type", "clang-error")
         result = units[-1] & ((1 << width) - 1)
         if width < 32 and not unsigned_p and result & (1 << (width - 1)):
             result |= ~((1 << width) - 1) & 0xFFFFFFFF
@@ -217,7 +222,9 @@ _VALID_OPS = frozenset(("+", "-", "*", "/", "%", "<<", ">>", "<", ">", "<=", ">=
 class Evaluator:
     """Recursive-descent evaluation over a list of already expanded tokens.
 
-    ``warn(message, token)`` receives pedantic warnings; ``soft(message, token)`` the errors after which
+    ``warn(message, token, severity, at)`` receives the warnings ("pedwarn": GCC's pedantic warning; "warning";
+    "gcc-pedwarn": a pedwarn in GCC, a warning in Clang; "clang-error": a warning in GCC, an error in Clang; ``at``:
+    the place inside the token's text, a backslash); ``soft(message, token)`` the errors after which
     GNU cpp keeps evaluating (an invalid number or character constant counts as 0); other errors raise
     :class:`ExprError`.  Positions follow GNU cpp: the token it was looking at, or ``eof`` (the end of
     the line) when there is none.
@@ -258,20 +265,29 @@ class Evaluator:
 
     def overflow(self):
         if not self.skip:
-            self.warn("integer overflow in preprocessor expression", self.here())
+            # (a pedwarn in GCC, a plain warning in Clang: "gcc-pedwarn")
+            self.warn("integer overflow in preprocessor expression", self.here(), "gcc-pedwarn")
 
     def run(self):
         if not self.toks:
             raise ExprError("%s with no expression" % self.directive, self.eof)
-        value = self.comma()
+        value = self.comma(top=True)
         tok = self.peek()
         if tok is not None:
             raise self.unexpected(tok)
         return value
 
-    def comma(self):
+    def comma(self, top=False):
         value = self.cond()
         while self.op(self.peek()) == ",":
+            tok = self.peek()
+            if self.types.get("clang"):
+                # Clang (-pedantic-errors: the strict analysis) reads the condition of #if as a conditional
+                # expression: a comma at the top is not taken; inside parentheses it is an extension when evaluated
+                if top:
+                    raise ExprError("expected end of line in preprocessor expression", tok)
+                if not self.skip:
+                    self.warn("comma operator in operand of #if", tok, "clang-pedantic")
             self.i += 1
             value = self.cond()
         return value
@@ -427,8 +443,8 @@ class Evaluator:
         self.i += 1
         k = tok.kind
         if k == NUMBER or k == CHAR:
-            def warn(message):
-                self.warn(message, tok)
+            def warn(message, severity="pedwarn", at=None):
+                self.warn(message, tok, severity, at)
             try:
                 if k == NUMBER:
                     return parse_number(tok.text, warn, self.skip, self.types)
