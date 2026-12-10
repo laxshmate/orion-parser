@@ -631,7 +631,8 @@ class DeclarationRules:
             p.set_lexpos(0, p.lexpos(3))
             opening = next((symbol for symbol in reversed(p.stack) if symbol.type == "PARAM_OPEN"), None)
             if opening is None:
-                raise self.error(p.lexpos(3), "[*] requires function prototype scope")
+                # Clang (Sema::BuildArrayType): at the `[`
+                raise self.error(p.lexpos(1), "star modifier used outside of function prototype")
             opening.star_offset = p.lexpos(3)
 
     def allow_parameter_array(self, node):

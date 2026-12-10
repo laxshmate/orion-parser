@@ -230,6 +230,26 @@ class CGrammar(DeclarationRules, LexicalRules):
         match = re.match(r"[A-Za-z_$][\w$]*|\S", self.source[offset:offset + 200])
         raise self.error(offset, f"unexpected {match[0] if match else 'end of file'!r}")
 
+    def star_parameter_offset(self, parameters, fallback):
+        """Where Clang reports a `[*]` in a function definition's parameter: the first parameter whose declarator
+        has one (outside the parameter lists of a declarator inside it), at its name or where the name would be."""
+        for param in parameters:
+            if param.get("type") != "Parameter":
+                continue
+            node = param.get("declarator")
+            while node is not None and node.get("type") != "Identifier":
+                if node.get("type") == "ArrayDeclarator" and node.get("star"):
+                    name = self.declarator_name(param["declarator"])
+                    if name is None:
+                        return self.parameter_offsets.get(id(param), fallback)
+                    identifier = param["declarator"]
+                    while identifier.get("type") != "Identifier":
+                        identifier = identifier["declarator"]
+                    span = self.positions.get(id(identifier))
+                    return span[0] if span else fallback
+                node = node.get("declarator")
+        return fallback
+
     def require_gnu(self, offset, what):
         """A GNU / C23 extension that Clang 18 accepts in C17 and reports only under -pedantic.  The strict parse
         (``gnu_extensions=False``) stands for Clang ``-std=c17 -pedantic-errors`` (spec §12.1): it rejects the
@@ -1236,7 +1256,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                                                  "unnamed parameter in a function definition")
                     opening = self.prototype_openings[id(constructor)]
                     if hasattr(opening, "star_offset"):
-                        raise self.error(opening.star_offset, "[*] requires function prototype scope")
+                        # Clang (CheckParmsForFunctionDef): at the parameter whose type has the `[*]` (its name,
+                        # or where the name would be)
+                        raise self.error(self.star_parameter_offset(parameters, opening.star_offset),
+                                         "variable length array must be bound in function definition")
                     token.scope.update(opening.scope)
             if previous == ":":
                 self.after_colon = token.lexpos

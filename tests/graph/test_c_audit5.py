@@ -166,3 +166,24 @@ def test_a_second_designator_still_needs_the_equal_sign(tmp_path):
         analyze(tmp_path, "int a[2][2] = { [1][0] 2 };\n")
     with pytest.raises(ValueError):
         analyze(tmp_path, "struct P { int x; } p = { .x 1 };\n")
+
+
+# -- 4. `[*]` where Clang reports it ----------------------------------------------------------------------
+@pytest.mark.parametrize("text, place, message", [
+    ("int x[*];\n", ":1:6:", "star modifier used outside of function prototype"),
+    ("void f(int n) { int (*p)[*]; }\n", ":1:25:", "star modifier used outside of function prototype"),
+    ("void f(int a[*]) {\n  (void)a;\n}\n", ":1:12:", "variable length array must be bound in function definition"),
+    ("void g(int a[*]);\nvoid f(int b[*][3]) { }\n", ":2:12:", "variable length array must be bound"),
+    ("void f(int [*]) {}\n", ":1:12:", "variable length array must be bound"),
+    ("void h(int n, int (*q)[*]) {}\n", ":1:21:", "variable length array must be bound"),
+])
+def test_star_array_errors_at_clangs_place(tmp_path, text, place, message):
+    for gnu in (True, False):
+        with pytest.raises(ValueError) as error:
+            analyze(tmp_path, text, gnu=gnu)
+        # (strict: `int [*]` is first an unnamed parameter, C23, at the same place - as clang -pedantic-errors)
+        assert place in str(error.value) and (message in str(error.value) or not gnu), str(error.value)
+
+
+def test_star_in_a_nested_prototype_of_a_definition_is_accepted(tmp_path):
+    analyze(tmp_path, "void g(int (*fp)(int a[*])) {}\n")
