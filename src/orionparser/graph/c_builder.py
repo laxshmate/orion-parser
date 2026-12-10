@@ -3815,10 +3815,16 @@ def _attribute_names(extensions):
     found = []
     for item in extensions:
         spelling = item.get("spelling", "")
-        if not spelling.startswith("__attribute"):
+        c23 = re.match(r"(?:\[|<:)\s*(?:\[|<:)(.*)(?:\]|:>)\s*(?:\]|:>)$", spelling, re.S)
+        if c23:
+            # `[[deprecated, gnu::unused, _Noreturn]]` (C23 attributes, kept like the GNU ones: audit6 R7): the
+            # name after a `scope::`; `_Noreturn` is noreturn
+            inner = re.sub(r"\b\w+\s*:\s*:\s*", "", c23[1])
+        elif not spelling.startswith("__attribute"):
             continue
-        inner = spelling[spelling.find("(") + 1:spelling.rfind(")")]
-        inner = inner[inner.find("(") + 1:inner.rfind(")")] if inner.startswith("(") else inner
+        else:
+            inner = spelling[spelling.find("(") + 1:spelling.rfind(")")]
+            inner = inner[inner.find("(") + 1:inner.rfind(")")] if inner.startswith("(") else inner
         depth, start = 0, 0
         parts = []
         for position, char in enumerate(inner + ","):
@@ -3835,6 +3841,8 @@ def _attribute_names(extensions):
                 name = match[1]
                 if name.startswith("__") and name.endswith("__") and len(name) > 4:
                     name = name[2:-2]
+                if c23 and name == "_Noreturn":
+                    name = "noreturn"
                 found.append((item["offset"], name))
     return found
 

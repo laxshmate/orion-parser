@@ -1,0 +1,1 @@
+[[clang::fallthrough]] int x;

@@ -453,6 +453,9 @@ def collect_units(target, include_dirs=(), defines=(), compile_commands=None, **
         units, ignored, warnings = read_compile_commands(database)
     else:
         units, ignored = [(Path(p), {}) for p in files], {}
+    unknown = sorted(set(common) - _LIST_OPTIONS - _FLAG_OPTIONS - {"standard"})
+    if unknown:
+        raise TypeError(f"build_project: unknown option {unknown[0]!r}")
     out = []
     for path, options in units:
         options = dict(options)
@@ -461,18 +464,25 @@ def collect_units(target, include_dirs=(), defines=(), compile_commands=None, **
         for name, value in common.items():
             if name == "standard":
                 options[name] = options.get(name) or value
-            elif name in ("tolerant", "lenient"):
-                options[name] = bool(value)
+            elif name in _FLAG_OPTIONS:
+                options[name] = bool(value)      # (True or False: both reach every unit, audit6 R33)
             elif value:
                 options[name] = list(options.get(name) or []) + list(value)
         out.append((Path(path), options))
     return out, ignored, warnings
 
 
+# analyze_c_unit's options a project passes on: lists (added to each unit's own compile_commands flags) and flags
+_LIST_OPTIONS = frozenset({"system_include_dirs", "undefines", "forced_includes", "quote_dirs", "after_dirs",
+                           "imacros"})
+_FLAG_OPTIONS = frozenset({"tolerant", "lenient", "gnu_extensions"})
+
+
 def _build_one(job):
     path, options, root, use_cache, cache_dir = job
     from .cache import load_or_build
-    options = {k: v for k, v in options.items() if v}
+    # (an empty list or None is the default; a flag is kept as it is - gnu_extensions=False is the strict mode)
+    options = {k: v for k, v in options.items() if v or isinstance(v, bool)}
     include_dirs = options.pop("include_dirs", ())
     defines = options.pop("defines", ())
     try:
@@ -489,8 +499,9 @@ def build_project(target, include_dirs=(), defines=(), root=None, compile_comman
 
     ``target``: a folder (every .c below it, or its compile_commands.json), a compile_commands.json,
     or a list of files.  Files that fail are listed in ``g.graph["units"]`` with their ``error``;
-    the others are merged.  ``options`` (system_include_dirs, undefines, forced_includes, standard)
-    apply to every unit, in addition to its own compile_commands flags.
+    the others are merged.  ``options`` (system_include_dirs, undefines, forced_includes, quote_dirs, after_dirs,
+    imacros, standard, and the flags tolerant, lenient, gnu_extensions) apply to every unit, in addition to its own
+    compile_commands flags; another name is a TypeError.
     """
     units, ignored, unit_warnings = collect_units(target, include_dirs, defines, compile_commands, **options)
     if root is None:

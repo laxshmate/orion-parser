@@ -55,7 +55,94 @@ _ASM_QUALIFIERS = {("QUALIFIER", "volatile"), ("FUNCTION_SPEC", "inline"), ("GOT
 _ASM_QUALIFIER_NAMES = {"__volatile", "__volatile__", "__inline", "__inline__"}
 
 
+def _c23_attribute_groups(tokens, extensions):
+    """`[[ ... ]]` (C23 attributes, which Clang 18 takes in C17 as an extension) as one token ``C23_ATTRIBUTE``:
+    ``attributes`` = [{"scope", "name", "offset" (of the name), "args" (None, or (offset of the `(`, tokens))}],
+    ``end`` = the offset after the closing `]]`; the parser decides where it may stand (tokens_for_parse).  A `[[`
+    that is not closed by `]]` is left as it is."""
+    pending = []
+    tokens = iter(tokens)
+    while True:
+        token = pending.pop(0) if pending else next(tokens, None)
+        if token is None:
+            return
+        if token.type != "[":
+            yield token
+            continue
+        second = pending.pop(0) if pending else next(tokens, None)
+        if second is None or second.type != "[":
+            yield token
+            if second is not None:
+                pending.insert(0, second)
+            continue
+        inner, depth, closed = [], 0, None
+        while True:
+            item = next(tokens, None)
+            if item is None:
+                break
+            if item.type in ("(", "[", "{"):
+                depth += 1
+            elif item.type in (")", "}"):
+                depth -= 1
+            elif item.type == "]":
+                if depth == 0:
+                    after = next(tokens, None)
+                    if after is not None and after.type == "]":
+                        closed = after
+                        break
+                    inner.append(item)
+                    if after is not None:
+                        inner.append(after)
+                        if after.type in ("(", "[", "{"):
+                            depth += 1
+                    if after is None:
+                        break
+                    continue
+                depth -= 1
+            inner.append(item)
+        if closed is None:                   # (not an attribute list: the parser reports what it is)
+            yield token
+            yield second
+            yield from inner
+            continue
+        token.type = "C23_ATTRIBUTE"
+        token.end = closed.lexpos + 1
+        token.attributes = _c23_attribute_list(inner)
+        token.c23_record = extensions
+        yield token
+
+
+def _c23_attribute_list(inner):
+    """The attributes of `[[ a, gnu::b(1), c ]]` (an empty one between commas is no attribute)."""
+    items, current, depth = [], [], 0
+    for token in inner + [None]:
+        if token is None or (token.type == "," and depth == 0):
+            if current:
+                items.append(current)
+            current = []
+            continue
+        if token.type in ("(", "[", "{"):
+            depth += 1
+        elif token.type in (")", "]", "}"):
+            depth -= 1
+        current.append(token)
+    out = []
+    for item in items:
+        text = lambda t: getattr(t, "spelling", None) or str(t.value)    # noqa: E731
+        scope, k = None, 0
+        if len(item) >= 4 and item[1].type == ":" and item[2].type == ":":
+            scope, k = text(item[0]), 3
+        name = item[k] if k < len(item) else item[0]
+        args = None
+        if k + 1 < len(item) and item[k + 1].type == "(":
+            args = (item[k + 1].lexpos, item[k + 2:-1] if item[-1].type == ")" else item[k + 2:])
+        out.append({"scope": scope, "name": text(name), "offset": item[0].lexpos, "args": args,
+                    "extra": len(item) > k + 1 and args is None})
+    return out
+
+
 def header_tokens(tokens, grammar, extensions):
+    tokens = _c23_attribute_groups(tokens, extensions)
     # ``gnu_extensions`` (graph analysis only) applies the same adapter to every token,
     # as GCC/Clang accept these spellings in user code too. The plain C17 parse leaves it off.
     gnu = getattr(grammar, "gnu_extensions", False)

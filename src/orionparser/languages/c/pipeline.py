@@ -1116,6 +1116,166 @@ class CGrammar(DeclarationRules, LexicalRules):
         return (self.file_scope, self.prototype_openings, self.parameter_arrays, self.identifier_lists,
                 self.void_parameters, self.void_declarations)
 
+    def c23_attributes(self, token, following, tokens, parser, previous):
+        """`[[ ... ]]` (system_headers._c23_attribute_groups): C23 attributes, which Clang 18 takes in C17 as an
+        extension (-Wc23-extensions; the strict mode is -pedantic-errors: "[[]] attributes are a C23 extension" at
+        the first `[[`).  In GNU mode they are dropped like `__attribute__` (their names are kept on what the
+        declaration declares) where Clang's parser takes them - the start of a declaration or a statement, after
+        a declarator's name, an enumerator, `struct` / `union` / `enum`, at a parameter - and Clang's errors are
+        reproduced for the others (spec §12.19).  Returns (the token after them, the token stream)."""
+        group = [token]
+        nxt = following if following is not None else next(tokens, None)
+        while nxt is not None and nxt.type == "C23_ATTRIBUTE":
+            group.append(nxt)
+            nxt = next(tokens, None)
+        stack = parser.symstack
+        kinds = [getattr(sym, "type", None) for sym in stack]
+        if "_STATIC_ASSERT" in kinds and kinds[-1] == ")" and kinds[kinds.index("_STATIC_ASSERT") + 1:].count("(") \
+                and self.stack_prefix(parser, ";") is not None:
+            raise self.after_previous_error(token.lexpos, "expected ';' after '_Static_assert'")
+        if not getattr(self, "gnu_extensions", False) and not getattr(token, "in_system", False) \
+                and not self.pedantic_silenced(token.lexpos):
+            raise self.error(token.lexpos, "[[]] attributes are a C23 extension")
+        attributes = [a for t in group for a in t.attributes]
+        self._c23_check_arguments(attributes)
+        decl_specifiers = {"TYPE", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC", "STRUCT", "UNION", "ENUM",
+                           "_ALIGNAS", "_ATOMIC", "GNU_TYPEOF", "TYPEDEF_NAME"}
+
+        def starts_declaration(t):
+            return t is not None and (t.type in decl_specifiers or t.type == "_STATIC_ASSERT" or (
+                t.type == "NAME" and self.is_typedef(t.value, stack)))
+        in_block = self.stack_prefix(parser, "RETURN") is not None
+        start = in_block or (previous in (None, ";", "{", "}", "BLOCK_OPEN", "FUNCTION_OPEN")
+                             and self.stack_prefix(parser, "TYPE") is not None)
+        place = None
+        if start:
+            if nxt is not None and nxt.type == "_STATIC_ASSERT":
+                raise self.error(token.lexpos, "an attribute list cannot appear here")
+            if starts_declaration(nxt):
+                place = "declaration"
+            elif in_block:
+                place = "statement"
+            else:
+                place = "declaration"            # (an attribute declaration `[[x]];`, a member, a parameter)
+        elif previous in ("DECL_NAME", "ENUM_NAME"):
+            place = "declaration"
+        elif previous in ("STRUCT", "UNION", "ENUM"):
+            place = "tag"
+        elif previous in ("(", "PARAM_OPEN", ",") and self.stack_prefix(parser, "TYPE") is not None:
+            place = "declaration"
+        elif previous in decl_specifiers or previous == "TAG_NAME" or (previous == "}" and self.stack_prefix(
+                parser, "DECL_NAME") is not None):
+            if starts_declaration(nxt) or (nxt is not None and nxt.type == "NAME"
+                                           and self.stack_prefix(parser, "TYPEDEF_NAME") is not None
+                                           and self.is_typedef(nxt.value, stack)):
+                raise self.error(token.lexpos, "an attribute list cannot appear here")
+            place = "type"
+        elif (previous == "*" and self.stack_prefix(parser, "DECL_NAME") is not None) or (
+                previous in ("]", ")") and self.stack_prefix(parser, "PARAM_OPEN") is not None):
+            place = "type"
+        else:
+            raise self.error(token.lexpos, "an attribute list cannot appear here")
+        tokens = self._c23_check_place(attributes, place, token, nxt, tokens, parser)
+        for t in group:
+            t.c23_record.append({"spelling": self.source[t.lexpos:t.end], "offset": t.lexpos})
+        return nxt, tokens
+
+    # The C23 / GNU / Clang attributes that appertain to statements, and those that go on types (Clang 18)
+    _STATEMENT_ATTRIBUTES = frozenset({"fallthrough", "likely", "unlikely", "nomerge", "musttail", "noinline",
+                                       "always_inline", "suppress", "assume", "opencl_unroll_hint"})
+    _TYPE_ATTRIBUTES = frozenset({"vector_size", "address_space", "noderef", "annotate_type", "btf_type_tag",
+                                  "ext_vector_type", "matrix_type", "neon_vector_type", "neon_polyvector_type",
+                                  "arm_sve_vector_bits", "riscv_rvv_vector_bits", "objc_gc", "objc_ownership",
+                                  "cmse_nonsecure_call", "preserve_most", "preserve_all", "noescape"})
+
+    @staticmethod
+    def _c23_known(attribute):
+        """Clang knows the attribute (its __has_c_attribute is not 0)."""
+        from .cpp.clang_predefined import TABLES
+        table = TABLES["x86_64-linux-gnu"]["has"]["c_attribute"]
+        scope = attribute["scope"]
+        key = attribute["name"] if scope is None else f"{scope}::{attribute['name']}"
+        return bool(table.get(key))
+
+    @staticmethod
+    def _c23_plain(attribute):
+        name = attribute["name"]
+        return name[2:-2] if len(name) > 4 and name.startswith("__") and name.endswith("__") else name
+
+    def _c23_check_arguments(self, attributes):
+        """Clang's errors on the arguments of the standard attributes (ParseCXX11AttributeArgs)."""
+        for attribute in attributes:
+            if attribute["scope"] is not None or attribute["args"] is None:
+                continue
+            name = self._c23_plain(attribute)
+            paren, args = attribute["args"]
+            if name in ("maybe_unused", "fallthrough", "noreturn", "_Noreturn", "unsequenced", "reproducible"):
+                raise self.error(paren, f"attribute '{attribute['name']}' cannot have an argument list")
+            if name in ("deprecated", "nodiscard") and args and args[0].type != "STRING_LITERAL" \
+                    and not str(args[0].value).startswith(('"', 'L"', 'u"', 'U"', 'u8"')):
+                raise self.error(args[0].lexpos, f"expected string literal as argument of '{name}' attribute")
+
+    def _c23_check_place(self, attributes, place, token, nxt, tokens, parser):
+        """Clang's errors for an attribute where it does not appertain (Sema), at the attribute (its scope)."""
+        ahead = []                           # tokens read past ``nxt`` (given back to the stream at the end)
+
+        def peek(k):
+            while len(ahead) < k:
+                ahead.append(next(tokens, None))
+            return ahead[k - 1]
+        if place == "declaration" and nxt is not None and nxt.type in ("STRUCT", "UNION", "ENUM") and attributes:
+            # `[[x]] struct S { ... };` declares no object: Clang wants the attributes after the keyword
+            k = 1
+            if peek(k) is not None and peek(k).type == "NAME":
+                k += 1
+            if peek(k) is not None and peek(k).type == "{":
+                depth = 0
+                while peek(k) is not None:
+                    depth += {"{": 1, "}": -1}.get(peek(k).type, 0)
+                    k += 1
+                    if depth == 0:
+                        break
+            if peek(k) is not None and peek(k).type == ";":
+                keyword = getattr(nxt, "spelling", None) or nxt.value
+                raise self.error(nxt.lexpos + len(keyword), "misplaced attributes; expected attributes here")
+        for attribute in attributes:
+            name = self._c23_plain(attribute)
+            known = self._c23_known(attribute)
+            label = attribute["name"] if attribute["scope"] is None else name
+            if place == "type" and known and name not in self._TYPE_ATTRIBUTES:
+                raise self.error(attribute["offset"], f"'{label}' attribute cannot be applied to types")
+            if place == "declaration" and known and name == "fallthrough":
+                raise self.error(attribute["offset"], f"'{label}' attribute cannot be applied to a declaration")
+            if place == "statement" and nxt is not None and nxt.type == "NAME" \
+                    and peek(1) is not None and peek(1).type == ":":
+                continue                            # (on a label: `[[maybe_unused]] L:`)
+            if place == "declaration" and known and name in ("noreturn", "_Noreturn"):
+                # (a declarator without a parameter list declares no function)
+                k, functional = 1, False
+                while peek(k) is not None and peek(k).type not in (";", "=", "{", ","):
+                    functional = functional or peek(k).type == "("
+                    k += 1
+                if not functional:
+                    raise self.error(attribute["offset"], f"'{label}' attribute only applies to functions")
+            if place == "statement" and known and name not in self._STATEMENT_ATTRIBUTES:
+                raise self.error(attribute["offset"], f"'{label}' attribute cannot be applied to a statement")
+            if place == "statement" and known and name == "fallthrough":
+                if nxt is None or nxt.type != ";":
+                    raise self.error(attribute["offset"], f"'{label}' attribute is only allowed on empty statements")
+                if self.enclosing_control(parser.symstack, {"SWITCH"}) is None:
+                    raise self.error(attribute["offset"], "fallthrough annotation is outside switch statement")
+                # (Clang's AnalysisBasedWarnings: what runs after the annotation must be a case label, unless the
+                # annotation is not reached; read here from the tokens after the `;`, past the closing braces)
+                kinds = [getattr(sym, "type", None) for sym in parser.symstack]
+                unreached = kinds[-1:] == [";"] and any(k in ("RETURN", "BREAK", "CONTINUE", "GOTO")
+                                                        for k in kinds[-4:])
+                k = 1
+                while peek(k) is not None and peek(k).type == "}":
+                    k += 1
+                if not unreached and (peek(k) is None or peek(k).type not in ("CASE", "DEFAULT")):
+                    raise self.error(token.lexpos, "fallthrough annotation does not directly precede switch label")
+        return itertools.chain([t for t in ahead if t is not None], tokens) if ahead else tokens
+
     def tokens_for_parse(self, tokens, parser, resume=False):
         self.labels = {}
         self.goto_targets = {}
@@ -1128,6 +1288,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.local_label_offsets = {}
         self.declared_name_offset = 0
         self.attribute_label = None
+        self.c23_fallthrough = []
         self.extension_marks = []        # stack heights of declarations that `__extension__` starts
         depth = [0, 0, 0]                # open ( [ { (Clang's bracket depths)
         self.parameter_offsets = {}      # id of an unnamed parameter dict -> where its name would stand
@@ -1163,6 +1324,12 @@ class CGrammar(DeclarationRules, LexicalRules):
                 raise self.error(end, f"expected ';' after {previous_tag}")
             if token.type == "GNU_EXTENSION" and not getattr(token, "decided", False):
                 token, tokens = self.gnu_extension_run(token, tokens, parser)
+                if token is None:
+                    break
+                continue
+            if token.type == "C23_ATTRIBUTE":
+                token, tokens = self.c23_attributes(token, following, tokens, parser, previous)
+                following = None
                 if token is None:
                     break
                 continue
