@@ -276,7 +276,11 @@ def libclang_nodes(tree, root, table):
                 # (UnaryExprOrTypeTraitExpr::children); all_nodes_one keeps the group only if the JSON lacks it
                 group = [(k, label + ":sizeof-type", place) for k, label, place in group]
             nodes.extend(group)
-        stack.extend(c for c in reversed(node.children) if c not in typeloc)
+        # a struct / union / enum defined in the type name of an expression (`sizeof(struct { int:(…); })`, a cast,
+        # a compound literal): Clang's JSON has no declaration of it in the function and Orion does not put its
+        # Type in the function's tree — neither side compares what is written inside it (audit6 R34)
+        records = ("STRUCT_DECL", "UNION_DECL", "ENUM_DECL") if _is_expression(node) else ()
+        stack.extend(c for c in reversed(node.children) if c not in typeloc and c.kind not in records)
     return nodes, regions, unknown
 
 
@@ -601,6 +605,8 @@ def orion_nodes(g, function_node, place_of, table):
                 # a block-scope `extern` declaration of a file-scope variable: its place is on the decl edge (the
                 # Var's own children — the file-scope initializer — are not part of this function)
                 nodes.append(("Var", "Var", place_of(edge["decl_place"])))
+                # (the expressions written in this declaration — its array bounds — are on the edge)
+                stack.extend((child, None) for child in reversed(edge.get("decl_children") or ()))
                 continue
             if kind == "Func":
                 # a block-scope function declaration: the place of this declaration is on the decl edge

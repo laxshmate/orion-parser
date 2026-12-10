@@ -903,7 +903,10 @@ WSL の cpp で作った `.i` の行マーカーは `/mnt/<d>/…` になる。W
 - ブロック内の `extern` 変数宣言(2026-12-10): 実体はファイルスコープの Var 1 つのまま(ノードを作らない)で、その宣言の位置
   (名前のトークン。clang のブロック内の VarDecl の loc)はブロックからの `decl` 辺の `decl_place` に持つ(ブロック内の関数宣言と
   同じ)。ファイルスコープの初期化子などその Var の子は関数の部分木に入らない(`c_node_map` は `decl_place` のある Var の
-  下を辿らない)。
+  下を辿らない)。その宣言に書かれた式(`extern int a[10];` の要素数)は関数のもの(clang のブロック内の VarDecl の型):
+  ファイルスコープの Var の子にはせず、`decl` 辺の `decl_children`(ノードの並び)に持つ(`c_node_map` はそれを辿る。
+  監査 audit6 R34)。そのブロックでの合成型(C17 6.2.7p4)はそのブロックの中だけ: ブロックを出るとファイルスコープの
+  宣言の型に戻る(`int a[]; void f(void) { extern int a[3]; } int z = sizeof a;` の `sizeof a` は不完全型のエラー。R15)。
 - 配列の再宣言の型(2026-12-10、C17 6.2.7 の合成型): 宣言ごとに、それまでの宣言の要素数と合成した要素数を Var の `decls` の
   記録の `array_lengths` に入れる(`int a[]; int a[4];` は [None] と [4]、`int c[2]; extern int c[];` の 2 つ目は [2])。
   Var の `array_lengths` は最後の合成。`check_c_graph.constants_from_graph` は `extern` でない各宣言の記録を clang の宣言ごとの
@@ -1494,7 +1497,36 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
   整列に合わせて並べ、ビットフィールドは宣言の型の単位をまたがない位置に詰め、幅 0 は次の単位へ。名前の無いビット
   フィールドは整列に効かない。`_Alignas` も効く)、列挙型は値が int に収まれば 4 バイト。`sizeof` の式は式の型を求めて
   (変数・メンバ・添字・`*`・`&`・キャスト・算術の変換・文字列リテラルの長さ)。浮動小数点の定数のキャストは clang と同じく
-  畳む。GNU の `__attribute__((aligned/packed))` は Orion が持たないので反映されない。
+  畳む。GNU の `__attribute__((packed))` / `aligned(N)` と `#pragma pack` も配置に効く(2026-12-11、監査 audit6 R2。下の
+  「配置を変える属性」)。
+- **配置を変える属性**(`graph/c_layout.py`、配置は `c_constant.Evaluator.record` = clang の ItaniumRecordLayoutBuilder):
+  字句解析が捨てた属性(`systemHeaderExtensions` の位置と綴り)を、struct / union / enum はキーワードから `{` までと `}` の直後に
+  書かれたものを型のものとして読む(キーワードの前の `__attribute__((packed)) struct S {…}` は clang と同じく型には効かない。
+  typedef・オブジェクトの `packed` も無視)。メンバは宣言の指定子(全宣言子)と自分の宣言子の属性、typedef の `aligned` は
+  その型の整列にする(下げることもある: `typedef int I2 __attribute__((aligned(2)))`)。`#pragma pack(N)` / `pack()` /
+  `pack(push[, 名前][, N])` / `pack(pop[, 名前])` は前処理後のテキストの行から読み、定義の `{` の位置の値を使う。
+  規則(clang): 整列は 1 から。`packed` のメンバ(構造体の `packed` は全メンバ)の整列は 1、`aligned` / `_Alignas` はその上限を
+  上げる、`#pragma pack` は(`aligned` も含めて)上限で切る。ビットフィールドは単位をまたぐとき型の整列まで進めるが、
+  `packed` のビットフィールドは進めず(幅 0 は除く)、`#pragma pack` があるときはまたいでも進めない(幅 0 は進める)。
+  構造体の `aligned` は構造体の整列を上げる。`aligned` の引数が無いときはターゲットの最大(x86-64・AArch64 は 16、32 ビット
+  ARM は 8)。`packed` の列挙型は値の入る最小の char / short / int。`aligned` の引数は整数の定数(リテラルと演算子)だけ読み、
+  読めないときは大きさを不明(None)にする。GNU の `__alignof__(式)` / `_Alignof(式)`(厳密モードは pedantic のエラー
+  「'_Alignof' applied to an expression is a GNU extension」、`_Alignof` の位置)は clang の getDeclAlign: 変数はその
+  `_Alignas` / `aligned`、メンバは構造体の整列とオフセットの最下位ビットで切った整列。
+- **整数定数式の補足(監査 audit6)**: `_Generic` は選ばれた関連の値(制御式は評価しない。選択は完全な型 `c_types` で、
+  制御式の型は左辺値変換の後。ビットフィールドは幅で拡張: int より狭いものは int、int と同じ幅は符号に従う int /
+  unsigned int、広いものはその型)。条件演算子の型で、片方が帰無ポインタ定数ならもう片方の型(C17 6.5.15p6)。
+  複数文字の文字定数は clang の値(各文字の UTF-8 のバイトを上位から詰め、32 ビットで折り返した int: `'ab'` = 24930、
+  `'abcde'` = 1650680933、エスケープも 1 バイト)、1 文字は char の値、`u'…'` は unsigned short、`L'…'` は int、`U'…'` は
+  unsigned int。浮動小数点から整数へのキャストは APFloat::convertToInteger(0 へ切り捨て、型の範囲で飽和: `(int)1e30` =
+  2147483647、NaN は 0)、`_Bool` へは 0 でなければ 1(`(_Bool)0.5` = 1)。浮動小数点の 0 による除算は IEEE の無限大・NaN
+  (`-1.0 / 0` は定数の初期化子)。`__builtin_types_compatible_p(T1, T2)` は最上位の修飾子を除いた互換性で 1 / 0。
+  整数定数式の規則は clang の CheckICE: 浮動小数点の定数はキャストの直接の被演算子のときだけ(型に収まらない値はだめ)、
+  整数・void へのキャストでない(浮動小数点やポインタが関わる)キャスト、可変長配列の `sizeof` は整数定数式でない。
+  畳めるもの(浮動小数点の比較、`(int)-3.99`、`(int)1e30`)は GNU モードで受理、厳密モードは「folding it to a constant is a
+  GNU extension」(式の先頭)。畳めないものは「expression is not an integer constant expression」で、位置は clang の評価器が
+  最初に失敗した部分式(読んだ変数・呼び出しの名前、代入・`++` の演算子、可変長配列の `sizeof`。0 による除算は式の先頭)。
+  列挙子の値が int に収まらないときは厳密モードで「ISO C restricts enumerator values to range of 'int'」(列挙子の名前)。
 - **`type_layout`**: `profile.json` の任意の項目(形式は 2 のまま。無ければ定義済みマクロ `__SIZEOF_*__` から整列 = 大きさで
   作り、それも無ければ x86_64-linux-gnu の値)。`make_target` は書き出す。既存の 2 か所(コーパスの
   `C:/tmp/orion-c-corpus/target/gnu-11.4-glibc-2.35` と `%LOCALAPPDATA%/orion-parser/targets/gnu-11.4-glibc-2.35`)に追加済み。
@@ -1766,6 +1798,19 @@ clang 18 の Sema が型の情報で拒否するものを、Orion の型の情�
 | 組込み関数の引数の型(プロトタイプの引数への変換) | 実装(`builtin_signature_types`: 型文字列の各引数の型へ、普通の関数呼び出しと同じ変換の検査。ベクトル・half・va_list などの型は検査しない) |
 | 不完全な構造体の値(`*p;`、`(void)*p`、`?:` の腕、引数・代入・初期化・演算子のオペランド) | 実装(`c_types.check_value_complete`: clang の DefaultLvalueConversion「incomplete type … where a complete type is required」、式の位置)。実測: 3 モードともエラー、`&*p` は受理。不完全な型へのポインタの演算(`p + 1`、`p - q`、`p++`: 「arithmetic on a pointer to an incomplete type」、演算子)、添字(「subscript of pointer to incomplete type」、`[`)、可変長引数の不完全な型(「argument type … is incomplete」)も |
 | `-Wstrict-prototypes` | 従う(§12.1.3、2026-12-11 の決定): 厳密モードは `()` の `(` でエラー |
+| (監査 audit6)`err_typecheck_convert_incompatible` の複素数とポインタ・構造体 | 実装(`check_conversion`: `_Complex` は他の検査では「分からない型」のまま、この組だけ判定) |
+| `err_typecheck_cond_expect_scalar` / `err_typecheck_statement_requires_scalar` / `err_typecheck_invalid_operands` / `err_typecheck_unary_expr` の `void` のオペランド | 実装(`void` を除外していたのをやめた。`?:` の条件は `?`、文の条件はキーワード、演算子は演算子) |
+| `err_typecheck_address_of`(レジスタ配列の暗黙の変換) | 実装(`check_register_array`: `register` の配列を括弧に包まずに書いて配列からポインタへ変換するところ、識別子の位置。`sizeof` / `&` / `typeof` の被演算子は変換しない。呼び出しの唯一の引数の括弧は ParenExpr でない) |
+| `err_array_init_wide_string_into_char` / `_narrow_string_into_wchar` / `_incompat_wide_string_into_wchar`、`err_array_init_not_init_list` | 実装(`check_array_init` / `string_init_kind` = clang の IsStringInit。wchar_t は x86-64 Linux で int、ARM で unsigned int、char16_t / char32_t は unsigned short / unsigned int。宣言の名前の位置。波括弧の中の文字列は IsStringInit が成り立つときだけ文字列の初期化、そうでなければ最初の要素の初期化) |
+| `ext_excess_initializers`(配列・構造体・共用体・スカラー・char 配列)、`ext_initializer_string_for_char_array_too_long`、`ext_many_braces_around_init`(ExtWarn) | 実装(`init_extension` / `check_string_length`: 意味上の形を作るとき。最初の余分な要素、文字列、内側の `{` の位置) |
+| `err_flexible_array_init` / `ext_flexible_array_init`、`ext_flexible_array_in_array`、`ext_flexible_array_in_struct` | 実装(`check_flexible_init`: 静的記憶域の変数のいちばん外の対象と空の `{}` は Extension、それ以外はエラー。配列の要素は `[`、入れ子のメンバは名前。可変長構造体を持つメンバの構造体・共用体も可変長) |
+| `ext_typecheck_cast_to_union` / `err_typecheck_cast_to_union_no_type` | 実装(`check_cast_types`: メンバと同じ型からのキャストは Extension、それ以外はエラー。`(` の位置) |
+| `ext_integer_increment_complex` | 実装(`check_unary_types`: `++` / `--` の演算子の位置、Extension) |
+| `err_typecheck_lvalue_casts_not_supported` | 実装(`check_modifiable`: キャストの先頭)。文法の代入の左辺を `conditional` にした(clang と同じく左辺値でない左辺は意味のエラー「expression is not assignable」で、構文エラーにしない)。`++` / `--` の被演算子も `cast` |
+| `err_vla_decl_in_file_scope` / `err_vm_decl_in_file_scope` / `err_vla_decl_has_static_storage` / `err_vla_decl_has_extern_linkage` / `err_vm_decl_has_extern_linkage` / `err_typecheck_field_variable_size` / `ext_vla_folded_to_constant` | 実装(`fix_variably_modified`: §12.19) |
+| `cleanup` 属性の引数(未宣言、関数でない) | 実装(`check_cleanup_attribute`: 引数の位置) |
+| `ext_enum_value_not_int` | 実装(`check_enumerator_range`: 名前の位置、Extension) |
+| ポインタの代入で配列の要素の修飾子(`int (*)[3]` → `const int (*)[3]`) | clang は getUnqualifiedArrayType で要素の修飾子を指す型の修飾子として比べる: 受理(以前の Orion は互換でないとしていた) |
 
 **「expected ';'」の位置**(`languages/c/pipeline.py` の `expected_after_previous` / `after_previous_error`、
 `source_map._recorded_error_message`): clang の ExpectAndConsume は区切り記号を期待するとき **前のトークンの末尾**
@@ -1816,7 +1861,8 @@ clang の評価器が値を出すもの。
   `switch` の値は `EvaluateAsRValue`(副作用があっても畳む: `switch ((s(), 1))`)。
 - case の値・列挙子・ビットフィールドの幅・`_Static_assert` の値は、GNU モードで clang が畳み込みを拡張として受理する
   (`-Wgnu-folding-constant`)ので畳んだ値(`const int k = 2; case k:` は 2。重複する case もこの値で調べる)。厳密モードは
-  従来どおり「folding it to a constant is a GNU extension」で拒否。配列の要素数は畳まない(ブロックの中では VLA)。
+  従来どおり「folding it to a constant is a GNU extension」で拒否。配列の要素数は、clang が型を直す宣言でだけ畳む
+  (2026-12-11、監査 audit6: §12.19 の「可変長配列の畳み込み」。ブロックの中の普通のオブジェクトでは VLA のまま)。
 - 確かめ方: 刈る / 刈らないの各形(上のすべて、約 120 個)を clang の `-analyze -analyzer-checker=debug.DumpCFG` の到達で
   比べて一致(`tests/graph/test_c_audit5.py` に代表)。式の中の `?:` `&&` `||` の被演算子が const の Use のとき、Orion は
   その Use に `value` を持つが、監査の射影(`cfg_model.py`)は Use の値を列挙子からしか読まない(検査の側の限界)。
@@ -1888,6 +1934,39 @@ clang は C23 の `#__VA_OPT__` を受理)。厳密モード(clang)では `#__VA
 `json-columns-bytes`(`constant-conditions-kept` は新しい判定 `known_condition` を壊すように直した)。
 ケース: `tests/conformance/c_cases/f01_folded_constants.c`(畳んだ定数)、`f02_utf8_init_columns.c`(UTF-8 の初期化子の桁)、
 `f03_gnu_designators.c`(GNU の指示子、`--all-nodes` も)、`tests/graph/test_c_audit5.py`、`tests/graph/test_cache.py`。
+
+### 12.19 監査 audit6 を受けた変更: 定数・配置・Sema(2026-12-11)
+
+独立監査 6 回目(119 ファイル。正解役は §12.18 と同じ)の指摘のうち、定数・型の配置・Sema の層の R1〜R6、R8、R10〜R21
+(st11 `#elifdef` を除く)、R23、R32、R34 と、仕様に書いていた既知の差 ty48(ファイルスコープの配列の要素数を畳まない)を直した。
+前処理・エラーの位置・暗黙の宣言の有効範囲・文式の CFG・寛容モードの noreturn・属性の行・`build_project` の引数は別の作業。
+
+- **R1 `_Generic`**: 定数式の中で選ばれた関連の値を使い、制御式は評価しない(§12.15)。
+- **R2 配置**: `packed` / `aligned` / `#pragma pack`(§12.15「配置を変える属性」)。
+- **R3・R4・R5・R19・R20 定数**: 複数文字の文字定数、`_Bool` へのキャスト、浮動小数点の 0 除算、整数定数式の浮動小数点の規則と
+  エラーの位置、列挙子の範囲(§12.15)。
+- **R6 `_Alignof(式)`**: 文法に `unary : _ALIGNOF unary` を足した(生成規則 +1、競合 0)。
+- **R8・R10〜R18・R21・R23**: §12.17.1 の表の(監査 audit6)の行。
+- **可変長配列の畳み込み**(R14・R16・ty48、clang の TryToFixInvalidVariablyModifiedType): 要素数が整数定数式でない配列は VLA
+  (`ice_problem` が None でない要素数も含む: `int a[(1, 2)]`、`const int k; int a[k]`)。clang が型を直す宣言 — ファイルスコープの
+  オブジェクトと typedef(ポインタ・配列の中の要素数も)、ブロックの `static` の配列・`extern`、メンバ、初期化子のある
+  ブロックの配列 — では、副作用なしに畳めて負でない要素数を畳んで定数の配列にし、厳密モードは「variable length array folded to
+  constant array as an extension」(名前の位置)。畳めなければファイルスコープ「variable length array / variably modified type
+  declaration not allowed at file scope」、`static`「… cannot have 'static' storage duration」、`extern`「… cannot have 'extern'
+  linkage」、メンバ「fields must have a constant size: 'variable length array in structure' extension will never be supported」
+  (負の値のメンバと typedef は「array size is negative」)、初期化子のあるブロックの配列は従来の「variable-sized object may not be
+  initialized」。畳んだ要素数は `array_lengths` と完全な型の長さに入る(`int table[k]` は [3])。可変長配列の `sizeof` は整数
+  定数式でも定数の初期化子でもない(`sizeof` の位置)。`__builtin_expect(n, 0)` は第 1 引数が定数のときだけ定数、
+  `__builtin_object_size(p, t)` は `p` が副作用を持つか、指す物の分かるアドレスのときだけ定数(帰無ポインタは定数でない)。
+- **R15・R34**: §12.4 のブロック内の `extern`。式の型名の中で定義した構造体(`sizeof(struct { int:(…); })`)は clang の JSON の
+  関数に宣言が無く、Orion もその Type を関数の木に入れない: `c_node_map` の libclang の側も式の下の STRUCT_DECL / UNION_DECL /
+  ENUM_DECL の中を辿らない(以前は中の `__builtin_types_compatible_p` の型名の式だけを拾っていた)。
+- **R32 `__builtin_types_compatible_p`** の値(§12.15)。
+- **CLI**: `--call-tree` の `call_details` で、宣言の無い暗黙の Func への呼び出しは `unresolved`(§6.1)。
+
+ケース: `tests/conformance/c_pedantic/a6_*.c`(225 本。値は clang の値で `_Static_assert` を書いて機械的に比べる)、
+`tests/graph/test_c_audit6.py`。壊し方(`check_c_mutations.py`): `generic-controlling-evaluated`、`layout-attributes-ignored`、
+`multichar-as-char`、`float-ice-accepted`、`vla-bounds-unfolded`、`init-extensions-unchecked`。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 

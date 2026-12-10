@@ -1,0 +1,15 @@
+struct big { long double ld; char c; };
+static struct big g;
+int v __attribute__((aligned(32)));
+_Alignas(64) char w;
+struct P { char c; int x; } __attribute__((packed)) p;
+enum { a1 = _Alignof(g), a2 = __alignof__(g.c), a3 = __alignof__(struct big), a4 = __alignof__ g.ld, a5 = _Alignof(v), a6 = __alignof__(w), a7 = __alignof__(p.x), a8 = __alignof__(int[3]) , a9 = _Alignof(1+2)};
+_Static_assert(a1 == 16, "a1");
+_Static_assert(a2 == 1, "a2");
+_Static_assert(a3 == 16, "a3");
+_Static_assert(a4 == 16, "a4");
+_Static_assert(a5 == 32, "a5");
+_Static_assert(a6 == 64, "a6");
+_Static_assert(a7 == 1, "a7");
+_Static_assert(a8 == 4, "a8");
+_Static_assert(a9 == 4, "a9");

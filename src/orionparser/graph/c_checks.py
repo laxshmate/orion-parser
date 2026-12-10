@@ -437,10 +437,10 @@ class SemanticChecks:
                 worst = worst or "fold"     # (in an arm not taken: folded, Clang's ICEIfUnevaluated)
                 continue
             if kind == "NumericLiteral":
-                if isinstance(self.evaluator.number(x["raw"]), float):
+                if self.floating_rules() and isinstance(self.evaluator.number(x["raw"]), float):
                     worst = worst or "fold"     # (a floating constant not under a cast)
                 continue
-            if kind == "CastExpression":
+            if kind == "CastExpression" and self.floating_rules():
                 operand = x["operand"]
                 target = self.type_name_ft(x["target"])
                 if operand.get("type") == "NumericLiteral" and isinstance(self.evaluator.number(operand["raw"]),
@@ -506,6 +506,11 @@ class SemanticChecks:
             self.ice_error_at = self.written_start(e) if division or at is None else at
             return "error"
         return worst
+
+    @staticmethod
+    def floating_rules():
+        """C17 6.6p6 for floating operands in integer constant expressions (check_c_mutations turns it off)."""
+        return True
 
     def sizeof_vla(self, operand):
         """The operand of `sizeof` (a type name or an expression) has a variable length array type."""

@@ -54,6 +54,9 @@ PTR, ARR, FUN = "ptr", "array", "func"
 _STRUCTS = ("struct", "union")
 
 
+_MISSING = object()
+
+
 class _Fn:
     """State of the function definition being built."""
 
@@ -142,6 +145,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.func_flags = {}          # Func -> [(inline, extern)] of its file-scope declarations
         self.list_node_of = {}        # id(InitializerList ast) -> its Init(list) node
         self.block_decls = {}         # Func -> [(place, parameter places)] of block-scope declarations
+        self.scope_restores = {}      # id of a scope -> what to undo when it ends (restore_on_pop)
         self.designated_value = {}    # designated item node -> its value node
         self.init_depth = 0
         self.list_items = {}          # Init(list) -> its item nodes in order
@@ -469,8 +473,29 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.tags.append({})
 
     def pop(self):
-        self.scopes.pop()
+        scope = self.scopes.pop()
         self.tags.pop()
+        for restore in reversed(self.scope_restores.pop(id(scope), ())):
+            restore()
+
+    def restore_on_pop(self, node):
+        """The type facts of the file-scope Var ``node`` come back when the current block ends (a block-scope
+        `extern` declaration's composite type is that declaration's only: C17 6.2.7p4, Clang's VarDecl per
+        scope)."""
+        saved = {table: getattr(self, table).get(node, _MISSING) for table in ("var_ft", "var_dims", "extra_dims")}
+        lengths = self.nodes[node].get("array_lengths", _MISSING)
+
+        def restore():
+            for table, value in saved.items():
+                if value is _MISSING:
+                    getattr(self, table).pop(node, None)
+                else:
+                    getattr(self, table)[node] = value
+            if lengths is _MISSING:
+                self.nodes[node].pop("array_lengths", None)
+            else:
+                self.nodes[node]["array_lengths"] = lengths
+        self.scope_restores.setdefault(id(self.scopes[-1]), []).append(restore)
 
     def lookup(self, name):
         for scope in reversed(self.scopes):
@@ -932,6 +957,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.check_ice(item["value"], "enumerator")
                 found = self.folded(item["value"])
                 value = found if isinstance(found, int) else None
+                self.check_enumerator_range(value, self.start_of(item))
             var = self.add(M.VAR, item, idspec, name=name, type=self.type_label(node), role="enumerator",
                            storage="", qualifiers=[], pointer_depth=0, array_dims=[], bit_width=None,
                            scope=self.fn.name if self.fn is not None else "file")
@@ -1453,6 +1479,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.unresolved_type_edge(node, ct)
                 self.linkage[name] = node
             old_ft = self.var_ft.get(node)
+            if self.fn is not None:
+                self.restore_on_pop(node)       # (a block-scope `extern`: its composite type is the block's)
             self.var_ft[node] = new_ft if old_ft is None or new_ft is None or \
                 self.compatible(old_ft, new_ft) is False else self.composite(old_ft, new_ft)
             self.linkage_static.setdefault(node, storage == "static" and self.fn is None)
@@ -1487,8 +1515,18 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 saved = self.owner
                 if self.fn is None:
                     self.owner = (self.nodes[node]["file"], name)
+                before = len(self.edges)
                 self.var_children(node, chain, init, ct, info["align"])
                 self.owner = saved
+                if self.fn is not None and self.block_decls.get(node):
+                    # a block-scope `extern`: the bounds written in this declaration are the function's (Clang's
+                    # block-scope VarDecl), not children of the file-scope Var — on the decl edge (block())
+                    own = [i for i in range(before, len(self.edges))
+                           if self.edges[i][0] == node and self.edges[i][2].get("layer") == M.AST]
+                    self.block_decls[node][-1] = self.block_decls[node][-1] + (
+                        [self.edges[i][1] for i in own],)
+                    for i in reversed(own):
+                        del self.edges[i]
                 dims, written_dims = self.var_dims.get(node), self.array_dims(chain)
                 if self.fn is None and dims and written_dims and written_dims[0] is None and isinstance(dims[0], int):
                     record = self.nodes[node]["decls"][-1]       # `int a[] = {1, 2}` is `int[2]`
@@ -2676,9 +2714,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.ast(node, child, role, index)
                 pending = self.block_decls.get(child) if role == "decl" else None
                 if pending:
-                    place, params = pending.pop(0)
+                    place, params, *children = pending.pop(0)
                     self.edges[-1][2]["decl_place"] = place
                     self.edges[-1][2]["param_places"] = params
+                    if children and children[0]:
+                        self.edges[-1][2]["decl_children"] = children[0]
                 index += 1
         self.pop()
         self.depth = saved
@@ -3311,6 +3351,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         for u, v, attrs in self.edges:
             if "var" in attrs:
                 attrs["var"] = ids[attrs["var"]]
+            if "decl_children" in attrs:
+                attrs["decl_children"] = [ids[child] for child in attrs["decl_children"]]
             g.add_edge(ids[u], ids[v], **attrs)
         unit = self.unit
         g.graph.update({

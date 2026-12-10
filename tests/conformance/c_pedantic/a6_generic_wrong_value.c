@@ -1,0 +1,11 @@
+int c;
+_Static_assert(_Generic(c ? 1 : 2u, unsigned: 0, default: 7), "");
+_Static_assert(_Generic(c ? 1L : 2u, long: 0, default: 7), "");
+_Static_assert(_Generic(c ? 'a' : (short)1, int: 0, default: 7), "");
+_Static_assert(_Generic(c ? 1.0f : 0, float: 1, default: 7), "");
+_Static_assert(_Generic(c ? (void *)0 : (int *)0, int *: 0, default: 7), "");
+_Static_assert(_Generic(c ? (const void *)0 : (int *)0, const void *: 0, default: 7), "");
+_Static_assert(_Generic(c ? (void *)1 : (int *)0, void *: 0, default: 7), "");
+_Static_assert(_Generic(c ? (const int *)0 : (volatile int *)0, const volatile int *: 0, default: 7), "");
+_Static_assert(_Generic(c ? 0 : (int *)0, int *: 0, default: 7), "");
+_Static_assert(_Generic(c ? (long *)0 : 0L, long *: 0, default: 7), "");

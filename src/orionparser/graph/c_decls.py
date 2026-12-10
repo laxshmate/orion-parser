@@ -22,6 +22,15 @@ class DeclChecks:
         self.fold_vla = set()           # id of array bounds Clang folds to a constant when it can (below)
         self.vla_memo = {}
 
+    def check_enumerator_range(self, value, offset):
+        """C17 6.7.2.2p2: an enumerator's value is representable as an int (Clang's ext_enum_value_not_int,
+        pedantic: at the enumerator's name)."""
+        self.about(None)
+        if not isinstance(value, int) or -(1 << 31) <= value < (1 << 31):
+            return
+        self.reject(offset, f"ISO C restricts enumerator values to range of 'int' ({value} is too "
+                            f"{'large' if value > 0 else 'small'})", pedantic=True)
+
     # -- initializers: Clang's ExtWarns of InitListChecker (errors under -pedantic-errors) ----------------------
     def init_extension(self, element, message):
         """``excess elements in … initializer``, ``too many braces around scalar initializer``: at the element."""

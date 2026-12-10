@@ -147,6 +147,13 @@ MUTATIONS = {
     "implicit-places-dropped": "the places of Clang's implicit declarations (Func.implicit_at) are not recorded",
     "fn-body-after-previous": "after a file-scope function declarator, a stray token is reported at the end of "
                               "the previous one (Clang: \"expected function body\" at the token)",
+    # audit6 (constants, layout, Sema)
+    "generic-controlling-evaluated": "_Generic is not a constant of its selected association (no selection)",
+    "layout-attributes-ignored": "packed / aligned / #pragma pack do not change the layout",
+    "multichar-as-char": "a multi-character constant has the value of its last character",
+    "float-ice-accepted": "floating operands are allowed in integer constant expressions",
+    "vla-bounds-unfolded": "array bounds Clang folds (file scope, static, members) stay variable",
+    "init-extensions-unchecked": "excess initializers, long strings and braces around scalars are not reported",
 }
 
 
@@ -816,6 +823,27 @@ def apply(name):
     elif name == "fn-body-after-previous":
         from orionparser.languages.c import pipeline
         pipeline.CGrammar.reading_function_declarator = staticmethod(lambda parser: False)
+    elif name == "generic-controlling-evaluated":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.generic_selected = lambda self, e: None
+    elif name == "layout-attributes-ignored":
+        from orionparser.graph import c_layout
+        c_layout.LayoutAttributes.record_layout_attrs = lambda self, node, spec: None
+        c_layout.LayoutAttributes.member_layout_attrs = lambda self, *args: None
+    elif name == "multichar-as-char":
+        from orionparser.graph import c_constant
+        original = c_constant._char_units
+        c_constant._char_units = lambda raw: (original(raw) or [])[-1:] or None
+    elif name == "float-ice-accepted":
+        from orionparser.graph import c_checks
+        c_checks.SemanticChecks.floating_rules = staticmethod(lambda: False)
+    elif name == "vla-bounds-unfolded":
+        from orionparser.graph import c_decls
+        c_decls.DeclChecks.bound_value = lambda self, size: (
+            "?" if self.vla_bound(size) else self.constant(size))
+    elif name == "init-extensions-unchecked":
+        from orionparser.graph import c_decls
+        c_decls.DeclChecks.init_extension = lambda self, element, message: None
     elif name == "va-opt-not-stringified":
         from orionparser.languages.c.cpp import preprocessor
         preprocessor._Run.stringifies_va_opt = lambda self, variadic, t: False
