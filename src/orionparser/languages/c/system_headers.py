@@ -29,6 +29,20 @@ _ALIASES = {
     "__real__": ("GNU_REAL", "__real__"), "__real": ("GNU_REAL", "__real__"),
     "__imag__": ("GNU_REAL", "__imag__"), "__imag": ("GNU_REAL", "__imag__"),
 }
+
+
+def _target_types():
+    """The builtin types Clang predeclares for the target of ``ORION_CLANG_TARGET`` (AArch64: the SVE / SME
+    scalable vector types, clang_builtins.AARCH64_TYPES; spec §12.17.1)."""
+    import os
+    target = (os.environ.get("ORION_CLANG_TARGET") or "").lower()
+    if not target.startswith(("aarch64", "arm64")):
+        return {}
+    from .clang_builtins import AARCH64_TYPES
+    return {name: ("TYPE", name) for name in AARCH64_TYPES}
+
+
+_ALIASES.update(_target_types())
 # The reserved spellings that are keywords in every mode (Clang -std=c17, with or without -pedantic-errors), in
 # user code too: the strict parse (gnu_extensions=False) stands for Clang -std=c17 -pedantic-errors (spec §12.1).
 # `_Float128` is a type only where GCC's headers use it (Clang has no such keyword on x86_64).

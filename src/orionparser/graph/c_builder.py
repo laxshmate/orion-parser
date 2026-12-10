@@ -1418,6 +1418,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                         role="local", scope=self.fn.name, **attrs)
         self.ctype[node] = ct
         self.var_ft[node] = new_ft
+        self.check_sve_local(ct, self.declaring_offset)
         self.type_edge(node, ct)
         self.unresolved_type_edge(node, ct)
         self.fn.locals.add(node)
@@ -1790,9 +1791,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
             node = self.ope(e, "Sizeof" if op == "sizeof" else "Alignof", op, True)
             if operand["type"] == "TypeName":
                 # (`sizeof(int[n])` evaluates `n`, Clang's CFG; `_Alignof(int[n])` does not)
-                self.check_sizeof(e, op, self.type_name_of(node, operand, evaluated="leading" if op == "sizeof"
-                                                           else False), True)
-                self.check_sizeof_complete(e, op, operand)
+                operand_ct = self.type_name_of(node, operand, evaluated="leading" if op == "sizeof" else False)
+                self.check_sizeof(e, op, operand_ct, True)
+                self.check_sizeof_complete(e, op, operand, operand_ct)
             else:
                 self.unevaluated += 1
                 child = self.expr(operand)
@@ -2922,6 +2923,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
             target = fn.label_context.get(key)
             if target is not None and context[:len(target)] != target:
                 self.fail(statement, message)
+        self.check_sve_function(node, [self.ctype.get(v) for v in fn.params], self.name_offset(definition["declarator"]),
+                                definition)
         for use, label in fn.label_refs:
             target = fn.labels.get(label)
             if target is None:

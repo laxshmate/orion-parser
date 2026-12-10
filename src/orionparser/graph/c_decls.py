@@ -288,14 +288,20 @@ class DeclChecks:
             self.type_reject(self.tag_name_offset(spec), f"redefinition of '{tag}'")
 
     # -- sizeof ------------------------------------------------------------------------------------------------
-    def check_sizeof_complete(self, e, op, operand):
+    def check_sizeof_complete(self, e, op, operand, operand_ct=None):
         self.about(e)
         if not self.check_on:
             return
         if operand.get("type") == "TypeName":
             t, at = self.type_name_ft(operand), self.start_of(e)
+            sizeless = self.sve_type_name(operand_ct)        # (not type_name again: it would define a tag twice)
         else:
             t, at = self.expr_ft(operand), self.operand_start(e)
+            sizeless = None
+        if sizeless is not None:
+            what = "sizeof" if op == "sizeof" else "alignof"
+            self.type_reject(at, f"invalid application of '{what}' to sizeless type '{sizeless}'")
+            return
         if t is None or self.void_t(t) or t[0] == "f":
             return
         if self.incomplete(t):
@@ -329,7 +335,12 @@ class DeclChecks:
                  and s.get("type") == "AlignmentSpecifier"]
         values = []
         for spec in specs:
-            value = self.alignment_value(spec["operand"])
+            operand = spec["operand"]
+            if operand.get("type") == "TypeName" and any(
+                    isinstance(x, dict) and (x.get("members") is not None or x.get("enumerators") is not None)
+                    for x in operand.get("specifiers") or ()):
+                return          # (alignment_value reads the type name again: a tag defined there would be twice)
+            value = self.alignment_value(operand)
             if not isinstance(value, int):
                 return
             if value and value & (value - 1):
@@ -625,56 +636,218 @@ class DeclChecks:
         folded = self.constant(init)
         return folded if isinstance(folded, int) else value
 
-    # -- constant arguments of builtins (Clang's SemaBuiltinConstantArg / ...ArgRange) --------------------------
-    _GENERIC_RANGES = {"__builtin_prefetch": ((1, 0, 1), (2, 0, 3)),
-                       "__builtin_object_size": ((1, 0, 3),), "__builtin_dynamic_object_size": ((1, 0, 3),),
-                       "__builtin_return_address": ((0, 0, 0xFFFF),), "__builtin_frame_address": ((0, 0, 0xFFFF),)}
+    # -- constant arguments of builtins (Clang's CheckBuiltinFunctionCall, c_builtin_args.py) ---------------------
+    _GENERIC_CHECKS = {"__builtin_prefetch": [("range", 1, 0, 1), ("range", 2, 0, 3)],
+                       "__builtin_object_size": [("range", 1, 0, 3)],
+                       "__builtin_dynamic_object_size": [("range", 1, 0, 3)],
+                       "__builtin_return_address": [("range", 0, 0, 0xFFFF)],
+                       "__builtin_frame_address": [("range", 0, 0, 0xFFFF)],
+                       "__builtin_alloca_with_align": [("alloca_align", 1)],
+                       "__builtin_alloca_with_align_uninitialized": [("alloca_align", 1)],
+                       "__builtin_assume_aligned": [("constant", 1), ("power2_alignment", 1)]}
+
+    @staticmethod
+    def builtin_target():
+        import os
+        target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
+        return "aarch64" if target.startswith(("aarch64", "arm64")) else "arm" if target.startswith(
+            ("arm", "thumb")) else "x86"
+
+    @staticmethod
+    def neon_lanes(tv, shift, force_quad):
+        """Clang's RFT: the highest lane (or shift) of a NEON type code."""
+        quad = True if force_quad else bool(tv & 0x20)
+        element = tv & 0xF
+        if element in (0, 4):
+            return 7 if shift else (8 << quad) - 1
+        if element in (1, 5):
+            return 15 if shift else (4 << quad) - 1
+        if element == 2:
+            return 31 if shift else (2 << quad) - 1
+        if element in (3, 6):
+            return 63 if shift else (1 << quad) - 1
+        if element == 7:
+            return 127 if shift else (1 << quad) - 1
+        return {8: (4 << quad) - 1, 9: (2 << quad) - 1, 10: (1 << quad) - 1, 11: (4 << quad) - 1}.get(element)
+
+    @staticmethod
+    def shifted_byte(value):
+        if value < 0:
+            return False
+        while value >= 0x100:
+            if value & 0xFF:
+                return False
+            value >>= 8
+        return True
 
     def check_builtin_arguments(self, e):
-        """The arguments of a builtin that must be integer constants in a range (prefetch, object size, return /
-        frame address; x86's immediates, rounding modes and gather scales: c_builtin_args.py), at the call."""
+        """The arguments of a builtin that Clang checks (constant, range, multiple, power of 2, NEON type code,
+        rounding mode, gather scale, AMX tiles, alignment …), at the call; the tables are Clang 18's
+        (c_builtin_args.py) for the target of ``ORION_CLANG_TARGET`` (x86-64 by default)."""
         self.about(e)
         callee = e.get("callee") or {}
         if not self.check_on or callee.get("type") != "Identifier":
             return
         name = callee["name"]
-        if not name.startswith(("__builtin", "_mm")) or self.lookup(name) is not None \
-                and not self.nodes[self.lookup(name)].get("builtin"):
+        if not name.startswith("__") and not name.startswith("_"):
             return
-        from . import c_builtin_args as x86
-        checks = [(i, lo, hi, "error") for i, lo, hi in self._GENERIC_RANGES.get(name, ())]
-        if name in x86.RANGES:
-            i, lo, hi = x86.RANGES[name]
-            checks.append((i, lo, hi, "warning"))
-        if name in x86.ROUNDING:
-            checks.append((x86.ROUNDING[name][0], None, None, "rounding"))
-        if name in x86.SCALE:
-            checks.append((x86.SCALE[name], None, None, "scale"))
+        found = self.lookup(name)
+        if found is not None and not self.nodes[found].get("builtin"):
+            return
+        from . import c_builtin_args as tables
+        target = self.builtin_target()
+        ice = tables.GENERIC_ICE.get(name) or {"x86": tables.X86_ICE, "arm": tables.ARM_ICE,
+                                               "aarch64": tables.AARCH64_ICE}[target].get(name) or ()
+        checks = list(self._GENERIC_CHECKS.get(name, ())) + list(
+            {"x86": tables.X86_CHECKS, "arm": tables.ARM_CHECKS, "aarch64": tables.AARCH64_CHECKS}[target].get(name, ()))
+        family = {"x86": tables.X86_ARITY, "arm": tables.ARM_ARITY, "aarch64": tables.AARCH64_ARITY}[target]
+        prototype = tables.GENERIC_ARITY.get(name) or family.get(name)
         at = self.start_of(e)
         arguments = e["arguments"]
-        for index, lo, hi, kind in checks:
-            if index >= len(arguments):
-                continue
-            argument = arguments[index]
-            if self.ice_problem(argument) == "error":
-                self.type_reject(at, f"argument to '{name}' must be a constant integer")
+        if prototype is not None:
+            # (the builtin's prototype, from its type string: Clang checks the call like any other)
+            count, variadic = prototype
+            if len(arguments) < count:
+                end = self.end_of(e)
+                self.type_reject(end - 1 if end is not None and self.source[end - 1] == ")" else None,
+                                 f"too few arguments to function call, expected {'at least ' if variadic else ''}"
+                                 f"{count}, have {len(arguments)}")
                 return
-            value = self.constant(argument)
-            if not isinstance(value, int):
+            if len(arguments) > count and not variadic:
+                self.type_reject(self.argument_start(arguments[count], self.op_after(e["callee"], "(")),
+                                 f"too many arguments to function call, expected {count}, have {len(arguments)}")
+                return
+        if not ice and not checks:
+            return
+
+        def constant(index):
+            """The value of argument ``index``: an int, None (not known), or False after reporting it."""
+            if index >= len(arguments):
+                return None
+            if self.ice_problem(arguments[index]) == "error":
+                self.type_reject(at, f"argument to '{name}' must be a constant integer")
+                return False
+            value = self.constant(arguments[index])
+            return value if isinstance(value, int) else None
+
+        for index in ice:
+            if constant(index) is False:
+                return
+        type_code = 0
+        for check in checks:
+            kind = check[0]
+            if kind == "x86_32_only":
+                self.type_reject(at, "this builtin is only available on 32-bit targets")
+                return
+            if kind == "distinct":
+                values = [constant(i) for i in check[1]]
+                if False in values:
+                    return
+                known = [v for v in values if isinstance(v, int)]
+                if len(known) != len(set(known)):
+                    self.type_reject(at, "tile arguments must refer to different tiles")
+                    return
                 continue
-            if kind == "rounding":
-                has_rc = x86.ROUNDING[name][1]
-                if not (value in (4, 8) or (not has_rc and value == 12) or (has_rc and 8 <= value <= 11)):
-                    self.type_reject(at, "invalid rounding argument")
+            if kind == "neon_type":
+                if not arguments:
+                    continue
+                value = constant(len(arguments) - 1)
+                if value is False:
                     return
-            elif kind == "scale":
-                if value not in (1, 2, 4, 8):
-                    self.type_reject(at, "scale argument must be 1, 2, 4, or 8")
+                if value is None:
+                    type_code = None
+                    continue
+                type_code = min(value, 64)
+                if type_code > 63 or not (check[1] >> type_code) & 1:
+                    self.type_reject(at, "incompatible constant for this __builtin_neon function")
                     return
-            elif not lo <= value <= hi:
-                if kind == "warning":       # (warn_argument_invalid_range: DefaultError, kept by the lenient tier)
-                    loc = self.loc_at(at, at + 1) if at is not None else None
-                    if loc is not None and getattr(loc, "in_system_header", False):
+                continue
+            value = constant(check[1])
+            if value is False:
+                return
+            if value is None:
+                continue
+            if kind in ("range", "warn_range", "neon_range"):
+                low, high = check[2], check[3]
+                if kind == "neon_range":
+                    if isinstance(high, tuple):
+                        if type_code is None:
+                            continue
+                        high = self.neon_lanes(type_code, high[1], high[2])
+                        if high is None:
+                            continue
+                    high = high + low
+                if low <= value <= high:
+                    continue
+                if kind == "warn_range":     # (DiagRuntimeBehavior: not in unevaluated / unreachable code, not
+                    loc = self.loc_at(at, at + 1) if at is not None else None     # in a system header)
+                    if self.unevaluated or self.dead_depth or (loc is not None
+                                                               and getattr(loc, "in_system_header", False)):
                         continue
-                self.type_reject(at, f"argument value {value} is outside the valid range [{lo}, {hi}]")
+                self.type_reject(at, f"argument value {value} is outside the valid range [{low}, {high}]")
+                return
+            message = None
+            if kind == "multiple" and value % check[2]:
+                message = f"argument should be a multiple of {check[2]}"
+            elif kind == "power2" and not (value > 0 and value & (value - 1) == 0):
+                message = "argument should be a power of 2"
+            elif kind in ("shifted_byte", "shifted_byte_xxff"):
+                low_bits = value & ((1 << check[2]) - 1)
+                if not self.shifted_byte(low_bits) and not (kind == "shifted_byte_xxff" and 0 < low_bits < 0x10000
+                                                            and low_bits & 0xFF == 0xFF):
+                    message = "argument should be an 8-bit value shifted by a multiple of 8 bits" + (
+                        ", or in the form 0x??FF" if kind == "shifted_byte_xxff" else "")
+            elif kind == "set" and value not in check[2]:
+                message = check[3]
+            elif kind == "rounding":
+                if not (value in (4, 8) or (not check[2] and value == 12) or (check[2] and 8 <= value <= 11)):
+                    message = "invalid rounding argument"
+            elif kind == "scale" and value not in (1, 2, 4, 8):
+                message = "scale argument must be 1, 2, 4, or 8"
+            elif kind == "cde_coproc":
+                self.type_reject(self.written_start(arguments[check[1]]), f"coprocessor {value} must be configured as "
+                                                                          f"CDE")
+                return
+            elif kind == "alloca_align":
+                if not (value > 0 and value & (value - 1) == 0):
+                    message = "requested alignment is not a power of 2"
+                elif value < 8:
+                    message = "requested alignment must be 8 or greater"
+                elif value > 2147483647:
+                    message = "requested alignment must be 2147483647 or smaller"
+            elif kind == "power2_alignment" and not (value > 0 and value & (value - 1) == 0):
+                message = "requested alignment is not a power of 2"
+            if message is not None:
+                self.type_reject(at, message)
+                return
+
+    # -- SVE types on an AArch64 target without SVE (Clang's checkTypeSupport, the default -march) ---------------
+    def sve_type_name(self, ct):
+        """The SVE type ``ct`` is (directly, through typedefs), or None (only on an AArch64 target)."""
+        if self.builtin_target() != "aarch64":
+            return None
+        resolved = self.resolve(ct)
+        if resolved is None or resolved[1] or not isinstance(resolved[0], str):
+            return None
+        from orionparser.languages.c.clang_builtins import AARCH64_TYPES
+        words = [w for w in resolved[0].split() if w not in ("const", "volatile", "restrict", "_Atomic")]
+        return words[0] if len(words) == 1 and words[0] in AARCH64_TYPES else None
+
+    def check_sve_local(self, ct, offset):
+        self.about(None)
+        name = self.sve_type_name(ct)
+        if name is not None and self.check_on:
+            self.type_reject(offset, f"SVE vector type '{name}' cannot be used in a target without sve")
+
+    def check_sve_function(self, node, parameter_cts, offset, definition=None):
+        """At the end of a definition: a parameter or the result of an SVE type (at the function's name)."""
+        self.about(definition)
+        if not self.check_on:
+            return
+        function = self.resolve(self.ctype.get(node))
+        returned = (function[0], function[1][1:]) if function is not None and function[1][:1] == ("func",) else None
+        for ct in list(parameter_cts) + [returned]:
+            name = self.sve_type_name(ct) if ct is not None else None
+            if name is not None:
+                self.type_reject(offset, f"SVE vector type '{name}' cannot be used in a target without sve")
                 return

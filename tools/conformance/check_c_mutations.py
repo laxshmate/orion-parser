@@ -39,6 +39,7 @@ CHECKS = {
                   "--corpus", "lua", "--corpus", "vscode-triview-samples"],
     "node_cases": [PY, str(HERE / "check_c_macro_origin.py"), "--all-nodes", "--cases", "--jobs", "2"],
     "pedantic": [PY, str(HERE / "check_c_pedantic.py")],
+    "target_builtins": [PY, str(HERE / "check_c_target_builtins.py")],
 }
 
 MUTATIONS = {
@@ -122,6 +123,7 @@ MUTATIONS = {
     "declaration-constraints-off": "declarator shapes, incomplete types, bit-fields, members, constant initializers "
                                    "and designators are not checked",
     "semicolon-at-next-token": "a missing ';' is reported at the next token, not at the end of the previous one",
+    "builtin-arguments-unchecked": "builtin calls are not checked (unknown names, prototypes, constant arguments)",
 }
 
 
@@ -701,6 +703,12 @@ def apply(name):
             if isinstance(value, type) and hasattr(value, "expected_after_previous"):
                 value.expected_after_previous = lambda self, token: None
                 value.after_previous_error = lambda self, offset, message: self.error(offset, message)
+    elif name == "builtin-arguments-unchecked":
+        from orionparser.graph import c_decls
+        from orionparser.languages.c import pipeline
+        c_decls.DeclChecks.check_builtin_arguments = lambda self, e: None
+        pipeline._implicitly_declared = lambda name: name in pipeline._IMPLICIT_NAMES or name.startswith(
+            pipeline._IMPLICIT_PREFIXES)
     else:
         raise SystemExit(f"unknown mutation {name}")
 
