@@ -114,7 +114,8 @@ def test_unresolved_types_and_unsolved_values(tmp_path):
         int use(struct Missing *m) { return m->field; }
         enum { A = sizeof(int), B };
         struct W { unsigned w : sizeof(int); unsigned k : 3; };
-        __typeof__(1) t;
+        __typeof__(_Generic(1, int: 2)) t;
+        __typeof__(n) u;
         int n = 0x10;
         """)
     def unresolved_of(type_name):
@@ -128,6 +129,9 @@ def test_unresolved_types_and_unsolved_values(tmp_path):
     assert unresolved_of("Missing") == M.REASON_INCOMPLETE_USED       # m->field needs the definition
     typeof = [v for v, d in out(g, var(g, "t"), M.TYPE_LAYER)]
     assert [(g.nodes[v]["kind"], g.nodes[v]["reason"]) for v in typeof] == [(M.UNRESOLVED, M.REASON_TYPEOF)]
+    # (a typeof whose type is known: a type name, a declared variable, a call … is that type, spec §12.3; `n` is
+    # declared after `u` here, so `u` stays unresolved too)
+    assert [g.nodes[v]["kind"] for v in (v for v, d in out(g, var(g, "u"), M.TYPE_LAYER))] == [M.UNRESOLVED]
     # values are given only when solved (sizeof with the target layout is); an unknown type gives none
     assert (g.nodes[var(g, "A")]["value"], g.nodes[var(g, "B")]["value"]) == (4, 5)
     assert g.nodes[var(g, "w", role="field")]["bit_width"] == 4
@@ -138,11 +142,13 @@ def test_unresolved_types_and_unsolved_values(tmp_path):
 
 # -- 5. GNU forms ----------------------------------------------------------------------
 def test_gnu_conditional_case_range_and_types_compatible(tmp_path):
+    # the strict parse is Clang -std=c17 -pedantic-errors (spec §12.1): it rejects `?:` and case ranges, and takes
+    # the builtin __builtin_types_compatible_p (a keyword of Clang in every mode)
     for snippet in ("int f(int x) { return x ?: 1; }",
-                    "int f(int x) { switch (x) { case 1 ... 3: return 1; } return 0; }",
-                    "int f(void) { return __builtin_types_compatible_p(int, long); }"):
+                    "int f(int x) { switch (x) { case 1 ... 3: return 1; } return 0; }"):
         with pytest.raises(CParseError):
             CPipeline().parse(snippet)
+    CPipeline().parse("int f(void) { return __builtin_types_compatible_p(int, long); }")
     g = graph_of(tmp_path, """\
         int f(int);
         int gnu(int x)
@@ -445,10 +451,13 @@ def test_labels_and_cases_followed_by_a_declaration(tmp_path):
         CPipeline().parse("int f(int x) { switch (x) { case 1: int z = 2; } return 0; }")
 
 
-def test_static_assert_in_for_init(tmp_path):
-    g = graph_of(tmp_path, 'void f(void) { for (_Static_assert(1, "one"); ;) break; }\n')
-    assert validate_graph(g) == []
-    assert len(find(g, M.LOOP, type="for")) == 1
+def test_static_assert_in_for_init_rejected(tmp_path):
+    # Clang 18 rejects it in every mode ("expected identifier or '('" at the keyword; C17 6.8.5p3), as Orion does
+    source = 'void f(void) { for (_Static_assert(1, "one"); ;) break; }\n'
+    for gnu in (True, False):
+        with pytest.raises(CParseError) as error:
+            CPipeline().parse_with_positions(source, gnu_extensions=gnu)
+        assert (error.value.line, error.value.column) == (1, 21)
 
 
 def test_preprocessed_file_with_define_lines(tmp_path):

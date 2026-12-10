@@ -605,7 +605,7 @@ class CGraphBuilder(FlowFacts):
             elif kind == "AtomicType":
                 base = self.type_name(spec["target"])
             elif kind == "GNUTypeof":
-                base = ((self.raw(spec) or "typeof", M.REASON_TYPEOF, spec), ())
+                base = self.typeof_type(spec)
             elif kind == "AlignmentSpecifier":
                 aligns.append(spec["operand"])
         words = self.spec_words(specs)
@@ -618,6 +618,25 @@ class CGraphBuilder(FlowFacts):
             base = (plain, ())
         return {"storage": storage, "quals": quals, "funcspecs": funcspecs, "base": base, "words": words,
                 "created": created, "align": aligns}
+
+    def typeof_type(self, spec):
+        """The ctype ``__typeof__(…)`` names: of a type name, or of an expression whose type the constant
+        evaluator's ``type_of`` knows (a variable, a call of a declared function, member access, …); otherwise
+        Unresolved(what=type, reason=typeof) as before."""
+        operand = spec["operand"]
+        ct = None
+        if operand.get("type") == "TypeName":
+            ct = self.type_name(operand)
+        else:
+            try:
+                typed = self.evaluator.type_of(operand)
+            except (KeyError, TypeError, AttributeError):
+                typed = None
+            if typed is not None and typed[0] is not None:
+                ct = typed[0]
+        if ct is None or (isinstance(ct[0], tuple) and len(ct[0]) == 3):
+            return (self.raw(spec) or "typeof", M.REASON_TYPEOF, spec), ()
+        return ct
 
     def type_name(self, type_name):
         info = self.specs(type_name["specifiers"])
@@ -982,6 +1001,14 @@ class CGraphBuilder(FlowFacts):
         self.scopes[-1][name] = node
         return node
 
+    def label_declared_at(self, key):
+        """[line, col] of the `__label__` declaration of a local label (its AST ``key`` is ``name@offset``): the
+        statement Label and the declaration Label of one local label carry the same value."""
+        name, offset = key.rsplit("@", 1)
+        offset = int(offset)
+        loc = self.where(self.loc_at(offset, offset + len(name)))
+        return [loc[1], loc[2]]
+
     def record_decl(self, node, loc, **attrs):
         """One file-scope declaration of a Func / global Var (spec §12.16): where its name is, the type as
         written there, its storage class, whether it defines.  ``list`` reads these (every redeclaration
@@ -1076,6 +1103,12 @@ class CGraphBuilder(FlowFacts):
             while at < len(self.source) and self.source[at].isspace():
                 at += 1
             return self.loc_at(at, at + 1)
+        if last["type"] == "FunctionDeclarator":
+            # `int (int)`: Clang's ParmVarDecl is at the token after the `(` (measured)
+            at = span[0] + 1
+            while at < len(self.source) and self.source[at].isspace():
+                at += 1
+            return self.loc_at(at, at + 1)
         return self.loc_at(span[0], span[0] + 1)
 
     def declare_var(self, name, info, chain, item):
@@ -1117,6 +1150,12 @@ class CGraphBuilder(FlowFacts):
                 self.unresolved_type_edge(node, ct)
                 self.linkage[name] = node
             self.scopes[-1][name] = node
+            if self.fn is not None:
+                # a block-scope `extern` declaration: the Var is the one of its linkage (no node of its own, no
+                # copy of the file-scope initializer); the place of this declaration (its name, as Clang's
+                # block-scope VarDecl loc) goes on the decl edge (block()), as for a block-scope function
+                self.block_decls.setdefault(node, []).append(
+                    (self.place_dict(self.where(self.declarator_loc(item, item["declarator"]))), []))
             if self.fn is None:
                 written = self.render(info["words"], chain, True)
                 done = self.nodes[node].get("_completed")
@@ -1125,7 +1164,9 @@ class CGraphBuilder(FlowFacts):
                 self.record_decl(node, self.declarator_loc(item, item["declarator"]), type=written,
                                  storage=_written_storage(info["storage"]),
                                  is_definition=init is not None or "extern" not in info["storage"])
-            self.var_dims[node] = self.array_dims(chain)
+            # C17 6.2.7: the composite type - a length known from an earlier declaration stays (`int c[2];
+            # extern int c[];` is `int[2]` there), one given now completes it (`int a[]; int a[4];`)
+            self.var_dims[node] = _composite_dims(self.var_dims.get(node), self.array_dims(chain))
             self.nodes[node]["array_lengths"] = self.var_dims[node]
             if init is not None or info["align"] or \
                     any(d["type"] == "ArrayDeclarator" and d.get("size") is not None for d in chain):
@@ -1139,6 +1180,9 @@ class CGraphBuilder(FlowFacts):
                     record = self.nodes[node]["decls"][-1]       # `int a[] = {1, 2}` is `int[2]`
                     record["type"] = re.sub(r"\[\]", f"[{dims[0]}]", record["type"], count=1)
                     self.nodes[node]["_completed"] = record["type"]
+            if self.fn is None and self.nodes[node].get("decls"):
+                # the array lengths of the type at this declaration (the composite so far; spec 12.16)
+                self.nodes[node]["decls"][-1]["array_lengths"] = list(self.var_dims.get(node) or [])
             return node
         node = self.add(M.VAR, None, self.num(), loc=self.where(self.declarator_loc(item, item["declarator"])),
                         role="local", scope=self.fn.name, **attrs)
@@ -2108,7 +2152,7 @@ class CGraphBuilder(FlowFacts):
                 offset = int(item["key"].rsplit("@", 1)[1])
                 nodes.append(self.add(M.LABEL, None, self.num(), loc=self.where(
                     self.loc_at(offset, offset + len(item["name"]))), name=item["name"], local=True,
-                    declaration=True))
+                    declaration=True, declared_at=self.label_declared_at(item["key"])))
             return [(n, "decl") for n in nodes]
         if kind == "ExpressionStatement":
             if s.get("error") is not None:
@@ -2199,7 +2243,10 @@ class CGraphBuilder(FlowFacts):
             node = self.asm_statement(s)
         elif kind == "LabeledStatement":
             key = s.get("key", s["label"])
-            node = self.add(M.LABEL, s, self.num(), name=s["label"], **({"local": True} if "key" in s else {}))
+            # a local label's statement and its `__label__` declaration are one label (Clang: the LabelStmt's
+            # LabelDecl is the one the declaration made): both nodes carry the same ``key``
+            node = self.add(M.LABEL, s, self.num(), name=s["label"],
+                            **({"local": True, "declared_at": self.label_declared_at(s["key"])} if "key" in s else {}))
             fn.labels[key] = node
             fn.label_context[key] = tuple(fn.protected)
             self.sub(node, s["body"], "body", 0)
@@ -2367,17 +2414,22 @@ class CGraphBuilder(FlowFacts):
                              "created": []}
                 pname = param["name"]
             else:
-                if param["declarator"] is None:
-                    continue
+                if param["declarator"] is None and len(parameters) == 1 and self.is_void(param):
+                    continue                    # `f(void)`
                 pinfo = self.specs(param["specifiers"])
-                pname, pchain = self.chain(param["declarator"])
+                pname, pchain = self.chain(param["declarator"]) if param["declarator"] is not None else (None, [])
                 src = param
             pderivs = self.derivs(pchain)
             # A parameter of array / function type is adjusted to a pointer.
             adjusted = ((PTR,) + pderivs[1:]) if pderivs[:1] == (ARR,) else ((PTR,) + pderivs) if pderivs[:1] == (
                 FUN,) else pderivs
             ct = (pinfo["base"][0], adjusted + pinfo["base"][1])
-            ploc = self.where(self.declarator_loc(src, src if src["type"] == "Identifier" else src["declarator"]))
+            if pname is None:
+                # an unnamed parameter (C23; Clang 18 accepts it in a C17 definition): a Var without a name where
+                # the name would stand (Clang's ParmVarDecl loc), not in scope
+                ploc = self.where(self.parameter_name_loc(param))
+            else:
+                ploc = self.where(self.declarator_loc(src, src if src["type"] == "Identifier" else src["declarator"]))
             var = self.add(M.VAR, None, self.num(), loc=ploc, name=pname, type=self.render(pinfo["words"], pchain),
                            role="param", storage="register" if "register" in pinfo["storage"] else "",
                            qualifiers=pinfo["quals"], pointer_depth=pderivs.count(PTR), array_dims=self.dims(pchain),
@@ -2391,7 +2443,8 @@ class CGraphBuilder(FlowFacts):
             position += 1
             fn.locals.add(var)
             fn.params.append(var)
-            self.scopes[-1][pname] = var
+            if pname is not None:
+                self.scopes[-1][pname] = var
         body = self.block(definition["body"], 1)
         self.ast(node, body, "body", position)
         self.pop()
@@ -2891,6 +2944,14 @@ class _Flow:
                     edges.append((defs[bit][0], use, {"layer": M.DFG, "var": var}))
 
 
+def _composite_dims(previous, written):
+    """Leading array lengths of the composite of an earlier declaration's type and this one's (C17 6.2.7): a
+    length one of them gives (int or "?") is kept; None only where neither gives it."""
+    if not previous or not written:
+        return list(written or previous or [])
+    return [w if w is not None else (previous[i] if i < len(previous) else None) for i, w in enumerate(written)]
+
+
 def _attribute_modes(extensions):
     """[(offset, mode)] of ``__attribute__((mode(M)))`` (the lexer drops the attribute; the list shows its effect)."""
     found = []
@@ -3064,13 +3125,20 @@ def build_c_graph(unit, root=None, token_spans=False):
     """One translation unit → ``nx.MultiDiGraph`` (spec §5, §6).
 
     ``token_spans`` (recorded provenance only): keep, in ``g.graph["token_spans"]``, the preprocessed-token
-    range each node's location came from (used by graph.variants)."""
-    builder = CGraphBuilder(unit, root)
-    builder.keep_token_spans = token_spans
-    g = builder.build()
-    from .c_indirect import resolve_indirect
-    resolve_indirect(g)
-    return g
+    range each node's location came from (used by graph.variants).
+
+    Deep trees (thousands of terms or `else if` links, as Clang 18 accepts) are walked with a large stack
+    (``py_deep.call_deep``, spec §12.1): never a RecursionError."""
+    from .py_deep import call_deep
+
+    def build():
+        builder = CGraphBuilder(unit, root)
+        builder.keep_token_spans = token_spans
+        g = builder.build()
+        from .c_indirect import resolve_indirect
+        resolve_indirect(g)
+        return g
+    return call_deep(build)
 
 
 # -- validation -----------------------------------------------------------------

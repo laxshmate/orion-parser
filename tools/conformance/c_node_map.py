@@ -347,6 +347,11 @@ def _emit(tree, top, table, out, unknown):
                 when = "builtin"
             elif first in (".", "[") and context == "init":
                 when = "designated"
+            elif context == "init" and node.begin.line == 0 and children and children[0].kind == "MEMBER_REF":
+                # a designator of a member of an anonymous struct / union (`.i = 2`, C11): Clang's semantic form
+                # puts the implicit designators of the anonymous members first, and the DesignatedInitExpr has no
+                # location of its own (libclang 0:0)
+                when = "designated"
             elif _wrapper(node) or not children:
                 # an implicit wrapper; with no child: its child was met before (the implicit cast of a VLA bound in
                 # sizeof(int[n]...), visited through the TypeLoc and again through the type) and is not repeated
@@ -363,6 +368,8 @@ def _emit(tree, top, table, out, unknown):
             if when == "designated":
                 *designators, value = children
                 for d in designators:
+                    if d.kind == "MEMBER_REF" and not d.cursor.spelling and d.begin.line == 0:
+                        continue            # the implicit designator of an anonymous member (written nowhere)
                     if d.kind == "MEMBER_REF":
                         out.append(("Init", "designator .", _dot_place(tree, d, ".") or _missing(unknown, d, tree)))
                     elif _is_expression(d):
@@ -550,7 +557,7 @@ def orion_nodes(g, function_node, place_of, table):
     stack = [(function_node, None)]
     while stack:
         node, edge = stack.pop()
-        if node in seen and g.nodes[node]["kind"] != "Func":
+        if node in seen and g.nodes[node]["kind"] != "Func" and (edge or {}).get("decl_place") is None:
             continue
         seen.add(node)
         d = g.nodes[node]
@@ -562,6 +569,11 @@ def orion_nodes(g, function_node, place_of, table):
                 continue
             row = rows[0]
             if row.place == "skip":
+                continue
+            if kind == "Var" and (edge or {}).get("decl_place") is not None:
+                # a block-scope `extern` declaration of a file-scope variable: its place is on the decl edge (the
+                # Var's own children — the file-scope initializer — are not part of this function)
+                nodes.append(("Var", "Var", place_of(edge["decl_place"])))
                 continue
             if kind == "Func":
                 # a block-scope function declaration: the place of this declaration is on the decl edge

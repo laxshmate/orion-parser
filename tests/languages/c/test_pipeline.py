@@ -161,8 +161,17 @@ def test_system_header_extensions_are_scoped(tmp_path):
     assert [header[item["offset"]:][:len(item["spelling"])] for item in tree["systemHeaderExtensions"]] == [
         "__restrict", "__attribute__((pure))"
     ]
+    # The strict parse stands for Clang -std=c17 -pedantic-errors (C spec §12.1): the reserved spellings are
+    # keywords in user code too, while a GNU extension Clang reports under -pedantic is accepted only in a system
+    # header (or under __extension__).
     path.write_text(header + '# 2 "main.c" 2\nint f(int *__restrict p);\n')
+    assert cli(path).returncode == 0
+    path.write_text('# 1 "system.h" 1 3\nint g(int a) { return a ?: 1; }\n# 2 "main.c" 2\nint x;\n', newline="\n")
+    assert cli(path).returncode == 0
+    path.write_text(header + '# 2 "main.c" 2\nint g(int a) { return a ?: 1; }\n', newline="\n")
     assert cli(path).returncode != 0
+    path.write_text(header + '# 2 "main.c" 2\nint g(int a) { return __extension__ (a ?: 1); }\n', newline="\n")
+    assert cli(path).returncode == 0
 
 
 def test_standard_macro_type_operands(tmp_path):

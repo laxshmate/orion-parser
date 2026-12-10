@@ -1,12 +1,62 @@
 """C declaration specifiers, declarators, initializers and external definitions."""
+import re
+
+_SPACE = re.compile(r"\s*")
+_ARRAY_HEAD = re.compile(r"(?:\s|\b(?:const|volatile|restrict|static|_Atomic|__restrict|__restrict__|__const"
+                         r"|__const__|__volatile|__volatile__)\b)*")
+_INT = re.compile(r"(0[xX][0-9a-fA-F]+|0[bB][01]+|0[0-7]*|[1-9][0-9]*)[uUlL]*")
+
+
+def _literal_value(e, depth=0):
+    """The integer value of an expression made of integer literals and operators (casts to integer types too), or
+    None: enough to see a zero array size (`[0]`, `[1 - 1]`); enumerators and sizeof are not looked at."""
+    if not isinstance(e, dict) or depth > 50:
+        return None
+    kind = e.get("type")
+    if kind == "NumericLiteral":
+        m = _INT.fullmatch(e["raw"])
+        if not m:
+            return None
+        text = m[1]
+        if text[:2] in ("0b", "0B"):
+            return int(text[2:], 2)
+        return int(text, 16) if text[:2] in ("0x", "0X") else int(text, 8) if text.startswith("0") else int(text)
+    if kind == "CastExpression":
+        return _literal_value(e["operand"], depth + 1)
+    if kind == "UnaryExpression" and e.get("prefix") and e["operator"] in ("-", "+", "~", "!"):
+        v = _literal_value(e["operand"], depth + 1)
+        if v is None:
+            return None
+        return {"-": -v, "+": v, "~": ~v, "!": int(not v)}[e["operator"]]
+    if kind == "BinaryExpression":
+        a, b = _literal_value(e["left"], depth + 1), _literal_value(e["right"], depth + 1)
+        if a is None or b is None:
+            return None
+        op = e["operator"]
+        try:
+            return {"+": lambda: a + b, "-": lambda: a - b, "*": lambda: a * b,
+                    "/": lambda: int(a / b), "%": lambda: a - b * int(a / b),
+                    "<<": lambda: a << b, ">>": lambda: a >> b, "&": lambda: a & b, "|": lambda: a | b,
+                    "^": lambda: a ^ b, "&&": lambda: int(bool(a and b)), "||": lambda: int(bool(a or b)),
+                    "==": lambda: int(a == b), "!=": lambda: int(a != b), "<": lambda: int(a < b),
+                    ">": lambda: int(a > b), "<=": lambda: int(a <= b), ">=": lambda: int(a >= b)}[op]()
+        except (KeyError, ZeroDivisionError, ValueError):
+            return None
+    if kind == "ConditionalExpression" and e.get("consequent") is not None:
+        t = _literal_value(e["test"], depth + 1)
+        return None if t is None else _literal_value(e["consequent"] if t else e["alternate"], depth + 1)
+    return None
 
 
 class DeclarationRules:
     def p_translation_unit(self, p):
-        """translation_unit : external
+        """translation_unit : empty
                             | translation_unit external"""
+        # An empty translation unit (no declaration at all, or only comments and directives) is accepted, as
+        # by Clang 18 (only -pedantic reports "ISO C requires a translation unit to contain at least one
+        # declaration"; the strict parse follows -pedantic-errors in analyze_c_unit, spec §12.1)
         if len(p) == 2:
-            p[0] = {"type": "TranslationUnit", "declarations": [p[1]]}
+            p[0] = {"type": "TranslationUnit", "declarations": []}
         else:
             p[1]["declarations"].append(p[2])
             p[0] = p[1]
@@ -15,6 +65,7 @@ class DeclarationRules:
         """external : declaration
                     | first_head FUNCTION_OPEN items '}'
                     | old_head old_declarations FUNCTION_OPEN items '}'"""
+        self.end_extension(p)
         if len(p) == 2:
             p[0] = p[1]
         else:
@@ -56,6 +107,7 @@ class DeclarationRules:
                              | implicit_declared ',' declarator
                              | implicit_declared ',' declarator '=' initializer"""
         if p.slice[0].type == "external":
+            self.end_extension(p)
             p[0] = p[1]
             return
         if p.slice[1].type == "implicit_head":
@@ -175,12 +227,14 @@ class DeclarationRules:
         tagged = p.slice[2].type == "TAG_NAME"
         p[0] = {"type": "StructSpecifier" if p[1] == "struct" else "UnionSpecifier",
                 "tag": p[2] if tagged else None, "members": p[len(p)-2] if len(p) > 3 else None}
+        if len(p) > 3:
+            self.aggregate_offsets[id(p[0])] = p.lexpos(1)
 
     def p_gnu_empty_aggregate(self, p):
         """aggregate : aggregate_keyword '{' '}'
                      | aggregate_keyword TAG_NAME '{' '}'"""
         p.set_lexpos(0, p.lexpos(1))
-        self.require_gnu(p.lexpos(len(p) - 2), "empty struct or union")
+        self.require_gnu(p.lexpos(1), "empty struct or union")      # (Clang: at the keyword)
         tagged = p.slice[2].type == "TAG_NAME"
         p[0] = {"type": "StructSpecifier" if p[1] == "struct" else "UnionSpecifier",
                 "tag": p[2] if tagged else None, "members": []}
@@ -203,6 +257,7 @@ class DeclarationRules:
         """member_declaration : specifiers member_list ';'
                               | specifiers ';'
                               | static_assertion"""
+        self.end_extension(p)
         if len(p) == 2:
             p[0] = p[1]
         else:
@@ -244,6 +299,7 @@ class DeclarationRules:
     def p_static_assertion(self, p):
         "static_assertion : _STATIC_ASSERT '(' conditional ',' string_literal ')' ';'"
         p[0] = {"type": "StaticAssertion", "test": p[3], "message": p[5]}
+        self.static_assert_offsets[id(p[0])] = p.lexpos(1)
 
     def p_atomic_type(self, p):
         "atomic_type : _ATOMIC '(' type_name ')'"
@@ -313,6 +369,11 @@ class DeclarationRules:
         quals = p[3] if p.slice[2].type == "STATIC" else p[2]
         p[0] = {"type": "ArrayDeclarator", "qualifiers": quals, "size": None if star else p[len(p)-2],
                 "static": static, "star": star}
+        self.name_slots[id(p[0])] = p.lexpos(1)        # where a name would stand if it has none: the `[`
+        size = p[0]["size"]
+        if size is not None and _literal_value(size) == 0:
+            # a zero-length array (GNU; Clang -pedantic-errors: "zero size arrays are an extension", at the size)
+            self.require_gnu(_ARRAY_HEAD.match(self.source, p.lexpos(1) + 1).end(), "zero size array")
 
         if static or quals:
             self.parameter_arrays[id(p[0])] = p.lexpos(1)
@@ -357,6 +418,8 @@ class DeclarationRules:
             p[0] = p[1]
         else:
             p[0] = {"type": "PointerDeclarator", "qualifiers": p[2], "declarator": p[3] if len(p) == 4 else None}
+            if len(p) == 3:          # where a name would stand: the token after the pointer (Clang's place)
+                self.name_slots[id(p[0])] = self.lookahead_offset
 
     def p_abstract_direct(self, p):
         """abstract_direct : '(' abstract_declarator ')'
@@ -373,6 +436,8 @@ class DeclarationRules:
             p[0]["declarator"] = p[1] if len(p) == 3 else None
         else:
             p[0] = {"type": "FunctionDeclarator", "declarator": p[1] if len(p) == 5 else None, "parameters": p[len(p)-2]}
+            if len(p) == 4:          # where a name would stand (Clang): the token after the `(`
+                self.name_slots[id(p[0])] = _SPACE.match(self.source, p.lexpos(1) + 1).end()
 
     def check_type_specifiers(self, p):
         for specifier in p[1]:
@@ -438,12 +503,21 @@ class DeclarationRules:
         """parameter : specifiers
                      | specifiers declarator
                      | specifiers abstract_declarator"""
+        self.end_extension(p)
         self.check_parameter_storage(p[1], p.lexpos(1))
         declarator = p[2] if len(p) == 3 else None
         self.allow_parameter_array(declarator)
         if len(p) == 3 and p.slice[2].type == "declarator":
             self.declare(p.stack, declarator, False)
         p[0] = {"type": "Parameter", "specifiers": p[1], "declarator": declarator}
+        if self.declarator_name(declarator) is None:
+            # where the name would stand (Clang: "omitting the parameter name" there): the token after the
+            # specifiers, or the innermost empty place of the abstract declarator (`(*)` → the `)`, `[3]` → `[`)
+            node = declarator
+            while node is not None and node.get("declarator") is not None:
+                node = node["declarator"]
+            self.parameter_offsets[id(p[0])] = self.name_slots.get(id(node), p.lexpos(1)) if node is not None \
+                else self.lookahead_offset
         if declarator is None and self.plain_void(p[1], p.stack):
             self.void_parameters.add(id(p[0]))
 
@@ -452,11 +526,14 @@ class DeclarationRules:
                        | specifiers ';'
                        | static_assertion"""
         if p.slice[1].type != "specifiers":
+            self.end_extension(p)
             p[0] = p[1]
             return
-        if not self.declares_tag_or_enumerators(p[1]) and not getattr(self, "gnu_extensions", False):
-            # GNU mode: `static T;` (T a typedef) declares nothing; GCC and Clang only warn
-            raise self.error(p.lexpos(2), "declaration requires a declarator, tag or enumerators")
+        if not self.declares_tag_or_enumerators(p[1]) and not getattr(self, "gnu_extensions", False)                 and not self.pedantic_silenced(p.lexpos(1)):
+            # GNU mode: `static T;` (T a typedef) declares nothing; GCC and Clang only warn (Clang
+            # -pedantic-errors: "declaration does not declare anything" at the first specifier)
+            raise self.error(p.lexpos(1), "declaration requires a declarator, tag or enumerators")
+        self.end_extension(p)
         p[0] = {"type": "Declaration", "specifiers": p[1], "declarators": []}
 
     @staticmethod

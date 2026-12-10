@@ -67,7 +67,7 @@ def _json_init_places(ipath, flags):
     import subprocess
     import c_clang_oracle as oracle
     run = subprocess.run(["clang", *oracle.CLANG_FLAGS, *flags, str(ipath)], capture_output=True)
-    data = json.loads(run.stdout)
+    data = oracle._loads(run.stdout)
     state = oracle._LocState()
     state.walk(data)
     kept, lists = Counter(), Counter()
@@ -154,7 +154,7 @@ def case_clang_flags(path):
     """The flags a case adds to Clang's on its first line, ``// CLANG-FLAGS: -fgnu-keywords`` (the oracle is
     -std=c17, where ``asm`` is an identifier; Orion's graph analysis reads it as GCC's keyword)."""
     import re
-    first = Path(path).read_text(encoding="utf-8").splitlines()[0]
+    first = (Path(path).read_text(encoding="utf-8").splitlines() or [""])[0]
     m = re.match(r"// CLANG-FLAGS: (.*)", first)
     return m.group(1).split() if m else []
 

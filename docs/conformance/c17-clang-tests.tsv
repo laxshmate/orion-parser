@@ -15,7 +15,7 @@ promote_types_in_proto.c	6c654ea5c37eefe1b752847f1901a6399ab0fcc302ffab89816a5a6
 struct-recursion.c	1771aa0c0399d7b3d3f9baac5fc82624bfe5f032ebc02161c0643b8ec09a99ae	accept	accept	
 types.c	034c8697f4f5cbcf963a1784a178beded0a5f75e8711fc53bdba650d154fb234	accept	accept	
 CompoundStmtScope.c	4d8feb3efa9cea33347b57759307f0b902c088760be8f09d7b085ef1b9093a64	7:3	7:5	use of undeclared identifier 'X'
-atomic.c	f6a74bc08630c67fabdecac657770e131e4aa56b504490d6f67f250086b60fb4	15:15	38:35	_Atomic cannot be applied to atomic type
+atomic.c	f6a74bc08630c67fabdecac657770e131e4aa56b504490d6f67f250086b60fb4	15:15	accept	_Atomic cannot be applied to atomic type
 bad-control.c	2bada42bcaded3ad1b56ac88ba4d96ffca79a35133e0cd4673ccce520f8649da	4:3	4:3	break
 check_cast.c	31e4f5ba2a1e9f2948a7e1189072494d15cdce41eb99f6f2107866c2e33640b6	10:9	accept	where arithmetic or pointer type is required
 designator.c	21a3e2074785ad949f2f9b3affb969732b6e8a70080d6b53978f46d23b41d8d6	4:6	4:6	missing =

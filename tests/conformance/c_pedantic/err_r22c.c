@@ -1,0 +1,2 @@
+int x;
+  #  ifndef Y

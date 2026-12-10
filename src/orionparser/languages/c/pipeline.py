@@ -1,4 +1,5 @@
 """PLY grammar for preprocessed C translation units."""
+import bisect
 import itertools
 import re
 from threading import Lock, local
@@ -12,11 +13,13 @@ from .lexer import LexicalRules
 from .system_headers import header_tokens
 
 
-_BUILTINS = {"__builtin_va_arg": "BUILTIN_VA_ARG", "__builtin_offsetof": "BUILTIN_OFFSETOF"}
-# Built-ins that take type names; recognized in GNU mode only (strict C17 keeps them ordinary names).
-_GNU_BUILTINS = {"__builtin_types_compatible_p": "BUILTIN_TYPES_COMPATIBLE"}
+# Built-ins that take type names: keywords of Clang in every mode (-pedantic-errors accepts them)
+_BUILTINS = {"__builtin_va_arg": "BUILTIN_VA_ARG", "__builtin_offsetof": "BUILTIN_OFFSETOF",
+             "__builtin_types_compatible_p": "BUILTIN_TYPES_COMPATIBLE"}
 # GCC >= 7 knows these types; glibc then uses them, and otherwise typedefs them (`typedef float _Float32;`).
 _FLOAT_N = frozenset({"_Float16", "_Float32", "_Float64", "_Float32x", "_Float64x", "_Float128x", "__float128"})
+# … of which Clang 18 has these as keywords on x86_64 (in user code of every mode too)
+_FLOAT_KEYWORDS = frozenset({"_Float16", "__float128"})
 
 
 class JournaledDict(dict):
@@ -214,8 +217,31 @@ class CGrammar(DeclarationRules, LexicalRules):
         raise self.error(offset, f"unexpected {match[0] if match else 'end of file'!r}")
 
     def require_gnu(self, offset, what):
-        if not getattr(self, "gnu_extensions", False):
-            raise self.error(offset, f"GNU extension ({what}) outside GNU mode")
+        """A GNU / C23 extension that Clang 18 accepts in C17 and reports only under -pedantic.  The strict parse
+        (``gnu_extensions=False``) stands for Clang ``-std=c17 -pedantic-errors`` (spec §12.1): it rejects the
+        extension unless Clang would stay silent there too — inside a system header (line marker flag 3) or
+        under ``__extension__`` (the operand of the operator, or the declaration it starts)."""
+        if getattr(self, "gnu_extensions", False) or self.pedantic_silenced(offset):
+            return
+        raise self.error(offset, f"GNU extension ({what}) outside GNU mode")
+
+    def pedantic_silenced(self, offset):
+        flags = getattr(self, "marker_flags", None)
+        if flags:
+            at = bisect.bisect_right(flags, (offset, 2)) - 1
+            if at >= 0 and flags[at][1]:
+                return True
+        if getattr(self, "extension_marks", None):
+            return True
+        parser = getattr(self, "_parser", None)
+        return parser is not None and any(symbol.type == "GNU_EXTENSION" for symbol in parser.symstack)
+
+    def end_extension(self, p):
+        """A declaration (external, block item, member, parameter) is reduced: the ``__extension__`` dropped
+        before it no longer silences pedantic checks."""
+        marks = getattr(self, "extension_marks", None)
+        while marks and marks[-1] >= len(p.stack):
+            marks.pop()
 
     def p_gnu_case_range(self, p):
         "statement : CASE conditional ELLIPSIS conditional ':' statement"
@@ -226,12 +252,11 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def p_gnu_conditional(self, p):
         "conditional : logical_or '?' ':' conditional"
-        self.require_gnu(p.lexpos(2), "conditional with omitted operand")
+        self.require_gnu(p.lexpos(3), "conditional with omitted operand")     # (Clang: at the `:`)
         p[0] = {"type": "ConditionalExpression", "test": p[1], "consequent": None, "alternate": p[4]}
 
     def p_gnu_types_compatible(self, p):
         "primary : BUILTIN_TYPES_COMPATIBLE '(' type_name ',' type_name ')'"
-        self.require_gnu(p.lexpos(1), "__builtin_types_compatible_p")
         p[0] = {"type": "BuiltinExpression", "name": p[1], "arguments": [p[3], p[5]]}
 
     def p_gnu_computed_goto(self, p):
@@ -478,6 +503,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                     | optional_expression ';'"""
         if p.slice[0].type == "for_init":
             p[0] = p[1]
+            if p[1] is not None and p[1].get("type") == "StaticAssertion":
+                # C17 6.8.5p3 wants a declaration of objects there; Clang 18 rejects `_Static_assert` in every mode
+                # ("expected identifier or '('", at the keyword)
+                raise self.error(self.static_assert_offsets.get(id(p[1]), 0), "expected identifier or '('")
             if p[1] is not None and p[1].get("type") == "Declaration":
                 storage = self.storage_classes(p[1]["specifiers"])
                 offset = self.declared_name_offset
@@ -576,7 +605,6 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def p_gnu_extension(self, p):
         "unary : GNU_EXTENSION cast"
-        self.require_gnu(p.lexpos(1), "__extension__")
         p[0] = {"type": "UnaryExpression", "operator": "__extension__", "operand": p[2], "prefix": True}
 
     _DECLARATION_START = frozenset({"TYPE", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC", "STRUCT", "UNION",
@@ -607,6 +635,12 @@ class CGrammar(DeclarationRules, LexicalRules):
                 keep = run
         for item in keep:
             item.decided = True
+        if not keep:
+            # dropped before a declaration (or where no expression can start): it silences the pedantic
+            # checks of that declaration (Clang -pedantic-errors), until the declaration is reduced
+            start = _stack_height(parser, "TYPE")
+            if start is not None:
+                self.extension_marks.append(start)
         rest = keep + ([following] if following is not None else [])
         tokens = itertools.chain(rest, tokens)
         return next(tokens, None), tokens
@@ -650,6 +684,11 @@ class CGrammar(DeclarationRules, LexicalRules):
         """primary : BUILTIN_VA_ARG '(' assignment ',' type_name ')'
                    | BUILTIN_OFFSETOF '(' type_name ',' offset_member ')'"""
         p[0] = {"type": "BuiltinExpression", "name": p[1], "arguments": [p[3], p[5]]}
+        if p.slice[1].type == "BUILTIN_OFFSETOF":
+            for spec in p[3]["specifiers"]:
+                if isinstance(spec, dict) and spec.get("members") is not None and id(spec) in self.aggregate_offsets:
+                    # Clang -pedantic-errors: "defining a type within '__builtin_offsetof' is a Clang extension"
+                    self.require_gnu(self.aggregate_offsets[id(spec)], "type defined in __builtin_offsetof")
 
     def p_offset_member(self, p):
         """offset_member : MEMBER_NAME
@@ -816,6 +855,14 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.local_label_offsets = {}
         self.declared_name_offset = 0
         self.attribute_label = None
+        self.extension_marks = []        # stack heights of declarations that `__extension__` starts
+        depth = [0, 0, 0]                # open ( [ { (Clang's bracket depths)
+        self.parameter_offsets = {}      # id of an unnamed parameter dict -> where its name would stand
+        self.name_slots = {}             # id of an abstract declarator dict -> where a name would stand
+        self.static_assert_offsets = {}  # id of a StaticAssertion -> offset of its keyword
+        self.aggregate_offsets = {}      # id of a struct / union specifier with members -> offset of its keyword
+        previous_offset = 0
+        self._parser = parser
         braces = []                      # per open brace: True if it opened a block
         close_pending = False
         if not resume:
@@ -825,6 +872,10 @@ class CGrammar(DeclarationRules, LexicalRules):
         previous = None
         token = next(tokens, None)
         while token is not None:
+            pedantic = getattr(token, "pedantic", None)
+            if pedantic is not None and not getattr(self, "gnu_extensions", False) \
+                    and not self.pedantic_silenced(pedantic[0]):
+                raise self.error(*pedantic)       # a lexical GNU extension in the strict parse (lexer.py)
             if token.type == "GNU_EXTENSION" and not getattr(token, "decided", False):
                 token, tokens = self.gnu_extension_run(token, tokens, parser)
                 if token is None:
@@ -837,6 +888,25 @@ class CGrammar(DeclarationRules, LexicalRules):
                 token = following if following is not None else next(tokens, None)
                 following = None
                 continue
+            if token.type == ";" and self.stack_prefix(parser, ";") is None \
+                    and _member_list_open(_symbols_before(parser, "TYPE")):
+                # an extra `;` in a member list: Clang accepts it (-pedantic-errors: "extra ';' inside a struct")
+                self.require_gnu(token.lexpos, "extra ';' inside a struct or union")
+                token = following if following is not None else next(tokens, None)
+                following = None
+                continue
+            if token.type == "}" and previous == ":" and parser.symstack[-1].type == ":" \
+                    and self.stack_prefix(parser, ";") is not None:
+                # A label (`l:`, `case 1:`, `default:`) at the end of a compound statement: C23, accepted by
+                # Clang 18 in C17 as an extension (pedantic, at the `}`).  Clang's AST gives the label a NullStmt at
+                # the `:`; so does Orion, with an empty statement made at the colon.
+                self.require_gnu(token.lexpos, "label at end of compound statement")
+                empty = LexToken()
+                empty.type = empty.value = ";"
+                empty.lineno, empty.lexpos = token.lineno, previous_offset
+                empty.synthetic = True
+                previous = ";"
+                yield empty
             if close_pending:            # the `}` before this token has been read: its block's labels end here
                 close_pending = False
                 if braces and braces.pop():
@@ -866,8 +936,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                 else:
                     self.unexpected(token.lexpos)       # `return __asm__("x") 1;`, a parameter, a member …
             if token.type == "NAME":
-                builtin = _BUILTINS.get(token.value) or (
-                    _GNU_BUILTINS.get(token.value) if getattr(self, "gnu_extensions", False) else None)
+                builtin = _BUILTINS.get(token.value)
                 if builtin and self.stack_prefix(parser, builtin) is not None:
                     following = next(tokens, None)
                     if following is not None and following.type == "(":
@@ -875,10 +944,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                 if token.type == "NAME" and self.stack_prefix(parser, "LABEL_NAME") is not None:
                     if following is None:
                         following = next(tokens, None)
-                    if previous == "GOTO" or (following and following.type == ":") or (
-                            previous == "AND" and getattr(self, "gnu_extensions", False)):
-                        token.type = "LABEL_NAME"
-                if token.type == "NAME" and token.value in _FLOAT_N and getattr(token, "system_header", False) \
+                    if previous in ("GOTO", "AND") or (following and following.type == ":"):
+                        token.type = "LABEL_NAME"       # (`&&l`: the strict parse reports the extension there)
+                if token.type == "NAME" and token.value in _FLOAT_N and (
+                        getattr(token, "in_system", False) or token.value in _FLOAT_KEYWORDS) \
                         and not self.is_typedef(token.value, parser.symstack):
                     if following is None:
                         following = next(tokens, None)
@@ -897,6 +966,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             elif token.type in {"(", "*"} and not getattr(self, "gnu_extensions", False) \
                     and self.at_external_start(parser):
                 self.unexpected(token.lexpos)           # `(*f)();` / `*p;` with implicit int
+            elif token.type == "TYPE" and token.value == "__auto_type":
+                self.require_gnu(token.lexpos, "__auto_type")
             elif token.type == "_ATOMIC":
                 following = next(tokens, None)
                 if following is None or following.type != "(":
@@ -912,16 +983,26 @@ class CGrammar(DeclarationRules, LexicalRules):
                             or (following.type == "NAME" and self.is_typedef(following.value, parser.symstack[:prefix]))):
                         token.type = "PARAM_OPEN"
             elif token.type == "{":
-                kinds = ("FUNCTION_OPEN", "BLOCK_OPEN", "GNU_BLOCK_OPEN") if token.system_header else ("FUNCTION_OPEN", "BLOCK_OPEN")
-                for kind in kinds:
+                for kind in ("FUNCTION_OPEN", "BLOCK_OPEN", "GNU_BLOCK_OPEN"):
                     if self.stack_prefix(parser, kind) is not None:
                         token.type = kind
+                        if kind == "GNU_BLOCK_OPEN":       # `({`: Clang -pedantic-errors reports it at the `{`
+                            self.require_gnu(token.lexpos, "statement expression")
                         break
             if token.type in {"FUNCTION_OPEN", "BLOCK_OPEN", "GNU_BLOCK_OPEN", "PARAM_OPEN", "FOR", "IF", "WHILE", "DO", "SWITCH"}:
                 token.scope = {}
             if hook is not None and len(parser.statestack) <= 3 and hasattr(token, "idx")                     and self.at_external_start(parser, token.type):
                 hook(token)
             self.lookahead_offset = token.lexpos
+            kind = _OPENING.get(token.type)
+            if kind is not None:
+                # Clang 18 counts parentheses, brackets and braces apart (measured: 100 blocks holding 160
+                # parentheses are accepted): "fatal error: bracket nesting level exceeded maximum of 256"
+                depth[kind] += 1
+                if depth[kind] > _BRACKET_DEPTH:
+                    raise self.error(token.lexpos, f"bracket nesting level exceeded maximum of {_BRACKET_DEPTH}")
+            elif token.type in _CLOSING:
+                depth[_CLOSING[token.type]] -= 1
             if token.type in ("FUNCTION_OPEN", "BLOCK_OPEN", "GNU_BLOCK_OPEN"):
                 braces.append(True)
                 self.label_scopes.append({})
@@ -950,7 +1031,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                     if len(parameters) != 1 or id(parameters[0]) not in self.void_parameters:
                         for param in parameters:
                             if param["type"] == "Parameter" and self.declarator_name(param["declarator"]) is None:
-                                raise self.error(token.lexpos, "unnamed parameter in C17 function definition")
+                                # C23, which Clang 18 accepts in C17 as an extension (pedantic: at the parameter)
+                                self.require_gnu(self.parameter_offsets.get(id(param), token.lexpos),
+                                                 "unnamed parameter in a function definition")
                     opening = self.prototype_openings[id(constructor)]
                     if hasattr(opening, "star_offset"):
                         raise self.error(opening.star_offset, "[*] requires function prototype scope")
@@ -958,6 +1041,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             if previous == ":":
                 self.after_colon = token.lexpos
             previous = token.type
+            previous_offset = token.lexpos
             token = following if following is not None else next(tokens, None)
             following = None
 
@@ -1160,6 +1244,53 @@ def _asm_template_problem(template, count, names):
     return None
 
 
+_OPENING = {"(": 0, "PARAM_OPEN": 0, "[": 1, "{": 2, "BLOCK_OPEN": 2, "FUNCTION_OPEN": 2, "GNU_BLOCK_OPEN": 2}
+_CLOSING = {")": 0, "]": 1, "}": 2}
+_BRACKET_DEPTH = 256         # Clang's default -fbracket-depth
+
+
+def _symbols_before(parser, kind):
+    """The symbols of the parser stack once the reductions for a ``kind`` token are made ([] if it cannot come)."""
+    states = parser.statestack.copy()
+    symbols = [symbol.type for symbol in parser.symstack]
+    while True:
+        action = parser.action[states[-1]].get(kind)
+        if action is None:
+            return []
+        if action >= 0:
+            return symbols
+        rule = parser.productions[-action]
+        if rule.len:
+            del states[-rule.len:]
+            del symbols[-rule.len:]
+        states.append(parser.goto[states[-1]][rule.name])
+        symbols.append(rule.name)
+
+
+def _member_list_open(symbols):
+    """Do the stack symbols end in an open member list (`struct S {`, `struct S { int a;`)?"""
+    if symbols[-1:] == ["members"]:
+        symbols = symbols[:-1]
+    return symbols[-1:] == ["{"] and symbols[-2:-1] in (["aggregate_keyword"], ["TAG_NAME"]) \
+        and (symbols[-2] == "aggregate_keyword" or symbols[-3:-2] == ["aggregate_keyword"])
+
+
+def _stack_height(parser, kind):
+    """Height of the parser stack once the reductions for a ``kind`` token are made (where it would be shifted),
+    or None if the token cannot come here."""
+    states = parser.statestack.copy()
+    while True:
+        action = parser.action[states[-1]].get(kind)
+        if action is None:
+            return None
+        if action >= 0:
+            return len(states)
+        rule = parser.productions[-action]
+        if rule.len:
+            del states[-rule.len:]
+        states.append(parser.goto[states[-1]][rule.name])
+
+
 _state = local()
 _build_lock = Lock()
 
@@ -1280,6 +1411,7 @@ def parser_state(source, positioned=False, gnu_extensions=False):
     _state.grammar.positions = {}
     _state.grammar.alive = []
     _state.grammar.in_system_header = False
+    _state.grammar.marker_flags = []
     _state.grammar.gnu_extensions = gnu_extensions
     _state.grammar.tolerant = False
     _state.grammar.checkpoint_hook = None
@@ -1289,11 +1421,41 @@ def parser_state(source, positioned=False, gnu_extensions=False):
     return _state
 
 
+def strict_file_problem(path, tree):
+    """(line, column, message) of what Clang -std=c17 -pedantic-errors reports about a whole file that parsed —
+    the strict analysis stands for that setting (spec §12.1) — or None, for a source file that Orion
+    preprocesses (a `.i` is the output of a preprocessor and is not checked): no newline at the end of the file
+    (-Wnewline-eof, at the end of the last line), no declaration at all (-Wempty-translation-unit, at the end of
+    the file: the last newline).  Columns in characters."""
+    try:
+        text = open(path, "rb").read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    lines = text.split("\n")
+    if text and not text.endswith(("\n", "\r")):
+        return len(lines), len(lines[-1]) + 1, "no newline at end of file"
+    if not tree.get("declarations"):
+        if not text:
+            return 1, 1, "ISO C requires a translation unit to contain at least one declaration"
+        last = lines[-2].rstrip("\r")
+        return len(lines) - 1, len(last) + 1, "ISO C requires a translation unit to contain at least one declaration"
+    return None
+
+
 class CPipeline(CFamilyPipeline):
     source_suffixes = frozenset({".c"})
     preprocessor = "cpp"
     standard = "c17"
     dialect = "c"
+
+    def analyze_file(self, path):
+        result = super().analyze_file(path)
+        if result.success and self.preprocesses_path(path):    # (a .i is preprocessor output: not checked)
+            problem = strict_file_problem(path, result.ast)
+            if problem is not None:
+                result.success = False
+                result.errors = [f"{path}:{problem[0]}:{problem[1]}: {problem[2]}"]
+        return result
 
     def select_preprocessor(self):
         from .preprocess import select_preprocessor

@@ -434,7 +434,20 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
 
     ``edit_preprocessed`` (for ``tools/conformance/check_c_recovery.py`` only) is a function from the preprocessed
     text to a text of the same length that is parsed instead: the strict analysis of what the tolerant analysis kept.
+
+    Deep inputs (a sum of thousands of terms, an `else if` chain of thousands of links — Clang 18 takes them) are
+    analyzed with a large stack (``graph.py_deep.call_deep``, as for Python: spec §12.1), never a RecursionError.
     """
+    from orionparser.graph.py_deep import call_deep
+    return call_deep(_analyze_c_unit, path, include_dirs, defines, root, gnu_extensions,
+                     system_include_dirs=system_include_dirs, undefines=undefines, forced_includes=forced_includes,
+                     standard=standard, force=force, quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros,
+                     tolerant=tolerant, edit_preprocessed=edit_preprocessed)
+
+
+def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
+                    system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None,
+                    quote_dirs=(), after_dirs=(), imacros=(), tolerant=False, edit_preprocessed=None):
     path = Path(path)
     root = Path(root).absolute() if root is not None else path.absolute().parent
     pipeline = CPipeline()
@@ -458,7 +471,8 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
         result = tool.preprocess(path, standard=pipeline.standard, include_dirs=include_dirs, defines=defines,
                                  system_include_dirs=system_include_dirs, undefines=undefines,
                                  forced_includes=forced_includes, force=force, quote_dirs=quote_dirs,
-                                 after_dirs=after_dirs, imacros=imacros, tolerant=tolerant)
+                                 after_dirs=after_dirs, imacros=imacros, tolerant=tolerant,
+                                 pedantic=False if gnu_extensions else "clang")
         raw, info = result.text, tool.info()
     else:
         raw, info = pipeline.preprocess_path(path, extra=("-dD",) if preprocessed else ())
@@ -479,11 +493,18 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
         # A .i is reported at the original file:line:col of its line markers, like a .c
         message = source_diagnostic(source, path, error) if preprocessed or _MARKER_ANYWHERE.search(source) \
             else str(error)
+        if result is not None and edit_preprocessed is None:
+            message = _recorded_error_message(result, error, message)
         mount = _WSL_MOUNT.match(message)
         if mount and os.name == "nt":
             message = f"{mount[1].upper()}:/{mount[2]}"
         raise ValueError(message) from error
 
+    if not gnu_extensions and not tolerant and preprocessed:
+        from .pipeline import strict_file_problem
+        problem = strict_file_problem(path, tree)
+        if problem is not None:         # Clang -pedantic-errors on the file itself (spec §12.1)
+            raise ValueError(f"{path}:{problem[0]}:{problem[1]}: {problem[2]}")
     unit = CUnit(path=path, root=root, ast=tree, source=source, preprocessor=info, macros=[], files={},
                  positions=positions, _alive=alive, _tokens={t["offset"]: t["value"] for t in tokens})
     base = path.absolute().parent
@@ -502,6 +523,44 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     if not with_defines:
         _macros_from_originals(unit)
     return unit
+
+
+def _recorded_error_message(result, error, message):
+    """The parse error ``message`` (``file:line:col: text``, placed on the preprocessed text) placed where Clang
+    reports it, from the built-in preprocessor's record of the token (spec §12.3): its column in the source in
+    characters (an identifier with UTF-8 letters is printed as a UCN in the preprocessed text), and for a
+    token produced by macro expansion Clang's ``SourceManager::getFileLoc``: from the innermost expansion
+    outwards, a token from the replacement list moves to the place of that invocation (the macro name), a token
+    from an argument stays where it is written in the argument.  An error at the end of the text keeps its place."""
+    from bisect import bisect_right
+    m = re.match(r"(.*):(\d+):(\d+): ", message)
+    offsets, tokens = result.offsets, result.tokens
+    if m is None or not offsets or error.offset >= len(result.text):
+        return message
+    i = bisect_right(offsets, error.offset) - 1
+    if i < 0 or i >= len(tokens):
+        return message
+    token = tokens[i]
+    if token.ref is None or getattr(token.ref, "sysp", 0) < 0:
+        return message
+    ref, line, col = token.ref, token.line, token.col
+    inside = error.offset - offsets[i]
+    if inside and not token.expansion and getattr(token, "sp", None) is None and inside < len(token.text):
+        col += inside                   # a place inside the token (`$` of an identifier …)
+    for expansion in reversed(token.expansion):
+        if not expansion.from_arg:      # from the replacement list: to the invocation
+            ref, line, col = expansion.call_ref, expansion.call_line, expansion.call_col
+    if ref is None:
+        return message
+    if token.expansion and ref is not token.ref and getattr(ref, "sysp", 0) < 0:
+        return message
+    old_file, old_line = m[1], int(m[2])
+    same = os.path.normcase(os.path.abspath(old_file)) in {
+        os.path.normcase(os.path.abspath(str(name))) for name in (ref.path, ref.spelled, ref.presumed) if name}
+    if same and not token.expansion and ref is token.ref:
+        line = old_line                 # (the line as the markers give it: #line included)
+    name = old_file if same else str(ref.presumed or ref.spelled or ref.path)
+    return f"{name}:{line}:{col}: {message[m.end():]}"
 
 
 def _preprocess_errors(unit, result, base, tool=None):

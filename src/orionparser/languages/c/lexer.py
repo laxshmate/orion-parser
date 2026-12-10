@@ -10,6 +10,7 @@ _NEWLINE = re.compile(r"\r\n|[\r\n]")
 _UCN = re.compile(r"\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}")
 _ESCAPE = re.compile(r"""\\(?:['"?\\abfnrtv]|[0-7]{1,3}|x[0-9a-fA-F]+|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})""")
 _INTEGER = re.compile(r"(?:0[xX][a-fA-F0-9]+|0[0-7]*|[1-9][0-9]*)(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)?")
+_BINARY = re.compile(r"0[bB][01]+(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)?")
 _FLOAT = re.compile(
     r"(?:0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP][+-]?[0-9]+"
     r"|(?:(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[0-9]+[eE][+-]?[0-9]+))[fFlL]?"
@@ -40,9 +41,13 @@ class LexicalRules:
         if self.source[start:token.lexpos].strip():
             raise self.error(token.lexpos, "line marker inside a source line")
         self.in_system_header = "3" in token.value.rsplit('"', 1)[1].split()
+        flags = getattr(self, "marker_flags", None)
+        if flags is not None:          # (offset, in a system header from here on): pedantic checks (pipeline)
+            flags.append((token.lexpos, self.in_system_header))
 
     def t_pragma(self, token):
-        r'\#[ \t]*pragma\b[^\r\n]*'
+        r'\#[ \t]*(?:pragma|ident|sccs)\b[^\r\n]*'
+        # (`#ident "x"` / `#sccs "x"`: GNU cpp passes them on like a pragma; Clang accepts them, as GNU extensions)
         start = max(self.source.rfind(c, 0, token.lexpos) for c in "\r\n") + 1
         if self.source[start:token.lexpos].strip():
             raise self.error(token.lexpos, "pragma inside a source line")
@@ -92,7 +97,8 @@ class LexicalRules:
         # cannot be specified by a universal character name"); it is not in Annex D.
         dollar_ok = getattr(self, "gnu_extensions", False) or self.in_system_header
         if "$" in token.value and not dollar_ok:
-            raise self.error(token.lexpos + token.value.index("$"), "'$' in identifier (GNU extension) outside GNU mode")
+            # reported when the parser takes the token (``__extension__`` silences it, as in Clang)
+            token.pedantic = (token.lexpos + token.value.index("$"), "'$' in identifier (GNU extension) outside GNU mode")
         if "\\" in token.value or not token.value.isascii():
             chars = []
             pos = 0
@@ -118,12 +124,21 @@ class LexicalRules:
     def t_NUMBER(self, token):
         r"(?:[0-9]|\.[0-9])(?:[eEpP][+-]|[a-zA-Z0-9_.]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|[^\x00-\x7f])*"
         if not (_INTEGER.fullmatch(token.value) or _FLOAT.fullmatch(token.value)):
-            # GNU imaginary constants `2i`: in system headers, and in user code in GNU mode (Clang accepts them)
-            if (self.in_system_header or getattr(self, "gnu_extensions", False)) and re.fullmatch(r".*[ijIJ][fFlL]?", token.value):
+            # GNU imaginary constants `2i` and binary constants `0b101` (Clang 18 accepts both in C17 and reports
+            # them only under -pedantic): accepted in GNU mode and system headers; the strict parse reports them
+            # when the parser takes the token (``__extension__`` silences it, as in Clang -pedantic-errors)
+            gnu = self.in_system_header or getattr(self, "gnu_extensions", False)
+            if re.fullmatch(r".*[ijIJ][fFlL]?", token.value):
                 real = re.sub(r"[ijIJ]([fFlL]?)$", r"\1", token.value)
-                if _FLOAT.fullmatch(real) or _INTEGER.fullmatch(real):
+                if _FLOAT.fullmatch(real) or _INTEGER.fullmatch(real) or _BINARY.fullmatch(real):
                     token.gnu_imaginary = True
+                    if not gnu:
+                        token.pedantic = (token.lexpos, "GNU extension (imaginary constant) outside GNU mode")
                     return token
+            if _BINARY.fullmatch(token.value):
+                if not gnu:
+                    token.pedantic = (token.lexpos, "GNU extension (binary integer literal) outside GNU mode")
+                return token
             raise self.error(token.lexpos, "invalid numeric constant " + repr(token.value))
         return token
 

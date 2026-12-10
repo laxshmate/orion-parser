@@ -1,20 +1,39 @@
 """Recognize implementation-reserved syntax emitted by GNU system headers."""
 # Only tokens under a preprocessor line marker with flag 3 enter this adapter.
 _ALIASES = {
+    # Clang 18 TokenKinds.def: every ALIAS of a C keyword (the alternate spellings `__x` / `__x__`), and the
+    # implementation keywords Clang has in C (`__thread`, `__int128`, `__extension__` below …).  They are
+    # keywords in every mode (Clang -std=c17 with or without -pedantic-errors): the header adapter turns them
+    # into the C token they stand for (the spelling is kept for positions).  `typeof` and `asm` are keywords
+    # only in GNU mode (-fgnu-keywords).
     "__restrict": ("QUALIFIER", "restrict"), "__restrict__": ("QUALIFIER", "restrict"),
     "__const": ("QUALIFIER", "const"), "__const__": ("QUALIFIER", "const"),
     "__volatile": ("QUALIFIER", "volatile"), "__volatile__": ("QUALIFIER", "volatile"),
     "__inline": ("FUNCTION_SPEC", "inline"), "__inline__": ("FUNCTION_SPEC", "inline"),
-    "__auto_type": ("TYPE", "__auto_type"), "__typeof__": ("GNU_TYPEOF", "__typeof__"),
+    "__auto_type": ("TYPE", "__auto_type"),
+    "__typeof__": ("GNU_TYPEOF", "__typeof__"), "__typeof": ("GNU_TYPEOF", "__typeof__"),
     "_Float128": ("TYPE", "_Float128"),
     # GNU __alignof__ takes an expression or a type name, like sizeof: parsed by the sizeof rules
     "__alignof__": ("SIZEOF", "__alignof__"), "__alignof": ("SIZEOF", "__alignof__"),
-    "__signed__": ("TYPE", "signed"), "__builtin_va_list": ("TYPE", "__builtin_va_list"),
+    "__signed__": ("TYPE", "signed"), "__signed": ("TYPE", "signed"),
+    "__complex__": ("TYPE", "_Complex"), "__complex": ("TYPE", "_Complex"),
+    "__builtin_va_list": ("TYPE", "__builtin_va_list"),
+    # __int128 is a keyword of Clang (x86_64 and every 64-bit target); __int128_t / __uint128_t are typedef
+    # names Clang predeclares (implicit TypedefDecls), taken here as the types they name
+    "__int128": ("TYPE", "__int128"),
+    "__int128_t": ("TYPE", "__int128_t"), "__uint128_t": ("TYPE", "__uint128_t"),
+    # GNU thread-local storage class (Clang: TLS like _Thread_local)
+    "__thread": ("STORAGE", "_Thread_local"),
     # GNU local labels and complex parts (the parser checks GNU mode / system header like __extension__)
     "__label__": ("GNU_LABEL", "__label__"),
     "__real__": ("GNU_REAL", "__real__"), "__real": ("GNU_REAL", "__real__"),
     "__imag__": ("GNU_REAL", "__imag__"), "__imag": ("GNU_REAL", "__imag__"),
 }
+# The reserved spellings that are keywords in every mode (Clang -std=c17, with or without -pedantic-errors), in
+# user code too: the strict parse (gnu_extensions=False) stands for Clang -std=c17 -pedantic-errors (spec §12.1).
+# `_Float128` is a type only where GCC's headers use it (Clang has no such keyword on x86_64).
+_KEYWORDS = frozenset(set(_ALIASES) - {"_Float128"}) | {"__attribute", "__attribute__", "__asm", "__asm__",
+                                                        "__extension__"}
 _GROUPED = {"__attribute", "__attribute__", "__asm", "__asm__"}
 _ASM = {"__asm", "__asm__"}
 # GNU asm qualifiers (`__asm__ volatile goto (…)`): the spellings that may stand between the keyword and its `(`
@@ -34,12 +53,13 @@ def header_tokens(tokens, grammar, extensions):
     for token in tokens:
         attribute_before, dropped = dropped, None
         token.system_header = grammar.in_system_header or gnu
+        token.in_system = grammar.in_system_header       # (a system header indeed, whatever the mode)
         if getattr(token, "gnu_imaginary", False):
             extensions.append({"spelling": token.value, "offset": token.lexpos})
         # `__asm__` / `__asm` are keywords in every mode (Clang -std=c17 too); `asm` only in GNU mode
         # (Clang with -fgnu-keywords, which GNU mode stands for; spec §12.1.2)
         is_asm = token.type == "NAME" and (token.value in _ASM or (gnu and token.value == "asm"))
-        if not is_asm and (not token.system_header or token.type != "NAME"):
+        if not is_asm and (token.type != "NAME" or not (token.system_header or token.value in _KEYWORDS)):
             yield token
             continue
         spelling = token.value
@@ -52,9 +72,10 @@ def header_tokens(tokens, grammar, extensions):
         if not is_asm and spelling not in _ALIASES and spelling not in _GROUPED and spelling != "__extension__":
             yield token
             continue
-        if spelling == "__extension__" and gnu:
-            # GNU mode: the parser decides (tokens_for_parse): a unary operator in an expression
-            # (Clang's UnaryOperator ``__extension__``), dropped before a declaration.
+        if spelling == "__extension__":
+            # Every mode (a keyword of Clang -std=c17): the parser decides (tokens_for_parse): a unary operator
+            # in an expression (Clang's UnaryOperator ``__extension__``), dropped before a declaration.  Outside
+            # GNU mode it also silences the pedantic checks of what it covers, as in Clang -pedantic-errors.
             extensions.append({"spelling": spelling, "offset": token.lexpos})
             token.spelling = spelling
             token.type = "GNU_EXTENSION"

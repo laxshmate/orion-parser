@@ -27,6 +27,17 @@ import sys
 import tempfile
 import time
 
+
+def _loads(text):
+    """json.loads of one top-level declaration of clang's AST dump; a deeply nested one (a sum of thousands of
+    terms) through the pure-Python decoder with a large stack (graph.py_deep.loads_deep), not a RecursionError."""
+    try:
+        return json.loads(text)
+    except RecursionError:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
+        from orionparser.graph.py_deep import loads_deep
+        return loads_deep(text.decode("utf-8") if isinstance(text, bytes) else text)
+
 # ORION_CLANG_TARGET: the target triple of the oracle (fetch_c_corpus.py derive sets it from the manifest, e.g.
 # x86_64-linux-musl / arm-linux-musleabi for the built-in targets); the default is the glibc corpus.
 CLANG_TARGET = os.environ.get("ORION_CLANG_TARGET") or "x86_64-linux-gnu"
@@ -348,7 +359,7 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
                 pass
         if text is None:
             continue
-        node = json.loads(text.rstrip().rstrip(b","))
+        node = _loads(text.rstrip().rstrip(b","))
         del text
         if is_asm:
             # file-scope asm("…"): its place, if it is written in the origin file
@@ -488,22 +499,23 @@ class _LocState:
         loc["_at"] = (self.file, self.line, loc.get("col"))
 
     def walk(self, obj):
-        """Resolve every location of a parsed chunk in document order (adds ``_at`` = (file, line, col))."""
-        if isinstance(obj, dict):
-            if "spellingLoc" in obj or "expansionLoc" in obj:
-                for key in ("spellingLoc", "expansionLoc"):
-                    if key in obj:
-                        self.bare(obj[key])
-                return
-            if "offset" in obj and "col" in obj:
-                self.bare(obj)
-                return
-            for key, value in obj.items():
-                if key != "includedFrom":
-                    self.walk(value)
-        elif isinstance(obj, list):
-            for value in obj:
-                self.walk(value)
+        """Resolve every location of a parsed chunk in document order (adds ``_at`` = (file, line, col)).  Without
+        recursion: a sum of thousands of terms nests as deep."""
+        stack = [obj]
+        while stack:
+            obj = stack.pop()
+            if isinstance(obj, dict):
+                if "spellingLoc" in obj or "expansionLoc" in obj:
+                    for key in ("spellingLoc", "expansionLoc"):
+                        if key in obj:
+                            self.bare(obj[key])
+                    continue
+                if "offset" in obj and "col" in obj:
+                    self.bare(obj)
+                    continue
+                stack.extend(value for key, value in reversed(obj.items()) if key != "includedFrom")
+            elif isinstance(obj, list):
+                stack.extend(reversed(obj))
 
 
 def _begin(node):
@@ -651,7 +663,7 @@ def run_source(c_path, profile_dir, include_dirs=(), options=(), extra_flags=(),
             if not is_fn or not any(b'"kind": "CompoundStmt"' in raw for raw in chunk):
                 state.scan_raw(chunk)
                 continue
-            node = json.loads(b"".join(chunk).rstrip().rstrip(b","))
+            node = _loads(b"".join(chunk).rstrip().rstrip(b","))
             state.walk(node)
             inner = node.get("inner") or []
             body = next((c for c in inner if isinstance(c, dict) and c.get("kind") == "CompoundStmt"), None)

@@ -38,6 +38,7 @@ CHECKS = {
     "all_nodes": [PY, str(HERE / "check_c_macro_origin.py"), "--all-nodes", "--jobs", "2", "--corpus", "zlib",
                   "--corpus", "lua", "--corpus", "vscode-triview-samples"],
     "node_cases": [PY, str(HERE / "check_c_macro_origin.py"), "--all-nodes", "--cases", "--jobs", "2"],
+    "pedantic": [PY, str(HERE / "check_c_pedantic.py")],
 }
 
 MUTATIONS = {
@@ -94,6 +95,11 @@ MUTATIONS = {
     "configs-rejected": "every non-default configuration is rejected after preprocessing, by the entry and afresh",
     "asm-constraints-unchecked": "asm constraints are not validated (matching numbers / names, = + & placement)",
     "columns-in-bytes": "node columns count UTF-8 bytes instead of characters",
+    # audit3 (strict mode = clang -pedantic-errors, block-scope extern, error places)
+    "block-extern-as-global": "a block-scope extern declaration is the file-scope Var with its children, no place",
+    "error-column-preprocessed": "a parse error keeps the column of the preprocessed text (UCN spellings, macros)",
+    "strict-accepts-extensions": "the strict mode accepts every GNU extension clang -pedantic-errors reports",
+    "extension-silences-nothing": "__extension__ does not silence the pedantic checks of the strict mode",
 }
 
 
@@ -528,6 +534,32 @@ def apply(name):
                 if text and 0 < line <= len(text):
                     data["col"] = len(text[line - 1][:col - 1].encode("utf-8")) + 1
         _after_build(change)
+    elif name == "block-extern-as-global":
+        from orionparser.graph import c_builder
+        declare_var = c_builder.CGraphBuilder.declare_var
+
+        def patched(self, name, info, chain, item):
+            node = declare_var(self, name, info, chain, item)
+            if self.fn is not None and self.block_decls.get(node):
+                self.block_decls[node].pop()          # no decl_place: the old behaviour
+            return node
+        c_builder.CGraphBuilder.declare_var = patched
+    elif name == "error-column-preprocessed":
+        from orionparser.languages.c import source_map
+        source_map._recorded_error_message = lambda result, error, message: message
+    elif name == "strict-accepts-extensions":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.require_gnu = lambda self, offset, what: None
+    elif name == "extension-silences-nothing":
+        from orionparser.languages.c import pipeline
+        original = pipeline.CGrammar.pedantic_silenced
+
+        def silenced(self, offset):
+            flags = getattr(self, "marker_flags", None) or []
+            import bisect
+            at = bisect.bisect_right(flags, (offset, 2)) - 1
+            return at >= 0 and bool(flags[at][1])     # system headers only
+        pipeline.CGrammar.pedantic_silenced = silenced
     else:
         raise SystemExit(f"unknown mutation {name}")
 

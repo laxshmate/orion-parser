@@ -120,6 +120,7 @@ libclang	PAREN_EXPR	-	-	transparent
 libclang	INIT_LIST_EXPR	-	Init	begin	brace-enclosed list (syntactic form: excess, overridden and reordered items kept)
 libclang	UNEXPOSED_EXPR	designated	-	transparent	DesignatedInitExpr: designators below, then the value (last child)
 libclang	MEMBER_REF	designator	Init	dot	field designator .name (Orion: Init field at the ".")
+libclang	MEMBER_REF	implicit	-	skip	implicit designator of an anonymous struct / union member (`.i = 2` with i in an anonymous union: libclang 0:0, no name; the DesignatedInitExpr is at 0:0 too and is taken as "designated")
 libclang	(array designator)	designator	Init	dot	array designator [i] / [a ... b] (Orion: Init index at the "["; the index expressions are compared too)
 libclang	MEMBER_REF	offsetof	Init	dot	component of __builtin_offsetof (first one: at its name; later ones: at the ".")
 libclang	(array component)	offsetof	Init	dot	[i] component of __builtin_offsetof (at the "[")

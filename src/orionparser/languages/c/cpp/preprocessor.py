@@ -259,7 +259,7 @@ class _Dir:
 
 class _If:
     __slots__ = ("line", "skip_elses", "was_skipping", "type", "mi_cmacro", "cond", "branch", "forced", "index",
-                 "prior")
+                 "prior", "col")
 
     def __init__(self, line, skip_elses, was_skipping, type_, mi_cmacro):
         self.line = line
@@ -272,6 +272,7 @@ class _If:
         self.forced = None
         self.index = 0
         self.prior = []
+        self.col = 0              # column of the directive name (where Clang reports an unterminated one)
 
 
 class _Buffer:
@@ -370,6 +371,10 @@ class Preprocessor:
         self.std = DEFAULT_STD if std is None else str(std)
         self.std_info = standard(self.std)
         self.pedantic = bool(pedantic)
+        # pedantic="clang": Clang -pedantic-errors where it differs from GCC's -pedantic (the strict analysis, C spec
+        # §12.1): __VA_OPT__ in C17, `, ## __VA_ARGS__` and the missing variadic argument as Clang reports them, GNU
+        # line markers, multi-line // comments
+        self.pedantic_clang = pedantic == "clang"
         self.quote_dirs = [str(d) for d in quote_dirs]
         self.after_dirs = [str(d) for d in after_dirs]
         self.imacros = [str(f) for f in imacros]
@@ -409,6 +414,7 @@ class _Run:
         self.std = cfg.std_info if cfg.std_info is not None else standard(DEFAULT_STD)
         self.lexopts = self.std.lexer(cfg.pedantic)
         self.pedantic = cfg.pedantic
+        self.clang = getattr(cfg, "pedantic_clang", False)
         self.assertions = {}     # predicate -> [answer (tuple of (text, kind, white))]
         self.had_error = False
         self.cur = None          # the last token read from a file (cpplib's cur_token[-1]): where cpp_error points
@@ -761,6 +767,14 @@ class _Run:
     def lexer_diags(self, b, upto):
         """The lexer's diagnostics of ``b`` up to physical line ``upto`` (cpplib reports them when it reads the
         line, skipped groups included, with the file name and line in force then)."""
+        if self.clang and self.pedantic and b.ref.sysp <= 0:
+            cache = self.__dict__.setdefault("clang_diags", {})
+            extra = cache.get(id(b))
+            if extra is None:
+                extra = cache[id(b)] = _clang_lexical(b.lx, b.host, b is self.buffers[0])
+            while extra and extra[0][0] <= upto:
+                line, col, message = extra.pop(0)
+                self.warn((b.ref, line, col), message, "pedwarn")
         diags = b.lx.diags
         k = b.di
         n = len(diags)
@@ -799,7 +813,14 @@ class _Run:
         self.buffers.pop()
         self.buf = self.buffers[-1] if self.buffers else None
         for frame in reversed(b.ifs):
-            self.error((b.ref, frame.line, 0), "unterminated #%s" % frame.type)
+            # GCC gives no column (0); Clang points at the directive name: kept as ``clang_col`` for the
+            # analysis's message (columns are 1-based there, spec §12.3)
+            try:
+                self.error((b.ref, frame.line, 0), "unterminated #%s" % frame.type)
+            except PreprocessError as error:
+                error.clang_col = frame.col
+                raise
+            self.diagnostics[-1].clang_col = frame.col
         self.skipping = False
         if b.ref.spelled not in self.mi_state:
             self.mi_state[b.ref.spelled] = self.mi_cmacro if self.mi_valid else None
@@ -1072,7 +1093,15 @@ class _Run:
             argc = 0
         if argc != nparams:
             if argc < nparams and argc + 1 == nparams and variadic:
-                if not self.std.va_opt and not (m.ref is not None and m.ref.sysp > 0):
+                if self.clang and not (m.ref is not None and m.ref.sysp > 0):
+                    paste = _comma_paste(m)
+                    if paste is not None:        # Clang: the comma is dropped, reported at the comma
+                        self.warn(paste[0], "token pasting of ',' and __VA_ARGS__ is a GNU extension", "pedwarn",
+                                  pedantic=True)
+                    else:
+                        self.warn(self.here(), "must specify at least one argument for '...' parameter of "
+                                               "variadic macro", "pedwarn", pedantic=True)
+                elif not self.std.va_opt and not (m.ref is not None and m.ref.sysp > 0):
                     self.warn(self.here(), 'ISO C99 requires at least one argument for the "..." in a variadic '
                                            'macro', "pedwarn", pedantic=True)
                 args.append(_Arg([], omitted=True))
@@ -1089,6 +1118,10 @@ class _Run:
                 return None
         elif variadic and argc == 1 and not args[0].first and self.std.gnu:
             args[0].omitted = True       # GNU: ", ## __VA_ARGS__" loses the comma for F() of F(...)
+        elif variadic and self.clang and self.pedantic and not (m.ref is not None and m.ref.sysp > 0):
+            paste = _comma_paste(m)
+            if paste is not None:            # Clang: `, ## __VA_ARGS__` with arguments, reported at the `##`
+                self.warn(paste[1], "token pasting of ',' and __VA_ARGS__ is a GNU extension", "pedwarn")
         if self.pedantic and not self.std.c99 and nparams:
             for k, a in enumerate(args):
                 if not a.first:
@@ -1572,6 +1605,7 @@ class _Run:
     def push_conditional(self, b, toks, skip, kind, cmacro, value, text, norm, forced):
         was = self.skipping
         frame = _If(toks[0].line, was or not skip, was, kind, None)
+        frame.col = toks[1].col if len(toks) > 1 else toks[0].col
         if self.mi_valid and self.mi_cmacro is None:
             frame.mi_cmacro = cmacro
         frame.forced = forced
@@ -1898,7 +1932,7 @@ class _Run:
             if t.kind == IDENT and t.text == "__VA_ARGS__" and not variadic:
                 self.warn(t, "__VA_ARGS__ can only appear in the expansion of a C99 variadic macro", "pedwarn")
             if t.kind == IDENT and t.text == "__VA_OPT__":
-                if self.pedantic and not self.std.va_opt:
+                if self.pedantic and not self.std.va_opt and not self.clang:     # (Clang takes it in C17)
                     self.warn(t, "__VA_OPT__ is not available until C++20", "pedwarn")
                 elif not variadic:
                     self.warn(t, "__VA_OPT__ can only appear in the expansion of a C++20 variadic macro", "pedwarn")
@@ -1998,8 +2032,10 @@ class _Run:
         old = self.macros.get(m.name)
         if old is not None:
             if old.builtin is not None or old.name in ("__STDC__",) or not self._same(old, m):
-                # GCC: at the directive's line, no column
-                self.warn((at.ref, at.line, 0) if isinstance(at, Token) else at, '"%s" redefined' % m.name, "pedwarn")
+                # GCC: at the directive's line, no column (Clang: at the macro name)
+                place = (m.ref, m.line, m.col) if self.clang and m.ref is not None else \
+                    (at.ref, at.line, 0) if isinstance(at, Token) else at
+                self.warn(place, '"%s" redefined' % m.name, "pedwarn")
             old.redefined_at = (m.file, m.line)
         self.macros[m.name] = m
         self.history.append(m)
@@ -2181,6 +2217,10 @@ class _Run:
 
     def do_linemarker(self, b, toks):
         exp = toks[1:]
+        if self.pedantic and b.ref.sysp <= 0 and not getattr(self, "preprocessed_input", False):
+            # `# 33 "file"` in a source file (GCC and Clang -pedantic; Clang points at the file name)
+            at = exp[1] if self.clang and len(exp) > 1 else exp[0]
+            self.warn(at, "style of line directive is a GNU extension", "pedwarn")
         if not exp[0].text.isdigit():
             self.error(exp[0], '"%s" after # is not a positive integer' % exp[0].text)
             return
@@ -2722,3 +2762,67 @@ class _Run:
         while self.ctx:
             self.pop_ctx()
         self.lookahead.clear()
+
+
+def _comma_paste(m):
+    """(the `,` token, the `##` token) of `, ## __VA_ARGS__` (or `, ## args` of a named variadic parameter) in the
+    replacement list of the variadic macro ``m``, or None."""
+    if not m.variadic or not m.params:
+        return None
+    toks = [t for t in m.body_tokens if t.kind != PADDING]
+    for i in range(len(toks) - 2):
+        a, b, c = toks[i], toks[i + 1], toks[i + 2]
+        if a.kind == PUNCT and a.canon == "," and b.kind == PUNCT and b.canon == "##" \
+                and c.kind == IDENT and c.text == m.params[-1]:
+            return a, b
+    return None
+
+
+def _clang_lexical(lx, host, main=False):
+    """Clang -pedantic-errors diagnostics of a file's text that GCC does not give: a `//` comment continued on the
+    next line by a backslash-newline (-Wcomment: "multi-line // comment", at the backslash).  [(line, col,
+    message)] in order; and an included file without a newline at its end (-Wnewline-eof; for the main file the
+    analysis checks it after the parse, where Clang reports it: spec §12.1)."""
+    try:
+        with open(host, "rb") as stream:
+            raw = stream.read().decode("utf-8", "surrogateescape")
+    except OSError:
+        return []
+    out = []
+    i, n, line, start = 0, len(raw), 1, 0
+    while i < n:
+        c = raw[i]
+        if c == "\n":
+            line, start = line + 1, i + 1
+            i += 1
+        elif raw.startswith("/*", i):
+            end = raw.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            for k in range(i, end):
+                if raw[k] == "\n":
+                    line, start = line + 1, k + 1
+            i = end
+        elif raw.startswith("//", i):
+            warned = False
+            while i < n and raw[i] != "\n":
+                if raw[i] == "\\" and raw[i + 1:i + 2] == "\n" or raw[i:i + 3] == "\\\r\n":
+                    if not warned:
+                        out.append((line, i - start + 1, "multi-line // comment"))
+                        warned = True
+                    i += 2 if raw[i + 1] == "\n" else 3
+                    line, start = line + 1, i
+                    continue
+                i += 1
+        elif c in "\"'":
+            i += 1
+            while i < n and raw[i] != c and raw[i] != "\n":
+                if raw[i] == "\\" and raw[i + 1:i + 2] == "\n":
+                    line, start = line + 1, i + 2
+                i += 2 if raw[i] == "\\" else 1
+            i += 1
+        else:
+            i += 1
+    if not main and raw and not raw.endswith(("\n", "\r")):
+        last = raw.split("\n")
+        out.append((len(last), len(last[-1]) + 1, "no newline at end of file"))
+    return out

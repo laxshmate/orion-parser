@@ -444,7 +444,7 @@
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "expected identifier or '('",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "b28_kr_tricky.c": {
   "tier": "lenient",
@@ -633,6 +633,154 @@
   "dropped": 0,
   "syntactic_differs": [],
   "result": "match"
+ },
+ "e10_empty_unit.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "e11_comments_only.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "e12_directives_only.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k01_alt_spellings.c": {
+  "tier": "strict",
+  "functions": 2,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k02_label_at_end.c": {
+  "tier": "strict",
+  "functions": 2,
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k03_unnamed_params.c": {
+  "tier": "strict",
+  "functions": 6,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k04_block_extern.c": {
+  "tier": "strict",
+  "functions": 2,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k05_composite_arrays.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 7,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k06_sync_builtins.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k07_anon_designators.c": {
+  "tier": "strict",
+  "functions": 3,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k08_local_labels.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k09_typeof.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k10_struct_semis.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k11_ident.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k12_deep_sum.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k13_deep_elif.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k14_unicode_names.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "k20_reject_for_static_assert.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "expected identifier or '('",
+  "orion": "rejects"
+ },
+ "k21_reject_bracket_depth.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "bracket nesting level exceeded maximum of 256",
+  "orion": "rejects"
  },
  "m1_scalar_brace.c": {
   "tier": "strict",

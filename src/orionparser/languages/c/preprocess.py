@@ -347,12 +347,16 @@ class OrionCpp:
         except PreprocessError as error:
             # -pedantic-errors: a pedantic warning reported before the error is GCC's first error
             first = next((d for d in error.diagnostics if d.severity in ("error", "pedwarn")), None)
+            # (a diagnostic GCC gives without a column has the column Clang gives: ``clang_col``)
             if first is not None:
-                raise ValueError(self._message(first.file, first.line, first.col, "error", first.message)) from error
-            raise ValueError(self._message(error.file, error.line, error.col, "error", error.message)) from error
+                raise ValueError(self._message(first.file, first.line, first.col or getattr(first, "clang_col", 0),
+                                               "error", first.message)) from error
+            raise ValueError(self._message(error.file, error.line, error.col or getattr(error, "clang_col", 0),
+                                           "error", error.message)) from error
         for diagnostic in ([] if tolerant else result.diagnostics):
             if diagnostic.severity in ("error", "pedwarn"):
-                raise ValueError(self._message(diagnostic.file, diagnostic.line, diagnostic.col, "error",
+                raise ValueError(self._message(diagnostic.file, diagnostic.line,
+                                               diagnostic.col or getattr(diagnostic, "clang_col", 0), "error",
                                                diagnostic.message))
         restored = self.restore_markers(result.text)
         if restored != result.text:

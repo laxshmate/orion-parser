@@ -154,7 +154,7 @@ jump-statement	3	statement : BREAK ;	int f(void){goto L; L:switch(1){case 1:brea
 iteration-statement	2	statement : DO controlled WHILE ( expression ) ;	int f(void){goto L; L:switch(1){case 1:break;default:return 0;} do{}while(0); for(;;)continue;}	declarations.0.body.items.2.test.raw	"""0"""
 iteration-statement	3	statement : FOR ( for_init optional_expression ; optional_expression ) controlled	int f(void){goto L; L:switch(1){case 1:break;default:return 0;} do{}while(0); for(;;)continue;}	declarations.0.body.items.3.init	null
 jump-statement	2	statement : CONTINUE ;	int f(void){goto L; L:switch(1){case 1:break;default:return 0;} do{}while(0); for(;;)continue;}	declarations.0.body.items.3.body.type	"""ContinueStatement"""
-translation-unit	1	translation_unit : external	fixture:sum.i	declarations.0.type	"""FunctionDefinition"""
+translation-unit	1	translation_unit : empty	fixture:sum.i	declarations.0.type	"""FunctionDefinition"""
 translation-unit	2	translation_unit : translation_unit external	fixture:sum.i	declarations.1.declarator.declarator.name	"""main"""
 external-declaration	1	external : first_head FUNCTION_OPEN items }	fixture:sum.i	declarations.0.body.type	"""CompoundStatement"""
 function-definition	1	external : first_head FUNCTION_OPEN items }	fixture:sum.i	declarations.1.body.type	"""CompoundStatement"""

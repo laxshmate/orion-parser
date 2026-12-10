@@ -317,8 +317,13 @@ _ARRAY_KINDS = {"CONSTANTARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY", "DEPENDENTS
 def array_lengths(ctype):
     """Lengths of the leading array derivations of a libclang type: int, None (``[]``) or "?" (variable)."""
     out = []
-    while ctype.kind.name in _ARRAY_KINDS:
-        kind = ctype.kind.name
+    while True:
+        try:
+            kind = ctype.kind.name
+        except ValueError:          # a kind the Python bindings of libclang 18.1.1 do not name (32: Int128): no array
+            break
+        if kind not in _ARRAY_KINDS:
+            break
         out.append(ctype.get_array_size() if kind == "CONSTANTARRAY" else None if kind == "INCOMPLETEARRAY" else "?")
         ctype = ctype.element_type
     return out
