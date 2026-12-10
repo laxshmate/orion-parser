@@ -1068,8 +1068,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.scopes[-1][name] = out[-1]
                 continue
             else:
-                out.append(self.declare_var(name, info, chain, item))
                 following = decl["declarators"][position + 1] if position + 1 < len(decl["declarators"]) else None
+                self.check_cleanup_attribute(item, following)
+                out.append(self.declare_var(name, info, chain, item))
                 self.var_layout_attrs(out[-1], info, item, following)
             if position == 0:
                 self.attach_typeof(out[-1], decl["specifiers"])
@@ -1108,6 +1109,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 if self.fn is None and self.owner is None:
                     self.owner = (self.nodes[node]["file"], self.nodes[node].get("name") or "typeof")
                 self.unevaluated += 1
+                self.no_decay.add(id(spec["operand"]))
                 self.ast(node, self.expr(spec["operand"]), "typeof", index)
                 self.unevaluated -= 1
                 self.owner = saved
@@ -1558,6 +1560,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.check_void_value(self.name_offset_of_var(node), value,
                                       "initializing with an expression of incompatible type 'void'")
                 self.check_scalar_init(node, init, self.name_offset_of_var(node))
+                self.check_array_init(node, init, self.name_offset_of_var(node))
             dims = self.var_dims.get(node)
             if dims and dims[0] is None:
                 # C17 6.7.9p22: an array of unknown size gets its length from the initializer
@@ -1729,6 +1732,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             elif data["kind"] == M.FUNC:
                 self.ctype[node] = self.ctype.get(target)
             self.check_internal_in_inline(e, target)
+            self.check_register_array(e, target)
         self.edge(node, target, M.REF, access=access)
         return node
 
@@ -1888,6 +1892,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.check_sizeof_complete(e, op, operand, operand_ct)
             else:
                 self.unevaluated += 1
+                self.no_decay.add(id(operand))          # (the operand of sizeof: an array stays an array)
                 child = self.expr(operand)
                 self.ast(node, child, "operand", 0)
                 self.unevaluated -= 1
@@ -1901,6 +1906,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         elif op == "&":
             if operand.get("type") == "UnaryExpression" and operand.get("operator") == "*":
                 self.after_amp.add(id(operand))
+            self.no_decay.add(id(operand))
             child = self.expr(operand, "addr", partial)
         elif op in ("__real__", "__imag__") and access in ("write", "readwrite"):
             child = self.expr(operand, access, True)     # one part of the complex object is written
@@ -2064,6 +2070,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         if target_func is not None and self.nodes[target_func]["kind"] != M.FUNC:
             target_func = None
         arguments = []
+        if len(e["arguments"]) == 1:
+            self.paren_owned[id(e["arguments"][0])] = 1     # (the call's parentheses are not a ParenExpr)
         for index, argument in enumerate(e["arguments"]):
             child = self.expr(argument)
             self.ast(node, child, "arg", index + 1)
@@ -2103,7 +2111,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         if self.init_depth == 0:
             self.flush_init_checks()
         self.check_vla_compound_literal(e)
+        saved, self.flex_entity = getattr(self, "flex_entity", None), None
         self.check_initializer(e, ct, dims)     # its own object, also inside another initializer
+        self.flex_entity = saved
         self.ctype[node] = ct
         return node
 
@@ -2275,7 +2285,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.init_depth -= 1
             if self.init_depth == 0:
                 self.flush_init_checks()
+                owner = self.nodes[slots[0]] if slots and isinstance(slots[0], int) else {}
+                self.flex_entity = "static" if owner.get("kind") == M.VAR and (
+                    owner.get("role") == "global" or owner.get("storage") in ("static", "extern")) else "local"
                 self.check_initializer(init, ct, dims)
+                self.flex_entity = None
             return node
         node = self.expr(init)
         terms = self.terms(node)
@@ -2513,10 +2527,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             for position, (element, item) in enumerate(zip(elements, items)):
                 if position == 0:
                     if element["type"] == "InitializerList":
+                        if shape[0] == "scalar":
+                            self.init_extension(element, "too many braces around scalar initializer")
                         self.walk_list(element, shape, base)
                     else:
+                        if shape[0] != "scalar":
+                            self.check_string_length(element, shape)
                         self.placements.append(("value" if shape[0] == "scalar" else "whole", base, item))
                 else:
+                    if position == 1:
+                        self.init_extension(element, "excess elements in " + (
+                            "scalar" if shape[0] == "scalar" else "char array") + " initializer")
                     self.nodes[item]["excess"] = True
             return
         stack = [[shape, 0]]
@@ -2531,6 +2552,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 stack = stacks[-1]               # the next item follows the last subobject designated
                 continue
             if not self.advance(stack):
+                if not any(self.nodes[i].get("excess") for i in items):
+                    self.init_extension(element, f"excess elements in {shape[0]} initializer")
                 self.nodes[item]["excess"] = True
                 continue
             self.place(stack, self.member(stack[-1]), element, item, base)
@@ -2543,6 +2566,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         """``element`` initializes the subobject ``target`` (the current member of ``stack[-1]``)."""
         if target is None:
             raise _UnknownShape()
+        if stack[-1][0][0] == "struct" and target[0] == "array" and target[1] is None:
+            self.check_flexible_init(element, base == () and len(stack) == 1)
         kind = element["type"]
         path = self.path_of(base, stack)
         if kind == "InitializerList":
@@ -2550,6 +2575,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             self.consumed(stack)
             return
         if kind == "StringLiteral" and self.is_char_array(target):
+            self.check_string_length(element, target)
             self.placements.append(("whole", path, item))
             self.consumed(stack)
             return

@@ -170,7 +170,8 @@ class LayoutAttributes:
         first = member["members"][0] if member.get("members") else None
         start = self.leading_attributes(self.start_of(member))
         first_at = self.start_of(first) if first is not None else None
-        found = self.outside_types(self.attributes_in(start, first_at), member["specifiers"])             if first_at is not None else []
+        found = self.outside_types(self.attributes_in(start, first_at), member["specifiers"]) \
+             if first_at is not None else []
         field_start = self.start_of(field)
         field_end = self.start_of(following) if following is not None else self.end_of(member)
         if field_start is not None and field_end is not None:
@@ -193,7 +194,8 @@ class LayoutAttributes:
             return
         first = decl["declarators"][0] if decl.get("declarators") else None
         found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                      self.start_of(first)), decl["specifiers"])             if first is not None else []
+                                                      self.start_of(first)), decl["specifiers"]) \
+             if first is not None else []
         end = self.start_of(following) if following is not None else self.end_of(decl)
         found += self.attributes_in(self.start_of(item), end)
         aligns = [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
@@ -208,12 +210,47 @@ class LayoutAttributes:
         aligns = [self.alignment_value(a) for a in info.get("align") or ()]
         first = decl["declarators"][0] if decl.get("declarators") else None
         found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                      self.start_of(first)), decl["specifiers"])             if first is not None else []
+                                                      self.start_of(first)), decl["specifiers"]) \
+             if first is not None else []
         end = self.start_of(following) if following is not None else self.end_of(decl)
         found += self.attributes_in(self.start_of(item), end)
         aligns += [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
         if aligns:
             self.var_aligns[var] = None if None in aligns else max(a for a in aligns) or None
+
+    def declaration_attributes(self, item, following):
+        """[(offset, name, argument)] of the attributes of declarator ``item`` of the declaration being read:
+        the specifiers' and its own."""
+        decl = getattr(self, "cur_decl", None)
+        if decl is None:
+            return []
+        first = decl["declarators"][0] if decl.get("declarators") else None
+        found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
+                                                      self.start_of(first)), decl["specifiers"]) \
+             if first is not None else []
+        end = self.start_of(following) if following is not None else self.end_of(decl)
+        return found + self.attributes_in(self.start_of(item), end)
+
+    def check_cleanup_attribute(self, item, following):
+        """``cleanup(f)``: ``f`` must name a function (Clang's handleCleanupAttr: "use of undeclared identifier",
+        "'cleanup' argument 'x' is not a function"), at the argument."""
+        if not self.check_on:
+            return
+        for offset, name, argument in self.declaration_attributes(item, following):
+            if name != "cleanup" or argument is None:
+                continue
+            word = argument.strip()
+            match = re.compile(r"\b(?:__)?cleanup(?:__)?\s*\(\s*").search(self.source, offset,
+                                                                         self.attribute_end(offset))
+            at = match.end() if match else offset
+            if not re.fullmatch(r"[A-Za-z_]\w*", word):
+                continue
+            target = self.lookup(word)
+            self.about(None)
+            if target is None:
+                self.reject(at, f"use of undeclared identifier '{word}'")
+            elif self.nodes[target].get("kind") != "Func":
+                self.reject(at, f"'cleanup' argument '{word}' is not a function")
 
     # -- #pragma pack ----------------------------------------------------------------------------------------
     def pragma_pack_states(self):

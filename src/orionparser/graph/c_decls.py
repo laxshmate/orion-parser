@@ -22,6 +22,35 @@ class DeclChecks:
         self.fold_vla = set()           # id of array bounds Clang folds to a constant when it can (below)
         self.vla_memo = {}
 
+    # -- initializers: Clang's ExtWarns of InitListChecker (errors under -pedantic-errors) ----------------------
+    def init_extension(self, element, message):
+        """``excess elements in … initializer``, ``too many braces around scalar initializer``: at the element."""
+        self.about(element)
+        self.type_reject(self.written_start(element), message, "ext")
+
+    def check_flexible_init(self, element, top):
+        """An initializer of a flexible array member (Clang's CheckFlexibleArrayInit): an empty list, or the
+        top-level object of a variable of static storage — a GNU extension (pedantic); otherwise an error.  At
+        the initializer."""
+        self.about(element)
+        if element.get("type") == "InitializerList" and not element.get("elements"):
+            self.type_reject(self.written_start(element), "flexible array initialization is a GNU extension",
+                             "pedantic")
+        elif not top or getattr(self, "flex_entity", None) != "static":
+            self.type_reject(self.written_start(element), "initialization of flexible array member is not allowed")
+        else:
+            self.type_reject(self.written_start(element), "flexible array initialization is a GNU extension",
+                             "pedantic")
+
+    def check_string_length(self, string, shape):
+        """A string literal longer than the char array it initializes (its terminating 0 aside: C17 6.7.9p14)."""
+        if string.get("type") != "StringLiteral" or shape is None or not isinstance(shape[1], int):
+            return
+        from .c_constant import _string_length
+        length = _string_length(string["parts"])
+        if length is not None and length - 1 > shape[1]:
+            self.init_extension(string, "initializer-string for char array is too long")
+
     # -- variable length arrays folded to constant arrays (Clang's TryToFixInvalidVariablyModifiedType) ----------
     def vla_bound(self, size):
         """Array bound ``size`` is not an integer constant expression: the array is a VLA (C17 6.7.6.2p4)."""
@@ -88,11 +117,13 @@ class DeclChecks:
             return              # (check_vla_initializer: "variable-sized object may not be initialized")
         negative = any(isinstance(v, int) and v < 0 for v in values)
         if where == "field":
-            message = "array size is negative" if negative else                 "fields must have a constant size: 'variable length array in structure' extension will never be supported"
+            message = "array size is negative" if negative else \
+                 "fields must have a constant size: 'variable length array in structure' extension will never be supported"
         elif where == "typedef" and negative:
             message = "array size is negative"
         else:
-            whole = "variable length array" if leading and self.vla_bound(chain[0].get("size"))                 else "variably modified type"
+            whole = "variable length array" if leading and self.vla_bound(chain[0].get("size")) \
+                 else "variably modified type"
             message = {"file": f"{whole} declaration not allowed at file scope",
                        "typedef": f"{whole} declaration not allowed at file scope",
                        "static": f"{whole} declaration cannot have 'static' storage duration",
@@ -150,6 +181,10 @@ class DeclChecks:
                 if self.incomplete(t):
                     self.type_reject(self.declarator_mark(d, "["), f"array has incomplete element type "
                                                                    f"{self.show(t)}")
+                    return
+                if t[0] == "s" and t[1] in self.flexible_records:
+                    self.type_reject(self.declarator_mark(d, "["), f"{self.show(t)} may not be used as an array "
+                                                                   f"element due to flexible array member", "pedantic")
                     return
             elif kind == "FunctionDeclarator":
                 if t[0] in ("a", "f"):
@@ -303,10 +338,18 @@ class DeclChecks:
         if not self.check_on:
             return
         for index, (name, t, offset) in enumerate(members):
-            if t is not None and t[0] == "s" and t[1] in self.flexible_records and keyword == "struct"                     and index != len(members) - 1 and offset is not None:
-                self.type_reject(offset, f"field '{name}' with variable sized type {self.show(t)} not at the end of "
-                                         f"a struct or class is a GNU extension", "pedantic")
-                return
+            if t is not None and t[0] == "s" and t[1] in self.flexible_records:
+                # (a member whose type has a flexible array member makes one of the record too: Clang's ActOnFields)
+                self.flexible_records.add(owner)
+                if keyword == "struct" and offset is not None:
+                    if index != len(members) - 1:
+                        self.type_reject(offset, f"field '{name}' with variable sized type {self.show(t)} not at the "
+                                                 f"end of a struct or class is a GNU extension", "pedantic")
+                    else:
+                        self.type_reject(offset, f"'{name}' may not be nested in a struct due to flexible array "
+                                                 f"member", "pedantic")
+                    return
+                continue
             if t is None or t[0] != "a" or t[2] is not None:
                 continue
             if keyword == "struct" and index == len(members) - 1:
@@ -692,7 +735,8 @@ class DeclChecks:
                 found, _ = self.evaluator.fold(arguments[0])
                 if isinstance(found, Ptr) and found.base is not None:
                     return "arith"
-                return False if isinstance(found, Ptr) or self.constant_kind(arguments[0], depth + 1) is False                     else None
+                return False if isinstance(found, Ptr) or self.constant_kind(arguments[0], depth + 1) is False \
+                     else None
             if name.startswith("__builtin"):
                 return None
             return False

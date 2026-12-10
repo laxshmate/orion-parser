@@ -104,6 +104,8 @@ class TypeChecks:
         self.init_ft = {}           # id(InitializerList / CompoundLiteral) → the full type it initializes
         self.pending_init = []
         self.after_amp = set()      # id of a `*` expression that is the operand of `&`
+        self.no_decay = set()       # id of an expression whose array does not decay (sizeof, typeof operands)
+        self.paren_owned = {}       # id of an expression → parentheses around it that belong to its parent
         offsets = []
         ast = getattr(unit, "ast", None) or {}
         import re
@@ -860,6 +862,11 @@ class TypeChecks:
         if kind is None:
             return False
         if kind == "rvalue":
+            if target.get("type") == "CastExpression":
+                # (Clang's MLV_LValueCast: GCC's lvalue casts are not supported; at the cast)
+                self.type_reject(self.start_of(target),
+                                 "assignment to cast is illegal, lvalue casts are not supported")
+                return True
             self.type_reject(offset, "expression is not assignable")
             return True
         t = self.expr_ft(target)
@@ -925,7 +932,8 @@ class TypeChecks:
         src = self.value_ft(value)
         dst = unqual(dst)
         complex_src, complex_dst = self.is_complex(src), self.is_complex(dst)
-        if (complex_src and (self.is_pointer(dst) or self.is_record(dst))) or                 (complex_dst and (self.is_pointer(src) or self.is_record(src))):
+        if (complex_src and (self.is_pointer(dst) or self.is_record(dst))) or \
+                 (complex_dst and (self.is_pointer(src) or self.is_record(src))):
             names = dict(d=f"'{self.spell(dst)}'", s=f"'{self.spell(src)}'")
             self.type_reject(offset, self._ACTIONS[action][1].format(**names))
             return True
@@ -1242,9 +1250,25 @@ class TypeChecks:
             if t[0] in ("a", "s") or self.void_t(t):
                 self.type_reject(at, f"cannot {word} value of type {self.show(t)}")
                 return
-            if not self.known_kind(t) and t[0] != "f":
+            if self.is_complex(t):
+                self.type_reject(at, f"ISO C does not support '++'/'--' on complex integer type "
+                                     f"{self.show(unqual(t))}", "pedantic")
+            if not self.known_kind(t) and t[0] != "f" and not self.is_complex(t):
                 return
             self.check_modifiable(operand, at, increment=True)
+
+    def check_register_array(self, e, target):
+        """An array declared `register` that decays to a pointer (written as the identifier itself, not in
+        parentheses): Clang's "address of register variable requested", at the identifier."""
+        self.about(e)
+        data = self.nodes[target]
+        if not self.check_on or data.get("kind") != "Var" or data.get("storage") != "register" \
+                 or id(e) in self.no_decay:
+            return
+        t = self.var_ft.get(target)
+        if t is None or t[0] != "a" or self.wrapped(e, self.paren_owned.get(id(e), 0)):
+            return
+        self.type_reject(self.start_of(e), "address of register variable requested")
 
     def member_field(self, e):
         if e["operator"] == "->":
@@ -1420,7 +1444,19 @@ class TypeChecks:
             elif self.is_floating(target) and self.is_pointer(source):
                 self.type_reject(at, f"pointer cannot be cast to type {self.show(unqual(target))}")
             return
-        if self.is_record(target) and self.nodes[target[1]].get("category") == "struct":
+        if self.is_record(target) and self.nodes[target[1]].get("category") == "union" and not (
+                self.is_record(source) and source[1] == target[1]):
+            # GNU cast to a union from the type of one of its members (Clang's CheckCStyleCast), at the `(`
+            members = [self.var_ft.get(var) for _, var in self.fields.get(target[1], ())]
+            if any(m is None for m in members):
+                return
+            if any(unqual_array(m) == unqual_array(source) for m in members):
+                self.type_reject(self.start_of(e), "cast to union type is a GNU extension", "pedantic")
+            else:
+                self.type_reject(self.start_of(e), f"cast to union type from type {self.show(source)} not present "
+                                                   f"in union")
+            return
+        if self.is_record(target) and self.nodes[target[1]].get("category") in ("struct", "union"):
             if self.is_record(source) and source[1] == target[1]:
                 self.type_reject(self.start_of(e), f"C99 forbids casting nonscalar type {self.show(unqual(target))} "
                                                    f"to the same type", "pedantic")
@@ -1506,7 +1542,8 @@ class TypeChecks:
         out = []
         if t[0] == "a":
             element = t[1]
-            if self.is_integer(element) and len(elements) == 1 and elements[0].get("type") == "StringLiteral":
+            if elements and elements[0].get("type") == "StringLiteral" \
+                    and self.string_init_kind(element, elements[0]) in ("none", None):
                 return out                  # (`char s[] = {"abc"}`: C17 6.7.9p14, the braces are optional)
             for item in elements:
                 if item.get("type") == "DesignatedInitializer":
@@ -1538,12 +1575,79 @@ class TypeChecks:
             self.init_ft[id(item)] = target
             return True
         if target[0] == "a":
-            return item.get("type") == "StringLiteral"
+            if item.get("type") != "StringLiteral":
+                return False
+            if self.string_init_kind(target[1], item) in ("none", None):
+                return True
+            if self.is_scalar(target[1]):           # (not a string initializer: the first element, braces elided)
+                out.append((item, target[1]))
+            return False
         if target[0] == "s":
             value = self.value_ft(item)
             return self.is_record(value) and value[1] == target[1]
         out.append((item, target))
         return True
+
+    def wide_types(self):
+        """wchar_t, char16_t, char32_t of the target (Linux: wchar_t is int on x86-64, unsigned int on ARM)."""
+        from .c_decls import DeclChecks
+        wchar = "unsigned int" if DeclChecks.builtin_target() in ("arm", "aarch64") else "int"
+        return {"L": B(wchar), "u": B("unsigned short"), "U": B("unsigned int")}
+
+    def string_init_kind(self, element, string):
+        """Clang's IsStringInit for an array of ``element`` initialized by the string literal ``string``: "none"
+        (a string initializer), "narrow_into_wide", "wide_into_char", "incompatible_wide", "other", or None (not
+        known)."""
+        if element is None:
+            return None
+        element = unqual(element)
+        parts = string.get("parts") or [""]
+        prefixes = [part[:part.index('"')] for part in parts if '"' in part]
+        prefix = next((x for x in prefixes if x not in ("", "u8")), prefixes[0] if prefixes else "")
+        wide = self.wide_types()
+        is_char = element[0] == "b" and element[1] in ("char", "signed char", "unsigned char")
+        wide_compatible = any(self.compatible(w, element) for w in wide.values())
+        if prefix in ("", "u8"):
+            return "none" if is_char else "narrow_into_wide" if wide_compatible else "other"
+        if prefix not in wide:
+            return None
+        if self.compatible(wide[prefix], element):
+            return "none"
+        return "wide_into_char" if is_char else "incompatible_wide" if wide_compatible else "other"
+
+    def check_array_init(self, var, init, offset):
+        """`T a[] = "…"` and other initializers of an array that are not a brace-enclosed list (Clang's
+        InitializationSequence for an array: IsStringInit, FK_ArrayNeedsInitList), at the declared name."""
+        if not self.check_on or init is None or init.get("type") == "InitializerList":
+            return
+        self.about(init)
+        target = self.var_ft.get(var)
+        if target is None or target[0] != "a":
+            return
+        element = unqual(target[1])
+        if init.get("type") == "StringLiteral":
+            kind = self.string_init_kind(element, init)
+            message = {"narrow_into_wide": "initializing wide char array with non-wide string literal",
+                       "wide_into_char": "initializing char array with wide string literal",
+                       "incompatible_wide": "initializing wide char array with incompatible wide string literal"
+                       }.get(kind)
+            if message is not None:
+                self.type_reject(offset, message)
+                return
+            if kind == "none" and isinstance(target[2], int):
+                from .c_constant import _string_length
+                length = _string_length(init["parts"])
+                if length is not None and length - 1 > target[2]:
+                    self.type_reject(self.written_start(init), "initializer-string for char array is too long",
+                                     "ext")
+            if kind != "other":
+                return
+        elif init.get("type") == "CompoundLiteral":
+            return              # (GNU: an array from a compound literal of the same type)
+        is_char = element[0] == "b" and element[1] in ("char", "signed char", "unsigned char")
+        wide_compatible = any(self.compatible(w, element) for w in self.wide_types().values())
+        self.type_reject(offset, "array initializer must be an initializer list" + (
+            " or string literal" if is_char else " or wide string literal" if wide_compatible else ""))
 
     def check_init_list(self, src, elements, fields):
         if not self.check_on:

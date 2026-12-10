@@ -641,8 +641,10 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def p_assignment(self, p):
         """assignment : conditional
-                      | unary '=' assignment
-                      | unary ASSIGN_OP assignment"""
+                      | conditional '=' assignment
+                      | conditional ASSIGN_OP assignment"""
+        # (any conditional expression on the left, as Clang parses it: one that is not an lvalue is a semantic
+        # error — "expression is not assignable", "assignment to cast is illegal" — not a syntax error)
         p[0] = p[1] if len(p) == 2 else {"type": "AssignmentExpression", "operator": p[2], "left": p[1], "right": p[3]}
 
     def p_conditional(self, p):
@@ -685,8 +687,8 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def p_unary(self, p):
         """unary : postfix
-                 | INC unary
-                 | DEC unary
+                 | INC cast
+                 | DEC cast
                  | '+' cast
                  | '-' cast
                  | '*' cast

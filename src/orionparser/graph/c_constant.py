@@ -1332,7 +1332,13 @@ class Evaluator:
         if kind == "BuiltinExpression" and e["name"] == "__builtin_offsetof":
             return self.offsetof(e["arguments"][0], e["arguments"][1])
         if kind == "BuiltinExpression" and e["name"] == "__builtin_types_compatible_p":
-            return None
+            # (GCC / Clang: 1 when the two types without their top-level qualifiers are compatible)
+            from .c_types import unqual_array
+            types = [unqual_array(b.type_name_ft(a)) for a in e["arguments"]]
+            if None in types:
+                return None
+            same = b.compatible(types[0], types[1])
+            return None if same is None else Int(int(same))
         if kind == "CallExpression" and e["callee"]["type"] == "Identifier":
             name = e["callee"]["name"]
             args = e["arguments"]
