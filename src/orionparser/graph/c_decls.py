@@ -624,3 +624,57 @@ class DeclChecks:
             return value
         folded = self.constant(init)
         return folded if isinstance(folded, int) else value
+
+    # -- constant arguments of builtins (Clang's SemaBuiltinConstantArg / ...ArgRange) --------------------------
+    _GENERIC_RANGES = {"__builtin_prefetch": ((1, 0, 1), (2, 0, 3)),
+                       "__builtin_object_size": ((1, 0, 3),), "__builtin_dynamic_object_size": ((1, 0, 3),),
+                       "__builtin_return_address": ((0, 0, 0xFFFF),), "__builtin_frame_address": ((0, 0, 0xFFFF),)}
+
+    def check_builtin_arguments(self, e):
+        """The arguments of a builtin that must be integer constants in a range (prefetch, object size, return /
+        frame address; x86's immediates, rounding modes and gather scales: c_builtin_args.py), at the call."""
+        self.about(e)
+        callee = e.get("callee") or {}
+        if not self.check_on or callee.get("type") != "Identifier":
+            return
+        name = callee["name"]
+        if not name.startswith(("__builtin", "_mm")) or self.lookup(name) is not None \
+                and not self.nodes[self.lookup(name)].get("builtin"):
+            return
+        from . import c_builtin_args as x86
+        checks = [(i, lo, hi, "error") for i, lo, hi in self._GENERIC_RANGES.get(name, ())]
+        if name in x86.RANGES:
+            i, lo, hi = x86.RANGES[name]
+            checks.append((i, lo, hi, "warning"))
+        if name in x86.ROUNDING:
+            checks.append((x86.ROUNDING[name][0], None, None, "rounding"))
+        if name in x86.SCALE:
+            checks.append((x86.SCALE[name], None, None, "scale"))
+        at = self.start_of(e)
+        arguments = e["arguments"]
+        for index, lo, hi, kind in checks:
+            if index >= len(arguments):
+                continue
+            argument = arguments[index]
+            if self.ice_problem(argument) == "error":
+                self.type_reject(at, f"argument to '{name}' must be a constant integer")
+                return
+            value = self.constant(argument)
+            if not isinstance(value, int):
+                continue
+            if kind == "rounding":
+                has_rc = x86.ROUNDING[name][1]
+                if not (value in (4, 8) or (not has_rc and value == 12) or (has_rc and 8 <= value <= 11)):
+                    self.type_reject(at, "invalid rounding argument")
+                    return
+            elif kind == "scale":
+                if value not in (1, 2, 4, 8):
+                    self.type_reject(at, "scale argument must be 1, 2, 4, or 8")
+                    return
+            elif not lo <= value <= hi:
+                if kind == "warning":       # (warn_argument_invalid_range: DefaultError, kept by the lenient tier)
+                    loc = self.loc_at(at, at + 1) if at is not None else None
+                    if loc is not None and getattr(loc, "in_system_header", False):
+                        continue
+                self.type_reject(at, f"argument value {value} is outside the valid range [{lo}, {hi}]")
+                return

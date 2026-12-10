@@ -68,6 +68,15 @@ CASES = [
     ("_Alignas(1) int under;", (1, 1), (1, 1)),
     ("struct S { int a; }; union S *p;", (1, 22), (1, 22)),
     ("void f(int n){ switch (n) { int v[n]; default: ; } }", (1, 39), (1, 39)),
+    # the second round: _Atomic, builtins, incomplete values
+    ("struct S { int a; }; _Atomic struct S s; int f(void){ return s.a; }", (1, 63), (1, 63)),
+    ("_Atomic int x; int *p = &x;", None, (1, 21)),
+    ("void f(void){ __builtin_nonexistent(1); }", (1, 15), (1, 15)),
+    ("int f(void){ return __builtin_expect(1, 1); }", None, None),
+    ("void f(void){ __builtin_prefetch(0, 2, 0); }", (1, 15), (1, 15)),
+    ("struct S; void f(struct S *p){ *p; }", (1, 32), (1, 32)),
+    ("struct S; void f(struct S *p){ p + 1; }", (1, 34), (1, 34)),
+    ("union U { int a; char b; }; union U u = { .a = 1, .b = 2 };", None, None),
     # "expected ';'" at the end of the previous token
     ("int f(void) { int x = 1 2; return x; }", (1, 24), (1, 24)),
     ("int f(void) { return 1 2; }", (1, 23), (1, 23)),
@@ -114,7 +123,8 @@ def test_verdict(tmp_path, source, gnu, strict):
 def test_lenient_tier_accepts_int_conversion(tmp_path):
     """-Wno-error=int-conversion / incompatible-pointer-types (the lenient tier, GNU mode only)."""
     path = tmp_path / "t.c"
-    path.write_text("int *p = 5; int k(int); int (*fp)(long) = k;\n", encoding="utf-8")
+    path.write_text("int *p = 5; int k(int); int (*fp)(long) = k; void f(void){ __builtin_nonexistent(1); }\n",
+                    encoding="utf-8")
     unit = analyze_c_unit(path, root=tmp_path, lenient=True)
     build_c_graph(unit, root=tmp_path)
     with pytest.raises(ValueError, match=r"t\.c:1:6: incompatible integer to pointer"):

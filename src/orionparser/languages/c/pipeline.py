@@ -837,6 +837,11 @@ class CGrammar(DeclarationRules, LexicalRules):
         if self.source.startswith("(", _skip_layout(self.source, end)):
             if getattr(self, "gnu_extensions", False) and getattr(self, "lenient", False):
                 return              # (-Wno-error=implicit-function-declaration: an implicit declaration)
+            if token.value.startswith(_IMPLICIT_PREFIXES) and getattr(token, "in_system", False):
+                return              # (a DefaultError warning: Clang shows none in a system header)
+            if token.value.startswith("__builtin_"):
+                # (Clang's warn_builtin_unknown, in -Wimplicit-function-declaration: DefaultError)
+                raise self.error(token.lexpos, f"use of unknown builtin '{token.value}'")
             raise self.error(token.lexpos, f"call to undeclared function '{token.value}'; ISO C99 and later do not "
                                            f"support implicit function declarations")
         raise self.error(token.lexpos, f"use of undeclared identifier '{token.value}'")
@@ -1376,8 +1381,9 @@ _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v
 
 # Names Clang knows without a declaration (C17, x86_64): the predefined identifiers, and the builtins it declares
 # implicitly when they are called (Builtins.def families; library builtins such as `printf` or `abs` need their
-# declaration: "call to undeclared library function").  An unknown `__builtin_x` is accepted (Clang: "use of
-# unknown builtin"), the one leniency.
+# declaration: "call to undeclared library function").  Since 2026-12-11 the names are Clang 18's own list
+# (clang_builtins.py, spec §12.17.1): a call of an unknown `__builtin_x` is Clang's "use of unknown builtin"
+# (DefaultError: the lenient tier accepts it), another unknown `__sync_x` … an implicit function declaration.
 _IMPLICIT_NAMES = frozenset({"__func__", "__FUNCTION__", "__PRETTY_FUNCTION__", "__rdtsc", "__arithmetic_fence"})
 _IMPLICIT_PREFIXES = ("__builtin_", "__sync_", "__atomic_", "__c11_atomic_", "__scoped_atomic_", "__hip_atomic_",
                       "__opencl_atomic_")
@@ -1395,8 +1401,28 @@ def _skip_layout(source, at):
     return _LAYOUT.match(source, at).end()
 
 
+# keywords of Clang's parser (not in Builtins.def) and builtin types
+_BUILTIN_KEYWORDS = frozenset({"__builtin_va_list", "__builtin_ms_va_list", "__builtin_va_arg", "__builtin_offsetof",
+                               "__builtin_types_compatible_p", "__builtin_choose_expr", "__builtin_convertvector",
+                               "__builtin_bit_cast", "__builtin_astype", "__builtin_LINE", "__builtin_FILE",
+                               "__builtin_FUNCTION", "__builtin_COLUMN", "__builtin_FILE_NAME",
+                               "__builtin_FUNCSIG", "__builtin_source_location"})
+
+
+def _known_builtins():
+    import os
+    from . import clang_builtins as known
+    target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
+    extra = known.AARCH64 if target.startswith(("aarch64", "arm64")) else known.ARM if target.startswith(
+        ("arm", "thumb")) else known.X86
+    return known.GENERIC | extra | _BUILTIN_KEYWORDS
+
+
+_KNOWN_BUILTINS = _known_builtins()
+
+
 def _implicitly_declared(name):
-    return name in _IMPLICIT_NAMES or name.startswith(_IMPLICIT_PREFIXES)
+    return name in _IMPLICIT_NAMES or (name.startswith(_IMPLICIT_PREFIXES) and name in _KNOWN_BUILTINS)
 
 
 def _literal_text(literal):

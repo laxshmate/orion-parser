@@ -1773,6 +1773,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         right = self.expr(e["right"], access, partial)
         self.ast(node, left, "lhs", 0)
         self.ast(node, right, "rhs", 1)
+        self.about(e)
+        if not self.check_value_complete(e["left"]):
+            self.check_value_complete(e["right"])
         self.flow_value(node, right)
         if right in self.lv:
             self.lv[node] = self.lv[right]
@@ -1964,6 +1967,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
             self.ast(node, child, "arg", index + 1)
             arguments.append(child)
         self.check_call_types(e)
+        self.check_builtin_arguments(e)
         ct = self.returned(self.ctype.get(callee_node))
         if ct is not None:
             self.ctype[node] = ct
@@ -2585,6 +2589,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                 return []
             root = self.stmt_expr(s["expression"])
             fn.stmt_map[id(s)] = root
+            self.about(s["expression"])
+            self.check_value_complete(s["expression"])
             return [(root, "item")]
         if kind == "IfStatement":
             node = self.add(M.SEL, s, self.num(), type="if")

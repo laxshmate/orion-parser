@@ -13,7 +13,7 @@ drops qualifiers, parameter types and array lengths):
     ("f", returned, params, variadic, knr) a function: ``params`` None without a prototype; ``knr`` the parameter
                                           types of an old-style definition (C17 6.7.6.3p15), else None
 
-``None`` is a type not known well enough (``typeof`` of something unknown, ``_Atomic``, a GNU attribute that changes
+``None`` is a type not known well enough (``typeof`` of something unknown, a GNU attribute that changes
 the type: ``vector_size``, ``mode``, ``transparent_union`` …), and every check is silent on it.
 
 Every diagnostic has Clang's level (DiagnosticSemaKinds.td): an ``err_`` is always an error; a DefaultError warning
@@ -27,7 +27,7 @@ from bisect import bisect_left
 
 from .c_checks import _canonical_words
 
-_QUALS = ("const", "volatile", "restrict")
+_QUALS = ("const", "volatile", "restrict", "_Atomic")      # (`_Atomic`: Clang's AtomicType, kept as a qualifier)
 _INT_RANK = {"_Bool": 0, "char": 1, "signed char": 1, "unsigned char": 1, "short": 2, "unsigned short": 2,
              "int": 3, "unsigned int": 3, "long": 4, "unsigned long": 4, "long long": 5, "unsigned long long": 5,
              "__int128": 6, "unsigned __int128": 6}
@@ -159,12 +159,13 @@ class TypeChecks:
     def info_ft(self, info, specifiers=None):
         """The full type of the specifiers of a declaration (``info``: CGraphBuilder.specs)."""
         quals = set(info.get("quals") or ())
-        if "_Atomic" in quals:
-            return None
+        if specifiers is None:
+            specifiers = info.get("specifiers")
         if specifiers is not None:
             for spec in specifiers:
                 if isinstance(spec, dict) and spec.get("type") in ("GNUTypeof", "AtomicType"):
-                    return with_quals(self.typeof_ft(spec), quals) if spec["type"] == "GNUTypeof" else None
+                    return with_quals(self.typeof_ft(spec) if spec["type"] == "GNUTypeof" else
+                                      self.atomic_ft(spec), quals)
         base = info.get("base")
         if base is None or base[1]:
             return None
@@ -173,6 +174,13 @@ class TypeChecks:
         if isinstance(base[0], str):
             return self.builtin_ft(base[0], quals)
         return None
+
+    def atomic_ft(self, spec):
+        """`_Atomic(T)`: T with the `_Atomic` qualifier (not an array, a function or a qualified type)."""
+        t = self.type_name_ft(spec["target"])
+        if t is None or t[0] in ("a", "f") or quals_of(t):
+            return None
+        return with_quals(t, {"_Atomic"})
 
     def typeof_ft(self, spec):
         operand = spec.get("operand")
@@ -188,8 +196,6 @@ class TypeChecks:
         quals, words, base = set(), [], None
         for spec in specifiers:
             if isinstance(spec, str):
-                if spec == "_Atomic":
-                    return None
                 if spec in _QUALS:
                     quals.add(spec)
                 elif spec not in ("typedef", "extern", "static", "auto", "register", "_Thread_local", "inline",
@@ -215,6 +221,10 @@ class TypeChecks:
                 base = self.tag_ft(found)
             elif kind == "GNUTypeof":
                 base = self.typeof_ft(spec)
+                if base is None:
+                    return None
+            elif kind == "AtomicType":
+                base = self.atomic_ft(spec)
                 if base is None:
                     return None
             elif kind == "AlignmentSpecifier":
@@ -245,8 +255,6 @@ class TypeChecks:
             kind = d["type"]
             if kind == "PointerDeclarator":
                 quals = d.get("qualifiers") or ()
-                if "_Atomic" in quals:
-                    return None
                 t = ("p", t, frozenset(q for q in quals if q in _QUALS))
             elif kind == "ArrayDeclarator":
                 size = d.get("size")
@@ -507,6 +515,10 @@ class TypeChecks:
     def type_spelling(self, t, inner=""):
         if t is None:
             return "?"
+        if t[0] in ("b", "s", "e", "p") and "_Atomic" in t[2]:
+            inner_t = (t[0], t[1], t[2] - {"_Atomic"})
+            text = "_Atomic(" + self.type_spelling(inner_t) + ")"
+            return text + (" " + inner if inner else "")
         quals = " ".join(q for q in _QUALS if q in quals_of(t)) if t[0] in ("b", "s", "e", "p") else ""
         kind = t[0]
         if kind in ("b", "s", "e"):
@@ -866,6 +878,8 @@ class TypeChecks:
         ``offset``.  True if an error was reported."""
         if not self.check_on or dst is None or value is None or offset is None:
             return False
+        if self.check_value_complete(value):
+            return True
         src = self.value_ft(value)
         dst = unqual(dst)
         if src is None or not self.known_kind(src) or not self.known_kind(dst) or self.void_t(src) \
@@ -993,10 +1007,14 @@ class TypeChecks:
         if not self.check_on:
             return
         op = e["operator"]
+        if self.check_value_complete(e["left"]) or self.check_value_complete(e["right"]):
+            return
         left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
         if not (self.known_kind(left) and self.known_kind(right)):
             return
         at = self.op_after(e["left"], op)
+        if self.incomplete_arithmetic(op, left, right, at):
+            return
         self.operand_types(op, left, right, at, e["left"], e["right"])
 
     def operand_types(self, op, left, right, at, left_e, right_e, compound=False):
@@ -1033,6 +1051,30 @@ class TypeChecks:
             self.type_reject(at, invalid)
             return True
         return False
+
+    def incomplete_arithmetic(self, op, left, right, at):
+        """`p + n`, `p - q`, `p++` with `p` a pointer to an incomplete struct / union (an error, not GNU's void)."""
+        if op not in ("+", "-"):
+            return False
+        for side in (left, right):
+            if self.is_pointer(side) and side[1] is not None and side[1][0] == "s" and self.incomplete(side[1]):
+                other = right if side is left else left
+                if self.is_integer(other) or self.is_pointer(other):
+                    self.type_reject(at, f"arithmetic on a pointer to an incomplete type {self.show(unqual(side[1]))}")
+                    return True
+        return False
+
+    def check_value_complete(self, e):
+        """An lvalue of incomplete struct / union type used for its value (Clang's DefaultLvalueConversion:
+        "incomplete type … where a complete type is required", at the expression).  True if reported."""
+        if not self.check_on or not isinstance(e, dict):
+            return False
+        t = self.expr_ft(e)
+        if t is None or t[0] != "s" or not self.incomplete(t) or self.lvalue_kind(e) in (None, "rvalue", "literal"):
+            return False
+        self.type_reject(self.expression_place(e), f"incomplete type {self.show(unqual(t))} where a complete type is "
+                                                   f"required")
+        return True
 
     def comparison_types(self, op, left, right, at, left_e, right_e, invalid):
         if self.is_arithmetic(left) and self.is_arithmetic(right):
@@ -1101,6 +1143,12 @@ class TypeChecks:
         op = e["operator"]
         operand = e["operand"]
         at = self.unary_op_at(e, op)
+        if op in ("+", "-", "~", "!") and self.check_value_complete(operand):
+            return
+        if op in ("++", "--"):
+            pointer = self.value_ft(operand)
+            if self.is_pointer(pointer) and self.incomplete_arithmetic("+", pointer, B("int"), at):
+                return
         if op in ("+", "-", "~", "!"):
             t = self.value_ft(operand)
             if not self.known_kind(t) or self.void_t(t):
@@ -1177,6 +1225,9 @@ class TypeChecks:
             self.type_reject(at, "array subscript is not an integer")
             return
         pointee = pointer[1]
+        if pointee is not None and pointee[0] == "s" and self.incomplete(pointee):
+            self.type_reject(at, f"subscript of pointer to incomplete type {self.show(unqual(pointee))}")
+            return
         if pointee is not None and pointee[0] == "f":
             self.type_reject(self.written_start(e["base"] if pointer is base else e["index"]),
                              f"subscript of pointer to function type {self.show(pointee)}")
@@ -1218,6 +1269,12 @@ class TypeChecks:
                 return
         if not self.is_record(record):
             self.type_reject(at, f"member reference base type {self.show(record)} is not a structure or union")
+            return
+        if "_Atomic" in record[2]:
+            # (Clang's warn_atomic_member_access: DefaultError, not demoted by the lenient tier's flags)
+            loc = self.loc_at(at, at + 1) if at is not None else None
+            if loc is None or not getattr(loc, "in_system_header", False):
+                self.type_reject(at, "accessing a member of an atomic structure or union is undefined behavior")
             return
         if not self.nodes[record[1]].get("is_complete"):
             self.type_reject(at, f"incomplete definition of type {self.show(unqual(record))}")
@@ -1267,6 +1324,12 @@ class TypeChecks:
             return
         for param, argument in zip(params, arguments):
             self.check_conversion(param, argument, self.argument_start(argument, open_at), "pass")
+        for argument in arguments[len(params):]:
+            t = self.expr_ft(argument)
+            if t is not None and t[0] == "s" and self.incomplete(t):
+                self.type_reject(self.argument_start(argument, open_at), f"argument type {self.show(unqual(t))} is "
+                                                                         f"incomplete")
+                return
 
     def argument_start(self, e, open_at):
         """Where an argument starts as written, its own parentheses included (not those of the call)."""
@@ -1288,6 +1351,8 @@ class TypeChecks:
     def check_cast_types(self, e):
         self.about(e)
         if not self.check_on:
+            return
+        if self.check_value_complete(e["operand"]):
             return
         target = self.type_name_ft(e["target"])
         if target is None or self.void_t(target):
@@ -1333,6 +1398,9 @@ class TypeChecks:
         if not self.check_on:
             return
         at = self.op_after(e["test"], "?")
+        for part in (e["test"], e.get("consequent"), e["alternate"]):
+            if part is not None and self.check_value_complete(part):
+                return
         test = self.value_ft(e["test"])
         if self.known_kind(test) and not self.void_t(test) and not self.is_scalar(test):
             self.type_reject(at, f"used type {self.show(test)} where arithmetic or pointer type is required")

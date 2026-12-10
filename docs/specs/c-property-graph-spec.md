@@ -1670,7 +1670,7 @@ clang 18 の Sema が型の情報で拒否するものを、Orion の型の情�
 
 **型**(`graph/c_types.py`): ビルダーの `ctype` は修飾子・引数の型・配列の長さを持たないので、検査用に完全な型を別に持つ
 (`("b", 名前, 修飾子)` / `("s", Type ノード, 修飾子)` / `("e", …)` / `("p", 指す型, 修飾子)` / `("a", 要素, 長さ)` /
-`("f", 戻り値, 引数 or None, 可変長, K&R 定義の引数)`)。分からない型(未知の `typeof`、`_Atomic`、型を変える GNU 属性
+`("f", 戻り値, 引数 or None, 可変長, K&R 定義の引数)`)。分からない型(未知の `typeof`、型を変える GNU 属性
 `vector_size` `mode` `transparent_union` などが書かれた宣言、`_Float128` など)は None で、None の関わる検査は何も報告しない。
 列挙型は clang と同じく負の値が無ければ `unsigned int`、あれば `int` と互換。式の型は宣言の型から C17 6.3 の変換
 (配列・関数の型の変換、整数拡張、通常の算術型変換)で求める。合成型(C17 6.2.7p3)は再宣言で引き継ぐ(配列の長さ、
@@ -1716,11 +1716,11 @@ clang 18 の Sema が型の情報で拒否するものを、Orion の型の情�
 | `err_redefinition`(タグ)、`err_use_with_wrong_tag` | 実装(`check_tag`) |
 | `switch` から可変長の型の宣言の後の `case` へ、可変長の型の `typedef` を越える `goto` | 実装(c_builder の jumps に `case` と VM の typedef を加えた) |
 | GNU モードの `case k:`(`const int k`)の重複 | 実装(`folded_case_value`: 畳み込んだ値で重複を見る。ノードの `value` は変えない) |
-| `warn_atomic_member_access`(DefaultError) | 未実装: `_Atomic` の型は None(Orion は `_Atomic` を型として持たない) |
-| `ext_initializer_union_overrides`(DefaultError) | 未実装: 共用体の初期化子の上書き(指示子の意味の木は §12.8 の initializer で扱うが、この診断は未対応) |
-| `warn_builtin_unknown`(DefaultError) | 従わない(既知の寛容: 未知の `__builtin_x` を受理する、pipeline.py) |
-| `warn_argument_invalid_range`、`ext_param_not_declared` | 未実装(組込み関数の引数の範囲、K&R の宣言されない引数の位置) |
-| 不完全な構造体を値として使う式文(`*p;`、`incomplete type … where a complete type is required`) | 未実装(式文で捨てられる左辺値の変換を追っていない) |
+| `warn_atomic_member_access`(DefaultError、`-Watomic-access`) | 実装(`check_member_types`、演算子の位置)。実測: GNU・厳密・寛容のどれでもエラー(寛容な段のフラグは下げない)。`_Atomic` は完全な型の修飾子として持つ(`_Atomic(T)` も。clang の AtomicType: 修飾の違う型とは互換でない) |
+| `ext_initializer_union_overrides`(DefaultError) | **警告だけ、すること無し**。C では clang は `warn_initializer_overrides`(Warning、`-Winitializer-overrides`)を使い、`ext_` 版は C++ のもの。実測: `union U u = { .a = 1, .b = 2 };`・`{ .a = 1, .a = 2 }`・入れ子の `.s.x` の後の `.a` は GNU・`-pedantic-errors`・寛容のどれでも「warning: initializer overrides prior initialization of this subobject」で受理(`tc_more_n04` `n05` `n06` `n24` `n25`) |
+| `warn_builtin_unknown`(DefaultError、`-Wimplicit-function-declaration`)と `__builtin_*` 一般 | 実装(`pipeline.undeclared`、名前の一覧は clang 18.1.8 の Builtins.def / BuiltinsX86(_64).def から生成した `languages/c/clang_builtins.py`、`ORION_CLANG_TARGET` が ARM / AArch64 ならその一覧)。実測: 知らない `__builtin_x(…)` の呼び出しは GNU・厳密でエラー「use of unknown builtin」(名前の位置)、寛容な段は警告(受理)、呼び出しでなければ「use of undeclared identifier」。知らない `__sync_x` / `__atomic_x` … は暗黙の関数宣言(同じ扱い)。システムヘッダの中は報告しない(警告扱い) |
+| `warn_argument_invalid_range` / `err_argument_invalid_range`、`err_constant_integer_arg_type`、`err_x86_builtin_invalid_rounding` / `_scale` | 実装(`c_decls.check_builtin_arguments`、呼び出しの先頭)。`__builtin_prefetch`(第 2 [0,1]、第 3 [0,3])・`__builtin_object_size` / `__builtin_dynamic_object_size`(第 2 [0,3])・`__builtin_return_address` / `__builtin_frame_address`([0,65535])は err、x86 の即値(309 個)は warn(DefaultError、寛容な段でもエラー、システムヘッダでは出ない)、丸めモード(238 個)と gather / scatter の scale(72 個)は err。表は SemaChecking.cpp から生成した `graph/c_builtin_args.py`。AMX のタイル引数(`CheckX86BuiltinTileArguments`)・ARM / AArch64 / SVE の即値・`__builtin_alloca_with_align` と `__builtin_assume_aligned` の整列の検査は未実装 |
+| 不完全な構造体の値(`*p;`、`(void)*p`、`?:` の腕、引数・代入・初期化・演算子のオペランド) | 実装(`c_types.check_value_complete`: clang の DefaultLvalueConversion「incomplete type … where a complete type is required」、式の位置)。実測: 3 モードともエラー、`&*p` は受理。不完全な型へのポインタの演算(`p + 1`、`p - q`、`p++`: 「arithmetic on a pointer to an incomplete type」、演算子)、添字(「subscript of pointer to incomplete type」、`[`)、可変長引数の不完全な型(「argument type … is incomplete」)も |
 | `-Wstrict-prototypes` | 従わない(§12.1.3)。`int f();` を含むケースの厳密モードは `check_c_pedantic.py` の KNOWN |
 
 **「expected ';'」の位置**(`languages/c/pipeline.py` の `expected_after_previous` / `after_previous_error`、
@@ -1739,6 +1739,15 @@ clang 18 の Sema が型の情報で拒否するものを、Orion の型の情�
 は各ケースの Orion の判定を書き、clang があれば clang の判定とも比べる。壊し方(`check_c_mutations.py`):
 `int-conversion-accepted`、`pointer-qualifiers-ignored`、`redeclarations-unchecked`、`declaration-constraints-off`、
 `semicolon-at-next-token`(pedantic が検出)。
+
+**厳密モードの ext 診断の確認**(2026-12-11): 上の表の ExtWarn / Extension の各々に clang が `-pedantic-errors` でエラーにする
+ケースがあり(`-Wincompatible-pointer-types` `tc_conv_a48` `a69` `tc_ops_c13` `c73`、`-Wpointer-sign` `a50` `a65` `c18`、
+`-Wincompatible-pointer-types-discards-qualifiers` `c02` `a49` `e18`、`-Wpedantic`(関数ポインタと void ポインタ) `a51` `c48`、
+0 との大小比較 `c45`、`-Wcompare-distinct-pointer-types` `a27` `c44`、`-Wpointer-integer-compare` `a28`、関数ポインタの大小比較
+`tc_more_n37`、`-Wpointer-type-mismatch` `a30`、`-Wconditional-type-mismatch` `a31`、`-Wvoid-ptr-dereference` `a21` `c76`、
+`-Wknr-promoted-parameter` `d01`、`-Wgnu-pointer-arith` `c65`、同じ型へのキャスト `e12`、
+`-Wgnu-variable-sized-type-not-at-end` `dc_decl_j24`)、Orion も同じ位置で拒否する(`check_c_pedantic.py`)。
+`ext_param_not_declared` は K&R の担当(別の作業)。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
