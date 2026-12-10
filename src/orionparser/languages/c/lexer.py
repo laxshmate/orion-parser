@@ -9,12 +9,342 @@ _NEWLINE = re.compile(r"\r\n|[\r\n]")
 
 _UCN = re.compile(r"\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}")
 _ESCAPE = re.compile(r"""\\(?:['"?\\abfnrtv]|[0-7]{1,3}|x[0-9a-fA-F]+|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})""")
-_INTEGER = re.compile(r"(?:0[xX][a-fA-F0-9]+|0[0-7]*|[1-9][0-9]*)(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)?")
-_BINARY = re.compile(r"0[bB][01]+(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)?")
-_FLOAT = re.compile(
-    r"(?:0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP][+-]?[0-9]+"
-    r"|(?:(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[0-9]+[eE][+-]?[0-9]+))[fFlL]?"
-)
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def _skip(text, i, chars):
+    while i < len(text) and text[i] in chars:
+        i += 1
+    return i
+
+
+def numeric_literal(text):
+    """Clang 18's NumericLiteralParser on one pp-number (x86_64 target, C17): ``(error, info)``.
+
+    ``error`` is ``(offset in the spelling, message)`` of the first error Clang reports for the literal, or None.
+    ``info`` has ``float`` / ``imaginary`` / ``binary`` / ``bitint`` / ``size_t`` / ``radix`` / ``digits`` (the
+    digits of an integer literal) / ``unsigned`` / ``longs``.  ``q`` / ``Q`` (``__float128``) and ``f16`` / ``F16``
+    (``_Float16``) are float suffixes on x86_64; ``i`` / ``j`` (GNU imaginary) and ``wb`` (C23 ``_BitInt``) are
+    extensions; ``z`` (C++23 ``size_t``) is an error in C (Sema, at the literal)."""
+    end = len(text)
+    info = {"float": False, "imaginary": False, "binary": False, "bitint": False, "size_t": False,
+            "radix": 10, "unsigned": False, "longs": 0, "saw_period": False, "saw_exponent": False}
+    s = 0
+    digits_begin = 0
+
+    def at(i):
+        return text[i] if i < end else ""
+
+    def common(s, radix):
+        # ParseDecimalOrOctalCommon
+        c = at(s)
+        if c and c in _HEX and c not in "eE":
+            return s, radix, (s, f"invalid digit '{c}' in {'octal' if radix == 8 else 'decimal'} constant")
+        if c == ".":
+            s += 1
+            radix = 10
+            info["saw_period"] = True
+            s = _skip(text, s, "0123456789")
+        if at(s) in ("e", "E") and at(s):
+            exponent = s
+            s += 1
+            radix = 10
+            info["saw_exponent"] = True
+            if at(s) in ("+", "-") and at(s):
+                s += 1
+            first = _skip(text, s, "0123456789")
+            if first == s:
+                return s, radix, (exponent, "exponent has no digits")
+            s = first
+        return s, radix, None
+
+    radix = 10
+    if text[0] == "0":
+        c1 = at(1)
+        if c1 in ("x", "X") and c1 and (at(2) in _HEX and at(2) or at(2) == "."):
+            s = 2
+            radix = 16
+            digits_begin = s
+            s = _skip(text, s, _HEX)
+            has_digits = s > digits_begin
+            if at(s) == ".":
+                s += 1
+                info["saw_period"] = True
+                start = s
+                s = _skip(text, s, _HEX)
+                has_digits = has_digits or s > start
+            if not has_digits:
+                return (s, "hexadecimal floating constant requires a significand"), info
+            if at(s) in ("p", "P") and at(s):
+                exponent = s
+                s += 1
+                info["saw_exponent"] = True
+                if at(s) in ("+", "-") and at(s):
+                    s += 1
+                first = _skip(text, s, "0123456789")
+                if first == s:
+                    return (exponent, "exponent has no digits"), info
+                s = first
+            elif info["saw_period"]:
+                return (s, "hexadecimal floating constant requires an exponent"), info
+        elif c1 in ("b", "B") and c1 and at(2) in ("0", "1") and at(2):
+            s = 2
+            radix = 2
+            info["binary"] = True
+            digits_begin = s
+            s = _skip(text, s, "01")
+            if s < end and text[s] in _HEX:
+                return (s, f"invalid digit '{text[s]}' in binary constant"), info
+        else:
+            radix = 8
+            s = 1
+            start = s
+            s = _skip(text, s, "01234567")
+            if s != start:
+                digits_begin = start
+            if s < end:
+                if at(s).isdigit():
+                    after = _skip(text, s, "0123456789")
+                    if at(after) in (".", "e", "E") and at(after):
+                        s = after
+                        radix = 10
+                s, radix, error = common(s, radix)
+                if error:
+                    return error, info
+    else:
+        s = _skip(text, 0, "0123456789")
+        if s < end:
+            s, radix, error = common(s, radix)
+            if error:
+                return error, info
+    info["radix"] = radix
+    is_float = info["saw_period"] or info["saw_exponent"]
+    info["float"] = is_float
+    info["digits"] = text[digits_begin:s] if not is_float else None
+    suffix_begin = s
+    has_size = False
+    while s < end:
+        c = text[s]
+        if c in "fF":
+            if not is_float or has_size:
+                break
+            has_size = True
+            if s + 2 < end and text[s + 1] == "1" and text[s + 2] == "6":
+                s += 3
+                continue
+            s += 1
+            continue
+        if c in "qQ":
+            if not is_float or has_size:
+                break
+            has_size = True
+            s += 1
+            continue
+        if c in "uU":
+            if is_float or info["unsigned"]:
+                break
+            info["unsigned"] = True
+            s += 1
+            continue
+        if c in "lL":
+            if has_size:
+                break
+            has_size = True
+            if s + 1 < end and text[s + 1] == c:
+                if is_float:
+                    break
+                info["longs"] = 2
+                s += 2
+                continue
+            info["longs"] = 1
+            s += 1
+            continue
+        if c in "zZ":
+            if is_float or has_size:
+                break
+            has_size = True
+            info["size_t"] = True
+            s += 1
+            continue
+        if c in "iIjJ":
+            if info["imaginary"]:
+                break
+            info["imaginary"] = True
+            s += 1
+            continue
+        if c in "wW":
+            if is_float or has_size:
+                break
+            if s + 1 < end and text[s:s + 2] in ("wb", "WB"):
+                info["bitint"] = True
+                has_size = True
+                s += 2
+                continue
+        break
+    if s != end:
+        return (suffix_begin, f"invalid suffix '{text[suffix_begin:]}' on "
+                              f"{'floating' if is_float else 'integer'} constant"), info
+    if info["size_t"]:
+        return (0, "'size_t' suffix for literals is a C++23 feature"), info
+    if not is_float and not info["bitint"]:
+        value = int(info["digits"] or "0", radix)
+        if value >= 1 << 64:
+            return (0, "integer literal is too large to be represented in any integer type"), info
+    return None, info
+
+
+_WIDTH = {"": 8, "u8": 8, "u": 16, "U": 32, "L": 32}
+_LARGEST = {"": 0x7F, "u8": 0x7F, "u": 0xFFFF, "U": 0x10FFFF, "L": 0xFFFFFFFF}
+_SIMPLE_ESCAPES = {"\\": 92, "'": 39, '"': 34, "?": 63, "a": 7, "b": 8, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11}
+
+
+def _ucn_problem(value, offset):
+    """Clang's ProcessUCNEscape checks of a UCN value in a C17 literal (``(offset, message)`` or None)."""
+    if 0xD800 <= value <= 0xDFFF or value > 0x10FFFF:
+        return offset, "invalid universal character"
+    if value < 0xA0 and value not in (0x24, 0x40, 0x60):
+        if 0x20 <= value < 0x7F:
+            return offset, f"character '{chr(value)}' cannot be specified by a universal character name"
+        return offset, "universal character name refers to a control character"
+    return None
+
+
+def literal_problems(spelling):
+    """Clang 18's Char/StringLiteralParser on one character or string literal token (C17, x86_64):
+    ``[(offset, message, pedantic), ...]`` in the order Clang emits them.  ``pedantic`` marks extensions that
+    Clang accepts and reports only under -pedantic(-errors) (``\\e``, ``\\(``, unknown escapes, delimited and
+    named escapes); the others are errors in every mode.  Offsets are within the spelling."""
+    quote = spelling.index("'") if spelling.find("'") >= 0 and (spelling.find('"') < 0 or spelling.find("'") < spelling.find('"')) else spelling.index('"')
+    prefix, char = spelling[:quote], spelling[quote] == "'"
+    width, largest = _WIDTH.get(prefix, 8), _LARGEST.get(prefix, 0x7F)
+    problems = []
+    count = 0
+    i, end = quote + 1, len(spelling) - 1
+
+    def error(offset, message, pedantic=False):
+        problems.append((offset, message, pedantic))
+
+    while i < end:
+        c = spelling[i]
+        if c != "\\":
+            if char and ord(c) > largest:
+                error(0, "character too large for enclosing character literal type")
+            count += 1
+            i += 1
+            continue
+        start = i
+        e = spelling[i + 1] if i + 1 < end else ""
+        i += 2
+        count += 1
+        if e in _SIMPLE_ESCAPES:
+            continue
+        if e in "01234567" and e:
+            j = _skip(spelling, i - 1, "01234567")
+            j = min(j, i + 2)
+            value = int(spelling[i - 1:j], 8)
+            i = j
+            if width != 32 and value >> width:
+                error(start, "octal escape sequence out of range")
+            continue
+        if e in ("x", "o"):
+            digits = _HEX if e == "x" else "01234567"
+            if i < end and spelling[i] == "{":
+                close = spelling.find("}", i)
+                if close < 0 or close > end:
+                    error(start, "expected '}'")
+                    i = end
+                    continue
+                body = spelling[i + 1:close]
+                if not body:
+                    error(start, "delimited escape sequence cannot be empty")
+                    i = close + 1
+                    continue
+                if any(d not in digits for d in body):
+                    error(start, f"invalid digit in escape sequence")
+                    i = close + 1
+                    continue
+                error(start, "delimited escape sequences are a Clang extension", True)
+                value = int(body, 16 if e == "x" else 8)
+                i = close + 1
+            elif e == "o":
+                error(start, "expected '{' after '\\o' escape sequence")
+                continue
+            else:
+                j = _skip(spelling, i, _HEX)
+                j = min(j, end)
+                if j == i:
+                    error(start, "\\x used with no following hex digits")
+                    continue
+                value = int(spelling[i:j], 16)
+                i = j
+            if value >= 1 << 32 or (width != 32 and value >> width):
+                error(start, f"{'hex' if e == 'x' else 'octal'} escape sequence out of range")
+            continue
+        if e in ("u", "U", "N"):
+            if e == "N" or (i < end and spelling[i] == "{"):
+                if i >= end or spelling[i] != "{":
+                    error(start, "expected '{' after '\\N' escape sequence")
+                    continue
+                close = spelling.find("}", i)
+                if close < 0 or close > end:
+                    error(start, "expected '}'")
+                    i = end
+                    continue
+                body = spelling[i + 1:close]
+                if not body:
+                    error(start, "delimited escape sequence cannot be empty")
+                    i = close + 1
+                    continue
+                if e == "N":
+                    import unicodedata
+                    try:
+                        # Clang matches names exactly (case and spaces); Python's lookup ignores case
+                        value = ord(unicodedata.lookup(body)) if body == body.upper() else None
+                    except KeyError:
+                        value = None
+                    if value is None:
+                        error(i + 1, f"'{body}' is not a valid Unicode character name")
+                        i = close + 1
+                        continue
+                else:
+                    if any(d not in _HEX for d in body):
+                        error(start, "invalid digit in escape sequence")
+                        i = close + 1
+                        continue
+                    error(start, "delimited escape sequences are a Clang extension", True)
+                    value = int(body, 16)
+                i = close + 1
+            else:
+                n = 4 if e == "u" else 8
+                j = _skip(spelling, i, _HEX)
+                if min(j, end) - i < n:
+                    error(start, "incomplete universal character name")
+                    i = min(j, end)
+                    continue
+                value = int(spelling[i:i + n], 16)
+                i += n
+            found = _ucn_problem(value, start)
+            if found is not None:
+                error(*found)
+                continue
+            if e == "N":                # (Clang reports the extension once the name is found and valid)
+                error(start, "named escape sequences are a Clang extension", True)
+            if char and value > largest:
+                error(0, "character too large for enclosing character literal type")
+            continue
+        if e in ("e", "E", "(", "{", "[", "%"):
+            error(start, f"use of non-standard escape character '\\{e}'", True)
+            continue
+        error(start, "unknown escape sequence", True)
+    if char:
+        if count == 0:
+            error(0, "empty character constant")
+        elif count > 1 and prefix:
+            kind = "wide" if prefix == "L" else "Unicode"
+            error(0, f"{kind} character literals may not contain multiple characters")
+    return problems
+
+
 class LexicalRules:
     keywords = {
         **dict.fromkeys("void char short int long float double signed unsigned _Bool _Complex _Imaginary".split(), "TYPE"),
@@ -68,15 +398,18 @@ class LexicalRules:
         return chr(value)
 
     def check_literal(self, token):
-        spelling = token.value
-        pos = spelling.find("\\")
-        while pos >= 0:
-            escape = _ESCAPE.match(spelling, pos)
-            if escape is None:
-                raise self.error(token.lexpos + pos, "invalid literal escape")
-            if spelling[pos + 1] in "uU":
-                self.universal_character(escape[0], token.lexpos + pos)
-            pos = spelling.find("\\", escape.end())
+        """Clang 18's literal checks (``literal_problems``): the first error is raised; an extension before it
+        (``\\e`` …) is reported when the parser takes the token, in the strict parse, as for numbers."""
+        gnu = self.in_system_header or getattr(self, "gnu_extensions", False)
+        for offset, message, pedantic in literal_problems(token.value):
+            if pedantic:
+                if not gnu and getattr(token, "pedantic", None) is None:
+                    token.pedantic = (token.lexpos + offset, message)
+                continue
+            if getattr(token, "pedantic", None) is not None:
+                token.lex_error = (token.lexpos + offset, message)
+                return token
+            raise self.error(token.lexpos + offset, message)
         return token
 
     def t_STRING(self, token):
@@ -123,23 +456,26 @@ class LexicalRules:
 
     def t_NUMBER(self, token):
         r"(?:[0-9]|\.[0-9])(?:[eEpP][+-]|[a-zA-Z0-9_.]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|[^\x00-\x7f])*"
-        if not (_INTEGER.fullmatch(token.value) or _FLOAT.fullmatch(token.value)):
-            # GNU imaginary constants `2i` and binary constants `0b101` (Clang 18 accepts both in C17 and reports
-            # them only under -pedantic): accepted in GNU mode and system headers; the strict parse reports them
-            # when the parser takes the token (``__extension__`` silences it, as in Clang -pedantic-errors)
-            gnu = self.in_system_header or getattr(self, "gnu_extensions", False)
-            if re.fullmatch(r".*[ijIJ][fFlL]?", token.value):
-                real = re.sub(r"[ijIJ]([fFlL]?)$", r"\1", token.value)
-                if _FLOAT.fullmatch(real) or _INTEGER.fullmatch(real) or _BINARY.fullmatch(real):
-                    token.gnu_imaginary = True
-                    if not gnu:
-                        token.pedantic = (token.lexpos, "GNU extension (imaginary constant) outside GNU mode")
-                    return token
-            if _BINARY.fullmatch(token.value):
-                if not gnu:
-                    token.pedantic = (token.lexpos, "GNU extension (binary integer literal) outside GNU mode")
+        # Clang 18 (NumericLiteralParser + Sema) on the x86_64 target: errors at the character Clang points at.
+        # GNU imaginary constants `2i`, binary constants `0b101` and C23 `_BitInt` literals `1wb` are accepted in
+        # C17 and reported only under -pedantic: accepted in GNU mode and system headers; the strict parse reports
+        # them when the parser takes the token (``__extension__`` silences it, as in Clang -pedantic-errors).  A
+        # binary constant with an error reports the extension first (Clang does, at the literal).
+        error, info = numeric_literal(token.value)
+        gnu = self.in_system_header or getattr(self, "gnu_extensions", False)
+        if info["binary"] and not gnu:
+            token.pedantic = (token.lexpos, "GNU extension (binary integer literal) outside GNU mode")
+        if error is not None:
+            if getattr(token, "pedantic", None) is not None:
+                token.lex_error = (token.lexpos + error[0], error[1])
                 return token
-            raise self.error(token.lexpos, "invalid numeric constant " + repr(token.value))
+            raise self.error(token.lexpos + error[0], error[1])
+        if info["imaginary"]:
+            token.gnu_imaginary = True
+            if not gnu and getattr(token, "pedantic", None) is None:
+                token.pedantic = (token.lexpos, "GNU extension (imaginary constant) outside GNU mode")
+        if info["bitint"] and not gnu and getattr(token, "pedantic", None) is None:
+            token.pedantic = (token.lexpos, "'_BitInt' suffix for literals is a C23 extension")
         return token
 
     def t_digraph(self, token):

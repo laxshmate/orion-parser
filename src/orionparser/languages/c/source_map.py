@@ -254,6 +254,21 @@ class CUnit:
     provenance: str = "inferred"                           # "recorded" | "inferred" (spec §4)
     errors: list = field(repr=False, default_factory=list)          # recovery.RangeError (tolerant mode, spec §13)
     assumed_types: list = field(repr=False, default_factory=list)   # [{"name", "offset"}]
+    gnu_extensions: bool = True            # the mode it was analyzed in (spec §12.1; the strict mode is False)
+    tolerant: bool = False                 # tolerant mode (spec §13): the graph builder rejects nothing
+
+    def diagnostic(self, offset, message):
+        """``file:line:col: message`` of a place in the preprocessed text, placed as a parse error is (the
+        recorded original position, Clang's rule for tokens from macro expansions; spec §12.1.3)."""
+        error = CParseError(self.source, offset, message)
+        text = source_diagnostic(self.source, self.path, error)
+        result = getattr(self, "preprocess_result", None)
+        if result is not None:
+            text = _recorded_error_message(result, error, text)
+        mount = _WSL_MOUNT.match(text)
+        if mount and os.name == "nt":
+            text = f"{mount[1].upper()}:/{mount[2]}"
+        return text
 
     # -- original sources --------------------------------------------------------
     def original(self, file):
@@ -509,9 +524,10 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
                  positions=positions, _alive=alive, _tokens={t["offset"]: t["value"] for t in tokens})
     base = path.absolute().parent
     unit.errors, unit.assumed_types = errors, assumed
+    unit.gnu_extensions, unit.tolerant = gnu_extensions, bool(tolerant)
     _build_line_map(unit, raw, base=base)
     if tolerant and result is not None:
-        _preprocess_errors(unit, result, base, tool)
+        _preprocess_errors(unit, result, base, tool, pedantic=not gnu_extensions)
     _complete_function_bodies(unit)
     _complete_from_children(unit)
     if result is not None:
@@ -545,8 +561,9 @@ def _recorded_error_message(result, error, message):
         return message
     ref, line, col = token.ref, token.line, token.col
     inside = error.offset - offsets[i]
-    if inside and not token.expansion and getattr(token, "sp", None) is None and inside < len(token.text):
-        col += inside                   # a place inside the token (`$` of an identifier …)
+    if inside and not token.expansion and getattr(token, "sp", None) is None and inside <= len(token.text):
+        col += inside                   # a place inside the token (`$` of an identifier …) or its end (Clang's
+                                        # "expected ';' after …" at the end of the previous token)
     for expansion in reversed(token.expansion):
         if not expansion.from_arg:      # from the replacement list: to the invocation
             ref, line, col = expansion.call_ref, expansion.call_line, expansion.call_col
@@ -563,11 +580,12 @@ def _recorded_error_message(result, error, message):
     return f"{name}:{line}:{col}: {message[m.end():]}"
 
 
-def _preprocess_errors(unit, result, base, tool=None):
-    """Errors the preprocessor recorded (tolerant mode) become ``unit.errors`` of stage "preprocess"."""
+def _preprocess_errors(unit, result, base, tool=None, pedantic=True):
+    """Errors the preprocessor recorded (tolerant mode) become ``unit.errors`` of stage "preprocess" (GCC's
+    pedwarns only with ``pedantic``: GNU mode is GNU cpp without -pedantic-errors)."""
     from .recovery import RangeError
     for diagnostic in result.diagnostics:
-        if diagnostic.severity not in ("error", "pedwarn"):
+        if diagnostic.severity not in (("error", "pedwarn") if pedantic else ("error",)):
             continue
         name = diagnostic.path or diagnostic.file
         if not name or name.startswith("<"):

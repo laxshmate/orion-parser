@@ -240,7 +240,7 @@ class Evaluator:
             ct = b.ctype.get(target)
             if ct is None:
                 return None
-            return ct, b.var_dims.get(target, [])
+            return ct, list(b.var_dims.get(target, [])) + list(getattr(b, "extra_dims", {}).get(target, ()))
         if kind == "StringLiteral":
             text = "".join(e["parts"])
             length = _string_length(e["parts"])

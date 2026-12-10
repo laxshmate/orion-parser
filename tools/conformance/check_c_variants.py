@@ -51,7 +51,9 @@ WORD = re.compile(r"[A-Za-z_]\w*")
 # 3: clang with -fgnu-keywords (CLANG_FLAGS); both rejecting at different places is a difference; a preprocessing
 #    failure is checked with GNU cpp; a crash of the entry or of the fresh build is always a difference.
 # 4: the first errors are compared by (file, line, column), clang's column in characters as Orion's.
-STATE_VERSION = 4
+# 5: the GNU-mode analysis preprocesses as GNU cpp without -pedantic-errors (GCC's pedwarns, such as a macro
+#    redefined differently or extra tokens after #endif, are warnings); GNU cpp is run that way too.
+STATE_VERSION = 5
 CLANG_ACCEPTS = "clang accepts, Orion rejects"
 ELSEWHERE = "both reject, different place"
 CPP_ACCEPTS = "GNU cpp preprocesses it, Orion does not"
@@ -188,12 +190,11 @@ def clang_place(message, path):
 
 
 def gnu_cpp_verdict(file, defs, common):
-    """(accepted, first error) of GNU cpp (WSL, as check_c_preprocessor runs it, with the -pedantic-errors of the
-    analysis) on the configuration; (None, reason) if it cannot be run."""
+    """(accepted, first error) of GNU cpp (WSL, as check_c_preprocessor runs it) on the configuration, without
+    -pedantic-errors as the GNU-mode analysis preprocesses (spec section 3); (None, reason) if it cannot be run."""
     import subprocess
     from fetch_c_corpus import to_wsl
-    # -pedantic-errors: the analysis preprocesses that way (preprocess.py; a pedantic warning is an error there)
-    cmd = ["wsl", "-e", "cpp", "-E", "-std=c17", "-pedantic-errors"]
+    cmd = ["wsl", "-e", "cpp", "-E", "-std=c17"]
     cmd += ["-U" + name for name in common.get("undefines", ())]
     cmd += ["-D" + d for d in defs]
     for d in common.get("include_dirs", ()):

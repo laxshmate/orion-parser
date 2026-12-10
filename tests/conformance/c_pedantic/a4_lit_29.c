@@ -1,0 +1,1 @@
+double d2 = 0x.p1;

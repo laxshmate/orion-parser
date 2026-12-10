@@ -557,6 +557,11 @@ def orion_nodes(g, function_node, place_of, table):
     stack = [(function_node, None)]
     while stack:
         node, edge = stack.pop()
+        if g.nodes[node]["kind"] == "Type" and (edge or {}).get("decl_place") is not None:
+            # a block-scope forward declaration `struct S;`: its place is on the decl edge (the Type itself
+            # stands where the definition is, if any)
+            nodes.append(("Type", "Type", place_of(edge["decl_place"])))
+            continue
         if node in seen and g.nodes[node]["kind"] != "Func" and (edge or {}).get("decl_place") is None:
             continue
         seen.add(node)

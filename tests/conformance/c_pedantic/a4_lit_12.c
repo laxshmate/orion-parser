@@ -1,0 +1,1 @@
+int b3 = u'\N{GREEK SMALL LETTER ALPHA}';

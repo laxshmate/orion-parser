@@ -342,27 +342,36 @@ class OrionCpp:
                         path_style="posix-mnt" if self.posix else "native", strict=not tolerant, std=standard,
                         pedantic=pedantic, quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros,
                         tolerant=tolerant)
+        # Without ``pedantic`` this is GNU cpp without -pedantic-errors (the GNU-mode analysis, spec §3): GCC's
+        # pedwarns (`#ifdef A junk`, `#endif junk`, a macro redefined differently …) stay warnings; with it they
+        # are errors (-pedantic-errors; the strict analysis passes pedantic="clang").
+        failing = ("error", "pedwarn") if pedantic else ("error",)
         try:
             result = engine.preprocess(path, force=force)
         except PreprocessError as error:
             # -pedantic-errors: a pedantic warning reported before the error is GCC's first error
-            first = next((d for d in error.diagnostics if d.severity in ("error", "pedwarn")), None)
+            first = next((d for d in error.diagnostics if d.severity in failing), None)
             # (a diagnostic GCC gives without a column has the column Clang gives: ``clang_col``)
             if first is not None:
-                raise ValueError(self._message(first.file, first.line, first.col or getattr(first, "clang_col", 0),
-                                               "error", first.message)) from error
-            raise ValueError(self._message(error.file, error.line, error.col or getattr(error, "clang_col", 0),
-                                           "error", error.message)) from error
+                raise ValueError(self._diagnostic_message(first)) from error
+            raise ValueError(self._diagnostic_message(error)) from error
         for diagnostic in ([] if tolerant else result.diagnostics):
-            if diagnostic.severity in ("error", "pedwarn"):
-                raise ValueError(self._message(diagnostic.file, diagnostic.line,
-                                               diagnostic.col or getattr(diagnostic, "clang_col", 0), "error",
-                                               diagnostic.message))
+            if diagnostic.severity in failing:
+                raise ValueError(self._diagnostic_message(diagnostic))
         restored = self.restore_markers(result.text)
         if restored != result.text:
             result.offsets = _shift_offsets(result.text, restored, result.offsets)
             result.text = restored
         return result
+
+    def _diagnostic_message(self, d):
+        """The analysis's message for a preprocessor error: at the place Clang reports it when that differs
+        from GCC's (``clang_at``: a bad `defined` / an unterminated macro call made by macro expansion, spec §3;
+        ``clang_col``: an unterminated #if, which GCC gives without a column)."""
+        place = getattr(d, "clang_at", None)
+        if place is not None:
+            return self._message(place[0], place[1], place[2], "error", d.message)
+        return self._message(d.file, d.line, d.col or getattr(d, "clang_col", 0), "error", d.message)
 
     def _message(self, file, line, col, severity, message):
         text = f"{file}:{line}:{col}: {severity}: {message}"

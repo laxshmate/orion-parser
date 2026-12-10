@@ -32,13 +32,17 @@ PEDANTIC = ["--target=x86_64-linux-gnu", "-std=c17", "-pedantic-errors"]
 # (file, mode) -> reason.  Mode "gnu" or "strict".
 KNOWN = {
     ("ped_p39.c", "strict"): "type check: returning `const char[2]` (__func__) as `char *` (§12.8.1, no types)",
-    ("ped_p42.c", "strict"): "type check: sizeof(void) (-Wpointer-arith; §12.8.1)",
     ("ped_q06.c", "gnu"): "both reject; Clang says 'unknown type name' at the type, Orion stops at the declarator "
                           "(no type lookup; §12.8.1)",
     ("pp_u12.c", "gnu"): "the preprocessor follows GNU cpp 11 in GNU mode: #elifdef is not a directive there",
-    ("pp_u13.c", "gnu"): "GNU cpp 11 -pedantic-errors: extra tokens after #endif are an error (Clang warns)",
-    ("pp_u14.c", "gnu"): "GNU cpp 11: a macro redefinition is an error at the line, no column (Clang warns)",
-    ("pp_u25.c", "gnu"): "GNU cpp 11 -pedantic-errors: extra tokens after #include are an error (Clang warns)",
+    ("a4_x07_include_tokens.c", "gnu"): "the preprocessor follows GNU cpp 11 in GNU mode: `#include LT NAME GT` "
+                                        "names `<stddef.h>` there (Clang: ' stddef.h ')",
+    ("a4_x32_has_builtin_self.c", "gnu"): "the preprocessor follows GNU cpp 11 in GNU mode: the operand of "
+                                          "__has_builtin is macro-expanded there",
+    ("a4_x33_has_c_attr_scoped.c", "gnu"): "the preprocessor follows GNU cpp 11 in GNU mode: `gnu::packed` is "
+                                           "not one operand in C17 there",
+    ("a4_x27_return_value_void.c", "gnu"): "-Wreturn-type: the GNU mode accepts what Clang's lenient tier "
+                                           "accepts (spec §12.8)",
     ("pp_r23_pp_hash_nondirective.c", "gnu"): "implicit declaration of a function: Clang 18 rejects it by "
                                               "default, Orion does not check declarations (§12.8.1)",
     ("err_m5.c", "gnu"): "both reject; Clang's 'expected ;' points at the end of the previous token",

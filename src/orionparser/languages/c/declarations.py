@@ -48,6 +48,29 @@ def _literal_value(e, depth=0):
     return None
 
 
+_STORAGE_CLASSES = frozenset({"typedef", "extern", "static", "auto", "register", "_Thread_local"})
+_WIDTHS = {"short": "short", "long": "long"}
+_SIGNS = {"signed", "unsigned"}
+_SIGNABLE = {"int", "char", "__int128"}
+_COMPLEXABLE = {"float", "double", "_Float128", "_Float16"}
+
+
+def _spec_state(previous=None):
+    """Clang's DeclSpec type-specifier fields: width / sign / complex / type, each (name, offset) or None, and the
+    other specifiers (storage classes, qualifiers, function specifiers, alignment) with their offsets."""
+    if previous is None:
+        return {"width": None, "sign": None, "complex": None, "type": None, "mods": []}
+    return {**previous, "mods": list(previous["mods"])}
+
+
+def _type_spec_name(spec):
+    if isinstance(spec, str):
+        return spec
+    kind = spec.get("type")
+    return {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum",
+            "AtomicType": "_Atomic", "GNUTypeof": "typeof", "TypedefName": "type-name"}.get(kind, "type-name")
+
+
 class DeclarationRules:
     def p_translation_unit(self, p):
         """translation_unit : empty
@@ -182,18 +205,192 @@ class DeclarationRules:
                      | modifiers modifier"""
         p.set_lexpos(0, p.lexpos(1))
         if p.slice[0].type == "specifiers":
-            storage = self.storage_classes(p[1])
-            if len(storage) > 1 and sorted(storage) not in (["_Thread_local", "extern"], ["_Thread_local", "static"]):
+            storage = set(self.storage_classes(p[1]))
+            # (two different storage classes are rejected as they come; `_Thread_local` goes with extern / static)
+            if "_Thread_local" in storage and storage - {"_Thread_local", "extern", "static"}:
                 raise self.error(p.lexpos(1), "incompatible storage-class specifiers")
+            state = getattr(p.slice[1], "spec_state", None)
+            if p.slice[1].type == "builtin_specs" and state is not None:
+                self.finish_type_specifiers(state)
+            p.slice[0].spec_state = state
             p[0] = p[1]
             return
         last = p.slice[-1]
+        # Clang's DeclSpec: the type specifiers seen so far (and where), checked as they come
+        # (SetTypeSpecWidth / Sign / Complex / Type) and when the list ends (DeclSpec::Finish)
+        if len(p) == 2:
+            state = _spec_state()
+        else:
+            previous = getattr(p.slice[1], "spec_state", None)
+            state = _spec_state(previous)
+        if last.type == "TYPEDEF_NAME":
+            self.add_type_specifier(state, "type-name", p.lexpos(len(p) - 1))
+        elif last.type == "type_specifier":
+            self.add_type_specifier(state, last.value, p.lexpos(len(p) - 1))
+        else:
+            offset = p.lexpos(len(p) - 1)
+            if isinstance(last.value, str) and last.value in _STORAGE_CLASSES:
+                # Clang's DeclSpec::SetStorageClassSpec(Thread): a second storage class is an error at it, the
+                # same one again a duplicate (an extension: rejected by the strict parse)
+                kinds = ("_Thread_local",) if last.value == "_Thread_local" else tuple(_STORAGE_CLASSES - {"_Thread_local"})
+                earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and v in kinds), None)
+                if earlier == last.value:
+                    self.require_gnu(offset, f"duplicate '{last.value}' declaration specifier")
+                elif earlier is not None:
+                    raise self.error(offset, f"cannot combine with previous '{earlier}' declaration specifier")
+            state["mods"].append((last.value, offset))
+        p.slice[0].spec_state = state
         value = {"type": "TypedefName", "name": last.value} if last.type == "TYPEDEF_NAME" else last.value
         if last.type == "TYPEDEF_NAME":        # where the name stands (an unknown type name is reported there)
             self.positions[id(value)] = (last.lexpos, last.lexpos + len(getattr(last, "spelling", None) or last.value))
             self.alive.append(value)
         p[0] = [] if len(p) == 2 else p[1]
         p[0].append(value)
+
+    def add_type_specifier(self, state, spec, offset):
+        """One type specifier, as Clang's DeclSpec::SetTypeSpec* takes it: a second width / sign / complex / type
+        is an error at it ("cannot combine with previous …"), the same one again a duplicate (an extension:
+        rejected by the strict parse, like Clang -pedantic-errors); `long long` is two `long`s."""
+        name = _type_spec_name(spec)
+        if name in _WIDTHS:
+            slot, value = "width", name
+            if state["width"] is not None and name == "long" and state["width"][0] == "long":
+                state["width"] = ("long long", state["width"][1])
+                return
+        elif name in _SIGNS:
+            slot, value = "sign", name
+        elif name in ("_Complex", "_Imaginary"):
+            slot, value = "complex", name
+        else:
+            slot, value = "type", name
+        previous = state[slot]
+        if previous is not None:
+            if previous[0] == value and slot != "type":
+                self.require_gnu(offset, f"duplicate '{value}' declaration specifier")
+                return
+            raise self.error(offset, f"cannot combine with previous '{previous[0]}' declaration specifier")
+        state[slot] = (value, offset)
+
+    def finish_type_specifiers(self, state):
+        """Clang's DeclSpec::Finish on the type specifiers (C17): sign only with char / int, `short` / `long long`
+        only with int, `long` with int / double, `_Complex` with a floating type (an integer one is a GNU
+        extension, a plain `_Complex` means `_Complex double`, an extension too); `_Imaginary` is unsupported."""
+        width, sign, complex_, type_ = state["width"], state["sign"], state["complex"], state["type"]
+        tname = type_[0] if type_ else None
+        if sign is not None and tname is not None and tname not in _SIGNABLE:
+            raise self.error(sign[1], f"'{tname}' cannot be signed or unsigned")
+        if sign is not None and tname is None:
+            tname = "int"
+        if width is not None:
+            if tname is None:
+                tname = "int"
+            elif not (tname == "int" or (width[0] == "long" and tname == "double")):
+                raise self.error(width[1], f"'{width[0]} {tname}' is invalid")
+        if complex_ is not None and complex_[0] == "_Complex":
+            if tname is None:
+                self.require_gnu(complex_[1], "plain '_Complex' requires a type specifier")
+            elif tname in ("int", "char", "__int128"):
+                self.require_gnu(type_[1] if type_ else complex_[1], "complex integer types")
+            elif tname not in _COMPLEXABLE:
+                raise self.error(complex_[1], f"'_Complex {tname}' is invalid")
+        if complex_ is not None and complex_[0] == "_Imaginary":
+            raise self.error(complex_[1], "imaginary types are not supported")
+
+    def declares_pointer(self, specifiers, declarator, stack):
+        """The declarator gives a pointer type (also through a typedef of a pointer type)."""
+        node, innermost = declarator, None
+        while node is not None and node.get("type") != "Identifier":
+            innermost, node = node, node.get("declarator")
+        if innermost is not None:
+            return innermost.get("type") == "PointerDeclarator"
+        return any(isinstance(spec, dict) and spec.get("type") == "TypedefName"
+                   and self.name_binding(spec["name"], stack) == "pointer" for spec in specifiers)
+
+    def check_restrict(self, symbol, specifiers, stack):
+        """`restrict` among the specifiers qualifies the specified type: Clang rejects it unless that is a pointer
+        type (a typedef name of one): "restrict requires a pointer or reference", at the `restrict`."""
+        state = getattr(symbol, "spec_state", None)
+        if state is None:
+            return
+        at = next((offset for value, offset in state["mods"] if value == "restrict"), None)
+        if at is None:
+            return
+        for spec in specifiers:
+            if isinstance(spec, dict) and spec.get("type") in ("GNUTypeof", "AtomicType"):
+                return                          # (not known here)
+            if isinstance(spec, dict) and spec.get("type") == "TypedefName" and                     self.name_binding(spec["name"], stack) in ("pointer", "array"):
+                return                          # (an array typedef: its element type is not known here)
+        raise self.error(at, "restrict requires a pointer or reference")
+
+    def check_restrict_declarator(self, declarator, specifiers, stack):
+        """`* restrict` on a pointer to a function: "pointer to function type may not be 'restrict' qualified",
+        at the `*`."""
+        chain, node = [], declarator
+        while node is not None and node.get("type") != "Identifier":
+            chain.append(node)
+            node = node.get("declarator")
+        chain.reverse()                                 # from the name outwards
+        for i, item in enumerate(chain):
+            if item.get("type") == "PointerDeclarator" and "restrict" in (item.get("qualifiers") or ()):
+                outer = chain[i + 1] if i + 1 < len(chain) else None
+                pointee_function = outer is not None and outer.get("type") == "FunctionDeclarator"
+                if outer is None:
+                    pointee_function = any(isinstance(spec, dict) and spec.get("type") == "TypedefName"
+                                           and self.name_binding(spec["name"], stack) == "function"
+                                           for spec in specifiers)
+                if pointee_function and id(item) in self.pointer_offsets:
+                    raise self.error(self.pointer_offsets[id(item)],
+                                     "pointer to function type may not be 'restrict' qualified")
+
+    def check_storage_place(self, state, declarator, is_function, stack):
+        """Storage classes the place of the declaration does not allow (Clang, Sema): `auto` / `register` at
+        file scope ("illegal storage class on file-scoped variable", at the name; on a function, at the storage
+        class), a block-scope function with `static` / `auto` / `register`, a block-scope `_Thread_local` object
+        without `static` / `extern` (at the storage class)."""
+        if any(sym.type in ("old_head", "implicit_old_head") for sym in stack) and \
+                not any(sym.type == "FUNCTION_OPEN" for sym in stack):
+            return                      # (K&R parameter declarations)
+        block = any(sym.type in ("FUNCTION_OPEN", "BLOCK_OPEN", "GNU_BLOCK_OPEN", "FOR") for sym in stack)
+        storage = [(v, o) for v, o in state["mods"] if isinstance(v, str) and v in _STORAGE_CLASSES]
+        names = {v for v, _ in storage}
+        node = declarator
+        while node is not None and node.get("type") != "Identifier":
+            node = node.get("declarator")
+        name_at = self.name_offsets.get(id(node)) if node is not None else None
+        for value, offset in storage:
+            if is_function:
+                if value in ("auto", "register"):
+                    raise self.error(offset, "illegal storage class on function")
+                if value == "static" and block:
+                    raise self.error(offset, "function declared in block scope cannot have 'static' storage class")
+            elif value in ("auto", "register") and not block and is_function is False:
+                raise self.error(name_at if name_at is not None else offset,
+                                 "illegal storage class on file-scoped variable")
+            elif value == "_Thread_local" and block and not names & {"static", "extern"}:
+                raise self.error(offset, "'_Thread_local' variables must have global storage")
+
+    @staticmethod
+    def function_specifier(symbol):
+        """(spelling, offset) of the first `inline` / `_Noreturn` among the specifiers of ``symbol``, or None."""
+        state = getattr(symbol, "spec_state", None)
+        if state is None:
+            return None
+        return next(((value, offset) for value, offset in state["mods"] if value in ("inline", "_Noreturn")), None)
+
+    def declares_function(self, specifiers, declarator, stack):
+        """True if the declarator declares a function, False if it declares something else, None if the parser
+        cannot tell (a `typeof` type)."""
+        node, innermost = declarator, None
+        while node is not None and node.get("type") != "Identifier":
+            innermost, node = node, node.get("declarator")
+        if innermost is not None:
+            return innermost.get("type") == "FunctionDeclarator"
+        for spec in specifiers:
+            if isinstance(spec, dict) and spec.get("type") == "TypedefName":
+                return self.name_binding(spec["name"], stack) == "function"
+            if isinstance(spec, dict) and spec.get("type") == "GNUTypeof":
+                return None
+        return False
 
     def p_gnu_implicit_specifiers(self, p):
         "specifiers : modifiers"
@@ -262,6 +459,7 @@ class DeclarationRules:
             p[0] = p[1]
         else:
             self.check_type_specifiers(p)
+            self.check_restrict(p.slice[1], p[1], p.stack)
             if len(p) == 3 and not any(
                 isinstance(spec, dict) and spec["type"] in {"StructSpecifier", "UnionSpecifier"} and spec["tag"] is None
                 for spec in p[1]
@@ -284,6 +482,17 @@ class DeclarationRules:
                        | ENUM TAG_NAME '{' enumerators ',' '}'"""
         p.set_lexpos(0, p.lexpos(1))
         tagged = p.slice[2].type == "TAG_NAME"
+        if tagged:
+            # enum tags in the scopes (key ("enum", tag)): `enum E` before any `enum E { … }` is a forward
+            # reference, an extension Clang reports under -pedantic ("ISO C forbids forward references to 'enum'
+            # types", at the tag); it declares the tag
+            key = ("enum", p[2])
+            known = key in self.file_scope or any(hasattr(sym, "scope") and key in sym.scope for sym in p.stack)
+            if not known and len(p) == 3:
+                self.require_gnu(p.lexpos(2), "forward reference to an 'enum' type")
+            scope = next((sym.scope for sym in reversed(p.stack) if hasattr(sym, "scope")), self.file_scope)
+            if len(p) > 3 or not known:
+                scope[key] = None
         p[0] = {"type": "EnumSpecifier", "tag": p[2] if tagged else None,
                 "enumerators": p[4 if tagged else 3] if len(p) > 3 else None}
         if p.slice[-2].type == ",":
@@ -297,8 +506,12 @@ class DeclarationRules:
         p[0] = {"type": "Enumerator", "name": p[1], "value": p[3] if len(p) == 4 else None}
 
     def p_static_assertion(self, p):
-        "static_assertion : _STATIC_ASSERT '(' conditional ',' string_literal ')' ';'"
-        p[0] = {"type": "StaticAssertion", "test": p[3], "message": p[5]}
+        """static_assertion : _STATIC_ASSERT '(' conditional ',' string_literal ')' ';'
+                            | _STATIC_ASSERT '(' conditional ')' ';'"""
+        if len(p) == 6:
+            # C23, which Clang 18 accepts in C17 as an extension (pedantic: at the `)`)
+            self.require_gnu(p.lexpos(4), "'_Static_assert' with no message")
+        p[0] = {"type": "StaticAssertion", "test": p[3], "message": p[5] if len(p) == 8 else None}
         self.static_assert_offsets[id(p[0])] = p.lexpos(1)
 
     def p_atomic_type(self, p):
@@ -344,6 +557,8 @@ class DeclarationRules:
         """declarator : direct
                       | '*' qualifiers declarator"""
         p[0] = p[1] if len(p) == 2 else {"type": "PointerDeclarator", "qualifiers": p[2], "declarator": p[3]}
+        if len(p) == 4:
+            self.pointer_offsets[id(p[0])] = p.lexpos(1)
 
     def p_qualifiers(self, p):
         """qualifiers : empty
@@ -399,6 +614,7 @@ class DeclarationRules:
                   | direct PARAM_OPEN identifiers ')'"""
         if len(p) == 2:
             p[0] = {"type": "Identifier", "name": p[1]}
+            self.name_offsets[id(p[0])] = p.lexpos(1)
         elif len(p) == 3:
             p[0] = p[2]
             p[0]["declarator"] = p[1]
@@ -440,14 +656,17 @@ class DeclarationRules:
                 self.name_slots[id(p[0])] = _SPACE.match(self.source, p.lexpos(1) + 1).end()
 
     def check_type_specifiers(self, p):
-        for specifier in p[1]:
+        state = getattr(p.slice[1], "spec_state", None)
+        for specifier, offset in (state["mods"] if state is not None else [(spec, p.lexpos(1)) for spec in p[1]]):
             if isinstance(specifier, str) and self.keywords.get(specifier) in {"STORAGE", "STATIC", "FUNCTION_SPEC"}:
-                raise self.error(p.lexpos(1), "storage class or function specifier in type name or member")
+                # (Clang: "type name does not allow storage class / function specifier to be specified", there)
+                raise self.error(offset, "storage class or function specifier in type name or member")
 
     def p_type_name(self, p):
         """type_name : specifiers
                      | specifiers abstract_declarator"""
         self.check_type_specifiers(p)
+        self.check_restrict(p.slice[1], p[1], p.stack)
         p[0] = {"type": "TypeName", "specifiers": p[1], "declarator": p[2] if len(p) == 3 else None}
 
     def p_identifiers(self, p):
@@ -505,7 +724,13 @@ class DeclarationRules:
                      | specifiers abstract_declarator"""
         self.end_extension(p)
         self.check_parameter_storage(p[1], p.lexpos(1))
+        fspec = self.function_specifier(p.slice[1])
+        if fspec is not None:
+            raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
+        self.check_restrict(p.slice[1], p[1], p.stack)
         declarator = p[2] if len(p) == 3 else None
+        if declarator is not None and p.slice[2].type == "declarator":
+            self.check_restrict_declarator(declarator, p[1], p.stack)
         self.allow_parameter_array(declarator)
         if len(p) == 3 and p.slice[2].type == "declarator":
             self.declare(p.stack, declarator, False)
@@ -556,6 +781,7 @@ class DeclarationRules:
                 if len(p) == 3 else p[1])
         declarator = p[len(p)-1]
         binding = "typedef" in decl["specifiers"]
+        is_function = self.declares_function(decl["specifiers"], declarator, p.stack)
         if binding:
             if len(p) == 3:
                 specs = [spec for spec in decl["specifiers"] if spec != "typedef"]
@@ -563,6 +789,24 @@ class DeclarationRules:
                     self.void_declarations.add(id(decl))
             if id(decl) in self.void_declarations and declarator["type"] == "Identifier":
                 binding = "void"
+            elif is_function:
+                binding = "function"            # a function type: `fn_t f;` declares a function
+            elif self.declares_pointer(decl["specifiers"], declarator, p.stack):
+                binding = "pointer"             # (`restrict T` is valid only for a pointer type)
+        # `inline` / `_Noreturn` (Clang: "can only appear on functions", at the specifier, once the declarator is
+        # read): not on a typedef, an object or a pointer to function
+        fspec = self.function_specifier(p.slice[1]) if len(p) == 3 else getattr(p.slice[1], "fspec", None)
+        p.slice[0].fspec = fspec
+        head_state = getattr(p.slice[1], "spec_state", None) if len(p) == 3 else getattr(p.slice[1], "head_state",
+                                                                                         None)
+        p.slice[0].head_state = head_state
+        if head_state is not None and not binding:
+            self.check_storage_place(head_state, declarator, is_function, p.stack)
+        if len(p) == 3:
+            self.check_restrict(p.slice[1], decl["specifiers"], p.stack)
+        self.check_restrict_declarator(declarator, decl["specifiers"], p.stack)
+        if fspec is not None and (binding or is_function is False):
+            raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
         self.declare(p.stack, declarator, binding)
         decl["declarators"].append({"type": "InitDeclarator", "declarator": declarator, "initializer": None})
         p[0] = decl
@@ -583,6 +827,8 @@ class DeclarationRules:
                          | next_head
                          | next_head '=' initializer"""
         p[0] = p[1]
+        p.slice[0].fspec = getattr(p.slice[1], "fspec", None)
+        p.slice[0].head_state = getattr(p.slice[1], "head_state", None)
         if len(p) == 4:
             p[0]["declarators"][-1]["initializer"] = p[3]
 

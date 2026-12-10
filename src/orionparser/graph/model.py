@@ -10,7 +10,7 @@ import re
 
 # Version of the graph's shape (node kinds, attributes, edges).  Raise it whenever the builder
 # changes what it produces: cached graphs of another version are rebuilt (graph/cache.py).
-GRAPH_SCHEMA_VERSION = 10
+GRAPH_SCHEMA_VERSION = 11
 
 # -- node kinds (§5) ------------------------------------------------------------
 FILE = "File"
@@ -63,7 +63,8 @@ AST_ROLES = ("lhs", "rhs", "operand", "cond", "then", "else", "init", "update", 
 FLOW, TRUE, FALSE = "flow", "true", "false"
 CASE, DEFAULT, FALLTHROUGH = "case", "default", "fallthrough"
 LOOP_BACK, BREAK, CONTINUE, GOTO, RETURN = "loop-back", "break", "continue", "goto", "return"
-BRANCHES = (FLOW, TRUE, FALSE, CASE, DEFAULT, FALLTHROUGH, LOOP_BACK, BREAK, CONTINUE, GOTO, RETURN)
+NORETURN = "noreturn"           # a call of a noreturn function: the flow ends at Exit (Clang's CFG)
+BRANCHES = (FLOW, TRUE, FALSE, CASE, DEFAULT, FALLTHROUGH, LOOP_BACK, BREAK, CONTINUE, GOTO, RETURN, NORETURN)
 
 # Call.resolved.  A "direct call" (§6.1 / §11) is a call whose callee is an identifier not bound to an
 # object: direct / external / builtin / implicit (C89 implicit declaration: no declaration at all).

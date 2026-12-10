@@ -717,16 +717,47 @@ class _Run:
                 width += 1
         return width + 1
 
-    def error(self, at, message, fatal=False):
+    def error(self, at, message, fatal=False, clang_at=None):
+        """``clang_at``: the place Clang reports this error (a Token: its ``SourceManager::getFileLoc``, see
+        ``clang_place``), kept as ``clang_at`` = (file, line, col) beside GCC's place for the analysis's message."""
         d, _ = self._diag(at, "error", message, fatal)
+        place = self.clang_place(clang_at) if clang_at is not None else None
         if self.strict:
             error = PreprocessError(d.file, d.line, d.col, message, d.path, d.physical_line)
             error.diagnostics = list(self.diagnostics)     # what was reported before it (warnings, pedwarns)
+            if place is not None:
+                error.clang_at = place
             raise error
+        if place is not None:
+            d.clang_at = place
         self.diagnostics.append(d)
         self.had_error = True
         if fatal and not self.cfg.tolerant:
             raise _Stop()
+
+    @staticmethod
+    def _clang_ref(tok):
+        """(SourceRef, line, col) of ``clang_place`` (for ``warn`` / ``error``)."""
+        ref, line, col = tok.ref, tok.line, tok.col
+        for expansion in reversed(tok.expansion or ()):
+            if not expansion.from_arg:
+                ref, line, col = expansion.call_ref, expansion.call_line, expansion.call_col
+        return ref, line, col
+
+    def clang_place(self, tok):
+        """(file, line, col) where Clang reports a diagnostic at token ``tok``: ``SourceManager::getFileLoc`` —
+        from the innermost expansion outwards, a token from a replacement list moves to that invocation (the
+        macro name), a token from an argument stays where the argument has it.  None if it is no file token."""
+        if not isinstance(tok, Token) or tok.ref is None:
+            return None
+        ref, line, col = tok.ref, tok.line, tok.col
+        for expansion in reversed(tok.expansion or ()):
+            if not expansion.from_arg:
+                ref, line, col = expansion.call_ref, expansion.call_line, expansion.call_col
+        if not isinstance(ref, SourceRef) or not col:
+            return None
+        file, shown, col, _, _, _ = self._where((ref, line, col))
+        return file, shown, col
 
     def warn(self, at, message, severity="warning", pedantic=False):
         """A warning; ``pedantic=True``: only with -pedantic (CPP_PEDANTIC in cpplib)."""
@@ -1082,7 +1113,8 @@ class _Run:
             if self.ctx or self.in_directive:
                 if tok is not _EOF_DIR:
                     self.backup(tok)
-            self.error(self.here(), 'unterminated argument list invoking macro "%s"' % m.name)
+            # (Clang: "unterminated function-like macro invocation" at the macro name)
+            self.error(self.here(), 'unterminated argument list invoking macro "%s"' % m.name, clang_at=name)
             self.failed_invocation = True
             if not self.strict:        # where the call starts (the tolerant mode drops it from here on)
                 at, _ = self._diag((name.ref, name.line, name.col), "error", "")
@@ -1447,17 +1479,39 @@ class _Run:
         if not (tok.kind == PUNCT and tok.canon == "("):
             self.error(t, 'missing \'(\' after "%s"' % name)
             return 0
-        tok = self.get_nonpad()
+        if self.clang:
+            # Clang -pedantic-errors (pedantic="clang", the strict analysis): the operand is not macro-expanded
+            # (`__has_builtin(__has_builtin)` is 0), and a scoped attribute name `gnu::packed` is one operand
+            self.prevent_expansion += 1
+            try:
+                tok = self.get_nonpad()
+            finally:
+                self.prevent_expansion -= 1
+        else:
+            tok = self.get_nonpad()
         if tok.kind != IDENT:
             self.error(tok, 'macro "%s" requires an identifier' % name)
             return 0
         attr = tok.text
         tok = self.get_nonpad()
+        scope = None
+        if self.clang and kind != "builtin" and tok.kind == PUNCT and tok.text == ":":
+            second = self.get_nonpad()
+            third = self.get_nonpad() if second.kind == PUNCT and second.text == ":" else second
+            if third is not second and third.kind == IDENT:
+                scope, attr = attr, third.text
+                tok = self.get_nonpad()
+            else:
+                tok = second
         if tok.kind == PUNCT and tok.text == ":":       # gnu::x is not one token in C17
             self.error(tok, 'missing \')\' after "%s"' % name)
             return 0
         if not (tok.kind == PUNCT and tok.canon == ")"):
             self.error(tok, 'missing \')\' after "%s"' % name)
+        if scope is not None and scope not in ("gnu", "__gnu__"):
+            return 0                                    # (Clang: clang::... and others are not C attributes here)
+        if scope is not None:
+            kind = "attribute"                          # gnu::x: the GNU attribute x
         table = self.profile.has.get(kind, {})
         if attr in table:
             return table[attr]
@@ -1469,17 +1523,46 @@ class _Run:
             self.warn(t, '%s(%s) is not in the target profile; assumed 0' % (name, attr), "note")
         return 0
 
+    def _call_had_space(self, expansion):
+        """Clang: the first token of a macro expansion has white space before it if the macro name had (read
+        from the physical line where the name stands)."""
+        ref, line, col = expansion.call_ref, expansion.call_line, expansion.call_col
+        path = getattr(ref, "path", None)
+        if not path or path.startswith("<") or not col:
+            return False
+        if col <= 1:
+            return True
+        self._display_col(path, line, 2)            # (fills ``phys_lines``)
+        lines = self.phys_lines.get(path) or []
+        if not 0 < line <= len(lines):
+            return False
+        text = lines[line - 1]
+        return col - 2 < len(text) and text[col - 2] in " 	"
+
     def glue_header(self):
+        """The header name of `#include <` made by macro expansion.  GCC (glue_header_name): a space before a
+        token with white space before it.  Clang -pedantic-errors (pedantic="clang", the strict analysis;
+        Preprocessor::ConcatenateIncludeName): also the first token of a macro expansion takes the white space
+        before the macro name, and the space before the closing `>` stays (`#include LT NAME GT` names
+        `' stddef.h '`)."""
         parts = []
+        space = False
         while True:
-            tok = self.get_nonpad()
+            tok = self.get_token()
+            if tok.kind == PADDING:
+                if self.clang and tok.src is not None and tok.src.flags & PREV_WHITE:
+                    space = True
+                continue
             if tok.kind == PUNCT and tok.canon == ">":
+                if self.clang and (space or tok.flags & PREV_WHITE):
+                    parts.append(" ")
                 break
             if tok.kind == EOF:
                 self.error(tok, "missing terminating > character")
                 break
-            if tok.flags & PREV_WHITE:
+            if tok.flags & PREV_WHITE or space:
                 parts.append(" ")       # glue_header: a space where the token had white space before
+            space = False
             parts.append(tok.text)
         return "".join(parts)
 
@@ -1726,7 +1809,9 @@ class _Run:
             if paren:
                 tok = self.get_nonpad()
             if tok.kind != IDENT:
-                self.error(self.here(), 'operator "defined" requires an identifier')
+                # (Clang: "macro name must be an identifier" at that token)
+                self.error(self.here(), 'operator "defined" requires an identifier',
+                           clang_at=tok if tok.kind != EOF else None)
                 value = 0
             else:
                 m = self.macros.get(tok.text)
@@ -1738,6 +1823,19 @@ class _Run:
                     if not (close.kind == PUNCT and close.canon == ")"):
                         self.error(self.here(), 'missing \')\' after "defined"')
                         value = 0
+                if t.expansion and self.pedantic:
+                    # `defined` made by macro expansion: GCC -pedantic warns (-Wexpansion-to-defined, a pedwarn)
+                    # wherever it reads it from a macro; Clang -pedantic only for a function-like macro's
+                    # replacement list (ext_pp_defined_in_function_type_macro; an object-like one is a plain warning)
+                    if not self.clang:
+                        self.warn(self.here(), 'this use of "defined" may not be portable', "pedwarn")
+                    else:
+                        inner = t.expansion[-1]
+                        made = self.macros.get(inner.macro) if not inner.from_arg else None
+                        place = self.clang_place(t)
+                        if made is not None and made.params is not None and place is not None:
+                            self.warn(self._clang_ref(t), "macro expansion producing 'defined' has undefined "
+                                      "behavior", "pedwarn")
         finally:
             self.prevent_expansion -= 1
         r = Token(str(value), NUMBER, t.ref, t.line, t.col, 0, t.expansion)
@@ -2094,13 +2192,30 @@ class _Run:
                 fname = exp[0].text[1:-1]
                 extra = exp[1:]
             elif exp and exp[0].kind == PUNCT and exp[0].canon == "<":
+                # GCC: a space before a token with white space before it.  Clang (pedantic="clang", the strict
+                # analysis; ConcatenateIncludeName): the first token of a macro expansion takes the white space
+                # before the macro name, and a space before the closing `>` stays (`' stddef.h '`)
                 parts = []
                 k = 1
+                space = False
                 while k < len(exp) and not (exp[k].kind == PUNCT and exp[k].canon == ">"):
-                    if exp[k].flags & PREV_WHITE:
-                        parts.append(" ")
-                    parts.append(exp[k].text)
+                    t = exp[k]
                     k += 1
+                    if t.kind == PADDING:
+                        if self.clang and t.src is not None and t.src.flags & PREV_WHITE:
+                            space = True
+                        continue
+                    if self.clang and not space and t.expansion and k >= 2 and (
+                            not exp[k - 2].expansion or exp[k - 2].expansion[0] is not t.expansion[0])                             and t.expansion[0].call_ref is not None:
+                        space = self._call_had_space(t.expansion[0])
+                    if t.flags & PREV_WHITE or space:
+                        parts.append(" ")
+                    space = False
+                    parts.append(t.text)
+                if self.clang and k < len(exp) and (space or exp[k].flags & PREV_WHITE or (
+                        exp[k].expansion and exp[k].expansion[0] is not (exp[k - 1].expansion or (None,))[0]
+                        and self._call_had_space(exp[k].expansion[0]))):
+                    parts.append(" ")
                 fname = "".join(parts)
                 angled = True
                 if k >= len(exp):

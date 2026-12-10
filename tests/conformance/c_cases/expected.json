@@ -952,7 +952,7 @@
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "duplicate case value '5'",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "r06_builtins.c": {
   "tier": "strict",

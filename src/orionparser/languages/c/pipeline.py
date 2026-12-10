@@ -141,6 +141,7 @@ class CGrammar(DeclarationRules, LexicalRules):
     def p_controlled(self, p):
         "controlled : control_scope statement"
         p[0] = p[2]
+        p.slice[0].default_offsets = getattr(p.slice[1], "default_offsets", None)
 
     def p_control_scope(self, p):
         "control_scope :"
@@ -169,9 +170,10 @@ class CGrammar(DeclarationRules, LexicalRules):
             if switch is None:
                 raise self.error(p.lexpos(1), f"{p[1]} outside switch")
             if p.slice[1].type == "DEFAULT":
-                if hasattr(switch, "default_offset"):
-                    raise self.error(max(switch.default_offset, p.lexpos(1)), "duplicate default label")
-                switch.default_offset = p.lexpos(1)
+                # checked when the switch ends (Clang's ActOnFinishSwitchStmt)
+                if not hasattr(switch, "default_offsets"):
+                    switch.default_offsets = []
+                switch.default_offsets.append(p.lexpos(1))
             p[0] = {"type": "CaseStatement", "test": p[2] if len(p) == 5 else None, "body": p[len(p)-1]}
 
     def p_gnu_labeled_declaration(self, p):
@@ -482,6 +484,11 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def p_switch(self, p):
         "statement : SWITCH '(' expression ')' controlled"
+        defaults = sorted(getattr(p.slice[5], "default_offsets", None) or ())
+        if len(defaults) > 1:
+            # Clang walks the labels last to first and reports the first default it meets after another one:
+            # the last default but one (ActOnFinishSwitchStmt)
+            raise self.error(defaults[-2], "multiple default labels in one switch")
         p[0] = {"type": "SwitchStatement", "test": p[3], "body": p[5]}
 
     def p_if(self, p):
@@ -721,6 +728,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         if len(p) == 4:
             p[0] = p[2]
         elif p.slice[1].type == "NAME":
+            if not self.tolerant and not self.is_declared(p[1], p.stack) and not _implicitly_declared(p[1]):
+                self.undeclared(p.slice[1])
             p[0] = {"type": "Identifier", "name": p[1]}
         elif p.slice[1].type == "string_literal":
             p[0] = p[1]
@@ -805,6 +814,71 @@ class CGrammar(DeclarationRules, LexicalRules):
     def is_typedef(self, name, stack):
         return bool(self.name_binding(name, stack))
 
+    def undeclared(self, token):
+        """An identifier no declaration names (Clang 18, C17): an error where it stands ("use of undeclared
+        identifier"), except a call `f(…)` in GNU mode, which is an implicit function declaration (C89; Clang's
+        error since C99, but the analysis takes it as the lenient tier does, spec §12.8: -Wno-error=implicit-
+        function-declaration).  The strict mode rejects the call too ("call to undeclared function")."""
+        end = token.lexpos + len(getattr(token, "spelling", None) or token.value)
+        if self.source.startswith("(", _skip_layout(self.source, end)):
+            if getattr(self, "gnu_extensions", False):
+                return
+            raise self.error(token.lexpos, f"call to undeclared function '{token.value}'")
+        raise self.error(token.lexpos, f"use of undeclared identifier '{token.value}'")
+
+    def check_redeclared_kind(self, token, parser):
+        """A name declared again in the same scope as another kind of symbol — a typedef name as an object,
+        function or enumerator, or the other way round: Clang's "redefinition of 'x' as different kind of symbol",
+        at the name (before anything after the declarator is read)."""
+        stack = parser.symstack
+        scope = next((sym.scope for sym in reversed(stack) if hasattr(sym, "scope")), self.file_scope)
+        if token.value not in scope:
+            return
+        previous = scope[token.value]
+        if previous is None:
+            return
+        if token.type == "ENUM_NAME":
+            declaring_typedef = False
+        else:
+            # the specifiers of this declaration: reduced (a list, a declaration dict) or still tokens
+            found, declaring_typedef = False, False
+            for sym in reversed(stack):
+                if sym.type in ("specifiers", "builtin_specs", "named_specs", "modifiers"):
+                    found, declaring_typedef = True, declaring_typedef or "typedef" in sym.value
+                    break
+                if sym.type in ("declared_list", "first_head", "next_head") and isinstance(sym.value, dict):
+                    found = True
+                    declaring_typedef = "typedef" in (sym.value.get("specifiers") or ())
+                    break
+                if sym.type in ("TYPE", "QUALIFIER", "STORAGE", "STATIC", "FUNCTION_SPEC", "TYPEDEF_NAME",
+                                "type_specifier", "modifier", "aggregate", "enumeration", "alignment"):
+                    found = True
+                    declaring_typedef = declaring_typedef or sym.value == "typedef"
+                    continue
+                if sym.type in ("*", "qualifiers", "qualifier_list"):
+                    continue
+                break
+            if not found:
+                return
+            # a member of a struct / union: members have their own name space
+            types = [sym.type for sym in stack]
+            for i in range(len(types) - 1, -1, -1):
+                if types[i] in ("FUNCTION_OPEN", "BLOCK_OPEN", "GNU_BLOCK_OPEN", "PARAM_OPEN", "FOR"):
+                    break
+                if types[i] in ("members", "{"):
+                    if _member_list_open(types[:i + 1]):
+                        return
+                    break
+        if bool(previous) != declaring_typedef:
+            raise self.error(token.lexpos, f"redefinition of '{token.value}' as different kind of symbol")
+
+    def is_declared(self, name, stack):
+        """Some visible declaration names ``name`` (an object, function, enumerator, parameter or typedef)."""
+        for symbol in reversed(stack):
+            if hasattr(symbol, "scope") and name in symbol.scope:
+                return True
+        return name in self.file_scope or name in self.assumed_types
+
     def classify_name(self, token, parser):
         fallback = "NAME"
         for kind in ("TYPEDEF_NAME", "DECL_NAME", "MEMBER_NAME", "TAG_NAME", "ENUM_NAME", "NAME"):
@@ -858,12 +932,17 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.extension_marks = []        # stack heights of declarations that `__extension__` starts
         depth = [0, 0, 0]                # open ( [ { (Clang's bracket depths)
         self.parameter_offsets = {}      # id of an unnamed parameter dict -> where its name would stand
+        self.name_offsets = {}           # id of a declarator's Identifier dict -> where the name stands
+        self.pointer_offsets = {}        # id of a PointerDeclarator -> where its `*` stands
         self.name_slots = {}             # id of an abstract declarator dict -> where a name would stand
         self.static_assert_offsets = {}  # id of a StaticAssertion -> offset of its keyword
         self.aggregate_offsets = {}      # id of a struct / union specifier with members -> offset of its keyword
         previous_offset = 0
         self._parser = parser
         braces = []                      # per open brace: True if it opened a block
+        tag_keywords = []                # per open struct / union / enum body: its keyword
+        previous_keyword = previous_tag = None
+        previous_token = None
         close_pending = False
         if not resume:
             self.reset_scopes()
@@ -876,6 +955,12 @@ class CGrammar(DeclarationRules, LexicalRules):
             if pedantic is not None and not getattr(self, "gnu_extensions", False) \
                     and not self.pedantic_silenced(pedantic[0]):
                 raise self.error(*pedantic)       # a lexical GNU extension in the strict parse (lexer.py)
+            if getattr(token, "lex_error", None) is not None:
+                raise self.error(*token.lex_error)  # an error after a reported extension (lexer.py t_NUMBER)
+            if token.type == "GNU_EXTENSION" and close_pending and braces and braces[-1] is None:
+                # (`struct S { … } __extension__ x;`: no specifier follows a definition, see valid_after_tag_body)
+                end = previous_token.lexpos + len(getattr(previous_token, "spelling", None) or "}")
+                raise self.error(end, f"expected ';' after {previous_tag}")
             if token.type == "GNU_EXTENSION" and not getattr(token, "decided", False):
                 token, tokens = self.gnu_extension_run(token, tokens, parser)
                 if token is None:
@@ -909,8 +994,15 @@ class CGrammar(DeclarationRules, LexicalRules):
                 yield empty
             if close_pending:            # the `}` before this token has been read: its block's labels end here
                 close_pending = False
-                if braces and braces.pop():
+                opened = braces.pop() if braces else False
+                if opened:
                     self.label_scopes.pop()
+                elif opened is None and not self.valid_after_tag_body(
+                        token, following if following is not None else (following := next(tokens, None))):
+                    # Clang (Parser::ParseClassSpecifier / ParseEnumSpecifier): a definition followed by a token that
+                    # cannot follow a type specifier is taken for a missing `;`, reported at the end of the `}`
+                    end = previous_token.lexpos + len(getattr(previous_token, "spelling", None) or "}")
+                    raise self.error(end, f"expected ';' after {previous_tag}")
             if self.after_asm_label and token.type not in ("=", ",", ";"):
                 # after an asm label: an initializer, the next declarator or the end of the declaration
                 # (`int f(void) __asm__("g") { … }` is no function definition: Clang rejects it too)
@@ -938,7 +1030,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             if token.type == "NAME":
                 builtin = _BUILTINS.get(token.value)
                 if builtin and self.stack_prefix(parser, builtin) is not None:
-                    following = next(tokens, None)
+                    if following is None:
+                        following = next(tokens, None)
                     if following is not None and following.type == "(":
                         token.type = builtin
                 if token.type == "NAME" and self.stack_prefix(parser, "LABEL_NAME") is not None:
@@ -958,6 +1051,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                     token.type = "DECL_NAME" if declared else "TYPE"
                 if token.type == "NAME":
                     token.type = self.classify_name(token, parser)
+                    if token.type in ("DECL_NAME", "ENUM_NAME") and not self.tolerant:
+                        self.check_redeclared_kind(token, parser)
                     if token.type == "DECL_NAME":
                         self.declared_name_offset = token.lexpos
                     if token.type == "DECL_NAME" and not getattr(self, "gnu_extensions", False) \
@@ -969,7 +1064,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             elif token.type == "TYPE" and token.value == "__auto_type":
                 self.require_gnu(token.lexpos, "__auto_type")
             elif token.type == "_ATOMIC":
-                following = next(tokens, None)
+                if following is None:
+                    following = next(tokens, None)
                 if following is None or following.type != "(":
                     token.type = "QUALIFIER"
             elif token.type == "(" and (prefix := self.stack_prefix(parser, "PARAM_OPEN")) is not None:
@@ -978,7 +1074,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 else:
                     # In a parameter declaration, (T) starts an abstract
                     # function declarator when T is a visible typedef name.
-                    following = next(tokens, None)
+                    if following is None:
+                        following = next(tokens, None)
                     if following is not None and (following.type in {"TYPE", "STORAGE", "STATIC", "FUNCTION_SPEC", "QUALIFIER", "_ALIGNAS", "_ATOMIC", "STRUCT", "UNION", "ENUM", ")"}
                             or (following.type == "NAME" and self.is_typedef(following.value, parser.symstack[:prefix]))):
                         token.type = "PARAM_OPEN"
@@ -1007,9 +1104,16 @@ class CGrammar(DeclarationRules, LexicalRules):
                 braces.append(True)
                 self.label_scopes.append({})
             elif token.type == "{":
-                braces.append(False)
+                # (None: the body of a struct / union / enum definition)
+                if previous in ("TAG_NAME", "STRUCT", "UNION", "ENUM"):
+                    braces.append(None)
+                    tag_keywords.append(previous_keyword)
+                else:
+                    braces.append(False)
             elif token.type == "}":
                 close_pending = True
+                if braces and braces[-1] is None:
+                    previous_tag = tag_keywords.pop()
             yield token
             if token.type == "FUNCTION_OPEN":
                 # The header has reduced before the first body token is read.
@@ -1042,10 +1146,40 @@ class CGrammar(DeclarationRules, LexicalRules):
                 self.after_colon = token.lexpos
             previous = token.type
             previous_offset = token.lexpos
+            previous_token = token
+            if token.type in ("STRUCT", "UNION", "ENUM"):
+                previous_keyword = token.value
             token = following if following is not None else next(tokens, None)
             following = None
 
+    _AFTER_TAG = frozenset({";", "*", "(", ")", ",", "[", "ELLIPSIS", ":", "QUALIFIER", "STATIC", "_ATOMIC"})
+
+    _TYPE_STARTS = frozenset({"TYPE", "STRUCT", "UNION", "ENUM", "GNU_TYPEOF"})
+
+    def valid_after_tag_body(self, token, following):
+        """What may follow `struct S { … }` / `enum E { … }` (Clang, C): Parser::isValidAfterTypeSpecifier and
+        DiagnoseMissingSemiAfterTagDefinition.  An identifier is a declarator unless `*` or another identifier
+        follows it; a qualifier, storage class or `inline` unless a type specifier keyword follows it (then
+        it starts the next declaration); `}` (a member list ending without `;`: an extension)."""
+        kind = token.type
+        after = following.type if following is not None else None
+        if kind in ("QUALIFIER", "STATIC", "_ATOMIC") or (kind == "STORAGE" and token.value != "_Thread_local") \
+                or (kind == "FUNCTION_SPEC" and token.value == "inline"):
+            return after not in self._TYPE_STARTS
+        if kind in self._AFTER_TAG or kind == "}":
+            return True
+        if kind == "NAME":
+            return after not in ("*", "NAME")
+        return False
+
     def p_error(self, token):
+        top = self._parser.symstack[-1] if getattr(self, "_parser", None) is not None else None
+        # (not a name of a local label list, an asm operand or an asm goto label: `asm_name`)
+        if top is not None and top.type == "NAME" and not self.tolerant \
+                and not any(sym.type in ("GNU_ASM", "GNU_LABEL") for sym in self._parser.symstack) \
+                and not self.is_declared(top.value, self._parser.symstack) and not _implicitly_declared(top.value):
+            # an undeclared identifier the parser has shifted but not reduced (`u8'a'`): Clang reports it first
+            self.undeclared(top)
         if token is None:
             raise self.error(len(self.source), "unexpected end of file")
         raise self.error(token.lexpos, f"unexpected {token.value!r}")
@@ -1053,6 +1187,27 @@ class CGrammar(DeclarationRules, LexicalRules):
 
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "e": "\x1b",
             "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+# Names Clang knows without a declaration (C17, x86_64): the predefined identifiers, and the builtins it declares
+# implicitly when they are called (Builtins.def families; library builtins such as `printf` or `abs` need their
+# declaration: "call to undeclared library function").  An unknown `__builtin_x` is accepted (Clang: "use of
+# unknown builtin"), the one leniency.
+_IMPLICIT_NAMES = frozenset({"__func__", "__FUNCTION__", "__PRETTY_FUNCTION__", "__rdtsc", "__arithmetic_fence"})
+_IMPLICIT_PREFIXES = ("__builtin_", "__sync_", "__atomic_", "__c11_atomic_", "__scoped_atomic_", "__hip_atomic_",
+                      "__opencl_atomic_")
+
+
+_LAYOUT = re.compile(r"(?:[ \t\r\n\v\f]|^#[^\n]*(?:\n|$))*", re.M)
+
+
+def _skip_layout(source, at):
+    """The offset of the next token at or after ``at`` in preprocessed text (white space and line markers skipped)."""
+    return _LAYOUT.match(source, at).end()
+
+
+def _implicitly_declared(name):
+    return name in _IMPLICIT_NAMES or name.startswith(_IMPLICIT_PREFIXES)
 
 
 def _literal_text(literal):

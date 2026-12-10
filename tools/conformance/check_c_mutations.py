@@ -100,6 +100,15 @@ MUTATIONS = {
     "error-column-preprocessed": "a parse error keeps the column of the preprocessed text (UCN spellings, macros)",
     "strict-accepts-extensions": "the strict mode accepts every GNU extension clang -pedantic-errors reports",
     "extension-silences-nothing": "__extension__ does not silence the pedantic checks of the strict mode",
+    # audit4 (literal, specifier and semantic constraints, clang's CFG, GNU-mode preprocessing)
+    "literal-checks-off": "numeric, character and string literals are not checked (suffixes, escapes, ranges)",
+    "type-specifiers-unchecked": "type specifier combinations (long long long, signed float …) are accepted",
+    "semantic-checks-off": "the builder's constraint checks reject nothing (static assert, case values, returns …)",
+    "undeclared-accepted": "an identifier no declaration names is accepted",
+    "gnu-pedwarns-fatal": "the GNU mode preprocesses with -pedantic-errors (a macro redefinition is an error)",
+    "noreturn-ignored": "a call of a noreturn function does not end the flow",
+    "constant-conditions-kept": "the cfg keeps the branch a constant condition never takes",
+    "static-init-reaches": "a static local's initializer is a definition at every call",
 }
 
 
@@ -560,6 +569,52 @@ def apply(name):
             at = bisect.bisect_right(flags, (offset, 2)) - 1
             return at >= 0 and bool(flags[at][1])     # system headers only
         pipeline.CGrammar.pedantic_silenced = silenced
+    elif name == "literal-checks-off":
+        from orionparser.languages.c import lexer
+        original_number = lexer.numeric_literal
+        lexer.numeric_literal = lambda text: (None, original_number(text)[1])
+        lexer.literal_problems = lambda spelling: []
+    elif name == "type-specifiers-unchecked":
+        from orionparser.languages.c import declarations
+
+        def add(self, state, spec, offset):
+            name = declarations._type_spec_name(spec)
+            slot = "width" if name in ("short", "long") else "sign" if name in ("signed", "unsigned") else \
+                "complex" if name in ("_Complex", "_Imaginary") else "type"
+            state[slot] = (name, offset)
+        declarations.DeclarationRules.add_type_specifier = add
+        declarations.DeclarationRules.finish_type_specifiers = lambda self, state: None
+    elif name == "semantic-checks-off":
+        from orionparser.graph import c_checks
+        c_checks.SemanticChecks.reject = lambda self, offset, message, pedantic=False: None
+    elif name == "undeclared-accepted":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.undeclared = lambda self, token: None
+    elif name == "gnu-pedwarns-fatal":
+        from orionparser.languages.c import preprocess
+        original = preprocess.OrionCpp.preprocess
+
+        def preprocess_pedantic(self, path, **kwargs):
+            if not kwargs.get("pedantic"):
+                kwargs["pedantic"] = True
+            return original(self, path, **kwargs)
+        preprocess.OrionCpp.preprocess = preprocess_pedantic
+    elif name == "noreturn-ignored":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.noreturn_callee = lambda self, name, target, arguments: False
+    elif name == "constant-conditions-kept":
+        from orionparser.graph import c_builder
+        c_builder._Flow.known = lambda self, expression: None
+    elif name == "static-init-reaches":
+        from orionparser.graph import c_builder
+        original = c_builder.CGraphBuilder.declare_var
+
+        def declare_var(self, name, info, chain, item):
+            node = original(self, name, info, chain, item)
+            if self.fn is not None and item.get("initializer") is not None and node in self.fn.locals:
+                self.fn.var_init.add(node)
+            return node
+        c_builder.CGraphBuilder.declare_var = declare_var
     else:
         raise SystemExit(f"unknown mutation {name}")
 
