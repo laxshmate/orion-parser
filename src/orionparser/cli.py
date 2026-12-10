@@ -188,7 +188,9 @@ def _c_summary(path: Path, args: argparse.Namespace, root: Path, options: dict |
                     children.append((data["index"], order, child))
                 elif data["layer"] == M.CALL_LAYER and nodes[node]["kind"] == M.CALL:
                     callee = nodes[child]["name"]
-                    call_details.append({"caller": name, "callee": callee, "certainty": data["certainty"],
+                    # §6.1/§8: the edge to Clang's implicit FunctionDecl (no declaration anywhere) is not resolved
+                    certainty = M.UNRESOLVED_CALL if nodes[child].get("implicit") else data["certainty"]
+                    call_details.append({"caller": name, "callee": callee, "certainty": certainty,
                                          "line": nodes[node]["line"]})
                     pair = [name, callee]
                     resolved = data["certainty"] == M.CERTAIN and nodes[node]["resolved"] in M.RESOLVED_TO_FUNC
