@@ -54,6 +54,11 @@ class _Fn:
         self.labels = {}
         self.gotos = []
         self.label_refs = []    # (Use node, label) of GNU `&&label`
+        # jumps into a protected scope (Clang: "cannot jump …"): the variably modified locals and the GNU statement
+        # expressions open at each point; a label records them, a goto must have them all (spec §12.1.2)
+        self.protected = []
+        self.label_context = {}  # label key -> tuple(protected) at the label
+        self.jumps = []          # (ast statement, label key, tuple(protected), message)
         self.computed = []      # GNU `goto *expr` Jump nodes
         self.complexity = 1
         self.stmt_map = {}      # id(ast statement / for-clause) -> node, list of nodes, or None
@@ -91,6 +96,9 @@ class CGraphBuilder(FlowFacts):
         self.fn = None
         self.owner = None
         self.ctx = []
+        # inside an unevaluated operand (sizeof / _Alignof of an expression, typeof, the controlling expression of
+        # _Generic): the nodes are made (what is written), but no read, write or statement reaches the cfg / dfg
+        self.unevaluated = 0
         self.direct_calls = []
         self.unresolved = {}
         self.builtins = {}
@@ -900,7 +908,9 @@ class CGraphBuilder(FlowFacts):
                 saved = self.owner
                 if self.fn is None and self.owner is None:
                     self.owner = (self.nodes[node]["file"], self.nodes[node].get("name") or "typeof")
+                self.unevaluated += 1
                 self.ast(node, self.expr(spec["operand"]), "typeof", index)
+                self.unevaluated -= 1
                 self.owner = saved
                 index += 1
 
@@ -1140,6 +1150,8 @@ class CGraphBuilder(FlowFacts):
         if init is not None:
             self.fn.var_init.add(node)
         self.var_dims[node] = self.array_dims(chain)
+        if "?" in self.var_dims[node] and not set(info["storage"]) & {"static", "extern"}:
+            self.fn.protected.append(("variable length array", node))
         self.nodes[node]["array_lengths"] = self.var_dims[node]
         self.push_ctx()
         self.var_children(node, chain, init, ct, info["align"])
@@ -1254,7 +1266,7 @@ class CGraphBuilder(FlowFacts):
                     self.ctype[node] = ct
                 if access == "addr":
                     data["address_taken"] = True
-                if self.fn is not None and target in self.fn.locals and self.ctx:
+                if self.fn is not None and target in self.fn.locals and self.ctx and not self.unevaluated:
                     self.ctx[-1][0].append((node, target))
             elif data["kind"] == M.FUNC:
                 self.ctype[node] = self.ctype.get(target)
@@ -1287,7 +1299,7 @@ class CGraphBuilder(FlowFacts):
         self.nodes[use]["text"] = e["label"]
         self.ast(node, use, "operand", 0)
         if self.fn is not None:
-            self.fn.label_refs.append((use, e["label"]))
+            self.fn.label_refs.append((use, e.get("key", e["label"])))
         self.ctype[node] = ("void", (PTR,))
         return node
 
@@ -1383,7 +1395,9 @@ class CGraphBuilder(FlowFacts):
             if operand["type"] == "TypeName":
                 self.type_name_of(node, operand)
             else:
+                self.unevaluated += 1
                 self.ast(node, self.expr(operand), "operand", 0)
+                self.unevaluated -= 1
             self.ctype[node] = ("unsigned long", ())
             return node
         node = self.ope(e, "Unary", op, e.get("prefix", True))
@@ -1391,6 +1405,10 @@ class CGraphBuilder(FlowFacts):
             child = self.expr(operand, "readwrite")
         elif op == "&":
             child = self.expr(operand, "addr", partial)
+        elif op in ("__real__", "__imag__") and access in ("write", "readwrite"):
+            child = self.expr(operand, access, True)     # one part of the complex object is written
+        elif op == "__extension__" and access in ("write", "readwrite"):
+            child = self.expr(operand, access, partial)  # `__extension__ x` is the lvalue x
         else:
             child = self.expr(operand)
         self.ast(node, child, "operand", 0)
@@ -1562,7 +1580,7 @@ class CGraphBuilder(FlowFacts):
         return node
 
     def e_GNUStatementExpression(self, e, access, partial):
-        if self.ctx:
+        if self.ctx and not self.unevaluated:
             self.ctx[-1][1].append(e)
         node = self.block(e["body"], depth=self.depth + 1, src=e)
         items = e["body"]["items"]
@@ -1621,7 +1639,9 @@ class CGraphBuilder(FlowFacts):
 
     def e_GenericSelection(self, e, access, partial):
         node = self.ope(e, "Generic", "_Generic")
+        self.unevaluated += 1
         self.ast(node, self.expr(e["expression"]), "operand", 0)
+        self.unevaluated -= 1
         for index, association in enumerate(e["associations"], 1):
             target = association["target"]
             child = self.expr(association["expression"])
@@ -2026,6 +2046,9 @@ class CGraphBuilder(FlowFacts):
         node = self.add(M.BLOCK, src if src is not None else compound, self.num(), depth=depth)
         saved = self.depth
         self.depth = depth
+        protected = len(self.fn.protected) if self.fn is not None else 0
+        if src is not None and self.fn is not None:
+            self.fn.protected.append(("statement expression", id(src)))
         self.push()
         index = 0
         for item in compound["items"]:
@@ -2039,6 +2062,8 @@ class CGraphBuilder(FlowFacts):
                 index += 1
         self.pop()
         self.depth = saved
+        if self.fn is not None:
+            del self.fn.protected[protected:]
         return node
 
     def cond(self, node, expression, role="cond", index=0):
@@ -2075,6 +2100,16 @@ class CGraphBuilder(FlowFacts):
             return [(n, "decl") for n in nodes]
         if kind == "StaticAssertion":
             return [(self.static_assert(s), "decl")]
+        if kind == "LocalLabelDeclaration":
+            # GNU `__label__ a, b;`: a Label per name (Clang's LabelDecl, at the name), no cfg node
+            fn.stmt_map[id(s)] = []
+            nodes = []
+            for item in s["labels"]:
+                offset = int(item["key"].rsplit("@", 1)[1])
+                nodes.append(self.add(M.LABEL, None, self.num(), loc=self.where(
+                    self.loc_at(offset, offset + len(item["name"]))), name=item["name"], local=True,
+                    declaration=True))
+            return [(n, "decl") for n in nodes]
         if kind == "ExpressionStatement":
             if s.get("error") is not None:
                 node = self.error_node(self.unit.errors[s["error"]], s)
@@ -2154,6 +2189,8 @@ class CGraphBuilder(FlowFacts):
                             label="")
         elif kind == "GotoStatement":
             node = self.add(M.JUMP, s, self.num(), type="goto", label=s["label"])
+            fn.jumps.append((s, s.get("key", s["label"]), tuple(fn.protected),
+                             "cannot jump from this goto statement to its label"))
         elif kind == "GNUComputedGoto":
             node = self.add(M.JUMP, s, self.num(), type="goto", label="*")
             self.cond(node, s["target"], "value", 0)
@@ -2161,8 +2198,10 @@ class CGraphBuilder(FlowFacts):
         elif kind == "GNUAsmStatement":
             node = self.asm_statement(s)
         elif kind == "LabeledStatement":
-            node = self.add(M.LABEL, s, self.num(), name=s["label"])
-            fn.labels[s["label"]] = node
+            key = s.get("key", s["label"])
+            node = self.add(M.LABEL, s, self.num(), name=s["label"], **({"local": True} if "key" in s else {}))
+            fn.labels[key] = node
+            fn.label_context[key] = tuple(fn.protected)
             self.sub(node, s["body"], "body", 0)
         else:
             self.fail(s, f"unknown statement node {kind}")
@@ -2192,7 +2231,8 @@ class CGraphBuilder(FlowFacts):
         self.push_ctx()
         index = 0
         for operand in s["outputs"]:
-            constraint = "".join(part.strip('"') for part in operand["constraint"]["parts"])
+            from orionparser.languages.c.pipeline import _constraint_text
+            constraint = _constraint_text(operand["constraint"])      # escapes decoded: `"+r"` is `+r`
             # GCC: `=` (written) or `+` (read and written) is the first character of an output constraint and holds
             # for every alternative (`"+r,m"`); `&` (early clobber) and the letters do not change the access
             child = self.expr(operand["expression"], "readwrite" if constraint.startswith("+") else "write")
@@ -2206,6 +2246,9 @@ class CGraphBuilder(FlowFacts):
         self.pop_ctx(node)
         if s.get("labels"):
             fn.complexity += len(s["labels"])        # each label is one more way out of the statement
+            for key in s.get("label_keys") or s["labels"]:
+                fn.jumps.append((s, key, tuple(fn.protected),
+                                 "cannot jump from this asm goto statement to one of its possible targets"))
         return node
 
     def file_scope_asm(self, s):
@@ -2352,6 +2395,10 @@ class CGraphBuilder(FlowFacts):
         body = self.block(definition["body"], 1)
         self.ast(node, body, "body", position)
         self.pop()
+        for statement, key, context, message in fn.jumps:
+            target = fn.label_context.get(key)
+            if target is not None and context[:len(target)] != target:
+                self.fail(statement, message)
         for use, label in fn.label_refs:
             target = fn.labels.get(label)
             if target is None:
@@ -2653,7 +2700,7 @@ class _Flow:
                 self.place(node, preds)
                 preds = [(node, M.FLOW)]
             return preds
-        if kind == "StaticAssertion":
+        if kind in ("StaticAssertion", "LocalLabelDeclaration"):
             return preds
         node = stmt_map.get(id(s))
         if kind == "ExpressionStatement":
@@ -2748,7 +2795,7 @@ class _Flow:
             return []
         if kind == "GotoStatement":
             self.place(node, preds)
-            fn.gotos.append((node, s["label"]))
+            fn.gotos.append((node, s.get("key", s["label"])))
             return []
         if kind == "GNUComputedGoto":
             # Any label whose address is taken (GNU `&&label`) may be the target.
@@ -2759,7 +2806,7 @@ class _Flow:
         if kind == "GNUAsmStatement":
             # asm goto: an edge to every label, and the fall-through
             self.place(node, preds)
-            for label in s.get("labels") or ():
+            for label in s.get("label_keys") or s.get("labels") or ():
                 fn.gotos.append((node, label))
             return [(node, M.FLOW)]
         if kind == "LabeledStatement":

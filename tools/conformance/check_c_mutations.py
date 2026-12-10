@@ -92,6 +92,8 @@ MUTATIONS = {
     "asm-label-anywhere": "an asm group anywhere (an expression, a parameter, a member) is dropped as an asm label",
     "asm-operands-unchecked": "asm operands, constraints and template references are not checked",
     "configs-rejected": "every non-default configuration is rejected after preprocessing, by the entry and afresh",
+    "asm-constraints-unchecked": "asm constraints are not validated (matching numbers / names, = + & placement)",
+    "columns-in-bytes": "node columns count UTF-8 bytes instead of characters",
 }
 
 
@@ -501,6 +503,31 @@ def apply(name):
             return select(graph, defines, *args, **kwargs)
         source_map.analyze_c_unit = analyze_c_unit
         variants.graph_for_config = graph_for_config
+    elif name == "asm-constraints-unchecked":
+        from orionparser.languages.c import pipeline
+        pipeline._output_constraint = lambda text: {"readwrite": text[:1] == "+", "early": False,
+                                                     "register": True, "memory": False}
+        pipeline._input_constraint = lambda text, outputs, names: None
+    elif name == "columns-in-bytes":
+        from pathlib import Path as _Path
+
+        def change(g):
+            root = _Path(g.graph.get("root") or ".")
+            lines = {}
+            for _, data in g.nodes(data=True):
+                col, line = data.get("col"), data.get("line")
+                if not col or not line or not data.get("file"):
+                    continue
+                if data["file"] not in lines:
+                    path = _Path(data["file"]) if _Path(data["file"]).is_absolute() else root / data["file"]
+                    try:
+                        lines[data["file"]] = path.read_text(encoding="utf-8").split(chr(10))
+                    except OSError:
+                        lines[data["file"]] = None
+                text = lines[data["file"]]
+                if text and 0 < line <= len(text):
+                    data["col"] = len(text[line - 1][:col - 1].encode("utf-8")) + 1
+        _after_build(change)
     else:
         raise SystemExit(f"unknown mutation {name}")
 

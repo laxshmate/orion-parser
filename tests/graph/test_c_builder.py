@@ -701,12 +701,124 @@ def test_gnu_asm_goto_labels_and_other_forms(tmp_path):
     "void f(void) { __asm__ volatile volatile(\"\"); }",
     "void f(void) { __asm__ const(\"\"); }",
     "__asm__ volatile(\"x\");",
+    # constraints Clang rejects on every target (TargetInfo::validateOutputConstraint / validateInputConstraint)
+    "void f(int x) { __asm__(\"\" : \"=r\"(x) : \"1\"(x)); }",              # matching out of range
+    "void f(int x) { __asm__(\"\" : \"=r\"(x) : \"r\"(x), \"1\"(x)); }",  # matching an input
+    "void f(int x) { __asm__(\"\" : \"=r\"(x) : \"99999999999999999999\"(x)); }",
+    "void f(int x) { __asm__(\"\" : [o] \"=r\"(x) : \"[p]\"(x)); }",        # unknown name
+    "void f(int x) { __asm__(\"\" : \"=r\"(x) : [i] \"r\"(x), \"[i]\"(x)); }",   # the name of an input
+    "void f(int x) { __asm__(\"\" : \"+r\"(x) : \"0\"(x)); }",              # matching a `+` output
+    "void f(int x) { __asm__(\"\" : [v] \"+r\"(x) : \"\\x5bv]\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"=r\"(x) : \"0\"(x), \"0\"(x)); }",  # two inputs tied to one output
+    "void f(int x) { __asm__(\"\" : \"=r\"(x) : \"\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"=r\"(x) : \"&r\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"=r\"(x) : \"r=\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"=0\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"=+r\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"==r\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"=i\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"+&m\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"=&\"(x)); }",
+    "void f(int x) { __asm__(\"\" ::: \"cc\", \"\"); }",
+    # asm labels: K&R parameters, attributes before the label of an object
+    "int f(a) int a __asm__(\"x\"); { return a; }",
+    "int x __attribute__((used)) __asm__(\"y\");",
+    "int (*fp)(void) __attribute__((used)) __asm__(\"y\");",
+    # C17 6.8.5p3, GNU local labels, jumps into protected scopes
+    "void f(void) { for (static int i = 0; ;) break; }",
+    "void f(void) { for (extern int i; ;) break; }",
+    "void f(void) { for (typedef int T; ;) break; }",
+    "void f(void) { int x = 0; __label__ l; l: ; goto l; }",
+    "void f(void) { __label__ l; }",
+    "void f(void) { ({ __label__ l; l: 1; }); goto l; }",
 ])
 def test_gnu_asm_rejected_where_clang_rejects(snippet):
     from orionparser.languages.c.pipeline import CPipeline
     from orionparser.languages.c_family import CParseError
     with pytest.raises(CParseError):
         CPipeline().parse_with_positions(snippet, gnu_extensions=True)
+
+
+@pytest.mark.parametrize("snippet", [
+    "void f(int x) { __asm__(\"\" : \"=r\"(x) : \"0\"(x), \"i\"(1)); }",
+    "void f(int x) { __asm__(\"\" : [o] \"=r\"(x) : \"[o]\"(x), \"%r\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"=r\"(x) : \"00\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"=@ccz\"(x), \"=r#x\"(x) : \"p\"(x)); }",
+    "void f(int x) { __asm__(\"\" : \"=r\"(__extension__ x), \"=r\"(_Generic(x, int: x, default: 1))); }",
+    "void f(_Complex double z) { __asm__(\"\" : \"=r\"(__real__ z)); }",
+    "int f(void) __attribute__((used)) __asm__(\"y\");",
+    "int (*g(void))(int) __attribute__((used)) __asm__(\"y\");",
+    "void f(void) { for (register int i = 0; ;) break; }",
+    "void f(void) { __label__ l, m; l: ; m: ; goto l; }",
+    "void f(void) { ({ __label__ l; l: 1; }); ({ __label__ l; l: 2; }); }",
+    "void f(int n) { { int a[n]; l: a[0] = 1; goto l; } }",
+    "void f(void) { ({ goto l; 1; }); l: ; }",
+])
+def test_gnu_asm_and_gnu_forms_accepted_where_clang_accepts(snippet):
+    from orionparser.languages.c.pipeline import CPipeline
+    CPipeline().parse_with_positions(snippet, gnu_extensions=True)
+
+
+@pytest.mark.parametrize("snippet", [
+    "void f(int n) { goto l; { int a[n]; l: a[0] = 1; } }",
+    "void f(int n) { __asm__ goto(\"\" : : : : l); { int a[n]; l: a[0] = 1; } }",
+    "void f(void) { goto l; ({ l: 1; }); }",
+])
+def test_jump_into_a_protected_scope_is_rejected_by_the_graph(tmp_path, snippet):
+    """Clang: cannot jump from this goto statement to its label (a variable length array, a statement expression)."""
+    with pytest.raises(ValueError, match="cannot jump"):
+        graph_of(tmp_path, snippet + chr(10))
+
+
+def test_unevaluated_operands_reach_neither_cfg_nor_dfg(tmp_path):
+    """sizeof / typeof / _Generic operands are nodes of the ast layer, but no statement of theirs is a cfg node
+    and no read or write in them is a dfg use (spec §12.6)."""
+    g = graph_of(tmp_path, """\
+        int g(int);
+        int f(int x)
+        {
+          __typeof__(({ __asm__("" : "+r"(x)); x; })) y = 0;
+          int n = sizeof(({ x = 3; g(x); }));
+          int k = _Generic(x = 4, int: 1);
+          return x + y + n + k;
+        }
+        """)
+    cfg = [g.nodes[v]["text"] for _, v, e in g.edges(data=True) if e["layer"] == M.CFG]
+    assert not any(t.startswith(("x = 3", "__asm__", "g(x)")) for t in cfg)
+    flows = _dfg(g)
+    assert (("Var", "x", None, 2), ("Use", "x", "read", 7)) in flows      # nothing in the operands wrote x
+    assert not any(target[3] in (4, 5, 6) and target[1] == "x" for _, target in flows)
+    assert find(g, M.ASM) and find(g, M.CALL, callee_name="g")              # the nodes are there
+
+
+def test_gnu_local_labels_and_complex_parts(tmp_path):
+    g = graph_of(tmp_path, """\
+        double f(int x, _Complex double z)
+        {
+          int a = ({ __label__ out; int r_ = x; if (r_ < 0) goto out; out: r_; }),
+              b = ({ __label__ out; int r_ = x + 1; if (r_ < 0) goto out; out: r_; });
+          __real__ z = a + b;
+          return __imag__ z;
+        }
+        """)
+    labels = [n for n in find(g, M.LABEL) if g.nodes[n].get("declaration")]
+    assert len(labels) == 2 and all(g.nodes[n]["local"] for n in labels)
+    gotos = [(u, v) for u, v, e in g.edges(data=True) if e["layer"] == M.CFG and e["branch"] == "goto"]
+    assert len(gotos) == 2 and len({v for _, v in gotos}) == 2          # each expansion's own `out`
+    real = one(g, M.OPE, name="__real__")
+    assert g.nodes[child(g, real, "operand")]["access"] == "write" and g.nodes[child(g, real, "operand")]["partial"]
+    assert g.nodes[child(g, one(g, M.OPE, name="__imag__"), "operand")]["access"] == "read"
+
+
+def test_gnu_asm_constraint_value_is_read_unescaped(tmp_path):
+    g = graph_of(tmp_path, """\
+        int f(int x)
+        {
+          __asm__("" : "\\x2br"(x));
+          return x;
+        }
+        """)
+    assert [g.nodes[u]["access"] for u in find(g, M.USE, name="x", line=3)] == ["readwrite"]
 
 
 def test_gnu_asm_template_references_accepted():
@@ -758,5 +870,5 @@ def test_gnu_asm_goto_in_the_flowchart(tmp_path):
     asm = next(n for n in view["nodes"] if n["label"].startswith("__asm__"))
     assert (asm["type"], asm.get("branch")) == ("decision", "asm goto")
     labels = sorted(e["label"] for e in view["edges"] if e["from"] == asm["id"])
-    assert labels == ["", "goto done", "goto other"]
+    assert labels == ["fallthrough", "goto done", "goto other"]
     assert _structure(view)[0] == ["asm goto"]

@@ -91,8 +91,12 @@ class Tree:
 
     # -- locations ---------------------------------------------------------------------------------
     def _file_location(self, location):
+        """(file, line, column, offset): the column in characters (libclang counts UTF-8 bytes, Orion characters:
+        spec §12.3), the offset in bytes."""
+        from c_clang_oracle import char_column
         f, line, col, offset = location._get_instantiation()
-        return (f.name if f is not None else None), line, col, offset
+        name = f.name if f is not None else None
+        return name, line, char_column(name, line, col), offset
 
     def spelling(self, location):
         """(file, line, col, offset, token text) of the spelling of a location (any kind)."""

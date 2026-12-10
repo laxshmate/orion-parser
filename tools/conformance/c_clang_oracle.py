@@ -159,6 +159,37 @@ ASM_WRAPPERS = frozenset({"ImplicitCastExpr", "ParenExpr", "ConstantExpr", "Full
                           "ImaginaryLiteral"})
 
 
+_LINES = {}
+
+
+def _file_lines(name):
+    """The lines of a file as bytes (split at "\\n" only, as Clang counts lines), or None if it cannot be read."""
+    if name not in _LINES:
+        path = re.sub(r"^/mnt/([a-zA-Z])/", lambda m: m[1].upper() + ":/", name)
+        try:
+            with open(path, "rb") as f:
+                _LINES[name] = [line.rstrip(b"\r") for line in f.read().split(b"\n")]
+        except OSError:
+            _LINES[name] = None
+    return _LINES[name]
+
+
+def char_column(name, line, col):
+    """The column in characters of Clang's column ``col`` (UTF-8 bytes) on ``line`` of file ``name``.
+
+    Orion counts columns in characters (code points; spec §12.3), Clang and libclang in bytes: every comparison of
+    a column converts Clang's.  A file that cannot be read (``<scratch space>``, ``<built-in>``) is left as it is."""
+    if not name or line is None or col is None or str(name).startswith("<"):
+        return col
+    lines = _file_lines(str(name))
+    if not lines or not 0 < line <= len(lines):
+        return col
+    raw = lines[line - 1]
+    if raw.isascii():
+        return col
+    return len(raw[:col - 1].decode("utf-8", "replace")) + 1
+
+
 class _SourceColumns:
     """Whether a column of the .i is the column of the source line it stands for: the .i line and the source
     line agree up to it (no macro expanded, no comment removed before it).  Where they do not, the .i column says
@@ -171,19 +202,16 @@ class _SourceColumns:
     def _source(self, name):
         if name not in self.sources:
             path = re.sub(r"^/mnt/([a-zA-Z])/", lambda m: m[1].upper() + ":/", name)
-            try:
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    self.sources[name] = f.read().splitlines()
-            except OSError:
-                self.sources[name] = None
+            lines = _file_lines(path)
+            self.sources[name] = None if lines is None else [line.decode("utf-8", "replace") for line in lines]
         return self.sources[name]
 
     def column(self, actual, col):
         if col is None or self.i_path is None:
             return None
         if self.i_lines is None:
-            with open(self.i_path, encoding="utf-8", errors="replace") as f:
-                self.i_lines = f.read().splitlines()
+            self.i_lines = [line.decode("utf-8", "replace") for line in _file_lines(str(self.i_path)) or []]
+        col = char_column(str(self.i_path), actual, col)       # Clang's bytes -> characters of the .i line
         name, line = self.lmap.presumed(actual)
         source = self._source(name) if name else None
         if not source or not 0 < line <= len(source) or not 0 < actual <= len(self.i_lines):
@@ -539,9 +567,10 @@ def _place(loc):
         return None
     if "expansionLoc" in loc:
         e, sp = loc["expansionLoc"], loc.get("spellingLoc") or loc["expansionLoc"]
-        return (e["_at"][1], e.get("col"), sp["_at"][0], sp["_at"][1], sp.get("col"),
-                bool(e.get("isMacroArgExpansion")), True)
-    return (loc["_at"][1], loc.get("col"), loc["_at"][0], loc["_at"][1], loc.get("col"), False, False)
+        return (e["_at"][1], char_column(e["_at"][0], e["_at"][1], e.get("col")), sp["_at"][0], sp["_at"][1],
+                char_column(sp["_at"][0], sp["_at"][1], sp.get("col")), bool(e.get("isMacroArgExpansion")), True)
+    col = char_column(loc["_at"][0], loc["_at"][1], loc.get("col"))       # bytes -> characters (spec §12.3)
+    return (loc["_at"][1], col, loc["_at"][0], loc["_at"][1], col, False, False)
 
 
 def all_node_places(function):

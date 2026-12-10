@@ -314,7 +314,7 @@ def _line_col(path, offset, cache={}):
         data = cache[path] = Path(path).read_bytes()
     line = data.count(b"\n", 0, offset) + 1
     start = data.rfind(b"\n", 0, offset) + 1
-    return line, offset - start + 1
+    return line, len(data[start:offset].decode("utf-8", "replace")) + 1     # characters, as Orion (spec §12.3)
 
 
 def _dot_place(tree, node, wanted):
@@ -501,7 +501,9 @@ def generic_type_nodes(c_path, args, table, clang_query="clang-query"):
                 unknown.add(f"clang-query: location {first!r}")
                 continue
             last_file, last_line, col = f.group("file"), int(f.group("line")), f.group("col")
-        place = (last_line, int(col), last_file, last_line, int(col), False, False)
+        from c_clang_oracle import char_column           # clang-query counts bytes, Orion characters
+        col = char_column(last_file, last_line, int(col))
+        place = (last_line, col, last_file, last_line, col, False, False)
         kind = m.group("kind")
         rows = table.lookup("json", kind, lambda when: when in ("named", "explicit"))
         if rows is None:

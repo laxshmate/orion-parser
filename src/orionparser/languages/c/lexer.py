@@ -23,7 +23,7 @@ class LexicalRules:
         **{word: word.upper() for word in "if else while for return break continue do switch case default goto _Generic static sizeof _Alignof _Alignas _Atomic struct union enum _Static_assert".split()},
     }
     tokens = tuple(sorted(set(keywords.values()) | {
-        "BUILTIN_VA_ARG", "BUILTIN_OFFSETOF", "BUILTIN_TYPES_COMPATIBLE", "GNU_ASM", "GNU_BLOCK_OPEN", "GNU_EXTENSION", "GNU_TYPEOF", "NAME", "DECL_NAME", "MEMBER_NAME", "LABEL_NAME", "TAG_NAME", "ENUM_NAME", "TYPEDEF_NAME", "BLOCK_OPEN", "FUNCTION_OPEN", "PARAM_OPEN", "NUMBER", "CHARACTER", "STRING", "INC", "DEC", "ARROW", "SHIFT", "COMPARE",
+        "BUILTIN_VA_ARG", "BUILTIN_OFFSETOF", "BUILTIN_TYPES_COMPATIBLE", "GNU_ASM", "GNU_BLOCK_OPEN", "GNU_EXTENSION", "GNU_LABEL", "GNU_REAL", "GNU_TYPEOF", "NAME", "DECL_NAME", "MEMBER_NAME", "LABEL_NAME", "TAG_NAME", "ENUM_NAME", "TYPEDEF_NAME", "BLOCK_OPEN", "FUNCTION_OPEN", "PARAM_OPEN", "NUMBER", "CHARACTER", "STRING", "INC", "DEC", "ARROW", "SHIFT", "COMPARE",
         "EQUAL", "AND", "OR", "ASSIGN_OP", "ELLIPSIS",
     }))
     literals = "{}[]();,:?~!%^&*+-=/<>|."

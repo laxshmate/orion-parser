@@ -10,6 +10,10 @@ _ALIASES = {
     # GNU __alignof__ takes an expression or a type name, like sizeof: parsed by the sizeof rules
     "__alignof__": ("SIZEOF", "__alignof__"), "__alignof": ("SIZEOF", "__alignof__"),
     "__signed__": ("TYPE", "signed"), "__builtin_va_list": ("TYPE", "__builtin_va_list"),
+    # GNU local labels and complex parts (the parser checks GNU mode / system header like __extension__)
+    "__label__": ("GNU_LABEL", "__label__"),
+    "__real__": ("GNU_REAL", "__real__"), "__real": ("GNU_REAL", "__real__"),
+    "__imag__": ("GNU_REAL", "__imag__"), "__imag": ("GNU_REAL", "__imag__"),
 }
 _GROUPED = {"__attribute", "__attribute__", "__asm", "__asm__"}
 _ASM = {"__asm", "__asm__"}
@@ -121,7 +125,7 @@ def header_tokens(tokens, grammar, extensions):
             continue
         extensions.append(record)
         if spelling in _GROUPED:
-            dropped = token.lexpos
+            dropped = (token.lexpos, end)
         if spelling in _ALIASES:
             token.spelling = spelling  # keeps the source extent for position tables
             token.type, token.value = _ALIASES[spelling]

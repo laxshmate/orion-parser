@@ -494,6 +494,22 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "c06_unicode_columns.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "c07_gnu_local_labels.c": {
+  "tier": "strict",
+  "functions": 2,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "c10_reject_return_operand.c": {
   "result": "clang-rejects",
   "tier": "lenient",
@@ -582,6 +598,24 @@
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "invalid use of a cast in a inline asm context requiring an lvalue: remove the cast or build with -fheinous-gnu-extensions",
+  "orion": "rejects"
+ },
+ "c25_reject_matching_range.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "invalid input constraint '1' in asm",
+  "orion": "rejects"
+ },
+ "c26_reject_matching_plus.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "invalid input constraint '[v]' in asm",
+  "orion": "rejects"
+ },
+ "c27_reject_input_amp.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "invalid input constraint '&r' in asm",
   "orion": "rejects"
  },
  "d01_dollar.c": {

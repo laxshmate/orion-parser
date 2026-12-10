@@ -50,12 +50,14 @@ WORD = re.compile(r"[A-Za-z_]\w*")
 # 2: an "n/a" configuration is checked with clang (na_kind "preprocess" / "clang rejects too").
 # 3: clang with -fgnu-keywords (CLANG_FLAGS); both rejecting at different places is a difference; a preprocessing
 #    failure is checked with GNU cpp; a crash of the entry or of the fresh build is always a difference.
-STATE_VERSION = 3
+# 4: the first errors are compared by (file, line, column), clang's column in characters as Orion's.
+STATE_VERSION = 4
 CLANG_ACCEPTS = "clang accepts, Orion rejects"
 ELSEWHERE = "both reject, different place"
 CPP_ACCEPTS = "GNU cpp preprocesses it, Orion does not"
 CRASH = "Orion crashed (not a diagnosed error)"
-_PLACE = re.compile(r"^(.*?):(\d+):(?:\d+:)? ")
+_PLACE = re.compile(r"^(.*?):(\d+):(?:(\d+):)? ")
+SAME_LINE = "clang rejects too (same line, column not comparable)"
 NOT_MACROS = {"defined", "__GNUC__", "__GNUC_MINOR__", "__GNUC_PATCHLEVEL__", "__STDC__", "__STDC_VERSION__",
               "__cplusplus", "__has_include", "__has_attribute", "__has_builtin"}
 
@@ -153,12 +155,36 @@ def case_configs(path):
 
 
 def error_place(message):
-    """(file, line) at the start of a diagnostic ``file:line[:col]: …`` (the file normalized), or None."""
+    """(file, line, column) at the start of a diagnostic ``file:line[:col]: …`` (the file normalized; column None
+    if not given), or None."""
     m = _PLACE.match(message or "")
     if not m:
         return None
     name = re.sub(r"^/mnt/([a-zA-Z])/", lambda g: g[1].upper() + ":/", m[1].strip())
-    return os.path.normcase(os.path.normpath(name)), int(m[2])
+    return os.path.normcase(os.path.normpath(name)), int(m[2]), int(m[3]) if m[3] else None
+
+
+def clang_place(message, path):
+    """(place, comparable) of clang's first error on the preprocessed text at ``path``: the column converted from
+    UTF-8 bytes to characters (Orion's unit, spec §12.3) on the .i line; ``comparable`` is False where that .i line
+    is not the source line up to the column (a macro expanded or a comment removed before it), so the column says
+    nothing about the source column Orion reports."""
+    import c_clang_oracle as oracle
+    place = error_place(message)
+    if place is None or place[2] is None:
+        return place, False
+    lmap = oracle.LineMap(path)
+    wanted = place[:2]
+    for actual in range(1, len(lmap.file_of)):
+        name, line = lmap.presumed(actual)
+        if name and line == wanted[1] and error_place(f"{name}:{line}:1: x")[:2] == wanted:
+            col = oracle.char_column(path, actual, place[2])
+            i_lines = oracle._file_lines(path) or []
+            source = oracle._file_lines(re.sub(r"^/mnt/([a-zA-Z])/", lambda g: g[1].upper() + ":/", name)) or []
+            text = i_lines[actual - 1].decode("utf-8", "replace") if actual <= len(i_lines) else ""
+            original = source[line - 1].decode("utf-8", "replace") if 0 < line <= len(source) else None
+            return (place[0], place[1], col), original is not None and text[:col] == original[:col]
+    return place, False
 
 
 def gnu_cpp_verdict(file, defs, common):
@@ -186,7 +212,8 @@ def gnu_cpp_verdict(file, defs, common):
 def clang_verdict(text):
     """(accepted, tier, first error) of clang on Orion's preprocessed text: CLANG_FLAGS without the AST dump,
     then (only if rejected) with LENIENT_FLAGS too — the tiers of c_clang_oracle.run_tiered.  The first error is
-    the strict tier's, as ``file:line:col: message`` (the place clang gives through the line markers)."""
+    the strict tier's, as ``file:line:col: message`` (the place clang gives through the line markers); when
+    rejected, the second value is clang_place of it."""
     import subprocess
     import tempfile
     import c_clang_oracle as oracle
@@ -203,9 +230,11 @@ def clang_verdict(text):
                 return True, tier, None
             if first is None:
                 first = (errors[0] if errors else f"clang exit code {run.returncode}")[:300]
-        return False, None, first
+                place = clang_place(first, path)
+        return False, place, first
     finally:
         os.unlink(path)
+        oracle._LINES.pop(path, None)
 
 
 def check_file(job):
@@ -279,10 +308,15 @@ def check_file(job):
             if accepted:
                 record["clang_tier"] = tier
                 return differ(CLANG_ACCEPTS)
-            theirs, ours = error_place(message), error_place(record.get("fresh_error"))
-            if theirs is None or ours is None or theirs != ours:
-                record["places"] = [theirs, ours]
+            (theirs, comparable), ours = tier, error_place(record.get("fresh_error"))
+            record["places"] = [theirs, ours]
+            if theirs is None or ours is None or theirs[:2] != ours[:2]:
                 return differ(ELSEWHERE)
+            if theirs[2] != ours[2]:
+                if comparable:
+                    return differ(ELSEWHERE)
+                record["result"], record["na_kind"] = "n/a", SAME_LINE
+                return record
             record["result"], record["na_kind"] = "n/a", "clang rejects too"
             return record
         if fresh is None or entry is None:
@@ -430,7 +464,7 @@ def main(argv=None):
             rows = [done[key_of(j)] for j in jobs]
     bad = 0
     print(f"{'corpus':<26} {'files':>5} {'runs':>5} {'configs':>7} {'equal':>6} {'differ':>6} {'(select':>8} "
-          f"{'reproc.)':>8} {'(clang+':>8} {'n/a':>5} {'(pp':>5} {'clang-)':>7} {'old':>4}")
+          f"{'reproc.)':>8} {'(clang+':>8} {'n/a':>5} {'(pp':>5} {'clang-':>6} {'line)':>5} {'old':>4}")
     for name in dict.fromkeys(r["corpus"] for r in rows):
         mine = [r for r in rows if r["corpus"] == name]
         configs = [c for r in mine for c in r["configs"]]
@@ -440,17 +474,20 @@ def main(argv=None):
         accepts = sum(1 for c in configs if c["result"] == "different" and c.get("diffs")
                       and c["diffs"][0][2] in (CLANG_ACCEPTS, ELSEWHERE, CPP_ACCEPTS, CRASH))
         bad += counts["different"] + sum(1 for r in mine if r["error"]) + na["unchecked"]
+        same_line = na[SAME_LINE]
         print(f"{name:<26} {len(mine):>5} {sum(r.get('runs', 0) for r in mine):>5} {len(configs):>7} "
               f"{counts['equal']:>6} {counts['different']:>6} {sources['select_config']:>8} "
               f"{sources['repreprocessed']:>8} {accepts:>8} {counts['n/a']:>5} {na['preprocess']:>5} "
-              f"{na['clang rejects too']:>7} {na['unchecked']:>4}")
+              f"{na['clang rejects too']:>6} {same_line:>5} {na['unchecked']:>4}")
     print("(configs = every configuration tried; equal / differ = the entry point graph_for_config against the "
           "graph built afresh, every node, edge and attribute; select / reproc. = how the entry made the equal "
           "ones; clang+ = of the differences, configurations Orion cannot analyze (entry nor afresh) that an oracle "
-          "does not back: \"" + CLANG_ACCEPTS + "\", \"" + ELSEWHERE + "\" (first errors on different lines), \""
+          "does not back: \"" + CLANG_ACCEPTS + "\", \"" + ELSEWHERE + "\" (first errors at different places), \""
           + CPP_ACCEPTS + "\", \"" + CRASH + "\"; n/a = cannot be analyzed at all, by the entry "
           "nor afresh: pp = preprocessing fails and GNU cpp fails too, clang- = after preprocessing, and clang "
-          "rejects the text too with its first error on the same line as Orion's; "
+          "rejects the text too with its first error at the same place (file, line, column in characters) as "
+          "Orion's, line = the same file and line, and the column not comparable (a macro expanded or a comment "
+          "removed before it on that line of the .i); "
           "old = n/a without that check (a result of an older version: counted as a difference))")
     shown = 0
     for r in rows:

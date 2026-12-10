@@ -538,6 +538,8 @@ def _flowchart(ix, symbol, line=None, **_):
             return "flow", f"goto {nodes[u].get('label', '')}".strip()
         if branch in (M.TRUE, M.FALSE):
             return branch, BRANCH_LABEL[branch]
+        if nodes[u]["kind"] == M.ASM and nodes[u].get("labels"):
+            return "flow", "fallthrough"        # asm goto: the way on when it jumps to none of its labels
         return "flow", ""
 
     flow = [[u, v, *mapped(u, v, b)] for u, v, b in edges]

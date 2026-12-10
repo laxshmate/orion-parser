@@ -62,6 +62,7 @@ json	ContinueStmt	-	Jump	begin
 json	GotoStmt	-	Jump	begin
 json	IndirectGotoStmt	-	Jump	begin	goto *p
 json	LabelStmt	-	Label	begin
+json	LabelDecl	-	Label	loc	GNU local label `__label__ l;` (in a DeclStmt; Orion: Label local=True declaration=True at the name)
 json	GCCAsmStmt	-	Asm	begin	GNU asm statement: its children are the output then the input expressions (template, constraints, clobbers and goto labels are not in the JSON; Orion keeps them as attributes)
 json	DeclStmt	-	-	transparent	Orion puts the declared nodes under the enclosing Block
 json	NullStmt	-	-	skip	a lone ";" (Orion has no node)

@@ -20,9 +20,14 @@ class DeclarationRules:
         else:
             for label, offset in self.goto_targets.items():
                 if label not in self.labels:
-                    raise self.error(offset, f"undefined label {label!r}")
+                    raise self.error(offset, f"undefined label {label.split('@')[0]!r}")
+            for label, offset in getattr(self, "local_labels", {}).items():
+                if label not in self.labels:      # a `__label__` declared but never defined (Clang rejects it)
+                    raise self.error(offset, f"use of undeclared label {label.split('@')[0]!r}")
             self.labels.clear()
             self.goto_targets.clear()
+            if getattr(self, "local_labels", None):
+                self.local_labels.clear()
             decl = p[1]
             p[0] = {"type": "FunctionDefinition", "specifiers": decl["specifiers"],
                     "declarator": decl["declarators"][0]["declarator"],
@@ -484,6 +489,16 @@ class DeclarationRules:
         self.declare(p.stack, declarator, binding)
         decl["declarators"].append({"type": "InitDeclarator", "declarator": declarator, "initializer": None})
         p[0] = decl
+        attribute_end = getattr(self, "attribute_label", None)
+        if attribute_end is not None:
+            # `int x __attribute__((used)) __asm__("y");`: Clang takes attributes before an asm label only after
+            # the declarator of a function (`int f(void) __attribute__((nothrow)) __asm__("g");`)
+            self.attribute_label = None
+            node, constructor = declarator, None
+            while node is not None and node.get("type") != "Identifier":
+                constructor, node = node, node.get("declarator")
+            if constructor is None or constructor.get("type") != "FunctionDeclarator":
+                raise self.error(attribute_end, "expected ';' after top level declarator")
 
     def p_declared_list(self, p):
         """declared_list : first_head
