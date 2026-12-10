@@ -1846,6 +1846,10 @@ class _Run:
             if severity == "gcc-pedwarn":
                 # (Clang -pedantic-errors, the strict analysis: a warning, e.g. an overflow in #if)
                 severity = "warning" if self.clang else "pedwarn"
+            if severity == "clang-only-error":       # (GCC says nothing: its multi-character warning comes apart)
+                if self.clang:
+                    self.error(place, msg)
+                return
             if severity == "clang-error":
                 if self.clang:
                     self.error(place, msg)
