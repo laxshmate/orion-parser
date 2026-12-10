@@ -33,6 +33,8 @@ from __future__ import annotations
 
 PTR, ARR, FUN = "ptr", "array", "func"
 
+_UNSIGNED_NAMES = {"unsigned char", "unsigned short", "unsigned int", "unsigned long", "unsigned long long",
+                   "unsigned __int128", "char16_t"}
 _BUILTIN_WORDS = {"signed", "unsigned", "short", "long", "int", "char", "_Bool", "void", "float", "double",
                   "_Complex", "__int128"}
 
@@ -380,9 +382,13 @@ class SemanticChecks:
     # -- integer constant expressions --------------------------------------------------------------------------
     def ice_problem(self, e):
         """None if ``e`` may be an integer constant expression; "error" if Clang cannot fold it (it reads an
-        object that is not const, or calls a function); "fold" if Clang folds it (a const object, a comma):
-        an extension; "float" for a floating constant."""
+        object that is not const, or calls a function); "fold" if Clang folds it (a const object, a comma, a
+        floating operand that is not the immediate operand of a cast — C17 6.6p6, Clang's CheckICE): an
+        extension.  After "error", ``self.ice_error_at`` is Clang's place of the diagnostic: the first
+        subexpression its evaluator fails on (an object read, a call: its name; an assignment, `++`: its
+        operator), or the start of ``e`` when that is a division by zero."""
         worst = None
+        failures = []                       # (offset, division by zero?)
         stack = [(e, False, False)]
         while stack:
             x, unevaluated, guarded = stack.pop()     # (guarded: an arm not taken)
@@ -394,9 +400,22 @@ class SemanticChecks:
             if kind in ("TypeName",):
                 continue
             if kind == "UnaryExpression" and x.get("operator") in ("sizeof", "_Alignof", "__alignof__"):
+                if x["operator"] == "sizeof" and not unevaluated and self.sizeof_vla(x["operand"]):
+                    # (the size of a VLA is computed at run time: not a constant, Clang's CheckICE)
+                    if not guarded:
+                        failures.append((self.start_of(x), False))
+                    else:
+                        worst = worst or "fold"
+                    continue
                 stack.append((x["operand"], True, guarded))
                 continue
             if kind == "GNUTypeof":
+                continue
+            if kind == "GenericSelection" and not unevaluated:
+                # (Clang's CheckICE: the result expression only; the controlling expression is not evaluated)
+                selected = self.generic_selected(x)
+                chosen = x["associations"] if selected is None else [x["associations"][selected]]
+                stack.extend((a["expression"], False, guarded) for a in chosen)
                 continue
             if unevaluated:
                 stack.extend((v, True, guarded) for v in x.values() if isinstance(v, (dict, list)))
@@ -413,27 +432,55 @@ class SemanticChecks:
                     worst = worst or "fold"
                     continue
                 if not guarded:
-                    return "error"
+                    failures.append((self.start_of(x), False))
+                    continue
                 worst = worst or "fold"     # (in an arm not taken: folded, Clang's ICEIfUnevaluated)
+                continue
+            if kind == "NumericLiteral":
+                if isinstance(self.evaluator.number(x["raw"]), float):
+                    worst = worst or "fold"     # (a floating constant not under a cast)
+                continue
+            if kind == "CastExpression":
+                operand = x["operand"]
+                target = self.type_name_ft(x["target"])
+                if operand.get("type") == "NumericLiteral" and isinstance(self.evaluator.number(operand["raw"]),
+                                                                          float):
+                    # (the immediate operand of a cast: a constant unless it does not fit the type)
+                    if self.is_integer(target) and not self.float_fits(self.evaluator.number(operand["raw"]),
+                                                                       target):
+                        worst = worst or "fold"
+                    elif not self.is_integer(target) and target is not None:
+                        worst = worst or "fold"
+                    continue
+                source = self.value_ft(operand)
+                if target is not None and source is not None and not (
+                        (self.is_integer(target) or self.void_t(target)) and self.is_integer(source)):
+                    worst = worst or "fold"     # (a cast that is not integral: not an ICE, folded)
+                stack.append((operand, False, guarded))
                 continue
             if kind in ("CallExpression",):
                 callee = x.get("callee") or {}
                 if callee.get("type") == "Identifier" and callee.get("name", "").startswith("__builtin_"):
                     continue                    # (`__builtin_constant_p` … are constants)
                 if not guarded:
-                    return "error"
+                    failures.append((self.start_of(x), False))
+                    continue
                 worst = worst or "fold"     # (in an arm not taken: folded, Clang's ICEIfUnevaluated)
                 continue
             if kind in ("AssignmentExpression",) or (kind == "UnaryExpression" and x.get("operator") in ("++", "--")):
                 if not guarded:
-                    return "error"
+                    at = self.op_after(x["left"], x["operator"]) if kind == "AssignmentExpression" \
+                        else self.unary_op_at(x, x["operator"])
+                    failures.append((at if at is not None else self.start_of(x), False))
+                    continue
                 worst = worst or "fold"     # (in an arm not taken: folded, Clang's ICEIfUnevaluated)
                 continue
             if kind == "CommaExpression":
                 worst = worst or "fold"
             if kind in ("GNUStatementExpression", "CompoundLiteral"):
                 if not guarded:
-                    return "error"
+                    failures.append((self.start_of(x), False))
+                    continue
                 worst = worst or "fold"     # (in an arm not taken: folded, Clang's ICEIfUnevaluated)
                 continue
             if kind == "ConditionalExpression" and x.get("consequent") is not None:
@@ -451,9 +498,45 @@ class SemanticChecks:
                     continue
             if kind == "BinaryExpression" and x.get("operator") in ("/", "%") and not guarded \
                     and self.evaluator.value(x["right"]) == 0:
-                return "error"                  # (a division by zero is not a constant: Clang's CheckICE)
+                # (a division by zero is not a constant: Clang's CheckICE)
+                failures.append((self.start_of(x), True))
             stack.extend((v, False, guarded) for k, v in x.items() if isinstance(v, (dict, list)))
+        if failures:
+            at, division = min(failures, key=lambda f: (f[0] is None, f[0] or 0))
+            self.ice_error_at = self.written_start(e) if division or at is None else at
+            return "error"
         return worst
+
+    def sizeof_vla(self, operand):
+        """The operand of `sizeof` (a type name or an expression) has a variable length array type."""
+        if not isinstance(operand, dict):
+            return False
+        if operand.get("type") == "TypeName":
+            t = self.type_name_ft(operand)
+        elif operand.get("type") in ("Identifier", "SubscriptExpression", "UnaryExpression", "MemberExpression"):
+            if operand.get("type") == "UnaryExpression" and operand.get("operator") not in ("*", "__extension__"):
+                return False
+            t = self.expr_ft(operand)
+        else:
+            return False
+        while t is not None and t[0] == "a":
+            if t[2] == "?":
+                return True
+            t = t[1]
+        return False
+
+    def float_fits(self, value, target):
+        """APFloat::convertToInteger toward zero of ``value`` to the integer type ``target`` is not invalid."""
+        name = self.integer_name(target)
+        if name is None or value != value or value in (float("inf"), float("-inf")):
+            return name is None
+        if name == "_Bool":
+            low, high = 0, 1
+        else:
+            bits = self.int_bits(name) or 32
+            unsigned = name in _UNSIGNED_NAMES or (name == "char" and not self.evaluator.char_signed)
+            low, high = (0, (1 << bits) - 1) if unsigned else (-(1 << (bits - 1)), (1 << (bits - 1)) - 1)
+        return low <= int(value) <= high
 
     def check_ice(self, e, what):
         """``what``: "case", "enumerator", "bit-field", "static-assert"."""
@@ -465,7 +548,7 @@ class SemanticChecks:
             self.reject(self.written_start(e), "integer constant expression must have integer type")
         problem = self.ice_problem(e)
         if problem == "error":
-            self.reject(self.written_start(e), "static assertion expression is not an integral constant expression"
+            self.reject(self.ice_error_at, "static assertion expression is not an integral constant expression"
                         if what == "static-assert" else "expression is not an integer constant expression")
         elif problem == "fold":
             self.reject(self.written_start(e), "expression is not an integer constant expression; folding it to a "
@@ -496,16 +579,6 @@ class SemanticChecks:
         if isinstance(value, int) and value < 0:
             self.reject(self.written_start(size), f"'{name}' declared as an array with a negative size" if name
                         else "array size is negative")
-
-    def check_file_scope_vla(self, chain, name, name_offset):
-        self.about(None)
-        if self.fn is not None or not self.check_on:
-            return
-        for d in chain:
-            if d["type"] == "ArrayDeclarator" and d.get("size") is not None:
-                value = self.constant(d["size"])
-                if not isinstance(value, int) and self.ice_problem(d["size"]) == "error":
-                    self.reject(name_offset, "variable length array declaration not allowed at file scope")
 
     # -- switch ------------------------------------------------------------------------------------------------
     def check_switch(self, cases, switch=None):

@@ -17,6 +17,7 @@ truth value Clang's CFG builder gives a condition (``CFGBuilder::tryEvaluateBool
 """
 from __future__ import annotations
 
+import math
 import re
 
 from . import model as M
@@ -248,7 +249,11 @@ class Evaluator:
         if isinstance(base, int):
             b = self.b
             if base in b.typedef_ct:
-                return self.size_align(b.typedef_ct[base], b.typedef_dims.get(base, []), depth + 1)
+                found = self.size_align(b.typedef_ct[base], b.typedef_dims.get(base, []), depth + 1)
+                aligns = getattr(b, "typedef_aligns", {})
+                if found is not None and base in aligns:      # (`aligned` on a typedef: may lower it too)
+                    return None if aligns[base] is None else (found[0], aligns[base])
+                return found
             category = b.nodes[base].get("category")
             if category in _STRUCTS:
                 found = self.record(base, depth)
@@ -262,13 +267,21 @@ class Evaluator:
         size = self.layout["enum"]
         found = [self.b.nodes[v].get("value") for v in self.b.enum_members.get(node, ())]
         if any(v is None for v in found):
-            return size
+            return None if (getattr(self.b, "record_attrs", {}).get(node) or {}).get("packed") else size
+        if (getattr(self.b, "record_attrs", {}).get(node) or {}).get("packed"):
+            # (a packed enum: the smallest of char, short, int that holds its values — Clang's ActOnEnumBody)
+            low, high = min(found, default=0), max(found, default=0)
+            for bytes_ in (1, 2, 4):
+                bits = bytes_ * 8
+                if (low >= 0 and high < (1 << bits)) or (-(1 << (bits - 1)) <= low and high < (1 << (bits - 1))):
+                    return bytes_, bytes_
         if found and (min(found) < -(1 << 31) or max(found) > (1 << 32) - 1):
             return self.layout["long"]
         return size
 
     def record(self, node, depth=0):
-        """(size, alignment, {field Var: (byte offset, bit offset)}) of a complete struct / union (System V)."""
+        """(size, alignment, {field Var: (byte offset, bit offset)}) of a complete struct / union: Clang's
+        ItaniumRecordLayoutBuilder (System V), with `packed` / `aligned` and `#pragma pack` (c_layout.py)."""
         found = self._structs.get(node)
         if found is not None:
             return found
@@ -276,10 +289,18 @@ class Evaluator:
         data = b.nodes[node]
         if not data.get("is_complete", True) or (node not in b.fields and node not in b.layout_items):
             return None
+        attrs = getattr(b, "record_attrs", {}).get(node) or {}
+        if attrs.get("aligned_unknown"):
+            return None
+        packed = attrs.get("packed", False)
+        max_field = (attrs.get("pack") or 0) * 8            # (#pragma pack, in bits; 0: none)
+        field_packed = getattr(b, "field_packed", ())
         union = data.get("category") == "union"
         offsets = {}
-        bit = 0                 # struct: next free bit; union: largest member, in bits
-        align = 1
+        bit = 0                 # struct: data size in bits; union: largest member, in bits
+        align = 8               # (bits)
+        if attrs.get("aligned"):
+            align = max(align, attrs["aligned"] * 8)
         for var in b.layout_items.get(node, ()):
             field_ct = b.ctype.get(var)
             sa = self.size_align(field_ct, b.var_dims.get(var, []), depth + 1)
@@ -287,43 +308,91 @@ class Evaluator:
                 return None
             size, falign = sa
             explicit = self.field_alignment(var)
-            if explicit:
-                falign = max(falign, explicit)
+            if explicit == "?":
+                return None
+            explicit = (explicit or 0) * 8
+            is_packed = packed or var in field_packed
             width = b.nodes[var].get("bit_width")
-            if b.nodes[var].get("bit_width") is not None or self._is_bitfield(var):
+            if width is not None or self._is_bitfield(var):
                 if width is None:
                     return None
                 unit = size * 8
+                field_align = falign * 8
+                unpacked = field_align
+                if is_packed and width:
+                    field_align = 1
+                if explicit:
+                    field_align, unpacked = max(field_align, explicit), max(unpacked, explicit)
+                if max_field and width:
+                    unpacked = min(unpacked, max_field)
+                    field_align = unpacked if is_packed else min(field_align, max_field)
                 if union:
                     offsets[var] = (0, 0)
-                    bit = max(bit, width)
-                    if b.nodes[var].get("name"):
-                        align = max(align, falign)
-                    continue
-                if width == 0:
-                    bit = -(-bit // (falign * 8)) * (falign * 8)
-                    offsets[var] = (bit // 8, 0)
-                    continue
-                if bit % (falign * 8) + width > unit:
-                    bit = -(-bit // (falign * 8)) * (falign * 8)
-                offsets[var] = (bit // 8, bit % 8)
-                bit += width
+                    bit = max(bit, -(-width // 8) * 8)
+                else:
+                    if width == 0 or (not max_field and bit % field_align + width > unit):
+                        bit = -(-bit // field_align) * field_align
+                    elif explicit and (not max_field or explicit <= max_field):
+                        bit = -(-bit // explicit) * explicit
+                    offsets[var] = (bit // 8, bit % 8)
+                    bit += width
                 if b.nodes[var].get("name"):
-                    align = max(align, falign)
+                    align = max(align, field_align)
                 continue
-            align = max(align, falign)
+            field_align = 8 if is_packed else falign * 8
+            field_align = max(field_align, explicit)
+            if max_field:
+                field_align = min(field_align, max_field)
+            align = max(align, field_align)
             if union:
                 offsets[var] = (0, 0)
                 bit = max(bit, size * 8)
                 continue
-            bit = -(-bit // (falign * 8)) * (falign * 8)
+            bit = -(-bit // 8) * 8                          # (a field starts at a byte: getDataSize)
+            bit = -(-bit // field_align) * field_align
             offsets[var] = (bit // 8, 0)
             bit += size * 8
         size = -(-bit // 8)
+        align //= 8
         size = -(-size // align) * align
         found = (size, align, offsets)
         self._structs[node] = found
         return found
+
+    def object_alignment(self, e, align):
+        """GNU `__alignof__(expression)`: Clang's ASTContext::getDeclAlign of the object an identifier or a member
+        names (its `_Alignas` / `aligned`; a member's alignment within its record: the record's alignment and the
+        low bit of its offset), else the type's alignment ``align``."""
+        b = self.b
+        if e["type"] == "Identifier":
+            target = b.lookup(e["name"])
+            aligns = getattr(b, "var_aligns", {})
+            if target is not None and target in aligns:
+                return None if aligns[target] is None else max(align, aligns[target])
+            return align
+        if e["type"] == "MemberExpression":
+            inner = self.type_of(e["base"])
+            if inner is None:
+                return align
+            ct = inner[0]
+            if e["operator"] == "->":
+                ct = b.deref(ct)
+            struct = b.struct_of(ct)
+            field = b.find_field(struct, e["member"]) if struct is not None else None
+            layout = self.record(struct) if field is not None else None
+            if layout is None or field not in layout[2]:
+                return align if field is not None else None
+            explicit = self.field_alignment(field)
+            if explicit == "?":
+                return None
+            align = max(align, explicit or 0)
+            byte, bit = layout[2][field]
+            offset = byte * 8 + bit
+            field_align = layout[1] * 8
+            if offset:
+                field_align = min(field_align, offset & -offset)
+            return max(1, min(align * 8, field_align) // 8)
+        return align
 
     def _is_bitfield(self, var):
         return var in self.b.bitfield_vars
@@ -1068,9 +1137,13 @@ class Evaluator:
             if value is None:
                 return None
             if raw.startswith("'"):                 # plain char constant: int with the value of a char
+                if len(_char_units(raw)) > 1:       # (a multi-character constant: an int, Clang)
+                    return Int(_wrap(value, 32, True), 32, True)
                 bits, signed = self.layout["char"][0] * 8, self.char_signed
                 return Int(_wrap(value, bits, signed), 32, True)
-            return Int(value, 32, raw[0] == "L")
+            if raw[0] == "u":                       # char16_t: unsigned short, promoted
+                return Int(_wrap(value, 16, False), 32, True)
+            return Int(_wrap(value, 32, raw[0] == "L"), 32, raw[0] == "L")
         if kind == "Identifier":
             found = b.lookup(e["name"])
             if found is not None and b.nodes[found].get("role") == "enumerator":
@@ -1123,6 +1196,9 @@ class Evaluator:
                 sa = self.size_align(typed[0], typed[1])
                 if sa is None:
                     return None
+                if op != "sizeof" and operand["type"] != "TypeName":
+                    align = self.object_alignment(operand, sa[1])
+                    return None if align is None else Int(align, self.layout["long"][0] * 8, False)
                 return Int(sa[0] if op == "sizeof" else sa[1], self.layout["long"][0] * 8, False)
             if op == "__extension__":
                 return self.evaluate(operand, depth + 1)
@@ -1169,10 +1245,17 @@ class Evaluator:
                         return float(inner.value if isinstance(inner, Int) else inner)
                     return None
                 bits, signed = found
-            if isinstance(inner, float):
-                inner = Int(int(inner), 128, True)
             if "_Bool" in str(ct[0]):
-                return Int(int(inner.value != 0), 8, False)
+                return Int(int((inner if isinstance(inner, float) else inner.value) != 0), 8, False)
+            if isinstance(inner, float):
+                # (Clang's HandleFloatToIntCast: APFloat::convertToInteger toward zero, saturated to the type's
+                # range on overflow; NaN is 0)
+                low, high = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+                if inner != inner:
+                    return Int(0, bits, signed)
+                if inner in (float("inf"), float("-inf")):
+                    return Int(high if inner > 0 else low, bits, signed)
+                return Int(max(low, min(high, int(inner))), bits, signed)
             return Int(inner.value, bits, signed)
         if kind == "ConditionalExpression":
             test = self.evaluate(e["test"], depth + 1)
@@ -1218,7 +1301,11 @@ class Evaluator:
                              "||": lambda: Int(int(bool(lv) or bool(rv)))}.get(op)
                     return found() if found else None
                 except ZeroDivisionError:
-                    return None
+                    # (IEEE 754, Clang's APFloat: x / 0 is an infinity of the sign of x and of the zero; 0 / 0 and
+                    # NaN / 0 are NaN)
+                    if lv != lv or lv == 0:
+                        return float("nan")
+                    return math.copysign(float("inf"), lv) * math.copysign(1.0, rv)
             if op in ("<<", ">>"):
                 # Clang's evaluator (handleIntIntBinOp): a negative count shifts the other way, a count of the
                 # width or more is the width - 1 (`1 << 32` is INT_MIN); a signed overflow wraps
@@ -1269,7 +1356,11 @@ class Evaluator:
             if name == "__builtin_expect" and len(args) == 2:
                 return self.evaluate(args[0], depth + 1)
         if kind == "GenericSelection":
-            return None
+            # (only the selected association is evaluated: the controlling expression is not, C17 6.5.1.1p3)
+            selected = b.generic_selected(e)
+            if selected is None:
+                return None
+            return self.evaluate(e["associations"][selected]["expression"], depth + 1)
         return None
 
     def offsetof(self, type_name, member):
@@ -1370,21 +1461,54 @@ def _string_length(parts):
     return total + 1
 
 
+def _char_units(raw):
+    """The code units of a character constant's body (escapes decoded; a narrow constant's characters as UTF-8
+    bytes), or None."""
+    quote = raw.index("'")
+    body = raw[quote + 1:-1]
+    narrow = quote == 0
+    escapes = {"n": 10, "t": 9, "r": 13, "\\": 92, "'": 39, '"': 34, "a": 7, "b": 8, "f": 12, "v": 11,
+               "?": 63, "e": 27, "E": 27}
+    units = []
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch != "\\":
+            units.extend(ch.encode("utf-8") if narrow else [ord(ch)])
+            i += 1
+            continue
+        m = re.match(r"[0-7]{1,3}|x[0-9a-fA-F]+|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}", body[i + 1:])
+        if m is None:
+            nxt = body[i + 1:i + 2]
+            if not nxt:
+                return None
+            units.append(escapes.get(nxt, ord(nxt)))      # (an unknown escape is the character: Clang)
+            i += 2
+            continue
+        text = m[0]
+        i += 1 + len(text)
+        if text[0] in "uU":
+            code = int(text[1:], 16)
+            units.extend(chr(code).encode("utf-8") if narrow else [code])
+        elif text[0] == "x":
+            units.append(int(text[1:], 16))
+        else:
+            units.append(int(text, 8))
+    return units
+
+
 def _character(raw):
-    body = raw[raw.index("'") + 1:-1]
-    escapes = {"n": 10, "t": 9, "r": 13, "0": 0, "\\": 92, "'": 39, '"': 34, "a": 7, "b": 8, "f": 12, "v": 11,
-               "?": 63, "e": 27}
-    if len(body) == 1:
-        return ord(body)
-    if body.startswith("\\"):
-        rest = body[1:]
-        if re.fullmatch(r"[0-7]{1,3}", rest):
-            return int(rest, 8)
-        if rest[:1] == "x" and re.fullmatch(r"x[0-9a-fA-F]+", rest):
-            return int(rest[1:], 16)
-        if len(rest) == 1 and rest in escapes:
-            return escapes[rest]
+    """The value of a character constant as written (one unit: its code; several: Clang's big-endian packing of
+    the bytes into an int), or None."""
+    units = _char_units(raw)
+    if not units:
         return None
+    if len(units) == 1:
+        return units[0]
+    value = 0
+    for unit in units:
+        value = ((value << 8) | (unit & 0xFF)) & 0xFFFFFFFF
+    return value
     if len(body.encode("utf-8")) > 1 and len(body) == 1:
         return ord(body)
     if len(body) > 1 and "\\" not in body:          # multi-character constant (GCC: big-endian packing)

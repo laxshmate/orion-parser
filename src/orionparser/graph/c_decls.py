@@ -19,6 +19,85 @@ class DeclChecks:
         self.defining = set()           # struct / union Type nodes whose member list is being read
         self.flexible_records = set()   # struct Type nodes that end with a flexible array member
         self.field_offsets = {}         # field Var → offset of its name
+        self.fold_vla = set()           # id of array bounds Clang folds to a constant when it can (below)
+        self.vla_memo = {}
+
+    # -- variable length arrays folded to constant arrays (Clang's TryToFixInvalidVariablyModifiedType) ----------
+    def vla_bound(self, size):
+        """Array bound ``size`` is not an integer constant expression: the array is a VLA (C17 6.7.6.2p4)."""
+        if size is None:
+            return False
+        key = id(size)
+        found = self.vla_memo.get(key)
+        if found is None:
+            saved = getattr(self, "ice_error_at", None)
+            found = not isinstance(self.constant(size), int) or self.ice_problem(size) is not None
+            self.ice_error_at = saved
+            self.vla_memo[key] = found
+        return found
+
+    def bound_value(self, size):
+        """The length an array bound gives: an int, or "?" (a VLA).  A bound of a declaration Clang tries to fix
+        (``fold_vla``: a file-scope object or typedef, a static or extern local, a member, an initialized local)
+        is folded when its value is known and not negative."""
+        if not self.vla_bound(size):
+            return self.constant(size)
+        if id(size) in self.fold_vla:
+            value = self.folded(size)
+            if isinstance(value, int) and value >= 0:
+                return value
+        return "?"
+
+    @staticmethod
+    def vm_bounds(chain):
+        """The bounds of a declarator's arrays, through pointers and arrays (not inside a function's)."""
+        out = []
+        for d in chain:
+            if d["type"] == "FunctionDeclarator":
+                break
+            if d["type"] == "ArrayDeclarator" and d.get("size") is not None:
+                out.append(d["size"])
+        return out
+
+    def fix_variably_modified(self, chain, where, name_offset, initialized=False):
+        """Clang's TryToFixInvalidVariablyModifiedType for a declaration that may not have a variably modified
+        type: ``where`` "file" (a file-scope object), "typedef" (at file scope), "static" / "extern" (a block-
+        scope object), "field", "init" (a block-scope VLA with an initializer).  Marks the bounds to fold and
+        reports Clang's diagnostic: folded — "variable length array folded to constant array as an extension"
+        (pedantic); not — the error of the context (at the name)."""
+        self.about(None)
+        bounds = self.vm_bounds(chain)
+        leading = chain[:1] and chain[0]["type"] == "ArrayDeclarator"
+        if where in ("static", "init"):
+            if not leading:
+                return
+            bounds = self.vm_bounds(chain)
+        if where == "init" and not initialized:
+            return
+        vla = [b for b in bounds if self.vla_bound(b)]
+        if not vla:
+            return
+        for b in bounds:
+            self.fold_vla.add(id(b))
+        values = [self.folded(b) for b in vla]
+        if all(isinstance(v, int) and v >= 0 for v in values):
+            self.reject(name_offset, "variable length array folded to constant array as an extension",
+                        pedantic=True)
+            return
+        if where == "init":
+            return              # (check_vla_initializer: "variable-sized object may not be initialized")
+        negative = any(isinstance(v, int) and v < 0 for v in values)
+        if where == "field":
+            message = "array size is negative" if negative else                 "fields must have a constant size: 'variable length array in structure' extension will never be supported"
+        elif where == "typedef" and negative:
+            message = "array size is negative"
+        else:
+            whole = "variable length array" if leading and self.vla_bound(chain[0].get("size"))                 else "variably modified type"
+            message = {"file": f"{whole} declaration not allowed at file scope",
+                       "typedef": f"{whole} declaration not allowed at file scope",
+                       "static": f"{whole} declaration cannot have 'static' storage duration",
+                       "extern": f"{whole} declaration cannot have 'extern' linkage"}[where]
+        self.reject(name_offset, message)
 
     # -- helpers -----------------------------------------------------------------------------------------------
     def incomplete(self, t):
@@ -542,7 +621,7 @@ class DeclChecks:
         if kind == "UnaryExpression":
             op = e["operator"]
             if op in ("sizeof", "_Alignof", "__alignof__"):
-                return "arith"
+                return False if op == "sizeof" and self.sizeof_vla(e["operand"]) else "arith"
             if op == "&":
                 return self.address_kind(e["operand"], depth + 1)
             if op == "__extension__":
@@ -565,7 +644,7 @@ class DeclChecks:
             right = self.constant_kind(e["right"], depth + 1)
             if left is False or right is False:
                 return False
-            if op in ("/", "%") and left == "arith" and right == "arith" and self.is_integer(self.value_ft(e["right"])) \
+            if op in ("/", "%") and left == "arith" and right == "arith" and self.is_integer(self.value_ft(e)) \
                     and self.constant(e["right"]) == 0:
                 return False
             if left == "arith" and right == "arith":
@@ -598,7 +677,23 @@ class DeclChecks:
             return inner if inner == "addr" or self.is_arithmetic(target) else None
         if kind in ("CallExpression",):
             callee = e.get("callee") or {}
-            if callee.get("type") == "Identifier" and callee.get("name", "").startswith("__builtin"):
+            name = callee.get("name", "") if callee.get("type") == "Identifier" else ""
+            arguments = e.get("arguments") or []
+            if name in ("__builtin_expect", "__builtin_expect_with_probability") and arguments:
+                # (Clang evaluates the value: a constant only when the first argument is one)
+                parts = [self.constant_kind(a, depth + 1) for a in arguments]
+                return False if False in parts else "arith" if parts[0] == "arith" else None
+            if name in ("__builtin_object_size", "__builtin_dynamic_object_size") and arguments:
+                # (Clang's evaluator: -1 / 0 when the pointer has side effects; the size of the object it points
+                # to when that is known; otherwise not a constant — a null or integer pointer included)
+                from .c_constant import Ptr, _has_side_effects
+                if _has_side_effects(arguments[0]):
+                    return "arith"
+                found, _ = self.evaluator.fold(arguments[0])
+                if isinstance(found, Ptr) and found.base is not None:
+                    return "arith"
+                return False if isinstance(found, Ptr) or self.constant_kind(arguments[0], depth + 1) is False                     else None
+            if name.startswith("__builtin"):
                 return None
             return False
         if kind in ("AssignmentExpression", "GNUStatementExpression"):

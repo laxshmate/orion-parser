@@ -695,7 +695,11 @@ class CGrammar(DeclarationRules, LexicalRules):
                  | '~' cast
                  | SIZEOF unary
                  | SIZEOF '(' type_name ')'
-                 | _ALIGNOF '(' type_name ')'"""
+                 | _ALIGNOF '(' type_name ')'
+                 | _ALIGNOF unary"""
+        if len(p) == 3 and p.slice[1].type == "_ALIGNOF":
+            # GNU: `_Alignof` of an expression (Clang's ext_alignof_expr, pedantic: at the keyword)
+            self.require_gnu(p.lexpos(1), "'_Alignof' applied to an expression")
         if len(p) == 2:
             p[0] = p[1]
         else:

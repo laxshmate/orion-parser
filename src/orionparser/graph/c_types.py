@@ -71,6 +71,13 @@ def unqual(t):
     return (t[0], t[1], _NO_QUALS)
 
 
+def unqual_array(t):
+    """``t`` without qualifiers, those of an array's element included."""
+    if t is not None and t[0] == "a":
+        return ("a", unqual_array(t[1]), t[2])
+    return unqual(t)
+
+
 def _combine(results):
     """All True → True; any False → False; otherwise None (not known)."""
     out = True
@@ -261,7 +268,7 @@ class TypeChecks:
                 if size is None:
                     length = None if not d.get("star") else "?"
                 else:
-                    value = self.constant(size)
+                    value = self.bound_value(size)
                     length = value if isinstance(value, int) else "?"
                 t = ("a", t, length)
             else:
@@ -347,6 +354,10 @@ class TypeChecks:
 
     def is_floating(self, t):
         return t is not None and t[0] == "b" and (t[1] in _FLOATS or t[1].startswith("_Complex"))
+
+    @staticmethod
+    def is_complex(t):
+        return t is not None and t[0] == "b" and t[1].startswith("_Complex")
 
     def is_real_floating(self, t):
         return t is not None and t[0] == "b" and t[1] in _FLOATS
@@ -569,6 +580,32 @@ class TypeChecks:
     def value_ft(self, e):
         return self.decay(self.expr_ft(e))
 
+    def arith_ft(self, e):
+        """value_ft of an operand of an arithmetic conversion: a bit-field is promoted by its width (Clang's
+        ASTContext::isPromotableBitField: narrower than int -> int, as wide as int -> int / unsigned int by the
+        type's sign, wider: its type)."""
+        t = self.value_ft(e)
+        if t is None or not isinstance(e, dict) or e.get("type") != "MemberExpression" or not self.is_integer(t):
+            return t
+        if e["operator"] == "->":
+            base = self.value_ft(e["base"])
+            record = base[1] if self.is_pointer(base) else None
+        else:
+            record = self.expr_ft(e["base"])
+        if not self.is_record(record):
+            return t
+        field = self.find_field(record[1], e["member"])
+        width = self.nodes[field].get("bit_width") if field is not None else None
+        if not isinstance(width, int) or field not in self.bitfield_vars:
+            return t
+        int_bits = self.int_bits("int") or 32
+        if width < int_bits:
+            return B("int")
+        if width == int_bits:
+            name = self.integer_name(t)
+            return B("unsigned int") if name is not None and name in _SIGNED_OF else B("int")
+        return t
+
     def _expr_ft(self, e):
         kind = e.get("type")
         if kind == "Identifier":
@@ -612,7 +649,7 @@ class TypeChecks:
             return None if element is None else ("a", B(element), "?")
         if kind == "BinaryExpression":
             op = e["operator"]
-            left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
+            left, right = self.arith_ft(e["left"]), self.arith_ft(e["right"])
             if op in ("<", ">", "<=", ">=", "==", "!=", "&&", "||"):
                 return B("int")
             if op in ("<<", ">>"):
@@ -645,7 +682,9 @@ class TypeChecks:
                 t = self.value_ft(operand)
                 return t[1] if self.is_pointer(t) else None
             if op in ("+", "-", "~"):
-                t = self.value_ft(operand)
+                t = self.arith_ft(operand)
+                if self.is_floating(t):
+                    return unqual(t)
                 return self.promote(t) if self.is_arithmetic(t) else None
             if op == "!":
                 return B("int")
@@ -722,11 +761,9 @@ class TypeChecks:
         return value == 0
 
     def conditional_ft(self, e):
-        if e.get("consequent") is None:
-            then = self.value_ft(e["test"])
-        else:
-            then = self.value_ft(e["consequent"])
-        other = self.value_ft(e["alternate"])
+        then_e = e["test"] if e.get("consequent") is None else e["consequent"]
+        then = self.arith_ft(then_e)
+        other = self.arith_ft(e["alternate"])
         if then is None or other is None:
             return None
         if self.is_arithmetic(then) and self.is_arithmetic(other):
@@ -736,6 +773,11 @@ class TypeChecks:
         if self.is_record(then) and self.is_record(other):
             return then if then[1] == other[1] else None
         if self.is_pointer(then) and self.is_pointer(other):
+            # (C17 6.5.15p6: a null pointer constant takes the other operand's type — Clang checks it first)
+            if self.null_constant(e["alternate"]) is True:
+                return then
+            if self.null_constant(then_e) is True:
+                return other
             if self.void_t(then[1]) or self.void_t(other[1]):
                 void = then if self.void_t(then[1]) else other
                 rest = other if void is then else then
@@ -882,6 +924,11 @@ class TypeChecks:
             return True
         src = self.value_ft(value)
         dst = unqual(dst)
+        complex_src, complex_dst = self.is_complex(src), self.is_complex(dst)
+        if (complex_src and (self.is_pointer(dst) or self.is_record(dst))) or                 (complex_dst and (self.is_pointer(src) or self.is_record(src))):
+            names = dict(d=f"'{self.spell(dst)}'", s=f"'{self.spell(src)}'")
+            self.type_reject(offset, self._ACTIONS[action][1].format(**names))
+            return True
         if src is None or not self.known_kind(src) or not self.known_kind(dst) or self.void_t(src) \
                 or self.void_t(dst):
             return False
@@ -938,8 +985,9 @@ class TypeChecks:
                 self.type_reject(offset, f"{what} discards qualifiers", "ext")
                 return True
             return False
-        same = self.compatible(unqual(lp) if lp[0] != "a" else lp, unqual(rp) if rp[0] != "a" else rp,
-                               quals=lp[0] == "a" or rp[0] == "a")
+        # (Clang's checkPointerTypesForAssignment compares the pointees without their qualifiers, an array's
+        # element's included: ASTContext::getUnqualifiedArrayType — `int (*)[3]` to `const int (*)[3]` is fine)
+        same = self.compatible(unqual_array(lp), unqual_array(rp), quals=lp[0] == "a" or rp[0] == "a")
         if same is None:
             return False
         if not same:
@@ -956,7 +1004,7 @@ class TypeChecks:
                 a, b = lp, rp
                 while a is not None and b is not None and a[0] == "p" and b[0] == "p":
                     a, b = a[1], b[1]
-                if a is not None and b is not None and unqual(a) == unqual(b) and a[0] not in ("a", "f"):
+                if a is not None and b is not None and unqual_array(a) == unqual_array(b) and a[0] != "f":
                     self.type_reject(offset, f"{what} discards qualifiers in nested pointer types", "ext")
                     return True
             if lp[0] == "f" and rp[0] == "f":
@@ -1022,7 +1070,7 @@ class TypeChecks:
         invalid = f"invalid operands to binary expression ({self.show(left)} and {self.show(right)})"
         integer = self.is_integer(left) and self.is_integer(right)
         arithmetic = self.is_arithmetic(left) and self.is_arithmetic(right)
-        if self.void_t(left) or self.void_t(right):
+        if (self.void_t(left) or self.void_t(right)) and compound:
             return False                    # (the void checks of c_checks)
         if op in ("*", "/"):
             ok = arithmetic
@@ -1041,6 +1089,8 @@ class TypeChecks:
                     return True
                 return False
             ok = arithmetic or (self.is_pointer(left) and self.is_integer(right))
+        elif op in ("<", ">", "<=", ">=", "==", "!=") and (self.void_t(left) or self.void_t(right)):
+            ok = False
         elif op in ("<", ">", "<=", ">=", "==", "!="):
             return self.comparison_types(op, left, right, at, left_e, right_e, invalid)
         elif op in ("&&", "||"):
@@ -1151,7 +1201,7 @@ class TypeChecks:
                 return
         if op in ("+", "-", "~", "!"):
             t = self.value_ft(operand)
-            if not self.known_kind(t) or self.void_t(t):
+            if not self.known_kind(t):
                 return
             ok = self.is_arithmetic(t) if op in ("+", "-") else self.is_integer(t) if op == "~" else \
                 self.is_scalar(t)
@@ -1159,7 +1209,7 @@ class TypeChecks:
                 self.type_reject(at, f"invalid argument type {self.show(t)} to unary expression")
         elif op == "*":
             t = self.value_ft(operand)
-            if not self.known_kind(t) or self.void_t(t):
+            if not self.known_kind(t):
                 return
             if not self.is_pointer(t):
                 self.type_reject(at, f"indirection requires pointer operand ({self.show(t)} invalid)")
@@ -1384,7 +1434,7 @@ class TypeChecks:
         if not self.check_on or expression is None:
             return
         t = self.value_ft(expression)
-        if not self.known_kind(t) or self.void_t(t):
+        if not self.known_kind(t):
             return
         if switch and not self.is_integer(t):
             self.type_reject(self.start_of(s), f"statement requires expression of integer type ({self.show(t)} "
@@ -1402,7 +1452,7 @@ class TypeChecks:
             if part is not None and self.check_value_complete(part):
                 return
         test = self.value_ft(e["test"])
-        if self.known_kind(test) and not self.void_t(test) and not self.is_scalar(test):
+        if self.known_kind(test) and not self.is_scalar(test):
             self.type_reject(at, f"used type {self.show(test)} where arithmetic or pointer type is required")
             return
         if e.get("consequent") is None:

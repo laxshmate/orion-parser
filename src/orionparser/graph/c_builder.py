@@ -27,6 +27,7 @@ from .c_flow import FlowFacts, R   # noqa: F401
 from .c_checks import SemanticChecks
 from .c_types import TypeChecks
 from .c_decls import DeclChecks
+from .c_layout import LayoutAttributes
 
 _STORAGE = {"typedef", "extern", "static", "auto", "register", "_Thread_local"}
 _FUNCSPEC = {"inline", "_Noreturn"}
@@ -83,7 +84,7 @@ class _Fn:
         self.switch_value = {}        # switch node -> the int its condition folds to (EvaluateAsRValue)
 
 
-class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
+class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAttributes):
     def __init__(self, unit, root=None):
         self.flow_init()
         self.unit = unit
@@ -96,6 +97,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         self.root = root if root is not None else unit.root
         self.source = unit.source
         self.positions = unit.positions
+        self.layout_init(unit)
         self.recorded = getattr(unit, "recorded", None)
         self.starts = unit._line_starts
         self.line_map = unit._line_map
@@ -738,6 +740,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
             self.nodes[node]["is_complete"] = True
         else:
             node = self.new_type(spec, keyword, tag, complete=True)
+        self.record_layout_attrs(node, spec)
         if keyword == "enum":
             self.enumerators(node, spec)
         else:
@@ -813,6 +816,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
                     continue
                 name, chain = self.chain(field["declarator"])
+                self.fix_variably_modified(chain, "field", self.name_offset(field["declarator"]))
                 ct = (info["base"][0], self.derivs(chain) + info["base"][1])
                 width = field.get("width")
                 field_ft = self.declaration_ft(info, chain)
@@ -862,6 +866,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                 explicit = [self.alignment_value(a) for a in info["align"]]
                 if explicit:
                     self.field_aligns[var] = max((a for a in explicit if a), default=0) or None
+                position = next(i for i, f in enumerate(member["members"]) if f is field)
+                following = member["members"][position + 1:]
+                self.member_layout_attrs(var, member, field, following[0] if following else None)
                 self.alignments(var, info["align"])
                 self.owner = saved
         for member in spec["members"]:
@@ -1062,6 +1069,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                 continue
             else:
                 out.append(self.declare_var(name, info, chain, item))
+                following = decl["declarators"][position + 1] if position + 1 < len(decl["declarators"]) else None
+                self.var_layout_attrs(out[-1], info, item, following)
             if position == 0:
                 self.attach_typeof(out[-1], decl["specifiers"])
         return out
@@ -1105,6 +1114,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
                 index += 1
 
     def typedef(self, name, info, chain, item):
+        if self.fn is None:
+            self.fix_variably_modified(chain, "typedef", self.name_offset(item["declarator"]))
         loc = self.where(self.declarator_loc(item, item["declarator"]))
         idspec = self.num() if self.fn is not None else ("s", loc[0], name)
         node = self.add(M.TYPE, None, idspec, loc=loc, name=name, category="typedef", is_complete=True,
@@ -1115,6 +1126,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
         self.typedef_ft[node] = self.declaration_ft(info, chain)
         self.typedef_decl[node] = (info, chain)
+        declarators = (self.cur_decl or {}).get("declarators") or []
+        position = next((i for i, d in enumerate(declarators) if d is item), None)
+        following = declarators[position + 1] if position is not None and position + 1 < len(declarators) else None
+        self.typedef_layout_attrs(node, item, following)
         if self.fn is not None and any(d["type"] == "ArrayDeclarator" and d.get("size") is not None
                                        and not isinstance(self.constant(d["size"]), int)
                                        and self.ice_problem(d["size"]) == "error" for d in chain):
@@ -1381,7 +1396,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         self.declaring_offset = self.name_offset(item["declarator"])
         self.declarator_of_var = item["declarator"]
         self.check_ordinary_redefinition(name, self.declaring_offset)
-        self.check_file_scope_vla(chain, name, self.name_offset(item["declarator"]))
+        storage_words = info["storage"]
+        self.fix_variably_modified(chain, "file" if self.fn is None else "extern" if "extern" in storage_words
+                                   else "static" if "static" in storage_words else "init",
+                                   self.name_offset(item["declarator"]), item["initializer"] is not None)
         base = info["base"]
         derivs = self.derivs(chain)
         ct = (base[0], derivs + base[1])
@@ -1581,7 +1599,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
             if size is None:
                 dims.append(None)
             else:
-                value = self.constant(size)
+                value = self.bound_value(size)
                 dims.append(value if isinstance(value, int) else "?")
         return dims
 
@@ -2173,6 +2191,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
         """The index of the association `_Generic` selects (C17 6.5.1.1: the type of the controlling expression
         after lvalue conversion — no qualifier, arrays and functions as pointers), or None when the types are not
         known well enough (only the selected one is evaluated: clang's CFG has it alone)."""
+        found = self.generic_selected_ft(e)
+        if found is not False:
+            return found
         try:
             typed = self.evaluator.type_of(e["expression"])
         except (KeyError, TypeError, AttributeError, ValueError):
@@ -2198,6 +2219,28 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
             if ct is None:
                 return None
             if ct == wanted and not qualified:
+                return index
+        return default
+
+    def generic_selected_ft(self, e):
+        """generic_selected by the full types (c_types): the index, None (no association matches and no
+        default), or False when a type is not known."""
+        controlling = self.value_ft(e["expression"])
+        if not self.known_kind(controlling):
+            return False
+        default = None
+        for index, association in enumerate(e["associations"]):
+            target = association["target"]
+            if target is None:
+                default = index
+                continue
+            t = self.type_name_ft(target)
+            if t is None:
+                return False
+            same = self.compatible(controlling, t)
+            if same is None:
+                return False
+            if same:
                 return index
         return default
 
