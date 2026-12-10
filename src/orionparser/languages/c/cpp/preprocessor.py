@@ -1477,7 +1477,8 @@ class _Run:
         # GCC reads the operand with macro expansion (c_common_has_attribute: get_token_no_padding).
         tok = self.get_nonpad()
         if not (tok.kind == PUNCT and tok.canon == "("):
-            self.error(t, 'missing \'(\' after "%s"' % name)
+            # (GCC: where it read the token that is no `(`; `__has_builtin(__has_builtin)` -> the `)`)
+            self.error(self.here() if tok.kind != EOF else t, 'missing \'(\' after "%s"' % name)
             return 0
         if self.clang:
             # Clang -pedantic-errors (pedantic="clang", the strict analysis): the operand is not macro-expanded

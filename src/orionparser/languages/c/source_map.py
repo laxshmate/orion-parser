@@ -423,6 +423,25 @@ class CUnit:
         return 0, names
 
 
+def _semantic_error_before(offset, path, include_dirs, defines, root, gnu_extensions, options):
+    """The message of the first constraint error the graph builder finds before ``offset`` (a syntax error's
+    place in the preprocessed text), or None."""
+    try:
+        unit = _analyze_c_unit(path, include_dirs, defines, root, gnu_extensions, tolerant=True, **options)
+    except Exception:           # (the tolerant analysis may still stop, at the preprocessor: nothing to add)
+        return None
+    from orionparser.graph.c_builder import build_c_graph
+    from orionparser.graph.c_checks import SemanticError
+    unit.force_checks = True
+    try:
+        build_c_graph(unit, root=root)
+    except SemanticError as found:
+        return str(found) if found.offset is not None and found.offset < offset else None
+    except Exception:
+        return None
+    return None
+
+
 def _blank_directives(text):
     """Blank `-dD` directive lines so that the parser sees ordinary cpp output."""
     lines = text.split("\n")
@@ -434,7 +453,8 @@ def _blank_directives(text):
 
 def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
                    system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None,
-                   quote_dirs=(), after_dirs=(), imacros=(), tolerant=False, edit_preprocessed=None):
+                   quote_dirs=(), after_dirs=(), imacros=(), tolerant=False, edit_preprocessed=None,
+                   keep_undeclared=False):
     """Preprocess (if ``.c``) and parse one C translation unit with its source map.
 
     ``gnu_extensions`` (default on, as GCC/Clang accept them) lets GNU spellings such as
@@ -450,6 +470,9 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     ``edit_preprocessed`` (for ``tools/conformance/check_c_recovery.py`` only) is a function from the preprocessed
     text to a text of the same length that is parsed instead: the strict analysis of what the tolerant analysis kept.
 
+    ``keep_undeclared`` (the all-branch graph of §12.12 only): an identifier no declaration names is kept as an
+    Unresolved symbol instead of rejected (a configuration may leave a macro undefined).
+
     Deep inputs (a sum of thousands of terms, an `else if` chain of thousands of links — Clang 18 takes them) are
     analyzed with a large stack (``graph.py_deep.call_deep``, as for Python: spec §12.1), never a RecursionError.
     """
@@ -457,12 +480,13 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
     return call_deep(_analyze_c_unit, path, include_dirs, defines, root, gnu_extensions,
                      system_include_dirs=system_include_dirs, undefines=undefines, forced_includes=forced_includes,
                      standard=standard, force=force, quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros,
-                     tolerant=tolerant, edit_preprocessed=edit_preprocessed)
+                     tolerant=tolerant, edit_preprocessed=edit_preprocessed, keep_undeclared=keep_undeclared)
 
 
 def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
                     system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None,
-                    quote_dirs=(), after_dirs=(), imacros=(), tolerant=False, edit_preprocessed=None):
+                    quote_dirs=(), after_dirs=(), imacros=(), tolerant=False, edit_preprocessed=None,
+                    keep_undeclared=False):
     path = Path(path)
     root = Path(root).absolute() if root is not None else path.absolute().parent
     pipeline = CPipeline()
@@ -503,7 +527,8 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
             tree, positions, alive, errors, assumed = pipeline.parse_tolerant(source, tokens,
                                                                                gnu_extensions=gnu_extensions)
         else:
-            tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions)
+            tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions,
+                                                                   keep_undeclared=keep_undeclared)
     except CParseError as error:
         # A .i is reported at the original file:line:col of its line markers, like a .c
         message = source_diagnostic(source, path, error) if preprocessed or _MARKER_ANYWHERE.search(source) \
@@ -513,6 +538,17 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
         mount = _WSL_MOUNT.match(message)
         if mount and os.name == "nt":
             message = f"{mount[1].upper()}:/{mount[2]}"
+        if not tolerant and edit_preprocessed is None:
+            # Clang reports in the order of the text: a constraint the graph builder checks (§12.17) that is
+            # violated before the syntax error comes first.  The parts that parse (the tolerant analysis, §13,
+            # which cuts the broken declaration or statement out) are built with the checks on.
+            earlier = _semantic_error_before(error.offset, path, include_dirs, defines, root, gnu_extensions,
+                                             dict(system_include_dirs=system_include_dirs, undefines=undefines,
+                                                  forced_includes=forced_includes, standard=standard, force=force,
+                                                  quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros,
+                                                  keep_undeclared=keep_undeclared))
+            if earlier is not None:
+                raise ValueError(earlier) from error
         raise ValueError(message) from error
 
     if not gnu_extensions and not tolerant and preprocessed:

@@ -1531,17 +1531,12 @@ clang が指す文字):
   「redefinition of 'x' as different kind of symbol」(宣言子を読んだ時点。メンバは別の名前空間)。
 - `_Static_assert(式)`(メッセージ無し、C23)は拡張(厳密は `)` の位置で拒否)。`default` の重複は switch の終わりで、最後から
   2 つ目の `default` の位置(clang の ActOnFinishSwitchStmt の順)。前方参照の `enum E`(定義の前)は拡張(厳密はタグの位置)。
-- **宣言されていない識別子**: 厳密モードは、どの宣言も名前を与えない識別子を「use of undeclared identifier」(関数呼び出しは
-  「call to undeclared function」)で拒否する(その位置)。GNU モードは従来どおり受理する(呼び出しは暗黙の関数宣言で clang の
-  寛容な段と同じ、それ以外は `Unresolved(reason=undeclared)`: 不完全なコードと、構成によってマクロが定義されない §12.12 の
-  全分岐グラフのため。clang は両方の段で拒否する: 範囲外の候補)。ただし両モードとも、その識別子の直後で構文エラーになる
-  とき(shift 済みで reduce 前の識別子、`u8'a'`)は、clang の最初のエラーと同じくその識別子を報告する(`p_error`)。clang が宣言なしで知っている名前
-  (`__func__` `__FUNCTION__` `__PRETTY_FUNCTION__`、`__builtin_` `__sync_` `__atomic_` `__c11_atomic_` `__scoped_atomic_`
-  `__hip_atomic_` `__opencl_atomic_` で始まる組込み、`__rdtsc` `__arithmetic_fence`)は受理する(知らない `__builtin_x` も
-  受理する: clang は「use of unknown builtin」で拒否。唯一の緩さ)。寛容モード(§13)では検査しない。
-
-**型・定数の要る検査**(`graph/c_checks.py`、グラフの組み立ての中。寛容モードでは検査しない。構文解析が通った後なので、
-意味のエラーより後ろに構文エラーがあるファイルでは構文エラーが先に出る(clang は位置順): 残る差):
+- **宣言されていない識別子**(オーケストレータの裁定、2026-12-10): 両モードとも、どの宣言も名前を与えない識別子は
+  「use of undeclared identifier」(clang の err_undeclared_var_use は警告にできないエラー)。関数呼び出し `f(…)` は GNU モードでは
+  暗黙の関数宣言として受理し(§12.8 の寛容な段)、厳密モードは「call to undeclared function」で拒否する。§12.12 の全分岐
+  グラフだけは構成によってマクロが定義されない識別子を `Unresolved` に残す(`analyze_c_unit(keep_undeclared=True)`)。
+  `graph_for_config` はそのような識別子が残る構成を select_config で返さず、前処理し直して普通の解析と同じく失敗させる。
+  構文エラーの直前の識別子(`u8'a'`)も同じ。
 - 負の要素数(要素数の式の位置)、ファイルスコープの可変長配列(名前の位置)。
 - 整数定数式(case・列挙定数・ビットフィールドの幅・`_Static_assert`): const でない物の読み・関数呼び出し(`__builtin_*` を
   除く)・代入・`++`・文式・複合リテラルは「not an integer constant expression」(式の位置、括弧を含む)。const の物・コンマは
@@ -1583,9 +1578,30 @@ GNU cpp も `-pedantic-errors` なし(`STATE_VERSION` 5)。マクロ展開から
 - cfgcmp: 関数の見出しの読み方(`int (*row(int i))[4]`)、印の名前の変数(`size_t s1`)、マクロ引数の中の `&&` / `||`、
   `a ?: b` の数え方、ヘッダの関数の複雑度。
 
-**範囲外の候補として報告するもの**(オーケストレータの判断待ち): GNU モードの x07・x31・x32・x33・p04(前処理の正解役が
-GNU cpp 11)、x27 の GNU(`-Wreturn-type` は寛容な段で受理、§12.8)、文単位の CFG で表せない式の中の分岐(k19 の `?:`
-文、`0 && c1()`、条件の途中の noreturn)。
+**オーケストレータの裁定(2026-12-10)を受けた追加**:
+- **GNU モードの前処理の正解役を検査の側で使う**(`tools/conformance/c_gnu_pp_oracle.py`): GNU cpp 11(`-pedantic-errors` なし)
+  が拒否すれば、その最初のエラーが正解(clang の前処理も拒否するときは、解析が clang の位置で報告する §3 の規則どおり clang の
+  位置)。GCC と clang の前処理後のトークン列が違うときは、GCC の条件の選び方を反映した写し(`gcc_resolved_copy`: 同じ行と桁、
+  条件指令と GCC が飛ばす群を空行に、マクロで書いた `#include` を GCC が見つけたヘッダ名に)を clang が構文解析する(clang
+  自身の位置のまま)。check_c_pedantic と監査の one_file.py がこれを使い、x07・x31・x32・x33・p04・pp_u12 は既知の差でなく
+  一致する。Orion の GNU モードの前処理結果のトークン列も GCC と比べる。
+- **`__has_attribute` / `__has_builtin` の表**(§3.1): `make_target.compiler_names` で GCC の cc1 の中の識別子をすべて GCC に
+  問い合わせ、非 0 のものを足した(`refresh_has`)。x31 の `__has_attribute(nodiscard)` が表に無く 0 になっていた。組込みターゲット
+  の表も同じ方法で足した(arm は `__builtin_ia32_*` を除く)。
+- **-Wreturn-type**: clang 18 の `ext_return_has_expr` / `ext_return_missing_expr` は DefaultError なので、GNU モードも拒否する
+  (x27)。暗黙の int・暗黙の関数宣言は §12.8 の寛容な段のまま(コーパスの寛容な段のファイルがこれに依る)。
+- **エラーの順**: 構文エラーで止まったとき、寛容モード(§13)で解析できた部分を検査つきで組み立て、構文エラーより前に
+  意味の検査のエラーがあればそれを最初のエラーとして報告する(clang は位置順)。構文エラーのある宣言・文の中の、それより前の
+  意味のエラーは寛容モードが切り落とすので見えない(残る差)。
+- `__declspec(…)` は clang と同じく「'__declspec' attributes are not enabled」。型指定子の無い宣言の最初の識別子に識別子・`*` が
+  続く構文エラーは「unknown type name」(その識別子)。
+- **CFG の比較は射影**(`cfgcmp.py` + `cfg_model.py`): clang の式単位のブロックと Orion の文単位の cfg を、各文の式を clang の
+  評価順(`=` は右辺が先、呼び出しは呼び先・引数・呼び出し、`&&` `||` `?:` は分岐、`if`/`while`/`for` の条件の `&&` `||` は直接
+  分岐し `do` の条件は値を求めてから分岐、`sizeof` は評価しない、`_Generic` は選ばれた関連だけ、noreturn の呼び出しは EXIT へ)
+  に展開して比べる。ENTRY から到達できる印だけを比べる。飛ばす関数は無い。そのため Orion に足したもの: `?:` / `&&` / `||` の
+  被演算子が整数定数式ならその値を `value` に記録(clang が式の中で枝を刈る)、定数条件で取られない `?:` の腕の GNU 文式の文は
+  cfg で到達しない(辺を張らない)、`_Generic` の関連の ast 辺に `selected`(制御式の型が分かるとき)。
+- 残る範囲外の候補: なし(上のとおり検査の側で正解役を使い分けた)。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 

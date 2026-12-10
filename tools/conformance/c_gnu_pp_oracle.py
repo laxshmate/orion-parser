@@ -1,0 +1,194 @@
+"""The GNU-mode preprocessing oracle (C spec §3, the user's decision of 2026-12-10): GNU cpp 11 without
+-pedantic-errors.  The GNU-mode analysis is compared with GCC for preprocessing (acceptance, the first error, the
+token stream that decides which declarations exist) and with clang -std=c17 -fgnu-keywords for the rest; when
+the two preprocessors disagree, clang parses GCC's output.
+
+    gnu_cpp(path)                    -> (accepted, (line, column in characters) of the first error or None, message,
+                                         preprocessed text or None)
+    clang_preprocesses(path, flags)  -> clang -E accepts the file
+    pp_tokens(text)                  -> the token texts of preprocessed text (line markers dropped)
+    clang_text(path)                 -> clang's -E output of a file (GNU-mode flags)
+    gnu_verdict(path, flags, clang)  -> the GNU-mode oracle's (accepted, place, message): GCC's when GCC rejects,
+                                         clang on GCC's output when the preprocessors differ, clang's otherwise
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+_DIAG = re.compile(r"^(.*?):(\d+):(?:(\d+):)? (fatal error|error): (.*)$")
+_TOKEN = re.compile(r'''(?:u8|[LuU])?"(?:[^"\\\n]|\\.)*"|(?:[LuU])?'(?:[^'\\\n]|\\.)*'|\.?\d(?:[eEpP][+-]|[\w.])*'''
+                    r'''|[A-Za-z_$][\w$]*|\.\.\.|<<=|>>=|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||##|[-+*/%&|^]=|\S''')
+
+
+def _wsl(path):
+    p = str(path).replace("\\", "/")
+    m = re.match(r"^([A-Za-z]):/(.*)$", p)
+    return "/mnt/" + m.group(1).lower() + "/" + m.group(2) if m else p
+
+
+def _native(path):
+    m = re.match(r"^/mnt/([a-z])/(.*)$", path)
+    return f"{m[1].upper()}:/{m[2]}" if m else path
+
+
+def gnu_cpp(path, include_dirs=None):
+    """GNU cpp 11 (WSL) without -pedantic-errors on ``path`` with -I its folder."""
+    from c_clang_oracle import char_column
+    path = Path(path)
+    dirs = list(include_dirs) if include_dirs is not None else [path.parent]
+    cmd = ["wsl", "-e", "cpp", "-E", "-std=c17", "-fdiagnostics-column-unit=byte"]
+    for d in dirs:
+        cmd += ["-I", _wsl(Path(d).resolve())]
+    cmd.append(_wsl(path.resolve()))
+    run = subprocess.run(cmd, capture_output=True)
+    text = run.stdout.decode("utf-8", "surrogateescape")
+    for line in run.stderr.decode("utf-8", "replace").splitlines():
+        m = _DIAG.match(line)
+        if m:
+            name, ln = _native(m[1]), int(m[2])
+            col = char_column(name, ln, int(m[3])) if m[3] else 0
+            return False, (ln, col), m[5], None
+    return run.returncode == 0, None, "", (text if run.returncode == 0 else None)
+
+
+_UCN = re.compile(r"\\U([0-9a-fA-F]{8})|\\u([0-9a-fA-F]{4})")
+
+
+def pp_tokens(text):
+    """The tokens of preprocessed text; an identifier's UCNs as the characters (GCC writes `\U000000e9`)."""
+    out = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for token in _TOKEN.findall(_UCN.sub(lambda m: chr(int(m[1] or m[2], 16)), line)):
+            out.append(token)
+    return out
+
+
+def clang_text(path, flags):
+    path = Path(path)
+    run = subprocess.run(["clang", *flags, "-E", "-I", str(path.parent), str(path)], capture_output=True)
+    return run.stdout.decode("utf-8", "surrogateescape") if run.returncode == 0 else None
+
+
+_COND = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b")
+_INCLUDE = re.compile(r"^\s*#\s*include(?:_next)?\s*(.*)$")
+
+
+def gcc_resolved_copy(path, include_dirs=None):
+    """A copy of ``path`` (same lines and columns) in which the conditional groups are the ones GNU cpp takes:
+    the conditional directives and the groups GCC skips are blank lines; an `#include` written with macros is
+    spelled as the header GCC found.  Clang parsing the copy sees GCC's choices with its own positions (macro
+    expansions included).  Returns the copy's path (a temporary folder; quoted includes need -I of the original
+    folder) or None if GCC rejects the file."""
+    path = Path(path)
+    lines = path.read_text(encoding="utf-8", errors="surrogateescape").split("\n")
+    logical = []                    # (first physical line, last) of each logical line
+    i = 0
+    while i < len(lines):
+        j = i
+        while lines[j].rstrip("\r").endswith("\\") and j + 1 < len(lines):
+            j += 1
+        logical.append((i, j))
+        i = j + 1
+    probe, conds = [], []
+    for first, last in logical:
+        probe.extend(lines[first:last + 1])
+        m = _COND.match(lines[first])
+        if m and m[1] != "endif":
+            conds.append(first)
+            probe.append("__ORION_TAKEN_%d__" % first)
+    work = Path(tempfile.mkdtemp())
+    (work / path.name).write_text("\n".join(probe), encoding="utf-8", errors="surrogateescape")
+    accepted, _, _, text = gnu_cpp(work / path.name, include_dirs if include_dirs is not None else [path.parent])
+    if not accepted:
+        return None
+    taken = {int(n) for n in re.findall(r"__ORION_TAKEN_(\d+)__", text)}
+    out = list(lines)
+    stack = []                      # per open #if: (group start, this group taken, any taken, outer active)
+    active = True
+    for first, last in logical:
+        m = _COND.match(lines[first])
+        if m:
+            kind = m[1]
+            if kind in ("if", "ifdef", "ifndef"):
+                stack.append(active)
+                active = active and first in taken
+            elif kind in ("elif", "else"):
+                outer = stack[-1] if stack else True
+                active = outer and first in taken
+            else:
+                active = stack.pop() if stack else True
+            for k in range(first, last + 1):
+                out[k] = "\r" if lines[k].endswith("\r") else ""
+            continue
+        if not active:
+            for k in range(first, last + 1):
+                out[k] = "\r" if lines[k].endswith("\r") else ""
+            continue
+        inc = _INCLUDE.match(lines[first])
+        if inc and not re.match(r'\s*[<"]', inc[1]):
+            name = _gcc_include_name(work / path.name, include_dirs, first, path)
+            if name:
+                out[first] = "#include <%s>" % name
+                for k in range(first + 1, last + 1):
+                    out[k] = ""
+    copy = work / path.name
+    copy.write_text("\n".join(out), encoding="utf-8", errors="surrogateescape")
+    return copy
+
+
+def _gcc_include_name(probe, include_dirs, line, original):
+    """The header name GCC found for the `#include` written with macros on ``line`` (0-based) of ``original``."""
+    lines = original.read_text(encoding="utf-8", errors="surrogateescape").split("\n")
+    text = "\n".join(lines[:line + 1]) + "\n"
+    work = Path(tempfile.mkdtemp())
+    (work / original.name).write_text(text, encoding="utf-8", errors="surrogateescape")
+    dirs = list(include_dirs) if include_dirs is not None else [original.parent]
+    cmd = ["wsl", "-e", "cpp", "-E", "-std=c17", "-H"]
+    for d in dirs:
+        cmd += ["-I", _wsl(Path(d).resolve())]
+    cmd.append(_wsl((work / original.name).resolve()))
+    run = subprocess.run(cmd, capture_output=True)
+    heads = [l[2:] for l in run.stderr.decode("utf-8", "replace").splitlines() if l.startswith(". ")]
+    if not heads:
+        return None
+    found = heads[-1]
+    return found.rsplit("/include/", 1)[-1] if "/include/" in found else found.rsplit("/", 1)[-1]
+
+
+def clang_on_text(text, flags, clang):
+    """``clang`` (path, flags) -> verdict, run on GCC's preprocessed ``text`` (as cpp-output)."""
+    handle, name = tempfile.mkstemp(suffix=".i")
+    os.close(handle)
+    try:
+        Path(name).write_text(text, encoding="utf-8", errors="surrogateescape")
+        return clang(Path(name), [*flags, "-x", "cpp-output"])
+    finally:
+        os.unlink(name)
+
+
+def same_preprocessing(path, flags, gcc_text):
+    """GCC's and clang's preprocessed token streams are the same (then clang may parse the file itself)."""
+    theirs = clang_text(path, flags)
+    return theirs is not None and pp_tokens(theirs) == pp_tokens(gcc_text)
+
+
+def gnu_verdict(path, flags, clang):
+    accepted, place, message, text = gnu_cpp(path)
+    if not accepted:
+        # both preprocessors reject: the place is clang's (the analysis reports clang's place, spec §3 / §12.1.3);
+        # only GCC rejects: GCC's place
+        if clang_text(path, flags) is None:
+            return clang(path, flags)
+        return False, place, "GNU cpp: " + message
+    if same_preprocessing(path, flags, text):
+        return clang(path, flags)
+    copy = gcc_resolved_copy(path)
+    if copy is not None:
+        return clang(copy, [*flags, "-I", str(Path(path).parent)])
+    return clang_on_text(text, flags, clang)

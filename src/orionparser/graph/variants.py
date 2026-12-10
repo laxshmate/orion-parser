@@ -389,8 +389,9 @@ def build_all_variants(path, include_dirs=(), defines=(), root=None, max_runs=40
                 **{k: list(v) if isinstance(v, (list, tuple)) else v for k, v in options.items()}}
 
     def analyze(force):
+        # (a configuration may leave a macro undefined: its identifier stays an Unresolved symbol here)
         unit = analyze_c_unit(path, include_dirs=include_dirs, defines=defines, root=root, force=force or None,
-                              **options)
+                              keep_undeclared=True, **options)
         if unit.provenance != "recorded":
             raise ValueError("the all-branch graph needs the built-in preprocessor (ORION_CPP=orion-cpp)")
         graph = build_c_graph(unit, root=root, token_spans=True)
@@ -881,8 +882,12 @@ def graph_for_config(full, defines, undefines=None, layers=None):
     """
     try:
         graph = select_config(full, defines, undefines=undefines, layers=layers)
-        graph.graph["variants_source"] = "select_config"
-        return graph
+        if not _undeclared_symbol(graph):
+            graph.graph["variants_source"] = "select_config"
+            return graph
+        # an identifier this configuration leaves undeclared (the all-branch graph keeps it as Unresolved): the
+        # ordinary analysis rejects the configuration, so it is analyzed again (and fails the same way)
+        reason = "an undeclared identifier"
     except NotExtractable as refused:
         reason = refused.reasons[0] if refused.reasons else str(refused)
     graph = _analyze_again(full, defines, undefines)
@@ -894,6 +899,17 @@ def graph_for_config(full, defines, undefines=None, layers=None):
     graph.graph["variants_reason"] = reason
     graph.graph["selected_config"] = {"defines": list(defines), "from": "preprocessed again"}
     return graph
+
+
+def _undeclared_symbol(graph):
+    """Some Use reads an identifier no declaration names (not a call: that is an implicit declaration)."""
+    for node, data in graph.nodes(data=True):
+        if data.get("kind") == M.UNRESOLVED and data.get("what") == M.WHAT_SYMBOL \
+                and data.get("reason") == M.REASON_UNDECLARED:
+            if any(graph.nodes[u].get("kind") == M.USE and e.get("access") != "call"
+                   for u, _, e in graph.in_edges(node, data=True) if e.get("layer") == M.REF):
+                return True
+    return False
 
 
 def _analyze_again(full, defines, undefines=None):

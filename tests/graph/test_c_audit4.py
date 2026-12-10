@@ -254,3 +254,50 @@ def test_rejected_where_clang_reports(tmp_path, text, gnu, place):
 ])
 def test_accepted_in_gnu_mode(tmp_path, text):
     analyze(tmp_path, text, True)
+
+
+# -- the orchestrator's rulings (audit4, second pass) ---------------------------------------------
+@pytest.mark.parametrize("text, place", [
+    ("void f(void) { return 1; }\n", ":1:16:"),                       # ext_return_has_expr: DefaultError
+    ("int f(void) { return; }\n", ":1:15:"),                          # ext_return_missing_expr: DefaultError
+    ("enum { C = undeclared };\n", ":1:12:"),                         # an undeclared identifier: an error
+    ("extern __declspec(dllimport) int f(void);\n", ":1:8:"),
+    ("typedef Byte FAR Bytef;\n", ":1:9:"),                           # unknown type name 'Byte'
+])
+def test_gnu_mode_rejects_what_clang_rejects_by_default(tmp_path, text, place):
+    with pytest.raises(ValueError) as error:
+        analyze(tmp_path, text, True)
+    assert place in str(error.value), str(error.value)
+
+
+@pytest.mark.parametrize("text, place", [
+    ('_Static_assert(0, "no");\nint x = ;\n', ":1:16:"),           # a constraint error before a syntax error
+    ("int a[-1];\nvoid f(void) { int y = 1 +; }\n", ":1:7:"),
+    ("void f(int x) { switch (x) { case 1: ; case 1: ; } }\nint g(void) { return 1 2; }\n", ":1:45:"),
+    ('int x = ;\n_Static_assert(0, "no");\n', ":1:9:"),            # a syntax error before a constraint error
+    ("int f(void) { int y = 1 +; }\nvoid g(void) { return 1; }\n", ":1:26:"),
+])
+def test_errors_in_the_order_of_the_text(tmp_path, text, place):
+    with pytest.raises(ValueError) as error:
+        analyze(tmp_path, text, True)
+    assert place in str(error.value), str(error.value)
+
+
+def test_noreturn_in_the_middle_of_a_condition_ends_the_flow(tmp_path):
+    g = graph_of(tmp_path, """\
+        _Noreturn void die(void);
+        int c(void); void s(void);
+        void f(void) { if (die(), c()) s(); s(); }
+        """)
+    sel = one(g, M.SEL, type="if")
+    assert [d["branch"] for _, d in out(g, sel, M.CFG)] == [M.NORETURN]
+
+
+def test_generic_selection_marks_the_selected_association(tmp_path):
+    g = graph_of(tmp_path, """\
+        int a_f(void); int b_f(void);
+        int main(void) { const int a = 1; return _Generic(a, int: a_f, const int: b_f)(); }
+        """)
+    generic = one(g, M.OPE, type="Generic")
+    chosen = [(d["association"], d["selected"]) for _, d in out(g, generic, M.AST) if d["role"] == "value"]
+    assert chosen == [("int", True), ("const int", False)]

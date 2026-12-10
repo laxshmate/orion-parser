@@ -59,11 +59,20 @@ def _canonical_words(words):
     return ("unsigned " if sign == "unsigned" else "") + size
 
 
+class SemanticError(ValueError):
+    """A constraint the builder found violated; ``offset`` is its place in the preprocessed text."""
+
+    def __init__(self, message, offset):
+        super().__init__(message)
+        self.offset = offset
+
+
 class SemanticChecks:
     """Mixin of CGraphBuilder: the checks above."""
 
     def checks_init(self, unit):
-        self.check_on = not getattr(unit, "tolerant", False) and hasattr(unit, "diagnostic")
+        self.check_on = (not getattr(unit, "tolerant", False) or getattr(unit, "force_checks", False)) \
+            and hasattr(unit, "diagnostic")
         self.strict = not getattr(unit, "gnu_extensions", True)
         self.extension_depth = 0
         self.switch_cases = []
@@ -78,7 +87,7 @@ class SemanticChecks:
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):
                 return
-        raise ValueError(self.unit.diagnostic(offset, message))
+        raise SemanticError(self.unit.diagnostic(offset, message), offset)
 
     def start_of(self, e):
         span = self.positions.get(id(e)) if isinstance(e, dict) else None
@@ -218,7 +227,7 @@ class SemanticChecks:
         keyword = self.start_of(s)
         expression = s.get("expression")
         if expression is None:
-            if not void_function and self.strict:
+            if not void_function:                # (Clang: ext_return_missing_expr, DefaultError)
                 self.reject(keyword, f"non-void function '{name}' should return a value")
             return
         ct = self.ctype.get(value)
@@ -234,7 +243,7 @@ class SemanticChecks:
         if void_function:
             if void_value:
                 self.reject(keyword, f"void function '{name}' should not return void expression", pedantic=True)
-            elif self.strict:
+            else:                                # (Clang: ext_return_has_expr, DefaultError)
                 self.reject(keyword, f"void function '{name}' should not return a value")
         elif void_value:
             self.reject(self.written_start(expression),

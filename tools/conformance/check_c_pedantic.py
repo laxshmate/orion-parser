@@ -3,7 +3,9 @@
     PYTHONUTF8=1 python tools/conformance/check_c_pedantic.py [FILE …]     # default: tests/conformance/c_pedantic/*.c
 
 GNU mode (``gnu_extensions=True``, the default of the analysis) is Clang ``--target=x86_64-linux-gnu -std=c17
--fgnu-keywords``; the strict mode (``gnu_extensions=False``) is Clang ``-std=c17 -pedantic-errors``.  For every file
+-fgnu-keywords`` for parsing, with GNU cpp 11 without -pedantic-errors as its preprocessing oracle (spec §3: when GCC
+rejects, its first error is the oracle's; when GCC's and clang's preprocessed tokens differ, clang parses GCC's
+output; c_gnu_pp_oracle.py); the strict mode (``gnu_extensions=False``) is Clang ``-std=c17 -pedantic-errors``.  For every file
 and both modes: does Clang accept it, does Orion (``analyze_c_unit`` + ``build_c_graph``), and if both reject, is
 the first error at the same (line, column) — Clang's column converted from UTF-8 bytes to characters (Orion's
 unit, spec §12.3).  The cases are GNU extensions and their pedantic diagnostics, ``__extension__``, the reserved
@@ -32,17 +34,6 @@ PEDANTIC = ["--target=x86_64-linux-gnu", "-std=c17", "-pedantic-errors"]
 # (file, mode) -> reason.  Mode "gnu" or "strict".
 KNOWN = {
     ("ped_p39.c", "strict"): "type check: returning `const char[2]` (__func__) as `char *` (§12.8.1, no types)",
-    ("pp_u12.c", "gnu"): "the preprocessor follows GNU cpp 11 in GNU mode: #elifdef is not a directive there",
-    ("a4_x07_include_tokens.c", "gnu"): "the preprocessor follows GNU cpp 11 in GNU mode: `#include LT NAME GT` "
-                                        "names `<stddef.h>` there (Clang: ' stddef.h ')",
-    ("a4_x32_has_builtin_self.c", "gnu"): "the preprocessor follows GNU cpp 11 in GNU mode: the operand of "
-                                          "__has_builtin is macro-expanded there",
-    ("a4_x33_has_c_attr_scoped.c", "gnu"): "the preprocessor follows GNU cpp 11 in GNU mode: `gnu::packed` is "
-                                           "not one operand in C17 there",
-    ("a4_x27_return_value_void.c", "gnu"): "-Wreturn-type: the GNU mode accepts what Clang's lenient tier "
-                                           "accepts (spec §12.8)",
-    ("a4_sem_21.c", "gnu"): "an undeclared identifier: the GNU mode keeps it as an Unresolved symbol (spec §12.17; "
-                            "the strict mode rejects it as Clang does)",
     ("pp_r23_pp_hash_nondirective.c", "gnu"): "implicit declaration of a function: Clang 18 rejects it by "
                                               "default, Orion does not check declarations (§12.8.1)",
     ("err_m5.c", "gnu"): "both reject; Clang's 'expected ;' points at the end of the previous token",
@@ -52,6 +43,9 @@ KNOWN = {
     ("err_up6.c", "strict"): "-Wstrict-prototypes (`int (int ())`): the strict mode keeps the C17 non-prototype "
                              "forms (spec §12.1), so the next pedantic error is reported",
 }
+
+
+import c_gnu_pp_oracle as gnu_pp  # noqa: E402
 
 
 def clang(path, flags):
@@ -86,7 +80,9 @@ def check(files):
     unexpected, known_seen = [], set()
     for path in files:
         for mode, flags, gnu in (("gnu", GNU, True), ("strict", PEDANTIC, False)):
-            theirs, ours = clang(path, flags), orion(path, gnu)
+            # GNU mode: GNU cpp 11 is the preprocessing oracle (spec §3); clang parses (c_gnu_pp_oracle)
+            theirs = gnu_pp.gnu_verdict(path, flags, clang) if gnu else clang(path, flags)
+            ours = orion(path, gnu)
             if theirs[:2] == ours[:2]:
                 continue
             key = (path.name, mode)

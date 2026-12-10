@@ -279,10 +279,62 @@ def query_names(sysroot, extra_roots):
                     found[kind].add(name)
     found["attribute"].update(ATTRIBUTES)
     found["attribute"].update("__%s__" % a for a in ATTRIBUTES)
+    for kind, names in compiler_names().items():
+        found[kind].update(names)
     found["builtin"].update(BUILTINS)
     found["c_attribute"].update(C_ATTRIBUTES)
     found["cpp_attribute"].update(CPP_ATTRIBUTES)
     return found
+
+
+def compiler_names():
+    """Every attribute / builtin name GCC itself knows (2026-12-10, audit4: `__has_attribute(nodiscard)` was missing
+    because no header or corpus file asked): the identifiers in cc1's binary, queried with GCC, those it answers
+    with a non-zero value kept."""
+    try:
+        text = wsl("sh", "-c", "strings -n 3 $(gcc -print-prog-name=cc1) | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' "
+                               "| sort -u").decode()
+    except RuntimeError:
+        return {}
+    names = [n for n in text.split() if not n.startswith("__has_")]
+    out = {}
+    for kind in ("attribute", "builtin", "c_attribute"):
+        # (cc1 keeps most builtins without their `__builtin_` prefix: those are tried with it too)
+        candidates = names + (["__builtin_" + n for n in names if not n.startswith("_")] if kind == "builtin" else [])
+        out[kind] = set()
+        pending = [candidates[i:i + 4000] for i in range(0, len(candidates), 4000)]
+        while pending:
+            chunk = pending.pop()
+            src = "".join('@@ "%s" __has_%s(%s)\n' % (n, kind, n) for n in chunk)
+            # (a name that is a macro or a pragma operator may stop cpp: the chunk is halved until it is alone)
+            result = wsl("sh", "-c", "cpp -E -P -std=%s -x c - 2>/dev/null; true" % STD, input=src.encode()).decode()
+            answered = re.findall(r'@@ "(\w+)" (\d+)', result)
+            if len(answered) < len(chunk) and len(chunk) > 1:
+                pending += [chunk[:len(chunk) // 2], chunk[len(chunk) // 2:]]
+                continue
+            out[kind] |= {name for name, value in answered if int(value)}
+    return out
+
+
+def refresh_has(folder, echo=print):
+    """Recompute the __has_* tables of an existing target profile (format 2) with ``compiler_names``: the names
+    already there keep their (GCC) values, the names GCC answers non-zero for are added."""
+    import json
+    import tempfile
+    path = Path(folder) / "profile.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    extra = compiler_names()
+    with tempfile.TemporaryDirectory() as work:
+        found = {kind: set(data.get("has_" + kind, {})) | extra.get(kind, set())
+                 for kind in ("attribute", "builtin", "c_attribute", "cpp_attribute")}
+        values = evaluate_names(found, Path(work))
+    for kind, table in values.items():
+        if kind == "builtin" and str(data.get("name", "")).endswith("arm"):
+            table = {k: v for k, v in table.items() if not k.startswith("__builtin_ia32_")}
+        before = len(data.get("has_" + kind, {}))
+        data["has_" + kind] = dict(sorted(table.items()))
+        echo(f"has_{kind}: {before} -> {len(table)}")
+    path.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def evaluate_names(found, work):

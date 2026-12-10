@@ -76,6 +76,7 @@ class _Fn:
         self.implicit = {}
         self.noreturn = set()   # cfg nodes whose evaluation always calls a noreturn function (Clang: the block ends)
         self.maybe_noreturn = set()   # cfg nodes that call one under ?: / && / || (one more way: to Exit)
+        self.dead_gnu = set()         # id(GNU statement expression) in an arm a constant condition never takes
 
 
 class CGraphBuilder(FlowFacts, SemanticChecks):
@@ -107,6 +108,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         self.noreturn_ctx = []        # per statement context: a noreturn call is always evaluated in it
         self.maybe_noreturn_ctx = []  # per statement context: a noreturn call is evaluated in it on some path
         self.conditional_depth = 0    # inside the operands ?: / && / || may skip
+        self.dead_depth = 0           # inside the arm of ?: a constant condition never takes
         # inside an unevaluated operand (sizeof / _Alignof of an expression, typeof, the controlling expression of
         # _Generic): the nodes are made (what is written), but no read, write or statement reaches the cfg / dfg
         self.unevaluated = 0
@@ -1434,6 +1436,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         if self.maybe_noreturn_ctx.pop() and self.fn is not None:
             self.fn.maybe_noreturn.add(node)
 
+    def note_condition_value(self, node, expression):
+        """An operand of ?: / && / || that is an integer constant expression keeps its value (``value``): clang's
+        CFG prunes the branch it never takes inside the expression (the statement-level cfg cannot show it)."""
+        if self.nodes[node].get("value") is None and self.nodes[node]["kind"] != M.NUM:
+            value = self.constant(expression)
+            if isinstance(value, int):
+                self.nodes[node]["value"] = value
+
     def noreturn_callee(self, name, target, arguments):
         """The call never returns (Clang's CFG ends the block): a function declared `_Noreturn` or with
         `__attribute__((noreturn))`, a noreturn library builtin (`exit`, `abort`, `_Exit`, `longjmp`), a noreturn
@@ -1559,6 +1569,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         right = self.expr(e["right"])
         if op in ("&&", "||"):
             self.conditional_depth -= 1
+            self.note_condition_value(left, e["left"])
+            self.note_condition_value(right, e["right"])
         self.ast(node, left, "lhs", 0)
         self.ast(node, right, "rhs", 1)
         self.check_pointer_arithmetic(e, op, left, right)
@@ -1601,11 +1613,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         else:
             parts = [self.expr(e["test"])]
             self.conditional_depth += 1
-            parts += [self.expr(e["consequent"]), self.expr(e["alternate"])]
+            known = self.constant(e["test"])
+            for arm, dead in ((e["consequent"], known == 0), (e["alternate"], isinstance(known, int) and known != 0)):
+                self.dead_depth += dead
+                parts.append(self.expr(arm))
+                self.dead_depth -= dead
             self.conditional_depth -= 1
             for index, (role, child) in enumerate(zip(("cond", "then", "else"), parts)):
                 self.ast(node, child, role, index)
         self.flow_value(node, parts[1], parts[2])
+        self.note_condition_value(parts[0], e["test"])
         self.check_conditional(e, parts[1], parts[2])
         ct = self.ctype.get(parts[1]) or self.ctype.get(parts[2])
         if ct is not None and e["consequent"] is not None and (self.void_type(self.ctype.get(parts[1]))
@@ -1839,6 +1856,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
     def e_GNUStatementExpression(self, e, access, partial):
         if self.ctx and not self.unevaluated:
             self.ctx[-1][1].append(e)
+            if self.dead_depth and self.fn is not None:
+                self.fn.dead_gnu.add(id(e))     # (in the arm a constant condition never takes: unreachable)
         node = self.block(e["body"], depth=self.depth + 1, src=e)
         items = e["body"]["items"]
         if items and items[-1]["type"] == "ExpressionStatement" and items[-1]["expression"] is not None:
@@ -1899,15 +1918,51 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         self.unevaluated += 1
         self.ast(node, self.expr(e["expression"]), "operand", 0)
         self.unevaluated -= 1
+        selected = self.generic_selected(e)
         for index, association in enumerate(e["associations"], 1):
             target = association["target"]
             child = self.expr(association["expression"])
             self.flow_value(node, child, *([node] if node in self.val else []))
-            self.edges.append((node, child, {"layer": M.AST, "role": "value", "index": index,
-                                             "association": "default" if target is None else self.type_text(target)}))
+            attrs = {"layer": M.AST, "role": "value", "index": index,
+                     "association": "default" if target is None else self.type_text(target)}
+            if selected is not None:
+                attrs["selected"] = index - 1 == selected
+            self.edges.append((node, child, attrs))
             if target is not None:
                 self.type_name_of(node, target, start=900 + 10 * index, record=False)
         return node
+
+    def generic_selected(self, e):
+        """The index of the association `_Generic` selects (C17 6.5.1.1: the type of the controlling expression
+        after lvalue conversion — no qualifier, arrays and functions as pointers), or None when the types are not
+        known well enough (only the selected one is evaluated: clang's CFG has it alone)."""
+        try:
+            typed = self.evaluator.type_of(e["expression"])
+        except (KeyError, TypeError, AttributeError, ValueError):
+            typed = None
+        if typed is None or typed[0] is None:
+            return None
+        base, derivs = typed[0]
+        if derivs[:1] in (("array",), ("func",)):
+            derivs = ("ptr",) + (derivs[1:] if derivs[0] == "array" else derivs)
+        wanted = self.canonical_type((base, derivs))
+        if wanted is None:
+            return None
+        default = None
+        for index, association in enumerate(e["associations"]):
+            target = association["target"]
+            if target is None:
+                default = index
+                continue
+            _, chain = self.chain(target["declarator"])
+            qualified = not chain and any(s in ("const", "volatile", "restrict", "_Atomic")
+                                          for s in target["specifiers"] if isinstance(s, str))
+            ct = self.canonical_type(self.type_name(target))
+            if ct is None:
+                return None
+            if ct == wanted and not qualified:
+                return index
+        return default
 
     # -- initializers ---------------------------------------------------------
     def capacity(self, ct, dims):
@@ -2955,9 +3010,14 @@ class _Flow:
     def place(self, node, preds):
         """Link ``node`` (after the statements of the GNU statement expressions in it); returns the first node
         placed: where a loop's back edge enters to evaluate the condition again."""
+        gnus = self.fn.gnu.get(node, ())
+        for gnu in gnus:
+            if id(gnu) in self.fn.dead_gnu:     # never evaluated (clang prunes the arm): no edge into it
+                self.items(gnu["body"]["items"], [])
         before = len(self.order)
-        for gnu in self.fn.gnu.get(node, ()):
-            preds = self.items(gnu["body"]["items"], preds)
+        for gnu in gnus:
+            if id(gnu) not in self.fn.dead_gnu:
+                preds = self.items(gnu["body"]["items"], preds)
         self.link(preds, node)
         return self.order[before] if len(self.order) > before else node
 

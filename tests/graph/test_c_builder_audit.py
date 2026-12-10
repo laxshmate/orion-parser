@@ -115,7 +115,6 @@ def test_unresolved_types_and_unsolved_values(tmp_path):
         enum { A = sizeof(int), B };
         struct W { unsigned w : sizeof(int); unsigned k : 3; };
         __typeof__(_Generic(1, int: 2)) t;
-        __typeof__(n) u;
         int n = 0x10;
         """)
     def unresolved_of(type_name):
@@ -129,9 +128,8 @@ def test_unresolved_types_and_unsolved_values(tmp_path):
     assert unresolved_of("Missing") == M.REASON_INCOMPLETE_USED       # m->field needs the definition
     typeof = [v for v, d in out(g, var(g, "t"), M.TYPE_LAYER)]
     assert [(g.nodes[v]["kind"], g.nodes[v]["reason"]) for v in typeof] == [(M.UNRESOLVED, M.REASON_TYPEOF)]
-    # (a typeof whose type is known: a type name, a declared variable, a call … is that type, spec §12.3; `n` is
-    # declared after `u` here, so `u` stays unresolved too)
-    assert [g.nodes[v]["kind"] for v in (v for v, d in out(g, var(g, "u"), M.TYPE_LAYER))] == [M.UNRESOLVED]
+    # (a typeof whose type is known: a type name, a declared variable, a call … is that type, spec §12.3; a
+    # typeof of an identifier declared later is rejected since audit4: Clang's undeclared identifier)
     # values are given only when solved (sizeof with the target layout is); an unknown type gives none
     assert (g.nodes[var(g, "A")]["value"], g.nodes[var(g, "B")]["value"]) == (4, 5)
     assert g.nodes[var(g, "w", role="field")]["bit_width"] == 4

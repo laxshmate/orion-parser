@@ -728,7 +728,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         if len(p) == 4:
             p[0] = p[2]
         elif p.slice[1].type == "NAME":
-            if not self.tolerant and not getattr(self, "gnu_extensions", False) \
+            if not self.tolerant and not getattr(self, "keep_undeclared", False) \
                     and not self.is_declared(p[1], p.stack) and not _implicitly_declared(p[1]):
                 self.undeclared(p.slice[1])
             p[0] = {"type": "Identifier", "name": p[1]}
@@ -1030,6 +1030,13 @@ class CGrammar(DeclarationRules, LexicalRules):
                     continue
                 else:
                     self.unexpected(token.lexpos)       # `return __asm__("x") 1;`, a parameter, a member …
+            if token.type == "NAME" and token.value == "__declspec" and not self.tolerant:
+                if following is None:
+                    following = next(tokens, None)
+                if following is not None and following.type == "(":
+                    # Clang knows the keyword and rejects it without -fdeclspec / -fms-extensions, there
+                    raise self.error(token.lexpos, "'__declspec' attributes are not enabled; use '-fdeclspec' or "
+                                                   "'-fms-extensions' to enable support for __declspec attributes")
             if token.type == "NAME":
                 builtin = _BUILTINS.get(token.value)
                 if builtin and self.stack_prefix(parser, builtin) is not None:
@@ -1594,6 +1601,7 @@ def parser_state(source, positioned=False, gnu_extensions=False):
     _state.grammar.tolerant = False
     _state.grammar.checkpoint_hook = None
     _state.grammar.assumed_types = frozenset()
+    _state.grammar.keep_undeclared = False
     _state.lexer.lineno = 1
     _state.lexer.input(source)
     return _state
@@ -1645,7 +1653,7 @@ class CPipeline(CFamilyPipeline):
     def _parse(self, source, collected):
         return self._parse_tree(parser_state(source), source, collected)
 
-    def parse_with_positions(self, source, collected=None, gnu_extensions=False):
+    def parse_with_positions(self, source, collected=None, gnu_extensions=False, keep_undeclared=False):
         """Parse and return (tree, positions, alive).
 
         ``positions[id(node)] = (start, end)`` are offsets into ``source`` for every
@@ -1655,6 +1663,7 @@ class CPipeline(CFamilyPipeline):
         expressions, a stray file-scope ``;``) outside system headers too.
         """
         state = parser_state(source, positioned=True, gnu_extensions=gnu_extensions)
+        state.grammar.keep_undeclared = keep_undeclared
         try:
             return self._parse_tree(state, source, collected), state.grammar.positions, state.grammar.alive
         finally:
