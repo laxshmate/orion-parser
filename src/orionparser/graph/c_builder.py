@@ -146,6 +146,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.list_node_of = {}        # id(InitializerList ast) -> its Init(list) node
         self.block_decls = {}         # Func -> [(place, parameter places)] of block-scope declarations
         self.scope_restores = {}      # id of a scope -> what to undo when it ends (restore_on_pop)
+        self.hidden_ft = {}           # Var -> the type of a block-scope `extern` declaration no longer visible
         self.designated_value = {}    # designated item node -> its value node
         self.init_depth = 0
         self.list_items = {}          # Init(list) -> its item nodes in order
@@ -486,6 +487,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         lengths = self.nodes[node].get("array_lengths", _MISSING)
 
         def restore():
+            if saved["var_ft"] is _MISSING and self.var_ft.get(node) is not None:
+                # (no file-scope declaration yet: a later one is still checked against this type, Clang's
+                # redeclaration chain, but takes no composite from it)
+                self.hidden_ft[node] = self.var_ft[node]
             for table, value in saved.items():
                 if value is _MISSING:
                     getattr(self, table).pop(node, None)

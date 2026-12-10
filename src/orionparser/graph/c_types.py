@@ -1765,6 +1765,8 @@ class TypeChecks:
             self.type_reject(offset, f"non-static declaration of '{name}' follows static declaration")
             return True
         old = self.var_ft.get(previous)
+        if old is None:
+            old = getattr(self, "hidden_ft", {}).get(previous)
         if old is not None and new is not None and self.compatible(old, new) is False:
             word = "redefinition" if definition else "redeclaration"
             self.type_reject(offset, f"{word} of '{name}' with a different type: {self.show(new)} vs "

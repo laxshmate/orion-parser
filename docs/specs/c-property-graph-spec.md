@@ -907,6 +907,8 @@ WSL の cpp で作った `.i` の行マーカーは `/mnt/<d>/…` になる。W
   ファイルスコープの Var の子にはせず、`decl` 辺の `decl_children`(ノードの並び)に持つ(`c_node_map` はそれを辿る。
   監査 audit6 R34)。そのブロックでの合成型(C17 6.2.7p4)はそのブロックの中だけ: ブロックを出るとファイルスコープの
   宣言の型に戻る(`int a[]; void f(void) { extern int a[3]; } int z = sizeof a;` の `sizeof a` は不完全型のエラー。R15)。
+  ファイルスコープの宣言がまだ無かったときも、後のファイルスコープの宣言はその型と互換かを調べる(clang の再宣言の鎖:
+  `void g(void) { extern int v; } long v;` はエラー)が、合成型は作らない(`hidden_ft`)。
 - 配列の再宣言の型(2026-12-10、C17 6.2.7 の合成型): 宣言ごとに、それまでの宣言の要素数と合成した要素数を Var の `decls` の
   記録の `array_lengths` に入れる(`int a[]; int a[4];` は [None] と [4]、`int c[2]; extern int c[];` の 2 つ目は [2])。
   Var の `array_lengths` は最後の合成。`check_c_graph.constants_from_graph` は `extern` でない各宣言の記録を clang の宣言ごとの
