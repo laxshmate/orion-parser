@@ -1050,8 +1050,8 @@ clang が拒否したファイルは比較の対象外(§11)。例:
   無い引数を含む)、`-Wreturn-type`(void の関数が値を返す、非 void の関数が値を返さない): clang の厳密な段は拒否し寛容な段で
   受理する。Orion の GNU モードは受理し(§12.8 の 2 段)、厳密モードは拒否する(暗黙の int・暗黙の関数宣言・-Wreturn-type)。
 - 型の検査(修飾子を落とす `return __func__;`、互換でない型の代入・初期化・引数など。void の値と `void *` の算術・
-  `sizeof(void)` は §12.17 で検査する)と、型名の見つからない `_Float32 x;`(clang: unknown type name の位置、Orion は
-  宣言子で止まる)。
+  `sizeof(void)` は §12.17 で検査する)。型名の見つからない `_Float32 x;` `typedef Byte Bytef;` は 2026-12-10 から clang と同じく最初の識別子で
+  「unknown type name」(型指定子の前に何も無く、識別子・`*` が続くとき)。
 - 意味のエラーの位置の順: 型・定数の検査はグラフの組み立てで行うので、それより後ろに構文エラーのあるファイルでは構文エラーが
   先に報告される(clang は位置順)。
 
@@ -1525,6 +1525,8 @@ clang が指す文字):
 - 記憶域クラスの場所: ファイルスコープの `auto` / `register`(変数は名前、関数は記憶域クラスの位置)、ブロックスコープの関数の
   `static` / `auto` / `register`、`static` / `extern` の無いブロックスコープの `_Thread_local`。
 - `restrict` はポインタ型だけ: 指定子の `restrict`(ポインタの typedef 以外)はその位置、関数へのポインタの `* restrict` は `*`。
+- 型指定子の無い宣言の最初の識別子に識別子・`*` が続いて構文エラーになるとき(`typedef Byte FAR Bytef;` の `Byte`、
+  `static Foo *p;`)は、clang と同じくその識別子で「unknown type name」。
 - 同じスコープで別の種類として宣言し直した名前(typedef 名を変数・関数・列挙定数に、またはその逆)は名前の位置で
   「redefinition of 'x' as different kind of symbol」(宣言子を読んだ時点。メンバは別の名前空間)。
 - `_Static_assert(式)`(メッセージ無し、C23)は拡張(厳密は `)` の位置で拒否)。`default` の重複は switch の終わりで、最後から

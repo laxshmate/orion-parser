@@ -1183,6 +1183,22 @@ class CGrammar(DeclarationRules, LexicalRules):
                 and not self.is_declared(top.value, self._parser.symstack) and not _implicitly_declared(top.value):
             # an undeclared identifier the parser has shifted but not reduced (`u8'a'`): Clang reports it first
             self.undeclared(top)
+        stack = self._parser.symstack if getattr(self, "_parser", None) is not None else []
+        top = stack[-1] if stack else None
+        name = top.value if top is not None and top.type == "DECL_NAME" else (
+            top.value.get("name") if top is not None and top.type in ("direct", "declarator")
+            and isinstance(top.value, dict) and top.value.get("type") == "Identifier" else None)
+        if token is not None and token.type in ("NAME", "DECL_NAME", "TYPEDEF_NAME", "*") and name is not None \
+                and not self.is_typedef(name, stack) \
+                and (len(stack) < 2 or stack[-2].type in _BEFORE_UNKNOWN_TYPE or (
+                    stack[-2].type == "specifiers" and all(
+                        isinstance(spec, str) and self.keywords.get(spec) in ("STORAGE", "STATIC", "QUALIFIER",
+                                                                              "FUNCTION_SPEC")
+                        for spec in getattr(stack[-2], "value", None) or ["int"]))):
+            # `typedef Byte Bytef;` / `_Float32 x;` with no type specifier before `Byte`: Clang takes the first
+            # identifier for a type name it does not know ("unknown type name", there)
+            at = top.lexpos if top.type == "DECL_NAME" else self.name_offsets.get(id(top.value), top.lexpos)
+            raise self.error(at, f"unknown type name '{name}'")
         if token is None:
             raise self.error(len(self.source), "unexpected end of file")
         raise self.error(token.lexpos, f"unexpected {token.value!r}")
@@ -1201,6 +1217,10 @@ _IMPLICIT_PREFIXES = ("__builtin_", "__sync_", "__atomic_", "__c11_atomic_", "__
                       "__opencl_atomic_")
 
 
+# what may stand right before a declaration's first identifier when no type specifier precedes it
+_BEFORE_UNKNOWN_TYPE = frozenset({"$end", "STORAGE", "QUALIFIER", "STATIC", "FUNCTION_SPEC", "modifier", "modifiers",
+                                  ";", "{", "}", "BLOCK_OPEN", "FUNCTION_OPEN", "external", "translation_unit",
+                                  "items", "PARAM_OPEN", ","})
 _LAYOUT = re.compile(r"(?:[ \t\r\n\v\f]|^#[^\n]*(?:\n|$))*", re.M)
 
 

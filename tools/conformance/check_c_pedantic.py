@@ -32,8 +32,6 @@ PEDANTIC = ["--target=x86_64-linux-gnu", "-std=c17", "-pedantic-errors"]
 # (file, mode) -> reason.  Mode "gnu" or "strict".
 KNOWN = {
     ("ped_p39.c", "strict"): "type check: returning `const char[2]` (__func__) as `char *` (§12.8.1, no types)",
-    ("ped_q06.c", "gnu"): "both reject; Clang says 'unknown type name' at the type, Orion stops at the declarator "
-                          "(no type lookup; §12.8.1)",
     ("pp_u12.c", "gnu"): "the preprocessor follows GNU cpp 11 in GNU mode: #elifdef is not a directive there",
     ("a4_x07_include_tokens.c", "gnu"): "the preprocessor follows GNU cpp 11 in GNU mode: `#include LT NAME GT` "
                                         "names `<stddef.h>` there (Clang: ' stddef.h ')",

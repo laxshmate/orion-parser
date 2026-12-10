@@ -1,0 +1,1 @@
+typedef Byte FAR Bytef;
