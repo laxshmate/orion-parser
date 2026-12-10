@@ -1944,7 +1944,8 @@ clang は C23 の `#__VA_OPT__` を受理)。厳密モード(clang)では `#__VA
 
 ### 12.19 監査 audit6 を受けた変更(2026-12-11)
 
-独立監査 6 回目(119 ファイル、根本原因 33 系統。正解役は §12.18 と同じ)は 2 つの作業で直した。前半(**定数・配置・Sema**)と後半(**前処理・エラーの位置・属性・暗黙の宣言・文式・noreturn・`build_project`**)。
+独立監査 6 回目(119 ファイル、根本原因 33 系統。正解役は §12.18 と同じ)は 2 つの作業で直した。前半(**定数・配置・Sema**)と後半(**前処理・エラーの位置・属性・暗黙の宣言・文式・noreturn・`build_project`**)。両方の変更で出力(厳密モードのマクロ、畳み込み、配置、属性の名前、
+宣言の始まりの行)が変わるので `GRAPH_SCHEMA_VERSION` 11 → 12(古いキャッシュは作り直す、§12.10)。
 
 #### 12.19.1 定数・配置・Sema
 
@@ -2002,13 +2003,21 @@ R7、R9 + H6、st11、R22、R24〜R31、R33。
 | `[[x]] struct S {…};`(宣言子の無いタグの宣言) | 「misplaced attributes; expected attributes here」(キーワードの直後) |
 | `[[x]] _Static_assert(…)` / 式の中など | 「an attribute list cannot appear here」(`[[`)。`_Static_assert(…) [[x]]` は「expected ';' after '_Static_assert'」(前の字句の後ろ) |
 | 文の前の宣言の属性(`maybe_unused` `deprecated` `nodiscard` `noreturn` …) | 「'X' attribute cannot be applied to a statement」(ラベルの前は可) |
-| `[[fallthrough]]`(`gnu::` `clang::` も) | 空文の前だけ(他は「only allowed on empty statements」)、`switch` の外は「fallthrough annotation is outside switch statement」(名前)、次に実行されるのが case / default でない(閉じる `}` を越えて見る。直前が `return` `break` `continue` `goto` なら届かないので可)と「does not directly precede switch label」(`[[`)。宣言には「cannot be applied to a declaration」 |
+| `[[fallthrough]]`(`gnu::` `clang::` も) | 空文の前だけ(他は「only allowed on empty statements」)、`switch` の外は「fallthrough annotation is outside switch statement」(名前、読んだとき)。宣言には「cannot be applied to a declaration」。置き場所は下の CFG の判定 |
 | 引数 | `maybe_unused` `fallthrough` `noreturn` `_Noreturn` に引数があれば「cannot have an argument list」(`(`)、`deprecated` `nodiscard` の引数が文字列でなければ「expected string literal as argument」 |
 | `[[noreturn]]` の宣言子に引数の並びが無い | 「'noreturn' attribute only applies to functions」 |
 
 `__has_c_attribute` の値は GNU モードが GCC 11(ターゲット設定、`fallthrough` は 201904)、厳密モードが clang(下の R9: `201910L`、
-`maybe_unused` 202106L、`gnu::x` は 1、`clang::fallthrough` は 0)。近似: fallthrough の「次に実行される文」は字句で見る(ループ本体の
-終わり・`else` の前は扱わない)、「does not directly precede」は clang では関数の終わりに出る(ここでは `[[` を読んだとき)。
+`maybe_unused` 202106L、`gnu::x` は 1、`clang::fallthrough` は 0)。
+
+`[[fallthrough]];` の置き場所は clang の DiagnoseSwitchLabelsFallthrough(AnalysisBasedWarnings、関数の本体の終わり)と同じく
+CFG で判定する(`_Flow.check_fallthroughs`): 空文は印 `fallthrough`(`[[` の位置)を持ち、cfg のノードは作らず、流れが次に入る
+ノードを捕まえる。到達できる注記は、その次が case / default の `Sel` でなければならない(注記の後に同じ基本ブロックの文が
+あれば不可、続けて 2 つ書けば前のものは不可、普通のラベルを挟むと不可、ループ本体の終わりは条件へ、`else` の前は `if` の後へ、
+内側の `switch` の終わりは外側の次の case へ)。到達できない注記は、その基本ブロック(後ろの一直線の文を含み、`if` やループで
+終わるならその後続)が case のブロックへ入れば可(どこにあってもよい)。不可のものがあれば、最初のものの `[[` で「fallthrough
+annotation does not directly precede switch label」(関数の組み立ての終わり: 後ろの関数の構文エラーより先、前の構文エラーより後)。
+clang と 38 形で一致(`c_pedantic/a6_fallthrough_*.c`)。
 
 **R9 厳密モードの定義済みマクロは clang のもの**(`cpp/clang_predefined.py`、`tools/conformance/gen_c_clang_predefined.py` が
 clang 18.1.8 から作る。`--check` で再生成と比べる): ターゲットの三つ組(組込みターゲットは `profile.json` の `clang_target`、
@@ -2056,8 +2065,10 @@ GCC の x86-64 GNU/Linux の設定は `x86_64-linux-gnu`。表の無いターゲ
 と同じく文を順に評価する。畳めない式文は副作用として飛ばし、自動変数の宣言は初期化子が畳めること(`static` の宣言は
 失敗、`typedef`・タグ・`_Static_assert`・`extern` は可)、`if` とループと `switch` は条件が畳めるときに実行(1 万歩で打ち切り)、
 `return` `goto` asm は失敗、最後の文は式でなければならない。自動変数を読めるのは const で volatile でないときだけ(C では
-他は定数でない)。名前は組み立てた後のブロックの有効範囲(`CGraphBuilder.saved_scopes`)で引くので、`if` `while` `do` `for` の
-条件は条件の部分木を組み立てた後に判定する。clang の DumpCFG と 80 形で一致(`tests/graph/test_c_audit6_pp.py` に代表)。
+他は定数でない)。式文が文式の中で宣言した const でないオブジェクトを名前で使う(読む・書く)と、副作用でなく失敗。`switch` は
+clang の EvaluateSwitch と同じく、本体の文の中(入れ子の `if` の両側、ループの本体、ブロック、ラベル。式と内側の `switch` は除く)
+の case / default を探し(範囲 `a ... b` も)、そこから実行する(ループの中の case から入ったときは最初の周回だけ条件を飛ばす)。名前は組み立てた後のブロックの有効範囲(`CGraphBuilder.saved_scopes`)で引くので、`if` `while` `do` `for` の
+条件は条件の部分木を組み立てた後に判定する。clang の DumpCFG と 113 形で一致(`tests/graph/test_c_audit6_pp.py` に代表)。
 
 **R30 noreturn はモードしだい**: 寛容モード(`LENIENT_FLAGS` の `-ffreestanding`)では `exit` `abort` `_Exit` `longjmp` はライブラリの
 組込みでないので、宣言があってもなくても戻る(属性・`_Noreturn` があれば noreturn)。GNU・厳密モード(hosted)では宣言された
@@ -2075,7 +2086,8 @@ compile_commands の旗に足し、`standard` は無い単位にだけ。知ら�
 壊し方(`check_c_mutations.py`): `c23-attributes-rejected`、`c23-attributes-unchecked`、`strict-gcc-macros`、
 `gnu-oracle-clang-macros`、`elifdef-unreported`、`kr-undeclared-first-first`、`stray-character-lexical`、`pragma-error-gcc-place`、
 `embedded-directive-at-hash`、`order-by-place`、`macro-args-gcc-place`、`implicit-per-block`、`stmt-expr-unfolded`、
-`lenient-library-noreturn`、`attribute-line-ignored`、`project-drops-false`。ケース: `tests/conformance/c_pedantic/a6_*.c`(163 本)、
+`lenient-library-noreturn`、`attribute-line-ignored`、`project-drops-false`、`fallthrough-unchecked`、`switch-case-not-hunted`。
+ケース: `tests/conformance/c_pedantic/a6_*.c`(この作業の分 201 本)、
 `c_cases/f04`・`f05`、`tests/graph/test_c_audit6_pp.py`。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)

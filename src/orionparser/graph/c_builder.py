@@ -3422,6 +3422,7 @@ class _Flow:
         self.seen = set()
         self.preds = defaultdict(list)
         self.captures = {}
+        self.fallthroughs = []          # [capture key, offset of the `[[`, preds, followed by another one]
 
     def visit(self, node):
         if node not in self.seen:
@@ -3475,7 +3476,56 @@ class _Flow:
             target = fn.labels.get(label)
             if target is not None:
                 self.link([(jump, M.GOTO)], target)
+        self.check_fallthroughs()
         self.dataflow()
+
+    def check_fallthroughs(self):
+        """Clang's DiagnoseSwitchLabelsFallthrough (AnalysisBasedWarnings, when the function body ends): a
+        `[[fallthrough]];` must be the last statement of a block that a case label's block follows (through empty
+        blocks: a label, an empty statement); one in a block not reached counts when that block goes into a case
+        label's, wherever it stands in the block.  Else "fallthrough annotation does not directly precede switch
+        label" at its `[[`, the first in the text."""
+        if not self.fallthroughs:
+            return
+        nodes = self.b.nodes
+        reachable = self.reachable()
+        succ = defaultdict(list)
+        for node, sources in self.preds.items():
+            for source in sources:
+                succ[source].append(node)
+
+        def into_case(node, seen):
+            # the block the flow enters is a case label's (an ordinary label between them is not: checked against
+            # clang, `[[fallthrough]]; L: case 2:` is rejected)
+            return nodes[node]["kind"] == M.SEL and nodes[node].get("type") in ("case", "default")
+        bad = []
+        for key, offset, preds, superseded in self.fallthroughs:
+            entered = self.captures.get(key, [])
+            reached = any(source == self.fn.entry or (source >= 0 and source in reachable) for source, _ in preds) \
+                or any(source < 0 and source in self.captures for source, _ in preds)
+            ok = not superseded and entered and all(into_case(n, set()) for n in entered)
+            if not ok and not reached and entered and not superseded:
+                # (an unreached block: the statements after the annotation in it do not matter)
+                # the block runs on through straight-line statements to its terminator (an `if`, a loop), whose
+                # successors are the blocks it goes into
+                node, seen = entered[0], set()
+                while len(entered) == 1 and node not in reachable and node not in seen \
+                        and len(self.preds.get(node, ())) <= 1 and nodes[node]["kind"] not in (M.JUMP, M.LABEL):
+                    seen.add(node)
+                    following = succ.get(node, ())
+                    if nodes[node]["kind"] in (M.SEL, M.LOOP):
+                        ok = any(into_case(n, set()) for n in following)
+                        break
+                    if len(following) != 1:
+                        break
+                    node = following[0]
+                    if into_case(node, set()):
+                        ok = True
+                        break
+            if not ok:
+                bad.append(offset)
+        if bad:
+            self.b.reject(min(bad), "fallthrough annotation does not directly precede switch label")
 
     def stmt(self, s, preds):
         kind = s["type"]
@@ -3492,6 +3542,17 @@ class _Flow:
             return preds
         node = stmt_map.get(id(s))
         if kind == "ExpressionStatement":
+            if node is None and s.get("fallthrough") is not None:
+                # `[[fallthrough]];`: no node; what the flow enters next is captured (the annotation stands at the
+                # end of its CFG block, before that)
+                keys = {item[0]: item for item in self.fallthroughs}
+                for source, _ in preds:
+                    if source in keys:
+                        keys[source][3] = True      # (another annotation after it: it is not the block's last)
+                key = -(10 ** 9 + len(self.fallthroughs))
+                self.captures[key] = []
+                self.fallthroughs.append([key, s["fallthrough"], list(preds), False])
+                return preds + [(key, M.FLOW)]
             if node is None:
                 return preds
             self.place(node, preds)

@@ -171,6 +171,8 @@ MUTATIONS = {
     "lenient-library-noreturn": "the lenient tier (-ffreestanding) treats exit/abort/_Exit/longjmp as noreturn",
     "attribute-line-ignored": "a declaration that starts with attributes begins at its first specifier",
     "project-drops-false": "build_project drops gnu_extensions=False (every unit analyzed in GNU mode)",
+    "fallthrough-unchecked": "a [[fallthrough]] that no case label follows in the CFG is accepted",
+    "switch-case-not-hunted": "a statement expression's switch whose label stands inside a nested statement is not folded",
 }
 
 
@@ -952,6 +954,16 @@ def apply(name):
     elif name == "attribute-line-ignored":
         from orionparser.languages.c import pipeline
         pipeline._attributes_begin_declarations = lambda grammar: None
+    elif name == "fallthrough-unchecked":
+        from orionparser.graph import c_builder
+        c_builder._Flow.check_fallthroughs = lambda self: None
+    elif name == "switch-case-not-hunted":
+        from orionparser.graph import c_constant
+        original = c_constant.Evaluator._case_labels
+        c_constant.Evaluator._case_labels = staticmethod(
+            lambda body: [x for x in original(body) if body.get("type") == "CompoundStatement"
+                          and any(x is item or x is getattr(item, "get", lambda k: None)("body")
+                                  for item in body["items"])])
     elif name == "project-drops-false":
         from orionparser.graph import project
         original = project._build_one

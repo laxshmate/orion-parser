@@ -130,6 +130,9 @@ class CGrammar(DeclarationRules, LexicalRules):
             p[0] = p[1]
         elif kind == "optional_expression":
             p[0] = {"type": "ExpressionStatement", "expression": p[1]}
+            annotation = self.c23_fallthrough.get(p.lexpos(2)) if p[1] is None else None
+            if annotation is not None:
+                p[0]["fallthrough"] = annotation       # `[[fallthrough]];` (audit6 R7, checked in _Flow)
         elif kind == "RETURN":
             p[0] = {"type": "ReturnStatement", "expression": p[2]}
         else:
@@ -1264,16 +1267,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                     raise self.error(attribute["offset"], f"'{label}' attribute is only allowed on empty statements")
                 if self.enclosing_control(parser.symstack, {"SWITCH"}) is None:
                     raise self.error(attribute["offset"], "fallthrough annotation is outside switch statement")
-                # (Clang's AnalysisBasedWarnings: what runs after the annotation must be a case label, unless the
-                # annotation is not reached; read here from the tokens after the `;`, past the closing braces)
-                kinds = [getattr(sym, "type", None) for sym in parser.symstack]
-                unreached = kinds[-1:] == [";"] and any(k in ("RETURN", "BREAK", "CONTINUE", "GOTO")
-                                                        for k in kinds[-4:])
-                k = 1
-                while peek(k) is not None and peek(k).type == "}":
-                    k += 1
-                if not unreached and (peek(k) is None or peek(k).type not in ("CASE", "DEFAULT")):
-                    raise self.error(token.lexpos, "fallthrough annotation does not directly precede switch label")
+                # (whether a case label follows is Clang's AnalysisBasedWarnings on the CFG, when the function ends:
+                # the empty statement keeps the annotation's place, `fallthrough`, for the graph builder's _Flow)
+                self.c23_fallthrough[nxt.lexpos] = token.lexpos
         return itertools.chain([t for t in ahead if t is not None], tokens) if ahead else tokens
 
     def tokens_for_parse(self, tokens, parser, resume=False):
@@ -1288,7 +1284,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.local_label_offsets = {}
         self.declared_name_offset = 0
         self.attribute_label = None
-        self.c23_fallthrough = []
+        self.c23_fallthrough = {}        # offset of the `;` of a `[[fallthrough]];` -> offset of its `[[`
         self.extension_marks = []        # stack heights of declarations that `__extension__` starts
         depth = [0, 0, 0]                # open ( [ { (Clang's bracket depths)
         self.parameter_offsets = {}      # id of an unnamed parameter dict -> where its name would stand

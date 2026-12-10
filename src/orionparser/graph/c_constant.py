@@ -97,6 +97,14 @@ def _static_storage(data):
     return data.get("role") == "global" or (data.get("role") == "local" and data.get("storage") in ("static", "extern"))
 
 
+class _NoScope:
+    def __enter__(self):
+        return True
+
+    def __exit__(self, *exc):
+        return False
+
+
 def _offset(pointer, index):
     """``pointer + index`` (elements), or None."""
     if isinstance(pointer, Ptr) and isinstance(index, Int) and isinstance(pointer.offset, int):
@@ -1172,6 +1180,7 @@ class Evaluator:
                     b.scopes.append(saved[0])
                     b.tags.append(saved[1])
                     b.compound_scopes.append(True)
+                    evaluator.own_scopes = getattr(evaluator, "own_scopes", []) + [saved[0]]
                     return True
                 items = owner.get("items") if owner.get("type") == "CompoundStatement" else None
                 return items is not None and not any(i.get("type") == "Declaration" for i in items)
@@ -1182,6 +1191,7 @@ class Evaluator:
                     b.scopes.pop()
                     b.tags.pop()
                     b.compound_scopes.pop()
+                    evaluator.own_scopes = evaluator.own_scopes[:-1]
                 return False
         return _Pushed()
 
@@ -1197,16 +1207,40 @@ class Evaluator:
             return True
         return self.evaluate(init, depth + 1) is not None
 
-    def _run(self, s, depth):
-        """Run one statement: "ok", "break", "continue", or None when Clang's evaluator fails on it."""
+    def _run(self, s, depth, case=None):
+        """Run one statement (Clang's EvaluateStmt): "ok", "break", "continue", None when the evaluation fails, and
+        while ``case`` (the label a `switch` jumps to) is hunted, "notfound" when the label is not in ``s``."""
         self.steps += 1
         if self.steps > self._STEPS or s is None:
             return None
         kind = s["type"]
+        if case is not None:
+            # (Clang hunts the label through these statements; any other one is passed over)
+            if kind in ("CaseStatement",) and s is case:
+                return self._run(s["body"], depth)
+            if kind in ("CaseStatement", "LabeledStatement"):
+                return self._run(s["body"], depth, case)
+            if kind == "CompoundStatement":
+                return self._block(s, depth, case)
+            if kind == "IfStatement":
+                result = self._run(s["consequent"], depth, case)
+                if result != "notfound" or s["alternate"] is None:
+                    return result
+                return self._run(s["alternate"], depth, case)
+            if kind in ("WhileStatement", "ForStatement", "DoWhileStatement"):
+                return self._loop(s, depth, case)
+            if kind == "Declaration":
+                words = [w for w in s["specifiers"] if isinstance(w, str)]
+                if "static" in words or "_Thread_local" in words:
+                    return None
+                return "notfound"
+            return "notfound"
         if kind == "ExpressionStatement":
             if s.get("error") is not None:
                 return None
             if s.get("expression") is not None and self.evaluate(s["expression"], depth + 1) is None:
+                if self._writes_own_object(s["expression"]):
+                    return None                  # (an object of the statement expression changed: Clang stops)
                 self.side_effect = True          # (EvaluateIgnoredValue: noteSideEffect, and go on)
             return "ok"
         if kind == "Declaration":
@@ -1226,35 +1260,117 @@ class Evaluator:
         if kind in ("LabeledStatement", "CaseStatement"):
             return self._run(s["body"], depth)
         if kind == "CompoundStatement":
-            with self._scope_of(s) as ok:
-                if not ok:
-                    return None
-                for item in s["items"]:
-                    result = self._run(item, depth)
-                    if result != "ok":
-                        return result
-            return "ok"
+            return self._block(s, depth, None)
         if kind == "IfStatement":
             truth = _truth(self.evaluate(s["test"], depth + 1))
             if truth is None:
                 return None
             branch = s["consequent"] if truth else s["alternate"]
             return "ok" if branch is None else self._run(branch, depth)
-        if kind in ("WhileStatement", "DoWhileStatement"):
-            test_after = kind == "DoWhileStatement"
-            while True:
-                if not test_after:
-                    truth = _truth(self.evaluate(s["test"], depth + 1))
-                    if truth is None:
-                        return None
-                    if not truth:
-                        return "ok"
-                result = self._run(s["body"], depth)
-                if result is None:
+        if kind in ("WhileStatement", "DoWhileStatement", "ForStatement"):
+            return self._loop(s, depth, None)
+        if kind == "SwitchStatement":
+            value = self.evaluate(s["test"], depth + 1)
+            if not isinstance(value, Int):
+                return None
+            found = default = None
+            for label in self._case_labels(s["body"]):
+                if label.get("test") is None:
+                    default = label
+                    continue
+                low = self.evaluate(label["test"], depth + 1)
+                high = self.evaluate(label["last"], depth + 1) if label.get("last") is not None else low
+                if not isinstance(low, Int) or not isinstance(high, Int):
                     return None
+                if low.value <= value.value <= high.value and found is None:
+                    found = label
+            found = found if found is not None else default
+            if found is None:
+                return "ok"
+            result = self._run(s["body"], depth, found)
+            if result in ("break", "ok"):
+                return "ok"
+            return None if result == "notfound" else result
+        return None             # (return, goto, asm: the evaluation stops there)
+
+    def _writes_own_object(self, e):
+        """``e`` names an object declared in the statement expression being evaluated (its scopes are pushed by
+        _scope_of) that is not a const object Clang folds: Clang's evaluation stops there, where a failure on any
+        other object is only a side effect it goes on after (checked against clang: `({ int k = 0; k = 1; 0; })`,
+        `({ int k = 0; x = k; 0; })`, `({ int *p = &g; *p = 1; 0; })` are not folded, `({ x = 1; 0; })` with a
+        parameter is)."""
+        b = self.b
+        own = getattr(self, "own_scopes", None) or []
+        stack = [e]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, list):
+                stack.extend(x)
+                continue
+            if not isinstance(x, dict):
+                continue
+            if x.get("type") == "UnaryExpression" and x.get("operator") in ("sizeof", "_Alignof", "__alignof__"):
+                continue
+            if x.get("type") == "Identifier":
+                for scope in reversed(own):
+                    node = scope.get(x["name"])
+                    if node is not None:
+                        if b.nodes[node].get("kind") == M.VAR and b.nodes[node].get("role") != "enumerator" \
+                                and node not in b.const_fold:
+                            return True
+                        break
+                continue
+            stack.extend(v for v in x.values() if isinstance(v, (dict, list)))
+        return False
+
+    def _block(self, s, depth, case):
+        with self._scope_of(s) as ok:
+            if not ok:
+                return None
+            for item in s["items"]:
+                result = self._run(item, depth, case)
+                if case is not None:
+                    if result == "notfound":
+                        continue
+                    case = None                  # (found: the statements after it run)
+                if result != "ok":
+                    return result
+        return "notfound" if case is not None else "ok"
+
+    def _loop(self, s, depth, case):
+        """while / do / for (EvaluateLoopBody); with ``case``, the first pass starts at the label in the body."""
+        kind = s["type"]
+        with self._scope_of(s) if kind == "ForStatement" else _NoScope() as ok:
+            if kind == "ForStatement":
+                init = s.get("init")
+                if not ok and init is not None and init.get("type") == "Declaration":
+                    return None
+                if init is not None and case is None:
+                    if init.get("type") in ("Declaration", "StaticAssertion"):
+                        if self._run(init, depth) != "ok":
+                            return None
+                    elif self.evaluate(init, depth + 1) is None:
+                        self.side_effect = True
+            first = True
+            while True:
+                hunting = case is not None and first
+                if not hunting and kind != "DoWhileStatement" or (kind == "DoWhileStatement" and not first):
+                    if kind != "DoWhileStatement" and s.get("test") is not None:
+                        truth = _truth(self.evaluate(s["test"], depth + 1))
+                        if truth is None:
+                            return None
+                        if not truth:
+                            return "ok"
+                result = self._run(s["body"], depth, case if hunting else None)
+                first = False
+                if result is None or result == "notfound":
+                    return result
                 if result == "break":
                     return "ok"
-                if test_after:
+                if kind == "ForStatement" and s.get("update") is not None \
+                        and self.evaluate(s["update"], depth + 1) is None:
+                    self.side_effect = True
+                if kind == "DoWhileStatement":
                     truth = _truth(self.evaluate(s["test"], depth + 1))
                     if truth is None:
                         return None
@@ -1263,67 +1379,30 @@ class Evaluator:
                 self.steps += 1
                 if self.steps > self._STEPS:
                     return None
-        if kind == "ForStatement":
-            with self._scope_of(s) as ok:
-                if not ok and s.get("init") is not None and s["init"].get("type") == "Declaration":
-                    return None
-                init = s.get("init")
-                if init is not None:
-                    if init.get("type") in ("Declaration", "StaticAssertion"):
-                        if self._run(init, depth) != "ok":
-                            return None
-                    elif self.evaluate(init, depth + 1) is None:
-                        self.side_effect = True
-                while True:
-                    if s.get("test") is not None:
-                        truth = _truth(self.evaluate(s["test"], depth + 1))
-                        if truth is None:
-                            return None
-                        if not truth:
-                            return "ok"
-                    result = self._run(s["body"], depth)
-                    if result is None:
-                        return None
-                    if result == "break":
-                        return "ok"
-                    if s.get("update") is not None and self.evaluate(s["update"], depth + 1) is None:
-                        self.side_effect = True
-                    self.steps += 1
-                    if self.steps > self._STEPS:
-                        return None
-        if kind == "SwitchStatement":
-            value = self.evaluate(s["test"], depth + 1)
-            body = s["body"]
-            if not isinstance(value, Int) or body.get("type") != "CompoundStatement":
-                return None
-            with self._scope_of(body) as ok:
-                if not ok:
-                    return None
-                items = body["items"]
-                start = default = None
-                for index, item in enumerate(items):
-                    label = item
-                    while label.get("type") == "CaseStatement":
-                        if label.get("test") is None:
-                            default = index if default is None else default
-                        else:
-                            case = self.evaluate(label["test"], depth + 1)
-                            if not isinstance(case, Int):
-                                return None
-                            if case.value == value.value and start is None:
-                                start = index
-                        label = label["body"]
-                start = start if start is not None else default
-                if start is None:
-                    return "ok"
-                for item in items[start:]:
-                    result = self._run(item, depth)
-                    if result == "break":
-                        return "ok"
-                    if result != "ok":
-                        return result
-            return "ok"
-        return None             # (return, goto, asm: the evaluation stops there)
+
+    @staticmethod
+    def _case_labels(body):
+        """The case / default labels of a switch's body (Clang's switch case list): in its statements, not in a
+        nested switch or an expression."""
+        out, stack = [], [body]
+        while stack:
+            x = stack.pop()
+            if not isinstance(x, dict):
+                continue
+            kind = x.get("type")
+            if kind == "SwitchStatement" or (kind and kind.endswith("Expression")):
+                continue
+            if kind == "CaseStatement":
+                out.append(x)
+                stack.append(x["body"])
+                continue
+            for key in ("items", "body", "consequent", "alternate"):
+                value = x.get(key)
+                if isinstance(value, list):
+                    stack.extend(reversed(value))
+                elif isinstance(value, dict):
+                    stack.append(value)
+        return out
 
     def evaluate(self, e, depth=0):
         """Int, float, or None."""

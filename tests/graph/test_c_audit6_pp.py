@@ -102,7 +102,13 @@ def test_implicit_declarations_seen_by_inner_blocks(tmp_path):
     ("({ for (;;) break; 0; })", False), ("({ if (1) s0(); 0; })", False), ("({ int k; 0; })", False),
     ("({ switch (1) { case 1: break; } 0; })", False), ("({ int k = 3; k - 3; })", None),
     ("({ static int q = 1; 0; })", None), ("({ int k = x; 0; })", None), ("({ if (x) s0(); 0; })", None),
-    ("({ L: 0; })", None), ("({ int k = 1; k ? 0 : 1; })", None),
+    ("({ L: 0; })", None),
+    ("({ switch (3) { case 1: if (x) { case 3: s0(); } } 0; })", False),          # a case label inside an `if`
+    ("({ switch (3) { case 1: for (int i = 0; i < 2; i++) { case 3: s0(); } } 0; })", None),
+    ("({ switch (3) { case 1: do { case 3: s0(); } while (0); } 0; })", False),
+    ("({ switch (4) { case 1: { default: s0(); } } 0; })", False),
+    ("({ int k = 0; switch (1) { case 1: k = 1; } 0; })", None),                 # an own object changed
+    ("({ int k = 0; x = k; 0; })", None), ("({ const int k = 0; x = k; 0; })", False), ("({ int k = 1; k ? 0 : 1; })", None),
 ])
 def test_statement_expression_conditions(tmp_path, condition, folded):
     g = analyze(tmp_path, f"int s0(void); int s1(void); int s2(void);\nvoid t(int x) {{ if ({condition}) s1(); "
