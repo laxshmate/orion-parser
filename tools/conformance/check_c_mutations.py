@@ -154,6 +154,23 @@ MUTATIONS = {
     "float-ice-accepted": "floating operands are allowed in integer constant expressions",
     "vla-bounds-unfolded": "array bounds Clang folds (file scope, static, members) stay variable",
     "init-extensions-unchecked": "excess initializers, long strings and braces around scalars are not reported",
+    # audit6
+    "c23-attributes-rejected": "C23 [[...]] attributes are not grouped: GNU mode rejects them",
+    "c23-attributes-unchecked": "C23 attributes are dropped wherever they stand (no Clang errors for misplaced ones)",
+    "strict-gcc-macros": "the strict mode keeps GCC's predefined macros (no __FILE_NAME__, __clang__, Clang's values)",
+    "gnu-oracle-clang-macros": "the GNU-mode oracle lets clang-only macros expand (audit6 H6)",
+    "elifdef-unreported": "the strict mode does not report #elifdef / #elifndef (C23)",
+    "kr-undeclared-first-first": "the first undeclared K&R parameter is reported (Clang: the last)",
+    "stray-character-lexical": "a stray character is a lexical error at itself (Clang: a token the parser stops at)",
+    "pragma-error-gcc-place": "#pragma GCC error is reported at GCC's place (the string), not Clang's",
+    "embedded-directive-at-hash": "a directive in macro arguments is reported at the `#` (Clang: the directive name)",
+    "order-by-place": "the first error is chosen by place, not by Clang's order of processing",
+    "macro-args-gcc-place": "too many macro arguments / an undefined function-like macro in #if at GCC's place",
+    "implicit-per-block": "an implicit declaration is not seen by the blocks inside its compound statement",
+    "stmt-expr-unfolded": "a statement expression with statements before its value is not folded",
+    "lenient-library-noreturn": "the lenient tier (-ffreestanding) treats exit/abort/_Exit/longjmp as noreturn",
+    "attribute-line-ignored": "a declaration that starts with attributes begins at its first specifier",
+    "project-drops-false": "build_project drops gnu_extensions=False (every unit analyzed in GNU mode)",
 }
 
 
@@ -847,6 +864,103 @@ def apply(name):
     elif name == "va-opt-not-stringified":
         from orionparser.languages.c.cpp import preprocessor
         preprocessor._Run.stringifies_va_opt = lambda self, variadic, t: False
+    elif name == "c23-attributes-rejected":
+        from orionparser.languages.c import system_headers
+        system_headers._c23_attribute_groups = lambda tokens, extensions: iter(tokens)
+    elif name == "c23-attributes-unchecked":
+        from orionparser.languages.c import pipeline
+
+        def c23_attributes(self, token, following, tokens, parser, previous):
+            nxt = following if following is not None else next(tokens, None)
+            while nxt is not None and nxt.type == "C23_ATTRIBUTE":
+                nxt = next(tokens, None)
+            if not getattr(self, "gnu_extensions", False):
+                raise self.error(token.lexpos, "[[]] attributes are a C23 extension")
+            return nxt, tokens
+        pipeline.CGrammar.c23_attributes = c23_attributes
+    elif name == "strict-gcc-macros":
+        from orionparser.languages.c.cpp import preprocessor
+        preprocessor.clang_triple = lambda profile: None
+    elif name == "gnu-oracle-clang-macros":
+        import c_gnu_pp_oracle
+        c_gnu_pp_oracle.clang_only_macros = lambda flags: []
+        c_gnu_pp_oracle.same_preprocessing = lambda path, flags, text: c_gnu_pp_oracle.clang_text(path, flags) \
+            is not None
+    elif name == "elifdef-unreported":
+        from orionparser.languages.c.cpp import preprocessor
+        preprocessor._Run._c23_conditional = lambda self, b, nt: None
+    elif name == "kr-undeclared-first-first":
+        from orionparser.languages.c import declarations
+        declarations.DeclarationRules.kr_report_order = staticmethod(lambda parameters: iter(parameters))
+    elif name == "stray-character-lexical":
+        from orionparser.languages.c import pipeline
+
+        def t_error(self, token):
+            raise self.error(token.lexpos, f"unexpected character {token.value[0]!r}")
+        pipeline.CGrammar.t_error = t_error
+    elif name == "pragma-error-gcc-place":
+        from orionparser.languages.c.cpp import preprocessor
+
+        def pragma_gcc_error(self, rest, ref, line, b):
+            msg = rest[2].text[1:-1] if len(rest) > 2 and rest[2].kind == preprocessor.STRING else ""
+            self.error(rest[2] if len(rest) > 2 else rest[1], msg)
+        preprocessor._Run.pragma_gcc_error = pragma_gcc_error
+    elif name == "embedded-directive-at-hash":
+        from orionparser.languages.c.cpp import preprocessor
+        original = preprocessor._Run.warn
+
+        def warn(self, at, message, severity="warning", pedantic=False):
+            if message.startswith("embedding a directive") and getattr(self, "buf", None) is not None \
+                    and self.buf.cur:
+                at = self.buf.cur[0]
+            return original(self, at, message, severity, pedantic)
+        preprocessor._Run.warn = warn
+    elif name == "order-by-place":
+        from orionparser.languages.c import source_map
+        source_map._trigger_index = lambda result, error: None
+    elif name == "macro-args-gcc-place":
+        from orionparser.languages.c.cpp import preprocessor
+        original = preprocessor._Run.error
+
+        def error(self, at, message, fatal=False, clang_at=None):
+            if "arguments, but takes just" in message or message.startswith("missing binary operator"):
+                clang_at = None
+            return original(self, at, message, fatal, clang_at)
+        preprocessor._Run.error = error
+    elif name == "implicit-per-block":
+        from orionparser.graph import c_builder
+        original = c_builder.CGraphBuilder.push
+
+        def push(self, compound=False):
+            return original(self, False)
+        c_builder.CGraphBuilder.push = push
+    elif name == "stmt-expr-unfolded":
+        from orionparser.graph import c_constant
+        original = c_constant.Evaluator.statement_expression
+
+        def statement_expression(self, e, depth):
+            items = e["body"]["items"]
+            return original(self, e, depth) if len(items) == 1 else None
+        c_constant.Evaluator.statement_expression = statement_expression
+    elif name == "lenient-library-noreturn":
+        from orionparser.graph import c_builder
+        original = c_builder.CGraphBuilder.noreturn_callee
+
+        def noreturn_callee(self, name_, target, arguments):
+            return name_ in c_builder._NORETURN_NAMES or original(self, name_, target, arguments)
+        c_builder.CGraphBuilder.noreturn_callee = noreturn_callee
+    elif name == "attribute-line-ignored":
+        from orionparser.languages.c import pipeline
+        pipeline._attributes_begin_declarations = lambda grammar: None
+    elif name == "project-drops-false":
+        from orionparser.graph import project
+        original = project._build_one
+
+        def _build_one(job):
+            path, options, root, use_cache, cache_dir = job
+            options = {k: v for k, v in options.items() if v}
+            return original((path, options, root, use_cache, cache_dir))
+        project._build_one = _build_one
     else:
         raise SystemExit(f"unknown mutation {name}")
 

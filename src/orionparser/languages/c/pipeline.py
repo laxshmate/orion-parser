@@ -281,7 +281,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         else:
             return None
         # the last one: ActOnFinishKNRParamDeclarations walks the identifier list from its end
-        last = next((p for p in reversed(parameters) if p.group() not in declared), None)
+        last = next((p for p in self.kr_report_order(parameters) if p.group() not in declared), None)
         return None if last is None else (last.start(), last.group())
 
     def unexpected(self, offset):

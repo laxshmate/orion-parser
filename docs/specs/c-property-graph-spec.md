@@ -1878,7 +1878,9 @@ clang の評価器が値を出すもの。
 の引数は、`[*]` を持つ最初の引数の名前(無ければ名前の来る位置)で「variable length array must be bound in function
 definition」(CheckParmsForFunctionDef。引数の中の関数宣言子の引数の `[*]` は対象外)。
 
-**5. K&R の宣言されていない引数**: 暗黙の int の K&R 定義では、宣言されていない最初の引数のエラー(名前の位置)が型の無い
+**5. K&R の宣言されていない引数**(audit6 R22 で「最初」→「最後」): 暗黙の int の K&R 定義では、宣言されていない引数の
+うち**最後のもの**(clang の ActOnFinishKNRParamDeclarations は識別子の並びを後ろから見る。`int add(a, b)` は `b`)のエラー
+(名前の位置)が型の無い
 ことより先(clang は K&R の宣言を閉じてから定義を始める)。どのモードでも(厳密モードでも最初のトークンでは止めない)。
 寛容モードの宣言されていない引数の Var は名前の位置(clang の ParmVarDecl)。
 
@@ -1905,10 +1907,13 @@ definition」(CheckParmsForFunctionDef。引数の中の関数宣言子の引数
 GNU モード(GNU cpp、`-pedantic-errors` なし)の受理は変えない。両方の前処理系が拒否するもの(不正な `##`、`#` の後ろが引数
 でない、`__has_include` に `(` が無い)は §3 のとおり両モードとも clang の位置(GCC の位置から直した)。
 
-**7. エラーの順**: (a) clang は前処理と構文解析を 1 回で通すので、前処理のエラーより前に構文エラー(または構文で閉じた
-意味のエラー)があればそれが先。前処理でエラーになったら、組込み前処理系をエラーの後も続けるモードで前処理し直し、
-解析・組み立てをして、パーサが止まった字句(マクロの置換リストから来た字句は呼び出しの位置)または意味のエラーの位置が
-前処理のエラーより前ならそれを報告する(`source_map._error_before_preprocessing_error`)。(b) 暗黙の int は宣言子が
+**7. エラーの順**: (a) clang は前処理と構文解析を 1 回で通す。順は**処理の順**(テキストの位置の順ではない: 2026-12-11
+監査 audit6 R27 で改めた)。前処理でエラーになったら、組込み前処理系をエラーの後も続けるモードで前処理し直し、解析・組み立て
+をする。構文エラーは、パーサが止まった字句(「expected ';'」のように前の字句の後ろで報告するものは、それを見つけた次の
+字句)が、前処理のエラーが起きたときまでに出力された字句(前処理系の診断に `out_index` = それまでに出力した字句の数を持つ)
+なら先、そうでなければ前処理のエラーが先(`source_map._trigger_index`)。マクロ呼び出しの引数を読む間・展開する間に起きた
+前処理のエラーは、その展開の字句での構文エラーより先(`LOG("x")` の可変引数の省略は `3:23`、展開された `printf("x", )` の
+`)` より先)。構文エラーでない意味のエラーは従来どおり位置で比べる(`source_map._error_before_preprocessing_error`)。(b) 暗黙の int は宣言子が
 終わったところで報告する(§12.1)。
 
 **8・9. キャッシュ**: §12.10。
@@ -1937,7 +1942,11 @@ clang は C23 の `#__VA_OPT__` を受理)。厳密モード(clang)では `#__VA
 ケース: `tests/conformance/c_cases/f01_folded_constants.c`(畳んだ定数)、`f02_utf8_init_columns.c`(UTF-8 の初期化子の桁)、
 `f03_gnu_designators.c`(GNU の指示子、`--all-nodes` も)、`tests/graph/test_c_audit5.py`、`tests/graph/test_cache.py`。
 
-### 12.19 監査 audit6 を受けた変更: 定数・配置・Sema(2026-12-11)
+### 12.19 監査 audit6 を受けた変更(2026-12-11)
+
+独立監査 6 回目(119 ファイル、根本原因 33 系統。正解役は §12.18 と同じ)は 2 つの作業で直した。前半(**定数・配置・Sema**)と後半(**前処理・エラーの位置・属性・暗黙の宣言・文式・noreturn・`build_project`**)。
+
+#### 12.19.1 定数・配置・Sema
 
 独立監査 6 回目(119 ファイル。正解役は §12.18 と同じ)の指摘のうち、定数・型の配置・Sema の層の R1〜R6、R8、R10〜R21
 (st11 `#elifdef` を除く)、R23、R32、R34 と、仕様に書いていた既知の差 ty48(ファイルスコープの配列の要素数を畳まない)を直した。
@@ -1971,6 +1980,103 @@ clang は C23 の `#__VA_OPT__` を受理)。厳密モード(clang)では `#__VA
 ケース: `tests/conformance/c_pedantic/a6_*.c`(225 本。値は clang の値で `_Static_assert` を書いて機械的に比べる)、
 `tests/graph/test_c_audit6.py`。壊し方(`check_c_mutations.py`): `generic-controlling-evaluated`、`layout-attributes-ignored`、
 `multichar-as-char`、`float-ice-accepted`、`vla-bounds-unfolded`、`init-extensions-unchecked`。
+
+#### 12.19.2 前処理・エラーの位置・属性・暗黙の宣言・文式・noreturn・build_project
+
+R7、R9 + H6、st11、R22、R24〜R31、R33。
+
+**R7 C23 の `[[...]]` 属性**(`system_headers._c23_attribute_groups`、`pipeline.CGrammar.c23_attributes`): `[` `[`(間の空白可、
+`<:<:` も)から対応する `]` `]` までを 1 つの字句 `C23_ATTRIBUTE` にする(閉じなければそのまま)。clang 18 は C17 でも拡張
+(`-Wc23-extensions`)として受理するので、GNU モードは clang がそれを読む所で `__attribute__` と同じく落とし(綴りを
+`systemHeaderExtensions` に記録、ファイルスコープの宣言では名前を `attributes` に持つ: `gnu::unused` は `unused`、`_Noreturn` は
+`noreturn`。`[[noreturn]]` の関数は noreturn)、グラフは属性を書かないときと同じ(全ノードの比較 `--all-nodes` も一致。
+`c_cases/f05_c23_attributes.c`)。厳密モード(clang -pedantic-errors)は最初の `[[` で「[[]] attributes are a C23 extension」
+(`__extension__` の下・システムヘッダは黙る)。置ける所と clang のエラー(各形を clang と比べた。`c_pedantic/a6_c23attr_*.c`
+80 本):
+
+| 所 | 扱い |
+|---|---|
+| 宣言・文の始まり、宣言子の名前の後、列挙子の後、`struct` `union` `enum` の後、引数の始まり | 受理して落とす |
+| 宣言指定子の後で宣言子の前、`*` の後、宣言子の `]` `)` の後(型への属性) | clang が知る型でない属性(`maybe_unused`・`gnu::aligned` など)は「'X' attribute cannot be applied to types」(属性の位置。`gnu::` 付きは scope の位置)、知らない属性と型の属性(`vector_size` など)は受理 |
+| 宣言指定子の途中(`static [[x]] int`) | 「an attribute list cannot appear here」(`[[`) |
+| `[[x]] struct S {…};`(宣言子の無いタグの宣言) | 「misplaced attributes; expected attributes here」(キーワードの直後) |
+| `[[x]] _Static_assert(…)` / 式の中など | 「an attribute list cannot appear here」(`[[`)。`_Static_assert(…) [[x]]` は「expected ';' after '_Static_assert'」(前の字句の後ろ) |
+| 文の前の宣言の属性(`maybe_unused` `deprecated` `nodiscard` `noreturn` …) | 「'X' attribute cannot be applied to a statement」(ラベルの前は可) |
+| `[[fallthrough]]`(`gnu::` `clang::` も) | 空文の前だけ(他は「only allowed on empty statements」)、`switch` の外は「fallthrough annotation is outside switch statement」(名前)、次に実行されるのが case / default でない(閉じる `}` を越えて見る。直前が `return` `break` `continue` `goto` なら届かないので可)と「does not directly precede switch label」(`[[`)。宣言には「cannot be applied to a declaration」 |
+| 引数 | `maybe_unused` `fallthrough` `noreturn` `_Noreturn` に引数があれば「cannot have an argument list」(`(`)、`deprecated` `nodiscard` の引数が文字列でなければ「expected string literal as argument」 |
+| `[[noreturn]]` の宣言子に引数の並びが無い | 「'noreturn' attribute only applies to functions」 |
+
+`__has_c_attribute` の値は GNU モードが GCC 11(ターゲット設定、`fallthrough` は 201904)、厳密モードが clang(下の R9: `201910L`、
+`maybe_unused` 202106L、`gnu::x` は 1、`clang::fallthrough` は 0)。近似: fallthrough の「次に実行される文」は字句で見る(ループ本体の
+終わり・`else` の前は扱わない)、「does not directly precede」は clang では関数の終わりに出る(ここでは `[[` を読んだとき)。
+
+**R9 厳密モードの定義済みマクロは clang のもの**(`cpp/clang_predefined.py`、`tools/conformance/gen_c_clang_predefined.py` が
+clang 18.1.8 から作る。`--check` で再生成と比べる): ターゲットの三つ組(組込みターゲットは `profile.json` の `clang_target`、
+GCC の x86-64 GNU/Linux の設定は `x86_64-linux-gnu`。表の無いターゲットは従来どおり設定のマクロ)ごとに、`clang -dM -E` の
+マクロ(c17 と、版ごとの差分)と、clang だけの組込みマクロ `__FILE_NAME__`(推定のファイル名の最後の区切りの後)・
+`__has_feature` `__has_extension`(-pedantic-errors では `__has_feature` と同じ)・`__has_warning("-W…")`・
+`__has_declspec_attribute`・`__has_constexpr_builtin`・`__is_identifier`・`__is_target_arch/vendor/os/environment`
+(OS と環境は llvm::Triple の前方一致の規則、`clang_predefined_rules.py`)・`__is_target_variant_*`・`__building_module`
+(どちらも 0)、`__has_attribute` `__has_c_attribute` `__has_builtin` の clang の答え(clang の実行ファイルの識別子 約 29 万個を
+候補に clang 自身に聞いた 0 でない値)。`__has_cpp_attribute` は C では定義しない。`__has_attribute(gnu::x)` は C17 では
+「missing ')'」(最初の `:`)、`__has_attribute` `__has_c_attribute` `__has_declspec_attribute` の被演算子はマクロ展開する
+(clang の ExpandArgs。`__has_feature` `__has_builtin` などはしない)、`__has_c_attribute` の 2 以上の値は `201910L` と綴る。
+`stdc-predef.h`: clang 18 のドライバは Linux でも読まない(`clang -###` で確かめた)ので、厳密モードはそのマクロを残さない
+(ファイルは GCC と同じく読み、グラフ(File ノード)は GNU モードと同じ)。比べ方: 空のファイルの Orion の厳密モードの
+マクロ表と `clang --target=x86_64-linux-gnu -std=c17 -pedantic-errors -dM -E` が両方向に一致(名前と本体)、組込みマクロの
+値も clang の `-E` と一致(`tests/graph/test_c_audit6_pp.py`、`c_pedantic/a6_clang_macros_*.c`)。
+
+**H6 GNU モードの正解役**(`c_gnu_pp_oracle`): GCC の選んだ群の写しを clang に解析させるのは、clang がその写しを GCC と同じ
+字句列に前処理するときだけ(clang だけが定義する `__FILE_NAME__` などが展開されるとき、GCC の出力を cpp-output として解析
+する)。cpp-output でも clang は組込みマクロを展開するので、clang だけのマクロ(clang と GNU cpp の `-dM` の差と組込み)は
+先頭で `#undef` する。
+
+**st11 `#elifdef` / `#elifndef`**: 厳密モードは clang -pedantic-errors の「use of a '#elifdef' directive is a C23 extension」を
+指令の名前で(読む群でも読み飛ばす群でも、入れ子の中でも)。GNU モードは GCC 11 のまま(読む群では不正な指令、読み飛ばす群
+では無視)。
+
+**R24 行の途中の余計な文字**: `\` `` ` `` `@` 制御文字など ASCII の、字句にならない文字は、clang と同じく 1 字の字句
+(`UNKNOWN`、clang の tok::unknown / tok::at)にしてパーサに渡す(`int a = 1 \ + 2;` は `1` の後ろで「expected ';'」)。
+寛容モード(§13)は従来どおり字句のエラー。あわせて、文の始まり(`{` の後、文・ラベルの後、`if` などの本体)で止まった
+ときは空文の `;` を「expected ';'」としない(clang は式文を読もうとして、その字句で「expected expression」)。厳密モードの
+「backslash-newline at end of file」(GCC の pedwarn)は clang -pedantic-errors では受理なので出さない。
+
+**R25 `#pragma GCC error`**: 両方の前処理系が拒否するので clang の位置 = `error` の字句(`_Pragma` からは `_Pragma` の位置)。
+同じ理由で、マクロの引数が多すぎるときは最初の余分な引数の最初の字句(空なら前のカンマ)、`#if` の `foo(1)`(関数形式
+マクロでない名前と `(`)は名前の位置(clang の「function-like macro 'foo' is not defined」。GNU モードで clang が知る
+`__has_feature` などのときは GCC だけが拒否するので GCC の位置)。
+
+**R26 マクロ引数の中の指令**: 厳密モードは指令の名前(null 指令は行の終わり)。
+
+**R28 暗黙の関数宣言の有効範囲**: clang の ImplicitlyDefineFunction と同じく、最も内側の**複文**(ブロック、文式。`if` `while`
+の波かっこの無い本体・`for` の見出し・`switch` の条件の範囲ではない: isCompoundStmtScope)に入り、その中のブロックからも
+見える。見えない所で呼ぶたびに新しい暗黙の宣言(`implicit_at` に clang の警告の位置)。
+
+**R29 文式の畳み込み**(`c_constant.Evaluator.statement_expression`): clang の VisitStmtExpr / EvaluateStmt(EM_IgnoreSideEffects)
+と同じく文を順に評価する。畳めない式文は副作用として飛ばし、自動変数の宣言は初期化子が畳めること(`static` の宣言は
+失敗、`typedef`・タグ・`_Static_assert`・`extern` は可)、`if` とループと `switch` は条件が畳めるときに実行(1 万歩で打ち切り)、
+`return` `goto` asm は失敗、最後の文は式でなければならない。自動変数を読めるのは const で volatile でないときだけ(C では
+他は定数でない)。名前は組み立てた後のブロックの有効範囲(`CGraphBuilder.saved_scopes`)で引くので、`if` `while` `do` `for` の
+条件は条件の部分木を組み立てた後に判定する。clang の DumpCFG と 80 形で一致(`tests/graph/test_c_audit6_pp.py` に代表)。
+
+**R30 noreturn はモードしだい**: 寛容モード(`LENIENT_FLAGS` の `-ffreestanding`)では `exit` `abort` `_Exit` `longjmp` はライブラリの
+組込みでないので、宣言があってもなくても戻る(属性・`_Noreturn` があれば noreturn)。GNU・厳密モード(hosted)では宣言された
+`void exit(int);` もライブラリの組込みとして noreturn(宣言の無い呼び出しはどちらのモードもエラー)。`__builtin_*` はいつも。
+
+**R31 属性で始まる宣言**: GNU 属性(落とした `__attribute__`)で始まる宣言・関数定義はその最初の属性から始まる(clang の
+Decl::getBeginLoc)。関数定義の `Func` の行・`Entry` はその行(`c_cases/f04_attribute_line_before_definition.c`)。
+
+**R33 build_project の選択肢**: `build_project` / `collect_units` は `gnu_extensions`(False も)・`lenient`・`tolerant` を
+真偽値のまま全部の単位へ、`system_include_dirs` `undefines` `forced_includes` `quote_dirs` `after_dirs` `imacros` は各単位の
+compile_commands の旗に足し、`standard` は無い単位にだけ。知らない名前は TypeError。キャッシュの鍵は §12.10 のとおり
+`gnu_extensions=False` を含む(厳密と GNU、寛容の組合せごとに別のエントリ)。CLI(`graph` `list` `analyze`)は `_c_cli_options` で
+同じ名前を渡す(CLI に厳密モード = `gnu_extensions=False` の旗は無い)。
+
+壊し方(`check_c_mutations.py`): `c23-attributes-rejected`、`c23-attributes-unchecked`、`strict-gcc-macros`、
+`gnu-oracle-clang-macros`、`elifdef-unreported`、`kr-undeclared-first-first`、`stray-character-lexical`、`pragma-error-gcc-place`、
+`embedded-directive-at-hash`、`order-by-place`、`macro-args-gcc-place`、`implicit-per-block`、`stmt-expr-unfolded`、
+`lenient-library-noreturn`、`attribute-line-ignored`、`project-drops-false`。ケース: `tests/conformance/c_pedantic/a6_*.c`(163 本)、
+`c_cases/f04`・`f05`、`tests/graph/test_c_audit6_pp.py`。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
