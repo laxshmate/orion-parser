@@ -32,12 +32,22 @@ GNU = ["--target=x86_64-linux-gnu", "-std=c17", "-fgnu-keywords"]
 PEDANTIC = ["--target=x86_64-linux-gnu", "-std=c17", "-pedantic-errors"]
 
 # (file, mode) -> reason.  Mode "gnu" or "strict".
+_NO_PROTOTYPE = ("-Wstrict-prototypes (`int f();`): not followed (spec §12.1.3); GNU mode checks the compatibility of "
+                 "the non-prototype declaration")
 KNOWN = {
-    ("ped_p39.c", "strict"): "type check: returning `const char[2]` (__func__) as `char *` (§12.8.1, no types)",
-    ("err_m5.c", "gnu"): "both reject; Clang's 'expected ;' points at the end of the previous token",
-    ("err_m5.c", "strict"): "both reject; Clang's 'expected ;' points at the end of the previous token",
-    ("err_r17_utf8_err_col.c", "gnu"): "both reject; Clang's 'expected ;' points at the end of the previous token",
-    ("err_r17_utf8_err_col.c", "strict"): "both reject; Clang's 'expected ;' points at the end of the previous token",
+    ("tc_conv_a42.c", "strict"): _NO_PROTOTYPE,
+    ("tc_conv_a43.c", "strict"): _NO_PROTOTYPE,
+    ("tc_ops_c23.c", "strict"): _NO_PROTOTYPE,
+    ("tc_ops_c24.c", "strict"): _NO_PROTOTYPE,
+    ("tc_ops_c25.c", "strict"): _NO_PROTOTYPE,
+    ("tc_ops_c27.c", "strict"): _NO_PROTOTYPE,
+    ("tc_redecl_d11.c", "strict"): _NO_PROTOTYPE,
+    ("tc_redecl_d12.c", "strict"): _NO_PROTOTYPE,
+    ("tc_redecl_d16.c", "strict"): _NO_PROTOTYPE,
+    ("tc_init_e19.c", "strict"): _NO_PROTOTYPE,
+    ("a5_pp17_splices.c", "strict"): "GNU cpp's pedwarn (multi-line // comment, line 10) is reported before the "
+                                      "constant-initializer error of line 4: the preprocessor's diagnostics come "
+                                      "first (spec §3)",
     ("err_up6.c", "strict"): "-Wstrict-prototypes (`int (int ())`): the strict mode keeps the C17 non-prototype "
                              "forms (spec §12.1), so the next pedantic error is reported",
 }

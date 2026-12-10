@@ -25,6 +25,8 @@ from . import model as M
 from .c_constant import Evaluator, _string_length
 from .c_flow import FlowFacts, R   # noqa: F401
 from .c_checks import SemanticChecks
+from .c_types import TypeChecks
+from .c_decls import DeclChecks
 
 _STORAGE = {"typedef", "extern", "static", "auto", "register", "_Thread_local"}
 _FUNCSPEC = {"inline", "_Noreturn"}
@@ -79,11 +81,13 @@ class _Fn:
         self.dead_gnu = set()         # id(GNU statement expression) in an arm a constant condition never takes
 
 
-class CGraphBuilder(FlowFacts, SemanticChecks):
+class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks):
     def __init__(self, unit, root=None):
         self.flow_init()
         self.unit = unit
         self.checks_init(unit)
+        self.types_init(unit)
+        self.decls_init()
         self.error_done = set()       # indices of unit.errors that have an Error node
         self.error_nodes = []
         self.error_keep = []
@@ -620,6 +624,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                 if defined:
                     created.append(node)
             elif kind == "AtomicType":
+                self.check_atomic_specifier(spec)
                 base = self.type_name(spec["target"])
             elif kind == "GNUTypeof":
                 base = self.typeof_type(spec)
@@ -635,7 +640,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                 words = (words + " int").strip()
             base = (plain, ())
         return {"storage": storage, "quals": quals, "funcspecs": funcspecs, "base": base, "words": words,
-                "created": created, "align": aligns, "typeof_dims": typeof_dims}
+                "created": created, "align": aligns, "typeof_dims": typeof_dims, "specifiers": specs}
 
     def typeof_type(self, spec):
         """The ctype ``__typeof__(…)`` names: of a type name, or of an expression whose type the constant
@@ -666,6 +671,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
 
     def type_name_of(self, node, type_name, start=50, record=True, evaluated=False):
         """A type name used by an operator: ``operand_type``, type edges and its array bounds as nodes."""
+        self.check_type_name(type_name)
         ct = self.type_name(type_name)
         if record:
             self.nodes[node].setdefault("operand_type", self.type_text(type_name))
@@ -709,6 +715,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[spec["type"]]
         tag = spec["tag"]
         body = spec.get("members") if keyword != "enum" else spec.get("enumerators")
+        self.check_tag(spec, keyword, standalone)
         if body is None:
             if tag:
                 found = self.tags[-1].get(tag) if standalone else self.lookup_tag(tag)
@@ -753,8 +760,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         return f"{data['category']}@{data['line']}"
 
     def members(self, node, spec, keyword, tag):
+        self.defining.add(node)
+        try:
+            self.member_list(node, spec, keyword, tag)
+        finally:
+            self.defining.discard(node)
+
+    def member_list(self, node, spec, keyword, tag):
         label = self.type_label(node)
         index = 0
+        seen, flexible = set(), []
         for member in spec["members"]:
             if member["type"] != "MemberDeclaration":
                 continue
@@ -766,6 +781,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                 for nested in info["created"]:
                     if self.nodes[nested]["anonymous"] and self.nodes[nested]["category"] in _STRUCTS:
                         holder = self.field_holder(node, nested, member, label)
+                        self.check_anonymous_member(nested, seen)
+                        flexible.append(("<anonymous>", self.var_ft.get(holder), None))
+                        stack = [nested]
+                        while stack:
+                            for inner_name, inner in self.fields.get(stack.pop(), ()):
+                                if inner_name is None:
+                                    inner_t = self.var_ft.get(inner)
+                                    if inner_t is not None and inner_t[0] == "s":
+                                        stack.append(inner_t[1])
+                                else:
+                                    seen.add(inner_name)
                         self.fields[node].append((None, holder))
                         self.layout_items[node].append(holder)
                         self.ast(node, holder, "member", index)      # Clang's unnamed FieldDecl
@@ -775,11 +801,21 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             for field in member["members"]:
                 if field["declarator"] is None:
                     if field.get("width") is not None:
+                        self.check_member(node, None, self.declaration_ft(info, []), None, [], field["width"],
+                                          self.constant(field["width"]), self.start_of(member), seen)
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
                     continue
                 name, chain = self.chain(field["declarator"])
                 ct = (info["base"][0], self.derivs(chain) + info["base"][1])
                 width = field.get("width")
+                field_ft = self.declaration_ft(info, chain)
+                field_at = self.name_offset(field["declarator"])
+                self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
+                self.check_member(node, name, field_ft, field_at, chain, width,
+                                  self.constant(width) if width is not None else None, self.start_of(member), seen)
+                self.check_alignas(info, ct, self.array_dims(chain), field_ft)
+                seen.add(name)
+                flexible.append((name, field_ft, field_at))
                 if width is not None:
                     self.check_ice(width, "bit-field")
                 bit_width = self.constant(width) if width is not None else None   # None when not solved
@@ -793,6 +829,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                                pointer_depth=self.derivs(chain).count(PTR), array_dims=self.dims(chain),
                                bit_width=bit_width, scope=label)
                 self.ctype[var] = ct
+                self.var_ft[var] = field_ft
+                self.field_offsets[var] = field_at
                 self.ast(node, var, "member", index)
                 index += 1
                 self.edge(node, var, M.TYPE_LAYER, relation=M.MEMBER)
@@ -823,6 +861,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             if member["type"] == "StaticAssertion":
                 self.ast(node, self.static_assert(member), "member", index)
                 index += 1
+        self.check_flexible_members(node, keyword, flexible)
 
     def unnamed_bitfield(self, node, field, member, info, label, index):
         """``int : 3;`` — no member to initialize or name, but a place in the layout (and Clang's FieldDecl):
@@ -864,6 +903,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         var = self.add(M.VAR, member, idspec, name="", type=self.type_label(nested), role="field", storage="",
                        qualifiers=[], pointer_depth=0, array_dims=[], bit_width=None, scope=label, anonymous=True)
         self.ctype[var] = (nested, ())
+        self.var_ft[var] = self.tag_ft(nested)
         self.edge(owner, var, M.TYPE_LAYER, relation=M.MEMBER)
         self.edge(var, nested, M.TYPE_LAYER, relation=M.OF)
         return var
@@ -872,6 +912,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         value = 0
         for index, item in enumerate(spec["enumerators"]):
             name = item["name"]
+            self.check_enumerator_name(name, self.start_of(item))
             idspec = self.num() if self.fn is not None else ("s", (self.placed(item))[0], name)
             if item["value"] is not None:
                 self.check_ice(item["value"], "enumerator")
@@ -906,6 +947,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
     # -- declarations ---------------------------------------------------------
     def declaration(self, decl):
         """Nodes declared by one Declaration, in order (Types it defines, then each declarator)."""
+        saved, self.cur_decl = self.cur_decl, decl
+        try:
+            return self.declaration_nodes(decl)
+        finally:
+            self.cur_decl = saved
+
+    def declaration_nodes(self, decl):
         standalone = not decl["declarators"]
         info = self.specs(decl["specifiers"], standalone)
         out = list(info["created"])
@@ -925,14 +973,19 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             derivs = self.derivs(chain)
             if "typedef" in info["storage"]:
                 out.append(self.typedef(name, info, chain, item))
+                if item.get("initializer") is not None:
+                    self.check_initializer_allowed(name, self.name_offset(item["declarator"]), "typedef")
             elif derivs[:1] == (FUN,):
                 out.append(self.declare_func(name, info, chain, decl, item))
+                if item.get("initializer") is not None:
+                    self.check_initializer_allowed(name, self.name_offset(item["declarator"]), "function")
                 continue
             elif not derivs and self.function_typedef(info["base"]) is not None:
                 # `fn_t f;` with `typedef int fn_t(int);`: a function declaration (Clang: a FunctionDecl), with
                 # the typedef's declarator for its type
                 tinfo, tchain = self.function_typedef(info["base"])
-                out.append(self.declare_func(name, {**info, "base": tinfo["base"], "words": tinfo["words"]},
+                out.append(self.declare_func(name, {**info, "base": tinfo["base"], "words": tinfo["words"],
+                                                    "specifiers": tinfo.get("specifiers")},
                                              tchain, decl, item, via_typedef=True))
                 continue
             elif not derivs and self.typeof_redeclaration(name, decl["specifiers"]) is not None:
@@ -992,7 +1045,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                         type_value=self.render(info["words"], chain, True))
         base = info["base"]
         self.typedef_ct[node] = (base[0], self.derivs(chain) + base[1])
+        self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
+        self.typedef_ft[node] = self.declaration_ft(info, chain)
         self.typedef_decl[node] = (info, chain)
+        if self.fn is not None and any(d["type"] == "ArrayDeclarator" and d.get("size") is not None
+                                       and not isinstance(self.constant(d["size"]), int)
+                                       and self.ice_problem(d["size"]) == "error" for d in chain):
+            self.fn.protected.append(("variably modified type", node))
         self.typedef_dims[node] = self.full_dims(chain, info)
         self.nodes[node]["array_lengths"] = self.array_dims(chain)     # (as written: not those of a typeof)
         target, _ = self.type_target(base)
@@ -1030,10 +1089,22 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
 
     def declare_func(self, name, info, chain, decl, item, via_typedef=False):
         outer = item if item is not None else decl
+        if not via_typedef:
+            self.check_parameter_names(chain[0])
+            self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
+        if "_Thread_local" in info["storage"]:
+            self.check_thread_local_function(decl, self.name_offset(outer.get("declarator")))
         self.check_ordinary_redefinition(name, self.name_offset(outer.get("declarator")))
         if name == "main" and not via_typedef:
             self.check_main(info, chain, outer.get("declarator"))
+        self.check_kind_redefinition(name, self.name_offset(outer.get("declarator")), True)
         node = self.linkage.get(name)
+        previous = node if node is not None and self.nodes[node]["kind"] == M.FUNC else None
+        new_ft = self.declaration_ft(info, chain, definition=decl if item is None else None)
+        self.check_function_redeclaration(name, new_ft, previous, self.name_offset(outer.get("declarator")),
+                                          "static" in info["storage"] and self.fn is None, item is None,
+                                          previous is not None and self.nodes[previous].get("is_definition"),
+                                          "inline" in info["funcspecs"], decl)
         if node is None or self.nodes[node]["kind"] != M.FUNC:
             loc = self.placed(decl)
             base = info["base"]
@@ -1059,6 +1130,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                 data["inline"] = True
         if "_Noreturn" in info["funcspecs"]:
             self.nodes[node]["noreturn"] = True
+        old_ft = self.var_ft.get(node) if previous is not None else None
+        self.var_ft[node] = new_ft if old_ft is None or new_ft is None or             self.redeclared_function_compatible(old_ft, new_ft) is False else self.composite(old_ft, new_ft)
+        self.linkage_static.setdefault(node, "static" in info["storage"] and self.fn is None)
         if self.fn is None:          # file-scope declarations decide an inline definition (C17 6.7.4p7)
             self.func_flags.setdefault(node, []).append(("inline" in info["funcspecs"], "extern" in info["storage"]))
             outer = item if item is not None else decl
@@ -1238,6 +1312,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
 
     def declare_var(self, name, info, chain, item):
         self.declaring_offset = self.name_offset(item["declarator"])
+        self.declarator_of_var = item["declarator"]
         self.check_ordinary_redefinition(name, self.declaring_offset)
         self.check_file_scope_vla(chain, name, self.name_offset(item["declarator"]))
         base = info["base"]
@@ -1248,11 +1323,24 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         attrs = dict(name=name, type=self.render(info["words"], chain), storage=storage, qualifiers=info["quals"],
                      pointer_depth=derivs.count(PTR), array_dims=self.dims(chain), bit_width=None)
         local = self.fn is not None and "extern" not in info["storage"]
+        self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
+        self.check_kind_redefinition(name, self.declaring_offset, False)
+        new_ft = self.declaration_ft(info, chain)
+        if self.fn is not None:
+            self.check_local_redeclaration(name, self.declaring_offset, not local, storage == "static")
         if not local:
             if self.fn is None:
                 node = self.scopes[0].get(name)
             else:
                 node = self.linkage.get(name)
+            previous = node if node is not None and self.nodes[node]["kind"] == M.VAR \
+                and self.nodes[node]["role"] == "global" else None
+            if previous is None and self.fn is None:
+                linked = self.linkage.get(name)
+                previous = linked if linked is not None and self.nodes[linked]["kind"] == M.VAR \
+                    and self.nodes[linked]["role"] == "global" else None
+            self.check_variable_redeclaration(name, new_ft, previous, self.declaring_offset, storage,
+                                              init is not None or "extern" not in info["storage"])
             if node is not None and self.nodes[node]["kind"] == M.VAR and self.nodes[node]["role"] == "global":
                 data = self.nodes[node]
                 definition = init is not None or "extern" not in info["storage"]
@@ -1277,6 +1365,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                 self.type_edge(node, ct)
                 self.unresolved_type_edge(node, ct)
                 self.linkage[name] = node
+            old_ft = self.var_ft.get(node)
+            self.var_ft[node] = new_ft if old_ft is None or new_ft is None or \
+                self.compatible(old_ft, new_ft) is False else self.composite(old_ft, new_ft)
+            self.linkage_static.setdefault(node, storage == "static" and self.fn is None)
+            redefined = init is not None and node in self.initialized
+            if init is not None:
+                self.initialized.add(node)
+            if self.fn is not None:
+                self.extern_locals.add((id(self.scopes[-1]), name))
             self.scopes[-1][name] = node
             if self.fn is not None:
                 # a block-scope `extern` declaration: the Var is the one of its linkage (no node of its own, no
@@ -1312,10 +1409,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             if self.fn is None and self.nodes[node].get("decls"):
                 # the array lengths of the type at this declaration (the composite so far; spec 12.16)
                 self.nodes[node]["decls"][-1]["array_lengths"] = list(self.var_dims.get(node) or [])
+            if redefined:           # (Clang's AddInitializerToDecl: after the initializer)
+                self.about(None)
+                self.type_reject(self.name_offset(item["declarator"]), f"redefinition of '{name}'")
+            self.declared_var_checks(node, name, info, chain, init, storage, new_ft, ct)
             return node
         node = self.add(M.VAR, None, self.num(), loc=self.where(self.declarator_loc(item, item["declarator"])),
                         role="local", scope=self.fn.name, **attrs)
         self.ctype[node] = ct
+        self.var_ft[node] = new_ft
         self.type_edge(node, ct)
         self.unresolved_type_edge(node, ct)
         self.fn.locals.add(node)
@@ -1332,7 +1434,25 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         self.push_ctx()
         self.var_children(node, chain, init, ct, info["align"])
         self.pop_ctx(node)
+        self.declared_var_checks(node, name, info, chain, init, storage, new_ft, ct)
         return node
+
+    def declared_var_checks(self, node, name, info, chain, init, storage, new_ft, ct):
+        """The checks of a variable declaration once its initializer is read (c_decls.py)."""
+        offset = self.name_offset(self.declarator_of_var)
+        if new_ft is not None and new_ft[0] in ("b", "e") and "const" in new_ft[2] and init is not None \
+                and init.get("type") != "InitializerList":
+            self.const_init[node] = init
+        if not self.check_on:
+            return
+        self.check_alignas(info, ct, self.array_dims(chain), new_ft)
+        if init is not None and self.fn is not None and storage == "extern":
+            self.check_initializer_allowed(name, offset, "extern")
+        if init is not None and self.fn is not None and storage not in ("static", "extern"):
+            self.check_vla_initializer(chain, init)
+        if init is not None and (self.fn is None or storage in ("static", "extern")):
+            self.check_constant_initializer(init)
+        self.check_object_type(node, name, offset, new_ft, storage, init, chain)
 
     def var_children(self, node, chain, init, ct, aligns=()):
         index = self.bounds(node, chain)
@@ -1341,12 +1461,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             # (the lengths of a `typeof(int[3])` base type follow those of the declarator: ``extra_dims``)
             dims = self.var_dims.get(node)
             full = None if dims is None else list(dims) + list(self.extra_dims.get(node, ()))
+            if init.get("type") == "InitializerList":
+                self.init_ft[id(init)] = self.var_ft.get(node)
             value = self.initializer(init, ct, [node], full)
             self.ast(node, value, "init", index)
             if init.get("type") != "InitializerList" and not self.void_type(ct):
                 self.about(init)
                 self.check_void_value(self.name_offset_of_var(node), value,
                                       "initializing with an expression of incompatible type 'void'")
+                self.check_scalar_init(node, init, self.name_offset_of_var(node))
             dims = self.var_dims.get(node)
             if dims and dims[0] is None:
                 # C17 6.7.9p22: an array of unknown size gets its length from the initializer
@@ -1355,6 +1478,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                 if length is not None:
                     dims = [length] + list(dims[1:])
                     self.var_dims[node] = dims
+                    completed = self.var_ft.get(node)
+                    if completed is not None and completed[0] == "a" and completed[2] is None:
+                        self.var_ft[node] = ("a", completed[1], length)
                     self.nodes[node]["array_lengths"] = dims
         self.alignments(node, aligns)
 
@@ -1579,6 +1705,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             self.note_condition_value(right, e["right"])
         self.ast(node, left, "lhs", 0)
         self.ast(node, right, "rhs", 1)
+        self.check_binary_types(e)
         self.check_pointer_arithmetic(e, op, left, right)
         if op in ("+", "-"):
             for side in (left, right):
@@ -1598,6 +1725,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         self.ast(node, right, "rhs", 1)
         if self.ctype.get(left) is not None:
             self.ctype[node] = self.ctype[left]
+        self.check_assignment_types(e)
         self.check_compound_assignment(e, op, left)
         self.check_void_assignment(e, op, right)
         self.flow_assign(node, op, left, right)
@@ -1630,6 +1758,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         self.flow_value(node, parts[1], parts[2])
         self.note_condition_value(parts[0], e["test"])
         self.check_conditional(e, parts[1], parts[2])
+        self.check_conditional_types(e)
         ct = self.ctype.get(parts[1]) or self.ctype.get(parts[2])
         if ct is not None and e["consequent"] is not None and (self.void_type(self.ctype.get(parts[1]))
                                                                or self.void_type(self.ctype.get(parts[2]))):
@@ -1660,18 +1789,22 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                 # (`sizeof(int[n])` evaluates `n`, Clang's CFG; `_Alignof(int[n])` does not)
                 self.check_sizeof(e, op, self.type_name_of(node, operand, evaluated="leading" if op == "sizeof"
                                                            else False), True)
+                self.check_sizeof_complete(e, op, operand)
             else:
                 self.unevaluated += 1
                 child = self.expr(operand)
                 self.ast(node, child, "operand", 0)
                 self.unevaluated -= 1
                 self.check_sizeof(e, op, self.ctype.get(child), False)
+                self.check_sizeof_complete(e, op, operand)
             self.ctype[node] = ("unsigned long", ())
             return node
         node = self.ope(e, "Unary", op, e.get("prefix", True))
         if op in ("++", "--"):
             child = self.expr(operand, "readwrite")
         elif op == "&":
+            if operand.get("type") == "UnaryExpression" and operand.get("operator") == "*":
+                self.after_amp.add(id(operand))
             child = self.expr(operand, "addr", partial)
         elif op in ("__real__", "__imag__") and access in ("write", "readwrite"):
             child = self.expr(operand, access, True)     # one part of the complex object is written
@@ -1685,6 +1818,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         else:
             child = self.expr(operand)
         self.ast(node, child, "operand", 0)
+        self.check_unary_types(e)
         if op in ("++", "--"):
             self.check_increment(e, op, child)
         ct = self.ctype.get(child)
@@ -1714,6 +1848,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         # the array bounds of the type name come first, as written (and as libclang's TypeLoc walk)
         ct = self.type_name_of(node, e["target"], start=-50, record=False)
         self.ctype[node] = ct
+        self.check_cast_types(e)
         self.flow_cast(node, child, ct)
         return node
 
@@ -1731,6 +1866,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         index = self.expr(e["index"])
         self.ast(node, base, "base", 0)
         self.ast(node, index, "index", 1)
+        self.check_subscript_types(e)
         ct = self.deref(self.ctype.get(base)) or self.deref(self.ctype.get(index))
         if ct is not None:
             self.ctype[node] = ct
@@ -1745,6 +1881,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         else:
             base = self.expr(e["base"])
         self.ast(node, base, "base", 0)
+        self.check_member_types(e)
         ct = self.ctype.get(base)
         if op == "->":
             ct = self.deref(ct)
@@ -1826,6 +1963,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             child = self.expr(argument)
             self.ast(node, child, "arg", index + 1)
             arguments.append(child)
+        self.check_call_types(e)
         ct = self.returned(self.ctype.get(callee_node))
         if ct is not None:
             self.ctype[node] = ct
@@ -1850,11 +1988,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         ct = self.type_name_of(node, e["target"], start=-50, record=False)
         dims = self.array_dims(self.chain(e["target"]["declarator"])[1])
         slot = self.flow_object(node, ct)
+        self.init_ft[id(e)] = self.type_name_ft(e["target"])
         self.init_depth += 1
         try:
             self.ast(node, self.init_list(e, e["elements"], ct, [slot], dims, loc=self.brace_loc(e)), "init", 0)
         finally:
             self.init_depth -= 1
+        if self.init_depth == 0:
+            self.flush_init_checks()
+        self.check_vla_compound_literal(e)
         self.check_initializer(e, ct, dims)     # its own object, also inside another initializer
         self.ctype[node] = ct
         return node
@@ -1936,6 +2078,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             self.edges.append((node, child, attrs))
             if target is not None:
                 self.type_name_of(node, target, start=900 + 10 * index, record=False)
+        self.check_generic(e)
         return node
 
     def generic_selected(self, e):
@@ -2000,6 +2143,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             finally:
                 self.init_depth -= 1
             if self.init_depth == 0:
+                self.flush_init_checks()
                 self.check_initializer(init, ct, dims)
             return node
         node = self.expr(init)
@@ -2032,6 +2176,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         struct = self.struct_of(resolved)
         element = (resolved[0], resolved[1][1:]) if resolved is not None and resolved[1][:1] == (ARR,) else None
         fields = [f for f in self.fields.get(struct, ())] if struct is not None else []
+        self.check_init_list(src, elements, fields)
         cursor = 0
         paths = []          # the subobject each item initializes (indices), None if not known
         top = 0             # next top-level position for an item without designator
@@ -2445,17 +2590,26 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             node = self.add(M.SEL, s, self.num(), type="if")
             fn.complexity += 1
             self.cond(node, s["test"])
+            self.check_condition_types(s, s["test"])
             self.sub(node, s["consequent"], "then", 1)
             if s["alternate"] is not None:
                 self.sub(node, s["alternate"], "else", 2)
         elif kind == "SwitchStatement":
             node = self.add(M.SEL, s, self.num(), type="switch")
             self.cond(node, s["test"])
+            self.check_condition_types(s, s["test"], switch=True)
             self.switch_cases.append([])
+            self.switch_protected.append(tuple(fn.protected))
             self.sub(node, s["body"], "body", 1)
+            self.switch_protected.pop()
             self.check_switch(self.switch_cases.pop(), s)
         elif kind == "CaseStatement":
             node = self.add(M.SEL, s, self.num(), type="case" if s["test"] is not None else "default")
+            if self.switch_protected:
+                # (Clang's JumpScopeChecker: a case label inside the scope of a variably modified declaration)
+                fn.label_context[("case", id(s))] = tuple(fn.protected)
+                fn.jumps.append((s, ("case", id(s)), self.switch_protected[-1],
+                                 "cannot jump from switch statement to this case label"))
             if s["test"] is not None:
                 fn.complexity += 1
                 self.check_ice(s["test"], "case")
@@ -2467,7 +2621,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                 self.nodes[node]["range"] = True
                 self.nodes[node]["last_value"] = self.constant(s["last"])
             if s["test"] is not None and self.switch_cases:
-                self.switch_cases[-1].append((self.nodes[node]["value"], self.nodes[node].get("last_value")
+                self.switch_cases[-1].append((self.folded_case_value(s["test"], self.nodes[node]["value"]),
+                                              self.nodes[node].get("last_value")
                                               if s.get("last") is not None else None, self.start_of(s["test"]),
                                               s["test"]))
             self.sub(node, s["body"], "body", 1)
@@ -2475,12 +2630,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             node = self.add(M.LOOP, s, self.num(), type="while")
             fn.complexity += 1
             self.cond(node, s["test"])
+            self.check_condition_types(s, s["test"])
             self.sub(node, s["body"], "body", 1)
         elif kind == "DoWhileStatement":
             node = self.add(M.LOOP, s, self.num(), type="do")
             fn.complexity += 1
             self.sub(node, s["body"], "body", 0)
             self.cond(node, s["test"], "cond", 1)
+            self.check_condition_types(s, s["test"])
         elif kind == "ForStatement":
             node = self.add(M.LOOP, s, self.num(), type="for")
             fn.complexity += 1
@@ -2501,6 +2658,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                     self.ast(node, root, "init", 0)
             if s["test"] is not None:
                 self.cond(node, s["test"], "cond", 1)
+                self.check_condition_types(s, s["test"])
             if s["update"] is not None:
                 root = self.stmt_expr(s["update"])
                 fn.stmt_map[id(s["update"])] = root
@@ -2514,6 +2672,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                 value = self.cond(node, s["expression"], "value", 0)
                 self.flow_return(value, self.site(node))
             self.check_return(s, value)
+            function_ft = self.var_ft.get(fn.node)
+            if function_ft is not None and function_ft[0] == "f":
+                self.check_return_types(s, function_ft[1])
         elif kind in ("BreakStatement", "ContinueStatement"):
             node = self.add(M.JUMP, s, self.num(), type="break" if kind == "BreakStatement" else "continue",
                             label="")
@@ -2644,6 +2805,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         return node
 
     def function(self, definition, index):
+        body_span = self.positions.get(id(definition["body"]))
+        span = self.positions.get(id(definition))
+        saved_decl = self.cur_decl
+        self.cur_decl = (span[0], body_span[0]) if span and body_span else definition
+        try:
+            return self.function_body(definition, index)
+        finally:
+            self.cur_decl = saved_decl
+            self.param_scope = None
+
+    def function_body(self, definition, index):
         info = self.specs(definition["specifiers"])
         name, chain = self.chain(definition["declarator"])
         node = self.declare_func(name, info, chain, definition, None)
@@ -2683,6 +2855,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
         function = chain[0]
         parameters = function["parameters"]
         self.push()
+        self.param_scope = len(self.scopes) - 1
         declared = {}
         for declaration in definition.get("parameterDeclarations") or ():
             pinfo = self.specs(declaration["specifiers"])
@@ -2722,6 +2895,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
                            qualifiers=pinfo["quals"], pointer_depth=pderivs.count(PTR), array_dims=self.dims(pchain),
                            bit_width=None, scope=name)
             self.ctype[var] = ct
+            self.var_ft[var] = self.adjust_parameter(self.declaration_ft(pinfo, pchain), keep_quals=True)
             self.type_edge(var, ct)
             self.unresolved_type_edge(var, ct)
             self.bounds(var, pchain)
@@ -2890,6 +3064,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks):
             self.nodes[call]["resolved"] = M.DIRECT if self.nodes[target]["is_definition"] else M.EXTERNAL
         self.flow_finish()
         self.incomplete_types()
+        self.finish_checks()
 
     def incomplete_types(self):
         """A struct/union/enum used but never defined in the unit → Unresolved(what=type) (spec §5, §12.4)."""

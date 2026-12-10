@@ -115,6 +115,13 @@ MUTATIONS = {
     "lenient-ignored": "the lenient option changes nothing (implicit int, implicit calls, main are rejected)",
     "same-construct-unseen": "a constraint error before a syntax error in the same declaration is not reported",
     "edited-places-unmapped": "an error is not placed by the preprocessor's record when the text is only looked at",
+    # type compatibility, declaration constraints, "expected ';'" (2026-12-11, spec §12.17.1)
+    "int-conversion-accepted": "an integer converted to a pointer (or back) as by assignment is accepted",
+    "pointer-qualifiers-ignored": "pointer conversions compare the pointed-to types without their qualifiers",
+    "redeclarations-unchecked": "a function or object declared again with another type is accepted",
+    "declaration-constraints-off": "declarator shapes, incomplete types, bit-fields, members, constant initializers "
+                                   "and designators are not checked",
+    "semicolon-at-next-token": "a missing ';' is reported at the next token, not at the end of the previous one",
 }
 
 
@@ -669,6 +676,31 @@ def apply(name):
                 looking.pop()
         source_map._recorded_error_message = recorded
         source_map._analyze_c_unit = analyze_unit
+    elif name == "int-conversion-accepted":
+        from orionparser.graph import c_types
+        original = c_types.TypeChecks.type_reject
+        c_types.TypeChecks.type_reject = lambda self, offset, message, level="error": None             if "integer conversion" in message else original(self, offset, message, level)
+    elif name == "pointer-qualifiers-ignored":
+        from orionparser.graph import c_types
+        original = c_types.TypeChecks.check_pointer_conversion
+        c_types.TypeChecks.check_pointer_conversion = lambda self, dst, src, offset, what: original(
+            self, ("p", c_types.unqual(dst[1]), dst[2]), ("p", c_types.unqual(src[1]), src[2]), offset, what)
+    elif name == "redeclarations-unchecked":
+        from orionparser.graph import c_types
+        c_types.TypeChecks.check_function_redeclaration = lambda self, *a, **k: None
+        c_types.TypeChecks.check_variable_redeclaration = lambda self, *a, **k: False
+    elif name == "declaration-constraints-off":
+        from orionparser.graph import c_decls
+        for method in ("check_declarator_shape", "check_object_type", "check_member", "check_flexible_members",
+                       "check_constant_initializer", "check_designators", "check_generic", "check_alignas",
+                       "check_atomic_specifier", "check_tag", "check_sizeof_complete", "finish_checks"):
+            setattr(c_decls.DeclChecks, method, lambda self, *a, **k: None)
+    elif name == "semicolon-at-next-token":
+        from orionparser.languages.c import pipeline
+        for value in vars(pipeline).values():
+            if isinstance(value, type) and hasattr(value, "expected_after_previous"):
+                value.expected_after_previous = lambda self, token: None
+                value.after_previous_error = lambda self, offset, message: self.error(offset, message)
     else:
         raise SystemExit(f"unknown mutation {name}")
 

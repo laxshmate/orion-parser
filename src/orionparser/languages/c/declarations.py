@@ -157,7 +157,8 @@ class DeclarationRules:
         constructor = self.definition_declarator(p[1], self.lookahead_offset)
         parameters = constructor["parameters"]
         if not parameters or parameters[0]["type"] != "Identifier":
-            raise self.error(self.lookahead_offset, "parameter declaration list requires an identifier-list declarator")
+            # Clang: no K&R definition, a missing `;` (at the end of the previous token)
+            raise self.after_previous_error(self.lookahead_offset, "expected ';' after top level declarator")
         p.slice[0].scope = self.prototype_openings[id(constructor)].scope.copy()
 
     def storage_classes(self, specifiers):

@@ -916,8 +916,70 @@ class CGrammar(DeclarationRules, LexicalRules):
         while node["type"] != "Identifier":
             constructor, node = node, node["declarator"]
         if not constructor or constructor["type"] != "FunctionDeclarator":
-            raise self.error(offset, "function definition requires a function declarator")
+            # Clang (Parser::ParseDeclGroup): a declarator that is no function's, followed by a declaration
+            # specifier or `{`, is taken for a missing `;` (at the end of the previous token)
+            raise self.after_previous_error(offset, "expected ';' after top level declarator")
         return constructor
+
+    def after_previous_error(self, offset, message):
+        """A syntax error Clang reports with ExpectAndConsume: at the end of the previous token (its
+        getLocForEndOfToken; the current token, ``offset``, when that place is inside a macro expansion: see
+        source_map._recorded_error_message)."""
+        end = getattr(self, "previous_end", None)
+        if end is None or end > offset:
+            return self.error(offset, message)
+        error = self.error(end, message)
+        error.after_previous = offset
+        return error
+
+    def expected_after_previous(self, token):
+        """The message of Clang's ExpectAndConsume when the parser stops at ``token`` where Clang expects a `;`
+        (after an expression statement, a declaration, a return / break / continue / goto / do-while statement,
+        a member declaration, `_Static_assert`), the `:` of a case label, or a `,` between enumerators; None
+        elsewhere (a `)` or `]` Clang reports at the token itself, the `;` of a `for` header, the common typos `:`
+        and `,` for `;`)."""
+        parser = getattr(self, "_parser", None)
+        if parser is None or token is None or token.type in (":", ",", "$end"):
+            return None
+        states = list(parser.statestack)
+
+        def takes(kind):
+            stack = states.copy()
+            for _ in range(10000):
+                action = parser.action[stack[-1]].get(kind)
+                if action is None:
+                    return False
+                if action >= 0:
+                    return True
+                rule = parser.productions[-action]
+                if rule.len:
+                    del stack[-rule.len:]
+                follow = parser.goto[stack[-1]].get(rule.name)
+                if follow is None:
+                    return False
+                stack.append(follow)
+            return False
+        kinds = [getattr(sym, "type", None) for sym in parser.symstack]
+        top = kinds[-1] if kinds else None
+        if top in _SPECIFIERS_ONLY or (top == "}" and any(k in ("aggregate_keyword", "ENUM") for k in kinds[-5:-1])):
+            return None     # (declaration specifiers alone: "expected identifier or '('" … at the token)
+        if takes(";"):
+            last_for = max((i for i, k in enumerate(kinds) if k == "FOR"), default=None)
+            if last_for is not None and last_for + 1 < len(kinds) and kinds[last_for + 1] == "(" \
+                    and ")" not in kinds[last_for + 2:]:
+                return None                     # ("expected ';' in 'for' statement specifier": at the token)
+            return "expected ';'"
+        if takes(":"):
+            case = max((i for i, k in enumerate(kinds) if k in ("CASE", "DEFAULT")), default=-1)
+            question = max((i for i, k in enumerate(kinds) if k == "?"), default=-1)
+            if case > question:
+                return f"expected ':' after '{'case' if kinds[case] == 'CASE' else 'default'}'"
+            return None
+        if token.type in ("NAME", "ENUM_NAME", "DECL_NAME", "TYPEDEF_NAME") and takes(",") and takes("}"):
+            enum = max((i for i, k in enumerate(kinds) if k == "ENUM"), default=-1)
+            if enum >= 0 and "{" in kinds[enum:] and "}" not in kinds[enum:]:
+                return "missing ',' between enumerators"
+        return None
 
     def reset_scopes(self):
         make_dict, make_set = (JournaledDict, JournaledSet) if self.tolerant else (dict, set)
@@ -1168,6 +1230,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             previous = token.type
             previous_offset = token.lexpos
             previous_token = token
+            if not getattr(token, "synthetic", False):
+                self.previous_end = _token_end(self.source, token.lexpos)
             if token.type in ("STRUCT", "UNION", "ENUM"):
                 previous_keyword = token.value
             token = following if following is not None else next(tokens, None)
@@ -1230,11 +1294,43 @@ class CGrammar(DeclarationRules, LexicalRules):
             raise self.error(at, f"unknown type name '{name}'")
         if token is None:
             raise self.error(len(self.source), "unexpected end of file")
+        if top is not None and top.type in ("BREAK", "CONTINUE"):
+            # (Clang acts on `break` / `continue` before it looks for the `;`)
+            enclosing = {"WHILE", "FOR", "DO"} if top.type == "CONTINUE" else {"WHILE", "FOR", "DO", "SWITCH"}
+            if self.enclosing_control(stack, enclosing) is None:
+                raise self.error(top.lexpos, f"{top.value} outside its enclosing control statement")
+        expected = self.expected_after_previous(token)
+        if expected is not None:
+            raise self.after_previous_error(token.lexpos, expected)
         raise self.error(token.lexpos, f"unexpected {token.value!r}")
 
 
 _COMPLETING = (("$end", None), (")", ")"), ("]", "]"), ("}", "}"), ("NUMBER", "0"), (";", ";"), (":", ":"),
                ("NAME", "__orion_completion"), ("DECL_NAME", "__orion_completion"))
+
+
+_SPECIFIERS_ONLY = frozenset({"specifiers", "TYPEDEF_NAME", "TYPE", "TAG_NAME", "STORAGE", "QUALIFIER", "STATIC",
+                              "FUNCTION_SPEC", "specifier", "modifiers", "modifier", "ENUM", "STRUCT", "UNION",
+                              "aggregate_keyword", "_ATOMIC", "_ALIGNAS"})
+_PUNCTUATORS = ("...", "<<=", ">>=", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "*=", "/=",
+                "%=", "+=", "-=", "&=", "^=", "|=", "##", "<:", ":>", "<%", "%>")
+
+
+def _token_end(source, at):
+    """The end of the token that starts at ``at`` in preprocessed text."""
+    m = re.compile(r"(?:u8|[uUL])?(['\"])").match(source, at)
+    if m:
+        quote, i = m[1], m.end()
+        while i < len(source) and source[i] != quote and source[i] != "\n":
+            i += 2 if source[i] == "\\" else 1
+        return min(i + 1, len(source))
+    m = re.compile(r"\.?[0-9](?:[eEpP][+-]|[A-Za-z0-9_.$])*|[A-Za-z_$\\][A-Za-z0-9_$\\]*").match(source, at)
+    if m:
+        return m.end()
+    for p in _PUNCTUATORS:
+        if source.startswith(p, at):
+            return at + len(p)
+    return at + 1
 
 
 def completion(parser, states, limit=400):

@@ -370,7 +370,7 @@
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "initializer element is not a compile-time constant",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "b20_kr_mix.c": {
   "tier": "lenient",

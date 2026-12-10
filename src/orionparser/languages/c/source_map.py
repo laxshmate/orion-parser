@@ -642,7 +642,29 @@ def _recorded_error_message(result, error, message):
         return message
     ref, line, col = token.ref, token.line, token.col
     inside = error.offset - offsets[i]
-    if inside and not token.expansion and getattr(token, "sp", None) is None and inside <= len(token.text):
+    fallback = getattr(error, "after_previous", None)
+    if fallback is not None and inside and token.expansion:
+        # Clang's getLocForEndOfToken of a token from a macro expansion: the end of the (outermost) invocation
+        # when the token is the last of its expansion, else no place — the error is at the current token
+        outer = token.expansion[0]
+        following = tokens[i + 1] if i + 1 < len(tokens) else None
+        if following is not None and following.expansion and following.expansion[0].inv is outer.inv:
+            class _At:
+                offset = fallback
+            return _recorded_error_message(result, _At, message)
+        end_ref, end_line, end_col = outer.end
+        if end_ref is None or getattr(end_ref, "sysp", 0) < 0:
+            return message
+        old_file = m[1]
+        same = os.path.normcase(os.path.abspath(old_file)) in {
+            os.path.normcase(os.path.abspath(str(name))) for name in (end_ref.path, end_ref.spelled,
+                                                                     end_ref.presumed) if name}
+        name = old_file if same else str(end_ref.presumed or end_ref.spelled or end_ref.path)
+        return f"{name}:{end_line}:{end_col + 1}: {message[m.end():]}"
+    if fallback is not None and inside and not token.expansion and inside >= len(token.text):
+        spelled = getattr(token, "sp", None)        # (the end of a token spelled otherwise in the source: an
+        col += len(spelled) if isinstance(spelled, str) else len(token.text)       # identifier with UTF-8 letters)
+    elif inside and not token.expansion and getattr(token, "sp", None) is None and inside <= len(token.text):
         col += inside                   # a place inside the token (`$` of an identifier …) or its end (Clang's
                                         # "expected ';' after …" at the end of the previous token)
     for expansion in reversed(token.expansion):

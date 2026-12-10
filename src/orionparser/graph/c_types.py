@@ -1,0 +1,1581 @@
+"""Type compatibility checks of the C graph builder (docs/specs/c-property-graph-spec.md §12.17.1, 2026-12-11).
+
+Orion rejects what Clang 18 rejects for the types of declarations and expressions, where its type information
+decides it.  The types here are complete C types ("full types"), separate from the builder's ``ctype`` (which
+drops qualifiers, parameter types and array lengths):
+
+    ("b", name, quals)                    a builtin type, ``name`` canonical (``unsigned int``, ``signed char`` …)
+    ("s", node, quals)                    a struct / union (the Type node)
+    ("e", node, quals)                    an enum (compatible with its underlying type: unsigned int when no
+                                          enumerator is negative, else int — Clang)
+    ("p", pointee, quals)                 a pointer
+    ("a", element, length)                an array (int, None for ``[]``, "?" for a VLA); qualifiers on the element
+    ("f", returned, params, variadic, knr) a function: ``params`` None without a prototype; ``knr`` the parameter
+                                          types of an old-style definition (C17 6.7.6.3p15), else None
+
+``None`` is a type not known well enough (``typeof`` of something unknown, ``_Atomic``, a GNU attribute that changes
+the type: ``vector_size``, ``mode``, ``transparent_union`` …), and every check is silent on it.
+
+Every diagnostic has Clang's level (DiagnosticSemaKinds.td): an ``err_`` is always an error; a DefaultError warning
+(-Wint-conversion, -Wincompatible-function-pointer-types) is an error but not in the lenient tier nor in a system
+header; an ExtWarn (incompatible pointer types, discarded qualifiers, pointer sign, comparisons of distinct
+pointers …) and an Extension are errors only under -pedantic-errors (the strict mode).  Places are Clang's.
+"""
+from __future__ import annotations
+
+from bisect import bisect_left
+
+from .c_checks import _canonical_words
+
+_QUALS = ("const", "volatile", "restrict")
+_INT_RANK = {"_Bool": 0, "char": 1, "signed char": 1, "unsigned char": 1, "short": 2, "unsigned short": 2,
+             "int": 3, "unsigned int": 3, "long": 4, "unsigned long": 4, "long long": 5, "unsigned long long": 5,
+             "__int128": 6, "unsigned __int128": 6}
+_SIGNED_OF = {"unsigned char": "signed char", "unsigned short": "short", "unsigned int": "int",
+              "unsigned long": "long", "unsigned long long": "long long", "unsigned __int128": "__int128"}
+_UNSIGNED_OF = {v: k for k, v in _SIGNED_OF.items()}
+_FLOATS = {"float": 0, "double": 1, "long double": 2}
+_TYPE_ATTRIBUTES = ("vector_size", "ext_vector_type", "mode", "transparent_union", "address_space",
+                    "neon_vector_type", "neon_polyvector_type", "matrix_type", "btf_type_tag", "noderef")
+_NO_QUALS = frozenset()
+
+
+def B(name, quals=_NO_QUALS):
+    return ("b", name, frozenset(quals))
+
+
+def quals_of(t):
+    if t is None:
+        return _NO_QUALS
+    if t[0] == "a":
+        return quals_of(t[1])
+    if t[0] == "f":
+        return _NO_QUALS
+    return t[2]
+
+
+def with_quals(t, quals):
+    """``t`` with the qualifiers ``quals`` added (on the element of an array; none on a function)."""
+    if t is None or not quals:
+        return t
+    if t[0] == "a":
+        return ("a", with_quals(t[1], quals), t[2])
+    if t[0] == "f":
+        return t
+    return (t[0], t[1], t[2] | frozenset(quals))
+
+
+def unqual(t):
+    if t is None or t[0] in ("a", "f") or not t[2]:
+        return t
+    return (t[0], t[1], _NO_QUALS)
+
+
+def _combine(results):
+    """All True → True; any False → False; otherwise None (not known)."""
+    out = True
+    for r in results:
+        if r is False:
+            return False
+        if r is None:
+            out = None
+    return out
+
+
+class TypeChecks:
+    """Mixin of CGraphBuilder (after SemanticChecks): full types of declarations and expressions, and the checks."""
+
+    def types_init(self, unit):
+        self.var_ft = {}            # Var / Func node → its full type (a global's: the composite so far)
+        self.typedef_ft = {}        # typedef Type node → full type
+        self.ft_memo = {}
+        self.cur_decl = None        # the AST node of the declaration being built (its span: GNU type attributes)
+        self.linkage_static = {}    # Func / global Var node → its first file-scope declaration had `static`
+        self.initialized = set()    # global Vars with an initializer
+        self.extern_locals = set()  # block-scope `extern` declarations: (scope id, name)
+        self.param_scope = None
+        self.init_ft = {}           # id(InitializerList / CompoundLiteral) → the full type it initializes
+        self.pending_init = []
+        self.after_amp = set()      # id of a `*` expression that is the operand of `&`
+        offsets = []
+        ast = getattr(unit, "ast", None) or {}
+        import re
+        pattern = re.compile(r"\b(?:__)?(?:" + "|".join(_TYPE_ATTRIBUTES) + r")(?:__)?\b")
+        for item in ast.get("systemHeaderExtensions") or ():
+            spelling = item.get("spelling", "")
+            if spelling.startswith("__attribute") and pattern.search(spelling):
+                offsets.append(item["offset"])
+        self.type_attribute_offsets = sorted(offsets)
+
+    # -- reporting ---------------------------------------------------------------------------------------------
+    def type_reject(self, offset, message, level="error"):
+        """``level``: "error" (Clang's err_), "default" (a DefaultError warning: -Wno-error in the lenient tier,
+        not reported in a system header), "ext" (an ExtWarn: an error with -pedantic-errors only, not in a system
+        header, also under ``__extension__``), "pedantic" (an Extension: as "ext", silenced by ``__extension__``)."""
+        if not self.check_on or offset is None:
+            return
+        if level == "pedantic":
+            self.reject(offset, message, pedantic=True)
+            return
+        if level in ("default", "ext"):
+            if level == "ext" and not self.strict:
+                return
+            if level == "default" and getattr(self.unit, "lenient", False) and not self.strict:
+                return
+            loc = self.loc_at(offset, offset + 1)
+            if loc is not None and getattr(loc, "in_system_header", False):
+                return
+        self.reject(offset, message)
+
+    # -- declared types ----------------------------------------------------------------------------------------
+    def attribute_in(self, node):
+        """A GNU attribute that changes types is written in the AST node ``node``."""
+        span = node if isinstance(node, tuple) else self.positions.get(id(node)) if isinstance(node, dict) else None
+        if span is None or not self.type_attribute_offsets:
+            return False
+        i = bisect_left(self.type_attribute_offsets, span[0])
+        return i < len(self.type_attribute_offsets) and self.type_attribute_offsets[i] < span[1]
+
+    def builtin_ft(self, words, quals):
+        parts = words.split()
+        if "_Complex" in parts and not ({"float", "double"} & set(parts)):
+            return None
+        name = _canonical_words(" ".join(parts) if parts else "int")
+        return None if name is None else B(name, quals)
+
+    def tag_ft(self, node, quals=()):
+        data = self.nodes[node] if isinstance(node, int) and 0 <= node < len(self.nodes) else None
+        if data is None:
+            return None
+        if node in self.typedef_ct:
+            return with_quals(self.typedef_ft.get(node), quals)
+        category = data.get("category")
+        if category in ("struct", "union"):
+            return ("s", node, frozenset(quals))
+        if category == "enum":
+            return ("e", node, frozenset(quals))
+        return None
+
+    def info_ft(self, info, specifiers=None):
+        """The full type of the specifiers of a declaration (``info``: CGraphBuilder.specs)."""
+        quals = set(info.get("quals") or ())
+        if "_Atomic" in quals:
+            return None
+        if specifiers is not None:
+            for spec in specifiers:
+                if isinstance(spec, dict) and spec.get("type") in ("GNUTypeof", "AtomicType"):
+                    return with_quals(self.typeof_ft(spec), quals) if spec["type"] == "GNUTypeof" else None
+        base = info.get("base")
+        if base is None or base[1]:
+            return None
+        if isinstance(base[0], int):
+            return self.tag_ft(base[0], quals)
+        if isinstance(base[0], str):
+            return self.builtin_ft(base[0], quals)
+        return None
+
+    def typeof_ft(self, spec):
+        operand = spec.get("operand")
+        if not isinstance(operand, dict):
+            return None
+        if operand.get("type") == "TypeName":
+            return self.type_name_ft(operand)
+        return self.expr_ft(operand)
+
+    def spec_ft(self, specifiers):
+        """The full type of specifiers seen again (a parameter, a type name): no node is made; a tag or typedef
+        name is looked up as it is in scope now."""
+        quals, words, base = set(), [], None
+        for spec in specifiers:
+            if isinstance(spec, str):
+                if spec == "_Atomic":
+                    return None
+                if spec in _QUALS:
+                    quals.add(spec)
+                elif spec not in ("typedef", "extern", "static", "auto", "register", "_Thread_local", "inline",
+                                  "_Noreturn"):
+                    words.append(spec)
+                continue
+            kind = spec.get("type")
+            if kind == "TypedefName":
+                found = self.lookup(spec["name"])
+                if found is None or found not in self.typedef_ct:
+                    return None
+                base = self.typedef_ft.get(found)
+                if base is None:
+                    return None
+            elif kind in ("StructSpecifier", "UnionSpecifier", "EnumSpecifier"):
+                tag = spec.get("tag")
+                found = self.lookup_tag(tag) if tag else None
+                if found is None:
+                    return None
+                body = spec.get("members") if kind != "EnumSpecifier" else spec.get("enumerators")
+                if body is not None and not self.nodes[found].get("is_complete"):
+                    return None
+                base = self.tag_ft(found)
+            elif kind == "GNUTypeof":
+                base = self.typeof_ft(spec)
+                if base is None:
+                    return None
+            elif kind == "AlignmentSpecifier":
+                continue
+            else:
+                return None
+        if base is None:
+            return self.builtin_ft(" ".join(words), quals)
+        if words:
+            return None
+        return with_quals(base, quals)
+
+    def type_name_ft(self, type_name):
+        if self.attribute_in(type_name):
+            return None
+        base = self.spec_ft(type_name["specifiers"])
+        _, chain = self.chain(type_name.get("declarator"))
+        return self.derive_ft(base, chain)
+
+    def derive_ft(self, base, chain, definition=None):
+        """``base`` derived by the declarator nodes ``chain`` (from the name outwards).  ``definition``: the
+        FunctionDefinition whose declarator this is (its old-style parameter declarations)."""
+        t = base
+        for index in range(len(chain) - 1, -1, -1):
+            if t is None:
+                return None
+            d = chain[index]
+            kind = d["type"]
+            if kind == "PointerDeclarator":
+                quals = d.get("qualifiers") or ()
+                if "_Atomic" in quals:
+                    return None
+                t = ("p", t, frozenset(q for q in quals if q in _QUALS))
+            elif kind == "ArrayDeclarator":
+                size = d.get("size")
+                if size is None:
+                    length = None if not d.get("star") else "?"
+                else:
+                    value = self.constant(size)
+                    length = value if isinstance(value, int) else "?"
+                t = ("a", t, length)
+            else:
+                t = self.function_ft(t, d, definition if index == 0 else None)
+        return t
+
+    def function_ft(self, returned, d, definition=None):
+        parameters = d.get("parameters") or []
+        if not parameters:
+            return ("f", returned, None, False, None)
+        if parameters[0].get("type") == "Identifier":
+            knr = None
+            if definition is not None:
+                declared = {}
+                for declaration in definition.get("parameterDeclarations") or ():
+                    base = self.spec_ft(declaration["specifiers"])
+                    for item in declaration["declarators"]:
+                        name, chain = self.chain(item["declarator"])
+                        declared[name] = self.adjust_parameter(self.derive_ft(base, chain))
+                knr = tuple(declared.get(p["name"], B("int")) if p.get("type") == "Identifier" else None
+                            for p in parameters)
+            return ("f", returned, None, False, knr)
+        params, variadic = [], False
+        for p in parameters:
+            if p.get("type") == "Ellipsis":
+                variadic = True
+                continue
+            if p.get("type") != "Parameter":
+                return None
+            if p.get("declarator") is None and len(parameters) == 1 and self.is_void(p):
+                break
+            base = self.spec_ft(p["specifiers"])
+            _, chain = self.chain(p.get("declarator"))
+            params.append(self.adjust_parameter(self.derive_ft(base, chain)))
+        return ("f", returned, tuple(params), variadic, None)
+
+    @staticmethod
+    def adjust_parameter(t, keep_quals=False):
+        """C17 6.7.6.3p7-8: an array parameter is a pointer to its element, a function one a pointer to it; the
+        type of a function's parameter is the unqualified one (6.7.6.3p15)."""
+        if t is None:
+            return None
+        if t[0] == "a":
+            return ("p", t[1], _NO_QUALS)
+        if t[0] == "f":
+            return ("p", t, _NO_QUALS)
+        return t if keep_quals else unqual(t)
+
+    def declaration_ft(self, info, chain, specifiers=None, definition=None):
+        """The full type a declarator declares (None if not known)."""
+        if self.cur_decl is not None and self.attribute_in(self.cur_decl):
+            return None
+        return self.derive_ft(self.info_ft(info, specifiers), chain, definition)
+
+    # -- predicates --------------------------------------------------------------------------------------------
+    def underlying(self, node):
+        """The integer type an enum is compatible with (Clang: unsigned int if no enumerator is negative, else
+        int; wider when the values need it), or None."""
+        values = []
+        for var in self.enum_members.get(node, ()):
+            value = self.nodes[var].get("value")
+            if not isinstance(value, int):
+                return None
+            values.append(value)
+        if not self.nodes[node].get("is_complete"):
+            return None
+        low, high = min(values, default=0), max(values, default=0)
+        if low < 0:
+            return "int" if low >= -(1 << 31) and high < (1 << 31) else "long"
+        return "unsigned int" if high < (1 << 32) else "unsigned long"
+
+    def integer_name(self, t):
+        if t is None:
+            return None
+        if t[0] == "b" and t[1] in _INT_RANK:
+            return t[1]
+        if t[0] == "e":
+            return self.underlying(t[1])
+        return None
+
+    def is_integer(self, t):
+        return t is not None and ((t[0] == "b" and t[1] in _INT_RANK) or t[0] == "e")
+
+    def is_floating(self, t):
+        return t is not None and t[0] == "b" and (t[1] in _FLOATS or t[1].startswith("_Complex"))
+
+    def is_real_floating(self, t):
+        return t is not None and t[0] == "b" and t[1] in _FLOATS
+
+    def is_arithmetic(self, t):
+        return self.is_integer(t) or self.is_floating(t)
+
+    @staticmethod
+    def is_pointer(t):
+        return t is not None and t[0] == "p"
+
+    def is_scalar(self, t):
+        return self.is_arithmetic(t) or self.is_pointer(t)
+
+    @staticmethod
+    def is_record(t):
+        return t is not None and t[0] == "s"
+
+    @staticmethod
+    def void_t(t):
+        return t is not None and t[0] == "b" and t[1] == "void"
+
+    def known_kind(self, t):
+        """The value types every check may judge: a builtin (not complex), pointer, struct/union, enum."""
+        return t is not None and (t[0] in ("p", "s") or (t[0] == "e" and self.underlying(t[1]) is not None) or
+                                  (t[0] == "b" and (t[1] in _INT_RANK or t[1] in _FLOATS or t[1] == "void")))
+
+    def decay(self, t):
+        """The type of the value of an expression of type ``t`` (C17 6.3.2.1): arrays and functions become
+        pointers, the qualifiers go."""
+        if t is None:
+            return None
+        if t[0] == "a":
+            return ("p", t[1], _NO_QUALS)
+        if t[0] == "f":
+            return ("p", t, _NO_QUALS)
+        return unqual(t)
+
+    def promote(self, t):
+        """The default argument promotions (C17 6.5.2.2p6)."""
+        t = unqual(t)
+        if t is None:
+            return None
+        if t[0] == "e":
+            name = self.underlying(t[1])
+            return None if name is None else self.promote(B(name))
+        if t[0] == "b":
+            if t[1] in ("_Bool", "char", "signed char", "unsigned char", "short", "unsigned short"):
+                return B("int")
+            if t[1] == "float":
+                return B("double")
+        return t
+
+    def int_bits(self, name):
+        layout = getattr(self.evaluator, "layout", None) or {}
+        plain = _SIGNED_OF.get(name, name)
+        key = {"signed char": "char", "_Bool": "_Bool"}.get(plain, plain)
+        found = layout.get(key)
+        if found:
+            return found[0] * 8
+        return {"_Bool": 8, "char": 8, "short": 16, "int": 32, "long": 64, "long long": 64, "__int128": 128}.get(key)
+
+    def arithmetic_result(self, a, b):
+        """The usual arithmetic conversions (C17 6.3.1.8) of two arithmetic types, or None."""
+        a, b = unqual(a), unqual(b)
+        if not (self.is_arithmetic(a) and self.is_arithmetic(b)):
+            return None
+        if self.is_floating(a) or self.is_floating(b):
+            if (a[0] == "b" and a[1].startswith("_Complex")) or (b[0] == "b" and b[1].startswith("_Complex")):
+                return None
+            ranks = [_FLOATS.get(t[1], -1) if t[0] == "b" else -1 for t in (a, b)]
+            return a if ranks[0] >= ranks[1] else b
+        a, b = self.promote(a), self.promote(b)
+        if a is None or b is None:
+            return None
+        x, y = a[1], b[1]
+        if x == y:
+            return a
+        ux, uy = x in _SIGNED_OF, y in _SIGNED_OF
+        if ux == uy:
+            return a if _INT_RANK[x] >= _INT_RANK[y] else b
+        unsigned, signed = (x, y) if ux else (y, x)
+        if _INT_RANK[unsigned] >= _INT_RANK[signed]:
+            return B(unsigned)
+        bits_u, bits_s = self.int_bits(unsigned), self.int_bits(signed)
+        if bits_u is not None and bits_s is not None and bits_s > bits_u:
+            return B(signed)
+        return B(_UNSIGNED_OF.get(signed, signed))
+
+    # -- compatibility (C17 6.2.7) -----------------------------------------------------------------------------
+    def compatible(self, a, b, quals=True, depth=0):
+        """True / False / None (not known)."""
+        if a is None or b is None or depth > 40:
+            return None
+        if quals and a[0] not in ("a", "f") and b[0] not in ("a", "f") and a[2] != b[2]:
+            return False
+        ka, kb = a[0], b[0]
+        if {ka, kb} == {"e", "b"}:
+            enum, other = (a, b) if ka == "e" else (b, a)
+            name = self.underlying(enum[1])
+            return None if name is None else name == other[1]
+        if ka != kb:
+            return False
+        if ka == "b":
+            return a[1] == b[1]
+        if ka in ("s", "e"):
+            return a[1] == b[1]
+        if ka == "p":
+            return self.compatible(a[1], b[1], True, depth + 1)
+        if ka == "a":
+            inner = self.compatible(a[1], b[1], True, depth + 1)
+            if inner is False:
+                return False
+            if isinstance(a[2], int) and isinstance(b[2], int) and a[2] != b[2]:
+                return False
+            return inner
+        return self.functions_compatible(a, b, depth)
+
+    def functions_compatible(self, a, b, depth=0):
+        returned = self.compatible(a[1], b[1], True, depth + 1)
+        if returned is False:
+            return False
+        pa, pb = a[2], b[2]
+        if pa is None and pb is None:
+            return returned
+        if pa is not None and pb is not None:
+            if len(pa) != len(pb) or a[3] != b[3]:
+                return False
+            return _combine([returned] + [self.compatible(unqual(x), unqual(y), True, depth + 1)
+                                          for x, y in zip(pa, pb)])
+        proto, other = (a, b) if pa is not None else (b, a)
+        knr = other[4]
+        if knr is None:
+            # C17 6.7.6.3p15: no ellipsis, each parameter compatible with its promoted type
+            if proto[3]:
+                return False
+            return _combine([returned] + [self.compatible(unqual(p), self.promote(p), True, depth + 1)
+                                          for p in proto[2]])
+        if len(knr) != len(proto[2]) or proto[3]:
+            return False
+        return _combine([returned] + [self.compatible(unqual(p), self.promote(k), True, depth + 1)
+                                      for p, k in zip(proto[2], knr)])
+
+    def composite(self, old, new):
+        """The composite type of two compatible types (C17 6.2.7p3), as far as the checks need it."""
+        if old is None or new is None:
+            return new if old is None else old
+        if old[0] == "a" and new[0] == "a":
+            length = old[2] if isinstance(old[2], int) or new[2] is None else new[2]
+            return ("a", self.composite(old[1], new[1]), length)
+        if old[0] == "p" and new[0] == "p":
+            return ("p", self.composite(old[1], new[1]), old[2])
+        if old[0] == "f" and new[0] == "f":
+            returned = self.composite(old[1], new[1])
+            if old[2] is None and new[2] is None:
+                return ("f", returned, None, False, old[4] or new[4])
+            if old[2] is None or new[2] is None:
+                proto = old if old[2] is not None else new
+                return ("f", returned, proto[2], proto[3], None)
+            params = tuple(self.composite(x, y) for x, y in zip(old[2], new[2])) \
+                if len(old[2]) == len(new[2]) else old[2]
+            return ("f", returned, params, old[3], None)
+        return old
+
+    # -- spelling (Clang's) ------------------------------------------------------------------------------------
+    def type_spelling(self, t, inner=""):
+        if t is None:
+            return "?"
+        quals = " ".join(q for q in _QUALS if q in quals_of(t)) if t[0] in ("b", "s", "e", "p") else ""
+        kind = t[0]
+        if kind in ("b", "s", "e"):
+            if kind == "b":
+                name = t[1]
+            else:
+                data = self.nodes[t[1]] if isinstance(t[1], int) else {}
+                name = f"{data.get('category', 'struct')} {data.get('name') or '(unnamed)'}"
+            text = (quals + " " if quals else "") + name
+            return text + (" " + inner if inner else "")
+        if kind == "p":
+            star = "*" + (" " + quals if quals else "")
+            if inner:
+                star += (" " if quals else "") + inner
+            if t[1] is not None and t[1][0] in ("a", "f"):
+                star = "(" + star + ")"
+            return self.type_spelling(t[1], star)
+        if kind == "a":
+            length = "" if t[2] is None or t[2] == "?" else str(t[2])
+            return self.type_spelling(t[1], inner + f"[{length}]")
+        params = t[2]
+        if params is None:
+            text = "()"
+        else:
+            items = [self.type_spelling(p) for p in params] + (["..."] if t[3] else [])
+            text = "(" + (", ".join(items) if items else "void") + ")"
+        return self.type_spelling(t[1], inner + text if inner else text)
+
+    def spell(self, t):
+        return self.type_spelling(t).replace(" (", " (").strip()
+
+    # -- expression types --------------------------------------------------------------------------------------
+    def expr_ft(self, e):
+        """The type of expression ``e`` (not converted: an array stays an array), or None."""
+        if not isinstance(e, dict):
+            return None
+        key = id(e)
+        if key in self.ft_memo:
+            return self.ft_memo[key]
+        self.ft_memo[key] = None        # (no recursion through itself)
+        try:
+            t = self._expr_ft(e)
+        except (KeyError, TypeError, AttributeError, IndexError, ValueError, RecursionError):
+            t = None
+        self.ft_memo[key] = t
+        return t
+
+    def value_ft(self, e):
+        return self.decay(self.expr_ft(e))
+
+    def _expr_ft(self, e):
+        kind = e.get("type")
+        if kind == "Identifier":
+            target = self.lookup(e["name"])
+            if target is None:
+                if self.fn is not None and e["name"] in ("__func__", "__FUNCTION__", "__PRETTY_FUNCTION__"):
+                    return ("a", B("char", ("const",)), len(self.fn.name) + 1)
+                return None
+            data = self.nodes[target]
+            if data.get("implicit") and data.get("kind") == "Var":
+                return ("a", B("char", ("const",)), None)        # __func__ & co.
+            if data.get("role") == "enumerator":
+                return B("int")
+            return self.var_ft.get(target)
+        if kind == "NumericLiteral":
+            raw = e["raw"].lower()
+            if any(c in raw for c in "ij") and not raw.startswith("0x") or raw.endswith(("f16", "q", "bf16")) \
+                    or "wb" in raw:
+                return None
+            value = self.evaluator.number(e["raw"])
+            if value is None:
+                return None
+            if isinstance(value, float):
+                if raw.startswith("0x"):
+                    return B("float" if raw.endswith("f") else "long double" if raw.endswith("l") else "double")
+                return B("float" if raw.endswith("f") else "long double" if raw.endswith("l") else "double")
+            from .c_constant import _int_name
+            name = _int_name(value)
+            return B(name) if name in _INT_RANK else None
+        if kind == "CharacterLiteral":
+            raw = e["raw"]
+            prefix = raw[:raw.index("'")] if "'" in raw else ""
+            return B({"": "int", "L": "int", "u": "unsigned short", "U": "unsigned int", "u8": "unsigned char"}
+                     .get(prefix, "int"))
+        if kind == "StringLiteral":
+            parts = e.get("parts") or [""]
+            prefixes = [part[:part.index('"')] for part in parts if '"' in part]
+            # (C17 6.4.5p5: concatenated with one wide / Unicode literal, the whole literal has its prefix)
+            prefix = next((x for x in prefixes if x not in ("", "u8")), prefixes[0] if prefixes else "")
+            element = {"": "char", "u8": "char", "u": "unsigned short", "U": "unsigned int", "L": "int"}.get(prefix)
+            return None if element is None else ("a", B(element), "?")
+        if kind == "BinaryExpression":
+            op = e["operator"]
+            left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
+            if op in ("<", ">", "<=", ">=", "==", "!=", "&&", "||"):
+                return B("int")
+            if op in ("<<", ">>"):
+                return self.promote(left) if self.is_integer(left) else None
+            if op in ("+", "-"):
+                if self.is_pointer(left) and self.is_integer(right):
+                    return left
+                if op == "+" and self.is_integer(left) and self.is_pointer(right):
+                    return right
+                if op == "-" and self.is_pointer(left) and self.is_pointer(right):
+                    return B("long") if (self.int_bits("long") or 64) == 64 else B("int")
+            return self.arithmetic_result(left, right)
+        if kind == "AssignmentExpression":
+            return unqual(self.expr_ft(e["left"]))
+        if kind == "CommaExpression":
+            return self.value_ft(e["right"])
+        if kind == "ConditionalExpression":
+            return self.conditional_ft(e)
+        if kind == "UnaryExpression":
+            op = e["operator"]
+            operand = e["operand"]
+            if op in ("sizeof", "_Alignof", "__alignof__"):
+                return B("unsigned long")
+            if op == "__extension__":
+                return self.expr_ft(operand)
+            if op == "&":
+                t = self.expr_ft(operand)
+                return None if t is None else ("p", t, _NO_QUALS)
+            if op == "*":
+                t = self.value_ft(operand)
+                return t[1] if self.is_pointer(t) else None
+            if op in ("+", "-", "~"):
+                t = self.value_ft(operand)
+                return self.promote(t) if self.is_arithmetic(t) else None
+            if op == "!":
+                return B("int")
+            if op in ("++", "--"):
+                return unqual(self.expr_ft(operand))
+            return None
+        if kind == "CastExpression":
+            return unqual(self.type_name_ft(e["target"]))
+        if kind == "SubscriptExpression":
+            base, index = self.value_ft(e["base"]), self.value_ft(e["index"])
+            if self.is_pointer(base):
+                return base[1]
+            if self.is_pointer(index):
+                return index[1]
+            return None
+        if kind == "MemberExpression":
+            return self.member_ft(e)
+        if kind == "CallExpression":
+            callee = self.value_ft(e["callee"])
+            if self.is_pointer(callee) and callee[1] is not None and callee[1][0] == "f":
+                return unqual(callee[1][1])
+            return None
+        if kind == "CompoundLiteral":
+            t = self.type_name_ft(e["target"])
+            if t is not None and t[0] == "a" and t[2] is None:
+                return ("a", t[1], "?")         # (`(int[]){1, 2}`: its length comes from the initializer)
+            return t
+        if kind == "BuiltinExpression":
+            name = e.get("name")
+            if name == "__builtin_va_arg":
+                return self.type_name_ft(e["arguments"][1])
+            if name == "__builtin_types_compatible_p":
+                return B("int")
+            if name in ("__builtin_offsetof", "offsetof"):
+                return B("unsigned long")
+            return None
+        if kind == "GNULabelAddress":
+            return ("p", B("void"), _NO_QUALS)
+        return None
+
+    def member_ft(self, e):
+        if e["operator"] == "->":
+            base = self.value_ft(e["base"])
+            record = base[1] if self.is_pointer(base) else None
+        else:
+            record = self.expr_ft(e["base"])
+        if not self.is_record(record):
+            return None
+        field = self.find_field(record[1], e["member"])
+        if field is None:
+            return None
+        return with_quals(self.var_ft.get(field), record[2])
+
+    def null_constant(self, e):
+        """``e`` is a null pointer constant (C17 6.3.2.3p3, Clang): an integer constant expression of value 0, or
+        one cast to an unqualified `void *`.  None: not known."""
+        if e.get("type") == "UnaryExpression" and e.get("operator") == "__extension__":
+            return self.null_constant(e["operand"])
+        if e.get("type") == "CastExpression":
+            target = self.type_name_ft(e["target"])
+            if target is not None and target[0] == "p" and target[1] == B("void"):
+                return self.null_constant(e["operand"])
+            if target is None:
+                return None
+        t = self.value_ft(e)
+        if not self.is_integer(t):
+            return False if t is not None else None
+        problem = self.ice_problem(e)
+        if problem is not None:
+            return False
+        value = self.constant(e)
+        if value is None:
+            return None
+        return value == 0
+
+    def conditional_ft(self, e):
+        if e.get("consequent") is None:
+            then = self.value_ft(e["test"])
+        else:
+            then = self.value_ft(e["consequent"])
+        other = self.value_ft(e["alternate"])
+        if then is None or other is None:
+            return None
+        if self.is_arithmetic(then) and self.is_arithmetic(other):
+            return self.arithmetic_result(then, other)
+        if self.void_t(then) or self.void_t(other):
+            return B("void")
+        if self.is_record(then) and self.is_record(other):
+            return then if then[1] == other[1] else None
+        if self.is_pointer(then) and self.is_pointer(other):
+            if self.void_t(then[1]) or self.void_t(other[1]):
+                void = then if self.void_t(then[1]) else other
+                rest = other if void is then else then
+                return ("p", with_quals(B("void"), quals_of(then[1]) | quals_of(other[1])), _NO_QUALS) \
+                    if not (rest[1] is not None and rest[1][0] == "f") else None
+            if self.compatible(then[1], other[1], quals=False):
+                return ("p", with_quals(self.composite(unqual(then[1]), unqual(other[1])),
+                                        quals_of(then[1]) | quals_of(other[1])), _NO_QUALS)
+            return ("p", B("void"), _NO_QUALS)
+        if self.is_pointer(then) and self.is_integer(other):
+            return then
+        if self.is_pointer(other) and self.is_integer(then):
+            return other
+        return None
+
+    # -- lvalues -----------------------------------------------------------------------------------------------
+    def lvalue_kind(self, e):
+        """"var" / "member" / "deref" / "literal" (an lvalue: which kind) / "rvalue" / None (not known)."""
+        kind = e.get("type")
+        if kind == "Identifier":
+            target = self.lookup(e["name"])
+            if target is None:
+                return None
+            data = self.nodes[target]
+            if data.get("role") == "enumerator":
+                return "rvalue"
+            if data.get("kind") in ("Var", "Func"):
+                return "var"
+            return None
+        if kind == "UnaryExpression":
+            op = e["operator"]
+            if op == "*":
+                return "deref"
+            if op == "__extension__":
+                return self.lvalue_kind(e["operand"])
+            if op in ("__real__", "__imag__"):
+                return None
+            return "rvalue"
+        if kind == "SubscriptExpression":
+            return "deref"
+        if kind == "MemberExpression":
+            if e["operator"] == "->":
+                return "member"
+            inner = self.lvalue_kind(e["base"])
+            return None if inner is None else "member" if inner != "rvalue" else "rvalue"
+        if kind in ("CompoundLiteral", "StringLiteral"):
+            return "literal"
+        if kind in ("BinaryExpression", "AssignmentExpression", "CommaExpression", "ConditionalExpression",
+                    "CastExpression", "NumericLiteral", "CharacterLiteral", "CallExpression"):
+            return "rvalue"
+        return None
+
+    def const_member(self, t, depth=0):
+        """The name of a const-qualified member of struct/union type ``t`` (also in a nested one), or None."""
+        if not self.is_record(t) or depth > 16:
+            return None
+        for name, field in self.fields.get(t[1], ()):
+            ft = self.var_ft.get(field)
+            if ft is None:
+                continue
+            if "const" in quals_of(ft):
+                return name
+            if self.is_record(ft):
+                found = self.const_member(ft, depth + 1)
+                if found:
+                    return found
+            if ft[0] == "a":
+                element = ft[1]
+                while element is not None and element[0] == "a":
+                    element = element[1]
+                found = self.const_member(element, depth + 1)
+                if found:
+                    return found
+        return None
+
+    def check_modifiable(self, target, offset, increment=None):
+        """C17 6.5.16p2 / 6.5.2.4p1: the left operand of an assignment (``increment``: of ++ / --) is a modifiable
+        lvalue (Clang's CheckForModifiableLvalue, at the operator).  True if an error was reported."""
+        kind = self.lvalue_kind(target)
+        if kind is None:
+            return False
+        if kind == "rvalue":
+            self.type_reject(offset, "expression is not assignable")
+            return True
+        t = self.expr_ft(target)
+        if t is None:
+            return False
+        if t[0] == "f":
+            self.type_reject(offset, f"non-object type '{self.spell(t)}' is not assignable")
+            return True
+        if t[0] == "a":
+            self.type_reject(offset, f"array type '{self.spell(t)}' is not assignable")
+            return True
+        if self.void_t(t) and increment is None:
+            self.type_reject(offset, "incomplete type 'void' is not assignable")
+            return True
+        name = self.target_name(target)
+        if "const" in quals_of(t):
+            if kind == "var" and name:
+                self.type_reject(offset, f"cannot assign to variable '{name}' with const-qualified type "
+                                         f"'{self.spell(t)}'")
+            elif kind == "member" and self.const_written_on_member(target):
+                self.type_reject(offset, f"cannot assign to non-static data member '{target['member']}' with "
+                                         f"const-qualified type '{self.spell(t)}'")
+            else:
+                self.type_reject(offset, "read-only variable is not assignable")
+            return True
+        member = self.const_member(t)
+        if member is not None and increment is None:
+            self.type_reject(offset, f"cannot assign to variable '{name or '?'}' with const-qualified data member "
+                                     f"'{member}'")
+            return True
+        return False
+
+    def const_written_on_member(self, e):
+        record = self.expr_ft(e["base"]) if e["operator"] == "." else None
+        if e["operator"] == "->":
+            base = self.value_ft(e["base"])
+            record = base[1] if self.is_pointer(base) else None
+        if not self.is_record(record):
+            return True
+        field = self.find_field(record[1], e["member"])
+        return field is not None and "const" in quals_of(self.var_ft.get(field))
+
+    def target_name(self, e):
+        while e.get("type") == "MemberExpression" and e["operator"] == ".":
+            e = e["base"]
+        return e.get("name") if e.get("type") == "Identifier" else None
+
+    # -- conversions as if by assignment (C17 6.5.16.1, Clang's CheckAssignmentConstraints) ---------------------
+    _ACTIONS = {"assign": ("assigning to {d} from {s}", "assigning to {d} from incompatible type {s}"),
+                "pass": ("passing {s} to parameter of type {d}", "passing {s} to parameter of incompatible type {d}"),
+                "return": ("returning {s} from a function with result type {d}",
+                           "returning {s} from a function with incompatible result type {d}"),
+                "init": ("initializing {d} with an expression of type {s}",
+                         "initializing {d} with an expression of incompatible type {s}")}
+
+    def check_conversion(self, dst, value, offset, action):
+        """The value of expression ``value`` converted to type ``dst`` as by assignment; the diagnostic at
+        ``offset``.  True if an error was reported."""
+        if not self.check_on or dst is None or value is None or offset is None:
+            return False
+        src = self.value_ft(value)
+        dst = unqual(dst)
+        if src is None or not self.known_kind(src) or not self.known_kind(dst) or self.void_t(src) \
+                or self.void_t(dst):
+            return False
+        plain, incompatible = self._ACTIONS[action]
+        names = dict(d=f"'{self.spell(dst)}'", s=f"'{self.spell(src)}'")
+        if self.is_arithmetic(dst):
+            if self.is_arithmetic(src):
+                return False
+            if self.is_pointer(src):
+                if dst[0] == "b" and dst[1] == "_Bool":
+                    return False
+                if self.is_integer(dst):
+                    self.type_reject(offset, "incompatible pointer to integer conversion " + plain.format(**names),
+                                     "default")
+                    return True
+            self.type_reject(offset, incompatible.format(**names))
+            return True
+        if self.is_pointer(dst):
+            if self.is_pointer(src):
+                if self.null_constant(value):
+                    return False
+                return self.check_pointer_conversion(dst, src, offset, plain.format(**names))
+            if self.is_integer(src):
+                null = self.null_constant(value)
+                if null is None or null:
+                    return False
+                self.type_reject(offset, "incompatible integer to pointer conversion " + plain.format(**names),
+                                 "default")
+                return True
+            self.type_reject(offset, incompatible.format(**names))
+            return True
+        if self.is_record(dst):
+            if action == "pass" and self.nodes[dst[1]].get("category") == "union":
+                return False        # (a GNU transparent union parameter takes its members' types)
+            if self.is_record(src) and src[1] == dst[1]:
+                return False
+            self.type_reject(offset, incompatible.format(**names))
+            return True
+        return False
+
+    def check_pointer_conversion(self, dst, src, offset, what):
+        """Clang's checkPointerTypesForAssignment (C)."""
+        lp, rp = dst[1], src[1]
+        if lp is None or rp is None:
+            return False
+        lq, rq = quals_of(lp), quals_of(rp)
+        discards = not (rq <= lq)
+        if self.void_t(lp) or self.void_t(rp):
+            other = rp if self.void_t(lp) else lp
+            if other[0] == "f":
+                self.type_reject(offset, f"{what} converts between void pointer and function pointer", "pedantic")
+                return True
+            if discards:
+                self.type_reject(offset, f"{what} discards qualifiers", "ext")
+                return True
+            return False
+        same = self.compatible(unqual(lp) if lp[0] != "a" else lp, unqual(rp) if rp[0] != "a" else rp,
+                               quals=lp[0] == "a" or rp[0] == "a")
+        if same is None:
+            return False
+        if not same:
+            lt, rt = self.sign_free(lp), self.sign_free(rp)
+            if lt is not None and lt == rt:
+                if discards:
+                    self.type_reject(offset, f"{what} discards qualifiers", "ext")
+                else:
+                    plain = (lp[0] == "b" and lp[1] == "char") != (rp[0] == "b" and rp[1] == "char")
+                    how = "where one is of the unique plain 'char' type and the other is not" if plain                         else "with different sign"
+                    self.type_reject(offset, f"{what} converts between pointers to integer types {how}", "ext")
+                return True
+            if lp[0] == "p" and rp[0] == "p":
+                a, b = lp, rp
+                while a is not None and b is not None and a[0] == "p" and b[0] == "p":
+                    a, b = a[1], b[1]
+                if a is not None and b is not None and unqual(a) == unqual(b) and a[0] not in ("a", "f"):
+                    self.type_reject(offset, f"{what} discards qualifiers in nested pointer types", "ext")
+                    return True
+            if lp[0] == "f" and rp[0] == "f":
+                self.type_reject(offset, f"incompatible function pointer types {what}", "default")
+                return True
+            self.type_reject(offset, f"incompatible pointer types {what}", "ext")
+            return True
+        if discards:
+            self.type_reject(offset, f"{what} discards qualifiers", "ext")
+            return True
+        return False
+
+    def sign_free(self, t):
+        """The pointee type with the sign taken away when it is an integer type (Clang: plain char as unsigned
+        char), for the -Wpointer-sign test; None otherwise."""
+        name = self.integer_name(t)
+        if name is None or name == "_Bool":
+            return None
+        if name in ("char", "signed char"):
+            return "unsigned char"
+        return _UNSIGNED_OF.get(name, name)
+
+    # -- places ------------------------------------------------------------------------------------------------
+    def next_op(self, offset, op):
+        """The offset of operator ``op`` after ``offset``, closing parentheses and spaces skipped, or None."""
+        if offset is None:
+            return None
+        at = offset
+        while at < len(self.source) and (self.source[at].isspace() or self.source[at] == ")"):
+            at += 1
+        return at if self.source.startswith(op, at) else None
+
+    def op_after(self, e, op):
+        return self.next_op(self.end_of(e), op)
+
+    def unary_op_at(self, e, op):
+        if e.get("prefix", True):
+            return self.start_of(e)
+        return self.op_after(e["operand"], op)
+
+    def show(self, t):
+        return f"'{self.spell(t)}'"
+
+    # -- operators ---------------------------------------------------------------------------------------------
+    def check_binary_types(self, e):
+        """C17 6.5.5-6.5.14: the operand types of a binary operator (Clang's Check*Operands)."""
+        self.about(e)
+        if not self.check_on:
+            return
+        op = e["operator"]
+        left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
+        if not (self.known_kind(left) and self.known_kind(right)):
+            return
+        at = self.op_after(e["left"], op)
+        self.operand_types(op, left, right, at, e["left"], e["right"])
+
+    def operand_types(self, op, left, right, at, left_e, right_e, compound=False):
+        """True if an error was reported."""
+        invalid = f"invalid operands to binary expression ({self.show(left)} and {self.show(right)})"
+        integer = self.is_integer(left) and self.is_integer(right)
+        arithmetic = self.is_arithmetic(left) and self.is_arithmetic(right)
+        if self.void_t(left) or self.void_t(right):
+            return False                    # (the void checks of c_checks)
+        if op in ("*", "/"):
+            ok = arithmetic
+        elif op == "%" or op in ("<<", ">>", "&", "^", "|"):
+            ok = integer
+        elif op == "+":
+            ok = arithmetic or (self.is_pointer(left) and self.is_integer(right)) or \
+                (not compound and self.is_integer(left) and self.is_pointer(right))
+        elif op == "-":
+            if self.is_pointer(left) and self.is_pointer(right) and not compound:
+                same = self.compatible(unqual(left[1]), unqual(right[1]), quals=False) \
+                    if left[1] is not None and right[1] is not None else None
+                if same is False:
+                    self.type_reject(at, f"{self.show(left)} and {self.show(right)} are not pointers to compatible "
+                                         f"types")
+                    return True
+                return False
+            ok = arithmetic or (self.is_pointer(left) and self.is_integer(right))
+        elif op in ("<", ">", "<=", ">=", "==", "!="):
+            return self.comparison_types(op, left, right, at, left_e, right_e, invalid)
+        elif op in ("&&", "||"):
+            ok = self.is_scalar(left) and self.is_scalar(right)
+        else:
+            return False
+        if not ok:
+            self.type_reject(at, invalid)
+            return True
+        return False
+
+    def comparison_types(self, op, left, right, at, left_e, right_e, invalid):
+        if self.is_arithmetic(left) and self.is_arithmetic(right):
+            return False
+        both = f"({self.show(left)} and {self.show(right)})"
+        equality = op in ("==", "!=")
+        if self.is_pointer(left) and self.is_pointer(right):
+            lp, rp = left[1], right[1]
+            if lp is None or rp is None:
+                return False
+            if self.void_t(lp) or self.void_t(rp):
+                other = rp if self.void_t(lp) else lp
+                if other[0] == "f":
+                    self.type_reject(at, f"{'equality' if equality else 'ordered'} comparison between function "
+                                         f"pointer and void pointer {both}", "pedantic")
+                    return True
+                return False
+            same = self.compatible(unqual(lp), unqual(rp), quals=False)
+            if same is False:
+                self.type_reject(at, f"comparison of distinct pointer types {both}", "ext")
+                return True
+            if same and not equality and lp[0] == "f":
+                self.type_reject(at, f"ordered comparison of function pointers {both}", "ext")
+                return True
+            return False
+        if (self.is_pointer(left) and self.is_integer(right)) or (self.is_integer(left) and self.is_pointer(right)):
+            number = right_e if self.is_integer(right) else left_e
+            null = self.null_constant(number)
+            if null is None:
+                return False
+            if null:
+                if not equality:
+                    self.type_reject(at, f"ordered comparison between pointer and zero {both} is an extension",
+                                     "pedantic")
+                    return True
+                return False
+            self.type_reject(at, f"comparison between pointer and integer {both}", "ext")
+            return True
+        self.type_reject(at, invalid)
+        return True
+
+    def check_assignment_types(self, e):
+        """C17 6.5.16: `=` — a modifiable lvalue, then the conversion; `op=` — the operands, then the lvalue."""
+        self.about(e)
+        if not self.check_on:
+            return
+        op = e["operator"]
+        at = self.op_after(e["left"], op)
+        if op == "=":
+            if self.check_modifiable(e["left"], at):
+                return
+            target = self.expr_ft(e["left"])
+            if target is not None and target[0] not in ("a", "f"):
+                self.check_conversion(target, e["right"], at, "assign")
+            return
+        left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
+        if self.known_kind(left) and self.known_kind(right):
+            if self.operand_types(op[:-1], left, right, at, e["left"], e["right"], compound=True):
+                return
+        self.check_modifiable(e["left"], at)
+
+    def check_unary_types(self, e):
+        self.about(e)
+        if not self.check_on:
+            return
+        op = e["operator"]
+        operand = e["operand"]
+        at = self.unary_op_at(e, op)
+        if op in ("+", "-", "~", "!"):
+            t = self.value_ft(operand)
+            if not self.known_kind(t) or self.void_t(t):
+                return
+            ok = self.is_arithmetic(t) if op in ("+", "-") else self.is_integer(t) if op == "~" else \
+                self.is_scalar(t)
+            if not ok:
+                self.type_reject(at, f"invalid argument type {self.show(t)} to unary expression")
+        elif op == "*":
+            t = self.value_ft(operand)
+            if not self.known_kind(t) or self.void_t(t):
+                return
+            if not self.is_pointer(t):
+                self.type_reject(at, f"indirection requires pointer operand ({self.show(t)} invalid)")
+            elif self.void_t(t[1]) and id(e) not in self.after_amp:
+                self.type_reject(at, f"ISO C does not allow indirection on operand of type {self.show(t)}", "ext")
+        elif op == "&":
+            kind = self.lvalue_kind(operand)
+            inner = operand
+            while inner.get("type") == "UnaryExpression" and inner.get("operator") == "__extension__":
+                inner = inner["operand"]
+            if kind == "rvalue":
+                t = self.value_ft(operand)
+                if t is not None:
+                    self.type_reject(at, f"cannot take the address of an rvalue of type {self.show(t)}")
+                return
+            if inner.get("type") == "Identifier":
+                target = self.lookup(inner["name"])
+                if target is not None and self.nodes[target].get("storage") == "register" \
+                        and self.nodes[target].get("kind") == "Var":
+                    self.type_reject(at, "address of register variable requested")
+            elif inner.get("type") == "MemberExpression":
+                field = self.member_field(inner)
+                if field is not None and field in self.bitfield_vars:
+                    self.type_reject(at, "address of bit-field requested")
+        elif op in ("++", "--"):
+            t = self.expr_ft(operand)
+            if t is None:
+                return
+            word = "increment" if op == "++" else "decrement"
+            if t[0] in ("a", "s") or self.void_t(t):
+                self.type_reject(at, f"cannot {word} value of type {self.show(t)}")
+                return
+            if not self.known_kind(t) and t[0] != "f":
+                return
+            self.check_modifiable(operand, at, increment=True)
+
+    def member_field(self, e):
+        if e["operator"] == "->":
+            base = self.value_ft(e["base"])
+            record = base[1] if self.is_pointer(base) else None
+        else:
+            record = self.expr_ft(e["base"])
+        if not self.is_record(record):
+            return None
+        return self.find_field(record[1], e["member"])
+
+    def check_subscript_types(self, e):
+        self.about(e)
+        if not self.check_on:
+            return
+        base, index = self.value_ft(e["base"]), self.value_ft(e["index"])
+        if not (self.known_kind(base) and self.known_kind(index)):
+            return
+        at = self.op_after(e["base"], "[")
+        if self.is_pointer(base):
+            pointer, other = base, index
+        elif self.is_pointer(index):
+            pointer, other = index, base
+        else:
+            self.type_reject(at, "subscripted value is not an array, pointer, or vector")
+            return
+        if not self.is_integer(other):
+            self.type_reject(at, "array subscript is not an integer")
+            return
+        pointee = pointer[1]
+        if pointee is not None and pointee[0] == "f":
+            self.type_reject(self.written_start(e["base"] if pointer is base else e["index"]),
+                             f"subscript of pointer to function type {self.show(pointee)}")
+        elif self.void_t(pointee):
+            self.type_reject(at, "subscript of a pointer to void is a GNU extension", "pedantic")
+
+    def check_member_types(self, e):
+        """`.` / `->` (Clang's LookupMemberExpr): the operand's type, a complete struct / union, the member."""
+        self.about(e)
+        if not self.check_on:
+            return
+        op = e["operator"]
+        at = self.op_after(e["base"], op)
+        end = self.end_of(e)
+        name_at = end - len(e["member"]) if end is not None and self.source[end - len(e["member"]):end] == \
+            e["member"] else None
+        if op == ".":
+            t = self.expr_ft(e["base"])
+            if not self.known_kind(t):
+                return
+            if self.is_pointer(t) and self.is_record(t[1]):
+                self.type_reject(at, f"member reference type {self.show(t)} is a pointer; did you mean to use "
+                                     f"'->'?")
+                return
+            record = t
+        else:
+            t = self.value_ft(e["base"])
+            if not self.known_kind(t):
+                return
+            if not self.is_pointer(t):
+                if self.is_record(t):
+                    self.type_reject(at, f"member reference type {self.show(t)} is not a pointer; did you mean to "
+                                         f"use '.'?")
+                else:
+                    self.type_reject(name_at, f"member reference type {self.show(t)} is not a pointer")
+                return
+            record = t[1]
+            if record is None or not self.known_kind(record):
+                return
+        if not self.is_record(record):
+            self.type_reject(at, f"member reference base type {self.show(record)} is not a structure or union")
+            return
+        if not self.nodes[record[1]].get("is_complete"):
+            self.type_reject(at, f"incomplete definition of type {self.show(unqual(record))}")
+            return
+        if self.find_field(record[1], e["member"]) is None and self.fields_known(record[1]):
+            self.type_reject(name_at, f"no member named '{e['member']}' in {self.show(unqual(record))}")
+
+    def fields_known(self, node, depth=0):
+        """Every member of the struct / union is known (none from a type the builder could not read)."""
+        return depth < 16 and all(name is not None or (self.var_ft.get(var) is not None and self.fields_known(
+            self.var_ft[var][1], depth + 1) if self.is_record(self.var_ft.get(var)) else False)
+            for name, var in self.fields.get(node, ()))
+
+    def check_call_types(self, e):
+        """C17 6.5.2.2: a function (pointer) is called; with a prototype, the number of arguments and their
+        conversions (Clang's ConvertArgumentsForCall)."""
+        self.about(e)
+        if not self.check_on:
+            return
+        callee = self.value_ft(e["callee"])
+        if not self.known_kind(callee):
+            return
+        open_at = self.op_after(e["callee"], "(")
+        if not (self.is_pointer(callee) and callee[1] is not None and callee[1][0] == "f"):
+            if self.is_pointer(callee) and callee[1] is None:
+                return
+            self.type_reject(open_at, f"called object type {self.show(self.expr_ft(e['callee']) or callee)} is not "
+                                      f"a function or function pointer")
+            return
+        function = callee[1]
+        params = function[2]
+        if params is None:
+            return
+        arguments = e["arguments"]
+        end = self.end_of(e)
+        if len(arguments) < len(params):
+            close_at = end - 1 if end is not None and self.source[end - 1] == ")" else None
+            if function[3]:
+                text = f"expected at least {len(params)}, have {len(arguments)}"
+            else:
+                text = f"expected {len(params)}, have {len(arguments)}"
+            self.type_reject(close_at, f"too few arguments to function call, {text}")
+            return
+        if len(arguments) > len(params) and not function[3]:
+            self.type_reject(self.argument_start(arguments[len(params)], open_at),
+                             f"too many arguments to function call, expected {len(params)}, have {len(arguments)}")
+            return
+        for param, argument in zip(params, arguments):
+            self.check_conversion(param, argument, self.argument_start(argument, open_at), "pass")
+
+    def argument_start(self, e, open_at):
+        """Where an argument starts as written, its own parentheses included (not those of the call)."""
+        start, end = self.start_of(e), self.end_of(e)
+        if start is None or end is None:
+            return start
+        while True:
+            before = start - 1
+            while before >= 0 and self.source[before].isspace():
+                before -= 1
+            after = end
+            while after < len(self.source) and self.source[after].isspace():
+                after += 1
+            if before >= 0 and (open_at is None or before > open_at) and self.source[before] == "("                     and after < len(self.source) and self.source[after] == ")":
+                start, end = before, after + 1
+            else:
+                return start
+
+    def check_cast_types(self, e):
+        self.about(e)
+        if not self.check_on:
+            return
+        target = self.type_name_ft(e["target"])
+        if target is None or self.void_t(target):
+            return
+        source = self.value_ft(e["operand"])
+        if not (self.known_kind(target) and self.known_kind(source)) or self.void_t(source):
+            return
+        at = self.written_start(e["operand"])
+        if self.is_scalar(target):
+            if self.is_record(source):
+                self.type_reject(at, f"operand of type {self.show(source)} where arithmetic or pointer type is "
+                                     f"required")
+            elif self.is_pointer(target) and self.is_floating(source):
+                self.type_reject(at, f"operand of type {self.show(source)} cannot be cast to a pointer type")
+            elif self.is_floating(target) and self.is_pointer(source):
+                self.type_reject(at, f"pointer cannot be cast to type {self.show(unqual(target))}")
+            return
+        if self.is_record(target) and self.nodes[target[1]].get("category") == "struct":
+            if self.is_record(source) and source[1] == target[1]:
+                self.type_reject(self.start_of(e), f"C99 forbids casting nonscalar type {self.show(unqual(target))} "
+                                                   f"to the same type", "pedantic")
+            else:
+                self.type_reject(self.start_of(e), f"used type {self.show(unqual(target))} where arithmetic or "
+                                                   f"pointer type is required")
+
+    def check_condition_types(self, s, expression, switch=False):
+        """The controlling expression of if / while / do / for (scalar) and switch (integer), at the keyword."""
+        self.about(s)
+        if not self.check_on or expression is None:
+            return
+        t = self.value_ft(expression)
+        if not self.known_kind(t) or self.void_t(t):
+            return
+        if switch and not self.is_integer(t):
+            self.type_reject(self.start_of(s), f"statement requires expression of integer type ({self.show(t)} "
+                                               f"invalid)")
+        elif not switch and not self.is_scalar(t):
+            self.type_reject(self.start_of(s), f"statement requires expression of scalar type ({self.show(t)} "
+                                               f"invalid)")
+
+    def check_conditional_types(self, e):
+        self.about(e)
+        if not self.check_on:
+            return
+        at = self.op_after(e["test"], "?")
+        test = self.value_ft(e["test"])
+        if self.known_kind(test) and not self.void_t(test) and not self.is_scalar(test):
+            self.type_reject(at, f"used type {self.show(test)} where arithmetic or pointer type is required")
+            return
+        if e.get("consequent") is None:
+            return
+        a, b = self.value_ft(e["consequent"]), self.value_ft(e["alternate"])
+        if not (self.known_kind(a) and self.known_kind(b)) or self.void_t(a) or self.void_t(b):
+            return
+        both = f"({self.show(a)} and {self.show(b)})"
+        if self.is_arithmetic(a) and self.is_arithmetic(b):
+            return
+        if self.is_record(a) and self.is_record(b) and a[1] == b[1]:
+            return
+        if self.is_pointer(a) and self.is_pointer(b):
+            if a[1] is None or b[1] is None or self.void_t(a[1]) or self.void_t(b[1]):
+                return
+            if self.compatible(unqual(a[1]), unqual(b[1]), quals=False) is False:
+                self.type_reject(at, f"pointer type mismatch {both}", "ext")
+            return
+        if (self.is_pointer(a) and self.is_integer(b)) or (self.is_integer(a) and self.is_pointer(b)):
+            null = self.null_constant(e["alternate"] if self.is_integer(b) else e["consequent"])
+            if null is False:
+                self.type_reject(at, f"pointer/integer type mismatch in conditional expression {both}", "ext")
+            return
+        self.type_reject(at, f"incompatible operand types {both}")
+
+    def check_return_types(self, s, returned):
+        expression = s.get("expression")
+        if expression is None or returned is None or self.void_t(returned):
+            return
+        self.about(expression)
+        self.check_conversion(returned, expression, self.written_start(expression), "return")
+
+    # -- initializers ------------------------------------------------------------------------------------------
+    def check_scalar_init(self, var, init, offset):
+        """`T x = expr;`: the conversion, at the declared name."""
+        if not self.check_on:
+            return
+        self.about(init)
+        target = self.var_ft.get(var)
+        if target is None or target[0] in ("a", "f"):
+            return
+        self.check_conversion(target, init, offset, "init")
+
+    def init_list_targets(self, src, elements, fields):
+        """The full type each element of a brace-enclosed initializer initializes, where brace elision does
+        not make it unsure (a sub-list keeps its type for its own elements): [(element, type)].  Positional
+        elements only; the walk stops at a designator or at the first elided brace."""
+        t = self.init_ft.get(id(src))
+        if t is None:
+            return []
+        out = []
+        if t[0] == "a":
+            element = t[1]
+            if self.is_integer(element) and len(elements) == 1 and elements[0].get("type") == "StringLiteral":
+                return out                  # (`char s[] = {"abc"}`: C17 6.7.9p14, the braces are optional)
+            for item in elements:
+                if item.get("type") == "DesignatedInitializer":
+                    break
+                if not self.place_init_item(item, element, out):
+                    break
+            return out
+        if t[0] == "s":
+            if self.nodes[t[1]].get("category") != "struct" or not self.fields_known(t[1]):
+                return out
+            for index, item in enumerate(elements):
+                if item.get("type") == "DesignatedInitializer" or index >= len(fields):
+                    break
+                name, field = fields[index]
+                if name is None:
+                    break
+                if not self.place_init_item(item, with_quals(self.var_ft.get(field), t[2]), out):
+                    break
+            return out
+        if self.is_scalar(t) and elements and elements[0].get("type") != "DesignatedInitializer":
+            self.place_init_item(elements[0], t, out)
+        return out
+
+    def place_init_item(self, item, target, out):
+        """False when the item does not initialize ``target`` as a whole (brace elision): the walk stops."""
+        if target is None:
+            return False
+        if item.get("type") == "InitializerList":
+            self.init_ft[id(item)] = target
+            return True
+        if target[0] == "a":
+            return item.get("type") == "StringLiteral"
+        if target[0] == "s":
+            value = self.value_ft(item)
+            return self.is_record(value) and value[1] == target[1]
+        out.append((item, target))
+        return True
+
+    def check_init_list(self, src, elements, fields):
+        if not self.check_on:
+            return
+        t = self.init_ft.get(id(src))
+        if t is not None:
+            for item in elements:
+                if item.get("type") != "DesignatedInitializer":
+                    continue
+                self.pending_init.append(("designators", item, t))
+                target = self.check_designators(item, t, report=False)
+                value = item["value"]
+                if target is None:
+                    continue
+                if value.get("type") == "InitializerList":
+                    self.init_ft[id(value)] = target
+                elif self.is_scalar(target):
+                    self.pending_init.append((value, target))
+        for item, target in self.init_list_targets(src, elements, fields):
+            self.pending_init.append((item, target))
+
+    def flush_init_checks(self):
+        pending, self.pending_init = self.pending_init, []
+        for entry in pending:
+            if entry[0] == "designators":
+                self.about(entry[1])
+                self.check_designators(entry[1], entry[2])
+                continue
+            item, target = entry
+            self.about(item)
+            self.check_conversion(target, item, self.written_start(item), "init")
+
+    # -- redeclarations ----------------------------------------------------------------------------------------
+    def check_kind_redefinition(self, name, offset, function):
+        """A function named like an object of the same scope, or the other way round (Clang's
+        "redefinition of 'x' as different kind of symbol", at the new name)."""
+        self.about(None)
+        if not self.check_on or offset is None:
+            return
+        previous = self.scopes[-1].get(name)
+        if previous is None:
+            return
+        data = self.nodes[previous]
+        other = data.get("kind") == "Var" and data.get("role") in ("global", "local") if function else             data.get("kind") == "Func"
+        if other:
+            self.type_reject(offset, f"redefinition of '{name}' as different kind of symbol")
+
+    def knr_promotions(self, old, new, definition):
+        """A prototype then an old-style definition whose parameter is compatible as declared but not once
+        promoted (Clang's ext_knr_promoted_parameter, an ExtWarn: at the parameter's name)."""
+        if old[2] is None or new[2] is not None or new[4] is None or len(old[2]) != len(new[4])                 or definition is None:
+            return
+        offsets = {}
+        for declaration in definition.get("parameterDeclarations") or ():
+            for item in declaration["declarators"]:
+                pname, _ = self.chain(item["declarator"])
+                offsets[pname] = self.name_offset(item["declarator"])
+        names = [p.get("name") for p in self.chain(definition["declarator"])[1][0]["parameters"]]
+        for p, k, pname in zip(old[2], new[4], names):
+            if self.compatible(unqual(p), unqual(k)) and self.compatible(unqual(p), self.promote(k)) is False:
+                self.type_reject(offsets.get(pname), f"promoted type {self.show(self.promote(k))} of K&R function "
+                                                     f"parameter is not compatible with the parameter type "
+                                                     f"{self.show(unqual(p))} declared in a previous prototype", "ext")
+                return
+
+    def check_function_redeclaration(self, name, new, previous, offset, static, definition, defined_before,
+                                     inline, ast=None):
+        """A function declared again (C17 6.2.2, 6.2.7, 6.9p3, Clang's MergeFunctionDecl): `static` after a
+        declaration with external linkage, a type not compatible, a second body.  ``new``: this declaration's
+        full type; ``previous``: the Func node or None."""
+        self.about(None)
+        if not self.check_on or offset is None:
+            return
+        if previous is None:
+            return
+        if static and not self.linkage_static.get(previous, False):
+            self.type_reject(offset, f"static declaration of '{name}' follows non-static declaration")
+            return
+        old = self.var_ft.get(previous)
+        if old is not None and new is not None and old[0] == "f" and new[0] == "f":
+            same = self.redeclared_function_compatible(old, new)
+            if same is False:
+                self.type_reject(offset, f"conflicting types for '{name}'")
+                return
+            self.knr_promotions(old, new, ast if definition else None)
+        if definition and defined_before and not inline and not self.nodes[previous].get("inline") \
+                and not self.nodes[previous].get("builtin"):
+            self.type_reject(offset, f"redefinition of '{name}'")
+
+    def redeclared_function_compatible(self, old, new):
+        """Like ``compatible``, with Clang's merge of a prototype and a later old-style definition (C17 6.9.1p7:
+        each parameter as declared, or its promoted type, compatible with the prototype's)."""
+        if old[2] is not None and new[2] is None and new[4] is not None:
+            if self.compatible(old[1], new[1]) is False or len(old[2]) != len(new[4]):
+                return False
+            results = [self.compatible(old[1], new[1])]
+            for p, k in zip(old[2], new[4]):
+                direct = self.compatible(unqual(p), unqual(k))
+                results.append(True if direct else self.compatible(unqual(p), self.promote(k)))
+            return _combine(results)
+        return self.compatible(old, new)
+
+    def check_variable_redeclaration(self, name, new, previous, offset, storage, definition):
+        """A file-scope object (or a block-scope `extern`) declared again: `static` / non-static, the type."""
+        self.about(None)
+        if not self.check_on or offset is None or previous is None:
+            return False
+        if self.nodes[previous].get("kind") != "Var":
+            return False
+        file_scope = self.fn is None
+        if file_scope and storage == "static" and not self.linkage_static.get(previous, False):
+            self.type_reject(offset, f"static declaration of '{name}' follows non-static declaration")
+            return True
+        if file_scope and storage not in ("static", "extern") and self.linkage_static.get(previous, False):
+            self.type_reject(offset, f"non-static declaration of '{name}' follows static declaration")
+            return True
+        old = self.var_ft.get(previous)
+        if old is not None and new is not None and self.compatible(old, new) is False:
+            word = "redefinition" if definition else "redeclaration"
+            self.type_reject(offset, f"{word} of '{name}' with a different type: {self.show(new)} vs "
+                                     f"{self.show(old)}")
+            return True
+        return False
+
+    def check_local_redeclaration(self, name, offset, extern, static):
+        """Two declarations of one name in one block scope (C17 6.7p3): at most one may have no linkage."""
+        self.about(None)
+        if not self.check_on or offset is None or self.fn is None:
+            return False
+        previous = self.scopes[-1].get(name)
+        in_parameters = False
+        if previous is None and self.param_scope is not None and len(self.scopes) - 1 == self.param_scope + 1:
+            previous = self.scopes[self.param_scope].get(name)
+            in_parameters = previous is not None
+        if previous is None or self.nodes[previous].get("kind") != "Var" \
+                or self.nodes[previous].get("role") == "enumerator":
+            return False
+        old_extern = (id(self.scopes[-1]), name) in self.extern_locals and not in_parameters
+        old_static = not in_parameters and self.nodes[previous].get("storage") == "static" \
+            and self.nodes[previous].get("role") == "local"
+        if extern and old_extern:
+            return False
+        if extern:
+            if old_static:
+                self.type_reject(offset, f"non-static declaration of '{name}' follows static declaration")
+            else:
+                self.type_reject(offset, f"extern declaration of '{name}' follows non-extern declaration")
+            return True
+        if old_extern:
+            self.type_reject(offset, f"non-extern declaration of '{name}' follows extern declaration")
+            return True
+        self.type_reject(offset, f"redefinition of '{name}'")
+        return True

@@ -116,7 +116,7 @@ def test_unresolved_types_and_unsolved_values(tmp_path):
         struct W { unsigned w : sizeof(int); unsigned k : 3; };
         __typeof__(_Generic(1, int: 2)) t;
         int n = 0x10;
-        """)
+        """, tolerant=True)     # (`m->field` of an incomplete struct: Clang rejects it since spec §12.17.1)
     def unresolved_of(type_name):
         node = one(g, M.TYPE, name=type_name)
         assert g.nodes[node]["is_complete"] is False

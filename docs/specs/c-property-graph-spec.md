@@ -1652,6 +1652,94 @@ GNU cpp も `-pedantic-errors` なし(`STATE_VERSION` 5)。マクロ展開から
   入口の位置も新しい解析の位置と比べ、.i の上の clang の位置がマクロ展開のため比べられないときは clang に .c そのもの
   (ターゲットの sysroot と GNU cpp の定義済みマクロ、`c_clang_oracle.source_flags`)を通して比べる(`STATE_VERSION` 6)。
 
+### 12.17.1 型の互換性と宣言の制約(2026-12-11、監査 audit5 の 45 件を含む)
+
+clang 18 の Sema が型の情報で拒否するものを、Orion の型の情報で決まる範囲で同じ位置で拒否する。clang の診断の重さ
+(DiagnosticSemaKinds.td、clang 18.1.8 で各モードを実測して確認)をそのまま使う:
+
+- `err_*`: どのモードでもエラー。
+- DefaultError の警告(`-Wint-conversion`、`-Wincompatible-function-pointer-types`): GNU モードと厳密モードでエラー。寛容な段
+  (`lenient`、`LENIENT_FLAGS` の `-Wno-error=int-conversion -Wno-error=incompatible-pointer-types`、GNU モードのみ)では警告。
+  システムヘッダの中では報告しない(clang は警告扱いの診断をシステムヘッダで出さない)。
+- ExtWarn(`-Wincompatible-pointer-types`、`-Wincompatible-pointer-types-discards-qualifiers`、`-Wpointer-sign`、
+  `-Wcompare-distinct-pointer-types`、`-Wpointer-integer-compare`、`-Wpointer-type-mismatch`、`-Wconditional-type-mismatch`、
+  `-Wvoid-ptr-dereference`、`-Wknr-promoted-parameter`): **GNU モード(clang 18 の既定)では警告なので受理**、厳密モード
+  (`-pedantic-errors`)ではエラー。`__extension__` の中でも消えない(実測)。
+- Extension(`-Wpedantic` の関数ポインタと `void *` の変換・比較、0 との大小比較、`void *` の添字、同じ構造体へのキャスト、
+  末尾でない可変長構造体のメンバ): 厳密モードだけエラー、`__extension__` で消える。
+
+**型**(`graph/c_types.py`): ビルダーの `ctype` は修飾子・引数の型・配列の長さを持たないので、検査用に完全な型を別に持つ
+(`("b", 名前, 修飾子)` / `("s", Type ノード, 修飾子)` / `("e", …)` / `("p", 指す型, 修飾子)` / `("a", 要素, 長さ)` /
+`("f", 戻り値, 引数 or None, 可変長, K&R 定義の引数)`)。分からない型(未知の `typeof`、`_Atomic`、型を変える GNU 属性
+`vector_size` `mode` `transparent_union` などが書かれた宣言、`_Float128` など)は None で、None の関わる検査は何も報告しない。
+列挙型は clang と同じく負の値が無ければ `unsigned int`、あれば `int` と互換。式の型は宣言の型から C17 6.3 の変換
+(配列・関数の型の変換、整数拡張、通常の算術型変換)で求める。合成型(C17 6.2.7p3)は再宣言で引き継ぐ(配列の長さ、
+プロトタイプ)。
+
+**位置**(clang 18 で実測): 代入・複合代入・二項演算子・比較は演算子、初期化は宣言の名前(波括弧の中は要素)、
+引数は引数(呼び出しの括弧は含めない)、`return` は式、引数が足りないときは `)`、多すぎるときは最初の余分な引数、
+関数でないものの呼び出しは `(`、`.` / `->` の誤りは演算子(`int` への `->` と知らないメンバは名前)、添字は `[`
+(関数へのポインタの添字は基の式)、`if` / `while` / `do` / `for` / `switch` の条件の型は文のキーワード、`?:` は `?`、
+キャストはオペランド(構造体へのキャストは `(`)、再宣言は名前、配列・関数の宣言子の形は `[` / `(`、`_Atomic(…)` と
+`_Alignas` はキーワード、定数でない初期化子は clang の `getExprLoc`(演算子・メンバ名・それ以外は先頭)。
+
+**検討した診断と扱い**(実装の場所。clang の名前):
+
+| 診断 | 扱い |
+|---|---|
+| `ext_typecheck_convert_int_pointer` / `_pointer_int`(DefaultError) | 実装(`c_types.check_conversion`)。帰無ポインタ定数(整数定数式 0、`(void *)` に限る)は除く |
+| `err_typecheck_convert_incompatible`(構造体・浮動小数点とポインタなど) | 実装(`check_conversion`)。GNU の透過共用体の引数は検査しない |
+| `ext_typecheck_convert_incompatible_pointer` / `_pointer_sign` / `ext_typecheck_convert_discards_qualifiers` / `ext_nested_pointer_qualifier_mismatch`(ExtWarn) | 実装(`check_pointer_conversion`、clang の checkPointerTypesForAssignment の順) |
+| `ext_typecheck_convert_incompatible_function_pointer`(DefaultError) | 実装 |
+| `ext_typecheck_convert_pointer_void_func`(Extension) | 実装 |
+| `warn_typecheck_convert_incompatible_function_pointer_strict` | 既定で無効: 対象外 |
+| `err_typecheck_convert_*` の Error 版、ブロック・アドレス空間・所有権・ベクトル | C++ / ObjC / OpenCL / 拡張型: C17 では到達しない |
+| `err_conflicting_types`、`err_redefinition_different_type` / `err_redeclaration_different_type` | 実装(`check_function_redeclaration` / `check_variable_redeclaration`、C17 6.2.7・6.7.6.3p15。K&R 定義とプロトタイプの合成は clang の MergeFunctionDecl の規則) |
+| `ext_knr_promoted_parameter`(ExtWarn) | 実装(`knr_promotions`) |
+| `err_static_non_static` / `err_non_static_static` / `err_redefinition` / `err_extern_non_extern` / `err_non_extern_extern` / `err_redefinition_different_kind` / `err_param_redefinition` | 実装(`check_local_redeclaration`、`check_kind_redefinition`、`c_decls.check_parameter_names`、二度目の初期化子・本体) |
+| `err_typecheck_invalid_operands`、`err_typecheck_sub_ptr_compatible` | 実装(`operand_types`) |
+| `ext_typecheck_comparison_of_distinct_pointers` / `_of_pointer_integer` / `ext_typecheck_ordered_comparison_of_function_pointers`(ExtWarn)、`ext_typecheck_ordered_comparison_of_pointer_and_zero` / `ext_typecheck_comparison_of_fptr_to_void`(Extension) | 実装(`comparison_types`) |
+| `err_typecheck_unary_expr`、`err_typecheck_indirection_requires_pointer`、`ext_typecheck_indirection_through_void_pointer`、`err_typecheck_invalid_lvalue_addrof`、`err_typecheck_address_of`(レジスタ変数・ビットフィールド)、`err_typecheck_illegal_increment_decrement` | 実装(`check_unary_types`) |
+| `err_typecheck_assign_const`、`err_typecheck_array_not_modifiable_lvalue`、`err_typecheck_non_object_not_modifiable_lvalue`、`err_typecheck_expression_not_modifiable_lvalue`、`err_typecheck_incomplete_type_not_modifiable_lvalue`、読み取り専用の左辺値 | 実装(`check_modifiable`) |
+| `err_typecheck_subscript_value` / `_not_integer`、`err_subscript_function_type`、`ext_gnu_subscript_void_type` | 実装(`check_subscript_types`) |
+| `err_typecheck_member_reference_struct_union` / `_arrow` / `_suggestion`、`err_typecheck_incomplete_tag`、`err_no_member` | 実装(`check_member_types`) |
+| `err_typecheck_call_not_function`、`err_typecheck_call_too_few_args*` / `_too_many_args*` | 実装(`check_call_types`、プロトタイプのある関数だけ) |
+| `err_typecheck_statement_requires_scalar` / `_integer`、`err_typecheck_cond_expect_scalar`、`err_typecheck_cond_incompatible_operands`、`ext_typecheck_cond_incompatible_pointers` / `_pointer_integer_mismatch`(ExtWarn) | 実装(`check_condition_types`、`check_conditional_types`) |
+| キャストの `err_typecheck_expect_scalar_operand`、ポインタと浮動小数点、構造体への「used type」、`ext_typecheck_cast_nonscalar` | 実装(`check_cast_types`)。共用体へのキャスト(GNU)は検査しない |
+| `err_illegal_decl_array_of_functions`、配列の不完全な要素型、`err_func_returning_array_function` | 実装(`c_decls.check_declarator_shape`) |
+| `err_typecheck_decl_incomplete_type`、`err_tentative_def_incomplete_type`(翻訳単位の終わり)、`err_typecheck_incomplete_array_needs_initializer`、`err_sizeof_alignof_incomplete_or_sizeless_type` | 実装(`check_object_type`、`finish_checks`、`check_sizeof_complete`) |
+| `err_field_incomplete_or_sizeless`、`err_field_declared_as_function`、`err_flexible_array_not_at_end` / `_empty_aggregate` / `_union`、`ext_variable_sized_type_in_struct`(Extension)、`err_duplicate_member`、`err_anonymous_record_member_redecl`、`err_redefinition_of_enumerator`、`err_not_integral_type_bitfield`、`err_bitfield_width_exceeds_type_width` | 実装(`check_member`、`check_flexible_members`、`check_anonymous_member`、`check_enumerator_name`) |
+| `err_illegal_initializer`、`err_block_extern_cant_init`、`err_init_element_not_constant`、`err_variable_object_no_init` | 実装(`check_initializer_allowed`、`check_constant_initializer`: clang の Expr::isConstantInitializer の「犯人」、`check_vla_initializer`) |
+| `err_field_designator_unknown`、`err_array_designator_too_large` / `_negative` | 実装(`check_designators`) |
+| `err_assoc_compatible_types`、`err_generic_sel_no_match` | 実装(`check_generic`) |
+| `err_atomic_specifier_bad_type`、`err_alignment_not_power_of_two`、`err_alignas_underaligned`、`_Thread_local` の関数 | 実装(`check_atomic_specifier`、`check_alignas`、`check_thread_local_function`) |
+| `err_redefinition`(タグ)、`err_use_with_wrong_tag` | 実装(`check_tag`) |
+| `switch` から可変長の型の宣言の後の `case` へ、可変長の型の `typedef` を越える `goto` | 実装(c_builder の jumps に `case` と VM の typedef を加えた) |
+| GNU モードの `case k:`(`const int k`)の重複 | 実装(`folded_case_value`: 畳み込んだ値で重複を見る。ノードの `value` は変えない) |
+| `warn_atomic_member_access`(DefaultError) | 未実装: `_Atomic` の型は None(Orion は `_Atomic` を型として持たない) |
+| `ext_initializer_union_overrides`(DefaultError) | 未実装: 共用体の初期化子の上書き(指示子の意味の木は §12.8 の initializer で扱うが、この診断は未対応) |
+| `warn_builtin_unknown`(DefaultError) | 従わない(既知の寛容: 未知の `__builtin_x` を受理する、pipeline.py) |
+| `warn_argument_invalid_range`、`ext_param_not_declared` | 未実装(組込み関数の引数の範囲、K&R の宣言されない引数の位置) |
+| 不完全な構造体を値として使う式文(`*p;`、`incomplete type … where a complete type is required`) | 未実装(式文で捨てられる左辺値の変換を追っていない) |
+| `-Wstrict-prototypes` | 従わない(§12.1.3)。`int f();` を含むケースの厳密モードは `check_c_pedantic.py` の KNOWN |
+
+**「expected ';'」の位置**(`languages/c/pipeline.py` の `expected_after_previous` / `after_previous_error`、
+`source_map._recorded_error_message`): clang の ExpectAndConsume は区切り記号を期待するとき **前のトークンの末尾**
+(getLocForEndOfToken)で報告する。構文エラーのトークンで LR 表が `;` を受け取れるなら(式文・宣言・`return`・`break`・
+`goto`・`do … while`・メンバ宣言・`_Static_assert` の後)「expected ';'」を前のトークンの末尾に、`case` / `default` の `:`、
+列挙子の間の `,` も同じ。除くもの: `for` の見出しの `;`(clang はトークンの位置)、`:` と `,`(clang の IsCommonTypo)、
+宣言指定子だけの後(「expected identifier or '('」はトークンの位置)、`)` `]` `}`(clang の BalancedDelimiterTracker は
+トークンの位置)。前のトークンがマクロの展開から来たときは、それが(最も外の)展開の最後のトークンなら呼び出しの末尾、
+そうでなければ clang の位置は無効になり今のトークンで報告する。関数の宣言子でない宣言子(またはプロトタイプ)の後に
+宣言指定子や `{` が来たとき(`int x int y;`)も「expected ';' after top level declarator」を前のトークンの末尾に置く。
+`break` / `continue` がループの外にあるときは、その後の構文エラーより先に報告する(clang は `;` を探す前に Sema が動く)。
+
+**検証**: `check_c_pedantic.py` のケースに `tc_*`(変換・演算子・再宣言・初期化)、`dc_*`(宣言の制約、定数の初期化子)、
+`sc_semi_*`(「expected ';'」)、`a5_*`(監査 audit5 の 45 件の入力)を加え、clang と機械的に比べる。`tests/graph/test_c_type_checks.py`
+は各ケースの Orion の判定を書き、clang があれば clang の判定とも比べる。壊し方(`check_c_mutations.py`):
+`int-conversion-accepted`、`pointer-qualifiers-ignored`、`redeclarations-unchecked`、`declaration-constraints-off`、
+`semicolon-at-next-token`(pedantic が検出)。
+
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
 エディタで開いているファイルは書きかけが普通なので、構文エラーが 1 つあるだけでファイル全体が失敗する(従来の `[FAIL] x.c:2:28: unexpected ';'`)のでは使えない。

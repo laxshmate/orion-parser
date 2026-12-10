@@ -17,12 +17,12 @@ from orionparser.languages.c.preprocess import PreprocessorNotFound, select_prep
 from orionparser.languages.c.source_map import analyze_c_unit
 
 
-def graph_of(tmp_path, text, name="main.c", lenient=False):
+def graph_of(tmp_path, text, name="main.c", lenient=False, tolerant=False):
     """Parse ``text`` as the .i of ``name``; the original is written too, so columns can be found."""
     path = tmp_path / (Path(name).stem + ".i")
     path.write_text(f'# 1 "{name}"\n' + textwrap.dedent(text), encoding="utf-8", newline="\n")
     (tmp_path / name).write_text(textwrap.dedent(text), encoding="utf-8", newline="\n")
-    return build_c_graph(analyze_c_unit(path, root=tmp_path, lenient=lenient), root=tmp_path)
+    return build_c_graph(analyze_c_unit(path, root=tmp_path, lenient=lenient, tolerant=tolerant), root=tmp_path)
 
 
 def find(g, kind, **attrs):
