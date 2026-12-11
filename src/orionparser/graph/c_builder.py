@@ -740,8 +740,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
 
     def type_name_of(self, node, type_name, start=50, record=True, evaluated=False):
         """A type name used by an operator: ``operand_type``, type edges and its array bounds as nodes."""
+        ct = self.type_name(type_name)         # (declares a tag it names first: `sizeof(struct X[1])`)
         self.check_type_name(type_name)
-        ct = self.type_name(type_name)
         if record:
             self.nodes[node].setdefault("operand_type", self.type_text(type_name))
         self.type_edge(node, ct)
@@ -894,6 +894,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                         self.check_member(node, None, self.declaration_ft(info, []), None, [], field["width"],
                                           self.constant(field["width"]), self.start_of(member), seen)
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
+                        # (its `aligned` / `packed` / `mode` place it as a named one's do — audit8 R22)
+                        position = next(i for i, f in enumerate(member["members"]) if f is field)
+                        following = member["members"][position + 1:]
+                        self.member_layout_attrs(self.layout_items[node][-1], member, field,
+                                                 following[0] if following else None)
                     continue
                 name, chain = self.chain(field["declarator"])
                 self.fix_variably_modified(chain, "field", self.name_offset(field["declarator"]), info=info)
@@ -909,7 +914,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 field_ft = self.declaration_ft(info, chain, marks=marks)
                 field_at = self.name_offset(field["declarator"])
                 self.check_parameter_shapes(chain)
-                self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
+                self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
                 self.check_member(node, name, field_ft, field_at, chain, width,
                                   self.constant(width) if width is not None else None, self.start_of(member), seen)
                 self.check_alignas(info, ct, self.array_dims(chain), field_ft)
@@ -1314,7 +1319,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         base = info["base"]
         self.typedef_ct[node] = (base[0], self.derivs(chain) + base[1])
         self.check_parameter_shapes(chain)
-        self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
+        self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
         marks, declared_at = self.item_noreturn(item)
         self.check_noreturn_appertains(declared_at)
         self.typedef_ft[node] = self.declaration_ft(info, chain, marks=marks)
@@ -1384,7 +1389,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             marks = marks + ["decl"]        # (`nr_fn f;`: the typedef's noreturn function type)
         if not via_typedef:
             self.check_parameter_shapes(chain, decl if item is None else None, names=True)
-            self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
+            self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
             if self.check_on and any(self.vla_bound(b) for b in self.vm_bounds(chain[1:] + self.typedef_chain(info))):
                 # (CheckFunctionDeclaration: a variably modified return type, at the name)
                 self.about(None)
@@ -1634,6 +1639,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
     def declare_var(self, name, info, chain, item):
         self.declaring_offset = self.name_offset(item["declarator"])
         self.declarator_of_var = item["declarator"]
+        # (the declarator's type is built first — GetTypeForDeclarator: its arrays' element checks and bounds
+        # chunk by chunk, from the specifiers outwards — before ActOnVariableDeclarator's own checks)
+        self.check_parameter_shapes(chain)
+        self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
         self.check_ordinary_redefinition(name, self.declaring_offset)
         storage_words = info["storage"]
         self.fix_variably_modified(chain, "file" if self.fn is None else "extern" if "extern" in storage_words
@@ -1647,8 +1656,6 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         attrs = dict(name=name, type=self.render(info["words"], chain), storage=storage, qualifiers=info["quals"],
                      pointer_depth=derivs.count(PTR), array_dims=self.dims(chain), bit_width=None)
         local = self.fn is not None and "extern" not in info["storage"]
-        self.check_parameter_shapes(chain)
-        self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
         self.check_kind_redefinition(name, self.declaring_offset, False)
         marks, declared_at = self.item_noreturn(item)
         self.check_noreturn_appertains(declared_at)

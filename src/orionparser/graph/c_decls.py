@@ -250,12 +250,15 @@ class DeclChecks:
         return m.start() if m else None
 
     # -- declarator shapes (Clang's BuildArrayType / BuildFunctionType) ----------------------------------------
-    def check_declarator_shape(self, base, chain, name=None):
-        """An array of functions or of an incomplete type, a function returning an array or a function."""
+    def check_declarator_shape(self, base, chain, name=None, specifiers=None):
+        """An array of functions or of an incomplete type, a function returning an array or a function; an
+        array whose element's size is not a multiple of its alignment (``specifiers``: those of ``base``, whose
+        typedef may raise the alignment — audit8 R7)."""
         self.about(None)
         if not self.check_on or base is None:
             return
         t = base
+        of_base = True              # (t is ``base`` or an array of it: its base element type is ``base``)
         for index in range(len(chain) - 1, -1, -1):
             d = chain[index]
             kind = d["type"]
@@ -273,15 +276,125 @@ class DeclChecks:
                     self.type_reject(self.declarator_mark(d, "["), f"{self.show(t)} may not be used as an array "
                                                                    f"element due to flexible array member", "pedantic")
                     return
+                if of_base and self.check_element_alignment(base, specifiers, self.declarator_mark(d, "[")):
+                    return
             elif kind == "FunctionDeclarator":
                 if t[0] in ("a", "f"):
                     what = "array" if t[0] == "a" else "function"
                     self.type_reject(self.declarator_mark(d, "("), f"function cannot return {what} type "
                                                                    f"{self.show(t)}")
                     return
+            of_base = of_base and kind == "ArrayDeclarator"
             t = self.derive_ft(t, [d])
             if t is None:
                 return
+
+    # -- array elements: their size a multiple of their alignment (audit8 R7) --------------------------------
+    def check_element_alignment(self, base, specifiers, at):
+        """Clang's checkArrayElementAlignment (BuildArrayType, after the element's completeness): the size of the
+        base element type of an array must be a multiple of its alignment — ``typedef char C8
+        __attribute__((aligned(8))); C8 a[3];`` is "size of array element of type 'C8' (aka 'char') (1 bytes)
+        isn't a multiple of its alignment (8 bytes)" at the ``[``.  True when it was reported."""
+        found = self.specifier_layout(specifiers) if specifiers is not None else None
+        spelled = found[2] if found is not None else None
+        if found is None:
+            found = self.ft_layout(base)
+        if found is None:
+            return False
+        size, align = found[0], found[1]
+        if not isinstance(size, int) or not isinstance(align, int) or not align or size % align == 0:
+            return False
+        shown = self.show(base)
+        if spelled and f"'{spelled}'" != shown:
+            shown = f"'{spelled}' (aka {shown})"
+        self.type_reject(at, f"size of array element of type {shown} ({size} bytes) isn't a multiple of its "
+                             f"alignment ({align} bytes)")
+        return True
+
+    def specifier_layout(self, specifiers, depth=0):
+        """(size, alignment, spelling) of the type named by declaration specifiers when a typedef (or a typeof of
+        one, or of an object declared with one) decides it — the alignment ``aligned`` gives a typedef is not in
+        the full type — or None."""
+        if not specifiers or depth > 8:
+            return None
+        quals = [s for s in specifiers if isinstance(s, str) and s == "_Atomic"]
+        for spec in specifiers:
+            if not isinstance(spec, dict):
+                continue
+            kind = spec.get("type")
+            if kind == "TypedefName":
+                node = self.lookup(spec["name"])
+                if node is None or node not in self.typedef_ct:
+                    return None
+                found = self.evaluator.size_align((node, ()))
+                if found is None:
+                    return None
+                if quals:
+                    found = self.atomic_layout(found)
+                return found[0], found[1], spec["name"]
+            if kind == "GNUTypeof":
+                operand = spec.get("operand")
+                if not isinstance(operand, dict) or quals:
+                    return None
+                if operand.get("type") == "TypeName":
+                    if self.chain(operand.get("declarator"))[1]:
+                        return None
+                    inner = self.specifier_layout(operand.get("specifiers"), depth + 1)
+                    return None if inner is None else (inner[0], inner[1], f"typeof({inner[2]})")
+                typed = self.evaluator.type_of(operand)
+                if typed is None or typed[0] is None or typed[0][1] or not isinstance(typed[0][0], int) \
+                        or typed[0][0] not in self.typedef_ct:
+                    return None
+                found = self.evaluator.size_align(*typed)
+                return None if found is None else (found[0], found[1], None)
+            if kind == "AtomicType":
+                target = spec.get("target") or {}
+                if self.chain(target.get("declarator"))[1]:
+                    return None
+                inner = self.specifier_layout(target.get("specifiers"), depth + 1)
+                if inner is None:
+                    return None
+                found = self.atomic_layout(inner)
+                return found[0], found[1], None
+        return None
+
+    def ft_layout(self, t):
+        """(size, alignment) in bytes of a full type that is not an array or a function, or None."""
+        if t is None:
+            return None
+        ev = self.evaluator
+        if t[0] == "p":
+            found = ev.layout["pointer"]
+        elif t[0] == "b":
+            found = ev.scalar_layout(t[1])
+        elif t[0] in ("s", "e"):
+            found = ev.size_align((t[1], ()))
+        else:
+            return None
+        if found is not None and "_Atomic" in quals_of(t):
+            found = self.atomic_layout(found)
+        return found
+
+    def atomic_layout(self, found):
+        """Clang's ASTContext::getTypeInfo of an AtomicType: the size rounded up to a power of 2, and the
+        alignment that size when it differs and the target can do it inline (MaxAtomicInlineWidth)."""
+        size, align = found[0], found[1]
+        if not isinstance(size, int) or not isinstance(align, int):
+            return found
+        width = 1
+        while width < size:
+            width *= 2
+        width = width if size else 0
+        if width != align and width <= self.max_atomic_inline():
+            align = width
+        return (width, align) + tuple(found[2:])
+
+    @staticmethod
+    def max_atomic_inline():
+        """MaxAtomicInlineWidth in bytes: 8 on x86-64 (without cx16) and 32-bit ARM, 16 on AArch64."""
+        import os
+        target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
+        return 16 if target.startswith(("aarch64", "arm64")) else 8
 
     def check_parameter_shapes(self, chain, definition=None, depth=0, names=False):
         """The parameters of the function declarators in ``chain`` (in the order they are written: from the name
@@ -311,7 +424,7 @@ class DeclChecks:
                     name, pchain = self.chain(item["declarator"])
                     self.check_parameter_shapes(pchain, depth=depth + 1)
                     if pchain:
-                        self.check_declarator_shape(base, pchain, name)
+                        self.check_declarator_shape(base, pchain, name, declaration["specifiers"])
 
     def parameters_shapes(self, d, seen, depth):
         """check_parameter_shapes for the parameters of one function declarator; False after a redefinition."""
@@ -323,7 +436,7 @@ class DeclChecks:
                     base = self.spec_ft(p["specifiers"])
                     if base is None:
                         self.check_new_tag_element(p["specifiers"], pchain)
-                    self.check_declarator_shape(base, pchain, name)
+                    self.check_declarator_shape(base, pchain, name, p["specifiers"])
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
             elif p.get("type") == "Identifier":
                 name, at = p["name"], self.start_of(p)
@@ -377,7 +490,7 @@ class DeclChecks:
             return
         _, chain = self.chain(type_name.get("declarator"))
         self.check_parameter_shapes(chain)
-        self.check_declarator_shape(self.spec_ft(type_name["specifiers"]), chain)
+        self.check_declarator_shape(self.spec_ft(type_name["specifiers"]), chain, specifiers=type_name["specifiers"])
 
     # -- objects -----------------------------------------------------------------------------------------------
     def check_object_type(self, node, name, offset, t, storage, init, chain):

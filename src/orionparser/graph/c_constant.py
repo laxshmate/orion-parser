@@ -17,6 +17,7 @@ truth value Clang's CFG builder gives a condition (``CFGBuilder::tryEvaluateBool
 """
 from __future__ import annotations
 
+import os
 import re
 
 from . import model as M
@@ -158,6 +159,13 @@ def _common(a, b):
     if unsigned.bits >= signed.bits:
         return unsigned.bits, False
     return signed.bits, True       # the signed type can hold every value of the unsigned one
+
+
+def _zero_length_bitfield_alignment():
+    """Clang's TargetInfo::useZeroLengthBitfieldAlignment: true for 32-bit ARM (AAPCS) and AArch64
+    (``ORION_CLANG_TARGET``), false for x86-64."""
+    target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
+    return target.startswith(("arm", "thumb", "aarch64"))
 
 
 class Evaluator:
@@ -359,7 +367,9 @@ class Evaluator:
                         bit = -(-bit // explicit) * explicit
                     offsets[var] = (bit // 8, bit % 8)
                     bit += width
-                if b.nodes[var].get("name"):
+                if b.nodes[var].get("name") or _zero_length_bitfield_alignment():
+                    # (an unnamed bit-field does not change the record's alignment, but on the ARM targets it
+                    # does — TargetInfo::useZeroLengthBitfieldAlignment, AAPCS: audit8 R22)
                     align = max(align, field_align)
                 continue
             field_align = 8 if is_packed else falign * 8
