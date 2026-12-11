@@ -242,7 +242,6 @@ MUTATIONS = {
     "typeof-parameters-unbuilt": "a typeof(expression) in a prototype's parameter is not a node",
     "literal-error-uncompleted": "a declaration with a bad literal is not built before that literal's error",
     "first-error-by-place": "before a syntax error, the earliest place is reported instead of the first checked",
-    "lexical-pp-index": "Clang's lexical -pedantic-errors diagnostics are ordered by the line flush",
 }
 
 
@@ -1388,9 +1387,6 @@ def apply(name):
     elif name == "first-error-by-place":
         from orionparser.languages.c import source_map
         source_map._first_found = lambda found: min(found)[1] if found else None
-    elif name == "lexical-pp-index":
-        from orionparser.languages.c import source_map
-        source_map._pp_order_index = lambda diagnostic: getattr(diagnostic, "out_index", None)
     else:
         raise SystemExit(f"unknown mutation {name}")
 

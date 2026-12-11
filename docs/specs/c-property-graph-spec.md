@@ -2469,7 +2469,7 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
   `jump_fail` が収集へ)、翻訳単位の終わりの暫定定義(構文エラーより後なので数えない)、識別子の並び・内側の配列の
   `static` / 限定子(その宣言が終わっていれば構文エラーの前に報告、`CGrammar.declarations_end`)、厳密モードの拡張の後に
   構文エラーがある場合(拡張を含む宣言の終わりまでで切った写しでも集める)、clang の字句の pedantic(複数行の `//`
-  コメント)は行の読み出しでなく位置で順を決める、`#line 4294967295` の次の行は clang と同じく 0。写しの全部で一致。
+  コメント)が後の構文エラーより先(担当 I の §12.21.3 の報告の時点で正しく並ぶ)、`#line 4294967295` の次の行は clang と同じく 0。写しの全部で一致。
 - **R12 厳密モードの列挙子の範囲と後の字句の誤り**: 字句・リテラルの誤り(`0x`、大きすぎる文字定数)の前に、その宣言の
   先の部分が処理される。誤りのリテラルを `0` に置いた写しで集める(`_zero_literal_edit`)。
 - **R21 プロトタイプの引数の `__typeof__(式)`**: clang の ParmVarDecl の TypeLoc の式なので、引数の Var の子(`typeof`)
@@ -2477,7 +2477,7 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
   参照・全ノードが libclang と一致。
 - **見つけて直していないもの**: 32 ビット ARM の `__int128`(clang は「__int128 is not supported on this target」、
   `__int128_t` は宣言されていない。Orion は x86-64 と同じく受理する)。
-- `GRAPH_SCHEMA_VERSION` 15 → 16(ベクトルの組込み関数のノード、プロトタイプの引数の typeof の子、属性・アトミックの
+- `GRAPH_SCHEMA_VERSION` 16 → 17(担当 I の 16 の後。ベクトルの組込み関数のノード、プロトタイプの引数の typeof の子、属性・アトミックの
   配置による値)。
 
 監査 8 の比較(担当 H の 16 ファイル ce16 ce17 fr03 fr06 ly05 ly06 st01 st02 ty07 ty10 ty11 ty16 ty17 ty18 ty19 ty20、
@@ -2487,8 +2487,7 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
 (`check_c_mutations.py`): `element-alignment-unchecked`、`unnamed-bitfields-ignored-on-arm`、`atomic-brace-list-legal`、
 `atomic-as-qualifier`、`atomic-builtins-unchecked`、`atomic-layout-plain`、`vector-lists-scalar`、`convertvector-unchecked`、
 `attribute-sema-off`、`attribute-parse-off`、`cleanup-any-parameter`、`designators-unchecked`、`jumps-not-collected`、
-`deferred-declarators-late`、`typeof-parameters-unbuilt`、`literal-error-uncompleted`、`first-error-by-place`、
-`lexical-pp-index`。
+`deferred-declarators-late`、`typeof-parameters-unbuilt`、`literal-error-uncompleted`、`first-error-by-place`。
 
 #### 12.21.3 担当 I の項目(前処理・ソースの文字コード・プロジェクト・キャッシュ)
 

@@ -501,13 +501,6 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     return _first_found(found)
 
 
-def _pp_order_index(diagnostic):
-    """The output index at which the preprocessor reported ``diagnostic`` — None for a lexical diagnostic of Clang's
-    -pedantic-errors, which is flushed with the lines read, not at its token (its place is compared instead:
-    audit8 R20)."""
-    return None if getattr(diagnostic, "lexical", False) else getattr(diagnostic, "out_index", None)
-
-
 def _first_found(found):
     """The first error found: the builder checks in Clang's order — `int a[1][] = 0;` has the element type's error
     (GetTypeForDeclarator) before the initializer's, though the initializer's is at the name, earlier (audit8 R20)."""
@@ -819,9 +812,7 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
             failure.trigger_index = _trigger_index(result, error)
             failing = ("error",) if gnu_extensions else ("error", "pedwarn")
             first = next((d for d in result.diagnostics if d.severity in failing), None)
-            # (a lexical diagnostic of Clang's -pedantic-errors is flushed with the lines read, not at its token:
-            # its place is compared instead — audit8 R20)
-            failure.pp_index = _pp_order_index(first)
+            failure.pp_index = getattr(first, "out_index", None)
         raise failure from error
 
     if not gnu_extensions and not tolerant and preprocessed:
