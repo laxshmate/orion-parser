@@ -666,17 +666,20 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
         edited = source != unedited
     tokens = []
     errors, assumed = [], []
+    raw_ucn = _raw_ucn_offsets(result) if result is not None and not edited else frozenset()
     try:
         if tolerant:
             tree, positions, alive, errors, assumed = pipeline.parse_tolerant(source, tokens,
                                                                                gnu_extensions=gnu_extensions,
                                                                                lenient=lenient,
-                                                                               strict_prototypes=True)
+                                                                               strict_prototypes=True,
+                                                                               raw_ucn=raw_ucn)
         else:
             tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions,
                                                                    keep_undeclared=keep_undeclared,
                                                                    lenient=lenient, strict_prototypes=True,
-                                                                   collect_pedantic=[] if _collect_pedantic else None)
+                                                                   collect_pedantic=[] if _collect_pedantic else None,
+                                                                   raw_ucn=raw_ucn)
     except CParseError as error:
         # A .i is reported at the original file:line:col of its line markers, like a .c
         message = source_diagnostic(source, path, error) if preprocessed or _MARKER_ANYWHERE.search(source) \
@@ -730,6 +733,14 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
     if not with_defines:
         _macros_from_originals(unit)
     return unit
+
+
+def _raw_ucn_offsets(result):
+    """Offsets in the preprocessed text of the identifiers made by ## whose UCNs Clang keeps (RAW_UCN, the strict
+    analysis; audit7 R10)."""
+    from .cpp.tokens import RAW_UCN
+    offsets, tokens = getattr(result, "offsets", None) or [], getattr(result, "tokens", None) or []
+    return frozenset(offset for offset, token in zip(offsets, tokens) if token.flags & RAW_UCN)
 
 
 def _recorded_error_message(result, error, message):

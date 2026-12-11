@@ -195,10 +195,50 @@ def clang_on_text(text, flags, clang):
         os.unlink(name)
 
 
+_UCN_IDENTIFIER = re.compile(r"(?:[A-Za-z_$]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|[^\x00-\x7f])"
+                             r"(?:[A-Za-z_0-9$]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|[^\x00-\x7f])*")
+
+
+def pasted_ucn_identifiers(path, clang_output):
+    """Identifiers with a UCN in clang's ``-E`` output that are not written so in the file: made by `##`.  Clang
+    re-lexes a pasted identifier in raw mode and keeps its UCN, so it is not the identifier spelled with the
+    character (`caf ## \\u00e9` is not `café`); GCC makes them one identifier (audit7 H6/R10)."""
+    files = {}
+
+    def source_line(name, number):
+        if name not in files:
+            try:
+                files[name] = Path(name).read_text(encoding="utf-8", errors="surrogateescape").split("\n")
+            except OSError:
+                files[name] = None
+        lines = files[name]
+        return lines[number - 1] if lines is not None and 1 <= number <= len(lines) else ""
+    found = []
+    name, number = str(path), 1
+    for line in clang_output.splitlines():
+        marker = re.match(r'^#\s*(\d+)\s+"((?:[^"\\]|\\.)*)"', line)
+        if marker:
+            number, name = int(marker[1]), marker[2].replace("\\\\", "\\")
+            continue
+        if line.lstrip().startswith("#"):
+            number += 1
+            continue
+        # (an identifier written with the UCN is printed on its own line as written; one made by `##` is on the
+        # line of the macro's invocation, which does not spell it)
+        written = set(_UCN_IDENTIFIER.findall(source_line(name, number)))
+        for word in _UCN_IDENTIFIER.findall(line):
+            if "\\" in word and word not in written:
+                found.append(word)
+        number += 1
+    return found
+
+
 def same_preprocessing(path, flags, gcc_text):
-    """GCC's and clang's preprocessed token streams are the same (then clang may parse the file itself)."""
+    """GCC's and clang's preprocessed token streams are the same (then clang may parse the file itself): the same
+    tokens, and no identifier that clang made by `##` with a UCN (clang-only: a different identifier there)."""
     theirs = clang_text(path, flags)
-    return theirs is not None and pp_tokens(theirs) == pp_tokens(gcc_text)
+    return theirs is not None and pp_tokens(theirs) == pp_tokens(gcc_text) and \
+        not pasted_ucn_identifiers(path, theirs)
 
 
 def gnu_verdict(path, flags, clang):

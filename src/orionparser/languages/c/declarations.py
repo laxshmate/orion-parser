@@ -452,7 +452,7 @@ class DeclarationRules:
         p[0] = p[1]
 
     def p_aggregate(self, p):
-        """aggregate : aggregate_keyword TAG_NAME
+        """aggregate : aggregate_keyword TAG_NAME %prec ENUM_BASE
                      | aggregate_keyword '{' members '}'
                      | aggregate_keyword TAG_NAME '{' members '}'"""
         p.set_lexpos(0, p.lexpos(1))
@@ -496,10 +496,12 @@ class DeclarationRules:
             self.check_type_specifiers(p)
             self.check_restrict(p.slice[1], p[1], p.stack)
             if len(p) == 3 and not any(
-                isinstance(spec, dict) and spec["type"] in {"StructSpecifier", "UnionSpecifier"} and spec["tag"] is None
-                for spec in p[1]
+                isinstance(spec, dict) and spec["type"] in {"StructSpecifier", "UnionSpecifier", "EnumSpecifier"}
+                and spec["tag"] is None for spec in p[1]
             ):
-                raise self.error(p.lexpos(2), "expected a member declarator")
+                # (Clang's ParsedFreeStandingDeclSpec in a struct: `struct T;`, `enum E { A };`, `enum E : int;`,
+                # `int;` declare no member — ext_no_declarators, an ExtWarn, at the specifiers)
+                self.require_gnu(p.lexpos(1), "declaration does not declare anything")
             p[0] = {"type": "MemberDeclaration", "specifiers": p[1], "members": p[2] if len(p) == 4 else []}
 
     def p_field(self, p):
@@ -510,7 +512,7 @@ class DeclarationRules:
                 "width": p[len(p)-1] if len(p) > 2 else None}
 
     def p_enumeration(self, p):
-        """enumeration : ENUM TAG_NAME
+        """enumeration : ENUM TAG_NAME %prec ENUM_BASE
                        | ENUM '{' enumerators '}'
                        | ENUM '{' enumerators ',' '}'
                        | ENUM TAG_NAME '{' enumerators '}'
@@ -532,6 +534,40 @@ class DeclarationRules:
                 "enumerators": p[4 if tagged else 3] if len(p) > 3 else None}
         if p.slice[-2].type == ",":
             p[0]["trailingComma"] = True
+
+    def p_fixed_enumeration(self, p):
+        """enumeration : ENUM TAG_NAME ENUM_COLON enum_base %prec ENUM_BASE
+                       | ENUM TAG_NAME ENUM_COLON enum_base '{' enumerators '}'
+                       | ENUM TAG_NAME ENUM_COLON enum_base '{' enumerators ',' '}'
+                       | ENUM ENUM_COLON enum_base '{' enumerators '}'
+                       | ENUM ENUM_COLON enum_base '{' enumerators ',' '}'"""
+        # A Clang extension in C (audit7 R7): `enum E : T { … }`, `enum E : T;` — an enumeration with a fixed
+        # underlying type (Clang's ParseEnumSpecifier)
+        p.set_lexpos(0, p.lexpos(1))
+        tagged = p.slice[2].type == "TAG_NAME"
+        colon = 3 if tagged else 2
+        body = len(p) > colon + 2
+        if tagged:
+            # (a fixed enumeration is complete without its body: `enum E : int;` is no forward reference)
+            scope = next((sym.scope for sym in reversed(p.stack) if hasattr(sym, "scope")), self.file_scope)
+            scope[("enum", p[2])] = None
+        # (without a body: the errors of Clang's ParseEnumSpecifier are the token stream's, end_of_enum_base)
+        p[0] = {"type": "EnumSpecifier", "tag": p[2] if tagged else None,
+                "enumerators": p[colon + 3] if body else None, "fixedType": p[colon + 1],
+                "fixedColon": p.lexpos(colon)}
+        if body and p.slice[-2].type == ",":
+            p[0]["trailingComma"] = True
+
+    def p_enum_base(self, p):
+        """enum_base : builtin_specs %prec ENUM_BASE
+                     | named_specs %prec ENUM_BASE"""
+        state = getattr(p.slice[1], "spec_state", None)
+        if p.slice[1].type == "builtin_specs" and state is not None:
+            self.finish_type_specifiers(state)
+        self.check_type_specifiers(p)
+        colon = p.stack[-1]
+        self.require_gnu(colon.lexpos, "enumeration types with a fixed underlying type are a Clang extension")
+        p[0] = {"type": "TypeName", "specifiers": p[1], "declarator": None}
 
     def p_enumerator(self, p):
         """enumerator : ENUM_NAME

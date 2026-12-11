@@ -356,11 +356,15 @@ class LexicalRules:
     }
     tokens = tuple(sorted(set(keywords.values()) | {
         "BUILTIN_VA_ARG", "BUILTIN_OFFSETOF", "BUILTIN_TYPES_COMPATIBLE", "GNU_ASM", "GNU_BLOCK_OPEN", "GNU_EXTENSION", "GNU_LABEL", "GNU_REAL", "GNU_TYPEOF", "NAME", "DECL_NAME", "MEMBER_NAME", "LABEL_NAME", "TAG_NAME", "ENUM_NAME", "TYPEDEF_NAME", "BLOCK_OPEN", "FUNCTION_OPEN", "PARAM_OPEN", "NUMBER", "CHARACTER", "STRING", "INC", "DEC", "ARROW", "SHIFT", "COMPARE",
-        "EQUAL", "AND", "OR", "ASSIGN_OP", "ELLIPSIS",
+        "EQUAL", "AND", "OR", "ASSIGN_OP", "ELLIPSIS", "ENUM_COLON",
     }))
     literals = "{}[]();,:?~!%^&*+-=/<>|."
     t_ignore = " \t\v\f"
-    precedence = (("nonassoc", "IF"), ("nonassoc", "ELSE"))
+    # (`enum E : T`: the specifier-qualifier list of the fixed underlying type takes every specifier that
+    # follows, and a `{` starts the body — Clang's ParseSpecifierQualifierList / ParseEnumSpecifier; audit7 R7)
+    precedence = (("nonassoc", "IF"), ("nonassoc", "ELSE"), ("nonassoc", "ENUM_BASE"),
+                  ("nonassoc", "TYPE", "QUALIFIER", "STORAGE", "STATIC", "FUNCTION_SPEC", "STRUCT", "UNION", "ENUM",
+                   "_ALIGNAS", "_ATOMIC", "GNU_TYPEOF", "{"))
 
     def t_newline(self, token):
         r"\r\n|[\r\n]"
@@ -433,7 +437,9 @@ class LexicalRules:
         if "$" in token.value and not dollar_ok:
             # reported when the parser takes the token (``__extension__`` silences it, as in Clang)
             token.pedantic = (token.lexpos + token.value.index("$"), "'$' in identifier (GNU extension) outside GNU mode")
-        if "\\" in token.value or not token.value.isascii():
+        if "\\" in token.value and token.lexpos in getattr(self, "raw_ucn_offsets", ()):
+            token.spelling = token.value        # (made by ## in the strict analysis: Clang keeps the UCN, R10)
+        elif "\\" in token.value or not token.value.isascii():
             chars = []
             pos = 0
             while pos < len(token.value):

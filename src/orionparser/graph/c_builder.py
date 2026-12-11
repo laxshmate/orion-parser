@@ -55,6 +55,22 @@ _STRUCTS = ("struct", "union")
 
 
 _MISSING = object()
+# the builtin integer types an enumeration's fixed underlying type may be (Clang's CheckEnumUnderlyingType)
+_ENUM_BASE_TYPES = {"_Bool", "char", "signed char", "unsigned char", "short", "unsigned short", "int", "unsigned int",
+                    "long", "unsigned long", "long long", "unsigned long long", "__int128", "unsigned __int128"}
+
+
+def _representable(value, bits, signed):
+    """Clang's isRepresentableIntegerValue: ``value`` fits a ``bits``-wide integer type of that sign (a negative
+    value by its significant bits, also for an unsigned type)."""
+    if value >= 0:
+        return value.bit_length() <= bits - (1 if signed else 0)
+    return (~value).bit_length() + 1 <= bits
+
+
+def _wrap_int(value, bits, signed):
+    value &= (1 << bits) - 1
+    return value - (1 << bits) if signed and value >> (bits - 1) else value
 
 
 class _Fn:
@@ -157,9 +173,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.implicit_funcs = {}      # name -> the implicit Func of the calls with no declaration in the unit
         self.implicit_marks = set()   # (id(block scope), name) that has an implicit declaration of the name
         self.implicit_places = {}     # name -> places of its implicit declarations (Func.implicit_at)
+        self.implicit_names = set()   # names implicitly declared by a call so far (Clang's implicit FunctionDecl)
         self.alive_scopes = []        # (keeps the scope dicts of implicit_marks alive: their ids stay unique)
         self.completed = None         # length of the array of unknown size the last initializer completed
         self.enum_members = defaultdict(list)   # enum Type -> its enumerator Vars
+        self.enum_fixed = {}          # enum Type with a fixed underlying type -> its integer type's name (None: invalid)
+        self.enum_defined = set()     # enum Types whose enumerator list was read
+        self.enum_const_type = {}     # enumerator Var -> the name of its integer type (int when not here)
         self.bitfield_vars = set()    # field Vars declared with a bit width
         self.layout_items = defaultdict(list)   # struct / union Type -> its field Vars in order (unnamed bit-fields too)
         self.field_aligns = {}        # field Var -> its _Alignas value
@@ -768,16 +788,25 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             if tag and self.tags[-1].get(tag) is None and not getattr(self, "in_evaluator", 0):
                 self.tags[-1][tag] = done       # (where the builder reads it: the body of a definition sees it)
             return done, True
+        fixed = keyword == "enum" and spec.get("fixedType") is not None
+        fixed_name = self.fixed_enum_type(spec) if fixed else None
         self.check_tag(spec, keyword, standalone)
         if body is None:
             if tag:
-                found = self.tags[-1].get(tag) if standalone else self.lookup_tag(tag)
+                found = self.tags[-1].get(tag) if standalone or fixed else self.lookup_tag(tag)
                 if found is not None:
+                    if keyword == "enum":
+                        self.check_enum_redeclaration(spec, found, fixed, fixed_name, standalone)
                     return found, False
-            node = self.new_type(spec, keyword, tag, complete=False)
+            node = self.new_type(spec, keyword, tag, complete=fixed)
+            if fixed:
+                self.enum_fixed[node] = fixed_name
             return node, False
         node = self.tags[-1].get(tag) if tag else None
-        if node is not None and not self.nodes[node]["is_complete"]:
+        if node is not None and keyword == "enum":
+            self.check_enum_redeclaration(spec, node, fixed, fixed_name, True)
+        if node is not None and (not self.nodes[node]["is_complete"] or
+                                 (keyword == "enum" and node not in self.enum_defined)):
             loc = self.loc(spec)
             if loc is not None:
                 self.relocate(node, loc)
@@ -787,6 +816,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.record_layout_attrs(node, spec)
         self.defined_tags[id(spec)] = node
         if keyword == "enum":
+            if fixed:
+                self.enum_fixed[node] = fixed_name
+            self.enum_defined.add(node)
             self.enumerators(node, spec)
         else:
             self.members(node, spec, keyword, tag)
@@ -873,6 +905,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.check_noreturn_appertains(declared_at)
                 field_ft = self.declaration_ft(info, chain, marks=marks)
                 field_at = self.name_offset(field["declarator"])
+                self.check_parameter_shapes(chain)
                 self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
                 self.check_member(node, name, field_ft, field_at, chain, width,
                                   self.constant(width) if width is not None else None, self.start_of(member), seen)
@@ -928,6 +961,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.ast(node, self.static_assert(member), "member", index)
                 index += 1
         self.check_flexible_members(node, keyword, flexible)
+        if not seen and any(member["type"] == "MemberDeclaration" for member in spec["members"]):
+            # (Clang's ActOnFields, C: a struct / union with members but none named — only unnamed bit-fields, or
+            # tags and types without declarators — ext_no_named_members_in_struct_union, at the keyword)
+            self.about(None)
+            self.type_reject(self.start_of(spec), f"{keyword} without named members is a GNU extension", "pedantic")
 
     def unnamed_bitfield(self, node, field, member, info, label, index):
         """``int : 3;`` — no member to initialize or name, but a place in the layout (and Clang's FieldDecl):
@@ -974,8 +1012,53 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.edge(var, nested, M.TYPE_LAYER, relation=M.OF)
         return var
 
+    def fixed_enum_type(self, spec):
+        """The integer type of `enum E : T` (audit7 R7): T unqualified when it is a builtin integer type, else
+        Clang's CheckEnumUnderlyingType error "non-integral type 'T' is an invalid underlying type" at T (for
+        `_Atomic(T)`, at T); None when it is not known."""
+        base = spec["fixedType"]
+        if any(isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)
+               for s in base.get("specifiers") or ()):
+            self.specs(base["specifiers"])     # (`enum E : struct S { … }`: the tag it defines, then the error)
+        t = self.type_name_ft(base)
+        if t is None:
+            return None
+        if t[0] == "b" and t[1] in _ENUM_BASE_TYPES and "_Atomic" not in t[2]:
+            return t[1]
+        at = self.start_of(base)
+        atomic = next((s for s in base.get("specifiers") or () if isinstance(s, dict) and
+                       s.get("type") == "AtomicType"), None)
+        if atomic is not None and self.start_of(atomic.get("target")) is not None:
+            at = self.start_of(atomic["target"])
+        self.about(None)
+        self.type_reject(at, f"non-integral type {self.show(t)} is an invalid underlying type")
+        return None
+
+    def check_enum_redeclaration(self, spec, found, fixed, fixed_name, declaration):
+        """`enum E` again in a scope (Clang's ActOnTag): a fixed underlying type must be the one declared first;
+        a fixed enumeration declared (`enum E;`) or defined again without one, or one declared without one and
+        then with one, is an error — at the tag."""
+        if not self.check_on or self.nodes[found].get("category") != "enum":
+            return
+        at = self.tag_name_offset(spec)
+        was_fixed = found in self.enum_fixed
+        if fixed and was_fixed:
+            old = self.enum_fixed[found]
+            if old is not None and fixed_name is not None and old != fixed_name:
+                self.type_reject(at, f"enumeration redeclared with different underlying type '{fixed_name}' "
+                                     f"(was '{old}')")
+        elif fixed:
+            self.type_reject(at, "enumeration previously declared with nonfixed underlying type")
+        elif was_fixed and declaration:
+            self.type_reject(at, "enumeration previously declared with fixed underlying type")
+
     def enumerators(self, node, spec):
         value = 0
+        fixed = node in self.enum_fixed
+        fixed_name = self.enum_fixed.get(node)
+        width = self.evaluator.int_type(fixed_name) if fixed_name is not None else None
+        if width is not None and fixed_name == "_Bool":
+            width = (1, False)
         for index, item in enumerate(spec["enumerators"]):
             name = item["name"]
             self.check_enumerator_name(name, self.start_of(item))
@@ -984,7 +1067,21 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.check_ice(item["value"], "enumerator")
                 found = self.folded(item["value"])
                 value = found if isinstance(found, int) else None
-                self.check_enumerator_range(value, self.start_of(item))
+                if width is not None and value is not None:
+                    # (Clang's CheckEnumConstant with a fixed underlying type, in C: the value must be representable
+                    # in it, then it is converted to it)
+                    if not _representable(value, *width):
+                        self.about(None)
+                        self.type_reject(self.start_of(item), f"enumerator value is not representable in the "
+                                                              f"underlying type '{fixed_name}'")
+                    value = _wrap_int(value, *width)
+                elif not fixed:
+                    self.check_enumerator_range(value, self.start_of(item))
+            elif index and width is not None and value is not None and not _representable(value, *width):
+                # (the previous value + 1 does not fit: err_enumerator_wrapped, with the value)
+                self.about(None)
+                self.type_reject(self.start_of(item), f"enumerator value {value} is not representable in the "
+                                                      f"underlying type '{fixed_name}'")
             var = self.add(M.VAR, item, idspec, name=name, type=self.type_label(node), role="enumerator",
                            storage="", qualifiers=[], pointer_depth=0, array_dims=[], bit_width=None,
                            scope=self.fn.name if self.fn is not None else "file")
@@ -992,6 +1089,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.nodes[var]["value"] = value
             self.enum_members[node].append(var)
             self.ctype[var] = ("int", ())
+            if fixed and fixed_name is not None:
+                # (an enumeration constant of a fixed enumeration has its underlying type: Clang's ActOnEnumBody)
+                self.ctype[var] = (fixed_name, ())
+                self.enum_const_type[var] = fixed_name
             self.ast(node, var, "member", index)
             self.edge(node, var, M.TYPE_LAYER, relation=M.MEMBER)
             if item["value"] is not None:
@@ -1002,6 +1103,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.owner = saved
             self.scopes[-1][name] = var
             value = value + 1 if isinstance(value, int) else None
+        if not fixed:
+            # (Clang's ActOnEnumBody in C: a constant whose value is no int has the enumeration's integer type)
+            best = self.underlying(node)
+            for var in self.enum_members[node]:
+                found = self.nodes[var].get("value")
+                if best is not None and isinstance(found, int) and not -(1 << 31) <= found < (1 << 31):
+                    self.ctype[var] = (best, ())
+                    self.enum_const_type[var] = best
 
     def constant(self, node):
         """Integer value of an integer constant expression (C17 6.6, graph/c_constant.py), else None."""
@@ -1192,6 +1301,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                         type_value=self.render(info["words"], chain, True))
         base = info["base"]
         self.typedef_ct[node] = (base[0], self.derivs(chain) + base[1])
+        self.check_parameter_shapes(chain)
         self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
         marks, declared_at = self.item_noreturn(item)
         self.check_noreturn_appertains(declared_at)
@@ -1252,7 +1362,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         if typedef_noreturn:
             marks = marks + ["decl"]        # (`nr_fn f;`: the typedef's noreturn function type)
         if not via_typedef:
-            self.check_parameter_names(chain[0])
+            self.check_parameter_shapes(chain, decl if item is None else None, names=True)
             self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
             if self.check_on and any(self.vla_bound(b) for b in self.vm_bounds(chain[1:] + self.typedef_chain(info))):
                 # (CheckFunctionDeclaration: a variably modified return type, at the name)
@@ -1268,6 +1378,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         node = self.linkage.get(name)
         previous = node if node is not None and self.nodes[node]["kind"] == M.FUNC else None
         new_ft = self.declaration_ft(info, chain, definition=decl if item is None else None, marks=marks)
+        if previous is None:
+            self.check_implicit_redeclaration(name, self.name_offset(outer.get("declarator")), new_ft,
+                                              "static" in info["storage"] and self.fn is None, True)
         self.check_function_redeclaration(name, new_ft, previous, self.name_offset(outer.get("declarator")),
                                           "static" in info["storage"] and self.fn is None, item is None,
                                           previous is not None and self.nodes[previous].get("is_definition"),
@@ -1511,6 +1624,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         attrs = dict(name=name, type=self.render(info["words"], chain), storage=storage, qualifiers=info["quals"],
                      pointer_depth=derivs.count(PTR), array_dims=self.dims(chain), bit_width=None)
         local = self.fn is not None and "extern" not in info["storage"]
+        self.check_parameter_shapes(chain)
         self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
         self.check_kind_redefinition(name, self.declaring_offset, False)
         marks, declared_at = self.item_noreturn(item)
@@ -1529,6 +1643,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 linked = self.linkage.get(name)
                 previous = linked if linked is not None and self.nodes[linked]["kind"] == M.VAR \
                     and self.nodes[linked]["role"] == "global" else None
+            if node is None:
+                self.check_implicit_redeclaration(name, self.declaring_offset, new_ft, False, False)
             self.check_variable_redeclaration(name, new_ft, previous, self.declaring_offset, storage,
                                               init is not None or "extern" not in info["storage"])
             if node is not None and self.nodes[node]["kind"] == M.VAR and self.nodes[node]["role"] == "global":
@@ -2235,6 +2351,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                     data["resolved"] = M.IMPLICIT
                     data["reason"] = M.REASON_IMPLICIT
                     self.implicit_calls.append((node, use, name, callee))
+                    self.implicit_names.add(name)
                     # Clang declares it implicitly (Sema::ImplicitlyDefineFunction, at this call's name) when no
                     # earlier implicit declaration is in scope, in the innermost compound statement (a block, a
                     # statement expression; not the scope of an `if` / `while` body without braces, a `for` header
@@ -3294,6 +3411,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             pmarks = knr_marks.get(pname) if param["type"] == "Identifier" else self.parameter_noreturn(param)[0]
             self.var_ft[var] = self.adjust_parameter(self.declaration_ft(pinfo, pchain, marks=pmarks),
                                                      keep_quals=True)
+            self.check_definition_parameter(var, param, src, pname)
             self.type_edge(var, ct)
             self.unresolved_type_edge(var, ct)
             self.bounds(var, pchain)

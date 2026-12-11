@@ -405,7 +405,7 @@ EQUIVALENCE_CASES = {
     "stray closing brace": "int f(void) { return 1; }\n}\nint g(void) { return 2; }\n",
     "truncated in a statement": "int f(int a) {\n    int x = a;\n    if (x > 1) { x = x +",
     "head of a function": "int f(int a, ) { return a; }\nint g(void) { return 1; }\n",
-    "declaration": "struct s { int a; int ; };\nint g(void) { return 1; }\n",
+    "declaration": "struct s { int a; int , b; };\nint g(void) { return 1; }\n",
     "error inside a macro expansion": """\
         #define SET(p, v) { int *q_ = (p); *q_ = (v); }
         int f(int *p) {

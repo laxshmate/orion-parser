@@ -28,6 +28,9 @@ PASTED = 128       # made by ## (its place is that of the left operand; Clang sp
 SYNTH = 256        # made by the preprocessor, not spelled anywhere: the string of # (stringizing) and the
                    # result of a built-in macro (__LINE__, __FILE__, __COUNTER__, __has_include(...), ...);
                    # its place is the # parameter / the built-in macro name (Clang: <scratch space>)
+RAW_UCN = 512      # an identifier made by ## whose spelling has a UCN, in the strict (Clang) analysis: Clang
+                   # re-lexes the pasted text in raw mode, the UCN is not expanded, so the identifier is its
+                   # spelling (`caf\u00e9`), not `café` — no macro, kept apart by the C lexer (audit7 R10)
 
 # Digraph spelling -> canonical punctuator.
 DIGRAPHS = {"<:": "[", ":>": "]", "<%": "{", "%>": "}", "%:": "#", "%:%:": "##"}

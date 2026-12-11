@@ -227,6 +227,8 @@ class DeclChecks:
             return t[2] is None or bool(self.incomplete(t[1]))
         if t[0] == "s":
             return not self.nodes[t[1]].get("is_complete") or t[1] in self.defining
+        if t[0] == "e":         # (`enum E;` without its enumerators — a fixed enumeration is complete)
+            return not self.nodes[t[1]].get("is_complete")
         return False
 
     def declarator_mark(self, d, opener):
@@ -281,12 +283,72 @@ class DeclChecks:
             if t is None:
                 return
 
+    def check_parameter_shapes(self, chain, definition=None, depth=0, names=False):
+        """The parameters of the function declarators in ``chain`` (in the order they are written: from the name
+        outwards), each as Clang's ActOnParamDeclarator builds its type — an array of an incomplete type (`struct
+        S a[]` with S not defined, `void a[]`, `int a[][]`) is an error at its `[` though the parameter becomes a
+        pointer (audit7 R8); the parameters of a function declarator inside a parameter first.  ``names``: the
+        parameters of a declared function (``chain[0]``) are checked for a redefinition too, after each one's
+        type ("redefinition of parameter").  ``definition``: the FunctionDefinition whose old-style parameter
+        declarations are checked too."""
+        if not self.check_on or depth > 20:
+            return
+        for d in chain:
+            if d["type"] in ("PointerDeclarator", "ArrayDeclarator"):
+                continue
+            seen = set() if names and d is chain[0] else None
+            for p in d.get("parameters") or ():
+                if p.get("type") == "Parameter":
+                    name, pchain = self.chain(p.get("declarator"))
+                    self.check_parameter_shapes(pchain, depth=depth + 1)
+                    if pchain:
+                        self.check_declarator_shape(self.spec_ft(p["specifiers"]), pchain, name)
+                    at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
+                elif p.get("type") == "Identifier":
+                    name, at = p["name"], self.start_of(p)
+                else:
+                    continue
+                if seen is not None and name is not None:
+                    if name in seen:
+                        self.about(None)
+                        self.type_reject(at, f"redefinition of parameter '{name}'")
+                        return
+                    seen.add(name)
+        if definition is not None:
+            for declaration in definition.get("parameterDeclarations") or ():
+                base = self.spec_ft(declaration["specifiers"])
+                for item in declaration.get("declarators") or ():
+                    name, pchain = self.chain(item["declarator"])
+                    self.check_parameter_shapes(pchain, depth=depth + 1)
+                    if pchain:
+                        self.check_declarator_shape(base, pchain, name)
+
+    def check_definition_parameter(self, var, param, src, name):
+        """A parameter of a function definition whose type is an incomplete struct / union / enum (Clang's
+        CheckParmsForFunctionDef: "variable has incomplete type", at the parameter's name, or where it would be)."""
+        self.about(None)
+        t = self.var_ft.get(var)
+        if not self.check_on or t is None or t[0] not in ("s", "e") or not self.incomplete(t):
+            return
+        if param.get("type") == "Identifier":
+            declarator = src.get("declarator") if src is not param else None
+            at = self.name_offset(declarator) if isinstance(declarator, dict) else self.start_of(param)
+        elif param.get("declarator") is not None and name is not None:
+            at = self.name_offset(param["declarator"])
+        else:
+            at = self.end_of(param)
+            while at is not None and at < len(self.source) and self.source[at].isspace():
+                at += 1
+        self.type_reject(at, f"variable has incomplete type {self.show(t)}")
+
     def check_type_name(self, type_name):
         if not self.check_on or not isinstance(type_name, dict):
             return
         if self.attribute_in(type_name):
             return
-        self.check_declarator_shape(self.spec_ft(type_name["specifiers"]), self.chain(type_name.get("declarator"))[1])
+        _, chain = self.chain(type_name.get("declarator"))
+        self.check_parameter_shapes(chain)
+        self.check_declarator_shape(self.spec_ft(type_name["specifiers"]), chain)
 
     # -- objects -----------------------------------------------------------------------------------------------
     def check_object_type(self, node, name, offset, t, storage, init, chain):
@@ -493,7 +555,8 @@ class DeclChecks:
             self.type_reject(self.start_of(spec), f"use of '{tag}' with tag type that does not match previous "
                                                   f"declaration")
             return
-        if body is not None and data.get("is_complete"):
+        defined = found in self.enum_defined if keyword == "enum" else data.get("is_complete")
+        if body is not None and defined:
             self.type_reject(self.tag_name_offset(spec), f"redefinition of '{tag}'")
 
     # -- sizeof ------------------------------------------------------------------------------------------------

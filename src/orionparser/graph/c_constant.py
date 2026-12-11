@@ -275,7 +275,18 @@ class Evaluator:
             return None
         return self.scalar_layout(base)
 
+    def enum_int(self, node):
+        """(bits, signed) of an enumeration's integer type (Clang: the fixed underlying type, else the one its
+        values give — c_types.underlying); 32-bit int when it is not known."""
+        name = self.b.underlying(node) if hasattr(self.b, "underlying") else None
+        found = self.int_type(name) if name else None
+        return found if found is not None else (32, True)
+
     def enum_layout(self, node):
+        fixed = getattr(self.b, "enum_fixed", {})
+        if node in fixed:
+            # (`enum E : T`: the layout of T, `packed` or not — audit7 R7)
+            return self.scalar_layout(fixed[node]) if fixed[node] is not None else self.layout["enum"]
         size = self.layout["enum"]
         found = [self.b.nodes[v].get("value") for v in self.b.enum_members.get(node, ())]
         if any(v is None for v in found):
@@ -575,6 +586,10 @@ class Evaluator:
             if found is not None:
                 return (_int_name(_promote(Int(0, *found))), ()), []
         if not ct[1] and isinstance(ct[0], int) and self.b.nodes[ct[0]].get("category") == "enum":
+            fixed = getattr(self.b, "enum_fixed", {}).get(ct[0])
+            found = self.int_type(fixed) if fixed else None
+            if found is not None:           # (a fixed enumeration promotes as its underlying type)
+                return (_int_name(_promote(Int(0, *found))), ()), []
             return ("int", ()), []
         return ct, []
 
@@ -1238,7 +1253,7 @@ class Evaluator:
         if isinstance(base, int):
             if self.b.nodes[base].get("category") != "enum":
                 return None
-            bits, signed = 32, True
+            bits, signed = self.enum_int(base)
         elif isinstance(base, str):
             words = base.split()
             if "_Bool" in words:
@@ -2070,6 +2085,10 @@ class Evaluator:
             found = b.lookup(e["name"])
             if found is not None and b.nodes[found].get("role") == "enumerator":
                 value = b.nodes[found].get("value")
+                typed = getattr(b, "enum_const_type", {}).get(found)
+                kind = self.int_type(typed) if typed else None
+                if value is not None and kind is not None:      # (its type: audit7 R7)
+                    return Int(value, *kind)
                 return None if value is None else Int(value, 32 if -(1 << 31) <= value < (1 << 31) else 64,
                                                       value < (1 << 31) or value < 0)
             if self.folding and found is not None:
@@ -2229,7 +2248,7 @@ class Evaluator:
             if isinstance(ct[0], int):
                 if b.nodes[ct[0]].get("category") != "enum":
                     return None
-                bits, signed = 32, True
+                bits, signed = self.enum_int(ct[0])
             else:
                 found = self.int_type(ct[0])
                 if found is None:

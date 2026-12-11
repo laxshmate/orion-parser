@@ -345,6 +345,16 @@ class CGrammar(DeclarationRules, LexicalRules):
         error.pedantic = True
         raise error
 
+    def default_error(self, offset, message):
+        """A DefaultError warning of Clang's parser that no oracle mode turns off: an error, but not in a system
+        header (line marker flag 3), where warnings are not reported."""
+        flags = getattr(self, "marker_flags", None)
+        if flags:
+            at = bisect.bisect_right(flags, (offset, 2)) - 1
+            if at >= 0 and flags[at][1]:
+                return
+        raise self.error(offset, message)
+
     def require_prototype(self, offset):
         """A function declarator without parameters, `()` (C17 6.7.6.3p14): Clang -pedantic-errors reports
         -Wstrict-prototypes at its `(` (spec §12.1.3, the strict mode of the graph analysis; ``strict_prototypes``),
@@ -712,6 +722,8 @@ class CGrammar(DeclarationRules, LexicalRules):
     def p_cast(self, p):
         """cast : unary
                 | '(' type_name ')' cast"""
+        if len(p) == 5:
+            self.typos_corrected(p.lexpos(3))
         p[0] = p[1] if len(p) == 2 else {"type": "CastExpression", "target": p[2], "operand": p[4]}
 
     def p_unary(self, p):
@@ -803,6 +815,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         elif len(p) == 3:
             p[0] = {"type": "UnaryExpression", "operator": p[2], "operand": p[1], "prefix": False}
         elif p[2] == "[":
+            self.typos_corrected(p.lexpos(2))
             p[0] = {"type": "SubscriptExpression", "base": p[1], "index": p[3]}
         elif p[2] == "(":
             p[0] = {"type": "CallExpression", "callee": p[1], "arguments": p[3] if len(p) == 5 else []}
@@ -858,6 +871,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                    | string_literal
                    | '(' expression ')'"""
         if len(p) == 4:
+            self.typos_corrected(p.lexpos(1))
             p[0] = p[2]
         elif p.slice[1].type == "NAME":
             if not self.tolerant and not getattr(self, "keep_undeclared", False) \
@@ -964,7 +978,14 @@ class CGrammar(DeclarationRules, LexicalRules):
                 raise self.error(token.lexpos, f"use of unknown builtin '{token.value}'")
             raise self.error(token.lexpos, f"call to undeclared function '{token.value}'; ISO C99 and later do not "
                                            f"support implicit function declarations")
-        raise self.error(token.lexpos, f"use of undeclared identifier '{token.value}'")
+        message = f"use of undeclared identifier '{token.value}'"
+        if getattr(token, "statement_start", False) or getattr(self, "_parser", None) is None:
+            raise self.error(token.lexpos, message)     # (Clang's ClassifyName: at once)
+        # Clang reports an undeclared identifier inside an expression through a delayed typo correction (a
+        # TypoExpr, Sema::CorrectTypoDelayed): when its full expression is complete — after an error met inside
+        # that expression (`int x = q + ;`: "expected expression" first).  Kept until then (see error()).
+        if getattr(self, "pending_undeclared", None) is None:
+            self.pending_undeclared = (token.lexpos, message, False)
 
     def check_redeclared_kind(self, token, parser):
         """A name declared again in the same scope as another kind of symbol — a typedef name as an object,
@@ -1046,6 +1067,64 @@ class CGrammar(DeclarationRules, LexicalRules):
             raise self.after_previous_error(offset, "expected ';' after top level declarator")
         return constructor
 
+    _EXPRESSION_SYMBOLS = frozenset({"NAME", "primary", "postfix", "unary", "cast", "multiplicative", "additive",
+                                     "shift", "relation", "equality", "bit_and", "bit_xor", "bit_or", "logical_and",
+                                     "logical_or", "conditional", "assignment", "expression", "optional_expression",
+                                     "optional_assignment"})
+
+    def error(self, pos, message):
+        """A CParseError — or the pending "use of undeclared identifier" (undeclared()) when its full expression
+        is complete: Clang has reported it by then, before anything found later."""
+        pending = getattr(self, "pending_undeclared", None)
+        if pending is not None and (pending[2] or not self.pending_in_progress(pending[0]) or
+                                    self.expression_complete()):
+            self.pending_undeclared = None
+            error = CParseError(self.source, pending[0], pending[1])
+            error.pending_flush = True
+            return error
+        return CParseError(self.source, pos, message)
+
+    def pending_in_progress(self, offset):
+        """The expression that holds the identifier at ``offset`` is still being read (a symbol of it is on the
+        parser's stack)."""
+        parser = getattr(self, "_parser", None)
+        if parser is None:
+            return False
+        positions = getattr(self, "positions", None) or {}
+        for sym in parser.symstack:
+            if sym.type not in self._EXPRESSION_SYMBOLS:
+                continue
+            if sym.type == "NAME":
+                if getattr(sym, "lexpos", None) == offset:
+                    return True
+                continue
+            span = positions.get(id(sym.value)) if isinstance(sym.value, dict) else None
+            if span is not None and span[0] <= offset < span[1]:
+                return True
+        return False
+
+    def expression_complete(self):
+        """The expression read so far is complete (an end of it could come now: Clang's ParseExpression stops at
+        the token and the full expression's typos are reported first)."""
+        parser = getattr(self, "_parser", None)
+        return parser is not None and any(self.stack_prefix(parser, kind) is not None
+                                          for kind in (";", ")", "]", ",", "}", ":"))
+
+    def typos_corrected(self, start):
+        """A construct that ends here, from ``start``, has Clang correct the typos inside it (a parenthesized
+        expression, a cast's operand, a subscript: CorrectDelayedTyposInExpr): a pending undeclared identifier in
+        it is reported before anything later."""
+        pending = getattr(self, "pending_undeclared", None)
+        if pending is not None and not pending[2] and start is not None and pending[0] >= start:
+            self.pending_undeclared = (pending[0], pending[1], True)
+
+    def flush_undeclared(self):
+        """The pending undeclared identifier at the end of the unit (no error came after it)."""
+        pending = getattr(self, "pending_undeclared", None)
+        if pending is not None:
+            self.pending_undeclared = None
+            raise CParseError(self.source, pending[0], pending[1])
+
     def after_previous_error(self, offset, message):
         """A syntax error Clang reports with ExpectAndConsume: at the end of the previous token (its
         getLocForEndOfToken; the current token, ``offset``, when that place is inside a macro expansion: see
@@ -1054,7 +1133,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         if end is None or end > offset:
             return self.error(offset, message)
         error = self.error(end, message)
-        error.after_previous = offset
+        if not getattr(error, "pending_flush", False):
+            error.after_previous = offset
         return error
 
     @staticmethod
@@ -1329,6 +1409,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         following = None
         previous = None
         implicit = None                  # (offset, paren depth, bracket depth) of an implicit-int declaration
+        enum_head = False                # the tokens read last are `enum` or `enum tag`
+        enum_base = False                # an `enum E :` was read whose enumeration is not reduced yet
         token = next(tokens, None)
         while token is not None:
             pedantic = getattr(token, "pedantic", None)
@@ -1420,7 +1502,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                     # Clang knows the keyword and rejects it without -fdeclspec / -fms-extensions, there
                     raise self.error(token.lexpos, "'__declspec' attributes are not enabled; use '-fdeclspec' or "
                                                    "'-fms-extensions' to enable support for __declspec attributes")
+            if enum_base and token.type != "{":
+                self.end_of_enum_base(token, parser)
             if token.type == "NAME":
+                token.statement_start = self.stack_prefix(parser, "RETURN") is not None
                 builtin = _BUILTINS.get(token.value)
                 if builtin and self.stack_prefix(parser, builtin) is not None:
                     if following is None:
@@ -1474,6 +1559,11 @@ class CGrammar(DeclarationRules, LexicalRules):
                     if following is not None and (following.type in {"TYPE", "STORAGE", "STATIC", "FUNCTION_SPEC", "QUALIFIER", "_ALIGNAS", "_ATOMIC", "STRUCT", "UNION", "ENUM", ")"}
                             or (following.type == "NAME" and self.is_typedef(following.value, parser.symstack[:prefix]))):
                         token.type = "PARAM_OPEN"
+            elif token.type == ":" and enum_head:
+                if following is None:
+                    following = next(tokens, None)
+                if self.enum_base_colon(parser, following):
+                    token.type = "ENUM_COLON"
             elif token.type == "{":
                 for kind in ("FUNCTION_OPEN", "BLOCK_OPEN", "GNU_BLOCK_OPEN"):
                     if self.stack_prefix(parser, kind) is not None:
@@ -1558,6 +1648,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                     token.scope.update({k: (False if v is KR_PENDING else v) for k, v in opening.scope.items()})
             if previous == ":":
                 self.after_colon = token.lexpos
+            enum_head = token.type == "ENUM" or (token.type == "TAG_NAME" and previous == "ENUM")
+            enum_base = token.type == "ENUM_COLON" or (enum_base and "ENUM_COLON" in
+                                                       [getattr(s, "type", None) for s in parser.symstack])
             previous = token.type
             previous_offset = token.lexpos
             previous_token = token
@@ -1567,6 +1660,51 @@ class CGrammar(DeclarationRules, LexicalRules):
                 previous_keyword = token.value
             token = following if following is not None else next(tokens, None)
             following = None
+
+    _SPECIFIER_STARTS = frozenset({"TYPE", "QUALIFIER", "STORAGE", "STATIC", "FUNCTION_SPEC", "STRUCT", "UNION",
+                                   "ENUM", "_ALIGNAS", "_ATOMIC", "GNU_TYPEOF", "TYPEDEF_NAME"})
+
+    _ENUM_BASE_SYMBOLS = frozenset({"builtin_specs", "named_specs", "modifiers", "modifier", "type_specifier",
+                                    "TYPE", "QUALIFIER", "STORAGE", "STATIC", "FUNCTION_SPEC", "TYPEDEF_NAME",
+                                    "alignment", "atomic_type", "enumeration", "aggregate"})
+
+    def end_of_enum_base(self, token, parser):
+        """``token`` ends the fixed underlying type of `enum E : T` without a `{` (Clang's ParseEnumSpecifier, as
+        it meets the token): an unnamed enumeration must be a definition (at the token); a named one not followed
+        by `;` is a reference with a base, -Welaborated-enum-base (DefaultError, at the `:`)."""
+        stack = parser.symstack
+        kinds = [getattr(sym, "type", None) for sym in stack]
+        if "ENUM_COLON" not in kinds:
+            return
+        at = len(kinds) - 1 - kinds[::-1].index("ENUM_COLON")
+        if at < 1 or any(k not in self._ENUM_BASE_SYMBOLS for k in kinds[at + 1:]) or at + 1 == len(kinds):
+            return
+        kind = self.classify_name(token, parser) if token.type == "NAME" else token.type
+        retained = self.stack_prefix(parser, kind)
+        if retained is not None and retained > at:
+            return                          # (the token continues the type)
+        # (the extension is reported as the base is read, before what follows it)
+        self.require_gnu(stack[at].lexpos, "enumeration types with a fixed underlying type are a Clang extension")
+        if kinds[at - 1] != "TAG_NAME":
+            raise self.error(token.lexpos, "unnamed enumeration must be a definition")
+        if token.type != ";":
+            self.default_error(stack[at].lexpos, "non-defining declaration of enumeration with a fixed underlying "
+                                                 "type is only permitted as a standalone declaration; missing list "
+                                                 "of enumerators?")
+
+    def enum_base_colon(self, parser, following):
+        """The `:` after `enum` / `enum tag` starts a fixed underlying type (Clang's ParseEnumSpecifier; audit7
+        R7): always, but in a `_Generic` association (its `:`), and in a member declaration only when a
+        declaration specifier follows (Clang's isEnumBase; else it is a bit-field's width)."""
+        if self.stack_prefix(parser, ":") is None:
+            return True
+        kinds = [getattr(sym, "type", None) for sym in parser.symstack]
+        generic = max((i for i, k in enumerate(kinds) if k == "_GENERIC"), default=-1)
+        body = max((i for i, k in enumerate(kinds) if k == "{"), default=-1)
+        if generic > body or following is None:
+            return False
+        return following.type in self._SPECIFIER_STARTS or (
+            following.type == "NAME" and self.is_typedef(following.value, parser.symstack))
 
     _AFTER_TAG = frozenset({";", "*", "(", ")", ",", "[", "ELLIPSIS", ":", "QUALIFIER", "STATIC", "_ATOMIC"})
 
@@ -1579,6 +1717,10 @@ class CGrammar(DeclarationRules, LexicalRules):
         it starts the next declaration); `}` (a member list ending without `;`: an extension)."""
         kind = token.type
         after = following.type if following is not None else None
+        parser = getattr(self, "_parser", None)
+        kinds = [getattr(s, "type", None) for s in parser.symstack] if parser is not None and kind == "{" else []
+        if "ENUM_COLON" in kinds and "aggregate_keyword" in kinds[len(kinds) - kinds[::-1].index("ENUM_COLON"):]:
+            return True         # (`enum E : struct S { … } { … }`: the type of an enum base, then the enumerators)
         if kind in ("QUALIFIER", "STATIC", "_ATOMIC") or (kind == "STORAGE" and token.value != "_Thread_local") \
                 or (kind == "FUNCTION_SPEC" and token.value == "inline"):
             return after not in self._TYPE_STARTS
@@ -2231,28 +2373,33 @@ class CPipeline(CFamilyPipeline):
         return self._parse_tree(parser_state(source), source, collected)
 
     def parse_with_positions(self, source, collected=None, gnu_extensions=False, keep_undeclared=False,
-                             lenient=False, strict_prototypes=False, collect_pedantic=None):
+                             lenient=False, strict_prototypes=False, collect_pedantic=None,
+                             raw_ucn=frozenset()):
         """Parse and return (tree, positions, alive).
 
         ``positions[id(node)] = (start, end)`` are offsets into ``source`` for every
         reduced node dict; ``alive`` holds those dicts so that the ids stay unique
         for as long as the caller keeps it. The tree itself is not modified.
         ``gnu_extensions`` accepts GNU spellings (``__attribute__``, statement
-        expressions, a stray file-scope ``;``) outside system headers too.
+        expressions, a stray file-scope ``;``) outside system headers too.  ``raw_ucn``: offsets of identifiers
+        whose UCNs stay unexpanded (the preprocessor's RAW_UCN tokens, audit7 R10).
         """
         state = parser_state(source, positioned=True, gnu_extensions=gnu_extensions)
         state.grammar.keep_undeclared = keep_undeclared
         state.grammar.lenient = lenient
         state.grammar.strict_prototypes = strict_prototypes and not gnu_extensions
         state.grammar.collect_pedantic = collect_pedantic
+        state.grammar.raw_ucn_offsets = raw_ucn
         try:
             return self._parse_tree(state, source, collected), state.grammar.positions, state.grammar.alive
         finally:
             state.grammar.positions = {}
             state.grammar.alive = []
             state.grammar.collect_pedantic = None
+            state.grammar.raw_ucn_offsets = frozenset()
 
-    def parse_tolerant(self, source, collected=None, gnu_extensions=True, lenient=False, strict_prototypes=False):
+    def parse_tolerant(self, source, collected=None, gnu_extensions=True, lenient=False, strict_prototypes=False,
+                       raw_ucn=frozenset()):
         """Like :meth:`parse_with_positions`, but errors are cut out instead of raised.
 
         Returns (tree, positions, alive, errors, assumed_types): ``errors`` is a list of
@@ -2261,6 +2408,7 @@ class CPipeline(CFamilyPipeline):
         state = parser_state(source, positioned=True, gnu_extensions=gnu_extensions)
         state.grammar.lenient = lenient
         state.grammar.strict_prototypes = strict_prototypes and not gnu_extensions
+        state.grammar.raw_ucn_offsets = raw_ucn
         try:
             run = TolerantParse(state, source, collected, self.token_record)
             tree = run.run()
@@ -2269,6 +2417,7 @@ class CPipeline(CFamilyPipeline):
             state.grammar.positions = {}
             state.grammar.alive = []
             state.grammar.tolerant = False
+            state.grammar.raw_ucn_offsets = frozenset()
             state.grammar.checkpoint_hook = None
             state.grammar.assumed_types = frozenset()
 
@@ -2283,7 +2432,9 @@ class CPipeline(CFamilyPipeline):
         extensions = []
         normalized = header_tokens(raw_tokens(), state.grammar, extensions)
         tokens = state.grammar.tokens_for_parse(normalized, state.parser)
+        state.grammar.pending_undeclared = None
         unit = state.parser.parse(lexer=state.lexer, tokenfunc=lambda: next(tokens, None))
+        state.grammar.flush_undeclared()
         if state.grammar.parameter_arrays:
             offset = min(state.grammar.parameter_arrays.values())
             raise state.grammar.error(offset, "array qualifiers and static require an outermost parameter array")

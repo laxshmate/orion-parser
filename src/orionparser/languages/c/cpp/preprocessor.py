@@ -23,6 +23,7 @@ from .lexer import lex_string, lex_text, paste_lex
 from .output import Printer, quote
 from .std import DEFAULT as DEFAULT_STD, standard
 from .target import TargetProfile
+from .tokens import RAW_UCN
 from .tokens import (AVOID_PASTE, BOL, CHAR, EOF, IDENT, NO_EXPAND, NUMBER, OTHER, PADDING, PARAM,
                      PASTE_LEFT, PREV_WHITE, PUNCT, STRING, STRINGIFY, SYNTH, VIA_ARG, PASTED, Expansion, SourceRef,
                      Token, padding)
@@ -309,6 +310,8 @@ _BUILTINS = ("__FILE__", "__LINE__", "__DATE__", "__TIME__", "__TIMESTAMP__", "_
              "__BASE_FILE__", "_Pragma")
 _HAS = {"__has_include": "include", "__has_include_next": "include_next", "__has_attribute": "attribute",
         "__has_cpp_attribute": "cpp_attribute", "__has_c_attribute": "c_attribute", "__has_builtin": "builtin"}
+_UCN_IN_TEXT = re.compile(r"\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}")
+
 # Clang's built-in macros (Preprocessor::RegisterBuiltinMacros, clang 18; MacroInfo::isBuiltinMacro): `#undef` of one
 # is a pedantic error in Clang -pedantic-errors
 _CLANG_BUILTIN_MACROS = frozenset(_BUILTINS + tuple(_HAS) + (
@@ -1476,6 +1479,12 @@ class _Run:
             return None
         kind, flags, canon = r
         self.cur_synth = True      # cpplib re-lexes the pasted text (its location then is column 1)
+        if self.clang and kind == IDENT and _UCN_IN_TEXT.search(text):
+            # Clang (TokenLexer::pasteTokens) re-lexes the pasted text in raw mode: a UCN stays unexpanded, the
+            # identifier is its spelling — never a macro (macro names have their UCNs expanded); GCC makes it the
+            # same identifier as the one spelled with the character (audit7 R10)
+            return Token(text, kind, lhs.ref, lhs.line, lhs.col,
+                         flags | (lhs.flags & PREV_WHITE) | PASTED | RAW_UCN | NO_EXPAND, lhs.expansion)
         t = Token(canon, kind, lhs.ref, lhs.line, lhs.col, flags | (lhs.flags & PREV_WHITE) | PASTED,
                   lhs.expansion)
         if canon != text:

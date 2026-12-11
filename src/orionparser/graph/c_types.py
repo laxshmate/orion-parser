@@ -634,8 +634,10 @@ class TypeChecks:
 
     # -- predicates --------------------------------------------------------------------------------------------
     def underlying(self, node):
-        """The integer type an enum is compatible with (Clang: unsigned int if no enumerator is negative, else
-        int; wider when the values need it), or None."""
+        """The integer type an enum is compatible with (Clang: its fixed underlying type; else unsigned int if no
+        enumerator is negative, else int; wider when the values need it), or None."""
+        if node in self.enum_fixed:
+            return self.enum_fixed[node]
         values = []
         for var in self.enum_members.get(node, ()):
             value = self.nodes[var].get("value")
@@ -933,7 +935,7 @@ class TypeChecks:
             if data.get("implicit") and data.get("kind") == "Var":
                 return ("a", B("char", ("const",)), None)        # __func__ & co.
             if data.get("role") == "enumerator":
-                return B("int")
+                return B(self.enum_const_type.get(target, "int"))
             return self.var_ft.get(target)
         if kind == "NumericLiteral":
             raw = e["raw"].lower()
@@ -2086,6 +2088,24 @@ class TypeChecks:
         if definition and defined_before and not inline and not self.nodes[previous].get("inline") \
                 and not self.nodes[previous].get("builtin"):
             self.type_reject(offset, f"redefinition of '{name}'")
+
+    def check_implicit_redeclaration(self, name, offset, new, static, function):
+        """A declaration with linkage of a name a call declared implicitly before (C89, the lenient tier): Clang's
+        implicit FunctionDecl `int ()` is its previous declaration (MergeFunctionDecl / MergeVarDecl) — an object
+        is a different kind of symbol, `static` follows a non-static declaration, an incompatible function type
+        conflicts; at the new name (audit7 K1)."""
+        self.about(None)
+        if not self.check_on or offset is None or name not in getattr(self, "implicit_names", ()):
+            return
+        if not function:
+            self.type_reject(offset, f"redefinition of '{name}' as different kind of symbol")
+            return
+        if static:
+            self.type_reject(offset, f"static declaration of '{name}' follows non-static declaration")
+            return
+        implicit = ("f", B("int"), None, False, None)
+        if new is not None and new[0] == "f" and self.redeclared_function_compatible(implicit, new) is False:
+            self.type_reject(offset, f"conflicting types for '{name}'")
 
     def redeclared_function_compatible(self, old, new):
         """Like ``compatible``, with Clang's merge of a prototype and a later old-style definition (C17 6.9.1p7:
