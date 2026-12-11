@@ -302,7 +302,10 @@ class DeclChecks:
                     name, pchain = self.chain(p.get("declarator"))
                     self.check_parameter_shapes(pchain, depth=depth + 1)
                     if pchain:
-                        self.check_declarator_shape(self.spec_ft(p["specifiers"]), pchain, name)
+                        base = self.spec_ft(p["specifiers"])
+                        if base is None:
+                            self.check_new_tag_element(p["specifiers"], pchain)
+                        self.check_declarator_shape(base, pchain, name)
                     at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
                 elif p.get("type") == "Identifier":
                     name, at = p["name"], self.start_of(p)
@@ -322,6 +325,21 @@ class DeclChecks:
                     self.check_parameter_shapes(pchain, depth=depth + 1)
                     if pchain:
                         self.check_declarator_shape(base, pchain, name)
+
+    def check_new_tag_element(self, specifiers, chain):
+        """`void f(struct S a[]);` with no `struct S` in scope: the parameter declares a new, incomplete
+        `struct S` (prototype scope), and an array of it is Clang's "array has incomplete element type"."""
+        spec = next((s for s in specifiers if isinstance(s, dict) and
+                     s.get("type") in ("StructSpecifier", "UnionSpecifier", "EnumSpecifier")), None)
+        if spec is None or not spec.get("tag") or chain[-1]["type"] != "ArrayDeclarator":
+            return
+        body = spec.get("enumerators") if spec["type"] == "EnumSpecifier" else spec.get("members")
+        if body is not None or spec.get("fixedType") is not None or self.lookup_tag(spec["tag"]) is not None:
+            return
+        keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[spec["type"]]
+        self.about(None)
+        self.type_reject(self.declarator_mark(chain[-1], "["),
+                         f"array has incomplete element type '{keyword} {spec['tag']}'")
 
     def check_definition_parameter(self, var, param, src, name):
         """A parameter of a function definition whose type is an incomplete struct / union / enum (Clang's

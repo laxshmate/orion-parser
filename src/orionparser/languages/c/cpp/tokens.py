@@ -84,7 +84,7 @@ class Expansion:
     built-in macros such as ``__LINE__``).
     """
     __slots__ = ("macro", "call_ref", "call_line", "call_col", "from_arg", "def_file", "def_line", "inv",
-                 "_end")
+                 "_end", "outer")
 
     def __init__(self, macro, call_ref, call_line, call_col, from_arg, def_file, def_line, inv=None):
         self.macro = macro
@@ -96,6 +96,7 @@ class Expansion:
         self.def_line = def_line
         self.inv = inv if inv is not None else self    # shared by the body and argument records of one call
         self._end = None
+        self.outer = None      # the body record of a function-like call: the expansions of its name token
 
     @property
     def end(self):

@@ -800,7 +800,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                     return found, False
             node = self.new_type(spec, keyword, tag, complete=fixed)
             if fixed:
-                self.enum_fixed[node] = fixed_name
+                self.set_fixed_enum(node, fixed_name)
             return node, False
         node = self.tags[-1].get(tag) if tag else None
         if node is not None and keyword == "enum":
@@ -817,7 +817,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.defined_tags[id(spec)] = node
         if keyword == "enum":
             if fixed:
-                self.enum_fixed[node] = fixed_name
+                self.set_fixed_enum(node, fixed_name)
             self.enum_defined.add(node)
             self.enumerators(node, spec)
         else:
@@ -1033,6 +1033,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.about(None)
         self.type_reject(at, f"non-integral type {self.show(t)} is an invalid underlying type")
         return None
+
+    def set_fixed_enum(self, node, name):
+        """An enumeration with a fixed underlying type: its integer type (Type.fixed_type: "unsigned char", …;
+        "" when the type written is not one — Clang reported it)."""
+        self.enum_fixed[node] = name
+        self.nodes[node]["fixed_type"] = name or ""
 
     def check_enum_redeclaration(self, spec, found, fixed, fixed_name, declaration):
         """`enum E` again in a scope (Clang's ActOnTag): a fixed underlying type must be the one declared first;

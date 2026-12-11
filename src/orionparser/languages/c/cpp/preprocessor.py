@@ -1257,6 +1257,7 @@ class _Run:
         nb = len(base)
         eb = Expansion(m.name, name.ref, name.line, name.col, False, m.file, m.line)
         eb._end = _end_of(close)
+        eb.outer = base
         ea = Expansion(m.name, name.ref, name.line, name.col, True, m.file, m.line, eb)
         body_chain = base + (eb,)
         arg_chain = base + (ea,)

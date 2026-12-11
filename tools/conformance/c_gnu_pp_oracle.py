@@ -142,6 +142,61 @@ def gcc_resolved_copy(path, include_dirs=None):
     return copy
 
 
+def utf8_identifier_copy(path):
+    """A copy of ``path`` whose identifiers' UCNs are written as the characters (`caf\\u00e9` -> `café`; literals and
+    comments unchanged), and {line: [(column in the copy, characters removed there)]} to put the copy's columns
+    back.  Clang pastes `caf ## é` into `café` as GCC pastes `caf ## \\u00e9` (audit7 H6/R10); None if nothing
+    changes."""
+    text = Path(path).read_text(encoding="utf-8", errors="surrogateescape")
+    out, shifts = [], {}
+    line, col = 1, 1
+    i, n = 0, len(text)
+    state = None                    # None, '"', "'", "//", "/*"
+    while i < n:
+        c = text[i]
+        if state is None:
+            m = _UCN.match(text, i)
+            if m:
+                out.append(chr(int(m[1] or m[2], 16)))
+                shifts.setdefault(line, []).append((col, len(m[0]) - 1))
+                i, col = m.end(), col + 1
+                continue
+            if c in "\"'":
+                state = c
+            elif text.startswith("//", i):
+                state = "//"
+            elif text.startswith("/*", i):
+                state = "/*"
+                out.append("/*")
+                i, col = i + 2, col + 2
+                continue
+        elif state in "\"'" and c == "\\" and i + 1 < n:
+            out.append(text[i:i + 2])
+            i, col = i + 2, col + 2
+            continue
+        elif state in "\"'" and c == state:
+            state = None
+        elif state == "/*" and text.startswith("*/", i):
+            out.append("*/")
+            state = None
+            i, col = i + 2, col + 2
+            continue
+        if c == "\n":
+            line, col = line + 1, 1
+            if state in ("//", '"', "'"):
+                state = None
+        else:
+            col += 1
+        out.append(c)
+        i += 1
+    if not shifts:
+        return None
+    work = Path(tempfile.mkdtemp())
+    copy = work / Path(path).name
+    copy.write_text("".join(out), encoding="utf-8", errors="surrogateescape")
+    return copy, shifts
+
+
 def _gcc_include_name(probe, include_dirs, line, original):
     """The header name GCC found for the `#include` written with macros on ``line`` (0-based) of ``original``."""
     lines = original.read_text(encoding="utf-8", errors="surrogateescape").split("\n")
@@ -263,6 +318,19 @@ def gnu_verdict(path, flags, clang):
         copy_flags = [*flags, "-I", str(Path(path).parent)]
         if same_preprocessing(copy, copy_flags, text):
             return _traced("copy", clang(copy, copy_flags))
+        # an identifier clang makes by `##` with a UCN (another identifier for clang, not for GCC): the copy with
+        # the UCNs of identifiers written as characters, its columns put back (audit7 H6)
+        converted = utf8_identifier_copy(copy)
+        if converted is not None:
+            copy2, shifts = converted
+            if same_preprocessing(copy2, copy_flags, text):
+                verdict = clang(copy2, copy_flags)
+                place = verdict[1]
+                if place is not None and len(place) >= 2:
+                    at = place[1]
+                    at += sum(delta for column, delta in shifts.get(place[0], ()) if column < place[1])
+                    place = (place[0], at, *place[2:])
+                return _traced("utf8-copy", (verdict[0], place, *verdict[2:]))
     on_text = clang_on_text(text, flags, clang)
     return _traced(*original_place(on_text, clang(path, flags)))
 

@@ -1,0 +1,1 @@
+enum E : void { A };

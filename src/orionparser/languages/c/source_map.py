@@ -788,7 +788,13 @@ def _recorded_error_message(result, error, message):
     elif inside and not token.expansion and getattr(token, "sp", None) is None and inside <= len(token.text):
         col += inside                   # a place inside the token (`$` of an identifier …) or its end (Clang's
                                         # "expected ';' after …" at the end of the previous token)
-    for expansion in reversed(token.expansion):
+    from .cpp.tokens import PASTED
+    chain = token.expansion
+    if getattr(token, "flags", 0) & PASTED and chain and chain[-1].from_arg and             getattr(chain[-1].inv, "outer", None) is not None:
+        # a token made by ## from an argument: Clang spells it in its scratch space, expanded from the replacement
+        # list of the macro whose ## made it (`CAT(un, def)` is at `CAT`; inside `W(x) CAT(x, def)`, at `W`)
+        chain = chain[-1].inv.outer + (chain[-1].inv,)
+    for expansion in reversed(chain):
         if not expansion.from_arg:      # from the replacement list: to the invocation
             ref, line, col = expansion.call_ref, expansion.call_line, expansion.call_col
     if ref is None:
