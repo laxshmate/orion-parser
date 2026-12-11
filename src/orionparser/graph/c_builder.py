@@ -162,6 +162,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.bitfield_vars = set()    # field Vars declared with a bit width
         self.layout_items = defaultdict(list)   # struct / union Type -> its field Vars in order (unnamed bit-fields too)
         self.field_aligns = {}        # field Var -> its _Alignas value
+        self.last_tentative = {}      # global Var -> index of its last tentative definition in its decls
         self.const_fold = {}          # const object Var -> the value Clang's evaluator folds it to (c_constant.fold)
         # integer constant expressions with the target's type layout (sizeof, _Alignof, offsetof)
         tool = getattr(self.recorded, "tool", None) if self.recorded is not None else None
@@ -992,7 +993,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
     def folded(self, node):
         """The value Clang gives an integer constant expression it may fold (a case value, an enumerator, a bit-field
         width, a static assertion: VerifyIntegerConstantExpression with GNU folding, `const int k = 2; case k:`): the
-        folded int without side effects, else None."""
+        folded int without side effects, else None.  (In a constant context: Sema folds an integer constant
+        expression with InConstantContext; ``vla_fold`` is the fold of TryToFixInvalidVariablyModifiedType.)"""
+        return self.evaluator.fold_int(node, constant=True)
+
+    def vla_fold(self, node):
+        """Expr::EvaluateAsInt of an array bound Clang folds to fix a variably modified type (not in a constant
+        context)."""
         return self.evaluator.fold_int(node)
 
     def wrapped(self, e, own=0):
@@ -1513,6 +1520,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.record_decl(node, self.declarator_loc(item, item["declarator"]), type=written,
                                  storage=_written_storage(info["storage"]),
                                  is_definition=init is not None or "extern" not in info["storage"])
+                if init is None and "extern" not in info["storage"]:
+                    self.last_tentative[node] = len(self.nodes[node]["decls"]) - 1
             # C17 6.2.7: the composite type - a length known from an earlier declaration stays (`int c[2];
             # extern int c[];` is `int[2]` there), one given now completes it (`int a[]; int a[4];`)
             self.var_dims[node] = _composite_dims(self.var_dims.get(node), self.array_dims(chain))
@@ -2059,6 +2068,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         callee = e["callee"]
         if callee["type"] == "Identifier" and self.lookup(callee["name"]) is None and _NOT_CALL.fullmatch(
                 callee["name"]):
+            if callee["name"] == "__builtin_choose_expr":
+                self.about(e)
+                self.check_choose_conditions(e)
             node = self.ope(e, "Builtin", callee["name"])
             for index, argument in enumerate(e["arguments"]):
                 self.ast(node, self.expr(argument), "arg", index)
@@ -2477,11 +2489,25 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                         [name for name, _ in fields])
         return ("scalar",)
 
-    def is_char_array(self, shape):
+    def is_char_array(self, shape, string=None):
+        """``shape`` is an array a string literal initializes as a whole (Clang's IsStringInit, SIF_None): of a
+        character type for a narrow / u8 literal, of a type compatible with wchar_t / char16_t / char32_t for an
+        L / u / U one (`int w[] = { L"ab" }` has 3 elements).  Without ``string``: an array of a character type."""
         if shape is None or shape[0] != "array":
             return False
         element = self.resolve(shape[2])
-        return element is not None and not element[1] and isinstance(element[0], str) and "char" in element[0]
+        if element is None or element[1] or not isinstance(element[0], str):
+            return False
+        if string is None:
+            return "char" in element[0]
+        from .c_checks import _canonical_words
+        name = _canonical_words(element[0])
+        prefixes = [part[:part.index('"')] for part in string.get("parts") or () if '"' in part]
+        prefix = next((x for x in prefixes if x not in ("", "u8")), "")
+        if prefix == "":
+            return name in ("char", "signed char", "unsigned char")
+        wide = self.wide_types().get(prefix)
+        return wide is not None and name == wide[1]
 
     def check_initializer(self, ast, ct, dims):
         """The semantic form Clang builds of a brace-enclosed initializer (C17 6.7.9), from the syntactic one.
@@ -2530,7 +2556,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         # the length an array of unknown size gets (C17 6.7.9p22): one past the largest index initialized
         if shape is not None and shape[0] == "array":
             elements = ast["elements"]
-            if self.is_char_array(shape) and elements and elements[0]["type"] == "StringLiteral":
+            if elements and elements[0]["type"] == "StringLiteral" and self.is_char_array(shape, elements[0]):
                 self.completed = _string_length(elements[0]["parts"])
             else:
                 indices = [path[0][0] for kind, path, _ in self.placements if kind != "designated" and path]
@@ -2576,8 +2602,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         if shape is None:
             raise _UnknownShape()
         self.placements.append(("reset", base, node))
-        if shape[0] == "scalar" or (self.is_char_array(shape) and elements
-                                    and elements[0]["type"] == "StringLiteral"):
+        if shape[0] == "scalar" or (elements and elements[0]["type"] == "StringLiteral"
+                                    and self.is_char_array(shape, elements[0])):
             # `int x = {f(), g()}` / `char s[4] = {"abc", …}`: the first one initializes, the rest is dropped
             for position, (element, item) in enumerate(zip(elements, items)):
                 if position == 0:
@@ -2629,7 +2655,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             self.walk_list(element, target, path)
             self.consumed(stack)
             return
-        if kind == "StringLiteral" and self.is_char_array(target):
+        if kind == "StringLiteral" and self.is_char_array(target, element):
             self.check_string_length(element, target)
             self.placements.append(("whole", path, item))
             self.consumed(stack)
@@ -2641,7 +2667,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.consumed(stack)
                 return
             # brace elision: the expression initializes the first scalar inside, the rest follows
-            while target[0] != "scalar" and not (kind == "StringLiteral" and self.is_char_array(target)):
+            while target[0] != "scalar" and not (kind == "StringLiteral" and self.is_char_array(target, element)):
                 stack.append([target, 0])
                 if not self.advance(stack):
                     raise _UnknownShape()        # an empty aggregate (`struct {}`) in an elided list
@@ -2762,7 +2788,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         if self.owner is None:
             self.owner = (self.placed(s)[0], "_Static_assert")
         node = self.ope(s, "StaticAssert", "_Static_assert")
-        self.nodes[node]["value"] = self.folded(s["test"])
+        self.nodes[node]["value"] = self.evaluator.fold_condition(s["test"])
         self.ast(node, self.expr(s["test"]), "cond", 0)
         self.check_static_assert(s, self.nodes[node]["value"])
         if s["message"] is not None:            # (`_Static_assert(cond)`: C23, a GNU-mode extension)
@@ -3299,7 +3325,24 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             self.nodes[call]["resolved"] = M.DIRECT if self.nodes[target]["is_definition"] else M.EXTERNAL
         self.flow_finish()
         self.incomplete_types()
+        self.complete_tentative_arrays()
         self.finish_checks()
+
+    def complete_tentative_arrays(self):
+        """C17 6.9.2p2 (Clang's ActOnEndOfTranslationUnit): a file-scope array whose length no declaration gave
+        and that no declaration initializes gets one element at the end of the unit — on its acting definition
+        (the last tentative definition: `int t[];`, `static int u[];`), and as the variable's type."""
+        for node, index in self.last_tentative.items():
+            dims = self.var_dims.get(node)
+            if node in self.initialized or not dims or dims[0] is not None:
+                continue
+            dims = [1] + list(dims[1:])
+            self.var_dims[node] = dims
+            data = self.nodes[node]
+            data["array_lengths"] = dims
+            record = data["decls"][index]
+            record["array_lengths"] = list(dims)
+            record["type"] = re.sub(r"\[\]", "[1]", record["type"], count=1)
 
     def implicit_func(self, name, callee):
         """The implicit Func of the calls of ``name`` no declaration names (Clang's implicit FunctionDecl `int

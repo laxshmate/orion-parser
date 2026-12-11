@@ -67,6 +67,15 @@ class DeclChecks:
             return False
         key = id(size)
         found = self.vla_memo.get(key)
+        if found is None and self.check_on:
+            # (BuildArrayType: the size has an integer type, checked before anything else)
+            try:
+                t = self.value_ft(size)
+            except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+                t = None
+            if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f"):
+                self.about(size)
+                self.type_reject(self.written_start(size), f"size of array has non-integer type {self.show(t)}")
         if found is None:
             saved = getattr(self, "ice_error_at", None)
             found = not isinstance(self.constant(size), int) or self.ice_problem(size) is not None
@@ -81,7 +90,7 @@ class DeclChecks:
         if not self.vla_bound(size):
             return self.constant(size)
         if id(size) in self.fold_vla:
-            value = self.folded(size)
+            value = self.vla_fold(size)
             if isinstance(value, int) and value >= 0:
                 return value
         return "?"
@@ -117,7 +126,7 @@ class DeclChecks:
             return
         for b in bounds:
             self.fold_vla.add(id(b))
-        values = [self.folded(b) for b in vla]
+        values = [self.vla_fold(b) for b in vla]
         if all(isinstance(v, int) and v >= 0 for v in values):
             self.reject(name_offset, "variable length array folded to constant array as an extension",
                         pedantic=True)

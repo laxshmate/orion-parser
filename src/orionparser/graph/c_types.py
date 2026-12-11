@@ -712,7 +712,10 @@ class TypeChecks:
         if kind == "CompoundLiteral":
             t = self.type_name_ft(e["target"])
             if t is not None and t[0] == "a" and t[2] is None:
-                return ("a", t[1], "?")         # (`(int[]){1, 2}`: its length comes from the initializer)
+                # (`(int[]){1, 2}`: its length comes from the initializer, C17 6.7.9p22)
+                typed = self.evaluator.literal_type(e)
+                length = typed[1][0] if typed is not None and typed[1] and isinstance(typed[1][0], int) else "?"
+                return ("a", t[1], length)
             return t
         if kind == "BuiltinExpression":
             name = e.get("name")

@@ -113,8 +113,9 @@ class SemanticChecks:
         span = self.positions.get(id(e)) if isinstance(e, dict) else None
         return span[1] if span else None
 
-    def written_start(self, e):
-        """Where expression ``e`` starts as written, its enclosing parentheses included (Clang's ParenExpr)."""
+    def written_start(self, e, low=None, high=None):
+        """Where expression ``e`` starts as written, its enclosing parentheses included (Clang's ParenExpr); not
+        past ``low`` / ``high`` (the inside of a call's parentheses: they are not a ParenExpr)."""
         start, end = self.start_of(e), self.end_of(e)
         if start is None or end is None:
             return start
@@ -125,6 +126,8 @@ class SemanticChecks:
             after = end
             while after < len(self.source) and self.source[after].isspace():
                 after += 1
+            if low is not None and high is not None and (before < low or after > high):
+                return start
             if before >= 0 and self.source[before] == "(" and after < len(self.source) and self.source[after] == ")":
                 start, end = before, after + 1
             else:
@@ -380,13 +383,269 @@ class SemanticChecks:
         return (inner | (levels[0] if levels else set())) <= {"const"}
 
     # -- integer constant expressions --------------------------------------------------------------------------
-    def ice_problem(self, e):
-        """None if ``e`` may be an integer constant expression; "error" if Clang cannot fold it (it reads an
-        object that is not const, or calls a function); "fold" if Clang folds it (a const object, a comma, a
-        floating operand that is not the immediate operand of a cast — C17 6.6p6, Clang's CheckICE): an
-        extension.  After "error", ``self.ice_error_at`` is Clang's place of the diagnostic: the first
-        subexpression its evaluator fails on (an object read, a call: its name; an assignment, `++`: its
-        operator), or the start of ``e`` when that is a division by zero."""
+    def ice_problem(self, e, boolean=False):
+        """Clang's Sema::VerifyIntegerConstantExpression (C; ``boolean``: of a static assertion's condition, which
+        is converted to bool first — a floating or pointer condition is folded): None if ``e`` is an integer
+        constant expression
+        (CheckICE, ``ice_kind``); else Clang folds it (Expr::EvaluateAsRValue in a constant context, c_constant):
+        "fold" when that gives an integer without side effects — an extension, -Wgnu-folding-constant (pedantic),
+        reported at ``self.fold_at`` — and "error" otherwise, at ``self.ice_error_at``.  Both places follow
+        Clang's notes: the subexpression of a lone note_invalid_subexpr_in_const_expr (an object read, a call: at
+        its name; a pointer subtraction of two objects: at the operator), else the start of ``e``; where Orion's
+        evaluator fails without a note of Clang's, the first subexpression that is not a constant
+        (``_syntactic_failure``)."""
+        if self.ice_kind(e) == "ice":
+            return None
+        found, effects = self.evaluator.fold(e, constant=True)
+        notes = self.evaluator.last_notes
+        from .c_constant import Int, Ptr
+        if boolean and isinstance(found, (float, Ptr)) and not (isinstance(found, Ptr) and found.as_int):
+            found = Int(int(bool(found.truth() if isinstance(found, Ptr) else found)))   # (converted to bool)
+        if isinstance(found, Int) and not effects:
+            self.fold_at = self.note_place(e, notes, None)
+            return "fold"
+        self.ice_error_at = self.note_place(e, notes, self._syntactic_failure(e))
+        return "error"
+
+    def note_place(self, e, notes, fallback):
+        """Where VerifyIntegerConstantExpression reports: the getExprLoc of a lone invalid-subexpression note,
+        else the start of the expression (a note Orion's evaluator does not give: ``fallback``)."""
+        if len(notes) == 1 and notes[0][0] in ("sub", "read"):
+            at = self.expr_loc(notes[0][1]) if notes[0][0] == "sub" else self.written_start(
+                notes[0][1], *(notes[0][2] if len(notes[0]) > 2 else ()))
+            if at is not None:
+                return at
+        if notes and notes[0][0] == "silent" and fallback is not None:
+            return fallback
+        return self.written_start(e)
+
+    def expr_loc(self, x, depth=0):
+        """Clang's Expr::getExprLoc of an expression: the operator of a binary / postfix unary / conditional
+        expression, the member name of a member access, that of the base of a subscript, else its start."""
+        if not isinstance(x, dict) or depth > 100:
+            return None
+        kind = x.get("type")
+        if kind in ("BinaryExpression", "AssignmentExpression"):
+            return self.op_after(x["left"], x["operator"])
+        if kind == "CommaExpression":
+            return self.op_after(x["left"], ",")
+        if kind == "ConditionalExpression":
+            return self.op_after(x["test"], "?")
+        if kind == "UnaryExpression" and x.get("operator") in ("++", "--") and not x.get("prefix", True):
+            return self.op_after(x["operand"], x["operator"])
+        if kind == "SubscriptExpression":
+            return self.expr_loc(x["base"], depth + 1)
+        if kind == "MemberExpression":
+            at = self.op_after(x["base"], x["operator"])
+            if at is None:
+                return self.start_of(x)
+            at += len(x["operator"])
+            while at < len(self.source) and self.source[at].isspace():
+                at += 1
+            return at
+        return self.start_of(x)
+
+    def ice_kind(self, e, depth=0):
+        """Clang's CheckICE (ExprConstant.cpp) for C: "ice", "unevaluated" (IK_ICEIfUnevaluated: a C99 comma, a
+        division by zero — constants only where not evaluated) or "not"."""
+        if not isinstance(e, dict) or depth > 200:
+            return "ice"
+        kind = e.get("type")
+        if self.floating_rules() and kind not in ("CastExpression",):
+            try:
+                t = self.value_ft(e)
+            except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+                t = None
+            if t is not None and not self.is_integer(t):
+                return "not"                    # (not of an integer type)
+        rank = {"ice": 0, "unevaluated": 1, "not": 2}
+
+        def worst(*kinds):
+            return max(kinds, key=lambda k: rank[k])
+
+        if kind in ("NumericLiteral", "CharacterLiteral"):
+            if not self.floating_rules():
+                return "ice"
+            return "not" if isinstance(self.evaluator.number(e["raw"]), float) and kind == "NumericLiteral" \
+                else "ice"
+        if kind == "Identifier":
+            target = self.lookup(e["name"])
+            if target is not None and self.nodes[target].get("role") == "enumerator":
+                return "ice"
+            return "not"
+        if kind in ("StringLiteral", "SubscriptExpression", "MemberExpression", "CompoundLiteral",
+                    "GNUStatementExpression", "AssignmentExpression", "GNULabelAddress"):
+            return "not"
+        if kind == "GenericSelection":
+            selected = self.generic_selected(e)
+            if selected is None:
+                return "ice"
+            return self.ice_kind(e["associations"][selected]["expression"], depth + 1)
+        if kind == "BuiltinExpression":
+            name = e.get("name")
+            if name == "__builtin_types_compatible_p":
+                return "ice"
+            if name in ("__builtin_offsetof", "offsetof"):
+                return self._eval_in_ice(e)
+            return "not"
+        if kind == "UnaryExpression":
+            op = e["operator"]
+            if op in ("++", "--", "&", "*"):
+                return "not"
+            if op == "sizeof":
+                return "not" if self.sizeof_vla(e["operand"]) else "ice"
+            if op in ("_Alignof", "__alignof__", "__alignof"):
+                return "ice"
+            return self.ice_kind(e["operand"], depth + 1)
+        if kind == "CommaExpression":
+            left, right = self.ice_kind(e["left"], depth + 1), self.ice_kind(e["right"], depth + 1)
+            if left == right == "ice":
+                return "unevaluated"            # (C99 6.6p3: a comma only where it is not evaluated)
+            return worst(left, right)
+        if kind == "BinaryExpression":
+            op = e["operator"]
+            left, right = self.ice_kind(e["left"], depth + 1), self.ice_kind(e["right"], depth + 1)
+            if op in ("&&", "||"):
+                if left == "ice" and right == "unevaluated":
+                    value = self.evaluator.value(e["left"])
+                    if value is not None and (op == "&&") != (value == 0):
+                        return right
+                    return "ice"
+                return worst(left, right)
+            if op in ("/", "%") and left == right == "ice":
+                divisor = self.evaluator.value(e["right"])
+                if divisor == 0:
+                    return "unevaluated"
+                if divisor == -1 and self._signed_minimum(e["left"]):
+                    return "unevaluated"
+            return worst(left, right)
+        if kind == "CastExpression":
+            return self._cast_ice_kind(e, depth)
+        if kind == "ConditionalExpression":
+            if e.get("consequent") is None:     # GNU `a ?: b` (BinaryConditionalOperator)
+                common = self.ice_kind(e["test"], depth + 1)
+                if common == "not":
+                    return common
+                other = self.ice_kind(e["alternate"], depth + 1)
+                if other == "not":
+                    return other
+                if common == "unevaluated":
+                    return common
+                if other == "unevaluated" and (self.evaluator.value(e["test"]) or 0) != 0:
+                    return "ice"
+                return other
+            test = e["test"]
+            while test.get("type") == "CastExpression":
+                test = test["operand"]
+            if test.get("type") == "CallExpression" and test["callee"].get("type") == "Identifier" \
+                    and test["callee"]["name"] == "__builtin_constant_p":
+                from .c_constant_builtins import builtin_name
+                if builtin_name(self.evaluator, "__builtin_constant_p") is not None:
+                    return self._eval_in_ice(e)     # (only the side chosen counts, fully evaluated: GCC PR38377)
+            cond = self.ice_kind(e["test"], depth + 1)
+            if cond == "not":
+                return cond
+            then, other = self.ice_kind(e["consequent"], depth + 1), self.ice_kind(e["alternate"], depth + 1)
+            if then == "not":
+                return then
+            if other == "not":
+                return other
+            if cond == "unevaluated":
+                return cond
+            if then == other == "ice":
+                return "ice"
+            return other if self.evaluator.value(e["test"]) == 0 else then
+        if kind == "CallExpression":
+            callee = e["callee"]
+            if callee.get("type") != "Identifier":
+                return "not"
+            from .c_constant_builtins import builtin_name
+            name = builtin_name(self.evaluator, callee["name"])
+            if name == "__builtin_choose_expr" and len(e["arguments"]) == 3:
+                cond = self.evaluator.ice_value(e["arguments"][0])
+                if cond is None:
+                    return "not"
+                return self.ice_kind(e["arguments"][1 if cond else 2], depth + 1)
+            if name is None:
+                return "not"
+            return self._eval_in_ice(e)         # (a builtin: CheckEvalInICE)
+        return "not"
+
+    def check_choose_conditions(self, e):
+        """The condition of each `__builtin_choose_expr` in ``e`` is an integer constant expression (Sema's
+        ActOnChooseExpr: VerifyIntegerConstantExpression without folding): "'__builtin_choose_expr' requires a
+        constant expression", where Clang reports."""
+        if not self.check_on:
+            return
+        from .c_constant_builtins import builtin_name
+        stack = [e]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, list):
+                stack.extend(reversed(x))
+                continue
+            if not isinstance(x, dict):
+                continue
+            if x.get("type") == "CallExpression" and x["callee"].get("type") == "Identifier" \
+                    and x["callee"]["name"] == "__builtin_choose_expr" and len(x.get("arguments") or ()) == 3 \
+                    and builtin_name(self.evaluator, "__builtin_choose_expr") is not None:
+                cond = x["arguments"][0]
+                stack.append(cond)
+                problem = self.ice_problem(cond)
+                if problem is not None:
+                    self.reject(self.fold_at if problem == "fold" else self.ice_error_at,
+                                "'__builtin_choose_expr' requires a constant expression")
+                stack.extend(reversed(x["arguments"][1:]))
+                continue
+            stack.extend(reversed([v for v in x.values() if isinstance(v, (dict, list))]))
+
+    def _eval_in_ice(self, e):
+        """CheckEvalInICE: an integer folded without side effects, in a constant context."""
+        from .c_constant import Int
+        found, effects = self.evaluator.fold(e, constant=True)
+        return "ice" if isinstance(found, Int) and not effects else "not"
+
+    def _signed_minimum(self, e):
+        """``e`` (an integer constant expression) is the minimum of its signed type (`INT_MIN / -1`)."""
+        from .c_constant import Int
+        found = self.evaluator.evaluate(e)
+        return isinstance(found, Int) and found.signed and found.value == -(1 << (found.bits - 1))
+
+    def _cast_ice_kind(self, e, depth):
+        """CheckICE of a cast: the immediate floating literal of an explicit cast is a constant when it fits;
+        otherwise only an integral (or to _Bool, or no-op) conversion of an integer constant expression is one."""
+        operand = e["operand"]
+        target = self.type_name_ft(e["target"])
+        if self.floating_rules() and target is not None and not self.is_integer(target) \
+                and not (target[0] == "b" and target[1] == "_Bool"):
+            return "not"                        # (the cast is not of an integer type)
+        if operand.get("type") == "NumericLiteral" and isinstance(self.evaluator.number(operand["raw"]), float):
+            if not self.floating_rules():
+                return "ice"
+            if target is None:
+                return "ice"
+            return "ice" if self.float_fits(self.evaluator.number(operand["raw"]), target) else "not"
+        if self.floating_rules():
+            try:
+                source = self.value_ft(operand)
+            except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+                source = None
+            if source is not None and not (self.is_integer(source) or (source[0] == "b" and source[1] == "_Bool")):
+                return "not"                    # (a floating, pointer … operand: not an integral conversion)
+        return self.ice_kind(operand, depth + 1)
+
+    def _syntactic_failure(self, e):
+        """The first subexpression that is not a constant (an object read, a call: at its start; an assignment,
+        `++`: at its operator; a division by zero: the start of ``e``), or None: where Clang reports when Orion's
+        evaluator fails without a note of Clang's."""
+        failures = self._ice_walk(e)[1]
+        if not failures:
+            return None
+        at, division = min(failures, key=lambda f: (f[0] is None, f[0] or 0))
+        return self.written_start(e) if division or at is None else at
+
+    def _ice_walk(self, e):
+        """(worst, failures) of the syntactic walk below (the places for ``_syntactic_failure``)."""
         worst = None
         failures = []                       # (offset, division by zero?)
         stack = [(e, False, False)]
@@ -501,11 +760,7 @@ class SemanticChecks:
                 # (a division by zero is not a constant: Clang's CheckICE)
                 failures.append((self.start_of(x), True))
             stack.extend((v, False, guarded) for k, v in x.items() if isinstance(v, (dict, list)))
-        if failures:
-            at, division = min(failures, key=lambda f: (f[0] is None, f[0] or 0))
-            self.ice_error_at = self.written_start(e) if division or at is None else at
-            return "error"
-        return worst
+        return worst, failures
 
     @staticmethod
     def floating_rules():
@@ -548,16 +803,23 @@ class SemanticChecks:
         self.about(e)
         if not self.check_on or e is None:
             return
-        if what == "case" and e.get("type") == "NumericLiteral" and isinstance(self.evaluator.number(e["raw"]),
-                                                                                 float):
-            self.reject(self.written_start(e), "integer constant expression must have integer type")
-        problem = self.ice_problem(e)
+        self.check_choose_conditions(e)
+        if what != "static-assert" and self.floating_rules():
+            # (VerifyIntegerConstantExpression: the type first; a static assertion is converted to bool instead)
+            try:
+                t = self.value_ft(e)
+            except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+                t = None
+            if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f"):
+                self.reject(self.written_start(e), f"integer constant expression must have integer type, not "
+                                                   f"{self.show(t)}")
+        problem = self.ice_problem(e, boolean=what == "static-assert")
         if problem == "error":
             self.reject(self.ice_error_at, "static assertion expression is not an integral constant expression"
                         if what == "static-assert" else "expression is not an integer constant expression")
         elif problem == "fold":
-            self.reject(self.written_start(e), "expression is not an integer constant expression; folding it to a "
-                                          "constant is a GNU extension", pedantic=True)
+            self.reject(self.fold_at, "expression is not an integer constant expression; folding it to a "
+                                      "constant is a GNU extension", pedantic=True)
 
     def check_bitfield_width(self, width, value, name, offset):
         """Clang's VerifyBitField: a negative width, a named bit-field of width zero (at the member's name, or
