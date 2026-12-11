@@ -314,9 +314,11 @@ def recorded_stamps(unit):
 
 
 def probed(unit):
-    """(absent, present): the names the built-in preprocessor looked at (Result.probes) and did not / did find."""
+    """(absent, present): the names the built-in preprocessor looked at (Result.probes) and did not / did find.
+    (``recorded_probes`` asks each again exactly; a name not found because of its case under the sysroot exists for
+    Windows and is not "absent" here - it would never let the entry hit.)"""
     probes = getattr(unit.preprocess_result, "probes", None) or {}
-    absent = sorted({os.path.abspath(p) for p, found in probes.items() if not found})
+    absent = sorted({os.path.abspath(p) for p, found in probes.items() if not found and not os.path.exists(p)})
     present = sorted({os.path.abspath(p) for p, found in probes.items() if found})
     return absent, present
 
