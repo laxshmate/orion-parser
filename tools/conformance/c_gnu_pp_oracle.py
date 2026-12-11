@@ -401,6 +401,8 @@ def original_place(on_text, on_file):
 
 # -- the GNU-mode view of a .c for the tools that hand a source file to clang / libclang (audit8 A5) -----------------
 _VIEWS = [0]
+_MASK = "__ORION_BUILTIN__"
+_MASK_ARGS = ["-D%s=%s" % (name, _MASK) for name in ("__LINE__", "__TIME__", "__DATE__")]
 
 
 def _comparable(tokens):
@@ -423,25 +425,44 @@ def gnu_view(path, flags, include_dirs=(), options=()):
     clang flags that preprocess the file (``-E`` is added; -fsyntax-only / -ast-dump dropped).  Raises ValueError
     when GCC rejects the file or when even the copy is preprocessed differently (no GNU view: fail loudly)."""
     path = Path(path)
-    accepted, place, message, gcc = gnu_cpp(path, include_dirs, options, [path.parent])
-    if not accepted:
-        raise ValueError("GNU cpp rejects %s: %s %s" % (path.name, place, message))
-    wanted = _comparable(pp_tokens(gcc))
 
-    def clang_tokens(file):
+    def gcc_tokens(file, masked):
+        accepted, place, message, gcc = gnu_cpp(file, include_dirs, options, [path.parent],
+                                                _MASK_ARGS if masked else ())
+        if not accepted:
+            raise ValueError("GNU cpp rejects %s: %s %s" % (path.name, place, message))
+        return _comparable(pp_tokens(gcc))
+
+    def clang_tokens(file, masked):
         cut = [f for f in flags if f not in ("-fsyntax-only", "-Xclang", "-ast-dump=json")]
-        run = subprocess.run(["clang", *cut, "-E", str(file)], capture_output=True)
+        run = subprocess.run(["clang", *cut, *(_MASK_ARGS if masked else ()), "-E", str(file)], capture_output=True)
         if run.returncode:
             return None
         return _comparable(pp_tokens(run.stdout.decode("utf-8", "surrogateescape")))
-    if clang_tokens(path) == wanted:
+
+    def alike(file):
+        """The same tokens, or tokens that differ only where a clock / line built-in was expanded: GCC 11 and clang
+        give `__LINE__` in a macro's arguments over several lines different values (GCC the line where the
+        invocation begins, clang the line of its closing parenthesis), and two runs may see two seconds.  Run again with those
+        built-ins defined as a marker: the tokens must then be equal, and every difference of the first run must
+        be at a marker."""
+        mine, theirs = clang_tokens(file, False), gcc_tokens(file, False)
+        if mine == theirs:
+            return True
+        if mine is None or len(mine) != len(theirs):
+            return False
+        mine_m, theirs_m = clang_tokens(file, True), gcc_tokens(file, True)
+        if mine_m != theirs_m or len(mine_m) != len(mine):
+            return False
+        return all(a == b or m == _MASK for a, b, m in zip(mine, theirs, mine_m))
+    if alike(path):
         return "same", path
     _VIEWS[0] += 1
     dest = path.parent / (".gnuview_%d_%d_%s" % (os.getpid(), _VIEWS[0], path.name))
     copy = gcc_resolved_copy(path, include_dirs, options, dest=dest)
     if copy is None:
         raise ValueError("GNU cpp rejects %s" % path.name)
-    if clang_tokens(copy) != wanted:
+    if not alike(copy):
         os.unlink(copy)
         raise ValueError("GCC and clang preprocess %s differently, its GCC-resolved copy too: no GNU view"
                          % path.name)

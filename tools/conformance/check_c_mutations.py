@@ -224,6 +224,7 @@ MUTATIONS = {
     "cache-probes-case-blind": "the cache asks a probe again with os.path.isfile (no sysroot case, no a/../b)",
     "cache-key-env-blind": "the cache key leaves out ORION_CLANG_TARGET and the folder of relative paths",
     "gnu-view-ignored": "the all-nodes / origin comparison hands clang the .c even where GNU cpp reads it otherwise",
+    "gnu-view-line-strict": "the GNU view counts a different __LINE__ in multi-line macro arguments as another reading",
     # audit8 (Maker H)
     "element-alignment-unchecked": "an array of an element whose size is not a multiple of its alignment is accepted",
     "unnamed-bitfields-ignored-on-arm": "an unnamed bit-field does not give the record its alignment on ARM / AArch64",
@@ -1189,6 +1190,13 @@ def apply(name):
         import os as _os
         from orionparser.languages.c.cpp import preprocessor
         preprocessor.file_found = lambda host, sysroot=None: _os.path.isfile(host)
+    elif name == "gnu-view-line-strict":
+        import c_gnu_pp_oracle
+        original = c_gnu_pp_oracle.gnu_cpp
+
+        def gnu_cpp(path, include_dirs=None, options=(), quote_dirs=(), args=()):
+            return original(path, include_dirs, options, quote_dirs, [a for a in args if "__ORION_BUILTIN__" not in a])
+        c_gnu_pp_oracle.gnu_cpp = gnu_cpp
     elif name == "gnu-view-ignored":
         from pathlib import Path as _Path
         import c_gnu_pp_oracle
