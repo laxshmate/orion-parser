@@ -212,7 +212,11 @@ class Server:
             if "method" in payload:
                 self.notifications.append(payload)
             return
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        text = json.dumps(payload, ensure_ascii=False)
+        # (a byte of a C source that is not UTF-8 is a surrogate escape: written as the JSON escape \udcXX, C spec
+        # §12.21.3; UTF-8 cannot encode it)
+        data = text.encode("utf-8", "backslashreplace") if any("\udc80" <= c <= "\udcff" for c in text) \
+            else text.encode("utf-8")
         self._out.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii"))
         self._out.write(data)
         self._out.flush()
