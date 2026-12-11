@@ -305,3 +305,105 @@ def test_include_search_miss_before_the_found_header_invalidates(tmp_path):
     (first_dir / "cfg.h").write_text("int from_a;\n", encoding="utf-8")
     again = build(source, cache, include_dirs=[first_dir, second_dir])
     assert again.graph["cache"]["hit"] is False and any(d.get("name") == "from_a" for _, d in again.nodes(data=True))
+
+
+# -- audit8 R24: what changes a unit without being read --------------------------------------------------------
+def _once_pair(tmp_path):
+    """Two #pragma once headers with the same content; GNU cpp skips the second when it also has the first's size
+    and modification time (seconds).  ``read_twice`` is declared when the second one is read."""
+    for name in ("once_a.h", "once_b.h"):
+        (tmp_path / name).write_text("#pragma once\n#ifdef SEEN\nint read_twice;\n#endif\n#define SEEN\n",
+                                     encoding="utf-8", newline="\n")
+    stamp = (tmp_path / "once_a.h").stat()
+    os.utime(tmp_path / "once_b.h", ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    source = tmp_path / "u.c"
+    source.write_text('#include "once_a.h"\n#include "once_b.h"\nint f(void) { return 0; }\n',
+                      encoding="utf-8", newline="\n")
+    return source
+
+
+def _named(graph, name):
+    return any(d.get("name") == name for _, d in graph.nodes(data=True))
+
+
+@pytest.mark.parametrize("touched", ["once_b.h", "once_a.h"])
+def test_pragma_once_identity_broken_by_a_touch_invalidates(tmp_path, touched):
+    source, cache = _once_pair(tmp_path), tmp_path / "cache"
+    first = build(source, cache)
+    assert not _named(first, "read_twice")
+    assert build(source, cache).graph["cache"]["hit"] is True
+    later = (tmp_path / touched).stat().st_mtime + 5
+    os.utime(tmp_path / touched, (later, later))
+    again = build(source, cache)
+    assert again.graph["cache"]["hit"] is False and _named(again, "read_twice")
+
+
+def test_pragma_once_identity_made_by_a_touch_invalidates(tmp_path):
+    source, cache = _once_pair(tmp_path), tmp_path / "cache"
+    later = (tmp_path / "once_b.h").stat().st_mtime + 5
+    os.utime(tmp_path / "once_b.h", (later, later))
+    assert _named(build(source, cache), "read_twice")
+    stamp = (tmp_path / "once_a.h").stat()
+    os.utime(tmp_path / "once_b.h", ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    again = build(source, cache)
+    assert again.graph["cache"]["hit"] is False and not _named(again, "read_twice")
+
+
+def _texts(graph):
+    return {d.get("raw") for _, d in graph.nodes(data=True) if d.get("raw")}
+
+
+def test_timestamp_follows_the_file_time(tmp_path):
+    source, cache = tmp_path / "t.c", tmp_path / "cache"
+    source.write_text("const char *s = __TIMESTAMP__;\n", encoding="utf-8", newline="\n")
+    first = build(source, cache)
+    assert build(source, cache).graph["cache"]["hit"] is True
+    later = source.stat().st_mtime + 3600
+    os.utime(source, (later, later))
+    again = build(source, cache)
+    assert again.graph["cache"]["hit"] is False and _texts(again) != _texts(first)
+
+
+def test_time_is_never_served_and_date_only_on_its_day(tmp_path, monkeypatch):
+    from orionparser.languages.c.cpp import preprocessor
+    cache = tmp_path / "cache"
+    clock = tmp_path / "clock.c"
+    clock.write_text("const char *t = __TIME__;\n", encoding="utf-8", newline="\n")
+    build(clock, cache)
+    assert build(clock, cache).graph["cache"]["hit"] is False
+    day = tmp_path / "day.c"
+    day.write_text("const char *d = __DATE__;\n", encoding="utf-8", newline="\n")
+    build(day, cache)
+    assert build(day, cache).graph["cache"]["hit"] is True
+    monkeypatch.setattr(preprocessor, "clock_texts", lambda now=None: ('"Jan  1 1999"', '"00:00:00"'))
+    assert build(day, cache).graph["cache"]["hit"] is False
+
+
+def test_key_has_the_clang_target_and_the_folder_of_relative_paths(tmp_path, monkeypatch):
+    source = project(tmp_path)
+    monkeypatch.delenv("ORION_CLANG_TARGET", raising=False)
+    plain = cache_key(source)[0]
+    monkeypatch.setenv("ORION_CLANG_TARGET", "aarch64")
+    assert cache_key(source)[0] != plain
+    monkeypatch.delenv("ORION_CLANG_TARGET")
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "main.i").write_bytes(source.read_bytes())
+    monkeypatch.chdir(tmp_path)
+    here = cache_key(Path("main.i"), forced_includes=["h.h"])[0]
+    monkeypatch.chdir(other)
+    (other / "h.h").write_bytes((tmp_path / "h.h").read_bytes())
+    assert cache_key(Path("main.i"), forced_includes=["h.h"])[0] != here
+
+
+def test_file_found_asks_the_case_under_the_sysroot(tmp_path):
+    from orionparser.languages.c.cpp.preprocessor import file_found
+    root = tmp_path / "sysroot"
+    (root / "usr" / "include").mkdir(parents=True)
+    (root / "usr" / "include" / "Stdio.h").write_text("\n", encoding="utf-8")
+    asked = str(root / "usr" / "include" / "stdio.h")
+    assert file_found(asked) is (os.name == "nt")       # (Windows: the case does not count)
+    assert file_found(asked, str(root)) is False       # (Linux semantics in the sysroot)
+    (root / "usr" / "include" / "Stdio.h").rename(root / "usr" / "include" / "stdio.h")
+    assert file_found(asked, str(root)) is True
+    assert file_found(str(tmp_path / "gone" / ".." / "sysroot" / "usr" / "include" / "stdio.h")) is False

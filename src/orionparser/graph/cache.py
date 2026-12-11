@@ -20,6 +20,15 @@ Each entry also records what the unit depended on:
   of them exists now, a new header would shadow the old one or a test would change: rebuilt.
 * ``present``: the names the built-in preprocessor looked at and found (a ``__has_include`` that is true reads
   nothing).  If one of them is gone: rebuilt.
+* ``probes``: every name the built-in preprocessor looked at, with its answer as the preprocessor gave it (in the
+  sysroot the case of every component counts, ``a/../b`` needs ``a``: ``file_found``); asked again on a lookup.
+* ``stamps``: the files GNU cpp's ``#pragma once`` identity compared (size, modification time in seconds and
+  content): one it skipped is not read, one it read could become a copy - a touch changes the unit (audit8 R24).
+* ``clock``: ``__DATE__`` (valid while the date is the same), ``__TIME__`` (never valid again) and
+  ``__TIMESTAMP__`` (the file's modification time) the text took.
+
+The key also has the strict analysis's Clang target (``ORION_CLANG_TARGET``) and, when a path was given relative,
+the current folder (a relative -include / -I / file name is found and spelled from it).
 
 Unreadable, stale or foreign-version entries are rebuilt silently; broken files are removed.  The graph is
 read with a restricted unpickler (only networkx's MultiDiGraph besides plain data), so a planted pickle
@@ -104,6 +113,7 @@ def _plain(value):
 def cache_key(path, include_dirs=(), defines=(), root=None, **options):
     """Every option that changes the output is in the key: one equal to analyze_c_unit's default is left out (the
     same graph), any other value is kept - False, or an empty list where the default is not empty, too."""
+    raw = path
     path = Path(path).absolute()
     defaults = _option_defaults()
     gnu = options.pop("gnu_extensions", GNU_MODE)
@@ -112,8 +122,16 @@ def cache_key(path, include_dirs=(), defines=(), root=None, **options):
         if name in defaults and _plain(value) == _plain(defaults[name]):
             continue
         kept[name] = _plain(value)
+    given = [str(raw)] + [str(d) for d in include_dirs]
+    for name in ("system_include_dirs", "quote_dirs", "after_dirs", "forced_includes", "imacros"):
+        value = options.get(name)
+        if isinstance(value, (list, tuple)):
+            given.extend(str(v) for v in value)
     material = {
         "options": kept,
+        "given": [str(raw)] + [str(d) for d in include_dirs],
+        "cwd": os.path.normcase(os.getcwd()) if any(not os.path.isabs(g) for g in given) else None,
+        "clang_target": os.environ.get("ORION_CLANG_TARGET") or None,
         "path": os.path.normcase(str(path)),
         "sha256": _sha256(path),
         "include_dirs": [os.path.normcase(str(Path(d).absolute())) for d in include_dirs],
@@ -176,6 +194,28 @@ def _deps_fresh(meta, mode=None):
     Refreshes mtimes in place (second value: something to write back)."""
     mode = mode or verify_mode()
     changed = False
+    from orionparser.languages.c.cpp.preprocessor import clock_texts, file_found, timestamp_text
+    for path, found, sysroot in meta.get("probes", ()):
+        if file_found(path, sysroot) != found:
+            return False, changed
+    for stamp in meta.get("stamps", ()):
+        try:
+            stat = os.stat(stamp["path"])
+        except OSError:
+            if stamp["seconds"] is not None:
+                return False, changed
+            continue
+        if int(stat.st_mtime) != stamp["seconds"] or stat.st_size != stamp["size"] \
+                or _sha256(stamp["path"]) != stamp["sha256"]:
+            return False, changed
+    clock = meta.get("clock") or {}
+    if clock.get("time"):
+        return False, changed               # (__TIME__: a build now has another time)
+    if clock.get("date") and clock["date"] != clock_texts()[0]:
+        return False, changed
+    for host, text in (clock.get("timestamps") or {}).items():
+        if timestamp_text(host) != text:
+            return False, changed
     for path in meta.get("absent", ()):
         if os.path.exists(path):
             return False, changed
@@ -252,6 +292,25 @@ def recorded_absent(unit, include_dirs=(), system_include_dirs=()):
         else:
             continue
     return sorted(absent)
+
+
+def recorded_probes(unit):
+    """[[path, found, sysroot]] of the built-in preprocessor's probes (file_found asks them again)."""
+    result = unit.preprocess_result
+    roots = getattr(result, "probe_roots", None) or {}
+    return sorted([os.path.abspath(p), bool(found), roots.get(p)] for p, found in (result.probes or {}).items())
+
+
+def recorded_stamps(unit):
+    """The files the #pragma once identity compared: path, seconds, size and content as they are now."""
+    out = []
+    for path, (seconds, size) in sorted((getattr(unit.preprocess_result, "stamps", None) or {}).items()):
+        try:
+            digest = _sha256(path)
+        except OSError:
+            digest = None
+        out.append({"path": path, "seconds": seconds, "size": size, "sha256": digest})
+    return out
 
 
 def probed(unit):
@@ -364,7 +423,10 @@ def load_or_build(path, include_dirs=(), defines=(), root=None, cache_dir=None, 
                 "absent": sorted(set(recorded_absent(unit, include_dirs, options.get("system_include_dirs", ())))
                                  | set(absent)) if builtin
                 else absent_candidates(path, unit, include_dirs, options.get("system_include_dirs", ())),
-                "present": present}
+                "present": present,
+                "probes": recorded_probes(unit) if builtin else [],
+                "stamps": recorded_stamps(unit) if builtin else [],
+                "clock": dict(getattr(unit.preprocess_result, "clock", None) or {}) if builtin else {}}
         graph.graph["cache"] = dict(info)
         try:
             _atomic_write(graph_file, _dump_graph(graph))
