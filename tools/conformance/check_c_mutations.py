@@ -189,6 +189,20 @@ MUTATIONS = {
     "typedef-vla-ignored": "a VLA that comes through a typedef does not count (`typedef int T[n]; static T x;`)",
     "oracle-expanded-columns": "the GNU oracle keeps clang's column in GCC's expanded text (va_arg's argument at 2:63)",
     "minimum-before-promotion": "`MIN / -1` is judged in the dividend's own type (`(signed char)0x80 / -1` not an ICE)",
+    # audit7 (Maker F)
+    "noreturn-type-ignored": "a call through a noreturn function type is not noreturn (only the declaration's flag)",
+    "noreturn-distribution-outermost": "a GNU noreturn attribute goes on the outermost function declarator",
+    "fixed-enum-base-ignored": "the ':' after `enum E` is never a fixed underlying type",
+    "fixed-enum-type-ignored": "an enumeration's fixed underlying type does not give its size and constants' type",
+    "param-shapes-unchecked": "the declarators of parameters are not checked (arrays of an incomplete type)",
+    "nested-definition-unreported": "a block-scope function definition is reported as a missing ';'",
+    "ucn-paste-expanded": "an identifier pasted with a UCN is the identifier spelled with the character (strict)",
+    "implicit-not-previous": "an implicit function declaration is not the previous declaration of a later one",
+    "typo-immediate": "an undeclared identifier is reported before an error met later in its expression",
+    "asm-lvalue-unchecked": "the types of asm operands and the clobber names are not checked",
+    "pragma-once-by-path": "#pragma once compares paths in GNU mode (not size, time and contents)",
+    "c90-skip-comment-ignored": "a '//' on a skipped C90 line is a comment",
+    "raw-string-cleaned": "a GNU raw string keeps its line splices and trigraphs undone",
 }
 
 
@@ -973,6 +987,58 @@ def apply(name):
     elif name == "fallthrough-unchecked":
         from orionparser.graph import c_builder
         c_builder._Flow.check_fallthroughs = lambda self: None
+    elif name == "noreturn-type-ignored":
+        from orionparser.graph import c_builder
+        c_builder.fn_noreturn = lambda t: False
+    elif name == "noreturn-distribution-outermost":
+        from orionparser.graph import c_types
+
+        def mark_noreturn(t, chain):
+            index = next((i for i in range(len(chain) - 1, -1, -1)
+                          if chain[i]["type"] not in ("PointerDeclarator", "ArrayDeclarator")), None)
+            if index is not None:
+                return c_types._rebuild(t, index, c_types.set_noreturn)
+            return c_types._rebuild(t, len(chain), c_types._unwrap_noreturn)
+        c_types.mark_noreturn = mark_noreturn
+    elif name == "fixed-enum-base-ignored":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.enum_base_colon = lambda self, parser, following: False
+    elif name == "fixed-enum-type-ignored":
+        from orionparser.graph import c_builder
+        original = c_builder.CGraphBuilder.set_fixed_enum
+
+        def set_fixed_enum(self, node, name):
+            original(self, node, name)
+            self.enum_fixed.pop(node, None)
+        c_builder.CGraphBuilder.set_fixed_enum = set_fixed_enum
+    elif name == "param-shapes-unchecked":
+        from orionparser.graph import c_decls
+        c_decls.DeclChecks.check_parameter_shapes = lambda self, chain, definition=None, depth=0, names=False: None
+    elif name == "nested-definition-unreported":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.nested_function_definition = staticmethod(lambda stack: False)
+    elif name == "ucn-paste-expanded":
+        from orionparser.languages.c import source_map
+        source_map._raw_ucn_offsets = lambda result: frozenset()
+    elif name == "implicit-not-previous":
+        from orionparser.graph import c_types
+        c_types.TypeChecks.check_implicit_redeclaration = lambda self, *a, **k: None
+    elif name == "typo-immediate":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.pending_in_progress = lambda self, offset: False
+    elif name == "asm-lvalue-unchecked":
+        from orionparser.graph import c_types
+        c_types.TypeChecks.check_asm_operands = lambda self, s: None
+        c_types.TypeChecks.check_asm_clobbers = lambda self, s: None
+    elif name == "pragma-once-by-path":
+        from orionparser.languages.c.cpp import preprocessor
+        preprocessor._Run._once_copy = lambda self, native, key: False
+    elif name == "c90-skip-comment-ignored":
+        from orionparser.languages.c.cpp import preprocessor
+        preprocessor._Run.c90_skipped_line = lambda self, b, hit, record: False
+    elif name == "raw-string-cleaned":
+        from orionparser.languages.c.cpp import lexer
+        lexer._raw_string_as_written = lambda *a, **k: None
     elif name == "switch-case-not-hunted":
         from orionparser.graph import c_constant
         original = c_constant.Evaluator._case_labels

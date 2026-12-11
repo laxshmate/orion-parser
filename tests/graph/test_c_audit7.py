@@ -302,3 +302,11 @@ def test_pragma_once_copy_is_the_same_file_for_gnu_cpp_only(tmp_path):
 def test_asm_operands_clobbers_and_indirect_gotos(tmp_path, text, where):
     found = first_error(tmp_path, text)
     assert (found[:2] if found else None) == where
+
+
+def test_noreturn_goes_on_the_function_chunk_nearest_the_name(tmp_path):
+    # (clang: getfp is 'void (*(void) __attribute__((noreturn)))(void)': its own call is noreturn, not the pointer's)
+    g = build(tmp_path, "void (*getfp(void))(void) __attribute__((noreturn));\n"
+                        "void (*getp(void))(void);\n"
+                        "void t(int x) {\n  if (x) getfp();\n  if (x > 1) getp()();\n}\n")
+    assert noreturn_lines(g) == [4]
