@@ -1078,6 +1078,12 @@ class TypeChecks:
             return self.member_ft(e)
         if kind == "CallExpression":
             name = e["callee"].get("name") if isinstance(e.get("callee"), dict) and                 e["callee"].get("type") == "Identifier" else None
+            if name == "__builtin_choose_expr" and len(e.get("arguments") or ()) == 3:
+                found = self.lookup(name)
+                if found is None or self.nodes[found].get("builtin"):
+                    # (Clang's ChooseExpr: the chosen arm's type, as it is - an array stays one; audit9 D1)
+                    chosen = self.constant(e["arguments"][0])
+                    return self.expr_ft(e["arguments"][1 if chosen else 2]) if isinstance(chosen, int) else None
             if name is not None and name.startswith(("__atomic_", "__c11_atomic_", "__sync_")):
                 found = self.lookup(name)
                 if found is None or self.nodes[found].get("builtin"):
@@ -1107,6 +1113,17 @@ class TypeChecks:
             return None
         if kind == "GNULabelAddress":
             return ("p", B("void"), _NO_QUALS)
+        if kind == "GenericSelection":
+            # (the selected association's type, as it is: an array stays one; audit9 D1)
+            selected = self.generic_selected(e)
+            return None if selected is None else self.expr_ft(e["associations"][selected]["expression"])
+        if kind == "GNUStatementExpression":
+            # (GNU: its last expression statement's value after lvalue conversion, Clang's StmtExpr; audit9 D1)
+            items = (e.get("body") or {}).get("items") or []
+            last = items[-1] if items else None
+            if last is None or last.get("type") != "ExpressionStatement" or last.get("expression") is None:
+                return B("void")
+            return unqual(self.value_ft(last["expression"]))
         return None
 
     def real_imag_ft(self, operand):

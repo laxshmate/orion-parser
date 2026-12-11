@@ -1574,6 +1574,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                         token.type = kind
                         if kind == "GNU_BLOCK_OPEN":       # `({`: Clang -pedantic-errors reports it at the `{`
                             self.require_gnu(token.lexpos, "statement expression")
+                            if not any(sym.type == "FUNCTION_OPEN" for sym in parser.symstack):
+                                # (Parser::ParseParenExpression: outside a function body, at the `(`; audit9)
+                                raise self.error(previous_offset, "statement expression not allowed at file scope")
                         break
             if token.type in {"FUNCTION_OPEN", "BLOCK_OPEN", "GNU_BLOCK_OPEN", "PARAM_OPEN", "FOR", "IF", "WHILE", "DO", "SWITCH"}:
                 token.scope = {}

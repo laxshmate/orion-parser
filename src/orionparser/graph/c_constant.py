@@ -476,9 +476,38 @@ class Evaluator:
         b = self.b
         b.in_evaluator = getattr(b, "in_evaluator", 0) + 1
         try:
-            return self._type_of(e, depth)
+            return self._array_lengths(e, self._type_of(e, depth))
         finally:
             b.in_evaluator -= 1
+
+    def _array_lengths(self, e, typed):
+        """``typed`` with the lengths of its leading array derivations completed from the full type of ``e``
+        (audit9 D1): the lengths kept with a declaration are those of its leading arrays only, so an array reached
+        through a pointer, a function's result or a member (`*pa` of `int (*pa)[10]`, `*f()`, `**ppa`, `pa[1]`,
+        `*s.m`) has its own length only in the full type — Clang's `sizeof *pa` is 40, not 0."""
+        if typed is None or typed[0] is None:
+            return typed
+        ct, dims = typed
+        derivs = ct[1] if isinstance(ct, tuple) and len(ct) > 1 and isinstance(ct[1], tuple) else ()
+        leading = 0
+        while leading < len(derivs) and derivs[leading] == ARR:
+            leading += 1
+        if leading <= len(dims) or not hasattr(self.b, "expr_ft"):
+            return typed
+        return self._lengths_from_ft(typed, leading, self.b.expr_ft(e))
+
+    @staticmethod
+    def _lengths_from_ft(typed, leading, t):
+        """``typed`` with the lengths of its ``leading`` arrays read from the full type ``t`` (unchanged when ``t``
+        does not have them)."""
+        ct, dims = typed
+        found = []
+        while t is not None and t[0] == "a" and len(found) < leading:
+            found.append(t[2])
+            t = t[1]
+        if len(found) < leading:
+            return typed
+        return ct, found + list(dims[leading:]) if len(dims) > leading else found
 
     def _type_of(self, e, depth=0):
         if depth > 64:
@@ -575,7 +604,9 @@ class Evaluator:
             return self.literal_type(e)
         if kind in ("BinaryExpression", "AssignmentExpression", "CommaExpression", "ConditionalExpression"):
             if kind == "CommaExpression":
-                return self.type_of(e["right"], depth + 1)
+                # (C: the right operand after lvalue conversion - an array or a function as a pointer: Clang's
+                # `sizeof (0, *pa)` is a pointer's size; audit9 D1)
+                return self._decayed(self.type_of(e["right"], depth + 1))
             if kind == "AssignmentExpression":
                 return self.type_of(e["left"], depth + 1)
             if kind == "ConditionalExpression":
@@ -634,9 +665,33 @@ class Evaluator:
                 return None
             ct = b.returned(callee[0])
             return None if ct is None else (ct, [])
+        if kind == "GenericSelection" and hasattr(b, "generic_selected"):
+            # (the selected association, as it is - an array stays one: Clang's `sizeof _Generic(0, int: *pa)`)
+            selected = b.generic_selected(e)
+            return None if selected is None else self.type_of(e["associations"][selected]["expression"], depth + 1)
         if kind == "GNUStatementExpression":
-            return None
+            # (GNU: the value of its last expression statement, after lvalue conversion - Clang's StmtExpr has the
+            # decayed type: `sizeof ({ *pa; })` is a pointer's size; audit9 D1)
+            items = (e.get("body") or {}).get("items") or []
+            last = items[-1] if items else None
+            if last is None or last.get("type") != "ExpressionStatement" or last.get("expression") is None:
+                return ("void", ()), []
+            return self._decayed(self.type_of(last["expression"], depth + 1))
         return None
+
+    def _decayed(self, typed):
+        """(ctype, dims) after lvalue conversion: an array as a pointer to its element, a function as a pointer."""
+        if typed is None or typed[0] is None:
+            return typed
+        resolved = self.resolve(typed)
+        if resolved is None:
+            return typed
+        ct, dims = resolved
+        if ct[1][:1] == (ARR,):
+            return (ct[0], (PTR,) + ct[1][1:]), []
+        if ct[1][:1] == (FUN,):
+            return (ct[0], (PTR,) + ct[1]), []
+        return typed
 
     def resolve(self, typed):
         """(ctype, dims) with a typedef at the top replaced by what it names."""
@@ -1024,7 +1079,12 @@ class Evaluator:
             return None
         ct, dims = resolved
         if ct[1][:1] == (PTR,):
-            return (ct[0], ct[1][1:]), list(dims)
+            # (the lengths of a pointed-to array are in the full type only: `(int (*)[10])0 + 2` steps 40 bytes;
+            # audit9 D1)
+            found = (ct[0], ct[1][1:]), []
+            leading = next((i for i, d in enumerate(ct[1][1:]) if d != ARR), len(ct[1]) - 1)
+            t = self.b.value_ft(e) if leading and hasattr(self.b, "value_ft") else None
+            return self._lengths_from_ft(found, leading, t[1]) if t is not None and t[0] == "p" else found
         if ct[1][:1] == (ARR,):
             return (ct[0], ct[1][1:]), list(dims[1:])
         if ct[1][:1] == (FUN,):
@@ -1471,7 +1531,9 @@ class Evaluator:
         return Cx(F.make(found[0], fmt), F.make(found[1], fmt))
 
     def zero_value(self, ct, dims, depth=0):
-        """The value of an object of type ``ct`` that its initializer does not mention (C17 6.7.9p21)."""
+        """The value of an object of type ``ct`` that its initializer does not mention (C17 6.7.9p21: a union's
+        first named member; the members of an anonymous structure or union are among those of the enclosing one,
+        as Clang reads them by name)."""
         resolved = self.resolve((ct, list(dims or []))) if ct is not None and depth < 32 else None
         if resolved is None or resolved[0] is None:
             return None
@@ -1483,98 +1545,320 @@ class Evaluator:
             return None if element is None else [element] * dims[0]
         struct = self.b.struct_of(ct)
         if struct is not None:
-            fields = self.b.fields.get(struct, ())
-            if self.b.nodes[struct].get("category") != "struct" or any(name is None for name, _ in fields):
-                return None
+            fields = list(self.b.fields.get(struct, ()))
+            if self.b.nodes[struct].get("category") == "union":
+                fields = fields[:1]
             out = {}
             for name, field in fields:
-                out[name] = self.zero_value(self.b.ctype.get(field), self.b.var_dims.get(field, []), depth + 1)
-                if out[name] is None:
+                value = self.zero_value(self.b.ctype.get(field), self.b.var_dims.get(field, []), depth + 1)
+                if value is None or (name is None and not isinstance(value, dict)):
                     return None
+                if name is None:
+                    out.update(value)
+                else:
+                    out[name] = value
             return out
         return self.convert(Int(0), ct)
 
     def initial_value(self, init, ct, dims, depth=0):
         """The value Clang's evaluator gives an object of type ``ct`` (array lengths ``dims``) from its initializer
-        (VarDecl::evaluateValue): Int / float / Ptr, a list (array) or a dict (structure) of them; None when any part
-        is not a constant (or is written with a designator, a brace elision, for a union: not followed)."""
+        (VarDecl::evaluateValue): Int / float / Ptr, a list (array) or a dict (structure, union: its active member)
+        of them; None when any part is not a constant.  A brace-enclosed list is placed as Clang's InitListChecker
+        places it (audit9 D2): brace elision, designators of any depth (`.b.a`, `.arr[1].s`, GNU ranges), a union's
+        one member (the last designated), unnamed bit-fields skipped, excess elements dropped; a bit-field keeps
+        its width (bitfield_value)."""
         resolved = self.resolve((ct, list(dims or []))) if ct is not None and depth < 32 else None
         if resolved is None or resolved[0] is None or init is None:
             return None
         ct, dims = resolved
         kind = init["type"]
         if ct[1][:1] == (ARR,):
-            element = ((ct[0], ct[1][1:]), dims[1:])
             if kind == "StringLiteral":
-                items = [self.convert(unit, element[0]) for unit in self.string_units(init["parts"])]
-            elif kind == "InitializerList":
-                placed, at = {}, 0
-                for x in init["elements"]:
-                    if x.get("type") == "DesignatedInitializer":      # `[i] = v` (one level)
-                        designators = x["designators"]
-                        if len(designators) != 1 or designators[0].get("type") != "IndexDesignator" \
-                                or designators[0].get("last") is not None:
-                            return None
-                        at = self.value(designators[0]["index"])
-                        if at is None or at < 0:
-                            return None
-                        x = x["value"]
-                    placed[at] = self.initial_value(x, element[0], element[1], depth + 1)
-                    at += 1
-                items = [placed.get(i, False) for i in range(max(placed, default=-1) + 1)]
-            else:
-                return None
-            if any(item is None for item in items):
-                return None
-            length = dims[0] if dims and isinstance(dims[0], int) else len(items)
-            items = items[:length]
-            if len(items) < length or any(item is False for item in items):
-                zero = self.zero_value(element[0], element[1], depth + 1)
-                if zero is None:
+                element = (ct[0], ct[1][1:])
+                items = [self.convert(unit, element) for unit in self.string_units(init["parts"])]
+                if any(item is None for item in items):
                     return None
-                items = [zero if item is False else item for item in items] + [zero] * (length - len(items))
-            return items
+                length = dims[0] if dims and isinstance(dims[0], int) else len(items)
+                items = items[:length]
+                if len(items) < length:
+                    zero = self.zero_value(element, dims[1:], depth + 1)
+                    if zero is None:
+                        return None
+                    items += [zero] * (length - len(items))
+                return items
+            if kind != "InitializerList":
+                return None
+            elements = init["elements"]
+            if elements and elements[0].get("type") == "StringLiteral" and hasattr(self.b, "is_char_array") \
+                    and self.b.is_char_array(self.b.shape(ct, dims), elements[0]):
+                return self.initial_value(elements[0], ct, dims, depth + 1)    # (`{ "ab" }`: the braces)
+            return self._list_value(init, ct, dims, depth)
         struct = self.b.struct_of(ct)
         if struct is not None:
             if kind != "InitializerList":
                 found, effects = self.fold(init)        # (`const struct P q = p;`)
                 return found if isinstance(found, dict) and not effects else None
-            fields = list(self.b.fields.get(struct, ()))
-            if self.b.nodes[struct].get("category") != "struct" or any(name is None for name, _ in fields):
-                return None
-            names = [name for name, _ in fields]
-            placed, at = {}, 0
-            for x in init["elements"]:
-                if x.get("type") == "DesignatedInitializer":          # `.f = v` (one level)
-                    designators = x["designators"]
-                    if len(designators) != 1 or designators[0].get("type") != "FieldDesignator" \
-                            or designators[0]["name"] not in names:
-                        return None
-                    at = names.index(designators[0]["name"])
-                    x = x["value"]
-                if at >= len(fields):
-                    return None
-                fct, fdims = self.b.ctype.get(fields[at][1]), self.b.var_dims.get(fields[at][1], [])
-                placed[at] = self.initial_value(x, fct, fdims, depth + 1)
-                at += 1
-            out = {}
-            for i, (name, field) in enumerate(fields):
-                out[name] = placed[i] if i in placed else self.zero_value(
-                    self.b.ctype.get(field), self.b.var_dims.get(field, []), depth + 1)
-                if out[name] is None:
-                    return None
-            return out
+            return self._list_value(init, ct, dims, depth)
         if ct[1] and ct[1][0] != PTR:
             return None
-        if kind == "InitializerList":                       # a scalar in braces: `const int k = {0};`
-            if len(init["elements"]) != 1 or init["elements"][0].get("type") in ("InitializerList",
-                                                                                   "DesignatedInitializer"):
+        if kind == "InitializerList":
+            # a scalar in braces: `const int k = {0};` (the first element; the rest is excess, dropped; `{}`: zero)
+            elements = init["elements"]
+            if not elements:
+                return self.convert(Int(0), ct)
+            if elements[0].get("type") == "DesignatedInitializer":
                 return None
-            init = init["elements"][0]
+            return self.initial_value(elements[0], ct, dims, depth + 1)
         found, effects = self.fold(init)
         if effects or (isinstance(found, Ptr) and not found.is_global()):
             return None                 # (EM_ConstantFold stops at a side effect; `&local` is not constant)
         return self.convert(found, ct)
+
+    # -- the semantic form of a brace-enclosed initializer (Clang's InitListChecker), for its value ---------------
+    def _aggregate(self, ct, dims, depth):
+        """A subobject being initialized: [kind, members, length, slots] - kind "array" / "struct" / "union",
+        members [(key, ct, dims, field)] (an array: its element, for every index), slots {index: value or a nested
+        aggregate}; None when the type is not an aggregate, or not known well enough."""
+        resolved = self.resolve((ct, list(dims or []))) if ct is not None and depth < 32 else None
+        if resolved is None or resolved[0] is None:
+            return None
+        ct, dims = resolved
+        if ct[1][:1] == (ARR,):
+            length = dims[0] if dims else None
+            if length is not None and not isinstance(length, int):
+                return None
+            return ["array", ((None, (ct[0], ct[1][1:]), list(dims[1:]), None),), length, {}]
+        struct = self.b.struct_of(ct)
+        if struct is None or not self.b.nodes[struct].get("is_complete", True):
+            return None
+        members = tuple((name, self.b.ctype.get(field), list(self.b.var_dims.get(field, [])), field)
+                        for name, field in self.b.fields.get(struct, ()))
+        return [self.b.nodes[struct].get("category"), members, len(members), {}]
+
+    @staticmethod
+    def _is_aggregate(found):
+        return isinstance(found, list) and len(found) == 4 and found[0] in ("array", "struct", "union") \
+            and isinstance(found[3], dict)
+
+    @staticmethod
+    def _member(agg, index):
+        return agg[1][0] if agg[0] == "array" else agg[1][index]
+
+    @staticmethod
+    def _frame_length(agg):
+        return float("inf") if agg[0] == "array" and agg[2] is None else agg[2]
+
+    def _list_value(self, init, ct, dims, depth):
+        agg = self._aggregate(ct, dims, depth)
+        if agg is None or not self._fill(agg, init["elements"], depth):
+            return None
+        return self._finish(agg, depth)
+
+    def _fill(self, agg, elements, depth):
+        """Place ``elements`` in the aggregate ``agg``; False when a part cannot be followed."""
+        stack = [[agg, 0]]
+        for x in elements:
+            if x.get("type") == "DesignatedInitializer":
+                stacks = self._designate(agg, x["designators"], depth)
+                if not stacks:
+                    return False
+                for designated in stacks:               # (a GNU range: each index in turn)
+                    if not self._place(designated, x["value"], depth):
+                        return False
+                stack = stacks[-1]
+                continue
+            if not self._advance(stack):
+                continue                                # (an excess element: dropped)
+            if not self._place(stack, x, depth):
+                return False
+        return True
+
+    def _advance(self, stack):
+        while True:
+            agg, index = stack[-1]
+            if index < self._frame_length(agg):
+                return True
+            if len(stack) == 1:
+                return False
+            stack.pop()
+            self._consumed(stack)
+
+    @staticmethod
+    def _consumed(stack):
+        frame = stack[-1]
+        frame[1] = frame[0][2] if frame[0][0] == "union" else frame[1] + 1
+
+    @staticmethod
+    def _set(agg, index, value):
+        if agg[0] == "union":
+            agg[3].clear()                              # (a union holds the member initialized last)
+        agg[3][index] = value
+
+    def _child(self, agg, index, depth):
+        """The nested aggregate at ``index`` of ``agg`` to place in (made when it is new), or None."""
+        found = agg[3].get(index)
+        if self._is_aggregate(found):
+            if agg[0] == "union":
+                self._set(agg, index, found)
+            return found
+        if found is not None:
+            return None             # (a value given whole, then a part of it designated: not followed)
+        _, cct, cdims, _ = self._member(agg, index)
+        child = self._aggregate(cct, cdims, depth + 1)
+        if child is not None:
+            self._set(agg, index, child)
+        return child
+
+    def _designate(self, agg, designators, depth):
+        """The frame stacks of a designation from the list's object, one per subobject designated, or None."""
+        stacks, currents = [[]], [agg]
+        for position, designator in enumerate(designators):
+            more = position < len(designators) - 1
+            following, nexts = [], []
+            for stack, current in zip(stacks, currents):
+                if current is None:
+                    return None
+                if designator["type"] == "FieldDesignator":
+                    if current[0] not in ("struct", "union"):
+                        return None
+                    path = self._member_path(current, designator["name"], depth)
+                    if path is None:
+                        return None
+                    frames = [list(f) for f in stack]
+                    for step, index in enumerate(path):
+                        frames.append([current, index])
+                        if step < len(path) - 1 or more:
+                            current = self._child(current, index, depth)
+                            if current is None:
+                                return None
+                    following.append(frames)
+                    nexts.append(current)
+                    continue
+                if current[0] != "array":
+                    return None
+                first = self.value(designator["index"])
+                last = self.value(designator["last"]) if designator.get("last") is not None else first
+                if not isinstance(first, int) or not isinstance(last, int) or first < 0 or last < first \
+                        or last >= self._frame_length(current):
+                    return None
+                for index in range(first, last + 1):
+                    following.append([list(f) for f in stack] + [[current, index]])
+                    nexts.append(self._child(current, index, depth) if more else current)
+            stacks, currents = following, nexts
+        return stacks
+
+    def _member_path(self, agg, name, depth):
+        """Member indices from a struct / union to the member ``name``, through anonymous members."""
+        for index, member in enumerate(agg[1]):
+            if member[0] == name:
+                return [index]
+        for index, (key, cct, cdims, _) in enumerate(agg[1]):
+            if key is None:
+                inner = self._aggregate(cct, cdims, depth + 1)
+                if inner is not None and inner[0] in ("struct", "union"):
+                    rest = self._member_path(inner, name, depth + 1)
+                    if rest is not None:
+                        return [index] + rest
+        return None
+
+    def _place(self, stack, x, depth):
+        """``x`` initializes the current member of ``stack[-1]``; an expression for an aggregate member that is not
+        of its type initializes the first scalar inside (brace elision) and the next elements follow it."""
+        kind = x.get("type")
+        while True:
+            agg, index = stack[-1]
+            _, cct, cdims, field = self._member(agg, index)
+            inner = self._aggregate(cct, cdims, depth + 1)
+            if kind == "InitializerList" or inner is None or (kind == "StringLiteral" and inner[0] == "array"):
+                value = self.initial_value(x, cct, cdims, depth + 1)
+                if value is None:
+                    return False
+                self._set(agg, index, self.bitfield_value(field, value))
+                self._consumed(stack)
+                return True
+            if inner[0] in ("struct", "union"):
+                found, effects = self.fold(x)
+                if isinstance(found, dict) and not effects:     # (an expression of the member's type: whole)
+                    self._set(agg, index, found)
+                    self._consumed(stack)
+                    return True
+            child = self._child(agg, index, depth)
+            if child is None:
+                return False
+            stack.append([child, 0])
+            if not self._advance(stack) or stack[-1][0] is not child:
+                return False            # (an empty aggregate)
+
+    def _finish(self, agg, depth):
+        """The value of a placed aggregate: a list / dict, members not initialized zero (C17 6.7.9p21)."""
+        kind, members, length, slots = agg
+        if depth > 64:
+            return None
+
+        def value_of(index):
+            found = slots.get(index)
+            if self._is_aggregate(found):
+                return self._finish(found, depth + 1)
+            if found is not None:
+                return found
+            _, cct, cdims, _ = self._member(agg, index)
+            return self.zero_value(cct, cdims, depth + 1)
+
+        if kind == "array":
+            if length is None:
+                length = max(slots, default=-1) + 1
+            items = [value_of(i) for i in range(length)]
+            return None if any(item is None for item in items) else items
+        if kind == "union":
+            indices = sorted(slots) if slots else [0] if members else []
+        else:
+            indices = range(len(members))
+        out = {}
+        for i in indices:
+            value = value_of(i)
+            name = members[i][0]
+            if value is None or (name is None and not isinstance(value, dict)):
+                return None
+            if name is None:
+                out.update(value)           # (an anonymous member's members are read by their names)
+            else:
+                out[name] = value
+        return out
+
+    def bitfield_promoted(self, e, value):
+        """The value of the member expression ``e`` as the usual conversions see it: a bit-field narrower than int
+        is promoted to int (Clang's isPromotableBitField; audit9 D2: `(struct { unsigned a : 3; }){ 7 }.a - 8` is
+        -1), one as wide as int to int / unsigned int by its type."""
+        if not isinstance(value, Int):
+            return value
+        inner = self.type_of(e["base"])
+        ct = None if inner is None else inner[0] if e["operator"] == "." else self.b.deref(inner[0])
+        struct = self.b.struct_of(ct) if ct is not None else None
+        field = self.b.find_field(struct, e["member"]) if struct is not None else None
+        width = self.b.nodes[field].get("bit_width") if field is not None and self._is_bitfield(field) else None
+        int_bits = self.layout["int"][0] * 8
+        if not isinstance(width, int):
+            return value
+        if width < int_bits:
+            return Int(value.value, int_bits, True)
+        if width == int_bits:
+            return Int(value.value, int_bits, value.signed)
+        return value
+
+    def bitfield_value(self, field, value):
+        """``value`` (already converted to the field's type) stored in the member ``field``: a bit-field keeps its
+        low ``width`` bits, sign-extended when its type is signed (Clang's ExprConstant truncateBitfieldValue, when
+        a bit-field is initialized or assigned; audit9 D2: `(struct { unsigned a : 3; }){ 9 }.a` is 1,
+        `(struct { int s : 4; }){ 9 }.s` is -7)."""
+        if not isinstance(value, Int) or field is None or not self._is_bitfield(field):
+            return value
+        width = self.b.nodes[field].get("bit_width")
+        if not isinstance(width, int) or width <= 0 or width >= value.bits:
+            return value
+        bits = value.value & ((1 << width) - 1)
+        if value.signed and bits >> (width - 1):
+            bits -= 1 << width
+        return Int(bits, value.bits, value.signed)
 
     def string_units(self, parts):
         """The elements of the array a (concatenated) string literal makes, its terminating 0 included, as Ints of
@@ -2201,7 +2485,7 @@ class Evaluator:
             base = self.evaluate(e["base"], depth + 1)
             if e["operator"] == "->":
                 base = self.read(base, e)
-            return base.get(e["member"]) if isinstance(base, dict) else None
+            return self.bitfield_promoted(e, base.get(e["member"])) if isinstance(base, dict) else None
         if kind == "UnaryExpression":
             op = e["operator"]
             operand = e["operand"]
