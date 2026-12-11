@@ -388,10 +388,12 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
             continue
         inner = node.get("inner") or []
         body = next((c for c in inner if isinstance(c, dict) and c.get("kind") == "CompoundStmt"), None)
+        label = next((c for c in inner if isinstance(c, dict) and c.get("kind") == "AsmLabelAttr"), None)
         declarations.setdefault(node.get("name"), []).append({
             "storage": node.get("storageClass", ""), "inline": bool(node.get("inline")),
             "weak": any(isinstance(c, dict) and c.get("kind") == "WeakAttr" for c in inner),
-            "definition": body is not None})
+            "definition": body is not None,
+            "label": ((label.get("range") or {}).get("begin") or {}).get("offset") if label else None})
         if body is None:
             continue
         begin = ((node.get("range") or {}).get("begin") or {}).get("line", (node.get("loc") or {}).get("line", last_line))
@@ -417,14 +419,18 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
             peak_clang = max(peak_clang, ps.memory_info().rss)
         except Exception:
             pass
+    inline_candidates = []
     for function in functions:
         found = declarations.get(function["name"], [])
         # C17 6.2.2: `static` on any file-scope declaration gives internal linkage to all of them.
         function["linkage"] = "internal" if any(d["storage"] == "static" for d in found) else "external"
-        # C17 6.7.4p7: if every file-scope declaration is `inline` without `extern`, the definition is an
-        # inline definition, not an external one (C99 semantics; GNU89 inline is not modelled).
-        function["inline_definition"] = (function["linkage"] == "external" and bool(found)
-                                         and all(d["inline"] and d["storage"] != "extern" for d in found))
+        # an inline definition is not the function's external definition (C17 6.7.4p7, and GNU89 inline with the
+        # gnu_inline attribute: spec §12.7): what Clang's object file defines decides, not a rule of ours
+        function["inline_definition"] = False
+        if function["linkage"] == "external" and any(d["inline"] for d in found):
+            name = next((_label_at(i_path, d["label"]) for d in found if d.get("label") is not None),
+                        function["name"])
+            inline_candidates.append((function, name))
         function["weak"] = any(d["weak"] for d in found)
         function["call_defs"] = [definition_lines.get(name) for name in function["calls"]]
     rc = proc.wait()
@@ -438,6 +444,10 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
             diags.append({"file": m.group(1), "line": int(m.group(2)),
                           "col": int(m.group(3)), "message": m.group(5)})
     accepted = not diags and rc == 0
+    if accepted and inline_candidates:
+        symbols = defined_symbols(i_path, clang, extra_flags)
+        for function, name in inline_candidates:
+            function["inline_definition"] = name not in symbols
     result = {"clang_version": clang_version(clang), "file": main, "accepted": accepted,
               "diagnostics": diags[:5], "n_errors": len(diags), "functions": functions, "file_asm": file_asm,
               "stats": {"seconds": round(time.time() - t0, 2), "top_level_decls": nchunks,
@@ -447,6 +457,38 @@ def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
         result["diagnostics"] = [{"file": "", "line": 0, "col": 0,
                                   "message": "clang exit code %d: %s" % (rc, err.strip()[:300])}]
     return result
+
+
+def defined_symbols(i_path, clang="clang", extra_flags=()):
+    """The external symbols the object file of ``i_path`` defines (``clang -c``, then ``llvm-nm --defined-only``:
+    T, W, V, D, B, R … in upper case)."""
+    flags = [f for f in CLANG_FLAGS if f not in ("-fsyntax-only", "-Xclang", "-ast-dump=json")]
+    handle, obj = tempfile.mkstemp(suffix=".o")
+    os.close(handle)
+    try:
+        made = subprocess.run([clang, *flags, *extra_flags, "-c", "-o", obj, i_path], capture_output=True)
+        if made.returncode:
+            raise RuntimeError("clang -c failed on %s: %s" % (i_path, made.stderr.decode("utf-8", "replace")[:300]))
+        listed = subprocess.run(["llvm-nm", "--defined-only", obj], capture_output=True)
+        if listed.returncode:
+            raise RuntimeError("llvm-nm failed on %s" % i_path)
+        out = set()
+        for line in listed.stdout.decode("utf-8", "replace").splitlines():
+            parts = line.split()
+            if len(parts) >= 3 and parts[-2].isupper():
+                out.add(parts[-1])
+        return out
+    finally:
+        if os.path.exists(obj):
+            os.unlink(obj)
+
+
+def _label_at(i_path, offset):
+    """The asm label (``int f(void) __asm__("g")``: g) whose string literal starts at byte ``offset`` of the file."""
+    with open(i_path, "rb") as stream:
+        data = stream.read()
+    m = re.match(rb'"((?:[^"\\]|\\.)*)"', data[offset:])
+    return m.group(1).decode("utf-8", "replace") if m else None
 
 
 def run_tiered(i_path, main=None, clang="clang", extra_flags=()):

@@ -162,7 +162,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.typeof_dims = {}         # id(GNUTypeof specifier) -> lengths of the leading arrays of its type
         self.extra_dims = {}          # Var -> lengths of a typeof base type after those of its declarator
         self.typedef_decl = {}        # typedef Type -> (specs info, declarator chain) it was declared with
-        self.func_flags = {}          # Func -> [(inline, extern)] of its file-scope declarations
+        self.func_flags = {}          # Func -> [(inline, extern, gnu_inline, definition)] of its file-scope declarations
+        self.decl_attributes = ()     # [(offset, name)] of the GNU attributes of the declaration being read
         self.list_node_of = {}        # id(InitializerList ast) -> its Init(list) node
         self.block_decls = {}         # Func -> [(place, parameter places)] of block-scope declarations
         self.scope_restores = {}      # id of a scope -> what to undo when it ends (restore_on_pop)
@@ -1439,7 +1440,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             self.nodes[node]["noreturn"] = True
         self.linkage_static.setdefault(node, "static" in info["storage"] and self.fn is None)
         if self.fn is None:          # file-scope declarations decide an inline definition (C17 6.7.4p7)
-            self.func_flags.setdefault(node, []).append(("inline" in info["funcspecs"], "extern" in info["storage"]))
+            self.func_flags.setdefault(node, []).append((
+                "inline" in info["funcspecs"], "extern" in info["storage"],
+                "gnu_inline" in self.declarator_attributes(decl, item), item is None))
             outer = item if item is not None else decl
             self.record_decl(node, self.declarator_loc(outer, outer["declarator"]),
                              type=self.render(info["words"], chain, True),
@@ -3548,6 +3551,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 # GNU attributes are dropped by the lexer; those written in this declaration (from the end of
                 # the previous one up to the body) are kept on what it declares
                 names = sorted({name for offset, name in attributes if previous_end <= offset < stop})
+                self.decl_attributes = [(offset, name) for offset, name in attributes if previous_end <= offset < stop]
                 previous_end_before = previous_end
                 previous_end = span[1]
                 if declaration["type"] == "FunctionDefinition":
@@ -3596,13 +3600,29 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                     data["weak"] = True
                 # (`noreturn` is the declarator's own: declare_func, from where the attribute is written)
 
+    def declarator_attributes(self, decl, item):
+        """The GNU attribute names that apply to one declarator of the declaration being read: those before its first
+        declarator (the declaration's) and those written in this declarator or after it before the next one; for
+        a function definition all of them."""
+        attributes = self.decl_attributes
+        if item is None or not attributes:
+            return {name for _, name in attributes}
+        items = decl.get("declarators") or []
+        spans = [self.positions.get(id(x)) for x in items]
+        if not spans or any(span is None for span in spans):
+            return {name for _, name in attributes}
+        mine = next((k for k, x in enumerate(items) if x is item), None)
+        if mine is None:
+            return {name for _, name in attributes}
+        start = spans[mine][0]
+        stop = spans[mine + 1][0] if mine + 1 < len(spans) else float("inf")
+        return {name for offset, name in attributes if offset < spans[0][0] or start <= offset < stop}
+
     def finish(self):
         for node, flags in self.func_flags.items():
             data = self.nodes[node]
             if data["is_definition"] and data["storage"] != "static":
-                # every file-scope declaration `inline` and none `extern`: an inline definition, which is not
-                # the function's external definition (C99/C17 semantics; GNU89 `gnu_inline` is not modelled)
-                data["inline_definition"] = all(inline and not extern for inline, extern in flags)
+                data["inline_definition"] = not _inline_externally_visible(flags) and any(f[0] for f in flags)
         for call, use, name, callee in self.implicit_calls:
             places = self.implicit_places.pop(name, None)
             target = self.linkage.get(name)
@@ -4247,6 +4267,27 @@ def _mode_type(words, mode):
     if base == "char":
         return "unsigned char" if unsigned else "signed char"
     return ("unsigned " if unsigned else "") + base
+
+
+def _inline_externally_visible(flags):
+    """Clang's FunctionDecl::isInlineDefinitionExternallyVisible for a C function with an inline declaration
+    (spec §12.7): ``flags`` = [(inline, extern, gnu_inline attribute, definition)] of its file-scope declarations in
+    order.  With ``gnu_inline`` on the definition or a declaration before it (GNU89 semantics; an attribute is
+    inherited by the later declarations), the definition is the external one unless it is `extern inline` and no
+    declaration is `inline` without `extern`; otherwise (C99 / C17 6.7.4p7) it is when some declaration is not
+    `inline` or is `extern`."""
+    gnu = False
+    definition = None
+    for inline, extern, attribute, is_definition in flags:
+        gnu = gnu or (attribute and inline)     # (handleGNUInlineAttr: ignored on a declaration not `inline`)
+        if is_definition:
+            definition = (inline, extern)
+            break
+    if gnu and definition is not None:
+        if not (definition[0] and definition[1]):
+            return True
+        return any(inline and not extern for inline, extern, _, _ in flags)
+    return any(not inline or extern for inline, extern, _, _ in flags)
 
 
 def _attribute_names(extensions):
