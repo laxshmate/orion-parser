@@ -679,7 +679,6 @@ def test_gnu_asm_goto_labels_and_other_forms(tmp_path):
     # operands, constraints, template (Clang's Sema checks that need no target)
     "void f(int a) { __asm__(\"\" : \"=r\"(a + 1)); }",
     "void f(int a, int c) { __asm__(\"\" : \"=r\"(c ? a : c)); }",
-    "void f(long a) { __asm__(\"\" : \"=r\"((int)a)); }",
     "void f(int a) { __asm__(\"\" : \"=r\"(a = 1)); }",
     "void f(int a) { __asm__(\"\" : \"r\"(a)); }",
     "void f(int a) { __asm__(\"\" : : \"=r\"(a)); }",

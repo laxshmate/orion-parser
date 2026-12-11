@@ -87,6 +87,7 @@ class _Fn:
         self.label_context = {}  # label key -> tuple(protected) at the label
         self.jumps = []          # (ast statement, label key, tuple(protected), message)
         self.computed = []      # GNU `goto *expr` Jump nodes
+        self.indirect = []      # (GNUComputedGoto statement, protected scopes there)
         self.complexity = 1
         self.stmt_map = {}      # id(ast statement / for-clause) -> node, list of nodes, or None
         self.gnu = {}           # cfg node -> [GNUStatementExpression ast]
@@ -3203,6 +3204,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             node = self.add(M.JUMP, s, self.num(), type="goto", label="*")
             self.cond(node, s["target"], "value", 0)
             fn.computed.append(node)
+            fn.indirect.append((s, tuple(fn.protected)))
         elif kind == "GNUAsmStatement":
             node = self.asm_statement(s)
         elif kind == "LabeledStatement":
@@ -3254,6 +3256,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         for operand in s["inputs"]:
             self.ast(node, self.expr(operand["expression"]), "input", index)
             index += 1
+        self.check_asm_operands(s)
+        self.check_asm_clobbers(s)
         self.pop_ctx(node)
         if s.get("labels"):
             # (no branch point of `complexity`: §6.2 counts if / case / for / while / do / ?: / && / ||, the
@@ -3438,6 +3442,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             target = fn.label_context.get(key)
             if target is not None and context[:len(target)] != target:
                 self.fail(statement, message)
+        # (Clang's JumpScopeChecker::VerifyIndirectJumps, after the direct jumps: an indirect goto may reach every
+        # label whose address is taken; one in a scope it cannot enter is an error at the goto)
+        taken = [key for _, key in fn.label_refs]
+        if fn.indirect and not taken:
+            self.fail(fn.indirect[0][0], "indirect goto in function with no address-of-label expressions")
+        for statement, context in fn.indirect:
+            for key in taken:
+                target = fn.label_context.get(key)
+                if target is not None and context[:len(target)] != target:
+                    self.fail(statement, "cannot jump from this indirect goto statement to one of its possible "
+                                         "targets")
         self.check_sve_function(node, [self.ctype.get(v) for v in fn.params], self.name_offset(definition["declarator"]),
                                 definition)
         for use, label in fn.label_refs:

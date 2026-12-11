@@ -463,7 +463,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             infos.append(info)
             expression = operand["expression"]
             if expression["type"] == "CastExpression":
-                raise self.error(expression_at, "invalid use of a cast in an inline asm context requiring an lvalue")
+                continue        # (the graph builder's check_asm_operands: its place depends on the types)
             if not _lvalue_shape(expression):
                 raise self.error(expression_at, "invalid lvalue in asm output")
         names = [o["name"] for o in outputs]

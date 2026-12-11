@@ -47,6 +47,45 @@ def B(name, quals=_NO_QUALS):
     return ("b", name, frozenset(quals))
 
 
+# Clang 18's x86-64 register names for asm clobbers (X86TargetInfo GCCRegNames, aliases and AddlRegNames; found
+# with clang: every other spelling is "unknown register name"), and the count of GCCRegNames (a clobber may be a
+# number below it)
+_X86_REGISTERS = frozenset(
+    ["ax", "bx", "cx", "dx", "si", "di", "bp", "sp", "al", "bl", "cl", "dl", "ah", "bh", "ch", "dh",
+     "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
+     "st", "argp", "flags", "fpcr", "fpsr", "dirflag", "frame", "cr0", "cr2", "cr3", "cr4", "cr8",
+     "dr0", "dr1", "dr2", "dr3", "dr6", "dr7"] +
+    ["st(%d)" % i for i in range(1, 8)] + ["mm%d" % i for i in range(8)] + ["k%d" % i for i in range(8)] +
+    ["tmm%d" % i for i in range(8)] + ["bnd%d" % i for i in range(4)] +
+    ["%s%d" % (kind, i) for kind in ("xmm", "ymm", "zmm") for i in range(32)] +
+    ["r%d%s" % (i, suffix) for i in range(8, 16) for suffix in ("", "b", "w", "d")])
+_X86_REGISTER_COUNT = 165
+
+
+def _valid_x86_clobber(name):
+    import re
+    if name in ("memory", "cc", "unwind"):
+        return True
+    if name[:1] in ("%", "#"):
+        name = name[1:]
+    if name[:1].isdigit() and re.fullmatch(r"0[xX][0-9a-fA-F]+|0[bB][01]+|[0-9]+", name):
+        text = name.lower()
+        try:
+            if text.startswith("0x"):
+                number = int(text[2:], 16)
+            elif text.startswith("0b"):
+                number = int(text[2:], 2)
+            elif text.startswith("0") and len(text) > 1:
+                number = int(text[1:], 8)
+            else:
+                number = int(text, 10)
+        except ValueError:
+            number = None
+        if number is not None:
+            return number < _X86_REGISTER_COUNT
+    return name in _X86_REGISTERS
+
+
 def fn_noreturn(t):
     """``t`` is a noreturn function type."""
     return t is not None and t[0] == "f" and len(t) > 5 and bool(t[5])
@@ -1172,6 +1211,163 @@ class TypeChecks:
                 if found:
                     return found
         return None
+
+    def asm_lvalue(self, e):
+        """lvalue_kind through what Clang's isLValue sees through: the selected `_Generic` association and
+        `__builtin_choose_expr` arm, `__real__` / `__imag__` (an lvalue of a complex lvalue only)."""
+        for _ in range(100):
+            kind = e.get("type")
+            if kind == "GenericSelection":
+                selected = self.generic_selected(e)
+                if selected is None:
+                    return None, e
+                e = e["associations"][selected]["expression"]
+                continue
+            if kind == "CallExpression" and isinstance(e.get("callee"), dict) and \
+                    e["callee"].get("name") == "__builtin_choose_expr" and len(e.get("arguments") or ()) == 3:
+                chosen = self.constant(e["arguments"][0])
+                if not isinstance(chosen, int):
+                    return None, e
+                e = e["arguments"][1 if chosen else 2]
+                continue
+            if kind == "UnaryExpression" and e.get("operator") in ("__real__", "__imag__"):
+                t = self.expr_ft(e["operand"])
+                if t is None:
+                    return None, e
+                if not self.is_complex(t):
+                    return "rvalue", e
+                inner, _ = self.asm_lvalue(e["operand"])
+                return inner, e
+            return self.lvalue_kind(e), e
+        return None, e
+
+    def asm_operand_start(self, e):
+        """Where an asm operand's expression begins (Clang's getBeginLoc): its own parentheses inside the
+        operand's `( )` included."""
+        start, end = self.start_of(e), self.end_of(e)
+        if start is None or end is None:
+            return start
+        levels = [start]
+        while True:
+            before = start - 1
+            while before >= 0 and self.source[before].isspace():
+                before -= 1
+            after = end
+            while after < len(self.source) and self.source[after].isspace():
+                after += 1
+            if before >= 0 and self.source[before] == "(" and after < len(self.source) and self.source[after] == ")":
+                start, end = before, after + 1
+                levels.append(start)
+            else:
+                break
+        return levels[-2] if len(levels) > 1 else levels[-1]
+
+    def check_asm_operands(self, s):
+        """Clang's ActOnGCCAsmStmt on the operands (after all of them are read): an output is a modifiable lvalue
+        ("invalid lvalue in asm output"), not a bit-field with a memory constraint ("reference to a bit-field in
+        asm input with a memory constraint"); an input with a memory-only constraint is an lvalue ("invalid
+        lvalue in asm input for constraint"); at the operand."""
+        self.about(None)
+        if not self.check_on:
+            return
+        from orionparser.languages.c.pipeline import _constraint_text
+        for operand in s.get("outputs") or ():
+            e = operand["expression"]
+            constraint = _constraint_text(operand["constraint"])
+            if e.get("type") == "CastExpression":
+                # (Clang's CheckAsmLValue: a cast that changes nothing of an lvalue — the same size, integers or
+                # pointers — is reported at the lvalue, any other at the cast)
+                operand_e = e["operand"]
+                at = self.asm_operand_start(e)
+                if self.noop_cast(e) and self.lvalue_kind(operand_e) not in (None, "rvalue"):
+                    at = self.start_of(operand_e)
+                self.type_reject(at, "invalid use of a cast in an inline asm context requiring an lvalue")
+                return
+            kind, inner = self.asm_lvalue(e)
+            if kind is None:
+                continue
+            at = self.asm_operand_start(e)
+            if kind == "rvalue":
+                self.type_reject(at, "invalid lvalue in asm output")
+                return
+            if self.memory_constraint(constraint) and self.is_bitfield(inner):
+                self.type_reject(at, f"reference to a bit-field in asm input with a memory constraint '{constraint}'")
+                return
+            t = self.expr_ft(inner)
+            if t is None:
+                continue
+            if t[0] == "f" or "const" in quals_of(t) or (t[0] != "a" and self.const_member(t) is not None):
+                self.type_reject(at, "invalid lvalue in asm output")
+                return
+        for operand in s.get("inputs") or ():
+            e = operand["expression"]
+            constraint = _constraint_text(operand["constraint"])
+            if not self.memory_constraint(constraint):
+                continue
+            kind, inner = self.asm_lvalue(e)
+            at = self.asm_operand_start(e)
+            if kind == "rvalue" and not self.register_constraint(constraint):
+                self.type_reject(at, f"invalid lvalue in asm input for constraint '{constraint}'")
+                return
+            if kind is not None and self.is_bitfield(inner):
+                # (Clang's err_asm_non_addr_value_in_memory_constraint says "output" for an input, "input" for an
+                # output)
+                self.type_reject(at, f"reference to a bit-field in asm output with a memory constraint "
+                                     f"'{constraint}'")
+                return
+
+    def check_asm_clobbers(self, s):
+        """Clang's isValidClobber on x86-64 (after the operands): "memory", "cc", a register name of
+        X86TargetInfo (optionally after one `%` / `#`), or a number below the count of its GCCRegNames (C radix
+        prefixes); else "unknown register name 'x' in asm", at the clobber's string."""
+        import os
+        target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
+        if not target.startswith("x86_64"):
+            return
+        from orionparser.languages.c.pipeline import _constraint_text
+        for clobber in s.get("clobbers") or ():
+            name = _constraint_text(clobber)
+            if not _valid_x86_clobber(name):
+                self.type_reject(self.start_of(clobber), f"unknown register name '{name}' in asm")
+                return
+
+    def noop_cast(self, e):
+        """Clang's IgnoreParenNoopCasts step: the cast keeps the bits — integers or pointers of one size, or
+        only qualifiers added."""
+        dst = unqual(self.type_name_ft(e["target"]))
+        src = self.value_ft(e["operand"])
+        if dst is None or src is None:
+            return False
+
+        def bits(t):
+            if self.is_pointer(t):
+                return self.int_bits("long")
+            name = self.integer_name(t)
+            return self.int_bits(name) if name is not None and name != "_Bool" else None
+        return bits(dst) is not None and bits(dst) == bits(src)
+
+    @staticmethod
+    def memory_constraint(constraint):
+        """The constraint allows memory (Clang's ConstraintInfo::allowsMemory on x86: m o V < > g X)."""
+        return any(c in "moV<>gX" for c in constraint.lstrip("=+&"))
+
+    @staticmethod
+    def register_constraint(constraint):
+        """The constraint also allows a register or an immediate (then an input need not be an lvalue)."""
+        return any(c.isalpha() and c not in "moV" or c.isdigit() or c in "gX" for c in constraint)
+
+    def is_bitfield(self, e):
+        if not isinstance(e, dict) or e.get("type") != "MemberExpression":
+            return False
+        if e["operator"] == "->":
+            base = self.value_ft(e["base"])
+            record = base[1] if self.is_pointer(base) else None
+        else:
+            record = self.expr_ft(e["base"])
+        if not self.is_record(record):
+            return False
+        field = self.find_field(record[1], e["member"])
+        return field is not None and field in self.bitfield_vars
 
     def check_modifiable(self, target, offset, increment=None):
         """C17 6.5.16p2 / 6.5.2.4p1: the left operand of an assignment (``increment``: of ++ / --) is a modifiable

@@ -279,3 +279,26 @@ def test_pragma_once_copy_is_the_same_file_for_gnu_cpp_only(tmp_path):
     assert lines("clang") == ["int from_a;", "int from_a;", "int from_c;", "int x;"]       # (clang -E)
     os.utime(tmp_path / "b.h", (1700000100, 1700000100))                                    # another time
     assert lines(False) == ["int from_a;", "int from_a;", "int from_c;", "int x;"]
+
+
+# -- §12.8.1: asm operands and clobbers, indirect gotos (Clang's ActOnGCCAsmStmt, JumpScopeChecker) ----------------
+@pytest.mark.parametrize("text, where", [
+    ('void g(void); void f(void){ __asm__("" : "=r"(g)); }\n', (1, 47)),
+    ('enum { E1 }; void f(void){ __asm__("" : "=r"(E1)); }\n', (1, 46)),
+    ('void f(void){ const int c = 0; __asm__("" : "=r"(c)); }\n', (1, 50)),
+    ('struct S { int bits : 3; } s; void f(void){ __asm__("" : "=m"(s.bits)); }\n', (1, 63)),
+    ('void f(void){ int x; __asm__("" : "=r"(_Generic(0, int: 1, default: x))); }\n', (1, 40)),
+    ('void f(void){ double d; __asm__("" : "=r"(__imag__ d)); }\n', (1, 43)),
+    ('void f(void){ __asm__("" : : "m"(1)); }\n', (1, 34)),
+    ('void f(void){ int x; __asm__("" : "=r"((int)x)); }\n', (1, 45)),
+    ('void f(void){ int x; __asm__("" : "=r"((long)x)); }\n', (1, 40)),
+    ('void f(long a) { __asm__("" : "=r"((int)a)); }\n', (1, 36)),
+    ('void f(void){ __asm__("" ::: "notareg"); }\n', (1, 30)),
+    ('void f(void){ __asm__("" ::: "memory", "%rax", "0x1", "164", "unwind"); }\n', None),
+    ('void f(void){ __asm__("" ::: "165"); }\n', (1, 30)),
+    ('void f(int n){ void *p = &&L; goto *p; { int a[n]; L: ; } }\n', (1, 31)),
+    ('void f(int n){ goto *(void *)0; }\n', (1, 16)),
+])
+def test_asm_operands_clobbers_and_indirect_gotos(tmp_path, text, where):
+    found = first_error(tmp_path, text)
+    assert (found[:2] if found else None) == where
