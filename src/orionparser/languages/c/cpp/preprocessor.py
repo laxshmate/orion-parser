@@ -23,7 +23,7 @@ from .lexer import lex_string, lex_text, paste_lex
 from .output import Printer, quote
 from .std import DEFAULT as DEFAULT_STD, standard
 from .target import TargetProfile
-from .tokens import RAW_UCN
+from .tokens import PRAGMA_LATER, RAW_UCN
 from .tokens import (AVOID_PASTE, BOL, CHAR, EOF, IDENT, NO_EXPAND, NUMBER, OTHER, PADDING, PARAM,
                      PASTE_LEFT, PREV_WHITE, PUNCT, STRING, STRINGIFY, SYNTH, VIA_ARG, PASTED, Expansion, SourceRef,
                      Token, padding)
@@ -601,6 +601,7 @@ class _Run:
         self.dtoks = ()
         self.dpos = 0
         self.prevent_expansion = 0
+        self.arg_expansions = 0      # macro arguments being pre-expanded (expand_arg)
         self.parsing_args = 0
         self.failed_invocation = False
         self.skipping = False
@@ -1518,11 +1519,15 @@ class _Run:
         self.ctx.append(_Ctx(a.first + [_EOF_ARG], None))
         out = []
         get = self.get_token
-        while True:
-            t = get()
-            if t.kind == EOF:
-                break
-            out.append(t)
+        self.arg_expansions += 1
+        try:
+            while True:
+                t = get()
+                if t.kind == EOF:
+                    break
+                out.append(t)
+        finally:
+            self.arg_expansions -= 1
         self.ctx.pop()
         a.expanded = out
         return out
@@ -1780,6 +1785,8 @@ class _Run:
         if kind == "_Pragma":
             if self.in_directive:
                 return 0
+            if self.clang and self.arg_expansions:
+                return self.pragma_in_argument(t)
             return self.pragma_operator(t)
         if kind in _HAS:
             value = self.has_operator(m.name, _HAS[kind] if kind in _HAS else kind, t)
@@ -3434,6 +3441,31 @@ class _Run:
         # Clang reports it at `error` (PragmaDiagnosticHandler), from _Pragma at the `_Pragma` (its file place)
         operator = getattr(self, "_pragma_operator", None)
         self.error(rest[2] if len(rest) > 2 else rest[1], msg, clang_at=operator if operator is not None else rest[1])
+
+    def pragma_in_argument(self, t):
+        """A `_Pragma` met while a macro argument is pre-expanded, in the strict (Clang) analysis (audit9 D10):
+        Clang's Handle_Pragma checks its syntax, then puts the tokens back (InMacroArgPreExpansion) — the pragma
+        acts where the final rescan meets it, inside the expansion, not before it as GNU cpp does.  Returns 0 (the
+        token stays in the argument's expansion) or 2 (its tokens, read through a macro, are read again)."""
+        if t.flags & PRAGMA_LATER:
+            return 0
+        c = self.ctx[-1] if self.ctx else None
+        if c is not None:
+            ahead = [x for x in c.toks[c.pos:] if x.kind != PADDING][:3]
+            if len(ahead) == 3 and ahead[0].kind == PUNCT and ahead[0].canon == "(" and ahead[1].kind == STRING \
+                    and ahead[2].kind == PUNCT and ahead[2].canon == ")":
+                return 0
+        tok = self.get_nonpad()
+        ok = tok.kind == PUNCT and tok.canon == "("
+        s = self.get_nonpad() if ok else tok
+        ok = ok and s.kind == STRING
+        close = self.get_nonpad() if ok else s
+        ok = ok and close.kind == PUNCT and close.canon == ")"
+        if not ok:
+            self.error(t, "_Pragma takes a parenthesized string literal")
+            return 0
+        self.ctx.append(_Ctx([t.copy(flags=t.flags | PRAGMA_LATER), tok, s, close], None))
+        return 2
 
     def pragma_operator(self, t):
         """_Pragma("...")."""

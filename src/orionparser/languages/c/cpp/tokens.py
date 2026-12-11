@@ -31,6 +31,9 @@ SYNTH = 256        # made by the preprocessor, not spelled anywhere: the string 
 RAW_UCN = 512      # an identifier made by ## whose spelling has a UCN, in the strict (Clang) analysis: Clang
                    # re-lexes the pasted text in raw mode, the UCN is not expanded, so the identifier is its
                    # spelling (`caf\u00e9`), not `café` — no macro, kept apart by the C lexer (audit7 R10)
+PRAGMA_LATER = 1024  # a `_Pragma` met while a macro argument is pre-expanded, in the strict (Clang) analysis:
+                   # its syntax is checked, then it waits for the final rescan (Preprocessor::Handle_Pragma
+                   # with InMacroArgPreExpansion: TokenCollector::revert; audit9 D10)
 
 # Digraph spelling -> canonical punctuator.
 DIGRAPHS = {"<:": "[", ":>": "]", "<%": "{", "%>": "}", "%:": "#", "%:%:": "##"}

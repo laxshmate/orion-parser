@@ -267,6 +267,8 @@ MUTATIONS = {
     "dfg-per-statement": "the dataflow takes a statement as one point (an assignment under ?: / && / || kills)",
     "dfg-truths-ignored": "the dataflow takes both ways of an operand of && / || / ?: whose truth clang's CFG knows",
     "unfolded-left-decides-nothing": "`X || 1` / `X && 0` with an X that does not fold is not known (CFG pruning)",
+    "strict-pragma-args-like-gcc": "the strict mode runs a _Pragma of a macro argument before the expansion (GCC)",
+    "oracle-pragma-lines-ignored": "the GNU oracle takes GCC and clang for the same preprocessing when a pragma moved",
 }
 
 
@@ -1605,6 +1607,13 @@ def apply(name):
     elif name == "unfolded-left-decides-nothing":
         from orionparser.graph import c_constant
         c_constant.Evaluator.decided_by_right = lambda self, e, op, depth: None
+    elif name == "strict-pragma-args-like-gcc":
+        from orionparser.languages.c.cpp import preprocessor
+        preprocessor._Run.pragma_in_argument = lambda self, t: self.pragma_operator(t)
+    elif name == "oracle-pragma-lines-ignored":
+        import c_gnu_pp_oracle
+        original = c_gnu_pp_oracle.pp_tokens
+        c_gnu_pp_oracle.pp_tokens = lambda text, pragmas=False: original(text)
     else:
         raise SystemExit(f"unknown mutation {name}")
 
