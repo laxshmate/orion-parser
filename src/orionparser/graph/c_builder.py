@@ -965,8 +965,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.check_flexible_members(node, keyword, flexible)
         if not seen and any(member["type"] == "MemberDeclaration" for member in spec["members"]):
             # (Clang's ActOnFields, C: a struct / union with members but none named — only unnamed bit-fields, or
-            # tags and types without declarators — ext_no_named_members_in_struct_union, at the keyword)
-            self.about(None)
+            # tags and types without declarators — ext_no_named_members_in_struct_union, at the keyword, when the
+            # body ends)
+            self.about(spec)
             self.type_reject(self.start_of(spec), f"{keyword} without named members is a GNU extension", "pedantic")
 
     def unnamed_bitfield(self, node, field, member, info, label, index):

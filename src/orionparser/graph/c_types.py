@@ -1266,8 +1266,8 @@ class TypeChecks:
         """Clang's ActOnGCCAsmStmt on the operands (after all of them are read): an output is a modifiable lvalue
         ("invalid lvalue in asm output"), not a bit-field with a memory constraint ("reference to a bit-field in
         asm input with a memory constraint"); an input with a memory-only constraint is an lvalue ("invalid
-        lvalue in asm input for constraint"); at the operand."""
-        self.about(None)
+        lvalue in asm input for constraint"); at the operand, when the statement ends."""
+        self.about(s)
         if not self.check_on:
             return
         from orionparser.languages.c.pipeline import _constraint_text
@@ -1325,6 +1325,7 @@ class TypeChecks:
         if not target.startswith("x86_64"):
             return
         from orionparser.languages.c.pipeline import _constraint_text
+        self.about(s)
         for clobber in s.get("clobbers") or ():
             name = _constraint_text(clobber)
             if not _valid_x86_clobber(name):
