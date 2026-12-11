@@ -674,6 +674,8 @@ class Evaluator:
             # decayed type: `sizeof ({ *pa; })` is a pointer's size; audit9 D1)
             items = (e.get("body") or {}).get("items") or []
             last = items[-1] if items else None
+            while last is not None and last.get("type") == "LabeledStatement":     # (ValueStmt::getExprStmt)
+                last = last.get("body")
             if last is None or last.get("type") != "ExpressionStatement" or last.get("expression") is None:
                 return ("void", ()), []
             return self._decayed(self.type_of(last["expression"], depth + 1))

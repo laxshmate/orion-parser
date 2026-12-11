@@ -218,10 +218,14 @@ class TypeChecks:
         ast = getattr(unit, "ast", None) or {}
         import re
         pattern = re.compile(r"\b(?:__)?(?:" + "|".join(_TYPE_ATTRIBUTES) + r")(?:__)?\b")
+        from .c_layout import c23_gnu_attributes, _C23_DECLARATION_PLACES
         for item in ast.get("systemHeaderExtensions") or ():
             spelling = item.get("spelling", "")
             if spelling.startswith("__attribute") and pattern.search(spelling):
                 offsets.append(item["offset"])
+            elif spelling.startswith(("[", "<:")) and item.get("place") in _C23_DECLARATION_PLACES and any(
+                    a["name"] in _TYPE_ATTRIBUTES for a in c23_gnu_attributes(spelling)):
+                offsets.append(item["offset"])     # (`[[gnu::vector_size(16)]]`: as `__attribute__`; audit9 D3)
         self.type_attribute_offsets = sorted(offsets)
 
     # -- reporting ---------------------------------------------------------------------------------------------
@@ -1121,6 +1125,8 @@ class TypeChecks:
             # (GNU: its last expression statement's value after lvalue conversion, Clang's StmtExpr; audit9 D1)
             items = (e.get("body") or {}).get("items") or []
             last = items[-1] if items else None
+            while last is not None and last.get("type") == "LabeledStatement":     # (ValueStmt::getExprStmt)
+                last = last.get("body")
             if last is None or last.get("type") != "ExpressionStatement" or last.get("expression") is None:
                 return B("void")
             return unqual(self.value_ft(last["expression"]))

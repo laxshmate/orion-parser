@@ -442,7 +442,8 @@ class DeclChecks:
                     self.check_declarator_shape(base, pchain, name, p["specifiers"])
                 if groups:
                     self.check_attribute_sema(groups, "param", self.derive_ft(self.spec_ft(p["specifiers"]), pchain),
-                                              name or "")
+                                              name or "", declarator=p.get("declarator"),
+                                              spec_start=self.start_of(p))
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
             elif p.get("type") == "Identifier":
                 name, at = p["name"], self.start_of(p)

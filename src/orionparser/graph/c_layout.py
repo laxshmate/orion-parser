@@ -16,8 +16,71 @@ from bisect import bisect_right
 import re
 
 
+_C23_GROUP = re.compile(r"(?:\[|<:)\s*(?:\[|<:)(.*)(?:\]|:>)\s*(?:\]|:>)$", re.S)
+# the places of a C23 attribute list (pipeline.c23_attributes) where Clang applies a GNU declaration attribute to
+# what is declared: the start of a declaration, after a declarator's name, an enumerator, a parameter, after the
+# struct / union / enum keyword, and a declarator chunk (`int *[[gnu::aligned(16)]] p`: SemaType warns "ignored,
+# because it cannot be applied to a type", ProcessDeclAttributes applies it to `p` all the same) - not after the
+# specifiers ("type": Clang rejects a declaration attribute there and ignores a type one)
+_C23_DECLARATION_PLACES = (None, "declaration", "tag", "chunk")
+
+
+def c23_gnu_attributes(spelling, offset=0):
+    """The attributes of a C23 list ``[[ … ]]`` that are GNU attributes for Clang 18 in C (audit9 D3): a ``gnu::``
+    one (``__gnu__::``) Clang knows by that spelling (``__has_c_attribute(gnu::x)``), and a ``clang::`` one it
+    knows (``clang::always_inline``, ``clang::noinline``, ``clang::no_sanitize`` …) - the same attribute as
+    ``__attribute__((x))``, checked and applied by the same code.  [{"name" (without ``__`` wrapping), "written"
+    (the name as written), "at" (the offset of its scope: where Clang reports), "name_at", "args": None or the
+    argument text, "args_at" (the offset after the ``(``)}]; an unknown or standard one is not among them."""
+    m = _C23_GROUP.match(spelling)
+    if m is None:
+        return []
+    from orionparser.languages.c.cpp.clang_predefined import TABLES
+    table = TABLES["x86_64-linux-gnu"]["has"]["c_attribute"]
+    inner_at = m.start(1)
+    inner = m[1]
+    parts, depth, start = [], 0, 0
+    position = 0
+    while position <= len(inner):
+        char = inner[position] if position < len(inner) else ","
+        if char in "\"'" and position < len(inner):
+            close = position + 1
+            while close < len(inner) and inner[close] != char:
+                close += 2 if inner[close] == "\\" else 1
+            position = close + 1
+            continue
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append((start, inner[start:position]))
+            start = position + 1
+        position += 1
+    out = []
+    for start, part in parts:
+        match = re.match(r"\s*([A-Za-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*(?:(\()(.*)\))?\s*$", part, re.S)
+        if not match:
+            continue
+        scope, written = match[1], match[2]
+        name = written[2:-2] if len(written) > 4 and written.startswith("__") and written.endswith("__") else written
+        plain_scope = scope[2:-2] if len(scope) > 4 and scope.startswith("__") and scope.endswith("__") else scope
+        if plain_scope == "_Clang":
+            plain_scope = "clang"
+        if plain_scope not in ("gnu", "clang") or not table.get(f"{plain_scope}::{name}"):
+            continue
+        base = offset + inner_at + start
+        out.append({"name": name, "written": written, "at": base + match.start(1), "name_at": base + match.start(2),
+                    "args": match[4] if match[3] else None,
+                    "args_at": base + match.start(4) if match[3] else None})
+    return out
+
+
 def attribute_list(spelling):
-    """[(name, argument text or None)] of ``__attribute__((a, b(x)))``; names without their ``__`` wrapping."""
+    """[(name, argument text or None)] of ``__attribute__((a, b(x)))``; names without their ``__`` wrapping.  A C23
+    list ``[[ … ]]``: its GNU attributes (c23_gnu_attributes)."""
+    if spelling.startswith(("[", "<:")):
+        return [(item["name"], item["args"]) for item in c23_gnu_attributes(spelling)]
     first = spelling.find("(")
     last = spelling.rfind(")")
     if first < 0 or last < first:
@@ -69,16 +132,32 @@ class LayoutAttributes:
         self.owned_attributes = set()   # offsets of attributes a struct / union / enum took
         self.tag_attribute_groups = {}  # id(specifier) -> (groups before the body, groups after it)
         items = []
+        self.c23_attribute_ends = {}    # offset of a C23 list read as GNU attributes -> the offset after its `]]`
         for item in (getattr(unit, "ast", None) or {}).get("systemHeaderExtensions") or ():
             spelling = item.get("spelling", "")
             if spelling.startswith("__attribute"):
                 items.append((item["offset"], spelling))
+            elif _C23_GROUP.match(spelling) and item.get("place") in _C23_DECLARATION_PLACES \
+                    and c23_gnu_attributes(spelling):
+                # (`[[gnu::aligned(16)]]`: the GNU attribute where Clang's declaration attributes appertain to the
+                # declaration - read with the `__attribute__` groups, at the same places; audit9 D3)
+                items.append((item["offset"], spelling))
+                self.c23_attribute_ends[item["offset"]] = item["offset"] + len(spelling)
         items.sort()
         self.attribute_items = items
         self.attribute_offsets = [offset for offset, _ in items]
         self.pack_states = self.pragma_pack_states()
 
     # -- reading the attributes ------------------------------------------------------------------------------
+    def declarator_begin(self, x):
+        """Where a declarator (an init-declarator, a member's or a parameter's) begins: its span, or its name when
+        that is before (an array or function declarator's span begins at its `[` / `(`: `int a [[gnu::x]] [2]` has
+        the attribute list after the name, before the span)."""
+        if x is None:
+            return None
+        found = [o for o in (self.start_of(x), self.name_offset(x)) if o is not None]
+        return min(found) if found else None
+
     def attributes_in(self, start, end):
         """[(offset, name, argument)] of the attributes written in [start, end) not owned by a nested type."""
         if start is None or end is None:
@@ -93,7 +172,11 @@ class LayoutAttributes:
         return out
 
     def attribute_end(self, offset):
-        """The offset just after the attribute written at ``offset`` (its parentheses balanced)."""
+        """The offset just after the attribute written at ``offset`` (its parentheses balanced; a C23 list: its
+        `]]`)."""
+        found = getattr(self, "c23_attribute_ends", {}).get(offset)
+        if found is not None:
+            return found
         source = self.source
         at = source.find("(", offset)
         depth = 0
@@ -184,11 +267,11 @@ class LayoutAttributes:
         (up to the next one)."""
         first = member["members"][0] if member.get("members") else None
         start = self.leading_attributes(self.start_of(member))
-        first_at = self.start_of(first) if first is not None else None
+        first_at = self.declarator_begin(first) if first is not None else None
         found = self.outside_types(self.attributes_in(start, first_at), member["specifiers"]) \
              if first_at is not None else []
-        field_start = self.start_of(field)
-        field_end = self.start_of(following) if following is not None else self.end_of(member)
+        field_start = self.declarator_begin(field)
+        field_end = self.declarator_begin(following) if following is not None else self.end_of(member)
         if field_start is not None and field_end is not None:
             found += self.attributes_in(field_start, field_end)
         if any(name == "packed" for _, name, _ in found):
@@ -219,10 +302,10 @@ class LayoutAttributes:
             return
         first = decl["declarators"][0] if decl.get("declarators") else None
         found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                      self.start_of(first)), decl["specifiers"]) \
+                                                      self.declarator_begin(first)), decl["specifiers"]) \
              if first is not None else []
-        end = self.start_of(following) if following is not None else self.end_of(decl)
-        own = self.attributes_in(self.start_of(item), end)
+        end = self.declarator_begin(following) if following is not None else self.end_of(decl)
+        own = self.attributes_in(self.declarator_begin(item), end)
         found += own
         if any(name in ("mode", "vector_size") for _, name, _ in found):
             info, chain = self.typedef_decl.get(node, (None, []))
@@ -243,10 +326,10 @@ class LayoutAttributes:
         aligns = [self.alignment_value(a) for a in info.get("align") or ()]
         first = decl["declarators"][0] if decl.get("declarators") else None
         found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                      self.start_of(first)), decl["specifiers"]) \
+                                                      self.declarator_begin(first)), decl["specifiers"]) \
              if first is not None else []
-        end = self.start_of(following) if following is not None else self.end_of(decl)
-        own = self.attributes_in(self.start_of(item), end)
+        end = self.declarator_begin(following) if following is not None else self.end_of(decl)
+        own = self.attributes_in(self.declarator_begin(item), end)
         found += own
         if any(name in ("mode", "vector_size") for _, name, _ in found):
             _, chain = self.chain(item["declarator"]) if item.get("declarator") is not None else (None, [])
@@ -287,7 +370,13 @@ class LayoutAttributes:
         return ct
 
     def attribute_name_at(self, offset, name):
-        """Where the attribute ``name`` of the ``__attribute__`` written at ``offset`` is (Clang's AttrLoc)."""
+        """Where the attribute ``name`` of the ``__attribute__`` written at ``offset`` is (Clang's AttrLoc); in a C23
+        list Clang reports at its scope (`gnu::mode(XX)`: at `gnu`)."""
+        end = getattr(self, "c23_attribute_ends", {}).get(offset)
+        if end is not None:
+            found = next((item["at"] for item in c23_gnu_attributes(self.source[offset:end], offset)
+                          if item["name"] == name), None)
+            return offset if found is None else found
         match = re.compile(r"\b(?:__)?" + name + r"(?:__)?\s*\(").search(self.source, offset)
         return match.start() if match else offset
 
@@ -413,7 +502,8 @@ class LayoutAttributes:
             and "_Complex" not in names and (ev.int_type(words) is not None or any(
                 w in names for w in ("float", "double", "_Float128", "__float128")))
         if not arithmetic:
-            self.type_reject(at, f"invalid vector element type '{spelled}'")
+            # (Clang prints an array type without a space before its `[`: `int[2]`)
+            self.type_reject(at, f"invalid vector element type '{spelled.replace(' [', '[', 1)}'")
             return None
         n = _integer(argument)
         if n is None:
@@ -464,10 +554,10 @@ class LayoutAttributes:
             return []
         first = decl["declarators"][0] if decl.get("declarators") else None
         found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                      self.start_of(first)), decl["specifiers"]) \
+                                                      self.declarator_begin(first)), decl["specifiers"]) \
              if first is not None else []
-        end = self.start_of(following) if following is not None else self.end_of(decl)
-        return found + self.attributes_in(self.start_of(item), end)
+        end = self.declarator_begin(following) if following is not None else self.end_of(decl)
+        return found + self.attributes_in(self.declarator_begin(item), end)
 
     # -- #pragma pack ----------------------------------------------------------------------------------------
     def pragma_pack_states(self):

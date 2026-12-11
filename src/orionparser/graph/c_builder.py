@@ -956,7 +956,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.check_attribute_parse(groups)
                 self.check_parameter_shapes(chain)
                 self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
-                self.check_attribute_sema(groups, "field", field_ft, name)
+                self.check_attribute_sema(groups, "field", field_ft, name, declarator=field["declarator"],
+                                          spec_start=self.start_of(member))
                 self.check_member(node, name, field_ft, field_at, chain, width,
                                   self.constant(width) if width is not None else None, self.start_of(member), seen)
                 self.check_alignas(info, ct, self.array_dims(chain), field_ft)
@@ -1121,6 +1122,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             name = item["name"]
             self.check_enumerator_name(name, self.start_of(item))
             idspec = self.num() if self.fn is not None else ("s", (self.placed(item))[0], name)
+            # the attributes after the enumerator's name (GNU, then C23: Parser::ParseEnumBody), parsed before its
+            # value, acted on after it (ActOnEnumConstant: CheckEnumConstant, then ProcessDeclAttributeList; audit9)
+            following = spec["enumerators"][index + 1] if index + 1 < len(spec["enumerators"]) else None
+            name_end = self.start_of(item) + len(name) if self.start_of(item) is not None else None
+            groups = self.group_offsets(name_end, self.start_of(item["value"]) if item["value"] is not None else
+                                        self.start_of(following) if following is not None else self.end_of(spec))
+            self.check_attribute_parse(groups)
             held = None
             if item["value"] is not None:
                 found = self.folded(item["value"])
@@ -1153,6 +1161,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.ast(var, self.expr(item["value"]), "value", 0)
                 self.owner = saved
                 self.release(held, item["value"])     # (after the expression's own checks: Clang's order)
+            if groups:
+                self.check_attribute_sema(groups, "enumerator", None, name)
             self.scopes[-1][name] = var
             value = value + 1 if isinstance(value, int) else None
         if not fixed:
@@ -1385,7 +1395,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.check_parameter_shapes(chain)
         self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
         self.check_attribute_sema(groups, "typedef", self.declaration_ft(info, chain), name, info["storage"],
-                                  local=self.fn is not None)
+                                  local=self.fn is not None, declarator=item["declarator"],
+                                  spec_start=self.start_of(self.cur_decl))
         marks, declared_at = self.item_noreturn(item)
         self.check_noreturn_appertains(declared_at)
         self.typedef_ft[node] = self.declaration_ft(info, chain, marks=marks)
@@ -1469,7 +1480,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.check_attribute_sema(groups, "function", self.declaration_ft(info, chain, definition=decl if item is None
                                                                          else None, marks=marks),
                                   name, info["storage"], definition=item is None, local=self.fn is not None,
-                                  inline="inline" in info["funcspecs"])
+                                  inline="inline" in info["funcspecs"], declarator=outer.get("declarator"),
+                                  spec_start=self.start_of(decl if item is None else self.cur_decl))
         self.check_ordinary_redefinition(name, self.name_offset(outer.get("declarator")))
         if name == "main" and not via_typedef:
             self.check_main(info, chain, outer.get("declarator"))
@@ -1721,7 +1733,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
         # (then ProcessDeclAttributes, before the redeclaration checks: audit8 R16 / R17)
         self.check_attribute_sema(groups, "var", self.declaration_ft(info, chain), name, info["storage"],
-                                  init=item.get("initializer"), local=self.fn is not None)
+                                  init=item.get("initializer"), local=self.fn is not None,
+                                  declarator=item["declarator"], spec_start=self.start_of(self.cur_decl))
         self.check_ordinary_redefinition(name, self.declaring_offset)
         storage_words = info["storage"]
         self.fix_variably_modified(chain, "file" if self.fn is None else "extern" if "extern" in storage_words
@@ -3750,11 +3763,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.depth = 0
         if unit.ast is not None:
             attributes = _attribute_names(unit.ast.get("systemHeaderExtensions") or ())
+            effective = _attribute_names(unit.ast.get("systemHeaderExtensions") or (), effective=True)
             modes = _attribute_modes(unit.ast.get("systemHeaderExtensions") or ())
             cuts = [(e.start, e.end) for e in unit.errors
                     if e.stage == "parse" and (e.token is not None or e.granularity in ("declaration", "body"))]
             if cuts:      # what was written in a range that was cut is no attribute of the declaration after it
                 attributes = [(o, n) for o, n in attributes if not any(x <= o < y for x, y in cuts)]
+                effective = [(o, n) for o, n in effective if not any(x <= o < y for x, y in cuts)]
                 modes = [(o, m) for o, m in modes if not any(x <= o < y for x, y in cuts)]
             previous_end = 0
             for index, declaration in enumerate(unit.ast["declarations"]):
@@ -3766,7 +3781,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 # GNU attributes are dropped by the lexer; those written in this declaration (from the end of
                 # the previous one up to the body) are kept on what it declares
                 names = sorted({name for offset, name in attributes if previous_end <= offset < stop})
-                self.decl_attributes = [(offset, name) for offset, name in attributes if previous_end <= offset < stop]
+                # (what they do - weak, gnu_inline - is that of the attributes Clang applies: ``effective``)
+                self.decl_attributes = [(offset, name) for offset, name in effective if previous_end <= offset < stop]
                 previous_end_before = previous_end
                 previous_end = span[1]
                 if declaration["type"] == "FunctionDefinition":
@@ -3811,7 +3827,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             data = self.nodes[node]
             if names and data["kind"] in (M.FUNC, M.VAR):
                 data["attributes"] = sorted(set(data.get("attributes", [])) | set(names))
-                if "weak" in names:
+                if any(name == "weak" for _, name in self.decl_attributes):
                     data["weak"] = True
                 # (`noreturn` is the declarator's own: declare_func, from where the attribute is written)
 
@@ -3826,6 +3842,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         spans = [self.positions.get(id(x)) for x in items]
         if not spans or any(span is None for span in spans):
             return {name for _, name in attributes}
+        # (from the name when it stands before the span: `f [[gnu::gnu_inline]] (void)`)
+        spans = [(self.declarator_begin(x), span[1]) for x, span in zip(items, spans)]
         mine = next((k for k, x in enumerate(items) if x is item), None)
         if mine is None:
             return {name for _, name in attributes}
@@ -4487,6 +4505,12 @@ def _attribute_modes(extensions):
         if spelling.startswith("__attribute"):
             for match in re.finditer(r"\b(?:__)?mode(?:__)?\s*\(\s*(\w+)\s*\)", spelling):
                 found.append((item["offset"], match[1]))
+        elif spelling.startswith(("[", "<:")):
+            # (`[[gnu::mode(HI)]]`: the same attribute where Clang applies it; audit9 D3)
+            from .c_layout import c23_gnu_attributes, _C23_DECLARATION_PLACES
+            if item.get("place") in _C23_DECLARATION_PLACES:
+                found.extend((item["offset"], a["args"].strip()) for a in c23_gnu_attributes(spelling)
+                             if a["name"] == "mode" and a["args"] and re.fullmatch(r"\s*\w+\s*", a["args"]))
     return found
 
 
@@ -4526,13 +4550,28 @@ def _inline_externally_visible(flags):
     return any(not inline or extern for inline, extern, _, _ in flags)
 
 
-def _attribute_names(extensions):
+def _attribute_names(extensions, effective=False):
     """[(offset, name)] of the GNU attributes the lexer dropped: ``__attribute__((weak, alias("x")))``
-    gives weak and alias.  Names are normalized (``__weak__`` → ``weak``)."""
+    gives weak and alias.  Names are normalized (``__weak__`` → ``weak``).  ``effective``: of a C23 list only the
+    attributes Clang applies to the declaration (audit9 D3) - a ``gnu::`` / ``clang::`` one it knows
+    (c_layout.c23_gnu_attributes) or a standard one, not after the specifiers - so that `[[weak]]` (unknown to
+    Clang: ignored) is no weak declaration and `[[gnu::weak]]` is one."""
     found = []
     for item in extensions:
         spelling = item.get("spelling", "")
         c23 = re.match(r"(?:\[|<:)\s*(?:\[|<:)(.*)(?:\]|:>)\s*(?:\]|:>)$", spelling, re.S)
+        if c23 and effective:
+            from .c_layout import c23_gnu_attributes, _C23_DECLARATION_PLACES
+            if item.get("place") not in _C23_DECLARATION_PLACES:
+                continue
+            names = [a["name"] for a in c23_gnu_attributes(spelling)]
+            for part in c23[1].split(","):
+                m = re.match(r"\s*(\w+)\s*(?:\(|$)", part)
+                if m and m[1].strip("_") in ("deprecated", "maybe_unused", "nodiscard", "noreturn", "Noreturn",
+                                             "fallthrough"):
+                    names.append("noreturn" if m[1].strip("_") == "Noreturn" else m[1].strip("_"))
+            found.extend((item["offset"], name) for name in names)
+            continue
         if c23:
             # `[[deprecated, gnu::unused, _Noreturn]]` (C23 attributes, kept like the GNU ones: audit6 R7): the
             # name after a `scope::`; `_Noreturn` is noreturn

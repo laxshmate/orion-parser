@@ -1065,8 +1065,11 @@ class CGrammar(DeclarationRules, LexicalRules):
             constructor, node = node, node["declarator"]
         if not constructor or constructor["type"] != "FunctionDeclarator":
             # Clang (Parser::ParseDeclGroup): a declarator that is no function's, followed by a declaration
-            # specifier or `{`, is taken for a missing `;` (at the end of the previous token)
-            raise self.after_previous_error(offset, "expected ';' after top level declarator")
+            # specifier or `{`, is taken for a missing `;` (at the end of the previous token); the declaration up
+            # to there is acted on first (`int z[-1] int y;`: the negative size; audit9)
+            error = self.after_previous_error(offset, "expected ';' after top level declarator")
+            error.cut, error.completion = offset, ";"
+            raise error
         return constructor
 
     _EXPRESSION_SYMBOLS = frozenset({"NAME", "primary", "postfix", "unary", "cast", "multiplicative", "additive",
@@ -1134,6 +1137,13 @@ class CGrammar(DeclarationRules, LexicalRules):
         getLocForEndOfToken; the current token, ``offset``, when that place is inside a macro expansion: see
         source_map._recorded_error_message)."""
         end = getattr(self, "previous_end", None)
+        if end is not None and offset in (getattr(self, "attribute_starts", None) or {}) \
+                and self.attribute_starts[offset] >= end:
+            # (GNU attributes the lexer dropped stand right before ``offset``: Clang's previous token is their
+            # closing `)` - `int z __attribute__((aligned(4))) 5;`; audit9 D3)
+            end = offset
+            while end > 0 and self.source[end - 1].isspace():
+                end -= 1
         if end is None or end > offset:
             return self.error(offset, message)
         error = self.error(end, message)
@@ -1228,6 +1238,65 @@ class CGrammar(DeclarationRules, LexicalRules):
         return (self.file_scope, self.prototype_openings, self.parameter_arrays, self.identifier_lists,
                 self.void_parameters, self.void_declarations)
 
+    @staticmethod
+    def closes_tag_body(kinds):
+        """The parser's stack ``kinds`` (symbol types) ends with the `}` of a struct / union / enum body."""
+        if not kinds or kinds[-1] != "}":
+            return False
+        at = len(kinds) - 2
+        while at > 0 and kinds[at] not in ("{", "BLOCK_OPEN", "FUNCTION_OPEN", "GNU_BLOCK_OPEN", "}"):
+            at -= 1
+        return at > 0 and kinds[at] == "{" and kinds[at - 1] in ("TAG_NAME", "aggregate_keyword", "ENUM", "STRUCT",
+                                                                 "UNION")
+
+    def attributes_end_declarator(self, token, parser, c23=False):
+        """GNU attributes right after a declarator's name or array (`int a __attribute__((x)) [2]`) end it: Clang
+        reads them after the whole declarator (ParseDeclarator), so what follows - a `[`, a `(`, a C23 list - is
+        a syntax error, as at the end of a declaration (audit9 D3): "expected ')'" in a parameter list (at the
+        token), at the attributes in a parenthesized declarator (`(*p __attribute__((x)))`), else "expected ';'"
+        after them; the declaration up to there is acted on first (the completion at the cut, as p_error)."""
+        kinds = [getattr(sym, "type", None) for sym in parser.symstack]
+        opener = self.open_bracket(kinds)
+        if not c23 and token.type == ")":
+            if opener != "(":
+                return                      # (the `)` of a parameter list: the attributes end the parameter)
+            error = self.error(self.attribute_starts[token.lexpos], "expected ')'")
+        else:
+            end = token.lexpos
+            while end > 0 and self.source[end - 1].isspace():
+                end -= 1
+            self.previous_end = end         # (the end of the GNU attributes: Clang's previous token)
+            if opener in ("PARAM_OPEN", "("):
+                error = self.error(token.lexpos, "expected ')'")
+            elif opener == "tag":
+                error = self.after_previous_error(token.lexpos, "expected ';' at end of declaration list")
+            elif opener is not None:
+                error = self.after_previous_error(token.lexpos, "expected ';' at end of declaration")
+            else:
+                error = self.after_previous_error(token.lexpos, "expected ';' after top level declarator")
+        error.cut = token.lexpos
+        error.completion = completion(parser, parser.statestack)
+        raise error
+
+    @staticmethod
+    def open_bracket(kinds):
+        """The innermost bracket open on the parser's stack ``kinds``: "PARAM_OPEN" / "(" , "tag" (a struct /
+        union / enum body), "{" (a block, a function body), or None (file scope)."""
+        depth = 0
+        for at in range(len(kinds) - 1, 0, -1):
+            kind = kinds[at]
+            if kind in (")", "}", "]"):
+                depth += 1
+            elif kind in ("PARAM_OPEN", "(", "[", "{", "BLOCK_OPEN", "FUNCTION_OPEN", "GNU_BLOCK_OPEN"):
+                if depth:
+                    depth -= 1
+                    continue
+                if kind == "{":
+                    return "tag" if kinds[at - 1] in ("TAG_NAME", "aggregate_keyword", "ENUM", "STRUCT",
+                                                      "UNION") else "{"
+                return "{" if kind in ("BLOCK_OPEN", "FUNCTION_OPEN", "GNU_BLOCK_OPEN") else kind
+        return None
+
     def c23_attributes(self, token, following, tokens, parser, previous):
         """`[[ ... ]]` (system_headers._c23_attribute_groups): C23 attributes, which Clang 18 takes in C17 as an
         extension (-Wc23-extensions; the strict mode is -pedantic-errors: "[[]] attributes are a C23 extension" at
@@ -1245,6 +1314,11 @@ class CGrammar(DeclarationRules, LexicalRules):
         if "_STATIC_ASSERT" in kinds and kinds[-1] == ")" and kinds[kinds.index("_STATIC_ASSERT") + 1:].count("(") \
                 and self.stack_prefix(parser, ";") is not None:
             raise self.after_previous_error(token.lexpos, "expected ';' after '_Static_assert'")
+        if previous in ("DECL_NAME", "]", ")") and token.lexpos in (getattr(self, "attribute_starts", None) or {}) \
+                and self.stack_prefix(parser, "DECL_NAME") is None:
+            # `int z __attribute__((aligned(4))) [[gnu::cold]];`: Clang reads C23 attributes right after the
+            # declarator's name (ParseDirectDeclarator), not after the GNU ones that end a declarator (audit9 D3)
+            self.attributes_end_declarator(token, parser, c23=True)
         if not getattr(self, "gnu_extensions", False) and not getattr(token, "in_system", False) \
                 and not self.pedantic_silenced(token.lexpos):
             self.pedantic_error(token.lexpos, "[[]] attributes are a C23 extension")
@@ -1259,6 +1333,10 @@ class CGrammar(DeclarationRules, LexicalRules):
         in_block = self.stack_prefix(parser, "RETURN") is not None
         start = in_block or (previous in (None, ";", "{", "}", "BLOCK_OPEN", "FUNCTION_OPEN")
                              and self.stack_prefix(parser, "TYPE") is not None)
+        if previous == "}" and self.closes_tag_body(kinds):
+            # (after the body of a struct / union / enum specifier: the attributes appertain to its type, Clang's
+            # "'packed' attribute cannot be applied to types" - not the start of a declaration; audit9 D3)
+            start = False
         place = None
         if start:
             if nxt is not None and nxt.type == "_STATIC_ASSERT":
@@ -1289,7 +1367,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             raise self.error(token.lexpos, "an attribute list cannot appear here")
         tokens = self._c23_check_place(attributes, place, token, nxt, tokens, parser)
         for t in group:
-            t.c23_record.append({"spelling": self.source[t.lexpos:t.end], "offset": t.lexpos})
+            t.c23_record.append({"spelling": self.source[t.lexpos:t.end], "offset": t.lexpos, "place": place})
+        self.previous_end = group[-1].end        # (Clang's previous token: the `]` that closes them)
         return nxt, tokens
 
     # The C23 / GNU / Clang attributes that appertain to statements, and those that go on types (Clang 18)
@@ -1623,6 +1702,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                 close_pending = True
                 if braces and braces[-1] is None:
                     previous_tag = tag_keywords.pop()
+            if previous in ("DECL_NAME", "]") and token.type in ("[", "(", "PARAM_OPEN", ")") \
+                    and token.lexpos in (getattr(self, "attribute_starts", None) or {}):
+                self.attributes_end_declarator(token, parser)
             yield token
             if token.type == "FUNCTION_OPEN":
                 # The header has reduced before the first body token is read.

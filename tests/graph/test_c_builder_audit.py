@@ -114,7 +114,7 @@ def test_unresolved_types_and_unsolved_values(tmp_path):
         int use(struct Missing *m) { return m->field; }
         enum { A = sizeof(int), B };
         struct W { unsigned w : sizeof(int); unsigned k : 3; };
-        __typeof__(_Generic(1, int: 2)) t;
+        __typeof__(__builtin_types_compatible_p(int, int)) t;
         int n = 0x10;
         """, tolerant=True)     # (`m->field` of an incomplete struct: Clang rejects it since spec §12.17.1)
     def unresolved_of(type_name):

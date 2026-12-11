@@ -28,6 +28,7 @@ Mixin of CGraphBuilder, after TypeChecks and DeclChecks."""
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 
 from .c_types import B, quals_of, strip_cvr, unqual
 
@@ -117,6 +118,20 @@ class AttributeChecks:
         source = self.source
         out = []
         at = offset
+        if source.startswith(("[", "<:"), offset):
+            # a C23 list: its `gnu::` / `clang::` attributes, the same as `__attribute__((…))` (audit9 D3); Clang
+            # reports at the attribute's scope (its source range begins there)
+            from .c_layout import c23_gnu_attributes
+            end = self.attribute_end(offset)
+            for found in c23_gnu_attributes(source[offset:end], offset):
+                item = {"written": found["written"], "name": found["name"], "at": found["at"], "args": None}
+                if found["args_at"] is not None:
+                    close = self.matching_paren(found["args_at"] - 1)
+                    item["args"] = self.split_arguments(found["args_at"], close)
+                    item["close"] = close
+                out.append(item)
+            cache[offset] = out
+            return out
         m = re.compile(r"__attribute(?:__)?\s*\(\s*\(").match(source, at)
         if m is None:
             cache[offset] = out
@@ -259,13 +274,13 @@ class AttributeChecks:
             start = self.leading_attributes(self.start_of(decl))
             spans = [(self.start_of(s), self.end_of(s)) for s in decl.get("specifiers") or ()
                      if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)]
-            groups = [g for g in self.group_offsets(start, self.start_of(first))
+            groups = [g for g in self.group_offsets(start, self.declarator_begin(first))
                       if not any(a is not None and b is not None and a <= g < b for a, b in spans)]
-        end = self.start_of(following) if following is not None else self.end_of(decl)
+        end = self.declarator_begin(following) if following is not None else self.end_of(decl)
         init = item.get("initializer") if isinstance(item, dict) else None
         if init is not None and self.start_of(init) is not None:
             end = min(end, self.start_of(init))
-        own = self.group_offsets(self.start_of(item), end)
+        own = self.group_offsets(self.declarator_begin(item), end)
         lists = self.parameter_list_spans(item.get("declarator") if isinstance(item, dict) else None)
         return groups + [g for g in own if not any(a <= g < b for a, b in lists)]
 
@@ -278,6 +293,14 @@ class AttributeChecks:
                 inner = declarator.get("declarator")
                 start = self.end_of(inner) if inner is not None else self.start_of(declarator)
                 end = self.end_of(declarator)
+                while start is not None and end is not None and start < end:
+                    # (from its `(`: past the attribute lists after the name, `f [[gnu::nonnull(1)]] (int *)`)
+                    while start < end and self.source[start].isspace():
+                        start += 1
+                    if start < end and start in getattr(self, "c23_attribute_ends", {}):
+                        start = self.attribute_end(start)
+                        continue
+                    break
                 if start is not None and end is not None:
                     out.append((start, end))
             declarator = declarator.get("declarator")
@@ -289,7 +312,7 @@ class AttributeChecks:
         parameters = d.get("parameters") or []
         position = next((i for i, q in enumerate(parameters) if q is p), None)
         following = parameters[position + 1] if position is not None and position + 1 < len(parameters) else None
-        end = self.start_of(following) if following is not None else self.end_of(d)
+        end = self.declarator_begin(following) if following is not None else self.end_of(d)
         groups = self.group_offsets(self.leading_attributes(self.start_of(p)), end)
         lists = self.parameter_list_spans(p.get("declarator"))
         return [g for g in groups if not any(a <= g < b for a, b in lists)]
@@ -323,15 +346,15 @@ class AttributeChecks:
         fields = member.get("members") or []
         first = fields[0] if fields else None
         groups = []
-        if first is not None and self.start_of(first) is not None:
+        if first is not None and self.declarator_begin(first) is not None:
             spans = [(self.start_of(s), self.end_of(s)) for s in member.get("specifiers") or ()
                      if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)]
-            groups = [g for g in self.group_offsets(self.leading_attributes(self.start_of(member)), self.start_of(first))
+            groups = [g for g in self.group_offsets(self.leading_attributes(self.start_of(member)), self.declarator_begin(first))
                       if not any(a is not None and b is not None and a <= g < b for a, b in spans)]
         position = next((i for i, f in enumerate(fields) if f is field), None)
         following = fields[position + 1] if position is not None and position + 1 < len(fields) else None
-        end = self.start_of(following) if following is not None else self.end_of(member)
-        return groups + self.group_offsets(self.start_of(field), end)
+        end = self.declarator_begin(following) if following is not None else self.end_of(member)
+        return groups + self.group_offsets(self.declarator_begin(field), end)
 
     # -- when the declaration is parsed -------------------------------------------------------------------------
     def check_attribute_parse(self, groups):
@@ -410,13 +433,83 @@ class AttributeChecks:
             stack.extend(reversed([v for k, v in x.items() if isinstance(v, (dict, list))]))
 
     # -- when the declaration is acted on -----------------------------------------------------------------------
+    def sema_order(self, groups, declarator=None, spec_start=None):
+        """``groups`` (the offsets of a declaration's attribute groups, in the order written) in the order Clang's
+        ProcessDeclAttributes takes them (audit9 D3; clang 18 Parser / SemaDeclAttr): the C23 lists before the
+        declaration's specifiers (its declaration attributes), then the GNU groups there and among the specifiers
+        (the DeclSpec's), then those of the declarator's chunks from the innermost (`int *A *B p`: B, then A),
+        then the declarator's own - Declarator::takeAttributes puts what it parses later first: the GNU groups after
+        the whole declarator, then the C23 lists right after its name.  ``spec_start``: where the specifiers begin
+        (the groups before it lead the declaration); ``declarator``: the declarator dict (None: the groups after
+        the specifiers keep their order)."""
+        if len(groups) < 2:
+            return list(groups)
+        source = self.source
+
+        def c23(g):
+            return source.startswith(("[", "<:"), g)
+        first_at = None
+        name_at = None
+        chain = []
+        if declarator is not None:
+            name, chain = self.chain(declarator)
+            first_at = self.declarator_begin(declarator)
+            name_at = self.name_offset(declarator)
+        lead_c23, lead_gnu, specs, chunks, trailing, named, rest = [], [], [], [], [], [], []
+        end_of_declarator = self.end_of(declarator) if declarator is not None else None
+        for g in groups:
+            if spec_start is not None and g < spec_start:
+                (lead_c23 if c23(g) else lead_gnu).append(g)
+            elif first_at is None or g < first_at:
+                specs.append(g)
+            elif name_at is not None and g > name_at and c23(g) and not self.chunk_group(g, chain):
+                named.append(g)
+            elif end_of_declarator is not None and g >= end_of_declarator and not c23(g):
+                trailing.append(g)
+            else:
+                chunks.append(g)
+        if chunks and chain:
+            chunks.sort(key=lambda g: (self.chunk_group(g, chain) or (len(chain), 0)))
+        return lead_c23 + lead_gnu + specs + chunks + trailing + named + rest
+
+    def chunk_group(self, g, chain):
+        """(the index of the declarator chunk of ``chain`` (from the name outward) the group at ``g`` is written on,
+        its place) or None: a pointer's group stands between its `*` and what it points to, an array's or a
+        function's right after its `]` / `)`."""
+        source = self.source
+        for index, d in enumerate(chain):
+            start, end = self.start_of(d), self.end_of(d)
+            if start is None or end is None:
+                continue
+            if d.get("type") == "PointerDeclarator":
+                inner = d.get("declarator")
+                inner_start = self.start_of(inner) if inner is not None else end
+                if start <= g < (inner_start if inner_start is not None else end):
+                    return index, g
+            else:
+                at = end
+                while at < g:
+                    while at < g and source[at].isspace():
+                        at += 1
+                    if at == g:
+                        return index, g
+                    i = bisect_left(self.attribute_offsets, at)
+                    if i < len(self.attribute_offsets) and self.attribute_offsets[i] == at:
+                        at = self.attribute_end(at)
+                        continue
+                    break
+                if at == g:
+                    return index, g
+        return None
+
     def check_attribute_sema(self, groups, kind, t, decl=None, storage=(), definition=False, init=None,
-                             local=False, inline=False):
+                             local=False, inline=False, declarator=None, spec_start=None):
         """ProcessDeclAttributes for a declaration of ``kind`` ("function", "var", "param", "field", "typedef")
-        whose full type is ``t``; ``storage``: its storage class words; ``local``: declared in a block."""
+        whose full type is ``t``; ``storage``: its storage class words; ``local``: declared in a block.  The groups
+        are taken in Clang's order (sema_order, with ``declarator`` and ``spec_start``)."""
         if not self.check_on:
             return
-        items = self.attributes_of(groups)
+        items = self.attributes_of(self.sema_order(groups, declarator, spec_start))
         if not items:
             return
         subjects = self.attribute_subjects(kind, t, storage, local, inline)
