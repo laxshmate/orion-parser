@@ -199,6 +199,134 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a7_builtin_bitfield.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_builtin_bits.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 41,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_builtin_bounds.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 5,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_builtin_cfg.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_builtin_classify.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 21,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_builtin_constant_p.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 10,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_builtin_float.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 23,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_builtin_misc.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 11,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_builtin_object_size.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 14,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_builtin_strings.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 14,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_compound_literal_sizes.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 13,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_fold_forms.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 6,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_pointer_fold.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 13,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_tentative_arrays.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 6,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_vector_mode.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 24,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_wide_string_arrays.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 10,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "b01_block_exprstmt.c": {
   "tier": "strict",
   "functions": 2,
