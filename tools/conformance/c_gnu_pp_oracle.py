@@ -222,5 +222,30 @@ def gnu_verdict(path, flags, clang):
         # would otherwise expand in clang and not in GCC (audit6 H6) - then clang parses GCC's output
         copy_flags = [*flags, "-I", str(Path(path).parent)]
         if same_preprocessing(copy, copy_flags, text):
-            return clang(copy, copy_flags)
-    return clang_on_text(text, flags, clang)
+            return _traced("copy", clang(copy, copy_flags))
+    on_text = clang_on_text(text, flags, clang)
+    return _traced(*original_place(on_text, clang(path, flags)))
+
+
+TRACE = []          # (path in the oracle's decision, verdict) of the gnu_verdict calls that came past the same-token test
+
+
+def _traced(how, verdict):
+    TRACE.append((how, verdict))
+    return verdict
+
+
+def original_place(on_text, on_file):
+    """("text" | "original", verdict) for a file whose preprocessing GCC and clang do not share: clang's verdict on
+    GCC's output decides acceptance and the error, but its column counts characters of GCC's expanded line (a
+    macro's replacement written out: `va_arg(ap, int(*)[-1])` is `__builtin_va_arg(ap,int(*)[-1])` there), not
+    the source's.  When clang on the original file reports the same error (message) on the same line, its place is
+    the one in the source's terms (a macro argument at its spelling, an expansion at the macro's name, as for
+    every other file) and is taken; otherwise GCC's output stays the oracle, place included."""
+    accepted, place, message = on_text
+    if accepted or place is None:
+        return "text", on_text
+    ok, file_place, file_message = on_file
+    if not ok and file_place is not None and file_place[0] == place[0] and file_message == message:
+        return "original", (False, file_place, message)
+    return "text", on_text

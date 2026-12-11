@@ -2227,7 +2227,7 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 
 壊し方(`check_c_mutations.py`): `address-fold-off`、`builtins-unevaluated`、`builtin-calls-ice`、`literal-length-unknown`、
 `vector-mode-ignored`、`tentative-arrays-incomplete`、`float-formats-as-double`、`complex-division-naive`、`ub-ignored-in-ice`、
-`pedantic-before-sema`、`prototype-bounds-unbuilt`、`nested-parameter-bounds-skipped`、`kr-names-visible`、`typedef-vla-ignored`。ケース: `tests/conformance/c_pedantic/a7_*.c`(493 本、clang と受理・最初の
+`pedantic-before-sema`、`prototype-bounds-unbuilt`、`nested-parameter-bounds-skipped`、`kr-names-visible`、`typedef-vla-ignored`、`oracle-expanded-columns`。ケース: `tests/conformance/c_pedantic/a7_*.c`(494 本、clang と受理・最初の
 エラーの位置を比べる)、`c_cases/a7_*.c`(39 本、定数の値を libclang と比べる)、`tests/graph/test_c_audit7_constants.py`。
 
 - **宣言子の中の式の検査**(監査役の追加の指示): プロトタイプの引数・関数へのポインタの引数・関数宣言の返す型・typedef・
@@ -2248,6 +2248,12 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
   `__builtin_va_arg(ap, T)` の型名の式は libclang の子の並び(型名の式が先、`ap` が最後)で取る(以前は `ap` を型名の式と
   みなしていた: 型名に要素数があると差になった)。
 - `GRAPH_SCHEMA_VERSION` 13 → 14(プロトタイプ・宣言子の中の要素数のノード、`decl_children`)。
+- 検証役の道具の修正(監査役の裁定): GNU モードの正解役(`c_gnu_pp_oracle.gnu_verdict`)は、GCC と clang の前処理の字句が
+  違うとき clang に GCC の出力を読ませる。その位置の桁は GCC が展開した行の文字で数えたもので、元のファイルの桁ではない
+  (`#include <stdarg.h>` の `va_arg(ap, int(*)[-1])` の `-1` は 2:63、元のファイルでは 2:75)。受理と最初のエラーは
+  GCC の出力の clang のまま、clang が元のファイルで同じ行に同じメッセージのエラーを出すときは、その位置(マクロの引数は
+  書かれた所、展開はマクロの名前: ほかのファイルと同じ数え方)を使う(`original_place`)。それ以外は GCC の出力の位置の
+  まま。ケース `c_pedantic/a7_va_arg_macro_argument.c`、壊し方 `oracle-expanded-columns`。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 

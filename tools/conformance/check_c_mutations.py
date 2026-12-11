@@ -187,6 +187,7 @@ MUTATIONS = {
     "nested-parameter-bounds-skipped": "bounds in the parameters of a function type inside a declarator are skipped",
     "kr-names-visible": "a K&R identifier-list name is visible before its declaration (`f(a, n) int a[n];`)",
     "typedef-vla-ignored": "a VLA that comes through a typedef does not count (`typedef int T[n]; static T x;`)",
+    "oracle-expanded-columns": "the GNU oracle keeps clang's column in GCC's expanded text (va_arg's argument at 2:63)",
 }
 
 
@@ -1070,6 +1071,9 @@ def apply(name):
     elif name == "typedef-vla-ignored":
         from orionparser.graph import c_decls
         c_decls.DeclChecks.typedef_chain = lambda self, info: []
+    elif name == "oracle-expanded-columns":
+        import c_gnu_pp_oracle
+        c_gnu_pp_oracle.original_place = lambda on_text, on_file: ("text", on_text)
     elif name == "tentative-arrays-incomplete":
         from orionparser.graph import c_builder
         c_builder.CGraphBuilder.complete_tentative_arrays = lambda self: None
