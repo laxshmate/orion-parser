@@ -2455,8 +2455,15 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 - **A7**: `check_c_cases` はどんなバイトのケースも読む(代理のエスケープ)。`check_c_preprocessor` はトークンと診断の
   不正なバイトを `<0xNN>` と書いて比べる(GNU cpp の stderr も同じ)。**A5**: GNU の正解役の写し
   (`gcc_resolved_copy`)は GCC が入らなかった `#include`(once の同一性)と無視した行マーカーを空行にする(st08 の
-  正解は `renamed.c:401:20`)。`check_c_macro_origin --all-nodes` は今も `.c` を clang / libclang にパスのまま読ませる
-  (GCC と clang の前処理が違う `.c` はそのケース・コーパスに無い)。
+  正解は `renamed.c:401:20`)。検証ツールも GNU モードの見方で clang に読ませる: `.c` を clang / libclang に渡す
+  `check_c_macro_origin`(既定の由来の比較と `--all-nodes`)は `c_gnu_pp_oracle.gnu_view` で、GNU cpp 11 と clang
+  (`source_flags`、`-E`)の前処理後のトークン(ファイル名の綴りはそろえる)が同じなら `.c`、違えば GCC に合わせた写しを
+  `.c` の隣(`.gnuview_<pid>_<n>_<名前>`、終われば消す。位置のファイル名は `.c` に読み替える)に置いてそれを読ませ、
+  写しでも違えば「GNU の見方が無い」で失敗にする(件数を出す: コーパス 423 本はすべて `.c` のまま、`--cases` は
+  `c_origin_cases/a8i_marker_ignored.c` の 1 本が写し)。組込み前処理系の出力を clang に読ませる `check_c_cases` と
+  `check_c_project --cases` は、その出力のトークンが GNU cpp 11 のもの(`text_is_gnu`)と同じことをファイルごとに確かめ、
+  違えば失敗にする(`not-gnu-view`)。`check_c_graph` と `c_oracle_asm` は GCC が作った `.i` を読み、`check_c_recovery` は
+  Orion と clang に同じ編集後のテキストを読ませる。壊し方 `gnu-view-ignored`(node_cases が検出)。
 - `GRAPH_SCHEMA_VERSION` は 15 → 16(文字定数・文字列の不正なバイトの値、`inline_definition`)。
 
 ケース: `tests/conformance/c_pedantic/a8i_*`(両モード)、`c_pp_cases/pp/a8i_*`(GNU cpp 11 と比べる)、

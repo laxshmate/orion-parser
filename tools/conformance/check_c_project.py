@@ -253,6 +253,16 @@ def oracle_for_units(units, work):
         except (ValueError, OSError) as error:
             results[str(path)] = {"error": "preprocess: " + str(error).splitlines()[0][:160]}
             continue
+        # clang reads the built-in preprocessor's text, not the .c: it must be GNU cpp 11's view (audit8 A5)
+        import c_gnu_pp_oracle as gnu_pp
+        same, why = gnu_pp.text_is_gnu(
+            text, path, list(options.get("include_dirs", ())),
+            [("U", u) for u in options.get("undefines", ())] + [("D", d) for d in options.get("defines", ())],
+            gnu_pp.gcc_args(options.get("system_include_dirs", ()), options.get("forced_includes", ()),
+                            options.get("standard")))
+        if not same:
+            results[str(path)] = {"error": "not GNU cpp's view: " + why[:160], "not_gnu_view": True}
+            continue
         ipath = Path(work) / f"unit{index}.i"
         ipath.write_text(text, encoding="utf-8", newline="\n")
         res = oracle.run_tiered(str(ipath), str(path))
@@ -287,6 +297,10 @@ def check_case(source, show):
         for path, result in expected.items():
             rel = rel_of(project, path)
             orion_error = failed.get(os.path.normcase(path))
+            if result.get("not_gnu_view"):
+                disagreements += 1          # (no GNU view to compare with: fail loudly, audit8 A5)
+                lines.append(f"   DIFF unit {rel}: {result['error'][:150]}")
+                continue
             if "error" in result:
                 lines.append(f"   unit {rel}: clang side {result['error'][:90]} / orion "
                              f"{'fails too' if orion_error else 'analyzes it'}")

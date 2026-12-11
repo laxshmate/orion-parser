@@ -200,6 +200,12 @@ def run_case(path, work):
                         undefines=[d.split("=")[0] for d in OVERRIDE])
     except ValueError as error:
         return {"result": "preprocess-fails", "reason": str(error).splitlines()[0][:200]}
+    # clang reads the built-in preprocessor's text, not the .c: it must be GNU cpp 11's view (audit8 A5)
+    import c_gnu_pp_oracle as gnu_pp
+    same, why = gnu_pp.text_is_gnu(text, path, [path.parent],
+                                   [("U", d.split("=")[0]) for d in OVERRIDE] + [("D", d) for d in OVERRIDE])
+    if not same:
+        return {"result": "not-gnu-view", "reason": why[:200]}
     ipath = Path(work) / (path.stem + ".i")
     ipath.write_text(text, encoding="utf-8", errors="surrogateescape", newline="\n")
     extra = case_clang_flags(path)
@@ -298,7 +304,7 @@ def main(argv=None):
     changed = [name for name, row in results.items() if not args.write and name in expected and expected[name] != row]
     if changed:
         print(f"  changed from expected.json: {len(changed)} — {', '.join(changed[:10])}")
-    return 1 if counts.get("mismatch") or changed else 0
+    return 1 if counts.get("mismatch") or counts.get("not-gnu-view") or changed else 0
 
 
 if __name__ == "__main__":

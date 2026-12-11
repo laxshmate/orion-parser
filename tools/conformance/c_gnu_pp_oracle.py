@@ -35,14 +35,25 @@ def _native(path):
     return f"{m[1].upper()}:/{m[2]}" if m else path
 
 
-def gnu_cpp(path, include_dirs=None):
-    """GNU cpp 11 (WSL) without -pedantic-errors on ``path`` with -I its folder."""
+def _gcc_flags(path, include_dirs, options, quote_dirs):
+    """-iquote / -I / -U -D (in their order) of a GNU cpp run."""
+    out = []
+    for d in quote_dirs:
+        out += ["-iquote", _wsl(Path(d).resolve())]
+    for d in (list(include_dirs) if include_dirs is not None else [Path(path).parent]):
+        out += ["-I", _wsl(Path(d).resolve())]
+    for kind, value in options:
+        out.append("-" + kind + value)
+    return out
+
+
+def gnu_cpp(path, include_dirs=None, options=(), quote_dirs=(), args=()):
+    """GNU cpp 11 (WSL) without -pedantic-errors on ``path`` with -I its folder (or ``include_dirs``), ``options``
+    (("U", name) / ("D", definition) in order) and -iquote ``quote_dirs``."""
     from c_clang_oracle import char_column
     path = Path(path)
-    dirs = list(include_dirs) if include_dirs is not None else [path.parent]
     cmd = ["wsl", "-e", "cpp", "-E", "-std=c17", "-fdiagnostics-column-unit=byte"]
-    for d in dirs:
-        cmd += ["-I", _wsl(Path(d).resolve())]
+    cmd += _gcc_flags(path, include_dirs, options, quote_dirs) + list(args)
     cmd.append(_wsl(path.resolve()))
     run = subprocess.run(cmd, capture_output=True)
     text = run.stdout.decode("utf-8", "surrogateescape")
@@ -80,7 +91,7 @@ _COND = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b")
 _INCLUDE = re.compile(r"^\s*#\s*include(?:_next)?\s*(.*)$")
 
 
-def gcc_resolved_copy(path, include_dirs=None):
+def gcc_resolved_copy(path, include_dirs=None, options=(), dest=None):
     """A copy of ``path`` (same lines and columns) in which the conditional groups are the ones GNU cpp takes:
     the conditional directives and the groups GCC skips are blank lines; an `#include` written with macros is
     spelled as the header GCC found; an `#include` GCC did not enter (a `#pragma once` file GCC takes for one it
@@ -115,7 +126,8 @@ def gcc_resolved_copy(path, include_dirs=None):
             probe.append("__ORION_LM_%d__ __LINE__ __FILE__" % first)
     work = Path(tempfile.mkdtemp())
     (work / path.name).write_text("\n".join(probe), encoding="utf-8", errors="surrogateescape")
-    accepted, _, _, text = gnu_cpp(work / path.name, include_dirs if include_dirs is not None else [path.parent])
+    accepted, _, _, text = gnu_cpp(work / path.name, include_dirs if include_dirs is not None else [path.parent],
+                                   options, [path.parent])
     if not accepted:
         return None
     taken = {int(n) for n in re.findall(r"__ORION_TAKEN_(\d+)__", text)}
@@ -162,12 +174,12 @@ def gcc_resolved_copy(path, include_dirs=None):
             continue
         inc = _INCLUDE.match(lines[first])
         if inc and not re.match(r'\s*[<"]', inc[1]):
-            name = _gcc_include_name(work / path.name, include_dirs, first, path)
+            name = _gcc_include_name(work / path.name, include_dirs, first, path, options)
             if name:
                 out[first] = "#include <%s>" % name
                 for k in range(first + 1, last + 1):
                     out[k] = ""
-    copy = work / path.name
+    copy = Path(dest) if dest is not None else work / path.name
     copy.write_text("\n".join(out), encoding="utf-8", errors="surrogateescape")
     return copy
 
@@ -227,16 +239,14 @@ def utf8_identifier_copy(path):
     return copy, shifts
 
 
-def _gcc_include_name(probe, include_dirs, line, original):
+def _gcc_include_name(probe, include_dirs, line, original, options=()):
     """The header name GCC found for the `#include` written with macros on ``line`` (0-based) of ``original``."""
     lines = original.read_text(encoding="utf-8", errors="surrogateescape").split("\n")
     text = "\n".join(lines[:line + 1]) + "\n"
     work = Path(tempfile.mkdtemp())
     (work / original.name).write_text(text, encoding="utf-8", errors="surrogateescape")
-    dirs = list(include_dirs) if include_dirs is not None else [original.parent]
     cmd = ["wsl", "-e", "cpp", "-E", "-std=c17", "-H"]
-    for d in dirs:
-        cmd += ["-I", _wsl(Path(d).resolve())]
+    cmd += _gcc_flags(original, include_dirs, options, [original.parent])
     cmd.append(_wsl((work / original.name).resolve()))
     run = subprocess.run(cmd, capture_output=True)
     heads = [l[2:] for l in run.stderr.decode("utf-8", "replace").splitlines() if l.startswith(". ")]
@@ -387,3 +397,78 @@ def original_place(on_text, on_file):
     if not ok and file_place is not None and file_place[0] == place[0] and file_message == message:
         return "original", (False, file_place, message)
     return "text", on_text
+
+
+# -- the GNU-mode view of a .c for the tools that hand a source file to clang / libclang (audit8 A5) -----------------
+_VIEWS = [0]
+
+
+def _comparable(tokens):
+    """Tokens with the spellings of a file name made comparable (GCC writes /mnt/c/..., clang C:\\...)."""
+    out = []
+    for t in tokens:
+        if t.startswith('"'):
+            t = t.replace("\\\\", "/")
+            t = re.sub(r'^"/mnt/([a-z])/', lambda m: '"' + m[1].upper() + ":/", t)
+            t = re.sub(r'^"([a-z]):/', lambda m: '"' + m[1].upper() + ":/", t)
+        out.append(t)
+    return out
+
+
+def gnu_view(path, flags, include_dirs=(), options=()):
+    """The source clang must read to see a .c as GNU cpp 11 does (the GNU-mode analysis): ``(kind, view path)``.
+    ``kind`` is "same" (GCC's and clang's preprocessed tokens of the file are the same: the file itself) or "copy"
+    (``gcc_resolved_copy`` written beside the file as ``.gnuview_<pid>_<n>_<name>``: GCC's conditional groups, its
+    #include names, no #include it did not enter, no line marker it ignored; the caller removes it).  ``flags``: the
+    clang flags that preprocess the file (``-E`` is added; -fsyntax-only / -ast-dump dropped).  Raises ValueError
+    when GCC rejects the file or when even the copy is preprocessed differently (no GNU view: fail loudly)."""
+    path = Path(path)
+    accepted, place, message, gcc = gnu_cpp(path, include_dirs, options, [path.parent])
+    if not accepted:
+        raise ValueError("GNU cpp rejects %s: %s %s" % (path.name, place, message))
+    wanted = _comparable(pp_tokens(gcc))
+
+    def clang_tokens(file):
+        cut = [f for f in flags if f not in ("-fsyntax-only", "-Xclang", "-ast-dump=json")]
+        run = subprocess.run(["clang", *cut, "-E", str(file)], capture_output=True)
+        if run.returncode:
+            return None
+        return _comparable(pp_tokens(run.stdout.decode("utf-8", "surrogateescape")))
+    if clang_tokens(path) == wanted:
+        return "same", path
+    _VIEWS[0] += 1
+    dest = path.parent / (".gnuview_%d_%d_%s" % (os.getpid(), _VIEWS[0], path.name))
+    copy = gcc_resolved_copy(path, include_dirs, options, dest=dest)
+    if copy is None:
+        raise ValueError("GNU cpp rejects %s" % path.name)
+    if clang_tokens(copy) != wanted:
+        os.unlink(copy)
+        raise ValueError("GCC and clang preprocess %s differently, its GCC-resolved copy too: no GNU view"
+                         % path.name)
+    return "copy", copy
+
+
+def gcc_args(system_include_dirs=(), forced_includes=(), standard=None):
+    """The other GNU cpp options of a unit: -isystem, -include, -std (WSL paths)."""
+    out = []
+    for d in system_include_dirs:
+        out += ["-isystem", _wsl(Path(d).resolve())]
+    for f in forced_includes:
+        out += ["-include", _wsl(Path(f).resolve())]
+    if standard:
+        out.append("-std=" + standard)
+    return out
+
+
+def text_is_gnu(text, path, include_dirs=(), options=(), args=()):
+    """The preprocessed ``text`` a tool gives clang (the built-in preprocessor's output of ``path``) has GNU cpp 11's
+    tokens (audit8 A5): (True, "") or (False, why).  A tool that reads such a text instead of the .c sees the file as
+    the GNU-mode analysis does only when this holds; otherwise it must fail loudly."""
+    accepted, place, message, gcc = gnu_cpp(path, include_dirs, options, (), args)
+    if not accepted:
+        return False, "GNU cpp rejects it: %s %s" % (place, message)
+    mine, theirs = _comparable(pp_tokens(text)), _comparable(pp_tokens(gcc))
+    if mine == theirs:
+        return True, ""
+    k = next((i for i, (a, b) in enumerate(zip(mine, theirs)) if a != b), min(len(mine), len(theirs)))
+    return False, "token %d: %r / GNU cpp %r" % (k, mine[k:k + 3], theirs[k:k + 3])

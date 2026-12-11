@@ -47,7 +47,8 @@ OVERRIDE = ["__GNUC__=4", "__GNUC_MINOR__=2", "__GNUC_PATCHLEVEL__=1"]
 
 
 def _norm(path, sysroot):
-    """A comparable spelling of a file: /usr/... for the sysroot, a normalized Windows path otherwise."""
+    """A comparable spelling of a file: /usr/... for the sysroot, a normalized Windows path otherwise (the GNU view
+    of a .c, ``_gnu_view``, is spelled as the .c)."""
     if path is None or str(path).startswith("<"):
         return path
     text = str(path).replace("\\", "/")
@@ -56,7 +57,36 @@ def _norm(path, sysroot):
         return text[len(root):]
     if text.startswith("/"):
         return text
-    return os.path.normcase(os.path.abspath(text)).replace("\\", "/")
+    out = os.path.normcase(os.path.abspath(text)).replace("\\", "/")
+    return _VIEWS.get(out, out)
+
+
+# GNU-mode views of .c files in this process: the view's normalized path -> the .c's (audit8 A5)
+_VIEWS = {}
+VIEW_STATS = {"same": 0, "copy": 0}
+
+
+def _gnu_view(file, include_dirs, options, extra, work):
+    """The source clang and libclang read for ``file``: the .c itself when GNU cpp 11 and clang preprocess it to the
+    same tokens, else GCC's resolved copy beside it (c_gnu_pp_oracle.gnu_view; ValueError when there is no GNU
+    view).  -> (kind, path to give clang)."""
+    import c_clang_oracle as oracle
+    import c_gnu_pp_oracle as gp
+    flags, _, _ = oracle.source_flags(str(TARGET), include_dirs, options, extra, work)
+    kind, view = gp.gnu_view(file, flags, include_dirs, options)
+    if kind == "copy":
+        key = os.path.normcase(os.path.abspath(str(view))).replace("\\", "/")
+        _VIEWS[key] = os.path.normcase(os.path.abspath(file)).replace("\\", "/")
+    return kind, str(view)
+
+
+def _drop_views():
+    for key in list(_VIEWS):
+        try:
+            os.unlink(key)
+        except OSError:
+            pass
+        del _VIEWS[key]
 
 
 def clang_side(job, work):
@@ -66,7 +96,13 @@ def clang_side(job, work):
     extra = oracle.LENIENT_FLAGS if stored.get("tier") == "lenient" else ()
     options = [("U", d.split("=")[0]) for d in OVERRIDE] + [("D", d) for d in OVERRIDE] + \
         [("D", d) for d in corpus["defines"]]
-    result = oracle.run_source(file, str(TARGET), include_dirs=corpus["include_dirs"], options=options,
+    # GNU mode: clang reads the .c as GNU cpp does (audit8 A5)
+    try:
+        kind, view = _gnu_view(file, corpus["include_dirs"], options, extra, work)
+    except ValueError as error:
+        return stored, None, f"GNU の見方が無い: {error}"
+    VIEW_STATS[kind] += 1
+    result = oracle.run_source(view, str(TARGET), include_dirs=corpus["include_dirs"], options=options,
                                extra_flags=extra, work=work)
     if not result["accepted"]:
         diag = (result["diagnostics"] or [{"message": "rejected"}])[0]
@@ -132,6 +168,9 @@ def check_one(job):
         except Exception as error:      # clang failed to run, JSON broken …
             row["failed"] = f"clang: {type(error).__name__}: {error}"[:300]
             return row
+        finally:
+            row["view"] = "copy" if _VIEWS else "same"
+            _drop_views()
     if reason is not None:
         row["failed"] = reason
         return row
@@ -199,6 +238,16 @@ def _libclang_args(flags):
 
 
 def all_nodes_one(job):
+    try:
+        row = _all_nodes_one(job)
+    finally:
+        copied = bool(_VIEWS)
+        _drop_views()
+    row["view"] = "copy" if copied else row.get("view", "same")
+    return row
+
+
+def _all_nodes_one(job):
     import c_clang_oracle as oracle
     import c_libclang_oracle as lc
     import c_node_map as nm
@@ -222,7 +271,14 @@ def all_nodes_one(job):
             return nm.json_nodes(function, table, oracle._place)
 
         try:
-            result = oracle.run_source(file, str(TARGET), include_dirs=corpus["include_dirs"], options=options,
+            # GNU mode: clang and libclang read the .c as GNU cpp does (audit8 A5)
+            kind, view = _gnu_view(file, corpus["include_dirs"], options, extra, work)
+        except ValueError as error:
+            row["failed"] = f"GNU の見方が無い: {error}"[:300]
+            return row
+        row["view"] = kind
+        try:
+            result = oracle.run_source(view, str(TARGET), include_dirs=corpus["include_dirs"], options=options,
                                        extra_flags=extra, work=work, all_nodes=walker)
         except Exception as error:
             row["failed"] = f"clang: {type(error).__name__}: {error}"[:300]
@@ -232,7 +288,7 @@ def all_nodes_one(job):
             return row
         flags, predef, _ = oracle.source_flags(str(TARGET), corpus["include_dirs"], options, extra, work)
         try:
-            tu, errors = lc.parse(file, _libclang_args(flags))
+            tu, errors = lc.parse(view, _libclang_args(flags))
         except lc.OracleMissing as error:
             row["failed"] = str(error)
             return row
@@ -242,8 +298,8 @@ def all_nodes_one(job):
         tree = lc.Tree(tu)
         generic_query = None
         if any(k == "GenericArrayType" for f in result["functions"] for k, _ in f["nodes"][1]):
-            generic_query = nm.generic_type_nodes(file, _libclang_args(flags), table)
-        trees = lc.function_trees(tu, os.path.normcase(os.path.abspath(file)))
+            generic_query = nm.generic_type_nodes(view, _libclang_args(flags), table)
+        trees = lc.function_trees(tu, os.path.normcase(os.path.abspath(view)))
     if opath and [(f["name"], f["calls"], f["counts"]) for f in result["functions"]] != \
             [(f["name"], f["calls"], f["counts"]) for f in stored["functions"]]:
         row["failed"] = "clang の .c の解析が .i の正解と違う"
@@ -421,6 +477,10 @@ def main_all_nodes(args):
     print("macro_stack: neither clang's JSON nor libclang gives the chain of macros between the outermost expansion "
           "and the spelling (only its two ends and the argument flag, compared above): macro_stack is not compared")
     failed = sum(1 for r in rows if r["failed"])
+    copies = [r["file"] for r in rows if r.get("view") == "copy"]
+    print(f"GNU view (GNU cpp 11 and clang preprocess the .c alike, else clang reads GCC's resolved copy): "
+          f"the .c itself {len(rows) - len(copies)}, the GCC-resolved copy {len(copies)}"
+          + (f" ({', '.join(os.path.basename(c) for c in copies[:10])})" if copies else ""))
     print(f"files: {len(rows)}  functions: {sum(r['functions'] for r in rows)}  mismatches: {len(mismatches)}  "
           f"unknown kinds: {len(unknown)}  undetermined: {undetermined}  failed files: {failed}  "
           f"seconds: {time.time() - started:.1f}")
@@ -498,6 +558,9 @@ def main(argv=None):
     for row in results:
         if row["failed"]:
             print(f"  NOT COMPARABLE {row['file']}: {row["failed"]}")
+    copies = [r["file"] for r in results if r.get("view") == "copy"]
+    print(f"GNU view: the .c itself {len(results) - len(copies)}, the GCC-resolved copy {len(copies)}"
+          + (f" ({', '.join(os.path.basename(c) for c in copies[:10])})" if copies else ""))
     print(f"files: {len(results)}  mismatching files: {sum(1 for r in results if r['mismatches'])}  "
           f"failed: {sum(1 for r in results if r['failed'])}  "
           f"macro calls: {sum(r['macro_calls'] for r in results)}  seconds: {time.time() - started:.1f}")
