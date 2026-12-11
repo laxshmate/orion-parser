@@ -203,6 +203,26 @@ MUTATIONS = {
     "pragma-once-by-path": "#pragma once compares paths in GNU mode (not size, time and contents)",
     "c90-skip-comment-ignored": "a '//' on a skipped C90 line is a comment",
     "raw-string-cleaned": "a GNU raw string keeps its line splices and trigraphs undone",
+    # audit8 (Maker I)
+    "comment-trigraph-escape-ignored": "a `//` comment ending in ??/ is not continued (Clang's lexer without trigraphs)",
+    "comment-utf8-unchecked": "a byte that is not UTF-8 in a comment is not reported (strict)",
+    "comment-diags-in-skipped-groups": "Clang's comment diagnostics of a skipped group are reported (not raw mode)",
+    "comment-diags-at-line-read": "Clang's comment diagnostics are reported when the line is read, not when passed",
+    "literal-bytes-as-characters": "a byte that is not UTF-8 in a literal is a character (no illegal encoding)",
+    "string-kind-per-token": "each string literal of a concatenation keeps its own prefix (`\"\xE9\" L\"\"`)",
+    "stray-bytes-passed": "a byte that is not UTF-8 between tokens is not an error (GNU cpp's pass-through)",
+    "if-char-bytes-unchecked": "a byte that is not UTF-8 in a #if character constant is not reported",
+    "pp-literals-unchecked": "the strings of #line and #pragma message / diagnostic are not checked as Clang does",
+    "splice-places-ignored": "a place inside a token after a line splice or trigraph is the token's column plus the offset",
+    "stringized-places-at-argument": "a place inside a # string is at the argument (not the macro's invocation)",
+    "linemarker-leave-unchecked": "GNU cpp's `# N \"file\" 2` leaves whatever the stack holds (no nesting check)",
+    "linemarker-clang-as-gnu": "the strict analysis reads line markers as GNU cpp does (no invalid pop error)",
+    "unterminated-args-after-token": "an unterminated macro call is reported after its last token (not at the file's end)",
+    "gnu-inline-as-c99": "gnu_inline is ignored: `extern inline` with it is an external definition (C99 rules)",
+    "cache-once-unstamped": "the cache does not stamp the files the #pragma once identity compared",
+    "cache-clock-ignored": "the cache serves a graph that used __TIME__ / __DATE__ / __TIMESTAMP__",
+    "cache-probes-case-blind": "the cache asks a probe again with os.path.isfile (no sysroot case, no a/../b)",
+    "cache-key-env-blind": "the cache key leaves out ORION_CLANG_TARGET and the folder of relative paths",
 }
 
 
@@ -1039,6 +1059,134 @@ def apply(name):
     elif name == "raw-string-cleaned":
         from orionparser.languages.c.cpp import lexer
         lexer._raw_string_as_written = lambda *a, **k: None
+    elif name == "comment-trigraph-escape-ignored":
+        from orionparser.languages.c.cpp import clang_lex
+        original = clang_lex.comment_diagnostics
+        clang_lex.comment_diagnostics = lambda raw, trigraphs=True: original(raw, False)
+    elif name == "comment-utf8-unchecked":
+        from orionparser.languages.c.cpp import clang_lex
+        original = clang_lex.comment_diagnostics
+        clang_lex.comment_diagnostics = lambda raw, trigraphs=True: [
+            x for x in original(raw, trigraphs) if x[2] != "invalid UTF-8 in comment"]
+    elif name == "comment-diags-in-skipped-groups":
+        from orionparser.languages.c.cpp import preprocessor
+        original = preprocessor._Run.extras_upto
+        preprocessor._Run.extras_upto = lambda self, b, line, col, drop=False: original(self, b, line, col, False)
+    elif name == "comment-diags-at-line-read":
+        from orionparser.languages.c.cpp import preprocessor
+        original = preprocessor._Run.next_line
+
+        def next_line(self):
+            more = original(self)
+            b = self.buf
+            if more and b is not None and b.xs is not None and b.cur_index >= 0:
+                self.extras_line(b, b.cur_index)
+            return more
+        preprocessor._Run.next_line = next_line
+    elif name == "literal-bytes-as-characters":
+        from orionparser.languages.c import lexer
+        lexer._undecodable = lambda ch: False
+    elif name == "string-kind-per-token":
+        from orionparser.languages.c import lexer
+        lexer.LexicalRules.string_kind = lambda self, token: None
+    elif name == "stray-bytes-passed":
+        from orionparser.languages.c.cpp import preprocessor
+        original = preprocessor.Preprocessor.__init__
+
+        def __init__(self, *args, **kwargs):
+            original(self, *args, **kwargs)
+            self.invalid_utf8 = False
+        preprocessor.Preprocessor.__init__ = __init__
+    elif name == "if-char-bytes-unchecked":
+        from orionparser.languages.c.cpp import expr
+        original = expr.char_value
+        expr.char_value = lambda text, types, warn: original(
+            "".join("x" if "\udc80" <= c <= "\udcff" else c for c in text), types, warn)
+    elif name == "pp-literals-unchecked":
+        from orionparser.languages.c.cpp import preprocessor
+        preprocessor._Run._clang_literal = lambda self, s, at=None: True
+    elif name == "splice-places-ignored":
+        from orionparser.languages.c.cpp import preprocessor
+        preprocessor.token_char_place = lambda token, inside: None
+    elif name == "stringized-places-at-argument":
+        from orionparser.languages.c import source_map
+        source_map._stringized_inside = lambda token, inside: False
+    elif name == "linemarker-leave-unchecked":
+        from orionparser.languages.c.cpp import preprocessor
+        original = preprocessor._Run.do_linemarker
+
+        class _Any(str):
+            def __ne__(self, other):
+                return False
+
+        def do_linemarker(self, b, toks):
+            if not self.clang:
+                self.lm_frames.append(preprocessor._Frame("fake", b, _Any(""), b.ref.sysp, 0, None))
+                try:
+                    return original(self, b, toks)
+                finally:
+                    if self.lm_frames and isinstance(self.lm_frames[-1].presumed, _Any):
+                        self.lm_frames.pop()
+            return original(self, b, toks)
+        preprocessor._Run.do_linemarker = do_linemarker
+    elif name == "linemarker-clang-as-gnu":
+        from orionparser.languages.c.cpp import preprocessor
+        original = preprocessor._Run.do_linemarker
+
+        def _linemarker_clang(self, b, toks):
+            self.clang = False
+            try:
+                return original(self, b, toks)
+            finally:
+                self.clang = True
+        preprocessor._Run._linemarker_clang = _linemarker_clang
+    elif name == "unterminated-args-after-token":
+        from orionparser.languages.c.cpp import preprocessor
+        original = preprocessor._Run.lex_token
+
+        def lex_token(self):
+            previous = self.cur
+            t = original(self)
+            if t is preprocessor._EOF_BUF and previous is not None and previous.kind != preprocessor.EOF:
+                self.cur = self._after(previous)
+            return t
+        preprocessor._Run.lex_token = lex_token
+    elif name == "gnu-inline-as-c99":
+        from orionparser.graph import c_builder
+        c_builder._inline_externally_visible = lambda flags: any(not f[0] or f[1] for f in flags)
+    elif name == "cache-once-unstamped":
+        from orionparser.graph import cache
+        cache.recorded_stamps = lambda unit: []
+    elif name == "cache-clock-ignored":
+        from orionparser.graph import cache
+        original = cache._deps_fresh
+
+        def _deps_fresh(meta, mode=None):
+            meta = dict(meta)
+            meta.pop("clock", None)
+            return original(meta, mode)
+        cache._deps_fresh = _deps_fresh
+    elif name == "cache-probes-case-blind":
+        import os as _os
+        from orionparser.languages.c.cpp import preprocessor
+        preprocessor.file_found = lambda host, sysroot=None: _os.path.isfile(host)
+    elif name == "cache-key-env-blind":
+        import os as _os
+        from orionparser.graph import cache
+        original = cache.cache_key
+
+        def cache_key(path, include_dirs=(), defines=(), root=None, **options):
+            saved = _os.environ.pop("ORION_CLANG_TARGET", None)
+            here = _os.getcwd()
+            try:
+                _os.chdir(_os.path.dirname(_os.path.abspath(str(path))))
+                key, material = original(_os.path.abspath(str(path)), include_dirs, defines, root, **options)
+                return key, material
+            finally:
+                _os.chdir(here)
+                if saved is not None:
+                    _os.environ["ORION_CLANG_TARGET"] = saved
+        cache.cache_key = cache_key
     elif name == "switch-case-not-hunted":
         from orionparser.graph import c_constant
         original = c_constant.Evaluator._case_labels

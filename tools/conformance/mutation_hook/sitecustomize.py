@@ -66,7 +66,8 @@ if os.environ.get("ORION_MUTATION"):
         for _module in ("orionparser.graph.c_builder", "orionparser.graph.c_constant_builtins", "orionparser.graph.c_float", "orionparser.graph.project", "orionparser.graph.cache",
                         "orionparser.graph.variants", "orionparser.languages.c.recorded",
                         "orionparser.languages.c.source_map", "orionparser.languages.c.cpp.preprocessor",
-                        "orionparser.languages.c.cpp.output", "orionparser.languages.c.cpp.expr", "check_c_graph",
+                        "orionparser.languages.c.cpp.output", "orionparser.languages.c.cpp.expr",
+                        "orionparser.languages.c.cpp.clang_lex", "orionparser.languages.c.lexer", "check_c_graph",
                         "c_clang_oracle", "c_gnu_pp_oracle"):
             importlib.import_module(_module)
         before = {(id(owner), attr): value for owner, attr, value in _targets()}

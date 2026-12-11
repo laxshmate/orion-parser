@@ -743,6 +743,13 @@ def _raw_ucn_offsets(result):
     return frozenset(offset for offset, token in zip(offsets, tokens) if token.flags & RAW_UCN)
 
 
+def _stringized_inside(token, inside):
+    """A place inside the string a `#` made (an escape, a byte that is not UTF-8): Clang spells that string in its
+    scratch space, so the place is the macro's invocation, as for a token made by `##` (spec §12.21.3)."""
+    from .cpp.tokens import SYNTH
+    return bool(getattr(token, "flags", 0) & SYNTH and inside and token.text.endswith('"'))
+
+
 def _recorded_error_message(result, error, message):
     """The parse error ``message`` (``file:line:col: text``, placed on the preprocessed text) placed where Clang
     reports it, from the built-in preprocessor's record of the token (spec §12.3): its column in the source in
@@ -793,10 +800,9 @@ def _recorded_error_message(result, error, message):
         else:
             col += inside               # a place inside the token (`$` of an identifier …) or its end (Clang's
                                         # "expected ';' after …" at the end of the previous token)
-    from .cpp.tokens import PASTED, SYNTH
+    from .cpp.tokens import PASTED
     chain = token.expansion
-    flags = getattr(token, "flags", 0)
-    made = flags & PASTED or (flags & SYNTH and inside and token.text.endswith('"'))
+    made = getattr(token, "flags", 0) & PASTED or _stringized_inside(token, inside)
     if made and chain and chain[-1].from_arg and getattr(chain[-1].inv, "outer", None) is not None:
         # a token made by ## from an argument: Clang spells it in its scratch space, expanded from the replacement
         # list of the macro whose ## made it (`CAT(un, def)` is at `CAT`; inside `W(x) CAT(x, def)`, at `W`).  So is

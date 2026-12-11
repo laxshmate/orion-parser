@@ -75,6 +75,7 @@ def clang_text(path, flags):
     return run.stdout.decode("utf-8", "surrogateescape") if run.returncode == 0 else None
 
 
+_MARKER = re.compile(r'^\s*#\s*(\d+)(?:\s+"((?:[^"\\]|\\.)*)")?')
 _COND = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b")
 _INCLUDE = re.compile(r"^\s*#\s*include(?:_next)?\s*(.*)$")
 
@@ -82,9 +83,12 @@ _INCLUDE = re.compile(r"^\s*#\s*include(?:_next)?\s*(.*)$")
 def gcc_resolved_copy(path, include_dirs=None):
     """A copy of ``path`` (same lines and columns) in which the conditional groups are the ones GNU cpp takes:
     the conditional directives and the groups GCC skips are blank lines; an `#include` written with macros is
-    spelled as the header GCC found.  Clang parsing the copy sees GCC's choices with its own positions (macro
-    expansions included).  Returns the copy's path (a temporary folder; quoted includes need -I of the original
-    folder) or None if GCC rejects the file."""
+    spelled as the header GCC found; an `#include` GCC did not enter (a `#pragma once` file GCC takes for one it
+    read: same size, time and contents) and a line marker GCC ignored (a `2` that cannot leave: "linemarker ignored
+    due to incorrect nesting") are blank lines too (audit8 A5: Clang keeps such a file apart by its path and
+    rejects such a marker).  Clang parsing the copy sees GCC's choices with its own positions (macro expansions
+    included).  Returns the copy's path (a temporary folder; quoted includes need -I of the original folder) or None
+    if GCC rejects the file."""
     path = Path(path)
     lines = path.read_text(encoding="utf-8", errors="surrogateescape").split("\n")
     logical = []                    # (first physical line, last) of each logical line
@@ -97,17 +101,39 @@ def gcc_resolved_copy(path, include_dirs=None):
         i = j + 1
     probe, conds = [], []
     for first, last in logical:
+        include = _INCLUDE.match(lines[first])
+        if include:
+            probe.append("__ORION_INCA_%d__" % first)
         probe.extend(lines[first:last + 1])
         m = _COND.match(lines[first])
         if m and m[1] != "endif":
             conds.append(first)
             probe.append("__ORION_TAKEN_%d__" % first)
+        if include:
+            probe.append("__ORION_INCB_%d__" % first)
+        if _MARKER.match(lines[first]):
+            probe.append("__ORION_LM_%d__ __LINE__ __FILE__" % first)
     work = Path(tempfile.mkdtemp())
     (work / path.name).write_text("\n".join(probe), encoding="utf-8", errors="surrogateescape")
     accepted, _, _, text = gnu_cpp(work / path.name, include_dirs if include_dirs is not None else [path.parent])
     if not accepted:
         return None
     taken = {int(n) for n in re.findall(r"__ORION_TAKEN_(\d+)__", text)}
+    # an #include GCC did not enter: no `# 1 "file" 1` between the tokens put around it
+    entered = set()
+    for m in re.finditer(r"__ORION_INCA_(\d+)__(.*?)__ORION_INCB_\1__", text, re.S):
+        if re.search(r'(?m)^# 1 "(?:[^"\\]|\\.)*" 1(?: 3)?(?: 4)?$', m[2]):
+            entered.add(int(m[1]))
+    seen_includes = {int(n) for n in re.findall(r"__ORION_INCA_(\d+)__", text)}
+    # a line marker GCC ignored: the line after it does not have the marker's number and name
+    ignored = set()
+    for m in re.finditer(r'__ORION_LM_(\d+)__ (\d+) "((?:[^"\\]|\\.)*)"', text):
+        first = int(m[1])
+        marker = _MARKER.match(lines[first])
+        number = int(marker[1]) & 0xFFFFFFFF
+        name = marker[2]
+        if int(m[2]) != number or (name is not None and m[3] != name):
+            ignored.add(first)
     out = list(lines)
     stack = []                      # per open #if: (group start, this group taken, any taken, outer active)
     active = True
@@ -127,6 +153,10 @@ def gcc_resolved_copy(path, include_dirs=None):
                 out[k] = "\r" if lines[k].endswith("\r") else ""
             continue
         if not active:
+            for k in range(first, last + 1):
+                out[k] = "\r" if lines[k].endswith("\r") else ""
+            continue
+        if first in ignored or (first in seen_includes and first not in entered):
             for k in range(first, last + 1):
                 out[k] = "\r" if lines[k].endswith("\r") else ""
             continue
