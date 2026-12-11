@@ -312,7 +312,7 @@ class TolerantParse:
                                 "array qualifiers and static require an outermost parameter array")
         if grammar.identifier_lists:
             raise grammar.error(min(grammar.identifier_lists.values()),
-                                "identifier list outside its function definition")
+                                "a parameter list without types is only allowed in a function definition")
         return tree
 
     def _lr(self, statestack, symstack, get_token):

@@ -25,7 +25,7 @@ from . import model as M
 from .c_constant import Evaluator, Int, _has_side_effects, _string_length
 from .c_flow import FlowFacts, R   # noqa: F401
 from .c_checks import SemanticChecks
-from .c_types import TypeChecks
+from .c_types import TypeChecks, fn_noreturn
 from .c_decls import DeclChecks
 from .c_layout import LayoutAttributes
 
@@ -101,6 +101,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.source = unit.source
         self.positions = unit.positions
         self.layout_init(unit)
+        self.noreturn_init()
         self.recorded = getattr(unit, "recorded", None)
         self.starts = unit._line_starts
         self.line_map = unit._line_map
@@ -863,7 +864,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 self.fix_variably_modified(chain, "field", self.name_offset(field["declarator"]), info=info)
                 ct = (info["base"][0], self.derivs(chain) + info["base"][1])
                 width = field.get("width")
-                field_ft = self.declaration_ft(info, chain)
+                first_declarator = next((f["declarator"] for f in member["members"] if f["declarator"] is not None),
+                                        None)
+                marks, declared_at = self.noreturn_marks(
+                    self.leading_attrs(self.start_of(member)), field["declarator"],
+                    self.trailing_attrs(self.end_of(field["declarator"])), member["specifiers"],
+                    self.start_of(first_declarator))
+                self.check_noreturn_appertains(declared_at)
+                field_ft = self.declaration_ft(info, chain, marks=marks)
                 field_at = self.name_offset(field["declarator"])
                 self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
                 self.check_member(node, name, field_ft, field_at, chain, width,
@@ -1118,7 +1126,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 tinfo, tchain = self.function_typedef(info["base"])
                 out.append(self.declare_func(name, {**info, "base": tinfo["base"], "words": tinfo["words"],
                                                     "specifiers": tinfo.get("specifiers")},
-                                             tchain, decl, item, via_typedef=True))
+                                             tchain, decl, item, via_typedef=True,
+                                             typedef_noreturn=fn_noreturn(self.tag_ft(info["base"][0]))))
                 continue
             elif not derivs and self.typeof_redeclaration(name, decl["specifiers"]) is not None:
                 # `__typeof__(time) time __asm__("__time64");` (musl's __REDIR): the function itself again
@@ -1184,7 +1193,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         base = info["base"]
         self.typedef_ct[node] = (base[0], self.derivs(chain) + base[1])
         self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
-        self.typedef_ft[node] = self.declaration_ft(info, chain)
+        marks, declared_at = self.item_noreturn(item)
+        self.check_noreturn_appertains(declared_at)
+        self.typedef_ft[node] = self.declaration_ft(info, chain, marks=marks)
         self.typedef_decl[node] = (info, chain)
         declarators = (self.cur_decl or {}).get("declarators") or []
         position = next((i for i, d in enumerate(declarators) if d is item), None)
@@ -1229,8 +1240,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             return (tinfo, tchain) if self.derivs(tchain)[:1] == (FUN,) else None
         return self.function_typedef(tinfo["base"], depth + 1)
 
-    def declare_func(self, name, info, chain, decl, item, via_typedef=False):
+    def declare_func(self, name, info, chain, decl, item, via_typedef=False, typedef_noreturn=False):
         outer = item if item is not None else decl
+        if item is not None:
+            marks, declared_noreturn = self.item_noreturn(item)
+        else:
+            declarator = decl["declarator"]
+            marks, declared_noreturn = self.noreturn_marks(
+                self.leading_attrs(self.start_of(decl)), declarator, self.trailing_attrs(self.end_of(declarator)),
+                decl.get("specifiers"))
+        if typedef_noreturn:
+            marks = marks + ["decl"]        # (`nr_fn f;`: the typedef's noreturn function type)
         if not via_typedef:
             self.check_parameter_names(chain[0])
             self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
@@ -1247,7 +1267,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.check_kind_redefinition(name, self.name_offset(outer.get("declarator")), True)
         node = self.linkage.get(name)
         previous = node if node is not None and self.nodes[node]["kind"] == M.FUNC else None
-        new_ft = self.declaration_ft(info, chain, definition=decl if item is None else None)
+        new_ft = self.declaration_ft(info, chain, definition=decl if item is None else None, marks=marks)
         self.check_function_redeclaration(name, new_ft, previous, self.name_offset(outer.get("declarator")),
                                           "static" in info["storage"] and self.fn is None, item is None,
                                           previous is not None and self.nodes[previous].get("is_definition"),
@@ -1279,6 +1299,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             self.nodes[node]["noreturn"] = True
         old_ft = self.var_ft.get(node) if previous is not None else None
         self.var_ft[node] = new_ft if old_ft is None or new_ft is None or             self.redeclared_function_compatible(old_ft, new_ft) is False else self.composite(old_ft, new_ft)
+        if declared_noreturn is not None or fn_noreturn(self.var_ft[node]) or \
+                (new_ft is None and any(m == "decl" or m == ("fn", 0) for m in marks)):
+            # (Clang's FunctionDecl::isNoReturn: a noreturn attribute of a declaration so far, or the function's
+            # noreturn type; calls written before this declaration are not changed)
+            self.nodes[node]["noreturn"] = True
         self.linkage_static.setdefault(node, "static" in info["storage"] and self.fn is None)
         if self.fn is None:          # file-scope declarations decide an inline definition (C17 6.7.4p7)
             self.func_flags.setdefault(node, []).append(("inline" in info["funcspecs"], "extern" in info["storage"]))
@@ -1488,7 +1513,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         local = self.fn is not None and "extern" not in info["storage"]
         self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
         self.check_kind_redefinition(name, self.declaring_offset, False)
-        new_ft = self.declaration_ft(info, chain)
+        marks, declared_at = self.item_noreturn(item)
+        self.check_noreturn_appertains(declared_at)
+        new_ft = self.declaration_ft(info, chain, marks=marks)
         if self.fn is not None:
             self.check_local_redeclaration(name, self.declaring_offset, not local, storage == "static")
         if not local:
@@ -1801,6 +1828,47 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 value = None if truth is None else int(truth)
             if isinstance(value, int):
                 self.nodes[node]["value"] = value
+
+    def noreturn_call(self, e):
+        """Clang's CFGBuilder::VisitCallExpr ends the block at the call (audit7 R4): the callee's type is a pointer
+        to a noreturn function type (getFunctionExtInfo: a GNU `noreturn` on the function, the function pointer,
+        the typedef, the member, the cast's type …), or its direct callee (Expr::getReferencedDeclOfCallee) is a
+        function that is noreturn so far (FunctionDecl::isNoReturn) or a noreturn builtin, or it is
+        `__builtin_assume(0)`."""
+        reference = self.callee_reference(e["callee"])
+        if reference is not None and reference.get("type") == "Identifier":
+            target = self.lookup(reference["name"])
+            if (target is None or self.nodes[target]["kind"] == M.FUNC) and \
+                    self.noreturn_callee(reference["name"], target, e["arguments"]):
+                return True
+        t = self.value_ft(e["callee"])
+        return self.is_pointer(t) and fn_noreturn(t[1])
+
+    def callee_reference(self, e):
+        """Clang's Expr::getReferencedDeclOfCallee: the callee through parentheses, `__extension__`, the selected
+        `_Generic` association and `__builtin_choose_expr` arm (IgnoreParens), implicit conversions, `*` and `&`;
+        None when a selection is not known."""
+        for _ in range(200):
+            if not isinstance(e, dict):
+                return None
+            kind = e.get("type")
+            if kind == "UnaryExpression" and e.get("operator") in ("__extension__", "*", "&"):
+                e = e["operand"]
+            elif kind == "GenericSelection":
+                selected = self.generic_selected(e)
+                if selected is None:
+                    return None
+                e = e["associations"][selected]["expression"]
+            elif kind == "CallExpression" and isinstance(e.get("callee"), dict) and \
+                    e["callee"].get("type") == "Identifier" and e["callee"].get("name") == "__builtin_choose_expr" \
+                    and len(e.get("arguments") or ()) == 3:
+                chosen = self.constant(e["arguments"][0])
+                if not isinstance(chosen, int):
+                    return None
+                e = e["arguments"][1 if chosen else 2]
+            else:
+                return e
+        return None
 
     def noreturn_callee(self, name, target, arguments):
         """The call never returns (Clang's CFG ends the block): a function declared `_Noreturn` or with
@@ -2222,8 +2290,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         ct = self.returned(self.ctype.get(callee_node))
         if ct is not None:
             self.ctype[node] = ct
-        if callee["type"] == "Identifier" and data["resolved"] != M.FUNCPTR and \
-                self.noreturn_callee(callee["name"], self.lookup(callee["name"]), e["arguments"]):
+        if self.noreturn_call(e):
             data["noreturn"] = True
             self.note_noreturn()
         self.flow_call(node, callee_node, callee["name"] if direct else "", target_func, arguments)
@@ -3184,11 +3251,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.push()
         self.param_scope = len(self.scopes) - 1
         declared = {}
+        knr_marks = {}
         for declaration in definition.get("parameterDeclarations") or ():
             pinfo = self.specs(declaration["specifiers"])
-            for item in declaration["declarators"]:
+            for item_index, item in enumerate(declaration["declarators"]):
                 pname, pchain = self.chain(item["declarator"])
                 declared[pname] = (pinfo, pchain, item)
+                knr_marks[pname] = self.knr_parameter_noreturn(definition, declaration, item_index)[0]
         position = 0
         for param in parameters:
             if param["type"] == "Ellipsis":
@@ -3222,7 +3291,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                            qualifiers=pinfo["quals"], pointer_depth=pderivs.count(PTR), array_dims=self.dims(pchain),
                            bit_width=None, scope=name)
             self.ctype[var] = ct
-            self.var_ft[var] = self.adjust_parameter(self.declaration_ft(pinfo, pchain), keep_quals=True)
+            pmarks = knr_marks.get(pname) if param["type"] == "Identifier" else self.parameter_noreturn(param)[0]
+            self.var_ft[var] = self.adjust_parameter(self.declaration_ft(pinfo, pchain, marks=pmarks),
+                                                     keep_quals=True)
             self.type_edge(var, ct)
             self.unresolved_type_edge(var, ct)
             self.bounds(var, pchain)
@@ -3369,8 +3440,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 data["attributes"] = sorted(set(data.get("attributes", [])) | set(names))
                 if "weak" in names:
                     data["weak"] = True
-                if "noreturn" in names and data["kind"] == M.FUNC:
-                    data["noreturn"] = True
+                # (`noreturn` is the declarator's own: declare_func, from where the attribute is written)
 
     def finish(self):
         for node, flags in self.func_flags.items():

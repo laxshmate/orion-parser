@@ -1200,7 +1200,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             place = "type"
         elif (previous == "*" and self.stack_prefix(parser, "DECL_NAME") is not None) or (
                 previous in ("]", ")") and self.stack_prefix(parser, "PARAM_OPEN") is not None):
-            place = "type"
+            place = "chunk"                 # (on a declarator chunk: a pointer, array or function type)
         else:
             raise self.error(token.lexpos, "an attribute list cannot appear here")
         tokens = self._c23_check_place(attributes, place, token, nxt, tokens, parser)
@@ -1270,21 +1270,19 @@ class CGrammar(DeclarationRules, LexicalRules):
             name = self._c23_plain(attribute)
             known = self._c23_known(attribute)
             label = attribute["name"] if attribute["scope"] is None else name
-            if place == "type" and known and name not in self._TYPE_ATTRIBUTES:
+            if place == "chunk" and attribute["scope"] in ("gnu", "__gnu__"):
+                # (Clang's processTypeAttrs: a [[gnu::...]] declaration attribute on a declarator chunk is
+                # ignored with a warning, "attribute 'x' ignored, because it cannot be applied to a type")
+                continue
+            if place in ("type", "chunk") and known and name not in self._TYPE_ATTRIBUTES:
                 raise self.error(attribute["offset"], f"'{label}' attribute cannot be applied to types")
             if place == "declaration" and known and name == "fallthrough":
                 raise self.error(attribute["offset"], f"'{label}' attribute cannot be applied to a declaration")
             if place == "statement" and nxt is not None and nxt.type == "NAME" \
                     and peek(1) is not None and peek(1).type == ":":
                 continue                            # (on a label: `[[maybe_unused]] L:`)
-            if place == "declaration" and known and name in ("noreturn", "_Noreturn"):
-                # (a declarator without a parameter list declares no function)
-                k, functional = 1, False
-                while peek(k) is not None and peek(k).type not in (";", "=", "{", ","):
-                    functional = functional or peek(k).type == "("
-                    k += 1
-                if not functional:
-                    raise self.error(attribute["offset"], f"'{label}' attribute only applies to functions")
+            # (`[[noreturn]]` on what is no function: the graph builder's check_noreturn_appertains, which knows
+            # the declared types — `fn_t f;` declares a function)
             if place == "statement" and known and name not in self._STATEMENT_ATTRIBUTES:
                 raise self.error(attribute["offset"], f"'{label}' attribute cannot be applied to a statement")
             if place == "statement" and known and name == "fallthrough":
@@ -1628,17 +1626,63 @@ class CGrammar(DeclarationRules, LexicalRules):
             raise self.error(at, f"unknown type name '{name}'")
         if token is None:
             raise self.error(len(self.source), "unexpected end of file")
+        kinds = [getattr(sym, "type", None) for sym in stack]
+        if "FUNCTION_OPEN" in kinds and not (token.value == "{" and self.nested_function_definition(stack)):
+            # a block-scope declarator with an identifier list, before the token: Clang acted on it (Sema's
+            # err_ident_list_in_fn_declaration) before it met the token (audit7 R9)
+            pending = [offset for offset in self.identifier_lists.values() if offset < token.lexpos]
+            if pending:
+                raise self.error(min(pending), IDENTIFIER_LIST_ERROR)
         if top is not None and top.type in ("BREAK", "CONTINUE"):
             # (Clang acts on `break` / `continue` before it looks for the `;`)
             enclosing = {"WHILE", "FOR", "DO"} if top.type == "CONTINUE" else {"WHILE", "FOR", "DO", "SWITCH"}
             if self.enclosing_control(stack, enclosing) is None:
                 raise self.error(top.lexpos, f"{top.value} outside its enclosing control statement")
+        if token.value == "{" and self.nested_function_definition(stack):
+            # (Clang's ParseDeclGroup: the first declarator of a declaration in a function declares a function and
+            # a `{` follows: err_function_definition_not_allowed, at the `{`; audit7 R9)
+            raise self.error(token.lexpos, "function definition is not allowed here")
         expected = self.expected_after_previous(token)
         if expected is not None:
             raise self.after_previous_error(token.lexpos, expected)
         raise self.error(token.lexpos, f"unexpected {token.value!r}")
 
+    @staticmethod
+    def nested_function_definition(stack):
+        """The parser stopped right after the first declarator of a block-scope declaration (or of the
+        declaration of a `for`), and the derivation nearest its name is a parameter list (`g(void)`, `(g)(void)`,
+        `*g(void)`, `(*g(void))`; not `(*g)(void)`)."""
+        kinds = [getattr(sym, "type", None) for sym in stack]
 
+        def nearest(node):
+            kind = None
+            while isinstance(node, dict) and node.get("type") != "Identifier":
+                kind, node = node.get("type"), node.get("declarator")
+            return kind
+        if len(kinds) >= 4 and kinds[-4:-2] == ["direct", "PARAM_OPEN"] and kinds[-1] == ")" and \
+                kinds[-2] in ("parameters_opt", "identifiers"):
+            inner = getattr(stack[-4], "value", None)
+            if not isinstance(inner, dict):
+                return False
+            if inner.get("type") != "Identifier" and nearest(inner) != "FunctionDeclarator":
+                return False
+            start = len(kinds) - 4
+        elif len(kinds) >= 3 and kinds[-3:] == ["(", "declarator", ")"]:
+            if nearest(getattr(stack[-2], "value", None)) != "FunctionDeclarator":
+                return False
+            start = len(kinds) - 3
+        else:
+            return False
+        while start > 0 and kinds[start - 1] in ("*", "qualifiers", "("):
+            start -= 1
+        if start < 2 or kinds[start - 1] != "specifiers" or "FUNCTION_OPEN" not in kinds[:start - 1]:
+            return False
+        before = kinds[start - 2]
+        return before in ("items", "FUNCTION_OPEN", "BLOCK_OPEN", ":") or (
+            before == "(" and start >= 3 and kinds[start - 3] == "FOR")
+
+
+IDENTIFIER_LIST_ERROR = "a parameter list without types is only allowed in a function definition"
 _COMPLETING = (("$end", None), (")", ")"), ("]", "]"), ("}", "}"), ("NUMBER", "0"), (";", ";"), (":", ":"),
                ("NAME", "__orion_completion"), ("DECL_NAME", "__orion_completion"))
 
@@ -2245,7 +2289,7 @@ class CPipeline(CFamilyPipeline):
             raise state.grammar.error(offset, "array qualifiers and static require an outermost parameter array")
         if state.grammar.identifier_lists:
             offset = min(state.grammar.identifier_lists.values())
-            raise state.grammar.error(offset, "identifier list outside its function definition")
+            raise state.grammar.error(offset, IDENTIFIER_LIST_ERROR)
         if extensions:
             unit["systemHeaderExtensions"] = extensions
         _attributes_begin_declarations(state.grammar)

@@ -220,7 +220,7 @@ def test_identifier_list_belongs_to_its_definition(tmp_path):
     path.write_text("int (*choose(n))(x) int n; {return 0;}")
     result = cli(path)
     assert result.returncode and json.loads(result.stdout) is None
-    assert "line 1, column 17: identifier list outside its function definition" in result.stderr
+    assert "line 1, column 18: a parameter list without types is only allowed in a function definition" in         result.stderr
 
 
 def test_void_typedef_and_unnamed_prototypes(tmp_path):

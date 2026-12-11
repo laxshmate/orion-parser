@@ -12,6 +12,9 @@ drops qualifiers, parameter types and array lengths):
     ("a", element, length)                an array (int, None for ``[]``, "?" for a VLA); qualifiers on the element
     ("f", returned, params, variadic, knr) a function: ``params`` None without a prototype; ``knr`` the parameter
                                           types of an old-style definition (C17 6.7.6.3p15), else None
+    ("f", returned, params, variadic, knr, True)
+                                          a noreturn function type (Clang's FunctionType::ExtInfo noreturn: a GNU
+                                          ``noreturn`` attribute, distributed as Clang's SemaType does; audit7 R4)
 
 ``None`` is a type not known well enough (``typeof`` of something unknown, a GNU attribute that changes
 the type: ``vector_size``, ``mode``, ``transparent_union`` …), and every check is silent on it.
@@ -42,6 +45,55 @@ _NO_QUALS = frozenset()
 
 def B(name, quals=_NO_QUALS):
     return ("b", name, frozenset(quals))
+
+
+def fn_noreturn(t):
+    """``t`` is a noreturn function type."""
+    return t is not None and t[0] == "f" and len(t) > 5 and bool(t[5])
+
+
+def set_noreturn(t, flag=True):
+    """The function type ``t`` with (``flag``) or without the noreturn bit."""
+    if t is None or t[0] != "f":
+        return t
+    return t[:5] + ((True,) if flag else ())
+
+
+def _rebuild(t, steps, target):
+    """``t`` with ``target`` applied to the type ``steps`` derivations inside it (a pointer's pointee, an array's
+    element, a function's returned type); ``t`` itself when nothing changes."""
+    if t is None:
+        return None
+    if steps == 0:
+        return target(t)
+    if t[0] not in ("p", "a", "f"):
+        return t
+    inner = _rebuild(t[1], steps - 1, target)
+    return t if inner is t[1] else (t[0], inner) + t[2:]
+
+
+def _unwrap_noreturn(t):
+    """Clang's handleFunctionTypeAttr on a type: through pointers (FunctionTypeUnwrapper; not arrays) to a
+    function type, made noreturn; ``t`` unchanged without one."""
+    if t is None:
+        return None
+    if t[0] == "f":
+        return set_noreturn(t)
+    if t[0] == "p":
+        inner = _unwrap_noreturn(t[1])
+        return t if inner is t[1] else ("p", inner, t[2])
+    return t
+
+
+def mark_noreturn(t, chain):
+    """``t`` (declared by the declarator nodes ``chain``, from the name outwards) with a GNU ``noreturn`` attribute
+    of its declaration: Clang's distributeFunctionTypeAttrToInnermost puts it on the innermost function declarator
+    chunk (the first from the name), else on the specifiers' type through pointers."""
+    index = next((i for i, d in enumerate(chain) if d["type"] not in ("PointerDeclarator", "ArrayDeclarator")),
+                 None)
+    if index is not None:
+        return _rebuild(t, index, set_noreturn)
+    return _rebuild(t, len(chain), _unwrap_noreturn)
 
 
 def quals_of(t):
@@ -250,8 +302,15 @@ class TypeChecks:
         if self.attribute_in(type_name):
             return None
         base = self.spec_ft(type_name["specifiers"])
-        _, chain = self.chain(type_name.get("declarator"))
-        return self.derive_ft(base, chain)
+        declarator = type_name.get("declarator")
+        _, chain = self.chain(declarator)
+        t = self.derive_ft(base, chain)
+        if self.noreturn_attrs:
+            start = self.start_of(type_name)
+            marks, _ = self.noreturn_marks(start, declarator, self.trailing_attrs(self.end_of(type_name)),
+                                           type_name.get("specifiers"))
+            t = self.apply_noreturn(t, chain, marks)
+        return t
 
     def derive_ft(self, base, chain, definition=None):
         """``base`` derived by the declarator nodes ``chain`` (from the name outwards).  ``definition``: the
@@ -287,9 +346,12 @@ class TypeChecks:
                 declared = {}
                 for declaration in definition.get("parameterDeclarations") or ():
                     base = self.spec_ft(declaration["specifiers"])
-                    for item in declaration["declarators"]:
+                    for position, item in enumerate(declaration["declarators"]):
                         name, chain = self.chain(item["declarator"])
-                        declared[name] = self.adjust_parameter(self.derive_ft(base, chain))
+                        marks, declared_at = self.knr_parameter_noreturn(definition, declaration, position)
+                        self.check_noreturn_appertains(declared_at)
+                        t = self.apply_noreturn(self.derive_ft(base, chain), chain, marks)
+                        declared[name] = self.adjust_parameter(t)
                 knr = tuple(declared.get(p["name"], B("int")) if p.get("type") == "Identifier" else None
                             for p in parameters)
             return ("f", returned, None, False, knr)
@@ -308,7 +370,10 @@ class TypeChecks:
                     break
                 base = self.spec_ft(p["specifiers"])
                 _, chain = self.chain(p.get("declarator"))
-                params.append(self.adjust_parameter(self.derive_ft(base, chain)))
+                marks, declared = self.parameter_noreturn(p)
+                self.check_noreturn_appertains(declared)
+                t = self.apply_noreturn(self.derive_ft(base, chain), chain, marks)
+                params.append(self.adjust_parameter(t))
         finally:
             self.pop()
         return ("f", returned, tuple(params), variadic, None)
@@ -325,11 +390,247 @@ class TypeChecks:
             return ("p", t, _NO_QUALS)
         return t if keep_quals else unqual(t)
 
-    def declaration_ft(self, info, chain, specifiers=None, definition=None):
-        """The full type a declarator declares (None if not known)."""
+    def declaration_ft(self, info, chain, specifiers=None, definition=None, marks=None):
+        """The full type a declarator declares (None if not known).  ``marks``: the GNU noreturn attributes written
+        for it (``noreturn_marks``)."""
         if self.cur_decl is not None and self.attribute_in(self.cur_decl):
             return None
-        return self.derive_ft(self.info_ft(info, specifiers), chain, definition)
+        t = self.derive_ft(self.info_ft(info, specifiers), chain, definition)
+        return self.apply_noreturn(t, chain, marks) if marks else t
+
+    # -- noreturn attributes (audit7 R4) ---------------------------------------------------------------------
+    def noreturn_init(self):
+        """The written attributes: ``attr_spans`` [(offset, end)] of every GNU / C23 attribute (the lexer dropped
+        them), ``noreturn_attrs`` [(offset, end, kind)] of the noreturn ones — kind "gnu" (``__attribute__``: a
+        function type attribute, Clang's SemaType distributes it), "cgnu" (``[[gnu::noreturn]]``: the same where it
+        appertains to the declaration, ignored on a declarator chunk) or "std" (``[[noreturn]]``, ``[[_Noreturn]]``:
+        a declaration attribute, not on the type)."""
+        import re
+        from .c_layout import attribute_list
+        spans, found = [], []
+        for item in (getattr(self.unit, "ast", None) or {}).get("systemHeaderExtensions") or ():
+            spelling, offset = item.get("spelling", ""), item.get("offset")
+            if offset is None:
+                continue
+            c23 = re.match(r"(?:\[|<:)\s*(?:\[|<:)(.*)(?:\]|:>)\s*(?:\]|:>)$", spelling, re.S)
+            if spelling.startswith("__attribute"):
+                end = self.attribute_end(offset) if self.source.startswith("__attribute", offset) else \
+                    offset + len(spelling)
+                spans.append((offset, end))
+                if any(name == "noreturn" for name, _ in attribute_list(spelling)):
+                    found.append((offset, end, "gnu"))
+            elif c23:
+                end = offset + len(spelling)
+                spans.append((offset, end))
+                for part in c23[1].split(","):
+                    m = re.match(r"\s*(?:(\w+)\s*::\s*)?(\w+)\s*$", part)
+                    if not m:
+                        continue
+                    scope, name = m[1], m[2]
+                    plain = name[2:-2] if len(name) > 4 and name.startswith("__") and name.endswith("__") else name
+                    if scope in ("gnu", "__gnu__") and plain == "noreturn":
+                        found.append((offset, end, "cgnu"))
+                    elif scope is None and plain in ("noreturn", "_Noreturn"):
+                        found.append((offset, end, "std"))
+        self.attr_spans = sorted(spans)
+        self.attr_span_offsets = [o for o, _ in self.attr_spans]
+        self.noreturn_attrs = sorted(found)
+        self.noreturn_offsets = [o for o, _, _ in self.noreturn_attrs]
+
+    def leading_attrs(self, offset):
+        """``offset`` moved back over the attributes (GNU or C23) written right before it."""
+        while offset is not None:
+            at = offset
+            while at > 0 and self.source[at - 1].isspace():
+                at -= 1
+            i = bisect_left(self.attr_span_offsets, at) - 1
+            found = next((s for s, e in self.attr_spans[max(i - 2, 0):i + 1] if e == at), None)
+            if found is None:
+                return offset
+            offset = found
+        return offset
+
+    def trailing_attrs(self, offset):
+        """``offset`` moved over the spaces and attributes written right after it."""
+        while offset is not None:
+            at = offset
+            while at < len(self.source) and self.source[at].isspace():
+                at += 1
+            i = bisect_left(self.attr_span_offsets, at)
+            if i < len(self.attr_spans) and self.attr_spans[i][0] == at:
+                offset = self.attr_spans[i][1]
+                continue
+            return offset
+        return offset
+
+    def noreturn_marks(self, start, declarator, end, specifiers=None, first=None):
+        """(marks, declared) of the noreturn attributes of one declarator: ``marks`` the GNU type attributes
+        ("decl": one of the declaration, put on the innermost function chunk; ("fn", k): one after the parameter
+        list of the function chunk k; ("ptr", k): one on the pointer chunk k), ``declared`` where the name of a C23
+        [[noreturn]] / [[_Noreturn]] on the declaration (a declaration attribute) stands, or None.  The specifiers' attributes are those from ``start`` up to ``first`` (the first
+        declarator's start, ``declarator``'s by default; struct / union / enum bodies and typeof operands
+        skipped), the declarator's own those from its start up to ``end``."""
+        marks, declared = [], None
+        if not self.noreturn_attrs or start is None:
+            return marks, declared
+        d_start = self.start_of(declarator) if declarator is not None else None
+        if first is None:
+            first = d_start if d_start is not None else end
+        skip = [(self.start_of(s), self.end_of(s)) for s in specifiers or ()
+                if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None or
+                                            s.get("type") in ("GNUTypeof", "AtomicType", "AlignmentSpecifier"))]
+        skip = [(a, b) for a, b in skip if a is not None and b is not None]
+        for offset, _, kind in self.noreturn_between(start, first):
+            if any(a <= offset < b for a, b in skip):
+                continue
+            if kind == "std":
+                declared = self.attribute_name_at(offset) if declared is None else declared
+            else:
+                marks.append("decl")
+        if declarator is None or d_start is None or end is None:
+            return marks, declared
+        name, chain = self.chain(declarator)
+        d_end = self.end_of(declarator)
+        inner_skip = []
+        for d in chain:
+            if d["type"] == "ArrayDeclarator" and isinstance(d.get("size"), dict):
+                inner_skip.append((self.start_of(d["size"]), self.end_of(d["size"])))
+            elif d["type"] not in ("PointerDeclarator", "ArrayDeclarator"):
+                # (the parameter list: from its `(` — after the inner declarator, its closing parentheses and the
+                # attributes written there)
+                inner = d.get("declarator")
+                at = self.end_of(inner) if isinstance(inner, dict) else self.start_of(d)
+                while at is not None:
+                    after = self.trailing_attrs(at)
+                    if after < len(self.source) and self.source[after] == ")":
+                        at = after + 1
+                        continue
+                    at = after
+                    break
+                inner_skip.append((at, self.end_of(d)))
+        inner_skip = [(a, b) for a, b in inner_skip if a is not None and b is not None]
+        name_at = self.name_offset(declarator) if name is not None else None
+        name_end = name_at + len(name) if name_at is not None else None
+        for offset, _, kind in self.noreturn_between(d_start, end):
+            if any(a <= offset < b for a, b in inner_skip):
+                continue
+            right_after_name = name_end is not None and name_end <= offset < self.trailing_attrs(name_end)
+            if kind in ("std", "cgnu"):
+                if right_after_name:
+                    if kind == "std":
+                        declared = self.attribute_name_at(offset) if declared is None else declared
+                    else:
+                        marks.append("decl")
+                continue                    # ([[gnu::noreturn]] on a declarator chunk: Clang ignores it)
+            if d_end is None or offset >= d_end or right_after_name:
+                marks.append("decl")
+                continue
+            mark = "decl"
+            for k, d in enumerate(chain):
+                if d["type"] == "PointerDeclarator":
+                    inner = d.get("declarator")
+                    stop = self.start_of(inner) if isinstance(inner, dict) else self.end_of(d)
+                    if self.start_of(d) is not None and stop is not None and self.start_of(d) <= offset < stop:
+                        mark = ("ptr", k)
+                elif d["type"] != "ArrayDeclarator":
+                    after = self.end_of(d)
+                    if after is not None and after <= offset and self.trailing_attrs(after) > offset:
+                        mark = ("fn", k)
+            marks.append(mark)
+        return marks, declared
+
+    def attribute_name_at(self, offset):
+        """Where the name of the C23 noreturn attribute written at ``offset`` stands (Clang's place for it)."""
+        import re
+        found = re.compile(r"\b(?:__noreturn__|_Noreturn|noreturn)\b").search(self.source, offset)
+        return found.start() if found else offset
+
+    def check_noreturn_appertains(self, at, function=False):
+        """A C23 `[[noreturn]]` / `[[_Noreturn]]` (its name at ``at``) on what is not a function (Clang's
+        appertainment check: "'noreturn' attribute only applies to functions", at the attribute's name)."""
+        if at is None or function:
+            return
+        import re
+        word = re.match(r"\w+", self.source[at:])
+        self.type_reject(at, f"'{word[0] if word else 'noreturn'}' attribute only applies to functions")
+
+    def noreturn_between(self, start, end):
+        if start is None or end is None:
+            return []
+        i = bisect_left(self.noreturn_offsets, start)
+        out = []
+        while i < len(self.noreturn_attrs) and self.noreturn_attrs[i][0] < end:
+            out.append(self.noreturn_attrs[i])
+            i += 1
+        return out
+
+    def apply_noreturn(self, t, chain, marks):
+        """``t`` with the GNU noreturn ``marks`` (``noreturn_marks``) applied as Clang's SemaType does."""
+        for mark in marks or ():
+            if t is None:
+                return None
+            if mark == "decl":
+                t = mark_noreturn(t, chain)
+            elif mark[0] == "fn":
+                t = _rebuild(t, mark[1], set_noreturn)
+            else:
+                # (on a pointer chunk: Clang's handleFunctionTypeAttr through the pointers to a function type, else
+                # distributeFunctionTypeAttr to the nearest function chunk closer to the name)
+                k = mark[1]
+                found = []
+
+                def unwrap(x):
+                    y = x
+                    while y is not None and y[0] == "p":
+                        y = y[1]
+                    if y is not None and y[0] == "f":
+                        found.append(True)
+                        return _unwrap_noreturn(x)
+                    return x
+                new = _rebuild(t, k, unwrap)
+                if found:
+                    t = new
+                else:
+                    j = next((i for i in range(k - 1, -1, -1)
+                              if chain[i]["type"] not in ("PointerDeclarator", "ArrayDeclarator")), None)
+                    if j is not None:
+                        t = _rebuild(t, j, set_noreturn)
+        return t
+
+    def item_noreturn(self, item):
+        """noreturn_marks of declarator ``item`` (an init-declarator) of the Declaration being built."""
+        decl = self.cur_decl if isinstance(self.cur_decl, dict) else None
+        if decl is None or not self.noreturn_attrs:
+            return [], None
+        declarators = decl.get("declarators") or []
+        first = self.start_of(declarators[0]["declarator"]) if declarators and \
+            isinstance(declarators[0].get("declarator"), dict) else None
+        declarator = item.get("declarator")
+        return self.noreturn_marks(self.leading_attrs(self.start_of(decl)), declarator,
+                                   self.trailing_attrs(self.end_of(declarator)), decl.get("specifiers"), first)
+
+    def parameter_noreturn(self, p):
+        """noreturn_marks of a prototype's parameter ``p``."""
+        if not self.noreturn_attrs:
+            return [], None
+        declarator = p.get("declarator")
+        end = self.trailing_attrs(self.end_of(declarator) if isinstance(declarator, dict) else self.end_of(p))
+        return self.noreturn_marks(self.leading_attrs(self.start_of(p)), declarator, end, p.get("specifiers"))
+
+    def knr_parameter_noreturn(self, definition, declaration, position):
+        """noreturn_marks of declarator ``position`` of an old-style parameter declaration (the first one's
+        leading attributes belong to the function's declarator: Clang parses them after its parameter list)."""
+        if not self.noreturn_attrs:
+            return [], None
+        declarations = definition.get("parameterDeclarations") or []
+        start = self.start_of(declaration)
+        start = self.leading_attrs(start) if declarations and declaration is not declarations[0] else \
+            self.trailing_attrs(start)
+        items = declaration.get("declarators") or []
+        first = self.start_of(items[0]["declarator"]) if items else None
+        declarator = items[position]["declarator"]
+        return self.noreturn_marks(start, declarator, self.trailing_attrs(self.end_of(declarator)),
+                                   declaration.get("specifiers"), first)
 
     # -- predicates --------------------------------------------------------------------------------------------
     def underlying(self, node):
@@ -509,25 +810,29 @@ class TypeChecks:
         return _combine([returned] + [self.compatible(unqual(p), self.promote(k), True, depth + 1)
                                       for p, k in zip(proto[2], knr)])
 
-    def composite(self, old, new):
-        """The composite type of two compatible types (C17 6.2.7p3), as far as the checks need it."""
+    def composite(self, old, new, conditional=False):
+        """The composite type of two compatible types (C17 6.2.7p3), as far as the checks need it.  A function
+        type is noreturn when either is (Clang's mergeFunctionTypes), when both are for the conditional operator
+        (``conditional``: its IsConditionalOperator)."""
         if old is None or new is None:
             return new if old is None else old
         if old[0] == "a" and new[0] == "a":
             length = old[2] if isinstance(old[2], int) or new[2] is None else new[2]
-            return ("a", self.composite(old[1], new[1]), length)
+            return ("a", self.composite(old[1], new[1], conditional), length)
         if old[0] == "p" and new[0] == "p":
-            return ("p", self.composite(old[1], new[1]), old[2])
+            return ("p", self.composite(old[1], new[1], conditional), old[2])
         if old[0] == "f" and new[0] == "f":
-            returned = self.composite(old[1], new[1])
+            noreturn = (fn_noreturn(old) and fn_noreturn(new)) if conditional else \
+                (fn_noreturn(old) or fn_noreturn(new))
+            returned = self.composite(old[1], new[1], conditional)
             if old[2] is None and new[2] is None:
-                return ("f", returned, None, False, old[4] or new[4])
+                return set_noreturn(("f", returned, None, False, old[4] or new[4]), noreturn)
             if old[2] is None or new[2] is None:
                 proto = old if old[2] is not None else new
-                return ("f", returned, proto[2], proto[3], None)
-            params = tuple(self.composite(x, y) for x, y in zip(old[2], new[2])) \
+                return set_noreturn(("f", returned, proto[2], proto[3], None), noreturn)
+            params = tuple(self.composite(x, y, conditional) for x, y in zip(old[2], new[2])) \
                 if len(old[2]) == len(new[2]) else old[2]
-            return ("f", returned, params, old[3], None)
+            return set_noreturn(("f", returned, params, old[3], None), noreturn)
         return old
 
     # -- spelling (Clang's) ------------------------------------------------------------------------------------
@@ -564,6 +869,8 @@ class TypeChecks:
         else:
             items = [self.type_spelling(p) for p in params] + (["..."] if t[3] else [])
             text = "(" + (", ".join(items) if items else "void") + ")"
+        if fn_noreturn(t):
+            text += " __attribute__((noreturn))"       # (Clang's FunctionType printing)
         return self.type_spelling(t[1], inner + text if inner else text)
 
     def spell(self, t):
@@ -795,7 +1102,7 @@ class TypeChecks:
                 return ("p", with_quals(B("void"), quals_of(then[1]) | quals_of(other[1])), _NO_QUALS) \
                     if not (rest[1] is not None and rest[1][0] == "f") else None
             if self.compatible(then[1], other[1], quals=False):
-                return ("p", with_quals(self.composite(unqual(then[1]), unqual(other[1])),
+                return ("p", with_quals(self.composite(unqual(then[1]), unqual(other[1]), conditional=True),
                                         quals_of(then[1]) | quals_of(other[1])), _NO_QUALS)
             return ("p", B("void"), _NO_QUALS)
         if self.is_pointer(then) and self.is_integer(other):
@@ -1032,7 +1339,41 @@ class TypeChecks:
         if discards:
             self.type_reject(offset, f"{what} discards qualifiers", "ext")
             return True
+        if self.drops_noreturn(lp, rp):
+            # (Clang's checkPointerTypesForAssignment: Sema::IsFunctionConversion from the target's pointee to the
+            # value's — a noreturn function type wanted, an otherwise identical one given — is an
+            # IncompatibleFunctionPointer)
+            self.type_reject(offset, f"incompatible function pointer types {what}", "default")
+            return True
         return False
+
+    @staticmethod
+    def drops_noreturn(lp, rp):
+        """Clang's Sema::IsFunctionConversion(lp, rp) in C: ``lp`` and ``rp`` (or the pointees of both, one
+        pointer level) are function types of one class (both with or both without a prototype), ``lp`` noreturn
+        and ``rp`` not, and ``lp`` without noreturn is ``rp`` itself (canonical types; False when a part is not
+        known)."""
+        if lp is None or rp is None:
+            return False
+        if lp[0] == "p" and rp[0] == "p":
+            lp, rp = lp[1], rp[1]
+            if lp is None or rp is None:
+                return False
+        if lp[0] != "f" or rp[0] != "f" or not fn_noreturn(lp) or fn_noreturn(rp):
+            return False
+        if (lp[2] is None) != (rp[2] is None):
+            return False
+
+        def known(t):
+            if t is None:
+                return False
+            if t[0] in ("p", "a"):
+                return known(t[1])
+            if t[0] == "f":
+                return known(t[1]) and (t[2] is None or all(known(x) for x in t[2])) and \
+                    (t[4] is None or all(known(x) for x in t[4]))
+            return True
+        return known(lp) and known(rp) and set_noreturn(lp, False) == rp
 
     def sign_free(self, t):
         """The pointee type with the sign taken away when it is an integer type (Clang: plain char as unsigned

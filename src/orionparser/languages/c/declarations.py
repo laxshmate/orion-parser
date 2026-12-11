@@ -692,7 +692,8 @@ class DeclarationRules:
             self.check_function_parameters(p[3], p.lexpos(2), p.stack)
             self.prototype_openings[id(p[0])] = p.slice[2]
             if p.slice[3].type == "identifiers":
-                self.identifier_lists[id(p[0])] = p.lexpos(2)
+                # (Clang's err_ident_list_in_fn_declaration is at the first identifier)
+                self.identifier_lists[id(p[0])] = self.name_offsets.get(id(p[3][0]), p.lexpos(2)) if p[3]                     else p.lexpos(2)
 
     def p_abstract_declarator(self, p):
         """abstract_declarator : abstract_direct
