@@ -487,6 +487,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         loc = self.loc(node) or self.here
         raise ValueError(f"{loc[0]}:{loc[1]}:{loc[2]}: {message}")
 
+    def jump_fail(self, statement, message, definition):
+        """A jump into the scope of a variably modified declaration (Clang's JumpScopeChecker, when the function
+        body is complete): reported at once, or collected with the function definition as its construct when the
+        errors before a syntax error are looked for (source_map._semantic_error_before; audit8 R20)."""
+        if getattr(self.unit, "collected_semantic", None) is not None and self.start_of(statement) is not None:
+            self.about(definition)
+            self.reject(self.start_of(statement), message)
+            return
+        self.fail(statement, message)
+
     def num(self):
         return ("n",) + self.owner
 
@@ -2686,7 +2696,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         struct = self.struct_of(resolved)
         element = (resolved[0], resolved[1][1:]) if resolved is not None and resolved[1][:1] == (ARR,) else None
         fields = [f for f in self.fields.get(struct, ())] if struct is not None else []
-        self.check_init_list(src, elements, fields)
+        self.check_nonaggregate_designation(src, elements, ct, dims)
+        self.check_init_list(src, elements, fields, ct, dims)
         cursor = 0
         paths = []          # the subobject each item initializes (indices), None if not known
         top = 0             # next top-level position for an item without designator
@@ -2757,6 +2768,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 first = part
             previous = part
         value = self.initializer(item["value"], current, targets)
+        self.check_designation(item)        # (Clang's ActOnDesignatedInitializer, after the value: audit8 R18)
         self.designated_value[first] = value
         self.ast(previous, value, "value", 2)
         return first, cursor, path
@@ -2785,6 +2797,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 fields = self.fields.get(base, ())
                 return (category, [(self.ctype.get(var), self.var_dims.get(var, [])) for _, var in fields],
                         [name for name, _ in fields])
+        if isinstance(base, str) and base in self.vector_types:
+            # (a GNU vector: Clang's CheckVectorType in C — its elements like an array's, a vector expression
+            # initializes it whole; audit8 R11)
+            words, size = self.vector_types[base]
+            element = self.evaluator.scalar_layout(words)
+            if element is None or not element[0]:
+                return None
+            return ("vector", size // element[0], (words, ()), [])
         return ("scalar",)
 
     def is_char_array(self, shape, string=None):
@@ -2863,13 +2883,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
 
     def member(self, frame):
         shape, index = frame
-        if shape[0] == "array":
+        if shape[0] in ("array", "vector"):
             return self.shape(shape[2], shape[3])
         member_ct, member_dims = shape[1][index]
         return self.shape(member_ct, member_dims)
 
     @staticmethod
     def frame_length(shape):
+        if shape[0] == "vector":
+            return shape[1]
         if shape[0] == "array":
             if shape[1] == "?":
                 raise _UnknownShape()
@@ -2919,6 +2941,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                             "scalar" if shape[0] == "scalar" else "char array") + " initializer")
                     self.nodes[item]["excess"] = True
             return
+        if shape[0] == "vector" and elements and elements[0]["type"] not in ("InitializerList",
+                                                                              "DesignatedInitializer"):
+            whole = self.ctype.get(self.value_node(items[0])) if items else None
+            if whole is not None and self.same_aggregate(whole, shape):
+                # (CheckVectorType: a vector expression first initializes the whole vector; the rest is excess)
+                self.placements.append(("whole", base, items[0]))
+                for position, (element, item) in enumerate(zip(elements[1:], items[1:])):
+                    if position == 0:
+                        self.init_extension(element, "excess elements in vector initializer")
+                    self.nodes[item]["excess"] = True
+                return
         stack = [[shape, 0]]
         for element, item in zip(elements, items):
             if element["type"] == "DesignatedInitializer":
@@ -2982,6 +3015,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
 
     def same_aggregate(self, ct, target):
         resolved = self.resolve(ct)
+        if resolved is not None and not resolved[1] and target[0] == "vector":
+            return self.shape(resolved, []) == target     # (CheckVectorType: a vector expression, whole)
         if resolved is None or resolved[1] or target[0] not in _STRUCTS:
             return False
         return self.shape(resolved, []) == target
@@ -3474,18 +3509,19 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         for statement, key, context, message in fn.jumps:
             target = fn.label_context.get(key)
             if target is not None and context[:len(target)] != target:
-                self.fail(statement, message)
+                self.jump_fail(statement, message, definition)
         # (Clang's JumpScopeChecker::VerifyIndirectJumps, after the direct jumps: an indirect goto may reach every
         # label whose address is taken; one in a scope it cannot enter is an error at the goto)
         taken = [key for _, key in fn.label_refs]
         if fn.indirect and not taken:
-            self.fail(fn.indirect[0][0], "indirect goto in function with no address-of-label expressions")
+            self.jump_fail(fn.indirect[0][0], "indirect goto in function with no address-of-label expressions",
+                           definition)
         for statement, context in fn.indirect:
             for key in taken:
                 target = fn.label_context.get(key)
                 if target is not None and context[:len(target)] != target:
-                    self.fail(statement, "cannot jump from this indirect goto statement to one of its possible "
-                                         "targets")
+                    self.jump_fail(statement, "cannot jump from this indirect goto statement to one of its possible "
+                                              "targets", definition)
         self.check_sve_function(node, [self.ctype.get(v) for v in fn.params], self.name_offset(definition["declarator"]),
                                 definition)
         for use, label in fn.label_refs:

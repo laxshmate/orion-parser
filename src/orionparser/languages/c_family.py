@@ -30,6 +30,7 @@ class CParseError(ValueError):
     def __init__(self, source, offset, message):
         self.message = message
         self.offset = offset
+        self.source_text = source
         self.line = 1 + sum(1 for _ in _NEWLINE.finditer(source, 0, offset))
         self.column = offset - max(source.rfind(c, 0, offset) for c in "\r\n")
         super().__init__(f"line {self.line}, column {self.column}: {message}")

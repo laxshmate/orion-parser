@@ -522,6 +522,10 @@ class Evaluator:
                     if resolved is not None and resolved[0][1][:1] in ((PTR,), (ARR,)):
                         ct, dims = resolved
                         return (ct[0], ct[1][1:]), (dims[1:] if ct[1][:1] == (ARR,) else dims)
+                    vector = getattr(self.b, "vector_types", {}).get(resolved[0][0]) \
+                        if resolved is not None and not resolved[0][1] and part is e["base"] else None
+                    if vector is not None:
+                        return (vector[0], ()), []      # (an element of a GNU vector: audit8 R11)
             return None
         if kind == "UnaryExpression":
             op = e["operator"]

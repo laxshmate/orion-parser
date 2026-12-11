@@ -2228,7 +2228,7 @@ class TypeChecks:
         self.type_reject(offset, "array initializer must be an initializer list" + (
             " or string literal" if is_char else " or wide string literal" if wide_compatible else ""))
 
-    def check_init_list(self, src, elements, fields):
+    def check_init_list(self, src, elements, fields, ct=None, dims=None):
         if not self.check_on:
             return
         t = self.init_ft.get(id(src))
@@ -2252,6 +2252,18 @@ class TypeChecks:
                     self.pending_init.append((value, target))
         for item, target in self.init_list_targets(src, elements, fields):
             self.pending_init.append((item, target))
+        if t is None and ct is not None and elements:
+            shape = self.shape(ct, list(dims or []))
+            if shape is not None and shape[0] == "vector":
+                # (a vector's elements, converted to its element type — the full type of a vector is not modelled;
+                # a vector expression first initializes it whole: CheckVectorType, audit8 R11)
+                element = self.builtin_ft(shape[2][0], ())
+                for index, item in enumerate(elements[:shape[1]]):
+                    if item.get("type") in ("DesignatedInitializer", "InitializerList"):
+                        break
+                    if index == 0 and self.vector_valued(item):
+                        break
+                    self.pending_init.append((item, element))
 
     def flush_init_checks(self):
         pending, self.pending_init = self.pending_init, []
@@ -2260,6 +2272,11 @@ class TypeChecks:
                 self.about(entry[1])
                 self.check_designators(entry[1], entry[2])
                 continue
+            if entry[0] == "nonaggregate":
+                self.about(entry[1])
+                self.type_reject(entry[2], f"initialization of non-aggregate type {entry[3]} with a designated "
+                                           f"initializer list")
+                continue
             if entry[0] == "illegal":
                 self.about(entry[1])
                 self.type_reject(self.init_list_start(entry[1]), f"illegal initializer type {self.show(entry[2])}")
@@ -2267,6 +2284,46 @@ class TypeChecks:
             item, target = entry
             self.about(item)
             self.check_conversion(target, item, self.written_start(item), "init")
+
+    def check_nonaggregate_designation(self, src, elements, ct, dims):
+        """A brace-enclosed list with a designator that initializes a scalar, a vector or an _Atomic object
+        (Clang's TryListInitialization / InitListChecker: FK_DesignatedInitForNonAggregate) — at the declared name
+        for a declaration's own list, at the `(` of a compound literal, else at the list's `{`; in the order of
+        the other initializer checks (audit8 R11)."""
+        if not self.check_on or not any(e.get("type") == "DesignatedInitializer" for e in elements):
+            return
+        shape = self.shape(ct, list(dims or []))
+        t = self.init_ft.get(id(src))
+        atomic = t is not None and t[0] not in ("a", "f") and "_Atomic" in t[2]
+        if not atomic and (shape is None or shape[0] not in ("scalar", "vector")):
+            return
+        if src.get("type") == "CompoundLiteral":
+            at = self.start_of(src)
+        elif self.init_depth == 1:
+            at = getattr(self, "declaring_offset", None)
+        else:
+            at = self.start_of(src)
+        spelled = self.show(t) if t is not None else f"'{self.render_ct(ct)}'"
+        self.pending_init.append(("nonaggregate", src, at, spelled))
+
+    def vector_valued(self, e):
+        """Expression ``e`` has a GNU vector type (its ctype), or its type is not known."""
+        try:
+            typed = self.evaluator.type_of(e)
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            return True
+        if typed is None:
+            return self.value_ft(e) is None
+        shape = self.shape(typed[0], list(typed[1]))
+        return shape is None or shape[0] == "vector"
+
+    def render_ct(self, ct):
+        """A ctype spelled for a message (the typedef's name, else its words)."""
+        if ct is None:
+            return "?"
+        base, derivs = ct
+        name = self.nodes[base].get("name") if isinstance(base, int) else base
+        return f"{name}{' *' * len(derivs)}" if name else "?"
 
     def init_list_start(self, src):
         """The `{` of a brace-enclosed list (a compound literal's is after its type name)."""

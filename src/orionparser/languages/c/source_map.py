@@ -449,6 +449,12 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         # extensions only collected, and a constraint error of a construct that ends before it comes first —
         # `enum { A = sizeof((char[]){ { "x" } }), B = sizeof((int[]){ }) };`: A's conversion error)
         passes.insert(0, dict(tolerant=False, _collect_pedantic=True))
+        # (a syntax error later in the file stops that analysis: again on the text up to the end of the declaration
+        # that holds the extension, the rest blank — audit8 R20)
+        def through_declaration(source, at=error.offset):
+            end = _declaration_end_after(source, at)
+            return source[:end] + "".join(c if c in "\r\n" else " " for c in source[end:])
+        passes.insert(1, dict(tolerant=False, _collect_pedantic=True, edit_preprocessed=through_declaration))
     if cut is not None and completed is not None:
         def edit(source, cut=cut, completed=completed):
             tail = " " + completed + " "
@@ -471,13 +477,85 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             continue
         finally:
             _ORDERING.active = False
-        # (an error Clang reports at the end of a declarator — implicit int — is processed there: ``process_at``)
+        # (an error Clang reports at the end of a declarator — implicit int — is processed there: ``process_at``;
+        # an undeclared identifier inside an expression is a delayed typo, reported when its full expression — an
+        # initializer's element — is complete: the Sema of the constructs that end before then comes first, such
+        # as a designated initializer's designators — audit8 R18)
         limit = max(error.offset, getattr(error, "process_at", error.offset))
-        found += [(at, message) for at, until, message in unit.collected_semantic
-                  if at is not None and at < limit and until is not None and until <= limit]
+        typo_limit = limit
+        if getattr(error, "pending_flush", False) and getattr(error, "source_text", None) is not None:
+            typo_limit = max(limit, _full_expression_end(error.source_text, error.offset))
+        for at, until, message, early, start in unit.collected_semantic:
+            # (a construct that holds the undeclared identifier is acted on after the typo is reported, unless
+            # Clang checks it first: ``early``)
+            holds = start is not None and until is not None and start <= error.offset < until
+            bound = typo_limit if early or not holds else limit
+            if at is not None and at < bound and until is not None and until <= bound:
+                found.append((at, message))
         if found:
             break
-    return min(found)[1] if found else None
+    # (the first one found: the builder checks in Clang's order — `int a[1][] = 0;` has the element type's error
+    # (GetTypeForDeclarator) before the initializer's, though the initializer's is at the name, earlier: audit8 R20)
+    return found[0][1] if found else None
+
+
+def _declaration_end_after(source, offset):
+    """The offset just after the top-level `;` or `}` that ends the declaration holding ``offset`` (strings,
+    character constants and line markers skipped), or the end of the text."""
+    depth, at, n = 0, 0, len(source)
+    body = False                # (the outermost `{` opens a function body: after a `)` or a K&R `;`)
+    last = ""                   # (the last significant character)
+    while at < n:
+        c = source[at]
+        if c == "#" and (at == 0 or source[at - 1] in "\r\n"):
+            newline = source.find("\n", at)
+            at = n if newline < 0 else newline + 1
+            continue
+        if c in "\"'":
+            close = at + 1
+            while close < n and source[close] != c and source[close] not in "\r\n":
+                close += 2 if source[close] == "\\" else 1
+            at = close + 1
+            last = c
+            continue
+        if c in "([{":
+            if c == "{" and depth == 0:
+                body = last in (")", ";")
+            depth += 1
+        elif c in ")]}":
+            depth = max(0, depth - 1)
+            if c == "}" and depth == 0 and body and at >= offset:
+                return at + 1
+        elif c == ";" and depth == 0 and at >= offset:
+            return at + 1
+        if not c.isspace():
+            last = c
+        at += 1
+    return n
+
+
+def _full_expression_end(source, offset):
+    """The offset where the expression holding the token at ``offset`` ends: the first `,` / `;` outside the
+    brackets opened after it, or a closing bracket opened before it."""
+    depth, at, n = 0, offset, len(source)
+    while at < n:
+        c = source[at]
+        if c in "\"'":
+            end = at + 1
+            while end < n and source[end] != c:
+                end += 2 if source[end] == "\\" else 1
+            at = end + 1
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                return at
+            depth -= 1
+        elif c in ",;" and depth == 0:
+            return at
+        at += 1
+    return n
 
 
 def _place_of(message):
@@ -706,7 +784,9 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
             failure.trigger_index = _trigger_index(result, error)
             failing = ("error",) if gnu_extensions else ("error", "pedwarn")
             first = next((d for d in result.diagnostics if d.severity in failing), None)
-            failure.pp_index = getattr(first, "out_index", None)
+            # (a lexical diagnostic of Clang's -pedantic-errors is flushed with the lines read, not at its token:
+            # its place is compared instead — audit8 R20)
+            failure.pp_index = None if getattr(first, "lexical", False) else getattr(first, "out_index", None)
         raise failure from error
 
     if not gnu_extensions and not tolerant and preprocessed:
@@ -821,7 +901,8 @@ def _recorded_error_message(result, error, message):
     if same and not token.expansion and ref is token.ref:
         line = old_line + (line - token.line)       # (the line as the markers give it: #line included)
     name = old_file if same else str(ref.presumed or ref.spelled or ref.path)
-    return f"{name}:{line}:{col}: {message[m.end():]}"
+    # (a presumed line is an unsigned 32-bit number in Clang: past `#line 4294967295` it wraps to 0 — audit8 R20)
+    return f"{name}:{line & 0xFFFFFFFF if isinstance(line, int) else line}:{col}: {message[m.end():]}"
 
 
 def _preprocess_errors(unit, result, base, tool=None, pedantic=True):

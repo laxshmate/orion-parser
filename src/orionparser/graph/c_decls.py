@@ -518,7 +518,10 @@ class DeclChecks:
                                      "initializer")
 
     def finish_checks(self):
-        """Clang's ActOnEndOfTranslationUnit: tentative definitions whose type was never completed."""
+        """Clang's ActOnEndOfTranslationUnit: tentative definitions whose type was never completed (after every
+        syntax error: none when the errors before one are looked for — audit8 R20)."""
+        if getattr(self.unit, "collected_semantic", None) is not None:
+            return
         for t, name, offset in self.tentative:
             if not self.nodes[t[1]].get("is_complete"):
                 self.about(None)
@@ -812,6 +815,38 @@ class DeclChecks:
                              f"association type")
 
     # -- designators -------------------------------------------------------------------------------------------
+    def check_designation(self, item):
+        """Clang's ActOnDesignatedInitializer, as each designated initializer is parsed (before the list is
+        checked): every array index (and both ends of a GNU range) an integer constant expression —
+        VerifyIntegerConstantExpression with GNU folding (a pedantic error then) — not negative (CheckArray-
+        DesignatorExpr, at the index), and a range not empty (at its `...`)."""
+        if not self.check_on:
+            return
+        self.before_typos = True
+        try:
+            self.designation_checks(item)
+        finally:
+            self.before_typos = False
+
+    def designation_checks(self, item):
+        for designator in item["designators"]:
+            if designator["type"] == "FieldDesignator":
+                continue
+            values = []
+            for bound in (designator["index"], designator.get("last")):
+                if bound is None:
+                    continue
+                self.check_ice(bound, "designator", about=item)
+                self.about(item)        # (the designated initializer is acted on as a whole, after its value)
+                value = self.constant(bound)
+                if isinstance(value, int) and value < 0:
+                    self.type_reject(self.written_start(bound), f"array designator value '{value}' is negative")
+                values.append(value)
+            if len(values) == 2 and all(isinstance(v, int) for v in values) and values[1] < values[0]:
+                self.about(item)
+                self.type_reject(self.next_op(self.end_of(designator["index"]), "..."),
+                                 f"array designator range [{values[0]}, {values[1]}] is empty")
+
     def check_designators(self, item, t, report=True):
         """A field designator that names no member; an array index outside the array (Clang's
         CheckDesignatedInitializer).  Returns the type the value initializes, or None."""
@@ -1000,6 +1035,11 @@ class DeclChecks:
             if isinstance(value, int) and e.get("consequent") is not None:
                 return self.constant_kind(e["consequent"] if value else e["alternate"], depth + 1)
             return None
+        if kind == "SubscriptExpression":
+            typed = self.evaluator.type_of(e["base"])
+            shape = self.shape(typed[0], list(typed[1])) if typed is not None and typed[0] is not None else None
+            if shape is not None and shape[0] == "vector":
+                return False        # (an element of a GNU vector: Clang 18's evaluator does not read it, R11)
         if kind == "CommaExpression":
             parts = [self.constant_kind(e["left"], depth + 1), self.constant_kind(e["right"], depth + 1)]
             return False if False in parts else parts[1] if parts[0] else None

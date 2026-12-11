@@ -1123,7 +1123,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         pending = getattr(self, "pending_undeclared", None)
         if pending is not None:
             self.pending_undeclared = None
-            raise CParseError(self.source, pending[0], pending[1])
+            error = CParseError(self.source, pending[0], pending[1])
+            error.pending_flush = True
+            raise error
 
     def after_previous_error(self, offset, message):
         """A syntax error Clang reports with ExpectAndConsume: at the end of the previous token (its
@@ -1730,6 +1732,33 @@ class CGrammar(DeclarationRules, LexicalRules):
             return after not in ("*", "NAME")
         return False
 
+    def declarations_end(self, limit):
+        """The offset just after the last top-level `;` or `}` before ``limit``: the declarations that end there
+        are complete (strings, character constants and line markers skipped)."""
+        source, depth, at, end = self.source, 0, 0, 0
+        while at < limit:
+            c = source[at]
+            if c == "#" and (at == 0 or source[at - 1] in "\r\n"):
+                newline = source.find("\n", at)
+                at = limit if newline < 0 else newline + 1
+                continue
+            if c in "\"'":
+                close = at + 1
+                while close < limit and source[close] != c and source[close] not in "\r\n":
+                    close += 2 if source[close] == "\\" else 1
+                at = close + 1
+                continue
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth = max(0, depth - 1)
+                if c == "}" and depth == 0:
+                    end = at + 1
+            elif c == ";" and depth == 0:
+                end = at + 1
+            at += 1
+        return end
+
     def p_error(self, token):
         try:
             self._p_error(token)
@@ -1742,6 +1771,17 @@ class CGrammar(DeclarationRules, LexicalRules):
             raise
 
     def _p_error(self, token):
+        if not self.tolerant and (self.identifier_lists or self.parameter_arrays):
+            # (an identifier list or an inner array's `static` / qualifiers in a declaration that ended before the
+            # syntax error: Clang acted on that declaration first — audit8 R20)
+            done = self.declarations_end(token.lexpos if token is not None else len(self.source))
+            pending = [(offset, IDENTIFIER_LIST_ERROR) for offset in self.identifier_lists.values()
+                       if offset < done] + \
+                [(offset, "array qualifiers and static require an outermost parameter array")
+                 for offset in self.parameter_arrays.values() if offset < done]
+            if pending:
+                offset, message = min(pending)
+                raise self.error(offset, message)
         top = self._parser.symstack[-1] if getattr(self, "_parser", None) is not None else None
         # (not a name of a local label list, an asm operand or an asm goto label: `asm_name`)
         if top is not None and top.type == "NAME" and not self.tolerant \

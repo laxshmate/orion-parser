@@ -96,7 +96,11 @@ class SemanticChecks:
             # construct it is about; only those that end before the syntax error count)
             node = self.check_node
             until = self.end_of(node) if isinstance(node, dict) and self.end_of(node) is not None else offset
-            collected.append((offset, until, self.unit.diagnostic(offset, message)))
+            # (``before_typos``: a check Clang makes before the typos of the enclosing expression are corrected —
+            # a designated initializer's designators: an undeclared identifier in its value comes after it)
+            start = self.start_of(node) if isinstance(node, dict) else None
+            collected.append((offset, until, self.unit.diagnostic(offset, message),
+                              bool(getattr(self, "before_typos", False)), start))
             return
         raise SemanticError(self.unit.diagnostic(offset, message), offset)
 
@@ -805,9 +809,10 @@ class SemanticChecks:
             low, high = (0, (1 << bits) - 1) if unsigned else (-(1 << (bits - 1)), (1 << (bits - 1)) - 1)
         return low <= int(value) <= high
 
-    def check_ice(self, e, what):
-        """``what``: "case", "enumerator", "bit-field", "static-assert"."""
-        self.about(e)
+    def check_ice(self, e, what, about=None):
+        """``what``: "case", "enumerator", "bit-field", "static-assert", "designator".  ``about``: the construct
+        the check belongs to (its end bounds where the error may be reported: c_checks.reject), else ``e``."""
+        self.about(e if about is None else about)
         if not self.check_on or e is None:
             return
         self.check_choose_conditions(e)
