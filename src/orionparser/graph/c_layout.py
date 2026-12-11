@@ -469,27 +469,6 @@ class LayoutAttributes:
         end = self.start_of(following) if following is not None else self.end_of(decl)
         return found + self.attributes_in(self.start_of(item), end)
 
-    def check_cleanup_attribute(self, item, following):
-        """``cleanup(f)``: ``f`` must name a function (Clang's handleCleanupAttr: "use of undeclared identifier",
-        "'cleanup' argument 'x' is not a function"), at the argument."""
-        if not self.check_on:
-            return
-        for offset, name, argument in self.declaration_attributes(item, following):
-            if name != "cleanup" or argument is None:
-                continue
-            word = argument.strip()
-            match = re.compile(r"\b(?:__)?cleanup(?:__)?\s*\(\s*").search(self.source, offset,
-                                                                         self.attribute_end(offset))
-            at = match.end() if match else offset
-            if not re.fullmatch(r"[A-Za-z_]\w*", word):
-                continue
-            target = self.lookup(word)
-            self.about(None)
-            if target is None:
-                self.reject(at, f"use of undeclared identifier '{word}'")
-            elif self.nodes[target].get("kind") != "Func":
-                self.reject(at, f"'cleanup' argument '{word}' is not a function")
-
     # -- #pragma pack ----------------------------------------------------------------------------------------
     def pragma_pack_states(self):
         """[(offset, maximum field alignment or 0)] after each `#pragma pack` of the source (Clang's

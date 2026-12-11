@@ -73,6 +73,9 @@ _STRING_ARGS = {"section": (0,), "alias": (0,), "ifunc": (0,), "tls_model": (0,)
                 "weakref": (0,), "target_clones": None, "no_sanitize": None, "enable_if": (1,)}
 # attributes whose first argument is an identifier when written as one (attributeHasIdentifierArg)
 _IDENTIFIER_FIRST = {"format", "mode", "visibility", "pcs", "zero_call_used_regs", "counted_by", "interrupt"}
+# attributes whose arguments Clang's parser reads its own way (ParseGNUAttributeArgs): not checked here
+_CUSTOM_PARSING = {"availability", "external_source_symbol", "objc_bridge_related", "swift_newtype",
+                   "type_tag_for_datatype", "argument_with_type_tag", "pointer_with_type_tag"}
 _FORMAT_KINDS = {"NSString", "CFString", "strftime", "scanf", "printf", "printf0", "strfmon", "cmn_err", "vcmn_err",
                  "zcmn_err", "kprintf", "freebsd_kprintf", "os_trace", "os_log"}
 _FORMAT_IGNORED = {"gcc_diag", "gcc_cdiag", "gcc_cxxdiag", "gcc_tdiag"}
@@ -341,6 +344,8 @@ class AttributeChecks:
             if not args:
                 continue
             name = item["name"]
+            if name in _CUSTOM_PARSING:
+                continue
             strings = _STRING_ARGS.get(name, ())
             for index, (start, end) in enumerate(args):
                 text = self.source[start:end].strip()
@@ -860,8 +865,9 @@ class AttributeChecks:
             self.type_reject(item["at"], "'regparm' parameter must be between 0 and 6 inclusive")
 
     def attribute_target_clones(self, item, *rest):
-        if self.builtin_target() != "x86":
-            return
+        target = self.builtin_target()
+        if target == "aarch64":
+            return                      # (AArch64 without the 'fmv' feature: ignored)
         values = []
         for start, end in item["args"] or ():
             text = self.source[start:end].strip()
@@ -869,6 +875,9 @@ class AttributeChecks:
                           part.split(","))
         if "default" not in values:
             self.type_reject(item["at"], "'target_clones' multiversioning requires a default target")
+        elif target == "arm":
+            self.type_reject(getattr(self, "attribute_decl_at", None) or item["at"],
+                             "function multiversioning is not supported on the current target")
 
     def attribute_no_sanitize(self, item, *rest):
         if not item["args"]:

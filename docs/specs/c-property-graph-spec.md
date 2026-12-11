@@ -2485,7 +2485,7 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
 
 ケース: `tests/conformance/c_pedantic/a8h_*.c`(380 本、両モード)、`tests/graph/test_c_audit8_h.py`。壊し方
 (`check_c_mutations.py`): `element-alignment-unchecked`、`unnamed-bitfields-ignored-on-arm`、`atomic-brace-list-legal`、
-`atomic-as-qualifier`、`atomic-builtins-unchecked`、`atomic-layout-plain`、`vector-lists-scalar`、`convertvector-unparsed`、
+`atomic-as-qualifier`、`atomic-builtins-unchecked`、`atomic-layout-plain`、`vector-lists-scalar`、`convertvector-unchecked`、
 `attribute-sema-off`、`attribute-parse-off`、`cleanup-any-parameter`、`designators-unchecked`、`jumps-not-collected`、
 `deferred-declarators-late`、`typeof-parameters-unbuilt`、`literal-error-uncompleted`、`first-error-by-place`、
 `lexical-pp-index`。

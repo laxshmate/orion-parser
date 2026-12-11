@@ -394,7 +394,7 @@ def original_place(on_text, on_file):
     if accepted or place is None:
         return "text", on_text
     ok, file_place, file_message = on_file
-    if not ok and file_place is not None and file_place[0] == place[0] and file_message == message:
+    if not ok and file_place is not None and file_place[0] == place[0] and             _without_paths(file_message) == _without_paths(message):
         return "original", (False, file_place, message)
     return "text", on_text
 
@@ -472,3 +472,8 @@ def text_is_gnu(text, path, include_dirs=(), options=(), args=()):
         return True, ""
     k = next((i for i, (a, b) in enumerate(zip(mine, theirs)) if a != b), min(len(mine), len(theirs)))
     return False, "token %d: %r / GNU cpp %r" % (k, mine[k:k + 3], theirs[k:k + 3])
+def _without_paths(message):
+    """A message without the directories of the files it names (`(unnamed struct at /usr/lib/gcc/…/stdatomic.h:218:17)`:
+    GCC's output names the header by GCC's path, clang on the file by the sysroot's — audit8)."""
+    import re
+    return re.sub(r"(?<= at )(?:[A-Za-z]:)?[^():]*[/\\]([^/\\():]+:\d+:\d+)", r"\1", message or "")

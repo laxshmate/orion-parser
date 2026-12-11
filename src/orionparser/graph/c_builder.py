@@ -1433,6 +1433,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                                  "function declaration cannot have variably modified type")
         if "_Thread_local" in info["storage"]:
             self.check_thread_local_function(decl, self.name_offset(outer.get("declarator")))
+        self.attribute_decl_at = self.name_offset(outer.get("declarator"))
         self.check_attribute_sema(groups, "function", self.declaration_ft(info, chain, definition=decl if item is None
                                                                          else None, marks=marks),
                                   name, info["storage"], definition=item is None, local=self.fn is not None,

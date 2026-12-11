@@ -232,7 +232,7 @@ MUTATIONS = {
     "atomic-builtins-unchecked": "the arguments of __atomic_* / __c11_atomic_* / __sync_* are not checked",
     "atomic-layout-plain": "an _Atomic type has the size and alignment of its value type",
     "vector-lists-scalar": "a brace-enclosed list of a GNU vector is checked as a scalar's",
-    "convertvector-unparsed": "__builtin_convertvector is an ordinary call (its type name is a syntax error)",
+    "convertvector-unchecked": "__builtin_convertvector's operand and type are not checked (SemaConvertVectorExpr)",
     "attribute-sema-off": "the GNU attributes' subjects, argument counts and handlers are not checked",
     "attribute-parse-off": "the GNU attributes' arguments are not checked when they are parsed",
     "cleanup-any-parameter": "a cleanup function's parameter type is not checked",
@@ -1358,9 +1358,9 @@ def apply(name):
             found = original(self, ct, dims, depth)
             return ("scalar",) if found is not None and found[0] == "vector" else found
         c_builder.CGraphBuilder.shape = shape
-    elif name == "convertvector-unparsed":
-        from orionparser.languages.c import pipeline
-        pipeline._BUILTINS.pop("__builtin_convertvector", None)
+    elif name == "convertvector-unchecked":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.check_convertvector = lambda self, e: None
     elif name == "attribute-sema-off":
         from orionparser.graph import c_attributes
         c_attributes.AttributeChecks.check_attribute_sema = lambda self, *args, **kwargs: None

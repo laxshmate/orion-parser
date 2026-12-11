@@ -292,6 +292,13 @@ def test_errors_before_a_later_syntax_error(tmp_path, text, error):
     assert found is not None and found.split(": ", 1)[0] == error.split(": ", 1)[0], found
 
 
+def test_lexical_pedantic_before_a_later_syntax_error(tmp_path):
+    # (Clang -pedantic-errors: "multi-line // comment" is reported where the comment is, before a later syntax error)
+    text = "int f(int a) { // comment \\\n continues here f(1);\n return a; }\nint zz = [;\n"
+    found = first_error(tmp_path, text, gnu=False)
+    assert found is not None and found.startswith("1:27: "), found
+
+
 @pytest.mark.parametrize("text, error", [
     ("enum { A = 4294967295u, B = 0x };\n", "1:8: ISO C restricts enumerator values to range of 'int'"),
     ("int g;\nenum { A = sizeof((char[]){ { \"x\" } }), B = 0b101 };\nint zz = [;\n", "2:31: incompatible pointer"),
