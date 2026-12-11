@@ -1,0 +1,319 @@
+"""Regressions for the seventh independent audit of the C analysis, constant evaluation (2026-12-11,
+docs/specs/c-property-graph-spec.md §12.15, §12.20): pointer differences and comparisons folded in integer constant
+expressions, the sizes of compound literals, the builtins Clang's evaluator computes, vector_size / mode types,
+tentative array definitions.  Values and places are clang 18.1.8's (`-std=c17 -fgnu-keywords` and
+`-std=c17 -pedantic-errors`, x86_64-linux-gnu), checked here by hand; tests/conformance/c_pedantic/a7_* and
+c_cases/a7_* compare the same files with clang mechanically."""
+import textwrap
+
+import pytest
+
+from orionparser.graph import model as M
+from orionparser.graph.c_builder import build_c_graph
+from orionparser.languages.c.source_map import analyze_c_unit
+
+from test_c_audit5 import calls_reached
+from test_c_builder import graph_of, var
+
+
+def values(g):
+    return {d["name"]: d.get("value") for _, d in g.nodes(data=True) if d.get("role") == "enumerator"}
+
+
+def first_error(tmp_path, text, gnu=True):
+    """Orion's first error as ``line:col: message`` (None if it accepts), in GNU or strict mode."""
+    path = tmp_path / ("g.c" if gnu else "s.c")
+    path.write_text(textwrap.dedent(text), encoding="utf-8", newline="\n")
+    try:
+        build_c_graph(analyze_c_unit(path, root=tmp_path, gnu_extensions=gnu), root=tmp_path)
+    except Exception as error:      # noqa: BLE001 - the message is checked
+        return str(error).splitlines()[0].split(".c:", 1)[-1]
+    return None
+
+
+# -- R1: addresses in integer constant expressions ----------------------------------------------------------------
+def test_pointer_difference_and_comparison_are_folded(tmp_path):
+    text = """\
+        int arr[10];
+        struct S { char c; int a[4]; } gs;
+        static const int m[2][3] = { { 1, 2, 3 }, { 4, 5, 6 } };
+        enum { D = &arr[5] - &arr[1], E1 = (char *)&gs.a[2] - (char *)&gs, E2 = &arr[3] > &arr[1],
+               E3 = &arr[0] == arr, E4 = &arr[10] - &arr[0], E5 = &m[1][2] - &m[0][0], E6 = m[1][2],
+               E7 = (char *)&arr[1] - (char *)&arr[0], E8 = !!&gs };
+        char b1[&arr[7] - &arr[2]];
+        """
+    g = graph_of(tmp_path, text)
+    assert values(g) == {"D": 4, "E1": 12, "E2": 1, "E3": 1, "E4": 10, "E5": 5, "E6": 6, "E7": 4, "E8": 1}
+    assert g.nodes[var(g, "b1")]["array_lengths"] == [5]
+    # strict: folding is an extension, reported at the start of the expression (clang: 4:12)
+    assert first_error(tmp_path, text, gnu=False) == \
+        "4:12: expression is not an integer constant expression; folding it to a constant is a GNU extension"
+
+
+@pytest.mark.parametrize("text, place", [
+    ("int a1[4], a2[4];\nenum { X = &a2[0] - &a1[0] };\n", "2:19"),        # two objects: at the operator
+    ("int a1[4], a2[4];\nenum { X = &a2[0] < &a1[0] };\n", "2:12"),        # unspecified: at the start
+    ("int g;\nenum { X = (long)&g };\n", "2:12"),                         # an address, not an integer
+    ("int arr[10];\nenum { X = (long)&arr[3] - (long)&arr[1] };\n", "2:12"),
+    ("int g;\nenum { X = 1 + ((long)&g == (long)&g) };\n", "2:26"),       # integers holding addresses: at `==`
+    ("int g;\nenum { X = !(int)&g };\n", "2:13"),                         # a narrowing cast of an address
+    ("enum { X = &\"abc\"[2] - &\"abc\"[0] };\n", "1:22"),               # two string literals
+    ("enum { X = *(unsigned char *)\"abc\" };\n", "1:12"),               # a read through another type
+    ("int g[4];\nenum { X = &g[1] + 5 > &g[0] };\n", "2:22"),             # past the object
+    ("int a1[4], a2[4];\nenum { X = &a1[4] == &a2[0] };\n", "2:12"),       # one past the end of another
+    ("int x;\nenum { H = __builtin_choose_expr(0, 5, x) };\n", "2:12"),   # the read is the ChooseExpr's
+    ("int x;\nenum { H = 1 + (x) };\n", "2:16"),                          # a parenthesized read: at its `(`
+])
+def test_not_folded_forms_are_reported_where_clang_reports(tmp_path, text, place):
+    for gnu in (True, False):
+        found = first_error(tmp_path, text, gnu)
+        assert found is not None and found.startswith(place + ": expression is not an integer constant"), found
+
+
+def test_folded_forms_without_ice(tmp_path):
+    text = """\
+        int g;
+        void fn(void);
+        const int k = 4;
+        enum { A = "abc"[1], B = *"abc", C = fn != 0, D = (int){ 3 } + 1, E = ((const int[]){ 3, 4 })[1],
+               F = 1 + k };
+        """
+    assert values(graph_of(tmp_path, text)) == {"A": 98, "B": 97, "C": 1, "D": 4, "E": 4, "F": 5}
+    assert first_error(tmp_path, text, gnu=False).startswith("4:12: expression is not an integer constant")
+
+
+# -- R2: compound literals -----------------------------------------------------------------------------------------
+def test_sizeof_compound_literal_of_unknown_length(tmp_path):
+    g = graph_of(tmp_path, """\
+        struct S { int a; double d; };
+        enum {
+          Z1 = sizeof (char[]){ "abc" }, Z4 = sizeof((int[]){ [9] = 1 }), Z6 = sizeof(__typeof__((int[]){ 1, 2 })),
+          Z7 = sizeof((char[][3]){ "ab", "cd" }), Z8 = sizeof((int[][2]){ 1, 2, 3 }),
+          Z9 = sizeof((int[][2]){ [1][1] = 5, 6 }), Z10 = sizeof((struct S[]){ 1, 2.0, 3 }),
+          Z12 = sizeof((int[]){ [2 ... 5] = 1 }), Z13 = sizeof((struct S[]){ { 1 }, [3] = { 2 } }),
+          W1 = sizeof((int[]){ L"ab" }), W2 = sizeof((unsigned short[]){ u"abc" }), W3 = sizeof((char[]){ u8"ab" })
+        };
+        __typeof__((int[]){ 3, 4, 5 }) gv;
+        int w[] = { L"ab" };
+        """)
+    assert values(g) == {"Z1": 4, "Z4": 40, "Z6": 8, "Z7": 6, "Z8": 16, "Z9": 24, "Z10": 32, "Z12": 24, "Z13": 64,
+                         "W1": 12, "W2": 8, "W3": 3}
+    assert g.nodes[var(g, "w")]["array_lengths"] == [3]
+
+
+def test_compound_literal_in_typeof_is_an_integer_constant(tmp_path):
+    for gnu in (True, False):
+        assert first_error(tmp_path, "_Static_assert(sizeof((int[]){1,2,3,4}) == 16, \"\");\n"
+                                     "enum { Z = sizeof(__typeof__((int[]){1,2})) };\n", gnu) is None
+
+
+# -- R3: builtins ------------------------------------------------------------------------------------------------
+def test_bit_builtins(tmp_path):
+    g = graph_of(tmp_path, """\
+        enum {
+          A1 = __builtin_popcount(0xff), A2 = __builtin_popcountl(-1L), A4 = __builtin_clz(1u), A6 = __builtin_clzll(3ull),
+          A7 = __builtin_clzs(1), A10 = __builtin_ctzll(1ull << 40), A12 = __builtin_ffs(0), A14 = __builtin_ffsl(1L << 33),
+          A16 = __builtin_parity(7), A19 = __builtin_clrsb(0), A21 = __builtin_clrsb(1), A23 = __builtin_clrsbll(-256LL),
+          A24 = __builtin_bswap16(0x1234), A26 = (int)(__builtin_bswap64(0x1122334455667788ULL) >> 32),
+          A27 = __builtin_bitreverse8(1), A31 = __builtin_rotateleft8(0x81, 1), A33 = (int)__builtin_rotateleft32(1, 33),
+          A35 = __builtin_rotateright8(1, 1), A40 = __builtin_clz(-1)
+        };
+        """)
+    assert values(g) == {"A1": 8, "A2": 64, "A4": 31, "A6": 62, "A7": 15, "A10": 40, "A12": 0, "A14": 34, "A16": 1,
+                         "A19": 31, "A21": 30, "A23": 55, "A24": 13330, "A26": -2005440939, "A27": 128, "A31": 3,
+                         "A33": 2, "A35": 128, "A40": 0}
+
+
+def test_classify_strings_constant_p_and_others(tmp_path):
+    g = graph_of(tmp_path, """\
+        struct S { int a; }; union U { int a; }; enum E { E0 };
+        void fn(void);
+        int arr[3], x;
+        const int k = 3;
+        static const char msg[] = "hello";
+        struct S gs; union U gu;
+        enum {
+          C1 = __builtin_classify_type(0), C2 = __builtin_classify_type((void *)0), C3 = __builtin_classify_type(1.0f),
+          C5 = __builtin_classify_type('a'), C7 = __builtin_classify_type((_Bool)1), C8 = __builtin_classify_type(E0),
+          C9 = __builtin_classify_type(arr), C10 = __builtin_classify_type(fn), C17 = __builtin_classify_type(gs),
+          C18 = __builtin_classify_type(gu), C19 = __builtin_classify_type((_Complex double)1),
+          S1 = __builtin_strlen("hello"), S2 = __builtin_strlen("ab\\0cd"), S4 = __builtin_strlen("hello" + 2),
+          S5 = __builtin_strcmp("abc", "abd"), S8 = __builtin_strncmp("abcx", "abcy", 3), S9 = __builtin_memcmp("ab", "ac", 2),
+          S11 = __builtin_wcslen(L"wide"), S15 = __builtin_strcmp("\\xff", "a"), T1 = __builtin_strlen(msg),
+          T2 = __builtin_strcmp(msg, "help"), T3 = __builtin_strchr(msg, 'l') - msg,
+          P1 = __builtin_constant_p(1), P2 = __builtin_constant_p(k), P3 = __builtin_constant_p(x),
+          P4 = __builtin_constant_p("abc"), P6 = __builtin_constant_p(&x), P8 = __builtin_constant_p(x++),
+          P10 = __builtin_constant_p("abc" + 1),
+          M1 = __builtin_eh_return_data_regno(1), M3 = __atomic_always_lock_free(4, 0), M4 = __atomic_always_lock_free(16, 0),
+          M8 = __builtin_is_aligned(16, 8), M9 = __builtin_align_up(13, 8), X1 = __builtin_expect(5, 1),
+          H1 = __builtin_choose_expr(1, 5, x), H2 = __builtin_choose_expr(0, 5, 6),
+          O1 = __builtin_object_size(arr, 0), O2 = __builtin_object_size(&arr[1], 1), O3 = __builtin_object_size(&gs, 3)
+        };
+        """)
+    assert values(g) == {"E0": 0, "C1": 1, "C2": 5, "C3": 8, "C5": 1, "C7": 4, "C8": 1, "C9": 5, "C10": 5, "C17": 12,
+                         "C18": 13, "C19": 9, "S1": 5, "S2": 2, "S4": 3, "S5": -1, "S8": 0, "S9": -1, "S11": 4,
+                         "S15": 1, "T1": 5, "T2": -1, "T3": 2, "P1": 1, "P2": 1, "P3": 0, "P4": 1, "P6": 0, "P8": 0,
+                         "P10": 0, "M1": 1, "M3": 1, "M4": 0, "M8": 1, "M9": 16, "X1": 5, "H1": 5, "H2": 6,
+                         "O1": 12, "O2": 8, "O3": 4}
+
+
+def test_floating_builtins(tmp_path):
+    g = graph_of(tmp_path, """\
+        enum {
+          F1 = __builtin_isinf(__builtin_inf()), F2 = __builtin_isnan(__builtin_nan("")), F5 = __builtin_isnormal(1e-310),
+          F6 = __builtin_issubnormal(1e-310), F7 = __builtin_iszero(-0.0), F8 = __builtin_isinf_sign(-__builtin_inf()),
+          F9 = __builtin_issignaling(__builtin_nans("")), F10 = __builtin_fpclassify(10, 11, 12, 13, 14, 0.0),
+          F12 = __builtin_isfpclass(1.0, 0x100), F14 = (int)__builtin_copysign(2.0, -1.0), F15 = (int)__builtin_fmax(1.0, 7.0),
+          F18 = __builtin_isnormal(1e-40f), F21 = (int)__builtin_fmax(__builtin_nan(""), 3.0), F23 = __builtin_isfpclass(-0.0, 0x20)
+        };
+        """)
+    assert values(g) == {"F1": 1, "F2": 1, "F5": 0, "F6": 1, "F7": 1, "F8": -1, "F9": 1, "F10": 14, "F12": 1,
+                         "F14": -2, "F15": 7, "F18": 0, "F21": 3, "F23": 1}
+
+
+@pytest.mark.parametrize("text, place", [
+    ("enum { B9 = __builtin_abs(-3) };\n", "1:13"),             # not constant-evaluated by Clang 18
+    ("enum { B9 = 1 + __builtin_labs(-3) };\n", "1:17"),
+    ("enum { Z = __builtin_clz(0) };\n", "1:12"),               # undefined for 0
+    ("enum { G1 = __builtin_isnan(__builtin_nan(\"abc\")) };\n", "1:29"),
+    ("enum { O8 = __builtin_object_size(\"abc\", 0) };\n", "1:13"),
+    ("char buf[4];\nenum { L1 = __builtin_strlen(buf) };\n", "2:30"),    # the read of the argument
+    ("int r;\nenum { V1 = __builtin_add_overflow(1, 2, &r) };\n", "2:13"),
+    ("static unsigned long strlen(const char *s) { return 0; }\nenum { L1 = strlen(\"abc\") };\n", "2:13"),
+])
+def test_builtins_that_are_not_constants(tmp_path, text, place):
+    for gnu in (True, False):
+        found = first_error(tmp_path, text, gnu)
+        assert found is not None and found.startswith(place + ": expression is not an integer constant"), found
+
+
+def test_builtins_in_constant_contexts(tmp_path):
+    text = """\
+        int a[__builtin_choose_expr(1, 3, 1)];
+        int b[__builtin_popcount(7)];
+        int c[__builtin_classify_type(1) + 1];
+        int d[sizeof(int) == 4 ? __builtin_strlen("abcd") : 1];
+        struct S { unsigned f : __builtin_choose_expr(1, 3, 40); };
+        _Static_assert(__builtin_popcount(3) == 2, "");
+        unsigned long strlen(const char *);
+        enum { L1 = strlen("abc") };
+        """
+    for gnu in (True, False):
+        assert first_error(tmp_path, text, gnu) is None          # integer constant expressions (CheckEvalInICE)
+    g = graph_of(tmp_path, text)
+    assert [g.nodes[var(g, n)]["array_lengths"] for n in "abcd"] == [[3], [3], [2], [4]]
+    assert first_error(tmp_path, "_Static_assert(__builtin_popcount(3) == 5, \"\");\n").startswith(
+        "1:16: static assertion failed")
+    assert first_error(tmp_path, "int a[__builtin_choose_expr(1, -1, 1)];\n").startswith(
+        "1:7: 'a' declared as an array with a negative size")
+    assert first_error(tmp_path, """\
+        int sw(int x) {
+          switch (x) {
+          case __builtin_choose_expr(0, 1, 2): return 1;
+          case __builtin_popcount(0xf): return 2;
+          case __builtin_choose_expr(1, 2, 9): return 3;
+          }
+          return 0;
+        }
+        """).startswith("5:8: duplicate case value '2'")
+
+
+def test_builtin_conditions_prune_the_cfg(tmp_path):
+    g = graph_of(tmp_path, """        int s1(void); int s2(void); int s3(void); int s4(void); int s5(void);
+        void t1(void) {
+          if (__builtin_choose_expr(1, 0, 1)) s1();
+          if (__builtin_popcount(0)) s2();
+          if (__builtin_strlen("")) s3();
+          if (__builtin_classify_type(1) == 1) s4(); else s5();
+        }
+        """)
+    reached = calls_reached(g)
+    assert "s4" in reached
+    for name in ("s1", "s2", "s3", "s5"):
+        assert name not in reached, name
+
+
+# -- R5: vector_size and mode ---------------------------------------------------------------------------------------
+def test_vector_and_mode_types_have_clang_sizes(tmp_path):
+    g = graph_of(tmp_path, """\
+        typedef int v4si __attribute__((vector_size(16)));
+        typedef float v8sf __attribute__((vector_size(32)));
+        typedef char v3c __attribute__((vector_size(3)));
+        typedef int v6i __attribute__((vector_size(24)));
+        typedef __attribute__((vector_size(8))) unsigned char v8uc;
+        typedef int di_int __attribute__((mode(DI)));
+        typedef unsigned qi_u __attribute__((mode(QI)));
+        typedef int ti_i __attribute__((mode(TI)));
+        typedef float xf_f __attribute__((mode(XF)));
+        typedef int word_i __attribute__((mode(word)));
+        typedef int v4 __attribute__((mode(V4SI)));
+        struct S { char c; v4si v; };
+        struct T { qi_u a; di_int b; qi_u c; };
+        int gv __attribute__((vector_size(16)));
+        v4si arr[3];
+        enum {
+          SV = sizeof(v4si), AV = _Alignof(v4si), S8 = sizeof(v8sf), A8 = _Alignof(v8sf), S3 = sizeof(v3c),
+          A3 = _Alignof(v3c), S6 = sizeof(v6i), A6 = _Alignof(v6i), SU = sizeof(v8uc), SDI = sizeof(di_int),
+          SQI = sizeof(qi_u), STI = sizeof(ti_i), SXF = sizeof(xf_f), SW = sizeof(word_i), SV4 = sizeof(v4),
+          SS = sizeof(struct S), OV = __builtin_offsetof(struct S, v), ST = sizeof(struct T),
+          OB = __builtin_offsetof(struct T, b), SG = sizeof gv, SA = sizeof arr, NEG = (di_int)-1 < 0,
+          BIG = (di_int)1 << 40 != 0
+        };
+        """)
+    assert values(g) == {"SV": 16, "AV": 16, "S8": 32, "A8": 32, "S3": 4, "A3": 4, "S6": 32, "A6": 32, "SU": 8,
+                         "SDI": 8, "SQI": 1, "STI": 16, "SXF": 16, "SW": 8, "SV4": 16, "SS": 32, "OV": 16, "ST": 24,
+                         "OB": 8, "SG": 16, "SA": 48, "NEG": 1, "BIG": 1}
+
+
+@pytest.mark.parametrize("text, error", [
+    ("typedef int q __attribute__((mode(ZZ)));\n", "1:30: unknown machine mode 'ZZ'"),
+    ("typedef float q __attribute__((mode(DI)));\n", "1:32: type of machine mode does not match type of base type"),
+    ("typedef int *q __attribute__((mode(DI)));\n",
+     "1:31: mode attribute only supported for integer and floating-point types"),
+    ("typedef int v __attribute__((vector_size(6)));\n",
+     "1:30: vector size not an integral multiple of component size"),
+    ("typedef int *pv __attribute__((vector_size(16)));\n", "1:32: invalid vector element type 'int *'"),
+    ("typedef _Bool vb __attribute__((vector_size(16)));\n", "1:33: invalid vector element type '_Bool'"),
+    ("typedef int vz __attribute__((vector_size(0)));\n", "1:31: zero vector size"),
+    ("int n;\ntypedef int vn __attribute__((vector_size(n)));\n",
+     "2:31: vector_size attribute requires an integer constant"),
+])
+def test_vector_and_mode_errors(tmp_path, text, error):
+    for gnu in (True, False):
+        found = first_error(tmp_path, text, gnu)
+        assert found is not None and found.startswith(error), found
+
+
+def test_vector_and_mode_on_arm(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORION_CLANG_TARGET", "arm")
+    monkeypatch.setenv("ORION_C_TARGET", "builtin:arm")
+    path = tmp_path / "arm.c"
+    path.write_text("typedef int v4si __attribute__((vector_size(16)));\n"
+                    "typedef int di_int __attribute__((mode(DI)));\n"
+                    "typedef int word_i __attribute__((mode(word)));\n"
+                    "enum { AV = _Alignof(v4si), SV = sizeof(v4si), SDI = sizeof(di_int), SW = sizeof(word_i) };\n",
+                    encoding="utf-8", newline="\n")
+    g = build_c_graph(analyze_c_unit(path, root=tmp_path), root=tmp_path)
+    assert values(g) == {"AV": 8, "SV": 16, "SDI": 8, "SW": 4}       # (ARM: vectors aligned to 8 at most)
+    assert first_error(tmp_path, "typedef float xf_f __attribute__((mode(XF)));\n").startswith(
+        "1:35: unsupported machine mode 'XF'")
+
+
+# -- R6: tentative definitions --------------------------------------------------------------------------------------
+def test_tentative_array_definitions_get_one_element(tmp_path):
+    g = graph_of(tmp_path, """\
+        int t[];
+        static int u[];
+        int later[];
+        int later[3];
+        int twice[];
+        int twice[];
+        extern int e[];
+        int get(void) { return t[0] + u[0] + e[0]; }
+        """)
+    assert g.nodes[var(g, "t")]["array_lengths"] == [1]
+    assert g.nodes[var(g, "u")]["array_lengths"] == [1]
+    assert g.nodes[var(g, "later")]["array_lengths"] == [3]
+    assert [r["array_lengths"] for r in g.nodes[var(g, "twice")]["decls"]] == [[None], [1]]   # the acting definition
+    assert g.nodes[var(g, "e")]["array_lengths"] == [None]                                  # extern: no definition
+    assert [r["type"] for r in g.nodes[var(g, "t")]["decls"]] == ["int [1]"]

@@ -113,6 +113,12 @@ def _libclang_dropped(ipath, flags, kept, lists, main):
             stack.extend(n.children)
         return found
 
+    # (the operand of `typeof(expr)`: clang's JSON writes the type, not the expression — its lists are in neither
+    # form and are left out, as _orion_dropped leaves out the lists under a "typeof" AST edge)
+    import re
+    raw = Path(ipath).read_bytes()
+    typeof_parens = {m.end() - 1 for m in re.finditer(rb"\b(?:__typeof__|__typeof|typeof)\s*\(", raw)}
+
     from c_clang_oracle import norm_path
     for cursor in tu.cursor.get_children():
         name, _, _ = lc.presumed(cursor.location)
@@ -122,6 +128,8 @@ def _libclang_dropped(ipath, flags, kept, lists, main):
         stack = [root]
         while stack:
             node = stack.pop()
+            if typeof_parens and tree._file_location(node.begin)[3] in typeof_parens:
+                continue
             if node.kind == "INIT_LIST_EXPR":
                 flags_ = []
                 for item in node.children:
@@ -136,13 +144,29 @@ def _libclang_dropped(ipath, flags, kept, lists, main):
     return out
 
 
+def _under_typeof(graph, node):
+    """``node`` is in the operand of a `typeof(expr)` (under an AST edge of role "typeof")."""
+    from orionparser.graph import model as M
+    seen = set()
+    while node not in seen:
+        seen.add(node)
+        parents = [(u, e) for u, _, e in graph.in_edges(node, data=True) if e.get("layer") == M.AST]
+        if not parents:
+            return False
+        if any(e.get("role") == "typeof" for _, e in parents):
+            return True
+        node = parents[0][0]
+    return False
+
+
 def _orion_dropped(graph, main):
     """Per Init(list) of the origin file in preorder (by position), the item flags excess / overridden."""
     import check_c_graph as check
     from orionparser.graph import model as M
     files = [d["file"] for _, d in graph.nodes(data=True) if d["kind"] == M.FILE and check._origin_matches(d, main)]
     lists = sorted((d["line"], d["col"], n) for n, d in graph.nodes(data=True)
-                   if d["kind"] == M.INIT and d.get("type") == "list" and files and d["file"] == files[0])
+                   if d["kind"] == M.INIT and d.get("type") == "list" and files and d["file"] == files[0]
+                   and not _under_typeof(graph, n))
     out = []
     for _, _, node in lists:
         items = sorted((e["index"], v) for _, v, e in graph.out_edges(node, data=True)
