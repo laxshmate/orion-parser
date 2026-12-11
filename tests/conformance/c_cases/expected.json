@@ -511,6 +511,14 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a8i_latin1.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 6,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "b01_block_exprstmt.c": {
   "tier": "strict",
   "functions": 2,

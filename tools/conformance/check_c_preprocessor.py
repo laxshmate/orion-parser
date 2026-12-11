@@ -527,7 +527,7 @@ def run_gnu(path, o, root):
         cmd += ["-include", _wsl(f)]
     g = subprocess.run(cmd + [_wsl(path)], capture_output=True)
     diags = []
-    for line in g.stderr.decode("utf-8", "replace").splitlines():
+    for line in g.stderr.decode("utf-8", "surrogateescape").splitlines():
         m = _GNU_LINE.match(line)
         n = _GNU_NOPOS.match(line)
         if n:
@@ -545,12 +545,20 @@ def run_gnu(path, o, root):
     return {"tokens": toks, "diagnostics": diags, "rc": g.returncode}
 
 
+def _bytes_shown(text):
+    if not isinstance(text, str) or not any("\udc80" <= c <= "\udcff" for c in text):
+        return text
+    return "".join("<0x%02X>" % (ord(c) - 0xDC00) if "\udc80" <= c <= "\udcff" else c for c in text)
+
+
 def summary(run, full=True):
     """What expected/ keeps of a run (the token list itself only with ``full`` and up to FULL_TOKENS)."""
     import hashlib
-    toks = run["tokens"]
+    # (a byte that is not UTF-8 - a Latin-1 file, audit8 R15 - is a surrogate escape in both sides' text: written
+    # <0xNN> so that the hash and expected.json take any bytes)
+    toks = [[_bytes_shown(t[0])] + list(t[1:]) for t in run["tokens"]]
     out = {"count": len(toks), "sha256": hashlib.sha256(json.dumps(toks, ensure_ascii=False).encode()).hexdigest(),
-           "diagnostics": sorted(run["diagnostics"], key=lambda d: json.dumps(d))}
+           "diagnostics": sorted(([_bytes_shown(x) for x in d] for d in run["diagnostics"]), key=lambda d: json.dumps(d))}
     if full and len(toks) <= FULL_TOKENS:
         out["tokens"] = toks
     if "rc" in run:
@@ -570,7 +578,7 @@ def compare(ref, ours):
         out.append("ours crashed: " + ours["error"])
     if mine["sha256"] != ref["sha256"]:
         if "tokens" in ref:
-            a, b = ref["tokens"], ours["tokens"]
+            a, b = ref["tokens"], mine.get("tokens") or summary(ours, True).get("tokens") or ours["tokens"]
             k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
             same_spelling = [t[0] for t in a] == [t[0] for t in b]
             what = "(file, line)" if same_spelling else "tokens"

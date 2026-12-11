@@ -1,0 +1,1 @@
+enum { L = sizeof("café") };

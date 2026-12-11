@@ -189,7 +189,7 @@ class LexedFile:
     written} of the identifiers whose ``text`` differs from it (UCNs, UTF-8).
     """
     __slots__ = ("text", "lines", "ends", "pends", "diags", "directives", "nphys", "guard", "line_diags",
-                 "cxx_comments", "spellings", "ecols", "c90_skip")
+                 "cxx_comments", "spellings", "ecols", "c90_skip", "fix")
 
     def __init__(self, text, lines, ends, pends, diags, directives, nphys):
         self.text = text
@@ -205,10 +205,23 @@ class LexedFile:
         self.cxx_comments = None
         self.spellings = None
         self.ecols = None     # physical column of the newline that ends each logical line (cpplib's EOF token)
+        self.fix = None       # where the logical text's characters are written, when splices / trigraphs move them
+
+    def place(self, offset):
+        """(physical line, column) of the character at ``offset`` of the logical text (after line splices and
+        trigraphs): a place inside a token that a splice or a trigraph moved (spec §12.21.3)."""
+        text = self.text
+        line = text.count("\n", 0, offset) + 1
+        col0 = offset - (text.rfind("\n", 0, offset) + 1)
+        if self.fix is None:
+            return line, col0 + 1
+        return _mapper(self.fix)(line, col0)
 
 
 def _clean(raw, trigraphs=True):
-    """Phases 1-2. Returns (logical text, line map or None, diagnostics, physical line count)."""
+    """Phases 1-2. Returns (logical text, line map or None, diagnostics, physical line count, spaces): ``spaces`` =
+    [(offset in the logical text, diagnostic)] of the "backslash and newline separated by space" warnings, which
+    cpplib gives only outside comments (_cpp_process_line_notes with in_comment: lex_text drops those in one)."""
     if raw.startswith("﻿"):
         raw = raw[1:]
     if "\r" in raw:
@@ -221,11 +234,13 @@ def _clean(raw, trigraphs=True):
     nphys = raw.count("\n")
     has_tri = trigraphs and "??" in raw and _TRIGRAPH.search(raw) is not None
     if not has_tri and ("\\" not in raw or _SPLICE.search(raw) is None):
-        return raw, None, diags, nphys
+        return raw, None, diags, nphys, ()
     phys = raw.split("\n")
     if phys and phys[-1] == "":
         phys.pop()
     out = []
+    olen = 0                  # length of the logical text so far
+    spaces = []
     first_phys = [0]          # logical line (1-based) -> physical line of its first character
     segs = {}                 # logical line -> [(logical col0, physical line, physical col0), ...]
     cur = []                  # segments of the logical line being built
@@ -262,8 +277,10 @@ def _clean(raw, trigraphs=True):
             # (a backslash that is the very last character of the file splices nothing: GCC keeps it)
             if len(stripped) != len(line):
                 diags.append((pline, len(stripped), "warning", "backslash and newline separated by space"))
+                spaces.append((olen + len(stripped) - 1, diags[-1]))
             removed = len(line) - len(stripped) + 1
             out.append(stripped[:-1])
+            olen += len(stripped) - 1
             lcol -= removed
             anomalous = line_anom = True
             while len(cur) > 1 and cur[-1][1] == pline and cur[-1][0] >= lcol:
@@ -274,6 +291,7 @@ def _clean(raw, trigraphs=True):
                 if not appended:
                     diags.append((pline, len(stripped), "pedwarn", "backslash-newline at end of file"))
                 out.append("\n")
+                olen += 1
                 segs[len(first_phys) - 1] = cur
                 cur = []
                 lcol = 0
@@ -281,14 +299,15 @@ def _clean(raw, trigraphs=True):
             continue
         out.append(line)
         out.append("\n")
+        olen += len(line) + 1
         if line_anom or len(cur) > 1:
             segs[len(first_phys) - 1] = cur
         cur = []
         lcol = 0
         open_line = line_anom = False
     if not anomalous:
-        return raw, None, diags, nphys
-    return "".join(out), (first_phys, segs), diags, nphys
+        return raw, None, diags, nphys, spaces
+    return "".join(out), (first_phys, segs), diags, nphys, spaces
 
 
 def _mapper(fix):
@@ -339,7 +358,7 @@ def _identifier(t, pos, diags, opts=None):
 
 def lex_text(raw, opts=DEFAULT):
     """Lex a whole file (``str``; undecodable bytes are expected as surrogate escapes)."""
-    text, fix, diags, nphys = _clean(raw, opts.trigraphs)
+    text, fix, diags, nphys, spaces = _clean(raw, opts.trigraphs)
     where = _mapper(fix) if fix is not None else None
     match = _regex(opts).match
     c90 = opts.c90_comments
@@ -439,6 +458,11 @@ def lex_text(raw, opts=DEFAULT):
                 diags.append((ln, col, "error", "unterminated comment"))
             if comments is not None:
                 comments.append((s, e))
+            if spaces:
+                # (cpplib: no "backslash and newline separated by space" for a splice inside a comment)
+                drop = [d for o, d in spaces if s < o <= e]
+                if drop:
+                    diags[:] = [d for d in diags if not any(d is x for x in drop)]
             n = text.count("\n", s, e)
             if n:
                 line += n
@@ -505,6 +529,7 @@ def lex_text(raw, opts=DEFAULT):
     diags.sort(key=lambda d: (d[0], d[1]))
     lx = LexedFile(text, lines, ends, pends, diags, directives, nphys)
     lx.ecols = ecols
+    lx.fix = fix
     lx.line_diags = line_diags
     lx.cxx_comments = cxx
     lx.spellings = spellings

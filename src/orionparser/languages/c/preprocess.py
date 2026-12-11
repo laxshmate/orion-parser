@@ -341,7 +341,7 @@ class OrionCpp:
                         forced_includes=forced_includes, system_dirs=system_include_dirs,
                         path_style="posix-mnt" if self.posix else "native", strict=not tolerant, std=standard,
                         pedantic=pedantic, quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros,
-                        tolerant=tolerant)
+                        tolerant=tolerant, invalid_utf8=True)
         # Without ``pedantic`` this is GNU cpp without -pedantic-errors (the GNU-mode analysis, spec §3): GCC's
         # pedwarns (`#ifdef A junk`, `#endif junk`, a macro redefined differently …) stay warnings; with it they
         # are errors (-pedantic-errors; the strict analysis passes pedantic="clang").

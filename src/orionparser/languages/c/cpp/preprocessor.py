@@ -166,6 +166,76 @@ class Result:
     # __has_include_next, -include): native path -> found.  A file appearing or disappearing at one of them may
     # change the output (the graph cache's dependencies, spec §12.10)
     probes: dict = field(default_factory=dict)
+    # the probes whose answer also needs the case of every name under the sysroot (Linux semantics): path -> sysroot
+    probe_roots: dict = field(default_factory=dict)
+    # files GNU cpp's #pragma once identity looked at (size and modification time in seconds; a file it then skipped
+    # is not read): path -> (seconds, size).  A touch changes what is skipped (spec §12.10)
+    stamps: dict = field(default_factory=dict)
+    # the clock the text depends on: "date" (__DATE__), "time" (__TIME__), "timestamps" {path: __TIMESTAMP__}
+    clock: dict = field(default_factory=dict)
+
+
+def file_found(host, sysroot=None):
+    """Whether the preprocessor finds ``host`` now (the graph cache re-asks a recorded probe, spec §12.10): a file,
+    every component spelled in its case under ``sysroot`` (Linux semantics), ``a/../b`` only through an existing
+    ``a``."""
+    if not os.path.isfile(host):
+        return False
+    if sysroot and not _exact_case_under(host, sysroot, {}):
+        return False
+    if ".." in host and not _dotdot_exists(host):
+        return False
+    return True
+
+
+def _dotdot_exists(host):
+    """POSIX resolves ``a/../b`` through ``a``, which must exist; Windows drops ``a/..`` lexically."""
+    parts = re.split(r"[\\/]", host)
+    for k, part in enumerate(parts):
+        if part == ".." and k > 0 and parts[k - 1] not in ("", ".", ".."):
+            if not os.path.isdir("/".join(parts[:k]) or "/"):
+                return False
+    return True
+
+
+def _exact_case_under(host, root, listings):
+    """Every component of ``host`` below ``root`` written in the case the folder lists (Linux semantics)."""
+    if not root or not os.path.normcase(host).startswith(os.path.normcase(os.path.abspath(root))):
+        return True
+    rel = host[len(root):].replace("\\", "/").strip("/")
+    cur = root
+    for part in rel.split("/"):
+        if part in ("", ".", ".."):
+            cur = os.path.join(cur, part)
+            continue
+        names = listings.get(cur)
+        if names is None:
+            try:
+                names = set(os.listdir(cur))
+            except OSError:
+                names = set()
+            listings[cur] = names
+        if part not in names:
+            return False
+        cur = os.path.join(cur, part)
+    return True
+
+
+def clock_texts(now=None):
+    """(__DATE__, __TIME__) as GNU cpp spells them at ``now`` (time.localtime())."""
+    now = now or time.localtime()
+    return '"%s %2d %d"' % (time.strftime("%b", now), now.tm_mday, now.tm_year), time.strftime('"%H:%M:%S"', now)
+
+
+def timestamp_text(host):
+    """__TIMESTAMP__ of a file: its modification time, local time, as GNU cpp spells it."""
+    try:
+        stamp = time.strftime("%a %b %d %H:%M:%S %Y", time.localtime(os.path.getmtime(host)))
+    except (OSError, TypeError):
+        return '"??? ??? ?? ??:??:?? ????"'
+    parts = stamp.split(" ")
+    parts[2] = "%2d" % int(parts[2])
+    return '"%s"' % " ".join(parts)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -228,6 +298,34 @@ def clear_cache():
     _CACHE.clear()
 
 
+def _raw_ends_with_newline(host):
+    """The file as written ends with a newline (the lexer appends one when it does not)."""
+    try:
+        with open(host, "rb") as stream:
+            stream.seek(0, 2)
+            if stream.tell() == 0:
+                return True
+            stream.seek(-1, 2)
+            return stream.read(1) in (b"\n", b"\r")
+    except (OSError, TypeError):
+        return True
+
+
+def token_char_place(token, inside):
+    """(line, column) where character ``inside`` of a lexer token is written in its file: past a line splice or a
+    trigraph inside the token it is not the token's column plus ``inside`` (spec §12.21.3); None if unknown."""
+    ref = token.ref
+    host = getattr(ref, "host", None) if ref is not None else None
+    if host is None or token.off < 0:
+        return None
+    key = os.path.normcase(host)
+    for (name, _opts), (_digest, lx) in _CACHE.items():
+        if name == key and lx.fix is not None and token.off + inside <= len(lx.text):
+            if lx.text.startswith(token.text[:1], token.off):
+                return lx.place(token.off + inside)
+    return None
+
+
 class _Stop(Exception):
     """A fatal error with strict=False: GNU cpp stops (``compilation terminated``) and prints what it has."""
 
@@ -280,9 +378,18 @@ class _If:
         self.col = 0              # column of the directive name (where Clang reports an unterminated one)
 
 
+class _Frame:
+    """A line map GNU cpp entered and can leave: a real #include (``child``: the included buffer) or a line marker
+    with flag 1; ``presumed`` / ``sysp`` / ``line`` are the place it was entered from (where a leave goes back)."""
+    __slots__ = ("kind", "owner", "presumed", "sysp", "line", "child")
+
+    def __init__(self, kind, owner, presumed, sysp, line, child):
+        self.kind, self.owner, self.presumed, self.sysp, self.line, self.child = kind, owner, presumed, sysp, line, child
+
+
 class _Buffer:
     __slots__ = ("ref", "lx", "li", "cur", "pos", "cur_index", "ifs", "key", "host", "dir", "is_include",
-                 "warned_cxx", "imacros", "di")
+                 "warned_cxx", "imacros", "di", "xs", "xi", "clang_marks", "marker_sysp")
 
     def __init__(self, ref, lx, key, host, dir_, is_include):
         self.ref = ref
@@ -299,6 +406,10 @@ class _Buffer:
         self.warned_cxx = False   # "C++ style comments are not allowed in ISO C90" given (once per file)
         self.imacros = False      # an -imacros file (and the files it includes): no output
         self.di = 0               # lexer diagnostics reported so far
+        self.xs = None            # the strict analysis: Clang's comment diagnostics of the file (clang_lex.py)
+        self.xi = 0               # how many of them are reported or dropped
+        self.clang_marks = []     # the strict analysis: Clang's `# N "file" 1` entries of this file (its line table)
+        self.marker_sysp = None   # GNU cpp's buffer->sysp when an ignored `# N "file" 2 3` set it apart from the map
 
 
 _EOF_ARG = Token("", EOF, None, 0, 0)
@@ -402,7 +513,8 @@ class Preprocessor:
 
     def __init__(self, profile=None, include_dirs=(), defines=(), undefines=(), forced_includes=(),
                  system_dirs=(), path_style="native", strict=True, line_markers=True, options=None,
-                 std=None, pedantic=False, quote_dirs=(), after_dirs=(), imacros=(), tolerant=False):
+                 std=None, pedantic=False, quote_dirs=(), after_dirs=(), imacros=(), tolerant=False,
+                 invalid_utf8=False):
         if path_style not in ("native", "posix-mnt"):
             raise ValueError("path_style must be 'native' or 'posix-mnt'")
         self.profile = profile if profile is not None else TargetProfile.minimal()
@@ -433,6 +545,10 @@ class Preprocessor:
         self.strict = strict
         # tolerant (needs strict=False): a missing header is recorded and skipped instead of stopping like GNU cpp
         self.tolerant = bool(tolerant)
+        # invalid_utf8 (the analysis, both modes; spec §12.21.3): a byte that is not UTF-8 outside a literal, a comment
+        # and a directive is an error where it is read, as in Clang ("source file is not valid UTF-8": the analysis is
+        # Clang on the file); GNU cpp passes it on
+        self.invalid_utf8 = bool(invalid_utf8)
         self.line_markers = line_markers
 
     def preprocess(self, path, force=None):
@@ -453,6 +569,7 @@ class _Run:
         self.lexopts = self.std.lexer(cfg.pedantic)
         self.pedantic = cfg.pedantic
         self.clang = getattr(cfg, "pedantic_clang", False)
+        self.invalid_utf8 = getattr(cfg, "invalid_utf8", False)
         self.clang_triple = clang_triple(self.profile) if self.clang else None
         if self.clang_triple is not None:
             from .clang_predefined import TABLES
@@ -468,6 +585,9 @@ class _Run:
         self.phys_lines = {}     # path -> physical lines (only for the display column of diagnostics)
         self.warn_dollars = self.pedantic and not self.std.c99
         self.force = {}
+        # GNU cpp's include stack of line maps (line markers with flags 1 / 2, spec §12.21.3): one frame per real
+        # #include and per `# N "file" 1`; a buffer that ends pops the top one, whatever it is
+        self.lm_frames = []
         for (f, line), k in force.items():
             self.force[(os.path.normcase(os.path.abspath(str(f))), int(line))] = k
         self.printer = Printer(cfg.line_markers)
@@ -500,9 +620,10 @@ class _Run:
         self.exists_cache = {}
         self.probes = {}         # native path -> os.path.isfile when it was looked at (Result.probes)
         self.list_cache = {}
-        now = time.localtime()
-        self.date = '"%s %2d %d"' % (time.strftime("%b", now), now.tm_mday, now.tm_year)
-        self.time = time.strftime('"%H:%M:%S"', now)
+        self.date, self.time = clock_texts()
+        self.probe_roots = {}    # probes answered with the sysroot's case (Result.probe_roots)
+        self.stamps = {}         # files the #pragma once identity looked at (Result.stamps)
+        self.clock = {}          # __DATE__ / __TIME__ / __TIMESTAMP__ used (Result.clock)
         sysroot = self.profile.sysroot
         self.case_map = getattr(self.profile, "case_map", None) or {}
         self.sysroot = os.path.normcase(os.path.abspath(sysroot)) if sysroot else None
@@ -582,11 +703,14 @@ class _Run:
         if hit is not None:
             return hit
         ok = os.path.isfile(host)
-        self.probes[host] = ok
         if ok and exact:
             ok = self._exact_case(host)
         if ok and ".." in host:
             ok = self._dotdot_ok(host)
+        # (the answer as it was given, case and `..` included: the graph cache asks file_found again)
+        self.probes[host] = ok
+        if exact and self.sysroot_raw and os.path.normcase(host).startswith(self.sysroot):
+            self.probe_roots[host] = self.sysroot_raw
         self.exists_cache[host] = ok
         return ok
 
@@ -769,6 +893,7 @@ class _Run:
     def error(self, at, message, fatal=False, clang_at=None):
         """``clang_at``: the place Clang reports this error (a Token: its ``SourceManager::getFileLoc``, see
         ``clang_place``), kept as ``clang_at`` = (file, line, col) beside GCC's place for the analysis's message."""
+        self._extras_before(at)
         d, _ = self._diag(at, "error", message, fatal)
         place = self.clang_place(clang_at) if clang_at is not None else None
         if self.strict:
@@ -812,6 +937,7 @@ class _Run:
         """A warning; ``pedantic=True``: only with -pedantic (CPP_PEDANTIC in cpplib)."""
         if pedantic and not self.pedantic:
             return
+        self._extras_before(at)
         d, sysp = self._diag(at, severity, message)
         if sysp > 0:
             return            # GCC does not report warnings in system headers
@@ -838,24 +964,63 @@ class _Run:
         key = os.path.normcase(os.path.normpath(native))
         b = _Buffer(ref, lx, key, host, dir_, is_include)
         b.imacros = self.discard > 0
+        if is_include and parent_ref is not None and not self.clang:
+            owner = self.buffers[-1] if self.buffers else None
+            self.lm_frames.append(_Frame("real", owner, parent_ref.presumed, parent_ref.sysp,
+                                         include_line + parent_ref.delta, b))
+        if self.clang and self.pedantic and sysp <= 0:
+            b.xs = _clang_lexical(host, self.lexopts.trigraphs, not is_include)
         self.buffers.append(b)
         self.buf = b
         self.mi_valid = True
         self.mi_cmacro = None
         return b
 
+    # -- Clang's comment diagnostics (the strict analysis; clang_lex.py, spec §12.21.3) ------------------------------
+    # Reported when Clang's lexer passes them: when a later token of a line is read (in a directive only while a
+    # macro's arguments are read: there a diagnostic's place orders them, _extras_before), when a diagnostic at a
+    # later place of the file is given, at the end of a directive line (after it is handled; for an #include before
+    # its file is looked for: Clang lexes the whole line first) and at the end of the file.  The ones of a skipped
+    # group are dropped (raw mode), except after the name of the directive that ends the skipping.
+    def extras_upto(self, b, line, col, drop=False):
+        """Report (or with ``drop`` forget) ``b``'s pending comment diagnostics before (line, col)."""
+        xs = b.xs
+        i = b.xi
+        n = len(xs)
+        while i < n:
+            x = xs[i]
+            if x[3] is None or (x[0], x[1]) >= (line, col):
+                break
+            i += 1
+            b.xi = i
+            if not drop:
+                d, sysp = self._diag((b.ref, x[0], x[1]), "pedwarn", x[2])
+                if sysp <= 0:
+                    self.diagnostics.append(d)
+
+    def extras_line(self, b, idx, drop=False):
+        """The pending comment diagnostics of ``b``'s logical line ``idx`` (and before it)."""
+        if b.xs is not None and b.xi < len(b.xs):
+            self.extras_upto(b, b.lx.pends[idx] + 1, 0, drop)
+
+    def _extras_before(self, at):
+        """A diagnostic at ``at``: the comment diagnostics of the current file before it come first."""
+        b = self.buf
+        if b is None or b.xs is None or b.xi >= len(b.xs):
+            return
+        if isinstance(at, Token):
+            ref, line, col = at.ref, at.line, at.col
+        elif isinstance(at, tuple) and len(at) >= 3:
+            ref, line, col = at[0], at[1], at[2]
+        else:
+            return
+        if ref is b.ref and line:
+            self.extras_upto(b, line, col)
+
     def lexer_diags(self, b, upto, skipped=False):
         """The lexer's diagnostics of ``b`` up to physical line ``upto`` (cpplib reports them when it reads the
         line, skipped groups included, with the file name and line in force then).  ``skipped``: the lines are in a
         skipped group — Clang lexes them raw, without its warnings (`'a` there is no -pedantic-errors error)."""
-        if self.clang and self.pedantic and b.ref.sysp <= 0:
-            cache = self.__dict__.setdefault("clang_diags", {})
-            extra = cache.get(id(b))
-            if extra is None:
-                extra = cache[id(b)] = _clang_lexical(b.lx, b.host, b is self.buffers[0])
-            while extra and extra[0][0] <= upto:
-                line, col, message = extra.pop(0)
-                self.warn((b.ref, line, col), message, "pedwarn")
         diags = b.lx.diags
         k = b.di
         n = len(diags)
@@ -900,6 +1065,8 @@ class _Run:
 
     def pop_buffer(self):
         b = self.buffers[-1]
+        if b.xs is not None:
+            self.extras_upto(b, 1 << 62, 0, drop=self.skipping)
         self.lexer_diags(b, 1 << 62)
         self.buffers.pop()
         self.buf = self.buffers[-1] if self.buffers else None
@@ -912,12 +1079,29 @@ class _Run:
                 error.clang_col = frame.col
                 raise
             self.diagnostics[-1].clang_col = frame.col
+        if b.xs is not None and b.xi < len(b.xs):
+            line, col, message = b.xs[-1][:3]          # ("no newline at end of file": after Clang's #if errors)
+            b.xi = len(b.xs)
+            self.warn((b.ref, line, col), message, "pedwarn")
         self.skipping = False
         if b.ref.spelled not in self.mi_state:
             self.mi_state[b.ref.spelled] = self.mi_cmacro if self.mi_valid else None
+        frame = self.lm_frames.pop() if self.lm_frames and not self.clang else None
         if b.is_include and self.buf is not None:
             parent = self.buf.ref
-            self.printer.leave(parent, b.ref.include_line + 1)
+            if frame is None and not self.clang:
+                # (a `# N "includer" 2` of this file left its include already: GNU cpp has no frame to pop, the
+                # includer goes on with this file's place - the line of its last line, not one more)
+                parent.presumed, parent.sysp = b.ref.presumed, b.ref.sysp
+                parent.delta = (b.lx.nphys + b.ref.delta) - (b.ref.include_line + 1)
+            elif frame is not None and frame.child is not b:
+                # (the top frame is not this file's #include: a `# N "file" 1` of it still open, or a frame under it
+                # that a `2` uncovered - GNU cpp leaves that one, and the includer goes on in its place)
+                parent.presumed, parent.sysp = frame.presumed, frame.sysp
+                parent.delta = (frame.line + 1) - (b.ref.include_line + 1)
+                self.printer.print_line(parent.presumed, frame.line + 1, " 2", max(parent.sysp, 0))
+            else:
+                self.printer.leave(parent, b.ref.include_line + 1)
             self.mi_valid = False
         return b
 
@@ -956,6 +1140,8 @@ class _Run:
             lx = b.lx
             lines = lx.lines
             if b.li >= len(lines):
+                if b.xs is not None and b.xi < len(b.xs) and not self.skipping:
+                    self.extras_upto(b, 1 << 62, 0)     # (Clang has read to the end of the file)
                 if self.parsing_args:
                     return None       # GCC: no argument collection across the end of a file
                 if b.is_include or len(self.buffers) > 1:
@@ -984,15 +1170,25 @@ class _Run:
                         continue
                 if k == len(d):
                     b.li = len(lines)
+                    if b.xs is not None:
+                        self.extras_upto(b, 1 << 62, 0, drop=True)
                     continue
                 idx = d[k]
                 b.li = idx + 1
+                if b.xs is not None and b.xi < len(b.xs):
+                    # (Clang lexes a skipped group in raw mode: only the rest of the directive that ends the skipping
+                    # is lexed in normal mode - kept until skipped_directive knows)
+                    raw = lines[idx]
+                    at = raw[1] if len(raw) > 1 else raw[0]
+                    self.extras_upto(b, at[2], at[3], drop=True)
                 if b.di < len(lx.diags):
                     self.lexer_diags(b, lx.pends[idx], skipped=True)
                 self.skipped_directive(b, idx)
                 continue
             idx = b.li
             b.li = idx + 1
+            if b.xs is not None and b.xi < len(b.xs) and idx:
+                self.extras_line(b, idx - 1)
             if b.di < len(lx.diags):
                 self.lexer_diags(b, lx.pends[idx])
             if lx.line_diags is not None or lx.cxx_comments is not None:
@@ -1035,11 +1231,19 @@ class _Run:
             if self.dpos < len(self.dtoks):
                 t = self.dtoks[self.dpos]
                 self.dpos += 1
+                b = self.buf
+                if self.parsing_args and b is not None and b.xs is not None and b.xi < len(b.xs) and t.ref is b.ref:
+                    # (in a directive Clang's errors come where it reads: a macro's arguments are read to their end
+                    # before the invocation's errors; otherwise a diagnostic's place orders them: _extras_before)
+                    self.extras_upto(b, t.line, t.col)
                 self.cur = t
                 self.cur_synth = False
                 return t
             if self.dpos == len(self.dtoks):
                 self.dpos += 1           # the end of the directive counts as one token (for backup)
+                b = self.buf
+                if self.parsing_args and b is not None and b.xs is not None and self.dir_eol.ref is b.ref:
+                    self.extras_line(b, b.cur_index)
                 self.cur = self.dir_eol
                 self.cur_synth = False
             return _EOF_DIR
@@ -1051,11 +1255,36 @@ class _Run:
                 if b is not None and b.pos < len(b.cur):
                     t = b.cur[b.pos]
                     b.pos += 1
+                    if b.xs is not None and b.xi < len(b.xs):
+                        self.extras_upto(b, t.line, t.col)
+                    if self.invalid_utf8 and t.kind == OTHER and "\udc80" <= t.text <= "\udcff":
+                        self.error(t, "source file is not valid UTF-8")
+                        continue          # (Clang drops the byte)
                 else:
                     more = self.next_line()
                     if more:
                         continue
-                    if self.cur is not None and self.cur.kind != EOF:
+                    end = self.buf
+                    if more is None and end is not None and self.clang and self.pedantic and end.ref.sysp <= 0:
+                        # (Clang reaches the end of the file reading a macro's arguments: LexEndOfFile reports a
+                        # missing newline before the invocation's error)
+                        if end.xs is not None and end.xi < len(end.xs):
+                            line, col, message = end.xs[-1][:3]
+                            if end.xs[-1][3] is None:
+                                end.xi = len(end.xs)
+                                self.warn((end.ref, line, col), message, "pedwarn")
+                        elif not end.is_include and end.lx.text and not _raw_ends_with_newline(end.host):
+                            self.warn((end.ref, end.lx.pends[-1], end.lx.ecols[-1]), "no newline at end of file",
+                                      "pedwarn")
+                    if more is None and end is not None and end.lx.pends:
+                        # (cpplib's EOF token of the file: the newline that ends its last line - after a comment or
+                        # blank lines that follow the last token, audit8 R13)
+                        if any(d[3] == "backslash-newline at end of file" for d in end.lx.diags):
+                            self.cur = Token("", EOF, end.ref, end.lx.pends[-1] + 1, 1)    # (the line it splices)
+                        else:
+                            self.cur = Token("", EOF, end.ref, end.lx.pends[-1], end.lx.ecols[-1])
+                        self.cur_synth = False
+                    elif self.cur is not None and self.cur.kind != EOF:
                         self.cur = self._after(self.cur)
                         self.cur_synth = False
                     return _EOF_BUF if more is None else _EOF_FILE
@@ -1580,18 +1809,16 @@ class _Run:
             self.counter += 1
         elif kind == "__DATE__":
             text, tk = self.date, STRING
+            self.clock["date"] = text
         elif kind == "__TIME__":
             text, tk = self.time, STRING
+            self.clock["time"] = text
         elif kind == "__TIMESTAMP__":
             b = self.buf
-            try:
-                stamp = time.strftime("%a %b %d %H:%M:%S %Y", time.localtime(os.path.getmtime(b.host)))
-                parts = stamp.split(" ")
-                parts[2] = "%2d" % int(parts[2])
-                text = '"%s"' % " ".join(parts)
-            except (OSError, AttributeError):
-                text = '"??? ??? ?? ??:??:?? ????"'
-            tk = STRING
+            host = getattr(b, "host", None)
+            text, tk = timestamp_text(host), STRING
+            if host is not None:
+                self.clock.setdefault("timestamps", {})[host] = text
         else:
             return 0
         new = Token(text, tk, t.ref, t.line, t.col, SYNTH,
@@ -1809,6 +2036,8 @@ class _Run:
             self.in_directive = False
             self.ctx = saved_ctx
             self.parsing_args, self.prevent_expansion = saved_args, saved_prevent
+            if b.xs is not None:
+                self.extras_line(b, b.cur_index)
 
     def start_directive(self, toks):
         self.in_directive = True
@@ -2145,6 +2374,23 @@ class _Run:
     def skipped_directive(self, b, idx):
         """A directive line inside a skipped group: only conditionals matter."""
         raw = b.lx.lines[idx]
+        if b.xs is not None and b.xi < len(b.xs):
+            # Clang's comment diagnostics after the name of the directive that ends the skipping (#elif / #else /
+            # #endif of the outermost skipped conditional) are given, the others dropped
+            ends = len(raw) >= 2 and raw[1][0] == IDENT and raw[1][1] in ("elif", "else", "endif", "elifdef",
+                                                                          "elifndef") \
+                and b.ifs and not b.ifs[-1].was_skipping
+            if not ends:
+                self.extras_line(b, idx, drop=True)
+            else:
+                try:
+                    self._skipped_directive(b, idx, raw)
+                finally:
+                    self.extras_line(b, idx)
+                return
+        self._skipped_directive(b, idx, raw)
+
+    def _skipped_directive(self, b, idx, raw):
         if len(raw) >= 2 and raw[1][0] == IDENT and raw[1][1] in ("elifdef", "elifndef"):
             self._c23_conditional(b, Token(raw[1][1], raw[1][0], b.ref, raw[1][2], raw[1][3], raw[1][4]))
         if len(raw) < 2 or raw[1][0] != IDENT or raw[1][1] not in _COND_DIRECTIVES:
@@ -2492,6 +2738,8 @@ class _Run:
             self.error(self._eol(), "#include nested depth %d exceeds maximum of %d (use -fmax-include-depth=DEPTH "
                                     "to increase the maximum)" % (len(self.buffers), MAX_INCLUDE_DEPTH))
             return
+        if b.xs is not None:
+            self.extras_line(b, b.cur_index)       # (Clang lexes the whole line before it looks for the file)
         found = self.find_header(fname, angled, kind, b)
         line = toks[0].line
         if found is None:
@@ -2503,6 +2751,8 @@ class _Run:
         native = os.path.abspath(host)
         key = os.path.normcase(os.path.normpath(native))
         sysp = d.sysp if d is not None else b.ref.sysp
+        if b.marker_sysp is not None:
+            sysp = max(sysp, b.marker_sysp) if d is not None else b.marker_sysp
         st = self.file_state.get(key)
         if kind == "import":
             # GCC marks the file once-only: a later #include of it is skipped too
@@ -2573,6 +2823,8 @@ class _Run:
             if s.kind != STRING or not s.text.startswith('"'):
                 self.error(s, 'invalid filename "%s"' % s.text)
                 return
+            if self.clang and not self._clang_literal(s):
+                return
             presumed = self._interpret(s)
             if len(exp) > 2:
                 self.warn(exp[2], "extra tokens at end of #line directive", "pedwarn")
@@ -2583,36 +2835,202 @@ class _Run:
         self.printer.rename(ref, end + 1)
 
     def do_linemarker(self, b, toks):
+        """`# N "file" flags` (spec §12.21.3): as GNU cpp 11 (do_linemarker / read_flag) in GNU mode, as Clang 18
+        (HandleDigitDirective / ReadLineMarkerFlags) in the strict analysis."""
+        if self.clang:
+            return self._linemarker_clang(b, toks)
         exp = toks[1:]
         if self.pedantic and b.ref.sysp <= 0 and not getattr(self, "preprocessed_input", False):
-            # `# 33 "file"` in a source file (GCC and Clang -pedantic; Clang points at the file name)
-            at = exp[1] if self.clang and len(exp) > 1 else exp[0]
-            self.warn(at, "style of line directive is a GNU extension", "pedwarn")
+            self.warn(exp[0], "style of line directive is a GNU extension", "pedwarn")
         if not exp[0].text.isdigit():
-            self.error(exp[0], '"%s" after # is not a positive integer' % exp[0].text)
+            # (Clang rejects it too, at the first character that is no digit: its place is the analysis's, spec §3)
+            bad = next((i for i, c in enumerate(exp[0].text) if c != "'" and not (c.isdigit() and c.isascii())), 0)
+            at = Token(exp[0].text[bad:], exp[0].kind, exp[0].ref, exp[0].line, exp[0].col + bad)
+            self.error(exp[0], '"%s" after # is not a positive integer' % exp[0].text, clang_at=at)
             return
-        n = int(exp[0].text)
+        n = int(exp[0].text) & 0xFFFFFFFF          # (strtolinenum wraps; do_linemarker does not warn)
         ref = b.ref
-        flags = []
-        if len(exp) > 1:
-            s = exp[1]
-            if s.kind != STRING:
-                self.error(s, 'invalid filename "%s"' % s.text)
-                return
-            ref.presumed = self._interpret(s)
-            for t in exp[2:]:
-                if t.kind == NUMBER and t.text in ("1", "2", "3", "4"):
-                    flags.append(int(t.text))
-                else:
-                    self.error(t, 'invalid flag "%s" in line directive' % t.text)
-                    return
-        if 3 in flags:
-            ref.sysp = 2 if 4 in flags else 1
-        elif len(exp) > 1:
-            ref.sysp = 0
+        # the file name: one macro-expanded token (cpp_get_token); the flags: the raw tokens after it (read_flag)
+        self.start_directive(toks[2:])
+        try:
+            s = self.get_nonpad()
+            raw = toks[2 + min(self.dpos, len(toks) - 2):] if s.kind != EOF else []
+        finally:
+            self.end_directive()
+        reason = None
+        new_file, new_sysp = ref.presumed, ref.sysp
+        if s.kind == STRING and s.text.startswith('"'):
+            new_file = self._interpret(s)
+            new_sysp = 0
+            flags = iter(raw)
+
+            def read_flag(last):
+                t = next(flags, None)
+                if t is None:
+                    return 0
+                if t.kind == NUMBER and len(t.text) == 1 and t.text.isdigit():
+                    f = int(t.text)
+                    if last < f <= 4 and (f != 4 or last == 3) and (f != 2 or last == 0):
+                        return f
+                self.error(t, 'invalid flag "%s" in line directive' % t.text)
+                return 0
+            flag = read_flag(0)
+            if flag == 1:
+                reason = "enter"
+                flag = read_flag(1)
+            elif flag == 2:
+                reason = "leave"
+                flag = read_flag(2)
+            if flag == 3:
+                new_sysp = 1
+                flag = read_flag(3)
+                if flag == 4:
+                    new_sysp = 2
+            rest = next(flags, None)
+            if rest is not None:
+                self.warn(rest, "extra tokens at end of ## directive", "pedwarn")
+        elif s.kind != EOF:
+            self.error(s, '"%s" is not a valid filename' % s.text)
+            return
         end = self._directive_end_line(b, toks)
+        if reason == "leave":
+            # GNU cpp leaves the line map the last `1` or #include entered, if the name is that of the map it was
+            # entered from ("" names it); otherwise the marker is ignored
+            top = self.lm_frames[-1] if self.lm_frames else None
+            if top is None or (new_file and new_file != top.presumed):
+                self.warn(self._eol(), 'file "%s" linemarker ignored due to incorrect nesting' % new_file)
+                # (do_linemarker set buffer->sysp before it looked: a later #include of this file takes it)
+                b.marker_sysp = new_sysp if new_sysp != ref.sysp else None
+                return
+            self.lm_frames.pop()
+            if not new_file:
+                new_file = top.presumed
+        elif reason == "enter":
+            self.lm_frames.append(_Frame("fake", b, ref.presumed, ref.sysp, end + ref.delta, None))
+        ref.presumed, ref.sysp = new_file, new_sysp
+        b.marker_sysp = None
         ref.delta = n - (end + 1)
-        self.printer.rename(ref, end + 1)
+        self.printer.print_line(ref.presumed, end + 1 + ref.delta, {"enter": " 1", "leave": " 2"}.get(reason, ""),
+                                max(ref.sysp, 0))
+
+    def _clang_line_value(self, t, message, gnu=False):
+        """Clang's GetLineValue: the value of a digit sequence, or None after its error."""
+        if t.kind != NUMBER:
+            self.error(t if t.kind != EOF else self._eol(), message)
+            return None
+        value = 0
+        for i, c in enumerate(t.text):
+            if c == "'":
+                continue
+            if not c.isdigit() or not c.isascii():
+                at = (t.ref, t.line, t.col + i) if not t.expansion else t
+                self.error(at, "%s directive requires a simple digit sequence" % ("GNU line marker" if gnu else
+                                                                                  "#line"))
+                return None
+            nxt = (value * 10 + int(c)) & 0xFFFFFFFF
+            if nxt < value:
+                self.error(t, message)
+                return None
+            value = nxt
+        return value
+
+    def _linemarker_clang(self, b, toks):
+        """Clang's HandleDigitDirective (the strict analysis): the line number and the file name, macro-expanded
+        flags 1 (enter: a frame of this file's line table), 2 (leave: only a frame this file entered — "cannot pop
+        empty include stack"), 3, 4 in that order, and the GNU-extension pedwarn last, once they are valid; a marker
+        with an error is not applied."""
+        ref = b.ref
+        n = self._clang_line_value(toks[1], "line marker directive requires a positive integer argument", True)
+        if n is None:
+            return
+        self.start_directive(toks[2:])
+        try:
+            s = self.get_nonpad()
+            entry = leave = False
+            new_file, new_sysp = None, ref.sysp
+            if s.kind == EOF:
+                pass
+            elif s.kind != STRING or not s.text.startswith('"'):
+                self.error(self._at_clang(s), "invalid filename for line marker directive")
+                return
+            else:
+                from ..lexer import literal_problems
+                for offset, message, pedantic in literal_problems(s.text):
+                    at = self._char_at(s, offset)
+                    if pedantic:
+                        self.warn(at, message, "pedwarn")
+                    else:
+                        self.error(at, message)
+                        return
+                new_file = self._interpret(s)
+                new_sysp = 0
+                t = self.get_nonpad()
+                if t.kind != EOF:
+                    value = self._clang_line_value(t, "invalid flag line marker directive")
+                    if value is None:
+                        return
+                    if value == 1:
+                        entry = True
+                        t = self.get_nonpad()
+                    elif value == 2:
+                        if not b.clang_marks:
+                            self.error(self._at_clang(t), "invalid line marker flag '2': cannot pop empty include stack")
+                            return
+                        leave = True
+                        t = self.get_nonpad()
+                    if t.kind != EOF:
+                        value = self._clang_line_value(t, "invalid flag line marker directive")
+                        if value is None:
+                            return
+                        if value != 3:
+                            self.error(self._at_clang(t), "invalid flag line marker directive")
+                            return
+                        new_sysp = 1
+                        t = self.get_nonpad()
+                        if t.kind != EOF:
+                            value = self._clang_line_value(t, "invalid flag line marker directive")
+                            if value is None:
+                                return
+                            if value != 4:
+                                self.error(self._at_clang(t), "invalid flag line marker directive")
+                                return
+                            new_sysp = 2
+                            t = self.get_nonpad()
+                            if t.kind != EOF:
+                                self.error(self._at_clang(t), "invalid flag line marker directive")
+                                return
+        finally:
+            self.end_directive()
+        if b.ref.sysp <= 0 and not getattr(self, "preprocessed_input", False):
+            self.warn(self._at_clang(s) if s.kind != EOF else self._eol(), "this style of line directive is a GNU extension",
+                      "pedwarn")
+        end = self._directive_end_line(b, toks)
+        if entry:
+            b.clang_marks.append(ref.presumed)
+        elif leave:
+            parent = b.clang_marks.pop()
+            if not new_file:
+                new_file = parent              # (exiting to "": the name of the file the entry was made in)
+        if new_file is not None:
+            ref.presumed = new_file
+        ref.sysp = new_sysp
+        ref.delta = n - (end + 1)
+        self.printer.print_line(ref.presumed, end + 1 + ref.delta, " 1" if entry else " 2" if leave else "",
+                                max(ref.sysp, 0))
+
+    def _at_clang(self, t):
+        """Where Clang reports a diagnostic at token ``t``: a token of a macro expansion at the invocation."""
+        return self._clang_ref(t) if t.expansion else t
+
+    def _char_at(self, t, offset):
+        """The place of character ``offset`` of token ``t`` as Clang reports it (a macro's token: the invocation)."""
+        if t.expansion:
+            return self._clang_ref(t)
+        if offset and t.off >= 0:
+            moved = token_char_place(t, offset)
+            if moved is not None:
+                return (t.ref, moved[0], moved[1])
+        return (t.ref, t.line, t.col + offset)
 
     _ESC = {"n": "\n", "t": "\t", "v": "\v", "b": "\b", "r": "\r", "f": "\f", "a": "\a", "\\": "\\", "?": "?",
             "'": "'", '"': '"', "e": "\x1b", "E": "\x1b"}
@@ -2778,8 +3196,51 @@ class _Run:
         line = toks[0].line
         self.run_pragma(rest, b.ref, line, b)
 
+    def _clang_literal(self, s, at=None):
+        """Clang's StringLiteralParser on a string the preprocessor reads (a #line file name, a pragma's string,
+        spec §12.21.3): its errors in both modes, its extensions (an escape it does not know, a byte that is not
+        UTF-8) in the strict analysis; ``at``: the place of every diagnostic (a _Pragma: the operator).  False after
+        an error (Clang drops the directive)."""
+        from ..lexer import literal_problems
+        for offset, message, pedantic in literal_problems(s.text):
+            place = at if at is not None else self._char_at(s, offset)
+            if pedantic:
+                if self.clang:
+                    self.warn(place, message, "pedwarn")
+            else:
+                self.error(place, message)
+                return False
+        return True
+
+    def _pragma_literals(self, rest, operator):
+        """The string literal Clang's pragma handlers read with FinishLexStringLiteral: `#pragma message`,
+        `#pragma GCC warning` / `error` (macro-expanded, after an optional `(`) and `#pragma GCC` / `clang
+        diagnostic <severity>` (not expanded).  GNU mode too: clang reads the pragma in GCC's output."""
+        name = rest[0].text if rest and rest[0].kind == IDENT else None
+        sub = rest[1].text if len(rest) > 1 and rest[1].kind == IDENT else None
+        if name == "message":
+            toks, expand = rest[1:], True
+        elif name == "GCC" and sub in ("warning", "error"):
+            toks, expand = rest[2:], True
+        elif name in ("GCC", "clang") and sub == "diagnostic" and len(rest) > 3 \
+                and rest[2].text in ("warning", "error", "ignored", "fatal"):
+            toks, expand = rest[3:], False
+        else:
+            return
+        if expand and toks and toks[0].kind == PUNCT and toks[0].canon == "(":
+            toks = toks[1:]
+        if expand and not operator and any(t.kind == IDENT for t in toks):
+            toks = self.expand_rest(toks)
+        at = self._clang_ref(self._pragma_operator) if operator and self._pragma_operator is not None else None
+        for t in toks:
+            if t.kind != STRING or not t.text.startswith('"'):
+                break
+            if not self._clang_literal(t, at):
+                return
+
     def run_pragma(self, rest, ref, line, b, operator=False):
         """Returns True when the pragma was handled internally (nothing printed)."""
+        self._pragma_literals(rest, operator)
         first = rest[0] if rest else None
         name = first.text if first is not None and first.kind == IDENT else None
         sub = rest[1].text if len(rest) > 1 and rest[1].kind == IDENT else None
@@ -2846,12 +3307,14 @@ class _Run:
             mine = os.stat(native)
         except OSError:
             return False
+        self.stamps[native] = (int(mine.st_mtime), mine.st_size)
         content = None
         for host in onces:
             try:
                 other = os.stat(host)
             except OSError:
                 continue
+            self.stamps[host] = (int(other.st_mtime), other.st_size)
             if other.st_size != mine.st_size or int(other.st_mtime) != int(mine.st_mtime):
                 continue
             try:
@@ -2923,6 +3386,7 @@ class _Run:
             self.warn(rest[1], "#pragma system_header ignored outside include file")
             return
         ref.sysp = 1
+        b.marker_sysp = None
         self.printer.rename(ref, line + 1)
 
     def pragma_gcc_dependency(self, rest, ref, line, b):
@@ -3073,7 +3537,8 @@ class _Run:
             text = "".join(p.chunks)         # what GNU cpp has printed when it stops (no final newline)
         files = list(self.files.values())
         return Result(p.tokens, text, p.offsets, self.history, self.conditionals, self.includes, self.diagnostics,
-                      files, main_host, self.had_error, self.std.name, dict(self.probes))
+                      files, main_host, self.had_error, self.std.name, dict(self.probes), dict(self.probe_roots),
+                      dict(self.stamps), dict(self.clock))
 
     def _cmdline_file(self, f):
         """-include / -imacros: the file as given (relative: from the current folder, printed "./name" like
@@ -3207,51 +3672,22 @@ def _comma_paste(m):
     return None
 
 
-def _clang_lexical(lx, host, main=False):
-    """Clang -pedantic-errors diagnostics of a file's text that GCC does not give: a `//` comment continued on the
-    next line by a backslash-newline (-Wcomment: "multi-line // comment", at the backslash).  [(line, col,
-    message)] in order; and an included file without a newline at its end (-Wnewline-eof; for the main file the
-    analysis checks it after the parse, where Clang reports it: spec §12.1)."""
+def _clang_lexical(host, trigraphs, main=False):
+    """Clang -pedantic-errors diagnostics of a file's text that GCC does not give (clang_lex.py): a `//` comment
+    continued on the next line by an escaped newline ("multi-line // comment") and invalid UTF-8 in a comment, in
+    the order of the text as [(line, col, message, comment line, comment col)]; and for an included file without a
+    newline at its end, (line, col, "no newline at end of file", None, None) last (-Wnewline-eof; for the main file
+    the analysis checks it after the parse, where Clang reports it: spec §12.1)."""
+    from .clang_lex import comment_diagnostics
     try:
         with open(host, "rb") as stream:
             raw = stream.read().decode("utf-8", "surrogateescape")
     except OSError:
         return []
-    out = []
-    i, n, line, start = 0, len(raw), 1, 0
-    while i < n:
-        c = raw[i]
-        if c == "\n":
-            line, start = line + 1, i + 1
-            i += 1
-        elif raw.startswith("/*", i):
-            end = raw.find("*/", i + 2)
-            end = n if end < 0 else end + 2
-            for k in range(i, end):
-                if raw[k] == "\n":
-                    line, start = line + 1, k + 1
-            i = end
-        elif raw.startswith("//", i):
-            warned = False
-            while i < n and raw[i] != "\n":
-                if raw[i] == "\\" and raw[i + 1:i + 2] == "\n" or raw[i:i + 3] == "\\\r\n":
-                    if not warned:
-                        out.append((line, i - start + 1, "multi-line // comment"))
-                        warned = True
-                    i += 2 if raw[i + 1] == "\n" else 3
-                    line, start = line + 1, i
-                    continue
-                i += 1
-        elif c in "\"'":
-            i += 1
-            while i < n and raw[i] != c and raw[i] != "\n":
-                if raw[i] == "\\" and raw[i + 1:i + 2] == "\n":
-                    line, start = line + 1, i + 2
-                i += 2 if raw[i] == "\\" else 1
-            i += 1
-        else:
-            i += 1
+    out = comment_diagnostics(raw, trigraphs)
     if not main and raw and not raw.endswith(("\n", "\r")):
-        last = raw.split("\n")
-        out.append((len(last), len(last[-1]) + 1, "no newline at end of file"))
+        last = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        if last[0].startswith("\ufeff"):
+            last[0] = last[0][1:]
+        out.append((len(last), len(last[-1]) + 1, "no newline at end of file", None, None))
     return out

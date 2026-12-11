@@ -179,7 +179,8 @@ def case_clang_flags(path):
     """The flags a case adds to Clang's on its first line, ``// CLANG-FLAGS: -fgnu-keywords`` (the oracle is
     -std=c17, where ``asm`` is an identifier; Orion's graph analysis reads it as GCC's keyword)."""
     import re
-    first = (Path(path).read_text(encoding="utf-8").splitlines() or [""])[0]
+    # (a case is any bytes: a Latin-1 file is read with its undecodable bytes as surrogate escapes, audit8 A7)
+    first = (Path(path).read_text(encoding="utf-8", errors="surrogateescape").splitlines() or [""])[0]
     m = re.match(r"// CLANG-FLAGS: (.*)", first)
     return m.group(1).split() if m else []
 
@@ -200,7 +201,7 @@ def run_case(path, work):
     except ValueError as error:
         return {"result": "preprocess-fails", "reason": str(error).splitlines()[0][:200]}
     ipath = Path(work) / (path.stem + ".i")
-    ipath.write_text(text, encoding="utf-8", newline="\n")
+    ipath.write_text(text, encoding="utf-8", errors="surrogateescape", newline="\n")
     extra = case_clang_flags(path)
     res = oracle.run_tiered(str(ipath), str(path), extra_flags=extra)
     if not res["accepted"]:

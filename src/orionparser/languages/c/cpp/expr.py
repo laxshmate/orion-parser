@@ -88,10 +88,26 @@ def _units(body, width, warn, start=0):
     i, n = 0, len(body)
     limit = (1 << width) - 1
     narrow = width == 8
+    copied = 0                  # (the end of a run of characters taken as bytes)
     while i < n:
         c = body[i]
         if c != "\\":
             cp = ord(c)
+            if i >= copied:
+                stop = body.find("\\", i)
+                stop = n if stop < 0 else stop
+                if any("\udc80" <= ch <= "\udcff" for ch in body[i:stop]):
+                    # bytes that are not UTF-8 (a Latin-1 file, spec §12.21.3).  A plain constant: GCC and Clang take
+                    # the run's bytes, Clang -pedantic-errors rejects it (ExtWarn); with a prefix both reject it
+                    if start != 1:
+                        raise ExprError("illegal character encoding in character literal" if getattr(warn, "clang", False) else
+                                        "converting to execution character set: Invalid argument")
+                    warn("illegal character encoding in character literal", "clang-pedantic")
+                    for ch in body[i:stop]:
+                        out.extend(bytes((ord(ch) - 0xDC00,)) if "\udc80" <= ch <= "\udcff" else ch.encode("utf-8"))
+                    i = copied = stop
+                    continue
+                copied = stop
             if 0xDC80 <= cp <= 0xDCFF:          # undecodable byte (surrogate escape)
                 out.append(cp - 0xDC00)
             elif narrow and cp > 0x7F:
@@ -453,6 +469,7 @@ class Evaluator:
         if k == NUMBER or k == CHAR:
             def warn(message, severity="pedwarn", at=None):
                 self.warn(message, tok, severity, at)
+            warn.clang = bool(self.types.get("clang"))
             try:
                 if k == NUMBER:
                     return parse_number(tok.text, warn, self.skip, self.types)

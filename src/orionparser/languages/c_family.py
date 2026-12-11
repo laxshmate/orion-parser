@@ -1,4 +1,5 @@
 """Preprocessing and positioned diagnostics shared by C-family file pipelines."""
+from pathlib import Path
 import re
 
 from orionparser.core.pipeline import BasePipeline, ParseResult
@@ -88,6 +89,11 @@ class CFamilyPipeline(BasePipeline):
     def preprocess_path(self, path, extra=()):
         """Return (preprocessed text, {"name", "version"} of the preprocessor used)."""
         if not self.preprocesses_path(path):
+            if getattr(self, "dialect", None) == "c":
+                # C: the bytes as UTF-8, a byte that is not UTF-8 kept as a surrogate escape - what Clang reads
+                # (and the built-in preprocessor's output carries): no guessed Latin-1 (spec §12.21.3)
+                text = Path(path).read_bytes().decode("utf-8", "surrogateescape")
+                return self.preprocess(text[1:] if text.startswith("﻿") else text), {"name": "none"}
             # Match the decoding of preprocessor stdout even if a detector
             # guesses Latin-1 from a mostly-ASCII translation unit.
             from orionparser.core.encoding import read_file

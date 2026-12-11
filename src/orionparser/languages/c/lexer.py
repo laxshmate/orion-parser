@@ -9,6 +9,9 @@ _NEWLINE = re.compile(r"\r\n|[\r\n]")
 
 _UCN = re.compile(r"\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}")
 _ESCAPE = re.compile(r"""\\(?:['"?\\abfnrtv]|[0-7]{1,3}|x[0-9a-fA-F]+|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})""")
+_STRING_AT = re.compile(r'(u8|[LuU]?)"(?:[^"\\\r\n]|\\[^\r\n])*"')
+_GAP = re.compile(r"[ \t\r\n\f\v]*")
+_MARKER_LINE = re.compile(r'#[ \t]*[0-9]+[ \t]+"(?:[^"\\\r\n]|\\[^\r\n])*"(?:[ \t]+[0-9]+)*[ \t]*(?=[\r\n]|$)')
 _HEX = frozenset("0123456789abcdefABCDEF")
 
 
@@ -209,14 +212,28 @@ def _ucn_problem(value, offset):
     return None
 
 
-def literal_problems(spelling):
+def _undecodable(ch):
+    """A byte of the source that is not UTF-8 (read as a surrogate escape, U+DC80..U+DCFF)."""
+    return "\udc80" <= ch <= "\udcff"
+
+
+def literal_problems(spelling, kind=None):
     """Clang 18's Char/StringLiteralParser on one character or string literal token (C17, x86_64):
     ``[(offset, message, pedantic), ...]`` in the order Clang emits them.  ``pedantic`` marks extensions that
     Clang accepts and reports only under -pedantic(-errors) (``\\e``, ``\\(``, unknown escapes, delimited and
-    named escapes); the others are errors in every mode.  Offsets are within the spelling."""
+    named escapes, an ordinary literal's bytes that are not UTF-8); the others are errors in every mode.  Offsets
+    are within the spelling.  ``kind``: the encoding prefix of the whole string literal this token is concatenated
+    into (C17 6.4.5p5: a wide or Unicode one makes them all so; StringLiteralParser decides it before it reads them).
+
+    A run of characters without a backslash that is not valid UTF-8 (a byte of a Latin-1 file: spec §12.21.3)
+    is "illegal character encoding" (ConvertUTF8toUTF32 / CopyStringFragment): in a character literal at the
+    literal, in a string literal at the first such byte of the run; an extension for an ordinary literal (its
+    bytes are copied: the value), an error with a prefix."""
     single, double = spelling.find("'"), spelling.find('"')
     quote = single if single >= 0 and (double < 0 or single < double) else double
     prefix, char = spelling[:quote], spelling[quote] == "'"
+    if kind is not None and not char:
+        prefix = kind
     width, largest = _WIDTH.get(prefix, 8), _LARGEST.get(prefix, 0x7F)
     problems = []
     count = 0
@@ -228,6 +245,20 @@ def literal_problems(spelling):
     while i < end:
         c = spelling[i]
         if c != "\\":
+            stop = spelling.find("\\", i, end)
+            stop = end if stop < 0 else stop
+            bad = next((k for k in range(i, stop) if _undecodable(spelling[k])), None)
+            if bad is not None:
+                ordinary = prefix == ""
+                if char:
+                    error(0, "illegal character encoding in character literal", ordinary)
+                    # (an ordinary literal takes the run's bytes; a prefixed one what was converted before the byte)
+                    count += sum(1 if _undecodable(ch) else len(ch.encode("utf-8", "surrogatepass"))
+                                 for ch in spelling[i:stop]) if ordinary else bad - i
+                else:
+                    error(bad, "illegal character encoding in string literal", ordinary)
+                i = stop
+                continue
             if char and ord(c) > largest:
                 error(0, "character too large for enclosing character literal type")
             count += 1
@@ -406,7 +437,12 @@ class LexicalRules:
         """Clang 18's literal checks (``literal_problems``): the first error is raised; an extension before it
         (``\\e`` …) is reported when the parser takes the token, in the strict parse, as for numbers."""
         gnu = self.in_system_header or getattr(self, "gnu_extensions", False)
-        for offset, message, pedantic in literal_problems(token.value):
+        kind = None
+        if token.type == "STRING":
+            kind = self.string_kind(token)
+            if kind is False:
+                return token        # (incompatible prefixes: Clang reports that first; p_string_literal does)
+        for offset, message, pedantic in literal_problems(token.value, kind):
             if pedantic:
                 if not gnu and getattr(token, "pedantic", None) is None:
                     token.pedantic = (token.lexpos + offset, message)
@@ -416,6 +452,39 @@ class LexicalRules:
                 return token
             raise self.error(token.lexpos + offset, message)
         return token
+
+    def string_kind(self, token):
+        """The encoding prefix of the string literal ``token`` is part of (it and the string literals after it,
+        across white space and line markers: the first prefix of them), or False if two of them differ.  Found at
+        the first literal of the run (the lexer reads forward) and kept for the others."""
+        source = self.source
+        cached = getattr(self, "_string_runs", None)
+        if cached is None or cached[0] is not source:
+            cached = self._string_runs = (source, {})
+        runs = cached[1]
+        kind = runs.get(token.lexpos)
+        if kind is not None:
+            return kind
+        starts, prefixes = [], []
+        pos = token.lexpos
+        while True:
+            m = _STRING_AT.match(source, pos)
+            if m is None:
+                break
+            starts.append(pos)
+            prefixes.append(m.group(1))
+            pos = m.end()
+            while True:
+                pos = _GAP.match(source, pos).end()
+                marker = _MARKER_LINE.match(source, pos) if pos == 0 or source[pos - 1] in "\r\n" else None
+                if marker is None:
+                    break
+                pos = marker.end()
+        kinds = {p for p in prefixes if p}
+        kind = False if len(kinds) > 1 else (kinds.pop() if kinds else "")
+        for start in starts:
+            runs[start] = kind
+        return kind
 
     def t_STRING(self, token):
         r'(?:u8|[LuU])?"(?:[^"\\\r\n]|\\[^\r\n])*"'

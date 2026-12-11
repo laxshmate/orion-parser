@@ -1506,7 +1506,7 @@ class Evaluator:
                     code = ord(ch)
                     i += 1
                 if bits == 8:
-                    units.extend(chr(code).encode("utf-8", "surrogatepass"))
+                    units.extend(_narrow_bytes(chr(code)))
                 elif bits == 16:
                     units.extend(int.from_bytes(chr(code).encode("utf-16-le", "surrogatepass")[k:k + 2], "little")
                                  for k in range(0, len(chr(code).encode("utf-16-le", "surrogatepass")), 2))
@@ -2434,6 +2434,15 @@ def _int_name(value):
     return name if signed else "unsigned " + name
 
 
+def _narrow_bytes(ch):
+    """The bytes of a source character in a narrow literal: its UTF-8, or for a byte that is not UTF-8 (read as a
+    surrogate escape, U+DC80..U+DCFF) that byte - Clang copies the bytes of an ordinary literal it cannot decode
+    (spec §12.21.3)."""
+    if "\udc80" <= ch <= "\udcff":
+        return bytes((ord(ch) - 0xDC00,))
+    return ch.encode("utf-8", "surrogatepass")
+
+
 def _string_length(parts):
     """Number of elements of the array a (concatenated) string literal makes, the terminating 0 included."""
     total = 0
@@ -2462,7 +2471,7 @@ def _string_length(parts):
                 code = ord(ch)
                 prefix = part[:part.index('"')]
                 # UTF-8 in a plain / u8 literal takes one element per byte
-                total += len(ch.encode("utf-8")) - 1 if prefix in ("", "u8") and code > 127 else 0
+                total += len(_narrow_bytes(ch)) - 1 if prefix in ("", "u8") and code > 127 else 0
                 i += 1
             total += 1
     return total + 1
@@ -2481,7 +2490,7 @@ def _char_units(raw):
     while i < len(body):
         ch = body[i]
         if ch != "\\":
-            units.extend(ch.encode("utf-8") if narrow else [ord(ch)])
+            units.extend(_narrow_bytes(ch) if narrow else [ord(ch)])
             i += 1
             continue
         m = re.match(r"[0-7]{1,3}|x[0-9a-fA-F]+|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}", body[i + 1:])

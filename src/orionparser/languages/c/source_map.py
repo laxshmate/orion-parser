@@ -786,13 +786,21 @@ def _recorded_error_message(result, error, message):
         spelled = getattr(token, "sp", None)        # (the end of a token spelled otherwise in the source: an
         col += len(spelled) if isinstance(spelled, str) else len(token.text)       # identifier with UTF-8 letters)
     elif inside and not token.expansion and getattr(token, "sp", None) is None and inside <= len(token.text):
-        col += inside                   # a place inside the token (`$` of an identifier …) or its end (Clang's
+        from .cpp.preprocessor import token_char_place
+        moved = token_char_place(token, inside) if inside < len(token.text) else None
+        if moved is not None:
+            line, col = moved           # (a splice or a trigraph inside the token moves it, spec §12.21.3)
+        else:
+            col += inside               # a place inside the token (`$` of an identifier …) or its end (Clang's
                                         # "expected ';' after …" at the end of the previous token)
-    from .cpp.tokens import PASTED
+    from .cpp.tokens import PASTED, SYNTH
     chain = token.expansion
-    if getattr(token, "flags", 0) & PASTED and chain and chain[-1].from_arg and             getattr(chain[-1].inv, "outer", None) is not None:
+    flags = getattr(token, "flags", 0)
+    made = flags & PASTED or (flags & SYNTH and inside and token.text.endswith('"'))
+    if made and chain and chain[-1].from_arg and getattr(chain[-1].inv, "outer", None) is not None:
         # a token made by ## from an argument: Clang spells it in its scratch space, expanded from the replacement
-        # list of the macro whose ## made it (`CAT(un, def)` is at `CAT`; inside `W(x) CAT(x, def)`, at `W`)
+        # list of the macro whose ## made it (`CAT(un, def)` is at `CAT`; inside `W(x) CAT(x, def)`, at `W`).  So is
+        # the string a # made, for a place inside it (an escape or a byte that is not UTF-8: `S(a \q)` is at `S`)
         chain = chain[-1].inv.outer + (chain[-1].inv,)
     for expansion in reversed(chain):
         if not expansion.from_arg:      # from the replacement list: to the invocation
@@ -805,7 +813,7 @@ def _recorded_error_message(result, error, message):
     same = os.path.normcase(os.path.abspath(old_file)) in {
         os.path.normcase(os.path.abspath(str(name))) for name in (ref.path, ref.spelled, ref.presumed) if name}
     if same and not token.expansion and ref is token.ref:
-        line = old_line                 # (the line as the markers give it: #line included)
+        line = old_line + (line - token.line)       # (the line as the markers give it: #line included)
     name = old_file if same else str(ref.presumed or ref.spelled or ref.path)
     return f"{name}:{line}:{col}: {message[m.end():]}"
 

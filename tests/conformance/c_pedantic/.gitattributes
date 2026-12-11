@@ -1,0 +1,2 @@
+# audit8 R13/R14/R15 cases are byte-exact (CRLF, Latin-1 bytes): no end-of-line conversion
+a8i_* -text
