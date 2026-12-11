@@ -1033,7 +1033,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                        s.get("type") == "AtomicType"), None)
         if atomic is not None and self.start_of(atomic.get("target")) is not None:
             at = self.start_of(atomic["target"])
-        self.about(None)
+        self.about(base)
         self.type_reject(at, f"non-integral type {self.show(t)} is an invalid underlying type")
         return None
 
@@ -1049,6 +1049,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         then with one, is an error — at the tag."""
         if not self.check_on or self.nodes[found].get("category") != "enum":
             return
+        # (Clang's ActOnTag runs once the base is read: after the extension diagnostic at its `:`)
+        self.about(spec.get("fixedType"))
         at = self.tag_name_offset(spec)
         was_fixed = found in self.enum_fixed
         if fixed and was_fixed:
