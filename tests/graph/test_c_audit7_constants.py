@@ -487,3 +487,13 @@ def test_prototype_bounds_are_nodes(tmp_path):
     f = one(g, M.FUNC, name="f")
     decl = [e for _, _, e in g.edges(data=True) if e.get("layer") == M.AST and e.get("decl_children")]
     assert decl and all(g.nodes[c]["kind"] for c in decl[0]["decl_children"])
+
+
+def test_minimum_divided_by_minus_one_after_promotion(tmp_path):
+    # CheckICE looks at the converted operands: `(signed char)0x80 / -1` divides the int -128, an ICE; only the
+    # minimum of the division's own type is not (audit-7 ce01 E18, which made E19 the first error in strict mode)
+    text = "enum { A = (signed char)0x80 / -1, B = (short)-32768 / -1, E19 = (__typeof__(1ull))-1 == ~0ULL };\n"
+    assert first_error(tmp_path, text, gnu=False) is None
+    assert values(graph_of(tmp_path, text)) == {"A": 128, "B": 32768, "E19": 1}
+    assert first_error(tmp_path, "enum { D = (-2147483647 - 1) / -1 };\n", gnu=False).startswith(
+        "1:12: expression is not an integer constant expression;")

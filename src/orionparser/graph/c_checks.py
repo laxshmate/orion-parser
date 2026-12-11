@@ -516,7 +516,7 @@ class SemanticChecks:
                 divisor = self.evaluator.value(e["right"])
                 if divisor == 0:
                     return "unevaluated"
-                if divisor == -1 and self._signed_minimum(e["left"]):
+                if divisor == -1 and self._signed_minimum(e["left"], e["right"]):
                     return "unevaluated"
             return worst(left, right)
         if kind == "CastExpression":
@@ -607,11 +607,16 @@ class SemanticChecks:
         # type's range — stops the evaluation)
         return "ice" if isinstance(found, Int) and not effects and not self.evaluator.last_ub else "not"
 
-    def _signed_minimum(self, e):
-        """``e`` (an integer constant expression) is the minimum of its signed type (`INT_MIN / -1`)."""
-        from .c_constant import Int
-        found = self.evaluator.evaluate(e)
-        return isinstance(found, Int) and found.signed and found.value == -(1 << (found.bits - 1))
+    def _signed_minimum(self, e, divisor):
+        """``e`` (an integer constant expression) is the minimum of the signed type of the division (`INT_MIN /
+        -1`): of the usual arithmetic conversions of both operands — the operands Clang's CheckICE evaluates are
+        the converted ones (`(signed char)0x80 / -1` divides the int -128: a constant)."""
+        from .c_constant import Int, _common
+        found, other = self.evaluator.evaluate(e), self.evaluator.evaluate(divisor)
+        if not isinstance(found, Int) or not isinstance(other, Int):
+            return False
+        bits, signed = _common(found, other)
+        return signed and found.value == -(1 << (bits - 1))
 
     def _cast_ice_kind(self, e, depth):
         """CheckICE of a cast: the immediate floating literal of an explicit cast is a constant when it fits;
