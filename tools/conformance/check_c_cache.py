@@ -83,14 +83,15 @@ def main(argv=None):
         # header edits on a copy of the corpus headers would change the corpus: done on a scratch copy
         scratch = Path(work) / "scratch"
         scratch.mkdir()
-        (scratch / "h.h").write_text("int helper(int);\n", encoding="utf-8")
+        (scratch / "h.h").write_text("int helper(int);\nint aa;\n", encoding="utf-8")
         try:
             (scratch / "m.c").write_text('#include "h.h"\nint m(void) { return helper(1); }\n', encoding="utf-8")
             first = load_or_build(scratch / "m.c", root=scratch, cache_dir=cache)
             stat = (scratch / "h.h").stat()
             os.utime(scratch / "h.h", ns=(stat.st_atime_ns, stat.st_mtime_ns + 7_000_000_000))
             touched = load_or_build(scratch / "m.c", root=scratch, cache_dir=cache)
-            (scratch / "h.h").write_text("int helpex(int);\n", encoding="utf-8")
+            # same size, `helper` still declared (an undeclared call is an error in C99 and later, as in clang)
+            (scratch / "h.h").write_text("int helper(int);\nint ab;\n", encoding="utf-8")
             os.utime(scratch / "h.h", ns=(stat.st_atime_ns, stat.st_mtime_ns))
             edited = load_or_build(scratch / "m.c", root=scratch, cache_dir=cache)
         except Exception as error:      # Orion's side broke on the scratch unit
