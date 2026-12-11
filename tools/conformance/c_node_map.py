@@ -206,7 +206,8 @@ def _is_expression(node):
     return kind.is_expression() or node.kind == "StmtExpr"
 
 
-_BUILTIN_WORDS = ("__builtin_va_arg", "__builtin_offsetof", "__builtin_choose_expr", "__builtin_types_compatible_p")
+_BUILTIN_WORDS = ("__builtin_va_arg", "__builtin_offsetof", "__builtin_choose_expr", "__builtin_types_compatible_p",
+                  "__builtin_shufflevector", "__builtin_convertvector")
 
 
 def _wrapper(node):

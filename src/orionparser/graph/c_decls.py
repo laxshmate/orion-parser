@@ -432,12 +432,17 @@ class DeclChecks:
         for p in d.get("parameters") or ():
             if p.get("type") == "Parameter":
                 name, pchain = self.chain(p.get("declarator"))
+                groups = self.parameter_groups(d, p)
+                self.check_attribute_parse(groups)
                 self.check_parameter_shapes(pchain, depth=depth + 1)
                 if pchain:
                     base = self.spec_ft(p["specifiers"])
                     if base is None:
                         self.check_new_tag_element(p["specifiers"], pchain)
                     self.check_declarator_shape(base, pchain, name, p["specifiers"])
+                if groups:
+                    self.check_attribute_sema(groups, "param", self.derive_ft(self.spec_ft(p["specifiers"]), pchain),
+                                              name or "")
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
             elif p.get("type") == "Identifier":
                 name, at = p["name"], self.start_of(p)

@@ -1,0 +1,1103 @@
+"""The GNU attributes of declarations, checked as Clang 18.1.8 checks them (docs/specs/c-property-graph-spec.md
+§12.21.2, audit 8 R16 / R17).
+
+The lexer drops ``__attribute__((…))`` (``systemHeaderExtensions`` keeps each group with its offset); this module
+reads a group again from the text: every attribute's name (its place: where Clang reports), and its arguments —
+a string literal, an identifier (the first argument of ``format`` / ``mode`` / ``visibility`` …: Clang's
+attributeHasIdentifierArg, not looked up) or an expression, parsed here into the parser's AST dicts (identifiers,
+literals, the unary / binary / conditional operators, calls, subscripts, members, ``sizeof`` / ``_Alignof``;
+casts and type names are kept as nodes the evaluator does not know).
+
+Two steps, in Clang's order:
+
+* when the declaration is parsed (``check_attribute_parse``): an argument that must be a string literal
+  (ParseUnevaluatedStringInAttribute: "expected string literal as argument of 'x' attribute"), a type name where an
+  expression is wanted ("expected expression"), an undeclared identifier in an expression;
+* when the declaration is acted on (``check_attribute_sema``, after its type, before its redeclaration checks:
+  ProcessDeclAttributes): Clang's checkCommonAttributeFeatures — the subject (a warning that drops the attribute
+  for most, an error for ``section``, ``alias``, ``weakref``, ``mode``, ``tls_model``, ``error`` / ``warning``,
+  ``flatten``, ``target``, ``target_clones``, ``no_sanitize``, ``zero_call_used_regs``, ``overloadable``), the
+  mutual exclusion of ``hot`` / ``cold``, the number of arguments — then the handler's own errors (SemaDeclAttr.cpp):
+  parameter indexes of ``format``, ``format_arg``, ``nonnull``, ``alloc_size``, ``alloc_align``; integer constants
+  of ``aligned``, ``assume_aligned``, ``sentinel``, ``constructor`` / ``destructor``; ``cleanup``'s function and its
+  parameter type; ``visibility`` / ``zero_call_used_regs`` / ``pcs`` strings; ``tls_model``; an alias that is a
+  definition; ``weakref``; ``regparm`` per target; ``target_clones`` without "default".
+
+Warnings (a wrong subject, an unknown attribute, an unsupported value) drop the attribute and are not errors.
+Mixin of CGraphBuilder, after TypeChecks and DeclChecks."""
+from __future__ import annotations
+
+import re
+
+from .c_types import B, quals_of, strip_cvr, unqual
+
+# name -> (min, max or None, subjects, subjects are an error)
+#   subjects: a set of "function" (any function), "proto" (a function type with a prototype, through pointers),
+#   "var" (any variable, parameters too), "global" (a variable of static storage), "local" (an auto / register
+#   local, not a parameter), "nonlocal" (a variable that is not a local), "param", "field", "typedef", "enum",
+#   "tls" (a thread-local variable), "inline" (an inline function), "tag" — None: no subject list
+_UNBOUNDED = None
+_ATTRIBUTES = {
+    "format": (3, 3, {"proto"}, False), "format_arg": (1, 1, {"proto"}, False),
+    "nonnull": (0, _UNBOUNDED, {"proto", "param"}, False), "returns_nonnull": (0, 0, {"function"}, False),
+    "alloc_size": (1, 2, {"proto"}, False), "alloc_align": (1, 1, {"proto"}, False),
+    "assume_aligned": (1, 2, {"function"}, False), "sentinel": (0, 2, None, False),
+    "section": (1, 1, {"function", "global"}, True), "alias": (1, 1, {"function", "global"}, True),
+    "weakref": (0, 1, {"var", "function"}, True), "weak": (0, 0, {"var", "function"}, False),
+    "visibility": (1, 1, None, False), "aligned": (0, 1, None, False), "packed": (0, 0, None, False),
+    "mode": (1, 1, {"var", "enum", "typedef", "field"}, True), "vector_size": (1, 1, None, False),
+    "cleanup": (1, 1, {"local"}, False), "constructor": (0, 1, {"function"}, False),
+    "destructor": (0, 1, {"function"}, False), "noreturn": (0, 0, None, False), "const": (0, 0, None, False),
+    "pure": (0, 0, None, False), "malloc": (0, 0, {"function"}, False),
+    "used": (0, 0, {"nonlocal", "function"}, False), "unused": (0, 0, None, False),
+    "deprecated": (0, 2, None, False), "unavailable": (0, 1, None, False),
+    "warn_unused_result": (0, 1, {"function", "proto", "typedef", "tag", "enum"}, False),
+    "always_inline": (0, 0, {"function"}, False), "noinline": (0, 0, {"function"}, False),
+    "cold": (0, 0, {"function"}, False), "hot": (0, 0, {"function"}, False), "leaf": (0, 0, {"function"}, False),
+    "returns_twice": (0, 0, {"function"}, False), "flatten": (0, 0, {"function"}, True),
+    "artificial": (0, 0, {"inline"}, False), "gnu_inline": (0, 0, {"function"}, False),
+    "nothrow": (0, 0, {"function", "proto"}, False), "naked": (0, 0, {"function"}, False),
+    "no_instrument_function": (0, 0, {"function"}, False), "common": (0, 0, {"var"}, False),
+    "nocommon": (0, 0, {"var"}, False), "may_alias": (0, 0, None, False), "transparent_union": (0, 0, None, False),
+    "error": (1, 1, {"function"}, True), "warning": (1, 1, {"function"}, True), "tls_model": (1, 1, {"tls"}, True),
+    "ifunc": (1, 1, {"function"}, False), "target": (1, 1, {"function"}, True),
+    "target_clones": (0, _UNBOUNDED, {"function"}, True), "no_sanitize": (0, _UNBOUNDED, {"function", "global"}, True),
+    "zero_call_used_regs": (1, 1, {"function"}, True), "regparm": (1, 1, None, False),
+    "cdecl": (0, 0, None, False), "stdcall": (0, 0, None, False), "fastcall": (0, 0, None, False),
+    "ms_abi": (0, 0, None, False), "sysv_abi": (0, 0, None, False), "pcs": (1, 1, None, False),
+    "overloadable": (0, 0, {"function"}, True), "enable_if": (2, 2, {"function"}, False),
+}
+# the arguments Clang parses as unevaluated string literals (Attr.td StringArgument): name -> positions (None: all)
+_STRING_ARGS = {"section": (0,), "alias": (0,), "ifunc": (0,), "tls_model": (0,), "error": (0,), "warning": (0,),
+                "target": (0,), "deprecated": (0, 1), "warn_unused_result": (0,), "unavailable": (0,),
+                "weakref": (0,), "target_clones": None, "no_sanitize": None, "enable_if": (1,)}
+# attributes whose first argument is an identifier when written as one (attributeHasIdentifierArg)
+_IDENTIFIER_FIRST = {"format", "mode", "visibility", "pcs", "zero_call_used_regs", "counted_by", "interrupt"}
+_FORMAT_KINDS = {"NSString", "CFString", "strftime", "scanf", "printf", "printf0", "strfmon", "cmn_err", "vcmn_err",
+                 "zcmn_err", "kprintf", "freebsd_kprintf", "os_trace", "os_log"}
+_FORMAT_IGNORED = {"gcc_diag", "gcc_cdiag", "gcc_cxxdiag", "gcc_tdiag"}
+_TYPE_WORDS = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool", "_Complex",
+               "struct", "union", "enum", "const", "volatile", "restrict", "_Atomic", "__int128", "_Float128",
+               "__float128", "__typeof__", "__typeof", "typeof"}
+_TOKEN = re.compile(r"""\s*(?:
+    (?P<string>(?:u8|[uUL])?"(?:[^"\\\n]|\\.)*")|
+    (?P<char>(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*')|
+    (?P<number>\.?[0-9](?:[eEpP][+-]|[0-9A-Za-z_.])*)|
+    (?P<name>[A-Za-z_$][A-Za-z_0-9$]*)|
+    (?P<punct>->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^~!<>?:,()\[\].])
+)""", re.X)
+_BINARY = [("||",), ("&&",), ("|",), ("^",), ("&",), ("==", "!="), ("<", ">", "<=", ">="), ("<<", ">>"), ("+", "-"),
+           ("*", "/", "%")]
+
+
+class _Syntax(Exception):
+    def __init__(self, offset, message):
+        super().__init__(message)
+        self.offset, self.message = offset, message
+
+
+def _normal(name):
+    """Clang's normalizeAttrName: ``__x__`` is ``x`` (four characters or more)."""
+    if len(name) >= 4 and name.startswith("__") and name.endswith("__"):
+        return name[2:-2]
+    return name
+
+
+class AttributeChecks:
+
+    # -- reading a group again ----------------------------------------------------------------------------------
+    def attribute_group(self, offset):
+        """[{"name", "written", "at", "args": None | [(start, end)]}] of the ``__attribute__((…))`` at ``offset``."""
+        cache = self.__dict__.setdefault("_attribute_groups", {})
+        if offset in cache:
+            return cache[offset]
+        source = self.source
+        out = []
+        at = offset
+        m = re.compile(r"__attribute(?:__)?\s*\(\s*\(").match(source, at)
+        if m is None:
+            cache[offset] = out
+            return out
+        at = m.end()
+        end = self.attribute_end(offset)
+        inner_end = end - 2 if end - 2 > at else at
+        while at < inner_end:
+            while at < inner_end and (source[at].isspace() or source[at] == ","):
+                at += 1
+            name = re.compile(r"[A-Za-z_][A-Za-z_0-9]*").match(source, at)
+            if name is None or name.start() >= inner_end:
+                break
+            item = {"written": name[0], "name": _normal(name[0]), "at": name.start(), "args": None}
+            at = name.end()
+            while at < inner_end and source[at].isspace():
+                at += 1
+            if at < inner_end and source[at] == "(":
+                close = self.matching_paren(at)
+                item["args"] = self.split_arguments(at + 1, close)
+                item["close"] = close
+                at = close + 1
+            out.append(item)
+        cache[offset] = out
+        return out
+
+    def matching_paren(self, at):
+        source, depth = self.source, 0
+        while at < len(source):
+            c = source[at]
+            if c in "\"'":
+                close = at + 1
+                while close < len(source) and source[close] != c:
+                    close += 2 if source[close] == "\\" else 1
+                at = close + 1
+                continue
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    return at
+            at += 1
+        return len(source)
+
+    def split_arguments(self, start, end):
+        """[(start, end)] of the comma-separated arguments in [start, end) (empty parentheses: [])."""
+        source, out, depth, at, first = self.source, [], 0, start, start
+        if not source[start:end].strip():
+            return []
+        while at < end:
+            c = source[at]
+            if c in "\"'":
+                close = at + 1
+                while close < end and source[close] != c:
+                    close += 2 if source[close] == "\\" else 1
+                at = close + 1
+                continue
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+            elif c == "," and depth == 0:
+                out.append((first, at))
+                first = at + 1
+            at += 1
+        out.append((first, end))
+        return out
+
+    # -- an argument as an expression -------------------------------------------------------------------------
+    def attribute_expression(self, start, end):
+        """The AST of the expression in [start, end) (positions in ``self.positions``), or raises _Syntax."""
+        cache = self.__dict__.setdefault("_attribute_exprs", {})
+        if (start, end) in cache:
+            found = cache[(start, end)]
+            if isinstance(found, _Syntax):
+                raise found
+            return found
+        tokens, at = [], start
+        while at < end:
+            m = _TOKEN.match(self.source, at, end)
+            if m is None or m.end() == at:
+                if self.source[at:end].strip():
+                    tokens.append(("bad", self.source[at], at + len(self.source[at:end]) - len(
+                        self.source[at:end].lstrip()), at + 1))
+                break
+            kind = m.lastgroup
+            tokens.append((kind, m[kind], m.start(kind), m.end(kind)))
+            at = m.end()
+        try:
+            parser = _ExpressionParser(self, tokens, end)
+            e = parser.expression()
+            if parser.at < len(tokens):
+                token = tokens[parser.at]
+                raise _Syntax(token[2], "expected ')'")
+        except _Syntax as error:
+            cache[(start, end)] = error
+            raise
+        cache[(start, end)] = e
+        return e
+
+    def keep(self, node, start, end):
+        self.positions[id(node)] = (start, end)
+        self.__dict__.setdefault("_attribute_alive", []).append(node)
+        return node
+
+    # -- which attributes a declaration has ---------------------------------------------------------------------
+    def attributes_of(self, groups):
+        """The attributes of the groups at ``groups`` (offsets), in order — not those of a system header: GCC 11's
+        glibc writes forms Clang 18 does not take (`__malloc__ (fclose, 1)`), which Clang never sees there (its
+        `__GNUC__` is 4: the headers' other branch; the GNU mode reads GCC's, spec §3)."""
+        out = []
+        for offset in groups:
+            loc = self.loc_at(offset, offset + 1)
+            if loc is not None and getattr(loc, "in_system_header", False):
+                continue
+            out.extend(self.attribute_group(offset))
+        return out
+
+    def group_offsets(self, start, end):
+        """The offsets of the attribute groups written in [start, end) that no struct / union / enum took."""
+        from bisect import bisect_right
+        out = []
+        if start is None or end is None:
+            return out
+        for i in range(bisect_right(self.attribute_offsets, start - 1), len(self.attribute_items)):
+            offset, _ = self.attribute_items[i]
+            if offset >= end:
+                break
+            if offset not in self.owned_attributes:
+                out.append(offset)
+        return out
+
+    def declarator_groups(self, decl, item, following):
+        """The groups of declarator ``item`` of declaration ``decl``: the specifiers' (not those inside a struct /
+        union / enum body) and its own (up to the next declarator)."""
+        first = decl["declarators"][0] if decl.get("declarators") else None
+        groups = []
+        if first is not None:
+            start = self.leading_attributes(self.start_of(decl))
+            spans = [(self.start_of(s), self.end_of(s)) for s in decl.get("specifiers") or ()
+                     if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)]
+            groups = [g for g in self.group_offsets(start, self.start_of(first))
+                      if not any(a is not None and b is not None and a <= g < b for a, b in spans)]
+        end = self.start_of(following) if following is not None else self.end_of(decl)
+        init = item.get("initializer") if isinstance(item, dict) else None
+        if init is not None and self.start_of(init) is not None:
+            end = min(end, self.start_of(init))
+        own = self.group_offsets(self.start_of(item), end)
+        lists = self.parameter_list_spans(item.get("declarator") if isinstance(item, dict) else None)
+        return groups + [g for g in own if not any(a <= g < b for a, b in lists)]
+
+    def parameter_list_spans(self, declarator, depth=0):
+        """[(start, end)] of the parameter lists of the function declarators in ``declarator`` (their attributes
+        are the parameters')."""
+        out = []
+        while isinstance(declarator, dict) and depth < 64:
+            if declarator.get("type") == "FunctionDeclarator":
+                inner = declarator.get("declarator")
+                start = self.end_of(inner) if inner is not None else self.start_of(declarator)
+                end = self.end_of(declarator)
+                if start is not None and end is not None:
+                    out.append((start, end))
+            declarator = declarator.get("declarator")
+            depth += 1
+        return out
+
+    def parameter_groups(self, d, p):
+        """The groups of parameter ``p`` of function declarator ``d``: up to the next parameter (or the `)`)."""
+        parameters = d.get("parameters") or []
+        position = next((i for i, q in enumerate(parameters) if q is p), None)
+        following = parameters[position + 1] if position is not None and position + 1 < len(parameters) else None
+        end = self.start_of(following) if following is not None else self.end_of(d)
+        groups = self.group_offsets(self.leading_attributes(self.start_of(p)), end)
+        lists = self.parameter_list_spans(p.get("declarator"))
+        return [g for g in groups if not any(a <= g < b for a, b in lists)]
+
+    def item_attribute_groups(self, item):
+        """The groups of declarator ``item`` of the declaration being read (``cur_decl``)."""
+        decl = getattr(self, "cur_decl", None)
+        if decl is None or not decl.get("declarators"):
+            return []
+        declarators = decl["declarators"]
+        position = next((i for i, d in enumerate(declarators) if d is item), None)
+        if position is None:
+            return []
+        following = declarators[position + 1] if position + 1 < len(declarators) else None
+        return self.declarator_groups(decl, item, following)
+
+    def definition_attribute_groups(self, definition):
+        """The groups of a function definition: before its body (or its old-style parameter declarations)."""
+        end = self.start_of(definition.get("body"))
+        for declaration in definition.get("parameterDeclarations") or ():
+            start = self.start_of(declaration)
+            if start is not None and (end is None or start < end):
+                end = start
+        groups = self.group_offsets(self.leading_attributes(self.start_of(definition)), end)
+        spans = [(self.start_of(s), self.end_of(s)) for s in definition.get("specifiers") or ()
+                 if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)]
+        return [g for g in groups if not any(a is not None and b is not None and a <= g < b for a, b in spans)]
+
+    def member_attribute_groups(self, member, field):
+        """The groups of a member declarator: its declaration's specifiers' and its own."""
+        fields = member.get("members") or []
+        first = fields[0] if fields else None
+        groups = []
+        if first is not None and self.start_of(first) is not None:
+            spans = [(self.start_of(s), self.end_of(s)) for s in member.get("specifiers") or ()
+                     if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)]
+            groups = [g for g in self.group_offsets(self.leading_attributes(self.start_of(member)), self.start_of(first))
+                      if not any(a is not None and b is not None and a <= g < b for a, b in spans)]
+        position = next((i for i, f in enumerate(fields) if f is field), None)
+        following = fields[position + 1] if position is not None and position + 1 < len(fields) else None
+        end = self.start_of(following) if following is not None else self.end_of(member)
+        return groups + self.group_offsets(self.start_of(field), end)
+
+    # -- when the declaration is parsed -------------------------------------------------------------------------
+    def check_attribute_parse(self, groups):
+        """Clang's parse-time errors of the attributes in ``groups`` (in the order written)."""
+        if not self.check_on:
+            return
+        for item in self.attributes_of(groups):
+            self.about(None)
+            args = item["args"]
+            if not args:
+                continue
+            name = item["name"]
+            strings = _STRING_ARGS.get(name, ())
+            for index, (start, end) in enumerate(args):
+                text = self.source[start:end].strip()
+                at = start + len(self.source[start:end]) - len(self.source[start:end].lstrip())
+                if not text:
+                    self.type_reject(at if at < end else end, "expected expression")
+                    return
+                if index == 0 and re.fullmatch(r"[A-Za-z_]\w*", text) and (
+                        name in _IDENTIFIER_FIRST or name not in _ATTRIBUTES):
+                    continue        # (an identifier argument: not looked up; an unknown attribute's first too)
+                if strings is None or index in strings:
+                    inner = text
+                    while inner.startswith("(") and inner.endswith(")"):
+                        inner = inner[1:-1].strip()
+                    if not re.fullmatch(r'(?:(?:u8|[uUL])?"(?:[^"\\\n]|\\.)*"\s*)+', inner):
+                        self.type_reject(at, f"expected string literal as argument of '{item['written']}' "
+                                             f"attribute")
+                        return
+                    bad = self.unevaluated_escape(inner, at)
+                    if bad is not None:
+                        self.type_reject(bad[0], bad[1])
+                        return
+                    continue
+                try:
+                    e = self.attribute_expression(start, end)
+                except _Syntax as error:
+                    self.type_reject(error.offset, error.message)
+                    return
+                self.attribute_undeclared(e)
+
+    def unevaluated_escape(self, text, at):
+        """An escape sequence an unevaluated string literal does not take (Clang 18: only the simple ones):
+        (offset, message), or None."""
+        m = re.search(r"\\(?:([\"'?\\abfnrtv])|(.))", text)
+        while m is not None:
+            if m.group(2) is not None:
+                offset = at + m.start()
+                return offset, f"invalid escape sequence '\\{m.group(2)}' in an unevaluated string literal"
+            m = re.compile(r"\\(?:([\"'?\\abfnrtv])|(.))").search(text, m.end())
+        return None
+
+    def attribute_undeclared(self, e):
+        """An identifier of an attribute's expression that names nothing: Clang's parse-time error."""
+        stack = [e]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, list):
+                stack.extend(reversed(x))
+                continue
+            if not isinstance(x, dict):
+                continue
+            if x.get("type") == "Identifier":
+                if self.lookup(x["name"]) is None and not x["name"].startswith("__builtin_"):
+                    self.type_reject(self.start_of(x), f"use of undeclared identifier '{x['name']}'")
+                    return
+                continue
+            if x.get("type") == "MemberExpression":
+                stack.append(x["base"])
+                continue
+            if x.get("type") == "AttributeTypeName":
+                continue
+            stack.extend(reversed([v for k, v in x.items() if isinstance(v, (dict, list))]))
+
+    # -- when the declaration is acted on -----------------------------------------------------------------------
+    def check_attribute_sema(self, groups, kind, t, decl=None, storage=(), definition=False, init=None,
+                             local=False, inline=False):
+        """ProcessDeclAttributes for a declaration of ``kind`` ("function", "var", "param", "field", "typedef")
+        whose full type is ``t``; ``storage``: its storage class words; ``local``: declared in a block."""
+        if not self.check_on:
+            return
+        items = self.attributes_of(groups)
+        if not items:
+            return
+        subjects = self.attribute_subjects(kind, t, storage, local, inline)
+        seen = []
+        # (the attributes of the earlier declarations of a function: Clang's mergeDeclAttributes — `hot` after a
+        # `cold` declaration; an `alias` / `ifunc` declaration defines it)
+        earlier = self.__dict__.setdefault("function_attributes", {}).setdefault(decl, set())             if kind == "function" and isinstance(decl, str) else set()
+        weakref_at = None
+        alias = False
+        for item in items:
+            name = item["name"]
+            known = _ATTRIBUTES.get(name)
+            if known is None:
+                continue
+            low, high, wanted, error = known
+            self.about(None)
+            if wanted is not None and not (wanted & subjects):
+                if error:
+                    self.type_reject(item["at"], f"'{item['written']}' attribute only applies to "
+                                                 f"{self.subject_text(name)}")
+                continue
+            if name in ("hot", "cold"):
+                other = next((s for s in seen if s["name"] == ("cold" if name == "hot" else "hot")), None)
+                if other is None and ("cold" if name == "hot" else "hot") in earlier:
+                    other = {"written": "cold" if name == "hot" else "hot"}
+                if other is not None:
+                    self.type_reject(item["at"], f"'{item['written']}' and '{other['written']}' attributes are not "
+                                                 f"compatible")
+            if name in ("error", "warning"):
+                other = next((s for s in seen if s["name"] == ("warning" if name == "error" else "error")), None)
+                if other is not None:
+                    self.type_reject(other["at"], f"'{item['written']}' and '{other['written']}' attributes are not "
+                                                  f"compatible")
+            count = len(item["args"] or ())
+            if self.check_attribute_count(item, count, low, high):
+                continue
+            seen.append(item)
+            handler = getattr(self, "attribute_" + name, None)
+            if handler is not None:
+                handler(item, kind, t, decl, storage, definition, init, local)
+            if name == "weakref":
+                weakref_at = weakref_at or item
+                alias = alias or bool(item["args"])
+            if name == "alias":
+                alias = True
+            if kind == "function":
+                earlier.add(name)
+        if weakref_at is not None and not alias:
+            first = items[0]
+            self.type_reject(first["at"], f"weakref declaration of '{self.declared_name(decl)}' must also have an "
+                                          f"alias attribute")
+
+    def declared_name(self, decl):
+        return decl if isinstance(decl, str) else ""
+
+    def check_attribute_count(self, item, count, low, high):
+        """checkCommonAttributeFeatures' argument count, at the attribute's name: True if reported."""
+        name = f"'{item['written']}'"
+        message = None
+        if low == high:
+            if count != low:
+                message = f"{name} attribute " + ("takes no arguments" if low == 0 else "takes one argument"
+                                                  if low == 1 else f"requires exactly {low} arguments")
+        elif low and count < low:
+            message = f"{name} attribute takes at least {low} argument{'s' if low != 1 else ''}"
+        elif high is not None and count > high:
+            message = f"{name} attribute takes no more than {high} argument{'s' if high != 1 else ''}"
+        if message is not None:
+            self.type_reject(item["at"], message)
+            return True
+        return False
+
+    def attribute_subjects(self, kind, t, storage, local, inline):
+        out = set()
+        if kind == "function":
+            out.add("function")
+            if inline:
+                out.add("inline")
+        if kind in ("var", "param"):
+            out.add("var")
+            if kind == "param":
+                out.add("param")
+            elif not local or set(storage) & {"static", "extern"}:
+                out.add("global")
+                out.add("nonlocal")
+            else:
+                out.add("local")
+            if "_Thread_local" in storage:
+                out.add("tls")
+        if kind == "field":
+            out.add("field")
+        if kind == "typedef":
+            out.add("typedef")
+        if kind in ("tag", "enum"):
+            out.add("tag")
+            if kind == "enum":
+                out.add("enum")
+        x = t
+        while x is not None and x[0] == "p":
+            x = x[1]
+        if x is not None and x[0] == "f" and x[2] is not None and kind in ("function", "var", "param", "field",
+                                                                          "typedef"):
+            out.add("proto")
+        return out
+
+    @staticmethod
+    def subject_text(name):
+        return {"section": "functions, global variables, Objective-C methods, and Objective-C properties",
+                "alias": "functions and global variables", "weakref": "variables and functions",
+                "mode": "variables, enums, typedefs, and non-static data members", "flatten": "functions",
+                "error": "functions", "warning": "functions", "tls_model": "thread-local variables",
+                "target": "functions", "target_clones": "functions",
+                "no_sanitize": "functions, Objective-C methods, and global variables",
+                "zero_call_used_regs": "functions", "overloadable": "functions"}.get(name, "functions")
+
+    # -- helpers of the handlers -------------------------------------------------------------------------------
+    def attribute_arg(self, item, index):
+        start, end = item["args"][index]
+        return self.attribute_expression(start, end)
+
+    def attribute_arg_start(self, item, index):
+        start, end = item["args"][index]
+        text = self.source[start:end]
+        return start + len(text) - len(text.lstrip())
+
+    def attribute_ice(self, item, index):
+        """The value of argument ``index`` if it is an integer constant expression; "error" if it is not one;
+        None if not known."""
+        try:
+            e = self.attribute_arg(item, index)
+        except _Syntax:
+            return None
+        if self.attribute_unknown(e):
+            return None
+        t = self.value_ft(e)
+        if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f"):
+            return "error"
+        problem = self.ice_problem(e)
+        if problem is not None:
+            return "error"
+        value = self.constant(e)
+        return value if isinstance(value, int) else None
+
+    def attribute_unknown(self, e):
+        stack = [e]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, dict):
+                if x.get("type") == "AttributeTypeName":
+                    return True
+                stack.extend(v for v in x.values() if isinstance(v, (dict, list)))
+            elif isinstance(x, list):
+                stack.extend(x)
+        return False
+
+    def function_parameters(self, t):
+        """(parameter types or None without a prototype, variadic) of the function type ``t`` (through
+        pointers), or None."""
+        while t is not None and t[0] == "p":
+            t = t[1]
+        if t is None or t[0] != "f":
+            return None
+        return t[2], bool(t[3])
+
+    def parameter_index(self, item, index, t, number=None):
+        """checkFunctionOrMethodParameterIndex: the parameter (1-based) argument ``index`` names, False after an
+        error, None when not known."""
+        number = index + 1 if number is None else number
+        value = self.attribute_ice(item, index)
+        name = f"'{item['written']}'"
+        if value == "error":
+            self.type_reject(item["at"], f"{name} attribute requires parameter {number} to be an integer constant")
+            return False
+        if value is None:
+            return None
+        found = self.function_parameters(t)
+        if found is None:
+            return None
+        params, variadic = found
+        count = len(params) if params is not None else 0
+        variadic = variadic and params is not None
+        clamped = value if 0 <= value <= 0xFFFFFFFF else 0xFFFFFFFF
+        if clamped < 1 or (not variadic and clamped > count):
+            self.type_reject(item["at"], f"{name} attribute parameter {number} is out of bounds")
+            return False
+        return clamped
+
+    def string_pointer(self, t):
+        """A pointer to a character type (Clang's isNSStringType / char pointer test of format)."""
+        t = unqual(t)
+        return t is not None and t[0] == "p" and t[1] is not None and t[1][0] == "b" and \
+            t[1][1] in ("char", "signed char", "unsigned char")
+
+    def uint32_argument(self, item, index, numbered):
+        """checkUInt32Argument: the value, False after an error, None when not known."""
+        value = self.attribute_ice(item, index)
+        name = f"'{item['written']}'"
+        if value == "error":
+            self.type_reject(item["at"], f"{name} attribute requires parameter {index + 1} to be an integer constant"
+                             if numbered else f"{name} attribute requires an integer constant")
+            return False
+        if value is None:
+            return None
+        if not -(1 << 31) <= value < (1 << 32):
+            self.type_reject(self.expression_place(self.attribute_arg(item, index)),
+                             f"integer constant expression evaluates to value {value} that cannot be represented in "
+                             f"a 32-bit unsigned integer type")
+            return False
+        return value & 0xFFFFFFFF
+
+    # -- the handlers (SemaDeclAttr.cpp) -----------------------------------------------------------------------
+    def attribute_format(self, item, kind, t, *rest):
+        name = f"'{item['written']}'"
+        first = self.source[slice(*item["args"][0])].strip()
+        if not re.fullmatch(r"[A-Za-z_]\w*", first):
+            self.type_reject(item["at"], f"{name} attribute requires parameter 1 to be an identifier")
+            return
+        style = _normal(first)
+        if style in _FORMAT_IGNORED or style not in _FORMAT_KINDS:
+            return                      # (ignored, or a warning: "argument not supported")
+        found = self.function_parameters(t)
+        if found is None or found[0] is None:
+            return
+        params, variadic = found
+        index = self.uint32_argument(item, 1, True)
+        if index is False or index is None:
+            return
+        if index < 1 or index > len(params):
+            self.type_reject(item["at"], f"{name} attribute parameter 2 is out of bounds")
+            return
+        parameter = params[index - 1]
+        if style not in ("NSString", "CFString") and parameter is not None and self.known_kind(parameter) \
+                and not self.string_pointer(parameter):
+            self.type_reject(item["at"], "format argument not a string type")
+            return
+        first_arg = self.uint32_argument(item, 2, True)
+        if first_arg is False or first_arg is None or first_arg == 0:
+            return
+        if style == "strftime":
+            self.type_reject(item["at"], "strftime format attribute requires 3rd parameter to be 0")
+        elif variadic:
+            if first_arg != len(params) + 1:
+                self.type_reject(item["at"], f"{name} attribute parameter 3 is out of bounds")
+        elif first_arg <= index:
+            self.type_reject(item["at"], f"{name} attribute parameter 3 is out of bounds")
+
+    def attribute_format_arg(self, item, kind, t, *rest):
+        index = self.parameter_index(item, 0, t)
+        if not index:
+            return
+        params = self.function_parameters(t)[0]
+        parameter = params[index - 1] if params is not None and index <= len(params) else None
+        if parameter is not None and self.known_kind(parameter) and not self.string_pointer(parameter):
+            self.type_reject(item["at"], "format argument not a string type")
+            return
+        function = t
+        while function is not None and function[0] == "p":
+            function = function[1]
+        returned = function[1] if function is not None else None
+        if returned is not None and self.known_kind(returned) and not self.string_pointer(returned):
+            self.type_reject(item["at"], "function does not return string type")
+
+    def attribute_nonnull(self, item, kind, t, *rest):
+        if kind == "param" and self.function_parameters(t) is None:
+            return                      # (on a parameter: a warning when it has arguments)
+        for index in range(len(item["args"] or ())):
+            if self.parameter_index(item, index, t) is False:
+                return
+
+    def attribute_alloc_size(self, item, kind, t, *rest):
+        function = self.function_parameters(t)
+        returned = self.function_returned(t)
+        if returned is not None and self.known_kind(returned) and returned[0] != "p":
+            return                      # (a warning: only for functions returning pointers)
+        for index in range(len(item["args"])):
+            value = self.attribute_ice(item, index)
+            name = f"'{item['written']}'"
+            if value == "error":
+                self.type_reject(item["at"], f"{name} attribute requires parameter {index + 1} to be an integer "
+                                             f"constant")
+                return
+            if value is None:
+                continue
+            if not -(1 << 31) <= value < (1 << 32):
+                self.type_reject(self.expression_place(self.attribute_arg(item, index)),
+                                 f"integer constant expression evaluates to value {value} that cannot be represented "
+                                 f"in a 32-bit unsigned integer type")
+                return
+            if (value & 0xFFFFFFFF) > 0x7FFFFFFF:
+                self.type_reject(self.expression_place(self.attribute_arg(item, index)),
+                                 f"integer constant expression evaluates to value {value & 0xFFFFFFFF} that cannot "
+                                 f"be represented in a 32-bit signed integer type")
+                return
+            position = self.parameter_index(item, index, t)
+            if position is False:
+                return
+            if position is None or function is None or function[0] is None or position > len(function[0]):
+                continue
+            parameter = function[0][position - 1]
+            if parameter is not None and self.known_kind(parameter) and not self.is_integer(parameter):
+                self.type_reject(self.attribute_arg_start(item, index),
+                                 f"{name} attribute argument may only refer to a function parameter of integer type")
+                return
+
+    def function_returned(self, t):
+        while t is not None and t[0] == "p":
+            t = t[1]
+        return t[1] if t is not None and t[0] == "f" else None
+
+    def attribute_alloc_align(self, item, kind, t, *rest):
+        returned = self.function_returned(t)
+        if returned is not None and self.known_kind(returned) and returned[0] != "p":
+            return
+        position = self.parameter_index(item, 0, t)
+        if not position:
+            return
+        params = self.function_parameters(t)[0]
+        parameter = params[position - 1] if params is not None and position <= len(params) else None
+        if parameter is not None and self.known_kind(parameter) and not self.is_integer(parameter):
+            self.type_reject(self.attribute_arg_start(item, 0), f"'{item['written']}' attribute argument may only "
+                                                                f"refer to a function parameter of integer type")
+
+    def attribute_assume_aligned(self, item, kind, t, *rest):
+        returned = self.function_returned(t)
+        if returned is not None and self.known_kind(returned) and returned[0] != "p":
+            return
+        numbered = len(item["args"]) > 1
+        value = self.attribute_ice(item, 0)
+        if value == "error":
+            self.type_reject(item["at"], f"'{item['written']}' attribute requires parameter 1 to be an integer "
+                                         f"constant" if numbered else
+                             f"'{item['written']}' attribute requires an integer constant")
+            return
+        if isinstance(value, int) and not (value > 0 and value & (value - 1) == 0):
+            self.type_reject(item["at"], "requested alignment is not a power of 2")
+            return
+        if numbered and self.attribute_ice(item, 1) == "error":
+            self.type_reject(item["at"], f"'{item['written']}' attribute requires parameter 2 to be an integer "
+                                         f"constant")
+
+    def attribute_sentinel(self, item, *rest):
+        args = item["args"] or ()
+        if len(args) > 0:
+            value = self.attribute_ice(item, 0)
+            if value == "error":
+                self.type_reject(item["at"], f"'{item['written']}' attribute requires parameter 1 to be an integer "
+                                             f"constant")
+                return
+            if isinstance(value, int) and value < 0:
+                self.type_reject(item["at"], "'sentinel' parameter 1 less than zero")
+                return
+        if len(args) > 1:
+            value = self.attribute_ice(item, 1)
+            if value == "error":
+                self.type_reject(item["at"], f"'{item['written']}' attribute requires parameter 2 to be an integer "
+                                             f"constant")
+                return
+            if isinstance(value, int) and (value & 0xFFFFFFFF) > 1:
+                self.type_reject(item["at"], "'sentinel' parameter 2 not 0 or 1")
+
+    def attribute_aligned(self, item, *rest):
+        if not item["args"]:
+            return
+        value = self.attribute_ice(item, 0)
+        if value == "error":
+            self.type_reject(self.expression_place(self.attribute_arg(item, 0)),
+                             f"'{item['written']}' attribute requires integer constant")
+            return
+        if not isinstance(value, int):
+            return
+        if value > (1 << 32):
+            self.type_reject(item["at"], "requested alignment must be 4294967296 bytes or smaller")
+        elif not (value > 0 and value & (value - 1) == 0):
+            self.type_reject(item["at"], "requested alignment is not a power of 2")
+
+    def attribute_constructor(self, item, *rest):
+        if item["args"]:
+            self.uint32_argument(item, 0, False)
+
+    attribute_destructor = attribute_constructor
+
+    def attribute_visibility(self, item, kind, *rest):
+        if kind == "typedef":
+            return                      # (a warning: ignored on a typedef, before its argument)
+        self.string_argument(item)
+
+    def attribute_zero_call_used_regs(self, item, *rest):
+        self.string_argument(item)
+
+    def attribute_pcs(self, item, *rest):
+        value = self.string_argument(item)
+        if value is not None and value not in ("aapcs", "aapcs-vfp"):
+            self.type_reject(item["at"], "invalid PCS type")
+
+    def string_argument(self, item):
+        """Sema::checkStringLiteralArgumentAttr: the string, or None after "requires a string" (an identifier
+        is reported and taken as its text)."""
+        start = self.attribute_arg_start(item, 0)
+        text = self.source[slice(*item["args"][0])].strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", text):
+            self.type_reject(start, f"'{item['written']}' attribute requires a string")
+            return text
+        inner = text
+        while inner.startswith("(") and inner.endswith(")"):
+            inner = inner[1:-1].strip()
+        if not re.fullmatch(r'"(?:[^"\\\n]|\\.)*"', inner):
+            self.type_reject(start, f"'{item['written']}' attribute requires a string")
+            return None
+        return inner[1:-1]
+
+    def attribute_tls_model(self, item, *rest):
+        value = self.source[slice(*item["args"][0])].strip()
+        while value.startswith("(") and value.endswith(")"):
+            value = value[1:-1].strip()
+        if value[1:-1] not in ("global-dynamic", "local-dynamic", "initial-exec", "local-exec"):
+            self.type_reject(self.attribute_arg_start(item, 0),
+                             'tls_model must be "global-dynamic", "local-dynamic", "initial-exec" or "local-exec"')
+
+    def attribute_alias(self, item, kind, t, decl, storage, definition, init, local):
+        name = self.declared_name(decl)
+        if kind == "function" and definition:
+            self.type_reject(item["at"], f"definition '{name}' cannot also be an alias")
+        elif kind == "var" and (init is not None or (not local and not set(storage) & {"extern", "static"})):
+            self.type_reject(item["at"], f"definition '{name}' cannot also be an alias")
+
+    def attribute_ifunc(self, item, kind, t, decl, storage, definition, *rest):
+        if kind == "function" and definition:
+            self.type_reject(item["at"], f"definition '{self.declared_name(decl)}' cannot also be an ifunc")
+
+    def attribute_weakref(self, item, kind, t, decl, storage, definition, init, local):
+        if local:
+            self.type_reject(item["at"], f"weakref declaration of '{self.declared_name(decl)}' must be in a global "
+                                         f"context")
+            return
+        if item["args"]:
+            self.attribute_alias(item, kind, t, decl, storage, definition, init, local)
+
+    def attribute_regparm(self, item, kind, t, *rest):
+        value = self.uint32_argument(item, 0, False)
+        if value is False:
+            return
+        if self.builtin_target() != "x86":
+            self.type_reject(item["at"], "'regparm' is not valid on this platform")
+            return
+        if value is not None and value > 6:
+            self.type_reject(item["at"], "'regparm' parameter must be between 0 and 6 inclusive")
+
+    def attribute_target_clones(self, item, *rest):
+        if self.builtin_target() != "x86":
+            return
+        values = []
+        for start, end in item["args"] or ():
+            text = self.source[start:end].strip()
+            values.extend(part.strip() for part in re.findall(r'"((?:[^"\\]|\\.)*)"', text) for part in
+                          part.split(","))
+        if "default" not in values:
+            self.type_reject(item["at"], "'target_clones' multiversioning requires a default target")
+
+    def attribute_no_sanitize(self, item, *rest):
+        if not item["args"]:
+            self.type_reject(item["at"], f"'{item['written']}' attribute takes at least 1 argument")
+
+    def attribute_cleanup(self, item, kind, t, decl, *rest):
+        """handleCleanupAttr: the argument names a function (else "'cleanup' argument [x] is not a function"), of
+        one parameter ("must take 1 parameter"), to which a pointer to the variable converts as by assignment,
+        compatibly ("parameter has type … which is incompatible with type …"); at the argument (getExprLoc)."""
+        try:
+            e = self.attribute_arg(item, 0)
+        except _Syntax:
+            return
+        start, end = item["args"][0]
+        outer = self.written_start(e, start, end)       # (a ParenExpr: Clang's getExprLoc is its `(`)
+        at = outer if outer is not None and outer < self.start_of(e) else self.expression_place(e)
+        if e.get("type") != "Identifier" or at != self.start_of(e):
+            self.type_reject(at, "'cleanup' argument is not a function")
+            return
+        target = self.lookup(e["name"])
+        if target is None:
+            return
+        if self.nodes[target].get("kind") != "Func":
+            self.type_reject(at, f"'cleanup' argument '{e['name']}' is not a function")
+            return
+        function = self.var_ft.get(target)
+        if function is None or function[0] != "f":
+            return
+        params = function[2] if function[2] is not None else function[4]
+        if params is None or len(params) != 1:
+            if params is None and function[2] is None and function[4] is None or params is not None:
+                self.type_reject(at, f"'cleanup' function '{e['name']}' must take 1 parameter")
+            return
+        parameter, wanted = params[0], ("p", t, frozenset()) if t is not None else None
+        if parameter is None or wanted is None or not self.known_kind(parameter):
+            return
+        if not self.assignment_compatible(strip_cvr(parameter), wanted):
+            self.type_reject(at, f"'cleanup' function '{e['name']}' parameter has type {self.show(parameter)} which "
+                                 f"is incompatible with type {self.show(wanted)}")
+
+    def assignment_compatible(self, dst, src):
+        """Clang's CheckAssignmentConstraints(dst, src) == Compatible for a pointer ``src`` (None: not known)."""
+        dst = unqual(dst)
+        if dst[0] == "b" and dst[1] == "_Bool":
+            return True
+        if dst[0] != "p":
+            return False
+        reported = []
+        original = self.type_reject
+        self.type_reject = lambda *a, **k: reported.append(a)
+        try:
+            self.check_pointer_conversion(dst, src, 0, "")
+        finally:
+            del self.type_reject
+        return not reported
+
+
+class _ExpressionParser:
+    """A small recursive-descent parser for an attribute's argument, making the C parser's AST dicts."""
+
+    def __init__(self, builder, tokens, end):
+        self.b, self.tokens, self.at, self.end = builder, tokens, 0, end
+
+    def peek(self, value=None):
+        if self.at >= len(self.tokens):
+            return None
+        token = self.tokens[self.at]
+        return token if value is None or token[1] == value else None
+
+    def take(self):
+        token = self.tokens[self.at]
+        self.at += 1
+        return token
+
+    def expect(self, value):
+        token = self.peek()
+        if token is None or token[1] != value:
+            raise _Syntax(token[2] if token else self.end, f"expected '{value}'")
+        return self.take()
+
+    def node(self, data, start, end):
+        return self.b.keep(data, start, end)
+
+    def span(self, e):
+        return self.b.positions[id(e)]
+
+    def expression(self):
+        e = self.conditional()
+        while self.peek(","):
+            self.take()
+            right = self.conditional()
+            e = self.node({"type": "CommaExpression", "left": e, "right": right}, self.span(e)[0], self.span(right)[1])
+        return e
+
+    def conditional(self):
+        test = self.binary(0)
+        if self.peek("?"):
+            self.take()
+            then = self.expression()
+            self.expect(":")
+            other = self.conditional()
+            return self.node({"type": "ConditionalExpression", "test": test, "consequent": then, "alternate": other},
+                             self.span(test)[0], self.span(other)[1])
+        return test
+
+    def binary(self, level):
+        if level >= len(_BINARY):
+            return self.unary()
+        left = self.binary(level + 1)
+        while self.peek() is not None and self.peek()[0] == "punct" and self.peek()[1] in _BINARY[level]:
+            op = self.take()[1]
+            right = self.binary(level + 1)
+            left = self.node({"type": "BinaryExpression", "operator": op, "left": left, "right": right},
+                             self.span(left)[0], self.span(right)[1])
+        return left
+
+    def unary(self):
+        token = self.peek()
+        if token is None:
+            raise _Syntax(self.end, "expected expression")
+        if token[0] == "punct" and token[1] in ("-", "+", "~", "!", "*", "&", "++", "--"):
+            self.take()
+            operand = self.unary()
+            return self.node({"type": "UnaryExpression", "operator": token[1], "operand": operand, "prefix": True},
+                             token[2], self.span(operand)[1])
+        if token[0] == "name" and token[1] in ("sizeof", "_Alignof", "__alignof__", "__alignof"):
+            self.take()
+            if self.peek("(") and self.type_follows(self.at + 1):
+                start = self.take()[2]
+                close = self.skip_to_close()
+                operand = self.node({"type": "AttributeTypeName"}, start, close)
+            else:
+                operand = self.unary()
+            return self.node({"type": "UnaryExpression", "operator": token[1], "operand": operand, "prefix": True},
+                             token[2], self.span(operand)[1])
+        if token[0] == "punct" and token[1] == "(" and self.type_follows(self.at + 1):
+            start = self.take()[2]
+            self.skip_to_close()
+            operand = self.unary()
+            return self.node({"type": "AttributeTypeName", "operand": operand}, start, self.span(operand)[1])
+        return self.postfix(self.primary())
+
+    def type_follows(self, index):
+        if index >= len(self.tokens):
+            return False
+        kind, value = self.tokens[index][0], self.tokens[index][1]
+        if kind != "name":
+            return False
+        if value in _TYPE_WORDS:
+            return True
+        found = self.b.lookup(value)
+        return found is not None and found in self.b.typedef_ct
+
+    def skip_to_close(self):
+        depth = 1
+        while self.at < len(self.tokens):
+            token = self.take()
+            if token[1] == "(":
+                depth += 1
+            elif token[1] == ")":
+                depth -= 1
+                if depth == 0:
+                    return token[3]
+        raise _Syntax(self.end, "expected ')'")
+
+    def primary(self):
+        token = self.peek()
+        if token is None:
+            raise _Syntax(self.end, "expected expression")
+        kind, value, start, end = token
+        if kind == "name":
+            if value in _TYPE_WORDS or (self.b.lookup(value) is not None and self.b.lookup(value) in self.b.typedef_ct):
+                if value in _TYPE_WORDS:
+                    raise _Syntax(start, "expected expression")
+                raise _Syntax(start, f"unexpected type name '{value}': expected expression")
+            self.take()
+            return self.node({"type": "Identifier", "name": value}, start, end)
+        if kind == "number":
+            self.take()
+            return self.node({"type": "NumericLiteral", "raw": value}, start, end)
+        if kind == "char":
+            self.take()
+            return self.node({"type": "CharacterLiteral", "raw": value}, start, end)
+        if kind == "string":
+            parts = []
+            first = start
+            while self.peek() is not None and self.peek()[0] == "string":
+                token = self.take()
+                parts.append(token[1])
+                end = token[3]
+            return self.node({"type": "StringLiteral", "parts": parts}, first, end)
+        if kind == "punct" and value == "(":
+            self.take()
+            inner = self.expression()
+            self.expect(")")
+            return inner
+        raise _Syntax(start, "expected expression")
+
+    def postfix(self, e):
+        while True:
+            token = self.peek()
+            if token is None or token[0] != "punct":
+                return e
+            if token[1] == "(":
+                self.take()
+                args = []
+                if not self.peek(")"):
+                    args.append(self.conditional())
+                    while self.peek(","):
+                        self.take()
+                        args.append(self.conditional())
+                close = self.expect(")")
+                e = self.node({"type": "CallExpression", "callee": e, "arguments": args}, self.span(e)[0], close[3])
+            elif token[1] == "[":
+                self.take()
+                index = self.expression()
+                close = self.expect("]")
+                e = self.node({"type": "SubscriptExpression", "base": e, "index": index}, self.span(e)[0], close[3])
+            elif token[1] in (".", "->"):
+                self.take()
+                member = self.peek()
+                if member is None or member[0] != "name":
+                    raise _Syntax(member[2] if member else self.end, "expected identifier")
+                self.take()
+                e = self.node({"type": "MemberExpression", "base": e, "member": member[1], "operator": token[1]},
+                              self.span(e)[0], member[3])
+            elif token[1] in ("++", "--"):
+                self.take()
+                e = self.node({"type": "UnaryExpression", "operator": token[1], "operand": e, "prefix": False},
+                              self.span(e)[0], token[3])
+            else:
+                return e

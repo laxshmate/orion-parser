@@ -15,7 +15,8 @@ from .system_headers import header_tokens
 
 # Built-ins that take type names: keywords of Clang in every mode (-pedantic-errors accepts them)
 _BUILTINS = {"__builtin_va_arg": "BUILTIN_VA_ARG", "__builtin_offsetof": "BUILTIN_OFFSETOF",
-             "__builtin_types_compatible_p": "BUILTIN_TYPES_COMPATIBLE"}
+             "__builtin_types_compatible_p": "BUILTIN_TYPES_COMPATIBLE",
+             "__builtin_convertvector": "BUILTIN_CONVERTVECTOR"}
 # GCC >= 7 knows these types; glibc then uses them, and otherwise typedefs them (`typedef float _Float32;`).
 _FLOAT_N = frozenset({"_Float16", "_Float32", "_Float64", "_Float32x", "_Float64x", "_Float128x", "__float128"})
 # … of which Clang 18 has these as keywords on x86_64 (in user code of every mode too)
@@ -834,6 +835,7 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def p_builtin(self, p):
         """primary : BUILTIN_VA_ARG '(' assignment ',' type_name ')'
+                   | BUILTIN_CONVERTVECTOR '(' assignment ',' type_name ')'
                    | BUILTIN_OFFSETOF '(' type_name ',' offset_member ')'"""
         p[0] = {"type": "BuiltinExpression", "name": p[1], "arguments": [p[3], p[5]]}
         if p.slice[1].type == "BUILTIN_OFFSETOF":

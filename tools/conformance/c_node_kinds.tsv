@@ -32,6 +32,8 @@ json	OffsetOfExpr	-	Ope	libclang	__builtin_offsetof: the member designators are 
 json	ChooseExpr	-	Ope	begin	__builtin_choose_expr (Orion: Ope Builtin, a call of an undeclared __builtin_ name)
 json	TypeTraitExpr	-	Ope	begin	__builtin_types_compatible_p (Orion: Ope Builtin)
 json	AtomicExpr	-	Ope	begin	__c11_atomic_* / __atomic_* builtins (Orion: Ope Builtin)
+json	ShuffleVectorExpr	-	Ope	begin	__builtin_shufflevector (Orion: Ope Builtin, a call of an undeclared __builtin_ name)
+json	ConvertVectorExpr	-	Ope	begin	__builtin_convertvector (Orion: Ope Builtin; the vector type operand is not walked)
 json	StmtExpr	-	Block	begin	GNU ({ … }) (Orion: one Block for the statement expression and its braces)
 json	CompoundStmt	in_stmtexpr	-	transparent	the braces of ({ … }): part of Orion's Block above
 json	IntegerLiteral	-	Num	begin
@@ -124,7 +126,7 @@ libclang	MEMBER_REF	implicit	-	skip	implicit designator of an anonymous struct /
 libclang	(array designator)	designator	Init	dot	array designator [i] / [a ... b] (Orion: Init index at the "["; the index expressions are compared too)
 libclang	MEMBER_REF	offsetof	Init	dot	component of __builtin_offsetof (first one: at its name; later ones: at the ".")
 libclang	(array component)	offsetof	Init	dot	[i] component of __builtin_offsetof (at the "[")
-libclang	UNEXPOSED_EXPR	builtin	Ope	begin	__builtin_va_arg / __builtin_offsetof / __builtin_choose_expr / __builtin_types_compatible_p
+libclang	UNEXPOSED_EXPR	builtin	Ope	begin	__builtin_va_arg / __builtin_offsetof / __builtin_choose_expr / __builtin_types_compatible_p / __builtin_shufflevector / __builtin_convertvector
 libclang	UNEXPOSED_EXPR	wrapper	-	transparent	implicit cast / ConstantExpr / FullExpr / PredefinedExpr wrapper (same extent as its only child)
 libclang	UNEXPOSED_EXPR	binary-conditional	Ope	begin	GNU a ?: b (BinaryConditionalOperator: several children, the first one starts with it)
 libclang	COMPOUND_STMT	-	Block	begin	statements inside a statement expression written in an initializer / a type

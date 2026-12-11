@@ -502,6 +502,8 @@ class Evaluator:
             return ("float" if raw.endswith("f") else "long double" if raw.endswith("l") else "double", ()), []
         if kind == "CharacterLiteral":
             return ("int", ()), []
+        if kind == "BuiltinExpression" and e.get("name") == "__builtin_convertvector":
+            return self.type_name_typed(e["arguments"][1])          # (its vector type: audit8 R11)
         if kind == "MemberExpression":
             inner = self.type_of(e["base"], depth + 1)
             if inner is None:

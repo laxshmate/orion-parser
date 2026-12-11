@@ -463,6 +463,16 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 tail += "".join(c if c in "\r\n" else " " for c in rest[len(tail):])
             return source[:cut] + tail
         passes.insert(0, dict(tolerant=False, edit_preprocessed=edit, _collect_pedantic=True))
+    elif cut is None:
+        # (an error at a literal Clang's lexer or literal parser rejects — `0x`, a character constant too large:
+        # the rest of its declaration was acted on first; the literal read as `0` — audit8 R12)
+        source_text = getattr(error, "source_text", None)
+        literal = re.compile(r"""(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*'?|\.?[0-9](?:[eEpP][+-]|[0-9A-Za-z_.])*""").match(
+            source_text, error.offset) if source_text is not None else None
+        if literal is not None and literal.end() > error.offset:
+            def as_zero(source, at=error.offset, end=literal.end()):
+                return source[:at] + "0" + " " * (end - at - 1) + source[end:]
+            passes.insert(0, dict(tolerant=False, edit_preprocessed=as_zero, _collect_pedantic=True))
     for extra in passes:
         _ORDERING.active = True
         try:

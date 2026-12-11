@@ -2386,7 +2386,8 @@ class TypeChecks:
                 self.type_reject(offset, f"conflicting types for '{name}'")
                 return
             self.knr_promotions(old, new, ast if definition else None)
-        if definition and defined_before and not inline and not self.nodes[previous].get("inline") \
+        aliased = bool({"alias", "ifunc"} & getattr(self, "function_attributes", {}).get(name, set()))
+        if definition and (defined_before or aliased) and not inline and not self.nodes[previous].get("inline") \
                 and not self.nodes[previous].get("builtin"):
             self.type_reject(offset, f"redefinition of '{name}'")
 

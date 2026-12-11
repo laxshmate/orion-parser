@@ -68,6 +68,7 @@ class LayoutAttributes:
         self.var_aligns = {}            # Var -> its `_Alignas` / `aligned` alignment (bytes; None: unknown)
         self.vector_types = {}          # the base of a vector ctype -> (element type words, size in bytes)
         self.owned_attributes = set()   # offsets of attributes a struct / union / enum took
+        self.tag_attribute_groups = {}  # id(specifier) -> (groups before the body, groups after it)
         items = []
         for item in (getattr(unit, "ast", None) or {}).get("systemHeaderExtensions") or ():
             spelling = item.get("spelling", "")
@@ -155,6 +156,8 @@ class LayoutAttributes:
             return
         brace = self.source.find("{", start, end)
         found = self.attributes_in(start, brace if brace >= 0 else end)
+        head = [o for o in self.attribute_offsets if start <= o < (brace if brace >= 0 else end)]
+        tail = []
         at = end
         while True:
             while at < len(self.source) and self.source[at].isspace():
@@ -162,9 +165,11 @@ class LayoutAttributes:
             i = bisect_right(self.attribute_offsets, at - 1)
             if i < len(self.attribute_offsets) and self.attribute_offsets[i] == at:
                 found.extend(self.attributes_in(at, at + 1))
+                tail.append(at)
                 at = self.attribute_end(at)
                 continue
             break
+        self.tag_attribute_groups[id(spec)] = (head, tail)
         for offset, _, _ in found:
             self.owned_attributes.add(offset)
         packed = any(name == "packed" for _, name, _ in found)

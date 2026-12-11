@@ -28,6 +28,7 @@ from .c_checks import SemanticChecks
 from .c_types import TypeChecks, fn_noreturn, unqual
 from .c_decls import DeclChecks
 from .c_atomics import AtomicChecks
+from .c_attributes import AttributeChecks
 from .c_layout import LayoutAttributes
 
 _STORAGE = {"typedef", "extern", "static", "auto", "register", "_Thread_local"}
@@ -105,7 +106,8 @@ class _Fn:
         self.switch_value = {}        # switch node -> the int its condition folds to (EvaluateAsRValue)
 
 
-class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChecks, LayoutAttributes):
+class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChecks, AttributeChecks,
+                    LayoutAttributes):
     def __init__(self, unit, root=None):
         self.flow_init()
         self.unit = unit
@@ -398,7 +400,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         col, macros = self.unit._column(first, start, file, line)
         text = self.text(start if text_start is None else min(start, text_start), end)
         src_text, exact = self.source_text(start, end, file, line, col, system, text)
-        loc = (file, line, col, end_line, system, macros, self.variants(file, line), text, src_text, exact)
+        loc = _Loc((file, line, col, end_line, system, macros, self.variants(file, line), text, src_text, exact))
         self.here = loc
         return loc
 
@@ -828,6 +830,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         else:
             node = self.new_type(spec, keyword, tag, complete=True)
         self.record_layout_attrs(node, spec)
+        head, tail = self.tag_attribute_groups.get(id(spec), ([], []))
+        # (ActOnTag: the attributes before the body; ActOnFields / ActOnEnumBody: those after it — audit8 R17)
+        self.check_attribute_parse(head)
+        self.check_attribute_sema(head, "enum" if keyword == "enum" else "tag", None, tag or "")
         self.defined_tags[id(spec)] = node
         if keyword == "enum":
             if fixed:
@@ -836,6 +842,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.enumerators(node, spec)
         else:
             self.members(node, spec, keyword, tag)
+        self.check_attribute_parse(tail)
+        self.check_attribute_sema(tail, "enum" if keyword == "enum" else "tag", None, tag or "")
         return node, True
 
     def new_type(self, spec, keyword, tag, complete):
@@ -924,8 +932,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.check_noreturn_appertains(declared_at)
                 field_ft = self.declaration_ft(info, chain, marks=marks)
                 field_at = self.name_offset(field["declarator"])
+                groups = self.member_attribute_groups(member, field)
+                self.check_attribute_parse(groups)
                 self.check_parameter_shapes(chain)
                 self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
+                self.check_attribute_sema(groups, "field", field_ft, name)
                 self.check_member(node, name, field_ft, field_at, chain, width,
                                   self.constant(width) if width is not None else None, self.start_of(member), seen)
                 self.check_alignas(info, ct, self.array_dims(chain), field_ft)
@@ -1273,7 +1284,6 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 continue
             else:
                 following = decl["declarators"][position + 1] if position + 1 < len(decl["declarators"]) else None
-                self.check_cleanup_attribute(item, following)
                 out.append(self.declare_var(name, info, chain, item))
                 self.var_layout_attrs(out[-1], info, item, following)
             if position == 0:
@@ -1329,8 +1339,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                         type_value=self.render(info["words"], chain, True))
         base = info["base"]
         self.typedef_ct[node] = (base[0], self.derivs(chain) + base[1])
+        groups = self.item_attribute_groups(item)
+        self.check_attribute_parse(groups)
         self.check_parameter_shapes(chain)
         self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
+        self.check_attribute_sema(groups, "typedef", self.declaration_ft(info, chain), name, info["storage"],
+                                  local=self.fn is not None)
         marks, declared_at = self.item_noreturn(item)
         self.check_noreturn_appertains(declared_at)
         self.typedef_ft[node] = self.declaration_ft(info, chain, marks=marks)
@@ -1398,6 +1412,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 decl.get("specifiers"))
         if typedef_noreturn:
             marks = marks + ["decl"]        # (`nr_fn f;`: the typedef's noreturn function type)
+        groups = self.item_attribute_groups(item) if item is not None else self.definition_attribute_groups(decl)
+        self.check_attribute_parse(groups)
         if not via_typedef:
             self.check_parameter_shapes(chain, decl if item is None else None, names=True)
             self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
@@ -1408,6 +1424,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                                  "function declaration cannot have variably modified type")
         if "_Thread_local" in info["storage"]:
             self.check_thread_local_function(decl, self.name_offset(outer.get("declarator")))
+        self.check_attribute_sema(groups, "function", self.declaration_ft(info, chain, definition=decl if item is None
+                                                                         else None, marks=marks),
+                                  name, info["storage"], definition=item is None, local=self.fn is not None,
+                                  inline="inline" in info["funcspecs"])
         self.check_ordinary_redefinition(name, self.name_offset(outer.get("declarator")))
         if name == "main" and not via_typedef:
             self.check_main(info, chain, outer.get("declarator"))
@@ -1650,10 +1670,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
     def declare_var(self, name, info, chain, item):
         self.declaring_offset = self.name_offset(item["declarator"])
         self.declarator_of_var = item["declarator"]
+        groups = self.item_attribute_groups(item)
+        self.check_attribute_parse(groups)      # (the attributes are parsed with the declarator: audit8 R17)
         # (the declarator's type is built first — GetTypeForDeclarator: its arrays' element checks and bounds
         # chunk by chunk, from the specifiers outwards — before ActOnVariableDeclarator's own checks)
         self.check_parameter_shapes(chain)
         self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
+        # (then ProcessDeclAttributes, before the redeclaration checks: audit8 R16 / R17)
+        self.check_attribute_sema(groups, "var", self.declaration_ft(info, chain), name, info["storage"],
+                                  init=item.get("initializer"), local=self.fn is not None)
         self.check_ordinary_redefinition(name, self.declaring_offset)
         storage_words = info["storage"]
         self.fix_variably_modified(chain, "file" if self.fn is None else "extern" if "extern" in storage_words
@@ -2382,6 +2407,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.ast(node, self.expr(argument), "arg", index)
             if callee["name"].startswith(("__atomic_", "__c11_atomic_")):
                 self.check_builtin_arguments(e)         # (Clang's BuildAtomicExpr, audit8 R10)
+            elif callee["name"] == "__builtin_shufflevector":
+                self.check_shufflevector(e)
             return node
         node = self.add(M.CALL, e, self.num(), callee_name="", resolved=M.UNKNOWN, reason="")
         data = self.nodes[node]
@@ -2514,6 +2541,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.ast(node, self.expr(e["arguments"][0], "readwrite"), "arg", 0)
             self.ctype[node] = self.type_name_of(node, e["arguments"][1])
             self.flow_va_arg(node)
+        elif name == "__builtin_convertvector":
+            # (Clang's ConvertVectorExpr: the operand, then the vector type it is converted to — audit8 R11)
+            self.ast(node, self.expr(e["arguments"][0]), "arg", 0)
+            self.ctype[node] = self.type_name_of(node, e["arguments"][1])
+            self.check_convertvector(e)
         elif name == "__builtin_types_compatible_p":   # GNU, takes two type names; a constant int
             self.nodes[node]["operand_type"] = ", ".join(self.type_text(t) for t in e["arguments"])
             for position, target in enumerate(e["arguments"]):
@@ -2525,6 +2557,78 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.ast(node, part, "item", index)
             self.ctype[node] = ("unsigned long", ())
         return node
+
+    def check_shufflevector(self, e):
+        """Sema::SemaBuiltinShuffleVector: at least two arguments (at the `)`), the first two vectors of one type
+        (with two arguments: the second an integer vector of as many elements), every index an integer constant
+        expression, -1 or below twice the number of elements (at the builtin's name; audit8 R11)."""
+        self.about(e)
+        if not self.check_on:
+            return
+        arguments = e["arguments"]
+        at = self.start_of(e)
+        if len(arguments) < 2:
+            end = self.end_of(e)
+            self.type_reject(end - 1 if end is not None and self.source[end - 1] == ")" else None,
+                             f"too few arguments to function call, expected at least 2, have {len(arguments)}")
+            return
+        shapes = []
+        for argument in arguments[:2]:
+            typed = self.evaluator.type_of(argument)
+            shapes.append(self.shape(typed[0], list(typed[1])) if typed is not None and typed[0] is not None
+                          else None)
+        if None in shapes:
+            return
+        if shapes[0][0] != "vector" or shapes[1][0] != "vector":
+            self.type_reject(at, "first two arguments to '__builtin_shufflevector' must be vectors")
+            return
+        count = shapes[0][1]
+        if len(arguments) == 2:
+            element = shapes[1][2][0]
+            if self.evaluator.int_type(element) is None or shapes[1][1] != count:
+                self.type_reject(at, "first two arguments to '__builtin_shufflevector' must have the same type")
+                return
+        else:
+            types = [self.resolve(self.evaluator.type_of(a)[0]) for a in arguments[:2]]
+            if types[0] is None or types[1] is None:
+                return
+            if types[0] != types[1]:
+                self.type_reject(at, "first two arguments to '__builtin_shufflevector' must have the same type")
+                return
+        for argument in arguments[2:]:
+            if self.ice_problem(argument) is not None:
+                self.type_reject(at, "index for __builtin_shufflevector must be a constant integer")
+                return
+            value = self.constant(argument)
+            if isinstance(value, int) and value != -1 and not 0 <= value < 2 * count:
+                self.type_reject(at, "index for __builtin_shufflevector must be less than the total number of "
+                                     "vector elements")
+                return
+
+    def check_convertvector(self, e):
+        """Sema::SemaConvertVectorExpr: the operand and the type both vectors of the same number of elements (at
+        the builtin's name)."""
+        self.about(e)
+        if not self.check_on:
+            return
+        source = self.evaluator.type_of(e["arguments"][0])
+        target = self.type_name(e["arguments"][1])
+        source_shape = self.shape(source[0], list(source[1])) if source is not None and source[0] is not None \
+            else None
+        target_shape = self.shape(target, self.array_dims(self.chain(e["arguments"][1]["declarator"])[1]))
+        if target_shape is None:
+            resolved = self.resolve(target)
+            if resolved is not None and (resolved[1] or (isinstance(resolved[0], int) and self.nodes[resolved[0]].get(
+                    "category") in ("struct", "union", "enum"))):
+                target_shape = ("other",)        # (an incomplete struct is no vector either)
+        at = self.start_of(e)
+        if source_shape is not None and source_shape[0] != "vector":
+            self.type_reject(at, "first argument to __builtin_convertvector must be a vector")
+        elif target_shape is not None and target_shape[0] != "vector":
+            self.type_reject(at, "second argument to __builtin_convertvector must be of vector type")
+        elif source_shape is not None and target_shape is not None and source_shape[1] != target_shape[1]:
+            self.type_reject(at, "first two arguments to __builtin_convertvector must have the same number of "
+                                 "elements")
 
     def designation(self, member):
         """offsetof member designator → Init nodes (field / index) in order: the first field at its name, a later
@@ -4406,6 +4510,12 @@ _RECORDED_KEYS = ("spelling_file", "spelling_line", "spelling_col", "macro_stack
 class _Loc(tuple):
     """A location tuple that may carry the recorded origin (``extra``)."""
     extra = None
+
+    @property
+    def in_system_header(self):
+        """The place is in a system header (the checks that Clang does not report there ask; before audit 8 the
+        attribute did not exist and every such check reported in system headers too)."""
+        return bool(self[4])
 
 
 def _set_loc(data, loc):
