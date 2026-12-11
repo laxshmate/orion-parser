@@ -1,0 +1,2831 @@
+{
+ "format": 2,
+ "name": "builtin:aarch64",
+ "builtin": true,
+ "clang_target": "aarch64-linux-musl",
+ "compiler": "orion-parser builtin target: GNU C 4.2.1 compatible, macros of clang --target=aarch64-linux-musl (clang version 18.1.8)",
+ "libc": "musl 1.2.5 (https://musl.libc.org/releases/musl-1.2.5.tar.gz, SHA-256 a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4)",
+ "std": "c17",
+ "language": "c",
+ "predefined": [
+  [
+   "_LP64",
+   "1"
+  ],
+  [
+   "__AARCH64EL__",
+   "1"
+  ],
+  [
+   "__AARCH64_CMODEL_SMALL__",
+   "1"
+  ],
+  [
+   "__ARM_64BIT_STATE",
+   "1"
+  ],
+  [
+   "__ARM_ACLE",
+   "200"
+  ],
+  [
+   "__ARM_ALIGN_MAX_STACK_PWR",
+   "4"
+  ],
+  [
+   "__ARM_ARCH",
+   "8"
+  ],
+  [
+   "__ARM_ARCH_ISA_A64",
+   "1"
+  ],
+  [
+   "__ARM_ARCH_PROFILE",
+   "'A'"
+  ],
+  [
+   "__ARM_FEATURE_CLZ",
+   "1"
+  ],
+  [
+   "__ARM_FEATURE_DIRECTED_ROUNDING",
+   "1"
+  ],
+  [
+   "__ARM_FEATURE_DIV",
+   "1"
+  ],
+  [
+   "__ARM_FEATURE_FMA",
+   "1"
+  ],
+  [
+   "__ARM_FEATURE_IDIV",
+   "1"
+  ],
+  [
+   "__ARM_FEATURE_LDREX",
+   "0xF"
+  ],
+  [
+   "__ARM_FEATURE_NUMERIC_MAXMIN",
+   "1"
+  ],
+  [
+   "__ARM_FEATURE_UNALIGNED",
+   "1"
+  ],
+  [
+   "__ARM_FP",
+   "0xE"
+  ],
+  [
+   "__ARM_FP16_ARGS",
+   "1"
+  ],
+  [
+   "__ARM_FP16_FORMAT_IEEE",
+   "1"
+  ],
+  [
+   "__ARM_NEON",
+   "1"
+  ],
+  [
+   "__ARM_NEON_FP",
+   "0xE"
+  ],
+  [
+   "__ARM_PCS_AAPCS64",
+   "1"
+  ],
+  [
+   "__ARM_SIZEOF_MINIMAL_ENUM",
+   "4"
+  ],
+  [
+   "__ARM_SIZEOF_WCHAR_T",
+   "4"
+  ],
+  [
+   "__ARM_STATE_ZA",
+   "1"
+  ],
+  [
+   "__ARM_STATE_ZT0",
+   "1"
+  ],
+  [
+   "__ATOMIC_ACQUIRE",
+   "2"
+  ],
+  [
+   "__ATOMIC_ACQ_REL",
+   "4"
+  ],
+  [
+   "__ATOMIC_CONSUME",
+   "1"
+  ],
+  [
+   "__ATOMIC_RELAXED",
+   "0"
+  ],
+  [
+   "__ATOMIC_RELEASE",
+   "3"
+  ],
+  [
+   "__ATOMIC_SEQ_CST",
+   "5"
+  ],
+  [
+   "__BIGGEST_ALIGNMENT__",
+   "16"
+  ],
+  [
+   "__BITINT_MAXWIDTH__",
+   "128"
+  ],
+  [
+   "__BOOL_WIDTH__",
+   "8"
+  ],
+  [
+   "__BYTE_ORDER__",
+   "__ORDER_LITTLE_ENDIAN__"
+  ],
+  [
+   "__CHAR16_TYPE__",
+   "unsigned short"
+  ],
+  [
+   "__CHAR32_TYPE__",
+   "unsigned int"
+  ],
+  [
+   "__CHAR_BIT__",
+   "8"
+  ],
+  [
+   "__CHAR_UNSIGNED__",
+   "1"
+  ],
+  [
+   "__DBL_DECIMAL_DIG__",
+   "17"
+  ],
+  [
+   "__DBL_DENORM_MIN__",
+   "4.9406564584124654e-324"
+  ],
+  [
+   "__DBL_DIG__",
+   "15"
+  ],
+  [
+   "__DBL_EPSILON__",
+   "2.2204460492503131e-16"
+  ],
+  [
+   "__DBL_HAS_DENORM__",
+   "1"
+  ],
+  [
+   "__DBL_HAS_INFINITY__",
+   "1"
+  ],
+  [
+   "__DBL_HAS_QUIET_NAN__",
+   "1"
+  ],
+  [
+   "__DBL_MANT_DIG__",
+   "53"
+  ],
+  [
+   "__DBL_MAX_10_EXP__",
+   "308"
+  ],
+  [
+   "__DBL_MAX_EXP__",
+   "1024"
+  ],
+  [
+   "__DBL_MAX__",
+   "1.7976931348623157e+308"
+  ],
+  [
+   "__DBL_MIN_10_EXP__",
+   "(-307)"
+  ],
+  [
+   "__DBL_MIN_EXP__",
+   "(-1021)"
+  ],
+  [
+   "__DBL_MIN__",
+   "2.2250738585072014e-308"
+  ],
+  [
+   "__DECIMAL_DIG__",
+   "__LDBL_DECIMAL_DIG__"
+  ],
+  [
+   "__ELF__",
+   "1"
+  ],
+  [
+   "__FINITE_MATH_ONLY__",
+   "0"
+  ],
+  [
+   "__FLT_DECIMAL_DIG__",
+   "9"
+  ],
+  [
+   "__FLT_DENORM_MIN__",
+   "1.40129846e-45F"
+  ],
+  [
+   "__FLT_DIG__",
+   "6"
+  ],
+  [
+   "__FLT_EPSILON__",
+   "1.19209290e-7F"
+  ],
+  [
+   "__FLT_HAS_DENORM__",
+   "1"
+  ],
+  [
+   "__FLT_HAS_INFINITY__",
+   "1"
+  ],
+  [
+   "__FLT_HAS_QUIET_NAN__",
+   "1"
+  ],
+  [
+   "__FLT_MANT_DIG__",
+   "24"
+  ],
+  [
+   "__FLT_MAX_10_EXP__",
+   "38"
+  ],
+  [
+   "__FLT_MAX_EXP__",
+   "128"
+  ],
+  [
+   "__FLT_MAX__",
+   "3.40282347e+38F"
+  ],
+  [
+   "__FLT_MIN_10_EXP__",
+   "(-37)"
+  ],
+  [
+   "__FLT_MIN_EXP__",
+   "(-125)"
+  ],
+  [
+   "__FLT_MIN__",
+   "1.17549435e-38F"
+  ],
+  [
+   "__FLT_RADIX__",
+   "2"
+  ],
+  [
+   "__FP_FAST_FMA",
+   "1"
+  ],
+  [
+   "__FP_FAST_FMAF",
+   "1"
+  ],
+  [
+   "__GCC_ASM_FLAG_OUTPUTS__",
+   "1"
+  ],
+  [
+   "__GCC_ATOMIC_BOOL_LOCK_FREE",
+   "2"
+  ],
+  [
+   "__GCC_ATOMIC_CHAR16_T_LOCK_FREE",
+   "2"
+  ],
+  [
+   "__GCC_ATOMIC_CHAR32_T_LOCK_FREE",
+   "2"
+  ],
+  [
+   "__GCC_ATOMIC_CHAR_LOCK_FREE",
+   "2"
+  ],
+  [
+   "__GCC_ATOMIC_INT_LOCK_FREE",
+   "2"
+  ],
+  [
+   "__GCC_ATOMIC_LLONG_LOCK_FREE",
+   "2"
+  ],
+  [
+   "__GCC_ATOMIC_LONG_LOCK_FREE",
+   "2"
+  ],
+  [
+   "__GCC_ATOMIC_POINTER_LOCK_FREE",
+   "2"
+  ],
+  [
+   "__GCC_ATOMIC_SHORT_LOCK_FREE",
+   "2"
+  ],
+  [
+   "__GCC_ATOMIC_TEST_AND_SET_TRUEVAL",
+   "1"
+  ],
+  [
+   "__GCC_ATOMIC_WCHAR_T_LOCK_FREE",
+   "2"
+  ],
+  [
+   "__GCC_HAVE_DWARF2_CFI_ASM",
+   "1"
+  ],
+  [
+   "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_1",
+   "1"
+  ],
+  [
+   "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16",
+   "1"
+  ],
+  [
+   "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_2",
+   "1"
+  ],
+  [
+   "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_4",
+   "1"
+  ],
+  [
+   "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_8",
+   "1"
+  ],
+  [
+   "__GNUC_STDC_INLINE__",
+   "1"
+  ],
+  [
+   "__GXX_ABI_VERSION",
+   "1002"
+  ],
+  [
+   "__INT16_C_SUFFIX__",
+   ""
+  ],
+  [
+   "__INT16_FMTd__",
+   "\"hd\""
+  ],
+  [
+   "__INT16_FMTi__",
+   "\"hi\""
+  ],
+  [
+   "__INT16_MAX__",
+   "32767"
+  ],
+  [
+   "__INT16_TYPE__",
+   "short"
+  ],
+  [
+   "__INT32_C_SUFFIX__",
+   ""
+  ],
+  [
+   "__INT32_FMTd__",
+   "\"d\""
+  ],
+  [
+   "__INT32_FMTi__",
+   "\"i\""
+  ],
+  [
+   "__INT32_MAX__",
+   "2147483647"
+  ],
+  [
+   "__INT32_TYPE__",
+   "int"
+  ],
+  [
+   "__INT64_C_SUFFIX__",
+   "L"
+  ],
+  [
+   "__INT64_FMTd__",
+   "\"ld\""
+  ],
+  [
+   "__INT64_FMTi__",
+   "\"li\""
+  ],
+  [
+   "__INT64_MAX__",
+   "9223372036854775807L"
+  ],
+  [
+   "__INT64_TYPE__",
+   "long int"
+  ],
+  [
+   "__INT8_C_SUFFIX__",
+   ""
+  ],
+  [
+   "__INT8_FMTd__",
+   "\"hhd\""
+  ],
+  [
+   "__INT8_FMTi__",
+   "\"hhi\""
+  ],
+  [
+   "__INT8_MAX__",
+   "127"
+  ],
+  [
+   "__INT8_TYPE__",
+   "signed char"
+  ],
+  [
+   "__INTMAX_C_SUFFIX__",
+   "L"
+  ],
+  [
+   "__INTMAX_FMTd__",
+   "\"ld\""
+  ],
+  [
+   "__INTMAX_FMTi__",
+   "\"li\""
+  ],
+  [
+   "__INTMAX_MAX__",
+   "9223372036854775807L"
+  ],
+  [
+   "__INTMAX_TYPE__",
+   "long int"
+  ],
+  [
+   "__INTMAX_WIDTH__",
+   "64"
+  ],
+  [
+   "__INTPTR_FMTd__",
+   "\"ld\""
+  ],
+  [
+   "__INTPTR_FMTi__",
+   "\"li\""
+  ],
+  [
+   "__INTPTR_MAX__",
+   "9223372036854775807L"
+  ],
+  [
+   "__INTPTR_TYPE__",
+   "long int"
+  ],
+  [
+   "__INTPTR_WIDTH__",
+   "64"
+  ],
+  [
+   "__INT_FAST16_FMTd__",
+   "\"hd\""
+  ],
+  [
+   "__INT_FAST16_FMTi__",
+   "\"hi\""
+  ],
+  [
+   "__INT_FAST16_MAX__",
+   "32767"
+  ],
+  [
+   "__INT_FAST16_TYPE__",
+   "short"
+  ],
+  [
+   "__INT_FAST16_WIDTH__",
+   "16"
+  ],
+  [
+   "__INT_FAST32_FMTd__",
+   "\"d\""
+  ],
+  [
+   "__INT_FAST32_FMTi__",
+   "\"i\""
+  ],
+  [
+   "__INT_FAST32_MAX__",
+   "2147483647"
+  ],
+  [
+   "__INT_FAST32_TYPE__",
+   "int"
+  ],
+  [
+   "__INT_FAST32_WIDTH__",
+   "32"
+  ],
+  [
+   "__INT_FAST64_FMTd__",
+   "\"ld\""
+  ],
+  [
+   "__INT_FAST64_FMTi__",
+   "\"li\""
+  ],
+  [
+   "__INT_FAST64_MAX__",
+   "9223372036854775807L"
+  ],
+  [
+   "__INT_FAST64_TYPE__",
+   "long int"
+  ],
+  [
+   "__INT_FAST64_WIDTH__",
+   "64"
+  ],
+  [
+   "__INT_FAST8_FMTd__",
+   "\"hhd\""
+  ],
+  [
+   "__INT_FAST8_FMTi__",
+   "\"hhi\""
+  ],
+  [
+   "__INT_FAST8_MAX__",
+   "127"
+  ],
+  [
+   "__INT_FAST8_TYPE__",
+   "signed char"
+  ],
+  [
+   "__INT_FAST8_WIDTH__",
+   "8"
+  ],
+  [
+   "__INT_LEAST16_FMTd__",
+   "\"hd\""
+  ],
+  [
+   "__INT_LEAST16_FMTi__",
+   "\"hi\""
+  ],
+  [
+   "__INT_LEAST16_MAX__",
+   "32767"
+  ],
+  [
+   "__INT_LEAST16_TYPE__",
+   "short"
+  ],
+  [
+   "__INT_LEAST16_WIDTH__",
+   "16"
+  ],
+  [
+   "__INT_LEAST32_FMTd__",
+   "\"d\""
+  ],
+  [
+   "__INT_LEAST32_FMTi__",
+   "\"i\""
+  ],
+  [
+   "__INT_LEAST32_MAX__",
+   "2147483647"
+  ],
+  [
+   "__INT_LEAST32_TYPE__",
+   "int"
+  ],
+  [
+   "__INT_LEAST32_WIDTH__",
+   "32"
+  ],
+  [
+   "__INT_LEAST64_FMTd__",
+   "\"ld\""
+  ],
+  [
+   "__INT_LEAST64_FMTi__",
+   "\"li\""
+  ],
+  [
+   "__INT_LEAST64_MAX__",
+   "9223372036854775807L"
+  ],
+  [
+   "__INT_LEAST64_TYPE__",
+   "long int"
+  ],
+  [
+   "__INT_LEAST64_WIDTH__",
+   "64"
+  ],
+  [
+   "__INT_LEAST8_FMTd__",
+   "\"hhd\""
+  ],
+  [
+   "__INT_LEAST8_FMTi__",
+   "\"hhi\""
+  ],
+  [
+   "__INT_LEAST8_MAX__",
+   "127"
+  ],
+  [
+   "__INT_LEAST8_TYPE__",
+   "signed char"
+  ],
+  [
+   "__INT_LEAST8_WIDTH__",
+   "8"
+  ],
+  [
+   "__INT_MAX__",
+   "2147483647"
+  ],
+  [
+   "__INT_WIDTH__",
+   "32"
+  ],
+  [
+   "__LDBL_DECIMAL_DIG__",
+   "36"
+  ],
+  [
+   "__LDBL_DENORM_MIN__",
+   "6.47517511943802511092443895822764655e-4966L"
+  ],
+  [
+   "__LDBL_DIG__",
+   "33"
+  ],
+  [
+   "__LDBL_EPSILON__",
+   "1.92592994438723585305597794258492732e-34L"
+  ],
+  [
+   "__LDBL_HAS_DENORM__",
+   "1"
+  ],
+  [
+   "__LDBL_HAS_INFINITY__",
+   "1"
+  ],
+  [
+   "__LDBL_HAS_QUIET_NAN__",
+   "1"
+  ],
+  [
+   "__LDBL_MANT_DIG__",
+   "113"
+  ],
+  [
+   "__LDBL_MAX_10_EXP__",
+   "4932"
+  ],
+  [
+   "__LDBL_MAX_EXP__",
+   "16384"
+  ],
+  [
+   "__LDBL_MAX__",
+   "1.18973149535723176508575932662800702e+4932L"
+  ],
+  [
+   "__LDBL_MIN_10_EXP__",
+   "(-4931)"
+  ],
+  [
+   "__LDBL_MIN_EXP__",
+   "(-16381)"
+  ],
+  [
+   "__LDBL_MIN__",
+   "3.36210314311209350626267781732175260e-4932L"
+  ],
+  [
+   "__LITTLE_ENDIAN__",
+   "1"
+  ],
+  [
+   "__LLONG_WIDTH__",
+   "64"
+  ],
+  [
+   "__LONG_LONG_MAX__",
+   "9223372036854775807LL"
+  ],
+  [
+   "__LONG_MAX__",
+   "9223372036854775807L"
+  ],
+  [
+   "__LONG_WIDTH__",
+   "64"
+  ],
+  [
+   "__LP64__",
+   "1"
+  ],
+  [
+   "__NO_INLINE__",
+   "1"
+  ],
+  [
+   "__NO_MATH_ERRNO__",
+   "1"
+  ],
+  [
+   "__ORDER_BIG_ENDIAN__",
+   "4321"
+  ],
+  [
+   "__ORDER_LITTLE_ENDIAN__",
+   "1234"
+  ],
+  [
+   "__ORDER_PDP_ENDIAN__",
+   "3412"
+  ],
+  [
+   "__PIC__",
+   "2"
+  ],
+  [
+   "__PIE__",
+   "2"
+  ],
+  [
+   "__POINTER_WIDTH__",
+   "64"
+  ],
+  [
+   "__PRAGMA_REDEFINE_EXTNAME",
+   "1"
+  ],
+  [
+   "__PTRDIFF_FMTd__",
+   "\"ld\""
+  ],
+  [
+   "__PTRDIFF_FMTi__",
+   "\"li\""
+  ],
+  [
+   "__PTRDIFF_MAX__",
+   "9223372036854775807L"
+  ],
+  [
+   "__PTRDIFF_TYPE__",
+   "long int"
+  ],
+  [
+   "__PTRDIFF_WIDTH__",
+   "64"
+  ],
+  [
+   "__SCHAR_MAX__",
+   "127"
+  ],
+  [
+   "__SHRT_MAX__",
+   "32767"
+  ],
+  [
+   "__SHRT_WIDTH__",
+   "16"
+  ],
+  [
+   "__SIG_ATOMIC_MAX__",
+   "2147483647"
+  ],
+  [
+   "__SIG_ATOMIC_WIDTH__",
+   "32"
+  ],
+  [
+   "__SIZEOF_DOUBLE__",
+   "8"
+  ],
+  [
+   "__SIZEOF_FLOAT__",
+   "4"
+  ],
+  [
+   "__SIZEOF_INT128__",
+   "16"
+  ],
+  [
+   "__SIZEOF_INT__",
+   "4"
+  ],
+  [
+   "__SIZEOF_LONG_DOUBLE__",
+   "16"
+  ],
+  [
+   "__SIZEOF_LONG_LONG__",
+   "8"
+  ],
+  [
+   "__SIZEOF_LONG__",
+   "8"
+  ],
+  [
+   "__SIZEOF_POINTER__",
+   "8"
+  ],
+  [
+   "__SIZEOF_PTRDIFF_T__",
+   "8"
+  ],
+  [
+   "__SIZEOF_SHORT__",
+   "2"
+  ],
+  [
+   "__SIZEOF_SIZE_T__",
+   "8"
+  ],
+  [
+   "__SIZEOF_WCHAR_T__",
+   "4"
+  ],
+  [
+   "__SIZEOF_WINT_T__",
+   "4"
+  ],
+  [
+   "__SIZE_FMTX__",
+   "\"lX\""
+  ],
+  [
+   "__SIZE_FMTo__",
+   "\"lo\""
+  ],
+  [
+   "__SIZE_FMTu__",
+   "\"lu\""
+  ],
+  [
+   "__SIZE_FMTx__",
+   "\"lx\""
+  ],
+  [
+   "__SIZE_MAX__",
+   "18446744073709551615UL"
+  ],
+  [
+   "__SIZE_TYPE__",
+   "long unsigned int"
+  ],
+  [
+   "__SIZE_WIDTH__",
+   "64"
+  ],
+  [
+   "__STDC_HOSTED__",
+   "1"
+  ],
+  [
+   "__STDC_UTF_16__",
+   "1"
+  ],
+  [
+   "__STDC_UTF_32__",
+   "1"
+  ],
+  [
+   "__STDC_VERSION__",
+   "201710L"
+  ],
+  [
+   "__STDC__",
+   "1"
+  ],
+  [
+   "__STRICT_ANSI__",
+   "1"
+  ],
+  [
+   "__UINT16_C_SUFFIX__",
+   ""
+  ],
+  [
+   "__UINT16_FMTX__",
+   "\"hX\""
+  ],
+  [
+   "__UINT16_FMTo__",
+   "\"ho\""
+  ],
+  [
+   "__UINT16_FMTu__",
+   "\"hu\""
+  ],
+  [
+   "__UINT16_FMTx__",
+   "\"hx\""
+  ],
+  [
+   "__UINT16_MAX__",
+   "65535"
+  ],
+  [
+   "__UINT16_TYPE__",
+   "unsigned short"
+  ],
+  [
+   "__UINT32_C_SUFFIX__",
+   "U"
+  ],
+  [
+   "__UINT32_FMTX__",
+   "\"X\""
+  ],
+  [
+   "__UINT32_FMTo__",
+   "\"o\""
+  ],
+  [
+   "__UINT32_FMTu__",
+   "\"u\""
+  ],
+  [
+   "__UINT32_FMTx__",
+   "\"x\""
+  ],
+  [
+   "__UINT32_MAX__",
+   "4294967295U"
+  ],
+  [
+   "__UINT32_TYPE__",
+   "unsigned int"
+  ],
+  [
+   "__UINT64_C_SUFFIX__",
+   "UL"
+  ],
+  [
+   "__UINT64_FMTX__",
+   "\"lX\""
+  ],
+  [
+   "__UINT64_FMTo__",
+   "\"lo\""
+  ],
+  [
+   "__UINT64_FMTu__",
+   "\"lu\""
+  ],
+  [
+   "__UINT64_FMTx__",
+   "\"lx\""
+  ],
+  [
+   "__UINT64_MAX__",
+   "18446744073709551615UL"
+  ],
+  [
+   "__UINT64_TYPE__",
+   "long unsigned int"
+  ],
+  [
+   "__UINT8_C_SUFFIX__",
+   ""
+  ],
+  [
+   "__UINT8_FMTX__",
+   "\"hhX\""
+  ],
+  [
+   "__UINT8_FMTo__",
+   "\"hho\""
+  ],
+  [
+   "__UINT8_FMTu__",
+   "\"hhu\""
+  ],
+  [
+   "__UINT8_FMTx__",
+   "\"hhx\""
+  ],
+  [
+   "__UINT8_MAX__",
+   "255"
+  ],
+  [
+   "__UINT8_TYPE__",
+   "unsigned char"
+  ],
+  [
+   "__UINTMAX_C_SUFFIX__",
+   "UL"
+  ],
+  [
+   "__UINTMAX_FMTX__",
+   "\"lX\""
+  ],
+  [
+   "__UINTMAX_FMTo__",
+   "\"lo\""
+  ],
+  [
+   "__UINTMAX_FMTu__",
+   "\"lu\""
+  ],
+  [
+   "__UINTMAX_FMTx__",
+   "\"lx\""
+  ],
+  [
+   "__UINTMAX_MAX__",
+   "18446744073709551615UL"
+  ],
+  [
+   "__UINTMAX_TYPE__",
+   "long unsigned int"
+  ],
+  [
+   "__UINTMAX_WIDTH__",
+   "64"
+  ],
+  [
+   "__UINTPTR_FMTX__",
+   "\"lX\""
+  ],
+  [
+   "__UINTPTR_FMTo__",
+   "\"lo\""
+  ],
+  [
+   "__UINTPTR_FMTu__",
+   "\"lu\""
+  ],
+  [
+   "__UINTPTR_FMTx__",
+   "\"lx\""
+  ],
+  [
+   "__UINTPTR_MAX__",
+   "18446744073709551615UL"
+  ],
+  [
+   "__UINTPTR_TYPE__",
+   "long unsigned int"
+  ],
+  [
+   "__UINTPTR_WIDTH__",
+   "64"
+  ],
+  [
+   "__UINT_FAST16_FMTX__",
+   "\"hX\""
+  ],
+  [
+   "__UINT_FAST16_FMTo__",
+   "\"ho\""
+  ],
+  [
+   "__UINT_FAST16_FMTu__",
+   "\"hu\""
+  ],
+  [
+   "__UINT_FAST16_FMTx__",
+   "\"hx\""
+  ],
+  [
+   "__UINT_FAST16_MAX__",
+   "65535"
+  ],
+  [
+   "__UINT_FAST16_TYPE__",
+   "unsigned short"
+  ],
+  [
+   "__UINT_FAST32_FMTX__",
+   "\"X\""
+  ],
+  [
+   "__UINT_FAST32_FMTo__",
+   "\"o\""
+  ],
+  [
+   "__UINT_FAST32_FMTu__",
+   "\"u\""
+  ],
+  [
+   "__UINT_FAST32_FMTx__",
+   "\"x\""
+  ],
+  [
+   "__UINT_FAST32_MAX__",
+   "4294967295U"
+  ],
+  [
+   "__UINT_FAST32_TYPE__",
+   "unsigned int"
+  ],
+  [
+   "__UINT_FAST64_FMTX__",
+   "\"lX\""
+  ],
+  [
+   "__UINT_FAST64_FMTo__",
+   "\"lo\""
+  ],
+  [
+   "__UINT_FAST64_FMTu__",
+   "\"lu\""
+  ],
+  [
+   "__UINT_FAST64_FMTx__",
+   "\"lx\""
+  ],
+  [
+   "__UINT_FAST64_MAX__",
+   "18446744073709551615UL"
+  ],
+  [
+   "__UINT_FAST64_TYPE__",
+   "long unsigned int"
+  ],
+  [
+   "__UINT_FAST8_FMTX__",
+   "\"hhX\""
+  ],
+  [
+   "__UINT_FAST8_FMTo__",
+   "\"hho\""
+  ],
+  [
+   "__UINT_FAST8_FMTu__",
+   "\"hhu\""
+  ],
+  [
+   "__UINT_FAST8_FMTx__",
+   "\"hhx\""
+  ],
+  [
+   "__UINT_FAST8_MAX__",
+   "255"
+  ],
+  [
+   "__UINT_FAST8_TYPE__",
+   "unsigned char"
+  ],
+  [
+   "__UINT_LEAST16_FMTX__",
+   "\"hX\""
+  ],
+  [
+   "__UINT_LEAST16_FMTo__",
+   "\"ho\""
+  ],
+  [
+   "__UINT_LEAST16_FMTu__",
+   "\"hu\""
+  ],
+  [
+   "__UINT_LEAST16_FMTx__",
+   "\"hx\""
+  ],
+  [
+   "__UINT_LEAST16_MAX__",
+   "65535"
+  ],
+  [
+   "__UINT_LEAST16_TYPE__",
+   "unsigned short"
+  ],
+  [
+   "__UINT_LEAST32_FMTX__",
+   "\"X\""
+  ],
+  [
+   "__UINT_LEAST32_FMTo__",
+   "\"o\""
+  ],
+  [
+   "__UINT_LEAST32_FMTu__",
+   "\"u\""
+  ],
+  [
+   "__UINT_LEAST32_FMTx__",
+   "\"x\""
+  ],
+  [
+   "__UINT_LEAST32_MAX__",
+   "4294967295U"
+  ],
+  [
+   "__UINT_LEAST32_TYPE__",
+   "unsigned int"
+  ],
+  [
+   "__UINT_LEAST64_FMTX__",
+   "\"lX\""
+  ],
+  [
+   "__UINT_LEAST64_FMTo__",
+   "\"lo\""
+  ],
+  [
+   "__UINT_LEAST64_FMTu__",
+   "\"lu\""
+  ],
+  [
+   "__UINT_LEAST64_FMTx__",
+   "\"lx\""
+  ],
+  [
+   "__UINT_LEAST64_MAX__",
+   "18446744073709551615UL"
+  ],
+  [
+   "__UINT_LEAST64_TYPE__",
+   "long unsigned int"
+  ],
+  [
+   "__UINT_LEAST8_FMTX__",
+   "\"hhX\""
+  ],
+  [
+   "__UINT_LEAST8_FMTo__",
+   "\"hho\""
+  ],
+  [
+   "__UINT_LEAST8_FMTu__",
+   "\"hhu\""
+  ],
+  [
+   "__UINT_LEAST8_FMTx__",
+   "\"hhx\""
+  ],
+  [
+   "__UINT_LEAST8_MAX__",
+   "255"
+  ],
+  [
+   "__UINT_LEAST8_TYPE__",
+   "unsigned char"
+  ],
+  [
+   "__USER_LABEL_PREFIX__",
+   ""
+  ],
+  [
+   "__WCHAR_MAX__",
+   "4294967295U"
+  ],
+  [
+   "__WCHAR_TYPE__",
+   "unsigned int"
+  ],
+  [
+   "__WCHAR_UNSIGNED__",
+   "1"
+  ],
+  [
+   "__WCHAR_WIDTH__",
+   "32"
+  ],
+  [
+   "__WINT_MAX__",
+   "4294967295U"
+  ],
+  [
+   "__WINT_TYPE__",
+   "unsigned int"
+  ],
+  [
+   "__WINT_UNSIGNED__",
+   "1"
+  ],
+  [
+   "__WINT_WIDTH__",
+   "32"
+  ],
+  [
+   "__aarch64__",
+   "1"
+  ],
+  [
+   "__gnu_linux__",
+   "1"
+  ],
+  [
+   "__linux",
+   "1"
+  ],
+  [
+   "__linux__",
+   "1"
+  ],
+  [
+   "__pic__",
+   "2"
+  ],
+  [
+   "__pie__",
+   "2"
+  ],
+  [
+   "__unix",
+   "1"
+  ],
+  [
+   "__unix__",
+   "1"
+  ],
+  [
+   "__GNUC__",
+   "4"
+  ],
+  [
+   "__GNUC_MINOR__",
+   "2"
+  ],
+  [
+   "__GNUC_PATCHLEVEL__",
+   "1"
+  ],
+  [
+   "__VERSION__",
+   "\"4.2.1 Compatible orion-parser builtin target (musl 1.2.5, aarch64)\""
+  ]
+ ],
+ "predefined_note": "clang --target=aarch64-linux-musl -dM -E -std=c17 -x c -, without the Clang-only names (__clang__ ...); __GNUC__ 4.2.1 and __VERSION__ set by make_builtin_targets.py",
+ "std_predefined": {
+  "c89": {
+   "undef": [
+    "__GNUC_STDC_INLINE__",
+    "__STDC_VERSION__"
+   ],
+   "define": [
+    [
+     "__GNUC_GNU_INLINE__",
+     "1"
+    ]
+   ]
+  },
+  "c94": {
+   "undef": [
+    "__GNUC_STDC_INLINE__"
+   ],
+   "define": [
+    [
+     "__GNUC_GNU_INLINE__",
+     "1"
+    ],
+    [
+     "__STDC_VERSION__",
+     "199409L"
+    ]
+   ]
+  },
+  "c99": {
+   "undef": [],
+   "define": [
+    [
+     "__STDC_VERSION__",
+     "199901L"
+    ]
+   ]
+  },
+  "c11": {
+   "undef": [],
+   "define": [
+    [
+     "__STDC_VERSION__",
+     "201112L"
+    ]
+   ]
+  },
+  "c17": {
+   "undef": [],
+   "define": []
+  },
+  "c2x": {
+   "undef": [],
+   "define": [
+    [
+     "__STDC_VERSION__",
+     "202311L"
+    ]
+   ]
+  },
+  "gnu89": {
+   "undef": [
+    "__GNUC_STDC_INLINE__",
+    "__STDC_VERSION__",
+    "__STRICT_ANSI__"
+   ],
+   "define": [
+    [
+     "__GNUC_GNU_INLINE__",
+     "1"
+    ],
+    [
+     "linux",
+     "1"
+    ],
+    [
+     "unix",
+     "1"
+    ]
+   ]
+  },
+  "gnu99": {
+   "undef": [
+    "__STRICT_ANSI__"
+   ],
+   "define": [
+    [
+     "__STDC_VERSION__",
+     "199901L"
+    ],
+    [
+     "linux",
+     "1"
+    ],
+    [
+     "unix",
+     "1"
+    ]
+   ]
+  },
+  "gnu11": {
+   "undef": [
+    "__STRICT_ANSI__"
+   ],
+   "define": [
+    [
+     "__STDC_VERSION__",
+     "201112L"
+    ],
+    [
+     "linux",
+     "1"
+    ],
+    [
+     "unix",
+     "1"
+    ]
+   ]
+  },
+  "gnu17": {
+   "undef": [
+    "__STRICT_ANSI__"
+   ],
+   "define": [
+    [
+     "linux",
+     "1"
+    ],
+    [
+     "unix",
+     "1"
+    ]
+   ]
+  },
+  "gnu2x": {
+   "undef": [
+    "__STRICT_ANSI__"
+   ],
+   "define": [
+    [
+     "__STDC_VERSION__",
+     "202311L"
+    ],
+    [
+     "linux",
+     "1"
+    ],
+    [
+     "unix",
+     "1"
+    ]
+   ]
+  }
+ },
+ "std_predefined_note": "per standard: the difference from 'predefined' (same command with -std=<spelling>); spellings: {'c89': 'c89', 'c94': 'iso9899:199409', 'c99': 'c99', 'c11': 'c11', 'c17': 'c17', 'c2x': 'c2x', 'gnu89': 'gnu89', 'gnu99': 'gnu99', 'gnu11': 'gnu11', 'gnu17': 'gnu17', 'gnu2x': 'gnu2x'}",
+ "assertions": [
+  "cpu=aarch64",
+  "machine=aarch64",
+  "system=linux",
+  "system=posix",
+  "system=unix"
+ ],
+ "pre_include": "stdc-predef.h",
+ "system_dirs": [
+  {
+   "path": "/usr/include",
+   "sysp": 2
+  }
+ ],
+ "quote_dirs": [],
+ "specials": {
+  "__has_include": true,
+  "__has_include_next": true,
+  "__has_attribute": true,
+  "__has_cpp_attribute": true,
+  "__has_c_attribute": true,
+  "__has_builtin": true
+ },
+ "has_attribute": {
+  "NSObject": 1,
+  "__access__": 1,
+  "__alias__": 1,
+  "__aligned__": 1,
+  "__alloc_align__": 1,
+  "__alloc_size__": 1,
+  "__always_inline__": 1,
+  "__artificial__": 1,
+  "__assume_aligned__": 1,
+  "__cleanup__": 1,
+  "__cold__": 1,
+  "__common__": 1,
+  "__const__": 1,
+  "__constructor__": 1,
+  "__copy__": 1,
+  "__deprecated__": 201904,
+  "__designated_init__": 1,
+  "__destructor__": 1,
+  "__error__": 1,
+  "__externally_visible__": 1,
+  "__fallthrough__": 201904,
+  "__fd_arg__": 0,
+  "__flatten__": 1,
+  "__format__": 1,
+  "__format_arg__": 1,
+  "__gnu_inline__": 1,
+  "__hot__": 1,
+  "__ifunc__": 1,
+  "__leaf__": 1,
+  "__malloc__": 1,
+  "__may_alias__": 1,
+  "__mode__": 1,
+  "__no_icf__": 1,
+  "__no_instrument_function__": 1,
+  "__no_reorder__": 1,
+  "__no_sanitize__": 1,
+  "__no_sanitize_address__": 1,
+  "__no_split_stack__": 1,
+  "__no_stack_limit__": 1,
+  "__noclone__": 1,
+  "__nocommon__": 1,
+  "__noinline__": 1,
+  "__noipa__": 1,
+  "__nonnull__": 1,
+  "__nonstring__": 1,
+  "__noplt__": 1,
+  "__noreturn__": 1,
+  "__nothrow__": 1,
+  "__objc_root_class__": 1,
+  "__optimize__": 1,
+  "__packed__": 1,
+  "__pure__": 1,
+  "__returns_nonnull__": 1,
+  "__returns_twice__": 1,
+  "__scalar_storage_order__": 1,
+  "__section__": 1,
+  "__sentinel__": 1,
+  "__simd__": 1,
+  "__target__": 1,
+  "__target_clones__": 1,
+  "__tls_model__": 1,
+  "__transparent_union__": 1,
+  "__unavailable__": 0,
+  "__unused__": 1,
+  "__used__": 1,
+  "__vector_size__": 1,
+  "__visibility__": 1,
+  "__warn_unused_result__": 1,
+  "__warning__": 1,
+  "__weak__": 1,
+  "__weakref__": 1,
+  "access": 1,
+  "alias": 1,
+  "aligned": 1,
+  "alloc_align": 1,
+  "alloc_size": 1,
+  "always_inline": 1,
+  "artificial": 1,
+  "assume_aligned": 1,
+  "callee_pop_aggregate_return": 1,
+  "cdecl": 1,
+  "cleanup": 1,
+  "cold": 1,
+  "common": 1,
+  "const": 1,
+  "constructor": 1,
+  "copy": 1,
+  "deprecated": 201904,
+  "designated_init": 1,
+  "destructor": 1,
+  "error": 1,
+  "externally_visible": 1,
+  "fallthrough": 201904,
+  "fastcall": 1,
+  "fd_arg": 0,
+  "fentry_name": 1,
+  "fentry_section": 1,
+  "flatten": 1,
+  "force_align_arg_pointer": 1,
+  "format": 1,
+  "format_arg": 1,
+  "gcc_struct": 1,
+  "gnu_inline": 1,
+  "hot": 1,
+  "ifunc": 1,
+  "indirect_branch": 1,
+  "indirect_return": 1,
+  "interrupt": 1,
+  "leaf": 1,
+  "malloc": 1,
+  "may_alias": 1,
+  "maybe_unused": 201904,
+  "mode": 1,
+  "ms_abi": 1,
+  "ms_hook_prologue": 1,
+  "ms_struct": 1,
+  "naked": 1,
+  "no_address_safety_analysis": 1,
+  "no_caller_saved_registers": 1,
+  "no_icf": 1,
+  "no_instrument_function": 1,
+  "no_profile_instrument_function": 1,
+  "no_reorder": 1,
+  "no_sanitize": 1,
+  "no_sanitize_address": 1,
+  "no_sanitize_thread": 1,
+  "no_sanitize_undefined": 1,
+  "no_split_stack": 1,
+  "no_stack_limit": 1,
+  "no_stack_protector": 1,
+  "nocf_check": 1,
+  "noclone": 1,
+  "nocommon": 1,
+  "nodiscard": 202003,
+  "noinline": 1,
+  "noipa": 1,
+  "nonnull": 1,
+  "nonstring": 1,
+  "noplt": 1,
+  "noreturn": 1,
+  "nothrow": 1,
+  "objc_nullability": 1,
+  "objc_root_class": 1,
+  "optimize": 1,
+  "packed": 1,
+  "pure": 1,
+  "retain": 1,
+  "returns_nonnull": 1,
+  "returns_twice": 1,
+  "scalar_storage_order": 1,
+  "section": 1,
+  "sentinel": 1,
+  "signed_bool_precision": 1,
+  "simd": 1,
+  "stdcall": 1,
+  "sysv_abi": 1,
+  "target": 1,
+  "target_clones": 1,
+  "thiscall": 1,
+  "tls_model": 1,
+  "transaction_callable": 1,
+  "transaction_may_cancel_outer": 1,
+  "transaction_pure": 1,
+  "transaction_safe_dynamic": 1,
+  "transaction_unsafe": 1,
+  "transaction_wrap": 1,
+  "transparent_union": 1,
+  "unavailable": 0,
+  "unused": 1,
+  "used": 1,
+  "vector_size": 1,
+  "visibility": 1,
+  "warn_if_not_aligned": 1,
+  "warn_unused": 1,
+  "warn_unused_result": 1,
+  "warning": 1,
+  "weak": 1,
+  "weakref": 1
+ },
+ "has_builtin": {
+  "__atomic_add_fetch": 1,
+  "__atomic_add_fetch_1": 1,
+  "__atomic_add_fetch_16": 1,
+  "__atomic_add_fetch_2": 1,
+  "__atomic_add_fetch_4": 1,
+  "__atomic_add_fetch_8": 1,
+  "__atomic_always_lock_free": 1,
+  "__atomic_and_fetch": 1,
+  "__atomic_and_fetch_1": 1,
+  "__atomic_and_fetch_16": 1,
+  "__atomic_and_fetch_2": 1,
+  "__atomic_and_fetch_4": 1,
+  "__atomic_and_fetch_8": 1,
+  "__atomic_clear": 1,
+  "__atomic_compare_exchange": 1,
+  "__atomic_compare_exchange_1": 1,
+  "__atomic_compare_exchange_16": 1,
+  "__atomic_compare_exchange_2": 1,
+  "__atomic_compare_exchange_4": 1,
+  "__atomic_compare_exchange_8": 1,
+  "__atomic_compare_exchange_n": 1,
+  "__atomic_exchange": 1,
+  "__atomic_exchange_1": 1,
+  "__atomic_exchange_16": 1,
+  "__atomic_exchange_2": 1,
+  "__atomic_exchange_4": 1,
+  "__atomic_exchange_8": 1,
+  "__atomic_exchange_n": 1,
+  "__atomic_feraiseexcept": 1,
+  "__atomic_fetch_add": 1,
+  "__atomic_fetch_add_1": 1,
+  "__atomic_fetch_add_16": 1,
+  "__atomic_fetch_add_2": 1,
+  "__atomic_fetch_add_4": 1,
+  "__atomic_fetch_add_8": 1,
+  "__atomic_fetch_and": 1,
+  "__atomic_fetch_and_1": 1,
+  "__atomic_fetch_and_16": 1,
+  "__atomic_fetch_and_2": 1,
+  "__atomic_fetch_and_4": 1,
+  "__atomic_fetch_and_8": 1,
+  "__atomic_fetch_nand": 1,
+  "__atomic_fetch_nand_1": 1,
+  "__atomic_fetch_nand_16": 1,
+  "__atomic_fetch_nand_2": 1,
+  "__atomic_fetch_nand_4": 1,
+  "__atomic_fetch_nand_8": 1,
+  "__atomic_fetch_or": 1,
+  "__atomic_fetch_or_1": 1,
+  "__atomic_fetch_or_16": 1,
+  "__atomic_fetch_or_2": 1,
+  "__atomic_fetch_or_4": 1,
+  "__atomic_fetch_or_8": 1,
+  "__atomic_fetch_sub": 1,
+  "__atomic_fetch_sub_1": 1,
+  "__atomic_fetch_sub_16": 1,
+  "__atomic_fetch_sub_2": 1,
+  "__atomic_fetch_sub_4": 1,
+  "__atomic_fetch_sub_8": 1,
+  "__atomic_fetch_xor": 1,
+  "__atomic_fetch_xor_1": 1,
+  "__atomic_fetch_xor_16": 1,
+  "__atomic_fetch_xor_2": 1,
+  "__atomic_fetch_xor_4": 1,
+  "__atomic_fetch_xor_8": 1,
+  "__atomic_is_lock_free": 1,
+  "__atomic_load": 1,
+  "__atomic_load_1": 1,
+  "__atomic_load_16": 1,
+  "__atomic_load_2": 1,
+  "__atomic_load_4": 1,
+  "__atomic_load_8": 1,
+  "__atomic_load_n": 1,
+  "__atomic_nand_fetch": 1,
+  "__atomic_nand_fetch_1": 1,
+  "__atomic_nand_fetch_16": 1,
+  "__atomic_nand_fetch_2": 1,
+  "__atomic_nand_fetch_4": 1,
+  "__atomic_nand_fetch_8": 1,
+  "__atomic_or_fetch": 1,
+  "__atomic_or_fetch_1": 1,
+  "__atomic_or_fetch_16": 1,
+  "__atomic_or_fetch_2": 1,
+  "__atomic_or_fetch_4": 1,
+  "__atomic_or_fetch_8": 1,
+  "__atomic_signal_fence": 1,
+  "__atomic_store": 1,
+  "__atomic_store_1": 1,
+  "__atomic_store_16": 1,
+  "__atomic_store_2": 1,
+  "__atomic_store_4": 1,
+  "__atomic_store_8": 1,
+  "__atomic_store_n": 1,
+  "__atomic_sub_fetch": 1,
+  "__atomic_sub_fetch_1": 1,
+  "__atomic_sub_fetch_16": 1,
+  "__atomic_sub_fetch_2": 1,
+  "__atomic_sub_fetch_4": 1,
+  "__atomic_sub_fetch_8": 1,
+  "__atomic_test_and_set": 1,
+  "__atomic_thread_fence": 1,
+  "__atomic_xor_fetch": 1,
+  "__atomic_xor_fetch_1": 1,
+  "__atomic_xor_fetch_16": 1,
+  "__atomic_xor_fetch_2": 1,
+  "__atomic_xor_fetch_4": 1,
+  "__atomic_xor_fetch_8": 1,
+  "__builtin_FILE": 1,
+  "__builtin_FUNCTION": 1,
+  "__builtin_LINE": 1,
+  "__builtin__Exit": 1,
+  "__builtin___clear_cache": 1,
+  "__builtin___fprintf_chk": 1,
+  "__builtin___memcpy_chk": 1,
+  "__builtin___memmove_chk": 1,
+  "__builtin___mempcpy_chk": 1,
+  "__builtin___memset_chk": 1,
+  "__builtin___printf_chk": 1,
+  "__builtin___snprintf_chk": 1,
+  "__builtin___sprintf_chk": 1,
+  "__builtin___stpcpy_chk": 1,
+  "__builtin___stpncpy_chk": 1,
+  "__builtin___strcat_chk": 1,
+  "__builtin___strcpy_chk": 1,
+  "__builtin___strncat_chk": 1,
+  "__builtin___strncpy_chk": 1,
+  "__builtin___vfprintf_chk": 1,
+  "__builtin___vprintf_chk": 1,
+  "__builtin___vsnprintf_chk": 1,
+  "__builtin___vsprintf_chk": 1,
+  "__builtin__exit": 1,
+  "__builtin_abort": 1,
+  "__builtin_abs": 1,
+  "__builtin_acc_on_device": 1,
+  "__builtin_acos": 1,
+  "__builtin_acosf": 1,
+  "__builtin_acosh": 1,
+  "__builtin_acoshf": 1,
+  "__builtin_acoshl": 1,
+  "__builtin_acosl": 1,
+  "__builtin_add_overflow": 1,
+  "__builtin_add_overflow_p": 1,
+  "__builtin_addressof": 0,
+  "__builtin_adjust_descriptor": 1,
+  "__builtin_adjust_trampoline": 1,
+  "__builtin_aggregate_incoming_address": 1,
+  "__builtin_aligned_alloc": 1,
+  "__builtin_alloca": 1,
+  "__builtin_alloca_with_align": 1,
+  "__builtin_alloca_with_align_and_max": 1,
+  "__builtin_apply": 1,
+  "__builtin_apply_args": 1,
+  "__builtin_asin": 1,
+  "__builtin_asinf": 1,
+  "__builtin_asinh": 1,
+  "__builtin_asinhf": 1,
+  "__builtin_asinhl": 1,
+  "__builtin_asinl": 1,
+  "__builtin_assume": 0,
+  "__builtin_assume_aligned": 1,
+  "__builtin_atan": 1,
+  "__builtin_atan2": 1,
+  "__builtin_atan2f": 1,
+  "__builtin_atan2l": 1,
+  "__builtin_atanf": 1,
+  "__builtin_atanh": 1,
+  "__builtin_atanhf": 1,
+  "__builtin_atanhl": 1,
+  "__builtin_atanl": 1,
+  "__builtin_bcmp": 1,
+  "__builtin_bcopy": 1,
+  "__builtin_bit_cast": 0,
+  "__builtin_bswap128": 1,
+  "__builtin_bswap16": 1,
+  "__builtin_bswap32": 1,
+  "__builtin_bswap64": 1,
+  "__builtin_bzero": 1,
+  "__builtin_cabs": 1,
+  "__builtin_cabsf": 1,
+  "__builtin_cabsl": 1,
+  "__builtin_cacos": 1,
+  "__builtin_cacosf": 1,
+  "__builtin_cacosh": 1,
+  "__builtin_cacoshf": 1,
+  "__builtin_cacoshl": 1,
+  "__builtin_cacosl": 1,
+  "__builtin_calloc": 1,
+  "__builtin_carg": 1,
+  "__builtin_cargf": 1,
+  "__builtin_cargl": 1,
+  "__builtin_casin": 1,
+  "__builtin_casinf": 1,
+  "__builtin_casinh": 1,
+  "__builtin_casinhf": 1,
+  "__builtin_casinhl": 1,
+  "__builtin_casinl": 1,
+  "__builtin_catan": 1,
+  "__builtin_catanf": 1,
+  "__builtin_catanh": 1,
+  "__builtin_catanhf": 1,
+  "__builtin_catanhl": 1,
+  "__builtin_catanl": 1,
+  "__builtin_cbrt": 1,
+  "__builtin_cbrtf": 1,
+  "__builtin_cbrtl": 1,
+  "__builtin_ccos": 1,
+  "__builtin_ccosf": 1,
+  "__builtin_ccosh": 1,
+  "__builtin_ccoshf": 1,
+  "__builtin_ccoshl": 1,
+  "__builtin_ccosl": 1,
+  "__builtin_ceil": 1,
+  "__builtin_ceilf": 1,
+  "__builtin_ceilf128": 1,
+  "__builtin_ceilf32": 1,
+  "__builtin_ceilf32x": 1,
+  "__builtin_ceilf64": 1,
+  "__builtin_ceilf64x": 1,
+  "__builtin_ceill": 1,
+  "__builtin_cexp": 1,
+  "__builtin_cexpf": 1,
+  "__builtin_cexpi": 1,
+  "__builtin_cexpif": 1,
+  "__builtin_cexpil": 1,
+  "__builtin_cexpl": 1,
+  "__builtin_choose_expr": 1,
+  "__builtin_cimag": 1,
+  "__builtin_cimagf": 1,
+  "__builtin_cimagl": 1,
+  "__builtin_classify_type": 1,
+  "__builtin_clear_padding": 1,
+  "__builtin_clog": 1,
+  "__builtin_clog10": 1,
+  "__builtin_clog10f": 1,
+  "__builtin_clog10l": 1,
+  "__builtin_clogf": 1,
+  "__builtin_clogl": 1,
+  "__builtin_clrsb": 1,
+  "__builtin_clrsbimax": 1,
+  "__builtin_clrsbl": 1,
+  "__builtin_clrsbll": 1,
+  "__builtin_clz": 1,
+  "__builtin_clzimax": 1,
+  "__builtin_clzl": 1,
+  "__builtin_clzll": 1,
+  "__builtin_complex": 0,
+  "__builtin_conj": 1,
+  "__builtin_conjf": 1,
+  "__builtin_conjl": 1,
+  "__builtin_constant_p": 1,
+  "__builtin_convertvector": 1,
+  "__builtin_copysign": 1,
+  "__builtin_copysignf": 1,
+  "__builtin_copysignf128": 1,
+  "__builtin_copysignf32": 1,
+  "__builtin_copysignf32x": 1,
+  "__builtin_copysignf64": 1,
+  "__builtin_copysignf64x": 1,
+  "__builtin_copysignl": 1,
+  "__builtin_copysignq": 1,
+  "__builtin_cos": 1,
+  "__builtin_cosf": 1,
+  "__builtin_cosh": 1,
+  "__builtin_coshf": 1,
+  "__builtin_coshl": 1,
+  "__builtin_cosl": 1,
+  "__builtin_cpow": 1,
+  "__builtin_cpowf": 1,
+  "__builtin_cpowl": 1,
+  "__builtin_cproj": 1,
+  "__builtin_cprojf": 1,
+  "__builtin_cprojl": 1,
+  "__builtin_cpu_init": 1,
+  "__builtin_cpu_is": 1,
+  "__builtin_cpu_supports": 1,
+  "__builtin_creal": 1,
+  "__builtin_crealf": 1,
+  "__builtin_creall": 1,
+  "__builtin_csin": 1,
+  "__builtin_csinf": 1,
+  "__builtin_csinh": 1,
+  "__builtin_csinhf": 1,
+  "__builtin_csinhl": 1,
+  "__builtin_csinl": 1,
+  "__builtin_csqrt": 1,
+  "__builtin_csqrtf": 1,
+  "__builtin_csqrtl": 1,
+  "__builtin_ctan": 1,
+  "__builtin_ctanf": 1,
+  "__builtin_ctanh": 1,
+  "__builtin_ctanhf": 1,
+  "__builtin_ctanhl": 1,
+  "__builtin_ctanl": 1,
+  "__builtin_ctz": 1,
+  "__builtin_ctzimax": 1,
+  "__builtin_ctzl": 1,
+  "__builtin_ctzll": 1,
+  "__builtin_dcgettext": 1,
+  "__builtin_dgettext": 1,
+  "__builtin_drem": 1,
+  "__builtin_dremf": 1,
+  "__builtin_dreml": 1,
+  "__builtin_dwarf_cfa": 1,
+  "__builtin_dwarf_sp_column": 1,
+  "__builtin_dynamic_object_size": 0,
+  "__builtin_eh_copy_values": 1,
+  "__builtin_eh_filter": 1,
+  "__builtin_eh_pointer": 1,
+  "__builtin_eh_return": 1,
+  "__builtin_eh_return_data_regno": 1,
+  "__builtin_erf": 1,
+  "__builtin_erfc": 1,
+  "__builtin_erfcf": 1,
+  "__builtin_erfcl": 1,
+  "__builtin_erff": 1,
+  "__builtin_erfl": 1,
+  "__builtin_execl": 1,
+  "__builtin_execle": 1,
+  "__builtin_execlp": 1,
+  "__builtin_execv": 1,
+  "__builtin_execve": 1,
+  "__builtin_execvp": 1,
+  "__builtin_exit": 1,
+  "__builtin_exp": 1,
+  "__builtin_exp10": 1,
+  "__builtin_exp10f": 1,
+  "__builtin_exp10l": 1,
+  "__builtin_exp2": 1,
+  "__builtin_exp2f": 1,
+  "__builtin_exp2l": 1,
+  "__builtin_expect": 1,
+  "__builtin_expect_with_probability": 1,
+  "__builtin_expf": 1,
+  "__builtin_expl": 1,
+  "__builtin_expm1": 1,
+  "__builtin_expm1f": 1,
+  "__builtin_expm1l": 1,
+  "__builtin_extend_pointer": 1,
+  "__builtin_extract_return_addr": 1,
+  "__builtin_fabs": 1,
+  "__builtin_fabsd128": 1,
+  "__builtin_fabsd32": 1,
+  "__builtin_fabsd64": 1,
+  "__builtin_fabsf": 1,
+  "__builtin_fabsf128": 1,
+  "__builtin_fabsf32": 1,
+  "__builtin_fabsf32x": 1,
+  "__builtin_fabsf64": 1,
+  "__builtin_fabsf64x": 1,
+  "__builtin_fabsl": 1,
+  "__builtin_fabsq": 1,
+  "__builtin_fdim": 1,
+  "__builtin_fdimf": 1,
+  "__builtin_fdiml": 1,
+  "__builtin_feclearexcept": 1,
+  "__builtin_fegetenv": 1,
+  "__builtin_fegetexceptflag": 1,
+  "__builtin_fegetround": 1,
+  "__builtin_feholdexcept": 1,
+  "__builtin_feraiseexcept": 1,
+  "__builtin_fesetenv": 1,
+  "__builtin_fesetexceptflag": 1,
+  "__builtin_fesetround": 1,
+  "__builtin_fetestexcept": 1,
+  "__builtin_feupdateenv": 1,
+  "__builtin_ffs": 1,
+  "__builtin_ffsimax": 1,
+  "__builtin_ffsl": 1,
+  "__builtin_ffsll": 1,
+  "__builtin_finite": 1,
+  "__builtin_finited128": 1,
+  "__builtin_finited32": 1,
+  "__builtin_finited64": 1,
+  "__builtin_finitef": 1,
+  "__builtin_finitel": 1,
+  "__builtin_floor": 1,
+  "__builtin_floorf": 1,
+  "__builtin_floorf128": 1,
+  "__builtin_floorf32": 1,
+  "__builtin_floorf32x": 1,
+  "__builtin_floorf64": 1,
+  "__builtin_floorf64x": 1,
+  "__builtin_floorl": 1,
+  "__builtin_fma": 1,
+  "__builtin_fmaf": 1,
+  "__builtin_fmaf128": 1,
+  "__builtin_fmaf32": 1,
+  "__builtin_fmaf32x": 1,
+  "__builtin_fmaf64": 1,
+  "__builtin_fmaf64x": 1,
+  "__builtin_fmal": 1,
+  "__builtin_fmax": 1,
+  "__builtin_fmaxf": 1,
+  "__builtin_fmaxf128": 1,
+  "__builtin_fmaxf32": 1,
+  "__builtin_fmaxf32x": 1,
+  "__builtin_fmaxf64": 1,
+  "__builtin_fmaxf64x": 1,
+  "__builtin_fmaxl": 1,
+  "__builtin_fmin": 1,
+  "__builtin_fminf": 1,
+  "__builtin_fminf128": 1,
+  "__builtin_fminf32": 1,
+  "__builtin_fminf32x": 1,
+  "__builtin_fminf64": 1,
+  "__builtin_fminf64x": 1,
+  "__builtin_fminl": 1,
+  "__builtin_fmod": 1,
+  "__builtin_fmodf": 1,
+  "__builtin_fmodl": 1,
+  "__builtin_fork": 1,
+  "__builtin_fpclassify": 1,
+  "__builtin_fprintf": 1,
+  "__builtin_fprintf_unlocked": 1,
+  "__builtin_fputc": 1,
+  "__builtin_fputc_unlocked": 1,
+  "__builtin_fputs": 1,
+  "__builtin_fputs_unlocked": 1,
+  "__builtin_frame_address": 1,
+  "__builtin_free": 1,
+  "__builtin_frexp": 1,
+  "__builtin_frexpf": 1,
+  "__builtin_frexpl": 1,
+  "__builtin_frob_return_addr": 1,
+  "__builtin_fscanf": 1,
+  "__builtin_fwrite": 1,
+  "__builtin_fwrite_unlocked": 1,
+  "__builtin_gamma": 1,
+  "__builtin_gamma_r": 1,
+  "__builtin_gammaf": 1,
+  "__builtin_gammaf_r": 1,
+  "__builtin_gammal": 1,
+  "__builtin_gammal_r": 1,
+  "__builtin_gettext": 1,
+  "__builtin_has_attribute": 1,
+  "__builtin_huge_val": 1,
+  "__builtin_huge_valf": 1,
+  "__builtin_huge_valf128": 1,
+  "__builtin_huge_valf32": 1,
+  "__builtin_huge_valf32x": 1,
+  "__builtin_huge_valf64": 1,
+  "__builtin_huge_valf64x": 1,
+  "__builtin_huge_vall": 1,
+  "__builtin_huge_valq": 1,
+  "__builtin_hypot": 1,
+  "__builtin_hypotf": 1,
+  "__builtin_hypotl": 1,
+  "__builtin_iceil": 1,
+  "__builtin_iceilf": 1,
+  "__builtin_iceill": 1,
+  "__builtin_ifloor": 1,
+  "__builtin_ifloorf": 1,
+  "__builtin_ifloorl": 1,
+  "__builtin_ilogb": 1,
+  "__builtin_ilogbf": 1,
+  "__builtin_ilogbl": 1,
+  "__builtin_imaxabs": 1,
+  "__builtin_index": 1,
+  "__builtin_inf": 1,
+  "__builtin_infd128": 1,
+  "__builtin_infd32": 1,
+  "__builtin_infd64": 1,
+  "__builtin_inff": 1,
+  "__builtin_inff128": 1,
+  "__builtin_inff32": 1,
+  "__builtin_inff32x": 1,
+  "__builtin_inff64": 1,
+  "__builtin_inff64x": 1,
+  "__builtin_infl": 1,
+  "__builtin_infq": 1,
+  "__builtin_init_descriptor": 1,
+  "__builtin_init_dwarf_reg_size_table": 1,
+  "__builtin_init_heap_trampoline": 1,
+  "__builtin_init_trampoline": 1,
+  "__builtin_irint": 1,
+  "__builtin_irintf": 1,
+  "__builtin_irintl": 1,
+  "__builtin_iround": 1,
+  "__builtin_iroundf": 1,
+  "__builtin_iroundl": 1,
+  "__builtin_is_constant_evaluated": 0,
+  "__builtin_isalnum": 1,
+  "__builtin_isalpha": 1,
+  "__builtin_isascii": 1,
+  "__builtin_isblank": 1,
+  "__builtin_iscntrl": 1,
+  "__builtin_isdigit": 1,
+  "__builtin_isfinite": 1,
+  "__builtin_isgraph": 1,
+  "__builtin_isinf": 1,
+  "__builtin_isinf_sign": 1,
+  "__builtin_isinfd128": 1,
+  "__builtin_isinfd32": 1,
+  "__builtin_isinfd64": 1,
+  "__builtin_isinff": 1,
+  "__builtin_isinfl": 1,
+  "__builtin_islower": 1,
+  "__builtin_isnan": 1,
+  "__builtin_isnand128": 1,
+  "__builtin_isnand32": 1,
+  "__builtin_isnand64": 1,
+  "__builtin_isnanf": 1,
+  "__builtin_isnanl": 1,
+  "__builtin_isnormal": 1,
+  "__builtin_isprint": 1,
+  "__builtin_ispunct": 1,
+  "__builtin_isspace": 1,
+  "__builtin_isupper": 1,
+  "__builtin_iswalnum": 1,
+  "__builtin_iswalpha": 1,
+  "__builtin_iswblank": 1,
+  "__builtin_iswcntrl": 1,
+  "__builtin_iswdigit": 1,
+  "__builtin_iswgraph": 1,
+  "__builtin_iswlower": 1,
+  "__builtin_iswprint": 1,
+  "__builtin_iswpunct": 1,
+  "__builtin_iswspace": 1,
+  "__builtin_iswupper": 1,
+  "__builtin_iswxdigit": 1,
+  "__builtin_isxdigit": 1,
+  "__builtin_j0": 1,
+  "__builtin_j0f": 1,
+  "__builtin_j0l": 1,
+  "__builtin_j1": 1,
+  "__builtin_j1f": 1,
+  "__builtin_j1l": 1,
+  "__builtin_jn": 1,
+  "__builtin_jnf": 1,
+  "__builtin_jnl": 1,
+  "__builtin_labs": 1,
+  "__builtin_lceil": 1,
+  "__builtin_lceilf": 1,
+  "__builtin_lceill": 1,
+  "__builtin_ldexp": 1,
+  "__builtin_ldexpf": 1,
+  "__builtin_ldexpl": 1,
+  "__builtin_lfloor": 1,
+  "__builtin_lfloorf": 1,
+  "__builtin_lfloorl": 1,
+  "__builtin_lgamma": 1,
+  "__builtin_lgamma_r": 1,
+  "__builtin_lgammaf": 1,
+  "__builtin_lgammaf_r": 1,
+  "__builtin_lgammal": 1,
+  "__builtin_lgammal_r": 1,
+  "__builtin_llabs": 1,
+  "__builtin_llceil": 1,
+  "__builtin_llceilf": 1,
+  "__builtin_llceill": 1,
+  "__builtin_llfloor": 1,
+  "__builtin_llfloorf": 1,
+  "__builtin_llfloorl": 1,
+  "__builtin_llrint": 1,
+  "__builtin_llrintf": 1,
+  "__builtin_llrintl": 1,
+  "__builtin_llround": 1,
+  "__builtin_llroundf": 1,
+  "__builtin_llroundl": 1,
+  "__builtin_log": 1,
+  "__builtin_log10": 1,
+  "__builtin_log10f": 1,
+  "__builtin_log10l": 1,
+  "__builtin_log1p": 1,
+  "__builtin_log1pf": 1,
+  "__builtin_log1pl": 1,
+  "__builtin_log2": 1,
+  "__builtin_log2f": 1,
+  "__builtin_log2l": 1,
+  "__builtin_logb": 1,
+  "__builtin_logbf": 1,
+  "__builtin_logbl": 1,
+  "__builtin_logf": 1,
+  "__builtin_logl": 1,
+  "__builtin_longjmp": 1,
+  "__builtin_lrint": 1,
+  "__builtin_lrintf": 1,
+  "__builtin_lrintl": 1,
+  "__builtin_lround": 1,
+  "__builtin_lroundf": 1,
+  "__builtin_lroundl": 1,
+  "__builtin_malloc": 1,
+  "__builtin_memchr": 1,
+  "__builtin_memcmp": 1,
+  "__builtin_memcmp_eq": 1,
+  "__builtin_memcpy": 1,
+  "__builtin_memmove": 1,
+  "__builtin_mempcpy": 1,
+  "__builtin_memset": 1,
+  "__builtin_modf": 1,
+  "__builtin_modff": 1,
+  "__builtin_modfl": 1,
+  "__builtin_ms_va_copy": 1,
+  "__builtin_ms_va_end": 1,
+  "__builtin_ms_va_start": 1,
+  "__builtin_mul_overflow": 1,
+  "__builtin_mul_overflow_p": 1,
+  "__builtin_nan": 1,
+  "__builtin_nand128": 1,
+  "__builtin_nand32": 1,
+  "__builtin_nand64": 1,
+  "__builtin_nanf": 1,
+  "__builtin_nanf128": 1,
+  "__builtin_nanf32": 1,
+  "__builtin_nanf32x": 1,
+  "__builtin_nanf64": 1,
+  "__builtin_nanf64x": 1,
+  "__builtin_nanl": 1,
+  "__builtin_nanq": 1,
+  "__builtin_nans": 1,
+  "__builtin_nansd128": 1,
+  "__builtin_nansd32": 1,
+  "__builtin_nansd64": 1,
+  "__builtin_nansf": 1,
+  "__builtin_nansf128": 1,
+  "__builtin_nansf32": 1,
+  "__builtin_nansf32x": 1,
+  "__builtin_nansf64": 1,
+  "__builtin_nansf64x": 1,
+  "__builtin_nansl": 1,
+  "__builtin_nansq": 1,
+  "__builtin_nearbyint": 1,
+  "__builtin_nearbyintf": 1,
+  "__builtin_nearbyintf128": 1,
+  "__builtin_nearbyintf32": 1,
+  "__builtin_nearbyintf32x": 1,
+  "__builtin_nearbyintf64": 1,
+  "__builtin_nearbyintf64x": 1,
+  "__builtin_nearbyintl": 1,
+  "__builtin_next_arg": 1,
+  "__builtin_nextafter": 1,
+  "__builtin_nextafterf": 1,
+  "__builtin_nextafterl": 1,
+  "__builtin_nexttoward": 1,
+  "__builtin_nexttowardf": 1,
+  "__builtin_nexttowardl": 1,
+  "__builtin_nonlocal_goto": 1,
+  "__builtin_object_size": 1,
+  "__builtin_offsetof": 1,
+  "__builtin_parity": 1,
+  "__builtin_parityimax": 1,
+  "__builtin_parityl": 1,
+  "__builtin_parityll": 1,
+  "__builtin_popcount": 1,
+  "__builtin_popcountimax": 1,
+  "__builtin_popcountl": 1,
+  "__builtin_popcountll": 1,
+  "__builtin_posix_memalign": 1,
+  "__builtin_pow": 1,
+  "__builtin_pow10": 1,
+  "__builtin_pow10f": 1,
+  "__builtin_pow10l": 1,
+  "__builtin_powf": 1,
+  "__builtin_powi": 1,
+  "__builtin_powif": 1,
+  "__builtin_powil": 1,
+  "__builtin_powl": 1,
+  "__builtin_prefetch": 1,
+  "__builtin_printf": 1,
+  "__builtin_printf_unlocked": 1,
+  "__builtin_putc": 1,
+  "__builtin_putc_unlocked": 1,
+  "__builtin_putchar": 1,
+  "__builtin_putchar_unlocked": 1,
+  "__builtin_puts": 1,
+  "__builtin_puts_unlocked": 1,
+  "__builtin_realloc": 1,
+  "__builtin_remainder": 1,
+  "__builtin_remainderf": 1,
+  "__builtin_remainderl": 1,
+  "__builtin_remquo": 1,
+  "__builtin_remquof": 1,
+  "__builtin_remquol": 1,
+  "__builtin_return": 1,
+  "__builtin_return_address": 1,
+  "__builtin_rindex": 1,
+  "__builtin_rint": 1,
+  "__builtin_rintf": 1,
+  "__builtin_rintf128": 1,
+  "__builtin_rintf32": 1,
+  "__builtin_rintf32x": 1,
+  "__builtin_rintf64": 1,
+  "__builtin_rintf64x": 1,
+  "__builtin_rintl": 1,
+  "__builtin_rotateleft32": 0,
+  "__builtin_round": 1,
+  "__builtin_roundeven": 1,
+  "__builtin_roundevenf": 1,
+  "__builtin_roundevenf128": 1,
+  "__builtin_roundevenf32": 1,
+  "__builtin_roundevenf32x": 1,
+  "__builtin_roundevenf64": 1,
+  "__builtin_roundevenf64x": 1,
+  "__builtin_roundevenl": 1,
+  "__builtin_roundf": 1,
+  "__builtin_roundf128": 1,
+  "__builtin_roundf32": 1,
+  "__builtin_roundf32x": 1,
+  "__builtin_roundf64": 1,
+  "__builtin_roundf64x": 1,
+  "__builtin_roundl": 1,
+  "__builtin_sadd_overflow": 1,
+  "__builtin_saddl_overflow": 1,
+  "__builtin_saddll_overflow": 1,
+  "__builtin_saveregs": 1,
+  "__builtin_scalb": 1,
+  "__builtin_scalbf": 1,
+  "__builtin_scalbl": 1,
+  "__builtin_scalbln": 1,
+  "__builtin_scalblnf": 1,
+  "__builtin_scalblnl": 1,
+  "__builtin_scalbn": 1,
+  "__builtin_scalbnf": 1,
+  "__builtin_scalbnl": 1,
+  "__builtin_scanf": 1,
+  "__builtin_set_thread_pointer": 1,
+  "__builtin_setjmp": 1,
+  "__builtin_setjmp_receiver": 1,
+  "__builtin_setjmp_setup": 1,
+  "__builtin_shuffle": 1,
+  "__builtin_signbit": 1,
+  "__builtin_signbitd128": 1,
+  "__builtin_signbitd32": 1,
+  "__builtin_signbitd64": 1,
+  "__builtin_signbitf": 1,
+  "__builtin_signbitl": 1,
+  "__builtin_significand": 1,
+  "__builtin_significandf": 1,
+  "__builtin_significandl": 1,
+  "__builtin_sin": 1,
+  "__builtin_sincos": 1,
+  "__builtin_sincosf": 1,
+  "__builtin_sincosl": 1,
+  "__builtin_sinf": 1,
+  "__builtin_sinh": 1,
+  "__builtin_sinhf": 1,
+  "__builtin_sinhl": 1,
+  "__builtin_sinl": 1,
+  "__builtin_smul_overflow": 1,
+  "__builtin_smull_overflow": 1,
+  "__builtin_smulll_overflow": 1,
+  "__builtin_snprintf": 1,
+  "__builtin_speculation_safe_value": 1,
+  "__builtin_speculation_safe_value_1": 1,
+  "__builtin_speculation_safe_value_16": 1,
+  "__builtin_speculation_safe_value_2": 1,
+  "__builtin_speculation_safe_value_4": 1,
+  "__builtin_speculation_safe_value_8": 1,
+  "__builtin_speculation_safe_value_ptr": 1,
+  "__builtin_sprintf": 1,
+  "__builtin_sqrt": 1,
+  "__builtin_sqrtf": 1,
+  "__builtin_sqrtf128": 1,
+  "__builtin_sqrtf32": 1,
+  "__builtin_sqrtf32x": 1,
+  "__builtin_sqrtf64": 1,
+  "__builtin_sqrtf64x": 1,
+  "__builtin_sqrtl": 1,
+  "__builtin_sscanf": 1,
+  "__builtin_ssub_overflow": 1,
+  "__builtin_ssubl_overflow": 1,
+  "__builtin_ssubll_overflow": 1,
+  "__builtin_stack_restore": 1,
+  "__builtin_stack_save": 1,
+  "__builtin_stpcpy": 1,
+  "__builtin_stpncpy": 1,
+  "__builtin_strcasecmp": 1,
+  "__builtin_strcat": 1,
+  "__builtin_strchr": 1,
+  "__builtin_strcmp": 1,
+  "__builtin_strcmp_eq": 1,
+  "__builtin_strcpy": 1,
+  "__builtin_strcspn": 1,
+  "__builtin_strdup": 1,
+  "__builtin_strfmon": 1,
+  "__builtin_strftime": 1,
+  "__builtin_strlen": 1,
+  "__builtin_strncasecmp": 1,
+  "__builtin_strncat": 1,
+  "__builtin_strncmp": 1,
+  "__builtin_strncmp_eq": 1,
+  "__builtin_strncpy": 1,
+  "__builtin_strndup": 1,
+  "__builtin_strnlen": 1,
+  "__builtin_strpbrk": 1,
+  "__builtin_strrchr": 1,
+  "__builtin_strspn": 1,
+  "__builtin_strstr": 1,
+  "__builtin_sub_overflow": 1,
+  "__builtin_sub_overflow_p": 1,
+  "__builtin_sysv_va_copy": 1,
+  "__builtin_sysv_va_end": 1,
+  "__builtin_sysv_va_start": 1,
+  "__builtin_tan": 1,
+  "__builtin_tanf": 1,
+  "__builtin_tanh": 1,
+  "__builtin_tanhf": 1,
+  "__builtin_tanhl": 1,
+  "__builtin_tanl": 1,
+  "__builtin_tgamma": 1,
+  "__builtin_tgammaf": 1,
+  "__builtin_tgammal": 1,
+  "__builtin_tgmath": 0,
+  "__builtin_thread_pointer": 1,
+  "__builtin_toascii": 1,
+  "__builtin_tolower": 1,
+  "__builtin_toupper": 1,
+  "__builtin_towlower": 1,
+  "__builtin_towupper": 1,
+  "__builtin_trap": 1,
+  "__builtin_trunc": 1,
+  "__builtin_truncf": 1,
+  "__builtin_truncf128": 1,
+  "__builtin_truncf32": 1,
+  "__builtin_truncf32x": 1,
+  "__builtin_truncf64": 1,
+  "__builtin_truncf64x": 1,
+  "__builtin_truncl": 1,
+  "__builtin_types_compatible_p": 1,
+  "__builtin_uadd_overflow": 1,
+  "__builtin_uaddl_overflow": 1,
+  "__builtin_uaddll_overflow": 1,
+  "__builtin_umul_overflow": 1,
+  "__builtin_umull_overflow": 1,
+  "__builtin_umulll_overflow": 1,
+  "__builtin_unreachable": 1,
+  "__builtin_unwind_init": 1,
+  "__builtin_unwind_resume": 1,
+  "__builtin_update_setjmp_buf": 1,
+  "__builtin_usub_overflow": 1,
+  "__builtin_usubl_overflow": 1,
+  "__builtin_usubll_overflow": 1,
+  "__builtin_va_arg_pack": 1,
+  "__builtin_va_arg_pack_len": 1,
+  "__builtin_va_copy": 1,
+  "__builtin_va_end": 1,
+  "__builtin_va_start": 1,
+  "__builtin_vfprintf": 1,
+  "__builtin_vfscanf": 1,
+  "__builtin_vprintf": 1,
+  "__builtin_vscanf": 1,
+  "__builtin_vsnprintf": 1,
+  "__builtin_vsprintf": 1,
+  "__builtin_vsscanf": 1,
+  "__builtin_y0": 1,
+  "__builtin_y0f": 1,
+  "__builtin_y0l": 1,
+  "__builtin_y1": 1,
+  "__builtin_y1f": 1,
+  "__builtin_y1l": 1,
+  "__builtin_yn": 1,
+  "__builtin_ynf": 1,
+  "__builtin_ynl": 1,
+  "__cyg_profile_func_enter": 1,
+  "__cyg_profile_func_exit": 1,
+  "__sync_add_and_fetch": 1,
+  "__sync_add_and_fetch_1": 1,
+  "__sync_add_and_fetch_16": 1,
+  "__sync_add_and_fetch_2": 1,
+  "__sync_add_and_fetch_4": 1,
+  "__sync_add_and_fetch_8": 1,
+  "__sync_and_and_fetch": 1,
+  "__sync_and_and_fetch_1": 1,
+  "__sync_and_and_fetch_16": 1,
+  "__sync_and_and_fetch_2": 1,
+  "__sync_and_and_fetch_4": 1,
+  "__sync_and_and_fetch_8": 1,
+  "__sync_bool_compare_and_swap": 1,
+  "__sync_bool_compare_and_swap_1": 1,
+  "__sync_bool_compare_and_swap_16": 1,
+  "__sync_bool_compare_and_swap_2": 1,
+  "__sync_bool_compare_and_swap_4": 1,
+  "__sync_bool_compare_and_swap_8": 1,
+  "__sync_fetch_and_add": 1,
+  "__sync_fetch_and_add_1": 1,
+  "__sync_fetch_and_add_16": 1,
+  "__sync_fetch_and_add_2": 1,
+  "__sync_fetch_and_add_4": 1,
+  "__sync_fetch_and_add_8": 1,
+  "__sync_fetch_and_and": 1,
+  "__sync_fetch_and_and_1": 1,
+  "__sync_fetch_and_and_16": 1,
+  "__sync_fetch_and_and_2": 1,
+  "__sync_fetch_and_and_4": 1,
+  "__sync_fetch_and_and_8": 1,
+  "__sync_fetch_and_nand": 1,
+  "__sync_fetch_and_nand_1": 1,
+  "__sync_fetch_and_nand_16": 1,
+  "__sync_fetch_and_nand_2": 1,
+  "__sync_fetch_and_nand_4": 1,
+  "__sync_fetch_and_nand_8": 1,
+  "__sync_fetch_and_or": 1,
+  "__sync_fetch_and_or_1": 1,
+  "__sync_fetch_and_or_16": 1,
+  "__sync_fetch_and_or_2": 1,
+  "__sync_fetch_and_or_4": 1,
+  "__sync_fetch_and_or_8": 1,
+  "__sync_fetch_and_sub": 1,
+  "__sync_fetch_and_sub_1": 1,
+  "__sync_fetch_and_sub_16": 1,
+  "__sync_fetch_and_sub_2": 1,
+  "__sync_fetch_and_sub_4": 1,
+  "__sync_fetch_and_sub_8": 1,
+  "__sync_fetch_and_xor": 1,
+  "__sync_fetch_and_xor_1": 1,
+  "__sync_fetch_and_xor_16": 1,
+  "__sync_fetch_and_xor_2": 1,
+  "__sync_fetch_and_xor_4": 1,
+  "__sync_fetch_and_xor_8": 1,
+  "__sync_lock_release": 1,
+  "__sync_lock_release_1": 1,
+  "__sync_lock_release_16": 1,
+  "__sync_lock_release_2": 1,
+  "__sync_lock_release_4": 1,
+  "__sync_lock_release_8": 1,
+  "__sync_lock_test_and_set": 1,
+  "__sync_lock_test_and_set_1": 1,
+  "__sync_lock_test_and_set_16": 1,
+  "__sync_lock_test_and_set_2": 1,
+  "__sync_lock_test_and_set_4": 1,
+  "__sync_lock_test_and_set_8": 1,
+  "__sync_nand_and_fetch": 1,
+  "__sync_nand_and_fetch_1": 1,
+  "__sync_nand_and_fetch_16": 1,
+  "__sync_nand_and_fetch_2": 1,
+  "__sync_nand_and_fetch_4": 1,
+  "__sync_nand_and_fetch_8": 1,
+  "__sync_or_and_fetch": 1,
+  "__sync_or_and_fetch_1": 1,
+  "__sync_or_and_fetch_16": 1,
+  "__sync_or_and_fetch_2": 1,
+  "__sync_or_and_fetch_4": 1,
+  "__sync_or_and_fetch_8": 1,
+  "__sync_sub_and_fetch": 1,
+  "__sync_sub_and_fetch_1": 1,
+  "__sync_sub_and_fetch_16": 1,
+  "__sync_sub_and_fetch_2": 1,
+  "__sync_sub_and_fetch_4": 1,
+  "__sync_sub_and_fetch_8": 1,
+  "__sync_synchronize": 1,
+  "__sync_val_compare_and_swap": 1,
+  "__sync_val_compare_and_swap_1": 1,
+  "__sync_val_compare_and_swap_16": 1,
+  "__sync_val_compare_and_swap_2": 1,
+  "__sync_val_compare_and_swap_4": 1,
+  "__sync_val_compare_and_swap_8": 1,
+  "__sync_xor_and_fetch": 1,
+  "__sync_xor_and_fetch_1": 1,
+  "__sync_xor_and_fetch_16": 1,
+  "__sync_xor_and_fetch_2": 1,
+  "__sync_xor_and_fetch_4": 1,
+  "__sync_xor_and_fetch_8": 1,
+  "fputc": 1,
+  "fputs": 1,
+  "fwrite": 1,
+  "ldexp": 1,
+  "memchr": 1,
+  "memcmp": 1,
+  "memcpy": 1,
+  "memmove": 1,
+  "memset": 1,
+  "strcat": 1,
+  "strchr": 1,
+  "strcmp": 1,
+  "strcpy": 1,
+  "strcspn": 1,
+  "strlen": 1,
+  "strncmp": 1,
+  "strncpy": 1,
+  "strpbrk": 1,
+  "strrchr": 1,
+  "strspn": 1,
+  "strstr": 1,
+  "tan": 1
+ },
+ "has_c_attribute": {
+  "_Noreturn": 0,
+  "deprecated": 201904,
+  "fallthrough": 201904,
+  "maybe_unused": 201904,
+  "nodiscard": 202003,
+  "noreturn": 0
+ },
+ "has_cpp_attribute": {
+  "carries_dependency": 0,
+  "deprecated": 201904,
+  "fallthrough": 201904,
+  "likely": 0,
+  "maybe_unused": 201904,
+  "no_unique_address": 0,
+  "nodiscard": 202003,
+  "noreturn": 1,
+  "unlikely": 0
+ },
+ "types": {
+  "char_bits": 8,
+  "char_signed": false,
+  "int_bits": 32,
+  "wchar_bits": 32,
+  "wchar_signed": false,
+  "char16_bits": 16,
+  "char32_bits": 32,
+  "intmax_bits": 64
+ },
+ "type_layout": {
+  "_Bool": [
+   1,
+   1
+  ],
+  "void": [
+   1,
+   1
+  ],
+  "function": [
+   1,
+   1
+  ],
+  "enum": [
+   4,
+   4
+  ],
+  "wchar_t": [
+   4,
+   4
+  ],
+  "char": [
+   1,
+   1
+  ],
+  "short": [
+   2,
+   2
+  ],
+  "int": [
+   4,
+   4
+  ],
+  "float": [
+   4,
+   4
+  ],
+  "long": [
+   8,
+   8
+  ],
+  "long long": [
+   8,
+   8
+  ],
+  "pointer": [
+   8,
+   8
+  ],
+  "double": [
+   8,
+   8
+  ],
+  "long double": [
+   16,
+   16
+  ],
+  "__int128": [
+   16,
+   16
+  ],
+  "_Float128": [
+   16,
+   16
+  ],
+  "__builtin_va_list": [
+   32,
+   8
+  ]
+ },
+ "type_layout_note": "[size, alignment] in bytes. LP64, AAPCS64 (Linux): plain char UNSIGNED, wchar_t unsigned int, long double = IEEE binary128 (16 bytes), __builtin_va_list the 32-byte struct __va_list",
+ "sysroot": "sysroot",
+ "sysroot_files": 218,
+ "sysroot_bytes": 463644,
+ "sysroot_skipped": [],
+ "case_map": {}
+}

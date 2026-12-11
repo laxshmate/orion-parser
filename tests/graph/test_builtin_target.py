@@ -58,8 +58,8 @@ def run(args, env):
                           encoding="utf-8", env=env)
 
 
-def test_the_package_ships_two_targets():
-    assert [n for n, _ in list_builtin_targets()] == ["builtin:arm", "builtin:x86_64"]
+def test_the_package_ships_three_targets():
+    assert [n for n, _ in list_builtin_targets()] == ["builtin:aarch64", "builtin:arm", "builtin:x86_64"]
     for _, folder in list_builtin_targets():
         assert (folder / "sysroot" / "usr" / "include" / "stdio.h").is_file()
         assert (folder / "sysroot" / "usr" / "include" / "bits" / "alltypes.h").is_file()
@@ -106,7 +106,14 @@ def test_profiles_describe_their_targets():
     assert x86.type_layout["long"] == (8, 8) and arm.type_layout["long"] == (4, 4)
     assert x86.type_layout["pointer"] == (8, 8) and arm.type_layout["pointer"] == (4, 4)
     assert arm.types["char_signed"] is False and x86.types["char_signed"] is True
-    for profile in (x86, arm):
+    a64 = TargetProfile.load(builtin_target("builtin:aarch64"))
+    m64 = dict(a64.predefined)
+    assert m64["__aarch64__"] == "1" and m64["__CHAR_UNSIGNED__"] == "1" and m64["__WCHAR_UNSIGNED__"] == "1"
+    assert m64["__SIZEOF_LONG_DOUBLE__"] == "16" and "__x86_64__" not in m64 and "__arm__" not in m64
+    assert a64.types["char_signed"] is False and a64.types["wchar_signed"] is False
+    assert a64.type_layout["long"] == (8, 8) and a64.type_layout["__builtin_va_list"] == (32, 8)
+    assert a64.clang_target == "aarch64-linux-musl"
+    for profile in (x86, arm, a64):
         assert profile.name.startswith("builtin:") and not profile.is_minimal
         assert dict(profile.predefined_for("c99"))["__STDC_VERSION__"] == "199901L"
         assert "__STDC_VERSION__" not in dict(profile.predefined_for("c89"))

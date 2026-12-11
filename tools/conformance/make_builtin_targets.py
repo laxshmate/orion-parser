@@ -5,7 +5,7 @@
 Needs once: the musl release tarball (downloaded and checked against the pinned SHA-256 if not given), WSL with
 gcc and make (``make install-headers`` generates the arch-specific ``bits/*.h`` and ``alltypes.h``; no GCC file is
 copied: musl has its own stddef.h / stdarg.h / limits.h / float.h), and clang (only to print the predefined macros of
-the two targets: ``clang --target=<triple> -dM -E -std=<std> -x c -``).  Nothing is made from the GNU toolchain's
+the targets: ``clang --target=<triple> -dM -E -std=<std> -x c -``).  Nothing is made from the GNU toolchain's
 headers.  The result is written with the macros and per-standard differences, the layout and the has_* tables, in
 profile format 2 (see orionparser.languages.c.cpp.target).
 """
@@ -65,6 +65,17 @@ TARGETS = {
                    "__builtin_va_list": [4, 4]},
         "note": "ILP32, 32-bit ARM EABI (soft-float ABI of musl's 'arm'): plain char UNSIGNED, wchar_t unsigned "
                 "int, long double = double (8 bytes), long long / double aligned to 8",
+    },
+    "aarch64": {
+        "triple": "aarch64-linux-musl",
+        "assertions": ["cpu=aarch64", "machine=aarch64", "system=linux", "system=posix", "system=unix"],
+        "types": {"char_bits": 8, "char_signed": False, "int_bits": 32, "wchar_bits": 32, "wchar_signed": False,
+                  "char16_bits": 16, "char32_bits": 32, "intmax_bits": 64},
+        "layout": {"long": [8, 8], "long long": [8, 8], "pointer": [8, 8], "double": [8, 8],
+                   "long double": [16, 16], "__int128": [16, 16], "_Float128": [16, 16],
+                   "__builtin_va_list": [32, 8]},
+        "note": "LP64, AAPCS64 (Linux): plain char UNSIGNED, wchar_t unsigned int, long double = IEEE binary128 "
+                "(16 bytes), __builtin_va_list the 32-byte struct __va_list",
     },
 }
 
@@ -193,6 +204,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--musl-tarball", type=Path)
     ap.add_argument("--clang", default="clang")
+    ap.add_argument("--only", action="append", choices=sorted(TARGETS),
+                    help="make only this target (repeatable; default: all)")
     args = ap.parse_args(argv)
     tarball = fetch_tarball(args.musl_tarball)
     version_line = run([args.clang, "--version"]).stdout.decode().splitlines()[0]
@@ -201,6 +214,8 @@ def main(argv=None):
         install_headers(tarball, work)
         OUT.mkdir(parents=True, exist_ok=True)
         for arch in TARGETS:
+            if args.only and arch not in args.only:
+                continue
             make_one(arch, work, args.clang, version_line)
         shutil.copyfile(work / "COPYRIGHT", OUT / "COPYRIGHT.musl")
     finally:
