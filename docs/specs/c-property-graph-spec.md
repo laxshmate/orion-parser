@@ -1127,7 +1127,9 @@ Orion が受理できない / clang が拒否)を `expected.json` に固定す�
   `_Generic` / `__builtin_choose_expr`・実数の `__imag__` は `invalid lvalue in asm output`)、キャスト(ビットを変えないキャストは
   その左辺値の位置、他はキャストの位置で `invalid use of a cast in an inline asm context requiring an lvalue`)、メモリ制約の
   ビットフィールド(clang の文言のまま、出力では "asm input"、入力では "asm output")、メモリだけの制約の入力が左辺値で
-  あること、破壊リストのレジスタ名(clang 18 の x86-64 の名前、165 未満の番号、`memory` `cc` `unwind`。他の対象では調べない)、
+  あること、破壊リストのレジスタ名(`ORION_CLANG_TARGET` の対象ごとの clang 18 の名前と番号: x86-64 は 213 個・165 未満、ARM は
+  113 個・96 未満、AArch64 は 261 個・226 未満。1 つの `%` / `#` を前に置ける。`memory` `cc` `unwind`。表
+  `graph/c_asm_registers.py` は `tools/conformance/gen_c_asm_registers.py` が clang に候補 1,490,883 個を試して作る)、
   一致制約の型の大きさ。順は clang の ActOnGCCAsmStmt(出力、入力、破壊リスト)。
 - 厳密な C17 での `asm("")`: 暗黙の関数宣言の呼び出しとして「call to undeclared function」で拒否する(§12.17)。
 - 可変修飾型(VLA へのポインタなど)の変数・typedef の有効範囲への `goto`・`asm goto`・`switch` の `case`、`goto *p` が
@@ -2329,7 +2331,10 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
   識別子の位置で「a parameter list without types is only allowed in a function definition」、ブロックの中では宣言子の後の構文
   エラーより先。
 - **R10 UCN の連結**(厳密モード): `caf ## \u00e9` は clang が生の字句として読み直すので UCN が展開されず、綴りのままの別の
-  識別子(`RAW_UCN`、マクロにもならない)。前処理系が印を付け、C の字句解析がその位置の識別子の UCN を展開しない。GNU モードは
+  識別子(`RAW_UCN`、マクロにもならない)。前処理系が印を付け、C の字句解析がその位置の識別子の UCN を展開しない。
+  同名のマクロ(UCN・UTF-8・`\U` のどれで定義しても)・関数形式マクロ・`#if` の値・マクロから出た `defined(a##b)`・
+  `#undef` の後・引数・`#` の文字列化・綴りの違う 2 つの連結を clang と比べて同じ(`c_pedantic/a7_ucn_forms_*.c`、
+  前処理の結果も clang `-E` と同じ枝とトークン)。`#ifdef` / `#undef` の名前は展開されないので連結した識別子は書けない。GNU モードは
   GCC と同じく同じ識別子。`c_gnu_pp_oracle.same_preprocessing` はこの識別子(clang の `-E` の出力で、その行の元のソースに
   書かれていない UCN の識別子)を見つけて clang 自身には解析させず、識別子の UCN を文字で書いた写し(桁は元へ戻す)で判定する
   (監査の H6)。`##` で作られたトークン(引数からも)のエラーは、clang と同じく連結したマクロの呼び出しの位置。
