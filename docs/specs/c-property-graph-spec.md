@@ -117,6 +117,8 @@ src/orionparser/engine/
 - 使った前処理系の名前と版を `ParseResult.stats["preprocessor"]`・`graph.graph["preprocessor"]`・`analyze` / `graph` の JSON に
   記録する(`orion-cpp` は `target` と `target_dir` も)。
 - C++(`CppPipeline`)は従来どおり外部の `g++` 系(自作は C 専用)。`.i` は前処理済みとしてそのままパースする。
+- **行マーカー**(`# 行 "名前" フラグ`): GNU cpp 11 の read_flag と include の表のとおり(不正なフラグは報告して適用、離れられない
+  フラグ 2 は無視)。厳密モードは clang のとおり(§12.21.3 R14)。
 - **診断**: GNU と同じ文言・位置。`#line` / 行マーカーの後は付け替えた名前と行(行は C の int: 4294967295 は -1)、
   `Diagnostic.path` / `physical_line` は実ファイルと物理行。マクロ展開中の診断(未終端の引数列、`defined` の誤り、`#` の
   文字列化の末尾の `\` など)は cpplib と同じく最後にファイルから読んだトークンの位置(`##` や組込みマクロの後は列 1)。
@@ -440,7 +442,8 @@ dfg が不完全であることを示す。大域変数の関数をまたぐ流�
   2. その単位の定義がインライン定義(C17 6.7.4p7: ファイルスコープの宣言がすべて `inline` で `extern` が無い。
      `inline_definition=True`)なら、プロジェクトに外部定義があればそれ、無ければ自分のインライン定義。
      インライン定義は外部定義とまとめず、その単位の別ノードに残す(本体が別の定義に付かないように)。
-     GNU89 の `inline`(`-fgnu89-inline`、`__attribute__((gnu_inline))`)の意味は扱わない(対象外)。
+     `__attribute__((gnu_inline))`(GNU89 の inline)があれば、定義が `extern inline` で `extern` の無い `inline` の宣言が
+     1 つも無いときだけインライン定義、ほかは外部定義(clang の isInlineDefinitionExternallyVisible。§12.21.3 R23)。
   3. 強い(weak でない)外部定義: 呼び出し元の単位に定義があればそれ、無ければ最初の定義。2 つ以上の場所(file:line)に
      あれば ODR 違反として定義をすべて別ノードに残し、`g.graph["warnings"]` に `warn`「… が外部結合で複数回定義されている
      (ODR 違反): file:line, …。その定義のある翻訳単位の呼び出しは自分の定義へ、それ以外は最初の定義へ結ぶ」を出す。
@@ -782,7 +785,8 @@ case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `
 - **前処理**(組込み前処理系、`pedantic="clang"`): **clang -pedantic-errors そのもの**(2026-12-11、監査 audit5。GNU cpp の
   `-pedantic-errors` と clang の `-pedantic-errors` が違うところは clang に従う。違いの一覧は §12.18)。clang の報告: `# 33 "f.c"` 形式の
   行指令(ファイル名の位置)、名前つき可変引数マクロ、可変引数の省略(clang の文言と位置、`, ## __VA_ARGS__` はカンマ / `##`
-  の位置)、`__VA_OPT__` は C17 でも受理(clang と同じ)、`//` コメントの行継続(`multi-line // comment`、バックスラッシュの位置)、
+  の位置)、`__VA_OPT__` は C17 でも受理(clang と同じ)、`//` コメントの行継続(`multi-line // comment`)とコメントの中の
+  UTF-8 でないバイト(clang の字句解析の手順で: §12.21.3 R13)、
   末尾に改行の無いインクルードファイル、マクロの再定義(マクロ名の位置)。`#warning` `#include_next` `#ident` `#import`
   `#line 0` などの拡張指令は GNU cpp の `-pedantic` と同じく拒否(clang と同じ位置)。
 - **ファイル全体の検査**(Orion が前処理する `.c` / `.h`。`.i` は前処理系の出力なので対象外): 末尾に改行が無い
@@ -1006,7 +1010,9 @@ call 辺の先の Func(`is_definition` とその `file`)から同じ集合を作
 呼び出し・static 関数の集合がすべて一致して合格。
 
 2026-12-07 から正解側の呼び先は §7 の規則 1〜5 で決める。oracle は関数ごとに `linkage`(どれかの宣言が static なら
-internal)・`inline_definition`(すべての宣言が `inline` で `extern` が無い非 static の定義)・`weak`(`WeakAttr`)を記録する。
+internal)・`inline_definition`・`weak`(`WeakAttr`)を記録する。`inline_definition` は規則でなく clang のオブジェクトファイル
+から決める(2026-12-11、監査 audit8 R23): `inline` の宣言のある外部結合の定義のうち、`clang -c` の結果に `llvm-nm
+--defined-only` で外部の記号が無いもの(GNU89 の `gnu_inline` も C99 の規則も clang のとおり)。
 期待する警告は「強い定義が 2 か所以上 → warn 1 件」「weak だけが 2 か所以上 → info 1 件」で、定義された関数の数とともに
 Orion の `warnings` と突き合わせる。`--cases` は `tests/conformance/c_projects/` の 12 プロジェクト(検証役の 11 個の写し +
 ファイルにあるインライン定義の `p12_inline_in_c`)を一時フォルダに写し(compile_commands.json の絶対パスは写し先に
@@ -1220,6 +1226,15 @@ invalidate(path=None, cache_dir=None) -> int     # path 省略で全消去。消
   (353,975 ノード・696,872 辺、最大 1,701 MB)、構築 + 保存 28.1 秒(保存は約 1.2 秒)、キャッシュのファイル 90.7 MB、
   別プロセスでの読み込み 1.56 秒(最大 796 MB)。読み込みが数秒以内なので、関数単位の部分読み込みは作っていない
   (エンジンは `load_or_build` だけを呼ぶ)。
+
+2026-12-11 改訂(監査 audit8 R24): 読まないで翻訳単位を変えるものも依存にする(§12.21.3)。
+
+- `stamps`: GNU モードの `#pragma once` の同一性(§3)が比べたファイル(飛ばしたものも読んだものも)の大きさ・更新時刻(秒)・
+  中身。ハッシュの照合だけでは、同じ中身で時刻を変えたファイル(同一でなくなる / 同一になる)を見落としていた。
+- `probes`: 前処理系の存在の問いと、その答え(sysroot の中は各部分の大文字小文字、`a/../b` は a のフォルダが要る)。
+  引くときは `preprocessor.file_found` で同じ問いをし直す(以前は `os.path.isfile` で、大文字小文字だけ違う名前を見分けなかった)。
+- `clock`: `__DATE__`(同じ日だけ当てる)、`__TIME__`(当てない)、`__TIMESTAMP__`(そのファイルの今の更新時刻の綴りと比べる)。
+- キーに `ORION_CLANG_TARGET`(厳密モードの clang のターゲット)と、ファイル名・`-I` などを相対パスで渡したときの作業フォルダ。
 
 CLI の `analyze` / `graph` は既定でこのキャッシュを通す(`--no-cache`、`--cache-dir DIR`)。
 
@@ -2352,6 +2367,104 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 `raw_newline.c`、`tests/graph/test_c_audit7.py`。壊し方(`check_c_mutations.py`): `noreturn-type-ignored`、
 `noreturn-distribution-outermost`、`fixed-enum-base-ignored`、`param-shapes-unchecked`、`nested-definition-unreported`、
 `ucn-paste-expanded`、`implicit-not-previous`、`typo-immediate`、`asm-lvalue-unchecked`、`pragma-once-by-path`。
+
+### 12.21 監査 audit8 を受けた変更(2026-12-11)
+
+#### 12.21.3 担当 I の項目(前処理・ソースの文字コード・プロジェクト・キャッシュ)
+
+監査 8 回目の差のうち R13・R14・R15・R23・R24 と、ハーネスの A5・A7 の分。
+
+- **R13 コメントの clang の診断**(厳密モード、`cpp/clang_lex.py`): clang 18 の `Lexer` がコメントと字句を読む手順をそのまま
+  写した走査(`getCharAndSizeSlow` の行継続 = `\` の後の空白と改行、`\r\n` / `\n\r` は 1 つ、三連文字 `??/` は三連文字が
+  有効なとき(`-std=c17`)、`SkipLineComment`、`SkipBlockComment`(`*` と `/` の間の行継続でも閉じる)、文字列・文字定数
+  (閉じなければ改行の前で終わる)、`#include` の `<…>`、`#error` / `#warning` の行は ReadToEndOfLine でコメントを読まない)。
+  - `multi-line // comment`: `//` コメントの改行が行継続(`\`、または `??/`。その後に空白があってもよい)で、継続の後の文字が
+    `/` でも、その次の文字が `/` でも、空白でその後の空白でない 2 文字が `//` でもないとき、改行の直前の文字の位置
+    (`\` の後に空白があればその最後の空白、`??/` なら `/`)。継続がいくつ続いても 1 つずつ判定する。
+  - `invalid UTF-8 in comment`: コメントの中の UTF-8 でないバイトの並びの最初のバイト。`//` コメントは ASCII か正しい文字で
+    並びが切れるたびに報告する。`/* */` は clang の 16 バイト境界の速い走査が並びの印を消さないので 2 つ目以降はバッファの
+    番地しだい(どのコメントでも最初の 1 つは必ず報告され、比べるのは最初のエラー)。報告するのはコメントの最初の 1 つと、
+    ASCII を挟んだ後の並び。
+  - 報告の時: clang の字句解析がそこを通る時。行のトークンを読むとき(そのトークンより前のもの)、ファイルの位置で後にある
+    診断を出す前、指令の行の終わり(処理の後。`#include` はファイルを探す前: clang は行全体を読んでから探す)、指令の中では
+    マクロの引数を読む間だけトークンごと(それ以外の指令は位置の順: `#if 1 +* 2 // é` は `*` の誤りが先)、ファイルの終わり
+    (未終端の `#if` の誤りより先、`no newline at end of file` はその後)。
+  - 飛ばされたグループ(clang は raw モード)では報告しない。ただし飛ばしを終える指令(一番外の飛ばしの `#elif` / `#else` /
+    `#endif`、`#elifdef` / `#elifndef`)の名前の後は通常のモードで読むので報告する(`#elif 0 // é` も)。入れ子の指令・
+    指令の名前の前(`# /* é */ endif`)は報告しない。システムヘッダの中は報告しない。
+  - GNU cpp との差の調べ(行継続・三連文字のすべての組み合わせ。`c_pp_cases/pp/a8i_*`): cpplib はコメントの中の行継続に
+    「backslash and newline separated by space」を出さない(`_cpp_process_line_notes` の `in_comment`。直した)。マクロの
+    引数を読む途中でファイルが終わったときの「unterminated argument list」は cpplib の EOF の字句(最後の行の改行の位置。
+    最後の行が行継続で終わるなら次の行の 1 桁目。直した: 以前は最後のトークンの直後)。厳密モードでその前に clang の
+    `no newline at end of file`(clang の LexEndOfFile が呼び出しの誤りより先)。
+  - トークンの中の位置(文字列の中のエスケープ・不正なバイト)は、トークンの中の行継続や三連文字を越えたら物理的な行と桁
+    (`cpp/preprocessor.token_char_place`、`LexedFile.place`。以前はトークンの桁 + オフセット)。`#` の文字列化で作った
+    文字列の中の位置は、`##` の結果と同じく `#` を持つマクロの呼び出しの位置(clang の scratch space)。
+- **R14 行マーカー**(`# 行 "名前" フラグ`):
+  - GNU モード(GNU cpp 11 の do_linemarker / read_flag): 名前はマクロ展開した 1 トークン(`"…"` 以外の文字列 `L"x.h"` は
+    「"L"x.h"" is not a valid filename」)、フラグは展開しない後続のトークン。フラグは 1 桁の数で、前より大きく 4 以下、4 は 3 の
+    直後、2 は最初だけ。外れたら「invalid flag "x" in line directive」で、それまでのフラグで行マーカーは**適用する**(フラグ 4 の
+    後の残りは「extra tokens at end of ## directive」)。行番号は 2^32 で回る。フラグ 2 は GNU cpp の include の線形の表
+    (`#include` と フラグ 1 の行マーカーで積む 1 本のスタック)の一番上を離れるもので、名前がその表に入る前の名前と同じか
+    `""`(その名前になる)のときだけ。違えば・離れる先が無ければ「file "x" linemarker ignored due to incorrect nesting」(行末の位置)
+    で**無視**(行も名前も変えない。ただし フラグ 3 / 4 は GNU cpp の buffer->sysp に残り、そのファイルの後の `#include` が
+    システムヘッダになる)。本物の `#include` の表も離れられる(取り込んだファイルの中で取り込み元の名前と フラグ 2)。ファイルの
+    終わりで GNU cpp は一番上の表を 1 つ離れる: そのファイルで開いたままの フラグ 1 があれば、取り込み元の続きはその表に入る前の
+    名前と、入った行の次の行で数える。そのファイルの表をもう離れていれば(上が空)、取り込み元はそのファイルの最後の行の行番号の
+    まま続ける。
+  - 厳密モード(clang の HandleDigitDirective / ReadLineMarkerFlags): 行番号は GetLineValue(数字以外の文字の位置で「GNU line
+    marker directive requires a simple digit sequence」、溢れ(10 倍して戻ったら)は「line marker directive requires a positive
+    integer argument」)、名前とフラグはマクロ展開する。名前は普通の文字列(それ以外は「invalid filename for line marker
+    directive」)で、StringLiteralParser の検査(エスケープ・不正なバイト)を通す。フラグは 1 か 2 の後に 3、その後に 4 の順
+    (外れたら「invalid flag line marker directive」)、2 はそのファイル自身の フラグ 1 の表があるときだけ(無ければ
+    「invalid line marker flag '2': cannot pop empty include stack」、名前は問わない)。誤りのある行マーカーは適用しない。
+    「this style of line directive is a GNU extension」はフラグを読んだ後、名前の位置(名前が無ければ行末)。`""` で離れたら
+    入る前の名前。
+  - GNU モードの解析は GCC の結果(どの行マーカーが効いたか)で名前と行を決めるので、最初のエラーのファイル名(st08 の
+    `renamed.c:401`)も GCC と同じ。`c_gnu_pp_oracle.gcc_resolved_copy` は GCC が無視した行マーカーを空行にする(A5)。
+- **R15 UTF-8 でないソース**(Latin-1 のファイルなど): ファイルは UTF-8 として読み、UTF-8 でないバイトは 1 バイト 1 文字
+  (U+DC80〜U+DCFF の代理のエスケープ)。桁は clang と同じく不正なバイト 1 つで 1 桁(検証側の `char_column` も)。
+  - コメント: 上の `invalid UTF-8 in comment`(厳密モードだけ)。
+  - 文字定数(clang の CharLiteralParser): `\` を含まない文字の並びに不正なバイトがあれば、接頭辞の無いものはそのバイトを
+    値にし(1 文字なら char の符号で: x86-64 で `'é'` = -23、ARM は 233。複数文字は GCC・clang と同じ詰め方で `'aé'` = 25065)、
+    厳密モードは文字定数の位置で「illegal character encoding in character literal」(ExtWarn)。その並びの正しい文字にも
+    「character too large」は出さない。`L` / `u` / `U` は両モードでエラー。`#if` の中も同じ(GNU モードの接頭辞つきは GCC の
+    「converting to execution character set: Invalid argument」)。
+  - 文字列(StringLiteralParser): 並びの最初の不正なバイトの位置で「illegal character encoding in string literal」、接頭辞の
+    無いものは厳密モードだけ(バイトはそのまま要素になる: `sizeof("café")` は 5)、接頭辞つきは両モード。接頭辞は連結した
+    文字列全体のもの(`"é" L"a"` は wide でエラー。C の字句解析が後ろに続く文字列を先に見る。エスケープの幅も全体の接頭辞:
+    `"\x100" L""` は誤りでない)。`#line` / 行マーカーのファイル名、`#pragma message` / `GCC warning` / `GCC error`(マクロ
+    展開、`(` 可)、`#pragma GCC|clang diagnostic <種類>` の文字列も同じ検査(`_Pragma` の中なら `_Pragma` の位置)。
+  - 字句の間の不正なバイト: 両モードとも読んだところで「source file is not valid UTF-8」(clang は捨てる。`S(é)` の文字列化も)。
+    指令の中では clang の unknown トークン(`#define X é` の展開は構文の誤り)。GNU cpp はそのまま通すので、前処理系の
+    `invalid_utf8` は解析(`OrionCpp.preprocess`)だけが有効にする。
+  - 異常終了しない: 定数・配列の長さはバイトで数える(`_narrow_bytes`)。前処理済みの `.i` も UTF-8(代理のエスケープ)で読む
+    (以前は文字コードを推測して Latin-1 と読んでいた)。
+- **R23 GNU89 の inline**(§7): `gnu_inline` 属性(その宣言自身が `inline` のときだけ有効。前の宣言から定義へ受け継ぐ。
+  宣言子ごと: `extern inline int a(int), b(int) __attribute__((gnu_inline));` は b だけ)があれば、定義が `extern inline` で
+  `inline` だけ(`extern` なし)の宣言が 1 つも無いときだけインライン定義、それ以外は外部定義。無ければ C99 / C17 の規則
+  (どれかの宣言が `inline` でないか `extern` なら外部定義)。clang の `isInlineDefinitionExternallyVisible` と同じ。
+  プロジェクトの正解役は規則を持たない: 翻訳単位を `clang -c` して `llvm-nm --defined-only` で外部の記号(T / W …)を
+  読む(asm ラベルは AST の `AsmLabelAttr` の位置の文字列)。`tests/conformance/c_projects/p13_gnu_inline`。
+- **R24 キャッシュ**(§12.10): 読まないで翻訳単位を変えるものを依存にする。`#pragma once` の同一性が比べたファイル(飛ばしたもの
+  も読んだものも)の大きさ・更新時刻(秒)・中身、前処理系の答えのままの存在の問い(sysroot の中は名前の大文字小文字、
+  `a/../b` は a が要る: `preprocessor.file_found`)、`__DATE__`(同じ日だけ)・`__TIME__`(二度と当てない)・`__TIMESTAMP__`
+  (そのファイルの更新時刻)。キーに `ORION_CLANG_TARGET` と、相対パスで渡したときの作業フォルダ。調べたが見つからなかった
+  ものは以前から(`absent`)。
+- **A7**: `check_c_cases` はどんなバイトのケースも読む(代理のエスケープ)。`check_c_preprocessor` はトークンと診断の
+  不正なバイトを `<0xNN>` と書いて比べる(GNU cpp の stderr も同じ)。**A5**: GNU の正解役の写し
+  (`gcc_resolved_copy`)は GCC が入らなかった `#include`(once の同一性)と無視した行マーカーを空行にする(st08 の
+  正解は `renamed.c:401:20`)。`check_c_macro_origin --all-nodes` は今も `.c` を clang / libclang にパスのまま読ませる
+  (GCC と clang の前処理が違う `.c` はそのケース・コーパスに無い)。
+- `GRAPH_SCHEMA_VERSION` は 15 → 16(文字定数・文字列の不正なバイトの値、`inline_definition`)。
+
+ケース: `tests/conformance/c_pedantic/a8i_*`(両モード)、`c_pp_cases/pp/a8i_*`(GNU cpp 11 と比べる)、
+`c_cases/a8i_latin1.c`、`c_projects/p13_gnu_inline`、`tests/graph/test_cache.py` の audit8 の分。壊し方(`check_c_mutations.py`)
+19 個: `comment-trigraph-escape-ignored`、`comment-utf8-unchecked`、`comment-diags-in-skipped-groups`、
+`comment-diags-at-line-read`、`literal-bytes-as-characters`、`string-kind-per-token`、`stray-bytes-passed`、
+`if-char-bytes-unchecked`、`pp-literals-unchecked`、`splice-places-ignored`、`stringized-places-at-argument`、
+`linemarker-leave-unchecked`、`linemarker-clang-as-gnu`、`unterminated-args-after-token`、`gnu-inline-as-c99`、
+`cache-once-unstamped`、`cache-clock-ignored`、`cache-probes-case-blind`、`cache-key-env-blind`(どれも狙ったケースで検出)。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
