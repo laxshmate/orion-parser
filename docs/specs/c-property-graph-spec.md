@@ -2389,7 +2389,7 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 
 R1〜R6、R8、R9、R19、R22(b)(c) と、監査役が数えなかった「AArch64 の char の符号」(ce19 の F8・F254: AArch64 のターゲット設定が
 無かった)、監査役の A6・A8 の確かめ。出力(列挙子・case・`_Static_assert` の値、`array_lengths`、Num の `value`)が変わるので
-`GRAPH_SCHEMA_VERSION` 16 → 17(担当 I の 15 → 16 の後)。
+`GRAPH_SCHEMA_VERSION` 17 → 18(担当 I の 16、担当 H の 17 の後)。
 
 - **組込みターゲット `builtin:aarch64`**(§3.1 の表): musl 1.2.5 の `ARCH=aarch64` のヘッダと `clang --target=aarch64-linux-musl`
   の定義済みマクロ(x86_64・arm と同じ作り方。`make_builtin_targets.py` の `TARGETS` に追加、`--only` で 1 つだけ作れる。
@@ -2431,9 +2431,8 @@ R1〜R6、R8、R9、R19、R22(b)(c) と、監査役が数えなかった「AArch
 - **R8 式の中の Sema のエラーと整数定数式の判定の順**: clang は式を組み立てながら検査し(`--0.0` は「expression is not
   assignable」)、その後で VerifyIntegerConstantExpression をする。列挙子の値・case(範囲の両端も)・ビットフィールドの幅
   (名前の有無とも)の検査(ICE、表せる値、範囲、幅)を `hold` で取っておき、式を組み立てた後で `release` が報告する。
-  構文エラーより前の部分を集める段(`collected_semantic`、場所の順に並べる)では、取っておいたエラーの順の鍵を式の終わりに
-  する(`release_at`)。同じ理由で、構造体の `}` で報告する「without named members」と可変長メンバの検査も本体の終わりを鍵に
-  する(`reported_after`)。
+  構文エラーより前の部分を集める段(`collected_semantic`)は担当 H の変更(§12.21.2 R20)で検査の順に並べるので、取っておいた
+  エラーは式の中のエラーの後に来る。
 - **R9 `__real__` / `__imag__` の型**: 複素数なら要素の型、それ以外は被演算子の型そのもの(格上げしない: `__imag__ (char)1`
   は char、`__imag__ (7)` は int。Sema::CheckRealImagOperand)。GNU の整数の複素数(`(_Complex int)…`、`5i`、`7 + 5i`)も
   評価器の型から要素の整数型を取る。分類の組込み関数の「floating point classification requires argument of floating point
@@ -2578,8 +2577,8 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
 - **R21 プロトタイプの引数の `__typeof__(式)`**: clang の ParmVarDecl の TypeLoc の式なので、引数の Var の子(`typeof`)
   にし、プロトタイプの引数の Var(`prototype=True`)を作る条件に加えた(関数定義の引数、関数型の中の引数も)。名前と
   参照・全ノードが libclang と一致。
-- **見つけて直していないもの**: 32 ビット ARM の `__int128`(clang は「__int128 is not supported on this target」、
-  `__int128_t` は宣言されていない。Orion は x86-64 と同じく受理する)。
+- 32 ビット ARM の `__int128`(clang は「__int128 is not supported on this target」、`__int128_t` は宣言されない)は担当 G
+  が直した(§12.21.1 の「ターゲットに無い型」)。
 - `GRAPH_SCHEMA_VERSION` 16 → 17(担当 I の 16 の後。ベクトルの組込み関数のノード、プロトタイプの引数の typeof の子、属性・アトミックの
   配置による値)。
 

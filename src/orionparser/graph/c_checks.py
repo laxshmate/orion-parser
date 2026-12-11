@@ -83,7 +83,6 @@ class SemanticChecks:
         self.switch_cases = []
         self.check_node = None
         self.held_rejects = None        # (while not None: the errors of the checks run later in Clang, see hold)
-        self.release_at = None          # (while ``release`` reports them: the end of the expression they are about)
 
     # -- reporting ---------------------------------------------------------------------------------------------
     def reject(self, offset, message, pedantic=False):
@@ -125,32 +124,15 @@ class SemanticChecks:
             self.held_rejects = saved
 
     def release(self, held, expression=None):
-        """Report the errors ``hold`` kept, in order, after those of ``expression`` (the one they are about)."""
-        saved, saved_at = self.check_node, self.release_at
-        self.release_at = self.end_of(expression) if isinstance(expression, dict) else None
+        """Report the errors ``hold`` kept, in order, after those of ``expression`` (the one they are about: its own
+        checks ran before, so the errors before a syntax error, kept in Clang's order, have them after)."""
+        saved = self.check_node
         try:
             for offset, message, node in held or ():
                 self.check_node = node
                 self.reject(offset, message)
         finally:
-            self.check_node, self.release_at = saved, saved_at
-
-    def reported_after(self, node):
-        """A context in which errors are ordered after the end of ``node`` (in the errors of a part before a syntax
-        error, which are ordered by place): Clang makes them once the construct is complete (ActOnFields at the
-        `}` of a struct reports at its keyword)."""
-        checks = self
-
-        class _After:
-            def __enter__(self):
-                self.saved = checks.release_at
-                end = checks.end_of(node) if isinstance(node, dict) else None
-                checks.release_at = end if end is not None else self.saved
-
-            def __exit__(self, *exc):
-                checks.release_at = self.saved
-                return False
-        return _After()
+            self.check_node = saved
 
     def about(self, node):
         """The AST node the next check is about (its end bounds where the error can be reported, see reject)."""
