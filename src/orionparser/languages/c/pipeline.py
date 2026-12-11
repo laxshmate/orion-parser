@@ -318,7 +318,19 @@ class CGrammar(DeclarationRules, LexicalRules):
         under ``__extension__`` (the operand of the operator, or the declaration it starts)."""
         if getattr(self, "gnu_extensions", False) or self.pedantic_silenced(offset):
             return
-        raise self.error(offset, f"GNU extension ({what}) outside GNU mode")
+        self.pedantic_error(offset, f"GNU extension ({what}) outside GNU mode")
+
+    def pedantic_error(self, offset, message):
+        """An extension Clang -pedantic-errors reports and parses all the same: the CParseError is marked
+        ``pedantic`` (source_map's ordering then reads on past it, ``collect_pedantic``, to find a constraint
+        error Clang's Sema reports before it); while that pass reads, the diagnostic is only collected."""
+        found = getattr(self, "collect_pedantic", None)
+        if found is not None:
+            found.append((offset, message))
+            return
+        error = self.error(offset, message)
+        error.pedantic = True
+        raise error
 
     def require_prototype(self, offset):
         """A function declarator without parameters, `()` (C17 6.7.6.3p14): Clang -pedantic-errors reports
@@ -326,7 +338,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         except in a system header or under ``__extension__``."""
         if not getattr(self, "strict_prototypes", False) or getattr(self, "gnu_extensions", False)                 or self.pedantic_silenced(offset):
             return
-        raise self.error(offset, "a function declaration without a prototype is deprecated in all versions of C")
+        self.pedantic_error(offset, "a function declaration without a prototype is deprecated in all versions of C")
 
     def pedantic_silenced(self, offset):
         flags = getattr(self, "marker_flags", None)
@@ -1138,7 +1150,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             raise self.after_previous_error(token.lexpos, "expected ';' after '_Static_assert'")
         if not getattr(self, "gnu_extensions", False) and not getattr(token, "in_system", False) \
                 and not self.pedantic_silenced(token.lexpos):
-            raise self.error(token.lexpos, "[[]] attributes are a C23 extension")
+            self.pedantic_error(token.lexpos, "[[]] attributes are a C23 extension")
         attributes = [a for t in group for a in t.attributes]
         self._c23_check_arguments(attributes)
         decl_specifiers = {"TYPE", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC", "STRUCT", "UNION", "ENUM",
@@ -1311,7 +1323,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             pedantic = getattr(token, "pedantic", None)
             if pedantic is not None and not getattr(self, "gnu_extensions", False) \
                     and not self.pedantic_silenced(pedantic[0]):
-                raise self.error(*pedantic)       # a lexical GNU extension in the strict parse (lexer.py)
+                self.pedantic_error(*pedantic)    # a lexical GNU extension in the strict parse (lexer.py)
             if getattr(token, "lex_error", None) is not None:
                 raise self.error(*token.lex_error)  # an error after a reported extension (lexer.py t_NUMBER)
             if token.type == "GNU_EXTENSION" and close_pending and braces and braces[-1] is None:
@@ -2162,7 +2174,7 @@ class CPipeline(CFamilyPipeline):
         return self._parse_tree(parser_state(source), source, collected)
 
     def parse_with_positions(self, source, collected=None, gnu_extensions=False, keep_undeclared=False,
-                             lenient=False, strict_prototypes=False):
+                             lenient=False, strict_prototypes=False, collect_pedantic=None):
         """Parse and return (tree, positions, alive).
 
         ``positions[id(node)] = (start, end)`` are offsets into ``source`` for every
@@ -2175,11 +2187,13 @@ class CPipeline(CFamilyPipeline):
         state.grammar.keep_undeclared = keep_undeclared
         state.grammar.lenient = lenient
         state.grammar.strict_prototypes = strict_prototypes and not gnu_extensions
+        state.grammar.collect_pedantic = collect_pedantic
         try:
             return self._parse_tree(state, source, collected), state.grammar.positions, state.grammar.alive
         finally:
             state.grammar.positions = {}
             state.grammar.alive = []
+            state.grammar.collect_pedantic = None
 
     def parse_tolerant(self, source, collected=None, gnu_extensions=True, lenient=False, strict_prototypes=False):
         """Like :meth:`parse_with_positions`, but errors are cut out instead of raised.

@@ -16,10 +16,9 @@ os_log buffer layout) are not computed: Orion folds them to no value, where Clan
 """
 from __future__ import annotations
 
-import math
-import struct
 
 from . import model as M
+from . import c_float as F
 from .c_constant import Int, Ptr, PTR, ARR, FUN, _truth, _has_side_effects
 
 # Builtins.def (clang 18.1.8), flag 'E': name -> type string
@@ -169,43 +168,6 @@ def _arg(ev, name, args, index, depth):
     return ev.convert(value, ct)
 
 
-def _float_format(ev, e):
-    """"float", "double" or "long double": the floating type of argument ``e`` (the classification builtins keep
-    a float a float)."""
-    typed = ev.type_of(e)
-    resolved = ev.resolve(typed) if typed is not None else None
-    name = resolved[0][0] if resolved is not None and resolved[0] is not None and not resolved[0][1] \
-        and isinstance(resolved[0][0], str) else "double"
-    words = name.split()
-    if "float" in words or "_Float32" in words:
-        return "float"
-    if "long" in words and "double" in words:
-        return "long double"
-    return "double"
-
-
-def _classify(value, fmt):
-    """("nan" | "inf" | "normal" | "subnormal" | "zero", negative?) of a float in its format."""
-    if value != value:
-        return ("snan" if isinstance(value, SNaN) else "nan"), math.copysign(1.0, value) < 0
-    negative = math.copysign(1.0, value) < 0
-    if value in (float("inf"), float("-inf")):
-        return "inf", negative
-    if value == 0:
-        return "zero", negative
-    smallest = {"float": 2.0 ** -126, "double": 2.0 ** -1022, "long double": 2.0 ** -16382}[fmt]
-    return ("subnormal" if abs(value) < smallest else "normal"), negative
-
-
-def _round(value, fmt):
-    if fmt == "float" and isinstance(value, float) and value == value and abs(value) != float("inf"):
-        try:
-            return struct.unpack("f", struct.pack("f", value))[0]
-        except OverflowError:
-            return math.copysign(float("inf"), value)
-    return value
-
-
 def call(ev, e, depth):
     """The value of a call (Clang's evaluator), or None with Clang's note."""
     b = ev.b
@@ -241,7 +203,7 @@ def _call(ev, e, depth):
     if not ev.folding:
         # (an integer constant expression: Clang's CheckEvalInICE folds the call, in a constant context)
         found, effects = ev.fold(e, constant=True)
-        return found if isinstance(found, Int) and not effects else None
+        return found if isinstance(found, Int) and not effects and not ev.last_ub else None
     if name in LIBRARY:
         ev._cce("sub", e)               # (C: a call to strlen … is not a constant expression, folded all the same)
     found = _builtin(ev, name, e, args, depth)
@@ -360,31 +322,35 @@ def _builtin(ev, name, e, args, depth):
                 return None
         ev._ff("other", e)              # (it writes an object the evaluation did not create)
         return None
-    # -- floating ----------------------------------------------------------------------------------------------
+    # -- floating (c_float: each in its format) -------------------------------------------------------------------
+    fmt = _builtin_format(ev, short)
     if short.startswith(("huge_val", "inf")):
-        return float("inf")
+        return F.make(F.R("inf"), fmt)
     if short.startswith(("nan", "nans")) and short[:3] == "nan":
-        return _nan(ev, args, short.startswith("nans"))
-    if short.startswith("fabs"):
-        v = arg(0)
-        return abs(v) if isinstance(v, float) else None
-    if short.startswith("copysign"):
-        a, c = arg(0), arg(1)
-        return math.copysign(a, c) if isinstance(a, float) and isinstance(c, float) else None
-    if short.startswith(("fmax", "fmin")):
-        a, c = arg(0), arg(1)
-        if not isinstance(a, float) or not isinstance(c, float):
+        return _nan(ev, args, short.startswith("nans"), fmt)
+    if short.startswith(("fabs", "copysign", "fmax", "fmin")):
+        a = arg(0)
+        if not isinstance(a, float):
             return None
-        if a != a:
-            return c
-        if c != c:
-            return a
-        if a == c == 0:                 # (maxnum / minnum: +0 against -0)
-            neg_a, neg_c = math.copysign(1, a) < 0, math.copysign(1, c) < 0
-            if short.startswith("fmax"):
-                return c if neg_a and not neg_c else a
-            return c if neg_c and not neg_a else a
-        return max(a, c) if short.startswith("fmax") else min(a, c)
+        x = F.exact(F.convert(a, fmt))
+        if short.startswith("fabs"):
+            return F.make(F.R(x.kind, False, x.q), fmt)
+        c = arg(1)
+        if not isinstance(c, float):
+            return None
+        y = F.exact(F.convert(c, fmt))
+        if short.startswith("copysign"):
+            return F.make(F.R(x.kind, y.neg, x.q), fmt)
+        if x.is_nan():
+            return F.make(y, fmt)
+        if y.is_nan():
+            return F.make(x, fmt)
+        order = F.compare(x, y)
+        if order == 0 and x.is_zero() and y.is_zero() and x.neg != y.neg:   # (maxnum / minnum: +0 against -0)
+            take_x = (not x.neg) if short.startswith("fmax") else x.neg
+        else:
+            take_x = order >= 0 if short.startswith("fmax") else order <= 0
+        return F.make(x if take_x else y, fmt)
     if short in ("isinf", "isinf_sign", "isfinite", "isnan", "isnormal", "issubnormal", "iszero", "issignaling",
                  "isfpclass", "fpclassify"):
         return _classification(ev, short, args, depth)
@@ -392,8 +358,8 @@ def _builtin(ev, name, e, args, depth):
         return arg(0)
     if short == "complex":
         re_, im = arg(0), arg(1)
-        if isinstance(re_, float) and isinstance(im, float):
-            return complex(re_, im)
+        if isinstance(re_, float) and isinstance(im, float) and F.fmt_of(re_) == F.fmt_of(im):
+            return F.Cx(re_, im)
         return None
     if short == "os_log_format_buffer_size":
         size = os_log_buffer_size(ev, args)
@@ -593,7 +559,7 @@ def _find(ev, name, short, e, args, depth):
     return Ptr.integer(0)
 
 
-def _nan(ev, args, signaling):
+def _nan(ev, args, signaling, fmt="double"):
     """TryEvaluateBuiltinNaN: the argument is a string literal, empty or an integer (C's strtoull form)."""
     if not args:
         return None
@@ -605,7 +571,7 @@ def _nan(ev, args, signaling):
     text = "".join(p[p.index('"') + 1:-1] for p in a["parts"])
     if text and _llvm_integer(text) is None:
         return None
-    return SNaN("nan") if signaling else float("nan")
+    return F.make(F.R("snan" if signaling else "nan"), fmt)
 
 
 def _llvm_integer(text):
@@ -627,17 +593,17 @@ def _llvm_integer(text):
 
 
 def _classification(ev, short, args, depth):
+    """The classification builtins: of the value in its own format (a float stays a float; an integer argument
+    is converted to double)."""
     index = 5 if short == "fpclassify" else 0
     if len(args) <= index:
         return None
     value = ev.evaluate(args[index], depth + 1)
     if isinstance(value, Int):
-        value = float(value.value)
+        value = F.convert(value.value, "double")
     if not isinstance(value, float):
         return None
-    fmt = _float_format(ev, args[index])
-    value = _round(value, fmt)
-    category, negative = _classify(value, fmt)
+    category, negative = F.classify(value)
     nan = category in ("nan", "snan")
     if short == "fpclassify":
         chosen = {"nan": 0, "snan": 0, "inf": 1, "normal": 2, "subnormal": 3, "zero": 4}[category]
@@ -656,6 +622,19 @@ def _classification(ev, short, args, depth):
               "isnormal": category == "normal", "issubnormal": category == "subnormal", "iszero": category == "zero",
               "issignaling": category == "snan"}[short]
     return Int(int(result))
+
+
+def _builtin_format(ev, short):
+    """The floating format of a floating builtin from its name (`…f` float, `…l` long double, `…f128`, `…f16`)."""
+    if short.endswith("f128"):
+        return "quad"
+    if short.endswith("f16"):
+        return "half"
+    if short.endswith("l") and short not in ("isnormal",):
+        return ev.float_format("long double")
+    if short.endswith("f") and short not in ("inf",):
+        return "single"
+    return "double"
 
 
 def _object_size(ev, name, args, depth):

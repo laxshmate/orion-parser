@@ -1575,7 +1575,23 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
   複素数の値(Python の complex。`__real__` / `__imag__`、実数型へのキャストは実部、`+` `-` `*` `==` `!=` と真偽。除算は
   C の算法が Python と違うので畳まない)、`__builtin_os_log_format_buffer_size` は clang の OSLog.cpp の配置(2 バイトと、
   項目ごとに 2 バイトとデータ: 既定の格上げの後の引数の大きさ、`%m` は 0、`%.<n>s` は int、`%{mask.…}` は 8、`*` の幅・精度
-  の引数)。long double の値は Python の float(倍精度)で持つ。
+  の引数)。分類の組込み関数の引数が実浮動小数点でなければ「floating point classification requires argument of floating point
+  type (passed in 'int')」(引数の位置。整数も)。
+- **浮動小数点の畳み込み(監査 audit7、`graph/c_float.py`)**: clang の APFloat と同じく、演算ごとに型の形式へ最近接偶数
+  丸め(非正規化数・符号つきの 0・無限大・NaN を含む)。値は正確な有理数(fractions.Fraction)で計算して 1 回だけ丸める。形式:
+  float は binary32(float の演算は float で: FLT_EVAL_METHOD 0)、double は binary64、long double はターゲットの形式
+  (x86-64 は x87 の 80 ビット拡張: 仮数 64 ビット、指数 15 ビット。AArch64 は IEEE binary128。32 ビット ARM は double)、
+  `_Float128` / `__float128` は binary128、`_Float16` は binary16。浮動小数点定数(10 進・16 進)は型の形式へ直接正しく丸める
+  (`1e-4000L` は x86-64 で非正規化数、ARM で 0。範囲を超えれば無限大で、clang と同じく警告だけ)。整数への変換は 0 方向の
+  切り捨てで、範囲外・NaN は飽和(clang の値)。NaN は演算の NaN の被演算子の符号を保つ(`1.0 - -NaN` は -NaN)。
+  評価器の値: double は Python の float、他の形式は `c_float.FP`(float の派生、近似の double を持ち、正確な値は `r`)。
+  未定義の動作(符号つき整数の桁あふれ、`INT_MIN / -1`、`-INT_MIN`、NaN になる浮動小数点の演算、整数の型に入らない浮動小数点
+  からの変換)は、CheckEvalInICE(EM_ConstantExpression)では評価を止める(組込み関数の呼び出しは ICE でなくなり、畳み込みの
+  拡張になる)。それ以外の畳み込み(EM_IgnoreSideEffects)では続ける。
+- **複素数(監査 audit7)**: `c_float.Cx`(実部・虚部は同じ形式の浮動小数点、または GNU の整数の複素数の Int)。
+  `__builtin_complex`、虚数の定数(`2.0i`、`3i`)、複素数の型へのキャスト(整数の複素数も)、`__real__` / `__imag__`、
+  単項の `-` と `~`(共役)、`+` `-` `*` `/`(clang の ComplexExprEvaluator: C11 Annex G の乗算の NaN・無限大の扱い、除算の
+  ilogb / scalbn による尺度合わせと NaN の場合分け、片方が実数のときの式)、`==` / `!=`、真偽、実数型へのキャスト(実部)。
 - **複合リテラルの型(監査 audit7)**: 要素数を書かない配列の複合リテラルは初期化子から長さを決める(`Evaluator.literal_type` /
   `list_length`: 組立器の walk_list と同じく指示子と波括弧の省略を辿る。`(char[]){"abc"}` は 4、`(int[]){[9] = 1}` は 10、
   `(char[][3]){"ab", "cd"}` は 2 行)。完全な型(`c_types`)も同じ長さ(以前は VLA とみなしていた)。`__typeof__(式)` の型名の
@@ -2187,20 +2203,31 @@ compile_commands の旗に足し、`standard` は無い単位にだけ。知ら�
 - **R5 `vector_size` / `mode`**(ly05): x86-64 と ARM(`ORION_CLANG_TARGET=arm` と `builtin:arm`)で clang と比べた。
 - **R6 暫定定義**(ty26)。
 - **前からの差で直したもの**: 波括弧の中の幅の広い文字列で初期化する配列の要素数(`int w[] = { L"ab" }` は 3。以前は 1)。
+  プロトタイプの引数の配列の負の要素数(`void g(int (*p)[-1]);`、clang の位置)。
+- **浮動小数点・複素数**(監査役の追加の指示): §12.15 の「浮動小数点の畳み込み」「複素数」。生成した 660 個の列挙子
+  (float / double / long double の混ざった四則・比較・分類、float だけの連鎖、複素数の四則と分類)を x86-64・ARM・AArch64
+  (`ORION_CLANG_TARGET=aarch64`、clang `--target=aarch64-linux-gnu`)の clang と比べて全部一致。
+- **厳密モードのエラーの順序**(監査役の追加の指示): 構文解析が出す pedantic のエラー(`require_gnu` の GNU 拡張、字句の
+  拡張 `$`・2 進数・虚数の定数、`[[...]]` 属性、プロトタイプの無い宣言)は clang では警告がエラーになっただけで、解析は
+  続く。その前に終わった構文の Sema のエラーが先(`enum { A = sizeof((char[]){ { "x" } }), B = sizeof((int[]){ }) };` は
+  A の 1:31)。`pipeline.pedantic_error` が CParseError に `pedantic` の印を付け、`source_map._semantic_error_before` が
+  拡張を集めるだけにした解析(`_collect_pedantic`)で全文を読み、拡張の位置より前に終わった構文のエラーを探す。同じ宣言の中の
+  列挙子・初期化子・指示子・メンバ・引数の組合せで clang と比べた。
 
 監査 7 の比較(`C:/tmp/orion-c-audit7` の道具の写しで、この作業の 12 ファイル ce15 ce17 ce18 ce19 ce20 ce21 ce22 ce23 cf18
 fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 
 壊し方(`check_c_mutations.py`): `address-fold-off`、`builtins-unevaluated`、`builtin-calls-ice`、`literal-length-unknown`、
-`vector-mode-ignored`、`tentative-arrays-incomplete`。ケース: `tests/conformance/c_pedantic/a7_*.c`(218 本、clang と受理・最初の
-エラーの位置を比べる)、`c_cases/a7_*.c`(18 本、定数の値を libclang と比べる)、`tests/graph/test_c_audit7_constants.py`。
+`vector-mode-ignored`、`tentative-arrays-incomplete`、`float-formats-as-double`、`complex-division-naive`、`ub-ignored-in-ice`、
+`pedantic-before-sema`。ケース: `tests/conformance/c_pedantic/a7_*.c`(295 本、clang と受理・最初の
+エラーの位置を比べる)、`c_cases/a7_*.c`(24 本、定数の値を libclang と比べる)、`tests/graph/test_c_audit7_constants.py`。
 
-残り(clang と違うまま、または比べていないもの。いずれもこの作業の前から):
-- long double の値の精度(Python の倍精度で持つ: `1e-4000L` のような倍精度に入らない値は clang と違う)。複素数の除算は
-  畳まない(clang は畳む)。
-- 厳密モードで、構文解析が出す pedantic のエラー(空の初期化子 `{ }` など)が、それより前の意味のエラーより先に出る
-  (`enum { A = sizeof((char[]){ { "x" } }), B = sizeof((int[]){ }) };` は clang が 1:32 の int-conversion、Orion が 1:61)。
-  定数の評価の外の問題で、監査 7 の前の版でも同じ。
+残り(clang と違うまま。いずれもこの作業の前から、この作業の項目の外):
+- プロトタイプ(定義でない関数の宣言)の引数の配列の要素数の式は、名前を含むときだけノードを作り意味の検査をする(§12.4)。
+  名前を含まない式の検査が抜ける: `void f(int a[sizeof(void)]);` の厳密モードの pedantic、`void f(int a[sizeof((char[]){ { "x" }
+  })]);` の int-conversion(clang 1:33、Orion は受理)。`void f(int a[sizeof(struct S { int x; })]);` は Orion が「redefinition of
+  'S'」で拒否(clang は受理)。`void f(int a[1 ? (void)0 : 1]);` の厳密モードは clang が 1:18 の void の片側の条件演算子、Orion が
+  1:14 の「zero size array」。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 

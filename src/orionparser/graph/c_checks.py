@@ -603,7 +603,9 @@ class SemanticChecks:
         """CheckEvalInICE: an integer folded without side effects, in a constant context."""
         from .c_constant import Int
         found, effects = self.evaluator.fold(e, constant=True)
-        return "ice" if isinstance(found, Int) and not effects else "not"
+        # (EM_ConstantExpression: undefined behavior — a signed overflow, a NaN result, a float out of an integer
+        # type's range — stops the evaluation)
+        return "ice" if isinstance(found, Int) and not effects and not self.evaluator.last_ub else "not"
 
     def _signed_minimum(self, e):
         """``e`` (an integer constant expression) is the minimum of its signed type (`INT_MIN / -1`)."""

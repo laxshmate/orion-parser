@@ -179,6 +179,10 @@ MUTATIONS = {
     "literal-length-unknown": "a compound literal of unknown length gets no length (`sizeof (char[]){\"abc\"}` is 0)",
     "vector-mode-ignored": "vector_size and mode do not change the type (`sizeof(v4si)` is 4)",
     "tentative-arrays-incomplete": "a tentative `int t[];` keeps no length at the end of the unit",
+    "float-formats-as-double": "float and long double values are rounded as doubles (no binary32 / x87 / quad)",
+    "complex-division-naive": "complex division is (ac+bd)/(c²+d²), (bc-ad)/(c²+d²) without Annex G's scaling",
+    "ub-ignored-in-ice": "undefined behavior (a signed overflow, a NaN) does not stop CheckEvalInICE",
+    "pedantic-before-sema": "a pedantic parse error is reported before an earlier construct's constraint error",
 }
 
 
@@ -1002,6 +1006,41 @@ def apply(name):
     elif name == "vector-mode-ignored":
         from orionparser.graph import c_layout
         c_layout.LayoutAttributes.typed_by_attributes = lambda self, ct, *rest: ct
+    elif name == "float-formats-as-double":
+        from orionparser.graph import c_float
+        original = c_float.round_to
+        c_float.round_to = lambda r, fmt: original(r, "double")
+    elif name == "complex-division-naive":
+        from orionparser.graph import c_float
+        original = c_float.complex_binary
+
+        def complex_binary(op, left, right, left_real, right_real, fmt):
+            if op != "/":
+                return original(op, left, right, left_real, right_real, fmt)
+            (a, b), (c, d) = left, right
+            F = c_float
+            den = F.add(F.mul(c, c, fmt), F.mul(d, d, fmt), fmt)
+            return (F.div(F.add(F.mul(a, c, fmt), F.mul(b, d, fmt), fmt), den, fmt),
+                    F.div(F.add(F.mul(b, c, fmt), F.mul(a, d, fmt), fmt, negate_b=True), den, fmt))
+        c_float.complex_binary = complex_binary
+    elif name == "ub-ignored-in-ice":
+        from orionparser.graph import c_constant
+        original = c_constant.Evaluator.fold
+
+        def fold(self, e, constant=False):
+            found = original(self, e, constant)
+            self.last_ub = False
+            return found
+        c_constant.Evaluator.fold = fold
+    elif name == "pedantic-before-sema":
+        from orionparser.languages.c import source_map
+        original = source_map._semantic_error_before
+
+        def _semantic_error_before(error, *args):
+            if getattr(error, "pedantic", False):
+                return None
+            return original(error, *args)
+        source_map._semantic_error_before = _semantic_error_before
     elif name == "tentative-arrays-incomplete":
         from orionparser.graph import c_builder
         c_builder.CGraphBuilder.complete_tentative_arrays = lambda self: None

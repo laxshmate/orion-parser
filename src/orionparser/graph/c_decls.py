@@ -1172,6 +1172,19 @@ class DeclChecks:
         registers (rsr / wsr), the exclusive loads and stores, the AArch64 memory tagging builtins.  True if an
         error was reported."""
         from . import c_builtin_args as tables
+        classification = {"__builtin_isfinite": 0, "__builtin_isinf": 0, "__builtin_isinf_sign": 0,
+                          "__builtin_isnan": 0, "__builtin_isnormal": 0, "__builtin_issubnormal": 0,
+                          "__builtin_iszero": 0, "__builtin_issignaling": 0, "__builtin_isfpclass": 0,
+                          "__builtin_fpclassify": 5}
+        if name in classification and len(arguments) > classification[name]:
+            # (SemaBuiltinFPClassification: a real floating argument, at its start)
+            argument = arguments[classification[name]]
+            t = self.value_ft(argument)
+            if t is not None and not self.is_real_floating(t):
+                self.type_reject(self.argument_start(argument, open_at),
+                                 f"floating point classification requires argument of floating point type "
+                                 f"(passed in {self.show(t)})")
+                return True
         if target == "x86" and name in ("__builtin_cpu_supports", "__builtin_cpu_is"):
             if not arguments:
                 return False

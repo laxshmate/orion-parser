@@ -295,6 +295,22 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a7_complex_division.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 14,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_complex_mixed.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 30,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "a7_compound_literal_sizes.c": {
   "tier": "strict",
   "functions": 0,
@@ -303,10 +319,42 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a7_float_literals.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 8,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_float_mixed.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 30,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_float_precision.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 19,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "a7_fold_forms.c": {
   "tier": "strict",
   "functions": 0,
   "constants": 6,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_nan_signs.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 16,
   "dropped": 0,
   "syntactic_differs": [],
   "result": "match"

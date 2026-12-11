@@ -444,6 +444,11 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     found = []
     cut, completed = getattr(error, "cut", None), getattr(error, "completion", None)
     passes = [dict(tolerant=True)]
+    if getattr(error, "pedantic", False):
+        # (an extension Clang reports with -pedantic-errors and parses on: the whole text is read on past it,
+        # extensions only collected, and a constraint error of a construct that ends before it comes first —
+        # `enum { A = sizeof((char[]){ { "x" } }), B = sizeof((int[]){ }) };`: A's conversion error)
+        passes.insert(0, dict(tolerant=False, _collect_pedantic=True))
     if cut is not None and completed is not None:
         def edit(source, cut=cut, completed=completed):
             tail = " " + completed + " "
@@ -605,7 +610,7 @@ def analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=
 def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions=True, *,
                     system_include_dirs=(), undefines=(), forced_includes=(), standard=None, force=None,
                     quote_dirs=(), after_dirs=(), imacros=(), tolerant=False, edit_preprocessed=None,
-                    keep_undeclared=False, lenient=False, _tolerant_preprocessing=False):
+                    keep_undeclared=False, lenient=False, _tolerant_preprocessing=False, _collect_pedantic=False):
     path = Path(path)
     root = Path(root).absolute() if root is not None else path.absolute().parent
     pipeline = CPipeline()
@@ -668,7 +673,8 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
         else:
             tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions,
                                                                    keep_undeclared=keep_undeclared,
-                                                                   lenient=lenient, strict_prototypes=True)
+                                                                   lenient=lenient, strict_prototypes=True,
+                                                                   collect_pedantic=[] if _collect_pedantic else None)
     except CParseError as error:
         # A .i is reported at the original file:line:col of its line markers, like a .c
         message = source_diagnostic(source, path, error) if preprocessed or _MARKER_ANYWHERE.search(source) \

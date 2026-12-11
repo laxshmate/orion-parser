@@ -329,3 +329,104 @@ def test_tentative_array_definitions_get_one_element(tmp_path):
     assert [r["array_lengths"] for r in g.nodes[var(g, "twice")]["decls"]] == [[None], [1]]   # the acting definition
     assert g.nodes[var(g, "e")]["array_lengths"] == [None]                                  # extern: no definition
     assert [r["type"] for r in g.nodes[var(g, "t")]["decls"]] == ["int [1]"]
+
+
+
+# -- floating-point folding (APFloat), complex values, pedantic parse errors after Sema errors -----------------------
+_PRECISION = """\
+    enum {
+      P63 = (1.0L + 0x1p-63L) != 1.0L, P64 = (1.0L + 0x1p-64L) != 1.0L, P112 = (1.0L + 0x1p-112L) != 1.0L,
+      TINY = 1e-4000L > 0, DEN2 = 0x1p-16446L > 0, Q = 0x1p-16494L > 0, THIRD = (long long)((1.0L / 3) * 0x1p62L),
+      F1 = 0.1f + 0.2f == 0.3f, F3 = (long long)((0.1f * 3) * 0x1p40), D1 = 0.1 + 0.2 == 0.3, L1 = 0.1L + 0.2L == 0.3L,
+      C1 = __builtin_isinf(1e4000L), C2 = __builtin_issubnormal(0x1p-16382L / 2)
+    };
+    """
+
+
+@pytest.mark.parametrize("target, expected", [
+    (None, {"P63": 1, "P64": 0, "P112": 0, "TINY": 1, "DEN2": 0, "Q": 0, "THIRD": 1537228672809129301, "F1": 1,
+            "F3": 329853501440, "D1": 0, "L1": 1, "C1": 0, "C2": 1}),                  # x86-64: x87 80-bit
+    ("aarch64", {"P63": 1, "P64": 1, "P112": 1, "TINY": 1, "DEN2": 1, "Q": 1, "THIRD": 1537228672809129301,
+                 "F1": 1, "F3": 329853501440, "D1": 0, "L1": 0, "C1": 0, "C2": 1}),    # IEEE quad
+    ("arm", {"P63": 0, "P64": 0, "P112": 0, "TINY": 0, "DEN2": 0, "Q": 0, "THIRD": 1537228672809129216, "F1": 1,
+             "F3": 329853501440, "D1": 0, "L1": 0, "C1": 1, "C2": 0}),                 # long double = double
+])
+def test_long_double_and_float_folding_per_target(tmp_path, monkeypatch, target, expected):
+    if target is not None:
+        monkeypatch.setenv("ORION_CLANG_TARGET", target)
+    if target == "arm":
+        monkeypatch.setenv("ORION_C_TARGET", "builtin:arm")
+    path = tmp_path / "fp.c"
+    path.write_text(textwrap.dedent(_PRECISION), encoding="utf-8", newline="\n")
+    g = build_c_graph(analyze_c_unit(path, root=tmp_path), root=tmp_path)
+    assert values(g) == expected
+
+
+def test_float_literals_round_once(tmp_path):
+    g = graph_of(tmp_path, """\
+        enum {
+          A = (long long)(0x1.fffffep127f / 0x1p100), B = __builtin_isinf(3.5e38f), C = __builtin_issubnormal(1e-40f),
+          D = 1e-46f == 0, E = (long long)(1.000000059604644775390625f * 0x1p40), G = 0x1.0000011p0f == 0x1.000002p0f,
+          H = 0x1.0000010p0f == 1.0f, HX1 = 0x1.00000000000008p0 == 1.0, HX2 = 0x1.00000000000018p0 == 0x1.0000000000002p0
+        };
+        """)
+    assert values(g) == {"A": 268435440, "B": 1, "C": 1, "D": 1, "E": 1099511627776, "G": 1, "H": 1, "HX1": 1,
+                         "HX2": 1}
+
+
+def test_complex_arithmetic_as_annex_g(tmp_path):
+    g = graph_of(tmp_path, """\
+        enum {
+          D1 = (int)__real__ (__builtin_complex(1.0, 2.0) / __builtin_complex(3.0, 4.0) * 1000),
+          D2 = (int)(__imag__ (__builtin_complex(1.0, 2.0) / __builtin_complex(3.0, 4.0)) * 1000),
+          D3 = __builtin_isinf(__real__ (__builtin_complex(1.0, 2.0) / __builtin_complex(0.0, 0.0))),
+          D4 = __builtin_isnan(__real__ (__builtin_complex(__builtin_inf(), 2.0) / __builtin_complex(__builtin_inf(), 0.0))),
+          D5 = (int)(__real__ (__builtin_complex(1e300, 1e300) / __builtin_complex(1e300, 1e-300)) * 1000),
+          D7 = (int)(__imag__ (2.0 / __builtin_complex(0.0, 1.0)) * 10),
+          D11 = (long long)(__real__ (__builtin_complex(1.0L, 2.0L) / __builtin_complex(3.0L, 4.0L)) * 0x1p62L),
+          M1 = __builtin_isinf(__real__ (__builtin_complex(__builtin_inf(), __builtin_nan("")) * __builtin_complex(1.0, 1.0))),
+          I1 = __real__ ((_Complex int)7 / (_Complex int)2), J2 = (int)__real__ (2.0i * 2.0i), J3 = (int)__imag__ ~(1.0 + 2.0i)
+        };
+        """)
+    assert values(g) == {"D1": 440, "D2": 80, "D3": 1, "D4": 1, "D5": 1000, "D7": -20, "D11": 2029141848108050677,
+                         "M1": 1, "I1": 3, "J2": -4, "J3": -2}
+
+
+def test_nan_and_zero_signs(tmp_path):
+    g = graph_of(tmp_path, """\
+        enum {
+          S1 = (int)__builtin_copysign(1.0, -__builtin_nan("") + 1.0), S2 = (int)__builtin_copysign(1.0, 0.0 / 0.0),
+          S5 = (int)__builtin_copysign(1.0, 1.0 - -__builtin_nan("")), S8 = (int)__builtin_copysign(1.0, -0.0 - 0.0),
+          S7 = (int)__builtin_copysign(1.0, -0.0 + 0.0), S15 = (int)__builtin_copysign(1.0, __builtin_fmin(0.0, -0.0))
+        };
+        """)
+    assert values(g) == {"S1": -1, "S2": 1, "S5": -1, "S8": -1, "S7": 1, "S15": -1}
+
+
+def test_undefined_behavior_makes_a_builtin_call_no_ice(tmp_path):
+    # (CheckEvalInICE evaluates as a constant expression: a signed overflow stops it, the fold goes on)
+    text = "enum { A = __builtin_iszero((double)(1000000007 * 16777217)) };\n"
+    assert first_error(tmp_path, text) is None
+    assert first_error(tmp_path, text, gnu=False).startswith("1:12: expression is not an integer constant expression;")
+
+
+@pytest.mark.parametrize("text, place", [
+    ('enum { A = sizeof((char[]){ { "x" } }), B = sizeof((int[]){ }) };\n', "1:31"),
+    ('enum { A = sizeof((char[]){ { "x" } }), B = 0b101 };\n', "1:31"),
+    ('enum { A = sizeof((char[]){ { "x" } }), B$ = 1 };\n', "1:31"),
+    ('int y[4] = { [0] = sizeof((char[]){ { "x" } }), [1 ... 2] = 1 };\n', "1:39"),
+    ('enum { B = 0b1, A = sizeof((char[]){ { "x" } }) };\n', "1:12"),       # the extension first: it comes first
+])
+def test_pedantic_parse_errors_after_earlier_constraint_errors(tmp_path, text, place):
+    found = first_error(tmp_path, text, gnu=False)
+    assert found is not None and found.startswith(place), found
+
+
+def test_classification_builtins_need_a_floating_argument(tmp_path):
+    assert first_error(tmp_path, "enum { A = __builtin_isinf((3)) };\n").startswith(
+        "1:28: floating point classification requires argument of floating point type (passed in 'int')")
+
+
+def test_negative_size_in_a_prototype(tmp_path):
+    assert first_error(tmp_path, "void g(int (*p)[-1]);\n").startswith(
+        "1:17: 'p' declared as an array with a negative size")

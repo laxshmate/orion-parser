@@ -17,10 +17,11 @@ truth value Clang's CFG builder gives a condition (``CFGBuilder::tryEvaluateBool
 """
 from __future__ import annotations
 
-import math
 import re
 
 from . import model as M
+from . import c_float as F
+from .c_float import Cx
 
 PTR, ARR, FUN = "ptr", "array", "func"
 _STRUCTS = ("struct", "union")
@@ -81,8 +82,10 @@ def _truth(value):
     """The truth of a folded value (HandleConversionToBool), or None."""
     if isinstance(value, Int):
         return value.value != 0
-    if isinstance(value, (float, complex)):
-        return value != 0
+    if isinstance(value, float):
+        return F.truth(value)
+    if isinstance(value, Cx):
+        return any(part.value != 0 if isinstance(part, Int) else F.truth(part) for part in (value.re, value.im))
     if isinstance(value, Ptr):
         return value.truth()
     return None
@@ -171,6 +174,8 @@ class Evaluator:
         self.notes = []                      # (folding) Clang's EvalStatus.Diag: [(kind, expression)], see _ff
         self.hard = False                    # HasFoldFailureDiagnostic
         self.last_notes = []                 # the notes of the last fold()
+        self.ub = False                      # (folding) EvalStatus::HasUndefinedBehavior (signed overflow …)
+        self.last_ub = False
         self.arg_bounds = []                 # (the parentheses of the call whose arguments are evaluated)
         self._signatures = {}
 
@@ -571,10 +576,7 @@ class Evaluator:
         text = raw.lower()
         m = re.fullmatch(r"(0x[0-9a-f]+|0b[01]+|0[0-7]*|[1-9][0-9]*)(u?)(l{0,2})(u?)", text)
         if m is None:
-            try:
-                return float.fromhex(raw.rstrip("fFlL")) if text.startswith("0x") else float(raw.rstrip("fFlL"))
-            except ValueError:
-                return None
+            return self.floating_literal(raw)
         digits = m.group(1)
         value = int(digits, 16 if digits.startswith("0x") else 2 if digits.startswith("0b") else
                     8 if digits.startswith("0") and len(digits) > 1 else 10)
@@ -595,6 +597,32 @@ class Evaluator:
             if value < (1 << (bits - 1 if signed else bits)):
                 return Int(value, bits, signed)
         return Int(value, 128 if not unsigned else 128, False)      # GCC: __int128 extension; wrapped
+
+    def float_format(self, words):
+        """The format (c_float) of a floating type named by its words on the target, or None."""
+        target = self.b.builtin_target() if hasattr(self.b, "builtin_target") else "x86"
+        return F.fmt_of_words(words, target)
+
+    def floating_literal(self, raw):
+        """A floating constant (C17 6.4.4.2) rounded to its type, correctly (APFloat::convertFromString): no
+        suffix double, f float, l long double (the target's format); a GNU imaginary constant (`i` / `j`
+        suffix) is a complex value with a zero real part.  None if it does not read."""
+        text, suffix, imaginary = raw, "", False
+        hexadecimal = raw[:2].lower() == "0x"
+        while text and (text[-1] in "iIjJ" or (text[-1] in "fFlL" and (not hexadecimal or "p" in text.lower()))):
+            if text[-1] in "iIjJ":
+                imaginary = True
+            else:
+                suffix += text[-1].lower()
+            text = text[:-1]
+        if imaginary and re.fullmatch(r"(0x[0-9a-fA-F]+|0b[01]+|0[0-7]*|[1-9][0-9]*)", text) and not suffix:
+            found = self.number(text)
+            return Cx(Int(0, found.bits, found.signed), found) if isinstance(found, Int) else None
+        fmt = "single" if "f" in suffix else self.float_format("long double") if "l" in suffix else "double"
+        found = F.literal(text, fmt)
+        if found is None:
+            return None
+        return Cx(F.convert(0, fmt), found) if imaginary else found
 
     def value(self, e):
         """The int value of a constant expression, or None."""
@@ -717,14 +745,15 @@ class Evaluator:
         (see _ff)."""
         if e is None:
             return None, False
-        saved = self.folding, self.side_effect, self.constant_context, self.notes, self.hard
+        saved = self.folding, self.side_effect, self.constant_context, self.notes, self.hard, self.ub
         self.folding, self.side_effect, self.constant_context, self.notes, self.hard = True, False, constant, [], False
+        self.ub = False
         try:
             found = self.evaluate(e)
-            self.last_notes = self.notes
+            self.last_notes, self.last_ub = self.notes, self.ub
             return found, self.side_effect
         finally:
-            self.folding, self.side_effect, self.constant_context, self.notes, self.hard = saved
+            self.folding, self.side_effect, self.constant_context, self.notes, self.hard, self.ub = saved
 
     def fold_value(self, e):
         """Expr::EvaluateKnownConstInt of an expression Clang accepts as a folded constant (a case value, an
@@ -1209,12 +1238,19 @@ class Evaluator:
                 return None if truth is None else Int(int(truth), 8, False)
             found = self.int_type(base)
             if found is None:
-                if any(w in words for w in ("float", "double")) and "_Complex" not in words:
-                    if isinstance(value, Int):
-                        return float(value.value)
-                    return value if isinstance(value, float) else None
-                return None
+                fmt = self.float_format(base)
+                if fmt is None:
+                    return None
+                if isinstance(value, Cx) and "_Complex" not in words:
+                    value = value.re
+                if "_Complex" in words:
+                    return self.to_complex(value, fmt)
+                if isinstance(value, Int):
+                    return F.convert(value.value, fmt)
+                return F.convert(value, fmt) if isinstance(value, float) else None
             bits, signed = found
+            if isinstance(value, Cx):
+                value = value.re
         else:
             return None
         if isinstance(value, Ptr):
@@ -1227,8 +1263,79 @@ class Evaluator:
             else:
                 return None
         if isinstance(value, float):
-            value = Int(int(value), 128, True)
+            if not F.fits(value, bits, signed):
+                self.ub = True
+            return Int(F.to_int(value, bits, signed), bits, signed)
         return Int(value.value, bits, signed) if isinstance(value, Int) else None
+
+    def to_complex(self, value, fmt):
+        """A value converted to the complex type of the format ``fmt`` (None: an integer complex)."""
+        if isinstance(value, Cx):
+            re_, im = value.re, value.im
+        else:
+            re_, im = value, Int(0)
+        parts = []
+        for part in (re_, im):
+            if isinstance(part, Int):
+                part = part.value
+            if not isinstance(part, (int, float)):
+                return None
+            parts.append(F.convert(part, fmt))
+        return Cx(*parts)
+
+    def complex_operation(self, op, left, right):
+        """A binary operator with a complex operand (ComplexExprEvaluator::VisitBinaryOperator: C11 Annex G
+        multiplication and division; `==` / `!=` compare both parts), or None."""
+        parts = []
+        for x in (left, right):
+            if isinstance(x, Cx):
+                parts.append((x.re, x.im, False))
+            elif isinstance(x, (Int, float)):
+                parts.append((x, None, True))
+            else:
+                return None
+        (a, b, lreal), (c, d, rreal) = parts
+        floating = [v for v in (a, b, c, d) if isinstance(v, float)]
+        if not floating:                    # (a GNU integer complex)
+            def iv(v):
+                return 0 if v is None else v.value
+            a_, b_, c_, d_ = iv(a), iv(b), iv(c), iv(d)
+            bits, signed = 32, True
+            for v in (a, b, c, d):
+                if isinstance(v, Int):
+                    bits, signed = _common(Int(0, bits, signed), v)
+            if op in ("==", "!="):
+                return Int(int((a_ == c_ and b_ == d_) == (op == "==")))
+            if op == "+":
+                re_, im = a_ + c_, b_ + d_
+            elif op == "-":
+                re_, im = a_ - c_, b_ - d_
+            elif op == "*":
+                re_, im = a_ * c_ - b_ * d_, a_ * d_ + b_ * c_
+            elif op == "/":
+                if c_ == 0 and d_ == 0:
+                    return None
+                den = c_ * c_ + d_ * d_
+                tq = lambda n: abs(n) // abs(den) * (1 if (n >= 0) == (den >= 0) else -1)
+                re_, im = tq(a_ * c_ + b_ * d_), tq(b_ * c_ - a_ * d_)
+            else:
+                return None
+            return Cx(Int(re_, bits, signed), Int(im, bits, signed))
+        fmt = None
+        for v in floating:
+            fmt = F.fmt_of(v) if fmt is None or F.RANK[F.fmt_of(v)] > F.RANK[fmt] else fmt
+        def ex(v):
+            if v is None:
+                return F.R("num")
+            return F.exact(F.convert(v.value if isinstance(v, Int) else v, fmt))
+        a, b, c, d = ex(a), ex(b), ex(c), ex(d)
+        if op in ("==", "!="):
+            equal = F.compare(a, c) == 0 and F.compare(b, d) == 0
+            return Int(int(equal == (op == "==")))
+        found = F.complex_binary(op, (a, b), (c, d), lreal, rreal, fmt)
+        if found is None:
+            return None
+        return Cx(F.make(found[0], fmt), F.make(found[1], fmt))
 
     def zero_value(self, ct, dims, depth=0):
         """The value of an object of type ``ct`` that its initializer does not mention (C17 6.7.9p21)."""
@@ -2030,17 +2137,24 @@ class Evaluator:
                 return None
             if op in ("__real__", "__imag__"):
                 # (GNU: the real / imaginary part of a complex value; of a real one, itself / zero)
-                if isinstance(inner, complex):
-                    return inner.real if op == "__real__" else inner.imag
+                if isinstance(inner, Cx):
+                    return inner.re if op == "__real__" else inner.im
                 if isinstance(inner, float):
-                    return inner if op == "__real__" else 0.0
+                    return inner if op == "__real__" else F.convert(0, F.fmt_of(inner))
                 if isinstance(inner, Int):
                     return inner if op == "__real__" else Int(0, inner.bits, inner.signed)
                 return None
-            if isinstance(inner, complex):
+            if isinstance(inner, Cx):
                 if op == "!":
-                    return Int(int(inner == 0))
-                return {"-": -inner, "+": inner}.get(op)
+                    return Int(int(not _truth(inner)))
+                if op == "+":
+                    return inner
+                neg = (lambda v: Int(-v.value, v.bits, v.signed) if isinstance(v, Int) else F.negate(v))
+                if op == "-":
+                    return Cx(neg(inner.re), neg(inner.im))
+                if op == "~":                   # (GNU: the conjugate)
+                    return Cx(inner.re, neg(inner.im))
+                return None
             if not isinstance(inner, (Int, float)):         # (folding: a pointer, an aggregate)
                 if isinstance(inner, Ptr) and inner.as_int and op != "!":
                     if op == "+":
@@ -2050,11 +2164,15 @@ class Evaluator:
                 truth = _truth(inner)
                 return Int(int(not truth)) if op == "!" and truth is not None else None
             if isinstance(inner, float):
-                return {"-": -inner, "+": inner}.get(op, None) if op != "!" else Int(int(not inner))
+                if op == "!":
+                    return Int(int(not F.truth(inner)))
+                return {"-": F.negate(inner), "+": inner}.get(op)
             if op == "!":
                 return Int(int(not inner.value))
             inner = _promote(inner)
             if op == "-":
+                if inner.signed and inner.value == -(1 << (inner.bits - 1)):
+                    self.ub = True              # (HandleOverflow: -INT_MIN)
                 return Int(-inner.value, inner.bits, inner.signed)
             if op == "+":
                 return inner
@@ -2073,11 +2191,26 @@ class Evaluator:
             if self.folding and (ct[1][:1] == (PTR,) or isinstance(inner, Ptr)):
                 return self.cast_pointer(e, ct, inner)
             if not ct[1] and isinstance(ct[0], str) and "_Complex" in ct[0].split():
-                if isinstance(inner, Int):
-                    return complex(inner.value)
-                return complex(inner) if isinstance(inner, (float, complex)) else None
-            if isinstance(inner, complex):
-                inner = inner.real          # (a complex value converted to a real type: its real part)
+                fmt = self.float_format(ct[0])
+                if fmt is not None:
+                    return self.to_complex(inner, fmt)
+                # (a GNU integer complex: each part converted to the integer type)
+                found = self.int_type(" ".join(w for w in ct[0].split() if w != "_Complex") or "int")
+                if found is None:
+                    return None
+                parts = (inner.re, inner.im) if isinstance(inner, Cx) else (inner, Int(0))
+                out = []
+                for part in parts:
+                    if isinstance(part, float):
+                        if not F.fits(part, *found):
+                            self.ub = True
+                        part = Int(F.to_int(part, *found))
+                    if not isinstance(part, Int):
+                        return None
+                    out.append(Int(part.value, *found))
+                return Cx(*out)
+            if isinstance(inner, Cx):
+                inner = inner.re            # (a complex value converted to a real type: its real part)
             if ct[1] or not isinstance(ct[0], (str, int)) or not isinstance(inner, (Int, float)):
                 return None
             if isinstance(ct[0], int):
@@ -2087,22 +2220,19 @@ class Evaluator:
             else:
                 found = self.int_type(ct[0])
                 if found is None:
-                    words = ct[0].split()
-                    if any(w in words for w in ("float", "double")):
-                        return float(inner.value if isinstance(inner, Int) else inner)
+                    fmt = self.float_format(ct[0])
+                    if fmt is not None:
+                        return F.convert(inner.value if isinstance(inner, Int) else inner, fmt)
                     return None
                 bits, signed = found
             if "_Bool" in str(ct[0]):
-                return Int(int((inner if isinstance(inner, float) else inner.value) != 0), 8, False)
+                return Int(int(F.truth(inner) if isinstance(inner, float) else inner.value != 0), 8, False)
             if isinstance(inner, float):
                 # (Clang's HandleFloatToIntCast: APFloat::convertToInteger toward zero, saturated to the type's
-                # range on overflow; NaN is 0)
-                low, high = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
-                if inner != inner:
-                    return Int(0, bits, signed)
-                if inner in (float("inf"), float("-inf")):
-                    return Int(high if inner > 0 else low, bits, signed)
-                return Int(max(low, min(high, int(inner))), bits, signed)
+                # range on overflow; NaN is 0 — both undefined behavior)
+                if not F.fits(inner, bits, signed):
+                    self.ub = True
+                return Int(F.to_int(inner, bits, signed), bits, signed)
             return Int(inner.value, bits, signed)
         if kind == "ConditionalExpression":
             test = self.evaluate(e["test"], depth + 1)
@@ -2121,6 +2251,9 @@ class Evaluator:
             if isinstance(chosen, Int) and isinstance(other, Int):
                 bits, signed = _common(chosen, other)
                 return Int(chosen.value, bits, signed)
+            if isinstance(chosen, (Int, float)) and isinstance(other, float) and not isinstance(chosen, bool):
+                fmt = F.common(chosen if isinstance(chosen, float) else 0, other)
+                return F.convert(chosen.value if isinstance(chosen, Int) else chosen, fmt)
             return chosen
         if kind == "BinaryExpression":
             op = e["operator"]
@@ -2140,31 +2273,18 @@ class Evaluator:
                 return None
             if isinstance(left, Ptr) or isinstance(right, Ptr):
                 return self.pointer_operation(e, op, left, right)
-            if isinstance(left, complex) or isinstance(right, complex):
-                lv = complex(left.value if isinstance(left, Int) else left)
-                rv = complex(right.value if isinstance(right, Int) else right)
-                if op in ("==", "!="):
-                    return Int(int((lv == rv) == (op == "==")))
-                return {"+": lv + rv, "-": lv - rv, "*": lv * rv}.get(op)   # (division: C's algorithm, not folded)
+            if isinstance(left, Cx) or isinstance(right, Cx):
+                return self.complex_operation(op, left, right)
             if not isinstance(left, (Int, float)) or not isinstance(right, (Int, float)):
                 return None
             if isinstance(left, float) or isinstance(right, float):
-                lv = left if isinstance(left, float) else left.value
-                rv = right if isinstance(right, float) else right.value
-                try:
-                    found = {"+": lambda: lv + rv, "-": lambda: lv - rv, "*": lambda: lv * rv,
-                             "/": lambda: lv / rv, "<": lambda: Int(int(lv < rv)), ">": lambda: Int(int(lv > rv)),
-                             "<=": lambda: Int(int(lv <= rv)), ">=": lambda: Int(int(lv >= rv)),
-                             "==": lambda: Int(int(lv == rv)), "!=": lambda: Int(int(lv != rv)),
-                             "&&": lambda: Int(int(bool(lv) and bool(rv))),
-                             "||": lambda: Int(int(bool(lv) or bool(rv)))}.get(op)
-                    return found() if found else None
-                except ZeroDivisionError:
-                    # (IEEE 754, Clang's APFloat: x / 0 is an infinity of the sign of x and of the zero; 0 / 0 and
-                    # NaN / 0 are NaN)
-                    if lv != lv or lv == 0:
-                        return float("nan")
-                    return math.copysign(float("inf"), lv) * math.copysign(1.0, rv)
+                # (APFloat in the format of the usual arithmetic conversions, rounded to nearest even: float
+                # operands are a float operation, long double the target's format; x / 0 an infinity or NaN)
+                found = F.binary(op, left if isinstance(left, float) else left.value,
+                                 right if isinstance(right, float) else right.value)
+                if isinstance(found, float) and found != found:
+                    self.ub = True              # (handleFloatFloatBinOp: a NaN result is undefined behavior)
+                return Int(found) if isinstance(found, int) else found
             if op in ("<<", ">>"):
                 # Clang's evaluator (handleIntIntBinOp): a negative count shifts the other way, a count of the
                 # width or more is the width - 1 (`1 << 32` is INT_MIN); a signed overflow wraps
@@ -2183,9 +2303,13 @@ class Evaluator:
                 if rv == 0:
                     self._ff("other", e)        # (note_expr_divide_by_zero)
                     return None
+                if signed and rv == -1 and lv == -(1 << (bits - 1)):
+                    self.ub = True              # (INT_MIN / -1)
                 quotient = abs(lv) // abs(rv) * (1 if (lv >= 0) == (rv >= 0) else -1)
                 return Int(quotient if op == "/" else lv - quotient * rv, bits, signed)
             found = {"+": lv + rv, "-": lv - rv, "*": lv * rv, "&": lv & rv, "|": lv | rv, "^": lv ^ rv}.get(op)
+            if found is not None and signed and op in "+-*" and _wrap(found, bits, True) != found:
+                self.ub = True                  # (CheckedIntArithmetic: a signed overflow)
             return None if found is None else Int(found, bits, signed)
         if kind == "CommaExpression":
             return None

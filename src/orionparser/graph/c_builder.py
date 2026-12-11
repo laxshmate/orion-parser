@@ -1301,6 +1301,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             return False
         sizes = [d.get("size") for p in parameters if p["type"] == "Parameter" and p.get("declarator")
                  for d in self.chain(p["declarator"])[1] if d["type"] == "ArrayDeclarator"]
+        if self.check_on:
+            # (a negative constant length, also behind a pointer: `int (*p)[-1]` — BuildArrayType of the
+            # parameter's type; a prototype has no definition whose parameters would be checked.  Only a bound
+            # without a type name in it: evaluating `sizeof(struct S {…})` would define the tag a second time)
+            for param in parameters:
+                if param["type"] == "Parameter" and param.get("declarator") is not None:
+                    pname, pchain = self.chain(param["declarator"])
+                    for d in pchain:
+                        if d["type"] == "ArrayDeclarator" and d.get("size") is not None                                 and not _has_type_name(d["size"]):
+                            self.check_bound(d["size"], self.constant(d["size"]), pname)
         if not any(size is not None and names_something(size) for size in sizes):
             return
         saved = self.owner
@@ -3877,6 +3887,20 @@ class _Flow:
                     bit = low.bit_length() - 1
                     bits ^= low
                     edges.append((defs[bit][0], use, {"layer": M.DFG, "var": var}))
+
+
+def _has_type_name(e):
+    """A type name is written in expression ``e`` (`sizeof(T)`, a cast, a compound literal …)."""
+    stack = [e]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, dict):
+            if x.get("type") == "TypeName":
+                return True
+            stack.extend(x.values())
+        elif isinstance(x, list):
+            stack.extend(x)
+    return False
 
 
 def _composite_dims(previous, written):
