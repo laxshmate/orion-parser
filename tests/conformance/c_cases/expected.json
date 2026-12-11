@@ -511,6 +511,30 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a8_float128_generic.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 8,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a8_literal_constants.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 34,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a8_vla_of_constant.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 5,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "a8i_latin1.c": {
   "tier": "strict",
   "functions": 1,
