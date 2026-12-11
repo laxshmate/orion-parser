@@ -2192,8 +2192,8 @@ compile_commands の旗に足し、`standard` は無い単位にだけ。知ら�
 fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 
 壊し方(`check_c_mutations.py`): `address-fold-off`、`builtins-unevaluated`、`builtin-calls-ice`、`literal-length-unknown`、
-`vector-mode-ignored`、`tentative-arrays-incomplete`。ケース: `tests/conformance/c_pedantic/a7_*.c`(213 本、clang と受理・最初の
-エラーの位置を比べる)、`c_cases/a7_*.c`(16 本、定数の値を libclang と比べる)、`tests/graph/test_c_audit7_constants.py`。
+`vector-mode-ignored`、`tentative-arrays-incomplete`。ケース: `tests/conformance/c_pedantic/a7_*.c`(218 本、clang と受理・最初の
+エラーの位置を比べる)、`c_cases/a7_*.c`(18 本、定数の値を libclang と比べる)、`tests/graph/test_c_audit7_constants.py`。
 
 残り(clang と違うまま、または比べていないもの。いずれもこの作業の前から):
 - long double の値の精度(Python の倍精度で持つ: `1e-4000L` のような倍精度に入らない値は clang と違う)。複素数の除算は
