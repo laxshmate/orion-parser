@@ -2439,7 +2439,8 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
     指令の中では clang の unknown トークン(`#define X é` の展開は構文の誤り)。GNU cpp はそのまま通すので、前処理系の
     `invalid_utf8` は解析(`OrionCpp.preprocess`)だけが有効にする。
   - 異常終了しない: 定数・配列の長さはバイトで数える(`_narrow_bytes`)。前処理済みの `.i` も UTF-8(代理のエスケープ)で読む
-    (以前は文字コードを推測して Latin-1 と読んでいた)。
+    (以前は文字コードを推測して Latin-1 と読んでいた)。`graph` / `list` の出力とエンジンの JSON は、そのバイトを JSON では
+    `\udcXX`(読み戻すと同じ文字列)、ほかの形式では `\xXX` と書く(`tests/graph/test_c_audit8_bytes.py`)。
 - **R23 GNU89 の inline**(§7): `gnu_inline` 属性(その宣言自身が `inline` のときだけ有効。前の宣言から定義へ受け継ぐ。
   宣言子ごと: `extern inline int a(int), b(int) __attribute__((gnu_inline));` は b だけ)があれば、定義が `extern inline` で
   `inline` だけ(`extern` なし)の宣言が 1 つも無いときだけインライン定義、それ以外は外部定義。無ければ C99 / C17 の規則
