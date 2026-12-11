@@ -13,7 +13,6 @@ layout itself is c_constant.Evaluator.record."""
 from __future__ import annotations
 
 from bisect import bisect_right
-import os
 import re
 
 
@@ -131,7 +130,8 @@ class LayoutAttributes:
     def default_aligned(self):
         """``aligned`` without an argument: the target's largest alignment (Clang's
         getDefaultAlignForAttributeAligned: 16 on x86-64 and AArch64, 8 on 32-bit ARM)."""
-        target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
+        from orionparser.languages.c.targets import clang_target
+        target = clang_target().lower()
         return 8 if target.startswith(("arm", "thumb")) and not target.startswith("arm64") else 16
 
     def aligned_value(self, argument):

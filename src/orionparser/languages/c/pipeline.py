@@ -1969,9 +1969,9 @@ _BUILTIN_KEYWORDS = frozenset({"__builtin_va_list", "__builtin_ms_va_list", "__b
 
 
 def _known_builtins():
-    import os
     from . import clang_builtins as known
-    target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
+    from orionparser.languages.c.targets import clang_target
+    target = clang_target().lower()
     extra = known.AARCH64 if target.startswith(("aarch64", "arm64")) else known.ARM if target.startswith(
         ("arm", "thumb")) else known.X86
     return known.GENERIC | extra | _BUILTIN_KEYWORDS

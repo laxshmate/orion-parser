@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 CASES = HERE.parents[1] / "tests" / "conformance" / "c_target_builtins"
 # clang's target -> (ORION_CLANG_TARGET, ORION_C_TARGET or None: the default profile)
 TARGETS = {"aarch64-linux-gnu": ("aarch64-linux-gnu", "builtin:aarch64"),
-           "armv8a-linux-gnueabihf": ("arm-linux-gnueabihf", None),
+           "armv8a-linux-gnueabihf": ("arm-linux-gnueabihf", None),      # (None: chosen by the triple: builtin:arm)
            "arm-linux-musleabi": ("arm-linux-musleabi", "builtin:arm")}
 ABI_TARGETS = ("aarch64-linux-gnu", "arm-linux-musleabi")             # abi_*.c
 BUILTIN_TARGETS = ("aarch64-linux-gnu", "armv8a-linux-gnueabihf")       # the other files

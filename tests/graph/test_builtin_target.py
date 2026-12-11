@@ -198,3 +198,99 @@ def test_server_notes_the_builtin_target(tmp_path, monkeypatch):
     info = select_preprocessor().info()
     assert info["target"] == "builtin:x86_64" and "note" in info
     assert targets.BUILTIN_NOTE.split("{")[0] in info["note"]
+
+
+# -- one setting is enough: ORION_CLANG_TARGET and the profile agree (2026-12-12, spec §3.1) ------------------------
+def x86_user_target(folder):
+    """A user profile of x86_64 (its macros say so), as `target make` writes for GCC."""
+    (folder / "sysroot").mkdir(parents=True)
+    (folder / "profile.json").write_text(json.dumps({
+        "format": 2, "name": folder.name, "predefined": [["__x86_64__", "1"], ["__SIZEOF_POINTER__", "8"],
+                                                          ["__SIZEOF_INT__", "4"], ["__SIZEOF_LONG__", "8"]],
+        "system_dirs": [], "sysroot": "sysroot"}), encoding="utf-8")
+    return folder
+
+
+@pytest.fixture
+def clang_env(clean_env, monkeypatch):
+    monkeypatch.delenv("ORION_CLANG_TARGET", raising=False)
+    targets._clang_targets.clear()
+    yield clean_env
+    targets._clang_targets.clear()
+
+
+@pytest.mark.parametrize("triple, arch", [("arm-linux-musleabi", "arm"), ("aarch64-linux-gnu", "aarch64"),
+                                          ("armv7-linux-gnueabihf", "arm")])
+def test_clang_target_alone_picks_the_builtin_profile_of_its_architecture(clang_env, monkeypatch, triple, arch):
+    x86_user_target(clang_env / "no-targets" / "gcc-x86")          # the targets folder has only an x86_64 profile
+    monkeypatch.setenv("ORION_CLANG_TARGET", triple)
+    folder, how = find_target()
+    assert folder == builtin_target("builtin:" + arch) and how.startswith("built-in (ORION_CLANG_TARGET")
+    monkeypatch.setenv("ORION_CLANG_TARGET", "x86_64-linux-gnu")
+    assert find_target()[0].name == "gcc-x86"                      # the same architecture: the user's profile
+
+
+@pytest.mark.parametrize("profile, triple", [("builtin:x86_64", "arm-linux-musleabi"),
+                                             ("builtin:arm", "aarch64-linux-gnu"),
+                                             ("builtin:aarch64", "x86_64-linux-gnu")])
+def test_a_profile_of_another_architecture_is_rejected(clang_env, monkeypatch, profile, triple):
+    monkeypatch.setenv("ORION_CLANG_TARGET", triple)
+    with pytest.raises(targets.TargetMismatch, match="is a profile for .* but ORION_CLANG_TARGET="):
+        find_target(profile)
+    monkeypatch.setenv("ORION_C_TARGET", profile)
+    with pytest.raises(targets.TargetMismatch):
+        find_target()
+    mine = x86_user_target(clang_env / "mine")
+    if not triple.startswith("x86_64"):
+        with pytest.raises(targets.TargetMismatch):
+            find_target(str(mine))
+
+
+def test_profile_alone_sets_the_clang_target(clang_env, monkeypatch):
+    assert targets.clang_target() == "x86_64-linux-musl"            # (nothing set: builtin:x86_64)
+    for profile, triple in (("builtin:arm", "arm-linux-musleabi"), ("builtin:aarch64", "aarch64-linux-musl"),
+                            ("builtin:x86_64", "x86_64-linux-musl")):
+        monkeypatch.setenv("ORION_C_TARGET", profile)
+        assert targets.clang_target() == triple
+    monkeypatch.setenv("ORION_CLANG_TARGET", "arm-linux-gnueabihf")
+    assert targets.clang_target() == "arm-linux-gnueabihf"         # the explicit triple wins (same architecture)
+
+
+_ABI = ("enum { WU = _Generic(L'a', unsigned: 1, default: 0), CU = (char)-1 > 0, LF = __atomic_always_lock_free(8, 0),"
+        " SZ = sizeof(long), LD = sizeof(long double) };\n")
+
+
+@pytest.mark.parametrize("setting, expected", [
+    ({"ORION_CLANG_TARGET": "arm-linux-musleabi"}, {"WU": 1, "CU": 1, "LF": 0, "SZ": 4, "LD": 8}),
+    ({"ORION_C_TARGET": "builtin:arm"}, {"WU": 1, "CU": 1, "LF": 0, "SZ": 4, "LD": 8}),
+    ({"ORION_CLANG_TARGET": "aarch64-linux-gnu"}, {"WU": 1, "CU": 1, "LF": 1, "SZ": 8, "LD": 16}),
+    ({"ORION_C_TARGET": "builtin:aarch64"}, {"WU": 1, "CU": 1, "LF": 1, "SZ": 8, "LD": 16}),
+    ({"ORION_C_TARGET": "builtin:x86_64"}, {"WU": 0, "CU": 0, "LF": 1, "SZ": 8, "LD": 16}),
+])
+def test_one_setting_gives_the_whole_abi(c_graph, clang_env, monkeypatch, setting, expected):
+    x86_user_target(clang_env / "no-targets" / "gcc-x86")
+    for name, value in setting.items():
+        monkeypatch.setenv(name, value)
+    assert enum_values(c_graph(_ABI, preprocess=True)) == expected
+
+
+def test_mismatch_is_an_error_of_the_cli_the_api_and_build_project(clang_env, monkeypatch, tmp_path):
+    from orionparser.graph.project import build_project
+    from orionparser.languages.c.source_map import analyze_c_unit
+    source = tmp_path / "p" / "a.c"
+    source.parent.mkdir()
+    source.write_text("int a(void) { return 1; }\n", encoding="utf-8")
+    env = python_only_env(ORION_TARGETS_DIR=str(tmp_path / "none"), ORION_CACHE_DIR=str(tmp_path / "cache"),
+                          ORION_CLANG_TARGET="arm-linux-musleabi",
+                          PYTHONPATH=str(Path(__file__).resolve().parents[2] / "src"))   # (this checkout's code)
+    result = run(["analyze", source, "--target", "builtin:x86_64", "--no-cache"], env)
+    assert result.returncode == 1 and "is a profile for x86_64" in result.stderr and "builtin:arm" in result.stderr
+    assert run(["analyze", source, "--no-cache"], env).returncode == 0          # the clang target alone: fine
+    result = run(["analyze", source, "--no-cache"], dict(env, ORION_C_TARGET="builtin:aarch64"))
+    assert result.returncode == 1 and "is a profile for aarch64" in result.stderr
+    monkeypatch.setenv("ORION_CLANG_TARGET", "arm-linux-musleabi")
+    monkeypatch.setenv("ORION_C_TARGET", "builtin:x86_64")
+    with pytest.raises(targets.TargetMismatch):
+        analyze_c_unit(source, root=source.parent)
+    with pytest.raises(targets.TargetMismatch):
+        build_project(source.parent, use_cache=False)

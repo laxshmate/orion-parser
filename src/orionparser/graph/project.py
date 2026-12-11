@@ -501,8 +501,11 @@ def build_project(target, include_dirs=(), defines=(), root=None, compile_comman
     or a list of files.  Files that fail are listed in ``g.graph["units"]`` with their ``error``;
     the others are merged.  ``options`` (system_include_dirs, undefines, forced_includes, quote_dirs, after_dirs,
     imacros, standard, and the flags tolerant, lenient, gnu_extensions) apply to every unit, in addition to its own
-    compile_commands flags; another name is a TypeError.
+    compile_commands flags; another name is a TypeError.  A target profile of another architecture than
+    ``ORION_CLANG_TARGET`` is a TargetMismatch here, before any unit (not a failure of every unit).
     """
+    from orionparser.languages.c.targets import find_target
+    find_target()
     units, ignored, unit_warnings = collect_units(target, include_dirs, defines, compile_commands, **options)
     if root is None:
         if target is not None and not isinstance(target, (list, tuple)) and Path(target).is_dir():

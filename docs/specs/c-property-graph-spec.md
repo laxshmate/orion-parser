@@ -50,8 +50,13 @@ src/orionparser/engine/
   `--target DIR` → 環境変数 `ORION_C_TARGET` → 置き場所(`%LOCALAPPDATA%/orion-parser/targets/<名前>`、Windows 以外は
   `~/.cache/orion-parser/targets/<名前>`、`ORION_TARGETS_DIR` で変更。複数あれば置き場所の `default` ファイルに書いた名前、
   無ければ名前順で最初)→ **組込みターゲット**(§3.1。置き場所に何も無いときだけ。`builtin:x86_64`)。`--target` /
-  `ORION_C_TARGET` は `builtin:x86_64` / `builtin:arm` も受ける。明示した場所に `profile.json` が無い、または知らない
-  `builtin:` 名ならエラー。パッケージに組込みターゲットも無い(壊れた導入)ときだけ、C17 が要求するマクロだけの最小設定で
+  `ORION_C_TARGET` は `builtin:x86_64` / `builtin:arm` / `builtin:aarch64` も受ける。明示した場所に `profile.json` が無い、
+  または知らない `builtin:` 名ならエラー。**ターゲットの設定は 1 つで足りる**(2026-12-12): clang のターゲット
+  (`ORION_CLANG_TARGET`)だけを指定すると、置き場所のターゲットがその構成(x86_64 / arm / aarch64、定義済みマクロで判定)で
+  なければ、その構成の組込みターゲットを使う(`arm-linux-musleabi` → `builtin:arm`)。設定だけを指定すると、clang の
+  ターゲットはその設定のもの(`clang_target`、無ければ構成の通常の triple。`targets.clang_target()`)。両方を指定して
+  構成が違えば `TargetMismatch`(「… is a profile for x86_64, but ORION_CLANG_TARGET=… is arm」)で、CLI(終了コード 1)・
+  API(`analyze_c_unit`)・`build_project`(どの単位より前)のどれでも失敗する(別の ABI の値で黙って解析しない)。パッケージに組込みターゲットも無い(壊れた導入)ときだけ、C17 が要求するマクロだけの最小設定で
   動き、`#include <…>` が見つからないときは位置つきで「ターゲット設定の作り方(`orion-parser target make`)と置き場所」を出す。
   外部前処理系には落とさない。
 - ターゲット設定は `orion-parser target make [--out DIR]` で作る(GNU cpp が 1 回だけ要る: Windows では WSL)。
@@ -184,7 +189,8 @@ pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含�
   char_signed=…, wchar_signed=…)`)。`size_t` / `ptrdiff_t` は int がポインタと同じ幅なら unsigned int / int、そうでなければ
   unsigned long / long。`__atomic_always_lock_free` のインラインの最大幅は定義済みマクロから(`target.max_atomic_inline`)。
   `__float128` は x86-64 だけ、`__int128`(と `__int128_t` / `__uint128_t`)は 64 ビットのターゲットだけ(§12.21.1)。
-- **選ばれ方**は §3 のとおり: 明示指定と置き場所のターゲットが先で、何も無いときだけ `builtin:x86_64`。使ったことは
+- **選ばれ方**は §3 のとおり: 明示指定と置き場所のターゲットが先で、何も無いときだけ `builtin:x86_64`。
+  `ORION_CLANG_TARGET` が ARM / AArch64 で設定を指定しなければ、その構成の組込み(`builtin:arm` / `builtin:aarch64`)。使ったことは
   `preprocessor`(`target` `builtin_target` `note`)とエンジンの `warnings` に出る。`orion-parser target list` は組込みも並べる。
 - **検証**(2026-12-08、`tools/conformance/fetch_c_corpus.py derive --target builtin:<名前>` で同じソースの別の根を作り、
   GNU cpp に `-E -std=c17 -undef -nostdinc -isystem <同梱ヘッダ> -include predef.h`(predef.h = 組込みの定義済みマクロ)を
@@ -2390,7 +2396,8 @@ R1〜R6、R8、R9、R19、R22(b)(c) と、監査役が数えなかった「AArch
   作り直した x86_64 と arm はバイト単位で同じ)。LP64、素の `char` と `wchar_t` は符号なし、`long double` は IEEE binary128
   (16 / 16)、`__builtin_va_list` は 32 / 8。厳密モードの clang の表(`clang_predefined.py`)にも `aarch64-linux-musl` を
   加えた(`gen_c_clang_predefined.py`)。`aarch64-linux-gnu` と `-musl` の clang のマクロの差は `__NO_MATH_ERRNO__` だけ。
-  AArch64 の Orion は `ORION_C_TARGET=builtin:aarch64` と `ORION_CLANG_TARGET=aarch64-linux-gnu`(ARM と同じく 2 つ)。
+  AArch64 の Orion は `ORION_C_TARGET=builtin:aarch64` か `ORION_CLANG_TARGET=aarch64-linux-gnu` のどちらか 1 つで足りる
+  (§3 の「ターゲットの設定は 1 つで足りる」。以前は 2 つとも要り、片方だけでは x86 の ABI の値になっていた)。
 - **R1 範囲を超える 16 進の浮動小数点定数**: Num ノードの `value`(近似の double)で `float.fromhex` の OverflowError が
   そのまま異常終了になっていた。10 進と同じく無限大にする(`0x1p1024`、`0x1.fffffffffffffffep16383L`、`0x1p16000Q`)。定数の
   評価(`c_float.literal`)はもとから型の形式へ正しく丸めている。

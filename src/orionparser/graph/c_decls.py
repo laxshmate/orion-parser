@@ -1131,8 +1131,8 @@ class DeclChecks:
 
     @staticmethod
     def builtin_target():
-        import os
-        target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
+        from orionparser.languages.c.targets import clang_target
+        target = clang_target().lower()
         return "aarch64" if target.startswith(("aarch64", "arm64")) else "arm" if target.startswith(
             ("arm", "thumb")) else "x86"
 

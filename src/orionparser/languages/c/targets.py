@@ -15,7 +15,10 @@ predefined macros and a copy of the system headers of one toolchain.  It is look
    system headers).  Files that include no ``<...>`` header still preprocess; an ``#include <...>`` that is
    not found reports how to make a target.
 
-``--target`` / ``ORION_C_TARGET`` take a folder or ``builtin:<name>`` (``builtin:x86_64``, ``builtin:arm``).
+``--target`` / ``ORION_C_TARGET`` take a folder or ``builtin:<name>`` (``builtin:x86_64``, ``builtin:arm``,
+``builtin:aarch64``).  ``ORION_CLANG_TARGET`` (the Clang target triple) alone is enough too: it picks the built-in
+profile of its architecture when the targets folder has none (find_target), and an explicit profile of another
+architecture is rejected; the profile alone sets the Clang target (clang_target).
 """
 from __future__ import annotations
 
@@ -23,6 +26,7 @@ import os
 from pathlib import Path
 
 TARGET_ENVIRONMENT = "ORION_C_TARGET"
+CLANG_TARGET_ENVIRONMENT = "ORION_CLANG_TARGET"
 TARGETS_DIR_ENVIRONMENT = "ORION_TARGETS_DIR"
 BUILTIN_PREFIX = "builtin:"
 BUILTIN_DEFAULT = "builtin:x86_64"
@@ -31,6 +35,10 @@ BUILTIN_DIR = Path(__file__).resolve().parent / "builtin_targets"
 
 class TargetNotFound(ValueError):
     """``ORION_C_TARGET`` / ``--target`` names a folder without ``profile.json``."""
+
+
+class TargetMismatch(TargetNotFound):
+    """The profile named (``--target`` / ``ORION_C_TARGET``) is of another architecture than ``ORION_CLANG_TARGET``."""
 
 
 def default_targets_dir():
@@ -78,18 +86,43 @@ def builtin_target(name):
 
 
 def find_target(explicit=None):
-    """(folder or None, how it was chosen).  ``explicit`` (``--target``) comes before ``ORION_C_TARGET``."""
+    """(folder or None, how it was chosen).  ``explicit`` (``--target``) comes before ``ORION_C_TARGET``.
+
+    One setting is enough (spec §3.1): with ``ORION_CLANG_TARGET`` (the Clang target the analysis stands for) and no
+    profile named, a profile of another architecture found in the targets folder gives way to the built-in one of
+    that architecture (``arm-linux-musleabi`` → ``builtin:arm``); a profile named explicitly whose architecture
+    differs from ``ORION_CLANG_TARGET`` is an error (TargetMismatch), never used with the other ABI."""
     requested = explicit if explicit is not None else os.environ.get(TARGET_ENVIRONMENT, "").strip() or None
-    if requested is not None and str(requested).startswith(BUILTIN_PREFIX):
-        source = "--target" if explicit is not None else TARGET_ENVIRONMENT
-        return builtin_target(str(requested)), source
+    source = "--target" if explicit is not None else TARGET_ENVIRONMENT
+    wanted = triple_arch(os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip() or None)
     if requested is not None:
-        folder = Path(requested)
-        if not (folder / "profile.json").is_file():
-            source = "--target" if explicit is not None else TARGET_ENVIRONMENT
-            raise TargetNotFound(f"{source}={requested}: no profile.json there (make one with "
-                                 f"'orion-parser target make --out {requested}')")
-        return folder, ("--target" if explicit is not None else TARGET_ENVIRONMENT)
+        if str(requested).startswith(BUILTIN_PREFIX):
+            folder = builtin_target(str(requested))
+        else:
+            folder = Path(requested)
+            if not (folder / "profile.json").is_file():
+                raise TargetNotFound(f"{source}={requested}: no profile.json there (make one with "
+                                     f"'orion-parser target make --out {requested}')")
+        have = profile_arch(load_profile(folder))
+        if wanted is not None and have is not None and have != wanted:
+            raise TargetMismatch(
+                f"{source}={requested} is a profile for {have}, but {CLANG_TARGET_ENVIRONMENT}="
+                f"{os.environ.get(CLANG_TARGET_ENVIRONMENT, '').strip()} is {wanted}: the type ABI would not be "
+                f"the target's.  Name a profile for {wanted} (builtin:{wanted}), or set only one of the two")
+        return folder, source
+    folder, how = _found_target()
+    if wanted is not None and folder is not None and profile_arch(load_profile(folder)) not in (None, wanted):
+        try:
+            return builtin_target(BUILTIN_PREFIX + wanted), \
+                f"built-in ({CLANG_TARGET_ENVIRONMENT} is {wanted}; {folder.name} is not)"
+        except TargetNotFound:
+            raise TargetMismatch(f"{CLANG_TARGET_ENVIRONMENT} is {wanted}, but the target profile {folder} is "
+                                 f"not and no built-in {wanted} target is installed") from None
+    return folder, how
+
+
+def _found_target():
+    """The profile of the targets folder (or the built-in default) when none is named."""
     directory = default_targets_dir()
     found = list_targets(directory)
     if not found:
@@ -105,6 +138,61 @@ def find_target(explicit=None):
     if chosen is None:
         chosen = found[0][1]
     return chosen, str(directory)
+
+
+def triple_arch(triple):
+    """The architecture of a Clang target triple (``x86_64``, ``arm``, ``aarch64``), or None (not given or not one of
+    these: no check)."""
+    if not triple:
+        return None
+    t = str(triple).lower()
+    if t.startswith(("aarch64", "arm64")):
+        return "aarch64"
+    if t.startswith(("arm", "thumb")):
+        return "arm"
+    if t.startswith(("x86_64", "amd64")):
+        return "x86_64"
+    return None
+
+
+def profile_arch(profile):
+    """The architecture of a target profile, from its predefined macros (or its ``clang_target``); None for the
+    minimal profile or another architecture."""
+    if profile is None:
+        return None
+    names = {str(head).split("(")[0] for head, _ in getattr(profile, "predefined", ())}
+    if "__aarch64__" in names:
+        return "aarch64"
+    if "__arm__" in names:
+        return "arm"
+    if "__x86_64__" in names:
+        return "x86_64"
+    return triple_arch(getattr(profile, "clang_target", None))
+
+
+DEFAULT_TRIPLES = {"x86_64": "x86_64-linux-gnu", "arm": "arm-linux-musleabi", "aarch64": "aarch64-linux-gnu"}
+_clang_targets = {}
+
+
+def clang_target():
+    """The Clang target the analysis stands for (the builtin tables, register names, SVE types, long double …):
+    ``ORION_CLANG_TARGET``, else the one of the selected profile (its ``clang_target``, else its architecture's
+    usual triple), else x86_64-linux-gnu — so that ``ORION_C_TARGET=builtin:arm`` alone is ARM throughout."""
+    env = os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip()
+    if env:
+        return env
+    key = (os.environ.get(TARGET_ENVIRONMENT, ""), os.environ.get(TARGETS_DIR_ENVIRONMENT, ""))
+    if key not in _clang_targets:
+        try:
+            folder, _ = find_target()
+            profile = load_profile(folder) if folder is not None else None
+        except (TargetNotFound, OSError, ValueError):
+            profile = None
+        named = getattr(profile, "clang_target", None)
+        arch = profile_arch(profile)
+        _clang_targets[key] = named if named and triple_arch(named) == arch else DEFAULT_TRIPLES.get(
+            arch, "x86_64-linux-gnu")
+    return _clang_targets[key]
 
 
 _profiles = {}

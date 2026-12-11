@@ -49,8 +49,8 @@ def B(name, quals=_NO_QUALS):
 
 def _asm_register_target():
     """The register table of the target (``ORION_CLANG_TARGET``: AArch64, 32-bit ARM, else x86-64)."""
-    import os
-    target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
+    from orionparser.languages.c.targets import clang_target
+    target = clang_target().lower()
     if target.startswith(("aarch64", "arm64")):
         return "aarch64"
     if target.startswith(("arm", "thumb")):

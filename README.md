@@ -189,12 +189,13 @@ orion-parser target list    # 一覧（組込みも）と、いま使われる�
 ```
 
 - 使うものは、次の順で最初に見つかったものです。
-  1. `--target DIR`、環境変数 `ORION_C_TARGET`（フォルダ、または `builtin:x86_64` / `builtin:arm`）。
+  1. `--target DIR`、環境変数 `ORION_C_TARGET`（フォルダ、または `builtin:x86_64` / `builtin:arm` / `builtin:aarch64`）。
   2. 置き場所のターゲット（Windows が `%LOCALAPPDATA%/orion-parser/targets/<名前>`、それ以外が `~/.cache/orion-parser/targets/<名前>`。`ORION_TARGETS_DIR` で変更。複数あれば `default` ファイルの名前、無ければ名前順の先頭）。
   3. パッケージに同梱した**組込みターゲット**（`builtin:x86_64`）。1 と 2 が何も無いときだけ使います。
+- 設定は 1 つで足ります。clang のターゲットを環境変数 `ORION_CLANG_TARGET`（例 `arm-linux-musleabi`、`aarch64-linux-gnu`）だけで指定すると、置き場所のターゲットがその構成でなければ、その構成の組込みターゲットを使います。`ORION_C_TARGET` だけを指定したときは、clang のターゲットもその設定のものになります。両方を指定して構成（x86_64 / arm / aarch64）が違うときは、黙って別の ABI で解析せず、エラー（`TargetMismatch`。CLI は終了コード 1）にします。
 - **組込みターゲット**は、musl libc のヘッダ（MIT ライセンス。ライセンスの節を参照）と、そのターゲットの定義済みマクロです。GCC の無い PC でも、`pip install` しただけで `#include <stdio.h>` を含むファイルを解析できます。
-  - `builtin:x86_64`（64 ビット、LP64。既定）と `builtin:arm`（32 ビット ARM EABI、ILP32。`char` は符号なし、`long` と `void *` は 4 バイト、`long double` は 8 バイト）。
-  - `__GNUC__` は 4（`__GNUC_MINOR__` 2、`__GNUC_PATCHLEVEL__` 1）と名乗ります。Clang が自分で名乗る値と同じで、GNU 拡張を受け付けつつ新しい GCC 専用の書き方には進みません。`__clang__` は定義しません。定義済みマクロは `clang --target=x86_64-linux-musl` / `arm-linux-musleabi` の `-dM` の出力から Clang 専用の名前を除いたものです。
+  - `builtin:x86_64`（64 ビット、LP64。既定）、`builtin:arm`（32 ビット ARM EABI、ILP32。`char` と `wchar_t` は符号なし、`long` と `void *` は 4 バイト、`long double` は 8 バイト）、`builtin:aarch64`（AArch64、LP64。`char` と `wchar_t` は符号なし、`long double` は 16 バイトの IEEE 4 倍精度）。
+  - `__GNUC__` は 4（`__GNUC_MINOR__` 2、`__GNUC_PATCHLEVEL__` 1）と名乗ります。Clang が自分で名乗る値と同じで、GNU 拡張を受け付けつつ新しい GCC 専用の書き方には進みません。`__clang__` は定義しません。定義済みマクロは `clang --target=x86_64-linux-musl` / `arm-linux-musleabi` / `aarch64-linux-musl` の `-dM` の出力から Clang 専用の名前を除いたものです。
   - 組込みを使ったときは、出力の `preprocessor` に `"builtin_target": true` と、組込みが「何も無かったので」選ばれた旨の `note` が入ります（Tri-View 用エンジンでは `warnings` にも入ります）。`--target builtin:…` で明示したときは `note` を付けません。
   - これはユーザのターゲットの代わりではありません。システム固有のヘッダ（`<sys/…>` の一部、`<linux/…>`、glibc 固有の拡張）や、自分の環境の GCC / glibc に依存するコードは、`orion-parser target make` で自分のターゲットを作ってください。作ったものがあれば、そちらが優先されます（既存の環境の結果は変わりません）。
 - 組込みターゲットも置き場所のターゲットも無い（パッケージにターゲットが入っていない）ときだけ、最小の設定（`__GNUC__` などは未定義）で動き、その旨の警告を出します。標準ヘッダを取り込むファイルは、位置つきで作り方を案内するエラーになります。黙って外部の前処理系に切り替えることはしません。

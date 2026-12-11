@@ -295,7 +295,7 @@ class OrionCpp:
             from .targets import BUILTIN_NOTE, default_targets_dir, is_builtin
             if is_builtin(self.folder):
                 out["builtin_target"] = True        # shipped with the package (musl headers), not made by the user
-                if str(self.source).startswith("built-in"):          # chosen because nothing else was set up
+                if str(self.source).startswith("built-in (no target"):    # chosen because nothing else was set up
                     out["note"] = BUILTIN_NOTE.format(dir=default_targets_dir(), name=self.profile.name)
         return out
 

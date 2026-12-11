@@ -813,8 +813,10 @@ def main() -> None:
     for command in (p_parse, p_tokens, p_analyze, p_graph):
         command.add_argument("--target", metavar="DIR",
                              help="C: target profile of the built-in preprocessor: a folder or builtin:x86_64 / "
-                                  "builtin:arm (default: $ORION_C_TARGET, else the targets folder, else "
-                                  "builtin:x86_64; see 'orion-parser target list')")
+                                  "builtin:arm / builtin:aarch64 (default: $ORION_C_TARGET, else the targets folder, "
+                                  "else builtin:x86_64; with $ORION_CLANG_TARGET the built-in profile of its "
+                                  "architecture unless one is named, and a named profile of another architecture "
+                                  "is an error; see 'orion-parser target list')")
 
     # list
     from orionparser.graph.lists import FORMATS as list_formats, CHOICES as list_kinds
@@ -845,8 +847,10 @@ def main() -> None:
     add_c_options(p_list)
     p_list.add_argument("--target", metavar="DIR",
                         help="C: target profile of the built-in preprocessor: a folder or builtin:x86_64 / "
-                             "builtin:arm (default: $ORION_C_TARGET, else the targets folder, else "
-                             "builtin:x86_64; see 'orion-parser target list')")
+                             "builtin:arm / builtin:aarch64 (default: $ORION_C_TARGET, else the targets folder, "
+                             "else builtin:x86_64; with $ORION_CLANG_TARGET the built-in profile of its "
+                             "architecture unless one is named, and a named profile of another architecture is "
+                             "an error; see 'orion-parser target list')")
     p_list.set_defaults(func=cmd_list)
 
     # target
@@ -872,13 +876,15 @@ def main() -> None:
         parser.print_help()
         sys.exit(1)
 
-    if getattr(args, "target", None):
-        from orionparser.languages.c.targets import TARGET_ENVIRONMENT, TargetNotFound, find_target
+    if hasattr(args, "target") and (args.target or os.environ.get("ORION_CLANG_TARGET", "").strip()):
+        # (the profile and ORION_CLANG_TARGET must be of one architecture: TargetMismatch otherwise, spec §3.1)
+        from orionparser.languages.c.targets import BUILTIN_PREFIX, TARGET_ENVIRONMENT, TargetNotFound, find_target
         try:
             find_target(args.target)
         except TargetNotFound as error:
             print(f"Error: {error}", file=sys.stderr)
             sys.exit(1)
-        from orionparser.languages.c.targets import BUILTIN_PREFIX
-        os.environ[TARGET_ENVIRONMENT] = args.target if args.target.startswith(BUILTIN_PREFIX)             else str(Path(args.target).absolute())   # project workers inherit it
+        if args.target:
+            os.environ[TARGET_ENVIRONMENT] = args.target if args.target.startswith(BUILTIN_PREFIX) \
+                else str(Path(args.target).absolute())   # project workers inherit it
     args.func(args)
