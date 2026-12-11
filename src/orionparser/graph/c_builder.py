@@ -28,7 +28,7 @@ from .c_flow import FlowFacts, R   # noqa: F401
 from .c_checks import SemanticChecks
 from .c_types import TypeChecks, fn_noreturn, unqual
 from .c_decls import DeclChecks
-from .c_atomics import AtomicChecks
+from .c_atomics import AtomicChecks, sync_fixed
 from .c_attributes import AttributeChecks
 from .c_layout import LayoutAttributes
 
@@ -2470,13 +2470,19 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             return node
         node = self.add(M.CALL, e, self.num(), callee_name="", resolved=M.UNKNOWN, reason="")
         data = self.nodes[node]
+        sync_use = None
         if callee["type"] == "Identifier":
             name = callee["name"]
             target = self.lookup(name)
             data["callee_name"] = name
             use = self.add(M.USE, callee, self.num(), name=name, access="call")
             if target is None:
-                if _BUILTIN.fullmatch(name):
+                if _BUILTIN.fullmatch(name) and sync_fixed(name) is not None:
+                    # an overloaded __sync builtin: the callee is the sized form, known once the arguments are
+                    # typed (below; audit9 D7)
+                    data["resolved"] = M.BUILTIN
+                    sync_use = use
+                elif _BUILTIN.fullmatch(name):
                     target = self.builtin_func(name, callee)
                     data["resolved"] = M.BUILTIN
                     self.edge(node, target, M.CALL_LAYER, certainty=M.CERTAIN)
@@ -2537,6 +2543,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             child = self.expr(argument)
             self.ast(node, child, "arg", index + 1)
             arguments.append(child)
+        if sync_use is not None:
+            sized = self.sync_sized_name(callee["name"], e["arguments"])
+            if sized != callee["name"]:
+                data["callee_name"] = sized
+                data["callee_written"] = callee["name"]
+                self.nodes[sync_use]["name"] = sized
+            target = self.builtin_func(sized, callee)
+            self.edge(node, target, M.CALL_LAYER, certainty=M.CERTAIN)
+            self.edge(sync_use, target, M.REF, access="call")
         self.check_call_types(e)
         self.check_builtin_arguments(e)
         ct = self.returned(self.ctype.get(callee_node))
@@ -3009,18 +3024,31 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.placements = None
             return
         alive = {}                      # index path -> item, of the placements not overridden (yet)
+        # index path -> the brace list whose structured (semantic) list stands there (audit9 D8): a later item for
+        # the same subobject or one that contains it replaces that list as a whole — Clang's InitListChecker
+        # updateInit drops the earlier InitListExpr with everything in it — while a designator into it
+        # (`.p[0].y = 5` after `.p[0] = {1, 2}`) updates the list in place
+        alive_lists = {}
+        lists_placed = []
         designated = any(kind == "designated" for kind, _, _ in self.placements)
         for kind, path, item in self.placements:
             if kind == "designated":
                 continue
             indices = tuple(index for index, _ in path)
+            if kind == "list":          # (after the list's reset; after its value in braces around a scalar)
+                if indices and item is not None:
+                    alive_lists.setdefault(indices, []).append(item)
+                    lists_placed.append(item)
+                continue
             alive.pop(indices, None)
+            alive_lists.pop(indices, None)
             if designated and (kind != "value" or any(union for _, union in path)):
                 unions = [depth for depth, (_, union) in enumerate(path) if union]
-                for other in [p for p in alive
-                              if p[:len(indices)] == indices
-                              or any(p[:d] == indices[:d] and len(p) > d and p[d] != indices[d] for d in unions)]:
-                    del alive[other]
+                for found in (alive, alive_lists):
+                    for other in [p for p in found
+                                  if p[:len(indices)] == indices
+                                  or any(p[:d] == indices[:d] and len(p) > d and p[d] != indices[d] for d in unions)]:
+                        del found[other]
             if kind != "reset":
                 alive[indices] = item
         kept = set()
@@ -3032,6 +3060,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             if kind in ("value", "whole") and item not in kept and not self.nodes[item].get("excess"):
                 self.nodes[item]["overridden"] = True
         if node is not None:
+            self.mark_replaced_lists(node, {item for found in alive_lists.values() for item in found}, lists_placed)
+            self.mark_dropped_inside(node)
             self.nodes[node]["semantic_count"] = len(alive)
         # the length an array of unknown size gets (C17 6.7.9p22): one past the largest index initialized
         if shape is not None and shape[0] == "array":
@@ -3042,6 +3072,32 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 indices = [path[0][0] for kind, path, _ in self.placements if kind != "designated" and path]
                 self.completed = max(indices) + 1 if indices else 0
         self.placements = None
+
+    def mark_replaced_lists(self, node, standing, lists_placed):
+        """(audit9 D8) The item holding a brace list that a later item replaced is dropped as a whole
+        (``overridden``): Clang's InitListChecker replaces the earlier InitListExpr of that subobject
+        (updateInit), so nothing of it is in the semantic form."""
+        holder = {}
+        pending = [node]
+        while pending:
+            for item in self.list_items.get(pending.pop(), ()):
+                holder[self.value_node(item)] = item
+                pending.append(self.value_node(item))
+        for found in lists_placed:
+            if found not in standing and found in holder and not self.nodes[holder[found]].get("excess"):
+                self.nodes[holder[found]]["overridden"] = True
+
+    def mark_dropped_inside(self, node):
+        """(audit9 D8) Every item inside a dropped item (an excess one: ``excess``; an overridden one:
+        ``overridden``) is dropped too: none of it is in Clang's semantic form."""
+        pending = [(node, None)]
+        while pending:
+            current, dropped = pending.pop()
+            for item in self.list_items.get(current, ()):
+                if dropped is not None and not self.nodes[item].get("excess"):
+                    self.nodes[item][dropped] = True
+                inner = dropped or next((k for k in ("excess", "overridden") if self.nodes[item].get(k)), None)
+                pending.append((self.value_node(item), inner))
 
     def member(self, frame):
         shape, index = frame
@@ -3086,23 +3142,34 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.placements.append(("reset", base, node))
         if shape[0] == "scalar" or (elements and elements[0]["type"] == "StringLiteral"
                                     and self.is_char_array(shape, elements[0])):
-            # `int x = {f(), g()}` / `char s[4] = {"abc", …}`: the first one initializes, the rest is dropped
-            for position, (element, item) in enumerate(zip(elements, items)):
-                if position == 0:
-                    if element["type"] == "InitializerList":
-                        if shape[0] == "scalar":
-                            self.init_extension(element, "too many braces around scalar initializer")
-                        self.walk_list(element, shape, base)
-                    else:
-                        if shape[0] != "scalar":
-                            self.check_string_length(element, shape)
-                        self.placements.append(("value" if shape[0] == "scalar" else "whole", base, item))
-                else:
-                    if position == 1:
-                        self.init_extension(element, "excess elements in " + (
-                            "scalar" if shape[0] == "scalar" else "char array") + " initializer")
-                    self.nodes[item]["excess"] = True
+            self.walk_braced_value(elements, items, shape, base)
+            self.placements.append(("list", base, node))
             return
+        self.placements.append(("list", base, node))
+        self.walk_aggregate_list(ast, shape, base, node, items, elements)
+
+    def walk_braced_value(self, elements, items, shape, base):
+        """The braces around a scalar's value or a char array's string: the first item initializes, the rest is
+        excess."""
+        # `int x = {f(), g()}` / `char s[4] = {"abc", …}`: the first one initializes, the rest is dropped
+        for position, (element, item) in enumerate(zip(elements, items)):
+            if position == 0:
+                if element["type"] == "InitializerList":
+                    if shape[0] == "scalar":
+                        self.init_extension(element, "too many braces around scalar initializer")
+                    self.walk_list(element, shape, base)
+                else:
+                    if shape[0] != "scalar":
+                        self.check_string_length(element, shape)
+                    self.placements.append(("value" if shape[0] == "scalar" else "whole", base, item))
+            else:
+                if position == 1:
+                    self.init_extension(element, "excess elements in " + (
+                        "scalar" if shape[0] == "scalar" else "char array") + " initializer")
+                self.nodes[item]["excess"] = True
+
+    def walk_aggregate_list(self, ast, shape, base, node, items, elements):
+        """The items of a brace list initializing an aggregate (or a vector), placed in order."""
         if shape[0] == "vector" and elements and elements[0]["type"] not in ("InitializerList",
                                                                               "DesignatedInitializer"):
             whole = self.ctype.get(self.value_node(items[0])) if items else None

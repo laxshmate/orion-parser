@@ -259,6 +259,10 @@ MUTATIONS = {
     "lock-free-x86-width": "__atomic_always_lock_free uses x86-64's 8 bytes on every target",
     "target-types-unchecked": "__int128 / __float128 are accepted on the targets that do not have them",
     "oracle-bool-enum-signed": "the libclang oracle reads a _Bool enumerator sign-extended (BT is -1)",
+    # audit9 (Maker K)
+    "sync-written-name": "an overloaded __sync_* call keeps the name written, not the sized builtin clang resolves",
+    "replaced-lists-kept": "a brace list a later item replaces as a whole is not dropped (only its values)",
+    "dropped-insides-kept": "the items inside an excess or overridden brace list are not dropped",
 }
 
 
@@ -1487,6 +1491,16 @@ def apply(name):
     elif name == "first-error-by-place":
         from orionparser.languages.c import source_map
         source_map._first_found = lambda found: min(found)[1] if found else None
+    # audit9 (Maker K)
+    elif name == "sync-written-name":
+        from orionparser.graph import c_atomics
+        c_atomics.AtomicChecks.sync_sized_name = lambda self, name, arguments: name
+    elif name == "replaced-lists-kept":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.mark_replaced_lists = lambda self, node, standing, placed: None
+    elif name == "dropped-insides-kept":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.mark_dropped_inside = lambda self, node: None
     else:
         raise SystemExit(f"unknown mutation {name}")
 
