@@ -2348,7 +2348,7 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
   最初の 4 行より後の行の字下げを落とす(JSON では意味が無い)。
 - `GRAPH_SCHEMA_VERSION` は 14 → 15(担当 E の 21c2cad の後: noreturn の辺、`Type.fixed_type`)。
 
-ケース: `tests/conformance/c_pedantic/a7_*.c`(担当 F の分 319 本、両モード)、`c_pp_cases/std/c90_skip.c`・`raw_splice.c`・
+ケース: `tests/conformance/c_pedantic/a7_*.c`(担当 F の分 332 本、両モード)、`c_pp_cases/std/c90_skip.c`・`raw_splice.c`・
 `raw_newline.c`、`tests/graph/test_c_audit7.py`。壊し方(`check_c_mutations.py`): `noreturn-type-ignored`、
 `noreturn-distribution-outermost`、`fixed-enum-base-ignored`、`param-shapes-unchecked`、`nested-definition-unreported`、
 `ucn-paste-expanded`、`implicit-not-previous`、`typo-immediate`、`asm-lvalue-unchecked`、`pragma-once-by-path`。
