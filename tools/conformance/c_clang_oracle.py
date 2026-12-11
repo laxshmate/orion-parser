@@ -307,10 +307,17 @@ def stream_top_level(lines):
             if raw == b"    {\n":
                 chunk = [raw]
             continue
-        chunk.append(raw)
         if raw == b"    }\n" or raw == b"    },\n":
+            chunk.append(raw)
             yield chunk
             chunk = None
+        elif len(chunk) < 4:
+            chunk.append(raw)       # (the first lines as clang wrote them: the callers look for the decl's kind there)
+        else:
+            # without the indentation (insignificant in JSON): clang indents each level by 2 spaces, so a deep
+            # expression's text grows with the square of its depth — a sum of 2,000 terms is GBs (audit7: the
+            # --all-nodes --cases run peaked at 8 GB on k12_deep_sum)
+            chunk.append(raw.lstrip(b" "))
 
 
 def run(i_path, main=None, clang="clang", extra_flags=(), stats_out=None):
