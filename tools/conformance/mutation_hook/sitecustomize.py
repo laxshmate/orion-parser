@@ -63,7 +63,7 @@ if os.environ.get("ORION_MUTATION"):
     sys.path.insert(0, os.path.join(_here, "..", "..", "..", "src"))
     sys.path.insert(0, os.path.join(_here, ".."))
     try:
-        for _module in ("orionparser.graph.c_builder", "orionparser.graph.project", "orionparser.graph.cache",
+        for _module in ("orionparser.graph.c_builder", "orionparser.graph.c_constant_builtins", "orionparser.graph.project", "orionparser.graph.cache",
                         "orionparser.graph.variants", "orionparser.languages.c.recorded",
                         "orionparser.languages.c.source_map", "orionparser.languages.c.cpp.preprocessor",
                         "orionparser.languages.c.cpp.output", "orionparser.languages.c.cpp.expr", "check_c_graph",

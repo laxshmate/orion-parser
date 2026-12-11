@@ -239,6 +239,14 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a7_builtin_complex.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 4,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "a7_builtin_constant_p.c": {
   "tier": "strict",
   "functions": 0,
@@ -267,6 +275,14 @@
   "tier": "strict",
   "functions": 0,
   "constants": 14,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_builtin_oslog.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 6,
   "dropped": 0,
   "syntactic_differs": [],
   "result": "match"

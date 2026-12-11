@@ -390,7 +390,15 @@ def _builtin(ev, name, e, args, depth):
         return _classification(ev, short, args, depth)
     if short == "arithmetic_fence" or name == "__arithmetic_fence":
         return arg(0)
-    return None                         # (__builtin_complex, os_log_format_buffer_size, assume …)
+    if short == "complex":
+        re_, im = arg(0), arg(1)
+        if isinstance(re_, float) and isinstance(im, float):
+            return complex(re_, im)
+        return None
+    if short == "os_log_format_buffer_size":
+        size = os_log_buffer_size(ev, args)
+        return None if size is None else _int_result(ev, name, size)
+    return None                         # (__builtin_assume …: no value)
 
 
 def classify_type(ev, e):
@@ -845,3 +853,86 @@ def _base_alignment(ev, pointer):
     typed = ev.base_type(base)
     sa = ev.size_align(*typed) if typed is not None and typed[0] is not None else None
     return None if sa is None else sa[1]
+
+
+_PRINTF = None
+
+
+def os_log_buffer_size(ev, args):
+    """OSLogBufferLayout::size of `__builtin_os_log_format_buffer_size(format, args…)` (clang's OSLog.cpp): 2
+    bytes, and for each item 2 bytes and its data — an argument's size after the default promotions (a
+    string, a pointer: the pointer), 0 for `%m`, an int for a `%.<n>s` length, 8 for a `%{mask.…}` mask, the `*`
+    width / precision arguments — read from the format as clang's printf parser reads it."""
+    import re
+    global _PRINTF
+    if _PRINTF is None:
+        _PRINTF = re.compile(r"%(?:\{(?P<annot>[^}]*)\})?(?P<pos>\d+\$)?(?P<flags>[-+ #0']*)"
+                             r"(?P<width>\*(?:\d+\$)?|\d+)?(?:\.(?P<prec>\*(?:\d+\$)?|\d*))?"
+                             r"(?P<len>hh|h|ll|l|j|z|t|L|q)?(?P<conv>[%a-zA-Z@])")
+    if not args:
+        return None
+    literal = args[0]
+    while literal.get("type") == "CastExpression":
+        literal = literal["operand"]
+    if literal.get("type") != "StringLiteral":
+        return None
+    text = "".join(p[p.index('"') + 1:-1] for p in literal["parts"])
+    rest = args[1:]
+    position = 0
+    sizes = []
+
+    def size_of(index):
+        if index >= len(rest):
+            return None
+        typed = ev.type_of(rest[index])
+        resolved = ev.resolve(typed) if typed is not None else None
+        if resolved is None or resolved[0] is None:
+            return None
+        ct, dims = resolved
+        if ct[1][:1] in ((ARR,), (FUN,)):
+            return ev.layout["pointer"][0]
+        if not ct[1] and isinstance(ct[0], str):
+            if ev.int_type(ct[0]) is not None and ev.int_type(ct[0])[0] < 32:
+                return ev.layout["int"][0]
+            if ct[0].split() == ["float"]:
+                return ev.layout["double"][0]
+        found = ev.size_align(ct, dims)
+        return None if found is None else found[0]
+
+    for m in _PRINTF.finditer(text):
+        conv = m["conv"]
+        if conv == "%":
+            continue
+        annot = m["annot"] or ""
+        mask = any(part.strip().startswith("mask.") for part in annot.split(","))
+        items = []
+        if mask:
+            items.append(8)
+        if m["width"] and m["width"].startswith("*"):
+            items.append(size_of(position))
+            position += 1
+        count = None
+        prec = m["prec"]
+        if conv in ("s", "S", "P"):
+            if prec is None:
+                if conv == "P":
+                    break                       # (the length of a %P is required: clang stops reading)
+            elif prec.startswith("*"):
+                count = size_of(position)
+                position += 1
+            elif prec != "":
+                count = ev.layout["int"][0]
+        elif prec is not None and prec.startswith("*"):
+            items.append(size_of(position))
+            position += 1
+        if count is not None:
+            items.append(count)
+        if conv == "m":
+            items.append(0)
+        else:
+            items.append(size_of(position))
+            position += 1
+        if None in items:
+            return None
+        sizes.extend(items)
+    return 2 + sum(2 + size for size in sizes)

@@ -171,6 +171,18 @@ def test_floating_builtins(tmp_path):
                          "F14": -2, "F15": 7, "F18": 0, "F21": 3, "F23": 1}
 
 
+def test_complex_and_os_log_builtins(tmp_path):
+    g = graph_of(tmp_path, """\
+        enum { C1 = (int)__real__ __builtin_complex(3.0, 4.0), C2 = (int)__imag__ __builtin_complex(3.0, 4.0),
+               C3 = (int)(__builtin_complex(1.0, 2.0) * __builtin_complex(3.0, 4.0)), C4 = __imag__ 7,
+               L0 = __builtin_os_log_format_buffer_size(""), L1 = __builtin_os_log_format_buffer_size("%d %ld", 1, 2L),
+               L2 = __builtin_os_log_format_buffer_size("%*d %.*s", 3, 4, 5, "ab"),
+               L3 = __builtin_os_log_format_buffer_size("%.4s %m", "abcd"),
+               L4 = __builtin_os_log_format_buffer_size("%{public, mask.abc}d", 1) };
+        """)
+    assert values(g) == {"C1": 3, "C2": 4, "C3": -5, "C4": 0, "L0": 2, "L1": 18, "L2": 30, "L3": 20, "L4": 18}
+
+
 @pytest.mark.parametrize("text, place", [
     ("enum { B9 = __builtin_abs(-3) };\n", "1:13"),             # not constant-evaluated by Clang 18
     ("enum { B9 = 1 + __builtin_labs(-3) };\n", "1:17"),

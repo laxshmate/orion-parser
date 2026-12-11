@@ -1529,6 +1529,76 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
   GNU extension」(式の先頭)。畳めないものは「expression is not an integer constant expression」で、位置は clang の評価器が
   最初に失敗した部分式(読んだ変数・呼び出しの名前、代入・`++` の演算子、可変長配列の `sizeof`。0 による除算は式の先頭)。
   列挙子の値が int に収まらないときは厳密モードで「ISO C restricts enumerator values to range of 'int'」(列挙子の名前)。
+- **整数定数式の判定と畳み込み(監査 audit7、§12.20)**: clang の Sema::VerifyIntegerConstantExpression(C)をそのまま写す。
+  (1) 型: 列挙子・case・ビット幅の式が整数型でなければ「integer constant expression must have integer type, not 'double'」
+  (式の先頭)、配列の要素数は「size of array has non-integer type 'double'」、`_Static_assert` の条件は bool への変換を
+  かけてから(浮動小数点・ポインタの条件は畳む)。(2) 整数定数式かどうか: `c_checks.ice_kind` が ExprConstant.cpp の CheckICE
+  (ICE / IK_ICEIfUnevaluated / NotICE)を写す: 列挙子と整数の定数、`sizeof`(VLA でなければ)、`_Alignof`、整数の変換だけの
+  キャスト、C99 のコンマ(評価されない側だけ)、`?:` の選ばれない側、`__builtin_choose_expr` の選ばれた側、
+  `__builtin_constant_p` を条件にする `?:` と組込み関数の呼び出しと `__builtin_offsetof` は CheckEvalInICE(定数の文脈で畳んで
+  副作用の無い整数なら ICE)。変数(const でも)・添字・メンバ・`&`・`*`・文字列・複合リテラル・文式・代入は NotICE。
+  (3) ICE でなければ定数の文脈(InConstantContext)で畳み(`Evaluator.fold(e, constant=True)`)、副作用の無い整数なら
+  GNU モードは受理(値は畳んだ値)、厳密モードは「folding it to a constant is a GNU extension」、畳めなければ
+  「expression is not an integer constant expression」。配列の要素数の畳み込み(§12.19.1 の VLA)は clang と同じく ICE でない
+  ものを VLA にし、直すときは定数の文脈でない EvaluateAsInt(`vla_fold`)。(4) 位置: 評価器は clang のノート(EvalInfo の
+  FFDiag / CCEDiag、最初の失敗のノートが残り、CCEDiag は後の FFDiag に置き換わる)を `Evaluator.notes` に記録する。ノートが
+  note_invalid_subexpr_in_const_expr の 1 つだけならその部分式の getExprLoc(二項演算子は演算子、`?:` は `?`、メンバは名前、
+  添字は配列の側、呼び出し・識別子・キャストは先頭。読んだ左辺値はその先頭で、括弧も含む: `1 + (x)` は `(`。ただし呼び出しの
+  引数の括弧は含まない。`__builtin_choose_expr` / `_Generic` が選んだ左辺値の読み出しはその式の先頭)、それ以外(別の種類の
+  ノート、ノート無し、ノートが 2 つ以上)は式の先頭。Orion の評価器が clang のノート無しに失敗したときだけ、以前の構文上の
+  規則(`_syntactic_failure`)。
+- **アドレスの畳み込み(監査 audit7)**: 畳み込みのポインタ(`c_constant.Ptr`)は clang の LValue: 基底(変数、関数、文字列
+  リテラル・複合リテラルはその式ごと、整数から作ったものは基底なし)、バイト単位のオフセット、指示子(配列の添字とメンバの
+  並び。別の型の指す先へのキャスト(`void *` へは除く)と、配列の範囲(終端の 1 つ先まで)を出た添字で無効)、整数の型へ
+  キャストしたもの(`as_int`)。ポインタの差は同じ基底のときだけバイトの差を要素の大きさで割る(違う基底は演算子の位置の
+  ノート、要素の大きさ 0 は別のノート)。比較: 同じ基底はオフセットを比べる(関係演算子は基底の大きさを超えると演算子の位置の
+  ノート、不完全な型も)、違う基底は `==` / `!=` だけ「等しくない」(整数から作ったポインタ、2 つのリテラル、weak の宣言、
+  一方の先頭と他方の終端の 1 つ先、大きさ 0 の配列は畳まない)。整数へのキャストはポインタと同じ幅だけ(狭い整数はキャストの
+  位置のノート)、それに整数を足し引きしたものはアドレスのまま(整数定数式の値にはならない)、ほかの演算はノート。
+  読み出しは指示子で const の物(`const_fold`)・文字列リテラル・複合リテラル(配列は const のときだけ、clang の GCC 互換の規則)
+  から。配列の型の添字・メンバ・`*` の結果は先頭の要素へのポインタに崩す(2 次元の const 配列の `&m[1][2] - &m[0][0]` も畳む)。
+- **組込み関数の値(監査 audit7、`graph/c_constant_builtins.py`)**: clang 18.1.8 の Builtins.def で定数評価の印(`E`)の付いた
+  組込み関数のうち C にあるもの全部(Microsoft だけ・C++ だけのもの、GNU モード(gnu17)だけの `bcmp` と C++ だけの
+  `__builtin_is_constant_evaluated` は除く。ターゲットの組込み関数(x86・ARM・AArch64)には印が無い)を ExprConstant.cpp
+  と同じに計算する: popcount / clz / ctz / ffs / parity / clrsb / bswap / bitreverse / rotate(引数は型の文字列の型に変換。
+  clz・ctz の 0 は定数でない)、`__builtin_classify_type`(GCCTypeClass: 整数 1、列挙型 1、`_Bool` 4、ポインタ・配列・関数 5、
+  浮動小数点 8、複素数 9、構造体 12、共用体 13)、`__builtin_constant_p`(定数の文脈で定数でなければ 0、そうでなければ
+  副作用のあるときだけ 0)、strlen / strcmp / strncmp / memcmp / wcslen / wcscmp / strchr / memchr(文字列リテラルと const の
+  配列を読む。memcmp・memchr は 1 バイトの文字だけ)、`__builtin_object_size`(型 0〜3)、`__atomic_always_lock_free` 等(
+  インラインの最大幅は 8 バイト)、`__builtin_is_aligned` / `align_up` / `align_down` / `assume_aligned`、`__builtin_expect`、
+  `__builtin_eh_return_data_regno`、浮動小数点の inf / huge_val / nan / nans / fabs / copysign / fmax / fmin と分類(isinf、
+  isnan、isnormal、issubnormal、iszero、issignaling、isfpclass、fpclassify。float の引数は float の範囲で分類)、
+  `__builtin_launder` / `addressof` / `function_start`。結果を別の物に書く overflow の組込み関数と memcpy 等は定数でない。
+  ライブラリ関数(`strlen` など)は `static` でない宣言のときだけ組込み関数(暗黙の宣言も)。`__builtin_choose_expr` の条件は
+  畳まない整数定数式で、そうでなければ「'__builtin_choose_expr' requires a constant expression」(clang の位置)。ほかの関数
+  (`__builtin_abs` も: clang 18 は定数評価しない)の呼び出しは定数でない(呼び出しの位置)。`__builtin_complex(a, b)` は
+  複素数の値(Python の complex。`__real__` / `__imag__`、実数型へのキャストは実部、`+` `-` `*` `==` `!=` と真偽。除算は
+  C の算法が Python と違うので畳まない)、`__builtin_os_log_format_buffer_size` は clang の OSLog.cpp の配置(2 バイトと、
+  項目ごとに 2 バイトとデータ: 既定の格上げの後の引数の大きさ、`%m` は 0、`%.<n>s` は int、`%{mask.…}` は 8、`*` の幅・精度
+  の引数)。long double の値は Python の float(倍精度)で持つ。
+- **複合リテラルの型(監査 audit7)**: 要素数を書かない配列の複合リテラルは初期化子から長さを決める(`Evaluator.literal_type` /
+  `list_length`: 組立器の walk_list と同じく指示子と波括弧の省略を辿る。`(char[]){"abc"}` は 4、`(int[]){[9] = 1}` は 10、
+  `(char[][3]){"ab", "cd"}` は 2 行)。完全な型(`c_types`)も同じ長さ(以前は VLA とみなしていた)。`__typeof__(式)` の型名の
+  `sizeof` は typeof の配列の要素数も使う(`type_name_typed`)。文字列で初期化する配列は clang の IsStringInit: 狭い・u8 の
+  文字列は文字型の配列、`L` は wchar_t(x86-64 は int、ARM は unsigned int)、`u` は unsigned short、`U` は unsigned int と互換な
+  要素の配列(`int w[] = { L"ab" }` は 3 要素。宣言の配列も同じ)。
+- **`vector_size` と `mode`(監査 audit7、`graph/c_layout.py`)**: ベクトル型は ctype の基底に `__vector_size_<N>_<要素>` という
+  名前を使い、`vector_types` に要素の型と大きさを持つ。大きさは N、整列は大きさを 2 の冪に切り上げたもの(大きさもそれに
+  合わせる: `char` の `vector_size(3)` は 4 / 4)をターゲットの上限(x86-64 Linux は無し、32 ビット ARM は 8、AArch64 は 16)で切る
+  (ASTContext::getTypeInfoImpl)。指定子に書いた `vector_size` は指定子の型の、宣言子の後ろのものは宣言の型のベクトル
+  (`typedef __attribute__((vector_size(16))) int *p` はベクトルへのポインタ、`typedef int *p __attribute__((vector_size(16)))` は
+  「invalid vector element type 'int *'」)。エラー(属性の名前の位置): 要素が整数(`_Bool`・列挙型でない)・実浮動小数点で
+  ない、要素数が整数の定数でない、0、要素の大きさの倍数でない。`mode` は宣言の型を Sema::AddModeAttr の規則で変える:
+  QI / HI / SI / DI / TI は同じ符号の、その幅の整数型(getIntTypeForBitwidth: `int` の DI は LP64 で `long`、`unsigned` の QI は
+  `unsigned char`、TI は `__int128`)、`byte` / `word`(レジスタの幅)/ `pointer` / `unwind_word`、SF / DF / XF(x87 の long double:
+  x86 だけ)/ TF・KF(x86 は __float128、AArch64 の TF は long double)、SC / DC などの複素数、`V4SI` のベクトル。エラー:
+  「unknown machine mode」、整数と浮動小数点の食い違い「type of machine mode does not match type of base type」、整数・浮動
+  小数点でない型「mode attribute only supported for integer and floating-point types」、ターゲットに型の無い幅「unsupported
+  machine mode」(ARM の XF など)。typedef・変数・メンバのどれにも効く。
+- **暫定定義の配列(監査 audit7)**: 翻訳単位の終わりに、要素数がどの宣言でも決まらず初期化もされない配列の最後の暫定定義
+  (clang の acting definition: `int t[];`、`static int u[];`)を 1 要素にする(C17 6.9.2p2、clang の ActOnEndOfTranslationUnit)。
+  変数の `array_lengths` とその宣言の `decls` の記録(`array_lengths`、型 `int [1]`)が変わる。それより前の暫定定義と
+  `extern` の宣言は `[]` のまま。
 - **`type_layout`**: `profile.json` の任意の項目(形式は 2 のまま。無ければ定義済みマクロ `__SIZEOF_*__` から整列 = 大きさで
   作り、それも無ければ x86_64-linux-gnu の値)。`make_target` は書き出す。既存の 2 か所(コーパスの
   `C:/tmp/orion-c-corpus/target/gnu-11.4-glibc-2.35` と `%LOCALAPPDATA%/orion-parser/targets/gnu-11.4-glibc-2.35`)に追加済み。
@@ -2089,6 +2159,48 @@ compile_commands の旗に足し、`standard` は無い単位にだけ。知ら�
 `lenient-library-noreturn`、`attribute-line-ignored`、`project-drops-false`、`fallthrough-unchecked`、`switch-case-not-hunted`。
 ケース: `tests/conformance/c_pedantic/a6_*.c`(この作業の分 201 本)、
 `c_cases/f04`・`f05`、`tests/graph/test_c_audit6_pp.py`。
+
+### 12.20 監査 audit7 を受けた変更(2026-12-11)
+
+独立監査 7 回目(164 ファイル、根本原因 10 系統 R1〜R10。正解役は §12.18 と同じ)。出力(列挙子・case・`_Static_assert` の値、
+暫定定義の配列の `array_lengths` と `decls` の型、`vector_size` / `mode` の型の配置)が変わるので `GRAPH_SCHEMA_VERSION`
+12 → 13(古いキャッシュは作り直す、§12.10)。
+
+#### 12.20.1 定数の評価(R1〜R3、R5、R6)
+
+規則は §12.15 の「整数定数式の判定と畳み込み」「アドレスの畳み込み」「組込み関数の値」「複合リテラルの型」「`vector_size` と
+`mode`」「暫定定義の配列」。
+
+- **R1 アドレスの差・比較**(ce15、ce17): `&arr[5] - &arr[1]`、`&arr[3] > &arr[1]`、`(char *)&gs.a[2] - (char *)&gs` は ICE でなく
+  畳める: GNU モードは受理、厳密モードは式の先頭で「folding it to a constant is a GNU extension」(以前は NotICE の識別子の位置で
+  「not an integer constant expression」)。同じ方法で clang と比べた形: 違う物の差(演算子の位置)・関係比較(式の先頭)、
+  整数へのキャスト(`(long)&g`)とその差・比較・狭い整数へのキャスト、文字列リテラル 2 つ、別の型のポインタを通した読み出し、
+  範囲外の関係比較、終端の 1 つ先と別の物の先頭、weak、不完全な配列、const の物・複合リテラル・文式・コンマ・浮動小数点の
+  比較とキャストの畳み込み、ローカルのアドレスの差、2 次元の const 配列、`_Static_assert` の浮動小数点・ポインタの条件、
+  `__builtin_choose_expr` / `_Generic` / 括弧の中の読み出しの位置。
+- **R2 複合リテラル**(fr10、ce18、ce19): 要素数を書かない配列の大きさ、`__typeof__((int[]){1, 2})` の `sizeof`(以前は VLA と
+  みなして拒否)。比べる道具の修正: `check_c_cases` の「clang が落とした初期化子」の比較は、`typeof(式)` の被演算子の中の
+  初期化子の並びをどちらの側でも数えない(clang の JSON は typeof の式を書かず、型だけを書くので、どちらの形にも無い)。
+- **R3 組込み関数**(ce19〜ce23、cf18): §12.15 の一覧。整数定数式の判定は CheckEvalInICE(`__builtin_popcount(k)` は const の `k`
+  でも ICE、`__builtin_abs(-3)` は定数でない)。値は列挙子・case(重複の検出)・ビット幅・`_Static_assert`・ファイルスコープの
+  配列の要素数(負の要素数のエラー)・CFG の刈り込み(`if (__builtin_popcount(0))`)に効く。
+- **R5 `vector_size` / `mode`**(ly05): x86-64 と ARM(`ORION_CLANG_TARGET=arm` と `builtin:arm`)で clang と比べた。
+- **R6 暫定定義**(ty26)。
+- **前からの差で直したもの**: 波括弧の中の幅の広い文字列で初期化する配列の要素数(`int w[] = { L"ab" }` は 3。以前は 1)。
+
+監査 7 の比較(`C:/tmp/orion-c-audit7` の道具の写しで、この作業の 12 ファイル ce15 ce17 ce18 ce19 ce20 ce21 ce22 ce23 cf18
+fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
+
+壊し方(`check_c_mutations.py`): `address-fold-off`、`builtins-unevaluated`、`builtin-calls-ice`、`literal-length-unknown`、
+`vector-mode-ignored`、`tentative-arrays-incomplete`。ケース: `tests/conformance/c_pedantic/a7_*.c`(213 本、clang と受理・最初の
+エラーの位置を比べる)、`c_cases/a7_*.c`(16 本、定数の値を libclang と比べる)、`tests/graph/test_c_audit7_constants.py`。
+
+残り(clang と違うまま、または比べていないもの。いずれもこの作業の前から):
+- long double の値の精度(Python の倍精度で持つ: `1e-4000L` のような倍精度に入らない値は clang と違う)。複素数の除算は
+  畳まない(clang は畳む)。
+- 厳密モードで、構文解析が出す pedantic のエラー(空の初期化子 `{ }` など)が、それより前の意味のエラーより先に出る
+  (`enum { A = sizeof((char[]){ { "x" } }), B = sizeof((int[]){ }) };` は clang が 1:32 の int-conversion、Orion が 1:61)。
+  定数の評価の外の問題で、監査 7 の前の版でも同じ。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 

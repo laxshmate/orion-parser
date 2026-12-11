@@ -81,7 +81,7 @@ def _truth(value):
     """The truth of a folded value (HandleConversionToBool), or None."""
     if isinstance(value, Int):
         return value.value != 0
-    if isinstance(value, float):
+    if isinstance(value, (float, complex)):
         return value != 0
     if isinstance(value, Ptr):
         return value.truth()
@@ -2028,6 +2028,19 @@ class Evaluator:
             inner = self.evaluate(operand, depth + 1)
             if inner is None:
                 return None
+            if op in ("__real__", "__imag__"):
+                # (GNU: the real / imaginary part of a complex value; of a real one, itself / zero)
+                if isinstance(inner, complex):
+                    return inner.real if op == "__real__" else inner.imag
+                if isinstance(inner, float):
+                    return inner if op == "__real__" else 0.0
+                if isinstance(inner, Int):
+                    return inner if op == "__real__" else Int(0, inner.bits, inner.signed)
+                return None
+            if isinstance(inner, complex):
+                if op == "!":
+                    return Int(int(inner == 0))
+                return {"-": -inner, "+": inner}.get(op)
             if not isinstance(inner, (Int, float)):         # (folding: a pointer, an aggregate)
                 if isinstance(inner, Ptr) and inner.as_int and op != "!":
                     if op == "+":
@@ -2059,6 +2072,12 @@ class Evaluator:
             ct = resolved[0]
             if self.folding and (ct[1][:1] == (PTR,) or isinstance(inner, Ptr)):
                 return self.cast_pointer(e, ct, inner)
+            if not ct[1] and isinstance(ct[0], str) and "_Complex" in ct[0].split():
+                if isinstance(inner, Int):
+                    return complex(inner.value)
+                return complex(inner) if isinstance(inner, (float, complex)) else None
+            if isinstance(inner, complex):
+                inner = inner.real          # (a complex value converted to a real type: its real part)
             if ct[1] or not isinstance(ct[0], (str, int)) or not isinstance(inner, (Int, float)):
                 return None
             if isinstance(ct[0], int):
@@ -2121,6 +2140,12 @@ class Evaluator:
                 return None
             if isinstance(left, Ptr) or isinstance(right, Ptr):
                 return self.pointer_operation(e, op, left, right)
+            if isinstance(left, complex) or isinstance(right, complex):
+                lv = complex(left.value if isinstance(left, Int) else left)
+                rv = complex(right.value if isinstance(right, Int) else right)
+                if op in ("==", "!="):
+                    return Int(int((lv == rv) == (op == "==")))
+                return {"+": lv + rv, "-": lv - rv, "*": lv * rv}.get(op)   # (division: C's algorithm, not folded)
             if not isinstance(left, (Int, float)) or not isinstance(right, (Int, float)):
                 return None
             if isinstance(left, float) or isinstance(right, float):

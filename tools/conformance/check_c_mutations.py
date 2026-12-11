@@ -173,6 +173,12 @@ MUTATIONS = {
     "project-drops-false": "build_project drops gnu_extensions=False (every unit analyzed in GNU mode)",
     "fallthrough-unchecked": "a [[fallthrough]] that no case label follows in the CFG is accepted",
     "switch-case-not-hunted": "a statement expression's switch whose label stands inside a nested statement is not folded",
+    "address-fold-off": "an integer constant expression that is not an ICE is never folded (`&a[5] - &a[1]` rejected)",
+    "builtins-unevaluated": "no builtin is constant-evaluated (`__builtin_popcount(7)` is not a constant)",
+    "builtin-calls-ice": "every builtin call is an integer constant expression (`__builtin_abs(-3)` accepted)",
+    "literal-length-unknown": "a compound literal of unknown length gets no length (`sizeof (char[]){\"abc\"}` is 0)",
+    "vector-mode-ignored": "vector_size and mode do not change the type (`sizeof(v4si)` is 4)",
+    "tentative-arrays-incomplete": "a tentative `int t[];` keeps no length at the end of the unit",
 }
 
 
@@ -973,6 +979,32 @@ def apply(name):
             options = {k: v for k, v in options.items() if v}
             return original((path, options, root, use_cache, cache_dir))
         project._build_one = _build_one
+    elif name == "address-fold-off":
+        from orionparser.graph import c_checks
+        original = c_checks.SemanticChecks.ice_problem
+
+        def ice_problem(self, e, boolean=False):
+            found = original(self, e, boolean)
+            if found == "fold":
+                self.ice_error_at = self.fold_at
+                return "error"
+            return found
+        c_checks.SemanticChecks.ice_problem = ice_problem
+    elif name == "builtins-unevaluated":
+        from orionparser.graph import c_constant_builtins
+        c_constant_builtins._builtin = lambda ev, name, e, args, depth: None
+    elif name == "builtin-calls-ice":
+        from orionparser.graph import c_checks
+        c_checks.SemanticChecks._eval_in_ice = lambda self, e: "ice"
+    elif name == "literal-length-unknown":
+        from orionparser.graph import c_constant
+        c_constant.Evaluator.list_length = lambda self, elements, ct, dims: None
+    elif name == "vector-mode-ignored":
+        from orionparser.graph import c_layout
+        c_layout.LayoutAttributes.typed_by_attributes = lambda self, ct, *rest: ct
+    elif name == "tentative-arrays-incomplete":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.complete_tentative_arrays = lambda self: None
     else:
         raise SystemExit(f"unknown mutation {name}")
 
