@@ -66,6 +66,7 @@ class LayoutAttributes:
         self.field_packed = set()       # field Vars with their own `packed`
         self.typedef_aligns = {}        # typedef Type -> the alignment its `aligned` gives (bytes; None: unknown)
         self.var_aligns = {}            # Var -> its `_Alignas` / `aligned` alignment (bytes; None: unknown)
+        self.vector_types = {}          # the base of a vector ctype -> (element type words, size in bytes)
         self.owned_attributes = set()   # offsets of attributes a struct / union / enum took
         items = []
         for item in (getattr(unit, "ast", None) or {}).get("systemHeaderExtensions") or ():
@@ -187,6 +188,16 @@ class LayoutAttributes:
             found += self.attributes_in(field_start, field_end)
         if any(name == "packed" for _, name, _ in found):
             self.field_packed.add(var)
+        if any(name in ("mode", "vector_size") for _, name, _ in found):
+            own = self.attributes_in(field_start, field_end) if field_start is not None and field_end is not None \
+                else []
+            specifiers = [f for f in found if f not in own]
+            _, chain = self.chain(field.get("declarator")) if field.get("declarator") is not None else (None, [])
+            self.decl_chain = chain
+            self.ctype[var] = self.typed_by_attributes(self.ctype.get(var), specifiers, own,
+                                                       len(self.derivs(chain)),
+                                                       self.spec_words(member["specifiers"]))
+            self.decl_chain = None
         aligns = [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
         if aligns:
             if None in aligns:
@@ -206,7 +217,15 @@ class LayoutAttributes:
                                                       self.start_of(first)), decl["specifiers"]) \
              if first is not None else []
         end = self.start_of(following) if following is not None else self.end_of(decl)
-        found += self.attributes_in(self.start_of(item), end)
+        own = self.attributes_in(self.start_of(item), end)
+        found += own
+        if any(name in ("mode", "vector_size") for _, name, _ in found):
+            info, chain = self.typedef_decl.get(node, (None, []))
+            self.decl_chain = chain
+            self.typedef_ct[node] = self.typed_by_attributes(
+                self.typedef_ct.get(node), found[:len(found) - len(own)], own, len(self.derivs(chain)),
+                info["words"] if info else "")
+            self.decl_chain = None
         aligns = [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
         if aligns:
             self.typedef_aligns[node] = None if None in aligns else max(aligns)
@@ -222,10 +241,215 @@ class LayoutAttributes:
                                                       self.start_of(first)), decl["specifiers"]) \
              if first is not None else []
         end = self.start_of(following) if following is not None else self.end_of(decl)
-        found += self.attributes_in(self.start_of(item), end)
+        own = self.attributes_in(self.start_of(item), end)
+        found += own
+        if any(name in ("mode", "vector_size") for _, name, _ in found):
+            _, chain = self.chain(item["declarator"]) if item.get("declarator") is not None else (None, [])
+            self.decl_chain = chain
+            self.ctype[var] = self.typed_by_attributes(self.ctype.get(var), found[:len(found) - len(own)], own,
+                                                       len(self.derivs(chain)), info.get("words", ""))
+            self.decl_chain = None
         aligns += [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
         if aligns:
             self.var_aligns[var] = None if None in aligns else max(a for a in aligns) or None
+
+    # -- mode / vector_size: the type a declaration gets (Clang's handleModeAttr, HandleVectorSizeAttr) ----------
+    def typed_by_attributes(self, ct, specifiers, own, declarator_derivs, words):
+        """The ctype ``vector_size(N)`` and ``mode(M)`` make of the declared type ``ct``, or ``ct``.  A
+        ``vector_size`` is a type attribute: in the specifiers (``specifiers``) it makes a vector of the specifier
+        type (``typedef __attribute__((vector_size(16))) int *p``: a pointer to a vector), after the declarator
+        (``own``) of the declared type (HandleVectorSizeAttr / BuildVectorType: an integer or real floating
+        element, a size that is an integer constant, not 0, a multiple of the element's size).  ``mode`` is a
+        declaration attribute, of the declared type (Sema::AddModeAttr): an integer mode is the target's integer
+        type of that width with the old type's signedness (getIntTypeForBitwidth: `int` + DI is `long` on LP64,
+        `unsigned` + QI `unsigned char`); a floating mode the real type of that width (SF float, DF double, XF
+        the x87 long double, TF / KF __float128 on x86-64).  ``declarator_derivs``: how many derivations of ``ct``
+        its declarator writes; ``words``: the specifier type as written (for Clang's messages)."""
+        for offset, name, argument in specifiers:
+            if name == "vector_size" and argument:
+                base = (ct[0], tuple(ct[1][declarator_derivs:])) if ct is not None else None
+                found = self.vector_type(base, argument, self.attribute_name_at(offset, "vector_size"), words)
+                if found is not None:
+                    ct = (found[0], tuple(ct[1][:declarator_derivs]))
+        for offset, name, argument in own:
+            if name == "vector_size" and argument:
+                spelled = self.render(words, self.decl_chain) if getattr(self, "decl_chain", None) is not None \
+                    else words
+                ct = self.vector_type(ct, argument, self.attribute_name_at(offset, "vector_size"), spelled) or ct
+        for offset, name, argument in specifiers + own:
+            if name == "mode" and argument:
+                ct = self.mode_type(ct, argument, self.attribute_name_at(offset, "mode")) or ct
+        return ct
+
+    def attribute_name_at(self, offset, name):
+        """Where the attribute ``name`` of the ``__attribute__`` written at ``offset`` is (Clang's AttrLoc)."""
+        match = re.compile(r"\b(?:__)?" + name + r"(?:__)?\s*\(").search(self.source, offset)
+        return match.start() if match else offset
+
+    def _int_words(self, ct):
+        resolved = self.resolve(ct) if ct is not None else None
+        if resolved is None or resolved[1] or not isinstance(resolved[0], str):
+            return None
+        return resolved[0]
+
+    def mode_type(self, ct, written, at):
+        """The ctype ``mode(written)`` makes of ``ct`` (Sema::AddModeAttr), or None; Clang's errors at ``at`` (the
+        attribute's name): an unknown mode, a mode of the other kind than the type ("type of machine mode does not
+        match type of base type"), a type that is not arithmetic, a width the target has no type of
+        ("unsupported machine mode")."""
+        mode = written.strip()
+        if mode.startswith("__") and mode.endswith("__") and len(mode) > 4:
+            mode = mode[2:-2]
+        ev = self.evaluator
+        layout = ev.layout
+        target = self.builtin_target()
+        pointer_bits = layout["pointer"][0] * 8
+        vector = 0
+        if len(mode) >= 4 and mode[0] == "V":
+            digits = ""
+            while len(digits) + 1 < len(mode) and mode[len(digits) + 1].isdigit():
+                digits += mode[len(digits) + 1]
+            if digits and int(digits) and int(digits) & (int(digits) - 1) == 0:
+                vector, mode = int(digits), mode[len(digits) + 1:]
+        width, integer, complex_, explicit = 0, True, False, None
+        if len(mode) == 2:
+            width = {"Q": 8, "H": 16, "S": 32, "D": 64, "X": 96, "T": 128}.get(mode[0], 0)
+            if mode[0] == "K":
+                explicit, width = "float128", (0 if mode[1] == "I" else 128)
+            elif mode[0] == "T":
+                explicit = "long double"
+            elif mode[0] == "I":
+                explicit, width = "ibm128", (0 if mode[1] == "I" else 128)
+            if mode[1] == "F":
+                integer = False
+            elif mode[1] == "C":
+                integer, complex_ = False, True
+            elif mode[1] != "I":
+                width = 0
+        elif mode == "word":
+            width = 64 if target == "x86" and pointer_bits == 64 else pointer_bits
+        elif mode == "byte":
+            width = 8
+        elif mode == "pointer":
+            width = pointer_bits
+        elif mode == "unwind_word":
+            width = 64 if target == "x86" and pointer_bits == 64 else pointer_bits
+        if not width:
+            self.type_reject(at, f"unknown machine mode '{written.strip()}'")
+            return None
+        resolved = self.resolve(ct) if ct is not None else None
+        if resolved is None or isinstance(resolved[0], tuple):
+            return None                     # (a type Orion does not know)
+        words = resolved[0] if not resolved[1] and isinstance(resolved[0], str) else None
+        if words is not None and words in getattr(self, "vector_types", {}):
+            return None                     # (a vector of another mode: not followed)
+        names = words.split() if words is not None else []
+        is_int = words is not None and ev.int_type(words) is not None
+        is_complex = "_Complex" in names
+        is_float = not is_complex and any(w in names for w in ("float", "double", "_Float128", "__float128"))
+        if resolved[1] or (words is None and not (isinstance(resolved[0], int)
+                                                   and self.nodes[resolved[0]].get("category") == "enum")):
+            self.type_reject(at, "mode attribute only supported for integer and floating-point types")
+            return None
+        if words is None:
+            return None                     # (an enumeration: its integer type is not followed)
+        if (integer and not is_int) or (complex_ and not is_complex) or (not integer and not complex_
+                                                                         and not is_float):
+            self.type_reject(at, "type of machine mode does not match type of base type")
+            return None
+        new = None
+        if integer:
+            signed = ev.int_type(words)[1]
+            for bytes_, name in ((layout["char"][0], "char"), (layout["short"][0], "short"),
+                                 (layout["int"][0], "int"), (layout["long"][0], "long"),
+                                 (layout["long long"][0], "long long")):
+                if bytes_ * 8 == width:
+                    new = ("signed char" if signed else "unsigned char") if name == "char" else \
+                        (name if signed else "unsigned " + name)
+                    break
+            if new is None and width == 128:
+                new = "__int128" if signed else "unsigned __int128"
+        else:
+            if width == 32:
+                new = "float"
+            elif width == 64:
+                new = "double" if layout["double"][0] == 8 else None
+            elif width == 96:
+                new = "long double" if target == "x86" else None     # (the x87 80-bit format)
+            elif width == 128:
+                if explicit == "float128":
+                    new = "_Float128" if target == "x86" else None
+                elif explicit == "ibm128":
+                    new = None
+                elif target == "aarch64":
+                    new = "long double"     # (IEEE quad long double)
+                elif target == "x86":
+                    new = "_Float128"       # (hasFloat128Type: TF is __float128)
+            if new is not None and complex_:
+                new = "_Complex " + new
+        if new is None:
+            self.type_reject(at, f"unsupported machine mode '{written.strip()}'")
+            return None
+        if vector:
+            element = ev.scalar_layout(new)
+            return self.vector_type((new, ()), str(vector * element[0]), at, new) if element else None
+        return new, ()
+
+    def vector_type(self, ct, argument, at, spelled):
+        """``vector_size(N)`` of ``ct``: the vector type of N bytes of its elements, or None (Clang's errors at
+        ``at``)."""
+        resolved = self.resolve(ct) if ct is not None else None
+        if resolved is None or isinstance(resolved[0], tuple):
+            return None                     # (a type Orion does not know)
+        ev = self.evaluator
+        words = resolved[0] if not resolved[1] and isinstance(resolved[0], str) else None
+        names = words.split() if words is not None else []
+        arithmetic = words is not None and words not in self.vector_types and "_Bool" not in names \
+            and "_Complex" not in names and (ev.int_type(words) is not None or any(
+                w in names for w in ("float", "double", "_Float128", "__float128")))
+        if not arithmetic:
+            self.type_reject(at, f"invalid vector element type '{spelled}'")
+            return None
+        n = _integer(argument)
+        if n is None:
+            name = argument.strip()
+            if re.fullmatch(r"[A-Za-z_]\w*", name):
+                target = self.lookup(name)
+                if target is not None and self.nodes[target].get("role") == "enumerator":
+                    n = self.nodes[target].get("value")
+                elif target is not None:
+                    self.type_reject(at, "vector_size attribute requires an integer constant")
+                    return None
+        if n is None:
+            return None                     # (an argument Orion does not evaluate)
+        if n == 0:
+            self.type_reject(at, "zero vector size")
+            return None
+        element = ev.scalar_layout(words)
+        if element is None or not element[0]:
+            return None
+        if n < 0:
+            return None
+        if n % element[0]:
+            self.type_reject(at, "vector size not an integral multiple of component size")
+            return None
+        key = f"__vector_size_{n}_{words.replace(' ', '_')}"
+        self.vector_types[key] = (words, n)
+        return key, ()
+
+    def vector_layout(self, n):
+        """(size, alignment) of a vector of ``n`` bytes (ASTContext::getTypeInfoImpl, VectorType): the alignment
+        is the size rounded up to a power of 2 (the size with it), capped by the target's largest vector
+        alignment (x86-64 Linux: none; 32-bit ARM: 8 bytes; AArch64: 16)."""
+        width = max(8, n * 8)
+        align = width
+        if align & (align - 1):
+            align = 1 << (align - 1).bit_length()
+            width = -(-width // align) * align
+        cap = {"arm": 64, "aarch64": 128}.get(self.builtin_target())
+        if cap and cap < align:
+            align = cap
+        return width // 8, align // 8
 
     def declaration_attributes(self, item, following):
         """[(offset, name, argument)] of the attributes of declarator ``item`` of the declaration being read:
