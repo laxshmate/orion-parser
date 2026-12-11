@@ -129,9 +129,19 @@ src/orionparser/engine/
   `#assert` / `#unassert` / `#if #pred(ans)` / `#if #pred` に対応(非推奨の警告つき)。
 - **合成されたトークン**: `#` の文字列化の結果と組込みマクロ(`__LINE__` `__FILE__` `__COUNTER__` `__has_include(...)` ほか)の
   結果は `Token.flags` に `SYNTH`(= 256)。`##` の結果は従来どおり `PASTED`(= 128)。
-- 既知の差(残り): C90 の `//` が飛ばされた `#if 0` の中で `/*` を始める場合(GCC は 2 つの `/` と読むが、ここでは
-  コメント)、GNU の生文字列の中の行継続・三連文字を元に戻す処理(未対応)、`#pragma once` はパスで判定。
-  `#include "C:/..."` は native では見つかる(仕様。posix-mnt では GNU と同じ)。
+- **GNU cpp との差は無い**(2026-12-11、監査 audit7。以前ここに書いていた 3 件は直した。比べ方は `check_c_preprocessor.py
+  --cases`: `c_pp_cases/std/*.c` をすべての `-std=` と `-pedantic` の有無で GNU cpp 11 と比べる。足したケースは
+  `std/c90_skip.c`・`std/raw_splice.c`・`std/raw_newline.c`):
+  - C90 / C94(`c89` `c90` `ansi` `iso9899:199409`)の飛ばされた行の `//` は、cpplib と同じく 2 つの `/`。その後ろの `/*` は
+    次の行へ続くコメントを始める(その間の指令は見えない。閉じなければ `unterminated comment`)。後ろの閉じない `"` / `'` は
+    警告。GNU89 の `-pedantic` の「C++ style comments are not allowed in ISO C90」は、飛ばされた行でもファイルの最初の `//` に出す。
+  - GNU の生文字列(`gnu99` 以降)の中の行継続と三連文字は元に戻す(cpplib の lex_raw_string が段階 1・2 を戻す)。中の三連文字に
+    警告は出さない。複数行の生文字列の後の行の数え方も GNU cpp と同じ(出力に余分な空行を入れない)。
+  - `#pragma once` / `#import`: GNU モードでは、once の付いた別のファイルで大きさ・更新時刻(秒)・中身が同じものは同じファイル
+    (cpplib の should_stack_file: 複製もハードリンクも読み直さない)。厳密モード(clang)はパスで別のファイル
+    (clang 18 は Windows のハードリンクも別に読む。どちらも実行して確かめた)。
+  - `#include "C:/..."` は native のパスの扱いでは見つかる(Windows の利用者向けの仕様)。正解役と比べる設定(`path_style=
+    "posix-mnt"`)では GNU と同じく見つからない。
 
 ### 3.1 組込みターゲット(パッケージに同梱)
 
@@ -375,8 +385,28 @@ ID は `相対パス::シンボル#連番`(関数内のノード)または `相�
   - noreturn の関数の呼び出し(`_Noreturn`、`__attribute__((noreturn))`、noreturn のライブラリ組込み `exit` `abort` `_Exit`
     `longjmp`、組込み `__builtin_trap` `__builtin_unreachable` `__builtin_abort` `__builtin_longjmp`、`__builtin_assume(0)`)を
     必ず評価する文(式文・宣言の初期化子・条件)は、次の文へ進まず `Exit` へ枝 `noreturn`。`?:` の枝・`&&` `||` の右辺の中に
-    だけある呼び出しは、次の文への辺に加えて `Exit` へ `noreturn`(その道でだけ戻らない)。関数ポインタ経由の呼び出しは対象外
-    (clang も同じ)。`quick_exit` `_longjmp` `siglongjmp` は属性が無ければ戻る(clang の Builtins.def と同じ)。
+    だけある呼び出しは、次の文への辺に加えて `Exit` へ `noreturn`(その道でだけ戻らない)。`quick_exit` `_longjmp`
+    `siglongjmp` は属性が無ければ戻る(clang の Builtins.def と同じ)。
+  - **noreturn かどうかは clang の `CFGBuilder::VisitCallExpr` の規則**(2026-12-11、監査 audit7 R4。以前の「関数ポインタ経由の
+    呼び出しは対象外(clang も同じ)」は誤りだった): 次のどちらかなら noreturn。
+    1. **呼び先の式の型**が noreturn の関数型へのポインタ(`getFunctionExtInfo(calleeType).getNoReturn()`)。型の noreturn は
+       GNU の `noreturn` 属性(`__attribute__((noreturn))`、宣言の先頭か宣言子の名前の直後の `[[gnu::noreturn]]`)が付ける。
+       clang の SemaType と同じく、宣言の属性(指定子の中・宣言子の後ろ)は宣言子の中の**名前に最も近い関数の部分**へ、無ければ
+       指定子の型を(ポインタをたどって)関数型まで下りて付く。ポインタの部分に書いたものはそのポインタの先の関数型へ。
+       したがって `typedef void nr_fn(void) __attribute__((noreturn)); extern nr_fn stop;` の `stop()` / `(*stop)()`、
+       `void (*fp)(void) __attribute__((noreturn));` の `fp()`、構造体のメンバ `ops.fail()`、引数、`((nr_t *)plain)()`
+       (キャストの型)、`(c ? nr1 : nr2)()`(条件演算子の合成型は**両方**が noreturn のときだけ noreturn。再宣言の合成は
+       どちらかが noreturn なら noreturn)、`getnr()()` はすべて noreturn。宣言子の部分(`void (*p)(void) [[gnu::noreturn]]`)に
+       書いた `[[gnu::…]]` は clang と同じく無視(警告)。
+    2. **直接の呼び先**(clang の `Expr::getReferencedDeclOfCallee`: 括弧・`__extension__`・選ばれた `_Generic` の項と
+       `__builtin_choose_expr` の側・暗黙の変換・`*`・`&` を通した先の関数)が、その呼び出しの時点で noreturn
+       (`FunctionDecl::isNoReturn`: `_Noreturn`、`[[noreturn]]`、`[[_Noreturn]]`、型の noreturn、noreturn のライブラリ組込み)。
+       `(*c11fn)()`・`(&c11fn)()`・`(__extension__ c11fn)()` は noreturn、`((void (*)(void))c11fn)()`(明示のキャスト)と
+       `(c ? c11fn : c11fn)()`(`_Noreturn` は宣言の属性で型に無い)は noreturn でない。後から noreturn で再宣言した関数は、
+       それより前の呼び出しでは戻る。
+    型の noreturn は全型(§12.17.1 の `("f", …, True)`)が持ち、型の綴りは clang と同じ `void (*)(void) __attribute__((noreturn))`。
+    noreturn の関数型へのポインタを、noreturn でない同じ型の関数で初期化・代入するのは clang の
+    `IsFunctionConversion` による incompatible-function-pointer-types(DefaultError、寛容な段以外ではエラー)。
   - clang の `CFGBuilder::tryEvaluateBool` が分かる条件の `if`・`while`・`do`・`for` は、取られない側へ辺を張らない(clang は
     その後続を unreachable にする)。分かる条件は clang の評価器(`Expr::EvaluateAsBooleanCondition`、整数定数式より広い
     畳み込み)と tryEvaluateBool の特別扱い(`0 && x` `1 || x` `x && 0` `x || 1`、`x * 0` `x & 0`、`checkIncorrect*Operator`
@@ -677,7 +707,7 @@ case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `
     メモリ、`g` `X` は両方、それ以外の文字(`a` `@cc…` など)は対象の制約でレジスタとみなす。レジスタもメモリも許さない
     (`"=i"` `"=&"`)、早期破壊 `&` つきの読み書きでレジスタを許さない(`"+&m"`)ものは不正。式は左辺値: 識別子・添字・`->`・
     左辺値の `.`・`*`・複合リテラル・文字列、`__extension__` `__real__` `__imag__` は被演算子が左辺値なら、`_Generic` と
-    `__builtin_choose_expr` はどれかの選択肢が左辺値なら(選ばれるものは型で決まる: §12.8.1)。キャストは「cast in an inline
+    `__builtin_choose_expr` はどれかの選択肢が左辺値なら(選ばれたものが左辺値かはグラフの段で調べる: §12.8.1)。キャストは「cast in an inline
     asm context requiring an lvalue」、その他(`?:`・代入・演算・呼び出し)は「invalid lvalue in asm output」。
   - 入力の制約(`validateInputConstraint`): 空は不正、`&` `=` `+` を含めば不正。数字の並びは出力への一致制約で、出力の数より
     小さく(32 ビットに収まらない数も不正)、指す出力が `+` でないこと。`[名前]` は出力の名前だけを指せ(入力の名前は不正)、
@@ -689,7 +719,8 @@ case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `
     `+` の出力もう 1 回 + 入力 + ラベルの数より小さい)か `[名前]`(被演算子かラベルの名前)。エラーはテンプレートの中の
     clang と同じ文字(番号の最後の桁、名前の先頭、`%` の後ろの文字)を指す(複数行の連結でも元の行と桁)。基本 asm の
     テンプレートは読まない。
-  - 制約の文字・レジスタ名の対象ごとの検査、型の要る検査はしない(§12.8.1)。
+  - 型の要る検査(変更できる左辺値か、キャストの位置、メモリ制約のビットフィールド、メモリだけの制約の入力)と破壊リストの
+    レジスタ名は、グラフの段で clang の ActOnGCCAsmStmt の順に検査する(§12.8.1、2026-12-11 audit7)。
 - **グラフ**: 文は `Asm(type=statement)`、ファイルスコープは `Asm(type=file)`(File -ast(decl)->、ID は `パス::asm#n`)。
   位置は clang の `GCCAsmStmt` / `FileScopeAsmDecl` の `range.begin`(キーワードの桁。マクロの中なら §12.3 の規則)。
   属性は書かれたままの文字列: `template`、`outputs`/`inputs`(被演算子の頭 `[名前] "制約"` の並び)、`clobbers`、
@@ -709,7 +740,8 @@ case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `
   its possible targets): `goto` と `asm goto` が、可変長配列(要素数が定数に解けない配列。`static`/`extern` を除く局所変数)の
   有効範囲の中や GNU 文式の中のラベルへ、その外から飛ぶのは拒否する(グラフの段で `ValueError`)。各ラベルで開いている
   VLA と文式の並びを記録し、飛ぶ側がそれを先頭に含まなければ不正(clang の JumpScopeChecker と同じ考え)。VLA へのポインタ
-  など可変修飾型の変数・typedef と、`goto *p` / `&&l` の検査はしない(§12.8.1)。
+  など可変修飾型の変数・typedef も同じく範囲を守る。`goto *p` は、アドレスを取られたラベル(`&&l`)のどれかへの飛び込みが
+  不正なら直接の goto の検査の後で拒否し、アドレスを取るラベルが関数に無ければ拒否する(§12.8.1、2026-12-11 audit7)。
 - **GNU の局所ラベル `__label__`**(GNU モードとシステムヘッダ): ブロック・文式の先頭にだけ書け(途中は拒否)、名前はその
   ブロックの中だけで有効。宣言したのに定義しないものは拒否(clang: use of undeclared label)。同じブロックで 2 度宣言すると
   拒否。グラフでは名前ごとに `Label(local=True, declaration=True)`(clang の `LabelDecl`、名前の位置、cfg の節点にしない)、
@@ -1007,7 +1039,7 @@ oracle の JSON に `tier`(`strict`/`lenient`)と使った `flags` を記録し�
 | `-Wno-error=implicit-function-declaration` | GNU モードで宣言の無い関数の呼び出しを暗黙の宣言として受理 |
 | `-Wno-error=return-type` | GNU モードで「void function should not return a value」「non-void function should return a value」を受理 |
 | `-ffreestanding` | 両モードで `main` の検査をしない(戻り値が `int` でない、`inline`、引数が 4 つ以上・型が違う。厳密では `_Noreturn`・可変長も) |
-| `-Wno-error=int-conversion` / `-Wno-error=incompatible-pointer-types` | Orion はこの型の検査をしない(§12.8.1)ので、既定でも受理する(残る差) |
+| `-Wno-error=int-conversion` / `-Wno-error=incompatible-pointer-types` | GNU モードで互換でない整数・ポインタの変換(関数ポインタ・noreturn を含む)を受理(既定では §12.17.1 のとおり拒否) |
 
 厳密モード(`-pedantic-errors`)では `-Wno-error=…` があっても拡張の診断はエラーのままなので、`lenient` が変えるのは `main` の
 検査だけ。寛容モード(§13)は宣言されていない識別子と同じく、暗黙の int と暗黙の関数宣言を切り落とさずに残す。
@@ -1079,39 +1111,42 @@ Orion が受理できない / clang が拒否)を `expected.json` に固定す�
 前処理系が無ければ skip)。大きなコーパスに 1 件も無い `?:` 省略形・case の範囲もここで守る(case の範囲を 2 個と数える、
 `?:` の条件を 2 回数える、と壊すとこのテストが落ちることを確認済み)。
 
-### 12.8.1 意味検査をしないことによる差
+### 12.8.1 意味検査(2026-12-11 に書き直し、監査 audit7)
 
-Orion は構文と名前解決に加え、型・定数の分かる範囲の制約だけを検査する(§12.17: 2026-12-10 から、case の値の重複、
-整数定数式、負の要素数、`_Static_assert`、void の値、typedef の再定義、宣言されていない識別子、型指定子の組み合わせ など)。
-それ以外の型や宣言の整合性の検査(意味検査)はしない。そのため clang が拒否する入力を受理しうる。
-clang が拒否したファイルは比較の対象外(§11)。例:
+以前の題は「意味検査をしないことによる差」だったが、いまの Orion は clang 18 が拒否するものを、clang と同じ位置・同じ順で
+拒否する。型と宣言の検査は §12.17.1、定数は §12.15 と §12.18、noreturn と CFG は §6.2。正解役は §11 と §12.1.3 のとおり
+(GNU モード: clang `-std=c17 -fgnu-keywords` と GNU cpp、厳密モード: clang `-std=c17 -pedantic-errors`、寛容: `LENIENT_FLAGS`)。
+**既知の差は置かない**: 差が見つかれば直す。以前ここに並べていた項目は、いまはすべて clang と同じ(各項目のケースは
+`tests/conformance/c_pedantic/a7_sema1281_*.c` ほか、`check_c_pedantic.py` で両モードを比べる):
 
-- 暗黙の関数宣言との衝突: 暗黙に宣言された関数を後から `static` で定義する、同じ名前を変数として宣言する
-  (clang: static declaration follows non-static declaration / redefinition as different kind of symbol /
-  conflicting types)。
-- `typedef int T; void q(void){ static T; }` は clang も警告つきで受理し、Orion も GNU モードで受理する(何も宣言しない)。
-- GNU asm(§12.1.2)の対象に依る検査: 制約の文字(`"rr&&"` は x86_64 では不正)、破壊リストのレジスタ名(`"notareg"`)。
-  型の要る検査: 関数名・列挙定数を出力にする `"=r"(f)`、`const` の変数を出力にする `"=r"(c)`(invalid lvalue in asm output)、
-  ビットフィールドをメモリ制約の出力にする `"=m"(s.bits)`(reference to a bit-field in asm … with a memory constraint)、
-  `_Generic` / `__builtin_choose_expr` の選ばれない側だけが左辺値のとき、一致制約の被演算子の型の大きさ、`__imag__` を実数に
-  代入する。clang は拒否し、Orion は受理する。
-- 厳密な C17 での `asm("")`: clang `-std=c17` では暗黙の関数宣言の呼び出しで、clang 16 以降はエラー(寛容な段では受理)。
-  2026-12-10 から Orion の厳密モードも「call to undeclared function」で拒否する(§12.17)。
-- 可変修飾型(VLA へのポインタなど)の変数・typedef の有効範囲への `goto`、`goto *p` で保護された範囲へ飛びうるもの
-  (§12.1.2)。
-- 暗黙の関数宣言(`-Wimplicit-function-declaration`、clang 18 は既定でエラー)、暗黙の int(`-Wimplicit-int`。K&R の宣言の
-  無い引数を含む)、`-Wreturn-type`(void の関数が値を返す、非 void の関数が値を返さない)、`main` の型: clang の厳密な段は拒否し
-  寛容な段で受理する。2026-12-11 から Orion も既定で両モードとも clang の位置で拒否し、`lenient=True`(§12.8)で受理する。
-- 互換でない型(`-Wint-conversion`: `int *p = 5;`、`int x = p;`。厳密モードの `-Wincompatible-pointer-types`: `char *q = ip;`)、
-  宣言の型の衝突(`int f(void); long f(void);` の「conflicting types」): clang は拒否し、Orion は型の互換性を検査しないので
-  受理する(残る差)。
-- 型の検査(修飾子を落とす `return __func__;`、互換でない型の代入・初期化・引数など。void の値と `void *` の算術・
-  `sizeof(void)` は §12.17 で検査する)。型名の見つからない `_Float32 x;` `typedef Byte Bytef;` は 2026-12-10 から clang と同じく最初の識別子で
-  「unknown type name」(型指定子の前に何も無く、識別子・`*` が続くとき)。
-- 意味のエラーの位置の順: 型・定数の検査はグラフの組み立てで行うので、それより後ろに構文エラーのあるファイルでは構文エラーが
-  先に報告される(clang は位置順)。
+- 暗黙の関数宣言との衝突(寛容な段): 暗黙の宣言は clang と同じく後の宣言の「前の宣言」(`int ()`)。互換でない型は
+  `conflicting types`、`static` は `static declaration of 'f' follows non-static declaration`、同じ名前の変数は
+  `redefinition of 'f' as different kind of symbol`。いずれも新しい宣言の名前の位置(audit7 K1)。typedef は衝突しない。
+- `typedef int T; void q(void){ static T; }` は clang も警告つきで受理し、Orion も受理する(何も宣言しない)。
+- GNU asm(§12.1.2): 制約の文字、出力が変更できる左辺値であること(関数・列挙定数・`const`・`const` のメンバ・右辺値を選ぶ
+  `_Generic` / `__builtin_choose_expr`・実数の `__imag__` は `invalid lvalue in asm output`)、キャスト(ビットを変えないキャストは
+  その左辺値の位置、他はキャストの位置で `invalid use of a cast in an inline asm context requiring an lvalue`)、メモリ制約の
+  ビットフィールド(clang の文言のまま、出力では "asm input"、入力では "asm output")、メモリだけの制約の入力が左辺値で
+  あること、破壊リストのレジスタ名(clang 18 の x86-64 の名前、165 未満の番号、`memory` `cc` `unwind`。他の対象では調べない)、
+  一致制約の型の大きさ。順は clang の ActOnGCCAsmStmt(出力、入力、破壊リスト)。
+- 厳密な C17 での `asm("")`: 暗黙の関数宣言の呼び出しとして「call to undeclared function」で拒否する(§12.17)。
+- 可変修飾型(VLA へのポインタなど)の変数・typedef の有効範囲への `goto`・`asm goto`・`switch` の `case`、`goto *p` が
+  届きうるラベル(アドレスを取られたラベル)への飛び込み(`cannot jump from this indirect goto statement to one of its
+  possible targets`、直接の goto の検査の後)、アドレスを取るラベルの無い関数の `goto *p`(`indirect goto in function with no
+  address-of-label expressions`)。
+- 暗黙の関数宣言・暗黙の int・`-Wreturn-type`・`main` の型: 既定で両モードとも clang の位置で拒否し、`lenient=True`(§12.8)
+  で受理する。
+- 互換でない型(`-Wint-conversion`、`-Wincompatible-pointer-types`、noreturn の関数ポインタへの普通の関数: §6.2)、宣言の
+  型の衝突(`int f(void); long f(void);`)、修飾子を落とす `return __func__;` など: §12.17.1 のとおり clang の位置で拒否する。
+- 引数の型(audit7 R8): 不完全な要素型の配列の引数(`struct S; void f(struct S a[]);`、`void a[]`、`int a[][]`、引数の中の
+  関数宣言子・K&R の宣言・型名・プロトタイプの中で初めて出る `struct S` も)は、引数がポインタに直される前の型で clang の
+  ActOnParamDeclarator と同じく `[` の位置で `array has incomplete element type`。関数定義の引数の不完全な型は名前の位置で
+  `variable has incomplete type`。前方宣言だけの `enum E`(固定の基底型なし)は不完全な型。
+- 意味のエラーと構文エラーの順: clang と同じく位置の順(§12.18-7)。宣言されていない識別子は、clang の遅延した綴りの訂正
+  (TypoExpr)と同じく、その完全式(括弧・キャスト・添字の中で閉じる部分式を含む)の途中で見つかった構文エラーの後に報告する。
+  文の最初の識別子は clang の ClassifyName と同じくすぐに報告する。
 
-**監査 audit3(2026-12-10)の残りの差の理由**(検証役の `summary.py` の項目ごと):
+**監査 audit3(2026-12-10)の記録**(検証役の `summary.py` の数え方の違いで、clang と Orion の結果の差ではないもの):
 - `__builtin_*` などの組込みの呼び出しの `Func(builtin=True)` を最初の呼び出し箇所に作る(§12.3 の規則。呼び出し辺の先が要る)。
   clang には見える宣言が無いので、宣言を数える比較では Orion だけにある(g08 k04 k05)。
 - `__sync_*` の呼び先名(上の §12.4)。
@@ -1799,7 +1834,7 @@ GNU cpp も `-pedantic-errors` なし(`STATE_VERSION` 5)。マクロ展開から
   オプション `lenient=True` / `--lenient`(§12.8 の表)。寛容な段が依る DefaultError はほかに `-ffreestanding` の外す `main` の
   検査(clang の CheckMain: 戻り値が `int` でない「'main' must return 'int'」は最初の型指定子、`inline` はその位置、引数の数・型は
   名前。`char **` は内側の `const` も可。厳密モードでは `_Noreturn`・可変長も)で、既定は検査する。`-Wint-conversion` /
-  `-Wincompatible-pointer-types` は Orion が型の互換性を検査しないので既定でも受理する(§12.8.1、残る差)。§12.12 の全分岐グラフは
+  `-Wincompatible-pointer-types` は既定では拒否し、寛容な段で受理する(§12.17.1)。§12.12 の全分岐グラフは
   暗黙の関数宣言の呼び出しが残る構成を(`lenient` でなければ)select_config で返さず、解析し直して clang と同じく失敗させる。
 - **B. 同じ宣言・文の中の、構文エラーより前の意味のエラー**: 構文エラーの位置までの本文を、構文解析器の表で閉じて
   (`)` `]` `}` `0` `;` `:` 名前 のうち表が受け取るものを、翻訳単位が終わるまで足す: `pipeline.completion`。`int a[-1] = ;` →
@@ -2256,6 +2291,62 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
   GCC の出力の clang のまま、clang が元のファイルで同じ行に同じメッセージのエラーを出すときは、その位置(マクロの引数は
   書かれた所、展開はマクロの名前: ほかのファイルと同じ数え方)を使う(`original_place`)。それ以外は GCC の出力の位置の
   まま。ケース `c_pedantic/a7_va_arg_macro_argument.c`、壊し方 `oracle-expanded-columns`。
+
+#### 12.20.2 担当 F の項目
+
+監査 7 回目の差のうち、担当 F(noreturn・固定の基底型・引数の
+型・入れ子の関数定義・UCN の連結・暗黙の宣言の衝突・前処理の既知の差・意味検査の残り・検証ツールのメモリ)の分。定数
+(R1・R2・R3・R5・R6)は担当 E の節。
+
+- **R4 noreturn は呼び先の関数型から**(§6.2): 全型の関数型が clang の noreturn の印を持つ(`("f", 戻り値, 引数, 可変, knr,
+  True)`)。GNU の `noreturn` 属性は clang の SemaType と同じく宣言子の名前に最も近い関数の部分へ、無ければ指定子の型をポインタ
+  越しに関数型まで下りて付く(`__attribute__` はどこに書いても、`[[gnu::noreturn]]` は宣言の先頭と名前の直後だけ。宣言子の
+  部分の `[[gnu::x]]` は clang と同じく無視して受理)。条件演算子の合成型は両方が noreturn のときだけ、再宣言の合成はどちらか
+  なら noreturn。呼び出しは呼び先の式の型が noreturn の関数へのポインタか、`getReferencedDeclOfCallee` の先の関数がその時点で
+  noreturn なら Exit へ。`[[noreturn]]` / `[[_Noreturn]]` を関数でないもの(typedef・メンバ・引数・変数)に書くのは「'noreturn'
+  attribute only applies to functions」(属性の名前の位置。typedef された関数型の宣言 `[[noreturn]] fn_t f;` は関数)。
+  noreturn の関数ポインタを普通の関数で初期化するのは `IsFunctionConversion` の incompatible-function-pointer-types。型の綴りは
+  `void (*)(void) __attribute__((noreturn))`。
+- **R7 固定の基底型を持つ列挙型** `enum E : T { … }` / `enum E : T;`(clang の拡張): 字句の流れで `enum` `enum タグ` の後の
+  `:` を `ENUM_COLON` にする(構造体のメンバではその後ろが宣言指定子のときだけ — clang の isEnumBase、`_Generic` の連想の `:`
+  はそのまま)。文法は `enum_base : builtin_specs | named_specs`(`%prec ENUM_BASE` で指定子を最後まで取り、`{` は本体。
+  LALR の衝突 0)。厳密モードは `:` の位置で「enumeration types with a fixed underlying type are a Clang extension」(基底の型の
+  エラーの後)。名前の無いものは本体が要る(「unnamed enumeration must be a definition」、続くトークン)、名前のあるものは `;` か
+  本体が続かなければ DefaultError の -Welaborated-enum-base(`:` の位置)。整数でない基底(「non-integral type 'T' is an invalid
+  underlying type」、`_Atomic(T)` は T の位置)、異なる基底での再宣言・固定と非固定の再宣言(タグの位置)、表せない列挙子の値
+  (明示: 「enumerator value is not representable in the underlying type 'T'」、前の値 + 1: 「enumerator value N is not
+  representable …」、列挙子の位置)は clang と同じ。列挙型と列挙定数の型・大きさ・整列・整数昇格・変換・ビットフィールドの幅は
+  基底の型(`Type.fixed_type`)。固定のものは `enum E : int;` だけで完全な型。非固定の列挙型で int に収まらない値の定数は
+  clang と同じく列挙型の整数型(`sizeof(X)` が 8 など)。
+- **メンバ宣言の宣言子なし**: `struct S { enum F { A }; int x; }`・`struct T;`・`int;` は clang と同じく受理(厳密モードは
+  ext_no_declarators「declaration does not declare anything」、指定子の位置)。名前のあるメンバが 1 つも無い構造体・共用体は
+  「struct without named members is a GNU extension」(厳密モード、キーワードの位置、メンバの検査の後)。
+- **R8 引数の型**(§12.8.1): 引数の宣言子を clang の ActOnParamDeclarator と同じ順(書かれた順、引数の中の関数宣言子の引数を
+  先に、型の後に「redefinition of parameter」)で調べ、不完全な要素型の配列は `[` の位置。関数定義の不完全な型の引数は
+  「variable has incomplete type」。前方宣言だけの列挙型は不完全。
+- **R9 入れ子の関数定義**: ブロックの中の宣言の最初の宣言子が関数で `{` が続けば `{` の位置で「function definition is not
+  allowed here」(`for` の宣言も。`int x, g(void) {` は「expected ';'」)。定義でない宣言の識別子の並び(`int g(a);`)は最初の
+  識別子の位置で「a parameter list without types is only allowed in a function definition」、ブロックの中では宣言子の後の構文
+  エラーより先。
+- **R10 UCN の連結**(厳密モード): `caf ## \u00e9` は clang が生の字句として読み直すので UCN が展開されず、綴りのままの別の
+  識別子(`RAW_UCN`、マクロにもならない)。前処理系が印を付け、C の字句解析がその位置の識別子の UCN を展開しない。GNU モードは
+  GCC と同じく同じ識別子。`c_gnu_pp_oracle.same_preprocessing` はこの識別子(clang の `-E` の出力で、その行の元のソースに
+  書かれていない UCN の識別子)を見つけて clang 自身には解析させず、識別子の UCN を文字で書いた写し(桁は元へ戻す)で判定する
+  (監査の H6)。`##` で作られたトークン(引数からも)のエラーは、clang と同じく連結したマクロの呼び出しの位置。
+- **K1 暗黙の宣言の衝突**(寛容な段): §12.8.1。
+- **宣言されていない識別子の報告の順**: clang の遅延した綴りの訂正と同じく、その完全式の途中の構文エラーの後(§12.8.1)。
+- **§3 の前処理の既知の差 3 件**(C90 の `//`、生文字列、`#pragma once`)と **§12.8.1 の残り**(asm の型の検査と破壊リスト、
+  `goto *p`、VLA へのポインタの範囲)を直した。
+- **検証ツールのメモリ**: `check_c_macro_origin.py --all-nodes --cases`(`--jobs 1`)の 1 プロセスの最大の作業セットは
+  8.07 GB → 0.19 GB。原因は clang の JSON の字下げ(深さ 1 段ごとに 2 文字で、深い式は深さの 2 乗の大きさ。
+  `c_cases/k12_deep_sum.c` 1 本で 8.04 GB、`k13_deep_elif.c` で 7.04 GB)。`c_clang_oracle.stream_top_level` が最上位の宣言の
+  最初の 4 行より後の行の字下げを落とす(JSON では意味が無い)。
+- `GRAPH_SCHEMA_VERSION` は 13 → 14(担当 E の 13 と同時に作った変更: noreturn の辺、`Type.fixed_type`)。
+
+ケース: `tests/conformance/c_pedantic/a7_*.c`(担当 F の分 319 本、両モード)、`c_pp_cases/std/c90_skip.c`・`raw_splice.c`・
+`raw_newline.c`、`tests/graph/test_c_audit7.py`。壊し方(`check_c_mutations.py`): `noreturn-type-ignored`、
+`noreturn-distribution-outermost`、`fixed-enum-base-ignored`、`param-shapes-unchecked`、`nested-definition-unreported`、
+`ucn-paste-expanded`、`implicit-not-previous`、`typo-immediate`、`asm-lvalue-unchecked`、`pragma-once-by-path`。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 

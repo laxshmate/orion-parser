@@ -178,6 +178,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.alive_scopes = []        # (keeps the scope dicts of implicit_marks alive: their ids stay unique)
         self.completed = None         # length of the array of unknown size the last initializer completed
         self.enum_members = defaultdict(list)   # enum Type -> its enumerator Vars
+        self.vm_typedefs = set()      # typedef Types of a variably modified type (in a function)
         self.enum_fixed = {}          # enum Type with a fixed underlying type -> its integer type's name (None: invalid)
         self.enum_defined = set()     # enum Types whose enumerator list was read
         self.enum_const_type = {}     # enumerator Var -> the name of its integer type (int when not here)
@@ -1318,10 +1319,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         position = next((i for i, d in enumerate(declarators) if d is item), None)
         following = declarators[position + 1] if position is not None and position + 1 < len(declarators) else None
         self.typedef_layout_attrs(node, item, following)
-        if self.fn is not None and any(d["type"] == "ArrayDeclarator" and d.get("size") is not None
-                                       and not isinstance(self.constant(d["size"]), int)
-                                       and self.ice_problem(d["size"]) == "error" for d in chain):
+        if self.fn is not None and self.variably_modified(info, chain):
             self.fn.protected.append(("variably modified type", node))
+            self.vm_typedefs.add(node)
         self.typedef_dims[node] = self.full_dims(chain, info)
         self.nodes[node]["array_lengths"] = self.array_dims(chain)     # (as written: not those of a typeof)
         target, _ = self.type_target(base)
@@ -1336,6 +1336,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.check_typedef_redefinition(name, node, self.name_offset(item["declarator"]))
         self.scopes[-1][name] = node
         return node
+
+    def variably_modified(self, info, chain):
+        """The declared type is variably modified: an array declarator in it whose length is no constant, or a
+        typedef of such a type as its base."""
+        if any(d["type"] == "ArrayDeclarator" and d.get("size") is not None
+               and not isinstance(self.constant(d["size"]), int) and self.ice_problem(d["size"]) == "error"
+               for d in chain):
+            return True
+        base = (info.get("base") or (None,))[0]
+        return isinstance(base, int) and base in self.vm_typedefs
 
     def name_offset_of_var(self, node):
         """The offset in the preprocessed text where the name of the Var being declared stands, or None."""
@@ -1756,7 +1766,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             self.fn.var_init.add(node)
         self.var_dims[node] = self.array_dims(chain)
         self.extra_dims[node] = self.full_dims(chain, info)[len(chain):]
-        if "?" in self.var_dims[node] and not set(info["storage"]) & {"static", "extern"}:
+        if ("?" in self.var_dims[node] or self.variably_modified(info, chain))                 and not set(info["storage"]) & {"static", "extern"}:
+            # (Clang's JumpScopeChecker: a VLA, or any variable of a variably modified type — a pointer to a VLA, a
+            # typedef of one — protects the rest of its scope)
             self.fn.protected.append(("variable length array", node))
         self.nodes[node]["array_lengths"] = self.var_dims[node]
         self.note_const_object(node, info, chain, init, ct)
