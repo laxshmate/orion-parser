@@ -2576,7 +2576,9 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
   (`gcc_resolved_copy`)は GCC が入らなかった `#include`(once の同一性)と無視した行マーカーを空行にする(st08 の
   正解は `renamed.c:401:20`)。検証ツールも GNU モードの見方で clang に読ませる: `.c` を clang / libclang に渡す
   `check_c_macro_origin`(既定の由来の比較と `--all-nodes`)は `c_gnu_pp_oracle.gnu_view` で、GNU cpp 11 と clang
-  (`source_flags`、`-E`)の前処理後のトークン(ファイル名の綴りはそろえる)が同じなら `.c`、違えば GCC に合わせた写しを
+  (`source_flags`、`-E`)の前処理後のトークン(ファイル名の綴りはそろえる。違いが `__LINE__` / `__TIME__` / `__DATE__` を
+  展開した所だけなら同じ読み方: GCC 11 と clang は複数行にわたるマクロの引数の中の `__LINE__` の行が違う。それらを印に
+  定義してもう一度前処理し、印の所以外が同じことを確かめる)が同じなら `.c`、違えば GCC に合わせた写しを
   `.c` の隣(`.gnuview_<pid>_<n>_<名前>`、終われば消す。位置のファイル名は `.c` に読み替える)に置いてそれを読ませ、
   写しでも違えば「GNU の見方が無い」で失敗にする(件数を出す: コーパス 423 本はすべて `.c` のまま、`--cases` は
   `c_origin_cases/a8i_marker_ignored.c` の 1 本が写し)。組込み前処理系の出力を clang に読ませる `check_c_cases` と
