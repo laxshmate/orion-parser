@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from .c_types import B, quals_of, unqual, with_quals, _INT_RANK
+from .c_types import B, quals_of, strip_cvr, unqual, with_quals, _INT_RANK
 
 
 class DeclChecks:
@@ -376,25 +376,26 @@ class DeclChecks:
         return found
 
     def atomic_layout(self, found):
-        """Clang's ASTContext::getTypeInfo of an AtomicType: the size rounded up to a power of 2, and the
-        alignment that size when it differs and the target can do it inline (MaxAtomicInlineWidth)."""
+        """Clang's ASTContext::getTypeInfo of an AtomicType: an empty type takes a byte; a type no wider than
+        the target's MaxAtomicPromoteWidth has its size rounded up to a power of 2 and that as its alignment."""
         size, align = found[0], found[1]
         if not isinstance(size, int) or not isinstance(align, int):
             return found
-        width = 1
-        while width < size:
-            width *= 2
-        width = width if size else 0
-        if width != align and width <= self.max_atomic_inline():
-            align = width
-        return (width, align) + tuple(found[2:])
+        if not size:
+            size = 1
+        elif size <= self.max_atomic_promote():
+            width = 1
+            while width < size:
+                width *= 2
+            size = align = width
+        return (size, align) + tuple(found[2:])
 
     @staticmethod
-    def max_atomic_inline():
-        """MaxAtomicInlineWidth in bytes: 8 on x86-64 (without cx16) and 32-bit ARM, 16 on AArch64."""
+    def max_atomic_promote():
+        """MaxAtomicPromoteWidth in bytes: 16 on x86-64 and AArch64, 8 on 32-bit ARM (clang 18 Targets)."""
         import os
         target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
-        return 16 if target.startswith(("aarch64", "arm64")) else 8
+        return 8 if target.startswith(("arm", "thumb")) else 16
 
     def check_parameter_shapes(self, chain, definition=None, depth=0, names=False):
         """The parameters of the function declarators in ``chain`` (in the order they are written: from the name
@@ -1153,6 +1154,9 @@ class DeclChecks:
                 if parameter is not None and self.check_conversion(parameter, argument,
                                                                    self.argument_start(argument, open_at), "pass"):
                     return
+        if prototype is None and (self.check_atomic_builtin(e, name, arguments, at, open_at)
+                                  or self.check_sync_builtin(e, name, arguments, at, open_at)):
+            return
         if self.check_special_builtin(e, name, target, arguments, at, open_at):
             return
         if not ice and not checks:
@@ -1610,7 +1614,7 @@ class DeclChecks:
             a, b = types
             if self.is_pointer(a) and self.is_pointer(b) and nulls[0] is False and nulls[1] is False \
                     and a[1] is not None and b[1] is not None \
-                    and self.compatible(unqual(a[1]), unqual(b[1]), quals=False) is False:
+                    and self.compatible(strip_cvr(a[1]), strip_cvr(b[1]), quals=False) is False:
                 self.type_reject(at, f"{self.show(a)} and {self.show(b)} are not pointers to compatible types")
                 return True
             if a is not None and b is not None and self.known_kind(a) and self.known_kind(b) \

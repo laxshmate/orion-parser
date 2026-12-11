@@ -283,6 +283,36 @@ class Evaluator:
             return None
         return self.scalar_layout(base)
 
+    def atomic_size_align(self, ct, dims, ft, found):
+        """``found`` (the size and alignment of ``ct`` with ``dims``) for a type whose full type ``ft`` is _Atomic
+        (or an array of an _Atomic element): the ctype drops `_Atomic`, Clang's AtomicType has its own layout
+        (ASTContext::getTypeInfo — c_decls.atomic_layout; audit8 R10)."""
+        if ft is None or found is None or not hasattr(self.b, "atomic_layout"):
+            return found
+        t, count, k = ft, 1, 0
+        while t is not None and t[0] == "a":
+            length = dims[k] if k < len(dims) else None
+            if not isinstance(length, int):
+                return found
+            count *= length
+            t = t[1]
+            k += 1
+        if t is None or t[0] in ("a", "f", "p") or "_Atomic" not in t[2]:
+            return found
+        if all(d == ARR for d in ct[1][:k]) and len(ct[1]) >= k:
+            element = self.size_align((ct[0], ct[1][k:]), list(dims[k:]))
+        else:
+            element = None
+        if element is None:
+            resolved = self.resolve((ct, list(dims)))
+            if resolved is None or not all(d == ARR for d in resolved[0][1][:k]):
+                return None
+            element = self.size_align((resolved[0][0], resolved[0][1][k:]), list(resolved[1][k:]))
+        if element is None:
+            return None
+        size, align = self.b.atomic_layout((element[0], element[1]))[:2]
+        return size * count, align
+
     def enum_int(self, node):
         """(bits, signed) of an enumeration's integer type (Clang: the fixed underlying type, else the one its
         values give — c_types.underlying); 32-bit int when it is not known."""
@@ -318,7 +348,7 @@ class Evaluator:
             return found
         b = self.b
         data = b.nodes[node]
-        if not data.get("is_complete", True) or (node not in b.fields and node not in b.layout_items):
+        if not data.get("is_complete", True):       # (a complete one without members: GNU, size 0)
             return None
         attrs = getattr(b, "record_attrs", {}).get(node) or {}
         if attrs.get("aligned_unknown"):
@@ -335,6 +365,8 @@ class Evaluator:
         for var in b.layout_items.get(node, ()):
             field_ct = b.ctype.get(var)
             sa = self.size_align(field_ct, b.var_dims.get(var, []), depth + 1)
+            sa = self.atomic_size_align(field_ct, list(b.var_dims.get(var, [])), getattr(b, "var_ft", {}).get(var),
+                                        sa)
             if sa is None:
                 return None
             size, falign = sa
@@ -2166,6 +2198,9 @@ class Evaluator:
                 if typed is None:
                     return None
                 sa = self.size_align(typed[0], typed[1])
+                if sa is not None and hasattr(self.b, "type_name_ft"):
+                    ft = self.b.type_name_ft(operand) if operand["type"] == "TypeName" else self.b.expr_ft(operand)
+                    sa = self.atomic_size_align(typed[0], list(typed[1]), ft, sa)
                 if sa is None:
                     return None
                 if op != "sizeof" and operand["type"] != "TypeName":

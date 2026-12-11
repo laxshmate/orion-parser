@@ -25,8 +25,9 @@ from . import model as M
 from .c_constant import Evaluator, Int, _has_side_effects, _string_length
 from .c_flow import FlowFacts, R   # noqa: F401
 from .c_checks import SemanticChecks
-from .c_types import TypeChecks, fn_noreturn
+from .c_types import TypeChecks, fn_noreturn, unqual
 from .c_decls import DeclChecks
+from .c_atomics import AtomicChecks
 from .c_layout import LayoutAttributes
 
 _STORAGE = {"typedef", "extern", "static", "auto", "register", "_Thread_local"}
@@ -104,7 +105,7 @@ class _Fn:
         self.switch_value = {}        # switch node -> the int its condition folds to (EvaluateAsRValue)
 
 
-class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAttributes):
+class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChecks, LayoutAttributes):
     def __init__(self, unit, root=None):
         self.flow_init()
         self.unit = unit
@@ -1660,6 +1661,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         marks, declared_at = self.item_noreturn(item)
         self.check_noreturn_appertains(declared_at)
         new_ft = self.declaration_ft(info, chain, marks=marks)
+        if new_ft is None and not chain and "__auto_type" in (info.get("words") or "").split() \
+                and isinstance(init, dict) and init.get("type") != "InitializerList":
+            # (GNU `__auto_type x = e;`: the type of `e` after its lvalue conversion and decay — GCC's stdatomic.h
+            # passes such a pointer to the atomic builtins, audit8 R10)
+            new_ft = unqual(self.value_ft(init))
         if self.fn is not None:
             self.check_local_redeclaration(name, self.declaring_offset, not local, storage == "static")
         if not local:
@@ -2364,6 +2370,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             node = self.ope(e, "Builtin", callee["name"])
             for index, argument in enumerate(e["arguments"]):
                 self.ast(node, self.expr(argument), "arg", index)
+            if callee["name"].startswith(("__atomic_", "__c11_atomic_")):
+                self.check_builtin_arguments(e)         # (Clang's BuildAtomicExpr, audit8 R10)
             return node
         node = self.add(M.CALL, e, self.num(), callee_name="", resolved=M.UNKNOWN, reason="")
         data = self.nodes[node]

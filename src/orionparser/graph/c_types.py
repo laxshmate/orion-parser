@@ -166,6 +166,26 @@ def unqual_array(t):
     return unqual(t)
 
 
+_CVR = frozenset({"const", "volatile", "restrict"})
+
+
+def strip_cvr(t):
+    """``t`` without const / volatile / restrict, an array's element's included — Clang's getUnqualifiedType:
+    ``_Atomic`` is a type there (AtomicType), not a qualifier, and stays (audit8 R10)."""
+    if t is None:
+        return None
+    if t[0] == "a":
+        return ("a", strip_cvr(t[1]), t[2])
+    if t[0] == "f" or not (t[2] & _CVR):
+        return t
+    return (t[0], t[1], t[2] - _CVR)
+
+
+def atomic_of(t):
+    """``t`` is an _Atomic type (its array's element: never, an array cannot be atomic)."""
+    return t is not None and t[0] not in ("a", "f") and "_Atomic" in t[2]
+
+
 def _combine(results):
     """All True → True; any False → False; otherwise None (not known)."""
     out = True
@@ -424,7 +444,7 @@ class TypeChecks:
             return ("p", t[1], _NO_QUALS)
         if t[0] == "f":
             return ("p", t, _NO_QUALS)
-        return t if keep_quals else unqual(t)
+        return t if keep_quals else strip_cvr(t)     # (`_Atomic` stays: a type, audit8 R10)
 
     def declaration_ft(self, info, chain, specifiers=None, definition=None, marks=None):
         """The full type a declarator declares (None if not known).  ``marks``: the GNU noreturn attributes written
@@ -801,6 +821,8 @@ class TypeChecks:
             return None
         if quals and a[0] not in ("a", "f") and b[0] not in ("a", "f") and a[2] != b[2]:
             return False
+        if atomic_of(a) != atomic_of(b):
+            return False                # (an AtomicType and a non-atomic one: never compatible)
         ka, kb = a[0], b[0]
         if {ka, kb} == {"e", "b"}:
             enum, other = (a, b) if ka == "e" else (b, a)
@@ -833,7 +855,7 @@ class TypeChecks:
         if pa is not None and pb is not None:
             if len(pa) != len(pb) or a[3] != b[3]:
                 return False
-            return _combine([returned] + [self.compatible(unqual(x), unqual(y), True, depth + 1)
+            return _combine([returned] + [self.compatible(strip_cvr(x), strip_cvr(y), True, depth + 1)
                                           for x, y in zip(pa, pb)])
         proto, other = (a, b) if pa is not None else (b, a)
         knr = other[4]
@@ -1056,6 +1078,13 @@ class TypeChecks:
         if kind == "MemberExpression":
             return self.member_ft(e)
         if kind == "CallExpression":
+            name = e["callee"].get("name") if isinstance(e.get("callee"), dict) and                 e["callee"].get("type") == "Identifier" else None
+            if name is not None and name.startswith(("__atomic_", "__c11_atomic_", "__sync_")):
+                found = self.lookup(name)
+                if found is None or self.nodes[found].get("builtin"):
+                    typed = self.atomic_result_ft(name, e.get("arguments") or [])
+                    if typed is not None:
+                        return typed
             callee = self.value_ft(e["callee"])
             if self.is_pointer(callee) and callee[1] is not None and callee[1][0] == "f":
                 return unqual(callee[1][1])
@@ -1489,7 +1518,9 @@ class TypeChecks:
         lp, rp = dst[1], src[1]
         if lp is None or rp is None:
             return False
-        lq, rq = quals_of(lp), quals_of(rp)
+        # (`_Atomic` is part of the pointee type in Clang, not one of its qualifiers: `_Atomic(T) *` to
+        # `volatile void *` keeps every qualifier — audit8 R10)
+        lq, rq = quals_of(lp) - {"_Atomic"}, quals_of(rp) - {"_Atomic"}
         discards = not (rq <= lq)
         if self.void_t(lp) or self.void_t(rp):
             other = rp if self.void_t(lp) else lp
@@ -1502,12 +1533,12 @@ class TypeChecks:
             return False
         # (Clang's checkPointerTypesForAssignment compares the pointees without their qualifiers, an array's
         # element's included: ASTContext::getUnqualifiedArrayType — `int (*)[3]` to `const int (*)[3]` is fine)
-        same = self.compatible(unqual_array(lp), unqual_array(rp), quals=lp[0] == "a" or rp[0] == "a")
+        same = self.compatible(strip_cvr(lp), strip_cvr(rp), quals=lp[0] == "a" or rp[0] == "a")
         if same is None:
             return False
         if not same:
             lt, rt = self.sign_free(lp), self.sign_free(rp)
-            if lt is not None and lt == rt:
+            if lt is not None and lt == rt and not atomic_of(lp) and not atomic_of(rp):
                 if discards:
                     self.type_reject(offset, f"{what} discards qualifiers", "ext")
                 else:
@@ -1519,7 +1550,7 @@ class TypeChecks:
                 a, b = lp, rp
                 while a is not None and b is not None and a[0] == "p" and b[0] == "p":
                     a, b = a[1], b[1]
-                if a is not None and b is not None and unqual_array(a) == unqual_array(b) and a[0] != "f":
+                if a is not None and b is not None and strip_cvr(a) == strip_cvr(b) and a[0] != "f":
                     self.type_reject(offset, f"{what} discards qualifiers in nested pointer types", "ext")
                     return True
             if lp[0] == "f" and rp[0] == "f":
@@ -1630,7 +1661,7 @@ class TypeChecks:
                 (not compound and self.is_integer(left) and self.is_pointer(right))
         elif op == "-":
             if self.is_pointer(left) and self.is_pointer(right) and not compound:
-                same = self.compatible(unqual(left[1]), unqual(right[1]), quals=False) \
+                same = self.compatible(strip_cvr(left[1]), strip_cvr(right[1]), quals=False) \
                     if left[1] is not None and right[1] is not None else None
                 if same is False:
                     self.type_reject(at, f"{self.show(left)} and {self.show(right)} are not pointers to compatible "
@@ -1691,7 +1722,7 @@ class TypeChecks:
                                          f"pointer and void pointer {both}", "pedantic")
                     return True
                 return False
-            same = self.compatible(unqual(lp), unqual(rp), quals=False)
+            same = self.compatible(strip_cvr(lp), strip_cvr(rp), quals=False)
             if same is False:
                 self.type_reject(at, f"comparison of distinct pointer types {both}", "ext")
                 return True
@@ -2045,7 +2076,7 @@ class TypeChecks:
         if self.is_pointer(a) and self.is_pointer(b):
             if a[1] is None or b[1] is None or self.void_t(a[1]) or self.void_t(b[1]):
                 return
-            if self.compatible(unqual(a[1]), unqual(b[1]), quals=False) is False:
+            if self.compatible(strip_cvr(a[1]), strip_cvr(b[1]), quals=False) is False:
                 self.type_reject(at, f"pointer type mismatch {both}", "ext")
             return
         if (self.is_pointer(a) and self.is_integer(b)) or (self.is_integer(a) and self.is_pointer(b)):
@@ -2093,10 +2124,12 @@ class TypeChecks:
                     break
             return out
         if t[0] == "s":
-            if self.nodes[t[1]].get("category") != "struct" or not self.fields_known(t[1]):
+            category = self.nodes[t[1]].get("category")
+            if category not in ("struct", "union") or not self.fields_known(t[1]):
                 return out
             for index, item in enumerate(elements):
-                if item.get("type") == "DesignatedInitializer" or index >= len(fields):
+                if item.get("type") == "DesignatedInitializer" or index >= len(fields) or \
+                        (category == "union" and index):        # (a union's list: its first member only)
                     break
                 name, field = fields[index]
                 if name is None:
@@ -2114,6 +2147,11 @@ class TypeChecks:
             return False
         if item.get("type") == "InitializerList":
             self.init_ft[id(item)] = target
+            return True
+        if target[0] == "s" and "_Atomic" in target[2]:
+            # (an _Atomic struct is not an aggregate to Clang's InitListChecker: no brace elision into it, the
+            # expression initializes it as a whole — audit8 R10)
+            out.append((item, target))
             return True
         if target[0] == "a":
             if item.get("type") != "StringLiteral":
@@ -2194,6 +2232,11 @@ class TypeChecks:
         if not self.check_on:
             return
         t = self.init_ft.get(id(src))
+        if t is not None and t[0] in ("b", "s", "e", "p") and "_Atomic" in t[2]:
+            # (Clang's CheckListElementTypes: an AtomicType is not a scalar, a vector, a record or an array —
+            # "illegal initializer type", at the `{`; the list's elements initialize nothing — audit8 R10)
+            self.pending_init.append(("illegal", src, t))
+            return
         if t is not None:
             for item in elements:
                 if item.get("type") != "DesignatedInitializer":
@@ -2217,9 +2260,21 @@ class TypeChecks:
                 self.about(entry[1])
                 self.check_designators(entry[1], entry[2])
                 continue
+            if entry[0] == "illegal":
+                self.about(entry[1])
+                self.type_reject(self.init_list_start(entry[1]), f"illegal initializer type {self.show(entry[2])}")
+                continue
             item, target = entry
             self.about(item)
             self.check_conversion(target, item, self.written_start(item), "init")
+
+    def init_list_start(self, src):
+        """The `{` of a brace-enclosed list (a compound literal's is after its type name)."""
+        if src.get("type") == "CompoundLiteral":
+            target = self.end_of(src.get("target"))
+            at = self.source.find("{", target) if target is not None else -1
+            return at if at >= 0 else self.start_of(src)
+        return self.start_of(src)
 
     # -- redeclarations ----------------------------------------------------------------------------------------
     def check_kind_redefinition(self, name, offset, function):
