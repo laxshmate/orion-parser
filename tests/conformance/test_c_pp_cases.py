@@ -38,7 +38,7 @@ def test_every_case_has_an_expected_entry(results):
     groups = {}
     for key in results:
         groups[key.split("/")[0]] = groups.get(key.split("/")[0], 0) + 1
-    assert groups == {"pp": 55, "hdr": 301, "hdr9": 18, "std": 6 * 14 * 2, "dirs": 4}
+    assert groups == {"pp": 55, "hdr": 301, "hdr9": 18, "std": 9 * 14 * 2, "dirs": 4}
 
 
 @pytest.mark.parametrize("group", ["pp", "hdr", "hdr9", "std", "dirs"])

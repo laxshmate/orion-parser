@@ -1831,7 +1831,7 @@ _COMPLETING = (("$end", None), (")", ")"), ("]", "]"), ("}", "}"), ("NUMBER", "0
 
 _DECLARATION_SPECIFIER_TOKENS = frozenset({"TYPE", "TYPEDEF_NAME", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC",
                                            "STRUCT", "UNION", "ENUM", "_ALIGNAS", "_ATOMIC", "GNU_TYPEOF"})
-_SPECIFIERS_ONLY = frozenset({"specifiers", "TYPEDEF_NAME", "TYPE", "TAG_NAME", "STORAGE", "QUALIFIER", "STATIC",
+_SPECIFIERS_ONLY = frozenset({"specifiers", "named_specs", "TYPEDEF_NAME", "TYPE", "TAG_NAME", "STORAGE", "QUALIFIER", "STATIC",
                               "FUNCTION_SPEC", "specifier", "modifiers", "modifier", "ENUM", "STRUCT", "UNION",
                               "aggregate_keyword", "_ATOMIC", "_ALIGNAS"})
 _PUNCTUATORS = ("...", "<<=", ">>=", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "*=", "/=",

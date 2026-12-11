@@ -624,13 +624,13 @@
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "static declaration of 'later1' follows non-static declaration",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "b12_later_sig.c": {
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "conflicting types for 'm1'",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "b13_later_ok.c": {
   "tier": "lenient",
@@ -644,7 +644,7 @@
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "conflicting types for 'm2'",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "b15_block_storage.c": {
   "tier": "lenient",
@@ -1266,19 +1266,19 @@
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "static declaration of 'slater' follows non-static declaration",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "r03c_implicit_var.c": {
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "redefinition of 'lv' as different kind of symbol",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "r03d_implicit_blockvar.c": {
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "redefinition of 'bx' as different kind of symbol",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "r04_elvis.c": {
   "tier": "strict",
@@ -1465,7 +1465,7 @@
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "conflicting types for 'blk2'",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "r23_implicit_fnptr_decl.c": {
   "tier": "lenient",
