@@ -912,7 +912,8 @@ class TypeChecks:
                 data = self.nodes[t[1]] if isinstance(t[1], int) else {}
                 name = f"{data.get('category', 'struct')} {data.get('name') or '(unnamed)'}"
             text = (quals + " " if quals else "") + name
-            return text + (" " + inner if inner else "")
+            # (Clang: 'int[4]', 'int (*)[4]', 'void (void)')
+            return text + ((inner if inner.startswith("[") else " " + inner) if inner else "")
         if kind == "p":
             star = "*" + (" " + quals if quals else "")
             if inner:
@@ -997,31 +998,28 @@ class TypeChecks:
             return self.var_ft.get(target)
         if kind == "NumericLiteral":
             raw = e["raw"].lower()
-            if any(c in raw for c in "ij") and not raw.startswith("0x") or raw.endswith(("f16", "q", "bf16")) \
+            if any(c in raw for c in "ij") and not raw.startswith("0x") or raw.endswith(("f16", "bf16")) \
                     or "wb" in raw:
                 return None
-            value = self.evaluator.number(e["raw"])
-            if value is None:
+            found = self.evaluator.integer_literal(e["raw"])
+            if found is not None:
+                return B(found[1]) if found[1] in _INT_RANK else None
+            if self.evaluator.number(e["raw"]) is None:
                 return None
-            if isinstance(value, float):
-                if raw.startswith("0x"):
-                    return B("float" if raw.endswith("f") else "long double" if raw.endswith("l") else "double")
-                return B("float" if raw.endswith("f") else "long double" if raw.endswith("l") else "double")
-            from .c_constant import _int_name
-            name = _int_name(value)
-            return B(name) if name in _INT_RANK else None
+            return B("float" if raw.endswith("f") else "long double" if raw.endswith("l") else
+                     "__float128" if raw.endswith("q") else "double")
         if kind == "CharacterLiteral":
             raw = e["raw"]
             prefix = raw[:raw.index("'")] if "'" in raw else ""
-            return B({"": "int", "L": "int", "u": "unsigned short", "U": "unsigned int", "u8": "unsigned char"}
-                     .get(prefix, "int"))
+            return B({"": "int", "L": self.evaluator.wchar_type(), "u": "unsigned short", "U": "unsigned int",
+                      "u8": "unsigned char"}.get(prefix, "int"))
         if kind == "StringLiteral":
+            from .c_constant import _string_length, string_prefix
             parts = e.get("parts") or [""]
-            prefixes = [part[:part.index('"')] for part in parts if '"' in part]
             # (C17 6.4.5p5: concatenated with one wide / Unicode literal, the whole literal has its prefix)
-            prefix = next((x for x in prefixes if x not in ("", "u8")), prefixes[0] if prefixes else "")
-            element = {"": "char", "u8": "char", "u": "unsigned short", "U": "unsigned int", "L": "int"}.get(prefix)
-            return None if element is None else ("a", B(element), "?")
+            element = {"": "char", "u8": "char", "u": "unsigned short", "U": "unsigned int",
+                       "L": self.evaluator.wchar_type()}.get(string_prefix(parts))
+            return None if element is None else ("a", B(element), _string_length(parts))
         if kind == "BinaryExpression":
             op = e["operator"]
             left, right = self.arith_ft(e["left"]), self.arith_ft(e["right"])
@@ -1035,7 +1033,7 @@ class TypeChecks:
                 if op == "+" and self.is_integer(left) and self.is_pointer(right):
                     return right
                 if op == "-" and self.is_pointer(left) and self.is_pointer(right):
-                    return B("long") if (self.int_bits("long") or 64) == 64 else B("int")
+                    return B(self.evaluator.ptrdiff_type())
             return self.arithmetic_result(left, right)
         if kind == "AssignmentExpression":
             return unqual(self.expr_ft(e["left"]))
@@ -1047,7 +1045,7 @@ class TypeChecks:
             op = e["operator"]
             operand = e["operand"]
             if op in ("sizeof", "_Alignof", "__alignof__"):
-                return B("unsigned long")
+                return B(self.evaluator.size_type())
             if op == "__extension__":
                 return self.expr_ft(operand)
             if op == "&":
@@ -1104,7 +1102,7 @@ class TypeChecks:
             if name == "__builtin_types_compatible_p":
                 return B("int")
             if name in ("__builtin_offsetof", "offsetof"):
-                return B("unsigned long")
+                return B(self.evaluator.size_type())
             return None
         if kind == "GNULabelAddress":
             return ("p", B("void"), _NO_QUALS)
@@ -1477,7 +1475,10 @@ class TypeChecks:
                 or self.void_t(dst):
             return False
         plain, incompatible = self._ACTIONS[action]
-        names = dict(d=f"'{self.spell(dst)}'", s=f"'{self.spell(src)}'")
+        written = self.expr_ft(value)
+        # (Clang names an array or function operand by its own type, before the decay: 'unsigned int[4]')
+        shown = written if written is not None and written[0] in ("a", "f") else src
+        names = dict(d=f"'{self.spell(dst)}'", s=f"'{self.spell(shown)}'")
         if self.is_arithmetic(dst):
             if self.is_arithmetic(src):
                 return False
@@ -2168,10 +2169,9 @@ class TypeChecks:
         return True
 
     def wide_types(self):
-        """wchar_t, char16_t, char32_t of the target (Linux: wchar_t is int on x86-64, unsigned int on ARM)."""
-        from .c_decls import DeclChecks
-        wchar = "unsigned int" if DeclChecks.builtin_target() in ("arm", "aarch64") else "int"
-        return {"L": B(wchar), "u": B("unsigned short"), "U": B("unsigned int")}
+        """wchar_t, char16_t, char32_t of the target (profile "types": wchar_signed — Linux: wchar_t is int on
+        x86-64, unsigned int on ARM and AArch64)."""
+        return {"L": B(self.evaluator.wchar_type()), "u": B("unsigned short"), "U": B("unsigned int")}
 
     def string_init_kind(self, element, string):
         """Clang's IsStringInit for an array of ``element`` initialized by the string literal ``string``: "none"

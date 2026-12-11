@@ -42,7 +42,17 @@ def _target_types():
     return {name: ("TYPE", name) for name in AARCH64_TYPES}
 
 
+def _without_int128():
+    """A 32-bit ARM target (``ORION_CLANG_TARGET``) has no 128-bit integer: Clang does not predeclare
+    __int128_t / __uint128_t there (an unknown type name), and `__int128` is an error at its use."""
+    import os
+    target = (os.environ.get("ORION_CLANG_TARGET") or "").lower()
+    return target.startswith(("arm", "thumb")) and not target.startswith("arm64")
+
+
 _ALIASES.update(_target_types())
+if _without_int128():
+    del _ALIASES["__int128_t"], _ALIASES["__uint128_t"]
 # The reserved spellings that are keywords in every mode (Clang -std=c17, with or without -pedantic-errors), in
 # user code too: the strict parse (gnu_extensions=False) stands for Clang -std=c17 -pedantic-errors (spec §12.1).
 # `_Float128` is a type only where GCC's headers use it (Clang has no such keyword on x86_64).

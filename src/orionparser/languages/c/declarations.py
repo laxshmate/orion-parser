@@ -84,6 +84,11 @@ def _spec_state(previous=None):
     return {**previous, "mods": list(previous["mods"])}
 
 
+# Type specifiers of types a target may not have (Clang's err_type_unsupported: `__int128` on 32-bit ARM, `__float128`
+# on ARM and AArch64): the parser records where they are written (positions[("type_keyword", id(specifiers))]).
+TARGET_TYPE_KEYWORDS = frozenset({"__int128", "__float128"})
+
+
 def _type_spec_name(spec):
     if isinstance(spec, str):
         return spec
@@ -280,6 +285,11 @@ class DeclarationRules:
             self.alive.append(value)
         p[0] = [] if len(p) == 2 else p[1]
         p[0].append(value)
+        if last.type == "type_specifier" and isinstance(value, str) and value in TARGET_TYPE_KEYWORDS:
+            # (where `__int128` / `__float128` is written: a target without the type rejects it there, in Sema —
+            # the builder's check_target_type)
+            self.positions.setdefault(("type_keyword", id(p[0])), (value, p.lexpos(len(p) - 1)))
+            self.alive.append(p[0])
 
     def add_type_specifier(self, state, spec, offset):
         """One type specifier, as Clang's DeclSpec::SetTypeSpec* takes it: a second width / sign / complex / type

@@ -727,7 +727,8 @@ def _designated_type(ev, pointer):
 
 def _lock_free(ev, name, args, depth):
     """__atomic_always_lock_free / __atomic_is_lock_free / __c11_atomic_is_lock_free: a power-of-two size not
-    above the target's widest inline atomic (x86-64: 8 bytes) is lock free for c11, a size of 1, a null object
+    above the target's widest inline atomic (MaxAtomicInlineWidth, from the profile's macros: x86-64 8 bytes,
+    AArch64 16, arm-linux-musleabi 0 — target.max_atomic_inline) is lock free for c11, a size of 1, a null object
     pointer, or an object aligned to the size; else __atomic_always_lock_free is 0 and the others not a constant."""
     size = _arg(ev, name, args, 0, depth)
     if not isinstance(size, Int):

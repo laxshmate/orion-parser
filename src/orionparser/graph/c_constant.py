@@ -171,9 +171,10 @@ def _zero_length_bitfield_alignment():
 class Evaluator:
     """Constant expressions of a CGraphBuilder's AST (its scopes, typedefs, struct fields and ctypes)."""
 
-    def __init__(self, builder, layout=None, char_signed=True):
+    def __init__(self, builder, layout=None, char_signed=True, wchar_signed=True):
         self.b = builder
         self.char_signed = char_signed       # plain char of the target (profile "types": char_signed)
+        self.wchar_signed = wchar_signed     # wchar_t is int (else unsigned int: profile "types": wchar_signed)
         self.layout = {k: tuple(v) for k, v in (layout or DEFAULT_LAYOUT).items()}
         self._structs = {}
         self.folding = False                 # Clang's folding evaluator (fold()), not the ICE rules
@@ -489,19 +490,20 @@ class Evaluator:
                 return None
             return ct, list(b.var_dims.get(target, [])) + list(getattr(b, "extra_dims", {}).get(target, ()))
         if kind == "StringLiteral":
-            text = "".join(e["parts"])
             length = _string_length(e["parts"])
-            prefix = e["parts"][0][:e["parts"][0].index('"')]
-            base = {"": "char", "u8": "char", "u": "unsigned short", "U": "unsigned int", "L": "int"}.get(prefix, "char")
-            return (base, (ARR,)), [None if length is None else length]
+            base = {"u": "unsigned short", "U": "unsigned int", "L": self.wchar_type()}.get(string_prefix(e["parts"]),
+                                                                                         "char")
+            return (base, (ARR,)), [length]
         if kind == "NumericLiteral":
-            value = self.number(e["raw"])
-            if isinstance(value, Int):
-                return (_int_name(value), ()), []
+            found = self.integer_literal(e["raw"])
+            if found is not None:
+                return (found[1], ()), []
             raw = e["raw"].lower()
-            return ("float" if raw.endswith("f") else "long double" if raw.endswith("l") else "double", ()), []
+            return ("float" if raw.endswith("f") else "long double" if raw.endswith("l") else
+                    "__float128" if raw.endswith("q") else "double", ()), []
         if kind == "CharacterLiteral":
-            return ("int", ()), []
+            prefix = e["raw"][:e["raw"].index("'")] if "'" in e["raw"] else ""
+            return ({"L": self.wchar_type(), "u": "unsigned short", "U": "unsigned int"}.get(prefix, "int"), ()), []
         if kind == "BuiltinExpression" and e.get("name") == "__builtin_convertvector":
             return self.type_name_typed(e["arguments"][1])          # (its vector type: audit8 R11)
         if kind == "MemberExpression":
@@ -532,7 +534,7 @@ class Evaluator:
         if kind == "UnaryExpression":
             op = e["operator"]
             if op in ("sizeof", "_Alignof", "__alignof__"):
-                return ("unsigned long", ()), []
+                return (self.size_type(), ()), []
             inner = self.type_of(e["operand"], depth + 1)
             if inner is None:
                 return None
@@ -576,13 +578,13 @@ class Evaluator:
                 if r is not None and r[0][1][:1] in ((PTR,), (ARR,)):
                     if kind == "BinaryExpression" and e["operator"] == "-" and all(
                             x is not None and x[0][1][:1] in ((PTR,), (ARR,)) for x in resolved):
-                        return ("long", ()), []
+                        return (self.ptrdiff_type(), ()), []
                     return (r[0][0], (PTR,) + r[0][1][1:]), []
             ints = [self.int_type(r[0][0]) if r is not None and not r[0][1] and isinstance(r[0][0], str) else None
                     for r in resolved]
             if all(i is not None for i in ints):
                 bits, signed = _common(Int(0, *ints[0]), Int(0, *ints[1]))
-                return (_int_name(Int(0, bits, signed)), ()), []
+                return (self.int_name(bits, signed), ()), []
             floats = [r[0][0] for r in resolved if r is not None and isinstance(r[0][0], str)]
             for name in ("long double", "double", "float"):
                 if any(name == f or (name == "double" and f.endswith("double") and "long" not in f) for f in floats):
@@ -632,42 +634,75 @@ class Evaluator:
         if not ct[1] and isinstance(ct[0], str):
             found = self.int_type(ct[0])
             if found is not None:
-                return (_int_name(_promote(Int(0, *found))), ()), []
+                promoted = _promote(Int(0, *found))
+                return (self.int_name(promoted.bits, promoted.signed), ()), []
         if not ct[1] and isinstance(ct[0], int) and self.b.nodes[ct[0]].get("category") == "enum":
             fixed = getattr(self.b, "enum_fixed", {}).get(ct[0])
             found = self.int_type(fixed) if fixed else None
             if found is not None:           # (a fixed enumeration promotes as its underlying type)
-                return (_int_name(_promote(Int(0, *found))), ()), []
+                promoted = _promote(Int(0, *found))
+                return (self.int_name(promoted.bits, promoted.signed), ()), []
             return ("int", ()), []
         return ct, []
 
     # -- values ---------------------------------------------------------------------------------------------------------
     def number(self, raw):
         """An integer literal with its C type (C17 6.4.4.1), or a float, or None."""
+        found = self.integer_literal(raw)
+        return self.floating_literal(raw) if found is None else found[0]
+
+    def integer_literal(self, raw):
+        """(Int, the name of its type) of an integer literal (C17 6.4.4.1, the target's widths: `1LL` is long
+        long, `2147483648` long on LP64 and long long on ILP32), or None for a floating literal.  A decimal
+        literal no signed type holds is unsigned long long (Clang: "interpreting as unsigned")."""
         text = raw.lower()
         m = re.fullmatch(r"(0x[0-9a-f]+|0b[01]+|0[0-7]*|[1-9][0-9]*)(u?)(l{0,2})(u?)", text)
         if m is None:
-            return self.floating_literal(raw)
+            return None
         digits = m.group(1)
         value = int(digits, 16 if digits.startswith("0x") else 2 if digits.startswith("0b") else
                     8 if digits.startswith("0") and len(digits) > 1 else 10)
         unsigned = bool(m.group(2) or m.group(4))
         longs = len(m.group(3))
         decimal = not digits.startswith("0") or digits == "0"
-        int_bits, long_bits = self.layout["int"][0] * 8, self.layout["long"][0] * 8
-        ll_bits = self.layout["long long"][0] * 8
         candidates = []
-        for bits, rank in ((int_bits, 0), (long_bits, 1), (ll_bits, 2)):
+        for name, rank in (("int", 0), ("long", 1), ("long long", 2)):
             if rank < longs:
                 continue
+            bits = self.layout[name][0] * 8
             if not unsigned:
-                candidates.append((bits, True))
+                candidates.append((bits, True, name))
             if unsigned or not decimal:
-                candidates.append((bits, False))
-        for bits, signed in candidates:
+                candidates.append((bits, False, "unsigned " + name))
+        for bits, signed, name in candidates:
             if value < (1 << (bits - 1 if signed else bits)):
-                return Int(value, bits, signed)
-        return Int(value, 128 if not unsigned else 128, False)      # GCC: __int128 extension; wrapped
+                return Int(value, bits, signed), name
+        ll_bits = self.layout["long long"][0] * 8
+        if value < (1 << ll_bits):
+            return Int(value, ll_bits, False), "unsigned long long"
+        return Int(value, 128, False), "unsigned __int128"      # (too large: an error of the lexer, wrapped)
+
+    def int_name(self, bits, signed):
+        """The name of the integer type of ``bits`` / ``signed`` on the target (the lowest rank of that width:
+        64 bits is long on LP64, long long on ILP32)."""
+        for name in ("int", "long", "long long"):
+            if self.layout[name][0] * 8 == bits:
+                return name if signed else "unsigned " + name
+        name = {8: "char", 16: "short", 128: "__int128"}.get(bits, "int")
+        return name if signed else "unsigned " + name
+
+    def size_type(self):
+        """size_t of the target (Clang's SizeType on Linux): unsigned int where int is as wide as a pointer (ILP32:
+        32-bit ARM), else unsigned long (LP64)."""
+        return "unsigned int" if self.layout["int"][0] == self.layout["pointer"][0] else "unsigned long"
+
+    def ptrdiff_type(self):
+        """ptrdiff_t of the target: int on ILP32, else long."""
+        return "int" if self.layout["int"][0] == self.layout["pointer"][0] else "long"
+
+    def wchar_type(self):
+        """wchar_t of the target (profile "types": wchar_signed): int, or unsigned int (ARM, AArch64)."""
+        return "int" if self.wchar_signed else "unsigned int"
 
     def float_format(self, words):
         """The format (c_float) of a floating type named by its words on the target, or None."""
@@ -676,11 +711,12 @@ class Evaluator:
 
     def floating_literal(self, raw):
         """A floating constant (C17 6.4.4.2) rounded to its type, correctly (APFloat::convertFromString): no
-        suffix double, f float, l long double (the target's format); a GNU imaginary constant (`i` / `j`
+        suffix double, f float, l long double (the target's format), q (GNU) __float128 (binary128 on every target:
+        Clang types `1.0q` __float128 even where the type name is not supported); a GNU imaginary constant (`i` / `j`
         suffix) is a complex value with a zero real part.  None if it does not read."""
         text, suffix, imaginary = raw, "", False
         hexadecimal = raw[:2].lower() == "0x"
-        while text and (text[-1] in "iIjJ" or (text[-1] in "fFlL" and (not hexadecimal or "p" in text.lower()))):
+        while text and (text[-1] in "iIjJ" or (text[-1] in "fFlLqQ" and (not hexadecimal or "p" in text.lower()))):
             if text[-1] in "iIjJ":
                 imaginary = True
             else:
@@ -689,7 +725,7 @@ class Evaluator:
         if imaginary and re.fullmatch(r"(0x[0-9a-fA-F]+|0b[01]+|0[0-7]*|[1-9][0-9]*)", text) and not suffix:
             found = self.number(text)
             return Cx(Int(0, found.bits, found.signed), found) if isinstance(found, Int) else None
-        fmt = "single" if "f" in suffix else self.float_format("long double") if "l" in suffix else "double"
+        fmt = "single" if "f" in suffix else self.float_format("long double") if "l" in suffix else             "quad" if "q" in suffix else "double"
         found = F.literal(text, fmt)
         if found is None:
             return None
@@ -1517,50 +1553,9 @@ class Evaluator:
     def string_units(self, parts):
         """The elements of the array a (concatenated) string literal makes, its terminating 0 included, as Ints of
         its element type."""
-        prefix = next((p[:p.index('"')] for p in parts if p[:p.index('"')]), "")
-        bits, signed = {"u": (16, False), "U": (32, False), "L": (32, True)}.get(prefix, (8, self.char_signed))
-        units = []
-        for part in parts:
-            body = part[part.index('"') + 1:-1]
-            i = 0
-            while i < len(body):
-                ch = body[i]
-                if ch == "\\" and i + 1 < len(body):
-                    c = body[i + 1]
-                    if c in "01234567":
-                        j = i + 1
-                        while j < len(body) and j < i + 4 and body[j] in "01234567":
-                            j += 1
-                        units.append(int(body[i + 1:j], 8))
-                        i = j
-                        continue
-                    if c == "x":
-                        j = i + 2
-                        while j < len(body) and body[j] in "0123456789abcdefABCDEF":
-                            j += 1
-                        units.append(int(body[i + 2:j] or "0", 16))
-                        i = j
-                        continue
-                    if c in "uU":
-                        width = 4 if c == "u" else 8
-                        code = int(body[i + 2:i + 2 + width] or "0", 16)
-                        i += 2 + width
-                    else:
-                        code = {"n": 10, "t": 9, "r": 13, "a": 7, "b": 8, "f": 12, "v": 11, "e": 27}.get(c, ord(c))
-                        units.append(code)
-                        i += 2
-                        continue
-                else:
-                    code = ord(ch)
-                    i += 1
-                if bits == 8:
-                    units.extend(_narrow_bytes(chr(code)))
-                elif bits == 16:
-                    units.extend(int.from_bytes(chr(code).encode("utf-16-le", "surrogatepass")[k:k + 2], "little")
-                                 for k in range(0, len(chr(code).encode("utf-16-le", "surrogatepass")), 2))
-                else:
-                    units.append(code)
-        units.append(0)
+        prefix, units = _string_code_units(parts)
+        bits, signed = {"u": (16, False), "U": (32, False), "L": (32, self.wchar_signed)}.get(
+            prefix, (8, self.char_signed))
         return tuple(Int(unit, bits, signed) for unit in units)
 
     # -- CFGBuilder::tryEvaluateBool ---------------------------------------------------------------------------
@@ -2128,7 +2123,8 @@ class Evaluator:
                 return Int(_wrap(value, bits, signed), 32, True)
             if raw[0] == "u":                       # char16_t: unsigned short, promoted
                 return Int(_wrap(value, 16, False), 32, True)
-            return Int(_wrap(value, 32, raw[0] == "L"), 32, raw[0] == "L")
+            signed = raw[0] == "L" and self.wchar_signed      # (wchar_t: int, or unsigned int on ARM / AArch64)
+            return Int(_wrap(value, 32, signed), 32, signed)
         if kind == "Identifier":
             found = b.lookup(e["name"])
             if found is not None and b.nodes[found].get("role") == "enumerator":
@@ -2494,38 +2490,69 @@ def _narrow_bytes(ch):
     return ch.encode("utf-8", "surrogatepass")
 
 
-def _string_length(parts):
-    """Number of elements of the array a (concatenated) string literal makes, the terminating 0 included."""
-    total = 0
+def string_prefix(parts):
+    """The encoding prefix of a (concatenated) string literal: the one wide / Unicode prefix among its pieces (C17
+    6.4.5p5: `"a" U"bc"` is a U literal), else u8 or none."""
+    prefixes = [part[:part.index('"')] for part in parts if '"' in part]
+    return next((x for x in prefixes if x not in ("", "u8")), next((x for x in prefixes if x), ""))
+
+
+def _string_code_units(parts):
+    """(prefix, code units) of a (concatenated) string literal, the terminating 0 included: the characters and
+    UCNs of every piece encoded in the literal's encoding (none / u8: UTF-8, u: UTF-16 with surrogate pairs,
+    U / L: UTF-32), an octal or hexadecimal escape one unit of its value (Clang's StringLiteralParser)."""
+    prefix = string_prefix(parts)
+    width = {"u": 16, "U": 32, "L": 32}.get(prefix, 8)
+    units = []
+
+    def encode(code):
+        if width == 8:
+            units.extend(_narrow_bytes(chr(code)))
+        elif width == 16 and code > 0xFFFF:
+            code -= 0x10000
+            units.extend((0xD800 + (code >> 10), 0xDC00 + (code & 0x3FF)))
+        else:
+            units.append(code)
+
     for part in parts:
         body = part[part.index('"') + 1:-1]
         i = 0
         while i < len(body):
-            if body[i] == "\\" and i + 1 < len(body):
+            ch = body[i]
+            if ch == "\\" and i + 1 < len(body):
                 c = body[i + 1]
                 if c in "01234567":
                     j = i + 1
                     while j < len(body) and j < i + 4 and body[j] in "01234567":
                         j += 1
+                    units.append(int(body[i + 1:j], 8) & ((1 << width) - 1))
                     i = j
-                elif c == "x":
+                    continue
+                if c == "x":
                     j = i + 2
                     while j < len(body) and body[j] in "0123456789abcdefABCDEF":
                         j += 1
+                    units.append(int(body[i + 2:j] or "0", 16) & ((1 << width) - 1))
                     i = j
-                elif c in "uU":
-                    i += 6 if c == "u" else 10
-                else:
-                    i += 2
-            else:
-                ch = body[i]
-                code = ord(ch)
-                prefix = part[:part.index('"')]
-                # UTF-8 in a plain / u8 literal takes one element per byte
-                total += len(_narrow_bytes(ch)) - 1 if prefix in ("", "u8") and code > 127 else 0
-                i += 1
-            total += 1
-    return total + 1
+                    continue
+                if c in "uU":
+                    digits = 4 if c == "u" else 8
+                    encode(int(body[i + 2:i + 2 + digits] or "0", 16))
+                    i += 2 + digits
+                    continue
+                units.append({"n": 10, "t": 9, "r": 13, "a": 7, "b": 8, "f": 12, "v": 11, "e": 27, "E": 27}.get(
+                    c, ord(c)))
+                i += 2
+                continue
+            encode(ord(ch))
+            i += 1
+    units.append(0)
+    return prefix, units
+
+
+def _string_length(parts):
+    """Number of elements of the array a (concatenated) string literal makes, the terminating 0 included."""
+    return len(_string_code_units(parts)[1])
 
 
 def _char_units(raw):

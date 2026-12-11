@@ -41,6 +41,28 @@ def type_layout_from_macros(predefined):
     return out
 
 
+def max_atomic_inline(predefined):
+    """The widest atomic operation the target does inline, in bytes (Clang's MaxAtomicInlineWidth, which
+    __atomic_always_lock_free / __atomic_is_lock_free fold against), from the predefined macros the compiler derives
+    from it: the largest type whose ``__GCC_ATOMIC_<T>_LOCK_FREE`` is 2, 16 with
+    ``__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`` (AArch64; x86-64 with -mcx16).  x86-64: 8; 32-bit ARM before v6: 0.
+    None when the profile has none of these macros (the minimal profile)."""
+    macros = {head: str(body).strip() for head, body in predefined if "(" not in head}
+    sizes = {"CHAR": 1, "SHORT": "SHORT", "INT": "INT", "LONG": "LONG", "LLONG": "LONG_LONG", "POINTER": "POINTER"}
+    seen, width = False, 0
+    for name, size in sizes.items():
+        value = macros.get(f"__GCC_ATOMIC_{name}_LOCK_FREE")
+        if value is None:
+            continue
+        seen = True
+        if value == "2":
+            nbytes = size if isinstance(size, int) else int(macros.get(f"__SIZEOF_{size}__", "0") or 0)
+            width = max(width, nbytes)
+    if macros.get("__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16") is not None:
+        seen, width = True, max(width, 16)
+    return width if seen else None
+
+
 class TargetFormatError(ValueError):
     """profile.json was written by an older (or newer) orion-parser: the target must be made again."""
 

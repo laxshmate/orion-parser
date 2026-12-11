@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+import math
 import re
 
 import networkx as nx
@@ -195,8 +196,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         # integer constant expressions with the target's type layout (sizeof, _Alignof, offsetof)
         tool = getattr(self.recorded, "tool", None) if self.recorded is not None else None
         profile = getattr(tool, "profile", None)
-        self.evaluator = Evaluator(self, getattr(profile, "type_layout", None),
-                                   (getattr(profile, "types", None) or {}).get("char_signed", True))
+        types = getattr(profile, "types", None) or {}
+        self.evaluator = Evaluator(self, getattr(profile, "type_layout", None), types.get("char_signed", True),
+                                   types.get("wchar_signed", True))
+        if profile is not None:
+            from orionparser.languages.c.cpp.target import max_atomic_inline
+            inline = max_atomic_inline(getattr(profile, "predefined", ()))
+            if inline is not None:
+                self.evaluator.layout["max_atomic_inline"] = (inline, inline)
 
     # -- locations ------------------------------------------------------------
     @staticmethod
@@ -714,6 +721,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             elif kind == "AlignmentSpecifier":
                 aligns.append(spec["operand"])
         words = self.spec_words(specs)
+        self.check_target_type(specs)
         if base is None:
             plain = " ".join(w for w in words.split() if w not in _QUALS)
             if not plain:
@@ -723,6 +731,18 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             base = (plain, ())
         return {"storage": storage, "quals": quals, "funcspecs": funcspecs, "base": base, "words": words,
                 "created": created, "align": aligns, "typeof_dims": typeof_dims, "specifiers": specs}
+
+    def check_target_type(self, specs):
+        """Clang's err_type_unsupported at the type specifier (ConvertDeclSpecToType): `__int128` where the target
+        has no 128-bit integer (32-bit ARM), `__float128` where it has no __float128 (ARM, AArch64: only x86-64
+        here has it).  The parser recorded where the keyword is (TARGET_TYPE_KEYWORDS)."""
+        found = self.positions.get(("type_keyword", id(specs)))
+        if found is None:
+            return
+        name, offset = found
+        target = self.builtin_target()
+        if (name == "__float128" and target != "x86") or (name == "__int128" and target == "arm"):
+            self.type_reject(offset, f"{name} is not supported on this target")
 
     def typeof_type(self, spec):
         """The ctype ``__typeof__(…)`` names: of a type name, or of an expression whose type the constant
@@ -2299,7 +2319,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.unevaluated -= 1
                 self.check_sizeof(e, op, self.ctype.get(child), False)
                 self.check_sizeof_complete(e, op, operand)
-            self.ctype[node] = ("unsigned long", ())
+            self.ctype[node] = (self.evaluator.size_type(), ())
             return node
         node = self.ope(e, "Unary", op, e.get("prefix", True))
         if op in ("++", "--"):
@@ -2567,7 +2587,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.type_name_of(node, e["arguments"][0])
             for index, part in enumerate(self.designation(e["arguments"][1])):
                 self.ast(node, part, "item", index)
-            self.ctype[node] = ("unsigned long", ())
+            self.ctype[node] = (self.evaluator.size_type(), ())
         return node
 
     def check_shufflevector(self, e):
@@ -4602,11 +4622,16 @@ def sum_masks(masks, variables):
 
 
 def _number(raw):
+    """The ``value`` of a Num node: an integer literal's value, a floating literal's nearest double (infinity
+    when it is beyond double's range, as a decimal one: `0x1p1024`, `0x1p16000Q`), or None."""
     text = raw.rstrip("uUlL")
     try:
         if text[:2] in ("0x", "0X"):
             if "." in text or "p" in text.lower():
-                return float.fromhex(raw.rstrip("fFlL"))
+                try:
+                    return float.fromhex(raw.rstrip("fFlLqQ"))
+                except OverflowError:
+                    return math.inf
             return int(text, 16)
         if text[:2] in ("0b", "0B"):
             return int(text, 2)
@@ -4614,7 +4639,7 @@ def _number(raw):
             return int(text, 8)
         if re.fullmatch(r"\d+", text):
             return int(text)
-        return float(raw.rstrip("fFlL"))
+        return float(raw.rstrip("fFlLqQ"))
     except ValueError:
         return None
 
