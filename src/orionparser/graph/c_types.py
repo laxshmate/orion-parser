@@ -523,7 +523,7 @@ class TypeChecks:
             if any(a <= offset < b for a, b in skip):
                 continue
             if kind == "std":
-                declared = self.attribute_name_at(offset) if declared is None else declared
+                declared = self.noreturn_name_at(offset) if declared is None else declared
             else:
                 marks.append("decl")
         if declarator is None or d_start is None or end is None:
@@ -557,7 +557,7 @@ class TypeChecks:
             if kind in ("std", "cgnu"):
                 if right_after_name:
                     if kind == "std":
-                        declared = self.attribute_name_at(offset) if declared is None else declared
+                        declared = self.noreturn_name_at(offset) if declared is None else declared
                     else:
                         marks.append("decl")
                 continue                    # ([[gnu::noreturn]] on a declarator chunk: Clang ignores it)
@@ -578,7 +578,7 @@ class TypeChecks:
             marks.append(mark)
         return marks, declared
 
-    def attribute_name_at(self, offset):
+    def noreturn_name_at(self, offset):
         """Where the name of the C23 noreturn attribute written at ``offset`` stands (Clang's place for it)."""
         import re
         found = re.compile(r"\b(?:__noreturn__|_Noreturn|noreturn)\b").search(self.source, offset)
