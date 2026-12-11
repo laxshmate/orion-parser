@@ -1,6 +1,7 @@
 """The built-in C preprocessor on the fixed regression cases of tests/conformance/c_pp_cases/.
 
-pp/ (55 files of the third audit: macros, #if, #include search, #line, pragmas, -iquote/-imacros, ...),
+pp/ (55 files of the third audit: macros, #if, #include search, #line, pragmas, -iquote/-imacros, ...; 118 a8i_*
+of audit8: line markers, splices and trigraphs, Latin-1 bytes, unterminated macro calls),
 hdr/ (43 standard headers x 7 configurations), hdr9/ (headers whose names differ only in case) and std/
 (6 files x 14 -std= values x with/without -pedantic: trigraphs, // in C90, digraphs, UCNs, variadic
 macros, GNU's ", ## __VA_ARGS__", predefined macros) and dirs/ (-iquote / -I / -isystem / -idirafter search
@@ -38,7 +39,7 @@ def test_every_case_has_an_expected_entry(results):
     groups = {}
     for key in results:
         groups[key.split("/")[0]] = groups.get(key.split("/")[0], 0) + 1
-    assert groups == {"pp": 55, "hdr": 301, "hdr9": 18, "std": 9 * 14 * 2, "dirs": 4}
+    assert groups == {"pp": 55 + 118, "hdr": 301, "hdr9": 18, "std": 9 * 14 * 2, "dirs": 4}
 
 
 @pytest.mark.parametrize("group", ["pp", "hdr", "hdr9", "std", "dirs"])
