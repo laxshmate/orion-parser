@@ -148,12 +148,14 @@ src/orionparser/engine/
 ### 3.1 組込みターゲット(パッケージに同梱)
 
 pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含む `.c` を解析できるように、
-`src/orionparser/languages/c/builtin_targets/` に 2 つのターゲット設定(形式 2。`profile.json` + `sysroot/usr/include/`)を同梱する。
+`src/orionparser/languages/c/builtin_targets/` に 3 つのターゲット設定(形式 2。`profile.json` + `sysroot/usr/include/`)を同梱する
+(`builtin:aarch64` は 2026-12-11、監査 audit8 で追加: §12.21.1)。
 
 | 名前 | 型の大きさ | 素の `char` / `wchar_t` | 備考 |
 |---|---|---|---|
 | `builtin:x86_64`(既定) | LP64: `long` `void *` 8、`long double` 16 | 符号あり / int | `clang --target=x86_64-linux-musl` |
-| `builtin:arm` | ILP32: `long` `void *` 4、`long long` `double` は 8 整列、`long double` 8 | **符号なし** / unsigned int | `clang --target=arm-linux-musleabi`(32 ビット ARM EABI) |
+| `builtin:arm` | ILP32: `long` `void *` 4、`long long` `double` は 8 整列、`long double` 8 | **符号なし** / unsigned int | `clang --target=arm-linux-musleabi`(32 ビット ARM EABI、ARMv4T: インラインの不可分操作は無し) |
+| `builtin:aarch64` | LP64: `long` `void *` 8、`long double` 16(IEEE binary128)、`__builtin_va_list` 32 / 8 | **符号なし** / unsigned int | `clang --target=aarch64-linux-musl`(AArch64 Linux。`aarch64-linux-gnu` とのマクロの差は `__NO_MATH_ERRNO__` だけ) |
 
 - **ヘッダ**: musl libc 1.2.5(MIT)。公式の配布物 `https://musl.libc.org/releases/musl-1.2.5.tar.gz`(SHA-256
   `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`)から `make ARCH=<arch> install-headers` で生成した
@@ -178,7 +180,10 @@ pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含�
   空白も残る)。`stdc-predef.h` は musl のもの
   (`pre_include`)。アサーションは `system=linux` `system=unix` `system=posix` と `cpu` / `machine`(`x86_64` / `arm`)。
 - **型の配置**(`type_layout`)と文字の型(`types`)はターゲットに合わせてある。グラフの整数定数式の素の `char` はターゲットの
-  `types.char_signed` に従う(`c_constant.Evaluator(char_signed=…)`)。
+  `types.char_signed`、`wchar_t`(`L'a'` の型と値、`L"…"` の要素)は `types.wchar_signed` に従う(`c_constant.Evaluator(
+  char_signed=…, wchar_signed=…)`)。`size_t` / `ptrdiff_t` は int がポインタと同じ幅なら unsigned int / int、そうでなければ
+  unsigned long / long。`__atomic_always_lock_free` のインラインの最大幅は定義済みマクロから(`target.max_atomic_inline`)。
+  `__float128` は x86-64 だけ、`__int128`(と `__int128_t` / `__uint128_t`)は 64 ビットのターゲットだけ(§12.21.1)。
 - **選ばれ方**は §3 のとおり: 明示指定と置き場所のターゲットが先で、何も無いときだけ `builtin:x86_64`。使ったことは
   `preprocessor`(`target` `builtin_target` `note`)とエンジンの `warnings` に出る。`orion-parser target list` は組込みも並べる。
 - **検証**(2026-12-08、`tools/conformance/fetch_c_corpus.py derive --target builtin:<名前>` で同じソースの別の根を作り、
@@ -1544,7 +1549,8 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
 
 - **整数定数式**(`graph/c_constant.py`、`CGraphBuilder.constant` が使う): C17 6.6 の整数定数式を、値の型(幅・符号)を
   持って通常の算術変換で評価する(`-1U`、`1 << 31`、`(unsigned char)300`、`'a'` は対象の char の符号で int に、
-  整数リテラルの型は C17 6.4.4.1 の候補の列)。シフトと桁あふれは clang の評価器(ExprConstant の handleIntIntBinOp)と
+  整数リテラルの型は C17 6.4.4.1 の候補の列を型の名前で持つ: `1LL` は long long、`2147483648` は LP64 で long・ILP32 で
+  long long。浮動小数点定数の `q` / `Q` は __float128。文字列リテラルの長さは連結全体の接頭辞の符号化で数える。§12.21.1)。シフトと桁あふれは clang の評価器(ExprConstant の handleIntIntBinOp)と
   同じ: 負の数のシフトは逆向き(`1 << -1` は `1 >> 1`)、幅以上のシフトは幅 - 1(`1 << 32` は `1 << 31` = -2147483648)、
   符号つきの桁あふれは折り返す(`0x7fffffff + 1`、`INT_MIN / -1`。2026-12-11、監査 audit5。以前は定数でないとしていた)。`sizeof` / `_Alignof` / `__alignof__` / `__builtin_offsetof` はターゲットの
   型の配置で求める: スカラーの大きさと整列は `profile.json` の `type_layout`、構造体・共用体は System V の規則(メンバは
@@ -1617,7 +1623,7 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
   浮動小数点 8、複素数 9、構造体 12、共用体 13)、`__builtin_constant_p`(定数の文脈で定数でなければ 0、そうでなければ
   副作用のあるときだけ 0)、strlen / strcmp / strncmp / memcmp / wcslen / wcscmp / strchr / memchr(文字列リテラルと const の
   配列を読む。memcmp・memchr は 1 バイトの文字だけ)、`__builtin_object_size`(型 0〜3)、`__atomic_always_lock_free` 等(
-  インラインの最大幅は 8 バイト)、`__builtin_is_aligned` / `align_up` / `align_down` / `assume_aligned`、`__builtin_expect`、
+  インラインの最大幅はターゲットの定義済みマクロから: x86-64 は 8 バイト、AArch64 は 16、`arm-linux-musleabi` は 0。§12.21.1)、`__builtin_is_aligned` / `align_up` / `align_down` / `assume_aligned`、`__builtin_expect`、
   `__builtin_eh_return_data_regno`、浮動小数点の inf / huge_val / nan / nans / fabs / copysign / fmax / fmin と分類(isinf、
   isnan、isnormal、issubnormal、iszero、issignaling、isfpclass、fpclassify。float の引数は float の範囲で分類)、
   `__builtin_launder` / `addressof` / `function_start`。結果を別の物に書く overflow の組込み関数と memcpy 等は定数でない。
@@ -1650,7 +1656,7 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
   `list_length`: 組立器の walk_list と同じく指示子と波括弧の省略を辿る。`(char[]){"abc"}` は 4、`(int[]){[9] = 1}` は 10、
   `(char[][3]){"ab", "cd"}` は 2 行)。完全な型(`c_types`)も同じ長さ(以前は VLA とみなしていた)。`__typeof__(式)` の型名の
   `sizeof` は typeof の配列の要素数も使う(`type_name_typed`)。文字列で初期化する配列は clang の IsStringInit: 狭い・u8 の
-  文字列は文字型の配列、`L` は wchar_t(x86-64 は int、ARM は unsigned int)、`u` は unsigned short、`U` は unsigned int と互換な
+  文字列は文字型の配列、`L` は wchar_t(x86-64 は int、ARM・AArch64 は unsigned int: ターゲットの `types.wchar_signed`)、`u` は unsigned short、`U` は unsigned int と互換な
   要素の配列(`int w[] = { L"ab" }` は 3 要素。宣言の配列も同じ)。
 - **`vector_size` と `mode`(監査 audit7、`graph/c_layout.py`)**: ベクトル型は ctype の基底に `__vector_size_<N>_<要素>` という
   名前を使い、`vector_types` に要素の型と大きさを持つ。大きさは N、整列は大きさを 2 の冪に切り上げたもの(大きさもそれに
@@ -1951,7 +1957,7 @@ clang 18 の Sema が型の情報で拒否するものを、Orion の型の情�
 | (監査 audit6)`err_typecheck_convert_incompatible` の複素数とポインタ・構造体 | 実装(`check_conversion`: `_Complex` は他の検査では「分からない型」のまま、この組だけ判定) |
 | `err_typecheck_cond_expect_scalar` / `err_typecheck_statement_requires_scalar` / `err_typecheck_invalid_operands` / `err_typecheck_unary_expr` の `void` のオペランド | 実装(`void` を除外していたのをやめた。`?:` の条件は `?`、文の条件はキーワード、演算子は演算子) |
 | `err_typecheck_address_of`(レジスタ配列の暗黙の変換) | 実装(`check_register_array`: `register` の配列を括弧に包まずに書いて配列からポインタへ変換するところ、識別子の位置。`sizeof` / `&` / `typeof` の被演算子は変換しない。呼び出しの唯一の引数の括弧は ParenExpr でない) |
-| `err_array_init_wide_string_into_char` / `_narrow_string_into_wchar` / `_incompat_wide_string_into_wchar`、`err_array_init_not_init_list` | 実装(`check_array_init` / `string_init_kind` = clang の IsStringInit。wchar_t は x86-64 Linux で int、ARM で unsigned int、char16_t / char32_t は unsigned short / unsigned int。宣言の名前の位置。波括弧の中の文字列は IsStringInit が成り立つときだけ文字列の初期化、そうでなければ最初の要素の初期化) |
+| `err_array_init_wide_string_into_char` / `_narrow_string_into_wchar` / `_incompat_wide_string_into_wchar`、`err_array_init_not_init_list` | 実装(`check_array_init` / `string_init_kind` = clang の IsStringInit。wchar_t は x86-64 Linux で int、ARM・AArch64 で unsigned int(`types.wchar_signed`)、char16_t / char32_t は unsigned short / unsigned int。宣言の名前の位置。波括弧の中の文字列は IsStringInit が成り立つときだけ文字列の初期化、そうでなければ最初の要素の初期化) |
 | `ext_excess_initializers`(配列・構造体・共用体・スカラー・char 配列)、`ext_initializer_string_for_char_array_too_long`、`ext_many_braces_around_init`(ExtWarn) | 実装(`init_extension` / `check_string_length`: 意味上の形を作るとき。最初の余分な要素、文字列、内側の `{` の位置) |
 | `err_flexible_array_init` / `ext_flexible_array_init`、`ext_flexible_array_in_array`、`ext_flexible_array_in_struct` | 実装(`check_flexible_init`: 静的記憶域の変数のいちばん外の対象と空の `{}` は Extension、それ以外はエラー。配列の要素は `[`、入れ子のメンバは名前。可変長構造体を持つメンバの構造体・共用体も可変長) |
 | `ext_typecheck_cast_to_union` / `err_typecheck_cast_to_union_no_type` | 実装(`check_cast_types`: メンバと同じ型からのキャストは Extension、それ以外はエラー。`(` の位置) |
@@ -2372,6 +2378,96 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 
 独立監査 8 回目(105 ファイル、根本原因 R1〜R24。正解役は §12.18 と同じ、ARM / AArch64 は clang `--target=arm-linux-musleabi` /
 `aarch64-linux-gnu`)。担当 G・H・I が分けて直した。
+
+#### 12.21.1 担当 G の項目(リテラル・定数の値・ターゲットの ABI)
+
+R1〜R6、R8、R9、R19、R22(b)(c) と、監査役が数えなかった「AArch64 の char の符号」(ce19 の F8・F254: AArch64 のターゲット設定が
+無かった)、監査役の A6・A8 の確かめ。出力(列挙子・case・`_Static_assert` の値、`array_lengths`、Num の `value`)が変わるので
+`GRAPH_SCHEMA_VERSION` 15 → 16。
+
+- **組込みターゲット `builtin:aarch64`**(§3.1 の表): musl 1.2.5 の `ARCH=aarch64` のヘッダと `clang --target=aarch64-linux-musl`
+  の定義済みマクロ(x86_64・arm と同じ作り方。`make_builtin_targets.py` の `TARGETS` に追加、`--only` で 1 つだけ作れる。
+  作り直した x86_64 と arm はバイト単位で同じ)。LP64、素の `char` と `wchar_t` は符号なし、`long double` は IEEE binary128
+  (16 / 16)、`__builtin_va_list` は 32 / 8。厳密モードの clang の表(`clang_predefined.py`)にも `aarch64-linux-musl` を
+  加えた(`gen_c_clang_predefined.py`)。`aarch64-linux-gnu` と `-musl` の clang のマクロの差は `__NO_MATH_ERRNO__` だけ。
+  AArch64 の Orion は `ORION_C_TARGET=builtin:aarch64` と `ORION_CLANG_TARGET=aarch64-linux-gnu`(ARM と同じく 2 つ)。
+- **R1 範囲を超える 16 進の浮動小数点定数**: Num ノードの `value`(近似の double)で `float.fromhex` の OverflowError が
+  そのまま異常終了になっていた。10 進と同じく無限大にする(`0x1p1024`、`0x1.fffffffffffffffep16383L`、`0x1p16000Q`)。定数の
+  評価(`c_float.literal`)はもとから型の形式へ正しく丸めている。
+- **R2 `q` / `Q` 接尾辞**: `__float128`(IEEE binary128)の定数。clang は**どのターゲットでも** `1.0q` を __float128 にする
+  (`sizeof(1.0q)` 16、`_Alignof` 16。ARM・AArch64 で型名 `__float128` が使えなくても)。`Evaluator.floating_literal` が
+  binary128 で丸め、式の型(`c_types` と `c_constant.type_of`)は `__float128`。値・`__builtin_classify_type`(8)・CFG の
+  刈り込み(`if (1.0Q < 0)`)が clang と一致し、厳密モードは「folding it to a constant is a GNU extension」(式の先頭)。
+- **R3 整数リテラルの型(C17 6.4.4.1)**: 候補の列を型の**名前**で持つ(`Evaluator.integer_literal` → (Int, 名前))。
+  以前は幅から名前を付け直していたので、`1LL` が LP64 で `long`、ILP32 では幅 64 の名前 `long`(4 バイト)になっていた。
+  候補は int・long・long long(接尾辞の `l` の数から)で、10 進は符号つきだけ、8 / 16 / 2 進と `u` は符号なしも。どの符号つきの
+  型にも入らない 10 進は unsigned long long(clang の「interpreting as unsigned」)。幅はターゲットの `type_layout`。
+  演算の結果の型の名前も幅からターゲットの最も低い順位の型(`Evaluator.int_name`)。`size_t` と `ptrdiff_t` は int が
+  ポインタと同じ幅なら unsigned int / int(ILP32)、そうでなければ unsigned long / long(`sizeof`、`__builtin_offsetof`、
+  ポインタの差の型。以前は常に unsigned long / long)。
+- **R4 文字列リテラル**: 連結の型は幅の広い・Unicode の接頭辞のどれか(C17 6.4.5p5、`string_prefix`: `"a" U"bc"` は U の
+  リテラル、16 バイト)。各片の文字と UCN を**リテラル全体の**符号化で単位にする(`_string_code_units`: 接頭辞無し・u8 は
+  UTF-8、u は UTF-16 でサロゲート対、U・L は UTF-32。8 進・16 進の逃避は値の 1 単位)。`sizeof(u"\U0001F600")` 6、
+  `sizeof("\U0001F600")` 5、`sizeof(u"\xffff\U00010000")` 8。完全な型(`c_types`)の文字列の型は長さつき(`'char[3]'`)。
+- **R5 基底型が `_Bool` の列挙型**: clang の値は `_Bool` への変換ではなく、幅 1 ビットの符号なし整数への変換
+  (ASTContext::getIntWidth。キャストは IntegralCast / FloatingToIntegral): `(enum B)5` は 1、`(enum B)2` は 0、`(enum B)256` は 0、
+  `(enum B)0.5` は 0、`(enum B)2.0` は 1(飽和)。`Evaluator.enum_int` が (1, 符号なし) を返す。clang の JSON の
+  ConstantExpr の値で 13 通り確かめた。
+- **R6 `__float128` の型**: 完全な型(`_canonical_words`)が `__float128` と `_Float128`(GCC のヘッダの名前と、x86-64 の
+  `mode(TF)` が作る型)を同じ `__float128` にし、浮動小数点の順位は long double の上(clang の FloatingRank: `q + ld` は
+  `__float128`)。`_Generic` の関連・算術の変換・条件演算子が clang と一致。
+- **ターゲットに無い型**(R22 の確かめで見つけた差): clang は `__float128` を x86-64 以外(ARM・AArch64)で、`__int128` を
+  32 ビット ARM で「__float128 / __int128 is not supported on this target」とする(型指定子の位置、Sema の
+  ConvertDeclSpecToType)。構文解析が型指定子の位置を `positions[("type_keyword", id(指定子の並び))]` に残し、組立器の
+  `check_target_type`(`specs` から)が報告する。32 ビット ARM では `__int128_t` / `__uint128_t` も宣言されない
+  (`system_headers`: 「unknown type name」)。
+- **R8 式の中の Sema のエラーと整数定数式の判定の順**: clang は式を組み立てながら検査し(`--0.0` は「expression is not
+  assignable」)、その後で VerifyIntegerConstantExpression をする。列挙子の値・case(範囲の両端も)・ビットフィールドの幅
+  (名前の有無とも)の検査(ICE、表せる値、範囲、幅)を `hold` で取っておき、式を組み立てた後で `release` が報告する。
+  構文エラーより前の部分を集める段(`collected_semantic`、場所の順に並べる)では、取っておいたエラーの順の鍵を式の終わりに
+  する(`release_at`)。同じ理由で、構造体の `}` で報告する「without named members」と可変長メンバの検査も本体の終わりを鍵に
+  する(`reported_after`)。
+- **R9 `__real__` / `__imag__` の型**: 複素数なら要素の型、それ以外は被演算子の型そのもの(格上げしない: `__imag__ (char)1`
+  は char、`__imag__ (7)` は int。Sema::CheckRealImagOperand)。GNU の整数の複素数(`(_Complex int)…`、`5i`、`7 + 5i`)も
+  評価器の型から要素の整数型を取る。分類の組込み関数の「floating point classification requires argument of floating point
+  type (passed in 'int')」が clang と同じ位置で出る。虚数の定数の型は `_Complex` + 接尾辞を除いた定数の型(16 進も)。
+- **R19 可変長配列の配列**: 要素の型が可変長配列なら、外側の配列も定数の要素数でも VariableArrayType(clang の
+  BuildArrayType)。`int b[3][m]` の `array_lengths` は `['?', '?']`、可変長配列の typedef の配列(`row r3[3]`)は `['?']`、
+  可変長配列へのポインタの配列(`int (*q[3])[m]`)は `[3]` のまま。`[]` は不完全のまま。
+- **R22(b) ARM・AArch64 の型**: `wchar_t` は `profile.json` の `types.wchar_signed`(ARM・AArch64 は unsigned int):
+  `L'a'` の型、`L"x"` の要素、`L'\xffffffff'` の値 4294967295、厳密モードの列挙子の範囲のエラー(ce09)。素の `char` は
+  `types.char_signed`(`builtin:aarch64` で AArch64 の F8・F254 が一致)。大きさと整列は `type_layout`。
+- **R22(c) `__atomic_always_lock_free` / `__atomic_is_lock_free`**: インラインの最大幅(clang の MaxAtomicInlineWidth)を
+  ターゲットの定義済みマクロから求める(`target.max_atomic_inline`: `__GCC_ATOMIC_<型>_LOCK_FREE` が 2 の型の最大の大きさ、
+  `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16` があれば 16)。x86-64 は 8、AArch64 は 16、`arm-linux-musleabi`(ARMv4T)は 0 で、
+  ARM では `__atomic_always_lock_free(1, 0)` も 0、`__atomic_is_lock_free(4, 0)` は定数でない。マクロの無い設定は 8。
+- **配列・関数の被演算子の型の綴り**(ce11 の ARM で見つけた差): 代入の型のエラーは clang と同じく減衰の前の型で綴る
+  (`'int[4]'`、`'void (void)'`。以前は `'int *'`)。配列の型の綴りは `int[4]`(以前は `int [4]`)、`int (*)[4]` はそのまま。
+- **A6(ty24 のポインタの `_Static_assert`)**: Orion の値 1 が正しい。clang は `_Static_assert("x", "")` を受理し、
+  `_Static_assert(!"x", "")` と `_Static_assert("x" == 0, "")` は「static assertion failed」(GNU)。libclang の評価は
+  ポインタの条件を評価しない(値 None)ので、ハーネスの限界。
+- **A8(ce10 の BT)**: Orion の値 1 が正しい。clang の JSON の `X = BT` の ConstantExpr は `true`、`_Static_assert(BT == 1, "")` は
+  通り、`_Static_assert(BT == -1, "")` は「expression evaluates to 'true == -1'」で失敗する。libclang の
+  `clang_getEnumConstantDeclValue` が 1 ビットの値を符号拡張して -1 にする。`c_libclang_oracle.enumerator_value` は
+  基底型が `_Bool` の列挙子を符号なしで読む(`check_c_cases` の比較もこれを使う)。
+
+監査 8 の比較(`C:/tmp/orion-c-audit8` の道具の写し `C:/tmp/g8`、`cst.py --target` は AArch64 で `builtin:aarch64` も使う):
+- x86-64(`one_file.py`、105 本すべて): `files 105 agree 84 disagree 21`(監査時は 73 / 32)。担当 G の 11 本(ce02 ce05 ce06
+  ce07 ce08 ce10 ce13 ce20 ce22 cf01 ty12)が一致に変わり、新しく不一致になったものは 0。残る 21 本は担当 H・I の項目
+  (R7、R10〜R18、R20、R21)。ty24 の `(harness)` の `_Static_assert` の値は上の A6。
+- 3 ターゲット(`cst.py --target`、列挙子のある 33 本 × GNU・厳密 × x86-64・ARM・AArch64): 担当 G の項目の差は 0(ce04 の
+  D24・D25、ce07 の ARM の 14 件、ce09 の K3 と厳密モードの最初のエラー、ce11 の ARM のメッセージ、ce13 の ARM・AArch64 の
+  エラー、ce19 の F8・F254 を含む)。残る差は ce16(R22(a))・ce17(R7)・ly06(R11)・st17(R15)。
+- 生成ファイル(`gen_float.py` の 253 列挙子、`gen_cx.py` の 100 列挙子)を 3 ターゲットで、clang が拒否する列挙子を 1 つずつ
+  消しながら最初のエラー(位置とメッセージ)を比べた(`errloop.py`、x86-64 で 48 + 100 回): 不一致 0(監査時は R8・R9 の 9 件)、
+  残った列挙子の値の差 0。
+
+壊し方(`check_c_mutations.py`): `hexfloat-overflow-crash`、`q-suffix-unread`、`literal-rank-by-width`、`string-prefix-first-piece`、
+`string-units-unencoded`、`bool-enum-as-byte`、`float128-unknown-type`、`ice-before-expression`、`real-imag-promoted`、
+`vla-outward-ignored`、`wchar-int-everywhere`、`size-t-unsigned-long`、`lock-free-x86-width`、`target-types-unchecked`、
+`oracle-bool-enum-signed`。ケース: `tests/graph/test_c_audit8_literals.py`、`tests/conformance/c_pedantic/a8_*.c`(23 本、両モード)、
+`c_cases/a8_*.c`(3 本)、`c_target_builtins/abi_*.c`(9 本。`check_c_target_builtins.py` は AArch64 を `builtin:aarch64` で
+動かし、`abi_*` を AArch64 と `arm-linux-musleabi`(`builtin:arm`)で clang と比べる: `_Static_assert` で値を確かめる)。
 
 #### 12.21.2 担当 H の項目(Sema・属性・アトミック・ベクトル・配置・エラーの順)
 
