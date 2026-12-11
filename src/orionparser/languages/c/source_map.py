@@ -456,7 +456,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if len(rest) > len(tail):       # (the same length: the line map stays as it is)
                 tail += "".join(c if c in "\r\n" else " " for c in rest[len(tail):])
             return source[:cut] + tail
-        passes.insert(0, dict(tolerant=False, edit_preprocessed=edit))
+        passes.insert(0, dict(tolerant=False, edit_preprocessed=edit, _collect_pedantic=True))
     for extra in passes:
         _ORDERING.active = True
         try:
@@ -471,8 +471,10 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             continue
         finally:
             _ORDERING.active = False
+        # (an error Clang reports at the end of a declarator — implicit int — is processed there: ``process_at``)
+        limit = max(error.offset, getattr(error, "process_at", error.offset))
         found += [(at, message) for at, until, message in unit.collected_semantic
-                  if at is not None and at < error.offset and until is not None and until <= error.offset]
+                  if at is not None and at < limit and until is not None and until <= limit]
         if found:
             break
     return min(found)[1] if found else None

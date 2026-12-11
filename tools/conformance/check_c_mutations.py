@@ -183,6 +183,10 @@ MUTATIONS = {
     "complex-division-naive": "complex division is (ac+bd)/(c²+d²), (bc-ad)/(c²+d²) without Annex G's scaling",
     "ub-ignored-in-ice": "undefined behavior (a signed overflow, a NaN) does not stop CheckEvalInICE",
     "pedantic-before-sema": "a pedantic parse error is reported before an earlier construct's constraint error",
+    "prototype-bounds-unbuilt": "the array bounds of a prototype's parameters are neither nodes nor checked",
+    "nested-parameter-bounds-skipped": "bounds in the parameters of a function type inside a declarator are skipped",
+    "kr-names-visible": "a K&R identifier-list name is visible before its declaration (`f(a, n) int a[n];`)",
+    "typedef-vla-ignored": "a VLA that comes through a typedef does not count (`typedef int T[n]; static T x;`)",
 }
 
 
@@ -1041,6 +1045,31 @@ def apply(name):
                 return None
             return original(error, *args)
         source_map._semantic_error_before = _semantic_error_before
+    elif name == "prototype-bounds-unbuilt":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.prototype_bounds = lambda self, func, name, parameters: []
+    elif name == "nested-parameter-bounds-skipped":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.parameter_bounds = lambda self, owner, parameters, path, index: index
+    elif name == "kr-names-visible":
+        from orionparser.languages.c import pipeline
+
+        def name_binding(self, name, stack):
+            for symbol in reversed(stack):
+                if hasattr(symbol, "scope") and name in symbol.scope:
+                    return symbol.scope[name]
+            return self.file_scope.get(name, name in self.assumed_types)
+
+        def is_declared(self, name, stack):
+            for symbol in reversed(stack):
+                if hasattr(symbol, "scope") and name in symbol.scope:
+                    return True
+            return name in self.file_scope or name in self.assumed_types
+        pipeline.CGrammar.name_binding = name_binding
+        pipeline.CGrammar.is_declared = is_declared
+    elif name == "typedef-vla-ignored":
+        from orionparser.graph import c_decls
+        c_decls.DeclChecks.typedef_chain = lambda self, info: []
     elif name == "tentative-arrays-incomplete":
         from orionparser.graph import c_builder
         c_builder.CGraphBuilder.complete_tentative_arrays = lambda self: None

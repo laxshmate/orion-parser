@@ -8,7 +8,7 @@ from ply import lex, yacc
 from ply.lex import LexToken
 
 from orionparser.languages.c_family import CFamilyPipeline, CParseError, stack_prefix
-from .declarations import DeclarationRules
+from .declarations import DeclarationRules, KR_PENDING
 from .lexer import LexicalRules
 from .system_headers import header_tokens
 
@@ -221,6 +221,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         """C89 implicit int: Clang 18 rejects it in C17 (ext_missing_type_specifier / ext_param_not_declared,
         DefaultError); only the lenient tier (-Wno-error=implicit-int, GNU mode) takes it (spec §12.8), and the
         tolerant analysis (§13), which keeps what it can, as it keeps an undeclared identifier."""
+        if getattr(self, "collect_pedantic", None) is not None:
+            return True                 # (source_map's ordering pass reads on: the declaration is int's)
         return getattr(self, "gnu_extensions", False) and (getattr(self, "lenient", False) or self.tolerant)
 
     @staticmethod
@@ -228,7 +230,18 @@ class CGrammar(DeclarationRules, LexicalRules):
         """Implicit int is reported when the declarator ends (Clang acts on it then), not at its first token."""
         return True
 
-    def implicit_int(self, offset):
+    def implicit_int(self, offset, at=None):
+        """Clang's ext_missing_type_specifier (DefaultError: Clang parses on with int): reported when the declarator
+        is complete — ``at``, the token that completes it — so a constraint error inside the declarator (a
+        parameter's) comes first (the CParseError's ``pedantic`` / ``process_at``, source_map's ordering)."""
+        try:
+            self._implicit_int(offset)
+        except CParseError as error:
+            error.pedantic = True
+            error.process_at = at if at is not None else offset
+            raise
+
+    def _implicit_int(self, offset):
         undeclared = self.undeclared_kr_parameter(offset)
         if undeclared is not None:
             # `f(a, b) char *b; { … }`: Clang reports the parameter that is not declared first (the K&R
@@ -879,7 +892,7 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def name_binding(self, name, stack):
         for symbol in reversed(stack):
-            if hasattr(symbol, "scope") and name in symbol.scope:
+            if hasattr(symbol, "scope") and name in symbol.scope and symbol.scope[name] is not KR_PENDING:
                 return symbol.scope[name]
         return self.file_scope.get(name, name in self.assumed_types)
 
@@ -1002,7 +1015,7 @@ class CGrammar(DeclarationRules, LexicalRules):
     def is_declared(self, name, stack):
         """Some visible declaration names ``name`` (an object, function, enumerator, parameter or typedef)."""
         for symbol in reversed(stack):
-            if hasattr(symbol, "scope") and name in symbol.scope:
+            if hasattr(symbol, "scope") and name in symbol.scope and symbol.scope[name] is not KR_PENDING:
                 return True
         return name in self.file_scope or name in self.assumed_types
 
@@ -1481,7 +1494,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                 # know (Parser::ParseDeclarationSpecifiers), at the identifier
                 raise self.error(implicit[0], f"unknown type name '{implicit[4]}'")
             if implicit is not None and (self.tolerant or not self.defer_implicit_int()):
-                self.implicit_int(implicit[0])
+                self.implicit_int(implicit[0], token.lexpos)
             if implicit is not None and token.type in ("=", ",", ";", "FUNCTION_OPEN") \
                     and (depth[0], depth[1]) == tuple(implicit[1:3]) \
                     and (token.type == "FUNCTION_OPEN"
@@ -1490,7 +1503,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                 # Clang reports the missing type specifier once the declarator is complete (it acts on the
                 # declarator: `=` `,` `;`, or the body of a definition after its K&R declarations); a syntax error
                 # inside the declarator comes first (`typeof(g) a;` without GNU keywords: at `a`)
-                self.implicit_int(implicit[0])
+                self.implicit_int(implicit[0], token.lexpos)
             self.lookahead_offset = token.lexpos
             kind = _OPENING.get(token.type)
             if kind is not None:
@@ -1525,7 +1538,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                     declarations = next(sym.value for sym in reversed(parser.symstack) if sym.type == "old_declarations")
                     self.check_identifier_declarations(constructor["parameters"], declarations, token.lexpos)
                     del self.identifier_lists[id(constructor)]
-                    token.scope.update(head.scope)
+                    token.scope.update({k: (False if v is KR_PENDING else v) for k, v in head.scope.items()})
                 else:
                     parameters = constructor["parameters"]
                     if parameters and parameters[0]["type"] == "Identifier":
@@ -1544,7 +1557,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                         # or where the name would be)
                         raise self.error(self.star_parameter_offset(parameters, opening.star_offset),
                                          "variable length array must be bound in function definition")
-                    token.scope.update(opening.scope)
+                    token.scope.update({k: (False if v is KR_PENDING else v) for k, v in opening.scope.items()})
             if previous == ":":
                 self.after_colon = token.lexpos
             previous = token.type

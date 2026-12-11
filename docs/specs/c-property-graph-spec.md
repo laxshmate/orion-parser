@@ -1122,8 +1122,8 @@ clang が拒否したファイルは比較の対象外(§11)。例:
 - `&&label` のラベル名の Use(clang の AddrLabelExpr の LABEL_REF。検証役は DeclRefExpr / MemberRefExpr だけを数える)(g06)。
 - 無名の構造体・共用体のメンバを通る参照: clang は無名のメンバの暗黙の MemberExpr を作る。Orion は透過(§12.3)(n12)。
 - `a ?: b` の `a`: libclang は OpaqueValueExpr の元を 2 度見せるので参照が 2 回数えられる。評価は 1 回(g02)。
-- 関数宣言(定義でないもの)の引数はノードにしない(宣言の記録だけ)ので、プロトタイプの引数の型に書かれた式
-  (`int f(int n, int b[const n]);` の `n`)の Use / ref は無い(clang は ParmVarDecl と DeclRefExpr を持つ)(n21)。
+- (以前の差、2026-12-11 の監査 7 で解消)関数宣言(定義でないもの)の引数の型に書かれた式は、要素数がどれか 1 つでもあれば
+  ノードにし、引数を `Var(prototype=True)` にする(§12.17 の表の後の項、§12.20.1)。
 - 厳密モードの比較の相手は `-pedantic-errors`(§12.1.3): 検証役の「STRICT accept」(`-pedantic` なしの clang -std=c17 との比較)
   で clang が受理し Orion が拒否するものは、すべて `-pedantic-errors` が拒否するもの。「STRICT-vs-pedantic」で残るのは
   `-Wstrict-prototypes`(n04 v13、従わないと決めた)と暗黙の関数宣言(v08。意味検査)。
@@ -1741,8 +1741,16 @@ GNU cpp も `-pedantic-errors` なし(`STATE_VERSION` 5)。マクロ展開から
 - `typeof(int[3])` の要素数は宣言の `size` 子、配列の長さは初期化の形に使う(`array_lengths` は書かれた宣言子のものだけ)。
 - 関数型の typedef による宣言 `fn_t f;` は Func(以前は大域 Var)。
 - ブロックスコープの前方宣言 `struct S;` は decl 辺の `decl_place` に場所(後の定義が型を完成させ、Type はそこへ移る)。
-- プロトタイプの引数の要素数が何かを名指すとき(`void va(int n, int a[n]);`)、式をノードにし、引数を `Var(prototype=True,
-  role=param)` にする(Func の ast には入れない。定義の引数とは別)。それ以外のプロトタイプは従来どおりノード無し。
+- プロトタイプの引数に配列の要素数があるとき(`void va(int n, int a[n]);`、`void g(char b[16]);`、関数へのポインタの
+  引数の中の `void h(int (*cb)(int a[N]));` も)、式をノードにし(clang の ParmVarDecl の TypeLoc の式。評価はしない)、引数を
+  `Var(prototype=True, role=param)` にする(Func の ast には入れない。定義の引数とは別。要素数の式は Var の `ast(size)`)。
+  宣言子の中の関数型の引数の要素数(変数・typedef・メンバ・型名の `int (*)(int a[N])` など)は宣言された物の `ast(size)` で、
+  `derivation` は `…(i)` + その引数の分(`*(0)[]`: ポインタの指す関数の 0 番目の引数の配列)。その引数の `Var(prototype=True)`
+  は後の要素数が名指すためだけで ast には入れない。関数宣言の返す型の要素数(`int (*h(void))[N];`)は Func の `ast(size)`。
+  ブロックスコープの関数宣言では、これらの式は decl 辺の `decl_children`(その関数の式: clang の FunctionDecl の TypeLoc)。
+  どれもプロトタイプのスコープで読む: 引数は宣言子から先で見え、そこで宣言したタグ(`int a[sizeof(struct S {…})]`)は
+  プロトタイプのもので外からは見えない(定義では本体から見える)。同じタグの定義を 2 度読んでも定義は 1 つ(評価器が型名を
+  読み直しても `defined_tags`)。
 - `Func.noreturn`、`Call.noreturn`、cfg の枝 `noreturn`、定数条件で刈った辺(§6.2)、`static` 局所変数の初期化子(§6.3)、
   可変長配列の要素数の評価(§12.6)。
 
@@ -2219,15 +2227,27 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 
 壊し方(`check_c_mutations.py`): `address-fold-off`、`builtins-unevaluated`、`builtin-calls-ice`、`literal-length-unknown`、
 `vector-mode-ignored`、`tentative-arrays-incomplete`、`float-formats-as-double`、`complex-division-naive`、`ub-ignored-in-ice`、
-`pedantic-before-sema`。ケース: `tests/conformance/c_pedantic/a7_*.c`(295 本、clang と受理・最初の
-エラーの位置を比べる)、`c_cases/a7_*.c`(24 本、定数の値を libclang と比べる)、`tests/graph/test_c_audit7_constants.py`。
+`pedantic-before-sema`、`prototype-bounds-unbuilt`、`nested-parameter-bounds-skipped`、`kr-names-visible`、`typedef-vla-ignored`。ケース: `tests/conformance/c_pedantic/a7_*.c`(493 本、clang と受理・最初の
+エラーの位置を比べる)、`c_cases/a7_*.c`(39 本、定数の値を libclang と比べる)、`tests/graph/test_c_audit7_constants.py`。
 
-残り(clang と違うまま。いずれもこの作業の前から、この作業の項目の外):
-- プロトタイプ(定義でない関数の宣言)の引数の配列の要素数の式は、名前を含むときだけノードを作り意味の検査をする(§12.4)。
-  名前を含まない式の検査が抜ける: `void f(int a[sizeof(void)]);` の厳密モードの pedantic、`void f(int a[sizeof((char[]){ { "x" }
-  })]);` の int-conversion(clang 1:33、Orion は受理)。`void f(int a[sizeof(struct S { int x; })]);` は Orion が「redefinition of
-  'S'」で拒否(clang は受理)。`void f(int a[1 ? (void)0 : 1]);` の厳密モードは clang が 1:18 の void の片側の条件演算子、Orion が
-  1:14 の「zero size array」。
+- **宣言子の中の式の検査**(監査役の追加の指示): プロトタイプの引数・関数へのポインタの引数・関数宣言の返す型・typedef・
+  キャスト・`sizeof` / `_Alignof` / `_Generic` / 複合リテラル / `va_arg` の型名・K&R の宣言の要素数の式を、clang と同じく
+  いつも組み立てて検査する(上の「プロトタイプの引数に配列の要素数があるとき」)。式の中の検査(厳密モードの pedantic を
+  含む)は要素数の型の検査(「size of array has non-integer type」)より先(`size_expression_pedantic`)。タグはプロトタイプの
+  スコープ(`function_ft` と `parameter_bounds` が scope を積む)。可変長配列の typedef を使う `static` / `extern` の変数・メンバ
+  (`typedef int T[n]; static T x;`)は宣言の要素数と同じく検査し、typedef から来る可変長配列は畳まない(clang の
+  TryToFixInvalidVariablyModifiedType は宣言子に書かれた VariableArrayType だけを直す)。可変長の型を返す関数の宣言は
+  「function declaration cannot have variably modified type」(名前)、`_Generic` の関連の可変長の型は「type 'T' in generic
+  association is a variably modified type」(型名の先頭)。K&R の識別子の並びの名前は、その宣言までは見えない
+  (`int f(a, n) int a[n]; int n;` の `a[n]` は「use of undeclared identifier 'n'」、外の `n` があればそれ)。暗黙の int
+  (「type specifier missing」)は宣言子を読み終えたところで処理する(宣言子の中の引数の検査のエラーが先)。`(void)0` は
+  要素数 0 ではない(構文解析の「zero size array」の判定)。`typeof(int[-1]);` のように何も宣言しない typeof の型名も要素数を
+  検査する。宣言子の位置(14 種)× 要素数の式(12 種)の組合せと、typedef・`_Generic`・複合リテラル・`va_arg`・`_Alignof` の
+  位置を加えた 252 本を clang と比べて一致、受理されるものは名前と参照・全ノードの比較も一致。
+- 検証役の道具の修正: `c_node_map` の全ノードの比較は、ブロックスコープの関数宣言の decl 辺の `decl_children` も読み、
+  `__builtin_va_arg(ap, T)` の型名の式は libclang の子の並び(型名の式が先、`ap` が最後)で取る(以前は `ap` を型名の式と
+  みなしていた: 型名に要素数があると差になった)。
+- `GRAPH_SCHEMA_VERSION` 13 → 14(プロトタイプ・宣言子の中の要素数のノード、`decl_children`)。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 

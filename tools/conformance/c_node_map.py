@@ -249,8 +249,9 @@ def _typeloc_children(tree, node):
     word = _builtin_word(tree, node)
     if word == "__builtin_types_compatible_p":           # two type names: everything below is in them
         return exprs
-    if word == "__builtin_va_arg":                       # va_arg(ap, T): ap, then the type name
-        return exprs[1:]
+    if word == "__builtin_va_arg":
+        # va_arg(ap, T): libclang visits the type name's expressions (its TypeLoc) first, the operand `ap` last
+        return exprs[:-1]
     return []
 
 
@@ -617,6 +618,9 @@ def orion_nodes(g, function_node, place_of, table):
                 nodes.append(("Func", "Func", place_of(where)))
                 for param in (edge or {}).get("param_places") or ():
                     nodes.append(("Var", "Var param", place_of(param)))
+                # (the expressions written in this declaration — the array bounds of its parameters and of the type
+                # it returns, Clang's TypeLoc — are on the edge)
+                stack.extend((child, None) for child in reversed((edge or {}).get("decl_children") or ()))
                 continue
             nodes.append((row.orion, kind + (":" + d["type"] if kind in ("Ope", "Init") and d.get("type") else ""),
                           place_of(d)))

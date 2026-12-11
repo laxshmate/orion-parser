@@ -162,6 +162,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         self.bitfield_vars = set()    # field Vars declared with a bit width
         self.layout_items = defaultdict(list)   # struct / union Type -> its field Vars in order (unnamed bit-fields too)
         self.field_aligns = {}        # field Var -> its _Alignas value
+        self.defined_tags = {}        # id(struct / union / enum specifier with a body) -> its Type (defined once)
         self.last_tentative = {}      # global Var -> index of its last tentative definition in its decls
         self.const_fold = {}          # const object Var -> the value Clang's evaluator folds it to (c_constant.fold)
         # integer constant expressions with the target's type layout (sizeof, _Alignof, offsetof)
@@ -759,6 +760,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[spec["type"]]
         tag = spec["tag"]
         body = spec.get("members") if keyword != "enum" else spec.get("enumerators")
+        done = self.defined_tags.get(id(spec)) if body is not None else None
+        if done is not None:
+            # (the same definition read again — a type name the evaluator reads for `sizeof(struct S {…})`, then
+            # the builder: one declaration, Clang's TagDecl)
+            if tag and self.tags[-1].get(tag) is None and not getattr(self, "in_evaluator", 0):
+                self.tags[-1][tag] = done       # (where the builder reads it: the body of a definition sees it)
+            return done, True
         self.check_tag(spec, keyword, standalone)
         if body is None:
             if tag:
@@ -776,6 +784,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         else:
             node = self.new_type(spec, keyword, tag, complete=True)
         self.record_layout_attrs(node, spec)
+        self.defined_tags[id(spec)] = node
         if keyword == "enum":
             self.enumerators(node, spec)
         else:
@@ -851,7 +860,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
                     continue
                 name, chain = self.chain(field["declarator"])
-                self.fix_variably_modified(chain, "field", self.name_offset(field["declarator"]))
+                self.fix_variably_modified(chain, "field", self.name_offset(field["declarator"]), info=info)
                 ct = (info["base"][0], self.derivs(chain) + info["base"][1])
                 width = field.get("width")
                 field_ft = self.declaration_ft(info, chain)
@@ -1073,6 +1082,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         standalone = not decl["declarators"]
         info = self.specs(decl["specifiers"], standalone)
         out = list(info["created"])
+        if standalone and self.check_on:
+            # (`typeof(int[-1]);`: the type name of a typeof is checked though nothing is declared)
+            for spec in decl["specifiers"]:
+                if isinstance(spec, dict) and spec.get("type") == "GNUTypeof"                         and spec["operand"].get("type") == "TypeName":
+                    for d in self.chain(spec["operand"]["declarator"])[1]:
+                        if d["type"] == "ArrayDeclarator" and d.get("size") is not None:
+                            self.check_bound(d["size"], self.constant(d["size"]))
         if standalone:
             for spec in decl["specifiers"]:
                 if isinstance(spec, dict) and spec["type"] in ("StructSpecifier", "UnionSpecifier") \
@@ -1141,7 +1157,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 if self.fn is None and self.owner is None:
                     self.owner = (self.nodes[node]["file"], self.nodes[node].get("name") or "typeof")
                 self.unevaluated += 1
-                index = self.bounds(node, self.chain(spec["operand"]["declarator"])[1], start=index)
+                index = self.bounds(node, self.chain(spec["operand"]["declarator"])[1], start=index, named="")
                 self.attach_typeof(node, spec["operand"]["specifiers"], start=index)
                 self.unevaluated -= 1
                 self.owner = saved
@@ -1159,7 +1175,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
 
     def typedef(self, name, info, chain, item):
         if self.fn is None:
-            self.fix_variably_modified(chain, "typedef", self.name_offset(item["declarator"]))
+            self.fix_variably_modified(chain, "typedef", self.name_offset(item["declarator"]), info=info)
         loc = self.where(self.declarator_loc(item, item["declarator"]))
         idspec = self.num() if self.fn is not None else ("s", loc[0], name)
         node = self.add(M.TYPE, None, idspec, loc=loc, name=name, category="typedef", is_complete=True,
@@ -1218,6 +1234,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         if not via_typedef:
             self.check_parameter_names(chain[0])
             self.check_declarator_shape(self.declaration_ft(info, []), chain, name)
+            if self.check_on and any(self.vla_bound(b) for b in self.vm_bounds(chain[1:] + self.typedef_chain(info))):
+                # (CheckFunctionDeclaration: a variably modified return type, at the name)
+                self.about(None)
+                self.type_reject(self.name_offset(outer.get("declarator")),
+                                 "function declaration cannot have variably modified type")
         if "_Thread_local" in info["storage"]:
             self.check_thread_local_function(decl, self.name_offset(outer.get("declarator")))
         self.check_ordinary_redefinition(name, self.name_offset(outer.get("declarator")))
@@ -1278,63 +1299,66 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             place = self.place_dict(self.where(self.declarator_loc(item, item["declarator"])))
             self.block_decls.setdefault(node, []).append((place, params))
         if item is not None and not via_typedef:   # (a definition's parameters are its own Vars: function())
-            self.prototype_bounds(node, name, chain[0]["parameters"])
+            made = self.prototype_bounds(node, name, chain[0]["parameters"])
+            # (the bounds of the type it returns, `int (*f(void))[N]`: the FunctionDecl's TypeLoc)
+            before = len(self.edges)
+            if _declarator_has_sizes(chain[1:]):
+                saved = self.owner
+                if self.owner is None:
+                    self.owner = (self.nodes[node]["file"], f"{name}#prototype")
+                self.unevaluated += 1
+                try:
+                    self.bounds(node, chain[1:], start=-200, evaluated=False)
+                finally:
+                    self.unevaluated -= 1
+                    self.owner = saved
+            own = [i for i in range(before, len(self.edges)) if self.edges[i][0] == node]
+            if self.fn is not None and self.block_decls.get(node):
+                # (a block-scope declaration: the expressions written in it are the function's, on the decl edge)
+                made = made + [self.edges[i][1] for i in own]
+                for i in reversed(own):
+                    del self.edges[i]
+                if made:
+                    self.block_decls[node][-1] = self.block_decls[node][-1] + (made,)
         self.scopes[-1][name] = node
         return node
 
     def prototype_bounds(self, func, name, parameters):
-        """Array bounds that name something in the parameters of a prototype (`void f(int n, int a[n])`, a VLA
-        parameter; `int b[const m]` with an outer `m`): their expressions become nodes (Clang: DeclRefExprs in
-        the ParmVarDecls' TypeLocs), and the parameters Var nodes with ``prototype=True`` (role ``param``, not
-        in the Func's ast: those are the definition's).  Each parameter is in scope from its declarator on, as in
-        C (`void f(int a[n], int n)` names an outer `n`).  Prototypes whose bounds name nothing get no nodes."""
-        def names_something(e):
-            stack = [e]
-            while stack:
-                x = stack.pop()
-                if isinstance(x, dict):
-                    if x.get("type") == "Identifier":
-                        return True
-                    stack.extend(x.values())
-                elif isinstance(x, list):
-                    stack.extend(x)
-            return False
-        sizes = [d.get("size") for p in parameters if p["type"] == "Parameter" and p.get("declarator")
-                 for d in self.chain(p["declarator"])[1] if d["type"] == "ArrayDeclarator"]
-        if self.check_on:
-            # (a negative constant length, also behind a pointer: `int (*p)[-1]` — BuildArrayType of the
-            # parameter's type; a prototype has no definition whose parameters would be checked.  Only a bound
-            # without a type name in it: evaluating `sizeof(struct S {…})` would define the tag a second time)
-            for param in parameters:
-                if param["type"] == "Parameter" and param.get("declarator") is not None:
-                    pname, pchain = self.chain(param["declarator"])
-                    for d in pchain:
-                        if d["type"] == "ArrayDeclarator" and d.get("size") is not None                                 and not _has_type_name(d["size"]):
-                            self.check_bound(d["size"], self.constant(d["size"]), pname)
-        if not any(size is not None and names_something(size) for size in sizes):
-            return
+        """The array bounds in the parameters of a prototype (`void f(int n, int a[n])`, `void g(char b[16])`,
+        `void h(int (*cb)(int a[N]))`): their expressions become nodes and are checked as Clang's Sema checks
+        them (DeclRefExprs, compound literals, `sizeof(void)` … in the ParmVarDecls' TypeLocs), and the
+        parameters Var nodes with ``prototype=True`` (role ``param``, not in the Func's ast: those are the
+        definition's), children of their Var.  They are read in the prototype's scope: each parameter is in
+        scope from its declarator on (`void f(int a[n], int n)` names an outer `n`), a tag declared in it is the
+        prototype's.  Prototypes without a bound get no nodes.  Returns the expressions made (for the decl edge
+        of a block-scope declaration)."""
+        if not _parameters_have_sizes(parameters):
+            return []
         saved = self.owner
         if self.owner is None:
             self.owner = (self.nodes[func]["file"], f"{name}#prototype")
+        before = len(self.edges)
+        made = []
         self.push()
         self.unevaluated += 1                   # (a prototype's bounds are never evaluated: no reads in the dfg)
-        for position, param in enumerate(parameters):
-            if param["type"] != "Parameter":
-                continue
-            pinfo = self.specs(param["specifiers"])
-            pname, pchain = self.chain(param["declarator"]) if param["declarator"] is not None else (None, [])
-            ploc = self.where(self.parameter_name_loc(param)) if pname is None else \
-                self.where(self.declarator_loc(param, param["declarator"]))
-            var = self.add(M.VAR, None, self.num(), loc=ploc, name=pname, type=self.render(pinfo["words"], pchain),
-                           role="param", storage="register" if "register" in pinfo["storage"] else "",
-                           qualifiers=pinfo["quals"], pointer_depth=self.derivs(pchain).count(PTR),
-                           array_dims=self.dims(pchain), bit_width=None, scope=name, prototype=True)
-            self.bounds(var, pchain)
-            if pname is not None:
-                self.scopes[-1][pname] = var
-        self.unevaluated -= 1
-        self.pop()
-        self.owner = saved
+        try:
+            for position, param in enumerate(parameters):
+                if param["type"] != "Parameter":
+                    continue
+                pinfo = self.specs(param["specifiers"])
+                pname, pchain = self.chain(param["declarator"]) if param["declarator"] is not None else (None, [])
+                var = self.prototype_param(param, pinfo, pname, pchain, name)
+                made.append(var)
+                self.bounds(var, pchain)
+                if pname is not None:
+                    self.scopes[-1][pname] = var
+        finally:
+            self.unevaluated -= 1
+            self.pop()
+            self.owner = saved
+        own = set(made)
+        return [self.edges[i][1] for i in range(before, len(self.edges))
+                if self.edges[i][0] in own and self.edges[i][2].get("role") == "size"]
 
     def label_declared_at(self, key):
         """[line, col] of the `__label__` declaration of a local label (its AST ``key`` is ``name@offset``): the
@@ -1453,7 +1477,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
         storage_words = info["storage"]
         self.fix_variably_modified(chain, "file" if self.fn is None else "extern" if "extern" in storage_words
                                    else "static" if "static" in storage_words else "init",
-                                   self.name_offset(item["declarator"]), item["initializer"] is not None)
+                                   self.name_offset(item["declarator"]), item["initializer"] is not None, info=info)
         base = info["base"]
         derivs = self.derivs(chain)
         ct = (base[0], derivs + base[1])
@@ -1538,8 +1562,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
             self.extra_dims[node] = self.full_dims(chain, info)[len(chain):]
             self.nodes[node]["array_lengths"] = self.var_dims[node]
             self.note_const_object(node, info, chain, init, ct)
-            if init is not None or info["align"] or \
-                    any(d["type"] == "ArrayDeclarator" and d.get("size") is not None for d in chain):
+            if init is not None or info["align"] or _declarator_has_sizes(chain):
                 saved = self.owner
                 if self.fn is None:
                     self.owner = (self.nodes[node]["file"], name)
@@ -1672,29 +1695,40 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                 dims.append(value if isinstance(value, int) else "?")
         return dims
 
-    def bounds(self, node, chain, innermost_first=False, start=0, evaluated="leading"):
+    def bounds(self, node, chain, innermost_first=False, start=0, evaluated="leading", prefix="", named=None):
         """Array bound expressions of a declarator → ``ast(size)`` children.
 
         The edge attribute ``derivation`` spells the type constructors from the outside down to
         this bound (``[]``, ``[][]``, ``*[]``, ``()[]``), so a reader can tell a bound of the
-        object's own array type from one nested behind a pointer or function.  ``innermost_first``
+        object's own array type from one nested behind a pointer or function.  The bounds written in the
+        parameters of a function type of the declarator (`int (*cb)(int a[N])`: Clang's ParmVarDecls in the
+        TypeLoc, checked like any bound) are children too, their derivation ``…(i)`` + the parameter's own
+        (``*(0)[]``: parameter 0 of the function the pointer points to); they are read in a scope of their own,
+        the prototype's, with Var nodes for the parameters (``prototype=True``, not in the ast) that a later
+        bound may name.  ``innermost_first``
         orders them as a type tree is walked (element type before the array), as for typedefs.
         ``evaluated``: which bounds are evaluated at run time (their reads are in the dfg): "leading" — the
         leading array derivations of an object, a typedef or a `sizeof` type name, as in Clang's CFG (FindVA:
         `int a[n]`, `sizeof(int[n])`; not `int (*p)[n]`), or False (`_Alignof`, casts, members …).
         """
         found = []
-        path = ""
+        path = prefix
         for d in chain:
             kind = d["type"]
             path += "*" if kind == "PointerDeclarator" else "[]" if kind == "ArrayDeclarator" else "()"
             if kind == "ArrayDeclarator" and d.get("size") is not None:
-                found.append((d["size"], path))
+                found.append(("size", d["size"], path))
+            elif kind == "FunctionDeclarator" and _parameters_have_sizes(d.get("parameters")):
+                found.append(("params", d, path[:-2]))
         if innermost_first:
             found.reverse()
         index = start
-        named = self.nodes[node].get("name") if self.nodes[node]["kind"] in (M.VAR, M.TYPE) else None
-        for size, path in found:
+        if named is None:
+            named = self.nodes[node].get("name") if self.nodes[node]["kind"] in (M.VAR, M.TYPE) else None
+        for what, size, path in found:
+            if what == "params":
+                index = self.parameter_bounds(node, size["parameters"], path, index)
+                continue
             if self.check_on:
                 self.check_bound(size, self.constant(size), named)
             evaluate = evaluated == "leading" and path == "[]" * (len(path) // 2)
@@ -1707,6 +1741,36 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, LayoutAtt
                                              "derivation": path}))
             index += 1
         return index
+
+    def parameter_bounds(self, owner, parameters, path, index):
+        """The bounds in the parameters of a function type written in a declarator (see bounds): children of
+        ``owner``, read in the prototype's scope."""
+        self.push()
+        self.unevaluated += 1
+        try:
+            for position, param in enumerate(parameters or ()):
+                if param.get("type") != "Parameter":
+                    continue
+                pinfo = self.specs(param["specifiers"])
+                pname, pchain = self.chain(param["declarator"]) if param.get("declarator") is not None else (None, [])
+                var = self.prototype_param(param, pinfo, pname, pchain, self.nodes[owner].get("name") or "")
+                index = self.bounds(owner, pchain, start=index, evaluated=False, prefix=f"{path}({position})",
+                                    named=pname)
+                if pname is not None:
+                    self.scopes[-1][pname] = var
+        finally:
+            self.unevaluated -= 1
+            self.pop()
+        return index
+
+    def prototype_param(self, param, pinfo, pname, pchain, scope):
+        """A Var node of a parameter of a prototype (``prototype=True``, role ``param``, not in the ast)."""
+        ploc = self.where(self.parameter_name_loc(param)) if pname is None else \
+            self.where(self.declarator_loc(param, param["declarator"]))
+        return self.add(M.VAR, None, self.num(), loc=ploc, name=pname, type=self.render(pinfo["words"], pchain),
+                        role="param", storage="register" if "register" in pinfo["storage"] else "",
+                        qualifiers=pinfo["quals"], pointer_depth=self.derivs(pchain).count(PTR),
+                        array_dims=self.dims(pchain), bit_width=None, scope=scope, prototype=True)
 
     # -- statement contexts (uses per cfg node) ------------------------------
     def push_ctx(self):
@@ -3887,6 +3951,30 @@ class _Flow:
                     bit = low.bit_length() - 1
                     bits ^= low
                     edges.append((defs[bit][0], use, {"layer": M.DFG, "var": var}))
+
+
+def _parameters_have_sizes(parameters):
+    """A parameter list with an array bound in it (nested function types too)."""
+    for param in parameters or ():
+        if isinstance(param, dict) and param.get("type") == "Parameter" and param.get("declarator") is not None:
+            node = param["declarator"]
+            chain = []
+            while isinstance(node, dict) and node.get("type") != "Identifier":
+                chain.append(node)
+                node = node.get("declarator")
+            if _declarator_has_sizes(chain):
+                return True
+    return False
+
+
+def _declarator_has_sizes(chain):
+    """A declarator chain with an array bound (in the parameters of its function types too)."""
+    for d in chain:
+        if d.get("type") == "ArrayDeclarator" and d.get("size") is not None:
+            return True
+        if d.get("type") == "FunctionDeclarator" and _parameters_have_sizes(d.get("parameters")):
+            return True
+    return False
 
 
 def _has_type_name(e):

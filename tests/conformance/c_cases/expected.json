@@ -319,6 +319,126 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a7_decl_an_block_proto.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_an_cast_fnptr.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_an_fnptr_param_def.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_an_knr.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_an_return_bound.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_an_sizeof_fnptr.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_an_typedef_fnptr.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_knr_global.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_nm_block_nested.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_nm_cast_nested.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_nm_literal_bounds.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_nm_nested_param.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_nm_outer_param.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_nm_tag_proto_def.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a7_decl_nm_typedef_fn.c": {
+  "tier": "strict",
+  "functions": 0,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "a7_float_literals.c": {
   "tier": "strict",
   "functions": 0,
@@ -1235,7 +1355,7 @@
   "result": "clang-rejects",
   "tier": "lenient",
   "reason": "type 'int (*)[f()]' in generic association is a variably modified type",
-  "orion": "accepts"
+  "orion": "rejects"
  },
  "r09_callshapes.c": {
   "tier": "strict",

@@ -415,6 +415,14 @@ class Evaluator:
     # -- the type of an expression (for sizeof expr) ----------------------------------------------------------------
     def type_of(self, e, depth=0):
         """(ctype, dims) of an expression, or None."""
+        b = self.b
+        b.in_evaluator = getattr(b, "in_evaluator", 0) + 1
+        try:
+            return self._type_of(e, depth)
+        finally:
+            b.in_evaluator -= 1
+
+    def _type_of(self, e, depth=0):
         if depth > 64:
             return None
         b = self.b
@@ -2017,7 +2025,12 @@ class Evaluator:
     def evaluate(self, e, depth=0):
         """Int, float, or None.  (Folding: a failure without a note of Clang's is kept as one, so that a later
         note does not take the place of the first failure: Clang's evaluation stops there.)"""
-        found = self._evaluate(e, depth)
+        b = self.b
+        b.in_evaluator = getattr(b, "in_evaluator", 0) + 1     # (a type name read again does not declare: tag())
+        try:
+            found = self._evaluate(e, depth)
+        finally:
+            b.in_evaluator -= 1
         if found is None and self.folding and not self.hard:
             self.notes, self.hard = [("silent", e)], True
         return found

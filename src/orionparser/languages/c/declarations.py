@@ -22,6 +22,13 @@ def _literal_value(e, depth=0):
             return int(text[2:], 2)
         return int(text, 16) if text[:2] in ("0x", "0X") else int(text, 8) if text.startswith("0") else int(text)
     if kind == "CastExpression":
+        # (only a cast to an integer type keeps an integer: `(void)0` is not a zero length)
+        target = e.get("target") or {}
+        words = target.get("specifiers") or []
+        if target.get("declarator") is not None or not words or not all(
+                isinstance(w, str) and w in ("int", "char", "short", "long", "signed", "unsigned", "_Bool",
+                                             "const", "volatile") for w in words):
+            return None
         return _literal_value(e["operand"], depth + 1)
     if kind == "UnaryExpression" and e.get("prefix") and e["operator"] in ("-", "+", "~", "!"):
         v = _literal_value(e["operand"], depth + 1)
@@ -47,6 +54,20 @@ def _literal_value(e, depth=0):
         return None if t is None else _literal_value(e["consequent"] if t else e["alternate"], depth + 1)
     return None
 
+
+class _Pending:
+    """A name of a K&R identifier list before its declaration (`f(a, n) int a[n]; int n;`: Clang does not see the
+    parameter `n` in `a[n]` — it is declared by `int n;` after it); falsy like an ordinary name."""
+    __slots__ = ()
+
+    def __bool__(self):
+        return False
+
+    def __repr__(self):
+        return "KR_PENDING"
+
+
+KR_PENDING = _Pending()
 
 _STORAGE_CLASSES = frozenset({"typedef", "extern", "static", "auto", "register", "_Thread_local"})
 _WIDTHS = {"short": "short", "long": "long"}
@@ -735,7 +756,7 @@ class DeclarationRules:
             raise self.error(p.lexpos(len(p)-1), "duplicate identifier-list parameter")
         if self.is_typedef(name["name"], p.stack):
             raise self.error(p.lexpos(len(p)-1), "typedef name in identifier list")
-        scope[name["name"]] = False
+        scope[name["name"]] = KR_PENDING
         if len(p) == 2:
             p[0] = [name]
         else:

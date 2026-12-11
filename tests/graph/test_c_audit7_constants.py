@@ -13,7 +13,7 @@ from orionparser.graph.c_builder import build_c_graph
 from orionparser.languages.c.source_map import analyze_c_unit
 
 from test_c_audit5 import calls_reached
-from test_c_builder import graph_of, var
+from test_c_builder import graph_of, one, var
 
 
 def values(g):
@@ -430,3 +430,60 @@ def test_classification_builtins_need_a_floating_argument(tmp_path):
 def test_negative_size_in_a_prototype(tmp_path):
     assert first_error(tmp_path, "void g(int (*p)[-1]);\n").startswith(
         "1:17: 'p' declared as an array with a negative size")
+
+
+
+# -- expressions in declarators: prototypes, function pointer parameters, return types, typedefs, K&R -------------
+@pytest.mark.parametrize("text, gnu, strict", [
+    ("void f(int a[sizeof(void)]);\n", None,
+     "1:14: GNU extension (invalid application of 'sizeof' to a void type)"),
+    ('void f(int a[sizeof((char[]){ { "x" } })]);\n', "1:33: ", "1:33: "),
+    ("void f(int a[sizeof(struct S { int x; })]);\nstruct S s;\n",
+     "2:10: tentative definition has type 'struct S' that is never completed", None),
+    ("struct S { int y; };\nvoid f(int a[sizeof(struct S { int x; })]);\nstruct S s2;\n", None, None),
+    ("void f(int a[1 ? (void)0 : 1]);\n", "1:14: size of array has non-integer type 'void'",
+     "1:18: C99 forbids conditional expressions with only one void side"),
+    ("void f(void (*cb)(int a[-1]));\n", "1:25: 'a' declared as an array with a negative size", None),
+    ("int (*h(void))[(1, 2)];\n", "1:7: function declaration cannot have variably modified type", None),
+    ("int gz = _Generic(0, int (*)[(1, 2)]: 1, default: 2);\n",
+     "1:22: in generic association is a variably modified type", None),
+    ("void g(void) { typedef int T[(1, 2)]; static T x; }\n",
+     "1:48: variable length array declaration cannot have 'static' storage duration", None),
+    ("int f(a, n) int a[n]; int n; { return 0; }\n", "1:19: use of undeclared identifier 'n'", None),
+    ("foo(int[-1]);\n", "1:9: array size is negative", None),
+    ("void g(void) { void h(int a[sizeof(struct Z { int q; })]); struct Z z; }\n",
+     "1:69: variable has incomplete type 'struct Z'", None),
+])
+def test_expressions_in_declarators_are_checked(tmp_path, text, gnu, strict):
+    found = first_error(tmp_path, text)
+    if gnu is None:
+        assert found is None, found
+    else:
+        assert found is not None and found.startswith(gnu.split(" ")[0]) and gnu.split(": ", 1)[-1] in found, found
+    expected = strict if strict is not None else gnu
+    found = first_error(tmp_path, text, gnu=False)
+    if expected is None:
+        assert found is None, found
+    else:
+        assert found is not None and found.startswith(expected.split(" ")[0]), found
+
+
+def test_prototype_bounds_are_nodes(tmp_path):
+    g = graph_of(tmp_path, """\
+        enum { N = 4 };
+        void p(char buf[16], void (*cb)(int n, int a[n + N]));
+        int (*r(void))[N];
+        int f(void) { void h(int a[N]); return 0; }
+        """)
+    params = {d["name"]: n for n, d in g.nodes(data=True) if d.get("prototype")}
+    assert {"buf", "cb", "n", "a"} <= set(params)
+    sizes = [(e["derivation"], g.nodes[v].get("raw") or g.nodes[v].get("name")) for _, v, e in
+             g.out_edges(params["buf"], data=True) if e.get("role") == "size"]
+    assert sizes == [("[]", "16")]
+    nested = sorted(e["derivation"] for _, v, e in g.out_edges(params["cb"], data=True) if e.get("role") == "size")
+    assert nested == ["*(1)[]"]
+    r = one(g, M.FUNC, name="r")
+    assert [e["derivation"] for _, _, e in g.out_edges(r, data=True) if e.get("role") == "size"] == ["*[]"]
+    f = one(g, M.FUNC, name="f")
+    decl = [e for _, _, e in g.edges(data=True) if e.get("layer") == M.AST and e.get("decl_children")]
+    assert decl and all(g.nodes[c]["kind"] for c in decl[0]["decl_children"])

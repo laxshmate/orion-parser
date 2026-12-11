@@ -75,6 +75,7 @@ class DeclChecks:
                 t = None
             if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f"):
                 self.about(size)
+                self.size_expression_pedantic(size)
                 self.type_reject(self.written_start(size), f"size of array has non-integer type {self.show(t)}")
         if found is None:
             saved = getattr(self, "ice_error_at", None)
@@ -82,6 +83,39 @@ class DeclChecks:
             self.ice_error_at = saved
             self.vla_memo[key] = found
         return found
+
+    def size_expression_pedantic(self, e):
+        """Before the type of an array size is checked, Clang's Sema has checked the size expression itself: its
+        pedantic diagnostics come first (strict mode) — a conditional expression with one void side (at that
+        side), arithmetic on a pointer to void or to a function (at the operator)."""
+        if not self.check_on or not self.strict:
+            return
+        stack = [e]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, list):
+                stack.extend(reversed(x))
+                continue
+            if not isinstance(x, dict):
+                continue
+            kind = x.get("type")
+            if kind == "UnaryExpression" and x.get("operator") in ("sizeof", "_Alignof", "__alignof__"):
+                continue
+            if kind == "ConditionalExpression" and x.get("consequent") is not None:
+                sides = [x["consequent"], x["alternate"]]
+                voids = [self.void_t(self.value_ft(side)) for side in sides]
+                if voids[0] != voids[1]:
+                    self.reject(self.written_start(sides[0] if voids[0] else sides[1]),
+                                "C99 forbids conditional expressions with only one void side", pedantic=True)
+            if kind == "BinaryExpression" and x.get("operator") in ("+", "-"):
+                for side in (x["left"], x["right"]):
+                    t = self.value_ft(side)
+                    if t is not None and t[0] == "p" and t[1] is not None and (
+                            self.void_t(t[1]) or t[1][0] == "f"):
+                        what = "a pointer to void" if self.void_t(t[1]) else "a pointer to the function type"
+                        self.reject(self.operator_after(x["left"], x["operator"]),
+                                    f"arithmetic on {what} is a GNU extension", pedantic=True)
+            stack.extend(reversed([v for v in x.values() if isinstance(v, (dict, list))]))
 
     def bound_value(self, size):
         """The length an array bound gives: an int, or "?" (a VLA).  A bound of a declaration Clang tries to fix
@@ -106,13 +140,42 @@ class DeclChecks:
                 out.append(d["size"])
         return out
 
-    def fix_variably_modified(self, chain, where, name_offset, initialized=False):
+    def specs_info_of(self, type_name):
+        """{"base": (base, derivs)} of a type name's specifiers when they name a typedef (for typedef_chain),
+        without reading them again (a tag defined there would be defined twice)."""
+        for spec in type_name.get("specifiers") or ():
+            if isinstance(spec, dict) and spec.get("type") == "TypedefName":
+                found = self.lookup(spec["name"])
+                if found is not None:
+                    return {"base": (found, ())}
+        return None
+
+    def typedef_chain(self, info):
+        """The declarator chains a typedef base type stands for (`typedef int T[n]; static T x;` is `x[n]`),
+        through typedefs of typedefs."""
+        out = []
+        base = info["base"][0] if info and info.get("base") else None
+        seen = 0
+        while isinstance(base, int) and base in getattr(self, "typedef_decl", {}) and seen < 64:
+            tinfo, tchain = self.typedef_decl[base]
+            # (a file-scope typedef's bounds that Clang folded are constant: its type was fixed)
+            out += [d for d in tchain if not (d.get("type") == "ArrayDeclarator" and d.get("size") is not None
+                                             and id(d["size"]) in self.fold_vla)]
+            base = tinfo["base"][0] if tinfo and tinfo.get("base") else None
+            seen += 1
+        return out
+
+    def fix_variably_modified(self, chain, where, name_offset, initialized=False, info=None):
         """Clang's TryToFixInvalidVariablyModifiedType for a declaration that may not have a variably modified
         type: ``where`` "file" (a file-scope object), "typedef" (at file scope), "static" / "extern" (a block-
         scope object), "field", "init" (a block-scope VLA with an initializer).  Marks the bounds to fold and
         reports Clang's diagnostic: folded — "variable length array folded to constant array as an extension"
         (pedantic); not — the error of the context (at the name)."""
         self.about(None)
+        through_typedef = []
+        if info is not None:
+            through_typedef = self.typedef_chain(info)
+            chain = list(chain) + through_typedef
         bounds = self.vm_bounds(chain)
         leading = chain[:1] and chain[0]["type"] == "ArrayDeclarator"
         if where in ("static", "init"):
@@ -124,10 +187,14 @@ class DeclChecks:
         vla = [b for b in bounds if self.vla_bound(b)]
         if not vla:
             return
-        for b in bounds:
-            self.fold_vla.add(id(b))
+        # (TryToFixInvalidVariablyModifiedType folds only a VariableArrayType written in the declarator: one that
+        # comes through a typedef is never folded)
+        typedef_vla = any(self.vla_bound(b) for b in self.vm_bounds(through_typedef))
+        if not typedef_vla:
+            for b in bounds:
+                self.fold_vla.add(id(b))
         values = [self.vla_fold(b) for b in vla]
-        if all(isinstance(v, int) and v >= 0 for v in values):
+        if not typedef_vla and all(isinstance(v, int) and v >= 0 for v in values):
             self.reject(name_offset, "variable length array folded to constant array as an extension",
                         pedantic=True)
             return
@@ -512,6 +579,12 @@ class DeclChecks:
             if target is None:
                 default = True
                 continue
+            tchain = self.chain(target["declarator"])[1] + self.typedef_chain(self.specs_info_of(target))
+            if any(self.vla_bound(b) for b in self.vm_bounds(tchain)):
+                t = self.type_name_ft(target)
+                self.type_reject(self.start_of(target), f"type {self.show(t) if t is not None else ''} in generic "
+                                                        f"association is a variably modified type")
+                return
             t = self.type_name_ft(target)
             if t is None:
                 return

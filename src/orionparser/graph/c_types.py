@@ -294,17 +294,23 @@ class TypeChecks:
                             for p in parameters)
             return ("f", returned, None, False, knr)
         params, variadic = [], False
-        for p in parameters:
-            if p.get("type") == "Ellipsis":
-                variadic = True
-                continue
-            if p.get("type") != "Parameter":
-                return None
-            if p.get("declarator") is None and len(parameters) == 1 and self.is_void(p):
-                break
-            base = self.spec_ft(p["specifiers"])
-            _, chain = self.chain(p.get("declarator"))
-            params.append(self.adjust_parameter(self.derive_ft(base, chain)))
+        # (the parameters are read in the prototype's scope: a tag declared there — `int a[sizeof(struct S
+        # {…})]` — is the prototype's, not the enclosing scope's: Clang's function prototype scope)
+        self.push()
+        try:
+            for p in parameters:
+                if p.get("type") == "Ellipsis":
+                    variadic = True
+                    continue
+                if p.get("type") != "Parameter":
+                    return None
+                if p.get("declarator") is None and len(parameters) == 1 and self.is_void(p):
+                    break
+                base = self.spec_ft(p["specifiers"])
+                _, chain = self.chain(p.get("declarator"))
+                params.append(self.adjust_parameter(self.derive_ft(base, chain)))
+        finally:
+            self.pop()
         return ("f", returned, tuple(params), variadic, None)
 
     @staticmethod
