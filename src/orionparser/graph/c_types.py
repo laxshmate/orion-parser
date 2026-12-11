@@ -47,43 +47,40 @@ def B(name, quals=_NO_QUALS):
     return ("b", name, frozenset(quals))
 
 
-# Clang 18's x86-64 register names for asm clobbers (X86TargetInfo GCCRegNames, aliases and AddlRegNames; found
-# with clang: every other spelling is "unknown register name"), and the count of GCCRegNames (a clobber may be a
-# number below it)
-_X86_REGISTERS = frozenset(
-    ["ax", "bx", "cx", "dx", "si", "di", "bp", "sp", "al", "bl", "cl", "dl", "ah", "bh", "ch", "dh",
-     "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
-     "st", "argp", "flags", "fpcr", "fpsr", "dirflag", "frame", "cr0", "cr2", "cr3", "cr4", "cr8",
-     "dr0", "dr1", "dr2", "dr3", "dr6", "dr7"] +
-    ["st(%d)" % i for i in range(1, 8)] + ["mm%d" % i for i in range(8)] + ["k%d" % i for i in range(8)] +
-    ["tmm%d" % i for i in range(8)] + ["bnd%d" % i for i in range(4)] +
-    ["%s%d" % (kind, i) for kind in ("xmm", "ymm", "zmm") for i in range(32)] +
-    ["r%d%s" % (i, suffix) for i in range(8, 16) for suffix in ("", "b", "w", "d")])
-_X86_REGISTER_COUNT = 165
+def _asm_register_target():
+    """The register table of the target (``ORION_CLANG_TARGET``: AArch64, 32-bit ARM, else x86-64)."""
+    import os
+    target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
+    if target.startswith(("aarch64", "arm64")):
+        return "aarch64"
+    if target.startswith(("arm", "thumb")):
+        return "arm"
+    return "x86_64"
 
 
-def _valid_x86_clobber(name):
+def _valid_clobber(name, target=None):
+    """Clang's TargetInfo::isValidClobber: "memory", "cc", "unwind", a register name of the target (after one `%`
+    or `#`: removeGCCRegisterPrefix), or a number below the count of its GCCRegNames (StringRef::getAsInteger with
+    radix 0); the names are clang 18's (c_asm_registers.py, made from clang)."""
     import re
+    from .c_asm_registers import COUNT, NAMES
+    target = target or _asm_register_target()
     if name in ("memory", "cc", "unwind"):
         return True
     if name[:1] in ("%", "#"):
         name = name[1:]
     if name[:1].isdigit() and re.fullmatch(r"0[xX][0-9a-fA-F]+|0[bB][01]+|[0-9]+", name):
         text = name.lower()
-        try:
-            if text.startswith("0x"):
-                number = int(text[2:], 16)
-            elif text.startswith("0b"):
-                number = int(text[2:], 2)
-            elif text.startswith("0") and len(text) > 1:
-                number = int(text[1:], 8)
-            else:
-                number = int(text, 10)
-        except ValueError:
-            number = None
-        if number is not None:
-            return number < _X86_REGISTER_COUNT
-    return name in _X86_REGISTERS
+        if text.startswith("0x"):
+            number = int(text[2:], 16)
+        elif text.startswith("0b"):
+            number = int(text[2:], 2)
+        elif text.startswith("0") and len(text) > 1:
+            number = int(text[1:], 8)
+        else:
+            number = int(text, 10)
+        return number < COUNT[target]
+    return name in NAMES[target]
 
 
 def fn_noreturn(t):
@@ -1317,18 +1314,13 @@ class TypeChecks:
                 return
 
     def check_asm_clobbers(self, s):
-        """Clang's isValidClobber on x86-64 (after the operands): "memory", "cc", a register name of
-        X86TargetInfo (optionally after one `%` / `#`), or a number below the count of its GCCRegNames (C radix
-        prefixes); else "unknown register name 'x' in asm", at the clobber's string."""
-        import os
-        target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
-        if not target.startswith("x86_64"):
-            return
+        """Clang's isValidClobber (after the operands; _valid_clobber, for x86-64, ARM and AArch64): else
+        "unknown register name 'x' in asm", at the clobber's string."""
         from orionparser.languages.c.pipeline import _constraint_text
         self.about(s)
         for clobber in s.get("clobbers") or ():
             name = _constraint_text(clobber)
-            if not _valid_x86_clobber(name):
+            if not _valid_clobber(name):
                 self.type_reject(self.start_of(clobber), f"unknown register name '{name}' in asm")
                 return
 

@@ -1,0 +1,52 @@
+"""Clang 18's asm clobber register names per target (written by tools/conformance/gen_c_asm_registers.py
+from clang itself; do not edit).  NAMES: what a clobber may be (after one `%` or `#`) besides "memory",
+"cc" and "unwind"; COUNT: the number of the target's GCCRegNames (a clobber may be a number below it)."""
+
+NAMES = {
+    'x86_64': frozenset({
+        'ah', 'al', 'argp', 'ax', 'bh', 'bl', 'bnd0', 'bnd1', 'bnd2', 'bnd3', 'bp', 'bx', 'ch', 'cl', 'cr0', 'cr2',
+        'cr3', 'cr4', 'cr8', 'cx', 'dh', 'di', 'dirflag', 'dl', 'dr0', 'dr1', 'dr2', 'dr3', 'dr6', 'dr7', 'dx', 'eax',
+        'ebp', 'ebx', 'ecx', 'edi', 'edx', 'esi', 'esp', 'flags', 'fpcr', 'fpsr', 'frame', 'k0', 'k1', 'k2', 'k3',
+        'k4', 'k5', 'k6', 'k7', 'mm0', 'mm1', 'mm2', 'mm3', 'mm4', 'mm5', 'mm6', 'mm7', 'r10', 'r10b', 'r10d', 'r10w',
+        'r11', 'r11b', 'r11d', 'r11w', 'r12', 'r12b', 'r12d', 'r12w', 'r13', 'r13b', 'r13d', 'r13w', 'r14', 'r14b',
+        'r14d', 'r14w', 'r15', 'r15b', 'r15d', 'r15w', 'r8', 'r8b', 'r8d', 'r8w', 'r9', 'r9b', 'r9d', 'r9w', 'rax',
+        'rbp', 'rbx', 'rcx', 'rdi', 'rdx', 'rsi', 'rsp', 'si', 'sp', 'st', 'st(1)', 'st(2)', 'st(3)', 'st(4)',
+        'st(5)', 'st(6)', 'st(7)', 'tmm0', 'tmm1', 'tmm2', 'tmm3', 'tmm4', 'tmm5', 'tmm6', 'tmm7', 'xmm0', 'xmm1',
+        'xmm10', 'xmm11', 'xmm12', 'xmm13', 'xmm14', 'xmm15', 'xmm16', 'xmm17', 'xmm18', 'xmm19', 'xmm2', 'xmm20',
+        'xmm21', 'xmm22', 'xmm23', 'xmm24', 'xmm25', 'xmm26', 'xmm27', 'xmm28', 'xmm29', 'xmm3', 'xmm30', 'xmm31',
+        'xmm4', 'xmm5', 'xmm6', 'xmm7', 'xmm8', 'xmm9', 'ymm0', 'ymm1', 'ymm10', 'ymm11', 'ymm12', 'ymm13', 'ymm14',
+        'ymm15', 'ymm16', 'ymm17', 'ymm18', 'ymm19', 'ymm2', 'ymm20', 'ymm21', 'ymm22', 'ymm23', 'ymm24', 'ymm25',
+        'ymm26', 'ymm27', 'ymm28', 'ymm29', 'ymm3', 'ymm30', 'ymm31', 'ymm4', 'ymm5', 'ymm6', 'ymm7', 'ymm8', 'ymm9',
+        'zmm0', 'zmm1', 'zmm10', 'zmm11', 'zmm12', 'zmm13', 'zmm14', 'zmm15', 'zmm16', 'zmm17', 'zmm18', 'zmm19',
+        'zmm2', 'zmm20', 'zmm21', 'zmm22', 'zmm23', 'zmm24', 'zmm25', 'zmm26', 'zmm27', 'zmm28', 'zmm29', 'zmm3',
+        'zmm30', 'zmm31', 'zmm4', 'zmm5', 'zmm6', 'zmm7', 'zmm8', 'zmm9',
+    }),
+    'arm': frozenset({
+        'a1', 'a2', 'a3', 'a4', 'd0', 'd1', 'd10', 'd11', 'd12', 'd13', 'd14', 'd15', 'd16', 'd17', 'd18', 'd19',
+        'd2', 'd20', 'd21', 'd22', 'd23', 'd24', 'd25', 'd26', 'd27', 'd28', 'd29', 'd3', 'd30', 'd31', 'd4', 'd5',
+        'd6', 'd7', 'd8', 'd9', 'fp', 'ip', 'lr', 'pc', 'q0', 'q1', 'q10', 'q11', 'q12', 'q13', 'q14', 'q15', 'q2',
+        'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'r0', 'r1', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15', 'r2', 'r3',
+        'r4', 'r5', 'r6', 'r7', 'r8', 'r9', 'rfp', 's0', 's1', 's10', 's11', 's12', 's13', 's14', 's15', 's16', 's17',
+        's18', 's19', 's2', 's20', 's21', 's22', 's23', 's24', 's25', 's26', 's27', 's28', 's29', 's3', 's30', 's31',
+        's4', 's5', 's6', 's7', 's8', 's9', 'sl', 'sp', 'v1', 'v2', 'v3', 'v4', 'v5', 'v6',
+    }),
+    'aarch64': frozenset({
+        'd0', 'd1', 'd10', 'd11', 'd12', 'd13', 'd14', 'd15', 'd16', 'd17', 'd18', 'd19', 'd2', 'd20', 'd21', 'd22',
+        'd23', 'd24', 'd25', 'd26', 'd27', 'd28', 'd29', 'd3', 'd30', 'd31', 'd4', 'd5', 'd6', 'd7', 'd8', 'd9', 'fp',
+        'lr', 'p0', 'p1', 'p10', 'p11', 'p12', 'p13', 'p14', 'p15', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9',
+        'pn0', 'pn1', 'pn10', 'pn11', 'pn12', 'pn13', 'pn14', 'pn15', 'pn2', 'pn3', 'pn4', 'pn5', 'pn6', 'pn7', 'pn8',
+        'pn9', 'r0', 'r1', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15', 'r16', 'r17', 'r18', 'r19', 'r2', 'r20', 'r21',
+        'r22', 'r23', 'r24', 'r25', 'r26', 'r27', 'r28', 'r29', 'r3', 'r30', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9', 's0',
+        's1', 's10', 's11', 's12', 's13', 's14', 's15', 's16', 's17', 's18', 's19', 's2', 's20', 's21', 's22', 's23',
+        's24', 's25', 's26', 's27', 's28', 's29', 's3', 's30', 's31', 's4', 's5', 's6', 's7', 's8', 's9', 'sp', 'v0',
+        'v1', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v18', 'v19', 'v2', 'v20', 'v21', 'v22', 'v23',
+        'v24', 'v25', 'v26', 'v27', 'v28', 'v29', 'v3', 'v30', 'v31', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'w0', 'w1',
+        'w10', 'w11', 'w12', 'w13', 'w14', 'w15', 'w16', 'w17', 'w18', 'w19', 'w2', 'w20', 'w21', 'w22', 'w23', 'w24',
+        'w25', 'w26', 'w27', 'w28', 'w29', 'w3', 'w30', 'w31', 'w4', 'w5', 'w6', 'w7', 'w8', 'w9', 'wsp', 'x0', 'x1',
+        'x10', 'x11', 'x12', 'x13', 'x14', 'x15', 'x16', 'x17', 'x18', 'x19', 'x2', 'x20', 'x21', 'x22', 'x23', 'x24',
+        'x25', 'x26', 'x27', 'x28', 'x29', 'x3', 'x30', 'x31', 'x4', 'x5', 'x6', 'x7', 'x8', 'x9', 'z0', 'z1', 'z10',
+        'z11', 'z12', 'z13', 'z14', 'z15', 'z16', 'z17', 'z18', 'z19', 'z2', 'z20', 'z21', 'z22', 'z23', 'z24', 'z25',
+        'z26', 'z27', 'z28', 'z29', 'z3', 'z30', 'z31', 'z4', 'z5', 'z6', 'z7', 'z8', 'z9', 'za', 'zt0',
+    }),
+}
+COUNT = {'x86_64': 165, 'arm': 96, 'aarch64': 226}

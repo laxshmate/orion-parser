@@ -310,3 +310,20 @@ def test_noreturn_goes_on_the_function_chunk_nearest_the_name(tmp_path):
                         "void (*getp(void))(void);\n"
                         "void t(int x) {\n  if (x) getfp();\n  if (x > 1) getp()();\n}\n")
     assert noreturn_lines(g) == [4]
+
+
+@pytest.mark.parametrize("target, clobbers, where", [
+    # (clang 18 --target=…: the first unknown register name, at its string; c_asm_registers.py is made from clang)
+    ("arm-linux-musleabi", '"r0", "d31", "q15", "s3", "lr", "%r12", "#sp", "95", "memory", "cc"', None),
+    ("arm-linux-musleabi", '"x0"', (1, 30)),
+    ("arm-linux-musleabi", '"96"', (1, 30)),
+    ("aarch64-linux-gnu", '"x0", "w30", "z31", "p15", "pn3", "zt0", "za", "%v7", "225", "fp"', None),
+    ("aarch64-linux-gnu", '"226"', (1, 30)),
+    ("aarch64-linux-gnu", '"rax"', (1, 30)),
+    ("x86_64-linux-gnu", '"r16"', (1, 30)),
+    ("x86_64-linux-gnu", '"x0"', (1, 30)),
+])
+def test_asm_clobbers_of_each_target(tmp_path, monkeypatch, target, clobbers, where):
+    monkeypatch.setenv("ORION_CLANG_TARGET", target)
+    found = first_error(tmp_path, 'void f(void){ __asm__("" ::: ' + clobbers + '); }\n')
+    assert (found[:2] if found else None) == where
