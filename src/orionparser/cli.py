@@ -12,6 +12,18 @@ from typing import Any
 from orionparser.registry import get_language, get_pipeline, supported_extensions
 
 
+
+def _encodable(text, fmt):
+    """Text that UTF-8 can write: a byte of the source that is not UTF-8 (a Latin-1 file, kept as a surrogate escape
+    U+DC80..U+DCFF, C spec §12.21.3) is written ``\\udcXX`` in JSON (the same string when read back) and ``\\xXX``
+    in the other formats."""
+    if not any("\udc80" <= c <= "\udcff" for c in text):
+        return text
+    form = "\\u%04x" if fmt == "json" else None
+    return "".join((form % ord(c) if form else "\\x%02X" % (ord(c) - 0xDC00)) if "\udc80" <= c <= "\udcff" else c
+                   for c in text)
+
+
 def _collect_files(path: Path) -> list[Path]:
     """Resolve path to a list of parseable files."""
     if path.is_file():
@@ -589,7 +601,7 @@ def cmd_graph(args: argparse.Namespace) -> None:
     # project warnings (ODR, skipped configurations …) and the choice among same-named symbols
     view.setdefault("warnings", [])
     view["warnings"] += notes + [{"level": w["level"], "message": w["message"]} for w in g.graph.get("warnings", ())]
-    text = render(view, args.format)
+    text = _encodable(render(view, args.format), args.format)
     if args.output:
         out = Path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -646,7 +658,7 @@ def cmd_list(args: argparse.Namespace) -> None:
         _report_errors(g)
     try:
         rows = build_rows(g, args.kind, include_system=args.include_system)
-        text = render_rows(rows, args.format)
+        text = _encodable(render_rows(rows, args.format), args.format)
     except ListError as error:
         print(f"Error: {error}", file=sys.stderr)
         raise SystemExit(1) from error
