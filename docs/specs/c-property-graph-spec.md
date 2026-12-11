@@ -1588,6 +1588,8 @@ sysroot の `-isystem` で前処理させ、.c からの clang の関数名・�
   未定義の動作(符号つき整数の桁あふれ、`INT_MIN / -1`、`-INT_MIN`、NaN になる浮動小数点の演算、整数の型に入らない浮動小数点
   からの変換)は、CheckEvalInICE(EM_ConstantExpression)では評価を止める(組込み関数の呼び出しは ICE でなくなり、畳み込みの
   拡張になる)。それ以外の畳み込み(EM_IgnoreSideEffects)では続ける。
+  CheckICE の `x / -1`・`x % -1` の判定は通常の算術変換後の型で行う(`(signed char)0x80 / -1` は int の -128 の除算で ICE、
+  監査 audit7 ce01)。
 - **複素数(監査 audit7)**: `c_float.Cx`(実部・虚部は同じ形式の浮動小数点、または GNU の整数の複素数の Int)。
   `__builtin_complex`、虚数の定数(`2.0i`、`3i`)、複素数の型へのキャスト(整数の複素数も)、`__real__` / `__imag__`、
   単項の `-` と `~`(共役)、`+` `-` `*` `/`(clang の ComplexExprEvaluator: C11 Annex G の乗算の NaN・無限大の扱い、除算の
@@ -2227,7 +2229,7 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 
 壊し方(`check_c_mutations.py`): `address-fold-off`、`builtins-unevaluated`、`builtin-calls-ice`、`literal-length-unknown`、
 `vector-mode-ignored`、`tentative-arrays-incomplete`、`float-formats-as-double`、`complex-division-naive`、`ub-ignored-in-ice`、
-`pedantic-before-sema`、`prototype-bounds-unbuilt`、`nested-parameter-bounds-skipped`、`kr-names-visible`、`typedef-vla-ignored`、`oracle-expanded-columns`。ケース: `tests/conformance/c_pedantic/a7_*.c`(494 本、clang と受理・最初の
+`pedantic-before-sema`、`prototype-bounds-unbuilt`、`nested-parameter-bounds-skipped`、`kr-names-visible`、`typedef-vla-ignored`、`oracle-expanded-columns`、`minimum-before-promotion`。ケース: `tests/conformance/c_pedantic/a7_*.c`(495 本、clang と受理・最初の
 エラーの位置を比べる)、`c_cases/a7_*.c`(39 本、定数の値を libclang と比べる)、`tests/graph/test_c_audit7_constants.py`。
 
 - **宣言子の中の式の検査**(監査役の追加の指示): プロトタイプの引数・関数へのポインタの引数・関数宣言の返す型・typedef・
