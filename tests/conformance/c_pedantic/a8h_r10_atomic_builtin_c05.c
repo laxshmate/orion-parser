@@ -1,0 +1,2 @@
+_Atomic float a;
+void f(void) { __c11_atomic_fetch_add(&a, 1, 0); }

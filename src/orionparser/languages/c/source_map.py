@@ -464,14 +464,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             return source[:cut] + tail
         passes.insert(0, dict(tolerant=False, edit_preprocessed=edit, _collect_pedantic=True))
     elif cut is None:
-        # (an error at a literal Clang's lexer or literal parser rejects — `0x`, a character constant too large:
-        # the rest of its declaration was acted on first; the literal read as `0` — audit8 R12)
-        source_text = getattr(error, "source_text", None)
-        literal = re.compile(r"""(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*'?|\.?[0-9](?:[eEpP][+-]|[0-9A-Za-z_.])*""").match(
-            source_text, error.offset) if source_text is not None else None
-        if literal is not None and literal.end() > error.offset:
-            def as_zero(source, at=error.offset, end=literal.end()):
-                return source[:at] + "0" + " " * (end - at - 1) + source[end:]
+        as_zero = _zero_literal_edit(error)
+        if as_zero is not None:
             passes.insert(0, dict(tolerant=False, edit_preprocessed=as_zero, _collect_pedantic=True))
     for extra in passes:
         _ORDERING.active = True
@@ -504,9 +498,40 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 found.append((at, message))
         if found:
             break
-    # (the first one found: the builder checks in Clang's order — `int a[1][] = 0;` has the element type's error
-    # (GetTypeForDeclarator) before the initializer's, though the initializer's is at the name, earlier: audit8 R20)
+    return _first_found(found)
+
+
+def _pp_order_index(diagnostic):
+    """The output index at which the preprocessor reported ``diagnostic`` — None for a lexical diagnostic of Clang's
+    -pedantic-errors, which is flushed with the lines read, not at its token (its place is compared instead:
+    audit8 R20)."""
+    return None if getattr(diagnostic, "lexical", False) else getattr(diagnostic, "out_index", None)
+
+
+def _first_found(found):
+    """The first error found: the builder checks in Clang's order — `int a[1][] = 0;` has the element type's error
+    (GetTypeForDeclarator) before the initializer's, though the initializer's is at the name, earlier (audit8 R20)."""
     return found[0][1] if found else None
+
+
+def _zero_literal_edit(error):
+    """For an error at a literal Clang's lexer or literal parser rejects (`0x`, a character constant too large —
+    Clang reports at the suffix, the literal starts before it): an edit of the text that reads the literal as `0`,
+    so that the rest of its declaration, which Clang acted on first, is built (audit8 R12); else None."""
+    source_text = getattr(error, "source_text", None)
+    if source_text is None:
+        return None
+    begin = error.offset
+    while begin > 0 and (source_text[begin - 1].isalnum() or source_text[begin - 1] in "_."):
+        begin -= 1
+    literal = re.compile(r"""(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*'?|\.?[0-9](?:[eEpP][+-]|[0-9A-Za-z_.])*""").match(
+        source_text, begin if source_text[begin:begin + 1].isdigit() else error.offset)
+    if literal is None or not literal.start() <= error.offset < literal.end():
+        return None
+
+    def as_zero(source, at=literal.start(), end=literal.end()):
+        return source[:at] + "0" + " " * (end - at - 1) + source[end:]
+    return as_zero
 
 
 def _declaration_end_after(source, offset):
@@ -796,7 +821,7 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
             first = next((d for d in result.diagnostics if d.severity in failing), None)
             # (a lexical diagnostic of Clang's -pedantic-errors is flushed with the lines read, not at its token:
             # its place is compared instead — audit8 R20)
-            failure.pp_index = None if getattr(first, "lexical", False) else getattr(first, "out_index", None)
+            failure.pp_index = _pp_order_index(first)
         raise failure from error
 
     if not gnu_extensions and not tolerant and preprocessed:

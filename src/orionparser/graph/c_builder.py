@@ -1329,6 +1329,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.owner = saved
                 index += 1
 
+    def attach_typeof_at(self, owner, specifiers, index):
+        """attach_typeof for a parameter of a function type inside a declarator: the children of ``owner`` from
+        ``index`` on; the next index."""
+        if not _typeof_expression(specifiers):
+            return index
+        before = len(self.edges)
+        self.attach_typeof(owner, specifiers, start=index)
+        return index + sum(1 for edge in self.edges[before:] if edge[0] == owner)
+
     def typedef(self, name, info, chain, item):
         if self.fn is None:
             self.fix_variably_modified(chain, "typedef", self.name_offset(item["declarator"]), info=info)
@@ -1546,6 +1555,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 pname, pchain = self.chain(param["declarator"]) if param["declarator"] is not None else (None, [])
                 var = self.prototype_param(param, pinfo, pname, pchain, name)
                 made.append(var)
+                self.attach_typeof(var, param["specifiers"])
                 self.bounds(var, pchain)
                 if pname is not None:
                     self.scopes[-1][pname] = var
@@ -1970,6 +1980,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 pinfo = self.specs(param["specifiers"])
                 pname, pchain = self.chain(param["declarator"]) if param.get("declarator") is not None else (None, [])
                 var = self.prototype_param(param, pinfo, pname, pchain, self.nodes[owner].get("name") or "")
+                index = self.attach_typeof_at(owner, param["specifiers"], index)
                 index = self.bounds(owner, pchain, start=index, evaluated=False, prefix=f"{path}({position})",
                                     named=pname)
                 if pname is not None:
@@ -3596,6 +3607,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.check_definition_parameter(var, param, src, pname)
             self.type_edge(var, ct)
             self.unresolved_type_edge(var, ct)
+            if _typeof_expression(pinfo.get("specifiers")):
+                self.attach_typeof(var, pinfo["specifiers"])      # (audit8 R21)
             self.bounds(var, pchain)
             self.ast(node, var, "param", position)
             self.flow_param(node, position, var, ct)
@@ -4352,9 +4365,30 @@ class _Flow:
                     edges.append((defs[bit][0], use, {"layer": M.DFG, "var": var}))
 
 
+def _typeof_expression(specifiers):
+    """``__typeof__(expression)`` (or a typeof of a type name with a bound) in the specifiers (audit8 R21)."""
+    for spec in specifiers or ():
+        if isinstance(spec, dict) and spec.get("type") == "GNUTypeof":
+            operand = spec.get("operand") or {}
+            if operand.get("type") != "TypeName":
+                return True
+            if _typeof_expression(operand.get("specifiers")):
+                return True
+            node, chain = operand.get("declarator"), []
+            while isinstance(node, dict) and node.get("type") != "Identifier":
+                chain.append(node)
+                node = node.get("declarator")
+            if _declarator_has_sizes(chain):
+                return True
+    return False
+
+
 def _parameters_have_sizes(parameters):
-    """A parameter list with an array bound in it (nested function types too)."""
+    """A parameter list with an array bound in it (nested function types too), or a typeof of an expression
+    (Clang's ParmVarDecl TypeLoc has the expression: a node, audit8 R21)."""
     for param in parameters or ():
+        if isinstance(param, dict) and param.get("type") == "Parameter" and _typeof_expression(param.get("specifiers")):
+            return True
         if isinstance(param, dict) and param.get("type") == "Parameter" and param.get("declarator") is not None:
             node = param["declarator"]
             chain = []

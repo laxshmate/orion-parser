@@ -2370,6 +2370,126 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 
 ### 12.21 監査 audit8 を受けた変更(2026-12-11)
 
+独立監査 8 回目(105 ファイル、根本原因 R1〜R24。正解役は §12.18 と同じ、ARM / AArch64 は clang `--target=arm-linux-musleabi` /
+`aarch64-linux-gnu`)。担当 G・H・I が分けて直した。
+
+#### 12.21.2 担当 H の項目(Sema・属性・アトミック・ベクトル・配置・エラーの順)
+
+R7、R10、R11、R12、R16、R17、R18、R20、R21、R22(a)。規則はすべて clang 18.1.8 のソース(SemaDeclAttr.cpp、
+SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTContext.cpp)で確かめ、clang と比べた。
+
+- **R7 配列の要素の大きさは整列の倍数**(BuildArrayType の checkArrayElementAlignment): `typedef char C8
+  __attribute__((aligned(8))); C8 a[3];` は `[` の位置で「size of array element of type 'C8' (aka 'char') (1 bytes) isn't a
+  multiple of its alignment (8 bytes)」。要素の完全性の検査の後、その `[` の要素数の型・値の検査より前(宣言子の内側の
+  `[` から順)。要素の基の型の大きさと整列は typedef の `aligned` を含む(`DeclChecks.specifier_layout`: typedef 名、その
+  `__typeof__`、`_Atomic(T)`。完全な型は typedef を持たないため)。変数・メンバ・typedef・引数・型名の全部の宣言子で。
+  変数の宣言子の型の検査(`check_parameter_shapes` / `check_declarator_shape`)は clang の GetTypeForDeclarator と同じく
+  `declare_var` の最初(可変長配列の畳み込み・再宣言の検査より前)。型名の中の未宣言のタグ(`sizeof(struct X[-1])`)は
+  検査の前に宣言する(「array has incomplete element type」が要素数の検査より先)。
+- **R22(a) ARM / AArch64 のビットフィールド**: clang の TargetInfo::useZeroLengthBitfieldAlignment(AAPCS と AArch64)では
+  名前の無いビットフィールド(幅 0 だけでなく)の整列が構造体の整列に入る(ItaniumRecordLayoutBuilder::LayoutBitField:
+  「Anonymous members don't affect the overall record alignment, except on targets where they do」)。名前の無い
+  ビットフィールドの `aligned` / `packed` / `mode` も名前のあるものと同じく効く(x86-64 でも `int : 0
+  __attribute__((aligned(8)))` は次のメンバを 8 に置く)。`#pragma pack`・`packed`・`aligned`・共用体・入れ子の構造体を
+  混ぜた生成 450 構造体(約 900 値)× 3 ターゲットで clang と一致。
+- **R10 `_Atomic`**:
+  - 波括弧の初期化子: clang の InitListChecker::CheckListElementTypes で AtomicType はスカラ・ベクトル・レコード・配列の
+    どれでもないので `{` の位置で「illegal initializer type '_Atomic(int)'」(入れ子の並び、複合リテラル、GCC 11 の
+    `<stdatomic.h>` の `ATOMIC_FLAG_INIT` = `{ 0 }` も)。`_Atomic` の構造体へ波括弧を省いて入らない(式が全体を初期化し、
+    型が違えば「initializing … with an expression of incompatible type」)。共用体の並びは最初のメンバ(変換を検査)。
+  - 指示子のある並びでスカラ・ベクトル・`_Atomic` を初期化するのは「initialization of non-aggregate type … with a
+    designated initializer list」(宣言の並び: 名前の位置、複合リテラル: `(`、入れ子の並び: `{`。並びの検査の順の中で)。
+  - ポインタの互換性: clang では `_Atomic` は型(AtomicType)で限定子ではない。`_Atomic(struct S) *` を `volatile void *`
+    へ渡すのは捨てる限定子が無く受理(以前は厳密モードで「discards qualifiers」)。`_Atomic int *` と `int *` は互換でない
+    (「incompatible pointer types」、比較は「comparison of distinct pointer types」、条件演算子は「pointer type
+    mismatch」、引き算は「not pointers to compatible types」)。符号だけ違う整数・入れ子のポインタの特別な診断は
+    `_Atomic` があると出ない。関数型の引数の型と互換性の比較でも `_Atomic` は残る(`c_types.strip_cvr`: const /
+    volatile / restrict だけ外す)。
+  - 組込み関数(新しいモジュール `graph/c_atomics.py`): `__atomic_*` / `__c11_atomic_*` は Sema::BuildAtomicExpr、
+    `__sync_*`(大きさ付きの `_1`〜`_16` も)は Sema::SemaBuiltinAtomicOverloaded のとおり — 引数の数(足りない: `)`、
+    多すぎる: 余分な最初の引数)、アドレスの引数(ポインタ、`__c11` は `_Atomic` へ・const でない、GNU は書き込みなら
+    const でない、`_n` と `__sync` は整数かポインタ、算術は許す型(浮動小数点は x86-64 の x87 long double を除く)、
+    GNU の総称形は自明にコピーできる型 — `_Atomic` の型・不完全な型・void・関数は不可、`__sync` は 1, 2, 4, 8, 16
+    バイト)、その後の引数を最初の引数から決まる型へ代入として変換(書かれた順)。誤りは組込み関数の名前の位置、変換は
+    引数の位置。呼び出しの型(結果)も同じ規則。GCC 11 の `<stdatomic.h>` の全マクロ(18 操作 × アトミック・普通・
+    volatile・ポインタ・浮動小数点の物、72 本)が clang と一致。GNU の `__auto_type x = e;` は `e` の左辺値変換・配列の
+    退化の後の型(stdatomic.h のマクロが使う)。
+  - 配置: ASTContext::getTypeInfo の AtomicType — 空の型は 1 バイト、MaxAtomicPromoteWidth(x86-64・AArch64 16 バイト、
+    32 ビット ARM 8 バイト)以下なら大きさを 2 の冪に切り上げて整列もそれ(`sizeof`、`_Alignof`、`__alignof__`、
+    メンバの配置。ctype は `_Atomic` を持たないので完全な型から `Evaluator.atomic_size_align`)。
+  - GNU の空の構造体・共用体(`struct E {}`)は大きさ 0・整列 1(以前は不明)。
+- **R11 GNU のベクトル**:
+  - `__builtin_convertvector(式, 型名)` を構文に加えた(`BUILTIN_CONVERTVECTOR`、`BuiltinExpression`、LALR の衝突 0)。
+    ノードは Ope Builtin(子は式、型名は `type_name_of`)、型は型名の型。SemaConvertVectorExpr の 3 つの誤り(名前の位置)。
+  - `__builtin_shufflevector`: SemaBuiltinShuffleVector の誤り(引数 2 個未満は `)`、最初の 2 つがベクトルでない・型が
+    違う、添字が定数でない・範囲外は名前の位置)。
+  - 波括弧の並び(CheckVectorType、C): 要素は配列の要素と同じ(要素の型への変換、波括弧の省略、余りは厳密モードで
+    「excess elements in vector initializer」)。最初の要素がベクトルの式ならベクトル全体を初期化する。GNU の
+    `(v4sf){1,2,3,4}` の落とした初期化子が clang と同じ(以前は 2〜4 番目を余りにしていた)。ベクトルの要素の
+    `sizeof(((v4si){0})[0])` は要素の型、ベクトルの要素の読み出しは clang 18 の評価器が定数にしない(ファイルスコープの
+    初期化子は「not a compile-time constant」)。
+  - 検証役の道具: `c_node_kinds.tsv` に `ShuffleVectorExpr` / `ConvertVectorExpr`(json)、`c_node_map` の libclang の
+    組込み関数の語に 2 つを加えた。
+- **R16 / R17 GNU 属性**(新しいモジュール `graph/c_attributes.py`): 字句解析が落とした `__attribute__((…))` を元の
+  文字列から読み直し、属性の名前の位置と引数(文字列・識別子・式)を得る。式は小さな再帰下降で構文解析器と同じ AST の
+  辞書にし、評価器と型の検査にかける。
+  - 構文解析の時点(宣言子と一緒に読まれる: 宣言子の型の検査より前): 文字列の位置(section・alias・weakref・ifunc・
+    tls_model・error・warning・target・target_clones・no_sanitize・deprecated・unavailable・warn_unused_result)に
+    文字列でないものは「expected string literal as argument of 'x' attribute」、評価されない文字列の単純でない
+    エスケープは「invalid escape sequence」、式の位置の型名は「expected expression」/「unexpected type name」、式の中の
+    宣言されていない識別子(属性を知らなくても。最初の引数の単独の識別子は識別子の引数として見ない)。
+  - 宣言が処理される時点(ProcessDeclAttributes: 宣言の型の後、再宣言の検査の前。構造体・共用体・列挙は本体の前の属性を
+    本体の前、後の属性を本体の後): checkCommonAttributeFeatures の順 — 対象(多くは警告で属性を捨てる。section・alias・
+    weakref・mode・tls_model・error / warning・flatten・target・target_clones・no_sanitize・zero_call_used_regs・overloadable
+    は誤り)、hot / cold と error / warning の両立しない組(前の宣言の hot / cold も)、引数の数(「takes no arguments」/
+    「takes one argument」/「requires exactly N arguments」/「takes at least」/「takes no more than」、属性の名前の位置、
+    書かれた綴りのまま)。その後に各ハンドラ: format(識別子、種類、引数の番号 — 範囲外・文字列でない引数・第 3 引数の
+    規則)、format_arg、nonnull、alloc_size(番号・整数の引数・32 ビットの範囲)、alloc_align、assume_aligned、sentinel、
+    aligned(整数定数・2 の冪・2^32 まで)、constructor / destructor、cleanup、visibility・zero_call_used_regs・pcs の
+    文字列、tls_model の値、定義を兼ねる alias / ifunc、weakref(大域でない・別名が無い)、regparm(ARM / AArch64 では
+    いつも誤り、x86-64 は 0〜6)、target_clones の "default"。alias / ifunc の宣言の後の定義は「redefinition」。
+  - **R16 cleanup**: 局所変数(auto / register)だけ(static・大域・引数では属性ごと無視)。引数が関数を名指す識別子で
+    なければ「'cleanup' argument [x] is not a function」(括弧・`&f`・定数: getExprLoc の位置)、引数が 1 個でない関数は
+    「must take 1 parameter」、変数へのポインタが引数の型へ代入として Compatible に変換できなければ「parameter has type …
+    which is incompatible with type …」(CheckAssignmentConstraints: 符号違い・限定子を捨てるものも不可)。位置は引数。
+    変数の型の誤りの後、変数の再定義・不完全な型・初期化子より前。
+  - システムヘッダの中の属性は検査しない: GCC 11 向けの glibc は clang 18 の知らない形(`__malloc__ (fclose, 1)`)を
+    書き、clang 自身はその枝を読まない(`__GNUC__` が 4 で別の枝。GNU モードは GCC の前処理の結果を読む、§3)。
+  - 前からの誤り: 位置の「システムヘッダの中」の印(`_Loc.in_system_header`)が無く、システムヘッダで出さないはずの
+    pedantic・DefaultError・ExtWarn の検査がいつも出していた。印を加えた。
+  - 調べた範囲: 115 の形(属性 50 種、対象・数・ハンドラ・構文の誤り、引数・メンバ・typedef・タグ)が clang と一致。
+- **R18 配列の指示子**: ActOnDesignatedInitializer(指示された初期化子を読んだ時点、並びの検査より前): 添字・GNU の範囲の
+  両端は整数定数式(GNU の畳み込みは厳密モードの pedantic、型が整数でなければ「must have integer type」)、負でない、
+  範囲が空でない(`...` の位置)。値の中の宣言されていない識別子(遅れた綴りの訂正)より先: 収集された誤りに「綴りの訂正の
+  前」の印(`before_typos`)を付け、`_semantic_error_before` は遅れて報告される未宣言の識別子の完全式の終わりまでを見る
+  (その識別子を含む構文の検査は数えない — 初期化子が定数でない、などは訂正の後)。
+- **R20 後の構文エラーと先の意味のエラー**: `_semantic_error_before` は集めた誤りのうち最初に見つけたもの(以前は
+  最も前の位置: `int a[1][] = 0;` は要素の型の誤りが初期化子の誤りより先)。c_pedantic の 2,197 本の末尾に構文エラーを
+  足した写しで clang と比べ、次を直した(以前は 69 件の差): 関数の終わりの飛び越しの検査(goto / switch / 計算型 goto、
+  `jump_fail` が収集へ)、翻訳単位の終わりの暫定定義(構文エラーより後なので数えない)、識別子の並び・内側の配列の
+  `static` / 限定子(その宣言が終わっていれば構文エラーの前に報告、`CGrammar.declarations_end`)、厳密モードの拡張の後に
+  構文エラーがある場合(拡張を含む宣言の終わりまでで切った写しでも集める)、clang の字句の pedantic(複数行の `//`
+  コメント)は行の読み出しでなく位置で順を決める、`#line 4294967295` の次の行は clang と同じく 0。写しの全部で一致。
+- **R12 厳密モードの列挙子の範囲と後の字句の誤り**: 字句・リテラルの誤り(`0x`、大きすぎる文字定数)の前に、その宣言の
+  先の部分が処理される。誤りのリテラルを `0` に置いた写しで集める(`_zero_literal_edit`)。
+- **R21 プロトタイプの引数の `__typeof__(式)`**: clang の ParmVarDecl の TypeLoc の式なので、引数の Var の子(`typeof`)
+  にし、プロトタイプの引数の Var(`prototype=True`)を作る条件に加えた(関数定義の引数、関数型の中の引数も)。名前と
+  参照・全ノードが libclang と一致。
+- **見つけて直していないもの**: 32 ビット ARM の `__int128`(clang は「__int128 is not supported on this target」、
+  `__int128_t` は宣言されていない。Orion は x86-64 と同じく受理する)。
+- `GRAPH_SCHEMA_VERSION` 15 → 16(ベクトルの組込み関数のノード、プロトタイプの引数の typeof の子、属性・アトミックの
+  配置による値)。
+
+監査 8 の比較(担当 H の 16 ファイル ce16 ce17 fr03 fr06 ly05 ly06 st01 st02 ty07 ty10 ty11 ty16 ty17 ty18 ty19 ty20、
+`C:/tmp/orion-c-audit8` の道具の写し): 後述の報告どおり。
+
+ケース: `tests/conformance/c_pedantic/a8h_*.c`(380 本、両モード)、`tests/graph/test_c_audit8_h.py`。壊し方
+(`check_c_mutations.py`): `element-alignment-unchecked`、`unnamed-bitfields-ignored-on-arm`、`atomic-brace-list-legal`、
+`atomic-as-qualifier`、`atomic-builtins-unchecked`、`atomic-layout-plain`、`vector-lists-scalar`、`convertvector-unparsed`、
+`attribute-sema-off`、`attribute-parse-off`、`cleanup-any-parameter`、`designators-unchecked`、`jumps-not-collected`、
+`deferred-declarators-late`、`typeof-parameters-unbuilt`、`literal-error-uncompleted`、`first-error-by-place`、
+`lexical-pp-index`。
+
 #### 12.21.3 担当 I の項目(前処理・ソースの文字コード・プロジェクト・キャッシュ)
 
 監査 8 回目の差のうち R13・R14・R15・R23・R24 と、ハーネスの A5・A7 の分。

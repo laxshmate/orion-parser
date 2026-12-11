@@ -224,6 +224,25 @@ MUTATIONS = {
     "cache-probes-case-blind": "the cache asks a probe again with os.path.isfile (no sysroot case, no a/../b)",
     "cache-key-env-blind": "the cache key leaves out ORION_CLANG_TARGET and the folder of relative paths",
     "gnu-view-ignored": "the all-nodes / origin comparison hands clang the .c even where GNU cpp reads it otherwise",
+    # audit8 (Maker H)
+    "element-alignment-unchecked": "an array of an element whose size is not a multiple of its alignment is accepted",
+    "unnamed-bitfields-ignored-on-arm": "an unnamed bit-field does not give the record its alignment on ARM / AArch64",
+    "atomic-brace-list-legal": "a brace-enclosed list initializes an _Atomic object",
+    "atomic-as-qualifier": "_Atomic is a qualifier in pointer compatibility (`_Atomic(T) *` to `volatile void *`)",
+    "atomic-builtins-unchecked": "the arguments of __atomic_* / __c11_atomic_* / __sync_* are not checked",
+    "atomic-layout-plain": "an _Atomic type has the size and alignment of its value type",
+    "vector-lists-scalar": "a brace-enclosed list of a GNU vector is checked as a scalar's",
+    "convertvector-unparsed": "__builtin_convertvector is an ordinary call (its type name is a syntax error)",
+    "attribute-sema-off": "the GNU attributes' subjects, argument counts and handlers are not checked",
+    "attribute-parse-off": "the GNU attributes' arguments are not checked when they are parsed",
+    "cleanup-any-parameter": "a cleanup function's parameter type is not checked",
+    "designators-unchecked": "an array designator is not checked when the designated initializer is parsed",
+    "jumps-not-collected": "a jump into a VLA's scope is not found before a later syntax error",
+    "deferred-declarators-late": "an identifier list / inner `static` before a later syntax error is reported after it",
+    "typeof-parameters-unbuilt": "a typeof(expression) in a prototype's parameter is not a node",
+    "literal-error-uncompleted": "a declaration with a bad literal is not built before that literal's error",
+    "first-error-by-place": "before a syntax error, the earliest place is reported instead of the first checked",
+    "lexical-pp-index": "Clang's lexical -pedantic-errors diagnostics are ordered by the line flush",
 }
 
 
@@ -1305,6 +1324,73 @@ def apply(name):
     elif name == "tentative-arrays-incomplete":
         from orionparser.graph import c_builder
         c_builder.CGraphBuilder.complete_tentative_arrays = lambda self: None
+    # audit8 (Maker H)
+    elif name == "element-alignment-unchecked":
+        from orionparser.graph import c_decls
+        c_decls.DeclChecks.check_element_alignment = lambda self, base, specifiers, at: False
+    elif name == "unnamed-bitfields-ignored-on-arm":
+        from orionparser.graph import c_constant
+        c_constant._zero_length_bitfield_alignment = lambda: False
+    elif name == "atomic-brace-list-legal":
+        from orionparser.graph import c_types
+        original = c_types.TypeChecks.flush_init_checks
+
+        def flush_init_checks(self):
+            self.pending_init = [e for e in self.pending_init if e[0] != "illegal"]
+            return original(self)
+        c_types.TypeChecks.flush_init_checks = flush_init_checks
+    elif name == "atomic-as-qualifier":
+        from orionparser.graph import c_types
+        c_types.atomic_of = lambda t: False
+        c_types.strip_cvr = c_types.unqual
+    elif name == "atomic-builtins-unchecked":
+        from orionparser.graph import c_atomics
+        c_atomics.AtomicChecks.check_atomic_builtin = lambda self, *args: False
+        c_atomics.AtomicChecks.check_sync_builtin = lambda self, *args: False
+    elif name == "atomic-layout-plain":
+        from orionparser.graph import c_constant
+        c_constant.Evaluator.atomic_size_align = lambda self, ct, dims, ft, found: found
+    elif name == "vector-lists-scalar":
+        from orionparser.graph import c_builder
+        original = c_builder.CGraphBuilder.shape
+
+        def shape(self, ct, dims, depth=0):
+            found = original(self, ct, dims, depth)
+            return ("scalar",) if found is not None and found[0] == "vector" else found
+        c_builder.CGraphBuilder.shape = shape
+    elif name == "convertvector-unparsed":
+        from orionparser.languages.c import pipeline
+        pipeline._BUILTINS.pop("__builtin_convertvector", None)
+    elif name == "attribute-sema-off":
+        from orionparser.graph import c_attributes
+        c_attributes.AttributeChecks.check_attribute_sema = lambda self, *args, **kwargs: None
+    elif name == "attribute-parse-off":
+        from orionparser.graph import c_attributes
+        c_attributes.AttributeChecks.check_attribute_parse = lambda self, groups: None
+    elif name == "cleanup-any-parameter":
+        from orionparser.graph import c_attributes
+        c_attributes.AttributeChecks.assignment_compatible = lambda self, dst, src: True
+    elif name == "designators-unchecked":
+        from orionparser.graph import c_decls
+        c_decls.DeclChecks.check_designation = lambda self, item: None
+    elif name == "jumps-not-collected":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.jump_fail = lambda self, statement, message, definition: self.fail(statement, message)
+    elif name == "deferred-declarators-late":
+        from orionparser.languages.c import pipeline
+        pipeline.CGrammar.declarations_end = lambda self, limit: 0
+    elif name == "typeof-parameters-unbuilt":
+        from orionparser.graph import c_builder
+        c_builder._typeof_expression = lambda specifiers: False
+    elif name == "literal-error-uncompleted":
+        from orionparser.languages.c import source_map
+        source_map._zero_literal_edit = lambda error: None
+    elif name == "first-error-by-place":
+        from orionparser.languages.c import source_map
+        source_map._first_found = lambda found: min(found)[1] if found else None
+    elif name == "lexical-pp-index":
+        from orionparser.languages.c import source_map
+        source_map._pp_order_index = lambda diagnostic: getattr(diagnostic, "out_index", None)
     else:
         raise SystemExit(f"unknown mutation {name}")
 
