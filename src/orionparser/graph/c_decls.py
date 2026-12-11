@@ -297,26 +297,13 @@ class DeclChecks:
             if d["type"] in ("PointerDeclarator", "ArrayDeclarator"):
                 continue
             seen = set() if names and d is chain[0] else None
-            for p in d.get("parameters") or ():
-                if p.get("type") == "Parameter":
-                    name, pchain = self.chain(p.get("declarator"))
-                    self.check_parameter_shapes(pchain, depth=depth + 1)
-                    if pchain:
-                        base = self.spec_ft(p["specifiers"])
-                        if base is None:
-                            self.check_new_tag_element(p["specifiers"], pchain)
-                        self.check_declarator_shape(base, pchain, name)
-                    at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
-                elif p.get("type") == "Identifier":
-                    name, at = p["name"], self.start_of(p)
-                else:
-                    continue
-                if seen is not None and name is not None:
-                    if name in seen:
-                        self.about(None)
-                        self.type_reject(at, f"redefinition of parameter '{name}'")
-                        return
-                    seen.add(name)
+            # (in the prototype's scope, as function_ft reads them: a tag defined in a parameter is its own)
+            self.push()
+            try:
+                if self.parameters_shapes(d, seen, depth) is False:
+                    return
+            finally:
+                self.pop()
         if definition is not None:
             for declaration in definition.get("parameterDeclarations") or ():
                 base = self.spec_ft(declaration["specifiers"])
@@ -325,6 +312,30 @@ class DeclChecks:
                     self.check_parameter_shapes(pchain, depth=depth + 1)
                     if pchain:
                         self.check_declarator_shape(base, pchain, name)
+
+    def parameters_shapes(self, d, seen, depth):
+        """check_parameter_shapes for the parameters of one function declarator; False after a redefinition."""
+        for p in d.get("parameters") or ():
+            if p.get("type") == "Parameter":
+                name, pchain = self.chain(p.get("declarator"))
+                self.check_parameter_shapes(pchain, depth=depth + 1)
+                if pchain:
+                    base = self.spec_ft(p["specifiers"])
+                    if base is None:
+                        self.check_new_tag_element(p["specifiers"], pchain)
+                    self.check_declarator_shape(base, pchain, name)
+                at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
+            elif p.get("type") == "Identifier":
+                name, at = p["name"], self.start_of(p)
+            else:
+                continue
+            if seen is not None and name is not None:
+                if name in seen:
+                    self.about(None)
+                    self.type_reject(at, f"redefinition of parameter '{name}'")
+                    return False
+                seen.add(name)
+        return True
 
     def check_new_tag_element(self, specifiers, chain):
         """`void f(struct S a[]);` with no `struct S` in scope: the parameter declares a new, incomplete

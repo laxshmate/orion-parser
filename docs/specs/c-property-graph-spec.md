@@ -2341,7 +2341,7 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
   8.07 GB → 0.19 GB。原因は clang の JSON の字下げ(深さ 1 段ごとに 2 文字で、深い式は深さの 2 乗の大きさ。
   `c_cases/k12_deep_sum.c` 1 本で 8.04 GB、`k13_deep_elif.c` で 7.04 GB)。`c_clang_oracle.stream_top_level` が最上位の宣言の
   最初の 4 行より後の行の字下げを落とす(JSON では意味が無い)。
-- `GRAPH_SCHEMA_VERSION` は 13 → 14(担当 E の 13 と同時に作った変更: noreturn の辺、`Type.fixed_type`)。
+- `GRAPH_SCHEMA_VERSION` は 14 → 15(担当 E の 21c2cad の後: noreturn の辺、`Type.fixed_type`)。
 
 ケース: `tests/conformance/c_pedantic/a7_*.c`(担当 F の分 319 本、両モード)、`c_pp_cases/std/c90_skip.c`・`raw_splice.c`・
 `raw_newline.c`、`tests/graph/test_c_audit7.py`。壊し方(`check_c_mutations.py`): `noreturn-type-ignored`、
