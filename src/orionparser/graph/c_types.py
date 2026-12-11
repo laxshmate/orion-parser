@@ -37,7 +37,7 @@ _INT_RANK = {"_Bool": 0, "char": 1, "signed char": 1, "unsigned char": 1, "short
 _SIGNED_OF = {"unsigned char": "signed char", "unsigned short": "short", "unsigned int": "int",
               "unsigned long": "long", "unsigned long long": "long long", "unsigned __int128": "__int128"}
 _UNSIGNED_OF = {v: k for k, v in _SIGNED_OF.items()}
-_FLOATS = {"float": 0, "double": 1, "long double": 2}
+_FLOATS = {"float": 0, "double": 1, "long double": 2, "__float128": 3}    # (Clang's FloatingRank: __float128 above)
 _TYPE_ATTRIBUTES = ("vector_size", "ext_vector_type", "mode", "transparent_union", "address_space",
                     "neon_vector_type", "neon_polyvector_type", "matrix_type", "btf_type_tag", "noderef")
 _NO_QUALS = frozenset()
@@ -998,8 +998,7 @@ class TypeChecks:
             return self.var_ft.get(target)
         if kind == "NumericLiteral":
             raw = e["raw"].lower()
-            if any(c in raw for c in "ij") and not raw.startswith("0x") or raw.endswith(("f16", "bf16")) \
-                    or "wb" in raw:
+            if any(c in raw for c in "ij") or raw.endswith(("f16", "bf16")) or "wb" in raw:    # (i / j: imaginary)
                 return None
             found = self.evaluator.integer_literal(e["raw"])
             if found is not None:
@@ -1063,6 +1062,8 @@ class TypeChecks:
                 return B("int")
             if op in ("++", "--"):
                 return unqual(self.expr_ft(operand))
+            if op in ("__real__", "__imag__"):
+                return self.real_imag_ft(operand)
             return None
         if kind == "CastExpression":
             return unqual(self.type_name_ft(e["target"]))
@@ -1107,6 +1108,26 @@ class TypeChecks:
         if kind == "GNULabelAddress":
             return ("p", B("void"), _NO_QUALS)
         return None
+
+    def real_imag_ft(self, operand):
+        """The type of GNU `__real__` / `__imag__` of ``operand``: the element type of a complex operand, else the
+        operand's own type — no promotion: `__imag__ (char)1` is a char, `__imag__ 7` an int (Sema::CheckRealImagOperand);
+        None when not known."""
+        t = self.value_ft(operand)
+        if t is not None and t[0] == "b" and t[1].startswith("_Complex "):
+            return B(t[1][len("_Complex "):])
+        if t is None:
+            # (a GNU complex integer, which the full types do not name: its element type)
+            try:
+                typed = self.evaluator.type_of(operand)
+            except (KeyError, TypeError, AttributeError, ValueError):
+                typed = None
+            if typed is not None and typed[0] is not None and not typed[0][1] and isinstance(typed[0][0], str) \
+                    and "_Complex" in typed[0][0].split():
+                rest = " ".join(w for w in typed[0][0].split() if w != "_Complex")
+                name = _canonical_words(rest) if self.evaluator.int_type(rest) else None
+                return B(name) if name is not None else None
+        return t if self.is_arithmetic(t) else None
 
     def member_ft(self, e):
         if e["operator"] == "->":

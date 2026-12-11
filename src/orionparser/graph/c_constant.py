@@ -316,7 +316,11 @@ class Evaluator:
 
     def enum_int(self, node):
         """(bits, signed) of an enumeration's integer type (Clang: the fixed underlying type, else the one its
-        values give — c_types.underlying); 32-bit int when it is not known."""
+        values give — c_types.underlying); 32-bit int when it is not known.  With the underlying type _Bool: one
+        unsigned bit (ASTContext::getIntWidth — a conversion to it is IntegralCast / FloatingToIntegral, not to
+        bool: `(enum B)2` is 0, `(enum B)5` 1, `(enum B)0.5` 0, `(enum B)2.0` 1, saturated)."""
+        if getattr(self.b, "enum_fixed", {}).get(node) == "_Bool":
+            return 1, False
         name = self.b.underlying(node) if hasattr(self.b, "underlying") else None
         found = self.int_type(name) if name else None
         return found if found is not None else (32, True)
@@ -499,6 +503,11 @@ class Evaluator:
             if found is not None:
                 return (found[1], ()), []
             raw = e["raw"].lower()
+            if any(c in raw for c in "ij"):     # (i / j is a suffix, also after hexadecimal ones)
+                # (a GNU imaginary constant: the complex type of its value without the suffix)
+                inner = self._type_of({"type": "NumericLiteral", "raw": raw.replace("i", "").replace("j", "")},
+                                      depth + 1)
+                return None if inner is None else (("_Complex " + inner[0][0], ()), [])
             return ("float" if raw.endswith("f") else "long double" if raw.endswith("l") else
                     "__float128" if raw.endswith("q") else "double", ()), []
         if kind == "CharacterLiteral":
@@ -550,6 +559,15 @@ class Evaluator:
                 return ("int", ()), []
             if op in ("++", "--"):
                 return inner
+            if op in ("__real__", "__imag__"):
+                # (GNU: the element type of a complex operand, else the operand's own type, not promoted)
+                resolved = self.resolve(inner)
+                if resolved is not None and not resolved[0][1] and isinstance(resolved[0][0], str):
+                    words = resolved[0][0].split()
+                    if "_Complex" in words:
+                        return (" ".join(w for w in words if w != "_Complex") or "double", ()), []
+                    return resolved
+                return None
             return self.promoted(inner)
         if kind == "CastExpression":
             return b.type_name(e["target"]), b.array_dims(b.chain(e["target"]["declarator"])[1])
@@ -580,15 +598,23 @@ class Evaluator:
                             x is not None and x[0][1][:1] in ((PTR,), (ARR,)) for x in resolved):
                         return (self.ptrdiff_type(), ()), []
                     return (r[0][0], (PTR,) + r[0][1][1:]), []
-            ints = [self.int_type(r[0][0]) if r is not None and not r[0][1] and isinstance(r[0][0], str) else None
-                    for r in resolved]
+            names = [r[0][0] if r is not None and not r[0][1] and isinstance(r[0][0], str) else None
+                     for r in resolved]
+            complex_ = any(n is not None and "_Complex" in n.split() for n in names)
+            if complex_:
+                # (a complex operand: the complex type of the usual conversions of the element types)
+                names = [None if n is None else " ".join(w for w in n.split() if w != "_Complex") or "double"
+                         for n in names]
+            ints = [self.int_type(n) if n is not None else None for n in names]
             if all(i is not None for i in ints):
                 bits, signed = _common(Int(0, *ints[0]), Int(0, *ints[1]))
-                return (self.int_name(bits, signed), ()), []
-            floats = [r[0][0] for r in resolved if r is not None and isinstance(r[0][0], str)]
-            for name in ("long double", "double", "float"):
-                if any(name == f or (name == "double" and f.endswith("double") and "long" not in f) for f in floats):
-                    return (name, ()), []
+                name = self.int_name(bits, signed)
+                return (("_Complex " if complex_ else "") + name, ()), []
+            floats = [n for n in names if n is not None]
+            for name in ("__float128", "long double", "double", "float"):
+                if any(name == f or (name == "double" and f.endswith("double") and "long" not in f) or
+                       (name == "__float128" and f in ("_Float128", "__float128")) for f in floats):
+                    return (("_Complex " if complex_ else "") + name, ()), []
             return types[0]
         if kind == "CallExpression":
             if e["callee"]["type"] == "Identifier":

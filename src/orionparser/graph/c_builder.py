@@ -962,11 +962,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.check_alignas(info, ct, self.array_dims(chain), field_ft)
                 seen.add(name)
                 flexible.append((name, field_ft, field_at))
-                if width is not None:
-                    self.check_ice(width, "bit-field")
                 bit_width = self.folded(width) if width is not None else None   # None when not solved
+                held = None
                 if width is not None:
-                    self.check_bitfield_width(width, bit_width, name, self.name_offset(field["declarator"]))
+                    held = self.hold(self.check_bitfield, width, bit_width, name, self.name_offset(field["declarator"]))
                 idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.{name}")
                 var = self.add(M.VAR, None, idspec, loc=self.where(self.declarator_loc(field, field["declarator"])),
                                name=name, type=self.render(info["words"], chain),
@@ -998,6 +997,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 if width is not None:
                     self.bitfield_vars.add(var)
                     self.ast(var, self.expr(width), "width", 90)
+                    self.release(held, width)   # (after the expression's own checks: Clang's order)
                 explicit = [self.alignment_value(a) for a in info["align"]]
                 if explicit:
                     self.field_aligns[var] = max((a for a in explicit if a), default=0) or None
@@ -1010,21 +1010,21 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             if member["type"] == "StaticAssertion":
                 self.ast(node, self.static_assert(member), "member", index)
                 index += 1
-        self.check_flexible_members(node, keyword, flexible)
-        if not seen and any(member["type"] == "MemberDeclaration" for member in spec["members"]):
-            # (Clang's ActOnFields, C: a struct / union with members but none named — only unnamed bit-fields, or
-            # tags and types without declarators — ext_no_named_members_in_struct_union, at the keyword, when the
-            # body ends)
-            self.about(spec)
-            self.type_reject(self.start_of(spec), f"{keyword} without named members is a GNU extension", "pedantic")
+        with self.reported_after(spec):         # (ActOnFields: when the body ends, after its members' errors)
+            self.check_flexible_members(node, keyword, flexible)
+            if not seen and any(member["type"] == "MemberDeclaration" for member in spec["members"]):
+                # (Clang's ActOnFields, C: a struct / union with members but none named — only unnamed bit-fields,
+                # or tags and types without declarators — ext_no_named_members_in_struct_union, at the keyword)
+                self.about(spec)
+                self.type_reject(self.start_of(spec), f"{keyword} without named members is a GNU extension",
+                                 "pedantic")
 
     def unnamed_bitfield(self, node, field, member, info, label, index):
         """``int : 3;`` — no member to initialize or name, but a place in the layout (and Clang's FieldDecl):
         Var(role field, name "", unnamed=True), placed where Clang places it (the start of the member
         declaration)."""
         width = field["width"]
-        self.check_ice(width, "bit-field")
-        self.check_bitfield_width(width, self.folded(width), None, self.start_of(member))
+        held = self.hold(self.check_bitfield, width, self.folded(width), None, self.start_of(member))
         loc = self.loc(member)
         ct = (info["base"][0], info["base"][1])
         idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.:{index}")
@@ -1040,6 +1040,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         if self.fn is None:
             self.owner = (self.nodes[var]["file"], f"{label}.:")
         self.ast(var, self.expr(width), "width", 90)
+        self.release(held, width)
         self.owner = saved
         return index + 1
 
@@ -1122,20 +1123,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             name = item["name"]
             self.check_enumerator_name(name, self.start_of(item))
             idspec = self.num() if self.fn is not None else ("s", (self.placed(item))[0], name)
+            held = None
             if item["value"] is not None:
-                self.check_ice(item["value"], "enumerator")
                 found = self.folded(item["value"])
                 value = found if isinstance(found, int) else None
+                held = self.hold(self.check_enumerator_value, item, value, width, fixed, fixed_name)
                 if width is not None and value is not None:
-                    # (Clang's CheckEnumConstant with a fixed underlying type, in C: the value must be representable
-                    # in it, then it is converted to it)
-                    if not _representable(value, *width):
-                        self.about(None)
-                        self.type_reject(self.start_of(item), f"enumerator value is not representable in the "
-                                                              f"underlying type '{fixed_name}'")
                     value = _wrap_int(value, *width)
-                elif not fixed:
-                    self.check_enumerator_range(value, self.start_of(item))
             elif index and width is not None and value is not None and not _representable(value, *width):
                 # (the previous value + 1 does not fit: err_enumerator_wrapped, with the value)
                 self.about(None)
@@ -1160,6 +1154,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                     self.owner = (self.nodes[var]["file"], name)
                 self.ast(var, self.expr(item["value"]), "value", 0)
                 self.owner = saved
+                self.release(held, item["value"])     # (after the expression's own checks: Clang's order)
             self.scopes[-1][name] = var
             value = value + 1 if isinstance(value, int) else None
         if not fixed:
@@ -1170,6 +1165,25 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 if best is not None and isinstance(found, int) and not -(1 << 31) <= found < (1 << 31):
                     self.ctype[var] = (best, ())
                     self.enum_const_type[var] = best
+
+    def check_bitfield(self, width, value, name, offset):
+        """A bit-field's width: an integer constant expression (VerifyIntegerConstantExpression), then VerifyBitField."""
+        self.check_ice(width, "bit-field")
+        self.check_bitfield_width(width, value, name, offset)
+
+    def check_enumerator_value(self, item, value, width, fixed, fixed_name):
+        """The value of an enumerator written with one: an integer constant expression (VerifyIntegerConstantExpression)
+        that a fixed underlying type can represent (CheckEnumConstant, in C), else in the range of int."""
+        self.check_ice(item["value"], "enumerator")
+        if width is not None and value is not None:
+            # (Clang's CheckEnumConstant with a fixed underlying type, in C: the value must be representable in it,
+            # then it is converted to it)
+            if not _representable(value, *width):
+                self.about(None)
+                self.type_reject(self.start_of(item), f"enumerator value is not representable in the underlying "
+                                                      f"type '{fixed_name}'")
+        elif not fixed:
+            self.check_enumerator_range(value, self.start_of(item))
 
     def constant(self, node):
         """Integer value of an integer constant expression (C17 6.6, graph/c_constant.py), else None."""
@@ -1803,7 +1817,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                     self.last_tentative[node] = len(self.nodes[node]["decls"]) - 1
             # C17 6.2.7: the composite type - a length known from an earlier declaration stays (`int c[2];
             # extern int c[];` is `int[2]` there), one given now completes it (`int a[]; int a[4];`)
-            self.var_dims[node] = _composite_dims(self.var_dims.get(node), self.array_dims(chain))
+            self.var_dims[node] = _composite_dims(self.var_dims.get(node), self.array_dims(chain, info))
             self.extra_dims[node] = self.full_dims(chain, info)[len(chain):]
             self.nodes[node]["array_lengths"] = self.var_dims[node]
             self.note_const_object(node, info, chain, init, ct)
@@ -1849,7 +1863,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             # (a static local's initializer runs once, before the program starts: at a call, the value comes
             # from the previous calls, not from the initializer — no definition in the dfg)
             self.fn.var_init.add(node)
-        self.var_dims[node] = self.array_dims(chain)
+        self.var_dims[node] = self.array_dims(chain, info)
         self.extra_dims[node] = self.full_dims(chain, info)[len(chain):]
         if ("?" in self.var_dims[node] or self.variably_modified(info, chain))                 and not set(info["storage"]) & {"static", "extern"}:
             # (Clang's JumpScopeChecker: a VLA, or any variable of a variably modified type — a pointer to a VLA, a
@@ -1923,13 +1937,24 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
     def full_dims(self, chain, info):
         """``array_dims`` of a declarator, followed by the lengths of a `typeof` base type when the declarator
         has only arrays (`typeof(int[3]) a;` has length 3)."""
-        dims = self.array_dims(chain)
+        dims = self.array_dims(chain, info)
         if len(dims) == len(chain) and info.get("typeof_dims"):
             dims = dims + list(info["typeof_dims"])
         return dims
 
-    def array_dims(self, chain):
-        """Lengths of the leading array derivations: int, "?" (not a constant) or None (``[]``)."""
+    def vla_base(self, info):
+        """The base type of the specifiers ``info`` is a variable length array (a typedef of one: `typedef char
+        row[n]; row r[3];` — then the arrays of it are too)."""
+        base = (info or {}).get("base")
+        node = base[0] if base else None
+        if not isinstance(node, int) or base[1] or node not in self.typedef_ct:
+            return False
+        derivs = self.typedef_ct[node][1]
+        return derivs[:1] == (ARR,) and "?" in (self.typedef_dims.get(node) or [])
+
+    def array_dims(self, chain, info=None):
+        """Lengths of the leading array derivations: int, "?" (not a constant) or None (``[]``).  With ``info``
+        (the specifiers): an array whose elements are of a variable length array typedef is one too."""
         dims = []
         for d in chain:
             if d["type"] != "ArrayDeclarator":
@@ -1940,7 +1965,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             else:
                 value = self.bound_value(size)
                 dims.append(value if isinstance(value, int) else "?")
-        return dims
+        if dims and len(dims) == len(chain) and info is not None and self.vla_base(info):
+            dims.append("?")                # (the element: a VLA typedef)
+            return _vla_outward(dims)[:-1]
+        return _vla_outward(dims)
 
     def bounds(self, node, chain, innermost_first=False, start=0, evaluated="leading", prefix="", named=None):
         """Array bound expressions of a declarator → ``ast(size)`` children.
@@ -3330,12 +3358,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                                  "cannot jump from switch statement to this case label"))
             if s["test"] is not None:
                 fn.complexity += 1
-                self.check_ice(s["test"], "case")
                 self.cond(node, s["test"], "value", 0)
+                self.release(self.hold(self.check_ice, s["test"], "case"), s["test"])     # (after its own checks)
                 self.nodes[node]["value"] = self.folded(s["test"])
             if s.get("last") is not None:     # GNU `case a ... b:` is one case (one CaseStmt in Clang)
-                self.check_ice(s["last"], "case")
                 self.cond(node, s["last"], "value", 0)
+                self.release(self.hold(self.check_ice, s["last"], "case"), s["last"])
                 self.nodes[node]["range"] = True
                 self.nodes[node]["last_value"] = self.folded(s["last"])
             if s["test"] is not None and self.switch_cases:
@@ -4612,6 +4640,14 @@ def _reordered(paths):
         if not before < after or after[:len(before)] == before or before[:len(after)] == after:
             return True
     return paths[:1] == [None]
+
+
+def _vla_outward(dims):
+    """Array lengths with Clang's rule for an element that is a variable length array: the array of it is one too
+    (Sema::BuildArrayType: an element type of no constant size makes a VariableArrayType, whatever the bound —
+    `int b[3][m]` has the lengths ['?', '?']); an outer `[]` stays incomplete."""
+    last = max((i for i, d in enumerate(dims) if d == "?"), default=-1)
+    return [("?" if isinstance(d, int) and i < last else d) for i, d in enumerate(dims)]
 
 
 def sum_masks(masks, variables):

@@ -26,7 +26,7 @@ def _targets():
     out = []
     for name, module in list(sys.modules.items()):
         if module is None or not (name.startswith("orionparser") or name.startswith("check_c_")
-                                  or name in ("c_clang_oracle", "c_gnu_pp_oracle")):
+                                  or name in ("c_clang_oracle", "c_gnu_pp_oracle", "c_libclang_oracle")):
             continue
         for attr, value in list(vars(module).items()):
             out.append((module, attr, value))
@@ -67,8 +67,9 @@ if os.environ.get("ORION_MUTATION"):
                         "orionparser.graph.variants", "orionparser.languages.c.recorded",
                         "orionparser.languages.c.source_map", "orionparser.languages.c.cpp.preprocessor",
                         "orionparser.languages.c.cpp.output", "orionparser.languages.c.cpp.expr",
-                        "orionparser.languages.c.cpp.clang_lex", "orionparser.languages.c.lexer", "check_c_graph",
-                        "c_clang_oracle", "c_gnu_pp_oracle"):
+                        "orionparser.languages.c.cpp.clang_lex", "orionparser.languages.c.lexer",
+                        "orionparser.languages.c.cpp.target", "check_c_graph", "c_clang_oracle",
+                        "c_gnu_pp_oracle", "c_libclang_oracle"):
             importlib.import_module(_module)
         before = {(id(owner), attr): value for owner, attr, value in _targets()}
         import check_c_mutations

@@ -36,7 +36,7 @@ PTR, ARR, FUN = "ptr", "array", "func"
 _UNSIGNED_NAMES = {"unsigned char", "unsigned short", "unsigned int", "unsigned long", "unsigned long long",
                    "unsigned __int128", "char16_t"}
 _BUILTIN_WORDS = {"signed", "unsigned", "short", "long", "int", "char", "_Bool", "void", "float", "double",
-                  "_Complex", "__int128"}
+                  "_Complex", "__int128", "__float128", "_Float128"}
 
 
 def _canonical_words(words):
@@ -52,6 +52,9 @@ def _canonical_words(words):
     for name in ("void", "_Bool"):
         if count[name]:
             return name
+    if count["__float128"] or count["_Float128"]:
+        # (`_Float128` is GCC's name in the system headers, and what mode(TF) makes on x86-64: Clang's __float128)
+        return ("_Complex " if count["_Complex"] else "") + "__float128"
     if count["float"] or count["double"]:
         name = "float" if count["float"] else "long double" if count["long"] else "double"
         return ("_Complex " if count["_Complex"] else "") + name
@@ -79,6 +82,8 @@ class SemanticChecks:
         self.extension_depth = 0
         self.switch_cases = []
         self.check_node = None
+        self.held_rejects = None        # (while not None: the errors of the checks run later in Clang, see hold)
+        self.release_at = None          # (while ``release`` reports them: the end of the expression they are about)
 
     # -- reporting ---------------------------------------------------------------------------------------------
     def reject(self, offset, message, pedantic=False):
@@ -90,6 +95,9 @@ class SemanticChecks:
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):
                 return
+        if self.held_rejects is not None:
+            self.held_rejects.append((offset, message, self.check_node))
+            return
         collected = getattr(self.unit, "collected_semantic", None)
         if collected is not None:
             # (the part of a file before a syntax error, completed: every error is kept with the end of the
@@ -103,6 +111,46 @@ class SemanticChecks:
                               bool(getattr(self, "before_typos", False)), start))
             return
         raise SemanticError(self.unit.diagnostic(offset, message), offset)
+
+    def hold(self, check, *args):
+        """Run ``check(*args)`` keeping its errors (returned) instead of reporting them: Clang makes them after the
+        expression they are about is built (an integer constant expression is verified after Sema has built it —
+        `enum { F = __builtin_fabs(--0.0) < 1 };` is "expression is not assignable" at the `--` first); report them
+        with ``release`` once the expression's own checks have run."""
+        saved, self.held_rejects = self.held_rejects, []
+        try:
+            check(*args)
+            return self.held_rejects
+        finally:
+            self.held_rejects = saved
+
+    def release(self, held, expression=None):
+        """Report the errors ``hold`` kept, in order, after those of ``expression`` (the one they are about)."""
+        saved, saved_at = self.check_node, self.release_at
+        self.release_at = self.end_of(expression) if isinstance(expression, dict) else None
+        try:
+            for offset, message, node in held or ():
+                self.check_node = node
+                self.reject(offset, message)
+        finally:
+            self.check_node, self.release_at = saved, saved_at
+
+    def reported_after(self, node):
+        """A context in which errors are ordered after the end of ``node`` (in the errors of a part before a syntax
+        error, which are ordered by place): Clang makes them once the construct is complete (ActOnFields at the
+        `}` of a struct reports at its keyword)."""
+        checks = self
+
+        class _After:
+            def __enter__(self):
+                self.saved = checks.release_at
+                end = checks.end_of(node) if isinstance(node, dict) else None
+                checks.release_at = end if end is not None else self.saved
+
+            def __exit__(self, *exc):
+                checks.release_at = self.saved
+                return False
+        return _After()
 
     def about(self, node):
         """The AST node the next check is about (its end bounds where the error can be reported, see reject)."""

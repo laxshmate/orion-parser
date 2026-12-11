@@ -243,6 +243,22 @@ MUTATIONS = {
     "typeof-parameters-unbuilt": "a typeof(expression) in a prototype's parameter is not a node",
     "literal-error-uncompleted": "a declaration with a bad literal is not built before that literal's error",
     "first-error-by-place": "before a syntax error, the earliest place is reported instead of the first checked",
+    # audit8 (Maker G)
+    "hexfloat-overflow-crash": "a hexadecimal floating constant beyond double's range raises OverflowError",
+    "q-suffix-unread": "a floating constant with the q / Q suffix has no value (not binary128 __float128)",
+    "literal-rank-by-width": "an integer literal's type is named by its width (`1LL` long on LP64, long on ILP32 too)",
+    "string-prefix-first-piece": "a concatenated string literal takes the prefix of its first piece (`\"a\" U\"bc\"`)",
+    "string-units-unencoded": "a UCN / character in a string literal is one code unit (no UTF-8 / UTF-16 encoding)",
+    "bool-enum-as-byte": "an enumeration with the underlying type _Bool converts as an 8-bit unsigned integer",
+    "float128-unknown-type": "__float128 / _Float128 is not a type the full types know (_Generic, conversions)",
+    "ice-before-expression": "the integer constant expression check reports before the expression's own errors",
+    "real-imag-promoted": "the type of __real__ / __imag__ of a non-complex operand is not known",
+    "vla-outward-ignored": "an array of a variable length array keeps its constant length (`int b[3][m]`: [3, ?])",
+    "wchar-int-everywhere": "wchar_t is int on every target (ARM / AArch64: unsigned int)",
+    "size-t-unsigned-long": "size_t / ptrdiff_t are unsigned long / long on every target (ILP32: unsigned int / int)",
+    "lock-free-x86-width": "__atomic_always_lock_free uses x86-64's 8 bytes on every target",
+    "target-types-unchecked": "__int128 / __float128 are accepted on the targets that do not have them",
+    "oracle-bool-enum-signed": "the libclang oracle reads a _Bool enumerator sign-extended (BT is -1)",
 }
 
 
@@ -1314,6 +1330,82 @@ def apply(name):
             return name in self.file_scope or name in self.assumed_types
         pipeline.CGrammar.name_binding = name_binding
         pipeline.CGrammar.is_declared = is_declared
+    elif name == "hexfloat-overflow-crash":
+        from orionparser.graph import c_builder
+        original = c_builder._number
+
+        def _number(raw):
+            text = raw.rstrip("uUlL")
+            if text[:2] in ("0x", "0X") and ("." in text or "p" in text.lower()):
+                return float.fromhex(raw.rstrip("fFlLqQ"))
+            return original(raw)
+        c_builder._number = _number
+    elif name == "q-suffix-unread":
+        from orionparser.graph import c_constant
+        original = c_constant.Evaluator.floating_literal
+        c_constant.Evaluator.floating_literal = lambda self, raw: None if raw[-1:] in "qQ" else original(self, raw)
+    elif name == "literal-rank-by-width":
+        from orionparser.graph import c_constant
+        original = c_constant.Evaluator.integer_literal
+
+        def integer_literal(self, raw):
+            found = original(self, raw)
+            if found is None:
+                return None
+            return found[0], c_constant._int_name(found[0])
+        c_constant.Evaluator.integer_literal = integer_literal
+    elif name == "string-prefix-first-piece":
+        from orionparser.graph import c_constant
+        c_constant.string_prefix = lambda parts: parts[0][:parts[0].index('"')] if parts and '"' in parts[0] else ""
+    elif name == "string-units-unencoded":
+        from orionparser.graph import c_constant
+        original = c_constant._string_code_units
+
+        def _string_code_units(parts):
+            prefix, _ = original(parts)       # (every character and UCN one unit, as in a U literal)
+            return prefix, original(["U" + part[part.index('"'):] for part in parts])[1]
+        c_constant._string_code_units = _string_code_units
+    elif name == "bool-enum-as-byte":
+        from orionparser.graph import c_constant
+        original = c_constant.Evaluator.enum_int
+        c_constant.Evaluator.enum_int = lambda self, node: (8, False) if getattr(self.b, "enum_fixed", {}).get(
+            node) == "_Bool" else original(self, node)
+    elif name == "float128-unknown-type":
+        from orionparser.graph import c_checks, c_types
+        original = c_checks._canonical_words
+
+        def _canonical_words(words):
+            return None if any(w in ("__float128", "_Float128") for w in words.split()) else original(words)
+        c_checks._canonical_words = c_types._canonical_words = _canonical_words
+    elif name == "ice-before-expression":
+        from orionparser.graph import c_checks
+
+        def hold(self, check, *args):
+            check(*args)
+            return []
+        c_checks.SemanticChecks.hold = hold
+    elif name == "real-imag-promoted":
+        from orionparser.graph import c_types
+        c_types.TypeChecks.real_imag_ft = lambda self, operand: None
+    elif name == "vla-outward-ignored":
+        from orionparser.graph import c_builder
+        c_builder._vla_outward = lambda dims: list(dims)
+    elif name == "wchar-int-everywhere":
+        from orionparser.graph import c_constant
+        c_constant.Evaluator.wchar_type = lambda self: "int"
+    elif name == "size-t-unsigned-long":
+        from orionparser.graph import c_constant
+        c_constant.Evaluator.size_type = lambda self: "unsigned long"
+        c_constant.Evaluator.ptrdiff_type = lambda self: "long"
+    elif name == "lock-free-x86-width":
+        from orionparser.languages.c.cpp import target
+        target.max_atomic_inline = lambda predefined: 8
+    elif name == "target-types-unchecked":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.check_target_type = lambda self, specs: None
+    elif name == "oracle-bool-enum-signed":
+        import c_libclang_oracle
+        c_libclang_oracle.enumerator_value = lambda cursor: cursor.enum_value
     elif name == "typedef-vla-ignored":
         from orionparser.graph import c_decls
         c_decls.DeclChecks.typedef_chain = lambda self, info: []

@@ -314,6 +314,18 @@ def syntactic_facts(path, main, extra_flags=(), constants=None):
 _ARRAY_KINDS = {"CONSTANTARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY", "DEPENDENTSIZEDARRAY"}
 
 
+def enumerator_value(cursor):
+    """The value of an enumerator cursor.  libclang's clang_getEnumConstantDeclValue sign-extends the APSInt of an
+    enumeration whose underlying type is _Bool (one bit): `enum B : _Bool { BF, BT }` gives BT -1, where clang's
+    own value is 1 (its JSON AST folds `X = BT` to true, `_Static_assert(BT == 1, "")` holds) — read it unsigned."""
+    value = cursor.enum_value
+    try:
+        underlying = cursor.semantic_parent.enum_type.get_canonical().kind.name
+    except (AttributeError, ValueError):
+        underlying = None
+    return value & 1 if underlying == "BOOL" and isinstance(value, int) else value
+
+
 def array_lengths(ctype):
     """Lengths of the leading array derivations of a libclang type: int, None (``[]``) or "?" (variable)."""
     out = []
@@ -396,7 +408,7 @@ def constant_facts(root, out, seen=None, main=None):
             if kind == "FIELD_DECL" and cursor.is_bitfield():
                 out.append(("bit-width", presumed(cursor.location)[1], cursor.spelling, cursor.get_bitfield_width()))
         elif kind == "ENUM_CONSTANT_DECL":
-            out.append(("enumerator", presumed(cursor.location)[1], cursor.spelling, cursor.enum_value))
+            out.append(("enumerator", presumed(cursor.location)[1], cursor.spelling, enumerator_value(cursor)))
         elif kind == "CASE_STMT":
             values = [evaluate(_written(c).cursor) for c in node.children[:-1]]
             out.append(("case", presumed(cursor.location)[1], "", values))
