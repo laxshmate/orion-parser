@@ -2389,7 +2389,7 @@ fr10 ly05 ty26): `files 12 agree 12 disagree 0`。
 
 R1〜R6、R8、R9、R19、R22(b)(c) と、監査役が数えなかった「AArch64 の char の符号」(ce19 の F8・F254: AArch64 のターゲット設定が
 無かった)、監査役の A6・A8 の確かめ。出力(列挙子・case・`_Static_assert` の値、`array_lengths`、Num の `value`)が変わるので
-`GRAPH_SCHEMA_VERSION` 15 → 16。
+`GRAPH_SCHEMA_VERSION` 16 → 17(担当 I の 15 → 16 の後)。
 
 - **組込みターゲット `builtin:aarch64`**(§3.1 の表): musl 1.2.5 の `ARCH=aarch64` のヘッダと `clang --target=aarch64-linux-musl`
   の定義済みマクロ(x86_64・arm と同じ作り方。`make_builtin_targets.py` の `TARGETS` に追加、`--only` で 1 つだけ作れる。
