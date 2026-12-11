@@ -187,6 +187,9 @@ class Printer:
         self.chunks.append(tok.text)
         self.length += len(tok.text)
         self.printed = True
+        if "\n" in tok.text:
+            # (a raw string over several lines: the output is that many lines further, as GNU cpp counts)
+            self.src_line += tok.text.count("\n")
 
     def enter(self, ref, include_ref, include_line):
         """LC_ENTER: bring the includer to the #include line, then ``# 1 "file" 1``."""

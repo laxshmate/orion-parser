@@ -880,6 +880,12 @@ class _Run:
         if lx.line_diags is not None:
             for line, col, sev, msg in lx.line_diags.get(idx, ()):
                 self.warn((b.ref, line, col), msg, sev)
+        self.cxx_comment_diag(b, idx)
+
+    def cxx_comment_diag(self, b, idx):
+        """The first `//` comment of the file on line ``idx``: an error in C90 / C94 (on a line read), a pedwarn
+        with GNU89 -pedantic (also on a skipped line); once per file."""
+        lx = b.lx
         if lx.cxx_comments is not None and not b.warned_cxx and idx in lx.cxx_comments and b.ref.sysp <= 0:
             at = (b.ref,) + lx.cxx_comments[idx]
             msg = "C++ style comments are not allowed in ISO C90"
@@ -915,6 +921,31 @@ class _Run:
             self.mi_valid = False
         return b
 
+    def c90_skipped_line(self, b, hit, record):
+        """A skipped line whose `//` is no comment in C90 / C94 (cpplib's _cpp_lex_direct): a `/*` after it begins a
+        comment over the next lines (the lines up to its `*/` are skipped whole: a directive among them is not
+        seen; "unterminated comment" without one); an unterminated literal after it is a warning.  True when
+        the line pointer moved."""
+        lx = b.lx
+        kind, place, stop, quote = record
+        if kind == "literal":
+            seen = self.__dict__.setdefault("c90_warned", set())
+            if (id(b), hit) not in seen:
+                seen.add((id(b), hit))
+                self.lexer_diags(b, lx.pends[hit], skipped=True)
+                self.warn((b.ref,) + tuple(place), "missing terminating %s character" % quote, "warning")
+            return False
+        self.lexer_diags(b, lx.pends[hit], skipped=True)
+        if stop is None:
+            b.li = len(lx.lines)
+            b.di = len(lx.diags)
+            self.error((b.ref,) + tuple(place), "unterminated comment")
+            return True
+        while b.di < len(lx.diags) and lx.diags[b.di][0] <= lx.pends[stop]:
+            b.di += 1                   # (inside the comment: not lexed by cpplib)
+        b.li = stop + 1
+        return True
+
     # -- token sources ---------------------------------------------------------------------------------
     def next_line(self):
         """Load the next line that is not skipped into the current buffer; False at the end of input."""
@@ -935,6 +966,22 @@ class _Run:
             if self.skipping:
                 d = lx.directives
                 k = bisect_left(d, b.li)
+                c90 = getattr(lx, "c90_skip", None)
+                stop = d[k] if k < len(d) else len(lines)
+                if lx.cxx_comments is not None and not b.warned_cxx and self.pedantic and b.ref.sysp <= 0                         and not self.lexopts.c90_comments:
+                    # (GNU89 -pedantic: cpplib warns at the first `//` of the file, in a skipped group too)
+                    first = min((i for i in lx.cxx_comments if b.li <= i < stop), default=None)
+                    if first is not None:
+                        self.lexer_diags(b, lx.pends[first], skipped=True)
+                        self.cxx_comment_diag(b, first)
+                if c90:
+                    moved = False
+                    for hit in sorted(i for i in c90 if b.li <= i < stop):
+                        if self.c90_skipped_line(b, hit, c90[hit]):
+                            moved = True
+                            break
+                    if moved:
+                        continue
                 if k == len(d):
                     b.li = len(lines)
                     continue
@@ -2460,15 +2507,16 @@ class _Run:
         if kind == "import":
             # GCC marks the file once-only: a later #include of it is skipped too
             st = self.file_state.setdefault(key, {"once": False})
-            if st.get("imported") or st.get("once"):
+            if st.get("imported") or st.get("once") or self._once_copy(native, key):
                 self.includes.append(Include(b.ref.path, line, spelling, native, angled, True, kind, toks[0].col,
                                              bool(sysp), fname))
                 return
             st["imported"] = True
             st["once"] = True
+            st["host"] = native
             st = None
         skip = False
-        if st is not None and st.get("once"):
+        if (st is not None and st.get("once")) or self._once_copy(native, key):
             skip = True
         else:
             cmacro = self.mi_state.get(spelled)
@@ -2783,7 +2831,39 @@ class _Run:
         if b is not None and not b.is_include:
             self.warn(rest[0], "#pragma once in main file")
         if b is not None:
-            self.file_state.setdefault(b.key, {"once": False})["once"] = True
+            self.file_state.setdefault(b.key, {"once": False}).update(once=True, host=b.host)
+
+    def _once_copy(self, native, key):
+        """GNU cpp (should_stack_file): another file marked once-only (#pragma once, #import) of the same size and
+        modification time (seconds) and the same contents counts as the same file — a copy or a hard link is not
+        read again.  Clang (the strict analysis) keeps a file apart by its path (audit7: spec §3)."""
+        if self.clang:
+            return False
+        onces = [s["host"] for k, s in self.file_state.items() if k != key and s.get("once") and s.get("host")]
+        if not onces:
+            return False
+        try:
+            mine = os.stat(native)
+        except OSError:
+            return False
+        content = None
+        for host in onces:
+            try:
+                other = os.stat(host)
+            except OSError:
+                continue
+            if other.st_size != mine.st_size or int(other.st_mtime) != int(mine.st_mtime):
+                continue
+            try:
+                if content is None:
+                    with open(native, "rb") as f:
+                        content = f.read()
+                with open(host, "rb") as f:
+                    if f.read() == content:
+                        return True
+            except OSError:
+                continue
+        return False
 
     def pragma_push_macro(self, rest, ref, line, b):
         name = self._pragma_string_arg(rest)

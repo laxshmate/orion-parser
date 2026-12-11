@@ -259,3 +259,23 @@ def test_member_declarations_without_declarators(tmp_path):
     assert first_error(tmp_path, "struct S { enum F { A }; int x; };\n", gnu=False)[:2] == (1, 12)
     assert first_error(tmp_path, "struct S { int : 3; };\n", gnu=False)[:2] == (1, 1)
     assert first_error(tmp_path, "struct S { enum { A }; int x; };\n", gnu=False) is None
+
+
+# -- spec §3: #pragma once of a copy (GNU cpp: same size, time and contents; Clang: another file) ----------------
+def test_pragma_once_copy_is_the_same_file_for_gnu_cpp_only(tmp_path):
+    import os
+    from orionparser.languages.c.preprocess import OrionCpp
+    (tmp_path / "a.h").write_text("#pragma once\nint from_a;\n", newline="\n")
+    (tmp_path / "b.h").write_text("#pragma once\nint from_a;\n", newline="\n")       # a copy
+    (tmp_path / "c.h").write_text("#pragma once\nint from_c;\n", newline="\n")       # same size, other text
+    for name in ("a.h", "b.h", "c.h"):
+        os.utime(tmp_path / name, (1700000000, 1700000000))
+    (tmp_path / "m.c").write_text('#include "a.h"\n#include "b.h"\n#include "c.h"\nint x;\n', newline="\n")
+
+    def lines(pedantic):
+        text = OrionCpp.select().preprocess(tmp_path / "m.c", include_dirs=[tmp_path], pedantic=pedantic).text
+        return [line for line in text.splitlines() if line.strip() and not line.startswith("#")]
+    assert lines(False) == ["int from_a;", "int from_c;", "int x;"]                          # (wsl cpp -std=c17)
+    assert lines("clang") == ["int from_a;", "int from_a;", "int from_c;", "int x;"]       # (clang -E)
+    os.utime(tmp_path / "b.h", (1700000100, 1700000100))                                    # another time
+    assert lines(False) == ["int from_a;", "int from_a;", "int from_c;", "int x;"]

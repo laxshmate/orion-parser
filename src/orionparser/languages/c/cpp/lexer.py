@@ -13,7 +13,7 @@ non-ASCII character as ``\\UXXXXXXXX`` (``\\u0024`` is ``$``); the original spel
 """
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 import re
 from typing import NamedTuple
 import unicodedata
@@ -189,7 +189,7 @@ class LexedFile:
     written} of the identifiers whose ``text`` differs from it (UCNs, UTF-8).
     """
     __slots__ = ("text", "lines", "ends", "pends", "diags", "directives", "nphys", "guard", "line_diags",
-                 "cxx_comments", "spellings", "ecols")
+                 "cxx_comments", "spellings", "ecols", "c90_skip")
 
     def __init__(self, text, lines, ends, pends, diags, directives, nphys):
         self.text = text
@@ -200,6 +200,7 @@ class LexedFile:
         self.directives = directives
         self.nphys = nphys
         self.guard = None     # cached include-guard analysis
+        self.c90_skip = None  # C90: {logical line index: what its `//` is when the line is skipped} (see lex_text)
         self.line_diags = None
         self.cxx_comments = None
         self.spellings = None
@@ -355,8 +356,10 @@ def lex_text(raw, opts=DEFAULT):
     bol = True
     append = cur.append
     comments = [] if not opts.trigraphs and "??" in text else None
+    raw_spans = []            # GNU raw strings: no trigraph warning inside (cpplib)
     line_diags = None
     cxx = None
+    c90_skip = None
     spellings = None
     pos = 0
     end = len(text)
@@ -420,6 +423,17 @@ def lex_text(raw, opts=DEFAULT):
                 index = len(lines)
                 if index not in cxx:
                     cxx[index] = where(line, s - line_start) if where else (line, s - line_start + 1)
+                if c90 and index not in (c90_skip or {}):
+                    # cpplib in C90 / C94 reads `//` in a skipped group as two `/`: what follows is lexed — a `"`
+                    # or `'` starts a literal, a `/*` a comment that may run over the next lines (the next
+                    # directive is then not seen); recorded here, used when the line is skipped
+                    found = _c90_skipped_comment(text, s + 1, e)
+                    if found is not None:
+                        if c90_skip is None:
+                            c90_skip = {}
+                        kind_, at, stop = found
+                        place = where(line, at - line_start) if where else (line, at - line_start + 1)
+                        c90_skip[index] = [kind_, place, stop, text[at]]
             if k == "ubc":
                 ln, col = where(line, s - line_start) if where else (line, s - line_start + 1)
                 diags.append((ln, col, "error", "unterminated comment"))
@@ -466,6 +480,11 @@ def lex_text(raw, opts=DEFAULT):
                     spellings = {}
                 spellings[s] = t
                 t = canon
+        if k == "raw":
+            if where is not None:
+                t = _raw_string_as_written(raw, where, line, line_start, text, s, pos) or t
+            if comments is not None:
+                raw_spans.append((s, pos))
         append((kind, t, ln, col, flags, s))
         if k == "raw":
             n = text.count("\n", s, pos)
@@ -482,14 +501,61 @@ def lex_text(raw, opts=DEFAULT):
         if cur[0][1] == "#" or cur[0][1] == "%:":
             directives.append(len(lines) - 1)
     if comments is not None:
-        _trigraph_warnings(text, comments, where, diags)
+        _trigraph_warnings(text, comments, where, diags, raw_spans)
     diags.sort(key=lambda d: (d[0], d[1]))
     lx = LexedFile(text, lines, ends, pends, diags, directives, nphys)
     lx.ecols = ecols
     lx.line_diags = line_diags
     lx.cxx_comments = cxx
     lx.spellings = spellings
+    if c90_skip:
+        for record in c90_skip.values():
+            if record[0] == "comment" and record[2] is not None:
+                record[2] = bisect_left(ends, record[2] - 1)        # (the logical line of its `*/`)
+        lx.c90_skip = c90_skip
     return lx
+
+
+def _raw_string_as_written(raw, where, line, line_start, text, s, pos):
+    """A GNU raw string's spelling with the line splices and trigraphs inside it put back (cpplib's
+    lex_raw_string undoes phases 1 and 2 there): the physical text from its first to its last character."""
+    if raw.startswith("\ufeff"):
+        raw = raw[1:]
+    physical = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    l1, c1 = where(line, s - line_start)
+    n = text.count("\n", s, pos - 1)
+    end_line = line + n
+    end_start = text.rfind("\n", s, pos - 1) + 1 if n else line_start
+    l2, c2 = where(end_line, pos - 1 - end_start)
+    if not (1 <= l1 <= l2 <= len(physical)):
+        return None
+    if l1 == l2:
+        return physical[l1 - 1][c1 - 1:c2]
+    return "\n".join([physical[l1 - 1][c1 - 1:]] + physical[l1:l2 - 1] + [physical[l2 - 1][:c2]])
+
+
+def _c90_skipped_comment(text, i, end):
+    """cpplib's lexing of a line's rest from ``i`` (after a `/`) up to ``end`` in a skipped group: ("comment",
+    offset of `/*`, offset after its `*/` or None) when a comment begins there and does not end on the line,
+    ("literal", offset, None) for an unterminated `"` / `'` (a warning), else None."""
+    while i < end:
+        c = text[i]
+        if text.startswith("/*", i):
+            close = text.find("*/", i + 2)
+            if close < 0 or close + 2 > end:
+                return "comment", i, (close + 2 if close >= 0 else None)
+            i = close + 2
+            continue
+        if c in "\"'":
+            j = i + 1
+            while j < end and text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            if j >= end:
+                return "literal", i, None
+            i = j + 1
+            continue
+        i += 1
+    return None
 
 
 def _nul_in_literal(line_diags, index, where, line, line_start, s):
@@ -501,13 +567,15 @@ def _nul_in_literal(line_diags, index, where, line, line_start, s):
     return line_diags
 
 
-def _trigraph_warnings(text, comments, where, diags):
-    """GNU modes: ``trigraph ??X ignored`` for every trigraph outside comments, and inside a comment
-    for a ``??/`` that would have spliced the line (cpplib's warn_in_comment)."""
+def _trigraph_warnings(text, comments, where, diags, raw_spans=()):
+    """GNU modes: ``trigraph ??X ignored`` for every trigraph outside comments and raw strings, and inside a
+    comment for a ``??/`` that would have spliced the line (cpplib's warn_in_comment)."""
     starts = [c[0] for c in comments]
     line_starts = None
     for m in _TRIGRAPH.finditer(text):
         s = m.start()
+        if any(a <= s < b for a, b in raw_spans):
+            continue
         k = bisect_right(starts, s) - 1
         if k >= 0 and s < comments[k][1]:
             if m.group(1) != "/" or re.match(r"[ \t\f\v]*\n", text[m.end():m.end() + 64]) is None:
