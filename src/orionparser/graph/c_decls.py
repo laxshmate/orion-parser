@@ -764,6 +764,20 @@ class DeclChecks:
                     isinstance(x, dict) and (x.get("members") is not None or x.get("enumerators") is not None)
                     for x in operand.get("specifiers") or ()):
                 return          # (alignment_value reads the type name again: a tag defined there would be twice)
+            if operand.get("type") != "TypeName":
+                # (AddAlignedAttr: VerifyIntegerConstantExpression without folding — what is not an integer
+                # constant expression is an error, at the place of the first note; audit9 O)
+                problem = self.ice_problem(operand)
+                if problem is not None:
+                    self.about(operand)
+                    at = self.fold_at if problem == "fold" else self.ice_error_at
+                    before = self.source[:at].rstrip() if at else ""
+                    if at is not None and self.source[at:at + 1] == "(" and before.endswith(("_Alignas", "alignas")):
+                        at += 1             # (the parentheses of `_Alignas` are not a ParenExpr)
+                        while self.source[at].isspace():
+                            at += 1
+                    self.reject(at, "'aligned' attribute requires integer constant")
+                    return
             value = self.alignment_value(operand)
             if not isinstance(value, int):
                 return

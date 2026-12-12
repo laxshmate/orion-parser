@@ -2781,6 +2781,60 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
   (clang 2:6 の strict-prototypes、Orion 2:5 `redefinition`)にある(宣言子の処理の中の順序: 構文側の pedantic と意味側の検査)。
   (2) `__arithmetic_fence(f)`(w05): x86-64・aarch64 で clang は受理、Orion は戻り値の型の不一致(`void`)で拒否(この組込みの型を Orion が持たない。本変更の前からの差)。
 
+#### 12.22.4 担当 O の項目(変数の `aligned`・複合リテラルの指示子の上書き・最初のエラーの位置)
+
+監査 9 回目の担当 O。正解役は clang 18.1.8(x86_64 / arm / aarch64 の linux、`-std=c17`、GNU は `-fgnu-keywords`、厳密は
+`-pedantic-errors`)。グラフの形式は変わらない(`GRAPH_SCHEMA_VERSION` はそのまま)。テストは `tests/graph/test_c_audit9_o.py`、
+`tests/conformance/c_pedantic/a9o_*` と `c_cases/a9o_*`。
+
+**項目 1: 変数の alignment を下げる `aligned`**(`graph/c_constant.py` の `object_alignment`、`c_constant_builtins._base_alignment`、
+`c_layout.var_layout_attrs` / `param_layout_attrs`)。clang の `ASTContext::getDeclAlign`: 宣言に alignment 属性(`aligned`、`_Alignas`)が
+あれば、その最大値だけが宣言の alignment で、型の alignment は見ない(`aligned` は下げられる。`_Alignas` は型より下げるとエラー)。
+`int r7 [[gnu::aligned(1)]]` は 1、`long r8 __attribute__((aligned(2))) __attribute__((aligned(1)))` は 2(複数は最大)。
+メンバは別で、`aligned` は上げるだけ(`packed` を伴うか `packed` の構造体の中なら属性だけ)。タグ・typedef の `aligned` は従来どおり。
+`_Alignas(0)` は無効。定義の仮引数の `aligned` も読む(以前は読んでいなかった)。`sizeof` / `offsetof` /
+`_Alignof(struct …)` はメンバ・タグ・typedef の規則なので変わらない(x86-64 / arm / aarch64 で実測。`var/a`・`var/b` の 37 変種が 3 ターゲットとも一致)。
+
+**項目 2: 複合リテラルの初期化子で、後の指示子が前の「丸ごとの」初期化子の一部を上書きする**(`c_constant._fill` / `_place` / `_child` /
+`_finish`)。InitListChecker の規則:
+- 前の初期化子が **波括弧のリスト**なら、そのリスト(InitListExpr)を再利用して一部だけ上書きする(`.p = {{1,2},{3,4}}, .p[1].x = 5` の
+  `.p[1].y` は 4)。そのため部分オブジェクトの値は未完のリスト(`slots`)のまま持ち、`.p[1] = {5}` のように丸ごと置き直すと新しいリストになる。
+- 前の初期化子が**リストでない式**(文字列リテラル、構造体型の式 = 複合リテラル、`{ "ab" }` の中の文字列)で、指示子がその内側へ入ると、clang は
+  新しいリストを作るが前の式はその中に残り、評価がその式で失敗する。`.n = "ab", .n[1] = 'z'` / `.s[0] = (struct S){…}, .s[0].k = 2` /
+  `{ "ab" }, .n[1] = 'z'` は、その式の先頭で「整数定数式でない」(`_finish` が `_ff("sub", 式)`)。丸ごとの置き換え(`.n = "ab", .n = "cd"`)は通る。
+- 2 つ目以降の指示子が配列の添字で終わる指示(`.n[2] = 7`)の**直後**の文字列リテラルは、その配列の文字列初期化子として吸収される
+  (CheckArrayType が「この配列の残りの要素」を調べる。最初の指示子が添字のとき(`[2] = 7, "xy"`)は吸収されず、普通の要素の初期化)。
+  吸収された文字列は次の添字の位置に入り、値としては 0(`.n[3] = 5, .n[2] = 7, "xy"` の `n[3]` は 0)、配列はそこで終わる(次の要素は次のメンバへ)。
+  文字型の配列だけ(`wchar_t` の配列には `L"…"`、`int` の配列や幅の合わない文字列は吸収されず、`incompatible pointer to integer conversion`)。
+  `c_builder.walk_aggregate_list` / `absorb_string` と `c_types.init_list_targets`(`designation_frames`: 指示子の後に続く要素が初期化する先を、
+  配列・構造体の入れ子で追う)が同じ規則で型検査の対象を決める。
+- 実測(`C:/tmp/mo9/var/{d,e,f,g}` 127 変種 + 元の 16 変種(`var/c`)): 3 ターゲット GNU / 厳密とも最初のエラーの位置と全列挙子の値が一致。
+
+**項目 4: 溢れた要素の後の指示子**(`c_constant._fill`)。リストが一杯になった後の要素(溢れた要素)から先は、clang は何も見ない(指示子も適用しない)。
+`(struct P){ 1, 2, 3, .x = 4 }.x` は 1、`(struct P){ .x=1, .y=2, 3, .x=4 }.x` も 1。評価器も溢れた要素で処理を打ち切る(以前は後の指示子を適用した)。
+**項目 5: 共用体**: `(union V){ 1, 2, .s = {3,4} }.a` は 1(共用体は最初の初期化で一杯、`2` が溢れ、`.s` は適用されない)。以前は `.s` を適用して
+`a` が非アクティブになり「整数定数式でない」と誤って拒否していた。`.s = {3,4}, 9, .a = 1` は `.a` が落ちて `s` がアクティブのまま、`a` の読み出しは定数でない。
+実測(`var/j` 32 変種): 3 ターゲット GNU / 厳密とも一致。
+
+**項目 3: 整数定数式でないときの最初のエラーの位置**(`c_checks.note_place`、`c_constant` の `_ff`)。clang の `VerifyIntegerConstantExpression` は、
+注(note)が `note_invalid_subexpr_in_const_expr` 1 つだけならその注の位置(`getExprLoc`: 二項・代入は演算子、後置 `++` は演算子、メンバは名前、
+呼び出しは呼ばれる側の先頭)、それ以外は式の先頭。直した所:
+- 代入・`++` / `--` は C では `Error(E)`(注は演算子の位置): 文の式の中(`({ int a = 1; a = 2; a; })`)でも、その位置。以前は注が無く式の先頭だった。
+- 文の式の本体を列挙子の値の評価の前に組み立てる(`c_builder.enumerators`: 本体の宣言したスコープが無いと評価が始まらなかった)。
+  `sizeof(({ int a = 1; a; }))` の型(`type_of`)も本体のスコープで引く。
+- `if` / `while` / `switch` / `do` の条件の括弧は ParenExpr でない(`if (a)` の `a` の読み出しは `(` でなく `a` の位置)。
+- 関数呼び出しは**引数を先に評価**する(`VisitCallExpr`): `f(p) + 1` で `p` が仮引数なら注は `p` の位置(以前は呼び出しの先頭)。
+- `_Alignas(式)` の式は整数定数式でなければエラー `'aligned' attribute requires integer constant`(`NoFold`: 畳み込みの拡張は無い)、位置は同じ規則
+  (以前は黙って受理)。`c_decls.check_alignas`。
+- 範囲指示子(`.a[0 ... 1]`)を含む複合リテラルを列挙子に使うとき、厳密モードで「GNU 拡張」のエラーが整数定数式のエラーより先に出る
+  (`c_checks.check_ice` が評価中の指示子の検査で `check_node` を書き換えていたので、エラーの「終わり」が合わず順序づけが外れていた)。
+- 実測(`var/i` 32 変種 + `var/k` 168 変種 = 列挙子・配列長・`_Static_assert`・`case`・ビットフィールド幅・`_Alignas` × 28 の式): 3 ターゲット GNU / 厳密とも、
+  下の 1 件を除いて一致(メッセージの文言だけの差は除く)。
+
+**残る不一致**: ビットフィールドの幅に、宣言を持つ文の式を書いた場合(`struct B { int a : 1 + ({ int a = 1; a; }); };`、関数内): clang 4:40(`a` の読み出し)、
+Orion 4:26(式の先頭)。幅の値の評価(`check_member` の `constant`)が本体のスコープができる前に走るため(列挙子と同じ直し方が要る)。
+静的初期化子の `initializer element is not a compile-time constant` は別の担当(扱っていない)。
+
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
 エディタで開いているファイルは書きかけが普通なので、構文エラーが 1 つあるだけでファイル全体が失敗する(従来の `[FAIL] x.c:2:28: unexpected ';'`)のでは使えない。

@@ -198,6 +198,12 @@ def _call(ev, e, depth):
             ev.notes = [("read", e)]        # (the lvalue read is the ChooseExpr's)
         return found
     if name is None or name not in SIGNATURES:
+        if name is None and ev.folding:
+            # (VisitCallExpr: the arguments are evaluated before the function is checked: the first one that is
+            # not a constant has the note — `f(p)` with a parameter `p` is at `p`; audit9 O)
+            for argument in args:
+                if ev.evaluate(argument, depth + 1) is None:
+                    return None
         ev._ff("sub", e)                # (a function that is not a constant-evaluated builtin)
         return None
     if not ev.folding:

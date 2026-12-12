@@ -856,6 +856,7 @@ class SemanticChecks:
                 self.reject(self.written_start(e), f"integer constant expression must have integer type, not "
                                                    f"{self.show(t)}")
         problem = self.ice_problem(e, boolean=what == "static-assert")
+        self.about(e if about is None else about)       # (the evaluation checked designators of its own: audit9 O)
         if problem == "error":
             self.reject(self.ice_error_at, "static assertion expression is not an integral constant expression"
                         if what == "static-assert" else "expression is not an integer constant expression")
