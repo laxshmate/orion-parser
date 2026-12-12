@@ -2609,16 +2609,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         dims = self.array_dims(self.chain(e["target"]["declarator"])[1])
         slot = self.flow_object(node, ct)
         self.init_ft[id(e)] = self.type_name_ft(e["target"])
+        queued_from = len(self.pending_init)
         self.init_depth += 1
         try:
             self.ast(node, self.init_list(e, e["elements"], ct, [slot], dims, loc=self.brace_loc(e)), "init", 0)
         finally:
             self.init_depth -= 1
-        if self.init_depth == 0:
-            self.flush_init_checks()
         self.check_vla_compound_literal(e)
         saved, self.flex_entity = getattr(self, "flex_entity", None), None
-        self.check_initializer(e, ct, dims)     # its own object, also inside another initializer
+        # (its own object, also inside another initializer: Clang builds it, and reports its errors, before the
+        # list around it is checked)
+        self.run_init_checks(e, ct, dims, queued_from)
         self.flex_entity = saved
         self.ctype[node] = ct
         return node
@@ -2867,12 +2868,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             finally:
                 self.init_depth -= 1
             if self.init_depth == 0:
-                self.flush_init_checks()
                 owner = self.nodes[slots[0]] if slots and isinstance(slots[0], int) else {}
                 self.flex_entity = "static" if owner.get("kind") == M.VAR and (
                     owner.get("role") == "global" or owner.get("storage") in ("static", "extern")) else "local"
-                self.check_initializer(init, ct, dims)
-                self.flex_entity = None
+                try:
+                    self.run_init_checks(init, ct, dims)
+                finally:
+                    self.flex_entity = None
             return node
         node = self.expr(init)
         terms = self.terms(node)
@@ -3197,7 +3199,29 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 if position == 1:
                     self.init_extension(element, "excess elements in " + (
                         "scalar" if shape[0] == "scalar" else "char array") + " initializer")
-                self.nodes[item]["excess"] = True
+                self.mark_excess(element, item)
+
+    def mark_excess(self, element, item):
+        """An element that initializes nothing: Clang's InitListChecker stops at it and never examines it or what
+        follows in the list, nor what is inside it (audit9 D11): the checks queued for them are dropped."""
+        self.nodes[item]["excess"] = True
+        stack = [element]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, dict):
+                self.excess_ids.add(id(x))
+                stack.extend(v for v in x.values() if isinstance(v, (dict, list)))
+            elif isinstance(x, list):
+                stack.extend(v for v in x if isinstance(v, (dict, list)))
+
+    def run_init_checks(self, init, ct, dims, start=0):
+        """The checks of one brace-enclosed initializer, in the order InitListChecker makes them: the queued ones
+        (designators, conversions: flush_init_checks) and those of the walk (check_initializer: excess elements,
+        too many braces — errors with -pedantic-errors) follow the elements of the list, i.e. their places."""
+        walked = self.hold(self.check_initializer, init, ct, dims)
+        queued = self.hold(self.flush_init_checks, start)
+        self.excess_ids.clear()
+        self.release(sorted(queued + walked, key=lambda held: held[0]))
 
     def walk_aggregate_list(self, ast, shape, base, node, items, elements):
         """The items of a brace list initializing an aggregate (or a vector), placed in order."""
@@ -3210,10 +3234,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 for position, (element, item) in enumerate(zip(elements[1:], items[1:])):
                     if position == 0:
                         self.init_extension(element, "excess elements in vector initializer")
-                    self.nodes[item]["excess"] = True
+                    self.mark_excess(element, item)
                 return
         stack = [[shape, 0]]
+        full = False
         for element, item in zip(elements, items):
+            if full:
+                self.mark_excess(element, item)     # (the list was full at an element: Clang looks at no more)
+                continue
             if element["type"] == "DesignatedInitializer":
                 self.placements.append(("designated", base, item))
                 stacks = self.designate(shape, element["designators"])
@@ -3226,7 +3254,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             if not self.advance(stack):
                 if not any(self.nodes[i].get("excess") for i in items):
                     self.init_extension(element, f"excess elements in {shape[0]} initializer")
-                self.nodes[item]["excess"] = True
+                self.mark_excess(element, item)
+                full = True
                 continue
             self.place(stack, self.member(stack[-1]), element, item, base)
 

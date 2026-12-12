@@ -211,6 +211,7 @@ class TypeChecks:
         self.param_scope = None
         self.init_ft = {}           # id(InitializerList / CompoundLiteral) → the full type it initializes
         self.pending_init = []
+        self.excess_ids = set()       # ids of the AST nodes of the initializer elements that initialize nothing
         self.after_amp = set()      # id of a `*` expression that is the operand of `&`
         self.no_decay = set()       # id of an expression whose array does not decay (sizeof, typeof operands)
         self.paren_owned = {}       # id of an expression → parentheses around it that belong to its parent
@@ -2162,9 +2163,21 @@ class TypeChecks:
             if elements and elements[0].get("type") == "StringLiteral" \
                     and self.string_init_kind(element, elements[0]) in ("none", None):
                 return out                  # (`char s[] = {"abc"}`: C17 6.7.9p14, the braces are optional)
+            position = 0
             for item in elements:
                 if item.get("type") == "DesignatedInitializer":
+                    # (the next element follows the one designated: `[2] = x, y` initializes [3])
+                    designators = item["designators"]
+                    if len(designators) != 1 or designators[0]["type"] != "IndexDesignator":
+                        break
+                    last = self.constant(designators[0].get("last") or designators[0]["index"])
+                    if not isinstance(last, int) or last < 0:
+                        break
+                    position = last + 1
+                    continue
+                if isinstance(t[2], int) and position >= t[2]:
                     break
+                position += 1
                 if not self.place_init_item(item, element, out):
                     break
             return out
@@ -2172,11 +2185,34 @@ class TypeChecks:
             category = self.nodes[t[1]].get("category")
             if category not in ("struct", "union") or not self.fields_known(t[1]):
                 return out
-            for index, item in enumerate(elements):
-                if item.get("type") == "DesignatedInitializer" or index >= len(fields) or \
-                        (category == "union" and index):        # (a union's list: its first member only)
+            index = 0
+            for item in elements:
+                if item.get("type") == "DesignatedInitializer":
+                    designators = item["designators"]
+                    if category == "union" or designators[0]["type"] != "FieldDesignator":
+                        break
+                    names = [name for name, _ in fields]
+                    if designators[0]["name"] not in names:
+                        break
+                    index = names.index(designators[0]["name"]) + 1     # (the next element follows the member)
+                    # (`.x[1] = v, w`: w follows the member only when the element was the last of each array)
+                    member = self.var_ft.get(fields[index - 1][1])
+                    follows = True
+                    for more in designators[1:]:
+                        last = self.constant(more.get("last") or more.get("index")) \
+                            if more["type"] == "IndexDesignator" else None
+                        if member is None or member[0] != "a" or not isinstance(member[2], int) \
+                                or last != member[2] - 1:
+                            follows = False
+                            break
+                        member = member[1]
+                    if not follows:
+                        break
+                    continue
+                if index >= len(fields) or (category == "union" and index):  # (a union's list: its first member only)
                     break
                 name, field = fields[index]
+                index += 1
                 if name is None:
                     break
                 if not self.place_init_item(item, with_quals(self.var_ft.get(field), t[2]), out):
@@ -2309,9 +2345,12 @@ class TypeChecks:
                         break
                     self.pending_init.append((item, element))
 
-    def flush_init_checks(self):
-        pending, self.pending_init = self.pending_init, []
+    def flush_init_checks(self, start=0):
+        pending = self.pending_init[start:]
+        del self.pending_init[start:]
         for entry in pending:
+            if id(entry[1] if entry[0] in ("designators", "nonaggregate", "illegal") else entry[0]) in self.excess_ids:
+                continue                # (never examined by Clang: it is, or follows, an excess element)
             if entry[0] == "designators":
                 self.about(entry[1])
                 self.check_designators(entry[1], entry[2])

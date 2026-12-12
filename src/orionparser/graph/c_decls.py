@@ -860,6 +860,12 @@ class DeclChecks:
             if t is None:
                 return None
             if designator["type"] == "FieldDesignator":
+                if t[0] in ("b", "p", "e", "a"):
+                    if report:
+                        self.type_reject(self.next_op(self.start_of(designator), "."),
+                                         f"field designator cannot initialize a non-struct, non-union type "
+                                         f"{self.show(unqual(t))}")
+                    return None
                 if t[0] != "s" or not self.nodes[t[1]].get("is_complete"):
                     return None
                 field = self.find_field(t[1], designator["name"])
@@ -875,6 +881,9 @@ class DeclChecks:
                 t = self.var_ft.get(field)
             else:
                 if t[0] != "a":
+                    if report and t[0] in ("b", "p", "e", "s"):
+                        self.type_reject(self.start_of(designator), f"array designator cannot initialize "
+                                                                    f"non-array type {self.show(unqual(t))}")
                     return None
                 for bound in (designator["index"], designator.get("last")):
                     if bound is None:
