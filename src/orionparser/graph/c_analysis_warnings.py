@@ -80,7 +80,7 @@ class AnalysisWarnings:
             return
         reachable = None
         if late:
-            reachable = flow.reachable()
+            reachable = flow.reachable(skips=True)
             for offset, message in late:
                 if self.statement_reachable(fn, offset, reachable):
                     self.reject(offset, message, forced=True)
@@ -116,7 +116,7 @@ class AnalysisWarnings:
         if self.nodes[fn.node].get("noreturn"):
             return
         if reachable is None:
-            reachable = flow.reachable()
+            reachable = flow.reachable(skips=True)
         if not any(source in reachable for source, _ in falls_off if source >= 0):
             return
         from . import model as M

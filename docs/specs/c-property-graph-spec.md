@@ -154,13 +154,14 @@ src/orionparser/engine/
 
 pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含む `.c` を解析できるように、
 `src/orionparser/languages/c/builtin_targets/` に 3 つのターゲット設定(形式 2。`profile.json` + `sysroot/usr/include/`)を同梱する
-(`builtin:aarch64` は 2026-12-11、監査 audit8 で追加: §12.21.1)。
+(`builtin:aarch64` は 2026-12-11、監査 audit8 で追加: §12.21.1。**`builtin:arm-hf` は 2026-12-12、監査 audit9 で追加: 4 つ目、§12.22.10 S2**)。
 
 | 名前 | 型の大きさ | 素の `char` / `wchar_t` | 備考 |
 |---|---|---|---|
 | `builtin:x86_64`(既定) | LP64: `long` `void *` 8、`long double` 16 | 符号あり / int | `clang --target=x86_64-linux-musl` |
 | `builtin:arm` | ILP32: `long` `void *` 4、`long long` `double` は 8 整列、`long double` 8 | **符号なし** / unsigned int | `clang --target=arm-linux-musleabi`(32 ビット ARM EABI、ARMv4T: インラインの不可分操作は無し) |
 | `builtin:aarch64` | LP64: `long` `void *` 8、`long double` 16(IEEE binary128)、`__builtin_va_list` 32 / 8 | **符号なし** / unsigned int | `clang --target=aarch64-linux-musl`(AArch64 Linux。`aarch64-linux-gnu` とのマクロの差は `__NO_MATH_ERRNO__` だけ) |
+| `builtin:arm-hf` | `builtin:arm` と同じ(ILP32) | 符号なし / unsigned int | `clang --target=arm-linux-gnueabihf`(ハードフロートの ARM EABI、既定の CPU は ARMv6KZ + VFP2: `__ARM_PCS_VFP` `__ARM_ARCH 6`、不可分操作はインライン、`__bf16` が使える)。ヘッダは `builtin:arm` のもの(`"sysroot": "../arm/sysroot"`) |
 
 - **ヘッダ**: musl libc 1.2.5(MIT)。公式の配布物 `https://musl.libc.org/releases/musl-1.2.5.tar.gz`(SHA-256
   `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`)から `make ARCH=<arch> install-headers` で生成した
@@ -190,7 +191,7 @@ pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含�
   unsigned long / long。`__atomic_always_lock_free` のインラインの最大幅は定義済みマクロから(`target.max_atomic_inline`)。
   `__float128` は x86-64 だけ、`__int128`(と `__int128_t` / `__uint128_t`)は 64 ビットのターゲットだけ(§12.21.1)。
 - **選ばれ方**は §3 のとおり: 明示指定と置き場所のターゲットが先で、何も無いときだけ `builtin:x86_64`。
-  `ORION_CLANG_TARGET` が ARM / AArch64 で設定を指定しなければ、その構成の組込み(`builtin:arm` / `builtin:aarch64`)。使ったことは
+  `ORION_CLANG_TARGET` が ARM / AArch64 で設定を指定しなければ、その構成の組込み(`builtin:arm` / `builtin:arm-hf`(三つ組の環境が `hf` で終わるとき) / `builtin:aarch64`)。使ったことは
   `preprocessor`(`target` `builtin_target` `note`)とエンジンの `warnings` に出る。`orion-parser target list` は組込みも並べる。
 - **検証**(2026-12-08、`tools/conformance/fetch_c_corpus.py derive --target builtin:<名前>` で同じソースの別の根を作り、
   GNU cpp に `-E -std=c17 -undef -nostdinc -isystem <同梱ヘッダ> -include predef.h`(predef.h = 組込みの定義済みマクロ)を
@@ -2896,7 +2897,7 @@ Orion 4:26(式の先頭)。幅の値の評価(`check_member` の `constant`)が�
   診断(`-Wint-conversion` `-Wincompatible-function-pointer-types` `-Wimplicit-function-declaration` `-Wreturn-type` の `return;`)は
   そのまま。`ignored` の後なら警告に戻る)。何も言われていない診断は今まで通り(GNU モードは出さない、厳密モードは拡張ならエラー)。
 - `push` / `pop` は状態全体を積む。名前が診断を含む群のとき効く(`-Wpointer-arith` ⊃ `-Wgnu-pointer-arith`、`-Wgnu`、`-Wpedantic`(拡張の
-  大半。`-Wgnu-folding-constant` `-Wgnu-variable-sized-type-not-at-end` `-Wpointer-sign` `-Wcompare-distinct-pointer-types` などは含まない)、
+  大半。`-Wgnu-variable-sized-type-not-at-end` `-Wpointer-sign` `-Wcompare-distinct-pointer-types` などは含まない。**`-Wgnu-folding-constant` は、`expression is not an integer constant expression; folding it to a constant is a GNU extension` の方は含む**: §12.22.10 P2)、
   `-Wall` / `-Wmost`(`-Wreturn-type` `-Wimplicit-function-declaration`。`-Wextra` は含まない)、`-Wconversion`(`-Wint-conversion`)、
   `-Wincompatible-pointer-types`(`-discards-qualifiers` と `-function-pointer-types`)、`-Weverything`、`-Wdiv-by-zero`)。群の表は
   `GROUPS`(clang で名前ごとに実測)。
@@ -3264,3 +3265,73 @@ R4 の元ファイルとの差は、`<limits.h>` を消すと `UINT_MAX` が未�
 **R2 で壊した文以外の文が残らなかった 231 文(78 件)**: 同じ原因で最小の文を超えた範囲に含まれた文(`if (…) A else B` の見出しが壊れて `B` も一緒に落ちるなど)。1 件で落ちた文は 1 文 51 件・2 文 14 件・3 文 9 件・4 文以上 4 件。壊し方は `swap_tokens` 17・`insert_else` 16・`double_token` 13・`identifier_to_keyword` 10・
 `delete_token` 10・`delete_semicolon` 7・`insert_type` 4・`insert_operator` 1。
 
+
+#### 12.22.10 担当 V の項目(警告を昇格する pragma の漏れ・`-Wgnu-folding-constant` の群・ライブラリ関数の再宣言・`-Wreturn-type` と文の式・`-Wpointer-sign` のベクトルと enum・ハードフロートの ARM)
+
+正解役は clang 18.1.8(x86_64 / arm / aarch64 の linux、`-std=c17`。GNU モードは `-fgnu-keywords`、厳密モードは `-pedantic-errors`)。
+`GRAPH_SCHEMA_VERSION` はそのまま(19。到達性だけの辺 `alt_edges` を足したが、グラフの辺・属性は変わらない)。テストは `tests/graph/test_c_audit9_v.py`(27 件。clang の判定を埋め込んだ
+実測の表 約 270 本 × GNU / 厳密)。変種は `C:/tmp/mv9/var`(`tgt.py` で 3 ターゲット × 2 モード、clang の判定付き)。
+
+**診断 → 群の目録(P1)**。Orion が出す診断で clang が警告・拡張として出すものを数えた: 意味検査の `reject(pedantic=True)` 21 箇所と `type_reject` の
+`default` / `ext` / `pedantic` 36 箇所(`c_checks` `c_decls` `c_types` `c_builder`)、構文の `require_gnu` 29 箇所(拡張の種類 24: `PARSER_FLAGS`)、`pedantic_error` /
+`default_error` 5 箇所、`-Wstrict-prototypes` 1 箇所。メッセージの表 `DIAGNOSTICS` は 40 → **48**、群の表 `GROUPS` は 53 → **58**(異なる clang の群 57)。
+実測は、clang の警告になる診断 97 通りを 1 つずつ `clang -pedantic`(出た群の名前)と `-Werror=pedantic|gnu|all|extra|conversion|most`(含む群)で測り、Orion の
+診断の群と比べた(`C:/tmp/mv9/trigrun.py`): 82 通りが群も `-Wpedantic` / `-Wgnu` に含まれるかも一致、10 通りは昇格する pragma が無ければ Orion は出さない
+(`-Wdivision-by-zero` `-Wshift-count-*` `-Wreturn-type` の終端などは §12.22.5。このセッションで足したのは下の P4・implicit-int・`missing-declarations`)、
+5 通りは Orion の最初のメッセージが clang の 2 番目のもの(`struct { int; }` など)、clang の群が無い拡張(`plain '_Complex'`、VLA の初期化)。
+**漏れていたもの**: `excess elements in … initializer` と `too many braces around scalar initializer`(群 `-Wexcess-initializers` `-Wmany-braces-around-scalar-init`。
+どれにも入らない: `-Wpedantic` に入れていたのを直した)、`struct|union without named members`(`-Wgnu-empty-struct`)、`ISO C does not support '++'/'--' on
+complex integer type`(`-Wpedantic` だけ。`-Wgnu-complex-integer` ではない)、`declaration does not declare anything`(`-Wmissing-declarations`。GNU モードの
+`int;` も `error` で拒否、厳密モードは `ignored` で受理)、implicit int(`-Wimplicit-int`、DefaultError: ⊂ `-Wimplicit` ⊂ `-Wall` `-Wmost`。`ignored` ならそのまま `int` として読む
+=厳密モードでも。`f(void) {…}` の `void` を K&R の未宣言の仮引数と読んでいた誤りも直した)。変種 `p1`(22 本。以前は 15 本が不一致 → 0)・`inv`(766: 97 通り × `error|ignored` ×
+`-Wpedantic` `-Wgnu` `-Wall` と自分の群)・`ii`(21)。**検出しない警告**の一覧は §12.22.5 のまま(`-Wunused-*` `-Wdeprecated-non-prototype` `-Wmain`(`static main`)
+`-Wpointer-to-int-cast` など。昇格すると clang がエラーにするが Orion は受理する)。
+
+**P2 `-Wgnu-folding-constant` は `-Wpedantic` に入る**。ただし診断ごとに違う: `expression is not an integer constant expression; folding it to a constant is a
+GNU extension`(ビットフィールドの幅・enum の値・`_Static_assert`・`case`)は `-Wpedantic` と `-Wgnu` の両方に入り、`variable length array folded to constant
+array as an extension` は `-Wgnu` だけ(clang で両方を測った)。表の鍵は後者を `gnu-folding-constant:vla`(`:` の前が pragma で指す名前)とした。§12.22.5 の「含まない」を直した。
+群の表の確認: 上の 97 通り × 群 7 つ(`pedantic gnu all extra conversion most everything`)と、`-Wimplicit` の変種で、`-Wgnu-flexible-array-initializer`、`-Wgnu-offsetof-extensions`
+などの含まれ方が clang と一致(含まれ方の食い違いは `gnu-folding-constant` の 1 つだけだった)。変種 `p2`(72 本 × 2 モード)と `p3` の同種(以前は 8 本が不一致): 全一致。
+
+**P3 `ignored "-Wgnu-folding-constant"`(`-Wpedantic` `-Wgnu`)の下の `_Static_assert((long)&g, "")`: 再現しなかった**。clang は GNU でも厳密でも受理し(`ignored` の下で
+畳み込みの経路が変わる様子は測れなかった)、Orion も受理する。式 6 種 × 群 3 つ(`-Wgnu-folding-constant` `-Wpedantic` `-Wgnu`)× 重大度 3 つ + 別の 15 本(`p3`)と、検査側の攻撃入力
+`ck9f/att/cc/d4*`(pragma の 11 本)は、x86-64 / AArch64 / ARM の GNU・厳密で全部 clang と一致(`-Wpedantic` の差は P2 で直った)。**残る差**: `(char *)0 + 1` を定数式で評価
+した所の `arithmetic on a null pointer treated as a cast from integer to pointer is a GNU extension [-Wgnu-null-pointer-arithmetic]`(`+` の位置。5 本)。Orion はこの警告を持たない
+(担当 U の静的な初期化子の定数の領域)。
+
+**P4 `-Wincompatible-library-redeclaration` と `-Wbuiltin-requires-header`**(どちらも clang では既定で警告。昇格する pragma があるときだけ Orion が出す: `type_reject(…, "warning")`)。
+- ライブラリ関数(`printf` `strlen` `abs` `malloc` `exit` …。`clang_builtin_decls.LIBRARY_*`)を、型が builtin の型と**型として両立しない**まま宣言・定義すると、名前の位置で
+  `incompatible redeclaration of library function 'X'`。`const` の有無(`char *strcpy(char *, char *)`)も `printf()`(原型無し)も両立しない。同じ名前の 2 つ目の宣言は前の宣言と比べるので出ない
+  (最初の 1 つだけ)。`static` は別の関数、ブロックの中の宣言は出る。期待する型は `__builtin_<名前>` の型(`GENERIC_ARITY`)、無い 42 個とstdio の FILE の 7 個は
+  Builtins.def の LIBBUILTIN の型文字列(`clang_builtins.LIBRARY_SIGNATURES`)。Orion が型を知らないものは出さない。
+- `fprintf` `vfprintf` `fscanf` `vfscanf` `fopen` `fread` `fwrite`(と `__builtin_fprintf` など)は、`FILE` を宣言する前は builtin の型が作れず
+  `declaration of built-in function 'X' requires inclusion of the header <stdio.h>`(`static` は別の関数で出ない)。`FILE` の後は他のライブラリ関数と同じ。`setjmp` 系は出ない(型の
+  不一致を許す属性)。
+- 群はどちらも自分だけ(`-Wall` `-Wpedantic` に入らない)。変種 `p4`(48 本 × 2 モード): 全一致(以前は 24 本が不一致)。
+
+**P5 `-Wreturn-type` と分岐の中の文の式**。`p ? ({ return 1; 0; }) : 0;` `p && ({ return 1; 0; });` で終端に届くのに、文の式の文を無条件に実行するものとして流れを作っていた
+(`_Flow.place`)。`?:` `&&` `||` の被演算子の中の文の式(畳み込みで通る道が決まらないもの: `cond_gnu`)に対し、**飛ばす道**(その文の式に入る流れから、次の文の式の入口か持ち主の文へ)を
+`alt_edges` に別に記録し、関数の終端の到達性(`reachable(skips=True)`、`analysis_warnings`)だけがこれを使う。CFG の辺(`preds` `branches`)と def-use(担当 N の `dataflow`、
+`check_c_dataflow` GNU 900 関数 0 差)は今までどおり文の式の文を持ち主の前に鎖にして置く(最初に辺そのものを分岐にしたら GNU の dataflow が 146 関数ずれたので戻した)。
+入れ子・両腕とも戻る場合(`p ? ({ return 1; 0; }) : ({ return 2; 0; });` は clang も警告しない)・`a ?: ({…})` も同じ。変種 `p5`(27 本): 全一致(以前は 11 本が不一致 → 0)。
+**残る差**: 本体が空の `do { } while (p ? ({ return 1; 0; }) : 0);`(条件の入口の流れが捕捉のしるし `mark` で、飛ばす道の辺の元に出来ない。clang は `2:59`、Orion は受理)。
+副産物: `a ?: ({…})` の厳密モードで、`?:` の拡張を `:` を読んだ所で報告する(clang は `({` の拡張より先に報告する)。
+
+**S1 `-Wincompatible-pointer-types` と `-Wpointer-sign`(ベクトル・enum)**。clang の checkPointerTypesForAssignment は、符号付き整数表現を持つ指し先(ベクトルを含む)を
+`getCorrespondingUnsignedType` で符号なしにして比べる。符号だけ違うベクトル(`v4 *` と `v4u *`)は `-Wpointer-sign`、`ext_vector_type` の符号付きは符号なしの**素のベクトル**になる
+(`ext_vector_type` の符号なしとは型が違う: 同じ ext 同士でも `-Wincompatible-pointer-types`、ext の符号付き → gcc の符号なしは `-Wpointer-sign`)。enum は符号なしの値だけなら符号付き表現を持たず
+(`enum E *` → `int *` は `-Wincompatible-pointer-types`)、符号付きの値を持つ enum は下の整数型に直して比べる。素の `char` のベクトルは ARM / AArch64(符号なし)ではそのまま。
+変種 `s1`(165 本 = 33 例 × 重大度 5 通り、x86-64 / ARM / AArch64): 全一致(以前は 60 / 48 / 48 本が不一致)。
+
+**S2 `ORION_CLANG_TARGET=arm-linux-gnueabihf` なのに musleabi の ARM を使っていた**。ARM の `gnueabihf` と `musleabi` は別の CPU・別のマクロ(`arm-linux-gnueabihf` の既定の CPU は arm1176jzf-s =
+ARMv6KZ + VFP2): `__ARM_PCS_VFP` `__SOFTFP__` `__ARM_ARCH` `__ARM_FEATURE_*` `__THUMB_INTERWORK__`、不可分操作のインライン幅(`__atomic_always_lock_free(4, 0)` `__GCC_ATOMIC_*_LOCK_FREE`)、
+`__bf16`(ARMTargetInfo::hasBFloat16Type = FPU があり `-mfloat-abi=soft` でない)。ビルトイン(`__builtin_arm_*`)・`__fp16` `_Float16`・型の配置は変わらない(clang で 30 通りを測った)。
+**決めたこと**: 設計(プロファイルが ABI を決める)は変えず、**浮動小数点 ABI の違う ARM のためにプロファイルを 1 つ足した**。`builtin:arm-hf`(`tools/conformance/make_arm_hf_target.py`:
+`builtin:arm` の型と `clang --target=arm-linux-gnueabihf` の定義済みマクロ・標準ごとの差。ヘッダは `builtin:arm` のもの: musl のヘッダにハードフロートで違うものは無い)。
+`ORION_CLANG_TARGET` の三つ組の環境が `hf` で終わるとき(`gnueabihf` `musleabihf` `eabihf`)は `builtin:arm-hf`、それ以外の ARM は `builtin:arm`(`targets.builtin_name_for` / `hard_float`)。
+**名前で指定したプロファイルと三つ組の浮動小数点 ABI が違う**(`ORION_C_TARGET=builtin:arm` と `ORION_CLANG_TARGET=arm-linux-gnueabihf` など)は黙って食い違えず `TargetMismatch`。
+`__bf16` は三つ組の ABI で決める(`arm_hard_float`)。再現性: `make_arm_hf_target.py --check` は `builtin:arm` のマクロを同じ手順で作り直して一致(identical)を確かめる。
+**限界**: 既定の CPU 以外の三つ組(`armv7-linux-gnueabihf` の ARMv7-A + NEON、`thumbv7`)は、`hf` なら `builtin:arm-hf`(ARMv6KZ のマクロ)で、CPU の違うマクロ(`__ARM_ARCH 7`)は出ない。
+`armv7-linux-gnueabi`(ソフトフロートの v7、`__bf16` は使える)は `builtin:arm`(`__bf16` は使えない扱い)。担当 U の全 builtin の調べ(`C:/tmp/mu9/all_final_arm.jsonl`)の、`arm-linux-gnueabihf` で `__bf16 is not supported on this target` と誤って拒否していた 6 本(`__builtin_neon_vduph_lane_bf16` など。`__bf16` のベクトル引数)は、`builtin:arm-hf` で拒否しなくなった(以前 6 → 0)。
+その 6 本に残る差は別: `sizeof(__builtin_neon_vduph_lane_bf16(a0, 0))` の値を Orion が知らない(担当 U の組込みの結果の型)。ソフトフロート(`arm-linux-musleabi`)では clang が `4:62`(`sizeof(__bf16)` の `__bf16`)、Orion が `4:9`(typedef の `__bf16`)で位置が違う(6 本。担当 S の領域)。
+変種 `s2`(20 本 × 3 三つ組 `arm-linux-gnueabihf` `arm-linux-musleabi` `arm-linux-musleabihf`): 全一致。

@@ -265,6 +265,16 @@ class TypeChecks:
         if level == "pedantic":
             self.reject(offset, message, pedantic=True)
             return
+        if level == "warning":
+            # (a plain Warning: no oracle mode makes it an error, only a `#pragma clang diagnostic error` before it;
+            # spec 12.22.10)
+            if self.diag_override(offset, message, level) != "error":
+                return
+            loc = self.loc_at(offset, offset + 1)
+            if loc is not None and getattr(loc, "in_system_header", False):
+                return
+            self.reject(offset, message, forced=True)
+            return
         if level in ("default", "ext"):
             # (a `#pragma GCC|clang diagnostic` before the place decides first: spec 12.22.5)
             override = self.diag_override(offset, message, level)
@@ -1741,9 +1751,30 @@ class TypeChecks:
     def sign_free(self, t):
         """The pointee type with the sign taken away when it is an integer type (Clang: plain char as unsigned
         char), for the -Wpointer-sign test; None otherwise."""
+        if t is not None and t[0] == "b" and isinstance(t[1], str) and t[1].startswith("__attribute__"):
+            # (a vector: hasSignedIntegerRepresentation, ASTContext::getCorrespondingUnsignedType — the vector of
+            # the unsigned elements; only the elements' sign tells it from the other: audit9 V S1)
+            shape = vector_shape(t[1])
+            if shape is None or shape[0] in ("_Bool", "float", "double", "long double", "__bf16", "_Float16", "__fp16",
+                                              "__float128"):
+                return None
+            element, count = shape
+            if element == "char" and not self.evaluator.char_signed:
+                unsigned = element
+            elif element in ("char", "signed char"):
+                unsigned = "unsigned char"
+            else:
+                unsigned = _UNSIGNED_OF.get(element, element)
+            kind = "gcc" if "__vector_size__" in t[1] else "ext" if "ext_vector_type" in t[1] else \
+                "neon" if "neon_vector_type" in t[1] else "neonpoly"
+            if kind == "ext" and unsigned != element:
+                kind = "gcc"                # (getVectorType makes a plain vector: an ext_vector_type is not what it returns)
+            return vector_name(unsigned, count, kind)
         name = self.integer_name(t)
         if name is None or name == "_Bool":
             return None
+        if t[0] == "e" and name not in _UNSIGNED_OF and not (name == "char" and self.evaluator.char_signed):
+            return None                     # (an enum of unsigned elements is no type with a signed representation)
         if name in ("char", "signed char"):
             return "unsigned char"
         return _UNSIGNED_OF.get(name, name)

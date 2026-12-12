@@ -103,6 +103,7 @@ class _Fn:
         self.implicit = {}
         self.noreturn = set()   # cfg nodes whose evaluation always calls a noreturn function (Clang: the block ends)
         self.maybe_noreturn = set()   # cfg nodes that call one under ?: / && / || (one more way: to Exit)
+        self.cond_gnu = {}            # id(GNU statement expression) -> the ?: / && / || operands around it that may be skipped
         self.dead_gnu = set()         # id(GNU statement expression) in an arm a constant condition never takes
         self.gnu_block = {}           # Block node of a GNU statement expression -> id(its ast)
         self.known = {}               # if / loop node -> the truth Clang's CFG gives its condition (tryEvaluateBool)
@@ -149,6 +150,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.noreturn_ctx = []        # per statement context: a noreturn call is always evaluated in it
         self.maybe_noreturn_ctx = []  # per statement context: a noreturn call is evaluated in it on some path
         self.conditional_depth = 0    # inside the operands ?: / && / || may skip
+        self.ctx_depths = []          # len(cond_path) where each statement context began
+        self.cond_path = []           # (site, arm, arms): the ?: / && / || operands (that may be skipped) being read
         self.dead_depth = 0           # inside the arm of ?: a constant condition never takes
         # inside an unevaluated operand (sizeof / _Alignof of an expression, typeof, the controlling expression of
         # _Generic): the nodes are made (what is written), but no read, write or statement reaches the cfg / dfg
@@ -761,7 +764,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         name, offset = found
         target = self.builtin_target()
         if (name == "__float128" and target != "x86") or (name == "__int128" and target == "arm") \
-                or (name == "__bf16" and target == "arm"):
+                or (name == "__bf16" and target == "arm" and not self.arm_hard_float()):
             reported = self.__dict__.setdefault("target_type_reported", set())
             if offset not in reported:
                 reported.add(offset)
@@ -1573,7 +1576,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             builtin_ft = self.derive_ft(("?", None, frozenset()), chain)
         self.check_builtin_function_declaration(
             name, self.name_offset(outer.get("declarator")), builtin_ft, "static" in info["storage"], item is None,
-            any(i["name"] == "overloadable" for i in self.attributes_of(groups)))
+            any(i["name"] == "overloadable" for i in self.attributes_of(groups)),
+            fresh=previous is None or bool(self.nodes[previous].get("implicit")))
         if node is None or self.nodes[node]["kind"] != M.FUNC:
             loc = self.placed(decl)
             base = info["base"]
@@ -2168,11 +2172,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
     # -- statement contexts (uses per cfg node) ------------------------------
     def push_ctx(self):
         self.ctx.append(([], []))
+        self.ctx_depths.append(len(self.cond_path))
         self.noreturn_ctx.append(False)
         self.maybe_noreturn_ctx.append(False)
 
     def pop_ctx(self, node):
         uses, gnu = self.ctx.pop()
+        self.ctx_depths.pop()
         if uses:
             self.fn.uses[node] = uses
         if gnu:
@@ -2362,7 +2368,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         left = self.expr(e["left"])
         if op in ("&&", "||"):
             self.conditional_depth += 1
-        right = self.expr(e["right"])
+            if self.known_condition(e["left"], own=_ALL_PARENS) is None:
+                self.cond_path.append((id(e), 0, 1))        # (the right operand: a path that skips it)
+                right = self.expr(e["right"])
+                self.cond_path.pop()
+            else:
+                right = self.expr(e["right"])
+        else:
+            right = self.expr(e["right"])
         if op in ("&&", "||"):
             self.conditional_depth -= 1
             self.note_condition_value(left, e["left"])
@@ -2410,7 +2423,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.nodes[node]["omitted_operand"] = True
             parts = [self.expr(e["test"]), None, None]
             self.conditional_depth += 1
+            self.cond_path.append((id(e), 0, 1))
             parts[2] = self.expr(e["alternate"])
+            self.cond_path.pop()
             self.conditional_depth -= 1
             parts[1] = parts[0]
             self.ast(node, parts[0], "cond", 0)
@@ -2425,9 +2440,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             known = self.known_condition(e["test"], own=0)        # (CFGBuilder::VisitConditionalOperator)
             if self.fn is not None:
                 self.fn.truth[node] = known
-            for arm, dead in ((e["consequent"], known is False), (e["alternate"], known is True)):
+            for number, (arm, dead) in enumerate(((e["consequent"], known is False), (e["alternate"], known is True))):
                 self.dead_depth += dead
+                if known is None:
+                    self.cond_path.append((id(e), number, 2))
                 parts.append(self.expr(arm))
+                if known is None:
+                    self.cond_path.pop()
                 self.dead_depth -= dead
             self.conditional_depth -= 1
             for index, (role, child) in enumerate(zip(("cond", "then", "else"), parts)):
@@ -2731,6 +2750,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.ctx[-1][1].append(e)
             if self.dead_depth and self.fn is not None:
                 self.fn.dead_gnu.add(id(e))     # (in the arm a constant condition never takes: unreachable)
+            elif len(self.cond_path) > self.ctx_depths[-1] and self.fn is not None:
+                # (in an operand of ?: / && / || the statement may skip: spec 12.22.10)
+                self.fn.cond_gnu[id(e)] = tuple(self.cond_path[self.ctx_depths[-1]:])
         node = self.block(e["body"], depth=self.depth + 1, src=e)
         if self.fn is not None:
             self.fn.gnu_block[node] = id(e)
@@ -4289,6 +4311,7 @@ class _Flow:
         self.gnu_spans = {}
         self.chains = []
         self.dead_nodes = set()         # the statements of the statement expressions never evaluated
+        self.alt_edges = []             # (source, node): the paths that skip a statement expression (reachability only)
 
     def visit(self, node):
         if node not in self.seen:
@@ -4315,11 +4338,22 @@ class _Flow:
                 self.items(gnu["body"]["items"], [])
                 self.dead_nodes.update(self.order[start:])
         before = len(self.order)
+        pending = []                    # the entering flow of the statement expressions that may be skipped
         for gnu in gnus:
             if id(gnu) not in self.fn.dead_gnu:
                 start = len(self.order)
+                entering = list(preds)
                 preds = self.items(gnu["body"]["items"], preds)
                 self.gnu_spans[id(gnu)] = (node, start, len(self.order), self.entered(start))
+                if pending:                     # (a skipped statement expression: the flow goes on to this one)
+                    self.alt_edges += [(source, self.entered(start) or node) for source, _ in pending if source >= 0]
+                    pending = []
+                if id(gnu) in self.fn.cond_gnu:
+                    pending = entering
+        # (`p && ({ return 1; 0; })`, `p ? ({ return 1; 0; }) : 0`: the flow that skips the statement expression
+        # reaches what follows it; only the reachability of the end of the function uses these edges, not the
+        # dataflow, which keeps the statements of the statement expressions in a chain: spec 12.22.10)
+        self.alt_edges += [(source, node) for source, _ in pending if source >= 0]
         self.link(preds, node)
         if len(self.order) > before + 1 and self.order[-1] == node:
             self.chains.append((node, before, self.entered(before)))
@@ -4623,11 +4657,15 @@ class _Flow:
         return False
 
     # -- reaching definitions (spec §6.3) --------------------------------------
-    def reachable(self):
-        """The cfg nodes Entry reaches."""
+    def reachable(self, skips=False):
+        """The cfg nodes Entry reaches (``skips``: also along the paths that skip a statement expression in a
+        ?: / && / || operand)."""
         succ = defaultdict(list)
         for node, sources in self.preds.items():
             for source in sources:
+                succ[source].append(node)
+        if skips:
+            for source, node in self.alt_edges:
                 succ[source].append(node)
         found = {self.fn.entry}
         stack = [self.fn.entry]

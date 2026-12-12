@@ -218,7 +218,7 @@ class DeclarationRules:
                 if name not in pending or item["initializer"] is not None:
                     raise self.error(offset, f"invalid declaration of parameter {name!r}")
                 pending.remove(name)
-        if pending and not self.implicit_int_allowed():     # C89 (the lenient tier): the rest are int
+        if pending and not self.implicit_int_allowed(offset):     # C89 (the lenient tier): the rest are int
             # the last one: Clang's ActOnFinishKNRParamDeclarations walks the identifier list from its end
             first = next(param for param in self.kr_report_order(parameters) if param["name"] in pending)
             raise self.error(self.name_offsets.get(id(first), offset),
@@ -446,7 +446,7 @@ class DeclarationRules:
         "specifiers : modifiers"
         # C89 implicit int after a storage class or qualifier: `static x;`, `const y = 1;` (GNU mode only).
         p.set_lexpos(0, p.lexpos(1))
-        if not self.implicit_int_allowed():
+        if not self.implicit_int_allowed(self.lookahead_offset):
             self.implicit_int(self.lookahead_offset)
         if len(self.storage_classes(p[1])) > 1:
             raise self.error(p.lexpos(1), "incompatible storage-class specifiers")
@@ -475,7 +475,7 @@ class DeclarationRules:
         p[0] = {"type": "StructSpecifier" if p[1] == "struct" else "UnionSpecifier",
                 "tag": p[2] if tagged else None, "members": p[len(p)-2] if len(p) > 3 else None}
         if len(p) > 3:
-            self.aggregate_offsets[id(p[0])] = p.lexpos(1)
+            self.aggregate_offsets[id(p[0])] = p.lexpos(2) if tagged else p.lexpos(1)     # (Clang: at the tag, else the keyword)
 
     def p_gnu_empty_aggregate(self, p):
         """aggregate : aggregate_keyword '{' '}'
@@ -884,10 +884,13 @@ class DeclarationRules:
             self.end_extension(p)
             p[0] = p[1]
             return
-        if not self.declares_tag_or_enumerators(p[1]) and not getattr(self, "gnu_extensions", False)                 and not self.pedantic_silenced(p.lexpos(1)):
+        if not self.declares_tag_or_enumerators(p[1]) and not self.pedantic_silenced(p.lexpos(1)):
             # GNU mode: `static T;` (T a typedef) declares nothing; GCC and Clang only warn (Clang
-            # -pedantic-errors: "declaration does not declare anything" at the first specifier)
-            raise self.error(p.lexpos(1), "declaration requires a declarator, tag or enumerators")
+            # -pedantic-errors: "declaration does not declare anything" at the first specifier; -Wmissing-
+            # declarations: `#pragma clang diagnostic error|ignored` decides, spec 12.22.10)
+            override = self.pragma_override(p.lexpos(1), "declaration does not declare anything")
+            if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
+                raise self.error(p.lexpos(1), "declaration requires a declarator, tag or enumerators")
         self.end_extension(p)
         p[0] = {"type": "Declaration", "specifiers": p[1], "declarators": []}
 

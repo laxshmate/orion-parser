@@ -218,12 +218,15 @@ class CGrammar(DeclarationRules, LexicalRules):
             states.append(parser.goto[states[-1]][rule.name])
             symbols.append(rule.name)
 
-    def implicit_int_allowed(self):
+    def implicit_int_allowed(self, offset=None):
         """C89 implicit int: Clang 18 rejects it in C17 (ext_missing_type_specifier / ext_param_not_declared,
         DefaultError); only the lenient tier (-Wno-error=implicit-int, GNU mode) takes it (spec §12.8), and the
         tolerant analysis (§13), which keeps what it can, as it keeps an undeclared identifier."""
         if getattr(self, "collect_pedantic", None) is not None:
             return True                 # (source_map's ordering pass reads on: the declaration is int's)
+        if offset is not None and self.pragma_override(
+                offset, "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int") == "drop":
+            return True                 # (`#pragma clang diagnostic ignored "-Wimplicit-int"`: Clang parses on with int)
         return getattr(self, "gnu_extensions", False) and (getattr(self, "lenient", False) or self.tolerant)
 
     @staticmethod
@@ -273,7 +276,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         parameters = []
         while True:
             item = next(tokens, None)
-            if item is None or not re.fullmatch(r"[A-Za-z_$][\w$]*", item.group()):
+            if item is None or not re.fullmatch(r"[A-Za-z_$][\w$]*", item.group()) or (
+                    item.group() == "void" and not parameters):     # (`f(void)`: a prototype, no identifier list)
                 return None
             parameters.append(item)
             separator = next(tokens, None)
@@ -407,7 +411,7 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def p_gnu_conditional(self, p):
         "conditional : logical_or '?' ':' conditional"
-        self.require_gnu(p.lexpos(3), "conditional with omitted operand")     # (Clang: at the `:`)
+        # (the extension is reported where the `:` is read: tokens_for_parse)
         p[0] = {"type": "ConditionalExpression", "test": p[1], "consequent": None, "alternate": p[4]}
 
     def p_gnu_types_compatible(self, p):
@@ -1528,8 +1532,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.name_offsets = {}           # id of a declarator's Identifier dict -> where the name stands
         self.pointer_offsets = {}        # id of a PointerDeclarator -> where its `*` stands
         self.name_slots = {}             # id of an abstract declarator dict -> where a name would stand
-        self.static_assert_offsets = {}  # id of a StaticAssertion -> offset of its keyword
-        self.aggregate_offsets = {}      # id of a struct / union specifier with members -> offset of its keyword
+        self.static_assert_offsets = {}  # id of a StaticAssertion -> offset of its tag name, else its keyword
+        self.aggregate_offsets = {}      # id of a struct / union specifier with members -> offset of its tag name, else its keyword
         previous_offset = 0
         self._parser = parser
         braces = []                      # per open brace: True if it opened a block
@@ -1669,12 +1673,12 @@ class CGrammar(DeclarationRules, LexicalRules):
                         self.check_redeclared_kind(token, parser)
                     if token.type == "DECL_NAME":
                         self.declared_name_offset = token.lexpos
-                    if token.type == "DECL_NAME" and not self.implicit_int_allowed() \
+                    if token.type == "DECL_NAME" and not self.implicit_int_allowed(token.lexpos) \
                             and self.at_external_start(parser):
                         implicit = [token.lexpos, depth[0], depth[1], True, token.value]  # implicit int
                     elif token.type == "DECL_NAME" and implicit is not None and not implicit[3]:
                         implicit[0], implicit[3] = token.lexpos, True      # (Clang: at the declarator's name)
-            elif token.type in {"(", "*"} and not self.implicit_int_allowed() \
+            elif token.type in {"(", "*"} and not self.implicit_int_allowed(token.lexpos) \
                     and self.at_external_start(parser):
                 implicit = [token.lexpos, depth[0], depth[1], False]     # `(*f)();` / `*p;` with implicit int
             elif token.type == "TYPE" and token.value == "__auto_type":
@@ -1697,6 +1701,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                             or (following.type == "NAME" and following.value in _FLOAT_KEYWORDS
                                 and not self.is_typedef(following.value, parser.symstack[:prefix]))):
                         token.type = "PARAM_OPEN"
+            elif token.type == ":" and previous == "?":
+                # (`a ?: b`: Clang reports the extension at the `:` as it reads it, before an extension in `b`)
+                self.require_gnu(token.lexpos, "conditional with omitted operand")
             elif token.type == ":" and enum_head:
                 if following is None:
                     following = next(tokens, None)
