@@ -565,6 +565,88 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a9m_builtins_ok.c": {
+  "tier": "strict",
+  "functions": 7,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a9m_cannot_redeclare.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "cannot redeclare builtin function '__sync_fetch_and_add_4'",
+  "orion": "rejects"
+ },
+ "a9m_cannot_redeclare_decl.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "cannot redeclare builtin function '__builtin_va_end'",
+  "orion": "rejects"
+ },
+ "a9m_decl_builtin_conflict.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "conflicting types for '__rdtsc'",
+  "orion": "rejects"
+ },
+ "a9m_decl_builtin_conflict_local.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "conflicting types for '__builtin_abs'",
+  "orion": "rejects"
+ },
+ "a9m_def_builtin_after_decl.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "definition of builtin function '__rdtsc'",
+  "orion": "rejects"
+ },
+ "a9m_def_builtin_gnu_inline.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "definition of builtin function '__rdtsc'",
+  "orion": "rejects"
+ },
+ "a9m_def_generic_builtin.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "definition of builtin function '__builtin_abs'",
+  "orion": "rejects"
+ },
+ "a9m_def_target_builtin.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "definition of builtin function '__rdtsc'",
+  "orion": "rejects"
+ },
+ "a9m_object_named_builtin.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "redefinition of '__builtin_abs' as different kind of symbol",
+  "orion": "rejects"
+ },
+ "a9m_object_named_library.c": {
+  "tier": "lenient",
+  "functions": 0,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a9m_use_builtin_paren.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "builtin functions must be directly called",
+  "orion": "rejects"
+ },
+ "a9m_use_builtin_value.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "builtin functions must be directly called",
+  "orion": "rejects"
+ },
  "b01_block_exprstmt.c": {
   "tier": "strict",
   "functions": 2,

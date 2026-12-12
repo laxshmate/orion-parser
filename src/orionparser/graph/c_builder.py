@@ -1501,6 +1501,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                                           "static" in info["storage"] and self.fn is None, item is None,
                                           previous is not None and self.nodes[previous].get("is_definition"),
                                           "inline" in info["funcspecs"], decl)
+        self.check_builtin_function_declaration(
+            name, self.name_offset(outer.get("declarator")), new_ft, "static" in info["storage"], item is None,
+            any(i["name"] == "overloadable" for i in self.attributes_of(groups)))
         if node is None or self.nodes[node]["kind"] != M.FUNC:
             loc = self.placed(decl)
             base = info["base"]
@@ -1754,6 +1757,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                      pointer_depth=derivs.count(PTR), array_dims=self.dims(chain), bit_width=None)
         local = self.fn is not None and "extern" not in info["storage"]
         self.check_kind_redefinition(name, self.declaring_offset, False)
+        if self.fn is None or "extern" in storage_words:
+            self.check_builtin_object_declaration(name, self.declaring_offset, "static" in storage_words)
         marks, declared_at = self.item_noreturn(item)
         self.check_noreturn_appertains(declared_at)
         new_ft = self.declaration_ft(info, chain, marks=marks)
@@ -2182,6 +2187,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             attrs["predefined"] = True        # __func__ & co. (Clang: PredefinedExpr, no declaration)
         node = self.add(M.USE, e, self.num(), name=name, access=access, **attrs)
         if target is None:
+            self.check_builtin_use(name, e)
             target = self.unresolved_named(M.WHAT_SYMBOL, name, e, M.REASON_UNDECLARED)
         else:
             data = self.nodes[target]

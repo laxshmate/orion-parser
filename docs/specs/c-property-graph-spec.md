@@ -1247,6 +1247,19 @@ invalidate(path=None, cache_dir=None) -> int     # path 省略で全消去。消
 - `clock`: `__DATE__`(同じ日だけ当てる)、`__TIME__`(当てない)、`__TIMESTAMP__`(そのファイルの今の更新時刻の綴りと比べる)。
 - キーに `ORION_CLANG_TARGET`(厳密モードの clang のターゲット)と、ファイル名・`-I` などを相対パスで渡したときの作業フォルダ。
 
+2026-12-12 改訂(監査 audit9 D12): 調べた道筋のフォルダはすべて依存にする(§12.22.3)。
+
+- `probes` の名前は `..` を畳まないで記録する(以前は `os.path.abspath` で `sub/../top.h` を `top.h` にしていたので、`sub` を消しても
+  `top.h` が見つかる問いに見え、作り直しは `No such file or directory` になるのにキャッシュは `hit` だった)。POSIX は `a/../b` を
+  `a` を通って引くので `a` が要る(`a/./..` も同じ。`preprocessor._dotdot_exists` が `.` を飛ばして `..` の手前のフォルダを順に調べる。
+  以前は直前の部分が `.` だと調べなかった)。
+- `dirs`: 与えた探索ディレクトリ(`-I` / `-iquote` / `-isystem` / `-idirafter`)ごとに、前処理系がそれをディレクトリとして使えたか
+  (フォルダがあり、`..` の手前のフォルダもある)。引くときに `preprocessor.dir_usable` で同じ問いをし直す。`-I inc1/../inc2` は
+  `inc1` が消えると探索から外れ(`#include <top.h>` が見つからない)、`inc1` ができると戻る。
+- `-include` のファイルも同じ問い(`..` の手前のフォルダが要る)に通す。
+- エントリの形が変わったのでキーに `CACHE_FORMAT`(現在 2)を入れた(古いエントリは当たらない)。`GRAPH_SCHEMA_VERSION` は同じ。
+- 外部の前処理系(WSL の GNU cpp)の道筋は引き続き記録しない(上の限界)。
+
 CLI の `analyze` / `graph` は既定でこのキャッシュを通す(`--no-cache`、`--cache-dir DIR`)。
 
 ### 12.9 図・描画・エンジン(2026-12-07 追記)
@@ -2696,6 +2709,38 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
 `if-char-bytes-unchecked`、`pp-literals-unchecked`、`splice-places-ignored`、`stringized-places-at-argument`、
 `linemarker-leave-unchecked`、`linemarker-clang-as-gnu`、`unterminated-args-after-token`、`gnu-inline-as-c99`、
 `cache-once-unstamped`、`cache-clock-ignored`、`cache-probes-case-blind`、`cache-key-env-blind`(どれも狙ったケースで検出)。
+
+### 12.22.3 監査 audit9 の Maker M の変更(2026-12-12、D6・D12)
+
+正解役は clang 18.1.8(x86_64 / arm / aarch64 の linux、`-std=c17`)。**D12 のキャッシュは §12.10 の 2026-12-12 の改訂。**
+
+**D6 組込み関数と同じ名前の宣言・定義**(`graph/c_decls.py` の `check_builtin_function_declaration` / `check_builtin_object_declaration` /
+`check_builtin_use`、表は `languages/c/clang_builtin_decls.py`。表は `tools/conformance/gen_c_builtin_decls.py` が clang 自身に
+全名前を宣言・定義させて作る)。clang の規則(Sema の MergeFunctionDecl・ActOnStartOfFunctionDef・`FunctionDecl::getBuiltinID`、
+名前ごとの分類を実測した):
+
+| 宣言 | 結果 |
+|---|---|
+| `static` の関数・オブジェクト、`overloadable` の関数 | 別の関数(どの型でも、定義も受理) |
+| ライブラリ関数(`printf` `memcpy` `abs` `strlen`、`__sinpi` `__finite` など。LIBBUILTIN / `f`) | 定義も、どの型での再宣言も受理(型が違うと警告だけ) |
+| 型検査を自前で持つ組込み(`__sync_*` `__atomic_*` `__builtin_va_*` `__builtin_ms_va_*` `__arithmetic_fence`、ARM の NEON など。表の `NO_REDECLARE`) | 宣言も定義も `cannot redeclare builtin function 'X'`(名前の位置) |
+| それ以外の組込み(原型あり: `__builtin_abs` `__builtin_trap` `__rdtsc` `__builtin_ia32_pause` `__builtin_arm_dmb` …) | 原型と合わない型の宣言は `conflicting types for 'X'`(型が Orion に無いベクトル・`va_list` などの組込みは検査しない)。**関数の定義(本体、`extern`・`inline`・K&R・原型なしも)は `definition of builtin function 'X'`**(型が合わない定義は先に `conflicting types`)。位置は名前。先に呼んでいても、再宣言のあとでも同じ |
+| 非 `static` のオブジェクト(ファイルスコープ、ブロックの `extern`、`int (*p)(int)` も)が組込み・ライブラリ関数の名前 | `redefinition of 'X' as different kind of symbol`(`typedef`・タグ・列挙子・ラベル・仮引数・ブロックの変数・`static` は受理) |
+| 呼ばれない組込み(`p = __builtin_abs`、`&__builtin_trap`、`sizeof __builtin_trap`、`(0, __builtin_abs)(x)`、`if (__builtin_abs)`) | `builtin functions must be directly called`。位置は名前、`sizeof(…)` や `(…)` のように ParenExpr に包まれていれば一番外の `(`。括弧の中の呼び先 `(__builtin_abs)(x)` は呼び |
+
+- 組込みの名前は ターゲット別: `__rdtsc` は x86-64 だけ(arm・aarch64 では呼び出しも `call to undeclared function`)、`__clear_cache` は arm・aarch64
+  だけ、`__warn_memset_zero_len` `__xray_customevent` `__xray_typedevent` `__arithmetic_fence` は全ターゲット(接頭辞が `__builtin_` でない組込み。
+  以前は `__rdtsc` と `__arithmetic_fence` だけを全ターゲットで暗黙宣言扱いにしていた。`pipeline._EXTRA_BUILTINS`)。`__builtin_fprintf` など `FILE` が要る 6 個は
+  clang の組込みではない(表の `ABSENT`)。
+- 寛容な段(`-ffreestanding`)ではライブラリ関数は組込みではない(`int printf;` を受理)。`__builtin_` 系は組込みのまま。
+- ly04(`<x86intrin.h>`): GCC の `ia32intrin.h:112:1` が `__rdtsc` を `extern __inline` で定義するので clang はここで止まる。Orion も同じ。
+  後ろの `__builtin_ia32_bsrsi`(clang 18 に無い名前)の `use of unknown builtin` より前に出すため、`recovery.py` の `_finish` が
+  `grammar.alive` の中のリスト(辞書でないノード)で落ちて、寛容な解析による順序づけ(`source_map._semantic_error_before`)が効かなかったのを直した。
+- 実測(`C:/tmp/mm9/var/d6` の 104 変種、各ターゲット GNU / 厳密。一致 = 受理か拒否か、最初のエラーの位置): x86-64 102/104・101/104、
+  arm 103/104・102/104、aarch64 102/104・101/104。**残る不一致**: (1) 厳密モードで `int __builtin_abs() { return 0; }`: clang は
+  `-Wstrict-prototypes`(1:18、宣言子の解析中)が先、Orion は定義のエラー(1:5)が先。同じ形の一般の差が `int f(void){} int f() {}`
+  (clang 2:6 の strict-prototypes、Orion 2:5 `redefinition`)にある(宣言子の処理の中の順序: 構文側の pedantic と意味側の検査)。
+  (2) arm で `__arithmetic_fence(f)`: clang は `builtin is not supported on this target`、Orion は戻り値の型の不一致。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
