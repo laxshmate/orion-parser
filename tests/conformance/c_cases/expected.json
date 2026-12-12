@@ -543,6 +543,28 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a9k_init_dropped.c": {
+  "tier": "strict",
+  "functions": 1,
+  "clang_flags": [
+   "-fgnu-keywords"
+  ],
+  "constants": 9,
+  "dropped": 72,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a9k_sync_sized.c": {
+  "tier": "strict",
+  "functions": 1,
+  "clang_flags": [
+   "-fgnu-keywords"
+  ],
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "b01_block_exprstmt.c": {
   "tier": "strict",
   "functions": 2,

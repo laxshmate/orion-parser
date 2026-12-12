@@ -69,11 +69,20 @@ def gnu_cpp(path, include_dirs=None, options=(), quote_dirs=(), args=()):
 _UCN = re.compile(r"\\U([0-9a-fA-F]{8})|\\u([0-9a-fA-F]{4})")
 
 
-def pp_tokens(text):
-    """The tokens of preprocessed text; an identifier's UCNs as the characters (GCC writes `\U000000e9`)."""
+_PRAGMA_LINE = re.compile(r"^\s*#\s*pragma\b(.*)$")
+
+
+def pp_tokens(text, pragmas=False):
+    """The tokens of preprocessed text; an identifier's UCNs as the characters (GCC writes `\U000000e9`).
+    ``pragmas``: a `#pragma` line counts too, as `#pragma` and its tokens, where it stands among the others (GCC
+    runs a `_Pragma` of a macro argument before the expansion, clang where the expansion reaches it: audit9 B6)."""
     out = []
     for line in text.splitlines():
         if line.lstrip().startswith("#"):
+            pragma = _PRAGMA_LINE.match(line) if pragmas else None
+            if pragma:
+                out.append("#pragma")
+                out.extend(_TOKEN.findall(pragma[1]))
             continue
         for token in _TOKEN.findall(_UCN.sub(lambda m: chr(int(m[1] or m[2], 16)), line)):
             out.append(token)
@@ -332,7 +341,7 @@ def same_preprocessing(path, flags, gcc_text):
     """GCC's and clang's preprocessed token streams are the same (then clang may parse the file itself): the same
     tokens, and no identifier that clang made by `##` with a UCN (clang-only: a different identifier there)."""
     theirs = clang_text(path, flags)
-    return theirs is not None and pp_tokens(theirs) == pp_tokens(gcc_text) and \
+    return theirs is not None and pp_tokens(theirs, pragmas=True) == pp_tokens(gcc_text, pragmas=True) and \
         not pasted_ucn_identifiers(path, theirs)
 
 

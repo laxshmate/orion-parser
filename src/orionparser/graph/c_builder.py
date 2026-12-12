@@ -28,7 +28,7 @@ from .c_flow import FlowFacts, R   # noqa: F401
 from .c_checks import SemanticChecks
 from .c_types import TypeChecks, fn_noreturn, unqual
 from .c_decls import DeclChecks
-from .c_atomics import AtomicChecks
+from .c_atomics import AtomicChecks, sync_fixed
 from .c_attributes import AttributeChecks
 from .c_layout import LayoutAttributes
 
@@ -81,6 +81,7 @@ class _Fn:
 
     def __init__(self, node, name, file):
         self.node, self.name, self.file = node, name, file
+        self.edge_start = 0
         self.labels = {}
         self.gotos = []
         self.label_refs = []    # (Use node, label) of GNU `&&label`
@@ -104,6 +105,10 @@ class _Fn:
         self.maybe_noreturn = set()   # cfg nodes that call one under ?: / && / || (one more way: to Exit)
         self.dead_gnu = set()         # id(GNU statement expression) in an arm a constant condition never takes
         self.known = {}               # if / loop node -> the truth Clang's CFG gives its condition (tryEvaluateBool)
+        # (audit9 D9) `&&` / `||` node -> (truth of the left operand, of the right one) and `?:` node -> truth of
+        # its condition, as CFGBuilder prunes the edges inside the expression (VisitLogicalOperator,
+        # VisitConditionalOperator): the dataflow follows them
+        self.truth = {}
         self.switch_value = {}        # switch node -> the int its condition folds to (EvaluateAsRValue)
 
 
@@ -2260,6 +2265,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.conditional_depth -= 1
             self.note_condition_value(left, e["left"])
             self.note_condition_value(right, e["right"])
+            if self.fn is not None:
+                # (VisitLogicalOperator: the left operand's block by tryEvaluateBool(LHS->IgnoreParens()), the
+                # right one's by tryEvaluateBool(RHS->IgnoreParens()), else by that of the whole operator)
+                found = self.known_condition(e["right"], own=_ALL_PARENS)
+                if found is None:
+                    found = self.known_condition(e, own=_ALL_PARENS)
+                self.fn.truth[node] = (self.known_condition(e["left"], own=_ALL_PARENS), found)
         self.ast(node, left, "lhs", 0)
         self.ast(node, right, "rhs", 1)
         self.check_binary_types(e)
@@ -2301,10 +2313,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             parts[1] = parts[0]
             self.ast(node, parts[0], "cond", 0)
             self.ast(node, parts[2], "else", 2)
+            if self.fn is not None:
+                # (the BinaryConditionalOperator's condition is the opaque common value: tryEvaluateBool goes
+                # straight to EvaluateAsBooleanCondition of `a`)
+                self.fn.truth[node] = self.evaluator.fold_truth(e["test"])
         else:
             parts = [self.expr(e["test"])]
             self.conditional_depth += 1
             known = self.known_condition(e["test"], own=0)        # (CFGBuilder::VisitConditionalOperator)
+            if self.fn is not None:
+                self.fn.truth[node] = known
             for arm, dead in ((e["consequent"], known is False), (e["alternate"], known is True)):
                 self.dead_depth += dead
                 parts.append(self.expr(arm))
@@ -2483,13 +2501,19 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             return node
         node = self.add(M.CALL, e, self.num(), callee_name="", resolved=M.UNKNOWN, reason="")
         data = self.nodes[node]
+        sync_use = None
         if callee["type"] == "Identifier":
             name = callee["name"]
             target = self.lookup(name)
             data["callee_name"] = name
             use = self.add(M.USE, callee, self.num(), name=name, access="call")
             if target is None:
-                if _BUILTIN.fullmatch(name):
+                if _BUILTIN.fullmatch(name) and sync_fixed(name) is not None:
+                    # an overloaded __sync builtin: the callee is the sized form, known once the arguments are
+                    # typed (below; audit9 D7)
+                    data["resolved"] = M.BUILTIN
+                    sync_use = use
+                elif _BUILTIN.fullmatch(name):
                     target = self.builtin_func(name, callee)
                     data["resolved"] = M.BUILTIN
                     self.edge(node, target, M.CALL_LAYER, certainty=M.CERTAIN)
@@ -2550,6 +2574,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             child = self.expr(argument)
             self.ast(node, child, "arg", index + 1)
             arguments.append(child)
+        if sync_use is not None:
+            sized = self.sync_sized_name(callee["name"], e["arguments"])
+            if sized != callee["name"]:
+                data["callee_name"] = sized
+                data["callee_written"] = callee["name"]
+                self.nodes[sync_use]["name"] = sized
+            target = self.builtin_func(sized, callee)
+            self.edge(node, target, M.CALL_LAYER, certainty=M.CERTAIN)
+            self.edge(sync_use, target, M.REF, access="call")
         self.check_call_types(e)
         self.check_builtin_arguments(e)
         ct = self.returned(self.ctype.get(callee_node))
@@ -3022,18 +3055,31 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.placements = None
             return
         alive = {}                      # index path -> item, of the placements not overridden (yet)
+        # index path -> the brace list whose structured (semantic) list stands there (audit9 D8): a later item for
+        # the same subobject or one that contains it replaces that list as a whole — Clang's InitListChecker
+        # updateInit drops the earlier InitListExpr with everything in it — while a designator into it
+        # (`.p[0].y = 5` after `.p[0] = {1, 2}`) updates the list in place
+        alive_lists = {}
+        lists_placed = []
         designated = any(kind == "designated" for kind, _, _ in self.placements)
         for kind, path, item in self.placements:
             if kind == "designated":
                 continue
             indices = tuple(index for index, _ in path)
+            if kind == "list":          # (after the list's reset; after its value in braces around a scalar)
+                if indices and item is not None:
+                    alive_lists.setdefault(indices, []).append(item)
+                    lists_placed.append(item)
+                continue
             alive.pop(indices, None)
+            alive_lists.pop(indices, None)
             if designated and (kind != "value" or any(union for _, union in path)):
                 unions = [depth for depth, (_, union) in enumerate(path) if union]
-                for other in [p for p in alive
-                              if p[:len(indices)] == indices
-                              or any(p[:d] == indices[:d] and len(p) > d and p[d] != indices[d] for d in unions)]:
-                    del alive[other]
+                for found in (alive, alive_lists):
+                    for other in [p for p in found
+                                  if p[:len(indices)] == indices
+                                  or any(p[:d] == indices[:d] and len(p) > d and p[d] != indices[d] for d in unions)]:
+                        del found[other]
             if kind != "reset":
                 alive[indices] = item
         kept = set()
@@ -3045,6 +3091,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             if kind in ("value", "whole") and item not in kept and not self.nodes[item].get("excess"):
                 self.nodes[item]["overridden"] = True
         if node is not None:
+            self.mark_replaced_lists(node, {item for found in alive_lists.values() for item in found}, lists_placed)
+            self.mark_dropped_inside(node)
             self.nodes[node]["semantic_count"] = len(alive)
         # the length an array of unknown size gets (C17 6.7.9p22): one past the largest index initialized
         if shape is not None and shape[0] == "array":
@@ -3055,6 +3103,32 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 indices = [path[0][0] for kind, path, _ in self.placements if kind != "designated" and path]
                 self.completed = max(indices) + 1 if indices else 0
         self.placements = None
+
+    def mark_replaced_lists(self, node, standing, lists_placed):
+        """(audit9 D8) The item holding a brace list that a later item replaced is dropped as a whole
+        (``overridden``): Clang's InitListChecker replaces the earlier InitListExpr of that subobject
+        (updateInit), so nothing of it is in the semantic form."""
+        holder = {}
+        pending = [node]
+        while pending:
+            for item in self.list_items.get(pending.pop(), ()):
+                holder[self.value_node(item)] = item
+                pending.append(self.value_node(item))
+        for found in lists_placed:
+            if found not in standing and found in holder and not self.nodes[holder[found]].get("excess"):
+                self.nodes[holder[found]]["overridden"] = True
+
+    def mark_dropped_inside(self, node):
+        """(audit9 D8) Every item inside a dropped item (an excess one: ``excess``; an overridden one:
+        ``overridden``) is dropped too: none of it is in Clang's semantic form."""
+        pending = [(node, None)]
+        while pending:
+            current, dropped = pending.pop()
+            for item in self.list_items.get(current, ()):
+                if dropped is not None and not self.nodes[item].get("excess"):
+                    self.nodes[item][dropped] = True
+                inner = dropped or next((k for k in ("excess", "overridden") if self.nodes[item].get(k)), None)
+                pending.append((self.value_node(item), inner))
 
     def member(self, frame):
         shape, index = frame
@@ -3099,23 +3173,34 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.placements.append(("reset", base, node))
         if shape[0] == "scalar" or (elements and elements[0]["type"] == "StringLiteral"
                                     and self.is_char_array(shape, elements[0])):
-            # `int x = {f(), g()}` / `char s[4] = {"abc", …}`: the first one initializes, the rest is dropped
-            for position, (element, item) in enumerate(zip(elements, items)):
-                if position == 0:
-                    if element["type"] == "InitializerList":
-                        if shape[0] == "scalar":
-                            self.init_extension(element, "too many braces around scalar initializer")
-                        self.walk_list(element, shape, base)
-                    else:
-                        if shape[0] != "scalar":
-                            self.check_string_length(element, shape)
-                        self.placements.append(("value" if shape[0] == "scalar" else "whole", base, item))
-                else:
-                    if position == 1:
-                        self.init_extension(element, "excess elements in " + (
-                            "scalar" if shape[0] == "scalar" else "char array") + " initializer")
-                    self.nodes[item]["excess"] = True
+            self.walk_braced_value(elements, items, shape, base)
+            self.placements.append(("list", base, node))
             return
+        self.placements.append(("list", base, node))
+        self.walk_aggregate_list(ast, shape, base, node, items, elements)
+
+    def walk_braced_value(self, elements, items, shape, base):
+        """The braces around a scalar's value or a char array's string: the first item initializes, the rest is
+        excess."""
+        # `int x = {f(), g()}` / `char s[4] = {"abc", …}`: the first one initializes, the rest is dropped
+        for position, (element, item) in enumerate(zip(elements, items)):
+            if position == 0:
+                if element["type"] == "InitializerList":
+                    if shape[0] == "scalar":
+                        self.init_extension(element, "too many braces around scalar initializer")
+                    self.walk_list(element, shape, base)
+                else:
+                    if shape[0] != "scalar":
+                        self.check_string_length(element, shape)
+                    self.placements.append(("value" if shape[0] == "scalar" else "whole", base, item))
+            else:
+                if position == 1:
+                    self.init_extension(element, "excess elements in " + (
+                        "scalar" if shape[0] == "scalar" else "char array") + " initializer")
+                self.nodes[item]["excess"] = True
+
+    def walk_aggregate_list(self, ast, shape, base, node, items, elements):
+        """The items of a brace list initializing an aggregate (or a vector), placed in order."""
         if shape[0] == "vector" and elements and elements[0]["type"] not in ("InitializerList",
                                                                               "DesignatedInitializer"):
             whole = self.ctype.get(self.value_node(items[0])) if items else None
@@ -3609,6 +3694,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         for created in info["created"]:
             self.ast(self.file_node(self.main), created, "decl", index)
         fn = _Fn(node, name, loc[0])
+        fn.edge_start = len(self.edges)     # (the function's ast / ref edges come after: the dataflow reads them)
         self.fn = fn
         self.owner = (loc[0], name)
         self.depth = 0
@@ -4015,6 +4101,7 @@ class _Flow:
         self.order = []
         self.seen = set()
         self.preds = defaultdict(list)
+        self.branches = []              # (source, node, branch) of every cfg edge, in order
         self.captures = {}
         self.fallthroughs = []          # [capture key, offset of the `[[`, preds, followed by another one]
 
@@ -4031,6 +4118,7 @@ class _Flow:
                 continue
             self.b.edges.append((source, node, {"layer": M.CFG, "branch": branch}))
             self.preds[node].append(source)
+            self.branches.append((source, node, branch))
 
     def place(self, node, preds):
         """Link ``node`` (after the statements of the GNU statement expressions in it); returns the first node
@@ -4350,84 +4438,287 @@ class _Flow:
         return found
 
     def dataflow(self):
+        """Reaching definitions of the locals (spec §6.3, §12.6) over Clang's CFG of the function: every cfg node is
+        expanded into the evaluation order CFGBuilder gives its expression (audit9 D9) — operands in order, the
+        right side of an assignment before its left, a call's callee and arguments before the call, the
+        definition of an assignment / `++` / `--` after its operands; `&&`, `||` and `?:` branch, and a condition
+        of `if` / `while` / `for` / `?:` that is `&&` / `||` branches straight to the true / false successors
+        (VisitLogicalOperator), a `do` condition is evaluated, then branched on; an operand whose truth the CFG
+        builder knows (``value``) goes one way only; a noreturn call ends its path.  A definition reaches a read
+        along those paths: an assignment in one arm of `?:`, on the right of `&&` / `||` or in a loop condition is
+        a definition on the paths through it only."""
         fn = self.fn
         nodes = self.b.nodes
-        defs = []          # (site node, var node)
-        gen = {}
-        kill = {}
-        masks = defaultdict(int)
-        uses_at = {}
-        # only the statements reachable from Entry take part (Clang's CFG drops the unreachable blocks: a
-        # definition after `return`, after a noreturn call or in a pruned branch reaches no use)
-        reachable = self.reachable()
-        for node in self.order:
-            if node not in reachable:
-                continue
-            sites = []
-            if node == fn.entry:
-                sites = [(param, param, True) for param in fn.params]
-            elif node in fn.var_init:
-                sites = [(node, node, True)]
-            reads = []
-            for use, var in fn.uses.get(node, ()):
-                data = nodes[use]
-                access = data["access"]
-                partial = data.get("partial", False)
-                if access in ("write", "readwrite"):
-                    sites.append((use, var, not partial))
+        usemap = {}
+        for uses in fn.uses.values():
+            for use, var in uses:
+                usemap[use] = var
+        if not usemap and not fn.params:
+            return
+        kids = defaultdict(list)            # node -> [(index, role, child, attrs)]
+        enumerator_of = {}
+        for u, v, attrs in self.b.edges[fn.edge_start:]:
+            layer = attrs.get("layer")
+            if layer == M.AST:
+                kids[u].append((attrs.get("index", 0), attrs.get("role") or "", v, attrs))
+            elif layer == M.REF and nodes[v].get("role") == "enumerator":
+                enumerator_of[u] = v
+        for found in kids.values():
+            found.sort(key=lambda k: (k[0] if isinstance(k[0], int) else 0, k[1]))
+        cfg_nodes = set(self.order)
+        stop = ("then", "else", "body", "item")
+        event = []          # micro node -> None, ("r", use, var) a read, ("d", site, var, full) a definition
+        succ = []
+        visited = set()
+
+        def new(ev=None):
+            event.append(ev)
+            succ.append([])
+            return len(event) - 1
+
+        def then(cur, ev):
+            nxt = new(ev)
+            succ[cur].append(nxt)
+            return nxt
+
+        def join(*ends):
+            ends = list(dict.fromkeys(ends))
+            if len(ends) == 1:
+                return ends[0]
+            joined = new()
+            for end in ends:
+                succ[end].append(joined)
+            return joined
+
+        def flush(cur, pending, mark=0):
+            """The definitions of the writes met since ``mark`` (an assignment's left side), after ``cur``."""
+            for site, var, full in pending[mark:]:
+                cur = then(cur, ("d", site, var, full))
+            del pending[mark:]
+            return cur
+
+        def flush_both(t, f, pending, mark=0):
+            if len(pending) == mark:
+                return t, f
+            if t == f:
+                t = f = flush(t, pending, mark)
+                return t, f
+            return flush(t, list(pending), mark), flush(f, pending, mark)
+
+        def prune(out, truth):
+            """(true exit, false exit) of a block whose truth the CFG builder may know."""
+            if truth is None:
+                return out, out
+            return (out, new()) if truth else (new(), out)
+
+        def logical(n):
+            d = nodes[n]
+            return d["kind"] == M.OPE and d.get("type") == "Binary" and d.get("name") in ("&&", "||")
+
+        def value(n, cur, pending, top=False):
+            """``n`` evaluated for its value after ``cur``: the last micro node."""
+            d = nodes[n]
+            kind, typ, name = d["kind"], d.get("type"), d.get("name")
+            if n in cfg_nodes and not top:
+                return cur                  # a statement of its own (a GNU statement expression's)
+            if logical(n):
+                return join(*branch(n, cur, pending))
+            if kind == M.OPE and typ == "Ternary":
+                return join(*ternary(n, cur, pending))
+            if kind == M.INIT:
+                children = [k for k in kids.get(n, ()) if not nodes[k[2]].get("overridden")
+                            and not nodes[k[2]].get("excess")]
+            elif kind == M.OPE and typ == "Generic":
+                children = [k for k in kids.get(n, ()) if k[3].get("selected")]
+            else:
+                children = [k for k in kids.get(n, ()) if k[1] not in stop]
+            if kind == M.OPE and typ == "Assign":
+                children = sorted(children, key=lambda k: 0 if k[1] == "rhs" else 1)   # (clang: the right first)
+            mark = len(pending)
+            for _, _, child, _ in children:
+                cur = value(child, cur, pending)
+            if kind == M.USE and n in usemap:
+                visited.add(n)
+                var = usemap[n]
+                access = d["access"]
+                partial = d.get("partial", False)
                 if access != "write" or partial:
-                    reads.append((use, var))
-            if reads:
-                uses_at[node] = reads
-            gen_bits = 0
-            kill_vars = set()
-            last_full = {}
-            for position, (site, var, full) in enumerate(sites):
-                if full:
-                    last_full[var] = position
-            numbered = []
-            for site, var, full in sites:
-                defs.append((site, var))
-                numbered.append((len(defs) - 1, var, full))
-            for position, (bit, var, full) in enumerate(numbered):
-                masks[var] |= 1 << bit
-                if var in last_full and position < last_full[var]:
+                    cur = then(cur, ("r", n, var))
+                if access in ("write", "readwrite"):
+                    pending.append((n, var, not partial))
+            if kind == M.OPE and (typ == "Assign" or name in ("++", "--")):
+                cur = flush(cur, pending, mark)
+            if kind == M.CALL and d.get("noreturn"):
+                return new()                # (Clang's CFG: the block of a noreturn call goes to Exit only)
+            return cur
+
+        def arm(n, cur, pending):
+            mark = len(pending)
+            return flush(value(n, cur, pending), pending, mark)
+
+        def branch(n, cur, pending):
+            """(true exit, false exit) of `&&` / `||` ``n`` (CFGBuilder::VisitLogicalOperator: a nested `&&` / `||`
+            operand passes the exits on; another operand is a block evaluated for its value, its edges pruned by
+            the truth Clang knows)."""
+            name = nodes[n].get("name")
+            left, right = kids[n][0][2], kids[n][1][2]
+            left_truth, right_truth = fn.truth.get(n, (None, None))
+            if logical(left):
+                lt, lf = branch(left, cur, pending)
+            else:
+                lt, lf = prune(value(left, cur, pending), left_truth)
+            start = lt if name == "&&" else lf
+            mark = len(pending)
+            if logical(right):
+                rt, rf = branch(right, start, pending)
+            else:
+                rt, rf = prune(value(right, start, pending), right_truth)
+            rt, rf = flush_both(rt, rf, pending, mark)
+            if name == "&&":
+                return rt, join(lf, rf)
+            return join(lt, rt), rf
+
+        def ternary(n, cur, pending):
+            """The exits of `?:` ``n``: both arms join (its value is branched on, if at all, after the join)."""
+            parts = {role: child for _, role, child, _ in kids.get(n, ())}
+            if "then" not in parts:
+                # GNU `a ?: b` (BinaryConditionalOperator): the common `a` is evaluated for its value, then branched
+                # on (no `&&` / `||` straight to the arms); its value is the result
+                ct, cf = prune(value(parts["cond"], cur, pending), fn.truth.get(n))
+                both = join(ct, arm(parts["else"], cf, pending))
+                return both, both
+            if logical(parts["cond"]):          # (VisitConditionalOperator -> VisitLogicalOperator)
+                ct, cf = branch(parts["cond"], cur, pending)
+            else:
+                ct, cf = prune(value(parts["cond"], cur, pending), fn.truth.get(n))
+            both = join(arm(parts["then"], ct, pending), arm(parts["else"], cf, pending))
+            return both, both
+
+        exits = {}
+        firsts = {}
+        for node in self.order:
+            start = new()
+            firsts[node] = start
+            pending = []
+            d = nodes[node]
+            body = new()
+            if node == fn.entry:
+                cur = body
+                for param in fn.params:
+                    cur = then(cur, ("d", param, param, True))
+                exits[node] = (cur, cur)
+            elif d["kind"] in (M.SEL, M.LOOP) and d.get("type") in ("if", "while", "for", "do"):
+                cond = [child for _, role, child, _ in kids.get(node, ()) if role == "cond"]
+                if not cond:
+                    exits[node] = (body, body)
+                elif d.get("type") == "do":         # (VisitDoStmt: the whole condition, then the branch)
+                    out = flush(value(cond[0], body, pending), pending)
+                    exits[node] = (out, out)
+                elif logical(cond[0]):              # (VisitIfStmt / VisitWhileStmt / VisitForStmt)
+                    exits[node] = flush_both(*branch(cond[0], body, pending), pending)
+                else:
+                    out = flush(value(cond[0], body, pending), pending)
+                    exits[node] = (out, out)
+            else:
+                cur = body
+                if d["kind"] in (M.SEL, M.LOOP, M.LABEL, M.JUMP, M.VAR, M.ASM):
+                    for _, role, child, _ in kids.get(node, ()):
+                        if role in stop or (role in ("init", "update") and d["kind"] == M.LOOP):
+                            continue
+                        cur = value(child, cur, pending)
+                elif node != fn.exit:
+                    cur = value(node, cur, pending, top=True)
+                cur = flush(cur, pending)
+                if node in fn.var_init:
+                    cur = then(cur, ("d", node, node, True))
+                exits[node] = (cur, cur)
+            # the uses the walk did not meet (none expected): their reads first, their definitions last
+            cur = start
+            late = []
+            for use, var in fn.uses.get(node, ()):
+                if use in visited:
                     continue
-                gen_bits |= 1 << bit
-                if full:
-                    kill_vars.add(var)
-            gen[node] = gen_bits
-            kill[node] = kill_vars
+                visited.add(use)
+                data = nodes[use]
+                if data["access"] != "write" or data.get("partial", False):
+                    cur = then(cur, ("r", use, var))
+                if data["access"] in ("write", "readwrite"):
+                    late.append((use, var, not data.get("partial", False)))
+            succ[cur].append(body)
+            if late:
+                exits[node] = flush_both(*exits[node], late)
+        merged = {}
+        for source, target, branch in self.branches:
+            if branch == M.NORETURN or source not in exits or target not in firsts:
+                continue
+            t, f = exits[source]
+            if branch == M.TRUE:
+                out = t
+            elif branch == M.FALSE:
+                out = f
+            else:
+                if source not in merged:
+                    merged[source] = join(t, f)
+                out = merged[source]
+            succ[out].append(firsts[target])
+        # reachable from Entry (Clang's CFG drops the unreachable blocks: a definition after `return`, after a
+        # noreturn call or in a pruned branch reaches no use)
+        reach = [False] * len(event)
+        stack = [firsts[fn.entry]]
+        reach[stack[0]] = True
+        while stack:
+            for nxt in succ[stack.pop()]:
+                if not reach[nxt]:
+                    reach[nxt] = True
+                    stack.append(nxt)
+        defs = []
+        bit_of = {}
+        masks = defaultdict(int)
+        for m, ev in enumerate(event):
+            if ev is not None and ev[0] == "d" and reach[m]:
+                bit_of[m] = len(defs)
+                defs.append((ev[1], ev[2]))
+                masks[ev[2]] |= 1 << bit_of[m]
         if not defs:
             return
-        kill_mask = {node: sum_masks(masks, vars_) for node, vars_ in kill.items()}
-        incoming = {node: 0 for node in self.order}
-        outgoing = {node: gen.get(node, 0) for node in self.order}
-        preds = self.preds
+        preds = [[] for _ in event]
+        for m, nexts in enumerate(succ):
+            if reach[m]:
+                for nxt in nexts:
+                    preds[nxt].append(m)
+        live = [m for m in range(len(event)) if reach[m]]
+        out = [0] * len(event)
         changed = True
         while changed:
             changed = False
-            for node in self.order:
-                value = 0
-                for pred in preds.get(node, ()):
-                    value |= outgoing.get(pred, 0)
-                incoming[node] = value
-                out = gen.get(node, 0) | (value & ~kill_mask.get(node, 0))
-                if out != outgoing[node]:
-                    outgoing[node] = out
+            for m in live:
+                found = 0
+                for p in preds[m]:
+                    found |= out[p]
+                ev = event[m]
+                if ev is not None and ev[0] == "d":
+                    if ev[3]:
+                        found &= ~masks[ev[2]]
+                    found |= 1 << bit_of[m]
+                if found != out[m]:
+                    out[m] = found
                     changed = True
+        reaching = defaultdict(int)
+        for m in live:
+            ev = event[m]
+            if ev is not None and ev[0] == "r":
+                reaching[ev[1]] |= out[m] & masks[ev[2]]
         edges = self.b.edges
-        for node, reads in uses_at.items():
-            reaching = incoming[node]
-            if not reaching:
-                continue
-            for use, var in reads:
-                bits = reaching & masks[var]
+        for node in self.order:
+            for use, var in fn.uses.get(node, ()):
+                bits = reaching.pop(use, 0)
                 while bits:
                     low = bits & -bits
                     bit = low.bit_length() - 1
                     bits ^= low
                     edges.append((defs[bit][0], use, {"layer": M.DFG, "var": var}))
+
+_ALL_PARENS = 1 << 30     # known_condition(own=…): every pair of parentheses around it ignored (IgnoreParens)
 
 
 def _typeof_expression(specifiers):

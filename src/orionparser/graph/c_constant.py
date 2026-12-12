@@ -984,6 +984,19 @@ class Evaluator:
         if self.folding and not self.notes:
             self.notes = [(kind, e)]
 
+    def decided_by_right(self, e, op, depth):
+        """`X && Y` / `X || Y` whose left operand does not fold (audit9): outside a constant context — the CFG's
+        EvaluateAsBooleanCondition, EvaluateAsInt — ExprConstant's VisitBinOpLHSOnly notes a side effect of X
+        (noteSideEffect) and goes on, and VisitBinOp lets the right one decide `X && 0` -> 0, `X || 1` -> 1;
+        else None."""
+        if self.constant_context:
+            return None
+        truth = _truth(self.evaluate(e["right"], depth + 1))
+        if truth is None or truth != (op == "||"):
+            return None
+        self.side_effect = True
+        return Int(int(truth))
+
     def fold_truth(self, e):
         """Expr::EvaluateAsBooleanCondition: True / False, or None.  (The address of an automatic object is not a
         constant: CheckConstantExpression.)"""
@@ -2652,7 +2665,7 @@ class Evaluator:
             if op in ("&&", "||"):
                 truth = _truth(left)
                 if truth is None:
-                    return None
+                    return self.decided_by_right(e, op, depth)
                 if truth == (op == "||"):           # (the right operand is not evaluated)
                     return Int(int(truth))
                 truth = _truth(self.evaluate(e["right"], depth + 1))

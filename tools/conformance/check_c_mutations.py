@@ -40,6 +40,7 @@ CHECKS = {
     "node_cases": [PY, str(HERE / "check_c_macro_origin.py"), "--all-nodes", "--cases", "--jobs", "2"],
     "pedantic": [PY, str(HERE / "check_c_pedantic.py")],
     "target_builtins": [PY, str(HERE / "check_c_target_builtins.py")],
+    "dataflow": [PY, str(HERE / "check_c_dataflow.py"), "--seeds", "1", "--count", "200"],
 }
 
 MUTATIONS = {
@@ -259,7 +260,102 @@ MUTATIONS = {
     "lock-free-x86-width": "__atomic_always_lock_free uses x86-64's 8 bytes on every target",
     "target-types-unchecked": "__int128 / __float128 are accepted on the targets that do not have them",
     "oracle-bool-enum-signed": "the libclang oracle reads a _Bool enumerator sign-extended (BT is -1)",
+    # audit9 (Maker K)
+    "sync-written-name": "an overloaded __sync_* call keeps the name written, not the sized builtin clang resolves",
+    "replaced-lists-kept": "a brace list a later item replaces as a whole is not dropped (only its values)",
+    "dropped-insides-kept": "the items inside an excess or overridden brace list are not dropped",
+    "dfg-per-statement": "the dataflow takes a statement as one point (an assignment under ?: / && / || kills)",
+    "dfg-truths-ignored": "the dataflow takes both ways of an operand of && / || / ?: whose truth clang's CFG knows",
+    "unfolded-left-decides-nothing": "`X || 1` / `X && 0` with an X that does not fold is not known (CFG pruning)",
+    "strict-pragma-args-like-gcc": "the strict mode runs a _Pragma of a macro argument before the expansion (GCC)",
+    "oracle-pragma-lines-ignored": "the GNU oracle takes GCC and clang for the same preprocessing when a pragma moved",
 }
+
+
+def _statement_dataflow(self):
+    """The dataflow before audit9 D9 (mutation dfg-per-statement): one statement is one node, every read of a
+    statement gets the definitions reaching its start, every write in it is a definition at its end."""
+    from collections import defaultdict
+    from orionparser.graph import model as M
+    from orionparser.graph.c_builder import sum_masks
+    fn = self.fn
+    nodes = self.b.nodes
+    defs = []          # (site node, var node)
+    gen = {}
+    kill = {}
+    masks = defaultdict(int)
+    uses_at = {}
+    # only the statements reachable from Entry take part (Clang's CFG drops the unreachable blocks: a
+    # definition after `return`, after a noreturn call or in a pruned branch reaches no use)
+    reachable = self.reachable()
+    for node in self.order:
+        if node not in reachable:
+            continue
+        sites = []
+        if node == fn.entry:
+            sites = [(param, param, True) for param in fn.params]
+        elif node in fn.var_init:
+            sites = [(node, node, True)]
+        reads = []
+        for use, var in fn.uses.get(node, ()):
+            data = nodes[use]
+            access = data["access"]
+            partial = data.get("partial", False)
+            if access in ("write", "readwrite"):
+                sites.append((use, var, not partial))
+            if access != "write" or partial:
+                reads.append((use, var))
+        if reads:
+            uses_at[node] = reads
+        gen_bits = 0
+        kill_vars = set()
+        last_full = {}
+        for position, (site, var, full) in enumerate(sites):
+            if full:
+                last_full[var] = position
+        numbered = []
+        for site, var, full in sites:
+            defs.append((site, var))
+            numbered.append((len(defs) - 1, var, full))
+        for position, (bit, var, full) in enumerate(numbered):
+            masks[var] |= 1 << bit
+            if var in last_full and position < last_full[var]:
+                continue
+            gen_bits |= 1 << bit
+            if full:
+                kill_vars.add(var)
+        gen[node] = gen_bits
+        kill[node] = kill_vars
+    if not defs:
+        return
+    kill_mask = {node: sum_masks(masks, vars_) for node, vars_ in kill.items()}
+    incoming = {node: 0 for node in self.order}
+    outgoing = {node: gen.get(node, 0) for node in self.order}
+    preds = self.preds
+    changed = True
+    while changed:
+        changed = False
+        for node in self.order:
+            value = 0
+            for pred in preds.get(node, ()):
+                value |= outgoing.get(pred, 0)
+            incoming[node] = value
+            out = gen.get(node, 0) | (value & ~kill_mask.get(node, 0))
+            if out != outgoing[node]:
+                outgoing[node] = out
+                changed = True
+    edges = self.b.edges
+    for node, reads in uses_at.items():
+        reaching = incoming[node]
+        if not reaching:
+            continue
+        for use, var in reads:
+            bits = reaching & masks[var]
+            while bits:
+                low = bits & -bits
+                bit = low.bit_length() - 1
+                bits ^= low
+                edges.append((defs[bit][0], use, {"layer": M.DFG, "var": var}))
 
 
 def _after_build(change):
@@ -1487,6 +1583,37 @@ def apply(name):
     elif name == "first-error-by-place":
         from orionparser.languages.c import source_map
         source_map._first_found = lambda found: min(found)[1] if found else None
+    # audit9 (Maker K)
+    elif name == "sync-written-name":
+        from orionparser.graph import c_atomics
+        c_atomics.AtomicChecks.sync_sized_name = lambda self, name, arguments: name
+    elif name == "replaced-lists-kept":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.mark_replaced_lists = lambda self, node, standing, placed: None
+    elif name == "dropped-insides-kept":
+        from orionparser.graph import c_builder
+        c_builder.CGraphBuilder.mark_dropped_inside = lambda self, node: None
+    elif name == "dfg-per-statement":
+        from orionparser.graph import c_builder
+        c_builder._Flow.dataflow = _statement_dataflow
+    elif name == "dfg-truths-ignored":
+        from orionparser.graph import c_builder
+        original = c_builder._Fn.__init__
+
+        def __init__(self, *args, **kwargs):
+            original(self, *args, **kwargs)
+            self.truth = type("Forgetful", (dict,), {"__setitem__": lambda d, k, v: None})()
+        c_builder._Fn.__init__ = __init__
+    elif name == "unfolded-left-decides-nothing":
+        from orionparser.graph import c_constant
+        c_constant.Evaluator.decided_by_right = lambda self, e, op, depth: None
+    elif name == "strict-pragma-args-like-gcc":
+        from orionparser.languages.c.cpp import preprocessor
+        preprocessor._Run.pragma_in_argument = lambda self, t: self.pragma_operator(t)
+    elif name == "oracle-pragma-lines-ignored":
+        import c_gnu_pp_oracle
+        original = c_gnu_pp_oracle.pp_tokens
+        c_gnu_pp_oracle.pp_tokens = lambda text, pragmas=False: original(text)
     else:
         raise SystemExit(f"unknown mutation {name}")
 

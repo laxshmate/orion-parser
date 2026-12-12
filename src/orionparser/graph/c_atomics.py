@@ -253,6 +253,26 @@ class AtomicChecks:
         return (atom[0], atom[1], frozenset(atom[2] - {"const", "volatile", "restrict"}))
 
     # -- __sync_* (Sema::SemaBuiltinAtomicOverloaded) ---------------------------------------------------------
+    def sync_sized_name(self, name, arguments):
+        """The builtin a call of an overloaded ``__sync_*`` builtin resolves to (audit9 D7): Clang's
+        SemaBuiltinAtomicOverloaded replaces the callee (written plain or with any size suffix) by the form sized by
+        the pointee of the first argument (``__sync_fetch_and_add(&i, 1)`` on an int -> ``__sync_fetch_and_add_4``,
+        ``__sync_fetch_and_or_4(&s, 1)`` on a short -> ``__sync_fetch_and_or_2``); the name as written when the
+        call is not one or the size is not known (an invalid call, which is an error)."""
+        match = _SYNC_NAME.match(name)
+        if match is None or match[1] not in _SYNC or not arguments:
+            return name
+        pointer = unqual(self.value_ft(arguments[0]))
+        if pointer is None or not self.is_pointer(pointer) or pointer[1] is None:
+            return name
+        value = pointer[1]
+        if not self.atomic_integer(value) and not self.atomic_plain_pointer(value):
+            return name
+        size = self.atomic_size((value[0], value[1], frozenset()))
+        if size not in (1, 2, 4, 8, 16):
+            return name
+        return f"__sync_{match[1]}_{size}"
+
     def check_sync_builtin(self, e, name, arguments, at, open_at):
         """True when an error was reported (or the call is not checked further)."""
         fixed = sync_fixed(name)

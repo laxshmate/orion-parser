@@ -216,18 +216,6 @@ def facts_from_graph(g, origin):
     return functions
 
 
-# GCC's overloaded __sync builtins: Clang resolves `__sync_fetch_and_add(p, 1)` on an int to the sized builtin
-# `__sync_fetch_and_add_4` (the callee its AST names); Orion keeps the name as written (it does not type the
-# operand: spec 12.4).  Both sides are compared with the size suffix taken off.
-_SYNC_SIZED = re.compile(r"(__sync_(?:fetch_and_(?:add|sub|or|and|xor|nand)|(?:add|sub|or|and|xor|nand)_and_fetch"
-                         r"|bool_compare_and_swap|val_compare_and_swap|lock_test_and_set|lock_release|swap))"
-                         r"_(?:1|2|4|8|16)$")
-
-
-def _written_calls(names):
-    return [_SYNC_SIZED.sub(r"\1", name) if isinstance(name, str) else name for name in names]
-
-
 def constants_from_graph(g, origin):
     """(category, line, name, value) of the integer constants Orion computed for the declarations of the origin file
     (c_libclang_oracle.constant_facts gives clang's): array lengths of variable definitions / fields / typedefs
@@ -345,7 +333,7 @@ def compare(expected, actual, syntactic=None):
             out.append((name, "semantic form", "computed", problem))
         if mine.get("incomparable"):
             out.append((name, "not comparable", [], mine["incomparable"]))
-        if _written_calls(function["calls"]) != _written_calls(mine["calls"]):
+        if function["calls"] != mine["calls"]:
             out.append((name, "calls", function["calls"], mine["calls"]))
         elif "call_defs" in function and function["call_defs"] != mine.get("call_defs"):
             # which definition each call reaches (an implicit call to a later definition, …)
@@ -363,7 +351,7 @@ def compare(expected, actual, syntactic=None):
         if lc is None:
             out.append((name, "libclang", "function", "missing"))
             continue
-        if _written_calls(lc["calls"]) != _written_calls(mine["syntactic_calls"]):
+        if lc["calls"] != mine["syntactic_calls"]:
             out.append((name, "calls (syntactic, libclang)", lc["calls"], mine["syntactic_calls"]))
         for kind in KINDS:
             if lc["counts"].get(kind, 0) != mine["syntactic_counts"][kind]:
