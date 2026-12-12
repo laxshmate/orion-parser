@@ -2402,6 +2402,8 @@ class TypeChecks:
             # "illegal initializer type", at the `{`; the list's elements initialize nothing — audit8 R10)
             self.pending_init.append(("illegal", src, t))
             return
+        if t is not None and t[0] == "b" and vector_shape(t[1]) is not None:
+            t = None            # (a vector: its elements are checked from its ctype below)
         if t is not None:
             for item in elements:
                 if item.get("type") != "DesignatedInitializer":
