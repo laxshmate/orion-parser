@@ -18,6 +18,9 @@ _SEVERITY = {"error": "error", "fatal": "error", "warning": "warning", "ignored"
 _GNU = ("gnu", "pedantic")
 GROUPS = {
     "gnu-pointer-arith": ("pointer-arith", *_GNU),
+    "pointer-to-int-cast": (),
+    "vla": (),
+    "int-to-pointer-cast": (),
     "gnu-null-pointer-arithmetic": ("null-pointer-arithmetic", "extra", *_GNU),
     "pointer-arith": ("pedantic",),
     "gnu-folding-constant": _GNU,                  # (the ICE one: `expression is not an integer constant expression; folding it …`)
@@ -111,6 +114,9 @@ PARSER_FLAGS = {
 DIAGNOSTICS = [(re.compile(p), f, d) for p, f, d in (
     (r"arithmetic on (?:a )?pointers? to (?:void|the function type)", "gnu-pointer-arith", False),
     (r"subscript of a pointer to void", "gnu-pointer-arith", False),
+    (r"cast to smaller integer type .* from ", "pointer-to-int-cast", False),
+    (r"variable length array used", "vla", False),
+    (r"cast to .* from smaller integer type", "int-to-pointer-cast", False),
     (r"arithmetic on a null pointer treated as a cast from integer to pointer", "gnu-null-pointer-arithmetic", False),
     (r"invalid application of '.*' to a (?:void|function) type", "pointer-arith", False),
     (r"incompatible (?:integer to pointer|pointer to integer) conversion", "int-conversion", True),

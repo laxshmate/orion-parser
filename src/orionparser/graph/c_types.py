@@ -2404,6 +2404,32 @@ class TypeChecks:
             else:
                 return start
 
+    def check_cast_size(self, e, target, source):
+        """-Wpointer-to-int-cast / -Wint-to-pointer-cast (Warning, only an error under a diagnostic pragma;
+        audit9 W 7): a pointer cast to an integer type narrower than a pointer (not `_Bool`), an integer that is no
+        constant cast to a pointer when narrower than it (not `_Bool`, not an enumeration)."""
+        if not self.diag_pragmas:
+            return
+        pointer_bits = self.int_bits("long")
+        if pointer_bits is None:
+            return
+        if self.is_integer(target) and self.is_pointer(source):
+            name = self.integer_name(unqual(target))
+            bits = self.int_bits(name) if name else None
+            if bits is not None and name != "_Bool" and bits < pointer_bits:
+                self.type_reject(self.start_of(e), f"cast to smaller integer type {self.show(target)} from "
+                                                   f"{self.show(source)}", "warning")
+        elif self.is_pointer(target) and self.is_integer(source):
+            unq = unqual(source)
+            if unq[0] == "e":
+                return
+            name = self.integer_name(unq)
+            bits = self.int_bits(name) if name else None
+            if bits is not None and name != "_Bool" and bits < pointer_bits \
+                    and not isinstance(self.constant(e["operand"]), int):
+                self.type_reject(self.start_of(e), f"cast to {self.show(target)} from smaller integer type "
+                                                   f"{self.show(source)}", "warning")
+
     def check_cast_types(self, e):
         self.about(e)
         if not self.check_on:
@@ -2425,6 +2451,8 @@ class TypeChecks:
                 self.type_reject(at, f"operand of type {self.show(source)} cannot be cast to a pointer type")
             elif self.is_floating(target) and self.is_pointer(source):
                 self.type_reject(at, f"pointer cannot be cast to type {self.show(unqual(target))}")
+            else:
+                self.check_cast_size(e, target, source)
             return
         if self.is_record(target) and self.nodes[target[1]].get("category") == "union" and not (
                 self.is_record(source) and source[1] == target[1]):

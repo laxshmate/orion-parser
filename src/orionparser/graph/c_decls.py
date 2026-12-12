@@ -255,6 +255,24 @@ class DeclChecks:
 
     # -- declarator shapes (Clang's BuildArrayType / BuildFunctionType) ----------------------------------------
     def check_declarator_shape(self, base, chain, name=None, specifiers=None):
+        self.check_declarator_shape_types(base, chain, name, specifiers)
+        self.check_vla_used(chain)
+
+    def check_vla_used(self, chain):
+        """-Wvla (Warning: an error only under a diagnostic pragma; audit9 W 7): "variable length array used" at the
+        size of every array declarator that is not an integer constant expression (BuildArrayType, the last
+        chunk first), at the `[` of `[*]`."""
+        if not self.diag_pragmas or not self.check_on:
+            return
+        for d in reversed(chain):
+            if not isinstance(d, dict) or d.get("type") != "ArrayDeclarator":
+                continue
+            if d.get("star"):
+                self.type_reject(self.declarator_mark(d, "["), "variable length array used", "warning")
+            elif d.get("size") is not None and self.vla_bound(d["size"]):
+                self.type_reject(self.written_start(d["size"]), "variable length array used", "warning")
+
+    def check_declarator_shape_types(self, base, chain, name=None, specifiers=None):
         """An array of functions or of an incomplete type, a function returning an array or a function; an
         array whose element's size is not a multiple of its alignment (``specifiers``: those of ``base``, whose
         typedef may raise the alignment — audit8 R7)."""
