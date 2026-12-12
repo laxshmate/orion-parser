@@ -1037,6 +1037,17 @@ class DeclChecks:
                     else first
                 return ("start", e) if first is not None and self.constant_culprit(first, depth + 1, target) \
                     is not None else None
+            if id(e) in getattr(self, "vector_lists", ()) or (kind == "CompoundLiteral" and self.vector_of(
+                    unqual(self.type_name_ft(e["target"]))) is not None):
+                # (a vector's braces: Clang's evaluator makes the vector whole, of numbers only - an address in an
+                # element, or an element that is no constant, makes the list the culprit, at its `{`; audit9 U QO)
+                for item in e["elements"]:
+                    value = item["value"] if item.get("type") == "DesignatedInitializer" else item
+                    kind_of = self.constant_kind(value)
+                    if kind_of is False or kind_of in ("addr", "iaddr", "naddr") or \
+                            self.constant_culprit(value, depth + 1) is not None:
+                        return ("brace", e)
+                return None
             element_type = target[1] if target is not None and target[0] == "a" else None
             for position, item in enumerate(e["elements"]):
                 if position < len(items) and (self.nodes[items[position]].get("excess")
@@ -1062,6 +1073,14 @@ class DeclChecks:
         if converted and value is not None and self.converted_kind(value, target) is False:
             return ("start", e)
         return None
+
+    def brace_at(self, e):
+        """The `{` of a brace list (of a compound literal: after its type name)."""
+        if e.get("type") == "CompoundLiteral":
+            end, stop = self.end_of(e["target"]), self.end_of(e)
+            at = self.source.find("{", end, stop) if end is not None and stop is not None else -1
+            return at if at >= 0 else self.start_of(e)
+        return self.start_of(e)
 
     def noop_cast_culprit(self, e, depth=0):
         """Clang's isConstantInitializer looks through a cast to the same type (CK_NoOp): the culprit is inside."""
@@ -1140,6 +1159,8 @@ class DeclChecks:
             return "arith" if inner == "arith" else False
         if self.is_pointer(target):
             return {"arith": "naddr", "iaddr": "addr"}.get(inner, inner)
+        if self.vector_of(unqual(target)) is not None:
+            return "arith" if inner == "arith" else False if inner in ("addr", "iaddr", "naddr") else None
         return inner if inner == "addr" else None
 
     def constant_kind(self, e, depth=0):
@@ -1207,6 +1228,8 @@ class DeclChecks:
             if "iaddr" in (left, right):
                 # (IntExprEvaluator::VisitBinOp: an address in an integer plus / minus a number stays one; `&&`
                 # tests it; any other operator needs two numbers)
+                if op not in ("&&", "||") and self.is_floating(self.value_ft(e)):
+                    return False        # (converted to a floating type first: no number - audit9 U QO)
                 if op == "&&":
                     return "arith" if left and right else None
                 if op == "+" and {left, right} <= {"iaddr", "arith", None} and right != left:
@@ -1285,7 +1308,8 @@ class DeclChecks:
             return
         culprit = self.constant_culprit(init, target=target)
         if culprit is not None:
-            at = self.written_start(culprit[1]) if isinstance(culprit, tuple) else self.expression_place(culprit)
+            at = self.brace_at(culprit[1]) if isinstance(culprit, tuple) and culprit[0] == "brace" else \
+                self.written_start(culprit[1]) if isinstance(culprit, tuple) else self.expression_place(culprit)
             self.type_reject(at, "initializer element is not a compile-time constant")
 
     # -- case values (GNU folding of a const object) -------------------------------------------------------------

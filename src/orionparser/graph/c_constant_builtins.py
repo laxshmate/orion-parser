@@ -196,8 +196,8 @@ def _call(ev, e, depth):
             return None
         chosen = args[1] if cond else args[2]
         found = ev.evaluate(chosen, depth + 1)
-        if found is None and ev.notes and ev.notes[0][0] == "read" and ev.notes[0][1] is chosen:
-            ev.notes = [("read", e)]        # (the lvalue read is the ChooseExpr's)
+        if found is None:
+            ev._lift_read(chosen, e, outside=2)     # (the lvalue read is the ChooseExpr's: outside its own call)
         return found
     if name is None or name not in SIGNATURES:
         if name is None and ev.folding:

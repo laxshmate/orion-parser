@@ -175,6 +175,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.func_flags = {}          # Func -> [(inline, extern, gnu_inline, definition)] of its file-scope declarations
         self.decl_attributes = ()     # [(offset, name)] of the GNU attributes of the declaration being read
         self.list_node_of = {}        # id(InitializerList ast) -> its Init(list) node
+        self.vector_lists = set()     # id(InitializerList / CompoundLiteral ast) of a vector's braces
         self.scalar_lists = set()     # id(InitializerList ast) of the braces around a scalar's value (`int x = {1};`)
         self.block_decls = {}         # Func -> [(place, parameter places)] of block-scope declarations
         self.scope_restores = {}      # id of a scope -> what to undo when it ends (restore_on_pop)
@@ -3040,6 +3041,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         node = self.add(M.INIT, src, self.num(), loc=loc, type="list", name="")
         dims = list(dims or [])
         resolved = self.resolve(ct)
+        if resolved is not None and not resolved[1] and resolved[0] in self.vector_types:
+            self.vector_lists.add(id(src))      # (a vector's braces: evaluated whole - audit9 U QO)
         struct = self.struct_of(resolved)
         element = (resolved[0], resolved[1][1:]) if resolved is not None and resolved[1][:1] == (ARR,) else None
         fields = [f for f in self.fields.get(struct, ())] if struct is not None else []

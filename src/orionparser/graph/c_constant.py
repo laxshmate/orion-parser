@@ -1690,6 +1690,18 @@ class Evaluator:
             return None
         return Cx(F.make(found[0], fmt), F.make(found[1], fmt))
 
+    def vector_shape_of(self, ct):
+        """(element ctype, count) of a GNU / ext vector ctype, or None."""
+        if not isinstance(ct, tuple) or ct[1] or not isinstance(ct[0], str):
+            return None
+        found = getattr(self.b, "vector_types", {}).get(ct[0])
+        if found is None:
+            return None
+        element = self.scalar_layout(found[0])
+        if element is None or not element[0]:
+            return None
+        return (found[0], ()), found[1] // element[0]
+
     def zero_value(self, ct, dims, depth=0):
         """The value of an object of type ``ct`` that its initializer does not mention (C17 6.7.9p21: a union's
         first named member; the members of an anonymous structure or union are among those of the enclosing one,
@@ -1698,6 +1710,10 @@ class Evaluator:
         if resolved is None or resolved[0] is None:
             return None
         ct, dims = resolved
+        vector = self.vector_shape_of(ct)
+        if vector is not None:
+            element = self.zero_value(vector[0], [], depth + 1)
+            return None if element is None else [element] * vector[1]
         if ct[1][:1] == (ARR,):
             if not dims or not isinstance(dims[0], int):
                 return None
@@ -1753,6 +1769,9 @@ class Evaluator:
                     and self.b.is_char_array(self.b.shape(ct, dims), elements[0]):
                 return self.initial_value(elements[0], ct, dims, depth + 1)    # (`{ "ab" }`: the braces)
             return self._list_value(init, ct, dims, depth)
+        if self.vector_shape_of(ct) is not None:
+            # (a vector: its elements, as an array's - audit9 U QO; one made of a vector expression is not followed)
+            return self._list_value(init, ct, dims, depth) if kind == "InitializerList" else None
         struct = self.b.struct_of(ct)
         if struct is not None:
             if kind != "InitializerList":
@@ -1785,6 +1804,9 @@ class Evaluator:
         if resolved is None or resolved[0] is None:
             return None
         ct, dims = resolved
+        vector = self.vector_shape_of(ct)
+        if vector is not None:
+            return ["array", ((None, vector[0], [], None),), vector[1], {}, {}]
         if ct[1][:1] == (ARR,):
             length = dims[0] if dims else None
             if length is not None and not isinstance(length, int):
@@ -2786,6 +2808,10 @@ class Evaluator:
                 self.side_effect = True
             return self.evaluate(e["right"], depth + 1)
         if kind == "SubscriptExpression" and self.folding:
+            typed = self.type_of(e["base"])
+            if typed is not None and self.vector_shape_of(self.resolve(typed)[0] if self.resolve(typed) else None):
+                self._ff("sub", e)          # (Clang 18's evaluator does not read an element of a vector)
+                return None
             base = self.evaluate(e["base"], depth + 1)
             if base is None:
                 return None
@@ -2806,6 +2832,9 @@ class Evaluator:
             base = self.evaluate(e["base"], depth + 1)
             if e["operator"] == "->":
                 base = self.read(base, e)
+            if isinstance(base, dict) and e["member"] not in base and self._union_member(e):
+                self._ff("other", e)        # (a read of a union member that is not the active one)
+                return None
             return self.bitfield_promoted(e, base.get(e["member"])) if isinstance(base, dict) else None
         if kind == "UnaryExpression":
             op = e["operator"]
@@ -2841,7 +2870,10 @@ class Evaluator:
                     return None if align is None else Int(align, self.layout["long"][0] * 8, False)
                 return Int(sa[0] if op == "sizeof" else sa[1], self.layout["long"][0] * 8, False)
             if op == "__extension__":
-                return self.evaluate(operand, depth + 1)
+                found = self.evaluate(operand, depth + 1)
+                if found is None:
+                    self._lift_read(operand, e)
+                return found
             inner = self.evaluate(operand, depth + 1)
             if inner is None:
                 return None

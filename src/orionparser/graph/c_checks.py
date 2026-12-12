@@ -169,10 +169,11 @@ class SemanticChecks(AnalysisWarnings):
         span = self.positions.get(id(e)) if isinstance(e, dict) else None
         return span[1] if span else None
 
-    def written_start(self, e, low=None, high=None):
+    def written_start(self, e, low=None, high=None, begin=False, depth=0):
         """Where expression ``e`` starts as written, its enclosing parentheses included (Clang's ParenExpr); not
-        past ``low`` / ``high`` (the inside of a call's parentheses: they are not a ParenExpr)."""
-        start, end = self.start_of(e), self.end_of(e)
+        past ``low`` / ``high`` (the inside of a call's parentheses: they are not a ParenExpr).  ``begin``: from
+        Clang's getBeginLoc of ``e`` (begin_loc: a postfix expression's base with its parentheses)."""
+        start, end = (self.begin_loc(e, depth) if begin else self.start_of(e)), self.end_of(e)
         if start is None or end is None:
             return start
         while True:
@@ -489,7 +490,27 @@ class SemanticChecks(AnalysisWarnings):
                 return at
         if notes and notes[0][0] == "silent" and fallback is not None:
             return fallback
-        return self.written_start(e)
+        return self.written_start(e, begin=True)
+
+    def begin_loc(self, x, depth=0):
+        """Clang's getBeginLoc of an expression: a postfix expression (a subscript, a member access, a call, `x++`)
+        begins where its base does - with the parentheses around the base, a ParenExpr (`((v4si){…})[2]`: at the
+        outer `(`; audit9 U QO)."""
+        if not isinstance(x, dict) or depth > 100:
+            return None
+        kind = x.get("type")
+        base = x.get("base") if kind in ("SubscriptExpression", "MemberExpression") else \
+            x.get("callee") if kind == "CallExpression" else \
+            x.get("operand") if kind == "UnaryExpression" and x.get("operator") in ("++", "--") \
+            and not x.get("prefix", True) else \
+            x.get("left") if kind in ("BinaryExpression", "AssignmentExpression", "CommaExpression") else \
+            x.get("test") if kind == "ConditionalExpression" else None
+        start = self.start_of(x)
+        if isinstance(base, dict):
+            inner = self.written_start(base, begin=True, depth=depth + 1)
+            if inner is not None and (start is None or inner < start):
+                return inner
+        return start
 
     def expr_loc(self, x, depth=0):
         """Clang's Expr::getExprLoc of an expression: the operator of a binary / postfix unary / conditional
@@ -506,6 +527,8 @@ class SemanticChecks(AnalysisWarnings):
         if kind == "UnaryExpression" and x.get("operator") in ("++", "--") and not x.get("prefix", True):
             return self.op_after(x["operand"], x["operator"])
         if kind == "SubscriptExpression":
+            if self.written_start(x["base"]) != self.start_of(x["base"]):
+                return self.written_start(x["base"], begin=True)     # (a ParenExpr base: its `(`)
             return self.expr_loc(x["base"], depth + 1)
         if kind == "MemberExpression":
             at = self.op_after(x["base"], x["operator"])
