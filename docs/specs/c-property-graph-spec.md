@@ -2736,11 +2736,11 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
 - ly04(`<x86intrin.h>`): GCC の `ia32intrin.h:112:1` が `__rdtsc` を `extern __inline` で定義するので clang はここで止まる。Orion も同じ。
   後ろの `__builtin_ia32_bsrsi`(clang 18 に無い名前)の `use of unknown builtin` より前に出すため、`recovery.py` の `_finish` が
   `grammar.alive` の中のリスト(辞書でないノード)で落ちて、寛容な解析による順序づけ(`source_map._semantic_error_before`)が効かなかったのを直した。
-- 実測(`C:/tmp/mm9/var/d6` の 104 変種、各ターゲット GNU / 厳密。一致 = 受理か拒否か、最初のエラーの位置): x86-64 102/104・101/104、
-  arm 103/104・102/104、aarch64 102/104・101/104。**残る不一致**: (1) 厳密モードで `int __builtin_abs() { return 0; }`: clang は
+- 実測(`C:/tmp/mm9/var/d6` の 104 変種、各ターゲット GNU / 厳密。一致 = 受理か拒否か、最初のエラーの位置): x86-64 103/104・102/104、
+  arm 104/104・103/104、aarch64 103/104・102/104。**残る不一致**: (1) 厳密モードで `int __builtin_abs() { return 0; }`: clang は
   `-Wstrict-prototypes`(1:18、宣言子の解析中)が先、Orion は定義のエラー(1:5)が先。同じ形の一般の差が `int f(void){} int f() {}`
   (clang 2:6 の strict-prototypes、Orion 2:5 `redefinition`)にある(宣言子の処理の中の順序: 構文側の pedantic と意味側の検査)。
-  (2) arm で `__arithmetic_fence(f)`: clang は `builtin is not supported on this target`、Orion は戻り値の型の不一致。
+  (2) `__arithmetic_fence(f)`(w05): x86-64・aarch64 で clang は受理、Orion は戻り値の型の不一致(`void`)で拒否(この組込みの型を Orion が持たない。本変更の前からの差)。
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
