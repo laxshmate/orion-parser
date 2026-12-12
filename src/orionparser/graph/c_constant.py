@@ -651,6 +651,11 @@ class Evaluator:
             if e["callee"]["type"] == "Identifier":
                 from .c_constant_builtins import builtin_name, result_type
                 name = builtin_name(self, e["callee"]["name"])
+                if name == "__arithmetic_fence":
+                    # (the type of its argument: BuiltinArithmeticFence)
+                    if len(e["arguments"]) != 1:
+                        return None
+                    return self.type_of(e["arguments"][0], depth + 1)
                 if name is not None and name != "__builtin_choose_expr":
                     found = result_type(self, name)
                     if found is not None:

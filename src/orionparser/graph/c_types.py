@@ -1094,6 +1094,12 @@ class TypeChecks:
                     # (Clang's ChooseExpr: the chosen arm's type, as it is - an array stays one; audit9 D1)
                     chosen = self.constant(e["arguments"][0])
                     return self.expr_ft(e["arguments"][1 if chosen else 2]) if isinstance(chosen, int) else None
+            if name == "__arithmetic_fence" and len(e.get("arguments") or ()) == 1:
+                found = self.lookup(name)
+                if found is None or self.nodes[found].get("builtin"):
+                    # (the result has the type of its argument, as an rvalue: BuiltinArithmeticFence; audit9 P)
+                    typed = self.value_ft(e["arguments"][0])
+                    return unqual(typed) if typed is not None else None
             if name is not None and name.startswith(("__atomic_", "__c11_atomic_", "__sync_")):
                 found = self.lookup(name)
                 if found is None or self.nodes[found].get("builtin"):

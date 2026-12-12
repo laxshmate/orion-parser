@@ -1182,6 +1182,22 @@ class DeclChecks:
         if not self.check_on or callee.get("type") != "Identifier":
             return
         name = callee["name"]
+        if name == "__arithmetic_fence":
+            found = self.lookup(name)
+            if found is None or self.nodes[found].get("builtin"):
+                self.check_arithmetic_fence(e)
+            return
+        if name == "__builtin_vectorelements":
+            found = self.lookup(name)
+            if found is None or self.nodes[found].get("builtin"):
+                self.check_vectorelements(e)
+            return
+        if name in self._FILE_BUILTINS and self.lookup("FILE") is None:
+            # (ASTContext::GetBuiltinType: GE_Missing_stdio — no `FILE` declared yet, so it is no builtin; audit9 P)
+            found = self.lookup(name)
+            if found is None or self.nodes[found].get("builtin"):
+                self.type_reject(self.start_of(e), f"use of unknown builtin '{name}'")
+                return
         if not name.startswith("__") and not name.startswith("_"):
             return
         found = self.lookup(name)
@@ -1507,10 +1523,14 @@ class DeclChecks:
                     i += 1
                 elif c == "X":
                     i += 1
+                    inner = ""
                     while signature[i] in "LZWNOSUI":
+                        inner += signature[i]
                         i += 1
                     base = signature[i]
-                    t = B("_Complex " + ("float" if base == "f" else "double")) if base in "fd" and "L" not in prefixes \
+                    # (`XLd`: _Complex long double; `XLLd` is no type)
+                    t = B("_Complex " + ("float" if base == "f" else "long double" if "L" in inner else "double")) \
+                        if base in "fd" and "L" not in prefixes and inner in ("", "L") and (base == "d" or not inner) \
                         else None
                     i += 1
                 elif c == "Q":
@@ -1613,6 +1633,40 @@ class DeclChecks:
     _EXCLUSIVE = ("__builtin_arm_ldrex", "__builtin_arm_ldaex", "__builtin_arm_strex", "__builtin_arm_stlex")
     _PSTATE = {"spsel": 15, "daifclr": 15, "daifset": 15, "pan": 15, "uao": 15, "dit": 15, "ssbs": 15, "tco": 15,
                "allint": 1, "pm": 1}
+
+    _FILE_BUILTINS = frozenset({"__builtin___fprintf_chk", "__builtin___vfprintf_chk", "__builtin_fprintf",
+                                "__builtin_fscanf", "__builtin_vfprintf", "__builtin_vfscanf"})
+
+    def check_vectorelements(self, e):
+        """`__builtin_vectorelements(v)` (Clang 18's VectorElementsExpr, a keyword-like builtin): an operand is
+        required ("expected expression" at the `)`) and must be a vector (at the `(`); vectors are not modelled, so
+        only a type Orion knows to be no vector is reported."""
+        arguments = e["arguments"]
+        end = self.end_of(e)
+        if not arguments:
+            self.type_reject(end - 1 if end is not None and self.source[end - 1] == ")" else None,
+                             "expected expression")
+            return
+        t = self.value_ft(arguments[0])
+        if (t is not None and self.known_kind(t)) or len(arguments) > 1:
+            self.type_reject(self.op_after(e["callee"], "("), " argument to __builtin_vectorelements must be of "
+                                                              "vector type")
+
+    def check_arithmetic_fence(self, e):
+        """Clang's SemaBuiltinArithmeticFence (audit9 P): not on ARM ("builtin is not supported on this target", at
+        the call), else one argument of a floating, complex or vector-of-floating type (at the `)`)."""
+        arguments = e["arguments"]
+        if self.builtin_target() == "arm":
+            self.type_reject(self.start_of(e), "builtin is not supported on this target")
+            return
+        if not self.check_argument_count(e, arguments, 1, False, self.op_after(e["callee"], "(")):
+            return
+        t = self.value_ft(arguments[0])
+        if t is not None and self.known_kind(t) and not self.is_floating(t):
+            end = self.end_of(e)
+            self.type_reject(end - 1 if end is not None and self.source[end - 1] == ")" else None,
+                             f"invalid operand of type {self.show(t)} where floating, complex or a vector of such "
+                             f"types is required")
 
     def check_special_builtin(self, e, name, target, arguments, at, open_at):
         """The builtins Clang checks by hand: __builtin_cpu_supports / __builtin_cpu_is (x86), the ARM special
