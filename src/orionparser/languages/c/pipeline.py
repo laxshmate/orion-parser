@@ -24,9 +24,10 @@ _FLOAT_N = frozenset({"_Float16", "__fp16", "__bf16", "_Float32", "_Float64", "_
 _FLOAT_KEYWORDS = frozenset({"_Float16", "__fp16", "__bf16", "__float128"})
 
 
-_KR_NOT_NAMES = frozenset({"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
-                           "_Complex", "const", "volatile", "restrict", "register", "struct", "union", "enum",
-                           "__int128", "_Atomic", "__typeof__", "typeof", "__attribute__", "_Alignas"})
+# (keywords in every mode: the C17 ones, Clang's reserved spellings, the builtin types; `typeof` and `asm` are
+# keywords only in GNU mode — -fgnu-keywords — and identifiers in strict C17: KRRules.kr_not_name; audit9 Y)
+_KR_NOT_NAMES = frozenset(LexicalRules.keywords) | {"__attribute__", "__attribute", "__asm", "__asm__", "__extension__",
+                                                    "_Float16", "__fp16", "__bf16", "__float128"}
 
 
 class JournaledDict(dict):
@@ -249,6 +250,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         except CParseError as error:
             error.pedantic = True
             error.process_at = at if at is not None else offset
+            error.implicit_int = not getattr(error, "pending_flush", False)
             raise
 
     def _implicit_int(self, offset):
@@ -282,10 +284,18 @@ class CGrammar(DeclarationRules, LexicalRules):
         parameters = []
         while True:
             item = next(tokens, None)
-            if item is None or not re.fullmatch(r"[A-Za-z_$][\w$]*", item.group()) or (
-                    item.group() == "void" and not parameters) or (
-                    item.group() != "void" and item.group() in _KR_NOT_NAMES):   # (a keyword is no parameter name: audit9 T)
+            if item is None or not re.fullmatch(r"[A-Za-z_$][\w$]*", item.group()):
                 return None
+            if self.kr_not_name(item.group()):
+                # (Clang's isFunctionDeclaratorIdentifierList: a keyword or a type name first is a parameter type
+                # list, `f(__int128_t) {` - implicit int; after it, ParseFunctionDeclaratorIdentifierList wants an
+                # identifier: "expected identifier" at a keyword, "unexpected type name" at a type name; audit9 Y)
+                if not parameters:
+                    return None
+                if item.group() not in _KR_NOT_NAMES and (item.group() in SOFT_TYPEDEFS or self.is_typedef(
+                        item.group(), self._kr_stack())):
+                    raise self.error(item.start(), f"unexpected type name '{item.group()}': expected identifier")
+                raise self.error(item.start(), "expected identifier")
             parameters.append(item)
             separator = next(tokens, None)
             if separator is None or separator.group() not in (",", ")"):
@@ -299,6 +309,10 @@ class CGrammar(DeclarationRules, LexicalRules):
             recent.append(text)
             if text == "{" and depth == 0 and not tagged:
                 break
+            if text == "__extension__" and depth == 0:
+                # (no declaration specifier: Parser::ParseKNRParamDeclarations stops there, the parameters are
+                # finished — one not declared yet is reported; audit9 Y)
+                break
             if text in ("(", "[") or (text == "{" and tagged) or (text == "{" and depth):
                 depth += 1
             elif text in (")", "]", "}"):
@@ -311,6 +325,21 @@ class CGrammar(DeclarationRules, LexicalRules):
         # the last one: ActOnFinishKNRParamDeclarations walks the identifier list from its end
         last = next((p for p in self.kr_report_order(parameters) if p.group() not in declared), None)
         return None if last is None else (last.start(), last.group())
+
+    def kr_not_name(self, word):
+        """``word`` cannot name a parameter of a K&R identifier list: a keyword of the mode (`typeof` / `asm` only
+        in GNU mode) or a visible type name (a typedef, a typedef name Clang predeclares)."""
+        gnu = getattr(self, "gnu_extensions", False)
+        if word in _KR_NOT_NAMES or (gnu and word in ("typeof", "asm")):
+            return True
+        from .system_headers import _KEYWORDS
+        if word in SOFT_TYPEDEFS:       # (a predeclared typedef name, unless the program declares the name)
+            return not self.user_declared(word, self._kr_stack()) or self.is_typedef(word, self._kr_stack())
+        return word in _KEYWORDS or self.is_typedef(word, self._kr_stack())
+
+    def _kr_stack(self):
+        parser = getattr(self, "_parser", None)
+        return parser.symstack if parser is not None else []
 
     def unexpected(self, offset):
         match = re.match(r"[A-Za-z_$][\w$]*|\S", self.source[offset:offset + 200])
@@ -797,6 +826,21 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     _DECLARATION_START = frozenset({"TYPE", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC", "STRUCT", "UNION",
                                     "ENUM", "_ALIGNAS", "_ATOMIC", "_STATIC_ASSERT", "GNU_TYPEOF"})
+
+    def check_extension_in_parameters(self, token, parser):
+        """`__extension__` where a parameter starts: no declaration specifier of Clang's (only an external
+        declaration, a block item, a member or an expression may start with it) - "expected parameter declarator"
+        in a parameter type list, "expected identifier" after a `,` of a K&R identifier list; audit9 Y."""
+        kinds = [getattr(sym, "type", None) for sym in parser.symstack]
+        if not kinds:
+            return
+        if kinds[-1] == "PARAM_OPEN":
+            raise self.error(token.lexpos, "expected parameter declarator")
+        if kinds[-1] == "," and len(kinds) > 2:
+            if kinds[-2] == "identifiers" and kinds[-3] == "PARAM_OPEN":
+                raise self.error(token.lexpos, "expected identifier")
+            if kinds[-2] == "parameters" and kinds[-3] == "PARAM_OPEN":
+                raise self.error(token.lexpos, "expected parameter declarator")
 
     def gnu_extension_run(self, token, tokens, parser):
         """A run of ``__extension__`` (GNU mode only; the header adapter drops them in strict C17).
@@ -1648,6 +1692,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                 end = previous_token.lexpos + len(getattr(previous_token, "spelling", None) or "}")
                 raise self.error(end, f"expected ';' after {previous_tag}")
             if token.type == "GNU_EXTENSION" and not getattr(token, "decided", False):
+                self.check_extension_in_parameters(token, parser)
                 token, tokens = self.gnu_extension_run(token, tokens, parser)
                 if token is None:
                     break
@@ -1826,6 +1871,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             if hook is not None and len(parser.statestack) <= 3 and hasattr(token, "idx")                     and self.at_external_start(parser, token.type):
                 hook(token)
             self.implicit_pending = implicit is not None
+            self.implicit_start = implicit[0] if implicit is not None else None
             if implicit is not None and len(implicit) > 4 and previous_offset == implicit[0] \
                     and token.lexpos != implicit[0] and token.type in _DECLARATION_SPECIFIER_TOKENS:
                 # `x int y;`: Clang takes the identifier before a declaration specifier for a type name it does not

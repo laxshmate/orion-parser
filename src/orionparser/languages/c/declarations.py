@@ -179,8 +179,12 @@ class DeclarationRules:
         "implicit_old_head : implicit_head"
         constructor = self.definition_declarator(p[1], self.lookahead_offset)
         if not constructor["parameters"] or constructor["parameters"][0]["type"] != "Identifier":
-            raise self.error(self.lookahead_offset, "expected ';', '=' or a function body after an implicit-int "
-                                                    "declarator (parameter declarations need an identifier list)")
+            # (`f(void) int a; {`: a declaration specifier after a function declarator with a parameter type list -
+            # Clang acts on the declarator first (implicit int, at its start), then wants the `;` after it; audit9 Y)
+            start = getattr(self, "implicit_start", None)
+            if start is not None and not self.implicit_int_allowed(start):
+                self.implicit_int(start, self.lookahead_offset)
+            raise self.after_previous_error(self.lookahead_offset, "expected ';' after top level declarator")
         self.p_old_head(p)
 
     def p_old_head(self, p):

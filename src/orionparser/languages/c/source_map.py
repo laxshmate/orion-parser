@@ -471,6 +471,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     # — a builtin's definition, a redefinition, conflicting types, a different kind of symbol — come after it,
     # though they stand at the name just before the `(`; audit9 P)
     proto = getattr(error, "pedantic", False) and "without a prototype" in str(error)
+    # (implicit int is reported as Sema converts the declaration specifiers, before it builds the function type
+    # of the declarator: the __fp16 parameter / return value errors come after it — `f(__fp16 x) {`; audit9 Y)
+    implicit = getattr(error, "implicit_int", False)
     for extra in passes:
         _ORDERING.active = True
         try:
@@ -501,6 +504,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if at is not None and at < bound and until is not None and until <= bound:
                 if proto and re.fullmatch(r"[A-Za-z_$][\w$]*\s*", unit.source[at:error.offset]):
                     continue            # (an error about the name `f` of `f(`: Sema acts on it after the declarator)
+                if implicit and "cannot have __fp16 type" in message:
+                    continue
                 found.append((at, message))
         if found:
             break
