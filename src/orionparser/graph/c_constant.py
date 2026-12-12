@@ -959,7 +959,7 @@ class Evaluator:
             return None
         if isinstance(found, Int):
             return found.value
-        if isinstance(found, float) or (isinstance(found, Ptr) and not found.as_int):
+        if isinstance(found, (float, Ptr)):
             return int(bool(found.truth() if isinstance(found, Ptr) else found))
         return None
 
@@ -1353,11 +1353,16 @@ class Evaluator:
         if found is None and not ct[1] and isinstance(base, int) and self.b.nodes[base].get("category") == "enum":
             found = (32, True)
         if found is None:
+            if inner.as_int and isinstance(base, str) and not ct[1] and self.float_format(base) is not None:
+                self._ff("sub", e["operand"])   # (EvaluateInteger: an address in an integer, converted to floating)
             return None
         bits, signed = found
         pbits = self.layout["pointer"][0] * 8
         if inner.as_int:
-            return inner if bits == pbits else None             # (CK_IntegralCast of an address: lossless only)
+            if bits == pbits:
+                return inner
+            self._ff("other", e)                # (CK_IntegralCast of an address: lossless only; no note of its own)
+            return None
         if inner.base is None:
             return Int(inner.nbytes, bits, signed) if inner.nbytes is not None else None
         if bits != pbits:

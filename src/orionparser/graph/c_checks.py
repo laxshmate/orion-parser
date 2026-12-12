@@ -433,7 +433,7 @@ class SemanticChecks:
         found, effects = self.evaluator.fold(e, constant=True)
         notes = self.evaluator.last_notes
         from .c_constant import Int, Ptr
-        if boolean and isinstance(found, (float, Ptr)) and not (isinstance(found, Ptr) and found.as_int):
+        if boolean and isinstance(found, (float, Ptr)):
             found = Int(int(bool(found.truth() if isinstance(found, Ptr) else found)))   # (converted to bool)
         if isinstance(found, Int) and not effects:
             self.fold_at = self.note_place(e, notes, None)
@@ -880,7 +880,74 @@ class SemanticChecks:
         self.check_ice(s["test"], "static-assert")
         self.about(s)                   # (Clang acts on the static assertion after its `;`)
         if value == 0:
-            self.reject(self.written_start(s["test"]), "static assertion failed")
+            self.reject(self.failed_condition_at(s["test"]), "static assertion failed")
+
+    def strip_to_written(self, e):
+        """Expr::IgnoreParenImpCasts of the AST (parentheses and implicit casts are not in it): also what
+        IgnoreParens skips — `__extension__`, the selected `_Generic` association, the chosen arm of
+        `__builtin_choose_expr`."""
+        for _ in range(200):
+            if not isinstance(e, dict):
+                return e
+            kind = e.get("type")
+            if kind == "UnaryExpression" and e.get("operator") == "__extension__":
+                e = e["operand"]
+            elif kind == "GenericSelection":
+                selected = self.generic_selected(e)
+                if selected is None:
+                    return e
+                e = e["associations"][selected]["expression"]
+            elif kind == "CallExpression" and isinstance(e.get("callee"), dict) and \
+                    e["callee"].get("type") == "Identifier" and e["callee"].get("name") == "__builtin_choose_expr" \
+                    and len(e.get("arguments") or ()) == 3 and self.lookup("__builtin_choose_expr") is None:
+                chosen = self.constant(e["arguments"][0])
+                if not isinstance(chosen, int):
+                    return e
+                e = e["arguments"][1 if chosen else 2]
+            else:
+                return e
+        return e
+
+    def failed_condition_at(self, test):
+        """Where Clang reports a failed static assertion (Sema::BuildStaticAssertDeclaration with
+        findFailedBooleanCondition): the condition is split into the terms of its `&&` conjunction (through
+        parentheses); the first term that is not an integer literal and folds to false (EvaluateAsBooleanCondition)
+        is the one reported, at its start (parentheses and implicit casts skipped); when none is — or it is an
+        integer literal — the start of the whole condition, parentheses included."""
+        terms = []
+
+        def collect(clause, depth=0):
+            inner = self.strip_to_written(clause)
+            if depth < 200 and isinstance(inner, dict) and inner.get("type") == "BinaryExpression" \
+                    and inner.get("operator") == "&&":
+                collect(inner["left"], depth + 1)
+                collect(inner["right"], depth + 1)
+            else:
+                terms.append(clause)
+
+        collect(test)
+        failed = None
+        for term in terms:
+            written = self.strip_to_written(term)
+            if self.is_integer_literal(written):
+                continue
+            try:
+                folded = self.evaluator.fold_truth(term)
+            except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+                folded = None
+            if folded is False:
+                failed = written
+                break
+        if failed is None:
+            failed = self.strip_to_written(test)
+        if self.is_integer_literal(failed) or self.start_of(failed) is None:
+            return self.written_start(test)
+        return self.start_of(failed)
+
+    def is_integer_literal(self, e):
+        """Clang's IntegerLiteral (not a character, a floating or an imaginary literal)."""
+        return isinstance(e, dict) and e.get("type") == "NumericLiteral" and \
+            self.evaluator.integer_literal(e["raw"]) is not None
 
     # -- array bounds ------------------------------------------------------------------------------------------
     def check_bound(self, size, value, name=None):
