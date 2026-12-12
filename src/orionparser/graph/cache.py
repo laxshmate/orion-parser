@@ -22,6 +22,8 @@ Each entry also records what the unit depended on:
   nothing).  If one of them is gone: rebuilt.
 * ``probes``: every name the built-in preprocessor looked at, with its answer as the preprocessor gave it (in the
   sysroot the case of every component counts, ``a/../b`` needs ``a``: ``file_found``); asked again on a lookup.
+* ``dirs``: every search directory given (-I, -iquote, -isystem, -idirafter) with whether the preprocessor could use
+  it (a folder; ``a/../b`` only through an existing ``a``): a folder that appears or goes changes the search.
 * ``stamps``: the files GNU cpp's ``#pragma once`` identity compared (size, modification time in seconds and
   content): one it skipped is not read, one it read could become a copy - a touch changes the unit (audit8 R24).
 * ``clock``: ``__DATE__`` (valid while the date is the same), ``__TIME__`` (never valid again) and
@@ -51,6 +53,7 @@ from . import model as M
 
 GNU_MODE = True         # the default of analyze_c_unit's gnu_extensions
 RACY_SECONDS = 2.0
+CACHE_FORMAT = 2        # what an entry records (2: ``..`` kept in probes, ``dirs``; audit9 D12) - part of the key
 
 
 def default_cache_dir():
@@ -140,6 +143,7 @@ def cache_key(path, include_dirs=(), defines=(), root=None, **options):
         "gnu": bool(gnu),
         "preprocessor": _preprocessor(path),
         "schema": M.GRAPH_SCHEMA_VERSION,
+        "format": CACHE_FORMAT,
     }
     return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest(), material
 
@@ -194,7 +198,10 @@ def _deps_fresh(meta, mode=None):
     Refreshes mtimes in place (second value: something to write back)."""
     mode = mode or verify_mode()
     changed = False
-    from orionparser.languages.c.cpp.preprocessor import clock_texts, file_found, timestamp_text
+    from orionparser.languages.c.cpp.preprocessor import clock_texts, dir_usable, file_found, timestamp_text
+    for path, usable in meta.get("dirs", ()):
+        if dir_usable(path) != usable:
+            return False, changed
     for path, found, sysroot in meta.get("probes", ()):
         if file_found(path, sysroot) != found:
             return False, changed
@@ -294,11 +301,23 @@ def recorded_absent(unit, include_dirs=(), system_include_dirs=()):
     return sorted(absent)
 
 
+def _absolute(path):
+    """``path`` made absolute WITHOUT collapsing ``..`` (os.path.abspath would: ``sub/../top.h`` -> ``top.h`` and the
+    probe would no longer need the folder ``sub`` - POSIX resolves ``a/..`` through ``a``, spec §12.10, audit9 D12)."""
+    return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+
+
 def recorded_probes(unit):
     """[[path, found, sysroot]] of the built-in preprocessor's probes (file_found asks them again)."""
     result = unit.preprocess_result
     roots = getattr(result, "probe_roots", None) or {}
-    return sorted([os.path.abspath(p), bool(found), roots.get(p)] for p, found in (result.probes or {}).items())
+    return sorted([_absolute(p), bool(found), roots.get(p)] for p, found in (result.probes or {}).items())
+
+
+def recorded_dirs(unit):
+    """[[path, usable]]: each search directory that was given (-I, -isystem, ...) with what the preprocessor made of it."""
+    given = getattr(unit.preprocess_result, "dir_probes", None) or {}
+    return sorted([p, bool(ok)] for p, ok in given.items())
 
 
 def recorded_stamps(unit):
@@ -427,6 +446,7 @@ def load_or_build(path, include_dirs=(), defines=(), root=None, cache_dir=None, 
                 else absent_candidates(path, unit, include_dirs, options.get("system_include_dirs", ())),
                 "present": present,
                 "probes": recorded_probes(unit) if builtin else [],
+                "dirs": recorded_dirs(unit) if builtin else [],
                 "stamps": recorded_stamps(unit) if builtin else [],
                 "clock": dict(getattr(unit.preprocess_result, "clock", None) or {}) if builtin else {}}
         graph.graph["cache"] = dict(info)
