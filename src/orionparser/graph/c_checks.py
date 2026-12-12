@@ -311,13 +311,21 @@ class SemanticChecks(AnalysisWarnings):
 
     def check_sizeof(self, e, op, ct, type_operand):
         self.about(e)
-        if not self.check_on or not self.pedantic_on or ct is None:
+        if not self.check_on or not self.pedantic_on:
+            return
+        what = "sizeof" if op == "sizeof" else "alignof"
+        offset = self.start_of(e) if type_operand else self.operand_start(e)
+        if ct is None and not type_operand:
+            # (a call of a builtin the graph has no type for: its declared result type — `sizeof(__builtin_trap())`
+            # is of void; audit9 Y)
+            if self.void_t(self.expr_ft(e["operand"])):
+                self.reject(offset, f"invalid application of '{what}' to a void type", pedantic=True)
+            return
+        if ct is None:
             return
         resolved = self.resolve(ct)
         if resolved is None:
             return
-        what = "sizeof" if op == "sizeof" else "alignof"
-        offset = self.start_of(e) if type_operand else self.operand_start(e)
         if resolved[0] == "void" and not resolved[1]:
             self.reject(offset, f"invalid application of '{what}' to a void type", pedantic=True)
         elif resolved[1][:1] == (FUN,):

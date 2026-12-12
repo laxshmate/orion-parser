@@ -254,7 +254,130 @@ KR_LISTS = [
     ('f(a, b) typeof(a) b; int a; { return 0; }\n', {'a64G': '1:16', 'a64P': '1:9', 'armG': '1:16', 'armP': '1:9', 'x86G': '1:16', 'x86P': '1:9'}),
 ]
 
-CASES = TYPO_ORDER + KR_LISTS
+# R-E / C1: Clang's macro tables of the hard-float triples (strict mode), __bf16 and the float ABI of ARM triples (GNU mode stands for the profile's GCC macros: only the configurations that agree)
+ARM_TRIPLES = [
+    ('#ifndef __clang__\n#error no clang\n#endif\nint x;\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __has_feature(c_atomic)\nint x;\n#else\n#error no\n#endif\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('const char *f = __FILE_NAME__;\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __clang_major__ != 18\n#error major\n#endif\nint x;\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __has_builtin(__builtin_arm_get_fpscr)\nint x;\n#else\n#error no\n#endif\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('_Static_assert(__ARM_PCS_VFP == 1, "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:16', 'armP': '1:16', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __has_attribute(pcs)\nint x;\n#else\n#error no\n#endif\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __has_extension(c_generic_selections)\nint x;\n#else\n#error no\n#endif\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __is_target_environment(gnueabihf)\nint x;\n#else\n#error env\n#endif\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': '4:2', 'armP': '4:2', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __has_warning("-Wgnu")\nint x;\n#else\n#error no\n#endif\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('__bf16 x;\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:1', 'armP': '1:1', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#ifdef __SOFTFP__\n#error soft\n#endif\nint x;\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '2:2', 'armP': '2:2', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('_Static_assert(__GCC_ATOMIC_LLONG_LOCK_FREE == 2, "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:16', 'armP': '1:16', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __has_c_attribute(fallthrough) != 201910L\n#error c\n#endif\nint x;\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __ARM_ARCH != 6\n#error arch\n#endif\nint x;\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '2:2', 'armP': '2:2', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#ifdef __ARM_NEON\n#error neon\n#endif\nint x;\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __is_target_arch(armv6kz)\nint x;\n#else\n#error arch\n#endif\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': '4:2', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('int x = __COUNTER__ + __INCLUDE_LEVEL__;\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __has_builtin(fscanf)\nint x;\n#else\n#error no\n#endif\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if defined(__ARM_FP) && __ARM_FP == 0xc\nint x;\n#else\n#error fp\n#endif\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '4:2', 'armP': '4:2', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('int c0 = __COUNTER__, c1 = __COUNTER__;\nint lvl = __INCLUDE_LEVEL__;\nconst char *bf = __BASE_FILE__;\nconst char *fn = __FILE_NAME__;\n', {'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfP': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('__bf16 a, b; float f(void) { return a + b; }\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:1', 'armP': '1:1', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('__bf16 a; _Static_assert(sizeof(a) == 2, "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:1', 'armP': '1:1', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('__bf16 a = 1.5;\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:1', 'armP': '1:1', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('_Static_assert(_Alignof(__bf16) == 2, "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:25', 'armP': '1:25', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('__bf16 f(__bf16 x) { return x; }\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:10', 'armP': '1:10', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('int f(void) { return _Generic((__bf16)1 + 1.0f, float: 1, default: 2); }\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:32', 'armP': '1:32', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('enum { E = _Generic((__bf16)1 + (__bf16)1, __bf16: 1, float: 2, default: 3) }; _Static_assert(E == 1, "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:22', 'armP': '1:22', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('typedef __bf16 V __attribute__((vector_size(8))); V v;\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:9', 'armP': '1:9', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#include <arm_bf16.h>\nbfloat16_t x;\n', {'arm-linux-gnueabihf-elfG': '1:10', 'arm-linux-gnueabihf-elfP': '1:10', 'arm-linux-gnueabihfG': '1:10', 'arm-linux-gnueabihfP': '1:10', 'arm-linux-musleabihfG': '1:10', 'arm-linux-musleabihfP': '1:10', 'armG': '1:10', 'armP': '1:10', 'armv6kz-linux-gnueabihfG': '1:10', 'armv6kz-linux-gnueabihfP': '1:10'}),
+    ('_Static_assert(__atomic_always_lock_free(8, 0), "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:16', 'armP': '1:16', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('_Static_assert(__atomic_always_lock_free(4, 0), "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:16', 'armP': '1:16', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('_Static_assert(__GCC_ATOMIC_LLONG_LOCK_FREE == 1, "");\n', {'arm-linux-gnueabihf-elfG': '1:16', 'arm-linux-gnueabihf-elfP': '1:16', 'arm-linux-gnueabihfG': '1:16', 'arm-linux-gnueabihfP': '1:16', 'arm-linux-musleabihfG': '1:16', 'arm-linux-musleabihfP': '1:16', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': '1:16', 'armv6kz-linux-gnueabihfP': '1:16'}),
+    ('#ifndef __ARM_PCS_VFP\n#error soft\n#endif\nint x;\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '2:2', 'armP': '2:2', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('_Static_assert(__ARM_ARCH == 6, "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:16', 'armP': '1:16', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#ifdef __ARM_FP\n_Static_assert(__ARM_FP == 12, "");\n#endif\nint x;\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('_Static_assert(sizeof(long double) == 8, "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('__fp16 h; float f(void) { return h + 1; }\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('_Float16 h; float f(void) { return h + 1; }\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('int f(void) { return __builtin_arm_get_fpscr(); }\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('_Static_assert(__atomic_is_lock_free(8, 0), "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': '1:16', 'armP': '1:16', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('int x = __builtin_constant_p(__atomic_always_lock_free(8, 0));\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('#if __ARM_NEON\n#error neon\n#endif\nint x;\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+    ('_Static_assert(__BIGGEST_ALIGNMENT__ == 8, "");\n', {'arm-linux-gnueabihf-elfG': 'ok', 'arm-linux-gnueabihf-elfP': 'ok', 'arm-linux-gnueabihfG': 'ok', 'arm-linux-gnueabihfP': 'ok', 'arm-linux-musleabihfG': 'ok', 'arm-linux-musleabihfP': 'ok', 'armG': 'ok', 'armP': 'ok', 'armv6kz-linux-gnueabihfG': 'ok', 'armv6kz-linux-gnueabihfP': 'ok'}),
+]
+
+# PL: -Wgnu / -Wgnu-complex-integer and ++ on a complex integer, ordered comparisons of addresses in constant initializers, sizeof / alignof of a void builtin call
+LEFTOVERS = [
+    ('#pragma clang diagnostic ignored "-Wgnu"\n_Complex int c; void f(void) { c++; }\n', {'a64G': 'ok', 'a64P': '2:33', 'armG': 'ok', 'armP': '2:33', 'x86G': 'ok', 'x86P': '2:33'}),
+    ('#pragma clang diagnostic ignored "-Wgnu-complex-integer"\n_Complex int c; void f(void) { c++; }\n', {'a64G': 'ok', 'a64P': '2:33', 'armG': 'ok', 'armP': '2:33', 'x86G': 'ok', 'x86P': '2:33'}),
+    ('#pragma clang diagnostic ignored "-Wpedantic"\n_Complex int c; void f(void) { c++; }\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('#pragma clang diagnostic ignored "-Wgnu"\n_Complex int c;\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('#pragma clang diagnostic ignored "-Wgnu-complex-integer"\n_Complex int c;\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('#pragma clang diagnostic ignored "-Wgnu-complex-integer"\n_Complex double c; void f(void) { c++; }\n', {'a64G': 'ok', 'a64P': '2:36', 'armG': 'ok', 'armP': '2:36', 'x86G': 'ok', 'x86P': '2:36'}),
+    ('#pragma clang diagnostic ignored "-Wpedantic"\n_Complex double c; void f(void) { c++; }\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('_Complex double c; void f(void) { c++; }\n', {'a64G': 'ok', 'a64P': '1:36', 'armG': 'ok', 'armP': '1:36', 'x86G': 'ok', 'x86P': '1:36'}),
+    ('#pragma clang diagnostic ignored "-Wgnu"\n_Complex int c; void f(void) { --c; }\n', {'a64G': 'ok', 'a64P': '2:32', 'armG': 'ok', 'armP': '2:32', 'x86G': 'ok', 'x86P': '2:32'}),
+    ('#pragma clang diagnostic ignored "-Wgnu"\n#pragma clang diagnostic ignored "-Wpedantic"\n_Complex int c; void f(void) { c++; }\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('#pragma GCC diagnostic ignored "-Wgnu"\n_Complex int c; void f(void) { c++; }\n', {'a64G': 'ok', 'a64P': '2:33', 'armG': 'ok', 'armP': '2:33', 'x86G': 'ok', 'x86P': '2:33'}),
+    ('void h(void), k(void); int a = (h < k);\n', {'a64G': '1:35', 'a64P': '1:35', 'armG': '1:35', 'armP': '1:35', 'x86G': '1:35', 'x86P': '1:35'}),
+    ('void h(void), k(void); int f(void) { return h < k; }\n', {'a64G': 'ok', 'a64P': '1:47', 'armG': 'ok', 'armP': '1:47', 'x86G': 'ok', 'x86P': '1:47'}),
+    ('void h(void), k(void); int f(void) { return h == k; }\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('void h(void), k(void); int f(void) { return &h < &k; }\n', {'a64G': 'ok', 'a64P': '1:48', 'armG': 'ok', 'armP': '1:48', 'x86G': 'ok', 'x86P': '1:48'}),
+    ('void h(void), k(void); int f(void) { return h >= k; }\n', {'a64G': 'ok', 'a64P': '1:47', 'armG': 'ok', 'armP': '1:47', 'x86G': 'ok', 'x86P': '1:47'}),
+    ('void h(void); int f(void) { return h < 0; }\n', {'a64G': 'ok', 'a64P': '1:38', 'armG': 'ok', 'armP': '1:38', 'x86G': 'ok', 'x86P': '1:38'}),
+    ('void h(void); int f(void) { return h < (void*)0; }\n', {'a64G': 'ok', 'a64P': '1:38', 'armG': 'ok', 'armP': '1:38', 'x86G': 'ok', 'x86P': '1:38'}),
+    ('void h(void); void (*p)(void); int f(void) { return h < p; }\n', {'a64G': 'ok', 'a64P': '1:55', 'armG': 'ok', 'armP': '1:55', 'x86G': 'ok', 'x86P': '1:55'}),
+    ('void (*p)(void), (*q)(void); int f(void) { return p < q; }\n', {'a64G': 'ok', 'a64P': '1:53', 'armG': 'ok', 'armP': '1:53', 'x86G': 'ok', 'x86P': '1:53'}),
+    ('void (*p)(void), (*q)(void); int a = (p < q);\n', {'a64G': '1:41', 'a64P': '1:41', 'armG': '1:41', 'armP': '1:41', 'x86G': '1:41', 'x86P': '1:41'}),
+    ('void h(void), k(void); int a = (h == k);\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('void h(void), k(void); _Static_assert((h < k) || 1, "");\n', {'a64G': '1:39', 'a64P': '1:42', 'armG': '1:39', 'armP': '1:42', 'x86G': '1:39', 'x86P': '1:42'}),
+    ('int f(void) { return sizeof(__builtin_trap()); }\n', {'a64G': 'ok', 'a64P': '1:28', 'armG': 'ok', 'armP': '1:28', 'x86G': 'ok', 'x86P': '1:28'}),
+    ('int f(void) { return sizeof(__builtin_prefetch(0)); }\n', {'a64G': 'ok', 'a64P': '1:28', 'armG': 'ok', 'armP': '1:28', 'x86G': 'ok', 'x86P': '1:28'}),
+    ('int f(void) { return sizeof __builtin_unreachable(); }\n', {'a64G': 'ok', 'a64P': '1:29', 'armG': 'ok', 'armP': '1:29', 'x86G': 'ok', 'x86P': '1:29'}),
+    ('int f(void *p) { return sizeof(__builtin___clear_cache(p, p)); }\n', {'a64G': 'ok', 'a64P': '1:31', 'armG': 'ok', 'armP': '1:31', 'x86G': 'ok', 'x86P': '1:31'}),
+    ('int f(void) { return __alignof__(__builtin_trap()); }\n', {'a64G': 'ok', 'a64P': '1:33', 'armG': 'ok', 'armP': '1:33', 'x86G': 'ok', 'x86P': '1:33'}),
+    ('int f(void) { return sizeof(__builtin_va_end); }\n', {'a64G': '1:28', 'a64P': '1:28', 'armG': '1:28', 'armP': '1:28', 'x86G': '1:28', 'x86P': '1:28'}),
+    ('void g(void); int f(void) { return sizeof(g()); }\n', {'a64G': 'ok', 'a64P': '1:42', 'armG': 'ok', 'armP': '1:42', 'x86G': 'ok', 'x86P': '1:42'}),
+    ('int f(void) { return sizeof(__builtin_debugtrap()); }\n', {'a64G': 'ok', 'a64P': '1:28', 'armG': 'ok', 'armP': '1:28', 'x86G': 'ok', 'x86P': '1:28'}),
+    ('int f(void) { return sizeof((void)0); }\n', {'a64G': 'ok', 'a64P': '1:28', 'armG': 'ok', 'armP': '1:28', 'x86G': 'ok', 'x86P': '1:28'}),
+    ('int f(void) { return sizeof(__builtin_ia32_pause()); }\n', {'a64G': '1:29', 'a64P': '1:29', 'armG': '1:29', 'armP': '1:29', 'x86G': 'ok', 'x86P': '1:28'}),
+    ('int f(void) { return sizeof(__builtin_arm_nop()); }\n', {'a64G': 'ok', 'a64P': '1:28', 'armG': 'ok', 'armP': '1:28', 'x86G': '1:29', 'x86P': '1:29'}),
+    ('int f(void) { return sizeof(__builtin_arm_isb(15)); }\n', {'a64G': 'ok', 'a64P': '1:28', 'armG': 'ok', 'armP': '1:28', 'x86G': '1:29', 'x86P': '1:29'}),
+    ('int f(void) { return sizeof(__builtin_assume(1)); }\n', {'a64G': 'ok', 'a64P': '1:28', 'armG': 'ok', 'armP': '1:28', 'x86G': 'ok', 'x86P': '1:28'}),
+    ('int f(void) { return sizeof(__builtin_set_flt_rounds(1)); }\n', {'a64G': 'ok', 'a64P': '1:28', 'armG': 'ok', 'armP': '1:28', 'x86G': 'ok', 'x86P': '1:28'}),
+    ('int a, b; int x = (&a < &b);\n', {'a64G': '1:23', 'a64P': '1:23', 'armG': '1:23', 'armP': '1:23', 'x86G': '1:23', 'x86P': '1:23'}),
+    ('int a; int x = (&a < &a);\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('int arr[4]; int x = (&arr[0] < &arr[1]);\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('int a, b; int x = (&a == &b);\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('void h(void); int x = (h <= h);\n', {'a64G': 'ok', 'a64P': '1:26', 'armG': 'ok', 'armP': '1:26', 'x86G': 'ok', 'x86P': '1:26'}),
+    ('void h(void), k(void); int x = (h > k);\n', {'a64G': '1:35', 'a64P': '1:35', 'armG': '1:35', 'armP': '1:35', 'x86G': '1:35', 'x86P': '1:35'}),
+    ('void h(void), k(void); int x = (h != k);\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('int a, b; int x = (&a >= &b) ? 1 : 2;\n', {'a64G': '1:19', 'a64P': '1:19', 'armG': '1:19', 'armP': '1:19', 'x86G': '1:19', 'x86P': '1:19'}),
+    ('void h(void), k(void); enum { E = (h < k) };\n', {'a64G': '1:35', 'a64P': '1:38', 'armG': '1:35', 'armP': '1:38', 'x86G': '1:35', 'x86P': '1:38'}),
+    ('void h(void), k(void); int x[(h < k) + 1];\n', {'a64G': '1:28', 'armG': '1:28', 'x86G': '1:28'}),
+    ('struct S { int m, n; } s; int x = (&s.m < &s.n);\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('int a, b; int x = (int)(&a < &b);\n', {'a64G': '1:28', 'a64P': '1:28', 'armG': '1:28', 'armP': '1:28', 'x86G': '1:28', 'x86P': '1:28'}),
+    ('void h(void); int x = (h < (void(*)(void))0);\n', {'a64G': '1:26', 'a64P': '1:26', 'armG': '1:26', 'armP': '1:26', 'x86G': '1:26', 'x86P': '1:26'}),
+    ('char *p = "a"; int x = ("a" < "b");\n', {'a64G': '1:29', 'a64P': '1:29', 'armG': '1:29', 'armP': '1:29', 'x86G': '1:29', 'x86P': '1:29'}),
+    ('int a, b; int x = &a < &b;\n', {'a64G': '1:22', 'a64P': '1:22', 'armG': '1:22', 'armP': '1:22', 'x86G': '1:22', 'x86P': '1:22'}),
+    ('int a, b; int x = 1 + (&a < &b);\n', {'a64G': '1:21', 'a64P': '1:21', 'armG': '1:21', 'armP': '1:21', 'x86G': '1:21', 'x86P': '1:21'}),
+    ('int a, b; int x = ((&a < &b));\n', {'a64G': '1:24', 'a64P': '1:24', 'armG': '1:24', 'armP': '1:24', 'x86G': '1:24', 'x86P': '1:24'}),
+    ('int a, b; int x = (&a < &b) + 1;\n', {'a64G': '1:29', 'a64P': '1:29', 'armG': '1:29', 'armP': '1:29', 'x86G': '1:29', 'x86P': '1:29'}),
+    ('int a, b; int x = !(&a < &b);\n', {'a64G': '1:19', 'a64P': '1:19', 'armG': '1:19', 'armP': '1:19', 'x86G': '1:19', 'x86P': '1:19'}),
+    ('int a, b; int x = (long)(&a < &b);\n', {'a64G': '1:19', 'a64P': '1:19', 'armG': '1:19', 'armP': '1:19', 'x86G': '1:19', 'x86P': '1:19'}),
+    ('int a, b; int x = (&a < &b) == 1;\n', {'a64G': '1:29', 'a64P': '1:29', 'armG': '1:29', 'armP': '1:29', 'x86G': '1:29', 'x86P': '1:29'}),
+    ('int a, b; int x = { &a < &b };\n', {'a64G': '1:19', 'a64P': '1:19', 'armG': '1:19', 'armP': '1:19', 'x86G': '1:19', 'x86P': '1:19'}),
+    ('int a, b; struct { int m; } s = { &a < &b };\n', {'a64G': '1:38', 'a64P': '1:38', 'armG': '1:38', 'armP': '1:38', 'x86G': '1:38', 'x86P': '1:38'}),
+    ('void h(void), k(void); int x = h < k;\n', {'a64G': '1:34', 'a64P': '1:34', 'armG': '1:34', 'armP': '1:34', 'x86G': '1:34', 'x86P': '1:34'}),
+    ('void h(void), k(void); int x = 1 + (h < k);\n', {'a64G': '1:34', 'a64P': '1:39', 'armG': '1:34', 'armP': '1:39', 'x86G': '1:34', 'x86P': '1:39'}),
+    ('void h(void), k(void); int x = !(h < k);\n', {'a64G': '1:32', 'a64P': '1:36', 'armG': '1:32', 'armP': '1:36', 'x86G': '1:32', 'x86P': '1:36'}),
+    ('int a; void h(void); int x = ((void*)&a < (void*)h);\n', {'a64G': '1:41', 'a64P': '1:41', 'armG': '1:41', 'armP': '1:41', 'x86G': '1:41', 'x86P': '1:41'}),
+    ('int a, b; int x = (&a + 1 < &b);\n', {'a64G': '1:27', 'a64P': '1:27', 'armG': '1:27', 'armP': '1:27', 'x86G': '1:27', 'x86P': '1:27'}),
+    ('char *x = ("a" < "b") ? "y" : "z";\n', {'a64G': '1:11', 'a64P': '1:11', 'armG': '1:11', 'armP': '1:11', 'x86G': '1:11', 'x86P': '1:11'}),
+    ('int a, b; _Bool x = &a < &b;\n', {'a64G': '1:21', 'a64P': '1:21', 'armG': '1:21', 'armP': '1:21', 'x86G': '1:21', 'x86P': '1:21'}),
+    ('int a, b; int x = (int)(long)&a < (int)(long)&b;\n', {'a64G': '1:33', 'a64P': '1:33', 'armG': '1:33', 'armP': '1:33', 'x86G': '1:33', 'x86P': '1:33'}),
+    ('int arr[4]; int x = (&arr[3] > &arr[1]);\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+    ('int arr[4], b; int x = (&arr[3] > &b);\n', {'a64G': '1:33', 'a64P': '1:33', 'armG': '1:33', 'armP': '1:33', 'x86G': '1:33', 'x86P': '1:33'}),
+    ('struct S { int m[2]; int n; } s; int x = (&s.m[1] < &s.n);\n', {'a64G': 'ok', 'a64P': 'ok', 'armG': 'ok', 'armP': 'ok', 'x86G': 'ok', 'x86P': 'ok'}),
+]
+
+CASES = TYPO_ORDER + KR_LISTS + ARM_TRIPLES + LEFTOVERS
 
 
 def first_errors(tmp_path, texts, mode, triple):
@@ -282,3 +405,94 @@ def test_first_errors_agree_with_clang(tmp_path, target, mode):
     got = first_errors(tmp_path, [text for _, (text, _) in chosen], mode, TARGETS.get(target, target))
     wrong = [(i, got[n], c[1][key]) for n, (i, c) in enumerate(chosen) if got[n] != c[1][key]]
     assert not wrong, f"(case index, Orion, Clang): {wrong[:12]}"
+
+
+# R-E / C1: the triple, the profile and the float ABI agree (spec §3.1, §12.22.13)
+@pytest.mark.parametrize("triple, environment, hard, builtin", [
+    ("arm-linux-gnueabihf", "gnueabihf", True, "arm-hf"), ("arm-linux-musleabihf", "musleabihf", True, "arm-hf"),
+    ("arm-linux-gnueabihf-elf", "gnueabihf", True, "arm-hf"), ("arm-linux-gnueabihf-musl", "musl", False, "arm"),
+    ("arm-linux-eabihf-gnu", "gnu", False, "arm"), ("arm-none-linux-gnueabihf", "gnueabihf", True, "arm-hf"),
+    ("armv6kz-linux-gnueabihf", "gnueabihf", True, "arm-hf"), ("thumb-linux-gnueabihf", "gnueabihf", True, "arm-hf"),
+    ("armv4t-linux-musleabi", "musleabi", False, "arm"), ("arm-linux-musleabi", "musleabi", False, "arm"),
+    ("armv6-linux-gnueabihf", "gnueabihf", True, None), ("armv7-linux-gnueabihf", "gnueabihf", True, None),
+    ("armv7hl-redhat-linux-gnueabi", "gnueabi", False, None), ("armv5te-linux-gnueabi", "gnueabi", False, None),
+    ("armeb-linux-gnueabi", "gnueabi", False, None), ("x86_64-linux-gnu", "gnu", None, "x86_64"),
+    ("aarch64-linux-gnu", "gnu", None, "aarch64"),
+])
+def test_triple_environment_float_abi_and_builtin_profile(triple, environment, hard, builtin):
+    from orionparser.languages.c import targets
+    assert targets.triple_environment(triple) == environment
+    assert targets.hard_float(triple) is hard
+    assert targets.builtin_name_for(triple) == builtin
+
+
+def _soft_profile(tmp_path):
+    from orionparser.languages.c import targets
+    folder = tmp_path / "targets" / "soft"
+    folder.mkdir(parents=True)
+    data = json.loads((targets.BUILTIN_DIR / "arm" / "profile.json").read_text(encoding="utf-8"))
+    data.update(name="soft", builtin=False, sysroot=str(targets.BUILTIN_DIR / "arm" / "sysroot"))
+    (folder / "profile.json").write_text(json.dumps(data), encoding="utf-8")
+    return folder
+
+
+def test_a_found_profile_of_the_other_float_abi_gives_way_to_the_triples(monkeypatch, tmp_path):
+    from orionparser.languages.c import targets
+    soft = _soft_profile(tmp_path)
+    monkeypatch.delenv("ORION_C_TARGET", raising=False)
+    monkeypatch.setenv("ORION_TARGETS_DIR", str(soft.parent))
+    monkeypatch.setenv("ORION_CLANG_TARGET", "arm-linux-gnueabihf")
+    folder, how = targets.find_target()
+    assert folder.name == "arm-hf" and "soft is not" in how
+    assert targets.arm_fp_registers() is True
+    monkeypatch.setenv("ORION_CLANG_TARGET", "arm-linux-musleabi")
+    assert targets.find_target()[0] == soft
+    assert targets.arm_fp_registers() is False
+    monkeypatch.setenv("ORION_CLANG_TARGET", "armv7-linux-gnueabihf")
+    with pytest.raises(targets.TargetMismatch, match="no built-in profile has its macros"):
+        targets.find_target()
+
+
+def test_an_arm_triple_no_builtin_profile_stands_for(monkeypatch, tmp_path):
+    from orionparser.languages.c import targets
+    monkeypatch.delenv("ORION_C_TARGET", raising=False)
+    monkeypatch.setenv("ORION_TARGETS_DIR", str(tmp_path / "none"))
+    for triple in ("armv7-linux-gnueabihf", "armv7hl-redhat-linux-gnueabi", "armv6-linux-gnueabihf"):
+        monkeypatch.setenv("ORION_CLANG_TARGET", triple)
+        with pytest.raises(targets.TargetMismatch, match="no built-in profile"):
+            targets.find_target()
+        with pytest.raises(targets.TargetMismatch):
+            targets.find_target("builtin:arm-hf" if targets.hard_float(triple) else "builtin:arm")
+    monkeypatch.setenv("ORION_CLANG_TARGET", "arm-linux-gnueabihf-elf")
+    assert targets.find_target()[0].name == "arm-hf"
+    monkeypatch.setenv("ORION_CLANG_TARGET", "armv6kz-linux-gnueabihf")
+    assert targets.find_target("builtin:arm-hf")[0].name == "arm-hf"
+
+
+def test_a_named_profile_of_another_arm_version_is_a_mismatch(monkeypatch, tmp_path):
+    from orionparser.languages.c import targets
+    soft = _soft_profile(tmp_path)                  # (ARMv4T: __ARM_ARCH 4)
+    monkeypatch.delenv("ORION_C_TARGET", raising=False)
+    monkeypatch.setenv("ORION_CLANG_TARGET", "armv7-linux-gnueabi")
+    with pytest.raises(targets.TargetMismatch, match="ARMv4"):
+        targets.find_target(str(soft))
+    monkeypatch.setenv("ORION_CLANG_TARGET", "armv4t-linux-gnueabi")
+    assert targets.find_target(str(soft))[0] == soft
+
+
+def test_a_named_target_is_trimmed_as_the_environment_variable_is(monkeypatch):
+    from orionparser.languages.c import targets
+    monkeypatch.delenv("ORION_CLANG_TARGET", raising=False)
+    assert targets.find_target("builtin:arm-hf ")[0].name == "arm-hf"
+    monkeypatch.setenv("ORION_C_TARGET", " builtin:arm-hf ")
+    assert targets.find_target()[0].name == "arm-hf"
+
+
+def test_the_hard_float_triple_has_clang_tables():
+    from orionparser.languages.c.cpp.clang_predefined import TABLES
+    from orionparser.languages.c.cpp.preprocessor import clang_triple
+    from orionparser.languages.c import targets
+    hard = targets.load_profile(targets.builtin_target("builtin:arm-hf"))
+    assert clang_triple(hard) == "arm-linux-gnueabihf" and "arm-linux-gnueabihf" in TABLES
+    names = dict(TABLES["arm-linux-gnueabihf"]["predefined"])
+    assert names["__ARM_PCS_VFP"] == "1" and names["__ARM_ARCH"] == "6" and "__clang__" in names

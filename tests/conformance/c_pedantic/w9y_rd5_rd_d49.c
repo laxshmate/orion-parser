@@ -1,0 +1,1 @@
+f(a, b) int a; { return a; }

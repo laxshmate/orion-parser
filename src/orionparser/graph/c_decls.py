@@ -1355,6 +1355,13 @@ class DeclChecks:
                 return False
             if op in ("+", "-") and "arith" in (left, right) and ({"addr", "naddr"} & {left, right}):
                 return left if left != "arith" else right if op == "+" else None
+            if op in ("<", ">", "<=", ">=") and left in ("addr", "naddr") and right in ("addr", "naddr"):
+                # (pointers to different objects — two functions, two variables, two string literals — have no
+                # order Clang's evaluator knows: note_constexpr_pointer_comparison_unspecified; audit9 Y)
+                found, _ = self.evaluator.fold(e)
+                if found is None and self.evaluator.last_notes:
+                    return False
+                return "arith" if found is not None else None
             return None
         if kind == "ConditionalExpression":
             test = self.constant_kind(e["test"], depth + 1)
