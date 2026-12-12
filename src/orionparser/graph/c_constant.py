@@ -485,6 +485,8 @@ class Evaluator:
             if e["operator"] == "->":
                 ct = b.deref(ct)
             struct = b.struct_of(ct)
+            if struct is None and hasattr(b, "vector_of") and b.vector_of(b.expr_ft(e["base"])) is not None:
+                return align            # (an ext vector's component, Clang's ExtVectorElementExpr: its type's)
             field = b.find_field(struct, e["member"]) if struct is not None else None
             layout = self.record(struct) if field is not None else None
             if layout is None or field not in layout[2]:
@@ -513,9 +515,50 @@ class Evaluator:
         b = self.b
         b.in_evaluator = getattr(b, "in_evaluator", 0) + 1
         try:
-            return self._array_lengths(e, self._type_of(e, depth))
+            typed = self._type_of(e, depth)
+            if isinstance(e, dict) and hasattr(b, "expr_ft") and (
+                    typed is None or typed[0] is None or e.get("type") in ("BinaryExpression", "UnaryExpression")
+                    and hasattr(b, "vector_of") and b.vector_of(b.expr_ft(e)) is not None):
+                # (what the full types know: audit9 U F1 - an operation on vectors has a vector type, a comparison
+                # of them too)
+                found = self.ct_of_ft(b.expr_ft(e))
+                typed = found if found is not None else typed
+            return self._array_lengths(e, typed)
         finally:
             b.in_evaluator -= 1
+
+    def ct_of_ft(self, t, depth=0):
+        """(ctype, dims) of a full type (c_types), or None: a vector is the ctype of its size and element type
+        (c_layout's key), a struct, union or enum its Type node."""
+        if t is None or depth > 64:
+            return None
+        kind = t[0]
+        if kind == "b":
+            from .c_types import vector_shape
+            if t[1].startswith("__attribute__"):
+                shape = vector_shape(t[1])
+                vectors = getattr(self.b, "vector_types", None)
+                element = self.scalar_layout(shape[0]) if shape is not None and vectors is not None else None
+                if element is None or not element[0]:
+                    return None
+                size = element[0] * shape[1]
+                key = f"__vector_size_{size}_{shape[0].replace(' ', '_')}"
+                vectors.setdefault(key, (shape[0], size))
+                return (key, ()), []
+            return (t[1], ()), []
+        if kind in ("s", "e"):
+            return (t[1], ()), []
+        if kind in ("p", "a", "f"):
+            inner = self.ct_of_ft(t[1], depth + 1)
+            if inner is None:
+                return None
+            (base, derivs), dims = inner
+            if kind == "p":
+                return (base, (PTR,) + derivs), []
+            if kind == "f":
+                return (base, (FUN,) + derivs), []
+            return (base, (ARR,) + derivs), [t[2]] + list(dims)
+        return None
 
     def _array_lengths(self, e, typed):
         """``typed`` with the lengths of its leading array derivations completed from the full type of ``e``
@@ -581,6 +624,8 @@ class Evaluator:
             return ({"L": self.wchar_type(), "u": "unsigned short", "U": "unsigned int"}.get(prefix, "int"), ()), []
         if kind == "BuiltinExpression" and e.get("name") == "__builtin_vectorelements":
             return (self.size_type(), ()), []
+        if kind == "BuiltinExpression" and e.get("name") == "__builtin_bit_cast":
+            return self.type_name_typed(e["arguments"][0])
         if kind == "BuiltinExpression" and e.get("name") == "__builtin_convertvector":
             return self.type_name_typed(e["arguments"][1])          # (its vector type: audit8 R11)
         if kind == "MemberExpression":
@@ -2985,6 +3030,8 @@ class Evaluator:
         if kind == "BuiltinExpression" and e["name"] == "__builtin_vectorelements":
             count = b.vector_elements(e)
             return None if count is None else Int(count, *self.int_type(self.size_type()))
+        if kind == "BuiltinExpression" and e["name"] == "__builtin_bit_cast":
+            return self.bit_cast(e, depth)
         if kind == "BuiltinExpression" and e["name"] == "__builtin_types_compatible_p":
             # (GCC / Clang: 1 when the two types without their top-level qualifiers are compatible)
             from .c_types import unqual_array
@@ -3003,10 +3050,73 @@ class Evaluator:
                 return None
             chosen = e["associations"][selected]["expression"]
             found = self.evaluate(chosen, depth + 1)
-            if found is None and self.notes and self.notes[0][0] == "read" and self.notes[0][1] is chosen:
-                self.notes = [("read", e)]      # (the lvalue read is the selection's)
+            if found is None:
+                self._lift_read(chosen, e)      # (the lvalue read is the selection's)
             return found
         return None
+
+    def _lift_read(self, inner, outer, outside=1):
+        """The note of a failed read of ``inner`` moved to ``outer`` (`__extension__ x`, `_Generic(…, T: x)`,
+        `__builtin_choose_expr(1, x, …)` are lvalues: the lvalue-to-rvalue conversion is theirs), with the
+        bounds of the context ``outside`` levels out (the parentheses of an `if (…)` or a call are no ParenExpr;
+        audit9 U X)."""
+        if not (self.notes and self.notes[0][0] == "read" and self.notes[0][1] is inner):
+            return
+        bounds = self.arg_bounds[-outside] if len(self.arg_bounds) >= outside else None
+        self.notes = [("read", outer, bounds) if bounds else ("read", outer)]
+
+    _BIT_FORMATS = {2: "<e", 4: "<f", 8: "<d"}
+
+    def bit_cast(self, e, depth):
+        """The value of `__builtin_bit_cast(T, x)` (Clang's BuiltinBitCastExpr: the bytes of ``x`` read as a ``T``;
+        the targets are little-endian): integers and the binary16 / 32 / 64 floating types of one size; else None."""
+        found = self._bit_cast(e, depth)
+        if found is None and self.folding and (not self.notes or self.notes[0][0] == "read"):
+            # (CK_LValueToRValueBitCast: the operand is read by the cast itself - the note is at the builtin)
+            self.notes, self.hard = [("sub", e)], True
+        return found
+
+    def _bit_cast(self, e, depth):
+        import struct
+        target = self.type_name_typed(e["arguments"][0])
+        source = self._decayed(self.type_of(e["arguments"][1]))
+        if target is None or source is None or target[0] is None or source[0] is None \
+                or target[0][1] or source[0][1] or not isinstance(target[0][0], str) \
+                or not isinstance(source[0][0], str):
+            return None
+        size = self.size_align(target[0], target[1])
+        if size is None or size != self.size_align(source[0], source[1]):
+            return None
+        size = size[0]
+        value = self.evaluate(e["arguments"][1], depth + 1)
+        if isinstance(value, Int) and self.int_type(source[0][0]) is not None:
+            raw = value.value & ((1 << size * 8) - 1)
+        elif isinstance(value, float) and not isinstance(value, Cx) and size in self._BIT_FORMATS \
+                and self.float_format(source[0][0]) is not None and "_Complex" not in source[0][0]:
+            try:
+                raw = int.from_bytes(struct.pack(self._BIT_FORMATS[size], value), "little")
+            except (OverflowError, struct.error):
+                return None
+        else:
+            return None
+        found = self.int_type(target[0][0])
+        if found is not None:
+            if "_Bool" in target[0][0].split():
+                return None if raw > 1 else Int(raw, 8, False)
+            return Int(_wrap(raw, found[0], found[1]), found[0], found[1])
+        if size in self._BIT_FORMATS and self.float_format(target[0][0]) is not None \
+                and "_Complex" not in target[0][0]:
+            return struct.unpack(self._BIT_FORMATS[size], raw.to_bytes(size, "little"))[0]
+        return None
+
+    def _union_member(self, e):
+        """``e`` (a member access) names a member of a union."""
+        inner = self.type_of(e["base"])
+        if inner is None or inner[0] is None:
+            return False
+        ct = inner[0] if e["operator"] == "." else self.b.deref(inner[0])
+        struct = self.b.struct_of(ct) if ct is not None else None
+        return struct is not None and self.b.nodes[struct].get("category") == "union"
 
     def offsetof(self, type_name, member):
         """__builtin_offsetof(T, a.b[2]) in bytes, or None."""

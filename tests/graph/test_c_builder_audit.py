@@ -127,7 +127,8 @@ def test_unresolved_types_and_unsolved_values(tmp_path):
     assert unresolved_of("Opaque") == M.REASON_INCOMPLETE             # extern: no storage needed here
     assert unresolved_of("Missing") == M.REASON_INCOMPLETE_USED       # m->field needs the definition
     typeof = [v for v, d in out(g, var(g, "t"), M.TYPE_LAYER)]
-    assert [(g.nodes[v]["kind"], g.nodes[v]["reason"]) for v in typeof] == [(M.UNRESOLVED, M.REASON_TYPEOF)]
+    # (audit9 U: the type of a builtin's value is known - an int, which has no Type node; no Unresolved)
+    assert [(g.nodes[v]["kind"], g.nodes[v]["reason"]) for v in typeof] == []
     # (a typeof whose type is known: a type name, a declared variable, a call … is that type, spec §12.3; a
     # typeof of an identifier declared later is rejected since audit4: Clang's undeclared identifier)
     # values are given only when solved (sizeof with the target layout is); an unknown type gives none

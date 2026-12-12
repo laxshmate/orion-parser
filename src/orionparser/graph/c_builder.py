@@ -2757,6 +2757,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.ast(node, self.expr(e["arguments"][0]), "arg", 0)
             self.ctype[node] = self.type_name_of(node, e["arguments"][1])
             self.check_convertvector(e)
+        elif name == "__builtin_bit_cast":
+            # (Clang's BuiltinBitCastExpr: the type, then the operand; their sizes must be equal — audit9 U)
+            self.ctype[node] = self.type_name_of(node, e["arguments"][0])
+            self.ast(node, self.expr(e["arguments"][1]), "arg", 0)
+            self.check_bit_cast(e)
         elif name == "__builtin_vectorelements":
             operand = e["arguments"][0]
             if operand["type"] == "TypeName":
@@ -2779,6 +2784,21 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.ast(node, part, "item", index)
             self.ctype[node] = (self.evaluator.size_type(), ())
         return node
+
+    def check_bit_cast(self, e):
+        """Sema::BuildBuiltinBitCastExpr: the sizes of the operand's type and of the type differ - at the builtin."""
+        self.about(e)
+        if not self.check_on:
+            return
+        target = self.evaluator.type_name_typed(e["arguments"][0])
+        source = self.evaluator.type_of(e["arguments"][1])
+        if target is None or source is None or target[0] is None or source[0] is None:
+            return
+        source = self.evaluator._decayed(source)
+        to, of = self.evaluator.size_align(*target), self.evaluator.size_align(*source)
+        if to is not None and of is not None and to[0] != of[0]:
+            self.type_reject(self.start_of(e), f"__builtin_bit_cast source size does not equal destination size "
+                                               f"({of[0]} vs {to[0]})")
 
     def check_shufflevector(self, e):
         """Sema::SemaBuiltinShuffleVector: at least two arguments (at the `)`), the first two vectors of one type
@@ -2937,7 +2957,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         """generic_selected by the full types (c_types): the index, None (no association matches and no
         default), or False when a type is not known."""
         controlling = self.value_ft(e["expression"])
-        if not self.known_kind(controlling):
+        if not self.known_kind(controlling) and self.vector_of(controlling) is None:
             return False
         default = None
         for index, association in enumerate(e["associations"]):

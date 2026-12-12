@@ -2020,6 +2020,9 @@ class DeclChecks:
             # (SemaBuiltinFPClassification: a real floating argument, at its start)
             argument = arguments[classification[name]]
             t = self.value_ft(argument)
+            vector = self.vector_of(unqual(t)) if name == "__builtin_isfpclass" else None
+            if vector is not None and self.is_real_floating(B(vector[0])):
+                t = None                # (__builtin_isfpclass: a vector of real floating elements too, Clang 18)
             if t is not None and not self.is_real_floating(t):
                 self.type_reject(self.argument_start(argument, open_at),
                                  f"floating point classification requires argument of floating point type "

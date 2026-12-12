@@ -135,6 +135,8 @@ def ft_ct(t):
 
 def result_type(ev, name):
     """(ctype, dims) of what a builtin returns (its type string), or None."""
+    if name in _CUSTOM:
+        return None             # (custom type checking: the type string is not the result's - c_types' builtin_call_ft)
     sig = signature(ev, name)
     if not sig or sig[0] is None:
         return None

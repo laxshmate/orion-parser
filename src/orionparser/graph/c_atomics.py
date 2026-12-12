@@ -230,7 +230,8 @@ class AtomicChecks:
     def atomic_result_ft(self, name, arguments):
         """The type of a call of an ``__atomic_*`` / ``__c11_atomic_*`` / overloaded ``__sync_*`` builtin, or
         None."""
-        form = atomic_form(name)
+        # (`__scoped_atomic_*`: the `__atomic_*` form with a memory scope argument last - the same result; audit9 U)
+        form = atomic_form("__atomic_" + name[len("__scoped_atomic_"):] if name.startswith("__scoped_atomic_") else name)
         fixed = sync_fixed(name) if name.startswith("__sync_") else None
         if (form is None and fixed is None) or not arguments:
             return None

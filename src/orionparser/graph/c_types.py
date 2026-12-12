@@ -1105,6 +1105,8 @@ class TypeChecks:
         if kind == "BinaryExpression":
             op = e["operator"]
             left, right = self.arith_ft(e["left"]), self.arith_ft(e["right"])
+            if self.vector_of(unqual(left)) is not None or self.vector_of(unqual(right)) is not None:
+                return self.vector_operation_ft(e)
             if op in ("<", ">", "<=", ">=", "==", "!=", "&&", "||"):
                 return B("int")
             if op in ("<<", ">>"):
@@ -1136,6 +1138,8 @@ class TypeChecks:
             if op == "*":
                 t = self.value_ft(operand)
                 return t[1] if self.is_pointer(t) else None
+            if op in ("+", "-", "~", "!") and self.vector_of(unqual(self.value_ft(operand))) is not None:
+                return self.vector_operation_ft(e)
             if op in ("+", "-", "~"):
                 t = self.arith_ft(operand)
                 if self.is_floating(t):
@@ -1156,6 +1160,9 @@ class TypeChecks:
                 return base[1]
             if self.is_pointer(index):
                 return index[1]
+            found = self.vector_of(unqual(self.expr_ft(e["base"])))
+            if found is not None and self.is_integer(index):
+                return B(found[0], quals_of(self.expr_ft(e["base"])) - {"_Atomic"})    # (an element of a vector)
             return None
         if kind == "MemberExpression":
             return self.member_ft(e)
@@ -1177,12 +1184,15 @@ class TypeChecks:
                 found = self.lookup(name)
                 if found is None or self.nodes[found].get("builtin"):
                     return ("p", B("__NSConstantString", ("const",)), _NO_QUALS)    # (`const NSString *`)
-            if name is not None and name.startswith(("__atomic_", "__c11_atomic_", "__sync_")):
+            if name is not None and name.startswith(("__atomic_", "__c11_atomic_", "__sync_", "__scoped_atomic_")):
                 found = self.lookup(name)
                 if found is None or self.nodes[found].get("builtin"):
                     typed = self.atomic_result_ft(name, e.get("arguments") or [])
                     if typed is not None:
                         return typed
+            if name is not None and self.lookup(name) is None and self.builtin_name_class(name) in ("typed", "cannot"):
+                # (a builtin: the type of its call — audit9 U F1)
+                return self.builtin_call_ft(name, e.get("arguments") or [])
             callee = self.value_ft(e["callee"])
             if self.is_pointer(callee) and callee[1] is not None and callee[1][0] == "f":
                 return unqual(callee[1][1])
@@ -1203,6 +1213,10 @@ class TypeChecks:
                 return B("int")
             if name in ("__builtin_offsetof", "offsetof", "__builtin_vectorelements"):
                 return B(self.evaluator.size_type())
+            if name == "__builtin_convertvector":
+                return unqual(self.type_name_ft(e["arguments"][1]))
+            if name == "__builtin_bit_cast":
+                return unqual(self.type_name_ft(e["arguments"][0]))
             return None
         if kind == "GNULabelAddress":
             return ("p", B("void"), _NO_QUALS)
@@ -1225,6 +1239,198 @@ class TypeChecks:
                     return None
                 return unqual(self.value_ft(last["expression"]))
         return None
+
+    # -- the types of builtin calls and of vector expressions (audit9 U F1) -------------------------------------
+    @staticmethod
+    def vector_of(t):
+        """(element, count, kind) of a vector full type (kind "gcc", "ext", "neon" or "neonpoly"), or None."""
+        if t is None or t[0] != "b" or not t[1].startswith("__attribute__"):
+            return None
+        shape = vector_shape(t[1])
+        if shape is None:
+            return None
+        kind = "gcc" if t[1].startswith("__attribute__((__vector_size__") else "ext" if "ext_vector_type(" in t[1] \
+            else "neonpoly" if "neon_polyvector_type(" in t[1] else "neon"
+        return shape[0], shape[1], kind
+
+    def signed_vector_ft(self, t):
+        """Sema::GetSignedVectorType: the vector of signed integers of the element size of vector ``t`` (the
+        result of a comparison of vectors, `!` of an ext vector).  The order the sizes are tried in differs: an ext
+        vector tries char, short, int, __int128, long, long long; another one __int128, long long, long, int,
+        short, char (32-bit ARM: a vector of 4-byte floats compares to a vector of `long`)."""
+        found = self.vector_of(t)
+        if found is None:
+            return None
+        element, count, kind = found
+        size = self.evaluator.scalar_layout(element)
+        if size is None:
+            return None
+        order = ("char", "short", "int", "__int128", "long", "long long") if kind == "ext" else \
+            ("__int128", "long long", "long", "int", "short", "char")
+        for name in order:
+            layout = self.evaluator.scalar_layout(name)
+            if layout is not None and layout[0] == size[0]:
+                return B(vector_name(name, count, "ext" if kind == "ext" else "gcc"))
+        return None
+
+    _SWIZZLE_SETS = ("xyzw", "rgba")
+
+    def swizzle_ft(self, base, member):
+        """The type of an ext vector's component access `e.xy` / `e.s01` / `e.hi` (Sema's CheckExtVectorComponent):
+        one component is the element type, several a vector of them (`hi`, `lo`, `even`, `odd`: half the length,
+        rounded up); None when ``member`` is not one."""
+        found = self.vector_of(base)
+        if found is None or found[2] != "ext":
+            return None
+        element, count, _ = found
+        quals = base[2] - {"_Atomic"}
+        if member in ("hi", "lo", "even", "odd"):
+            n = (count + 1) // 2
+        elif member[:1] in ("s", "S") and len(member) > 1 and all(c in "0123456789abcdefABCDEF" for c in member[1:]):
+            if any(int(c, 16) >= count for c in member[1:]):
+                return None
+            n = len(member) - 1
+        else:
+            sets = [s for s in self._SWIZZLE_SETS if member and all(c in s for c in member)]
+            if not sets or any(sets[0].index(c) >= count for c in member):
+                return None
+            n = len(member)
+        if n == 1:
+            return B(element, quals)
+        return B(vector_name(element, n, "ext"), quals)
+
+    def vector_operation_ft(self, e):
+        """The type of a unary or binary operation with a vector operand (Sema's CheckVectorOperands: a scalar
+        operand is converted to the vector; a comparison gives GetSignedVectorType), or None."""
+        kind = e["type"]
+        if kind == "UnaryExpression":
+            t = unqual(self.value_ft(e["operand"]))
+            found = self.vector_of(t)
+            if found is None:
+                return None
+            if e["operator"] in ("+", "-", "~"):
+                return t
+            if e["operator"] == "!" and found[2] == "ext":
+                return self.signed_vector_ft(t)
+            return None
+        op = e["operator"]
+        left, right = unqual(self.value_ft(e["left"])), unqual(self.value_ft(e["right"]))
+        lv, rv = self.vector_of(left), self.vector_of(right)
+        if lv is None and rv is None:
+            return None
+        if lv is not None and rv is not None and (lv[:2] != rv[:2] or (lv[2] == "ext") != (rv[2] == "ext")):
+            return None
+        if lv is None and not self.is_arithmetic(left) or rv is None and not self.is_arithmetic(right):
+            return None
+        vector = left if lv is not None else right
+        if op in ("<", ">", "<=", ">=", "==", "!="):
+            return self.signed_vector_ft(vector)
+        if op in ("&&", "||"):
+            return self.signed_vector_ft(vector) if (lv or rv)[2] == "ext" else None
+        if op in ("<<", ">>"):
+            return left if lv is not None else None
+        return vector
+
+    # (Clang's builtins with custom type checking (Builtins.def's `t`): their result types, Sema::CheckBuiltinFunctionCall)
+    _INT_RESULT = frozenset({
+        "__builtin_classify_type", "__builtin_constant_p", "__builtin_isfinite", "__builtin_isinf", "__builtin_isnan",
+        "__builtin_isnormal", "__builtin_issubnormal", "__builtin_iszero", "__builtin_issignaling",
+        "__builtin_isgreater", "__builtin_isgreaterequal", "__builtin_isless", "__builtin_islessequal",
+        "__builtin_islessgreater", "__builtin_isunordered", "__builtin_fpclassify", "__builtin_isinf_sign",
+        "__builtin_signbit", "__builtin_dump_struct", "__builtin_arm_strex", "__builtin_arm_stlex"})
+    _BOOL_RESULT = frozenset({"__builtin_add_overflow", "__builtin_sub_overflow", "__builtin_mul_overflow",
+                              "__builtin_is_aligned"})
+    _VOID_RESULT = frozenset({"__builtin_va_start", "__builtin_stdarg_start", "__builtin_ms_va_start",
+                              "__builtin_nontemporal_store", "__builtin_arm_stg"})
+    _ARGUMENT_RESULT = frozenset({"__builtin_launder", "__builtin_align_up", "__builtin_align_down",
+                                  "__builtin_annotation", "__builtin_nondeterministic_value",
+                                  "__builtin_preserve_access_index", "__builtin_arm_irg", "__builtin_arm_addg",
+                                  "__builtin_arm_ldg"})
+    _SOURCE_LOCATION = {"__builtin_LINE": B("unsigned int"), "__builtin_COLUMN": B("unsigned int"),
+                        "__builtin_FILE": ("p", B("char"), _NO_QUALS), "__builtin_FILE_NAME": ("p", B("char"), _NO_QUALS),
+                        "__builtin_FUNCTION": ("p", B("char"), _NO_QUALS)}
+
+    def builtin_call_ft(self, name, arguments):
+        """The type of a call of the builtin ``name`` (no declaration of the program names it), or None: the
+        builtins Clang type-checks by hand by their rules, the others by the type of their implicit declaration
+        (ASTContext::GetBuiltinType of their Builtins*.def type string — vectors, _Float16 … included)."""
+        if name in self._SOURCE_LOCATION:
+            return self._SOURCE_LOCATION[name] if not arguments else None
+        if name in self._INT_RESULT:
+            return B("int")
+        if name == "__builtin_isfpclass":
+            t = unqual(self.value_ft(arguments[0])) if arguments else None
+            return self.signed_vector_ft(t) if self.vector_of(t) is not None else B("int")
+        if name in self._BOOL_RESULT:
+            return B("_Bool")
+        if name in self._VOID_RESULT:
+            return B("void")
+        first = unqual(self.value_ft(arguments[0])) if arguments else None
+        if name in self._ARGUMENT_RESULT:
+            return first
+        if name in ("__builtin_addressof",):
+            t = self.expr_ft(arguments[0]) if arguments else None
+            return None if t is None else ("p", t, _NO_QUALS)
+        if name == "__builtin_call_with_static_chain":
+            return self.expr_ft(arguments[0]) if arguments else None
+        if name == "__builtin_complex":
+            return B("_Complex " + first[1]) if first is not None and first[0] == "b" and first[1] in _FLOATS \
+                else None
+        if name in ("__builtin_function_start", "__builtin_os_log_format"):
+            return ("p", B("void"), _NO_QUALS)
+        if name == "__builtin_os_log_format_buffer_size":
+            return B(self.evaluator.size_type())
+        if name in ("__builtin_nontemporal_load", "__builtin_arm_ldrex", "__builtin_arm_ldaex"):
+            return unqual(first[1]) if self.is_pointer(first) and first[1] is not None and first[1][0] != "f" \
+                else None
+        if name == "__builtin_arm_gmi":
+            return B("int")             # (SemaBuiltinARMMemoryTaggingCall: int; subp: long long)
+        if name == "__builtin_arm_subp":
+            return B("long long")
+        if name.startswith("__builtin_elementwise_"):
+            # (the arguments after the usual unary conversions - integers promoted, __fp16 as float; two of them
+            # after the usual arithmetic conversions: PrepareBuiltinElementwiseMathOneArgCall / TwoArgCall)
+            types = [unqual(self.value_ft(a)) for a in arguments]
+            if not types or any(t is None for t in types):
+                return None
+            if self.vector_of(types[0]) is not None:
+                return types[0]
+            converted = [self.unary_conversion(t) if self.is_floating(t) else self.promote(t) if self.is_integer(t)
+                         else None for t in types]
+            if any(t is None for t in converted):
+                return None
+            if len(converted) == 2:
+                return self.arithmetic_result(*converted)
+            return converted[0]
+        if name.startswith("__builtin_reduce_"):
+            found = self.vector_of(first)
+            return B(found[0]) if found is not None else None
+        if name == "__builtin_shufflevector":
+            return self.shuffled_ft(arguments)
+        prototype = self.builtin_declared_type(name)
+        if prototype is None or prototype[0] != "f" or prototype[1] is None:
+            return None
+        return unqual(prototype[1])
+
+    def shuffled_ft(self, arguments):
+        """The type of `__builtin_shufflevector(a, b, i...)` (SemaBuiltinShuffleVector): the type of ``a`` when it
+        has as many elements as there are indices, else a GNU vector of its element type."""
+        if len(arguments) < 2:
+            return None
+        first = unqual(self.value_ft(arguments[0]))
+        found = self.vector_of(first)
+        if found is None:
+            return None
+        if len(arguments) == 2:
+            mask = self.vector_of(unqual(self.value_ft(arguments[1])))
+            if mask is None:
+                return None
+            count = mask[1]
+        else:
+            count = len(arguments) - 2
+        if count == found[1]:
+            return first
+        return B(vector_name(found[0], count))
 
     def real_imag_ft(self, operand):
         """The type of GNU `__real__` / `__imag__` of ``operand``: the element type of a complex operand, else the
@@ -1252,6 +1458,8 @@ class TypeChecks:
             record = base[1] if self.is_pointer(base) else None
         else:
             record = self.expr_ft(e["base"])
+            if self.vector_of(record) is not None:
+                return self.swizzle_ft(record, e["member"])
         if not self.is_record(record):
             return None
         field = self.find_field(record[1], e["member"])
