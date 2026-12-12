@@ -944,7 +944,7 @@ class DeclarationRules:
                     if isinstance(value, str):
                         mods.setdefault(value, offset)
                 self.positions[("main", id(declarator))] = (min(starts) if starts else None, mods.get("inline"),
-                                                            mods.get("_Noreturn"))
+                                                            mods.get("_Noreturn"), mods.get("static"))
         if len(p) == 3:
             self.check_restrict(p.slice[1], decl["specifiers"], p.stack)
         self.check_restrict_declarator(declarator, decl["specifiers"], p.stack)

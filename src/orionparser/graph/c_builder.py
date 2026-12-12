@@ -4017,6 +4017,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         # array bounds in the declarator of the returned type (`int (*row(int i))[4]`): nodes of the function, as
         # in Clang's TypeLoc of the FunctionDecl
         self.bounds(node, chain[1:])
+        fn.missing_prototype = self.missing_prototype_message(node, name, definition)
         body = self.block(definition["body"], 1)
         self.ast(node, body, "body", position)
         self.pop()

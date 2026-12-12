@@ -71,6 +71,21 @@ class AnalysisWarnings:
             late = self.fn.late_diags = []
         late.append((at, message))
 
+    def missing_prototype_message(self, node, name, definition):
+        """-Wmissing-prototypes (Sema::ShouldWarnIfMissingPrototype at the start of a definition): a function with
+        external linkage, not inline, not `main`, none of whose earlier declarations has a prototype and that is
+        not a library function Clang declares itself (an error only under a diagnostic pragma; audit9 W 7)."""
+        if not self.check_on or not self.diag_pragmas or name is None:
+            return None
+        data = self.nodes[node]
+        if data.get("storage") == "static" or data.get("inline") or name == "main":
+            return None
+        if any(not d["type"].endswith("()") for d in data["decls"][:-1]):
+            return None
+        if self.builtin_name_class(name) == "library":
+            return None
+        return self.name_offset(definition["declarator"]), f"no previous prototype for function '{name}'"
+
     def analysis_warnings(self, flow, body, falls_off):
         """After the body of a function: the deferred warnings of its reachable statements, then the end of a
         non-void function.  ``falls_off``: the cfg preds that flow out of the body into Exit."""
@@ -78,6 +93,9 @@ class AnalysisWarnings:
         late = getattr(fn, "late_diags", None)
         if not self.check_on or not self.diag_pragmas:
             return
+        missing = getattr(fn, "missing_prototype", None)
+        if missing is not None:
+            self.type_reject(missing[0], missing[1], "warning")
         reachable = None
         if late:
             reachable = flow.reachable(skips=True)

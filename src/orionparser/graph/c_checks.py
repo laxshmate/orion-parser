@@ -425,8 +425,11 @@ class SemanticChecks(AnalysisWarnings):
         if not self.check_on or self.fn is not None or getattr(self.unit, "lenient", False) \
                 or not chain or chain[0]["type"] != "FunctionDeclarator":
             return
-        type_start, inline_at, noreturn_at = self.positions.get(("main", id(declarator)), (None, None, None))
+        type_start, inline_at, noreturn_at, static_at = self.positions.get(("main", id(declarator)),
+                                                                          (None, None, None, None))
         name_at = self.name_offset(declarator)
+        if static_at is not None:       # (a Warning of -Wmain: an error only under a diagnostic pragma)
+            self.type_reject(static_at, "'main' should not be declared static", "warning")
         if inline_at is not None:
             self.reject(inline_at, "'main' is not allowed to be declared inline")
         if noreturn_at is not None:
