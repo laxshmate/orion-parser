@@ -2818,6 +2818,9 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
 - 実測(`C:/tmp/mp9/var` の変種、clang との一致 = 受理か拒否か、最初のエラーの `行:桁`): `p1`・`p1b`・`p1c`(86 件 × GNU / 厳密)は 166/172(残る 6 判定は上の検出しない警告 3 件 `a23` `a24` `a34`)、重大度の組み合わせ(`m1`: 3 診断 × 40 通りの
   `error` / `warning` / `ignored` の並び × 2 モード)240/240、群の表(`g1` `g2` `g3` `g4` `p2` `p5`)は 736/736・624/624・192/192・80/82・342/342・176/176。
 
+検査: `check_c_cases` 160 件一致(`a9p_arithmetic_fence.c` を足した)、`check_c_pedantic` 3041 ファイル・6082 回で想定外の差 0(`p9p_*` 168 件を足した)、audit9 の 159 件
+の調べ(`summary.py`)は 158 件一致(以前 138 件)、残りは `df06_cond_def_forms.c`(担当 N の `?:` の def-use)。
+
 **P2 厳密モードの `-Wstrict-prototypes` の順**(`languages/c/source_map.py` の `_semantic_error_before`、`pipeline.check_redeclared_kind`)。
 clang は `f(` の `(` で strict-prototypes を宣言子の解析中に出し、`f` のところの Sema の検査(組込みの定義・再定義・型の衝突・別の種類の
 記号)はその後。名前の直後が `(` の strict-prototypes に対しては、名前のところの意味エラーを先に出さない。`int __builtin_abs() { return 0; }`

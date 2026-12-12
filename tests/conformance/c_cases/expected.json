@@ -647,6 +647,16 @@
   "reason": "builtin functions must be directly called",
   "orion": "rejects"
  },
+ "a9p_arithmetic_fence.c": {
+  "tier": "strict",
+  "functions": 4,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [
+   "k"
+  ],
+  "result": "match"
+ },
  "b01_block_exprstmt.c": {
   "tier": "strict",
   "functions": 2,
