@@ -1125,7 +1125,7 @@ class DeclChecks:
         if value is False:
             if converted:
                 return ("start", e)                 # (the implicit cast is the culprit: at its operand's start)
-            if e.get("type") == "MemberExpression" and e.get("operator") == ".":
+            if self.swizzle_expression(e):
                 return ("begin", e)                 # (ExtVectorElementExpr: at its getBeginLoc; audit9 X VS)
             return self.noop_cast_culprit(e)
         if converted and value is not None and self.converted_kind(value, target) is False:
@@ -1294,6 +1294,14 @@ class DeclChecks:
             return "arith" if inner == "arith" else False if inner in ("addr", "iaddr", "naddr") else None
         return inner if inner == "addr" else None
 
+    def swizzle_expression(self, e):
+        """``e`` is the component access of an ext vector (Clang's ExtVectorElementExpr)."""
+        if not isinstance(e, dict) or e.get("type") != "MemberExpression" or e.get("operator") != "." \
+                or not isinstance(e.get("base"), dict):
+            return False
+        t = self.value_ft(e["base"])
+        return t is not None and self.vinfo(unqual(t)) is not None
+
     def vector_fold(self, e, info, depth=0):
         """The elements (Python ints) of the integer vector expression ``e`` of the vector shape ``info`` (vinfo:
         kind, element, count) as Clang's VectorExprEvaluator makes them — a vector compound literal (the missing
@@ -1341,8 +1349,9 @@ class DeclChecks:
                 out.append(wrap(value))
             return (out + [0] * count)[:count] if len(out) <= count else None
         if k == "CastExpression":
-            return self.vector_fold(e["operand"], info, depth + 1) if self.vinfo(unqual(
-                self.value_ft(e["operand"]) or ("", ""))) is not None else None
+            inner = self.value_ft(e["operand"])
+            return self.vector_fold(e["operand"], info, depth + 1) if inner is not None and \
+                self.vinfo(unqual(inner)) is not None else None
         if k == "CommaExpression":
             return self.vector_fold(e["right"], info, depth + 1)
         if k == "UnaryExpression" and e.get("operator") in ("+", "-", "~"):
@@ -1379,8 +1388,7 @@ class DeclChecks:
         if not isinstance(e, dict) or depth > 200:
             return None
         kind = e.get("type")
-        if kind == "MemberExpression" and e.get("operator") == "." and isinstance(e.get("base"), dict) and \
-                self.vinfo(unqual(self.value_ft(e["base"]) or ("", ""))) is not None:
+        if kind == "MemberExpression" and self.swizzle_expression(e):
             return False            # (an ext vector's components, ExtVectorElementExpr: Clang's evaluator has no
             #                          rule for it, `.xyzw` included; audit9 X VS)
         if kind in ("MemberExpression", "SubscriptExpression", "UnaryExpression"):
