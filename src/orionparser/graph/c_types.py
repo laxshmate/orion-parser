@@ -231,6 +231,10 @@ class TypeChecks:
         self.typedef_ft = {}        # typedef Type node → full type
         self.ft_memo = {}
         self.cur_decl = None        # the AST node of the declaration being built (its span: GNU type attributes)
+        self.cur_item = None        # its declarator being built, and the one after it (audit9 T: per-declarator attributes)
+        self.cur_following = None
+        self.cur_param = None       # the parameter being built (its own attributes)
+        self.cur_member = None      # (member declaration, field, the field after it)
         self.linkage_static = {}    # Func / global Var node → its first file-scope declaration had `static`
         self.initialized = set()    # global Vars with an initializer
         self.extern_locals = set()  # block-scope `extern` declarations: (scope id, name)
@@ -390,10 +394,29 @@ class TypeChecks:
             return None
         return with_quals(base, quals)
 
+    def type_name_attributes(self, type_name):
+        """The GNU attributes written in a type name, those right before it included (outside the bodies of its
+        struct / union / enum), that change a type."""
+        start, end = self.start_of(type_name), self.end_of(type_name)
+        if start is None or end is None or not self.type_attribute_offsets:
+            return []
+        lead = self.leading_attributes(start)
+        later = self.attributes_after(end)
+        if not self.attribute_in((lead, end)) and not later:
+            return []
+        return [f for f in self.outside_types(self.attributes_in(lead, end), type_name["specifiers"]) + later
+                if f[1] in _TYPE_ATTRIBUTES]
+
     def type_name_ft(self, type_name):
-        if self.attribute_in(type_name):
-            return None
-        base = self.spec_ft(type_name["specifiers"])
+        vector = None
+        found = self.type_name_attributes(type_name)
+        if found:
+            if not all(f[1] in _VECTOR_ATTRIBUTES for f in found):
+                return None
+            vector = self.vector_of(found, self.spec_ft(type_name["specifiers"]))
+            if vector is None:
+                return None
+        base = vector if vector is not None else self.spec_ft(type_name["specifiers"])
         declarator = type_name.get("declarator")
         _, chain = self.chain(declarator)
         t = self.derive_ft(base, chain)
@@ -465,6 +488,14 @@ class TypeChecks:
                 marks, declared = self.parameter_noreturn(p)
                 self.check_noreturn_appertains(declared)
                 t = self.apply_noreturn(self.derive_ft(base, chain), chain, marks)
+                if not chain and self.attribute_in(p):
+                    saved_param, self.cur_param = self.cur_param, p
+                    try:
+                        found = self.vector_attribute_scope()
+                        typed = self.vector_of(found, base) if found is not None else None
+                    finally:
+                        self.cur_param = saved_param
+                    t = typed if typed is not None else t
                 params.append(self.adjust_parameter(t))
         finally:
             self.pop()
@@ -486,7 +517,9 @@ class TypeChecks:
         """The full type a declarator declares (None if not known).  ``marks``: the GNU noreturn attributes written
         for it (``noreturn_marks``)."""
         if self.cur_decl is not None and self.attribute_in(self.cur_decl):
-            return self.vector_declaration_ft(info, chain, specifiers)
+            typed = self.vector_declaration_ft(info, chain, specifiers)
+            if typed is not False:
+                return typed
         t = self.derive_ft(self.info_ft(info, specifiers), chain, definition)
         return self.apply_noreturn(t, chain, marks) if marks else t
 
@@ -494,14 +527,21 @@ class TypeChecks:
         """The vector type a declaration of one name makes with its only type attribute (``vector_size(N)`` bytes,
         ``ext_vector_type(N)`` / ``neon_vector_type(N)`` elements: a typedef or an object of a plain arithmetic
         type, nothing else written for it), else None (not known).  Audit9 S."""
-        decl = self.cur_decl
-        if chain or not isinstance(decl, dict) or len(decl.get("declarators") or ()) != 1:
+        found = self.vector_attribute_scope()
+        if found is not None and not any(f[1] in _TYPE_ATTRIBUTES for f in found):
+            return False                    # (no attribute that changes the type applies to this declarator)
+        if found is None:
             return None
-        found = self.attributes_in(self.leading_attributes(self.start_of(decl)), self.end_of(decl))
+        if chain:
+            # (a vector attribute of a pointer / array / function: an error, the type stays as declared)
+            return False if all(f[1] in _VECTOR_ATTRIBUTES for f in found if f[1] in _TYPE_ATTRIBUTES) else None
+        return self.vector_of(found, self.info_ft(info, specifiers))
+
+    def vector_of(self, found, element):
+        """The vector type the attributes ``found`` of one declarator make of the element type ``element``."""
         kinds = [f for f in found if f[1] in _VECTOR_ATTRIBUTES]
         if len(kinds) != 1 or any(f[1] not in _VECTOR_ATTRIBUTES and f[1] not in _BENIGN_ATTRIBUTES for f in found):
             return None
-        element = self.info_ft(info, specifiers)
         if element is None or element[0] != "b" or not (element[1] in _INT_RANK or element[1] in _FLOATS) \
                 or element[1] == "_Bool":
             return None
@@ -519,6 +559,66 @@ class TypeChecks:
         elif n <= 0:
             return None
         return B(vector_name(element[1], n, kind), element[2])
+
+    def attributes_after(self, end):
+        """The attributes written right after ``end`` (a span ends before the attributes that follow it)."""
+        from bisect import bisect_right
+        found, at = [], end
+        while True:
+            while at < len(self.source) and self.source[at].isspace():
+                at += 1
+            i = bisect_right(self.attribute_offsets, at - 1)
+            if i < len(self.attribute_offsets) and self.attribute_offsets[i] == at:
+                found.extend(self.attributes_in(at, at + 1))
+                at = self.attribute_end(at)
+                continue
+            break
+        return found
+
+    def vector_attribute_scope(self):
+        """The GNU attributes that apply to the declarator being built — those written before its declaration's
+        declarators (outside any struct body) and its own, up to the next declarator — or None when not known
+        (audit9 T: a declarator of several, a parameter, a member)."""
+        member = self.cur_member
+        if member is not None:
+            decl, field, following = member
+            first = next((f["declarator"] for f in decl["members"] if f.get("declarator") is not None), None)
+            if first is None or field.get("declarator") is None:
+                return None
+            outside = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
+                                                            self.declarator_begin(first)), decl["specifiers"])
+            end = self.declarator_begin(following["declarator"]) if following is not None and \
+                following.get("declarator") is not None else self.end_of(decl)
+            if end is None:
+                return None
+            return outside + self.attributes_in(self.declarator_begin(field["declarator"]), end)
+        param = self.cur_param
+        if param is not None:
+            if param.get("declarator") is None:
+                return None
+            first = self.declarator_begin(param["declarator"])
+            end = self.end_of(param)
+            if first is None or end is None:
+                return None
+            found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(param)), first),
+                                       param["specifiers"]) + self.attributes_in(first, end)
+            return found + self.attributes_after(end)
+        decl, item = self.cur_decl, self.cur_item
+        if not isinstance(decl, dict) or not decl.get("declarators"):
+            return None
+        if item is None or len(decl["declarators"]) == 1:
+            if len(decl["declarators"]) != 1:
+                return None
+            return self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
+                                                         self.end_of(decl)), decl["specifiers"])
+        first = decl["declarators"][0]
+        outside = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
+                                                        self.declarator_begin(first)), decl["specifiers"])
+        following = self.cur_following
+        end = self.declarator_begin(following) if following is not None else self.end_of(decl)
+        if end is None:
+            return None
+        return outside + self.attributes_in(self.declarator_begin(item), end)
 
     # -- noreturn attributes (audit7 R4) ---------------------------------------------------------------------
     def noreturn_init(self):
@@ -1105,7 +1205,7 @@ class TypeChecks:
         if kind == "BinaryExpression":
             op = e["operator"]
             left, right = self.arith_ft(e["left"]), self.arith_ft(e["right"])
-            if self.vinfo(left) is not None or self.vinfo(right) is not None:
+            if self.vecish(left) or self.vecish(right):
                 return self.vector_quiet(lambda: self.vector_binary(op, left, right, e["left"], e["right"], None)[0])
             if op in ("<", ">", "<=", ">=", "==", "!=", "&&", "||"):
                 return B("int")
@@ -1138,11 +1238,8 @@ class TypeChecks:
             if op == "*":
                 t = self.value_ft(operand)
                 return t[1] if self.is_pointer(t) else None
-            if op in ("+", "-", "~", "!") and self.vinfo(self.value_ft(operand)) is not None:
-                info = self.vinfo(self.value_ft(operand))
-                if op == "!":
-                    return self.int_vector_of(info) if info[0] == "ext" else None
-                return None if op == "~" and not self.vec_int_element(info) else unqual(self.value_ft(operand))
+            if op in ("+", "-", "~", "!") and self.vecish(self.value_ft(operand)):
+                return self.vector_unary_ft(op, self.value_ft(operand))
             if op in ("+", "-", "~"):
                 t = self.arith_ft(operand)
                 if self.is_floating(t):
@@ -1159,8 +1256,9 @@ class TypeChecks:
             return unqual(self.type_name_ft(e["target"]))
         if kind == "SubscriptExpression":
             base, index = self.value_ft(e["base"]), self.value_ft(e["index"])
-            if self.vinfo(base) is not None:
-                return with_quals(B(self.vinfo(base)[1]), quals_of(self.expr_ft(e["base"])))
+            if self.vecish(base):
+                element = self.vector_element_type(base)
+                return None if element is None else with_quals(element, quals_of(self.expr_ft(e["base"])))
             if self.is_pointer(base):
                 return base[1]
             if self.is_pointer(index):
@@ -1306,7 +1404,7 @@ class TypeChecks:
         other = self.arith_ft(e["alternate"])
         if then is None or other is None:
             return None
-        if self.vinfo(then) is not None or self.vinfo(other) is not None:
+        if self.vecish(then) or self.vecish(other):
             return self.vector_quiet(lambda: self.vector_conditional_ft(None, then, other, e))
         if self.is_arithmetic(then) and self.is_arithmetic(other):
             return self.arithmetic_result(then, other)
@@ -1359,7 +1457,7 @@ class TypeChecks:
                 return None
             return "rvalue"
         if kind == "SubscriptExpression":
-            if self.vinfo(unqual(self.value_ft(e["base"]))) is not None:
+            if self.vecish(unqual(self.value_ft(e["base"]))):
                 return self.lvalue_kind(e["base"])
             return "deref"
         if kind == "MemberExpression":
@@ -1639,7 +1737,7 @@ class TypeChecks:
             names = dict(d=f"'{self.spell(dst)}'", s=f"'{self.spell(src)}'")
             self.type_reject(offset, self._ACTIONS[action][1].format(**names))
             return True
-        if (self.vinfo(src) is not None or self.vinfo(dst) is not None) and self.vk(src) and self.vk(dst) \
+        if (self.vecish(src) or self.vecish(dst)) and self.vk(src) and self.vk(dst) \
                 and not self.void_t(src) and not self.void_t(dst):
             written = self.expr_ft(value)
             if not (written is not None and written[0] in ("a", "f")):
@@ -1813,7 +1911,7 @@ class TypeChecks:
         if self.check_value_complete(e["left"]) or self.check_value_complete(e["right"]):
             return
         left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
-        if self.vinfo(left) is not None or self.vinfo(right) is not None:
+        if self.vecish(left) or self.vecish(right):
             if self.vk(left) and self.vk(right):
                 self.vector_binary(op, left, right, e["left"], e["right"], self.op_after(e["left"], op))
             return
@@ -1866,6 +1964,11 @@ class TypeChecks:
         if op not in ("+", "-"):
             return False
         for side in (left, right):
+            if self.is_pointer(side) and self.sizeless_t(side[1]):
+                other = right if side is left else left
+                if self.is_integer(other) or self.is_pointer(other):
+                    self.type_reject(at, f"arithmetic on a pointer to sizeless type {self.show(unqual(side[1]))}")
+                    return True
             if self.is_pointer(side) and side[1] is not None and side[1][0] == "s" and self.incomplete(side[1]):
                 other = right if side is left else left
                 if self.is_integer(other) or self.is_pointer(other):
@@ -1940,18 +2043,20 @@ class TypeChecks:
                 self.check_conversion(target, e["right"], at, "assign")
             return
         left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
-        if self.vinfo(left) is not None or self.vinfo(right) is not None:
+        if self.vecish(left) or self.vecish(right):
             if self.vk(left) and self.vk(right):
                 result, _ = self.vector_binary(op[:-1], left, right, e["left"], e["right"], at, compound=True)
                 if result is None:
                     return
-                if self.vinfo(left) is None or self.vinfo(unqual(left)) is None:
+                if not self.vecish(unqual(left)):
                     # (a scalar target: the vector result is assigned to it)
                     self.vector_conversion(unqual(self.expr_ft(e["left"])), unqual(result), e["right"], at, "assign")
                     return
                 self.check_modifiable(e["left"], at)
             return
         if self.known_kind(left) and self.known_kind(right):
+            if self.incomplete_arithmetic(op[:-1], left, right, at):
+                return
             if self.operand_types(op[:-1], left, right, at, e["left"], e["right"], compound=True):
                 return
         self.check_modifiable(e["left"], at)
@@ -2071,6 +2176,9 @@ class TypeChecks:
             self.type_reject(at, "array subscript is not an integer")
             return
         pointee = pointer[1]
+        if self.sizeless_t(pointee):
+            self.type_reject(at, f"subscript of pointer to sizeless type {self.show(unqual(pointee))}")
+            return
         if pointee is not None and pointee[0] == "s" and self.incomplete(pointee):
             self.type_reject(at, f"subscript of pointer to incomplete type {self.show(unqual(pointee))}")
             return
@@ -2092,7 +2200,7 @@ class TypeChecks:
             e["member"] else None
         if op == ".":
             t = self.expr_ft(e["base"])
-            if self.vinfo(t) is not None:
+            if self.vecish(t):
                 self.vector_member(e, t, at)
                 return
             if not self.known_kind(t):
@@ -2114,7 +2222,7 @@ class TypeChecks:
                     self.type_reject(name_at, f"member reference type {self.show(t)} is not a pointer")
                 return
             record = t[1]
-            if record is not None and self.vinfo(record) is not None:
+            if record is not None and self.vecish(record):
                 self.vector_member(e, record, at)
                 return
             if record is None or not self.known_kind(record):
@@ -2210,10 +2318,25 @@ class TypeChecks:
         if target is None or self.void_t(target):
             return
         source = self.value_ft(e["operand"])
-        if (self.vinfo(target) is not None or self.vinfo(source) is not None) and \
+        if (self.vecish(target) or self.vecish(source)) and \
                 (self.vk(target) or self.is_complex(target)) and (self.vk(source) or self.is_complex(source)):
             if self.vector_cast(e, target, source):
                 return
+        if target is not None and source is not None and (self.is_complex(target) or self.is_complex(source)):
+            # (a complex type on one side: pointers and records have no conversion to or from it)
+            at = self.written_start(e["operand"])
+            if self.is_complex(source) and self.is_pointer(target):
+                self.type_reject(at, f"operand of type {self.show(source)} cannot be cast to a pointer type")
+            elif self.is_complex(target) and self.is_pointer(source):
+                self.type_reject(at, f"pointer cannot be cast to type {self.show(unqual(target))}")
+            elif self.is_complex(target) and self.is_record(source):
+                self.type_reject(at, f"operand of type {self.show(source)} where arithmetic or pointer type is "
+                                     f"required")
+            elif self.is_record(target) and self.is_complex(source) and \
+                    self.nodes[target[1]].get("category") in ("struct", "union"):
+                self.type_reject(self.start_of(e), f"used type {self.show(unqual(target))} where arithmetic or "
+                                                   f"pointer type is required")
+            return
         if not (self.known_kind(target) and self.vk(source)) or self.void_t(source):
             return
         at = self.written_start(e["operand"])
@@ -2272,7 +2395,7 @@ class TypeChecks:
         test = self.value_ft(e["test"])
         arm_a = self.value_ft(e["consequent"] if e.get("consequent") is not None else e["test"])
         arm_b = self.value_ft(e["alternate"])
-        if (self.vinfo(test) is not None or self.vinfo(arm_a) is not None or self.vinfo(arm_b) is not None) and \
+        if (self.vecish(test) or self.vecish(arm_a) or self.vecish(arm_b)) and \
                 (self.vk(test) or test is None) and self.vector_conditional(e, test, arm_a, arm_b, at):
             return
         if self.known_kind(test) and not self.is_scalar(test):

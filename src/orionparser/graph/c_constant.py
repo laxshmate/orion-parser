@@ -921,6 +921,9 @@ class Evaluator:
         info = b.specs(type_name["specifiers"])
         _, chain = b.chain(type_name["declarator"])
         base = info["base"]
+        found = b.type_name_attributes(type_name) if hasattr(b, "type_name_attributes") else []
+        if found:
+            base = b.typed_by_attributes(base, found, [], 0, info.get("words", "")) or base
         ct = (base[0], b.derivs(chain) + base[1])
         dims = b.full_dims(chain, info) if hasattr(b, "full_dims") else b.array_dims(chain)
         return ct, dims

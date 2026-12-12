@@ -23,6 +23,11 @@ _FLOAT_N = frozenset({"_Float16", "__fp16", "__bf16", "_Float32", "_Float64", "_
 _FLOAT_KEYWORDS = frozenset({"_Float16", "__fp16", "__bf16", "__float128"})
 
 
+_KR_NOT_NAMES = frozenset({"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
+                           "_Complex", "const", "volatile", "restrict", "register", "struct", "union", "enum",
+                           "__int128", "_Atomic", "__typeof__", "typeof", "__attribute__", "_Alignas"})
+
+
 class JournaledDict(dict):
     """dict that logs each assignment so a failed attempt can be rolled back (tolerant parsing)."""
 
@@ -273,8 +278,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         parameters = []
         while True:
             item = next(tokens, None)
-            if item is None or not re.fullmatch(r"[A-Za-z_$][\w$]*", item.group()):
-                return None
+            if item is None or not re.fullmatch(r"[A-Za-z_$][\w$]*", item.group()) \
+                    or item.group() in _KR_NOT_NAMES:
+                return None             # (`f(void)`: a keyword is no parameter name)
             parameters.append(item)
             separator = next(tokens, None)
             if separator is None or separator.group() not in (",", ")"):
@@ -399,16 +405,28 @@ class CGrammar(DeclarationRules, LexicalRules):
             marks.pop()
 
     def p_gnu_case_range(self, p):
-        "statement : CASE conditional ELLIPSIS conditional ':' statement"
-        self.require_gnu(p.lexpos(3), "case range")
+        "statement : CASE conditional ELLIPSIS conditional ':' gnu_case_range statement"
         if self.enclosing_control(p.stack, {"SWITCH"}) is None:
             raise self.error(p.lexpos(1), "case outside switch")
-        p[0] = {"type": "CaseStatement", "test": p[2], "last": p[4], "body": p[6]}
+        p[0] = {"type": "CaseStatement", "test": p[2], "last": p[4], "body": p[7]}
+
+    def p_gnu_case_range_mark(self, p):
+        "gnu_case_range :"
+        # (Clang reports the range extension at the `...` before it parses the statement after the `:`: a
+        # diagnostic of that statement comes after it; audit9 T)
+        self.require_gnu(p.stack[-3].lexpos, "case range")
+        p[0] = None
 
     def p_gnu_conditional(self, p):
-        "conditional : logical_or '?' ':' conditional"
-        self.require_gnu(p.lexpos(3), "conditional with omitted operand")     # (Clang: at the `:`)
-        p[0] = {"type": "ConditionalExpression", "test": p[1], "consequent": None, "alternate": p[4]}
+        "conditional : logical_or '?' ':' gnu_colon conditional"
+        p[0] = {"type": "ConditionalExpression", "test": p[1], "consequent": None, "alternate": p[5]}
+
+    def p_gnu_colon(self, p):
+        "gnu_colon :"
+        # (Clang reports the omitted middle operand at the `:` before it reads the third operand: a diagnostic of
+        # that operand — a statement expression — comes after it; audit9 T)
+        self.require_gnu(p.stack[-1].lexpos, "conditional with omitted operand")
+        p[0] = None
 
     def p_gnu_types_compatible(self, p):
         "primary : BUILTIN_TYPES_COMPATIBLE '(' type_name ',' type_name ')'"
@@ -1950,6 +1968,10 @@ class CGrammar(DeclarationRules, LexicalRules):
             raise self.error(at, f"unknown type name '{name}'")
         if token is None:
             raise self.error(len(self.source), "unexpected end of file")
+        at = self.parameter_without_specifiers(stack, token)
+        if at is not None:
+            raise self.error(at, "type specifier missing, defaults to 'int'; ISO C99 and later do not support "
+                                 "implicit int")
         kinds = [getattr(sym, "type", None) for sym in stack]
         if "FUNCTION_OPEN" in kinds and not (token.value == "{" and self.nested_function_definition(stack)):
             # a block-scope declarator with an identifier list, before the token: Clang acted on it (Sema's
@@ -1970,6 +1992,45 @@ class CGrammar(DeclarationRules, LexicalRules):
         if expected is not None:
             raise self.after_previous_error(token.lexpos, expected)
         raise self.error(token.lexpos, f"unexpected {token.value!r}")
+
+    def parameter_without_specifiers(self, stack, token):
+        """A parameter declaration that begins with its declarator (`f(*p)`, `f(x[3])`, `f(g(void))`: no
+        declaration specifier — Clang's ParseDeclarationSpecifiers gives `int`, an error where C99 has no implicit
+        int): the offset of the declarator's name (where Clang reports it), else None (audit9 T)."""
+        if self.tolerant or not stack:
+            return None
+        top = stack[-1]
+
+        def starts_parameter(symbols):
+            depth = 0
+            for sym in reversed(symbols):
+                kind = getattr(sym, "type", None)
+                if kind == ")":
+                    depth += 1
+                elif kind == "PARAM_OPEN":
+                    if depth == 0:
+                        return True
+                    depth -= 1
+                elif kind in ("(", "FUNCTION_OPEN", "BLOCK_OPEN", "{", ";"):
+                    if depth == 0:
+                        return False
+                    if kind == "(":
+                        depth -= 1
+                if kind in ("{", ";", "BLOCK_OPEN"):
+                    return False
+            return False
+        if token.type == "*" and getattr(top, "type", None) in ("PARAM_OPEN", ","):
+            if getattr(top, "type", None) == "PARAM_OPEN" or starts_parameter(stack[:-1]):
+                found = re.compile(r"[\s*]*(?:(?:const|volatile|restrict|__restrict|__restrict__)\b[\s*]*)*"
+                                   r"(?:\(\s*)*([A-Za-z_$][\w$]*)").match(self.source, token.lexpos)
+                return found.start(1) if found is not None else None
+            return None
+        if token.value in ("[", "(") and getattr(top, "type", None) in ("NAME", "DECL_NAME") and len(stack) >= 2 \
+                and getattr(stack[-2], "type", None) in ("PARAM_OPEN", ",") \
+                and (stack[-2].type == "PARAM_OPEN" or starts_parameter(stack[:-2])) \
+                and not self.is_typedef(top.value, stack[:-1]):
+            return top.lexpos
+        return None
 
     @staticmethod
     def nested_function_definition(stack):

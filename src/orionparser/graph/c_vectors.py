@@ -69,9 +69,55 @@ class VectorChecks:
     def is_vector(self, t):
         return self.vinfo(t) is not None
 
+    _SVE_ELEMENT = {"__SVInt8_t": "signed char", "__SVInt16_t": "short", "__SVInt32_t": "int",
+                    "__SVInt64_t": "long", "__SVUint8_t": "unsigned char", "__SVUint16_t": "unsigned short",
+                    "__SVUint32_t": "unsigned int", "__SVUint64_t": "unsigned long", "__SVFloat16_t": "__fp16",
+                    "__SVFloat32_t": "float", "__SVFloat64_t": "double", "__SVBfloat16_t": "__bf16"}
+
+    def sve_info(self, t):
+        """("vec", element) / ("bool", ..) / ("count", None) / ("tuple", None) of an AArch64 SVE sizeless type
+        (ACLE: svint32_t, svbool_t, svcount_t, svint32x2_t …), else None."""
+        t = unqual(t) if t is not None else None
+        if t is None or t[0] != "b" or not t[1].startswith(("__SV", "__clang_sv")):
+            return None
+        name = t[1]
+        if name in self._SVE_ELEMENT:
+            return "vec", self._SVE_ELEMENT[name]
+        from orionparser.languages.c.clang_builtins import AARCH64_TYPES
+        if name not in AARCH64_TYPES:
+            return None
+        return ("bool", "unsigned char") if name == "__SVBool_t" else ("count", None) if name == "__SVCount_t" \
+            else ("tuple", None)
+
+    def vecish(self, t):
+        """``t`` is a vector type or an SVE sizeless type."""
+        return t is not None and (self.vinfo(t) is not None or self.sve_info(t) is not None)
+
     def vk(self, t):
-        """``t`` is a type the checks may judge: known_kind or a vector."""
-        return t is not None and (self.known_kind(t) or self.vinfo(t) is not None)
+        """``t`` is a type the checks may judge: known_kind, a vector or an SVE type."""
+        return t is not None and (self.known_kind(t) or self.vinfo(t) is not None or self.sve_info(t) is not None)
+
+    def vector_element_type(self, t):
+        """The element type of the vector (or SVE vector) ``t``, else None."""
+        info = self.vinfo(unqual(t))
+        if info is not None:
+            return B(info[1])
+        sve = self.sve_info(t)
+        return B(sve[1]) if sve is not None and sve[0] == "vec" else None
+
+    def vector_unary_ft(self, op, t):
+        """The type of the unary `+ - ~ !` of the vector (or SVE) type ``t``, else None."""
+        info = self.vinfo(unqual(t))
+        if info is not None:
+            if op == "!":
+                return self.int_vector_of(info) if info[0] == "ext" else None
+            return None if op == "~" and not self.vec_int_element(info) else unqual(t)
+        sve = self.sve_info(t)
+        if sve is None or op == "!" or sve[0] in ("count", "tuple"):
+            return None
+        if op == "~" and sve[0] == "vec" and sve[1] not in _INT_RANK:
+            return None
+        return unqual(t)
 
     def vec_type(self, kind, element, count):
         return B(vector_name(element, count, kind))
@@ -82,7 +128,9 @@ class VectorChecks:
 
     def vec_bytes(self, info):
         """The raw size of the vector (the element size times the count: Clang's areLaxCompatibleVectorTypes does
-        not round up a length that is not a power of two)."""
+        not round up a length that is not a power of two); None for a sizeless one."""
+        if not info[2]:
+            return None
         size = self.elem_bytes(info[1])
         return None if size is None else size * info[2]
 
@@ -389,6 +437,8 @@ class VectorChecks:
         """The binary operator ``op`` with a vector operand: reports Clang's error.  Returns the result type (None
         for an error or when not known) and whether the operator was a vector case at all."""
         vl, vr = self.vinfo(unqual(left)), self.vinfo(unqual(right))
+        if self.sve_info(left) is not None or self.sve_info(right) is not None:
+            return self.sve_binary(op, left, right, left_e, right_e, at, compound), True
         if vl is None and vr is None:
             return None, False
         if left is None or right is None:
@@ -457,9 +507,22 @@ class VectorChecks:
     def vector_unary(self, op, t, at):
         """A unary operator on the vector type ``t``; True when ``t`` is a vector (the operator was judged)."""
         info = self.vinfo(unqual(t))
-        if info is None:
+        sve = self.sve_info(t)
+        if info is None and sve is None:
             return False
         bad = f"invalid argument type {self.show(t)} to unary expression"
+        if sve is not None:
+            if op in ("+", "-") and sve[0] in ("count", "tuple"):
+                self.vrej(at, bad)
+            elif op == "~" and (sve[0] in ("count", "tuple") or (sve[0] == "vec" and sve[1] not in _INT_RANK)):
+                self.vrej(at, bad)
+            elif op == "!":
+                self.vrej(at, bad)
+            elif op in ("++", "--"):
+                self.vrej(at, f"cannot {'increment' if op == '++' else 'decrement'} value of type {self.show(t)}")
+            elif op == "*":
+                self.vrej(at, f"indirection requires pointer operand ({self.show(t)} invalid)")
+            return True
         if op == "~" and not self.vec_int_element(info):
             self.vrej(at, bad)
         elif op == "!" and info[0] != "ext":
@@ -474,6 +537,8 @@ class VectorChecks:
     def vector_cast(self, e, target, source):
         """The cast of ``source`` to ``target`` with a vector on one side; True when judged."""
         vt, vs = self.vinfo(unqual(target)), self.vinfo(unqual(source))
+        if self.sve_info(target) is not None or self.sve_info(source) is not None:
+            return self.sve_cast(e, target, source)
         if vt is None and vs is None:
             return False
         if self.void_t(target) or self.void_t(source):
@@ -527,9 +592,13 @@ class VectorChecks:
         """Clang's CheckAssignmentConstraints with a vector on one side (``dst`` and ``src`` the unqualified value
         types); True when judged (an error reported or the conversion fine)."""
         vd, vs = self.vinfo(dst), self.vinfo(src)
-        if vd is None and vs is None:
+        if vd is None and vs is None and self.sve_info(dst) is None and self.sve_info(src) is None:
             return False
         incompatible = self._ACTIONS[action][1].format(d=self.show(dst), s=self.show(src))
+        if vd is None and vs is None:
+            if dst != src and not self.void_t(dst) and not self.void_t(src):
+                self.vrej(offset, incompatible)
+            return True
         if vd is not None and vs is not None:
             if dst == src:
                 return True
@@ -618,6 +687,9 @@ class VectorChecks:
         """`.` / `->` whose (pointee) base is a vector; True when judged."""
         info = self.vinfo(unqual(base))
         if info is None:
+            if self.sve_info(base) is not None:
+                self.vrej(at, f"member reference base type {self.show(base)} is not a structure or union")
+                return True
             return False
         if info[0] != "ext":
             self.vrej(at, f"member reference base type {self.show(base)} is not a structure or union")
@@ -647,7 +719,14 @@ class VectorChecks:
 
     def vector_subscript(self, base, index, at):
         """`base[index]` with a vector ``base``; True when judged."""
-        if self.vinfo(unqual(base)) is None:
+        sve = self.sve_info(base)
+        if sve is not None:
+            if sve[0] == "bool":
+                self.vrej(at, "subscript of svbool_t is not allowed")
+                return True
+            if sve[0] != "vec":
+                return False
+        elif self.vinfo(unqual(base)) is None:
             return False
         if not self.is_integer(index):
             self.vrej(at, "array subscript is not an integer")
@@ -658,6 +737,14 @@ class VectorChecks:
         """The operands of `?:` with a vector among test / arms: True when judged (an error reported)."""
         vt = self.vinfo(unqual(test))
         va, vb = self.vinfo(unqual(a)), self.vinfo(unqual(b))
+        if self.sve_info(test) is not None:
+            self.vrej(at, f"used type {self.show(test)} where arithmetic or pointer type is required")
+            return True
+        if (self.sve_info(a) is not None or self.sve_info(b) is not None) and a is not None and b is not None \
+                and vt is None:
+            if unqual(a) != unqual(b) and not (self.void_t(a) and self.void_t(b)):
+                self.vrej(at, f"incompatible operand types ({self.show(a)} and {self.show(b)})")
+            return True
         if vt is None and va is None and vb is None:
             return False
         if vt is not None:
@@ -681,6 +768,8 @@ class VectorChecks:
     def vector_conditional_ft(self, test, a, b, e):
         """The type of a `?:` with a vector operand, else None."""
         va, vb = self.vinfo(unqual(a)), self.vinfo(unqual(b))
+        if self.sve_info(a) is not None or self.sve_info(b) is not None:
+            return unqual(a) if a is not None and unqual(a) == unqual(b) else None
         if va is None and vb is None:
             return None
         if a is None or b is None:
@@ -790,3 +879,83 @@ class VectorChecks:
         if self.is_floating(t):
             return self.unary_conversion(t)
         return t
+
+    # -- AArch64 SVE sizeless types (ACLE): the operators Clang allows on them without +sve ---------------------
+    def sve_binary(self, op, left, right, left_e, right_e, at, compound):
+        """A binary operator with an SVE operand (Clang's CheckSizelessVectorOperands and its callers); returns the
+        result type or None."""
+        l, r = unqual(left), unqual(right)
+        sl, sr = self.sve_info(l), self.sve_info(r)
+        if l is None or r is None:
+            return None
+        bad = f"invalid operands to binary expression ({self.show(left)} and {self.show(right)})"
+        if op in ("&&", "||"):
+            self.vrej(at, bad)
+            return None
+        if (sl is not None and self.vinfo(r) is not None) or (sr is not None and self.vinfo(l) is not None):
+            self.vrej(at, f"cannot combine GNU and SVE vectors in expression, result is ambiguous "
+                          f"({self.show(left)} and {self.show(right)})")
+            return None
+        kinds = [x[0] for x in (sl, sr) if x is not None]
+        if "count" in kinds or "tuple" in kinds:
+            self.vrej(at, bad)
+            return None
+        shift = op in ("<<", ">>")
+        if "bool" in kinds and (shift or op in ("+", "-", "*", "/", "%")):
+            self.vrej(at, bad)
+            return None
+        integer_only = shift or op in ("%", "&", "|", "^")
+        for side, info in ((l, sl), (r, sr)):
+            if integer_only and (info is not None and info[1] not in _INT_RANK):
+                self.vrej(at, f"used type {self.show(side)} where integer is required" if shift else bad)
+                return None
+            if integer_only and info is None and self.vk(side) and not self.is_integer(side):
+                if shift:
+                    self.vrej(at, f"used type {self.show(side)} where integer is required")
+                else:
+                    self.vrej(at, bad if self.scalar_name(side) is not None else
+                              f"cannot convert between vector and non-scalar values "
+                              f"({self.show(left)} and {self.show(right)})")
+                return None
+        vector, scalar, scalar_e = (l, r, right_e) if sl is not None else (r, l, left_e)
+        info = sl or sr
+        if sl is not None and sr is not None:
+            if l != r and not shift:
+                self.vrej(at, f"cannot convert between vector type {self.show(right)} and vector type "
+                              f"{self.show(left)} as implicit conversion would cause truncation")
+                return None
+            return l
+        if shift:
+            return vector
+        name = self.scalar_name(scalar)
+        if name is None:
+            if self.is_pointer(scalar) or self.is_record(scalar) or self.is_complex(scalar) or self.void_t(scalar):
+                self.vrej(at, f"cannot convert between vector and non-scalar values "
+                              f"({self.show(left)} and {self.show(right)})")
+                return None
+            return None
+        if sl is None and compound:
+            return vector
+        ok = self.gcc_splat_ok(scalar, scalar_e, ("sve", info[1], 0))
+        if ok is None:
+            return None
+        if not ok:
+            self.vrej(at, f"cannot convert between scalar type {self.show(scalar)} and vector type "
+                          f"{self.show(vector)} as implicit conversion would cause truncation")
+            return None
+        return vector
+
+    def sve_cast(self, e, target, source):
+        """The cast of / to an SVE type; True (judged)."""
+        if self.void_t(target):
+            return True
+        if self.sve_info(target) is not None:
+            if unqual(target) != unqual(source):
+                self.vrej(self.start_of(e), f"used type {self.show(target)} where arithmetic or pointer type is "
+                                            f"required")
+            return True
+        if self.is_record(target):
+            return False
+        self.vrej(self.written_start(e["operand"]), f"operand of type {self.show(source)} where arithmetic or "
+                                                    f"pointer type is required")
+        return True

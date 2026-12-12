@@ -198,7 +198,8 @@ class LayoutAttributes:
     def outside_types(self, found, specifiers):
         """``found`` without the attributes written inside a struct / union / enum body of ``specifiers``."""
         spans = [(self.start_of(spec), self.end_of(spec)) for spec in specifiers or ()
-                 if isinstance(spec, dict) and spec.get("members") is not None]
+                 if isinstance(spec, dict) and (spec.get("members") is not None
+                                                or spec.get("type") in ("GNUTypeof", "AtomicType"))]
         return [f for f in found if not any(a is not None and b is not None and a <= f[0] < b for a, b in spans)]
 
     def leading_attributes(self, offset):

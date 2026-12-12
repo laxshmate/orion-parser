@@ -831,6 +831,8 @@ class DeclChecks:
             self.type_reject(at, f"_Atomic cannot be applied to function type {self.show(t)}")
         elif quals_of(t):
             self.type_reject(at, f"_Atomic cannot be applied to qualified type {self.show(t)}")
+        elif self.sizeless_t(t):
+            self.type_reject(at, f"_Atomic cannot be applied to sizeless type {self.show(t)} ")
         elif self.incomplete(t):
             self.type_reject(at, f"_Atomic cannot be applied to incomplete type {self.show(t)}")
 
@@ -841,6 +843,10 @@ class DeclChecks:
             return
         specs = [s for s in info.get("specifiers") or () if isinstance(s, dict)
                  and s.get("type") == "AlignmentSpecifier"]
+        if specs and self.sizeless_t(t):
+            self.type_reject(self.start_of(specs[0]), f"'_Alignas' attribute cannot be applied to sizeless type "
+                                                      f"{self.show(t)}")
+            return
         values = []
         for spec in specs:
             operand = spec["operand"]
@@ -1528,6 +1534,33 @@ class DeclChecks:
         from orionparser.languages.c.clang_builtins import AARCH64_TYPES
         words = [w for w in resolved[0].split() if w not in ("const", "volatile", "restrict", "_Atomic")]
         return words[0] if len(words) == 1 and words[0] in AARCH64_TYPES else None
+
+    def check_sizeless_specifiers(self, info, ct):
+        """A block-scope object of an SVE sizeless type: `_Atomic`, `_Alignas` and the `aligned` attribute cannot be
+        applied to it (Clang's SemaType / AddAlignedAttr, before the target-support check)."""
+        self.about(None)
+        name = self.sve_type_name(ct)
+        decl = getattr(self, "cur_decl", None)
+        if name is None or not self.check_on or not isinstance(decl, dict):
+            return
+        import re
+        start, end = self.start_of(decl), self.end_of(decl)
+        if start is None or end is None:
+            return
+        text = self.source[start:end]
+        found = re.search(r"\b_Atomic\b", text)
+        if found is not None:
+            self.type_reject(start + found.start(), f"_Atomic cannot be applied to sizeless type '{name}' ")
+            return
+        found = re.search(r"\b_Alignas\b|\balignas\b", text)
+        if found is not None:
+            self.type_reject(start + found.start(), f"'_Alignas' attribute cannot be applied to sizeless type "
+                                                    f"'{name}'")
+            return
+        found = re.search(r"__attribute__\s*\(\(.*?\b(aligned)\b", text, re.S)
+        if found is not None:
+            self.type_reject(start + found.start(1), f"'aligned' attribute cannot be applied to sizeless type "
+                                                     f"'{name}'")
 
     def check_sve_local(self, ct, offset):
         self.about(None)

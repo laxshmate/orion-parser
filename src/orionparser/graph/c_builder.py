@@ -793,6 +793,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         info = self.specs(type_name["specifiers"], declarator=type_name["declarator"])
         _, chain = self.chain(type_name["declarator"])
         base = info["base"]
+        found = self.type_name_attributes(type_name) if self.type_attribute_offsets else []
+        if found:
+            # (`(__attribute__((vector_size(16))) int)`: a type attribute of the type name makes the vector of
+            # the specifier type — audit9 T)
+            typed = self.typed_by_attributes(base, found, [], 0, info.get("words", "")) if found else base
+            base = typed if typed is not None else base
         return (base[0], self.derivs(chain) + base[1])
 
     def type_name_of(self, node, type_name, start=50, record=True, evaluated=False):
@@ -974,7 +980,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     self.trailing_attrs(self.end_of(field["declarator"])), member["specifiers"],
                     self.start_of(first_declarator))
                 self.check_noreturn_appertains(declared_at)
-                field_ft = self.declaration_ft(info, chain, marks=marks)
+                saved_member = self.cur_member
+                position = next(i for i, f in enumerate(member["members"]) if f is field)
+                self.cur_member = (member, field, member["members"][position + 1]
+                                   if position + 1 < len(member["members"]) else None)
+                try:
+                    field_ft = self.declaration_ft(info, chain, marks=marks)
+                finally:
+                    self.cur_member = saved_member
                 field_at = self.name_offset(field["declarator"])
                 groups = self.member_attribute_groups(member, field)
                 self.check_attribute_parse(groups)
@@ -1335,10 +1348,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
     def declaration(self, decl):
         """Nodes declared by one Declaration, in order (Types it defines, then each declarator)."""
         saved, self.cur_decl = self.cur_decl, decl
+        saved_item = self.cur_item, self.cur_following
+        self.cur_item = self.cur_following = None
         try:
             return self.declaration_nodes(decl)
         finally:
             self.cur_decl = saved
+            self.cur_item, self.cur_following = saved_item
 
     def declaration_nodes(self, decl):
         standalone = not decl["declarators"]
@@ -1364,6 +1380,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                         self.block_decls.setdefault(out[-1], []).append(
                             (self.place_dict(self.placed(spec)), []))
         for position, item in enumerate(decl["declarators"]):
+            self.cur_item = item
+            self.cur_following = decl["declarators"][position + 1] if position + 1 < len(decl["declarators"]) \
+                else None
             name, chain = self.chain(item["declarator"])
             derivs = self.derivs(chain)
             if "typedef" in info["storage"]:
@@ -1944,6 +1963,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.ctype[node] = ct
         self.var_ft[node] = new_ft
         if storage != "static":         # (a static local is a "non-local variable with sizeless type" first)
+            self.check_sizeless_specifiers(info, ct)
             self.check_sve_local(ct, self.declaring_offset)
         self.type_edge(node, ct)
         self.unresolved_type_edge(node, ct)
@@ -2716,6 +2736,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         finally:
             self.init_depth -= 1
         self.check_vla_compound_literal(e)
+        sizeless = self.init_ft.get(id(e))
+        if self.check_on and self.sizeless_t(sizeless) and e["elements"]:
+            # (an SVE type: the first element, through the braces around it, is converted to the type)
+            item = e["elements"][0]
+            while item.get("type") == "InitializerList" and item.get("elements"):
+                item = item["elements"][0]
+            if item.get("type") not in ("InitializerList", "DesignatedInitializer"):
+                self.pending_init.append((item, sizeless))
         saved, self.flex_entity = getattr(self, "flex_entity", None), None
         # (its own object, also inside another initializer: Clang builds it, and reports its errors, before the
         # list around it is checked)
@@ -3925,8 +3953,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                            bit_width=None, scope=name)
             self.ctype[var] = ct
             pmarks = knr_marks.get(pname) if param["type"] == "Identifier" else self.parameter_noreturn(param)[0]
-            self.var_ft[var] = self.adjust_parameter(self.declaration_ft(pinfo, pchain, marks=pmarks),
-                                                     keep_quals=True)
+            saved_param, self.cur_param = self.cur_param, param if param.get("type") == "Parameter" else None
+            try:
+                self.var_ft[var] = self.adjust_parameter(self.declaration_ft(pinfo, pchain, marks=pmarks),
+                                                         keep_quals=True)
+            finally:
+                self.cur_param = saved_param
             self.check_definition_parameter(var, param, src, pname)
             self.param_layout_attrs(var, param)
             self.type_edge(var, ct)
