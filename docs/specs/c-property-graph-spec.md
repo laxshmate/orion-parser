@@ -3124,6 +3124,90 @@ aarch64 GNU / 厳密。メッセージの違い(`unexpected` と `expected expre
 **確認**: 変種の合計と変更前後の一致数は上のとおり(`C:/tmp/ms9/f_*.out` と `b_*.out`)。回帰: `check_c_cases`・`check_c_pedantic`・`check_c_target_builtins`・pytest の全件・
 監査 159 件の結果は最終報告に書いた。
 
+#### 12.22.9 担当 U の項目(組込み関数の呼び出しの型・ベクトルの式の型・`__builtin_bit_cast`・GNU の畳み込みで決まるビットフィールドの幅・ベクトルの初期化子・位置)
+
+正解役は clang 18.1.8(x86_64 / arm(`arm-linux-gnueabihf`)/ aarch64 の linux、`-std=c17 -nostdinc`。GNU モードは `-fgnu-keywords`、
+厳密モードは `-pedantic-errors`)。**`GRAPH_SCHEMA_VERSION` は 19 → 20**: 組込み関数の呼び出しの値の型が分かるようになり、受理していた入力のグラフが
+変わるため(`__typeof__(__builtin_…(…))` が Unresolved でなくなる、ベクトルを制御式とする `_Generic` の選択が決まる、など)。テストは
+`tests/graph/test_c_audit9_u.py`(376 例 × 3 目標 × 2 モード)、`tests/conformance/c_pedantic/a9u_*.c`(216 件)、
+`tests/conformance/c_cases/a9u_*.c`(2 件)。変種と道具は `C:/tmp/mu9/`(`var/`、`run.py`: 受理か拒否か + 最初のエラーの位置、`gen_all.py`: 全組込み関数の探査)。
+
+**F1 組込み関数の呼び出しの型**(担当 N の守り「この整数定数式の値は Orion には分からない」が clang の受理する入力で出ていた)。
+- 原因: `sizeof` / `_Alignof` / `_Generic` の対象の型(`c_constant.type_of` と `c_types.expr_ft`)が、定数評価される組込み関数(Builtins.def の `E`)
+  以外の呼び出しで分からなかった。規則: **呼び出しの型は、その組込み関数の暗黙の宣言の戻り値の型**(`builtin_declared_type`、担当 Q の型表。
+  `_Float16`・ベクトル・SVE 型を含む)。型の検査を clang が手で行う組込み関数(`t`)は Sema の規則で決める(`c_types.builtin_call_ft`):
+  分類(`__builtin_isnan` など)と `__builtin_classify_type` `__builtin_constant_p` `__builtin_dump_struct` は int、`__builtin_isfpclass` はベクトルの実引数なら
+  `GetSignedVectorType`、`__builtin_*_overflow` と `__builtin_is_aligned` は `_Bool`、`__builtin_launder` `__builtin_align_up/down` `__builtin_annotation`
+  `__builtin_nondeterministic_value` `__builtin_preserve_access_index` は実引数の型、`__builtin_addressof` はそのポインタ、`__builtin_complex` は複素数型、
+  elementwise は実引数の通常の単項変換(2 つなら通常の算術変換)後の型、reduce はベクトルの要素型、`__builtin_shufflevector` は添字の数の要素のベクトル
+  (数が同じなら第 1 引数の型)、`__builtin_nontemporal_load` と ARM の `ldrex` / `ldaex` は指す先の型、`strex` / `stlex` は int、AArch64 の MTE は
+  `irg` `addg` `ldg` が第 1 引数の型・`gmi` が int・`subp` が long long・`stg` が void、`__builtin_LINE` / `__builtin_COLUMN` は unsigned int、
+  `__builtin_FILE` / `__builtin_FILE_NAME` / `__builtin_FUNCTION` は `char *`、`__scoped_atomic_*` は対応する `__atomic_*` と同じ。
+  `c_constant_builtins.result_type` は型検査が手作業の組込み関数の型文字列を使わない(`__builtin_complex` の `v.` で `sizeof` が 1 だった)。
+- **ベクトルの式の型**: 単項 `+ - ~` はそのまま、ext ベクトルの `!` と比較は `GetSignedVectorType`(要素と同じ大きさの符号付き整数。試す順が ext ベクトルは
+  char・short・int・__int128・long・long long、他は __int128・long long・long・int・short・char なので、**32 ビット ARM では float のベクトルの比較は long の
+  ベクトル**)、スカラとの二項演算はベクトルの型、シフトは左辺、添字は要素型、ext ベクトルの成分(`xyzw` `rgba` `sN` `hi` `lo` `even` `odd`。1 成分は要素型、
+  `hi` などは半分(切り上げ))。`_Generic` の制御式がベクトルでも選ぶ(gcc と ext のベクトルは形が同じなら適合)。
+- 評価器の `type_of` は自分の ctype で分からない式を完全型から求める(`ct_of_ft`。ベクトルは大きさと要素の ctype)。ベクトルの演算は完全型を優先する。
+  `_Alignof(e.x)` は型の整列。`__builtin_isfpclass` は実浮動小数点の要素のベクトルを受け付ける(他の分類は受け付けない。clang 18 で確認)。
+- **`__builtin_bit_cast(T, e)`**(C でも clang のキーワード。以前は `unexpected 'int'`): 構文(`BuiltinExpression`)、型 `T`、大きさが違えば
+  `__builtin_bit_cast source size does not equal destination size (S vs D)`(組込みの位置。実引数の配列は先頭へのポインタとして測る)、値は整数と
+  binary16/32/64 の浮動小数点のバイト列の読み替え(ターゲットはリトルエンディアン)。整数定数式ではない(GNU の畳み込み)。畳めないときの注記は組込みの位置。
+- 測定(`gen_all.py`): 目標ごとに clang の知る全組込み関数について、宣言の型から引数を作り(整数定数式が要る引数は 0・4・1・8 … と clang の範囲の注記から選び、
+  NEON の型コードは 0〜63 を試す)、`enum { E = sizeof(CALL) }; _Static_assert(E == <clang の値>, "");` を GNU モードで比べた。clang が受理する探査
+  (x86 2,758 / arm 1,808 / aarch64 1,811)での **守りの発火は 2,632 / 1,677 / 1,685 → 0 / 0 / 0**。全体の一致は下の表。
+- 残り(この項の外。clang が拒否し Orion が受理): AMX のタイル引数の重複 `tile arguments must refer to different tiles`(8)、
+  `__builtin___CFStringMakeConstantString` の引数、`__builtin_expect_with_probability` の確率、`__builtin_function_start` の引数、aarch64 の
+  `__builtin_setjmp` / `__builtin_longjmp`。arm の NEON の bf16 ベクトルの引数 6 件(`__bf16 is not supported on this target`、arm の `__bf16` の扱い)と
+  型の違う NEON の引数 2 件の位置。aarch64 の SVE 型の引数を持つ関数(`SVE vector type … cannot be used in a target without sve`)は clang の拒否、Orion も拒否。
+
+**S3 キーワードの組込み関数を宣言する名前**: clang の字句解析でキーワードの組込み(`__builtin_va_arg` `__builtin_offsetof` `__builtin_types_compatible_p`
+`__builtin_choose_expr` `__builtin_convertvector` `__builtin_bit_cast` `__builtin_vectorelements` `__builtin_LINE` `__builtin_FILE` `__builtin_FUNCTION`
+`__builtin_COLUMN` `__builtin_FILE_NAME` `__builtin_available` `__builtin_omp_required_simd_align`)は名前として宣言できない。宣言子は
+`expected identifier or '('`、引数は `invalid parameter name: 'X' is a keyword`(括弧の中の宣言子なら `expected ')'`)、メンバは
+`expected member name or ';' after declaration specifiers`、列挙子は `expected identifier`(すべてその名前の位置)。`__builtin_source_location`
+(C++)・`__builtin_FUNCSIG`(MS)・`__builtin_astype`(OpenCL)は C では未知の組込み(キーワードの表から外した)。
+
+**B1 B2 ビットフィールドの幅**: 原因は「型の幅を超える」の検査が `check_member` で厳密な整数定数式の値だけを見ていたこと。規則: clang の `VerifyBitField` の
+順に、幅の式の検査の後(`hold` / `release`)、整数定数式か(GNU の畳み込みの拡張の診断を含む)→ 負 → 名前付きの 0 → **GNU の畳み込みで得た値で**型の幅を超える。
+`int a : (0, 33)`・`const int k = 33; … : k`・`(struct { int x; }){9}.x`・文の式・共用体・列挙型・`_Bool`・`long long : ({65;})` が誤って受理されていた(B1)。
+厳密モードの `char a : (int)(float)9.0` は GNU の畳み込みの拡張(1:21)が先(B2)。
+**B3**: 関数の中の `static int a[({ 2; })];` の「可変長配列を定数の配列に畳んだ」(と静的な記憶域の VLA の誤り)は宣言子全体についての診断で、宣言子を
+読み終えてから出る(`fix_variably_modified` の対象を宣言子にした)ので、厳密モードでは境界の中の文の式の拡張(2:17)が先。
+
+**QO ベクトルの初期化子・アドレス・位置**:
+- 整数にしたアドレスを浮動小数点の型へ変換する演算(`(long)&g + 1.0f16`・`+ 1.0`)、アドレスを含むベクトル(`(v2si)(long long)&g`、`(v2ll){ (long long)&g, 0 }`)
+  は定数でない(`constant_kind` / `converted_kind`)。
+- 静的なベクトルの波括弧の中に定数でない要素があれば、**誤りの位置はそのベクトルの `{`**(clang はベクトルの InitListExpr をまとめて評価する。構造体や配列の
+  中のベクトル、複合リテラルも同じ)。
+- 評価器はベクトルを配列と同じ集成体として畳む(波括弧の省略を含む)。`((struct { v4si v; int k; }){ { 1, 2 }, 9 }).k` は clang と同じく GNU で畳める。
+  ベクトルの要素は読まない(clang 18 の評価器: 添字の位置に注記)。共用体の有効でないメンバの読み出しは clang の注記(式の先頭)。
+- 位置: clang の `getBeginLoc` は後置式(添字・メンバ・呼び出し・後置 `++`)では基の式の始まりで、基が括弧なら外側の `(`(`((v4si){…})[2]` は 4:12)。
+  添字の `getExprLoc` も基が括弧ならその `(`。
+- 残り(項目の外): ファイル有効範囲の複合リテラルの初期化子の定数性(`((struct { int a; }){ g }).a` を列挙子に書くと clang は `g` の
+  `initializer element is not a compile-time constant` が先)、gcc ベクトルへの `.x`(`member reference base type … is not a structure or union`)。
+
+**X lvalue を包む式の読み出しの位置**: `__extension__ x`・`_Generic(…, T: x)`・`__builtin_choose_expr(1, x, …)` は lvalue で、読み出し(lvalue から rvalue への
+変換)はその式のもの。読めない注記はその式の始まりに移し、括弧の範囲は外側の文脈のもの(`if (…)` などの括弧と呼び出しの括弧は ParenExpr でない)。
+`({ if (__extension__ (p)) ; 3; })` は 3:21、`enum { B = __extension__ (p) };` は 2:14。`__builtin_source_location()` は上の S3 のとおり未知の組込み。
+
+**確認**: `check_c_cases`(215 件: match 170・clang-rejects 45)、`check_c_pedantic`(3,424 ファイル・差異 0)、`check_c_graph`(不一致 0)、
+`check_c_target_builtins`(差異 0)、監査 159 件(158 一致、`df06_cond_def_forms.c` は統合版と同じ)、検査役の変種の全集合(L M N O P Q S CK Q6x Q6a Q6b、
+3 目標)で統合版より悪くなったもの 0(N の `s14_bitfield.c` 厳密が良くなった)。pytest 5,240 passed・1 skipped。
+
+**一致数**(変更前 `fc97cf5` → 変更後。GNU / 厳密、x86-64・arm・aarch64 は同じ数)
+
+| 変種 | 変更前 | 変更後 |
+|---|---|---|
+| var/f1(217: 31 の式 × 7 つの文脈 — 列挙子・静的表明・配列の境界・case・ビットフィールド・`_Generic`・`_Alignof`) | 400 / 1,302(3 目標 × 2 モードの合計) | 1,302 / 1,302 |
+| var/b・b3(58) | GNU 43・厳密 39 | 58・58 |
+| var/qo(32) | GNU 8〜9・厳密 8〜9 | 30・30(残りは上の 2 件) |
+| var/x + 検査役の e/h29 h30 k1 k2 k4(27) | GNU 5・厳密 16(x86) | 27・27 |
+| var/s3(34)・var/bc(10、x86 GNU / 厳密) | — | 34・34 / 10・10(arm の `bc_3` は 32 ビットで配列が大きすぎるという別の誤り) |
+| 検査役の nn(273、x86 GNU) | 143 | 273 |
+| 全組込み関数の探査(x86 2,814 / arm 2,026 / aarch64 10,398) | 170 / 337 / 418 | 2,803 / 2,015 / 10,391 |
+
+
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
 エディタで開いているファイルは書きかけが普通なので、構文エラーが 1 つあるだけでファイル全体が失敗する(従来の `[FAIL] x.c:2:28: unexpected ';'`)のでは使えない。
