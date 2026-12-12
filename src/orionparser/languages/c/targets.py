@@ -104,16 +104,26 @@ def find_target(explicit=None):
                 raise TargetNotFound(f"{source}={requested}: no profile.json there (make one with "
                                      f"'orion-parser target make --out {requested}')")
         have = profile_arch(load_profile(folder))
+        triple = os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip()
         if wanted is not None and have is not None and have != wanted:
             raise TargetMismatch(
                 f"{source}={requested} is a profile for {have}, but {CLANG_TARGET_ENVIRONMENT}="
-                f"{os.environ.get(CLANG_TARGET_ENVIRONMENT, '').strip()} is {wanted}: the type ABI would not be "
-                f"the target's.  Name a profile for {wanted} (builtin:{wanted}), or set only one of the two")
+                f"{triple} is {wanted}: the type ABI would not be "
+                f"the target's.  Name a profile for {wanted} (builtin:{builtin_name_for(triple)}), or set only one "
+                f"of the two")
+        wanted_hard, have_hard = hard_float(triple), profile_hard_float(load_profile(folder))
+        if wanted_hard is not None and have_hard is not None and wanted_hard != have_hard:
+            # (the soft and the hard-float ARM ABIs are other CPUs and other macros: __ARM_PCS_VFP, __bf16 ...)
+            raise TargetMismatch(
+                f"{source}={requested} is a {'hard' if have_hard else 'soft'}-float ARM profile, but "
+                f"{CLANG_TARGET_ENVIRONMENT}={triple} is {'hard' if wanted_hard else 'soft'}-float.  Name "
+                f"builtin:{builtin_name_for(triple)}, or set only one of the two")
         return folder, source
     folder, how = _found_target()
+    triple = os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip()
     if wanted is not None and folder is not None and profile_arch(load_profile(folder)) not in (None, wanted):
         try:
-            return builtin_target(BUILTIN_PREFIX + wanted), \
+            return builtin_target(BUILTIN_PREFIX + builtin_name_for(triple)), \
                 f"built-in ({CLANG_TARGET_ENVIRONMENT} is {wanted}; {folder.name} is not)"
         except TargetNotFound:
             raise TargetMismatch(f"{CLANG_TARGET_ENVIRONMENT} is {wanted}, but the target profile {folder} is "
@@ -153,6 +163,30 @@ def triple_arch(triple):
     if t.startswith(("x86_64", "amd64")):
         return "x86_64"
     return None
+
+
+def hard_float(triple):
+    """True if the Clang target triple is of the hard-float ABI (``arm-linux-gnueabihf``, ``arm-linux-musleabihf``,
+    ``armv7-none-eabihf``: the environment ends in ``hf``), False for another 32-bit ARM triple, None if the triple
+    is not ARM or not given (spec 12.22.10)."""
+    if not triple or triple_arch(triple) != "arm":
+        return None
+    parts = str(triple).lower().split("-")
+    return parts[-1].endswith("hf")
+
+
+def profile_hard_float(profile):
+    """True / False: the ARM profile's ABI (``__ARM_PCS_VFP`` among its macros); None for another architecture."""
+    if profile is None or profile_arch(profile) != "arm":
+        return None
+    return any(str(head).split("(")[0] == "__ARM_PCS_VFP" for head, _ in getattr(profile, "predefined", ()))
+
+
+def builtin_name_for(triple):
+    """The built-in profile that stands for the Clang target ``triple``: its architecture's, ``arm-hf`` for a
+    hard-float ARM triple."""
+    arch = triple_arch(triple)
+    return "arm-hf" if arch == "arm" and hard_float(triple) else arch
 
 
 def profile_arch(profile):
