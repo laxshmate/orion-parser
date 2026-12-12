@@ -545,7 +545,9 @@ class LayoutAttributes:
         else:
             allowed = ("signed char", "unsigned char", "short", "unsigned short", "int", "unsigned int", "long",
                        "unsigned long", "long long", "unsigned long long", "float", "double", "__fp16", "__bf16")
-        if words not in allowed:
+        from .c_checks import _canonical_words
+        canonical = _canonical_words(words)
+        if (canonical or words) not in allowed:
             self.type_reject(at, f"invalid vector element type '{words}'")
             return True
         element = self.evaluator.scalar_layout(words)

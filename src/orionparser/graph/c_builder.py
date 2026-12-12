@@ -27,6 +27,7 @@ from .c_constant import Evaluator, Int, _has_side_effects, _string_length, has_s
 from .c_flow import FlowFacts, R   # noqa: F401
 from .c_checks import SemanticChecks
 from .c_types import TypeChecks, fn_noreturn, unqual
+from .c_vectors import VectorChecks
 from .c_decls import DeclChecks
 from .c_atomics import AtomicChecks, sync_fixed
 from .c_attributes import AttributeChecks
@@ -113,7 +114,7 @@ class _Fn:
         self.switch_value = {}        # switch node -> the int its condition folds to (EvaluateAsRValue)
 
 
-class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChecks, AttributeChecks,
+class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChecks, AtomicChecks, AttributeChecks,
                     LayoutAttributes):
     def __init__(self, unit, root=None):
         self.flow_init()

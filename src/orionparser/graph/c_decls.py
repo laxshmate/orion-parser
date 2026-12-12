@@ -910,7 +910,7 @@ class DeclChecks:
         if default:
             return
         controlling = self.value_ft(e["expression"])
-        if not self.known_kind(controlling):
+        if not self.vk(controlling):
             return
         results = [self.compatible(controlling, t) for t in seen]
         if all(r is False for r in results):
@@ -1361,6 +1361,10 @@ class DeclChecks:
             if found is None or self.nodes[found].get("builtin"):
                 self.check_vectorelements(e)
             return
+        if name.startswith(("__builtin_elementwise_", "__builtin_reduce_")):
+            found = self.lookup(name)
+            if (found is None or self.nodes[found].get("builtin")) and self.check_vector_builtin(e, name):
+                return
         if name in self._FILE_BUILTINS and self.lookup("FILE") is None:
             # (ASTContext::GetBuiltinType: GE_Missing_stdio — no `FILE` declared yet, so it is no builtin; audit9 P)
             found = self.lookup(name)
