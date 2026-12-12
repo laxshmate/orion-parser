@@ -917,28 +917,60 @@ class DeclChecks:
             return end - len(e["member"]) if end is not None else self.start_of(e)
         return self.start_of(e)
 
-    def constant_culprit(self, e, depth=0):
-        """The first part of an initializer that is not a constant expression Clang can evaluate, or None."""
+    def constant_culprit(self, e, depth=0, target=None):
+        """The first part of an initializer that is not a constant expression Clang can evaluate, or None (Clang's
+        Expr::isConstantInitializer on the semantic form: an element of a brace list that is excess or overridden is
+        not in it — audit9 Q).  ``target``: the type the part initializes, when known (an implicit conversion of an
+        address — `int v = (long)&g;` on LP64 — is not a constant; the culprit is then the conversion, at the
+        start of the expression)."""
         if not isinstance(e, dict) or depth > 200:
             return None
         kind = e.get("type")
-        if kind == "InitializerList":
-            for item in e["elements"]:
+        if kind in ("InitializerList", "CompoundLiteral"):
+            items = self.list_items.get(self.list_node_of.get(id(e)), ()) if kind == "InitializerList" else ()
+            if kind == "InitializerList" and (id(e) in self.scalar_lists or self.is_scalar(target)):
+                # (the braces around a scalar's value: an InitListExpr Clang evaluates whole — the culprit is the
+                # list, at its `{`)
+                first = e["elements"][0] if e["elements"] else None
+                first = first["value"] if isinstance(first, dict) and first.get("type") == "DesignatedInitializer" \
+                    else first
+                return ("start", e) if first is not None and self.constant_culprit(first, depth + 1, target) \
+                    is not None else None
+            element_type = target[1] if target is not None and target[0] == "a" else None
+            for position, item in enumerate(e["elements"]):
+                if position < len(items) and (self.nodes[items[position]].get("excess")
+                                              or self.nodes[items[position]].get("overridden")):
+                    continue
                 value = item["value"] if item.get("type") == "DesignatedInitializer" else item
-                found = self.constant_culprit(value, depth + 1)
-                if found is not None:
-                    return found
-            return None
-        if kind == "CompoundLiteral":
-            for item in e["elements"]:
-                value = item["value"] if item.get("type") == "DesignatedInitializer" else item
-                found = self.constant_culprit(value, depth + 1)
+                # (the element type only for a scalar element: brace elision, a string initializing a char array)
+                scalar = kind == "InitializerList" and self.is_scalar(element_type) \
+                    and value.get("type") != "StringLiteral"
+                found = self.constant_culprit(value, depth + 1, element_type if scalar else None)
                 if found is not None:
                     return found
             return None
         if kind == "UnaryExpression" and e.get("operator") == "__extension__":
-            return self.constant_culprit(e["operand"], depth + 1)
-        return e if self.constant_kind(e) is False else None
+            return self.constant_culprit(e["operand"], depth + 1, target)
+        source = self.value_ft(e) if target is not None else None
+        converted = target is not None and source is not None and unqual(source) != unqual(target)
+        value = self.constant_kind(e)
+        if value is False:
+            if converted:
+                return ("start", e)                 # (the implicit cast is the culprit: at its operand's start)
+            return self.noop_cast_culprit(e)
+        if converted and value is not None and self.converted_kind(value, target) is False:
+            return ("start", e)
+        return None
+
+    def noop_cast_culprit(self, e, depth=0):
+        """Clang's isConstantInitializer looks through a cast to the same type (CK_NoOp): the culprit is inside."""
+        while e.get("type") == "CastExpression" and depth < 50:
+            to, of = self.type_name_ft(e["target"]), self.value_ft(e["operand"])
+            if to is None or of is None or unqual(to) != unqual(of):
+                break
+            found = self.constant_culprit(e["operand"], depth + 1)
+            return found if found is not None else e
+        return e
 
     def static_object(self, target):
         data = self.nodes[target]
@@ -984,8 +1016,36 @@ class DeclChecks:
             return "addr" if self.fn is None or kind == "StringLiteral" else None
         return None
 
+    def converted_kind(self, inner, target):
+        """The kind of a value of kind ``inner`` converted to ``target`` (Clang's evaluator, ExprConstant.cpp:
+        CK_PointerToIntegral keeps an address only into an integer as wide as a pointer, CK_IntegralCast of such a
+        value only to the same width; a conversion to _Bool of an address is true; one to a floating type is no
+        constant; an integer becomes an address without a base)."""
+        if inner is None or inner is False:
+            return inner
+        if target is None:
+            return None
+        if target[0] == "b" and target[1] == "_Bool":
+            return "arith"
+        if self.is_integer(target):
+            if inner in ("arith", "naddr"):
+                return "arith"
+            name = self.integer_name(target)
+            bits = self.int_bits(name) if name else None
+            if bits is None:
+                return None
+            return "iaddr" if bits == (self.int_bits("long") or 64) else False
+        if self.is_floating(target):
+            return "arith" if inner == "arith" else False
+        if self.is_pointer(target):
+            return {"arith": "naddr", "iaddr": "addr"}.get(inner, inner)
+        return inner if inner == "addr" else None
+
     def constant_kind(self, e, depth=0):
-        """"arith" / "addr" for a constant expression, False for one Clang cannot evaluate, None if not known."""
+        """The kind of a constant expression: "arith" (a number), "addr" (an address of an object of static storage,
+        a pointer), "naddr" (a pointer without a base: an integer made a pointer, `&((struct S *)0)->b`), "iaddr" (an
+        address in an integer: `(long)&g`, Clang's LValue in an integer type); False for one Clang cannot
+        evaluate, None if not known."""
         if not isinstance(e, dict) or depth > 200:
             return None
         kind = e.get("type")
@@ -1023,6 +1083,8 @@ class DeclChecks:
                 return False
             if op == "*":
                 return None
+            if inner == "iaddr":       # (only `+` keeps the address, `!` tests it: `-`, `~` need a number)
+                return "iaddr" if op == "+" else "arith" if op == "!" else False
             return "arith" if inner == "arith" else None
         if kind == "BinaryExpression":
             op = e["operator"]
@@ -1031,6 +1093,8 @@ class DeclChecks:
                 value = self.constant(e["left"])
                 if isinstance(value, int) and bool(value) == (op == "||"):
                     return "arith"
+            if op == "||" and left in ("iaddr", "addr"):
+                return "arith"         # (an address is true: the right operand is not evaluated)
             right = self.constant_kind(e["right"], depth + 1)
             if left is False or right is False:
                 return False
@@ -1039,13 +1103,25 @@ class DeclChecks:
                 return False
             if left == "arith" and right == "arith":
                 return "arith"
-            if op in ("+", "-") and "addr" in (left, right) and "arith" in (left, right):
-                return "addr"
+            if "iaddr" in (left, right):
+                # (IntExprEvaluator::VisitBinOp: an address in an integer plus / minus a number stays one; `&&`
+                # tests it; any other operator needs two numbers)
+                if op == "&&":
+                    return "arith" if left and right else None
+                if op == "+" and {left, right} <= {"iaddr", "arith", None} and right != left:
+                    return "iaddr" if None not in (left, right) else None
+                if op == "-" and left == "iaddr" and right in ("arith", None):
+                    return "iaddr" if right else None
+                return False
+            if op in ("+", "-") and "arith" in (left, right) and ({"addr", "naddr"} & {left, right}):
+                return left if left != "arith" else right if op == "+" else None
             return None
         if kind == "ConditionalExpression":
             test = self.constant_kind(e["test"], depth + 1)
             if test is False:
                 return False
+            if test in ("iaddr", "addr") and e.get("consequent") is not None:
+                return self.constant_kind(e["consequent"], depth + 1)     # (a static object's address is true)
             value = self.constant(e["test"])
             if isinstance(value, int) and e.get("consequent") is not None:
                 return self.constant_kind(e["consequent"] if value else e["alternate"], depth + 1)
@@ -1062,14 +1138,7 @@ class DeclChecks:
             inner = self.constant_kind(e["operand"], depth + 1)
             if inner is False:
                 return False
-            target = self.type_name_ft(e["target"])
-            if inner == "addr" and self.is_integer(target):
-                name = self.integer_name(target)
-                bits = self.int_bits(name) if name else None
-                return False if bits is not None and bits < (self.int_bits("long") or 64) else                     "addr" if bits is not None else None
-            if inner == "arith" and self.is_pointer(target):
-                return "addr"
-            return inner if inner == "addr" or self.is_arithmetic(target) else None
+            return self.converted_kind(inner, self.type_name_ft(e["target"]))
         if kind in ("CallExpression",):
             callee = e.get("callee") or {}
             name = callee.get("name", "") if callee.get("type") == "Identifier" else ""
@@ -1106,15 +1175,16 @@ class DeclChecks:
             return "arith" if e.get("name") in ("__builtin_offsetof", "offsetof") else None
         return None
 
-    def check_constant_initializer(self, init):
+    def check_constant_initializer(self, init, target=None):
         """An object of static storage duration is initialized with constant expressions (C17 6.7.9p4): Clang's
         "initializer element is not a compile-time constant", at the part that is not."""
         self.about(init)
         if not self.check_on or init is None:
             return
-        culprit = self.constant_culprit(init)
+        culprit = self.constant_culprit(init, target=target)
         if culprit is not None:
-            self.type_reject(self.expression_place(culprit), "initializer element is not a compile-time constant")
+            at = self.written_start(culprit[1]) if isinstance(culprit, tuple) else self.expression_place(culprit)
+            self.type_reject(at, "initializer element is not a compile-time constant")
 
     # -- case values (GNU folding of a const object) -------------------------------------------------------------
     def folded_case_value(self, e, value):

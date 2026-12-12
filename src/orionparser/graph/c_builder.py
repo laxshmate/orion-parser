@@ -174,6 +174,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.func_flags = {}          # Func -> [(inline, extern, gnu_inline, definition)] of its file-scope declarations
         self.decl_attributes = ()     # [(offset, name)] of the GNU attributes of the declaration being read
         self.list_node_of = {}        # id(InitializerList ast) -> its Init(list) node
+        self.scalar_lists = set()     # id(InitializerList ast) of the braces around a scalar's value (`int x = {1};`)
         self.block_decls = {}         # Func -> [(place, parameter places)] of block-scope declarations
         self.scope_restores = {}      # id of a scope -> what to undo when it ends (restore_on_pop)
         self.hidden_ft = {}           # Var -> the type of a block-scope `extern` declaration no longer visible
@@ -1918,7 +1919,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         if init is not None and self.fn is not None and storage not in ("static", "extern"):
             self.check_vla_initializer(chain, init)
         if init is not None and (self.fn is None or storage in ("static", "extern")):
-            self.check_constant_initializer(init)
+            self.check_constant_initializer(init, new_ft)
         self.check_object_type(node, name, offset, new_ft, storage, init, chain)
 
     def var_children(self, node, chain, init, ct, aligns=()):
@@ -3185,6 +3186,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         if shape is None:
             raise _UnknownShape()
         self.placements.append(("reset", base, node))
+        if shape[0] == "scalar":
+            self.scalar_lists.add(id(ast))
         if shape[0] == "scalar" or (elements and elements[0]["type"] == "StringLiteral"
                                     and self.is_char_array(shape, elements[0])):
             self.walk_braced_value(elements, items, shape, base)
@@ -3233,7 +3236,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         walked = self.hold(self.check_initializer, init, ct, dims)
         queued = self.hold(self.flush_init_checks, start)
         self.excess_ids.clear()
-        self.release(sorted(queued + walked, key=lambda held: held[0]))
+        # (InitListChecker runs once the whole initializer is parsed: its errors are about the whole list — an
+        # undeclared identifier after an excess element comes first; audit9 Q)
+        self.release(sorted(((at, message, init) for at, message, _ in queued + walked), key=lambda held: held[0]))
 
     def walk_aggregate_list(self, ast, shape, base, node, items, elements):
         """The items of a brace list initializing an aggregate (or a vector), placed in order."""
