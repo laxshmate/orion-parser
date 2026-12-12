@@ -1053,7 +1053,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         if self.fn is None:
             self.owner = (self.nodes[var]["file"], f"{label}.:")
         self.ast(var, prebuilt if prebuilt is not None else self.expr(width), "width", 90)
-        if self.nodes[var].get("bit_width") is None and has_statement_expression(width):
+        if has_statement_expression(width):
+            # (audit9 N's refold also runs the "exceeds the width of its type" check, which the unnamed path has
+            # nowhere else - also when O's prebuilt expression already let the first fold succeed)
             held = self.refold_bitfield(var, width, None, self.declaration_ft(info, []), None, member) or held
         self.release(held, width)
         self.check_value_known(width, self.nodes[var].get("bit_width"), "bit-field width")
