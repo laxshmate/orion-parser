@@ -1093,7 +1093,11 @@ class DeclChecks:
                     unqual(self.type_name_ft(e["target"]))) is not None):
                 # (a vector's braces: Clang's evaluator makes the vector whole, of numbers only - an address in an
                 # element, or an element that is no constant, makes the list the culprit, at its `{`; audit9 U QO)
-                for item in e["elements"]:
+                items = self.list_items.get(self.list_node_of.get(id(e)), ())
+                for position, item in enumerate(e["elements"]):
+                    if position < len(items) and (self.nodes[items[position]].get("excess")
+                                                  or self.nodes[items[position]].get("overridden")):
+                        continue        # (an excess element is never examined: audit9 X R-F)
                     value = item["value"] if item.get("type") == "DesignatedInitializer" else item
                     kind_of = self.constant_kind(value)
                     if kind_of is False or kind_of in ("addr", "iaddr", "naddr") or \
