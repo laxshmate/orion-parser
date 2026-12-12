@@ -92,6 +92,8 @@ def find_target(explicit=None):
     profile named, a profile of another architecture found in the targets folder gives way to the built-in one of
     that architecture (``arm-linux-musleabi`` → ``builtin:arm``); a profile named explicitly whose architecture
     differs from ``ORION_CLANG_TARGET`` is an error (TargetMismatch), never used with the other ABI."""
+    if explicit is not None:
+        explicit = str(explicit).strip() or None    # (`--target "builtin:arm-hf "`: as ORION_C_TARGET, trimmed)
     requested = explicit if explicit is not None else os.environ.get(TARGET_ENVIRONMENT, "").strip() or None
     source = "--target" if explicit is not None else TARGET_ENVIRONMENT
     wanted = triple_arch(os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip() or None)
@@ -109,26 +111,52 @@ def find_target(explicit=None):
             raise TargetMismatch(
                 f"{source}={requested} is a profile for {have}, but {CLANG_TARGET_ENVIRONMENT}="
                 f"{triple} is {wanted}: the type ABI would not be "
-                f"the target's.  Name a profile for {wanted} (builtin:{builtin_name_for(triple)}), or set only one "
+                f"the target's.  Name a profile for {wanted} ({_suggestion(triple)}), or set only one "
                 f"of the two")
+        if wanted == "arm" and have == "arm" and is_builtin(folder) and arm_builtin_for(triple) is None:
+            raise _no_builtin_for(triple, f"; {source}={requested} is not it")
+        version, have_version = triple_arm_version(triple), profile_arm_version(load_profile(folder))
+        if wanted == "arm" and version is not None and have_version is not None and version != have_version:
+            raise TargetMismatch(
+                f"{source}={requested} is a profile for ARMv{have_version}, but {CLANG_TARGET_ENVIRONMENT}={triple} "
+                f"is ARMv{version}: the predefined macros would not be the target's.  Name a profile for ARMv"
+                f"{version}, or set only one of the two")
         wanted_hard, have_hard = hard_float(triple), profile_hard_float(load_profile(folder))
         if wanted_hard is not None and have_hard is not None and wanted_hard != have_hard:
             # (the soft and the hard-float ARM ABIs are other CPUs and other macros: __ARM_PCS_VFP, __bf16 ...)
             raise TargetMismatch(
                 f"{source}={requested} is a {'hard' if have_hard else 'soft'}-float ARM profile, but "
                 f"{CLANG_TARGET_ENVIRONMENT}={triple} is {'hard' if wanted_hard else 'soft'}-float.  Name "
-                f"builtin:{builtin_name_for(triple)}, or set only one of the two")
+                f"{_suggestion(triple)}, or set only one of the two")
         return folder, source
     folder, how = _found_target()
     triple = os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip()
-    if wanted is not None and folder is not None and profile_arch(load_profile(folder)) not in (None, wanted):
-        try:
-            return builtin_target(BUILTIN_PREFIX + builtin_name_for(triple)), \
-                f"built-in ({CLANG_TARGET_ENVIRONMENT} is {wanted}; {folder.name} is not)"
-        except TargetNotFound:
-            raise TargetMismatch(f"{CLANG_TARGET_ENVIRONMENT} is {wanted}, but the target profile {folder} is "
-                                 f"not and no built-in {wanted} target is installed") from None
-    return folder, how
+    if wanted is None or folder is None:
+        return folder, how
+    profile = load_profile(folder)
+    if profile_arch(profile) in (None, wanted):
+        if wanted != "arm":
+            return folder, how
+        # (an ARM profile found, none named: it must be of the triple's float ABI, and a built-in one of its
+        # architecture too — else the built-in profile of the triple, never a mixed ABI; audit9 Y)
+        version, have_version = triple_arm_version(triple), profile_arm_version(profile)
+        if is_builtin(folder):
+            if arm_builtin_for(triple) == folder.name:
+                return folder, how
+        elif hard_float(triple) == profile_hard_float(profile) and (
+                version is None or have_version is None or version == have_version):
+            return folder, how
+        reason = f"; {folder.name} is not"
+    else:
+        reason = f"; {folder.name} is not {wanted}"
+    name = builtin_name_for(triple)
+    if name is None:
+        raise _no_builtin_for(triple, f" and the target profile {folder} is not it")
+    try:
+        return builtin_target(BUILTIN_PREFIX + name), f"built-in ({CLANG_TARGET_ENVIRONMENT} is {triple}{reason})"
+    except TargetNotFound:
+        raise TargetMismatch(f"{CLANG_TARGET_ENVIRONMENT} is {wanted}, but the target profile {folder} is "
+                             f"not and no built-in {wanted} target is installed") from None
 
 
 def _found_target():
@@ -165,14 +193,46 @@ def triple_arch(triple):
     return None
 
 
+_HARD_ENVIRONMENTS = ("eabihf", "gnueabihf", "musleabihf")
+
+
+def triple_environment(triple):
+    """The environment of a target triple as Clang reads it (cpp/clang_predefined_rules.triple_environment)."""
+    from .cpp.clang_predefined_rules import triple_environment as environment
+    return environment(triple)
+
+
 def hard_float(triple):
-    """True if the Clang target triple is of the hard-float ABI (``arm-linux-gnueabihf``, ``arm-linux-musleabihf``,
-    ``armv7-none-eabihf``: the environment ends in ``hf``), False for another 32-bit ARM triple, None if the triple
-    is not ARM or not given (spec 12.22.10)."""
+    """True if the Clang target triple is of the hard-float ABI (its environment, triple_environment, is
+    ``gnueabihf``, ``musleabihf`` or ``eabihf``), False for another 32-bit ARM triple, None if the triple is not
+    ARM or not given (spec 12.22.10)."""
     if not triple or triple_arch(triple) != "arm":
         return None
-    parts = str(triple).lower().split("-")
-    return parts[-1].endswith("hf")
+    return triple_environment(triple) in _HARD_ENVIRONMENTS
+
+
+# The ARM architecture names of a triple whose Clang macros are those of a built-in ARM profile (measured: `clang
+# -dM -E` the same but for __NO_MATH_ERRNO__ of glibc / musl): builtin:arm stands for ARMv4T (arm7tdmi, no FPU,
+# soft-float), builtin:arm-hf for ARMv6KZ (arm1176jzf-s, VFPv2, hard-float).  Another ARM architecture
+# (armv5te, armv6, armv7, armv8, big-endian …) has other macros (__ARM_ARCH, __ARM_NEON, __ARM_FP …): no built-in
+# profile stands for it (audit9 Y).
+_SOFT_ARCHES = frozenset({"arm", "thumb", "armv4t", "thumbv4t"})
+_HARD_ARCHES = frozenset({"arm", "thumb", "armv6kz", "armv6zk", "thumbv6kz", "thumbv6zk"})
+
+
+def arm_builtin_for(triple):
+    """``arm`` / ``arm-hf``: the built-in profile whose macros are the ARM triple's, or None (none is)."""
+    arch = str(triple).lower().split("-")[0]
+    if hard_float(triple):
+        return "arm-hf" if arch in _HARD_ARCHES else None
+    return "arm" if arch in _SOFT_ARCHES else None
+
+
+def triple_arm_version(triple):
+    """The ARM architecture version a triple names (`armv7` → 7, `thumbv6m` → 6), else None."""
+    import re
+    m = re.match(r"(?:arm|thumb)(?:eb)?v(\d+)", str(triple).lower())
+    return int(m[1]) if m else None
 
 
 def profile_hard_float(profile):
@@ -183,10 +243,42 @@ def profile_hard_float(profile):
 
 
 def builtin_name_for(triple):
-    """The built-in profile that stands for the Clang target ``triple``: its architecture's, ``arm-hf`` for a
-    hard-float ARM triple."""
+    """The built-in profile that stands for the Clang target ``triple``: its architecture's; for ARM ``arm`` /
+    ``arm-hf`` when the triple's macros are theirs (arm_builtin_for), else None."""
     arch = triple_arch(triple)
-    return "arm-hf" if arch == "arm" and hard_float(triple) else arch
+    return arm_builtin_for(triple) if arch == "arm" else arch
+
+
+def profile_arm_version(profile):
+    """``__ARM_ARCH`` of an ARM profile, or None."""
+    for head, value in getattr(profile, "predefined", ()):
+        if str(head) == "__ARM_ARCH":
+            try:
+                return int(str(value).strip())
+            except ValueError:
+                return None
+    return None
+
+
+def profile_arm_fp(profile):
+    """True / False: the ARM profile has floating-point registers the ABI may use (``__ARM_FP`` among its macros:
+    an FPU and not -mfloat-abi=soft); None for another architecture."""
+    if profile is None or profile_arch(profile) != "arm":
+        return None
+    return any(str(head).split("(")[0] == "__ARM_FP" for head, _ in getattr(profile, "predefined", ()))
+
+
+def _suggestion(triple):
+    name = builtin_name_for(triple)
+    return f"builtin:{name}" if name else "a profile made with 'orion-parser target make'"
+
+
+def _no_builtin_for(triple, how):
+    return TargetMismatch(
+        f"{CLANG_TARGET_ENVIRONMENT}={triple}: no built-in profile has its macros (builtin:arm is ARMv4T soft-float "
+        f"= arm-linux-musleabi, builtin:arm-hf is ARMv6KZ hard-float = arm-linux-gnueabihf){how}.  Make a profile "
+        f"for it with 'orion-parser target make' and name it (--target / {TARGET_ENVIRONMENT}), or set a triple of "
+        f"one of them")
 
 
 def profile_arch(profile):
@@ -227,6 +319,25 @@ def clang_target():
         _clang_targets[key] = named if named and triple_arch(named) == arch else DEFAULT_TRIPLES.get(
             arch, "x86_64-linux-gnu")
     return _clang_targets[key]
+
+
+_arm_fp = {}
+
+
+def arm_fp_registers():
+    """The ARM target has floating-point registers the ABI may use, so `__bf16` is a type (Clang's
+    ARMTargetInfo::hasBFloat16Type: any FPU and not -mfloat-abi=soft; measured: `__ARM_FP` defined): from the
+    profile in use (find_target: of the triple's float ABI and macros), else from the triple's float ABI."""
+    key = tuple(os.environ.get(name, "") for name in (TARGET_ENVIRONMENT, TARGETS_DIR_ENVIRONMENT,
+                                                       CLANG_TARGET_ENVIRONMENT))
+    if key not in _arm_fp:
+        try:
+            folder, _ = find_target()
+            found = profile_arm_fp(load_profile(folder)) if folder is not None else None
+        except (TargetNotFound, OSError, ValueError):
+            found = None
+        _arm_fp[key] = bool(hard_float(clang_target())) if found is None else found
+    return _arm_fp[key]
 
 
 _profiles = {}

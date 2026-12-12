@@ -909,6 +909,8 @@ def main() -> None:
         parser.print_help()
         sys.exit(1)
 
+    if hasattr(args, "target") and args.target is not None:
+        args.target = args.target.strip() or None   # (as ORION_C_TARGET: surrounding blanks are no part of it)
     if hasattr(args, "target") and (args.target or os.environ.get("ORION_CLANG_TARGET", "").strip()):
         # (the profile and ORION_CLANG_TARGET must be of one architecture: TargetMismatch otherwise, spec §3.1)
         from orionparser.languages.c.targets import BUILTIN_PREFIX, TARGET_ENVIRONMENT, TargetNotFound, find_target

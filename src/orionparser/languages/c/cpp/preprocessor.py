@@ -1985,7 +1985,15 @@ class _Run:
             return 0 if name in tables["keyword"] else 1
         if kind in ("arch", "vendor", "os", "environment"):
             from .clang_predefined_rules import is_target
-            return 1 if is_target(self.clang_triple, tables["target"], kind, name) else 0
+            triple = self.clang_triple
+            if kind == "environment":
+                # (the triple the analysis stands for, when the profile's tables are its own: arm-linux-musleabihf
+                # reads builtin:arm-hf's gnueabihf tables, but its environment is musleabihf; audit9 Y)
+                from ..targets import clang_target, triple_arch
+                actual = clang_target()
+                if triple_arch(actual) == triple_arch(triple):
+                    triple = actual
+            return 1 if is_target(triple, tables["target"], kind, name) else 0
         if kind in ("variant", "module"):
             return 0
         key = name if scope is None else scope + "::" + name

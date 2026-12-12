@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "src" / "orionparser" / "languages" / "c" / "cpp" / "clang_predefined.py"
 CLANG = "clang"
-TRIPLES = ("x86_64-linux-gnu", "x86_64-linux-musl", "arm-linux-musleabi", "aarch64-linux-musl")
+TRIPLES = ("x86_64-linux-gnu", "x86_64-linux-musl", "arm-linux-musleabi", "arm-linux-gnueabihf", "aarch64-linux-musl")
 # Orion's canonical standard names (cpp/std.py) -> the spelling given to clang
 SPELLINGS = {"c89": "c89", "c94": "iso9899:199409", "c99": "c99", "c11": "c11", "c17": "c17", "c2x": "c2x",
              "gnu89": "gnu89", "gnu99": "gnu99", "gnu11": "gnu11", "gnu17": "gnu17", "gnu2x": "gnu2x"}

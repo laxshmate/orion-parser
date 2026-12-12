@@ -500,7 +500,7 @@ def test_s2_hard_float_arm_triple_follows_its_float_abi(tmp_path):
 
 
 @pytest.mark.parametrize("triple, expected", [("arm-linux-gnueabihf", "arm-hf"), ("arm-linux-musleabihf", "arm-hf"),
-                                              ("armv7-linux-gnueabihf", "arm-hf"), ("arm-linux-musleabi", "arm"),
+                                              ("armv7-linux-gnueabihf", None), ("arm-linux-musleabi", "arm"),
                                               ("arm-linux-gnueabi", "arm"), ("aarch64-linux-gnu", "aarch64"),
                                               ("x86_64-linux-gnu", "x86_64")])
 def test_builtin_profile_of_a_triple(triple, expected):

@@ -1462,10 +1462,10 @@ class DeclChecks:
 
     @staticmethod
     def arm_hard_float():
-        """The ARM target is of the hard-float ABI (``arm-linux-gnueabihf``): it has fp registers, so `__bf16` is a
-        type (ARMTargetInfo::hasBFloat16Type: any FPU and not -mfloat-abi=soft; spec 12.22.10)."""
-        from orionparser.languages.c.targets import clang_target, hard_float
-        return bool(hard_float(clang_target()))
+        """The ARM target has fp registers the ABI may use, so `__bf16` is a type (ARMTargetInfo::hasBFloat16Type:
+        any FPU and not -mfloat-abi=soft — `__ARM_FP` among the profile's macros; spec 12.22.10, 12.22.13)."""
+        from orionparser.languages.c.targets import arm_fp_registers
+        return arm_fp_registers()
 
     @staticmethod
     def neon_lanes(tv, shift, force_quad):

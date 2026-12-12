@@ -224,7 +224,7 @@ def clang_env(clean_env, monkeypatch):
 
 
 @pytest.mark.parametrize("triple, arch", [("arm-linux-musleabi", "arm"), ("aarch64-linux-gnu", "aarch64"),
-                                          ("armv7-linux-gnueabihf", "arm-hf"), ("arm-linux-gnueabihf", "arm-hf")])
+                                          ("thumb-linux-gnueabihf", "arm-hf"), ("arm-linux-gnueabihf", "arm-hf")])
 def test_clang_target_alone_picks_the_builtin_profile_of_its_architecture(clang_env, monkeypatch, triple, arch):
     x86_user_target(clang_env / "no-targets" / "gcc-x86")          # the targets folder has only an x86_64 profile
     monkeypatch.setenv("ORION_CLANG_TARGET", triple)

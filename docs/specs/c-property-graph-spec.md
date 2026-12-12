@@ -191,7 +191,7 @@ pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含�
   unsigned long / long。`__atomic_always_lock_free` のインラインの最大幅は定義済みマクロから(`target.max_atomic_inline`)。
   `__float128` は x86-64 だけ、`__int128`(と `__int128_t` / `__uint128_t`)は 64 ビットのターゲットだけ(§12.21.1)。
 - **選ばれ方**は §3 のとおり: 明示指定と置き場所のターゲットが先で、何も無いときだけ `builtin:x86_64`。
-  `ORION_CLANG_TARGET` が ARM / AArch64 で設定を指定しなければ、その構成の組込み(`builtin:arm` / `builtin:arm-hf`(三つ組の環境が `hf` で終わるとき) / `builtin:aarch64`)。使ったことは
+  `ORION_CLANG_TARGET` が ARM / AArch64 で設定を指定しなければ、その構成の組込み(`builtin:arm` / `builtin:arm-hf`(三つ組の環境が `gnueabihf` `musleabihf` `eabihf` のとき) / `builtin:aarch64`)。**ARM は CPU の版と浮動小数点 ABI も合わせる**(2026-12-13、§12.22.13 C1): 置き場所の ARM の設定は、三つ組と ABI(`hf`)が同じで、三つ組が版(`armv7` など)を書くなら `__ARM_ARCH` も同じときだけ使い、違えば三つ組の組込み。組込みが立つのは clang のマクロが同じ三つ組だけ(`builtin:arm` = `arm` `thumb` `armv4t` のソフトフロート、`builtin:arm-hf` = `arm` `thumb` `armv6kz` のハードフロート)で、それ以外(`armv5te` `armv6` `armv7*` `armv8*` `armeb` …)は設定を名前で指定しない限り `TargetMismatch`。名前で指定した組込みの ARM も、三つ組のマクロでなければ `TargetMismatch`。`--target` は `ORION_C_TARGET` と同じく前後の空白を除く。使ったことは
   `preprocessor`(`target` `builtin_target` `note`)とエンジンの `warnings` に出る。`orion-parser target list` は組込みも並べる。
 - **検証**(2026-12-08、`tools/conformance/fetch_c_corpus.py derive --target builtin:<名前>` で同じソースの別の根を作り、
   GNU cpp に `-E -std=c17 -undef -nostdinc -isystem <同梱ヘッダ> -include predef.h`(predef.h = 組込みの定義済みマクロ)を
@@ -3494,8 +3494,8 @@ ARMv6KZ + VFP2): `__ARM_PCS_VFP` `__SOFTFP__` `__ARM_ARCH` `__ARM_FEATURE_*` `__
 `builtin:arm` の型と `clang --target=arm-linux-gnueabihf` の定義済みマクロ・標準ごとの差。ヘッダは `builtin:arm` のもの: musl のヘッダにハードフロートで違うものは無い)。
 `ORION_CLANG_TARGET` の三つ組の環境が `hf` で終わるとき(`gnueabihf` `musleabihf` `eabihf`)は `builtin:arm-hf`、それ以外の ARM は `builtin:arm`(`targets.builtin_name_for` / `hard_float`)。
 **名前で指定したプロファイルと三つ組の浮動小数点 ABI が違う**(`ORION_C_TARGET=builtin:arm` と `ORION_CLANG_TARGET=arm-linux-gnueabihf` など)は黙って食い違えず `TargetMismatch`。
-`__bf16` は三つ組の ABI で決める(`arm_hard_float`)。再現性: `make_arm_hf_target.py --check` は `builtin:arm` のマクロを同じ手順で作り直して一致(identical)を確かめる。
-**限界**: 既定の CPU 以外の三つ組(`armv7-linux-gnueabihf` の ARMv7-A + NEON、`thumbv7`)は、`hf` なら `builtin:arm-hf`(ARMv6KZ のマクロ)で、CPU の違うマクロ(`__ARM_ARCH 7`)は出ない。
+`__bf16` は三つ組の ABI で決める(`arm_hard_float`。**2026-12-13 §12.22.13 で、使う設定の `__ARM_FP` で決めるよう変えた**)。再現性: `make_arm_hf_target.py --check` は `builtin:arm` のマクロを同じ手順で作り直して一致(identical)を確かめる。
+**限界**(2026-12-13 §12.22.13 C1 で解消: 組込みのマクロでない三つ組は `TargetMismatch`): 既定の CPU 以外の三つ組(`armv7-linux-gnueabihf` の ARMv7-A + NEON、`thumbv7`)は、`hf` なら `builtin:arm-hf`(ARMv6KZ のマクロ)で、CPU の違うマクロ(`__ARM_ARCH 7`)は出ない。
 `armv7-linux-gnueabi`(ソフトフロートの v7、`__bf16` は使える)は `builtin:arm`(`__bf16` は使えない扱い)。担当 U の全 builtin の調べ(`C:/tmp/mu9/all_final_arm.jsonl`)の、`arm-linux-gnueabihf` で `__bf16 is not supported on this target` と誤って拒否していた 6 本(`__builtin_neon_vduph_lane_bf16` など。`__bf16` のベクトル引数)は、`builtin:arm-hf` で拒否しなくなった(以前 6 → 0)。
 その 6 本に残る差は別: `sizeof(__builtin_neon_vduph_lane_bf16(a0, 0))` の値を Orion が知らない(担当 U の組込みの結果の型)。ソフトフロート(`arm-linux-musleabi`)では clang が `4:62`(`sizeof(__bf16)` の `__bf16`)、Orion が `4:9`(typedef の `__bf16`)で位置が違う(6 本。担当 S の領域)。
 変種 `s2`(20 本 × 3 三つ組 `arm-linux-gnueabihf` `arm-linux-musleabi` `arm-linux-musleabihf`): 全一致。
