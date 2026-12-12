@@ -1706,5 +1706,27 @@
   "dropped": 0,
   "syntactic_differs": [],
   "result": "match"
+ },
+ "t9_vector_bad.c": {
+  "result": "clang-rejects",
+  "tier": "lenient",
+  "reason": "logical expression with vector types 'v4' (vector of 4 'int' values) and 'v4' is only supported in C++",
+  "orion": "rejects"
+ },
+ "t9_vector_decl.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 2,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "t9_vector_ops.c": {
+  "tier": "strict",
+  "functions": 6,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
  }
 }

@@ -1101,6 +1101,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             return None
         self.nodes[var]["bit_width"] = value
         if field_ft is not None:
+            self.about(width)           # (a construct that holds the width: what Clang reports inside it comes first)
             self.check_bitfield_exceeds(name, field_ft, value, field_at, self.start_of(member))
         return self.hold(self.check_bitfield, width, value, name,
                          field_at if name is not None else self.start_of(member))

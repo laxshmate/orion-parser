@@ -698,6 +698,7 @@ class DeclChecks:
                                      f"bit-field '{name}' has non-integral type {self.show(t)}" if name else
                                      f"anonymous bit-field has non-integral type {self.show(t)}")
                 return
+            self.about(width)           # (a construct that holds the width: what Clang reports inside it comes first)
             self.check_bitfield_exceeds(name, t, width_value, offset, member_offset)
 
     def check_bitfield_exceeds(self, name, t, width_value, offset, member_offset):

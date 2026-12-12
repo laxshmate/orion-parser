@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from .c_types import (B, _FLOATS, _INT_RANK, _NO_QUALS, _SIGNED_OF, unqual, vector_name, vector_shape)
+from .c_types import (B, _FLOATS, _INT_RANK, _SIGNED_OF, unqual, vector_name, vector_shape)
 
 _FLOAT_DIGITS = {"_Float16": 11, "__fp16": 11, "__bf16": 8, "float": 24, "double": 53, "__float128": 113}
 _FLOAT_RANGE = {"_Float16": (-24, Fraction(65504)), "__fp16": (-24, Fraction(65504)),
@@ -470,8 +470,8 @@ class VectorChecks:
             if info[0] != "ext":
                 lone = self.vinfo(unqual(left)) is None or self.vinfo(unqual(right)) is None
                 if lone:
-                    self.vrej(at, f"logical expression with vector type and non-vector type is only "
-                                         f"supported in C++")
+                    self.vrej(at, "logical expression with vector type and non-vector type is only "
+                                         "supported in C++")
                 else:
                     self.vrej(at, f"logical expression with vector types {self.show(left)} and "
                                          f"{self.show(right)} is only supported in C++")
@@ -637,7 +637,7 @@ class VectorChecks:
             size = (count + 1) // 2
             return None, (B(element) if size == 1 else self.vec_type("ext", element, size)), False
         hexa = name[:1] in ("s", "S") and len(name) > 1
-        seen, repeated, index = set(), False, 0
+        seen, repeated = set(), False
         group = None
         position = 1 if hexa else 0
         if not hexa and name[:1] in _EXT_POINT:

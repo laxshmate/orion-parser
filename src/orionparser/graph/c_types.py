@@ -2728,6 +2728,10 @@ class TypeChecks:
                 continue
             item, target = entry
             self.about(item)
+            if self.vinfo(target) is not None and not self.vecish(self.value_ft(item)):
+                # (a vector the braces of its list are elided around takes its elements one by one: each is
+                # converted to the element type — a vector expression initializes it whole; audit9 T)
+                target = B(self.vinfo(target)[1])
             self.check_conversion(target, item, self.written_start(item), "init")
 
     def check_nonaggregate_designation(self, src, elements, ct, dims):
