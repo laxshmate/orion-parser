@@ -18,6 +18,9 @@ _ALIASES = {
     "__signed__": ("TYPE", "signed"), "__signed": ("TYPE", "signed"),
     "__complex__": ("TYPE", "_Complex"), "__complex": ("TYPE", "_Complex"),
     "__builtin_va_list": ("TYPE", "__builtin_va_list"),
+    # the typedef Clang predeclares (ASTContext::getNSConstantStringType: a struct of the isa pointer, flags, the
+    # string and its length), the type of __builtin___NSStringMakeConstantString's result
+    "__NSConstantString": ("TYPE", "__NSConstantString"),
     # __int128 is a keyword of Clang (x86_64 and every 64-bit target); __int128_t / __uint128_t are typedef
     # names Clang predeclares (implicit TypedefDecls), taken here as the types they name
     "__int128": ("TYPE", "__int128"),
@@ -189,6 +192,9 @@ def header_tokens(tokens, grammar, extensions):
             continue
         if not is_asm and spelling not in _ALIASES and spelling not in _GROUPED and spelling != "__extension__":
             yield token
+            continue
+        if spelling == "_Float128" and not token.in_system:
+            yield token         # (not a keyword of Clang: GCC's name, a type only in the system headers)
             continue
         if spelling == "__extension__":
             # Every mode (a keyword of Clang -std=c17): the parser decides (tokens_for_parse): a unary operator

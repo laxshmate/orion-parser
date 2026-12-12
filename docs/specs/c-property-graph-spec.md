@@ -2919,6 +2919,95 @@ Expr::isConstantInitializer と評価器(ExprConstant.cpp)の規則:
 検査: `check_c_target_builtins` 71 ファイル・142 回で差 0、`check_c_pedantic` 3090 ファイル・6180 回で想定外の差 0(`a9q_*` 49 件を足した)、
 `check_c_cases` 207 件(一致 162、clang が拒否 45。`a9q_*` 2 件を足した)、audit9 の 159 件の調べは 158 件一致(残りは担当 N の `df06_cond_def_forms.c`)。
 
+#### 12.22.7 担当 S の項目(`_Float16` `__fp16` `__bf16` `__NSConstantString`・ベクトル型・`__float128` のない目標・`__builtin_vectorelements`)
+
+正解役は clang 18.1.8(x86_64 / arm(`arm-linux-musleabi`)/ aarch64 の linux、`-std=c17 -nostdinc`。GNU モードは `-fgnu-keywords`、
+厳密モードは `-pedantic-errors`)。**`GRAPH_SCHEMA_VERSION` は 18 → 19**: `__builtin_vectorelements(...)` が Call ノードでなく
+`Builtin` の Ope ノード(キーワードの式)になり、すでに受理していた入力のグラフが変わるため。テストは `tests/graph/test_c_audit9_s.py`
+(208 例 × 3 目標 × 2 モード)、`tests/conformance/c_pedantic/a9s_*.c`(73 件)、`tests/conformance/c_cases/a9s_*.c`(2 件)。
+変種は `C:/tmp/ms9/var/t0b`(24)・`t1`(203)・`t2`(72)・`t3`(78)・`t4`(40)・`t5`(36)・`t6`(136)、比べる道具は `cmp.py`(受理か拒否か + 最初のエラーの位置
++ メッセージの `'` まで)。
+
+**S1 `_Float16` `__fp16` `__bf16` `__NSConstantString`**(clang の測定)。
+- 3 つとも全モードのキーワード(KEYALL)。`_Float16` は 3 目標とも使える。`__fp16` も 3 目標とも型として使える。`__bf16` は x86-64 と aarch64 だけで、
+  **arm は `__bf16 is not supported on this target`**(型指定子の位置。`__float128` と同じ仕組み: `TARGET_TYPE_KEYWORDS` と `check_target_type`)。
+  サイズ・整列とも 2。`sizeof(_Float16)` などはこれまで 2 でなかった(`layout` に無かった)。
+- 型指定子の組み合わせ: `signed` / `unsigned` は `'_Float16' cannot be signed or unsigned`、`short` / `long` は `'short _Float16' is invalid`、
+  他の型語は `cannot combine with previous '_Float16' declaration specifier`。clang は `__fp16` を **`half`** と呼ぶ(`'half' cannot be signed or
+  unsigned`、`'long half' is invalid`、`'_Complex half' is invalid`)ので `declarations._shown` で名前を替える。`_Complex _Float16` は有効、
+  `_Complex __fp16` `_Complex __bf16` は無効、`_Complex __float128` は x86-64 で有効(`_COMPLEXABLE` に無かった)。
+- **式の型**(`_Generic` で測った。3 目標で同じ): `_Float16` と整数・同じ型の演算の結果は `_Float16`(`h+h` `h*i` `-h` `i?h:h`)、`__bf16` は `__bf16`、
+  `__bf16 + _Float16` は `_Float16`、`__bf16 + float` は float。**`__fp16` は単項変換で float になる**(`p+p` `+p` `-p` `p*i` `i?p:p` は float。
+  代入 `p=1`・`p++`・`*&p` は `__fp16` のまま)。`__fp16` と `_Float16` / `__bf16` の演算は float。既定の実引数の昇格は `__fp16` → double
+  (float を経て)、`_Float16` と `__bf16` は昇格しない。順位は `__bf16 < _Float16 < __fp16 < float`(`c_types._FLOATS`)。`~p` の診断は
+  `invalid argument type 'float'`(昇格後の型)、`p % 2` などの二項は昇格前(`'__fp16' and 'int'`)。
+- 浮動小数点定数の接尾辞: `f16` / `F16` は `_Float16`(16 進浮動小数 `0x1.8p1f16` も。3 目標とも)、`bf16` は `invalid suffix 'bf16' on floating constant`、
+  整数に付いた `f16` は無効(字句解析は以前から正しい。評価器と型が `f16` を知らなかった: 値は定数でなく型は double だった)。
+- 定数評価(`c_float`): `_Float16` は binary16(`half`)、`__bf16` は有効数字 8 ビット(`bfloat`)、`__fp16` は値は binary16 で**演算は float**
+  (`fp16` という書式で、`fmt_of` は float を返す)。`(int)((__fp16)2049 + 1)` は 2049、`(int)((_Float16)2049 + 1)` は 2048。
+  `__builtin_classify_type` は 3 つとも 8。`sizeof(a + a)` の式の型(`c_constant.type_of`)も同じ規則。
+- **`__fp16` は x86-64 では値で渡せない**(`allowHalfArgsAndReturns` が偽。arm・aarch64 は可): 戻り値は `function return value cannot have __fp16 type;
+  did you forget * ?`、引数は `parameters cannot have __fp16 type; did you forget * ?`。位置は `D.getIdentifierLoc()`: 宣言された名前(`__fp16 (*fp)(void)` は
+  `fp`)、抽象宣言子では名前があるはずの所(`void f(__fp16);` は `)`、`(__fp16 (*)(void))0` は `*` の後、`__fp16 (void)` は `(` の後)。**順序**: 関数の
+  宣言子の戻り値、次にその引数(GetTypeForDeclarator の chunk の順: 基底の型に近い方から)。K&R の引数宣言は戻り値の後。typedef 経由・関数ポインタ・
+  `typeof` の型・型名(`sizeof(void(__fp16))`)も同じ(`c_decls.check_declarator_shape` / `check_half_parameter` / `check_knr_half`)。
+- **`__bf16` / `__float128` が使えない目標の誤りの順序**: 引数の型指定子の変換は宣言の型指定子より先(`__float128 f(__float128 a);` は 2 つめ、`void f(__bf16 a);`
+  も引数の位置。K&R の引数宣言が最初)。以前は戻り値の型指定子の位置(`1:1`)で、プロトタイプの引数は見なかった(`check_param_target_types`)。
+- `__attribute__((vector_size(N))) _Float16`(`__fp16` `__bf16` も)は有効な要素型。`mode(HF)` は `__fp16`(3 目標)、`BF` は `unknown machine mode`。
+- `__NSConstantString`(clang が先に宣言する typedef: `struct __NSConstantString_tag` = `{ const int *isa; int flags; const char *str; long length; }`。
+  サイズは pointer の 4 倍(32 / 16 / 32)、整列は pointer の幅)。`__builtin___NSStringMakeConstantString` の結果は `const __NSConstantString *`
+  (`-pedantic-errors` で `void *` への初期化は修飾子を捨てるのでエラー)。Orion は **型の別名(`system_headers._ALIASES`)** として持つ。
+- 同時に直した別の不一致: `_Float128`(GCC の名前)は clang のキーワードでないのにユーザコードで型として通っていた(`unknown type name '_Float128'` になる:
+  システムヘッダの中だけ)。`sizeof(void(__float128))` / `sizeof(void(_Float16))` は括弧が引数列でなく括弧づけと読まれて構文エラーだった(型語の先読み)。
+  `__attribute__((__vector_size__(8 * sizeof(_Float16))))` の引数の式は `_Float16` を知らなかった(`c_attributes._TYPE_WORDS`)。
+- 変種 `t1`(3 型 × 約 65 の使い方 + `__NSConstantString` + 接尾辞)と `t6`(式の型 56 の成否 2 通り + 定数・昇格 24): 変更前 `t1` 54 / 49 / 54 / 49 / 54 / 49 /203
+  (x86-64 GNU / 厳密、arm、aarch64 の順)、`t6` 8 / 4 / 8 / 4 / 8 / 4 /136 → **変更後 `t1` は 202 / 202 / 202 / 202 / 202 / 202 /203、`t6` は 136/136 全部**。
+  残り 1 件は `nscs_typedef`(`typedef int __NSConstantString;` は clang が `typedef redefinition with different types`、Orion は構文エラー: 位置は同じ)。
+- **d6s の再測定**(Maker Q の `var/d6s_*`、3 目標 × m・d・c・r × GNU / 厳密、判定 = 1 ファイルの 1 モード): 変更前 不一致 x86-64 108、arm 58、aarch64 26
+  判定(ファイル 54 / 29 / 13)→ **変更後 0 / 0 / 0**(1296 / 1296 / 1232 ファイル)。
+
+**S2 ベクトル型**(`c_types.vector_name` / `vector_shape` / `vector_declaration_ft`、`c_layout.neon_checks`)。
+- 宣言側のベクトル型に完全な型を与えた: 属性が `vector_size(N)`(N バイト)・`ext_vector_type(N)`・`neon_vector_type(N)`・`neon_polyvector_type(N)`(N 要素)の
+  **ひとつだけ**で宣言子が 1 つ、派生(配列・ポインタ)のない typedef・オブジェクトは `("b", clang の綴り)`(`__attribute__((__vector_size__(4 * sizeof(float)))) float`、
+  ext は `__attribute__((ext_vector_type(4))) int`)。Maker Q の組込みの暗黙宣言の型と同じ綴りなので `compatible` が照合する。**照合は要素の型と長さだけ**
+  (clang の areCompatVectorTypes: GCC / ext / neon の種類は見ない: `v4 f(v4); e4 f(e4);` は受理、要素・長さ・符号が違えば `conflicting types`、`char` と
+  `signed char` も別)。他の属性(`aligned` など無害なもの)は許す。
+- `ext_vector_type` と `neon_vector_type` を `vector_size` と同じく ctype の層でも処理: `sizeof`・整列(要素数 3 は 16 バイト)。`ext_vector_type(0)` は
+  `zero vector size`。**NEON の属性**(HandleNeonVectorTypeAttr): aarch64 でない目標(x86-64、この arm の目標は NEON なし)は属性の名前の位置で
+  `'neon_vector_type' attribute is not supported on targets missing 'neon', 'mve', 'sve' or 'sme'; specify an appropriate -march= or -mcpu=`
+  (`neon_polyvector_type` は `... missing 'neon' or 'mve'; ...`)。aarch64 は要素型(`signed char` `unsigned char` `short` … `long long` `float` `double` `__fp16` `__bf16`。
+  poly は `unsigned char` `unsigned short` `unsigned long` `unsigned long long`。`char` `_Float16` `__int128` `long double` は
+  `invalid vector element type`)と全体の幅 64 / 128 ビット(`Neon vector size must be 64 or 128 bits`)。
+- **SVE の型**(aarch64): `__SV*_t` / `__clang_sv*` を型として持つ(`c_checks._canonical_words`)ので、組込みや関数の再宣言の `conflicting types`(別の SVE 型)を検出する。
+  sizeless の規則: `non-local variable with sizeless type`(ファイル・`static`・`extern`・`_Thread_local` の変数、名前の位置)、`field has sizeless type`、
+  `array has sizeless element type`(`[` の位置)、`sizeof(a)` の式(`invalid application of 'sizeof' to sizeless type`、被演算子の `(` の位置)。
+  `static` の局所変数は先に `non-local variable`(SVE が使えない目標の `cannot be used in a target without sve` より)。
+- 変種 `t2`(72: 組込みの再宣言・ベクトルの再宣言・代入・サイズ・NEON・SVE): 変更前 45 / 44 / 49 / 48 / 43 / 42 /72 → **変更後 71 / 71 / 71 / 71 / 72 / 72**。
+  `t4`(SVE 40): 変更前 x86-64 31 / arm 31 / aarch64 17 → 31 / 31 / 29。
+- **残り(直していない)**: sizeless な型の式の診断(`a && b`・`(long)a`・`a = b`(別の SVE 型)・`a.x`・`if (a)`・`a++`・`*p + 1`(sizeless へのポインタの算術)・
+  `(__SVInt32_t){0}`・`a ? b : b`)は clang の診断でなく Orion は関数の最後の `SVE vector type ... cannot be used in a target without sve` を言う
+  (`t4` の s13 s16 s17 s20 s21 s22 s26 s29 s31 s33 s39: aarch64 の 11 件)。`neon_vector_type` の引数の欠落(`takes one argument`)は見ない。
+  要素が未知の型の ext / neon ベクトル、宣言子に属性が 2 つ以上ある宣言は完全な型を持たない(従来どおり型検査は黙る)。メッセージは typedef 名でなく
+  ベクトルの綴りを出す(`'v4 *'` と `'__attribute__((__vector_size__(4 * sizeof(int)))) int *'`: 位置は同じ)。
+
+**S3 `__float128` のない目標**(arm・aarch64)。`__float128 is not supported on this target` は **型指定子の位置**(宣言・キャスト・`sizeof`・
+`_Generic`・`typeof`・メンバ・typedef)に出す: 以前から実装済みだったことを 38 変種(`t3` の b01〜b38: 宣言・関数の戻り値・引数・K&R・`_Complex`・
+メンバ・キャスト・`1.0q` の接尾辞)で確認した。直したのは(1)戻り値の型指定子と引数の型指定子の**順序**(上の S1)、(2)`_Complex __float128` を x86-64 で受理、
+arm・aarch64 は型指定子の位置のエラー、(3)`_Float128` のユーザコードでの扱い。`1.0q` は全目標で `__float128` 型の定数(型名が使えない目標でも)、
+`typedef float T __attribute__((mode(TF)))` は arm で `unsupported machine mode 'TF'`、aarch64 で `long double`。
+変更前 `t3` 27 / 30 / 25 / 28 / 25 / 28 /78 → **変更後 77 / 77 / 77 / 77 / 77 / 77**(残り `b38`: 位置は同じで `expected expression` を言わない)。
+
+**S4 `__builtin_vectorelements`**(clang 18 のキーワード。構文 `__builtin_vectorelements(型名)` と `(式)`、結果は `size_t` の定数)。
+文法に `BUILTIN_VECTORELEMENTS` を足した(型名の形が構文エラーだった。`(` が無くてもキーワード: `__builtin_vectorelements;` は `;` の位置の構文エラー)。
+ベクトルでない被演算子は ` argument to __builtin_vectorelements must be of vector type`(先頭に空白がある: clang の診断どおり)を、型名では
+キーワードの位置、式では `(` の位置に出す(コンマ式 `(1, 2)` も 1 つの式)。固定長のベクトルなら `size_t` の整数定数式(配列の長さ・`_Static_assert`・列挙子に使える)、
+SVE の型は定数でない。結果は右辺値(`= 1` は `expression is not assignable`、`&` は `cannot take the address of an rvalue of type 'unsigned long'`)で、
+`size_t` は arm では `unsigned int`。変種 `t5`(36、3 目標 × 2): 変更前 11 / 12 / 11 / 12 / 10 / 11 /36 → **変更後 33 / 33 / 33 / 33 / 33 / 33**。
+残り: `e08`(引数なし)と `e25`(`(` なし)は位置が同じで構文エラーの言い方が違う、`e27`(`__attribute__((vector_size(8))) int` を型名にしたものの値)は定数にならない。
+
+**確認**: 変種の合計と変更前後の一致数は上のとおり(`C:/tmp/ms9/f_*.out` と `b_*.out`)。回帰: `check_c_cases`・`check_c_pedantic`・`check_c_target_builtins`・pytest の全件・
+監査 159 件の結果は最終報告に書いた。
+
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
 エディタで開いているファイルは書きかけが普通なので、構文エラーが 1 つあるだけでファイル全体が失敗する(従来の `[FAIL] x.c:2:28: unexpected ';'`)のでは使えない。

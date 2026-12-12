@@ -694,7 +694,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         _, chain = self.chain(param["declarator"])
         return self.render(self.spec_words(param["specifiers"]), chain, values)
 
-    def specs(self, specs, standalone=False):
+    def specs(self, specs, standalone=False, declarator=None):
         """Storage, qualifiers, function specifiers, base ctype and the Type nodes defined here."""
         storage, quals, funcspecs, created, aligns = [], [], [], [], []
         base = None
@@ -727,7 +727,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             elif kind == "AlignmentSpecifier":
                 aligns.append(spec["operand"])
         words = self.spec_words(specs)
-        self.check_target_type(specs)
+        self.check_target_type(specs, declarator)
         if base is None:
             plain = " ".join(w for w in words.split() if w not in _QUALS)
             if not plain:
@@ -738,17 +738,33 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         return {"storage": storage, "quals": quals, "funcspecs": funcspecs, "base": base, "words": words,
                 "created": created, "align": aligns, "typeof_dims": typeof_dims, "specifiers": specs}
 
-    def check_target_type(self, specs):
+    def check_param_target_types(self, chain):
+        """The parameters of the function declarators of ``chain`` are converted (and their unsupported types
+        reported) before the declaration specifiers of the declaration they are in (Clang: the parameter list is
+        parsed with the declarator, ConvertDeclSpecToType of the declaration comes after)."""
+        for d in chain:
+            if d["type"] == "FunctionDeclarator":
+                for param in d.get("parameters") or ():
+                    if param.get("type") == "Parameter":
+                        self.check_target_type(param["specifiers"], param.get("declarator"))
+
+    def check_target_type(self, specs, declarator=None):
         """Clang's err_type_unsupported at the type specifier (ConvertDeclSpecToType): `__int128` where the target
         has no 128-bit integer (32-bit ARM), `__float128` where it has no __float128 (ARM, AArch64: only x86-64
         here has it).  The parser recorded where the keyword is (TARGET_TYPE_KEYWORDS)."""
+        if declarator is not None and self.check_on:
+            self.check_param_target_types(self.chain(declarator)[1])
         found = self.positions.get(("type_keyword", id(specs)))
         if found is None:
             return
         name, offset = found
         target = self.builtin_target()
-        if (name == "__float128" and target != "x86") or (name == "__int128" and target == "arm"):
-            self.type_reject(offset, f"{name} is not supported on this target")
+        if (name == "__float128" and target != "x86") or (name == "__int128" and target == "arm") \
+                or (name == "__bf16" and target == "arm"):
+            reported = self.__dict__.setdefault("target_type_reported", set())
+            if offset not in reported:
+                reported.add(offset)
+                self.type_reject(offset, f"{name} is not supported on this target")
 
     def typeof_type(self, spec):
         """The ctype ``__typeof__(…)`` names: of a type name, or of an expression whose type the constant
@@ -772,7 +788,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         return ct
 
     def type_name(self, type_name):
-        info = self.specs(type_name["specifiers"])
+        info = self.specs(type_name["specifiers"], declarator=type_name["declarator"])
         _, chain = self.chain(type_name["declarator"])
         base = info["base"]
         return (base[0], self.derivs(chain) + base[1])
@@ -908,7 +924,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         for member in spec["members"]:
             if member["type"] != "MemberDeclaration":
                 continue
-            info = self.specs(member["specifiers"])
+            info = self.specs(member["specifiers"], declarator=(member.get("declarators") or [{}])[0].get("declarator"))
             for nested in info["created"]:
                 self.ast(node, nested, "member", index)
                 index += 1
@@ -1284,7 +1300,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
 
     def declaration_nodes(self, decl):
         standalone = not decl["declarators"]
-        info = self.specs(decl["specifiers"], standalone)
+        info = self.specs(decl["specifiers"], standalone,
+                          declarator=None if standalone else decl["declarators"][0]["declarator"])
         out = list(info["created"])
         if standalone and self.check_on:
             # (`typeof(int[-1]);`: the type name of a typeof is checked though nothing is declared)
@@ -1475,6 +1492,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         if not via_typedef:
             self.check_parameter_shapes(chain, decl if item is None else None, names=True)
             self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
+            if item is None:
+                self.check_knr_half(decl)
             if self.check_on and any(self.vla_bound(b) for b in self.vm_bounds(chain[1:] + self.typedef_chain(info))):
                 # (CheckFunctionDeclaration: a variably modified return type, at the name)
                 self.about(None)
@@ -1882,7 +1901,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                         role="local", scope=self.fn.name, **attrs)
         self.ctype[node] = ct
         self.var_ft[node] = new_ft
-        self.check_sve_local(ct, self.declaring_offset)
+        if storage != "static":         # (a static local is a "non-local variable with sizeless type" first)
+            self.check_sve_local(ct, self.declaring_offset)
         self.type_edge(node, ct)
         self.unresolved_type_edge(node, ct)
         self.fn.locals.add(node)
@@ -2664,6 +2684,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.ast(node, self.expr(e["arguments"][0]), "arg", 0)
             self.ctype[node] = self.type_name_of(node, e["arguments"][1])
             self.check_convertvector(e)
+        elif name == "__builtin_vectorelements":
+            operand = e["arguments"][0]
+            if operand["type"] == "TypeName":
+                self.type_name_of(node, operand, evaluated=False)
+            else:
+                self.unevaluated += 1                   # (like sizeof: the operand is not evaluated)
+                self.no_decay.add(id(operand))
+                self.ast(node, self.expr(operand), "operand", 0)
+                self.unevaluated -= 1
+            self.ctype[node] = (self.evaluator.size_type(), ())
+            self.check_vectorelements_operand(e)
         elif name == "__builtin_types_compatible_p":   # GNU, takes two type names; a constant int
             self.nodes[node]["operand_type"] = ", ".join(self.type_text(t) for t in e["arguments"])
             for position, target in enumerate(e["arguments"]):
@@ -3711,7 +3742,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.param_scope = None
 
     def function_body(self, definition, index):
-        info = self.specs(definition["specifiers"])
+        for declaration in definition.get("parameterDeclarations") or ():     # (old-style: converted first)
+            self.check_target_type(declaration["specifiers"], (declaration["declarators"] or [{}])[0].get("declarator"))
+        info = self.specs(definition["specifiers"], declarator=definition["declarator"])
         name, chain = self.chain(definition["declarator"])
         node = self.declare_func(name, info, chain, definition, None)
         data = self.nodes[node]

@@ -673,6 +673,22 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a9s_half_types.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 13,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a9s_vector_types.c": {
+  "tier": "strict",
+  "functions": 3,
+  "constants": 4,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "b01_block_exprstmt.c": {
   "tier": "strict",
   "functions": 2,

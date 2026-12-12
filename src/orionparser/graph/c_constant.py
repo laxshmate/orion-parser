@@ -209,7 +209,8 @@ class Evaluator:
             return self.layout["long long"][0] * 8, not unsigned
         if longs == 1 and "double" not in words:
             return self.layout["long"][0] * 8, not unsigned
-        if any(w in words for w in ("float", "double", "void", "_Float128", "__builtin_va_list", "_Complex")):
+        if any(w in words for w in ("float", "double", "void", "_Float128", "__builtin_va_list", "_Complex", "_Float16",
+                                    "__fp16", "__bf16")):
             return None
         if any(w in ("int", "signed", "unsigned") for w in words):
             return self.layout["int"][0] * 8, not unsigned
@@ -227,6 +228,11 @@ class Evaluator:
             return self.layout["__builtin_va_list"]
         if "_Float128" in words or "__float128" in words:
             return self.layout["_Float128"]
+        if "_Float16" in words or "__fp16" in words or "__bf16" in words:
+            return (2, 2)
+        if "__NSConstantString" in words:
+            pointer = self.layout["pointer"][0]         # (isa, flags, str, length: the struct of ASTContext)
+            return 4 * pointer, pointer
         if "double" in words:
             return self.layout["long double" if "long" in words else "double"]
         if "float" in words or "_Float32" in words:
@@ -538,10 +544,12 @@ class Evaluator:
                                       depth + 1)
                 return None if inner is None else (("_Complex " + inner[0][0], ()), [])
             return ("float" if raw.endswith("f") else "long double" if raw.endswith("l") else
-                    "__float128" if raw.endswith("q") else "double", ()), []
+                    "__float128" if raw.endswith("q") else "_Float16" if raw.endswith("f16") else "double", ()), []
         if kind == "CharacterLiteral":
             prefix = e["raw"][:e["raw"].index("'")] if "'" in e["raw"] else ""
             return ({"L": self.wchar_type(), "u": "unsigned short", "U": "unsigned int"}.get(prefix, "int"), ()), []
+        if kind == "BuiltinExpression" and e.get("name") == "__builtin_vectorelements":
+            return (self.size_type(), ()), []
         if kind == "BuiltinExpression" and e.get("name") == "__builtin_convertvector":
             return self.type_name_typed(e["arguments"][1])          # (its vector type: audit8 R11)
         if kind == "MemberExpression":
@@ -642,9 +650,10 @@ class Evaluator:
                 name = self.int_name(bits, signed)
                 return (("_Complex " if complex_ else "") + name, ()), []
             floats = [n for n in names if n is not None]
-            for name in ("__float128", "long double", "double", "float"):
+            for name in ("__float128", "long double", "double", "float", "_Float16", "__bf16"):
                 if any(name == f or (name == "double" and f.endswith("double") and "long" not in f) or
-                       (name == "__float128" and f in ("_Float128", "__float128")) for f in floats):
+                       (name == "__float128" and f in ("_Float128", "__float128")) or
+                       (name == "float" and f == "__fp16") for f in floats):
                     return (("_Complex " if complex_ else "") + name, ()), []
             return types[0]
         if kind == "CallExpression":
@@ -731,6 +740,8 @@ class Evaluator:
                 promoted = _promote(Int(0, *found))
                 return (self.int_name(promoted.bits, promoted.signed), ()), []
             return ("int", ()), []
+        if not ct[1] and ct[0] == "__fp16":
+            return ("float", ()), []        # (UsualUnaryConversions: __fp16 is promoted to float)
         return ct, []
 
     # -- values ---------------------------------------------------------------------------------------------------------
@@ -804,6 +815,9 @@ class Evaluator:
         suffix) is a complex value with a zero real part.  None if it does not read."""
         text, suffix, imaginary = raw, "", False
         hexadecimal = raw[:2].lower() == "0x"
+        half = raw[-3:].lower() == "f16" and (not hexadecimal or "p" in raw.lower())
+        if half:                # (the f16 suffix: _Float16)
+            text = raw[:-3]
         while text and (text[-1] in "iIjJ" or (text[-1] in "fFlLqQ" and (not hexadecimal or "p" in text.lower()))):
             if text[-1] in "iIjJ":
                 imaginary = True
@@ -813,7 +827,8 @@ class Evaluator:
         if imaginary and re.fullmatch(r"(0x[0-9a-fA-F]+|0b[01]+|0[0-7]*|[1-9][0-9]*)", text) and not suffix:
             found = self.number(text)
             return Cx(Int(0, found.bits, found.signed), found) if isinstance(found, Int) else None
-        fmt = "single" if "f" in suffix else self.float_format("long double") if "l" in suffix else             "quad" if "q" in suffix else "double"
+        fmt = "half" if half else "single" if "f" in suffix else self.float_format("long double") if "l" in suffix else \
+            "quad" if "q" in suffix else "double"
         found = F.literal(text, fmt)
         if found is None:
             return None
@@ -2729,6 +2744,9 @@ class Evaluator:
             return None
         if kind == "BuiltinExpression" and e["name"] == "__builtin_offsetof":
             return self.offsetof(e["arguments"][0], e["arguments"][1])
+        if kind == "BuiltinExpression" and e["name"] == "__builtin_vectorelements":
+            count = b.vector_elements(e)
+            return None if count is None else Int(count, *self.int_type(self.size_type()))
         if kind == "BuiltinExpression" and e["name"] == "__builtin_types_compatible_p":
             # (GCC / Clang: 1 when the two types without their top-level qualifiers are compatible)
             from .c_types import unqual_array

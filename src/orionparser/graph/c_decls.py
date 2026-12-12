@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from .c_types import B, quals_of, strip_cvr, unqual, with_quals, _INT_RANK
+from .c_types import B, quals_of, strip_cvr, unqual, with_quals, vector_shape, _INT_RANK
 
 
 class DeclChecks:
@@ -263,6 +263,9 @@ class DeclChecks:
             d = chain[index]
             kind = d["type"]
             if kind == "ArrayDeclarator":
+                if self.sizeless_t(t):
+                    self.type_reject(self.declarator_mark(d, "["), f"array has sizeless element type {self.show(t)}")
+                    return
                 if t[0] == "f":
                     if name:
                         self.type_reject(self.declarator_mark(d, "["), f"'{name}' declared as array of functions of "
@@ -284,10 +287,75 @@ class DeclChecks:
                     self.type_reject(self.declarator_mark(d, "("), f"function cannot return {what} type "
                                                                    f"{self.show(t)}")
                     return
+                if self.half_storage_only(t):
+                    self.type_reject(self.identifier_place(chain),
+                                     "function return value cannot have __fp16 type; did you forget * ?")
+                    return
+                for p in d.get("parameters") or ():
+                    self.check_half_parameter(p)        # (after the return type: GetTypeForDeclarator's chunk)
             of_base = of_base and kind == "ArrayDeclarator"
             t = self.derive_ft(t, [d])
             if t is None:
                 return
+
+    @staticmethod
+    def sizeless_t(t):
+        """``t`` is a sizeless builtin type (an SVE type, AArch64 only: clang_builtins.AARCH64_TYPES)."""
+        if t is None or t[0] != "b" or not t[1].startswith(("__SV", "__clang_sv")):
+            return False
+        from orionparser.languages.c.clang_builtins import AARCH64_TYPES
+        return t[1] in AARCH64_TYPES
+
+    # -- __fp16: storage only (Clang's err_parameters_retval_cannot_have_fp16_type) -------------------------------
+    def half_storage_only(self, t):
+        """``t`` is `__fp16` (qualified or not) on a target whose ABI does not pass it by value (x86-64: Clang's
+        allowHalfArgsAndReturns is false; ARM and AArch64 allow it)."""
+        return t is not None and t[0] == "b" and t[1] == "__fp16" and self.builtin_target() == "x86"
+
+    def identifier_place(self, chain):
+        """Clang's D.getIdentifierLoc() of a declarator written as ``chain``: the declared name, or where one would
+        stand in an abstract declarator (after its `*`s, or after the `(` of a lone parameter list)."""
+        at = self.name_offset(chain[0]) if chain else None
+        if at is not None or not chain:
+            return at
+        node = chain[0]
+        while node.get("declarator") is not None:
+            node = node["declarator"]
+        if node["type"] == "FunctionDeclarator":
+            at = self.declarator_mark(node, "(")
+            at = None if at is None else at + 1
+        else:
+            at = self.end_of(node)
+        while at is not None and at < len(self.source) and self.source[at].isspace():
+            at += 1
+        return at
+
+    def check_knr_half(self, definition):
+        """The old-style parameter declarations of a definition (after the function's own return type check)."""
+        if not self.check_on or self.builtin_target() != "x86":
+            return
+        for declaration in definition.get("parameterDeclarations") or ():
+            base = self.spec_ft(declaration["specifiers"])
+            for item in declaration.get("declarators") or ():
+                _, pchain = self.chain(item["declarator"])
+                if self.half_storage_only(self.derive_ft(base, pchain)):
+                    self.type_reject(self.name_offset(item["declarator"]),
+                                     "parameters cannot have __fp16 type; did you forget * ?")
+
+    def check_half_parameter(self, p):
+        """A parameter of type `__fp16` (not a pointer; an array parameter is a pointer): Clang's CheckParameter."""
+        if p.get("type") != "Parameter":
+            return
+        name, pchain = self.chain(p.get("declarator"))
+        t = self.derive_ft(self.spec_ft(p["specifiers"]), pchain) if self.builtin_target() == "x86" else None
+        if not self.half_storage_only(t):
+            return
+        at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
+        if at is None:
+            at = self.identifier_place(pchain) if pchain else self.end_of(p)
+            while at is not None and at < len(self.source) and self.source[at].isspace():
+                at += 1
+        self.type_reject(at, "parameters cannot have __fp16 type; did you forget * ?")
 
     # -- array elements: their size a multiple of their alignment (audit8 R7) --------------------------------
     def check_element_alignment(self, base, specifiers, at):
@@ -427,6 +495,7 @@ class DeclChecks:
                     if pchain:
                         self.check_declarator_shape(base, pchain, name, declaration["specifiers"])
 
+
     def parameters_shapes(self, d, seen, depth):
         """check_parameter_shapes for the parameters of one function declarator; False after a redefinition."""
         for p in d.get("parameters") or ():
@@ -508,6 +577,9 @@ class DeclChecks:
         if not self.check_on or t is None or offset is None:
             return
         extern = storage == "extern"
+        if self.sizeless_t(t) and (self.fn is None or storage in ("static", "extern", "_Thread_local")):
+            self.type_reject(offset, f"non-local variable with sizeless type {self.show(t)}")
+            return
         if extern and init is None:
             return
         if self.void_t(t):
@@ -609,6 +681,9 @@ class DeclChecks:
             return
         if t[0] == "f":
             self.type_reject(offset, f"field '{name}' declared as a function")
+            return
+        if self.sizeless_t(t):
+            self.type_reject(offset, f"field has sizeless type {self.show(t)}")
             return
         if t[0] != "a" and self.incomplete(t):
             self.type_reject(offset, f"field has incomplete type {self.show(t)}")
@@ -721,7 +796,7 @@ class DeclChecks:
             sizeless = self.sve_type_name(operand_ct)        # (not type_name again: it would define a tag twice)
         else:
             t, at = self.expr_ft(operand), self.operand_start(e)
-            sizeless = None
+            sizeless = t[1] if self.sizeless_t(t) else None
         if sizeless is not None:
             what = "sizeof" if op == "sizeof" else "alignof"
             self.type_reject(at, f"invalid application of '{what}' to sizeless type '{sizeless}'")
@@ -1172,7 +1247,8 @@ class DeclChecks:
                 return False
             return None
         if kind == "BuiltinExpression":
-            return "arith" if e.get("name") in ("__builtin_offsetof", "offsetof") else None
+            return "arith" if e.get("name") in ("__builtin_offsetof", "offsetof", "__builtin_vectorelements") \
+                else None
         return None
 
     def check_constant_initializer(self, init, target=None):
@@ -1670,7 +1746,7 @@ class DeclChecks:
                     i += 2
                 else:
                     t = self.builtin_base_type(c, prefixes, target, lp64)
-                    if declared and t is None:
+                    if (declared or c == "F") and t is None:        # (`F`: the type of a NSString literal, modelled)
                         t = self.builtin_declared_base(c, prefixes)
                     i += 1
                 while i < n and signature[i] in "*&CDR":
@@ -1840,6 +1916,39 @@ class DeclChecks:
 
     _FILE_BUILTINS = frozenset({"__builtin___fprintf_chk", "__builtin___vfprintf_chk", "__builtin_fprintf",
                                 "__builtin_fscanf", "__builtin_vfprintf", "__builtin_vfscanf"})
+
+    def vector_elements(self, e):
+        """The number of elements of the fixed-size vector type ``__builtin_vectorelements(…)`` is given (a type name
+        or an expression), or None (not a vector, a sizeless one, not known)."""
+        operand = e["arguments"][0]
+        t = self.type_name_ft(operand) if operand.get("type") == "TypeName" else self.value_ft(operand)
+        if t is None or t[0] != "b":
+            return None
+        shape = vector_shape(t[1])
+        return None if shape is None else shape[1]
+
+    def check_vectorelements_operand(self, e):
+        """`__builtin_vectorelements(x)`: its operand must be a vector (Clang's err_builtin_non_vector_type: at the
+        keyword for a type name, at the `(` for an expression); only a type known to be no vector is reported."""
+        self.about(e)
+        if not self.check_on:
+            return
+        operand = e["arguments"][0]
+        if operand.get("type") == "TypeName":
+            if self.attribute_in((self.leading_attributes(self.start_of(operand)), self.end_of(operand))):
+                return                  # (`__attribute__((vector_size(8))) int`: the type is not modelled here)
+            t = self.type_name_ft(operand)
+            at = self.start_of(e)
+        else:
+            t = self.value_ft(operand)
+            at = self.next_op(self.start_of(e) + len(e["name"]), "(")
+        if t is None:
+            return
+        if t[0] == "b" and not (self.known_kind(t) or t[1] == "_Bool" or t[1].startswith("_Complex")):
+            return                      # (a vector, an SVE type, a type Orion does not know)
+        if t[0] == "s" and not self.known_kind(t):
+            return
+        self.type_reject(at, " argument to __builtin_vectorelements must be of vector type")
 
     def check_vectorelements(self, e):
         """`__builtin_vectorelements(v)` (Clang 18's VectorElementsExpr, a keyword-like builtin): an operand is
