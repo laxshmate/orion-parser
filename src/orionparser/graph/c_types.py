@@ -303,6 +303,14 @@ class TypeChecks:
         i = bisect_left(self.type_attribute_offsets, span[0])
         return i < len(self.type_attribute_offsets) and self.type_attribute_offsets[i] < span[1]
 
+    def attribute_around(self, node):
+        """attribute_in ``node`` with the attributes right before and after it (the lexer dropped them: its span
+        does not hold them)."""
+        start, end = node if isinstance(node, tuple) else (self.start_of(node), self.end_of(node))
+        if start is None or end is None:
+            return False
+        return self.attribute_in((self.leading_attributes(start), self.trailing_attrs(end)))
+
     def builtin_ft(self, words, quals):
         parts = words.split()
         if "_Complex" in parts and not ({"float", "double", "_Float16", "__float128"} & set(parts)):
@@ -404,32 +412,31 @@ class TypeChecks:
             return None
         return with_quals(base, quals)
 
-    def type_name_attributes(self, type_name):
-        """The GNU attributes written in a type name, those right before it included (outside the bodies of its
-        struct / union / enum), that change a type."""
+    def type_name_attribute_split(self, type_name):
+        """(specifiers', own) GNU attributes of a type name, those right before and after it included
+        (declarator_attribute_split), or ([], []) when none changes a type."""
         start, end = self.start_of(type_name), self.end_of(type_name)
         if start is None or end is None or not self.type_attribute_offsets:
-            return []
+            return [], []
         lead = self.leading_attributes(start)
-        later = self.attributes_after(end)
-        if not self.attribute_in((lead, end)) and not later:
-            return []
-        return [f for f in self.outside_types(self.attributes_in(lead, end), type_name["specifiers"]) + later
-                if f[1] in _TYPE_ATTRIBUTES]
+        if not self.attribute_in((lead, end)) and not self.attributes_after(end):
+            return [], []
+        return self.declarator_attribute_split(type_name, type_name)
+
+    def type_name_attributes(self, type_name):
+        """The GNU attributes of the specifiers of a type name that change a type (a vector_size there makes a
+        vector of the specifier type: `(__attribute__((vector_size(16))) int *)` is a pointer to a vector)."""
+        return [f for f in self.type_name_attribute_split(type_name)[0] if f[1] in _TYPE_ATTRIBUTES]
 
     def type_name_ft(self, type_name):
-        vector = None
-        found = self.type_name_attributes(type_name)
-        if found:
-            if not all(f[1] in _VECTOR_ATTRIBUTES for f in found):
-                return None
-            vector = self.declared_vector_of(found, self.spec_ft(type_name["specifiers"]))
-            if vector is None:
-                return None
-        base = vector if vector is not None else self.spec_ft(type_name["specifiers"])
         declarator = type_name.get("declarator")
         _, chain = self.chain(declarator)
-        t = self.derive_ft(base, chain)
+        spec, own = self.type_name_attribute_split(type_name)
+        t = self.attributed_ft(self.spec_ft(type_name["specifiers"]), chain, spec, own) if spec or own else False
+        if t is False:
+            t = self.derive_ft(self.spec_ft(type_name["specifiers"]), chain)
+        elif t is None:
+            return None
         if self.noreturn_attrs:
             start = self.start_of(type_name)
             marks, _ = self.noreturn_marks(start, declarator, self.trailing_attrs(self.end_of(type_name)),
@@ -498,14 +505,11 @@ class TypeChecks:
                 marks, declared = self.parameter_noreturn(p)
                 self.check_noreturn_appertains(declared)
                 t = self.apply_noreturn(self.derive_ft(base, chain), chain, marks)
-                if not chain and self.attribute_in(p):
-                    saved_param, self.cur_param = self.cur_param, p
-                    try:
-                        found = self.vector_attribute_scope()
-                        typed = self.declared_vector_of(found, base) if found is not None else None
-                    finally:
-                        self.cur_param = saved_param
-                    t = typed if typed is not None else t
+                if self.attribute_around(p):
+                    spec, own = self.declarator_attribute_split(p, p)
+                    typed = self.attributed_ft(base, chain, spec, own)
+                    if typed is not False:
+                        t = self.apply_noreturn(typed, chain, marks) if typed is not None else None
                 params.append(self.adjust_parameter(t))
         finally:
             self.pop()
@@ -526,26 +530,43 @@ class TypeChecks:
     def declaration_ft(self, info, chain, specifiers=None, definition=None, marks=None):
         """The full type a declarator declares (None if not known).  ``marks``: the GNU noreturn attributes written
         for it (``noreturn_marks``)."""
-        if self.cur_decl is not None and self.attribute_in(self.cur_decl):
-            typed = self.vector_declaration_ft(info, chain, specifiers)
+        if self.cur_decl is not None and self.attribute_around(self.cur_decl):
+            typed = self.vector_declaration_ft(info, chain, specifiers, definition)
             if typed is not False:
-                return typed
+                return self.apply_noreturn(typed, chain, marks) if marks and typed is not None else typed
         t = self.derive_ft(self.info_ft(info, specifiers), chain, definition)
         return self.apply_noreturn(t, chain, marks) if marks else t
 
-    def vector_declaration_ft(self, info, chain, specifiers=None):
-        """The vector type a declaration of one name makes with its only type attribute (``vector_size(N)`` bytes,
-        ``ext_vector_type(N)`` / ``neon_vector_type(N)`` elements: a typedef or an object of a plain arithmetic
-        type, nothing else written for it), else None (not known).  Audit9 S."""
+    def vector_declaration_ft(self, info, chain, specifiers=None, definition=None):
+        """The type a declarator gets with the type attributes that apply to it (vector_attribute_scope), False
+        when none does, None when not known (Audit9 S, T; X: per place)."""
         found = self.vector_attribute_scope()
-        if found is not None and not any(f[1] in _TYPE_ATTRIBUTES for f in found):
-            return False                    # (no attribute that changes the type applies to this declarator)
         if found is None:
             return None
-        if chain:
-            # (a vector attribute of a pointer / array / function: an error, the type stays as declared)
-            return False if all(f[1] in _VECTOR_ATTRIBUTES for f in found if f[1] in _TYPE_ATTRIBUTES) else None
-        return self.declared_vector_of(found, self.info_ft(info, specifiers))
+        return self.attributed_ft(self.info_ft(info, specifiers), chain, found[0], found[1], definition)
+
+    def attributed_ft(self, base, chain, spec, own, definition=None):
+        """``base`` derived by ``chain`` with the vector type attributes ``spec`` (of the specifiers: they make a
+        vector of ``base``) and ``own`` (of the declarator: of the declared type — a vector of a pointer, an array
+        or a function is an error, reported by the layout, the type stays as derived); False when no attribute
+        changes the type, None when not known (another type attribute: mode, address_space …)."""
+        spec = [f for f in spec if f[1] in _TYPE_ATTRIBUTES or f[1] not in _BENIGN_ATTRIBUTES]
+        own = [f for f in own if f[1] in _TYPE_ATTRIBUTES or f[1] not in _BENIGN_ATTRIBUTES]
+        if not any(f[1] in _TYPE_ATTRIBUTES for f in spec + own):
+            return False
+        if any(f[1] in _TYPE_ATTRIBUTES and f[1] not in _VECTOR_ATTRIBUTES for f in spec + own):
+            return None
+        t = base
+        if any(f[1] in _VECTOR_ATTRIBUTES for f in spec):
+            t = self.declared_vector_of(spec, base)
+            if t is None:
+                return None
+        t = self.derive_ft(t, chain, definition)
+        if any(f[1] in _VECTOR_ATTRIBUTES for f in own):
+            if chain:
+                return t
+            t = self.declared_vector_of(own, t) if not any(f[1] in _VECTOR_ATTRIBUTES for f in spec) else None
+        return t
 
     def declared_vector_of(self, found, element):  # (audit9 T; renamed at the merge with U's vector_of(t))
         """The vector type the attributes ``found`` of one declarator make of the element type ``element``."""
@@ -586,49 +607,23 @@ class TypeChecks:
         return found
 
     def vector_attribute_scope(self):
-        """The GNU attributes that apply to the declarator being built — those written before its declaration's
-        declarators (outside any struct body) and its own, up to the next declarator — or None when not known
-        (audit9 T: a declarator of several, a parameter, a member)."""
+        """(specifiers', own) GNU attributes of the declarator being built — a declaration's, a member's, a
+        parameter's (declarator_attribute_split) — or None when not known."""
         member = self.cur_member
         if member is not None:
             decl, field, following = member
-            first = next((f["declarator"] for f in decl["members"] if f.get("declarator") is not None), None)
-            if first is None or field.get("declarator") is None:
-                return None
-            outside = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                            self.declarator_begin(first)), decl["specifiers"])
-            end = self.declarator_begin(following["declarator"]) if following is not None and \
-                following.get("declarator") is not None else self.end_of(decl)
-            if end is None:
-                return None
-            return outside + self.attributes_in(self.declarator_begin(field["declarator"]), end)
+            return self.declarator_attribute_split(decl, field, following)
         param = self.cur_param
         if param is not None:
-            if param.get("declarator") is None:
-                return None
-            first = self.declarator_begin(param["declarator"])
-            end = self.end_of(param)
-            if first is None or end is None:
-                return None
-            found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(param)), first),
-                                       param["specifiers"]) + self.attributes_in(first, end)
-            return found + self.attributes_after(end)
+            return self.declarator_attribute_split(param, param)
         decl, item = self.cur_decl, self.cur_item
         if not isinstance(decl, dict) or not decl.get("declarators"):
             return None
-        if item is None or len(decl["declarators"]) == 1:
+        if item is None:
             if len(decl["declarators"]) != 1:
                 return None
-            return self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                         self.end_of(decl)), decl["specifiers"])
-        first = decl["declarators"][0]
-        outside = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                        self.declarator_begin(first)), decl["specifiers"])
-        following = self.cur_following
-        end = self.declarator_begin(following) if following is not None else self.end_of(decl)
-        if end is None:
-            return None
-        return outside + self.attributes_in(self.declarator_begin(item), end)
+            item = decl["declarators"][0]
+        return self.declarator_attribute_split(decl, item, self.cur_following)
 
     # -- noreturn attributes (audit7 R4) ---------------------------------------------------------------------
     def noreturn_init(self):

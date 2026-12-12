@@ -195,11 +195,88 @@ class LayoutAttributes:
             at += 1
         return offset + 1
 
+    def nested_attribute_spans(self, item):
+        """[(start, end)] of the places in declarator ``item`` (an init-declarator, a member's field, a parameter, a
+        type name or a bare declarator) whose attributes belong to something nested: the parameter lists of its
+        function declarators, the brackets of its array declarators, its initializer, its bit-field width (Clang
+        parses the attributes there with the parameter, the type name of the expression … they are in)."""
+        if not isinstance(item, dict):
+            return []
+        spans = []
+        for key in ("initializer", "width"):
+            x = item.get(key)
+            if isinstance(x, dict) and self.start_of(x) is not None and self.end_of(x) is not None:
+                spans.append((self.start_of(x), self.end_of(x)))
+        d = item.get("declarator") if item.get("type") in ("InitDeclarator", "Field", "Parameter", "TypeName") \
+            else item
+        spans += self.parameter_list_spans(d)
+        depth = 0
+        while isinstance(d, dict) and depth < 64:
+            if d.get("type") == "ArrayDeclarator" and self.start_of(d) is not None and self.end_of(d) is not None:
+                at = self.start_of(d)
+                inner = d.get("declarator")
+                if inner is not None and self.end_of(inner) is not None and self.end_of(inner) <= self.end_of(d):
+                    at = max(at, self.end_of(inner))
+                spans.append((at, self.end_of(d)))
+            d = d.get("declarator")
+            depth += 1
+        return spans
+
+    def declarator_attribute_split(self, holder, item, following=None):
+        """(specifiers', own) attributes [(offset, name, argument)] of declarator ``item`` of ``holder`` — a
+        Declaration (``item`` one of its init-declarators), a MemberDeclaration (one of its fields), a Parameter or
+        a TypeName (``item`` the holder itself) — as Clang's parser takes them (audit9 X, R-C): the GNU attributes
+        before the first declarator, among the specifiers, are the DeclSpec's (a type attribute applies to the
+        specifier type, each declarator then derives from it: `__attribute__((vector_size(16))) long long *p, q`
+        is a pointer to a vector and a vector); those of a declarator — before a later declarator, in its chunks,
+        after it — are its own (a type attribute applies to the type at its place: `int *p __attribute__((
+        vector_size(16)))` makes a vector of `int *`, an error).  Not those of a struct / union / enum body or a
+        typeof / _Atomic / _Alignas operand among the specifiers, nor those in a parameter list, an array bound, an
+        initializer or a bit-field width (they belong to the parameter, the type name … written there)."""
+        kind = holder.get("type") if isinstance(holder, dict) else None
+        if kind in ("Parameter", "TypeName"):
+            d = holder.get("declarator")
+            start = self.leading_attributes(self.start_of(holder))
+            end = self.end_of(holder)
+            if start is None or end is None:
+                return [], []
+            after = self.attributes_after(end)
+            first_at = self.declarator_begin(d) if d is not None else None
+            if first_at is None or first_at >= end:
+                return self.outside_types(self.attributes_in(start, end), holder.get("specifiers")) + after, []
+            spec = self.outside_types(self.attributes_in(start, first_at), holder.get("specifiers"))
+            nested = self.nested_attribute_spans(holder)
+            own = [f for f in self.attributes_in(first_at, end) if not any(a <= f[0] < b for a, b in nested)]
+            return spec, own + after
+        items = holder.get("declarators") if kind == "Declaration" else holder.get("members")
+        if not items:
+            return [], []
+        first = items[0]
+        first_at = self.declarator_begin(first)
+        if first_at is None:
+            return [], []
+        spec = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(holder)), first_at),
+                                  holder.get("specifiers"))
+        if item is None:
+            return spec, []
+
+        def begin(x):
+            at = self.declarator_begin(x)
+            return at if x is first or at is None else self.leading_attributes(at)
+        start = begin(item)
+        end = begin(following) if following is not None else self.end_of(holder)
+        if start is None or end is None:
+            return spec, []
+        nested = self.nested_attribute_spans(item)
+        return spec, [f for f in self.attributes_in(start, end) if not any(a <= f[0] < b for a, b in nested)]
+
     def outside_types(self, found, specifiers):
         """``found`` without the attributes written inside a struct / union / enum body of ``specifiers``."""
         spans = [(self.start_of(spec), self.end_of(spec)) for spec in specifiers or ()
                  if isinstance(spec, dict) and (spec.get("members") is not None
-                                                or spec.get("type") in ("GNUTypeof", "AtomicType"))]
+                                                or spec.get("enumerators") is not None
+                                                or spec.get("type") in ("GNUTypeof", "AtomicType",
+                                                                        "AlignmentSpecifier"))]
         return [f for f in found if not any(a is not None and b is not None and a <= f[0] < b for a, b in spans)]
 
     def leading_attributes(self, offset):
@@ -271,21 +348,11 @@ class LayoutAttributes:
     def member_layout_attrs(self, var, member, field, following):
         """A member's `packed` / `aligned`: in its specifiers (before the first declarator) or its declarator
         (up to the next one)."""
-        first = member["members"][0] if member.get("members") else None
-        start = self.leading_attributes(self.start_of(member))
-        first_at = self.declarator_begin(first) if first is not None else None
-        found = self.outside_types(self.attributes_in(start, first_at), member["specifiers"]) \
-             if first_at is not None else []
-        field_start = self.declarator_begin(field)
-        field_end = self.declarator_begin(following) if following is not None else self.end_of(member)
-        if field_start is not None and field_end is not None:
-            found += self.attributes_in(field_start, field_end)
+        specifiers, own = self.declarator_attribute_split(member, field, following)
+        found = specifiers + own
         if any(name == "packed" for _, name, _ in found):
             self.field_packed.add(var)
         if any(name in _SIZE_ATTRIBUTES for _, name, _ in found):
-            own = self.attributes_in(field_start, field_end) if field_start is not None and field_end is not None \
-                else []
-            specifiers = [f for f in found if f not in own]
             _, chain = self.chain(field.get("declarator")) if field.get("declarator") is not None else (None, [])
             self.decl_chain = chain
             self.ctype[var] = self.typed_by_attributes(self.ctype.get(var), specifiers, own,
@@ -306,13 +373,8 @@ class LayoutAttributes:
         decl = getattr(self, "cur_decl", None)
         if decl is None:
             return
-        first = decl["declarators"][0] if decl.get("declarators") else None
-        found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                      self.declarator_begin(first)), decl["specifiers"]) \
-             if first is not None else []
-        end = self.declarator_begin(following) if following is not None else self.end_of(decl)
-        own = self.attributes_in(self.declarator_begin(item), end)
-        found += own
+        specifiers, own = self.declarator_attribute_split(decl, item, following)
+        found = specifiers + own
         if any(name in _SIZE_ATTRIBUTES for _, name, _ in found):
             info, chain = self.typedef_decl.get(node, (None, []))
             self.decl_chain = chain
@@ -330,13 +392,8 @@ class LayoutAttributes:
         if decl is None:
             return
         aligns = [self.alignment_value(a) for a in info.get("align") or ()]
-        first = decl["declarators"][0] if decl.get("declarators") else None
-        found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                      self.declarator_begin(first)), decl["specifiers"]) \
-             if first is not None else []
-        end = self.declarator_begin(following) if following is not None else self.end_of(decl)
-        own = self.attributes_in(self.declarator_begin(item), end)
-        found += own
+        specifiers, own = self.declarator_attribute_split(decl, item, following)
+        found = specifiers + own
         if any(name in _SIZE_ATTRIBUTES for _, name, _ in found):
             _, chain = self.chain(item["declarator"]) if item.get("declarator") is not None else (None, [])
             self.decl_chain = chain
@@ -624,12 +681,8 @@ class LayoutAttributes:
         decl = getattr(self, "cur_decl", None)
         if decl is None:
             return []
-        first = decl["declarators"][0] if decl.get("declarators") else None
-        found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                      self.declarator_begin(first)), decl["specifiers"]) \
-             if first is not None else []
-        end = self.declarator_begin(following) if following is not None else self.end_of(decl)
-        return found + self.attributes_in(self.declarator_begin(item), end)
+        specifiers, own = self.declarator_attribute_split(decl, item, following)
+        return specifiers + own
 
     # -- #pragma pack ----------------------------------------------------------------------------------------
     def pragma_pack_states(self):

@@ -584,7 +584,24 @@ class DeclChecks:
     def check_type_name(self, type_name):
         if not self.check_on or not isinstance(type_name, dict):
             return
-        if self.attribute_in(type_name):
+        if self.attribute_around(type_name):
+            _, own = self.type_name_attribute_split(type_name)
+            own = [f for f in own if f[1] in ("vector_size", "ext_vector_type", "neon_vector_type",
+                                               "neon_polyvector_type")]
+            _, chain = self.chain(type_name.get("declarator"))
+            if own and chain:
+                # (a vector attribute in a declarator chunk of the type name: a vector of the type there — Clang's
+                # BuildVectorType, "invalid vector element type", at the attribute's name; audit9 X R-C)
+                at = own[0][0]
+                t = self.spec_ft(type_name["specifiers"])
+                for d in reversed(chain):
+                    start = self.start_of(d)
+                    if t is None or start is None or start >= at:
+                        break
+                    t = self.derive_ft(t, [d])
+                if t is not None and t[0] in ("p", "a", "f"):
+                    self.type_reject(self.attribute_name_at(at, own[0][1]), f"invalid vector element type "
+                                                                             f"{self.show(t)}")
             return
         _, chain = self.chain(type_name.get("declarator"))
         self.check_parameter_shapes(chain)
