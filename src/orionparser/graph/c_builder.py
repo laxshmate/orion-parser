@@ -963,6 +963,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
                 self.check_attribute_sema(groups, "field", field_ft, name, declarator=field["declarator"],
                                           spec_start=self.start_of(member))
+                prebuilt = None
+                if width is not None and self.fn is not None and _has_statement_expression(width):
+                    prebuilt = self.expr(width)     # (its body's scopes are needed to evaluate it: audit9 O)
                 self.check_member(node, name, field_ft, field_at, chain, width,
                                   self.constant(width) if width is not None else None, self.start_of(member), seen)
                 self.check_alignas(info, ct, self.array_dims(chain), field_ft)
@@ -1002,7 +1005,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.bounds(var, chain, evaluated=False)
                 if width is not None:
                     self.bitfield_vars.add(var)
-                    self.ast(var, self.expr(width), "width", 90)
+                    self.ast(var, prebuilt if prebuilt is not None else self.expr(width), "width", 90)
                     self.release(held, width)   # (after the expression's own checks: Clang's order)
                 explicit = [self.alignment_value(a) for a in info["align"]]
                 if explicit:
@@ -1028,6 +1031,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         Var(role field, name "", unnamed=True), placed where Clang places it (the start of the member
         declaration)."""
         width = field["width"]
+        prebuilt = self.expr(width) if self.fn is not None and _has_statement_expression(width) else None
         held = self.hold(self.check_bitfield, width, self.folded(width), None, self.start_of(member))
         loc = self.loc(member)
         ct = (info["base"][0], info["base"][1])
@@ -1043,7 +1047,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         saved = self.owner
         if self.fn is None:
             self.owner = (self.nodes[var]["file"], f"{label}.:")
-        self.ast(var, self.expr(width), "width", 90)
+        self.ast(var, prebuilt if prebuilt is not None else self.expr(width), "width", 90)
         self.release(held, width)
         self.owner = saved
         return index + 1
