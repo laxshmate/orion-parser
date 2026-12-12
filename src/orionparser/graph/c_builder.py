@@ -954,7 +954,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 if field["declarator"] is None:
                     if field.get("width") is not None:
                         self.check_member(node, None, self.declaration_ft(info, []), None, [], field["width"],
-                                          self.constant(field["width"]), self.start_of(member), seen)
+                                          None, self.start_of(member), seen)
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
                         # (its `aligned` / `packed` / `mode` place it as a named one's do — audit8 R22)
                         position = next(i for i, f in enumerate(member["members"]) if f is field)
@@ -984,18 +984,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 prebuilt = None
                 if width is not None and self.fn is not None and _has_statement_expression(width):
                     prebuilt = self.expr(width)     # (its body's scopes are needed to evaluate it: audit9 O)
-                # (a width with a statement expression: its range is checked by N's refold_bitfield once built, in
-                # Clang's order after the extension diagnostics inside it - not here with O's prebuilt value)
-                self.check_member(node, name, field_ft, field_at, chain, width,
-                                  self.constant(width) if width is not None and prebuilt is None else None,
-                                  self.start_of(member), seen)
+                # (the range of a width is checked with the other checks of VerifyBitField (check_bitfield, held),
+                # with its folded value, after the width's own diagnostics - audit9 U B1/B2)
+                self.check_member(node, name, field_ft, field_at, chain, width, None, self.start_of(member), seen)
                 self.check_alignas(info, ct, self.array_dims(chain), field_ft)
                 seen.add(name)
                 flexible.append((name, field_ft, field_at))
                 bit_width = self.folded(width) if width is not None else None   # None when not solved
                 held = None
                 if width is not None:
-                    held = self.hold(self.check_bitfield, width, bit_width, name, self.name_offset(field["declarator"]))
+                    held = self.hold(self.check_bitfield, width, bit_width, name, self.name_offset(field["declarator"]),
+                                     field_ft, self.start_of(member))
                 idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.{name}")
                 var = self.add(M.VAR, None, idspec, loc=self.where(self.declarator_loc(field, field["declarator"])),
                                name=name, type=self.render(info["words"], chain),
@@ -1056,7 +1055,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         declaration)."""
         width = field["width"]
         prebuilt = self.expr(width) if self.fn is not None and _has_statement_expression(width) else None
-        held = self.hold(self.check_bitfield, width, self.folded(width), None, self.start_of(member))
+        held = self.hold(self.check_bitfield, width, self.folded(width), None, self.start_of(member),
+                         self.declaration_ft(info, []), self.start_of(member))
         loc = self.loc(member)
         ct = (info["base"][0], info["base"][1])
         idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.:{index}")
@@ -1089,10 +1089,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         if not isinstance(value, int):
             return None
         self.nodes[var]["bit_width"] = value
-        if field_ft is not None:
-            self.check_bitfield_exceeds(name, field_ft, value, field_at, self.start_of(member))
         return self.hold(self.check_bitfield, width, value, name,
-                         field_at if name is not None else self.start_of(member))
+                         field_at if name is not None else self.start_of(member), field_ft, self.start_of(member))
 
     def alignment_value(self, operand):
         """The value of ``_Alignas(type)`` / ``_Alignas(constant)``, or None."""
@@ -1240,10 +1238,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                     self.ctype[var] = (best, ())
                     self.enum_const_type[var] = best
 
-    def check_bitfield(self, width, value, name, offset):
-        """A bit-field's width: an integer constant expression (VerifyIntegerConstantExpression), then VerifyBitField."""
+    def check_bitfield(self, width, value, name, offset, field_ft=None, member_offset=None):
+        """A bit-field's width: an integer constant expression (VerifyIntegerConstantExpression), then VerifyBitField:
+        negative, zero for a named one, wider than its type - with the value GNU folding gives it (`int a : (0, 33)`,
+        `const int k = 33; … : k`: audit9 U B1)."""
         self.check_ice(width, "bit-field")
         self.check_bitfield_width(width, value, name, offset)
+        if isinstance(value, int) and value > 0 and field_ft is not None:
+            self.check_bitfield_exceeds(name, field_ft, value, offset, member_offset)
 
     def check_enumerator_value(self, item, value, width, fixed, fixed_name):
         """The value of an enumerator written with one: an integer constant expression (VerifyIntegerConstantExpression)

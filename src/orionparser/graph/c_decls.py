@@ -172,8 +172,10 @@ class DeclChecks:
         type: ``where`` "file" (a file-scope object), "typedef" (at file scope), "static" / "extern" (a block-
         scope object), "field", "init" (a block-scope VLA with an initializer).  Marks the bounds to fold and
         reports Clang's diagnostic: folded — "variable length array folded to constant array as an extension"
-        (pedantic); not — the error of the context (at the name)."""
-        self.about(None)
+        (pedantic); not — the error of the context (at the name).  Clang does so once the declarator is read: after
+        the diagnostics inside it (a statement expression in a bound, -pedantic-errors: audit9 U B3)."""
+        ends = [d for d in chain if isinstance(d, dict) and self.end_of(d) is not None]
+        self.about(max(ends, key=self.end_of) if ends else None)
         through_typedef = []
         if info is not None:
             through_typedef = self.typedef_chain(info)
@@ -698,7 +700,8 @@ class DeclChecks:
                                      f"bit-field '{name}' has non-integral type {self.show(t)}" if name else
                                      f"anonymous bit-field has non-integral type {self.show(t)}")
                 return
-            self.check_bitfield_exceeds(name, t, width_value, offset, member_offset)
+            if width_value is not None:
+                self.check_bitfield_exceeds(name, t, width_value, offset, member_offset)
 
     def check_bitfield_exceeds(self, name, t, width_value, offset, member_offset):
         """VerifyBitField: a width wider than the bit-field's integer type."""
