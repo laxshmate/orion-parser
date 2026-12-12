@@ -467,7 +467,9 @@ class Evaluator:
             target = b.lookup(e["name"])
             aligns = getattr(b, "var_aligns", {})
             if target is not None and target in aligns:
-                return None if aligns[target] is None else max(align, aligns[target])
+                # (getDeclAlign: an object with an alignment attribute has that alignment only — `aligned` may
+                # lower it below its type's; a member is below)
+                return aligns[target]
             return align
         if e["type"] == "MemberExpression":
             inner = self.type_of(e["base"])
@@ -1714,9 +1716,11 @@ class Evaluator:
 
     # -- the semantic form of a brace-enclosed initializer (Clang's InitListChecker), for its value ---------------
     def _aggregate(self, ct, dims, depth):
-        """A subobject being initialized: [kind, members, length, slots] - kind "array" / "struct" / "union",
-        members [(key, ct, dims, field)] (an array: its element, for every index), slots {index: value or a nested
-        aggregate}; None when the type is not an aggregate, or not known well enough."""
+        """A subobject being initialized: [kind, members, length, slots, notes] - kind "array" / "struct" /
+        "union", members [(key, ct, dims, field)] (an array: its element, for every index), slots {index: value or
+        a nested aggregate}, notes {index: the expression (a string literal, a structure-typed expression) that
+        gave the slot its value whole, "poison": the expression a designator went into the middle of}; None when
+        the type is not an aggregate, or not known well enough."""
         resolved = self.resolve((ct, list(dims or []))) if ct is not None and depth < 32 else None
         if resolved is None or resolved[0] is None:
             return None
@@ -1725,17 +1729,17 @@ class Evaluator:
             length = dims[0] if dims else None
             if length is not None and not isinstance(length, int):
                 return None
-            return ["array", ((None, (ct[0], ct[1][1:]), list(dims[1:]), None),), length, {}]
+            return ["array", ((None, (ct[0], ct[1][1:]), list(dims[1:]), None),), length, {}, {}]
         struct = self.b.struct_of(ct)
         if struct is None or not self.b.nodes[struct].get("is_complete", True):
             return None
         members = tuple((name, self.b.ctype.get(field), list(self.b.var_dims.get(field, [])), field)
                         for name, field in self.b.fields.get(struct, ()))
-        return [self.b.nodes[struct].get("category"), members, len(members), {}]
+        return [self.b.nodes[struct].get("category"), members, len(members), {}, {}]
 
     @staticmethod
     def _is_aggregate(found):
-        return isinstance(found, list) and len(found) == 4 and found[0] in ("array", "struct", "union") \
+        return isinstance(found, list) and len(found) == 5 and found[0] in ("array", "struct", "union") \
             and isinstance(found[3], dict)
 
     @staticmethod
@@ -1755,6 +1759,7 @@ class Evaluator:
     def _fill(self, agg, elements, depth):
         """Place ``elements`` in the aggregate ``agg``; False when a part cannot be followed."""
         stack = [[agg, 0]]
+        absorbs = False
         for x in elements:
             if x.get("type") == "DesignatedInitializer":
                 stacks = self._designate(agg, x["designators"], depth)
@@ -1764,11 +1769,42 @@ class Evaluator:
                     if not self._place(designated, x["value"], depth):
                         return False
                 stack = stacks[-1]
+                # (a designator list that ends in an index, and is not the first designator: InitListChecker
+                # checks "the remaining elements within this array subobject" and takes a string literal that
+                # follows as the string initializer of the array - which it leaves as it is; audit9 O)
+                absorbs = len(x["designators"]) > 1 and x["designators"][-1]["type"] != "FieldDesignator"
                 continue
+            if absorbs and x.get("type") == "StringLiteral" and self._absorb_string(stack, x):
+                absorbs = False
+                continue
+            absorbs = False
             if not self._advance(stack):
-                continue                                # (an excess element: dropped)
+                break           # (an excess element: Clang looks at no more of the list — a designator after it
+                                # applies nothing either; audit9 O)
             if not self._place(stack, x, depth):
                 return False
+        return True
+
+    def _absorb_string(self, stack, string):
+        """The string literal ``string`` right after an array designator is the string initializer of the array
+        (when its elements are of a character type that fits it): the slot after the designated one holds the
+        string - a value that reads as zero - and the array is complete."""
+        agg, index = stack[-1]
+        if agg[0] != "array":
+            return False
+        _, ect, edims, _ = agg[1][0]
+        length = agg[2]
+        dims = [length if length is not None else "?"] + list(edims)
+        shape = self.b.shape((ect[0], (ARR,) + tuple(ect[1])), dims)
+        if not self.b.is_char_array(shape, string):
+            return False
+        if length is not None:
+            if index < length:
+                zero = self.zero_value(ect, edims, 1)
+                if zero is None:
+                    return False
+                self._set(agg, index, zero)
+            stack[-1][1] = length
         return True
 
     def _advance(self, stack):
@@ -1787,10 +1823,18 @@ class Evaluator:
         frame[1] = frame[0][2] if frame[0][0] == "union" else frame[1] + 1
 
     @staticmethod
-    def _set(agg, index, value):
+    def _set(agg, index, value, whole=None):
+        """``value`` is the initialization of the member ``index``; ``whole``: the expression that gave it
+        whole (a string literal, a structure-typed expression: not a list, which a later designator extends)."""
         if agg[0] == "union":
             agg[3].clear()                              # (a union holds the member initialized last)
+            for key in [k for k in agg[4] if k != "poison"]:
+                del agg[4][key]
         agg[3][index] = value
+        if whole is None:
+            agg[4].pop(index, None)
+        else:
+            agg[4][index] = whole
 
     def _child(self, agg, index, depth):
         """The nested aggregate at ``index`` of ``agg`` to place in (made when it is new), or None."""
@@ -1799,12 +1843,18 @@ class Evaluator:
             if agg[0] == "union":
                 self._set(agg, index, found)
             return found
-        if found is not None:
-            return None             # (a value given whole, then a part of it designated: not followed)
+        whole = agg[4].get(index)
+        if found is not None and whole is None:
+            return None             # (a value that is not an aggregate's: not followed)
         _, cct, cdims, _ = self._member(agg, index)
         child = self._aggregate(cct, cdims, depth + 1)
         if child is not None:
             self._set(agg, index, child)
+            if whole is not None:
+                # (a designator into a subobject an expression initialized whole: InitListChecker starts a new
+                # list for it, and the expression is no initializer of the object's members - the evaluation
+                # fails at it; audit9 O)
+                child[4]["poison"] = whole
         return child
 
     def _designate(self, agg, designators, depth):
@@ -1867,17 +1917,35 @@ class Evaluator:
             agg, index = stack[-1]
             _, cct, cdims, field = self._member(agg, index)
             inner = self._aggregate(cct, cdims, depth + 1)
-            if kind == "InitializerList" or inner is None or (kind == "StringLiteral" and inner[0] == "array"):
+            whole = None
+            if kind == "InitializerList" and inner is not None:
+                elements = x["elements"]
+                if inner[0] == "array" and elements and elements[0].get("type") == "StringLiteral" \
+                        and hasattr(self.b, "is_char_array") \
+                        and self.b.is_char_array(self.b.shape(*self.resolve((cct, list(cdims or [])))),
+                                                 elements[0]):
+                    whole = elements[0]                 # (`{ "ab" }`: the braces around the string)
+                else:
+                    # a list initializes the member's own list, which a later designator goes into
+                    if not self._fill(inner, elements, depth + 1):
+                        return False
+                    self._set(agg, index, inner)
+                    self._consumed(stack)
+                    return True
+            if whole is not None or kind == "InitializerList" or inner is None \
+                    or (kind == "StringLiteral" and inner[0] == "array"):
                 value = self.initial_value(x, cct, cdims, depth + 1)
                 if value is None:
                     return False
-                self._set(agg, index, self.bitfield_value(field, value))
+                if whole is None and inner is not None and kind == "StringLiteral":
+                    whole = x
+                self._set(agg, index, self.bitfield_value(field, value), whole)
                 self._consumed(stack)
                 return True
             if inner[0] in ("struct", "union"):
                 found, effects = self.fold(x)
                 if isinstance(found, dict) and not effects:     # (an expression of the member's type: whole)
-                    self._set(agg, index, found)
+                    self._set(agg, index, found, x)
                     self._consumed(stack)
                     return True
             child = self._child(agg, index, depth)
@@ -1889,8 +1957,11 @@ class Evaluator:
 
     def _finish(self, agg, depth):
         """The value of a placed aggregate: a list / dict, members not initialized zero (C17 6.7.9p21)."""
-        kind, members, length, slots = agg
+        kind, members, length, slots = agg[:4]
         if depth > 64:
+            return None
+        if agg[4].get("poison") is not None:
+            self._ff("sub", agg[4]["poison"])
             return None
 
         def value_of(index):
@@ -2258,14 +2329,15 @@ class Evaluator:
             value, failed = self._full(last["expression"], depth)
             return None if failed else value
 
-    def _full(self, e, depth, ignored=False):
+    def _full(self, e, depth, ignored=False, test_of=None, own=True):
         """(value, failed) of a full expression in a statement expression (audit9 N): the temporary of a GNU `?:`
         evaluated in it is destroyed at its end (FullExpressionRAII, the final expression's with the block -
         BlockScopeRAII), and HandleDestruction fails once a side effect was noted (EvalStatus.HasSideEffects: the
         state may be wrong) - checked against clang's DumpCFG: `p || ({ c(); 1 ?: 0; })` is not pruned, `p || ({
         1 ?: 0; })` and `p || ({ c(); 1 ? 1 : 0; })` are."""
         mark = self.temps
-        value = self.evaluate(e, depth + 1)
+        # (the condition of a statement: through _test, so that its parentheses are not a ParenExpr - audit9 O)
+        value = self._test(test_of, depth, own) if test_of is not None else self.evaluate(e, depth + 1)
         if value is None and ignored:
             self.side_effect = True     # (EvaluateIgnoredValue: noteSideEffect, and go on)
         failed = self.temps > mark and self.side_effect and not self.cleanups_ignored
@@ -2386,7 +2458,7 @@ class Evaluator:
         if kind == "CompoundStatement":
             return self._block(s, depth, None)
         if kind == "IfStatement":
-            value, failed = self._full(s["test"], depth)
+            value, failed = self._full(s["test"], depth, test_of=s)
             truth = None if failed else _truth(value)
             if truth is None:
                 return None
@@ -2395,7 +2467,7 @@ class Evaluator:
         if kind in ("WhileStatement", "DoWhileStatement", "ForStatement"):
             return self._loop(s, depth, None)
         if kind == "SwitchStatement":
-            value, failed = self._full(s["test"], depth)
+            value, failed = self._full(s["test"], depth, test_of=s)
             if failed or not isinstance(value, Int):
                 return None
             found = default = None
@@ -2417,6 +2489,31 @@ class Evaluator:
                 return "ok"
             return None if result == "notfound" else result
         return None             # (return, goto, asm: the evaluation stops there)
+
+    def _test(self, s, depth, own=True):
+        """The value of the condition ``s["test"]`` of a statement: the parentheses of the `if` / `while` /
+        `switch` around it are not a ParenExpr (a note at an object read in it is at the object)."""
+        test = s["test"]
+        bounds = None
+        b = self.b
+        start, end = b.start_of(test), b.end_of(test)
+        if own and start is not None and end is not None:
+            src = b.source
+            i = start
+            while i > 0 and (src[i - 1].isspace() or src[i - 1] == "("):
+                i -= 1
+            opening = src.find("(", i, start) if i < start else -1
+            j = end
+            while j < len(src) and (src[j].isspace() or src[j] == ")"):
+                j += 1
+            closing = src.rfind(")", end, j)
+            if opening >= 0 and closing >= 0:
+                bounds = (opening + 1, closing - 1)
+        self.arg_bounds.append(bounds)
+        try:
+            return self.evaluate(test, depth + 1)
+        finally:
+            self.arg_bounds.pop()
 
     def _writes_own_object(self, e):
         """``e`` names an object declared in the statement expression being evaluated (its scopes are pushed by
@@ -2498,7 +2595,7 @@ class Evaluator:
                 hunting = case is not None and first
                 if not hunting and kind != "DoWhileStatement" or (kind == "DoWhileStatement" and not first):
                     if kind != "DoWhileStatement" and s.get("test") is not None:
-                        value, failed = self._full(s["test"], depth)
+                        value, failed = self._full(s["test"], depth, test_of=s, own=kind == "WhileStatement")
                         truth = None if failed else _truth(value)
                         if truth is None:
                             return None
@@ -2514,7 +2611,7 @@ class Evaluator:
                         and self._full(s["update"], depth, ignored=True)[1]:
                     return None
                 if kind == "DoWhileStatement":
-                    value, failed = self._full(s["test"], depth)
+                    value, failed = self._full(s["test"], depth, test_of=s)
                     truth = None if failed else _truth(value)
                     if truth is None:
                         return None
@@ -2615,6 +2712,12 @@ class Evaluator:
             if self._array_typed(e):
                 return Ptr(("cl", e, b.fn is None), (0,))
             return self.literal_value(e)
+        if self.folding and (kind == "AssignmentExpression" or (kind == "UnaryExpression"
+                                                                and e["operator"] in ("++", "--"))):
+            # (ExprConstant's VisitBinAssign / VisitUnaryPostInc ...: in C an assignment or an increment is
+            # `Error(E)` — the note is at the expression's getExprLoc: its operator; audit9 O)
+            self._ff("sub", e)
+            return None
         if kind == "GNUStatementExpression" and self.folding:
             return self.statement_expression(e, depth)
         if kind == "CommaExpression" and self.folding:

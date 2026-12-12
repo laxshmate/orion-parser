@@ -2208,7 +2208,10 @@ class TypeChecks:
             if category not in ("struct", "union") or not self.fields_known(t[1]):
                 return out
             index = 0
-            for item in elements:
+            skipped = set()             # (items the walk after a designator has placed)
+            for position, item in enumerate(elements):
+                if id(item) in skipped:
+                    continue
                 if item.get("type") == "DesignatedInitializer":
                     designators = item["designators"]
                     if category == "union" or designators[0]["type"] != "FieldDesignator":
@@ -2217,18 +2220,39 @@ class TypeChecks:
                     if designators[0]["name"] not in names:
                         break
                     index = names.index(designators[0]["name"]) + 1     # (the next element follows the member)
-                    # (`.x[1] = v, w`: w follows the member only when the element was the last of each array)
-                    member = self.var_ft.get(fields[index - 1][1])
-                    follows = True
-                    for more in designators[1:]:
-                        last = self.constant(more.get("last") or more.get("index")) \
-                            if more["type"] == "IndexDesignator" else None
-                        if member is None or member[0] != "a" or not isinstance(member[2], int) \
-                                or last != member[2] - 1:
-                            follows = False
+                    # (`.x[1] = v, w`: w initializes what follows the element designated: the rest of the array,
+                    # then the member after it; a string literal first after an index designator is the string
+                    # initializer of that array — InitListChecker's CheckArrayType on the remaining elements)
+                    member = with_quals(self.var_ft.get(fields[index - 1][1]), t[2])
+                    frames = self.designation_frames(member, designators[1:])
+                    if frames is None:
+                        break
+                    absorbs = bool(frames) and designators[-1]["type"] == "IndexDesignator"
+                    cursor = position + 1
+                    while frames:
+                        if absorbs:
+                            absorbs = False
+                            array = frames[-1][1]
+                            if cursor < len(elements) and elements[cursor].get("type") == "StringLiteral" \
+                                    and self.string_init_kind(array[1], elements[cursor]) in ("none", None):
+                                frames[-1][2] = frames[-1][3]       # (the array is complete)
+                                skipped.add(id(elements[cursor]))
+                                cursor += 1
+                        while frames and frames[-1][2] >= frames[-1][3]:
+                            frames.pop()            # (the outer frame's index is already past the one it holds)
+                        if not frames:
                             break
-                        member = member[1]
-                    if not follows:
+                        # the rest of the arrays and structures: the next elements are their elements
+                        target = self.frame_target(frames[-1])
+                        if cursor >= len(elements) or elements[cursor].get("type") == "DesignatedInitializer" \
+                                or target is None or not self.is_scalar(target) \
+                                or not self.place_init_item(elements[cursor], target, out):
+                            frames = None
+                            break
+                        skipped.add(id(elements[cursor]))
+                        cursor += 1
+                        frames[-1][2] += 1
+                    if frames is None:
                         break
                     continue
                 if index >= len(fields) or (category == "union" and index):  # (a union's list: its first member only)
@@ -2243,6 +2267,41 @@ class TypeChecks:
         if self.is_scalar(t) and elements and elements[0].get("type") != "DesignatedInitializer":
             self.place_init_item(elements[0], t, out)
         return out
+
+    def designation_frames(self, member, more):
+        """The frames [kind, type, next index, length] of the arrays ("a") and structures ("s": a union is
+        complete) the designators ``more`` go into, from the member ``member`` they start at (the outermost first;
+        what follows the designated element initializes the rest of each); None when one is not known."""
+        frames = []
+        for designator in more:
+            if member is None:
+                return None
+            if designator["type"] == "IndexDesignator":
+                last = self.constant(designator.get("last") or designator["index"])
+                if member[0] != "a" or not isinstance(member[2], int) or not isinstance(last, int) or last < 0:
+                    return None
+                frames.append(["a", member, last + 1, member[2]])
+                member = with_quals(member[1], ()) if member[1] is not None else None
+                continue
+            if member[0] != "s" or self.nodes[member[1]].get("category") not in ("struct", "union") \
+                    or not self.fields_known(member[1]):
+                return None
+            listed = self.fields.get(member[1], ())
+            names = [name for name, _ in listed]
+            if designator["name"] not in names:
+                return None
+            at = names.index(designator["name"])
+            union = self.nodes[member[1]].get("category") == "union"
+            frames.append(["s", member, at + 1, 0 if union else len(listed)])
+            member = with_quals(self.var_ft.get(listed[at][1]), member[2])
+        return frames
+
+    def frame_target(self, frame):
+        """The full type the next element of the frame ``frame`` initializes, or None."""
+        if frame[0] == "a":
+            return frame[1][1]
+        name, field = self.fields[frame[1][1]][frame[2]]
+        return None if name is None else with_quals(self.var_ft.get(field), frame[1][2])
 
     def place_init_item(self, item, target, out):
         """False when the item does not initialize ``target`` as a whole (brace elision): the walk stops."""

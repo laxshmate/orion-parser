@@ -965,6 +965,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
                 self.check_attribute_sema(groups, "field", field_ft, name, declarator=field["declarator"],
                                           spec_start=self.start_of(member))
+                prebuilt = None
+                if width is not None and self.fn is not None and _has_statement_expression(width):
+                    prebuilt = self.expr(width)     # (its body's scopes are needed to evaluate it: audit9 O)
                 self.check_member(node, name, field_ft, field_at, chain, width,
                                   self.constant(width) if width is not None else None, self.start_of(member), seen)
                 self.check_alignas(info, ct, self.array_dims(chain), field_ft)
@@ -1004,7 +1007,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.bounds(var, chain, evaluated=False)
                 if width is not None:
                     self.bitfield_vars.add(var)
-                    self.ast(var, self.expr(width), "width", 90)
+                    self.ast(var, prebuilt if prebuilt is not None else self.expr(width), "width", 90)
                     if bit_width is None and has_statement_expression(width):
                         held = self.refold_bitfield(var, width, name, field_ft, field_at, member) or held
                     self.release(held, width)   # (after the expression's own checks: Clang's order)
@@ -1033,6 +1036,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         Var(role field, name "", unnamed=True), placed where Clang places it (the start of the member
         declaration)."""
         width = field["width"]
+        prebuilt = self.expr(width) if self.fn is not None and _has_statement_expression(width) else None
         held = self.hold(self.check_bitfield, width, self.folded(width), None, self.start_of(member))
         loc = self.loc(member)
         ct = (info["base"][0], info["base"][1])
@@ -1048,7 +1052,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         saved = self.owner
         if self.fn is None:
             self.owner = (self.nodes[var]["file"], f"{label}.:")
-        self.ast(var, self.expr(width), "width", 90)
+        self.ast(var, prebuilt if prebuilt is not None else self.expr(width), "width", 90)
         if self.nodes[var].get("bit_width") is None and has_statement_expression(width):
             held = self.refold_bitfield(var, width, None, self.declaration_ft(info, []), None, member) or held
         self.release(held, width)
@@ -1156,6 +1160,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                                         self.start_of(following) if following is not None else self.end_of(spec))
             self.check_attribute_parse(groups)
             held = None
+            prebuilt = None
+            if item["value"] is not None and self.fn is not None and _has_statement_expression(item["value"]):
+                # (the evaluation of a statement expression needs the scopes its blocks are built with: the
+                # expression is walked first — audit9 O: the place Clang's first note is at)
+                prebuilt = self.expr(item["value"])
             if item["value"] is not None:
                 found = self.folded(item["value"])
                 value = found if isinstance(found, int) else None
@@ -1184,7 +1193,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 saved = self.owner
                 if self.fn is None:
                     self.owner = (self.nodes[var]["file"], name)
-                self.ast(var, self.expr(item["value"]), "value", 0)
+                self.ast(var, prebuilt if prebuilt is not None else self.expr(item["value"]), "value", 0)
                 self.owner = saved
                 if value is None and has_statement_expression(item["value"]):
                     # (audit9 N: folded again once built - the names its statement expressions declare are known)
@@ -3312,6 +3321,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 return
         stack = [[shape, 0]]
         full = False
+        absorbs = False
         for element, item in zip(elements, items):
             if full:
                 self.mark_excess(element, item)     # (the list was full at an element: Clang looks at no more)
@@ -3324,7 +3334,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 for designated in stacks:        # a GNU range: one subobject per index, in order
                     self.place(designated, self.member(designated[-1]), element["value"], item, base)
                 stack = stacks[-1]               # the next item follows the last subobject designated
+                # (a designator list that ends in an index and is not the first designator: "the remaining
+                # elements within this array subobject" are checked, and a string literal that follows is the
+                # string initializer of that array — audit9 O)
+                absorbs = len(element["designators"]) > 1 and element["designators"][-1]["type"] != "FieldDesignator"
                 continue
+            if absorbs and element["type"] == "StringLiteral":
+                absorbs = False
+                if self.absorb_string(stack, element, item, base):
+                    continue
+            absorbs = False
             if not self.advance(stack):
                 if not any(self.nodes[i].get("excess") for i in items):
                     self.init_extension(element, f"excess elements in {shape[0]} initializer")
@@ -3332,6 +3351,22 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 full = True
                 continue
             self.place(stack, self.member(stack[-1]), element, item, base)
+
+    def absorb_string(self, stack, element, item, base):
+        """A string literal right after an array designator (CheckArrayType's string check on "the remaining
+        elements within this array subobject"): the string initializes the array — the slot after the one
+        designated, when there is one — and the array is complete.  False: not a string for that array."""
+        shape, index = stack[-1]
+        if shape[0] != "array" or not self.is_char_array(shape, element):
+            return False
+        self.check_string_length(element, shape)
+        if isinstance(shape[1], int):
+            if index < shape[1]:
+                self.placements.append(("whole", self.path_of(base, stack), item))
+            stack[-1][1] = shape[1]
+        else:
+            self.consumed(stack)
+        return True
 
     @staticmethod
     def path_of(base, stack):
@@ -3857,6 +3892,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.var_ft[var] = self.adjust_parameter(self.declaration_ft(pinfo, pchain, marks=pmarks),
                                                      keep_quals=True)
             self.check_definition_parameter(var, param, src, pname)
+            self.param_layout_attrs(var, param)
             self.type_edge(var, ct)
             self.unresolved_type_edge(var, ct)
             if _typeof_expression(pinfo.get("specifiers")):
@@ -4920,6 +4956,20 @@ def _typeof_expression(specifiers):
                 node = node.get("declarator")
             if _declarator_has_sizes(chain):
                 return True
+    return False
+
+
+def _has_statement_expression(e):
+    """A GNU statement expression somewhere in the expression ``e``."""
+    stack = [e]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            stack.extend(x)
+        elif isinstance(x, dict):
+            if x.get("type") == "GNUStatementExpression":
+                return True
+            stack.extend(v for v in x.values() if isinstance(v, (dict, list)))
     return False
 
 

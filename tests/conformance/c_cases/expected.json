@@ -669,6 +669,22 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a9o_align_lowered.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 4,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a9o_cl_init_values.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 9,
+  "dropped": 9,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "a9p_arithmetic_fence.c": {
   "tier": "strict",
   "functions": 4,

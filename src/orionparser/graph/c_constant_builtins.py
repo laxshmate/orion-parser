@@ -198,6 +198,12 @@ def _call(ev, e, depth):
             ev.notes = [("read", e)]        # (the lvalue read is the ChooseExpr's)
         return found
     if name is None or name not in SIGNATURES:
+        if name is None and ev.folding:
+            # (VisitCallExpr: the arguments are evaluated before the function is checked: the first one that is
+            # not a constant has the note — `f(p)` with a parameter `p` is at `p`; audit9 O)
+            for argument in args:
+                if ev.evaluate(argument, depth + 1) is None:
+                    return None
         ev._ff("sub", e)                # (a function that is not a constant-evaluated builtin)
         return None
     if not ev.folding:
@@ -826,7 +832,7 @@ def _base_alignment(ev, pointer):
             return None
         aligns = getattr(b, "var_aligns", {})
         if base[1] in aligns:
-            return None if aligns[base[1]] is None else max(sa[1], aligns[base[1]])
+            return aligns[base[1]]      # (getDeclAlign: the attribute's alignment only, even below the type's)
         return sa[1]
     if base[0] == "func":
         return 4                        # (GCC extension: alignof(function) is 32 bits)
