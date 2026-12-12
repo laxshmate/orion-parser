@@ -1408,14 +1408,64 @@ class DeclChecks:
             cannot = (D.NO_REDECLARE_COMMON | getattr(D, "NO_REDECLARE_" + up)) - library
             absent = D.ABSENT_COMMON | getattr(D, "ABSENT_" + up)
             extra = D.EXTRA_COMMON | getattr(D, "EXTRA_" + up)
-            typed = {n for n in _known_builtins() if n.startswith(_IMPLICIT_PREFIXES)} | set(extra)
+            header = getattr(D, "HEADER_COMMON", frozenset()) | getattr(D, "HEADER_" + up, frozenset())
+            typed = {n for n in _known_builtins() if n.startswith(_IMPLICIT_PREFIXES)} | set(extra) | set(header)
             typed -= library | cannot | absent
             table = self._BUILTIN_CLASSES[target] = (library, cannot, typed)
         library, cannot, typed = table
         if name in library:
             # (-ffreestanding, the lenient tier: no library function is a builtin; the other builtins stay)
             return None if getattr(self.unit, "lenient", False) else "library"
+        if name in self._FILE_BUILTINS:
+            # (ASTContext::GetBuiltinType: a builtin of `FILE *` is one once a `FILE` is declared — Sema's
+            # setFILEDecl, by a typedef or a tag of that name; audit9 Q)
+            return "typed" if self.file_type() is not None else None
         return "cannot" if name in cannot else "typed" if name in typed else None
+
+    def file_type(self):
+        """The type `FILE` stands for in the builtins' types (the last typedef or tag named so), or None."""
+        found = self.lookup("FILE")
+        if found is not None and found in self.typedef_ct:
+            return self.typedef_ft.get(found) or ("b", "FILE", frozenset())
+        found = self.lookup_tag("FILE")
+        return self.tag_ft(found) if found is not None else None
+
+    def runtime_builtin(self, name):
+        """A runtime function (the attribute `i` of Builtins*.def: ``__clear_cache``): it may be defined."""
+        from orionparser.languages.c import clang_builtin_decls as D
+        return name in getattr(D, "RUNTIME_COMMON", ()) or name in getattr(D, "RUNTIME_" + self.builtin_target().upper(),
+                                                                          ())
+
+    def builtin_prototype(self, name, target):
+        """(parameters, variadic, type string) of a builtin with a prototype, or None."""
+        from . import c_builtin_args as tables
+        family = {"x86": tables.X86_ARITY, "arm": tables.ARM_ARITY, "aarch64": tables.AARCH64_ARITY}[target]
+        prototype = tables.GENERIC_ARITY.get(name) or family.get(name)
+        if prototype is None:
+            from orionparser.languages.c.clang_builtins import EXTRA_SIGNATURES
+            signature = EXTRA_SIGNATURES.get(target, {}).get(name) or EXTRA_SIGNATURES.get("generic", {}).get(name)
+            if signature is not None:
+                types = self.builtin_signature_types(signature, target, declared=True)
+                prototype = (len(types) - 1, signature.endswith("."), signature) if types else None
+        return prototype
+
+    def builtin_declared_type(self, name):
+        """The type of Clang's implicit declaration of the builtin ``name`` (ASTContext::GetBuiltinType: its type
+        string, Builtins*.def), for a redeclaration: the types Orion does not model otherwise (vectors, SVE types,
+        __fp16, _Float16, __bf16 …) are opaque ``("b", spelling)`` — no type Orion gives a declaration is one of
+        them, so a declaration of a modelled type conflicts, one of an unmodelled type (None) is not known; a
+        va_list is not known.  None if the builtin has no prototype."""
+        target = self.builtin_target()
+        prototype = self.builtin_prototype(name, target)
+        if prototype is None:
+            return None
+        count, variadic, signature = prototype
+        types = self.builtin_signature_types(signature, target, declared=True)
+        if types is None or len(types) != count + 1:
+            return None
+        if count == 0 and variadic:
+            return ("f", types[0], None, False, None)       # ("v.": Clang makes a function without a prototype)
+        return ("f", types[0], tuple(types[1:]), bool(variadic), None)
 
     def builtin_function_type(self, name):
         """The full function type of a builtin with a prototype (its type string, Builtins.def), or None where Orion
@@ -1448,12 +1498,12 @@ class DeclChecks:
         if kind == "cannot":
             self.type_reject(offset, f"cannot redeclare builtin function '{name}'")
             return
-        expected = self.builtin_function_type(name)
+        expected = self.builtin_declared_type(name)
         if expected is not None and new is not None and new[0] == "f" \
                 and self.redeclared_function_compatible(expected, new) is False:
             self.type_reject(offset, f"conflicting types for '{name}'")
             return
-        if definition:
+        if definition and not self.runtime_builtin(name):
             self.type_reject(offset, f"definition of builtin function '{name}'")
 
     def check_builtin_use(self, name, e):
@@ -1501,9 +1551,12 @@ class DeclChecks:
         if self.builtin_name_class(name) is not None:
             self.type_reject(offset, f"redefinition of '{name}' as different kind of symbol")
 
-    def builtin_signature_types(self, signature, target):
-        """The full types of a builtin type string (Builtins.def's grammar): [returned, parameters …]; None for a
-        type Orion does not model (vectors, half, va_list, FILE …)."""
+    def builtin_signature_types(self, signature, target, declared=False):
+        """The full types of a builtin type string (Builtins.def's grammar, ASTContext's DecodeTypeFromStr):
+        [returned, parameters …]; None for a type Orion does not model (vectors, half, va_list, FILE …).
+        ``declared``: the types of the implicit declaration (builtin_declared_type) — the vectors, the SVE types,
+        __fp16 / _Float16 / __bf16 / __float128, an address space are opaque ("b", Clang's spelling); FILE is the
+        declared one; arrays decay."""
         lp64 = target in ("x86", "aarch64")
         out, i, n = [], 0, len(signature)
         try:
@@ -1516,10 +1569,16 @@ class DeclChecks:
                 t = None
                 if c in "VqE":
                     i += 1
+                    digits = i
                     while signature[i].isdigit():
                         i += 1
+                    count = int(signature[digits:i])
+                    inner = ""
                     while signature[i] in "LZWNOSUI":
+                        inner += signature[i]
                         i += 1
+                    if declared:
+                        t = self.builtin_vector_type(c, count, signature[i], inner, target, lp64)
                     i += 1
                 elif c == "X":
                     i += 1
@@ -1534,25 +1593,100 @@ class DeclChecks:
                         else None
                     i += 1
                 elif c == "Q":
+                    if declared:
+                        t = {"a": B("__SVCount_t"), "b": B("__externref_t")}.get(signature[i + 1])
                     i += 2
                 elif c == "S" and signature[i + 1:i + 2] == "J":
                     i += 2
                 else:
                     t = self.builtin_base_type(c, prefixes, target, lp64)
+                    if declared and t is None:
+                        t = self.builtin_declared_base(c, prefixes)
                     i += 1
-                while i < n and signature[i] in "*&CDR0123456789":
+                while i < n and signature[i] in "*&CDR":
                     m = signature[i]
+                    i += 1
+                    if m in "*&":
+                        digits = i
+                        while i < n and signature[i].isdigit():
+                            i += 1
+                        if i > digits and t is not None and declared:     # (an address space of the pointee)
+                            t = B(f"__attribute__((address_space({signature[digits:i]}))) {self.builtin_spelling(t)}")
                     if m == "*":
                         t = ("p", t, frozenset()) if t is not None else None
                     elif m == "&":
                         t = None
                     elif m in "CDR" and t is not None:
                         t = with_quals(t, {{"C": "const", "D": "volatile", "R": "restrict"}[m]})
-                    i += 1
+                if declared and len(out) and t is not None and t[0] == "a":
+                    t = ("p", t[1], frozenset())
                 out.append(t)
         except IndexError:
             return None
         return out
+
+    def builtin_declared_base(self, c, prefixes):
+        """The base types of builtin_signature_types(declared=True) Orion does not model otherwise."""
+        if c == "h":
+            return B("__fp16")
+        if c == "x":
+            return B("_Float16")
+        if c == "y":
+            return B("__bf16")
+        if c == "d" and prefixes.count("L") == 2:
+            return B("__float128")
+        if c == "F":
+            return B("__NSConstantString")
+        if c == "P":
+            return self.file_type()
+        if c == "a" or (c == "A" and self.builtin_target() == "x86"):
+            # (__builtin_va_list: on x86-64 an array of one `struct __va_list_tag`, as a parameter a pointer; a
+            # struct passed by value on ARM / AArch64 — `A` there is a reference)
+            return ("p", B("struct __va_list_tag"), frozenset()) if self.builtin_target() == "x86" \
+                else B("__builtin_va_list")
+        return None
+
+    @staticmethod
+    def builtin_spelling(t):
+        """Clang's spelling of an opaque / builtin type of builtin_declared_type (its qualifiers after a vector)."""
+        if t[0] == "p":
+            return DeclChecks.builtin_spelling(t[1]) + " *" + "".join(" " + q for q in sorted(t[2]))
+        quals = " ".join(q for q in ("const", "volatile", "restrict") if q in t[2])
+        if not quals:
+            return t[1]
+        return f"{t[1]} {quals}" if t[1].startswith("__attribute__") else f"{quals} {t[1]}"
+
+    def builtin_vector_type(self, kind, count, c, prefixes, target, lp64):
+        """`V`/`E` (GNU / ext vectors) and `q` (SVE scalable vectors) of a builtin type string: opaque types named as
+        Clang spells them (ASTContext::getVectorType, getScalableVectorType: AArch64SVEACLETypes.def)."""
+        element = self.builtin_base_type(c, prefixes, target, lp64) or self.builtin_declared_base(c, prefixes)
+        if element is None:
+            return None
+        name = element[1]
+        if kind == "V":
+            return B(f"__attribute__((__vector_size__({count} * sizeof({name})))) {name}")
+        if kind == "E":
+            return B(f"__attribute__((ext_vector_type({count}))) {name}")
+        if name == "_Bool":
+            return B("__SVBool_t") if count == 16 else B(f"__clang_svboolx{count // 16}_t")
+        bits = {"char": 8, "signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32,
+                "unsigned int": 32, "long": 64 if lp64 else 32, "unsigned long": 64 if lp64 else 32,
+                "long long": 64, "unsigned long long": 64, "__fp16": 16, "_Float16": 16, "float": 32,
+                "double": 64, "__bf16": 16}.get(name)
+        if bits is None:
+            return None
+        if name == "__bf16":
+            family = "bfloat"
+        elif name in ("__fp16", "_Float16", "float", "double"):
+            family = "float"
+        elif name.startswith("unsigned") or (name == "char" and target != "x86"):
+            family = "uint"
+        else:
+            family = "int"
+        tuple_size = count * bits // 128
+        if tuple_size == 1:
+            return B(f"__SV{family.capitalize()}{bits}_t")
+        return B(f"__clang_sv{family}{bits}x{tuple_size}_t")
 
     @staticmethod
     def builtin_base_type(c, prefixes, target, lp64):

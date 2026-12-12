@@ -5,13 +5,18 @@ that declares every name:
     python tools/conformance/gen_c_builtin_decls.py DEFDIR
 
 DEFDIR holds Builtins.def, BuiltinsX86.def, BuiltinsX86_64.def, BuiltinsARM.def, BuiltinsAArch64.def of llvmorg-18.1.8
-(only the names of the entries without a `__` prefix are read from them: the library functions ``printf`` ... ; the
+(only the names of the entries without a `__` prefix and the attributes are read from them: the library functions
+``printf`` ... (attribute `f`), the header builtins ``_mm_clflush`` ... (`h`); the
 `__` names are Orion's clang_builtins tables).  For each of the targets x86_64, arm and aarch64 (-std=c17, -nostdinc):
 
   `int NAME;`      "redefinition of 'NAME' as different kind of symbol" -> NAME is a builtin of the target
   `void NAME(void);`  "cannot redeclare builtin function" -> NO_REDECLARE (builtins with custom type checking: any
                       declaration, any definition is that error)
   `void NAME(void){}` OK without a conflict -> a library function (``f``) whose type is not checked
+
+and the attributes of the entries of the .def files: `i` (a runtime function of compiler-rt / libgcc,
+Builtin::Context::isPredefinedRuntimeFunction) -> RUNTIME: Sema's ActOnStartOfFunctionDef lets it be defined (its
+type is still checked: "conflicting types").  The table is written with LF line endings.
 """
 import json
 import re
@@ -41,6 +46,22 @@ def library_candidates():
     return sorted(names)
 
 
+def attributed(flag):
+    """The names of the entries with the attribute ``flag`` (`i`: runtime functions that may be defined; `f`:
+    library functions, Builtin::Context::isPredefinedLibFunction)."""
+    names = set()
+    for name in ("Builtins.def", "BuiltinsX86.def", "BuiltinsX86_64.def", "BuiltinsARM.def", "BuiltinsAArch64.def"):
+        text = (Path(DEFS) / name).read_text(encoding="utf-8")
+        for m in re.finditer(r'^[A-Z_]*BUILTIN\(\s*(\w+)\s*,\s*"[^"]*"\s*,\s*"([^"]*)"', text, re.M):
+            if flag in m[2]:
+                names.add(m[1])
+    return names
+
+
+def runtime_functions():
+    return attributed("i")
+
+
 def run(target, names, body, tag):
     out = {}
     for start in range(0, len(names), 2500):
@@ -62,6 +83,8 @@ def run(target, names, body, tag):
 
 def main():
     plain = library_candidates()
+    runtime = runtime_functions()
+    lib_attr, header_attr = attributed("f"), attributed("h")
     result = {}
     for fam, triple in TARGETS.items():
         names = sorted(set(plain) | FAMILY[fam])
@@ -72,11 +95,16 @@ def main():
         cannot = {n for n in is_builtin if decl[n].startswith("cannot redeclare")}
         # a builtin whose definition / declaration of any type is no error: a library function
         library = {n for n in is_builtin if define[n] == "OK"}
-        library |= {n for n in plain if n in is_builtin}
+        library |= {n for n in plain if n in is_builtin and n in lib_attr}
+        # (a header builtin — the attribute `h`, no `f`: `_mm_clflush` of <emmintrin.h> — has a prototype: a
+        # definition, another type are errors; it is not declared implicitly when called)
+        header = {n for n in plain if n in is_builtin and n in header_attr and n not in lib_attr} - library
         # a table name that is no builtin here (needs <stdio.h>'s FILE ..., or MS-only): clang declares nothing
         absent = {n for n in FAMILY[fam] if n.startswith(IMPLICIT_PREFIXES) and n not in is_builtin}
-        extra = {n for n in is_builtin if n.startswith("__") and not n.startswith(IMPLICIT_PREFIXES)} - library
-        result[fam] = {"cannot": cannot, "library": library, "absent": absent, "extra": extra}
+        # (no `__` needed: `_mm_prefetch` is a target builtin of BuiltinsX86.def without `h`)
+        extra = {n for n in is_builtin if not n.startswith(IMPLICIT_PREFIXES)} - library - header
+        result[fam] = {"cannot": cannot, "library": library, "absent": absent, "extra": extra,
+                       "runtime": (runtime & is_builtin) - library, "header": header}
 
     def split(key):
         common = set.intersection(*(result[f][key] for f in TARGETS))
@@ -94,6 +122,11 @@ def main():
              "ABSENT        names of Orion's builtin tables that are no builtin for clang (they need <stdio.h>'s FILE ...).",
              "EXTRA         builtins without a `__builtin_` / `__sync_` ... prefix, implicitly declared when called "
              "(`__rdtsc` ...).",
+             "RUNTIME       runtime functions (the attribute `i` of Builtins*.def: `__clear_cache`): a definition is no "
+             "error, a",
+             "              declaration or a definition of another type is \"conflicting types\".",
+             "HEADER        header builtins without the `__` prefix (the attribute `h`: `_mm_clflush` of <emmintrin.h>): a",
+             "              prototype (a definition, another type are errors), not declared when called.",
              "Any other table name is a builtin with a prototype: a definition is \"definition of builtin function\", a "
              "declaration of",
              "another type \"conflicting types\".",
@@ -104,14 +137,15 @@ def main():
         body = ", ".join(repr(n) for n in sorted(names))
         lines.append(f"{name} = frozenset({{{body}}})")
 
-    for key, label in (("library", "LIBRARY"), ("cannot", "NO_REDECLARE"), ("absent", "ABSENT"), ("extra", "EXTRA")):
+    for key, label in (("library", "LIBRARY"), ("cannot", "NO_REDECLARE"), ("absent", "ABSENT"), ("extra", "EXTRA"),
+                       ("runtime", "RUNTIME"), ("header", "HEADER")):
         common, per = split(key)
         emit(f"{label}_COMMON", common)
         for fam in TARGETS:
             emit(f"{label}_{fam.upper()}", per[fam])
         lines.append("")
     lines.append("")
-    OUT.write_text("\n".join(lines), encoding="utf-8")
+    OUT.write_text("\n".join(lines), encoding="utf-8", newline="\n")      # (LF on Windows too)
     for fam in TARGETS:
         print(fam, {k: len(v) for k, v in result[fam].items()})
 

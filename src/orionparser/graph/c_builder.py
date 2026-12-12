@@ -1501,8 +1501,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                                           "static" in info["storage"] and self.fn is None, item is None,
                                           previous is not None and self.nodes[previous].get("is_definition"),
                                           "inline" in info["funcspecs"], decl)
+        builtin_ft = new_ft
+        if new_ft is None and self.check_on and self.builtin_name_class(name) == "typed" \
+                and not (self.cur_decl is not None and self.attribute_in(self.cur_decl)) and self.info_ft(info) is None:
+            # (a result of a type Orion does not model — a vector, an SVE type: the parameters still tell a conflict
+            # with the builtin's type, ``("?", …)`` a type not known; audit9 Q)
+            builtin_ft = self.derive_ft(("?", None, frozenset()), chain)
         self.check_builtin_function_declaration(
-            name, self.name_offset(outer.get("declarator")), new_ft, "static" in info["storage"], item is None,
+            name, self.name_offset(outer.get("declarator")), builtin_ft, "static" in info["storage"], item is None,
             any(i["name"] == "overloadable" for i in self.attributes_of(groups)))
         if node is None or self.nodes[node]["kind"] != M.FUNC:
             loc = self.placed(decl)

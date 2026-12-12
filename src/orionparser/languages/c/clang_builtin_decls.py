@@ -9,12 +9,16 @@ NO_REDECLARE  builtins with a type of their own (atomics, __sync_, va_list ones 
               definition is "cannot redeclare builtin function".
 ABSENT        names of Orion's builtin tables that are no builtin for clang (they need <stdio.h>'s FILE ...).
 EXTRA         builtins without a `__builtin_` / `__sync_` ... prefix, implicitly declared when called (`__rdtsc` ...).
+RUNTIME       runtime functions (the attribute `i` of Builtins*.def: `__clear_cache`): a definition is no error, a
+              declaration or a definition of another type is "conflicting types".
+HEADER        header builtins without the `__` prefix (the attribute `h`: `_mm_clflush` of <emmintrin.h>): a
+              prototype (a definition, another type are errors), not declared when called.
 Any other table name is a builtin with a prototype: a definition is "definition of builtin function", a declaration of
 another type "conflicting types".
 """
 
 LIBRARY_COMMON = frozenset({'_Block_object_assign', '_Block_object_dispose', '_Exit', '__cospi', '__cospif', '__exp10', '__exp10f', '__finite', '__finitef', '__finitel', '__sinpi', '__sinpif', '__tanpi', '__tanpif', 'abort', 'abs', 'acos', 'acosf', 'acosh', 'acoshf', 'acoshl', 'acosl', 'aligned_alloc', 'asin', 'asinf', 'asinh', 'asinhf', 'asinhl', 'asinl', 'atan', 'atan2', 'atan2f', 'atan2l', 'atanf', 'atanh', 'atanhf', 'atanhl', 'atanl', 'cabs', 'cabsf', 'cabsl', 'cacos', 'cacosf', 'cacosh', 'cacoshf', 'cacoshl', 'cacosl', 'calloc', 'carg', 'cargf', 'cargl', 'casin', 'casinf', 'casinh', 'casinhf', 'casinhl', 'casinl', 'catan', 'catanf', 'catanh', 'catanhf', 'catanhl', 'catanl', 'cbrt', 'cbrtf', 'cbrtl', 'ccos', 'ccosf', 'ccosh', 'ccoshf', 'ccoshl', 'ccosl', 'ceil', 'ceilf', 'ceill', 'cexp', 'cexpf', 'cexpl', 'cimag', 'cimagf', 'cimagl', 'clog', 'clogf', 'clogl', 'conj', 'conjf', 'conjl', 'copysign', 'copysignf', 'copysignl', 'cos', 'cosf', 'cosh', 'coshf', 'coshl', 'cosl', 'cpow', 'cpowf', 'cpowl', 'cproj', 'cprojf', 'cprojl', 'creal', 'crealf', 'creall', 'csin', 'csinf', 'csinh', 'csinhf', 'csinhl', 'csinl', 'csqrt', 'csqrtf', 'csqrtl', 'ctan', 'ctanf', 'ctanh', 'ctanhf', 'ctanhl', 'ctanl', 'erf', 'erfc', 'erfcf', 'erfcl', 'erff', 'erfl', 'exit', 'exp', 'exp2', 'exp2f', 'exp2l', 'expf', 'expl', 'expm1', 'expm1f', 'expm1l', 'fabs', 'fabsf', 'fabsl', 'fdim', 'fdimf', 'fdiml', 'floor', 'floorf', 'floorl', 'fma', 'fmaf', 'fmal', 'fmax', 'fmaxf', 'fmaxl', 'fmin', 'fminf', 'fminl', 'fmod', 'fmodf', 'fmodl', 'free', 'frexp', 'frexpf', 'frexpl', 'hypot', 'hypotf', 'hypotl', 'ilogb', 'ilogbf', 'ilogbl', 'isalnum', 'isalpha', 'isblank', 'iscntrl', 'isdigit', 'isgraph', 'islower', 'isprint', 'ispunct', 'isspace', 'isupper', 'isxdigit', 'labs', 'ldexp', 'ldexpf', 'ldexpl', 'lgamma', 'lgammaf', 'lgammal', 'llabs', 'llrint', 'llrintf', 'llrintl', 'llround', 'llroundf', 'llroundl', 'log', 'log10', 'log10f', 'log10l', 'log1p', 'log1pf', 'log1pl', 'log2', 'log2f', 'log2l', 'logb', 'logbf', 'logbl', 'logf', 'logl', 'lrint', 'lrintf', 'lrintl', 'lround', 'lroundf', 'lroundl', 'malloc', 'memchr', 'memcmp', 'memcpy', 'memmove', 'memset', 'modf', 'modff', 'modfl', 'nan', 'nanf', 'nanl', 'nearbyint', 'nearbyintf', 'nearbyintl', 'nextafter', 'nextafterf', 'nextafterl', 'nexttoward', 'nexttowardf', 'nexttowardl', 'pow', 'powf', 'powl', 'printf', 'realloc', 'remainder', 'remainderf', 'remainderl', 'remquo', 'remquof', 'remquol', 'rint', 'rintf', 'rintl', 'round', 'roundeven', 'roundevenf', 'roundevenl', 'roundf', 'roundl', 'scalbln', 'scalblnf', 'scalblnl', 'scalbn', 'scalbnf', 'scalbnl', 'scanf', 'sin', 'sinf', 'sinh', 'sinhf', 'sinhl', 'sinl', 'snprintf', 'sprintf', 'sqrt', 'sqrtf', 'sqrtl', 'sscanf', 'strcat', 'strchr', 'strcmp', 'strcpy', 'strcspn', 'strerror', 'strlen', 'strncat', 'strncmp', 'strncpy', 'strpbrk', 'strrchr', 'strspn', 'strstr', 'strtod', 'strtof', 'strtok', 'strtol', 'strtold', 'strtoll', 'strtoul', 'strtoull', 'strxfrm', 'tan', 'tanf', 'tanh', 'tanhf', 'tanhl', 'tanl', 'tgamma', 'tgammaf', 'tgammal', 'tolower', 'toupper', 'trunc', 'truncf', 'truncl', 'va_copy', 'va_end', 'va_start', 'vfork', 'vprintf', 'vscanf', 'vsnprintf', 'vsprintf', 'vsscanf', 'wcschr', 'wcscmp', 'wcslen', 'wcsncmp', 'wmemchr', 'wmemcmp', 'wmemcpy', 'wmemmove'})
-LIBRARY_X86 = frozenset({'_mm_clflush', '_mm_getcsr', '_mm_lfence', '_mm_mfence', '_mm_pause', '_mm_prefetch', '_mm_setcsr', '_mm_sfence'})
+LIBRARY_X86 = frozenset({})
 LIBRARY_ARM = frozenset({})
 LIBRARY_AARCH64 = frozenset({})
 
@@ -29,7 +33,17 @@ ABSENT_ARM = frozenset({})
 ABSENT_AARCH64 = frozenset({})
 
 EXTRA_COMMON = frozenset({'__arithmetic_fence', '__warn_memset_zero_len', '__xray_customevent', '__xray_typedevent'})
-EXTRA_X86 = frozenset({'__rdtsc'})
+EXTRA_X86 = frozenset({'__rdtsc', '_mm_prefetch'})
 EXTRA_ARM = frozenset({'__clear_cache'})
 EXTRA_AARCH64 = frozenset({'__clear_cache'})
+
+RUNTIME_COMMON = frozenset({})
+RUNTIME_X86 = frozenset({})
+RUNTIME_ARM = frozenset({'__clear_cache'})
+RUNTIME_AARCH64 = frozenset({'__clear_cache'})
+
+HEADER_COMMON = frozenset({})
+HEADER_X86 = frozenset({'_mm_clflush', '_mm_getcsr', '_mm_lfence', '_mm_mfence', '_mm_pause', '_mm_setcsr', '_mm_sfence'})
+HEADER_ARM = frozenset({})
+HEADER_AARCH64 = frozenset({})
 

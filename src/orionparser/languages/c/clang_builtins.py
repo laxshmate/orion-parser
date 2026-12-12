@@ -4766,3 +4766,23 @@ GENERIC = GENERIC | frozenset({"__builtin_hlsl_create_handle", "__builtin_hlsl_w
 AARCH64 = AARCH64 | frozenset(f"__builtin_sve_{base}_neonq_{suffix}" for base in ("svdup", "svget", "svset")
                               for suffix in ("s8", "s16", "s32", "s64", "u8", "u16", "u32", "u64", "f16", "f32",
                                              "f64", "bf16"))
+
+# The type strings of those (BuiltinsAArch64NeonSVEBridge.def, Builtins.def's HLSL entries of Clang 18.1.8), for the
+# type of their implicit declaration (a redeclaration's "conflicting types", audit9 Q): target -> name -> type string.
+_NEONQ_ELEMENTS = {"s8": "16Sc", "s16": "8s", "s32": "4i", "s64": "2Wi", "u8": "16Uc", "u16": "8Us", "u32": "4Ui",
+                   "u64": "2UWi", "f16": "8h", "f32": "4f", "f64": "2d", "bf16": "8y"}
+# (Clang 18.1.8's own entries, three of them not of the pattern: svdup_neonq_s64 is "q4iV4i", svget_neonq_u16
+# "V16Usq16Us", svset_neonq_u16 "q8Usq8UsV8s" — their implicit declarations; and __builtin_assume_aligned, checked
+# by hand when called, is declared "v*vC*z.")
+EXTRA_SIGNATURES = {
+    "generic": {"__builtin_hlsl_create_handle": "v*Uc", "__builtin_hlsl_wave_active_count_bits": "Uib",
+                "__builtin_assume_aligned": "v*vC*z."},
+    # (the x86 builtins without `__`: BuiltinsX86.def's header builtins and _mm_prefetch)
+    "x86": {"_mm_setcsr": "vUi", "_mm_getcsr": "Ui", "_mm_sfence": "v", "_mm_clflush": "vvC*", "_mm_lfence": "v",
+            "_mm_mfence": "v", "_mm_pause": "v", "_mm_prefetch": "vcC*i"},
+    "aarch64": {**{f"__builtin_sve_svget_neonq_{s}": f"V{e}q{e}" for s, e in _NEONQ_ELEMENTS.items()},
+                **{f"__builtin_sve_svset_neonq_{s}": f"q{e}q{e}V{e}" for s, e in _NEONQ_ELEMENTS.items()},
+                **{f"__builtin_sve_svdup_neonq_{s}": f"q{e}V{e}" for s, e in _NEONQ_ELEMENTS.items()},
+                "__builtin_sve_svdup_neonq_s64": "q4iV4i", "__builtin_sve_svget_neonq_u16": "V16Usq16Us",
+                "__builtin_sve_svset_neonq_u16": "q8Usq8UsV8s"},
+}

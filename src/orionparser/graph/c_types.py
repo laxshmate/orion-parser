@@ -827,7 +827,7 @@ class TypeChecks:
     # -- compatibility (C17 6.2.7) -----------------------------------------------------------------------------
     def compatible(self, a, b, quals=True, depth=0):
         """True / False / None (not known)."""
-        if a is None or b is None or depth > 40:
+        if a is None or b is None or depth > 40 or a[0] == "?" or b[0] == "?":
             return None
         if quals and a[0] not in ("a", "f") and b[0] not in ("a", "f") and a[2] != b[2]:
             return False
