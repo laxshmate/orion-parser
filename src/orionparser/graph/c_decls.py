@@ -701,6 +701,7 @@ class DeclChecks:
                                      f"anonymous bit-field has non-integral type {self.show(t)}")
                 return
             if width_value is not None:
+                self.about(width)           # (a construct that holds the width: what Clang reports inside it comes first - audit9 T)
                 self.check_bitfield_exceeds(name, t, width_value, offset, member_offset)
 
     def check_bitfield_exceeds(self, name, t, width_value, offset, member_offset):
@@ -834,6 +835,8 @@ class DeclChecks:
             self.type_reject(at, f"_Atomic cannot be applied to function type {self.show(t)}")
         elif quals_of(t):
             self.type_reject(at, f"_Atomic cannot be applied to qualified type {self.show(t)}")
+        elif self.sizeless_t(t):
+            self.type_reject(at, f"_Atomic cannot be applied to sizeless type {self.show(t)} ")
         elif self.incomplete(t):
             self.type_reject(at, f"_Atomic cannot be applied to incomplete type {self.show(t)}")
 
@@ -844,6 +847,10 @@ class DeclChecks:
             return
         specs = [s for s in info.get("specifiers") or () if isinstance(s, dict)
                  and s.get("type") == "AlignmentSpecifier"]
+        if specs and self.sizeless_t(t):
+            self.type_reject(self.start_of(specs[0]), f"'_Alignas' attribute cannot be applied to sizeless type "
+                                                      f"{self.show(t)}")
+            return
         values = []
         for spec in specs:
             operand = spec["operand"]
@@ -913,7 +920,7 @@ class DeclChecks:
         if default:
             return
         controlling = self.value_ft(e["expression"])
-        if not self.known_kind(controlling):
+        if not self.vk(controlling):
             return
         results = [self.compatible(controlling, t) for t in seen]
         if all(r is False for r in results):
@@ -1395,6 +1402,10 @@ class DeclChecks:
             if found is None or self.nodes[found].get("builtin"):
                 self.check_vectorelements(e)
             return
+        if name.startswith(("__builtin_elementwise_", "__builtin_reduce_")):
+            found = self.lookup(name)
+            if (found is None or self.nodes[found].get("builtin")) and self.check_vector_builtin(e, name):
+                return
         if name in self._FILE_BUILTINS and self.lookup("FILE") is None:
             # (ASTContext::GetBuiltinType: GE_Missing_stdio — no `FILE` declared yet, so it is no builtin; audit9 P)
             found = self.lookup(name)
@@ -1558,6 +1569,33 @@ class DeclChecks:
         from orionparser.languages.c.clang_builtins import AARCH64_TYPES
         words = [w for w in resolved[0].split() if w not in ("const", "volatile", "restrict", "_Atomic")]
         return words[0] if len(words) == 1 and words[0] in AARCH64_TYPES else None
+
+    def check_sizeless_specifiers(self, info, ct):
+        """A block-scope object of an SVE sizeless type: `_Atomic`, `_Alignas` and the `aligned` attribute cannot be
+        applied to it (Clang's SemaType / AddAlignedAttr, before the target-support check)."""
+        self.about(None)
+        name = self.sve_type_name(ct)
+        decl = getattr(self, "cur_decl", None)
+        if name is None or not self.check_on or not isinstance(decl, dict):
+            return
+        import re
+        start, end = self.start_of(decl), self.end_of(decl)
+        if start is None or end is None:
+            return
+        text = self.source[start:end]
+        found = re.search(r"\b_Atomic\b", text)
+        if found is not None:
+            self.type_reject(start + found.start(), f"_Atomic cannot be applied to sizeless type '{name}' ")
+            return
+        found = re.search(r"\b_Alignas\b|\balignas\b", text)
+        if found is not None:
+            self.type_reject(start + found.start(), f"'_Alignas' attribute cannot be applied to sizeless type "
+                                                    f"'{name}'")
+            return
+        found = re.search(r"__attribute__\s*\(\(.*?\b(aligned)\b", text, re.S)
+        if found is not None:
+            self.type_reject(start + found.start(1), f"'aligned' attribute cannot be applied to sizeless type "
+                                                     f"'{name}'")
 
     def check_sve_local(self, ct, offset):
         self.about(None)
@@ -1788,6 +1826,34 @@ class DeclChecks:
                 if source[prior] in ")]" or source[word_start:prior + 1] not in self._PAREN_WORDS:
                     return start
             start, end = before, after + 1
+
+    _PREDECLARED_TYPEDEFS = {"__NSConstantString": "__NSConstantString", "__int128_t": "__int128",
+                             "__uint128_t": "unsigned __int128"}
+
+    def check_predeclared_typedef(self, name, offset, node=None, enumerator=False):
+        """A file-scope declaration of one of the typedef names Clang predeclares (``__NSConstantString``,
+        ``__int128_t``, ``__uint128_t``): a typedef of another type is a "typedef redefinition with different
+        types", anything else "redefinition as different kind of symbol" — at the name (audit9 T)."""
+        self.about(None)
+        wanted = self._PREDECLARED_TYPEDEFS.get(name)
+        if wanted is None or not self.check_on or offset is None or self.fn is not None or len(self.scopes) != 1:
+            return
+        from orionparser.languages.c.system_headers import SOFT_TYPEDEFS
+        if name not in SOFT_TYPEDEFS:
+            return
+        previous = self.scopes[-1].get(name)
+        if previous is not None and previous != node:
+            return                      # (the program's own earlier declaration reports it)
+        if node is None:
+            self.type_reject(offset, f"redefinition of '{name}'" if enumerator else
+                                     f"redefinition of '{name}' as different kind of symbol")
+            return
+        new = self.canonical_type(self.typedef_ct.get(node), self.typedef_dims.get(node, ()))
+        if new is None:
+            return
+        same = new == (("builtin", wanted), (), ())
+        if not same:
+            self.type_reject(offset, "typedef redefinition with different types")
 
     def check_builtin_object_declaration(self, name, offset, static):
         """A file-scope object (or a block-scope ``extern``) named like a builtin: a different kind of symbol."""

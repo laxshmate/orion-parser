@@ -3125,6 +3125,91 @@ aarch64 GNU / 厳密。メッセージの違い(`unexpected` と `expected expre
 **確認**: 変種の合計と変更前後の一致数は上のとおり(`C:/tmp/ms9/f_*.out` と `b_*.out`)。回帰: `check_c_cases`・`check_c_pedantic`・`check_c_target_builtins`・pytest の全件・
 監査 159 件の結果は最終報告に書いた。
 
+#### 12.22.8 担当 T の項目(ベクトル型の式の診断・SVE のサイズ無し型・宣言子ごとのベクトル属性・予約済み typedef 名・拡張の報告順・仮引数の暗黙の `int`)
+
+正解役は clang 18.1.8(x86_64 / arm(`arm-linux-musleabi`)/ aarch64 の linux、`-std=c17 -nostdinc`。GNU モードは `-fgnu-keywords`、厳密モードは
+`-pedantic-errors`)。**`GRAPH_SCHEMA_VERSION` は 19 のまま**(グラフの形式は変えていない)。テストは `tests/graph/test_c_audit9_t.py`(659 例 ×
+該当する目標とモード)、`tests/conformance/c_pedantic/t9_*.c`(22 件)、`tests/conformance/c_cases/t9_*.c`(3 件)。変種は `C:/tmp/mt9/var*`、比べる道具は
+`cmp2.py`(clang の結果をキャッシュし、Orion との受理・最初のエラーの位置を 6 つの設定 = 3 目標 × GNU / 厳密で比べる)。
+
+**T1 ベクトル型の式**(`graph/c_vectors.py`: `VectorChecks`、`c_types.py` の各検査から呼ぶ)。ベクトルの完全な型は `("b", 名前)`(S2。`vector_name` が
+clang の綴りを作る)で、`vinfo` が (種類 gcc / ext / neon / neonpoly, 要素, 個数) を読む。
+- **二項演算**(`CheckVectorOperands`): 同じ型は通る。両方がベクトルなら**総バイト数(個数 × 要素の大きさ)が同じ**なら通る(要素が違っても。gcc / ext の
+  どちらでも)。違えば gcc を含む組は `cannot convert between vector type … truncation`、ext 同士は `… vector values of different size`(位置は演算子)。
+  ベクトルとスカラー: スカラーが整数 / 浮動小数のどちらでもなければ(ポインタ・構造体・複素数・void)`cannot convert between vector and non-scalar values`。
+  **ext ベクトル**は要素が整数でスカラーが浮動小数のとき以外は splat できる(整数 ← 整数は大きさによらず、浮動 ← 何でも)。**gcc ベクトル**は
+  `tryGCCVectorConvertAndSplat`: 整数要素 ← 整数スカラーは、定数なら値が要素の幅に収まるとき(正は符号なしの幅、負は符号付きの幅。`3000000000u` は int 要素に入り、
+  `300` は char 要素に入らない)、定数でなければ `getIntegerTypeOrder(要素, スカラー) >= 0`(`char` と `unsigned char` は別、列挙型は基底型より上の符号付き
+  として扱うと測定と合う、`_Bool` はいつも通る)。浮動要素 ← 浮動スカラーは順位(定数は厳密に表せるか: `0.1` は float 要素に入らず `0.5` は入る、
+  `_Float16` は 65504 まで)、浮動要素 ← 整数スカラーは定数なら厳密に表せるか・定数でなければ整数の幅が仮数の桁以下(float 24、double 53、_Float16 11、
+  long double は目標ごと)。整数要素 ← 浮動スカラーは**大きさが要素と同じときだけ**(`int` 要素に `float`、`long` 要素に `double`)。さらにスカラーの大きさがベクトル全体と
+  同じなら通る(`long double` と 16 バイトの gcc ベクトル。ext では通らない)。定数は `+ - * /`・キャスト・浮動小数のリテラルまで畳む(`c_vectors.const_value`)。
+- 演算子別: `%` `&` `|` `^` は両方の整数表現が要る(浮動小数は `invalid operands`)。`<<` `>>` は要素が整数であること(`used type … where integer is required`)、
+  ベクトル同士は個数が同じこと、要素の大きさが違えば既定でエラーの警告(`vector operands do not have the same elements sizes`、`level="default"`)。
+  比較は同じ検査の後、同じ大きさの符号付き整数ベクトルを返す。`&&` `||` は検査の後に gcc ベクトルなら `only supported in C++`、ext ならよい(gcc と ext
+  で要素・個数が同じ組は ext に変換されるのでよい)。複合代入は右辺の結果を左辺へ代入する検査(スカラー左辺にベクトル結果は `assigning to 'int' from
+  incompatible type`)。
+- 単項: `-` `+` はよい、`~` は整数要素、`!` は ext だけ(gcc は `invalid argument type`)、`++` `--` と `*` は全部エラー。`&` は要素
+  (`a[0]` `e.x`)で `address of vector element requested`、重複のある成分は右辺値。
+- キャスト(`CheckVectorCast`): ベクトル ↔ ベクトルは総バイト数が同じ(`invalid conversion between vector type …`、位置はキャストの `(`)。ベクトル ← スカラーは ext なら
+  算術型(splat)、gcc なら**整数でバイト数が同じ**、ポインタ・浮動小数・複素数は不可。スカラー ← ベクトルは ext なら不可、gcc なら整数でバイト数が同じ。
+  構造体は従来どおり(`(struct S)v` は `(` に `used type`、`(v4)st` は被演算子に `operand of type`)。
+- 代入・初期化・引数・戻り値(`CheckAssignmentConstraints`): ベクトル ← ベクトルは(要素・個数が同じなら)通る、ext 同士は同じ型だけ、それ以外は総バイト数が同じなら通る
+  (`-flax-vector-conversions` の既定が all)。ext ← 算術スカラーは splat、gcc ← スカラー・ポインタ・構造体、スカラー ← ベクトルはエラー。
+- 条件: `if` `while` `for` はスカラーが要る(ベクトルは `statement requires expression of scalar type`)、`switch` は整数。`?:` の条件が gcc ベクトルなら
+  `used type … where arithmetic or pointer type is required`、ext で要素が浮動小数なら `where floating point type is not allowed`、ext の整数ベクトルなら通り、
+  両腕に `CheckVectorOperands` をかけて(`?` の位置)、結果の個数が条件の個数と違えば `vector condition type … do not have the same number of elements`。
+  腕の一方がベクトルなら結果は共通の型。
+- 添字: `a[i]`(`i` は整数。右辺側のベクトル `0[a]` は `subscripted value is not an array, pointer, or vector`)、結果は要素の型(`const` ベクトルの要素は `const`、
+  右辺値ベクトルの要素は右辺値)。**ext ベクトルの成分**(`CheckExtVectorComponent`): `x y z w` と `r g b a` は別の組(混ぜると `illegal vector component name`)、`s` + 16 進、
+  `hi lo even odd`、範囲外は `vector component access exceeds type`(位置はすべて `.` / `->`)。成分が 1 つなら要素、それ以上なら ext ベクトル。同じ成分を 2 度書くと
+  右辺値(`vector is not assignable (contains duplicate components)`、位置は代入演算子)。gcc ベクトルの `.x` は `member reference base type … is not a structure or union`。
+- `__builtin_elementwise_*`(abs / bitreverse / ceil 他 / max min add_sat sub_sat pow copysign)と `__builtin_reduce_*`(max min / add mul and or xor)の引数
+  (`c_vectors.check_vector_builtin`。位置は最初の引数、`copysign` の 2 つ目は 2 つ目の引数)。整数の引数は単項変換、2 つのスカラーは通常の算術変換、ベクトルが絡むと同じ型が要る。
+- neon: AArch64 で `unsigned`(`unsigned int` と書かない)の要素を拒否していた(`c_layout.neon_checks`が語をそのまま比べていた)のを直した。
+
+**測定(受理か拒否か + 最初のエラーの位置が clang と同じ変種の数)**: S の `t7`(35)は 23 → 35(6 設定とも)。新しい集まり `t8`(460 変種、`gen_vec.py`: 単項・二項・複合代入・
+`?:`・キャスト・条件・初期化・添字・成分・呼び出し・`_Generic`・builtin)は **259 → 460**(6 設定とも)、`q1`(成分の名前 74)と `q2`(`?:` 330)と `q3`(キャスト 30 × 30 = 900)は x86 / a64 で
+45 → 74、121 → 330、400 → 900(arm は元から)→ 全部一致、`q6`(elementwise / reduce 1465)は 275 → 1465、`q7`(neon 2658、arm と a64)は一致、`q4`(27 種の式 × 演算 6426)は
+x86 GNU で 6426 のうち 6423 を一度測って残り 3(`const` ベクトルの要素への代入・右辺値ベクトルの要素)を直した、スカラー × ベクトルの表 `m1`(要素 16 型 × スカラー 18 型 × `+` `&` × 両順、
+2304)と `m2`(定数 48 種、3072)は 2276 / 3062 → 2304 / 3072。clang の表と合わない値は上の規則に直した(例: `ext` に `long double` を足すのは gcc と違って通らない)。
+
+**T2 SVE のサイズ無し型**(AArch64、`+sve` の無い既定): `checkTypeSupport` の「target without sve」は関数の終わりや宣言で出るので、式の診断が先に出る。SVE の型は
+`("b", "__SVInt32_t")` の完全な型で、`c_vectors.sve_info` が (vec / bool / count / tuple, 要素) に分ける。演算子の規則(`CheckSizelessVectorOperands`): `&&` `||` と
+count / tuple(`__SVCount_t`、`__clang_svint32x2_t`)の演算は `invalid operands`、bool は算術(`+ - * / %` と `<<` `>>`)が不可で `& | ^ ~ == …` と単項 `-` は可(符号なし 8 ビットの
+ベクトルのように振る舞う)、単項 `!` `++` `--` `*` はエラー、ベクトル同士は同じ型だけ(`a + fl` は truncation の診断)、ベクトル × スカラーは gcc ベクトルの splat 規則(大きさがベクトル
+全体と同じ例外は無い、`+ 1` `+ 1.5f` などは `gcc_splat_ok`)、gcc / ext ベクトルとの混用は `cannot combine GNU and SVE vectors`。キャストは SVE へは同じ型だけ(`used type`、`(` の位置)・SVE から
+はスカラー・ポインタ・ベクトルへ不可(`operand of type`、被演算子の位置)、代入・初期化・引数は同じ型だけ、`?:` は条件が SVE なら `used type`、腕が違えば `incompatible operand types`、添字は
+ベクトルだけ(bool は `subscript of svbool_t is not allowed`)、`sizeof` は S の規則、ポインタ演算・添字・複合代入は `arithmetic on a pointer to sizeless type` / `subscript of pointer to sizeless type`
+(`+=` の不完全型ポインタも同様に今は診断する)、複合リテラル `(__SVInt32_t){0}` は最初の要素を型へ変換、ブロック内の `_Atomic` `_Alignas` `aligned` は
+`cannot be applied to sizeless type`(`c_decls.check_sizeless_specifiers`。target-support の診断より先)。S の `t4`(40)は a64 で 29 → 40、新しい `q5`(157)は a64 GNU で 96 → 157、厳密で 94 → 155、
+`q8`(70)は 39 → 70、`q9`(26)は 23 / 24 → 26。
+
+**T3 `__NSConstantString`**: `__NSConstantString` `__int128_t` `__uint128_t` はクランが宣言済みの typedef 名なので、型指定子が来てよい所では型、それ以外(型指定子の後の宣言子・メンバー・仮引数・
+タグ・変数の隠蔽)では普通の識別子になる。以前は常にキーワード(TYPE)で、`int __NSConstantString;` などが `cannot combine with previous 'int' declaration specifier` になっていた。
+トークン段階は NAME のまま(`system_headers.SOFT_TYPEDEFS`)にして、構文解析器が `TYPEDEF_NAME` の置ける所だけ TYPE にする(`pipeline.py`)。ファイル作用域の再宣言は
+`check_predeclared_typedef`(別の型の typedef は `typedef redefinition with different types`、それ以外は `redefinition … as different kind of symbol`、列挙子は `redefinition of`)。
+`->` / `.` のメンバーは `isa flags str length` だけ(`no member named … in 'struct __NSConstantString_tag'`)。`typedef struct __NSConstantString_tag __NSConstantString;` は clang も拒否する(別の構造体)。
+S の `t0b`(24)は 20 → 24、新しい `var_n`(32)は x86 で 16 → 31(arm は 21 → 31)。
+
+**T4 属性のあるベクトルの宣言**: 宣言子ごとの属性(`int a __attribute__((vector_size(16))), b;` の `b` は int、`__attribute__((aligned(32), unused))` など複数の属性、
+仮引数・メンバー・型名 `(__attribute__((vector_size(8))) int)` / `int __attribute__((vector_size(8)))`、`typeof` の中の属性は宣言のものでない)。`c_types.vector_attribute_scope` が宣言子の
+属性(宣言指定子の前の属性 + 自分の宣言子から次の宣言子まで)を集め、`vector_of` がベクトルの型にする。型に影響する属性が無ければ従来の型(以前は None だった)。`ext_vector_type` `neon_vector_type`
+`neon_polyvector_type` に引数が無いと `takes one argument`、関数宣言子の `vector_size` は `invalid vector element type`。評価器の `type_name_typed` も同じ属性を読み、
+`sizeof(__attribute__((vector_size(8))) int)` と `__builtin_vectorelements(__attribute__((vector_size(8))) int)` が畳める。`var_i4`(31)は x86 GNU で 8 → 31(6 設定とも)、`var_i5`(12)は 2 → 12。
+
+**T5 拡張の報告順**: `p ?: ({ … })` の省略された中辺は clang が `:` で(第 3 の被演算子を読む前に)報告するが、Orion は規則が還元される文の式の後だった。`gnu_colon` / `gnu_case_range`
+の空の規則(`pipeline.py`)で `:` を読んだ直後に出す。`case 1 ... 2: return ({…});` の `...` も同じ。`var_i7`(22)は厳密で 5 → 22、`var_i5b`(n12 と v11)は 0 → 2。
+
+**T6 仮引数の暗黙の `int` と `f(void) {…}`**: `f(*p)` `f(x[3])` `int h(f(void))` `typeof(*pa) t;`(厳密モードでは `typeof` は識別子)のように、仮引数が指定子無しの宣言子で始まると、clang は**宣言子の名前**で
+`type specifier missing, defaults to 'int'` を出す(`pipeline.parameter_without_specifiers`)。`f(void) { … }` はキーワードを K&R の仮引数名とみなしていて `void` の位置に出していた
+(`_KR_NOT_NAMES`)。`var_i6`(29)は厳密で 17 → 29(GNU は 20 → 29)。
+
+**残り(直していない)**: ① `void f(void){ typedef long __NSConstantString; } __NSConstantString z;`(関数の本体の後ろの 1 語目を読むとき、関数のスコープがまだ構文解析器の積に残っていて、局所の typedef を宣言済みと
+見てしまう。`var_n` の `n28`)。② 厳密モードの `struct { __SVInt32_t m;` に続く宣言子のない構造体(`field has sizeless type` が `declaration does not declare anything` より後に出る)。
+③ `__SVInt32_t t = {0};` などのブロック内の波括弧の初期化は clang が受理するのでそのまま。④ SVE の `__builtin_shufflevector` / `__builtin_convertvector` の診断、`__builtin_elementwise_fma`、
+bf16 の定数の厳密な丸め。⑤ メッセージ中の型名: clang は typedef 名を付けて `'v4' (vector of 4 'int' values)` と書くが、Orion は属性の綴りだけを書く(位置と受理は同じ)。
+
 #### 12.22.9 担当 U の項目(組込み関数の呼び出しの型・ベクトルの式の型・`__builtin_bit_cast`・GNU の畳み込みで決まるビットフィールドの幅・ベクトルの初期化子・位置)
 
 正解役は clang 18.1.8(x86_64 / arm(`arm-linux-gnueabihf`)/ aarch64 の linux、`-std=c17 -nostdinc`。GNU モードは `-fgnu-keywords`、
@@ -3207,7 +3292,6 @@ aarch64 GNU / 厳密。メッセージの違い(`unexpected` と `expected expre
 | var/s3(34)・var/bc(10、x86 GNU / 厳密) | — | 34・34 / 10・10(arm の `bc_3` は 32 ビットで配列が大きすぎるという別の誤り) |
 | 検査役の nn(273、x86 GNU) | 143 | 273 |
 | 全組込み関数の探査(x86 2,814 / arm 2,026 / aarch64 10,398) | 170 / 337 / 418 | 2,803 / 2,015 / 10,391 |
-
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 

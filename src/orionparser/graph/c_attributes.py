@@ -47,6 +47,8 @@ _ATTRIBUTES = {
     "weakref": (0, 1, {"var", "function"}, True), "weak": (0, 0, {"var", "function"}, False),
     "visibility": (1, 1, None, False), "aligned": (0, 1, None, False), "packed": (0, 0, None, False),
     "mode": (1, 1, {"var", "enum", "typedef", "field"}, True), "vector_size": (1, 1, None, False),
+    "ext_vector_type": (1, 1, None, False), "neon_vector_type": (1, 1, None, False),
+    "neon_polyvector_type": (1, 1, None, False),
     "cleanup": (1, 1, {"local"}, False), "constructor": (0, 1, {"function"}, False),
     "destructor": (0, 1, {"function"}, False), "noreturn": (0, 0, None, False), "const": (0, 0, None, False),
     "pure": (0, 0, None, False), "malloc": (0, 0, {"function"}, False),
@@ -561,6 +563,14 @@ class AttributeChecks:
             first = items[0]
             self.type_reject(first["at"], f"weakref declaration of '{self.declared_name(decl)}' must also have an "
                                           f"alias attribute")
+
+    def attribute_vector_size(self, item, kind, t, decl, storage, definition, init, local):
+        """`vector_size` (and the ext / neon ones) of a function: a vector of a function type (Clang's
+        BuildVectorType: "invalid vector element type", at the attribute's name; audit9 T)."""
+        if kind == "function" and t is not None and t[0] == "f":
+            self.type_reject(item["at"], f"invalid vector element type {self.show(t)}")
+
+    attribute_ext_vector_type = attribute_neon_vector_type = attribute_neon_polyvector_type = attribute_vector_size
 
     def declared_name(self, decl):
         return decl if isinstance(decl, str) else ""
