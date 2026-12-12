@@ -1600,10 +1600,16 @@ class CGrammar(DeclarationRules, LexicalRules):
                 if token is None:
                     break
                 continue
-            if (token.type == ";" and getattr(self, "gnu_extensions", False)
-                    and self.stack_prefix(parser, ";") is None
+            if (token.type == ";" and self.stack_prefix(parser, ";") is None
                     and (self.stack_prefix(parser, "TYPE") or 99) <= 2):
-                # GNU: an empty declaration (stray `;`) at file scope is accepted.
+                # an empty declaration (stray `;`) at file scope: Clang's -Wextra-semi, an extension (an error with
+                # -pedantic-errors or under a `#pragma clang diagnostic error`; audit9 W 7).
+                message = "extra ';' outside of a function"
+                override = self.pragma_override(token.lexpos, message)
+                self.empty_declaration_seen = True      # (Clang's EmptyDecl: the unit is not empty)
+                if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
+                    if not self.pedantic_silenced(token.lexpos):
+                        self.pedantic_error(token.lexpos, message)
                 token = following if following is not None else next(tokens, None)
                 following = None
                 continue
@@ -2559,6 +2565,7 @@ def parser_state(source, positioned=False, gnu_extensions=False):
     _state.grammar.keep_undeclared = False
     _state.grammar.lenient = False
     _state.grammar.strict_prototypes = False
+    _state.grammar.empty_declaration_seen = False
     _state.lexer.lineno = 1
     _state.lexer.input(source)
     return _state
@@ -2577,7 +2584,7 @@ def strict_file_problem(path, tree):
     lines = text.split("\n")
     if text and not text.endswith(("\n", "\r")):
         return len(lines), len(lines[-1]) + 1, "no newline at end of file"
-    if not tree.get("declarations"):
+    if not tree.get("declarations") and not getattr(_state.grammar, "empty_declaration_seen", False):
         if not text:
             return 1, 1, "ISO C requires a translation unit to contain at least one declaration"
         last = lines[-2].rstrip("\r")
