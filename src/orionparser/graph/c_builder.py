@@ -23,7 +23,7 @@ import re
 import networkx as nx
 
 from . import model as M
-from .c_constant import Evaluator, Int, _has_side_effects, _string_length
+from .c_constant import Evaluator, Int, _has_side_effects, _string_length, has_statement_expression
 from .c_flow import FlowFacts, R   # noqa: F401
 from .c_checks import SemanticChecks
 from .c_types import TypeChecks, fn_noreturn, unqual
@@ -104,6 +104,7 @@ class _Fn:
         self.noreturn = set()   # cfg nodes whose evaluation always calls a noreturn function (Clang: the block ends)
         self.maybe_noreturn = set()   # cfg nodes that call one under ?: / && / || (one more way: to Exit)
         self.dead_gnu = set()         # id(GNU statement expression) in an arm a constant condition never takes
+        self.gnu_block = {}           # Block node of a GNU statement expression -> id(its ast)
         self.known = {}               # if / loop node -> the truth Clang's CFG gives its condition (tryEvaluateBool)
         # (audit9 D9) `&&` / `||` node -> (truth of the left operand, of the right one) and `?:` node -> truth of
         # its condition, as CFGBuilder prunes the edges inside the expression (VisitLogicalOperator,
@@ -1003,7 +1004,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 if width is not None:
                     self.bitfield_vars.add(var)
                     self.ast(var, self.expr(width), "width", 90)
+                    if bit_width is None and has_statement_expression(width):
+                        held = self.refold_bitfield(var, width, name, field_ft, field_at, member) or held
                     self.release(held, width)   # (after the expression's own checks: Clang's order)
+                    self.check_value_known(width, self.nodes[var].get("bit_width"), "bit-field width")
                 explicit = [self.alignment_value(a) for a in info["align"]]
                 if explicit:
                     self.field_aligns[var] = max((a for a in explicit if a), default=0) or None
@@ -1044,9 +1048,25 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         if self.fn is None:
             self.owner = (self.nodes[var]["file"], f"{label}.:")
         self.ast(var, self.expr(width), "width", 90)
+        if self.nodes[var].get("bit_width") is None and has_statement_expression(width):
+            held = self.refold_bitfield(var, width, None, self.declaration_ft(info, []), None, member) or held
         self.release(held, width)
+        self.check_value_known(width, self.nodes[var].get("bit_width"), "bit-field width")
         self.owner = saved
         return index + 1
+
+    def refold_bitfield(self, var, width, name, field_ft, field_at, member):
+        """(audit9 N) A width with a GNU statement expression, folded again once built (its names are known then):
+        the width and the checks of VerifyBitField with it; the checks kept (``hold``), or None when it still does
+        not fold."""
+        value = self.folded(width)
+        if not isinstance(value, int):
+            return None
+        self.nodes[var]["bit_width"] = value
+        if field_ft is not None:
+            self.check_bitfield_exceeds(name, field_ft, value, field_at, self.start_of(member))
+        return self.hold(self.check_bitfield, width, value, name,
+                         field_at if name is not None else self.start_of(member))
 
     def alignment_value(self, operand):
         """The value of ``_Alignas(type)`` / ``_Alignas(constant)``, or None."""
@@ -1165,7 +1185,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                     self.owner = (self.nodes[var]["file"], name)
                 self.ast(var, self.expr(item["value"]), "value", 0)
                 self.owner = saved
+                if value is None and has_statement_expression(item["value"]):
+                    # (audit9 N: folded again once built - the names its statement expressions declare are known)
+                    found = self.folded(item["value"])
+                    if isinstance(found, int):
+                        value = found
+                        held = self.hold(self.check_enumerator_value, item, value, width, fixed, fixed_name)
+                        if width is not None:
+                            value = _wrap_int(value, *width)
+                        self.nodes[var]["value"] = value
                 self.release(held, item["value"])     # (after the expression's own checks: Clang's order)
+                self.check_value_known(item["value"], value, "enumerator")
             if groups:
                 self.check_attribute_sema(groups, "enumerator", None, name)
             self.scopes[-1][name] = var
@@ -1895,8 +1925,27 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.push_ctx()
         self.var_children(node, chain, init, ct, info["align"])
         self.pop_ctx(node)
+        if "?" in self.var_dims[node] and any(d["type"] == "ArrayDeclarator" and has_statement_expression(d.get("size"))
+                                              for d in chain):
+            new_ft = self.refold_lengths(node, item, info, chain, new_ft)
         self.declared_var_checks(node, name, info, chain, init, storage, new_ft, ct)
         return node
+
+    def refold_lengths(self, node, item, info, chain, new_ft):
+        """(audit9 N) A local array whose bound has a GNU statement expression (`int a[sizeof ({ char k; k; })]`):
+        its lengths once the bounds are built (the names the statement expressions declare are known then) - an
+        integer constant expression gives a constant array (Clang), not a VLA."""
+        dims = self.array_dims(chain, info)
+        if dims == self.var_dims[node]:
+            return new_ft
+        self.var_dims[node] = dims
+        self.nodes[node]["array_lengths"] = dims
+        marks, _ = self.item_noreturn(item)
+        new_ft = self.declaration_ft(info, chain, marks=marks)
+        self.var_ft[node] = new_ft
+        if "?" not in dims and not self.variably_modified(info, chain):
+            self.fn.protected[:] = [p for p in self.fn.protected if p != ("variable length array", node)]
+        return new_ft
 
     def declared_var_checks(self, node, name, info, chain, init, storage, new_ft, ct):
         """The checks of a variable declaration once its initializer is read (c_decls.py)."""
@@ -2025,7 +2074,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             if what == "params":
                 index = self.parameter_bounds(node, size["parameters"], path, index)
                 continue
-            if self.check_on:
+            late = has_statement_expression(size)
+            if self.check_on and not late:
                 self.check_bound(size, self.constant(size), named)
             evaluate = evaluated == "leading" and path == "[]" * (len(path) // 2)
             if not evaluate:
@@ -2033,6 +2083,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             child = self.expr(size)
             if not evaluate:
                 self.unevaluated -= 1
+            if self.check_on and late:
+                # (audit9 N: once built - the names its statement expressions declare are known then)
+                self.check_bound(size, self.constant(size), named)
+            if self.check_on:
+                self.check_value_known(size, self.constant(size), "array bound")
             self.edges.append((node, child, {"layer": M.AST, "role": "size", "index": index,
                                              "derivation": path}))
             index += 1
@@ -2322,7 +2377,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             if self.fn is not None:
                 # (the BinaryConditionalOperator's condition is the opaque common value: tryEvaluateBool goes
                 # straight to EvaluateAsBooleanCondition of `a`)
-                self.fn.truth[node] = self.evaluator.fold_truth(e["test"])
+                self.fn.truth[node] = self.evaluator.fold_truth(e["test"], opaque=True)
         else:
             parts = [self.expr(e["test"])]
             self.conditional_depth += 1
@@ -2636,6 +2691,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             if self.dead_depth and self.fn is not None:
                 self.fn.dead_gnu.add(id(e))     # (in the arm a constant condition never takes: unreachable)
         node = self.block(e["body"], depth=self.depth + 1, src=e)
+        if self.fn is not None:
+            self.fn.gnu_block[node] = id(e)
         items = e["body"]["items"]
         if items and items[-1]["type"] == "ExpressionStatement" and items[-1]["expression"] is not None:
             root = self.fn.stmt_map.get(id(items[-1])) if self.fn is not None else None
@@ -3416,8 +3473,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         if self.owner is None:
             self.owner = (self.placed(s)[0], "_Static_assert")
         node = self.ope(s, "StaticAssert", "_Static_assert")
-        self.nodes[node]["value"] = self.evaluator.fold_condition(s["test"])
         self.ast(node, self.expr(s["test"]), "cond", 0)
+        # (after the condition is built: a statement expression in it is folded with its own names, audit9 N)
+        self.nodes[node]["value"] = self.evaluator.fold_condition(s["test"])
         self.check_static_assert(s, self.nodes[node]["value"])
         if s["message"] is not None:            # (`_Static_assert(cond)`: C23, a GNU-mode extension)
             self.ast(node, self.expr(s["message"]), "message", 1)
@@ -3492,11 +3550,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.cond(node, s["test"], "value", 0)
                 self.release(self.hold(self.check_ice, s["test"], "case"), s["test"])     # (after its own checks)
                 self.nodes[node]["value"] = self.folded(s["test"])
+                self.check_value_known(s["test"], self.nodes[node]["value"], "case label")
             if s.get("last") is not None:     # GNU `case a ... b:` is one case (one CaseStmt in Clang)
                 self.cond(node, s["last"], "value", 0)
                 self.release(self.hold(self.check_ice, s["last"], "case"), s["last"])
                 self.nodes[node]["range"] = True
                 self.nodes[node]["last_value"] = self.folded(s["last"])
+                self.check_value_known(s["last"], self.nodes[node]["last_value"], "case label")
             if s["test"] is not None and self.switch_cases:
                 self.switch_cases[-1].append((self.folded_case_value(s["test"], self.nodes[node]["value"]),
                                               self.nodes[node].get("last_value")
@@ -4139,6 +4199,11 @@ class _Flow:
         self.branches = []              # (source, node, branch) of every cfg edge, in order
         self.captures = {}
         self.fallthroughs = []          # [capture key, offset of the `[[`, preds, followed by another one]
+        # (audit9 N) where the GNU statement expressions were placed, for the dataflow: id(ast) -> (owner cfg node,
+        # first, end index in ``order``), and the cfg nodes with statement expressions: (node, first index)
+        self.gnu_spans = {}
+        self.chains = []
+        self.dead_nodes = set()         # the statements of the statement expressions never evaluated
 
     def visit(self, node):
         if node not in self.seen:
@@ -4161,13 +4226,28 @@ class _Flow:
         gnus = self.fn.gnu.get(node, ())
         for gnu in gnus:
             if id(gnu) in self.fn.dead_gnu:     # never evaluated (clang prunes the arm): no edge into it
+                start = len(self.order)
                 self.items(gnu["body"]["items"], [])
+                self.dead_nodes.update(self.order[start:])
         before = len(self.order)
         for gnu in gnus:
             if id(gnu) not in self.fn.dead_gnu:
+                start = len(self.order)
                 preds = self.items(gnu["body"]["items"], preds)
+                self.gnu_spans[id(gnu)] = (node, start, len(self.order), self.entered(start))
         self.link(preds, node)
-        return self.order[before] if len(self.order) > before else node
+        if len(self.order) > before + 1 and self.order[-1] == node:
+            self.chains.append((node, before, self.entered(before)))
+        # (not a statement of a statement expression never evaluated, placed first: audit9 N)
+        return (self.entered(before) or node) if len(self.order) > before else node
+
+    def entered(self, start):
+        """The first node placed from ``start`` on that is not in a statement expression never evaluated: where the
+        flow enters what was placed."""
+        for node in self.order[start:]:
+            if node not in self.dead_nodes:
+                return node
+        return None
 
     def after(self, node, preds):
         """The successors of a placed node: none when it always calls a noreturn function (the flow goes to
@@ -4550,12 +4630,42 @@ class _Flow:
             d = nodes[n]
             return d["kind"] == M.OPE and d.get("type") == "Binary" and d.get("name") in ("&&", "||")
 
+        # (audit9 N) a GNU statement expression is evaluated where it stands in its expression (CFGBuilder::
+        # VisitStmtExpr: its compound statement in the block of that point - in an arm of ?:, on the right of
+        # && / ||): the walk enters its first statement there, and the edges that leave its statements for what
+        # follows it come back after it (``conts``); its statements are cfg nodes of their own, placed before the
+        # statement that contains it (``place``)
+        pos = {node: index for index, node in enumerate(self.order)}
+        chain_of = {}                       # cfg node with statement expressions -> index of its first statement
+        heads = defaultdict(list)           # first statement -> [(cfg node, its region)], innermost first
+        for node, first, entry in self.chains:
+            chain_of[node] = first
+            heads[entry].append((node, first, pos[node]))
+        for found in heads.values():
+            found.sort(key=lambda h: h[2] - h[1])
+        conts = {}                          # id(statement expression) -> the micro node after it
+
+        def enter(n, cur):
+            gid = fn.gnu_block.get(n)
+            span = self.gnu_spans.get(gid)
+            if span is None or span[3] is None or gid in conts:
+                return cur
+            _, first, end, head = span
+            for node, start, stop in heads.get(head, ()):
+                if first <= stop < end:
+                    head = node
+            succ[cur].append(firsts[head])
+            conts[gid] = new()
+            return conts[gid]
+
         def value(n, cur, pending, top=False):
             """``n`` evaluated for its value after ``cur``: the last micro node."""
             d = nodes[n]
             kind, typ, name = d["kind"], d.get("type"), d.get("name")
             if n in cfg_nodes and not top:
                 return cur                  # a statement of its own (a GNU statement expression's)
+            if kind == M.BLOCK and n in fn.gnu_block:
+                return enter(n, cur)
             if logical(n):
                 return join(*branch(n, cur, pending))
             if kind == M.OPE and typ == "Ternary":
@@ -4682,6 +4792,33 @@ class _Flow:
             succ[cur].append(body)
             if late:
                 exits[node] = flush_both(*exits[node], late)
+        walked = [(start, stop, gid, owner) for gid, (owner, start, stop, _) in self.gnu_spans.items() if gid in conts]
+
+        def redirect(source, target):
+            """The micro node a cfg edge enters (audit9 N): the end of a statement expression's statements goes back
+            to the point after it in its expression; an edge into the first statement of a cfg node's statement
+            expressions from outside enters that node (whose walk enters them in turn)."""
+            at, to = pos.get(source), pos.get(target)
+            if target == fn.exit:
+                return firsts[target]           # (placed wherever it was first linked: no statement of a chain)
+            if at is not None and to is not None:
+                inner = None
+                for start, stop, gid, owner in walked:
+                    if start <= at < stop and not start <= to < stop and (inner is None or stop - start < inner[1]):
+                        inner = (gid, stop - start, owner)
+                if inner is not None:
+                    owner = inner[2]
+                    if chain_of.get(owner, pos[owner]) <= to <= pos[owner]:
+                        return conts[inner[0]]
+                head = target
+                for node, start, stop in heads.get(target, ()):
+                    if start <= at <= stop:
+                        break
+                    if any(s == start and o == node for s, _, _, o in walked):
+                        head = node
+                return firsts[head]
+            return firsts[target]
+
         merged = {}
         for source, target, branch in self.branches:
             if branch == M.NORETURN or source not in exits or target not in firsts:
@@ -4695,7 +4832,7 @@ class _Flow:
                 if source not in merged:
                     merged[source] = join(t, f)
                 out = merged[source]
-            succ[out].append(firsts[target])
+            succ[out].append(redirect(source, target))
         # reachable from Entry (Clang's CFG drops the unreachable blocks: a definition after `return`, after a
         # noreturn call or in a pruned branch reaches no use)
         reach = [False] * len(event)

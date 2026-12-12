@@ -3,7 +3,7 @@
     python tools/conformance/check_c_dataflow.py [--seeds 1 2 3] [--count 300] [--strict] [--show 5]
 
 Each generated function (c_dfg_oracle.Shapes: definitions and reads inside `&&`, `||`, `?:`, GNU `?:`, `!`, `,`,
-loop conditions, statement expressions, call arguments; operands Clang folds; noreturn calls; early returns) is
+loop conditions, statement expressions (as statements and as operands, in arms of `?:` and on the right of `&&` / `||`), call arguments; operands Clang folds; noreturn calls; early returns) is
 compiled by clang -analyze -analyzer-checker=debug.DumpCFG and analyzed by Orion; the pairs (definition, read)
 of the marked locals must be equal (c_dfg_oracle).  GNU mode by default, ``--strict`` the strict mode (no GNU
 extensions in the shapes).  Exit code 1 on a difference.

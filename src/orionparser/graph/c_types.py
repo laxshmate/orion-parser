@@ -951,11 +951,17 @@ class TypeChecks:
         if key in self.ft_memo:
             return self.ft_memo[key]
         self.ft_memo[key] = None        # (no recursion through itself)
+        saved, self.ft_unsure = getattr(self, "ft_unsure", False), False
         try:
             t = self._expr_ft(e)
         except (KeyError, TypeError, AttributeError, IndexError, ValueError, RecursionError):
             t = None
-        self.ft_memo[key] = t
+        unsure = self.ft_unsure
+        self.ft_unsure = saved or unsure
+        if unsure:
+            del self.ft_memo[key]       # (audit9 N: a statement expression not built yet - asked again later)
+        else:
+            self.ft_memo[key] = t
         return t
 
     def value_ft(self, e):
@@ -1130,7 +1136,12 @@ class TypeChecks:
                 last = last.get("body")
             if last is None or last.get("type") != "ExpressionStatement" or last.get("expression") is None:
                 return B("void")
-            return unqual(self.value_ft(last["expression"]))
+            # (with the names declared in it, audit9 N: before the builder built it they are not known - no type)
+            with self.evaluator._scope_of(e.get("body") or {}) as ok:
+                if not ok:
+                    self.ft_unsure = True
+                    return None
+                return unqual(self.value_ft(last["expression"]))
         return None
 
     def real_imag_ft(self, operand):

@@ -108,7 +108,10 @@ def test_implicit_declarations_seen_by_inner_blocks(tmp_path):
     ("({ switch (3) { case 1: do { case 3: s0(); } while (0); } 0; })", False),
     ("({ switch (4) { case 1: { default: s0(); } } 0; })", False),
     ("({ int k = 0; switch (1) { case 1: k = 1; } 0; })", None),                 # an own object changed
-    ("({ int k = 0; x = k; 0; })", None), ("({ const int k = 0; x = k; 0; })", False), ("({ int k = 1; k ? 0 : 1; })", None),
+    ("({ int k = 0; x = k; 0; })", None), ("({ int k = 1; k ? 0 : 1; })", None),
+    # (audit9 N: clang 18's DumpCFG keeps both branches - `k` is destroyed at the end of the block after the side
+    # effect `x = k`, and the destruction fails: c_constant._end_scope)
+    ("({ const int k = 0; x = k; 0; })", None),
 ])
 def test_statement_expression_conditions(tmp_path, condition, folded):
     g = analyze(tmp_path, f"int s0(void); int s1(void); int s2(void);\nvoid t(int x) {{ if ({condition}) s1(); "

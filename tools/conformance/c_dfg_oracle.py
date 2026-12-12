@@ -178,7 +178,8 @@ _GNU_ATOMS = ["(1 ?: c())", "(0 ?: c())"]
 
 class Shapes:
     """A random function over the locals ``x``, ``y`` and the parameter ``w``: definitions and reads inside
-    conditions (`&&`, `||`, `?:`, GNU `?:`, `!`, `,`, comparisons, operands Clang folds), statements (`if`,
+    conditions (`&&`, `||`, `?:`, GNU `?:`, `!`, `,`, comparisons, operands Clang folds, GNU statement expressions
+    in their operands and arms), statements (`if`,
     loops, `do`, `switch`, GNU statement expressions, early `return`, a noreturn call in an arm of `?:`), call
     arguments, compound assignments, `for` declarations."""
 
@@ -186,6 +187,7 @@ class Shapes:
         self.r, self.depth, self.gnu = rnd, depth, gnu
         self.atoms = _ATOMS + (_GNU_ATOMS if gnu else [])
         self.nd = self.nu = 0
+        self.nest = 0           # statement expressions open in a condition (audit9 N: at most two deep)
         self.decl = set()
 
     def d(self, v="x"):
@@ -206,7 +208,16 @@ class Shapes:
             return self.r.choice([self.r.choice(self.atoms), self.d(self.var()), f"({self.u(self.var())}, c())",
                                   self.r.choice(self.atoms)])
         a, b = self.cond(depth + 1), self.cond(depth + 1)
-        k = self.r.randrange(8 if self.gnu else 7)
+        k = self.r.randrange((9 if self.nest < 2 else 8) if self.gnu else 7)
+        if k == 8:
+            # (audit9 N) a GNU statement expression as an operand: in an arm of `?:`, on the right of `&&` / `||`,
+            # in a loop condition — its statements run on the paths through it only
+            self.nest += 1
+            inner = f"({{ {self.stmt(self.r.randrange(1, 3))} {b}; }})"
+            self.nest -= 1
+            return self.r.choice([f"({a} ? {inner} : {self.cond(depth + 1)})", f"({a} && {inner})",
+                                  f"({a} || {inner})", f"({a} ? {self.cond(depth + 1)} : {inner})",
+                                  f"({a} ?: {inner})", f"({inner}, {a})"])
         if k == 0:
             return f"({a} && {b})"
         if k == 1:
