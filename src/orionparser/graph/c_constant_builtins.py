@@ -135,6 +135,8 @@ def ft_ct(t):
 
 def result_type(ev, name):
     """(ctype, dims) of what a builtin returns (its type string), or None."""
+    if name in _CUSTOM:
+        return None             # (custom type checking: the type string is not the result's - c_types' builtin_call_ft)
     sig = signature(ev, name)
     if not sig or sig[0] is None:
         return None
@@ -194,8 +196,8 @@ def _call(ev, e, depth):
             return None
         chosen = args[1] if cond else args[2]
         found = ev.evaluate(chosen, depth + 1)
-        if found is None and ev.notes and ev.notes[0][0] == "read" and ev.notes[0][1] is chosen:
-            ev.notes = [("read", e)]        # (the lvalue read is the ChooseExpr's)
+        if found is None:
+            ev._lift_read(chosen, e, outside=2)     # (the lvalue read is the ChooseExpr's: outside its own call)
         return found
     if name is None or name not in SIGNATURES:
         if name is None and ev.folding:

@@ -172,8 +172,10 @@ class DeclChecks:
         type: ``where`` "file" (a file-scope object), "typedef" (at file scope), "static" / "extern" (a block-
         scope object), "field", "init" (a block-scope VLA with an initializer).  Marks the bounds to fold and
         reports Clang's diagnostic: folded — "variable length array folded to constant array as an extension"
-        (pedantic); not — the error of the context (at the name)."""
-        self.about(None)
+        (pedantic); not — the error of the context (at the name).  Clang does so once the declarator is read: after
+        the diagnostics inside it (a statement expression in a bound, -pedantic-errors: audit9 U B3)."""
+        ends = [d for d in chain if isinstance(d, dict) and self.end_of(d) is not None]
+        self.about(max(ends, key=self.end_of) if ends else None)
         through_typedef = []
         if info is not None:
             through_typedef = self.typedef_chain(info)
@@ -698,7 +700,8 @@ class DeclChecks:
                                      f"bit-field '{name}' has non-integral type {self.show(t)}" if name else
                                      f"anonymous bit-field has non-integral type {self.show(t)}")
                 return
-            self.check_bitfield_exceeds(name, t, width_value, offset, member_offset)
+            if width_value is not None:
+                self.check_bitfield_exceeds(name, t, width_value, offset, member_offset)
 
     def check_bitfield_exceeds(self, name, t, width_value, offset, member_offset):
         """VerifyBitField: a width wider than the bit-field's integer type."""
@@ -1034,6 +1037,17 @@ class DeclChecks:
                     else first
                 return ("start", e) if first is not None and self.constant_culprit(first, depth + 1, target) \
                     is not None else None
+            if id(e) in getattr(self, "vector_lists", ()) or (kind == "CompoundLiteral" and self.vector_of(
+                    unqual(self.type_name_ft(e["target"]))) is not None):
+                # (a vector's braces: Clang's evaluator makes the vector whole, of numbers only - an address in an
+                # element, or an element that is no constant, makes the list the culprit, at its `{`; audit9 U QO)
+                for item in e["elements"]:
+                    value = item["value"] if item.get("type") == "DesignatedInitializer" else item
+                    kind_of = self.constant_kind(value)
+                    if kind_of is False or kind_of in ("addr", "iaddr", "naddr") or \
+                            self.constant_culprit(value, depth + 1) is not None:
+                        return ("brace", e)
+                return None
             element_type = target[1] if target is not None and target[0] == "a" else None
             for position, item in enumerate(e["elements"]):
                 if position < len(items) and (self.nodes[items[position]].get("excess")
@@ -1059,6 +1073,14 @@ class DeclChecks:
         if converted and value is not None and self.converted_kind(value, target) is False:
             return ("start", e)
         return None
+
+    def brace_at(self, e):
+        """The `{` of a brace list (of a compound literal: after its type name)."""
+        if e.get("type") == "CompoundLiteral":
+            end, stop = self.end_of(e["target"]), self.end_of(e)
+            at = self.source.find("{", end, stop) if end is not None and stop is not None else -1
+            return at if at >= 0 else self.start_of(e)
+        return self.start_of(e)
 
     def noop_cast_culprit(self, e, depth=0):
         """Clang's isConstantInitializer looks through a cast to the same type (CK_NoOp): the culprit is inside."""
@@ -1137,6 +1159,8 @@ class DeclChecks:
             return "arith" if inner == "arith" else False
         if self.is_pointer(target):
             return {"arith": "naddr", "iaddr": "addr"}.get(inner, inner)
+        if self.vector_of(unqual(target)) is not None:
+            return "arith" if inner == "arith" else False if inner in ("addr", "iaddr", "naddr") else None
         return inner if inner == "addr" else None
 
     def constant_kind(self, e, depth=0):
@@ -1204,6 +1228,8 @@ class DeclChecks:
             if "iaddr" in (left, right):
                 # (IntExprEvaluator::VisitBinOp: an address in an integer plus / minus a number stays one; `&&`
                 # tests it; any other operator needs two numbers)
+                if op not in ("&&", "||") and self.is_floating(self.value_ft(e)):
+                    return False        # (converted to a floating type first: no number - audit9 U QO)
                 if op == "&&":
                     return "arith" if left and right else None
                 if op == "+" and {left, right} <= {"iaddr", "arith", None} and right != left:
@@ -1282,7 +1308,8 @@ class DeclChecks:
             return
         culprit = self.constant_culprit(init, target=target)
         if culprit is not None:
-            at = self.written_start(culprit[1]) if isinstance(culprit, tuple) else self.expression_place(culprit)
+            at = self.brace_at(culprit[1]) if isinstance(culprit, tuple) and culprit[0] == "brace" else \
+                self.written_start(culprit[1]) if isinstance(culprit, tuple) else self.expression_place(culprit)
             self.type_reject(at, "initializer element is not a compile-time constant")
 
     # -- case values (GNU folding of a const object) -------------------------------------------------------------
@@ -2017,6 +2044,9 @@ class DeclChecks:
             # (SemaBuiltinFPClassification: a real floating argument, at its start)
             argument = arguments[classification[name]]
             t = self.value_ft(argument)
+            vector = self.vector_of(unqual(t)) if name == "__builtin_isfpclass" else None
+            if vector is not None and self.is_real_floating(B(vector[0])):
+                t = None                # (__builtin_isfpclass: a vector of real floating elements too, Clang 18)
             if t is not None and not self.is_real_floating(t):
                 self.type_reject(self.argument_start(argument, open_at),
                                  f"floating point classification requires argument of floating point type "

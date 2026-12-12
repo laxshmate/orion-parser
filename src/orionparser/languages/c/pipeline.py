@@ -16,7 +16,8 @@ from .system_headers import header_tokens
 # Built-ins that take type names: keywords of Clang in every mode (-pedantic-errors accepts them)
 _BUILTINS = {"__builtin_va_arg": "BUILTIN_VA_ARG", "__builtin_offsetof": "BUILTIN_OFFSETOF",
              "__builtin_types_compatible_p": "BUILTIN_TYPES_COMPATIBLE",
-             "__builtin_convertvector": "BUILTIN_CONVERTVECTOR", "__builtin_vectorelements": "BUILTIN_VECTORELEMENTS"}
+             "__builtin_convertvector": "BUILTIN_CONVERTVECTOR", "__builtin_vectorelements": "BUILTIN_VECTORELEMENTS",
+             "__builtin_bit_cast": "BUILTIN_BIT_CAST"}
 # GCC >= 7 knows these types; glibc then uses them, and otherwise typedefs them (`typedef float _Float32;`).
 _FLOAT_N = frozenset({"_Float16", "__fp16", "__bf16", "_Float32", "_Float64", "_Float32x", "_Float64x", "_Float128x", "__float128"})
 # … of which Clang 18 has these as keywords on x86_64 (in user code of every mode too)
@@ -860,6 +861,11 @@ class CGrammar(DeclarationRules, LexicalRules):
                     # Clang -pedantic-errors: "defining a type within '__builtin_offsetof' is a Clang extension"
                     self.require_gnu(self.aggregate_offsets[id(spec)], "type defined in __builtin_offsetof")
 
+    def p_builtin_bit_cast(self, p):
+        "primary : BUILTIN_BIT_CAST '(' type_name ',' assignment ')'"
+        # (Clang's BuiltinBitCastExpr, a keyword in C too: the type, then the operand — audit9 U)
+        p[0] = {"type": "BuiltinExpression", "name": p[1], "arguments": [p[3], p[5]]}
+
     def p_builtin_vectorelements(self, p):
         """primary : BUILTIN_VECTORELEMENTS '(' type_name ')'
                    | BUILTIN_VECTORELEMENTS '(' expression ')'"""
@@ -1066,6 +1072,26 @@ class CGrammar(DeclarationRules, LexicalRules):
             if empty is not None and getattr(self, "strict_prototypes", False):
                 self.require_prototype(empty.start(1))
             raise self.error(token.lexpos, f"redefinition of '{token.value}' as different kind of symbol")
+
+    def check_keyword_name(self, token, parser):
+        """A builtin that is a keyword of Clang's (`__builtin_vectorelements`, `__builtin_LINE` …) where a name is
+        declared: Clang's parser does not take it for an identifier (audit9 U S3) - "expected identifier or '('"
+        for a declarator, "invalid parameter name" for a parameter's (in parentheses there: "expected ')'"), the
+        member and enumerator messages of their places."""
+        kind = token.type
+        if kind == "MEMBER_NAME":
+            raise self.error(token.lexpos, "expected member name or ';' after declaration specifiers")
+        if kind == "ENUM_NAME":
+            raise self.error(token.lexpos, "expected identifier")
+        if kind != "DECL_NAME":
+            return
+        kinds = [getattr(sym, "type", None) for sym in parser.symstack]
+        opened = max((i for i, k in enumerate(kinds) if k == "PARAM_OPEN"), default=None)
+        if opened is not None and not any(k in ("FUNCTION_OPEN", "BLOCK_OPEN", "{") for k in kinds[opened:]):
+            if "(" in kinds[opened + 1:]:
+                raise self.error(token.lexpos, "expected ')'")
+            raise self.error(token.lexpos, f"invalid parameter name: '{token.value}' is a keyword")
+        raise self.error(token.lexpos, "expected identifier or '('")
 
     def is_declared(self, name, stack):
         """Some visible declaration names ``name`` (an object, function, enumerator, parameter or typedef)."""
@@ -1665,6 +1691,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                     token.type = "DECL_NAME" if declared else "TYPE"
                 if token.type == "NAME":
                     token.type = self.classify_name(token, parser)
+                    if token.value in _KEYWORD_BUILTINS and not self.tolerant:
+                        self.check_keyword_name(token, parser)
                     if token.type in ("DECL_NAME", "ENUM_NAME") and not self.tolerant:
                         self.check_redeclared_kind(token, parser)
                     if token.type == "DECL_NAME":
@@ -2100,12 +2128,18 @@ def _skip_layout(source, at):
     return _LAYOUT.match(source, at).end()
 
 
-# keywords of Clang's parser (not in Builtins.def) and builtin types
+# keywords of Clang's parser (not in Builtins.def) and builtin types — of C: `__builtin_astype` (OpenCL),
+# `__builtin_FUNCSIG` (MS) and `__builtin_source_location` (C++) are unknown builtins there (audit9 U)
 _BUILTIN_KEYWORDS = frozenset({"__builtin_va_list", "__builtin_ms_va_list", "__builtin_va_arg", "__builtin_offsetof",
                                "__builtin_types_compatible_p", "__builtin_choose_expr", "__builtin_convertvector",
-                               "__builtin_bit_cast", "__builtin_astype", "__builtin_LINE", "__builtin_FILE",
-                               "__builtin_FUNCTION", "__builtin_COLUMN", "__builtin_FILE_NAME",
-                               "__builtin_FUNCSIG", "__builtin_source_location"})
+                               "__builtin_bit_cast", "__builtin_LINE", "__builtin_FILE",
+                               "__builtin_FUNCTION", "__builtin_COLUMN", "__builtin_FILE_NAME"})
+
+
+# the builtins that are keywords of Clang's lexer in C (TokenKinds.def, KEYALL): never a declared name
+_KEYWORD_BUILTINS = frozenset(_BUILTINS) | {"__builtin_choose_expr", "__builtin_LINE", "__builtin_FILE",
+                                            "__builtin_FUNCTION", "__builtin_COLUMN", "__builtin_FILE_NAME",
+                                            "__builtin_available", "__builtin_omp_required_simd_align"}
 
 
 def _known_builtins():

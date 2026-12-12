@@ -727,6 +727,22 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "a9u_builtin_types.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 9,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a9u_vector_init.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 4,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "b01_block_exprstmt.c": {
   "tier": "strict",
   "functions": 2,
