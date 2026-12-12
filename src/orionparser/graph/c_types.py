@@ -37,7 +37,7 @@ _INT_RANK = {"_Bool": 0, "char": 1, "signed char": 1, "unsigned char": 1, "short
 _SIGNED_OF = {"unsigned char": "signed char", "unsigned short": "short", "unsigned int": "int",
               "unsigned long": "long", "unsigned long long": "long long", "unsigned __int128": "__int128"}
 _UNSIGNED_OF = {v: k for k, v in _SIGNED_OF.items()}
-_FLOATS = {"float": 0, "double": 1, "long double": 2, "__float128": 3}    # (Clang's FloatingRank: __float128 above)
+_FLOATS = {"__bf16": -1, "_Float16": 0, "__fp16": 1, "float": 2, "double": 3, "long double": 4, "__float128": 5}    # (Clang's FloatingRank: __float128 above)
 _TYPE_ATTRIBUTES = ("vector_size", "ext_vector_type", "mode", "transparent_union", "address_space",
                     "neon_vector_type", "neon_polyvector_type", "matrix_type", "btf_type_tag", "noderef")
 _NO_QUALS = frozenset()
@@ -45,6 +45,32 @@ _NO_QUALS = frozenset()
 
 def B(name, quals=_NO_QUALS):
     return ("b", name, frozenset(quals))
+
+
+_VECTOR_ATTRIBUTES = {"vector_size": "gcc", "ext_vector_type": "ext", "neon_vector_type": "neon",
+                      "neon_polyvector_type": "neonpoly"}
+# (the other attributes that leave the type of a declaration alone)
+_BENIGN_ATTRIBUTES = frozenset({"aligned", "may_alias", "unused", "used", "deprecated", "weak", "visibility",
+                                "alias", "section", "nodebug", "always_inline", "noinline", "cold", "hot"})
+_VECTOR_NAME = None
+
+
+def vector_name(element, count, kind="gcc"):
+    """The name of a vector type as Clang spells it (a ("b", name) type: its element type and length are in it)."""
+    if kind == "gcc":
+        return f"__attribute__((__vector_size__({count} * sizeof({element})))) {element}"
+    return f"__attribute__(({'ext_vector_type' if kind == 'ext' else 'neon_vector_type' if kind == 'neon' else 'neon_polyvector_type'}({count}))) {element}"
+
+
+def vector_shape(name):
+    """(element, count) of the name of a vector type (vector_name, spelled by Clang's ASTContext), or None."""
+    import re
+    global _VECTOR_NAME
+    if _VECTOR_NAME is None:
+        _VECTOR_NAME = re.compile(r"__attribute__\(\((?:__vector_size__\((\d+) \* sizeof\(.*?\)\)|"
+                                  r"(?:ext_vector_type|neon_vector_type|neon_polyvector_type)\((\d+)\))\)\) (.*)$")
+    m = _VECTOR_NAME.match(name)
+    return None if m is None else (m[3], int(m[1] or m[2]))
 
 
 def _asm_register_target():
@@ -265,7 +291,7 @@ class TypeChecks:
 
     def builtin_ft(self, words, quals):
         parts = words.split()
-        if "_Complex" in parts and not ({"float", "double"} & set(parts)):
+        if "_Complex" in parts and not ({"float", "double", "_Float16", "__float128"} & set(parts)):
             return None
         name = _canonical_words(" ".join(parts) if parts else "int")
         return None if name is None else B(name, quals)
@@ -460,9 +486,39 @@ class TypeChecks:
         """The full type a declarator declares (None if not known).  ``marks``: the GNU noreturn attributes written
         for it (``noreturn_marks``)."""
         if self.cur_decl is not None and self.attribute_in(self.cur_decl):
-            return None
+            return self.vector_declaration_ft(info, chain, specifiers)
         t = self.derive_ft(self.info_ft(info, specifiers), chain, definition)
         return self.apply_noreturn(t, chain, marks) if marks else t
+
+    def vector_declaration_ft(self, info, chain, specifiers=None):
+        """The vector type a declaration of one name makes with its only type attribute (``vector_size(N)`` bytes,
+        ``ext_vector_type(N)`` / ``neon_vector_type(N)`` elements: a typedef or an object of a plain arithmetic
+        type, nothing else written for it), else None (not known).  Audit9 S."""
+        decl = self.cur_decl
+        if chain or not isinstance(decl, dict) or len(decl.get("declarators") or ()) != 1:
+            return None
+        found = self.attributes_in(self.leading_attributes(self.start_of(decl)), self.end_of(decl))
+        kinds = [f for f in found if f[1] in _VECTOR_ATTRIBUTES]
+        if len(kinds) != 1 or any(f[1] not in _VECTOR_ATTRIBUTES and f[1] not in _BENIGN_ATTRIBUTES for f in found):
+            return None
+        element = self.info_ft(info, specifiers)
+        if element is None or element[0] != "b" or not (element[1] in _INT_RANK or element[1] in _FLOATS) \
+                or element[1] == "_Bool":
+            return None
+        _, name, argument = kinds[0]
+        try:
+            n = int(str(argument).strip(), 0)
+        except (TypeError, ValueError):
+            return None
+        kind = _VECTOR_ATTRIBUTES[name]
+        if kind == "gcc":
+            size = self.evaluator.scalar_layout(element[1])
+            if size is None or not size[0] or n <= 0 or n % size[0]:
+                return None
+            n //= size[0]
+        elif n <= 0:
+            return None
+        return B(vector_name(element[1], n, kind), element[2])
 
     # -- noreturn attributes (audit7 R4) ---------------------------------------------------------------------
     def noreturn_init(self):
@@ -784,8 +840,15 @@ class TypeChecks:
         if t[0] == "b":
             if t[1] in ("_Bool", "char", "signed char", "unsigned char", "short", "unsigned short"):
                 return B("int")
-            if t[1] == "float":
-                return B("double")
+            if t[1] in ("float", "__fp16"):
+                return B("double")        # (`__fp16` is promoted to float by the unary conversions, then to double)
+        return t
+
+    @staticmethod
+    def unary_conversion(t):
+        """The usual unary conversions of a real floating operand: `__fp16` (Clang's Half) is promoted to float."""
+        if t is not None and t[0] == "b" and t[1] == "__fp16":
+            return B("float", t[2])
         return t
 
     def int_bits(self, name):
@@ -805,7 +868,8 @@ class TypeChecks:
         if self.is_floating(a) or self.is_floating(b):
             if (a[0] == "b" and a[1].startswith("_Complex")) or (b[0] == "b" and b[1].startswith("_Complex")):
                 return None
-            ranks = [_FLOATS.get(t[1], -1) if t[0] == "b" else -1 for t in (a, b)]
+            a, b = self.unary_conversion(a), self.unary_conversion(b)
+            ranks = [_FLOATS.get(t[1], -2) if t[0] == "b" else -2 for t in (a, b)]
             return a if ranks[0] >= ranks[1] else b
         a, b = self.promote(a), self.promote(b)
         if a is None or b is None:
@@ -841,6 +905,9 @@ class TypeChecks:
         if ka != kb:
             return False
         if ka == "b":
+            if a[1] != b[1] and a[1].startswith("__attribute__") and b[1].startswith("__attribute__"):
+                shape = vector_shape(a[1])
+                return shape is not None and shape == vector_shape(b[1])   # (areCompatVectorTypes: kinds apart)
             return a[1] == b[1]
         if ka in ("s", "e"):
             return a[1] == b[1]
@@ -1014,7 +1081,7 @@ class TypeChecks:
             return self.var_ft.get(target)
         if kind == "NumericLiteral":
             raw = e["raw"].lower()
-            if any(c in raw for c in "ij") or raw.endswith(("f16", "bf16")) or "wb" in raw:    # (i / j: imaginary)
+            if any(c in raw for c in "ij") or raw.endswith("bf16") or "wb" in raw:    # (i / j: imaginary)
                 return None
             found = self.evaluator.integer_literal(e["raw"])
             if found is not None:
@@ -1022,7 +1089,7 @@ class TypeChecks:
             if self.evaluator.number(e["raw"]) is None:
                 return None
             return B("float" if raw.endswith("f") else "long double" if raw.endswith("l") else
-                     "__float128" if raw.endswith("q") else "double")
+                     "__float128" if raw.endswith("q") else "_Float16" if raw.endswith("f16") else "double")
         if kind == "CharacterLiteral":
             raw = e["raw"]
             prefix = raw[:raw.index("'")] if "'" in raw else ""
@@ -1072,7 +1139,7 @@ class TypeChecks:
             if op in ("+", "-", "~"):
                 t = self.arith_ft(operand)
                 if self.is_floating(t):
-                    return unqual(t)
+                    return self.unary_conversion(unqual(t))
                 return self.promote(t) if self.is_arithmetic(t) else None
             if op == "!":
                 return B("int")
@@ -1106,6 +1173,10 @@ class TypeChecks:
                     # (the result has the type of its argument, as an rvalue: BuiltinArithmeticFence; audit9 P)
                     typed = self.value_ft(e["arguments"][0])
                     return unqual(typed) if typed is not None else None
+            if name == "__builtin___NSStringMakeConstantString":
+                found = self.lookup(name)
+                if found is None or self.nodes[found].get("builtin"):
+                    return ("p", B("__NSConstantString", ("const",)), _NO_QUALS)    # (`const NSString *`)
             if name is not None and name.startswith(("__atomic_", "__c11_atomic_", "__sync_")):
                 found = self.lookup(name)
                 if found is None or self.nodes[found].get("builtin"):
@@ -1130,7 +1201,7 @@ class TypeChecks:
                 return self.type_name_ft(e["arguments"][1])
             if name == "__builtin_types_compatible_p":
                 return B("int")
-            if name in ("__builtin_offsetof", "offsetof"):
+            if name in ("__builtin_offsetof", "offsetof", "__builtin_vectorelements"):
                 return B(self.evaluator.size_type())
             return None
         if kind == "GNULabelAddress":
@@ -1275,6 +1346,8 @@ class TypeChecks:
             return None if inner is None else "member" if inner != "rvalue" else "rvalue"
         if kind in ("CompoundLiteral", "StringLiteral"):
             return "literal"
+        if kind == "BuiltinExpression" and e.get("name") == "__builtin_vectorelements":
+            return "rvalue"
         if kind in ("BinaryExpression", "AssignmentExpression", "CommaExpression", "ConditionalExpression",
                     "CastExpression", "NumericLiteral", "CharacterLiteral", "CallExpression"):
             return "rvalue"
@@ -1854,7 +1927,8 @@ class TypeChecks:
             ok = self.is_arithmetic(t) if op in ("+", "-") else self.is_integer(t) if op == "~" else \
                 self.is_scalar(t)
             if not ok:
-                self.type_reject(at, f"invalid argument type {self.show(t)} to unary expression")
+                self.type_reject(at, f"invalid argument type {self.show(self.unary_conversion(t) if op == '~' else t)} "
+                                     f"to unary expression")
         elif op == "*":
             t = self.value_ft(operand)
             if not self.known_kind(t):
@@ -2398,6 +2472,8 @@ class TypeChecks:
             # "illegal initializer type", at the `{`; the list's elements initialize nothing — audit8 R10)
             self.pending_init.append(("illegal", src, t))
             return
+        if t is not None and t[0] == "b" and vector_shape(t[1]) is not None:
+            t = None            # (a vector: its elements are checked from its ctype below)
         if t is not None:
             for item in elements:
                 if item.get("type") != "DesignatedInitializer":

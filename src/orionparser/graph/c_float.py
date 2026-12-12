@@ -18,9 +18,9 @@ import math
 import re
 
 # format -> (significand bits including the leading one, minimum normal exponent, maximum exponent)
-FORMATS = {"half": (11, -14, 15), "single": (24, -126, 127), "double": (53, -1022, 1023),
+FORMATS = {"bfloat": (8, -126, 127), "half": (11, -14, 15), "fp16": (11, -14, 15), "single": (24, -126, 127), "double": (53, -1022, 1023),
            "x87": (64, -16382, 16383), "quad": (113, -16382, 16383)}
-RANK = {"half": 0, "single": 1, "double": 2, "x87": 3, "quad": 3}
+RANK = {"bfloat": -1, "half": 0, "fp16": 1, "single": 1, "double": 2, "x87": 3, "quad": 3}
 
 
 class R:
@@ -82,8 +82,12 @@ def fmt_of_words(words, target):
         names = [w for w in names if w != "_Complex"]
     if "_Float128" in names or "__float128" in names:
         return "quad"
-    if "_Float16" in names or "__fp16" in names:
+    if "_Float16" in names:
         return "half"
+    if "__fp16" in names:
+        return "fp16"           # (binary16 storage: every operation promotes it to float, `fmt_of` says single)
+    if "__bf16" in names:
+        return "bfloat"
     if "double" in names:
         return long_double(target) if "long" in names else "double"
     if "float" in names or "_Float32" in names:
@@ -142,7 +146,7 @@ def exact(x):
 
 def fmt_of(x):
     if isinstance(x, FP):
-        return x.fmt
+        return "single" if x.fmt == "fp16" else x.fmt
     return "double" if isinstance(x, float) else None
 
 

@@ -73,7 +73,7 @@ _STORAGE_CLASSES = frozenset({"typedef", "extern", "static", "auto", "register",
 _WIDTHS = {"short": "short", "long": "long"}
 _SIGNS = {"signed", "unsigned"}
 _SIGNABLE = {"int", "char", "__int128"}
-_COMPLEXABLE = {"float", "double", "_Float128", "_Float16"}
+_COMPLEXABLE = {"float", "double", "_Float128", "__float128", "_Float16"}
 
 
 def _spec_state(previous=None):
@@ -86,7 +86,12 @@ def _spec_state(previous=None):
 
 # Type specifiers of types a target may not have (Clang's err_type_unsupported: `__int128` on 32-bit ARM, `__float128`
 # on ARM and AArch64): the parser records where they are written (positions[("type_keyword", id(specifiers))]).
-TARGET_TYPE_KEYWORDS = frozenset({"__int128", "__float128"})
+TARGET_TYPE_KEYWORDS = frozenset({"__int128", "__float128", "__bf16"})
+
+
+def _shown(name):
+    """The name Clang's diagnostics give a type specifier (`__fp16` is `half` there)."""
+    return "half" if name == "__fp16" else name
 
 
 def _type_spec_name(spec):
@@ -312,7 +317,7 @@ class DeclarationRules:
             if previous[0] == value and slot != "type":
                 self.require_gnu(offset, f"duplicate '{value}' declaration specifier")
                 return
-            raise self.error(offset, f"cannot combine with previous '{previous[0]}' declaration specifier")
+            raise self.error(offset, f"cannot combine with previous '{_shown(previous[0])}' declaration specifier")
         state[slot] = (value, offset)
 
     def finish_type_specifiers(self, state):
@@ -322,21 +327,21 @@ class DeclarationRules:
         width, sign, complex_, type_ = state["width"], state["sign"], state["complex"], state["type"]
         tname = type_[0] if type_ else None
         if sign is not None and tname is not None and tname not in _SIGNABLE:
-            raise self.error(sign[1], f"'{tname}' cannot be signed or unsigned")
+            raise self.error(sign[1], f"'{_shown(tname)}' cannot be signed or unsigned")
         if sign is not None and tname is None:
             tname = "int"
         if width is not None:
             if tname is None:
                 tname = "int"
             elif not (tname == "int" or (width[0] == "long" and tname == "double")):
-                raise self.error(width[1], f"'{width[0]} {tname}' is invalid")
+                raise self.error(width[1], f"'{width[0]} {_shown(tname)}' is invalid")
         if complex_ is not None and complex_[0] == "_Complex":
             if tname is None:
                 self.require_gnu(complex_[1], "plain '_Complex' requires a type specifier")
             elif tname in ("int", "char", "__int128"):
                 self.require_gnu(type_[1] if type_ else complex_[1], "complex integer types")
             elif tname not in _COMPLEXABLE:
-                raise self.error(complex_[1], f"'_Complex {tname}' is invalid")
+                raise self.error(complex_[1], f"'_Complex {_shown(tname)}' is invalid")
         if complex_ is not None and complex_[0] == "_Imaginary":
             raise self.error(complex_[1], "imaginary types are not supported")
 

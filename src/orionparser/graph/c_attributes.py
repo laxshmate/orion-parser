@@ -82,7 +82,7 @@ _FORMAT_KINDS = {"NSString", "CFString", "strftime", "scanf", "printf", "printf0
 _FORMAT_IGNORED = {"gcc_diag", "gcc_cdiag", "gcc_cxxdiag", "gcc_tdiag"}
 _TYPE_WORDS = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool", "_Complex",
                "struct", "union", "enum", "const", "volatile", "restrict", "_Atomic", "__int128", "_Float128",
-               "__float128", "__typeof__", "__typeof", "typeof"}
+               "__float128", "_Float16", "__fp16", "__bf16", "__NSConstantString", "__typeof__", "__typeof", "typeof"}
 _TOKEN = re.compile(r"""\s*(?:
     (?P<string>(?:u8|[uUL])?"(?:[^"\\\n]|\\.)*")|
     (?P<char>(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*')|

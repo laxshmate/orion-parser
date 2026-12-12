@@ -108,6 +108,11 @@ def attribute_list(spelling):
     return out
 
 
+_VECTOR_KINDS = {"vector_size": "gcc", "ext_vector_type": "ext", "neon_vector_type": "neon",
+                 "neon_polyvector_type": "neonpoly"}
+_SIZE_ATTRIBUTES = ("mode",) + tuple(_VECTOR_KINDS)
+
+
 def _integer(text):
     """The value of a small constant expression of integer literals (``16``, ``1 << 4``, ``2 * 8``), or None."""
     text = re.sub(r"(?<=[0-9a-fA-F])[uUlL]+\b", "", text.strip())
@@ -276,7 +281,7 @@ class LayoutAttributes:
             found += self.attributes_in(field_start, field_end)
         if any(name == "packed" for _, name, _ in found):
             self.field_packed.add(var)
-        if any(name in ("mode", "vector_size") for _, name, _ in found):
+        if any(name in _SIZE_ATTRIBUTES for _, name, _ in found):
             own = self.attributes_in(field_start, field_end) if field_start is not None and field_end is not None \
                 else []
             specifiers = [f for f in found if f not in own]
@@ -307,7 +312,7 @@ class LayoutAttributes:
         end = self.declarator_begin(following) if following is not None else self.end_of(decl)
         own = self.attributes_in(self.declarator_begin(item), end)
         found += own
-        if any(name in ("mode", "vector_size") for _, name, _ in found):
+        if any(name in _SIZE_ATTRIBUTES for _, name, _ in found):
             info, chain = self.typedef_decl.get(node, (None, []))
             self.decl_chain = chain
             self.typedef_ct[node] = self.typed_by_attributes(
@@ -331,7 +336,7 @@ class LayoutAttributes:
         end = self.declarator_begin(following) if following is not None else self.end_of(decl)
         own = self.attributes_in(self.declarator_begin(item), end)
         found += own
-        if any(name in ("mode", "vector_size") for _, name, _ in found):
+        if any(name in _SIZE_ATTRIBUTES for _, name, _ in found):
             _, chain = self.chain(item["declarator"]) if item.get("declarator") is not None else (None, [])
             self.decl_chain = chain
             self.ctype[var] = self.typed_by_attributes(self.ctype.get(var), found[:len(found) - len(own)], own,
@@ -382,16 +387,18 @@ class LayoutAttributes:
         the x87 long double, TF / KF __float128 on x86-64).  ``declarator_derivs``: how many derivations of ``ct``
         its declarator writes; ``words``: the specifier type as written (for Clang's messages)."""
         for offset, name, argument in specifiers:
-            if name == "vector_size" and argument:
+            if name in _VECTOR_KINDS and argument:
                 base = (ct[0], tuple(ct[1][declarator_derivs:])) if ct is not None else None
-                found = self.vector_type(base, argument, self.attribute_name_at(offset, "vector_size"), words)
+                found = self.vector_type(base, argument, self.attribute_name_at(offset, name), words,
+                                         _VECTOR_KINDS[name])
                 if found is not None:
                     ct = (found[0], tuple(ct[1][:declarator_derivs]))
         for offset, name, argument in own:
-            if name == "vector_size" and argument:
+            if name in _VECTOR_KINDS and argument:
                 spelled = self.render(words, self.decl_chain) if getattr(self, "decl_chain", None) is not None \
                     else words
-                ct = self.vector_type(ct, argument, self.attribute_name_at(offset, "vector_size"), spelled) or ct
+                ct = self.vector_type(ct, argument, self.attribute_name_at(offset, name), spelled,
+                                      _VECTOR_KINDS[name]) or ct
         for offset, name, argument in specifiers + own:
             if name == "mode" and argument:
                 ct = self.mode_type(ct, argument, self.attribute_name_at(offset, "mode")) or ct
@@ -468,7 +475,8 @@ class LayoutAttributes:
         names = words.split() if words is not None else []
         is_int = words is not None and ev.int_type(words) is not None
         is_complex = "_Complex" in names
-        is_float = not is_complex and any(w in names for w in ("float", "double", "_Float128", "__float128"))
+        is_float = not is_complex and any(w in names for w in ("float", "double", "_Float128", "__float128",
+                                                                "_Float16", "__fp16", "__bf16"))
         if resolved[1] or (words is None and not (isinstance(resolved[0], int)
                                                    and self.nodes[resolved[0]].get("category") == "enum")):
             self.type_reject(at, "mode attribute only supported for integer and floating-point types")
@@ -492,7 +500,9 @@ class LayoutAttributes:
             if new is None and width == 128:
                 new = "__int128" if signed else "unsigned __int128"
         else:
-            if width == 32:
+            if width == 16:
+                new = "__fp16"          # (HF: Clang's HalfTy, on every target)
+            elif width == 32:
                 new = "float"
             elif width == 64:
                 new = "double" if layout["double"][0] == 8 else None
@@ -517,9 +527,36 @@ class LayoutAttributes:
             return self.vector_type((new, ()), str(vector * element[0]), at, new) if element else None
         return new, ()
 
-    def vector_type(self, ct, argument, at, spelled):
-        """``vector_size(N)`` of ``ct``: the vector type of N bytes of its elements, or None (Clang's errors at
-        ``at``)."""
+    def neon_checks(self, kind, words, argument, at):
+        """Clang's HandleNeonVectorTypeAttr: the target must have NEON (neither x86-64 nor this ARM profile does: only
+        AArch64), the length an integer constant, the element a permitted type (isPermittedNeonBaseType) and the vector
+        64 or 128 bits wide.  True when an error was reported."""
+        name = "neon_vector_type" if kind == "neon" else "neon_polyvector_type"
+        if self.builtin_target() != "aarch64":
+            where = "'neon', 'mve', 'sve' or 'sme'" if kind == "neon" else "'neon' or 'mve'"
+            self.type_reject(at, f"'{name}' attribute is not supported on targets missing {where}; specify an "
+                                 f"appropriate -march= or -mcpu=")
+            return True
+        n = _integer(argument)
+        if n is None:
+            return False
+        if kind == "neonpoly":
+            allowed = ("unsigned char", "unsigned short", "unsigned long", "unsigned long long")
+        else:
+            allowed = ("signed char", "unsigned char", "short", "unsigned short", "int", "unsigned int", "long",
+                       "unsigned long", "long long", "unsigned long long", "float", "double", "__fp16", "__bf16")
+        if words not in allowed:
+            self.type_reject(at, f"invalid vector element type '{words}'")
+            return True
+        element = self.evaluator.scalar_layout(words)
+        if element and n * element[0] * 8 not in (64, 128):
+            self.type_reject(at, "Neon vector size must be 64 or 128 bits")
+            return True
+        return False
+
+    def vector_type(self, ct, argument, at, spelled, kind="gcc"):
+        """``vector_size(N)`` of ``ct``: the vector type of N bytes of its elements (``ext_vector_type`` /
+        ``neon_vector_type`` / ``neon_polyvector_type``: of N elements), or None (Clang's errors at ``at``)."""
         resolved = self.resolve(ct) if ct is not None else None
         if resolved is None or isinstance(resolved[0], tuple):
             return None                     # (a type Orion does not know)
@@ -528,10 +565,12 @@ class LayoutAttributes:
         names = words.split() if words is not None else []
         arithmetic = words is not None and words not in self.vector_types and "_Bool" not in names \
             and "_Complex" not in names and (ev.int_type(words) is not None or any(
-                w in names for w in ("float", "double", "_Float128", "__float128")))
+                w in names for w in ("float", "double", "_Float128", "__float128", "_Float16", "__fp16", "__bf16")))
         if not arithmetic:
             # (Clang prints an array type without a space before its `[`: `int[2]`)
             self.type_reject(at, f"invalid vector element type '{spelled.replace(' [', '[', 1)}'")
+            return None
+        if kind in ("neon", "neonpoly") and self.neon_checks(kind, words, argument, at):
             return None
         n = _integer(argument)
         if n is None:
@@ -553,7 +592,9 @@ class LayoutAttributes:
             return None
         if n < 0:
             return None
-        if n % element[0]:
+        if kind != "gcc":
+            n *= element[0]                 # (a length in elements)
+        elif n % element[0]:
             self.type_reject(at, "vector size not an integral multiple of component size")
             return None
         key = f"__vector_size_{n}_{words.replace(' ', '_')}"

@@ -399,7 +399,8 @@ def classify_type(ev, e):
         return 4
     if ev.int_type(base) is not None:
         return 1
-    if any(w in words for w in ("float", "double", "_Float128", "__float128", "_Float32", "_Float64")):
+    if any(w in words for w in ("float", "double", "_Float128", "__float128", "_Float32", "_Float64", "_Float16",
+                                "__fp16", "__bf16")):
         return 8
     return -1
 
@@ -422,7 +423,7 @@ def _classify_ft(ev, t):
             return 4
         if name.startswith("_Complex"):
             return 9
-        if name in ("float", "double", "long double"):
+        if name in ("float", "double", "long double", "__float128", "_Float16", "__fp16", "__bf16"):
             return 8
         return 1
     return -1

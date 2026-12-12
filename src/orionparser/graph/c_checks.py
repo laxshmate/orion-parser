@@ -39,13 +39,16 @@ PTR, ARR, FUN = "ptr", "array", "func"
 _UNSIGNED_NAMES = {"unsigned char", "unsigned short", "unsigned int", "unsigned long", "unsigned long long",
                    "unsigned __int128", "char16_t"}
 _BUILTIN_WORDS = {"signed", "unsigned", "short", "long", "int", "char", "_Bool", "void", "float", "double",
-                  "_Complex", "__int128", "__float128", "_Float128"}
+                  "_Complex", "__int128", "__float128", "_Float128", "_Float16", "__fp16", "__bf16", "__NSConstantString"}
 
 
 def _canonical_words(words):
     """A builtin type written as specifier words (any order, C17 6.7.2p2) -> one canonical spelling, or None if
     it is not a plain builtin type.  `char`, `signed char` and `unsigned char` are three types."""
     parts = words.split()
+    if len(parts) == 1 and parts[0].startswith(("__SV", "__clang_sv")):
+        from orionparser.languages.c.clang_builtins import AARCH64_TYPES      # (AArch64's SVE types: sizeless)
+        return parts[0] if parts[0] in AARCH64_TYPES else None
     if not parts or any(p not in _BUILTIN_WORDS for p in parts):
         return None
     count = {w: parts.count(w) for w in _BUILTIN_WORDS}
@@ -58,6 +61,11 @@ def _canonical_words(words):
     if count["__float128"] or count["_Float128"]:
         # (`_Float128` is GCC's name in the system headers, and what mode(TF) makes on x86-64: Clang's __float128)
         return ("_Complex " if count["_Complex"] else "") + "__float128"
+    if count["__NSConstantString"]:
+        return "__NSConstantString"
+    for half in ("_Float16", "__fp16", "__bf16"):
+        if count[half]:
+            return ("_Complex " if count["_Complex"] else "") + half
     if count["float"] or count["double"]:
         name = "float" if count["float"] else "long double" if count["long"] else "double"
         return ("_Complex " if count["_Complex"] else "") + name
@@ -551,6 +559,8 @@ class SemanticChecks(AnalysisWarnings):
                 return "ice"
             if name in ("__builtin_offsetof", "offsetof"):
                 return self._eval_in_ice(e)
+            if name == "__builtin_vectorelements":
+                return "ice" if self.vector_elements(e) is not None else "not"
             return "not"
         if kind == "UnaryExpression":
             op = e["operator"]

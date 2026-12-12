@@ -16,11 +16,11 @@ from .system_headers import header_tokens
 # Built-ins that take type names: keywords of Clang in every mode (-pedantic-errors accepts them)
 _BUILTINS = {"__builtin_va_arg": "BUILTIN_VA_ARG", "__builtin_offsetof": "BUILTIN_OFFSETOF",
              "__builtin_types_compatible_p": "BUILTIN_TYPES_COMPATIBLE",
-             "__builtin_convertvector": "BUILTIN_CONVERTVECTOR"}
+             "__builtin_convertvector": "BUILTIN_CONVERTVECTOR", "__builtin_vectorelements": "BUILTIN_VECTORELEMENTS"}
 # GCC >= 7 knows these types; glibc then uses them, and otherwise typedefs them (`typedef float _Float32;`).
-_FLOAT_N = frozenset({"_Float16", "_Float32", "_Float64", "_Float32x", "_Float64x", "_Float128x", "__float128"})
+_FLOAT_N = frozenset({"_Float16", "__fp16", "__bf16", "_Float32", "_Float64", "_Float32x", "_Float64x", "_Float128x", "__float128"})
 # … of which Clang 18 has these as keywords on x86_64 (in user code of every mode too)
-_FLOAT_KEYWORDS = frozenset({"_Float16", "__float128"})
+_FLOAT_KEYWORDS = frozenset({"_Float16", "__fp16", "__bf16", "__float128"})
 
 
 class JournaledDict(dict):
@@ -860,6 +860,12 @@ class CGrammar(DeclarationRules, LexicalRules):
                     # Clang -pedantic-errors: "defining a type within '__builtin_offsetof' is a Clang extension"
                     self.require_gnu(self.aggregate_offsets[id(spec)], "type defined in __builtin_offsetof")
 
+    def p_builtin_vectorelements(self, p):
+        """primary : BUILTIN_VECTORELEMENTS '(' type_name ')'
+                   | BUILTIN_VECTORELEMENTS '(' expression ')'"""
+        # (Clang 18's UnaryExprOrTypeTrait: the number of elements of a vector type, or of an expression's)
+        p[0] = {"type": "BuiltinExpression", "name": p[1], "arguments": [p[3]]}
+
     def p_offset_member(self, p):
         """offset_member : MEMBER_NAME
                          | offset_member '.' MEMBER_NAME
@@ -1640,8 +1646,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 if builtin and self.stack_prefix(parser, builtin) is not None:
                     if following is None:
                         following = next(tokens, None)
-                    if following is not None and following.type == "(":
-                        token.type = builtin
+                    if following is not None and (following.type == "(" or builtin == "BUILTIN_VECTORELEMENTS"):
+                        token.type = builtin          # (a keyword of Clang 18: also without its `(`)
                 if token.type == "NAME" and self.stack_prefix(parser, "LABEL_NAME") is not None:
                     if following is None:
                         following = next(tokens, None)
@@ -1687,7 +1693,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                     if following is None:
                         following = next(tokens, None)
                     if following is not None and (following.type in {"TYPE", "STORAGE", "STATIC", "FUNCTION_SPEC", "QUALIFIER", "_ALIGNAS", "_ATOMIC", "STRUCT", "UNION", "ENUM", ")"}
-                            or (following.type == "NAME" and self.is_typedef(following.value, parser.symstack[:prefix]))):
+                            or (following.type == "NAME" and self.is_typedef(following.value, parser.symstack[:prefix]))
+                            or (following.type == "NAME" and following.value in _FLOAT_KEYWORDS
+                                and not self.is_typedef(following.value, parser.symstack[:prefix]))):
                         token.type = "PARAM_OPEN"
             elif token.type == ":" and enum_head:
                 if following is None:
