@@ -467,6 +467,10 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         as_zero = _zero_literal_edit(error)
         if as_zero is not None:
             passes.insert(0, dict(tolerant=False, edit_preprocessed=as_zero, _collect_pedantic=True))
+    # (-Wstrict-prototypes is reported while the declarator is parsed, at its `(`: the redeclaration checks of Sema
+    # — a builtin's definition, a redefinition, conflicting types, a different kind of symbol — come after it,
+    # though they stand at the name just before the `(`; audit9 P)
+    proto = getattr(error, "pedantic", False) and "without a prototype" in str(error)
     for extra in passes:
         _ORDERING.active = True
         try:
@@ -495,6 +499,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             holds = start is not None and until is not None and start <= error.offset < until
             bound = typo_limit if early or not holds else limit
             if at is not None and at < bound and until is not None and until <= bound:
+                if proto and re.fullmatch(r"[A-Za-z_$][\w$]*\s*", unit.source[at:error.offset]):
+                    continue            # (an error about the name `f` of `f(`: Sema acts on it after the declarator)
                 found.append((at, message))
         if found:
             break

@@ -330,9 +330,21 @@ class CGrammar(DeclarationRules, LexicalRules):
         (``gnu_extensions=False``) stands for Clang ``-std=c17 -pedantic-errors`` (spec §12.1): it rejects the
         extension unless Clang would stay silent there too — inside a system header (line marker flag 3) or
         under ``__extension__`` (the operand of the operator, or the declaration it starts)."""
-        if getattr(self, "gnu_extensions", False) or self.pedantic_silenced(offset):
+        message = f"GNU extension ({what}) outside GNU mode"
+        override = self.pragma_override(offset, message)       # (`#pragma GCC|clang diagnostic`: spec 12.22.5)
+        if override == "drop" or (override is None and getattr(self, "gnu_extensions", False)) \
+                or self.pedantic_silenced(offset):
             return
-        self.pedantic_error(offset, f"GNU extension ({what}) outside GNU mode")
+        self.pedantic_error(offset, message)
+
+    def pragma_override(self, offset, message):
+        """"error" / "drop" / None: what the `#pragma GCC|clang diagnostic` before ``offset`` makes of a diagnostic
+        (graph/c_diag_pragmas.py)."""
+        cached = getattr(self, "_diag_pragmas", None)
+        if cached is None or cached[0] is not self.source:
+            from orionparser.graph.c_diag_pragmas import DiagPragmas
+            cached = self._diag_pragmas = (self.source, DiagPragmas(self.source))
+        return cached[1].override(offset, message) if cached[1] else None
 
     def pedantic_error(self, offset, message):
         """An extension Clang -pedantic-errors reports and parses all the same: the CParseError is marked
@@ -360,9 +372,13 @@ class CGrammar(DeclarationRules, LexicalRules):
         """A function declarator without parameters, `()` (C17 6.7.6.3p14): Clang -pedantic-errors reports
         -Wstrict-prototypes at its `(` (spec §12.1.3, the strict mode of the graph analysis; ``strict_prototypes``),
         except in a system header or under ``__extension__``."""
-        if not getattr(self, "strict_prototypes", False) or getattr(self, "gnu_extensions", False)                 or self.pedantic_silenced(offset):
+        message = "a function declaration without a prototype is deprecated in all versions of C"
+        override = self.pragma_override(offset, message)
+        if override == "drop" or self.pedantic_silenced(offset):
             return
-        self.pedantic_error(offset, "a function declaration without a prototype is deprecated in all versions of C")
+        if override is None and (not getattr(self, "strict_prototypes", False) or getattr(self, "gnu_extensions", False)):
+            return
+        self.pedantic_error(offset, message)
 
     def pedantic_silenced(self, offset):
         flags = getattr(self, "marker_flags", None)
@@ -971,7 +987,12 @@ class CGrammar(DeclarationRules, LexicalRules):
         undefined) keep the others as Unresolved symbols."""
         end = token.lexpos + len(getattr(token, "spelling", None) or token.value)
         if self.source.startswith("(", _skip_layout(self.source, end)):
-            if getattr(self, "gnu_extensions", False) and getattr(self, "lenient", False):
+            # (`#pragma GCC|clang diagnostic ignored|warning "-Wimplicit-function-declaration"`: an implicit
+            # declaration; `error` makes it an error again under the lenient tier: spec 12.22.5)
+            override = self.pragma_override(token.lexpos, "call to undeclared function")
+            if override == "drop":
+                return
+            if override is None and getattr(self, "gnu_extensions", False) and getattr(self, "lenient", False):
                 return              # (-Wno-error=implicit-function-declaration: an implicit declaration)
             if token.value.startswith(_IMPLICIT_PREFIXES) and getattr(token, "in_system", False):
                 return              # (a DefaultError warning: Clang shows none in a system header)
@@ -1033,6 +1054,11 @@ class CGrammar(DeclarationRules, LexicalRules):
                         return
                     break
         if bool(previous) != declaring_typedef:
+            # (-Wstrict-prototypes of `T()` is reported while the declarator is parsed, before Sema's error
+            # at the name; audit9 P)
+            empty = re.compile(r"\s*(\()\s*\)").match(self.source, token.lexpos + len(token.value))
+            if empty is not None and getattr(self, "strict_prototypes", False):
+                self.require_prototype(empty.start(1))
             raise self.error(token.lexpos, f"redefinition of '{token.value}' as different kind of symbol")
 
     def is_declared(self, name, stack):
@@ -1328,10 +1354,12 @@ class CGrammar(DeclarationRules, LexicalRules):
             # `int z __attribute__((aligned(4))) [[gnu::cold]];`: Clang reads C23 attributes right after the
             # declarator's name (ParseDirectDeclarator), not after the GNU ones that end a declarator (audit9 D3)
             self.attributes_end_declarator(token, parser, c23=True)
-        if not getattr(self, "gnu_extensions", False) and not getattr(token, "in_system", False) \
-                and not self.pedantic_silenced(token.lexpos):
+        c23_message = "[[]] attributes are a C23 extension"
+        c23_override = self.pragma_override(token.lexpos, c23_message)
+        if c23_override != "drop" and (c23_override == "error" or not getattr(self, "gnu_extensions", False)) \
+                and not getattr(token, "in_system", False) and not self.pedantic_silenced(token.lexpos):
             try:
-                self.pedantic_error(token.lexpos, "[[]] attributes are a C23 extension")
+                self.pedantic_error(token.lexpos, c23_message)
             except CParseError as error:
                 # (cut and completed as at a syntax error: a constraint error of what comes before, a tag's body,
                 # is found first; the attributes may be an error of their own later, audit9)

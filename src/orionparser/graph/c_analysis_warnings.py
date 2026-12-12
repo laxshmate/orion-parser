@@ -1,0 +1,129 @@
+"""Warnings Clang gives only where they are asked for, raised to errors by `#pragma GCC|clang diagnostic error "-W…"`
+(docs/specs/c-property-graph-spec.md §12.22.5).
+
+They are all default-on warnings that Orion otherwise never reports, so each is detected only when a diagnostic
+pragma before it makes it an error (``SemanticChecks.diag_override``): no change for any other source.
+
+* `-Wdivision-by-zero`, `-Wshift-count-overflow`, `-Wshift-count-negative`: Sema's DiagRuntimeBehavior.  In a function
+  they are kept until the function's analysis (AnalysisBasedWarnings flushes PossiblyUnreachableDiags: dropped when
+  the statement is not reachable in the CFG) and reported after every error of the body, before `-Wreturn-type`.
+* `-Wreturn-type`, control reaches the end of a non-void function (CheckFallThroughForBody).
+"""
+from __future__ import annotations
+
+_COMPOUND = {"/=": "/", "%=": "%", "<<=": "<<", ">>=": ">>"}
+
+
+class AnalysisWarnings:
+    """Mixin of SemanticChecks."""
+
+    def promoted_bits(self, expression):
+        """The width in bits of the integer-promoted type of ``expression``, or None."""
+        try:
+            typed = self.evaluator.type_of(expression)
+            promoted = self.evaluator.promoted(typed) if typed is not None else None
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            return None
+        if promoted is None:
+            return None
+        ct = promoted[0]
+        if ct is None or ct[1] or not isinstance(ct[0], str):
+            return None
+        found = self.evaluator.int_type(ct[0])
+        return found[0] if found else None
+
+    def check_operand_values(self, e, op, compound=False):
+        """`x / 0`, `x % 0`, `x << 40`, `x >> -1`: the warnings a diagnostic pragma may have made errors."""
+        if not self.check_on or not self.diag_pragmas or self.unevaluated:
+            return
+        base = _COMPOUND.get(op) if compound else op
+        if base not in ("/", "%", "<<", ">>"):
+            return
+        right = e.get("right")
+        if right is None:
+            return
+        at = self.operator_after(e["left"], op)
+        if at is None:
+            return
+        try:
+            value = self.evaluator.fold_int(right)
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            return
+        if value is None:
+            return
+        message = None
+        if base in ("/", "%"):
+            if value == 0:
+                message = "division by zero is undefined" if base == "/" else "remainder by zero is undefined"
+        elif value < 0:
+            message = "shift count is negative"
+        else:
+            bits = self.promoted_bits(e["left"])
+            if bits is not None and value >= bits:
+                message = "shift count >= width of type"
+        if message is None or self.diag_override(at, message) != "error":
+            return
+        if self.fn is None:
+            self.reject(at, message, forced=True)
+            return
+        late = getattr(self.fn, "late_diags", None)
+        if late is None:
+            late = self.fn.late_diags = []
+        late.append((at, message))
+
+    def analysis_warnings(self, flow, body, falls_off):
+        """After the body of a function: the deferred warnings of its reachable statements, then the end of a
+        non-void function.  ``falls_off``: the cfg preds that flow out of the body into Exit."""
+        fn = flow.fn
+        late = getattr(fn, "late_diags", None)
+        if not self.check_on or not self.diag_pragmas:
+            return
+        reachable = None
+        if late:
+            reachable = flow.reachable()
+            for offset, message in late:
+                if self.statement_reachable(fn, offset, reachable):
+                    self.reject(offset, message, forced=True)
+        self.check_falloff(flow, body, falls_off, reachable)
+
+    def statement_reachable(self, fn, offset, reachable):
+        """Is the innermost statement around ``offset`` reached from Entry?  (Unknown: yes.)"""
+        best = None
+        for key, node in fn.stmt_map.items():
+            span = self.positions.get(key)
+            if span is None or not (span[0] <= offset < span[1]):
+                continue
+            if best is None or span[1] - span[0] < best[0]:
+                best = (span[1] - span[0], node)
+        if best is None:
+            return True
+        nodes = best[1] if isinstance(best[1], list) else [best[1]]
+        nodes = [n for n in nodes if n is not None]
+        return not nodes or any(n in reachable for n in nodes)
+
+    def check_falloff(self, flow, body, falls_off, reachable):
+        """Clang's CheckFallThroughForBody: "non-void function does not return a value [in all control paths]"
+        at the closing brace of a non-void function whose end is reachable.  `main` is exempt (C99 5.1.2.2.3)."""
+        fn = flow.fn
+        if fn.name == "main":
+            return
+        fct = self.resolve(self.ctype.get(fn.node))
+        if fct is None or fct[1][:1] != ("func",):
+            return
+        returned = self.resolve((fct[0], fct[1][1:]))
+        if returned is None or (returned[0] == "void" and not returned[1]):
+            return
+        if self.nodes[fn.node].get("noreturn"):
+            return
+        if reachable is None:
+            reachable = flow.reachable()
+        if not any(source in reachable for source, _ in falls_off if source >= 0):
+            return
+        from . import model as M
+        live_return = any(branch == M.RETURN and source in reachable for source, _node, branch in flow.branches)
+        span = self.positions.get(id(body))
+        if span is None:
+            return
+        message = "non-void function does not return a value" + (" in all control paths" if live_return else "")
+        if self.diag_override(span[1] - 1, message) == "error":
+            self.reject(span[1] - 1, message, forced=True)

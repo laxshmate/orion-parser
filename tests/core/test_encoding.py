@@ -56,8 +56,11 @@ class TestReadFile:
         assert "x = 1" in result
 
 
-@pytest.mark.parametrize("suffix", [".i", ".ii"])
-def test_preprocessed_file_prefers_utf8_with_legacy_fallback(tmp_path, monkeypatch, suffix):
+# (a C `.i` is read as UTF-8 with the bytes that are not UTF-8 kept one character each, as Clang's lexer sees them —
+# spec 12.21 R15, audit8; a C++ `.ii` still falls back to the detected legacy charset)
+@pytest.mark.parametrize("suffix, legacy", [(".i", 'const char *unit = "\udcb5s";\n'),
+                                            (".ii", 'const char *unit = "\u00b5s";\n')])
+def test_preprocessed_file_prefers_utf8_with_legacy_fallback(tmp_path, monkeypatch, suffix, legacy):
     from orionparser.registry import get_pipeline
 
     path = tmp_path / ("literal" + suffix)
@@ -67,4 +70,4 @@ def test_preprocessed_file_prefers_utf8_with_legacy_fallback(tmp_path, monkeypat
     path.write_bytes(text.encode("utf-8-sig"))
     assert pipeline.preprocess_file(path) == text
     path.write_bytes(text.encode("latin-1"))
-    assert pipeline.preprocess_file(path) == text
+    assert pipeline.preprocess_file(path) == legacy

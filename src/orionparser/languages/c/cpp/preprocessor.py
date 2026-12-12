@@ -3273,11 +3273,75 @@ class _Run:
             if t.kind != STRING or not t.text.startswith('"'):
                 break
             if not self._clang_literal(t, at):
-                return
+                return False
+        return True
+
+    _DIAGNOSTIC_SEVERITIES = ("error", "warning", "ignored", "fatal")
+
+    def _diagnostic_pragma(self, rest, operator):
+        """`#pragma GCC|clang diagnostic ...` as Clang's PragmaDiagnosticHandler reads it (spec 12.22.5): a missing
+        string is an error in both modes; the other complaints (-Wunknown-pragmas, -Wunknown-warning-option) are
+        warnings, errors with -pedantic-errors (they belong to -Wpedantic) — the strict analysis.  The
+        message / literal errors of the strings come first (``_pragma_literals``)."""
+        from ..clang_warning_groups import WARNING_GROUPS
+        toks = rest[2:]
+        at = self._clang_ref(self._pragma_operator) if operator and self._pragma_operator is not None else None
+        eod = None
+
+        def where(t):
+            nonlocal eod
+            if t is None:
+                eod = eod or (self._eol() if not operator else None)
+                t = eod
+            return at if at is not None else t
+
+        def complain(t, message):
+            if self.clang:
+                self.warn(where(t), message, "pedwarn")
+
+        first = toks[0] if toks else None
+        if first is None or first.kind != IDENT:
+            complain(first, "pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop'")
+            return
+        name = first.text
+        if name in ("push", "pop"):
+            after = toks[1] if len(toks) > 1 else None
+            if name == "push":
+                self._diag_push_depth = getattr(self, "_diag_push_depth", 0) + 1
+            elif getattr(self, "_diag_push_depth", 0) == 0:
+                complain(after, "pragma diagnostic pop could not pop, no matching push")
+            else:
+                self._diag_push_depth -= 1
+            if after is not None:
+                complain(after, "unexpected token in pragma diagnostic")
+            return
+        if name not in self._DIAGNOSTIC_SEVERITIES:
+            complain(toks[1] if len(toks) > 1 else None,
+                     "pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop'")
+            return
+        strings = [t for t in toks[1:]]
+        if not strings or strings[0].kind != STRING or not strings[0].text.startswith('"'):
+            self.error(where(strings[0] if strings else None), "expected string literal in pragma diagnostic")
+            return
+        group_at = strings[0]
+        value, index = "", 0
+        while index < len(strings) and strings[index].kind == STRING and strings[index].text.startswith('"'):
+            value += self._interpret(strings[index])
+            index += 1
+        if index < len(strings):
+            complain(strings[index], "unexpected token in pragma diagnostic")
+            return
+        if len(value) < 3 or value[0] != "-" or value[1] not in "WR":
+            complain(group_at, 'pragma diagnostic expected option name (e.g. "-Wundef")')
+            return
+        if value[1] == "W" and value[2:] not in WARNING_GROUPS:
+            complain(group_at, f"unknown warning group '{value}', ignored")
 
     def run_pragma(self, rest, ref, line, b, operator=False):
         """Returns True when the pragma was handled internally (nothing printed)."""
-        self._pragma_literals(rest, operator)
+        if self._pragma_literals(rest, operator) is not False and len(rest) > 1 and rest[1].kind == IDENT \
+                and rest[1].text == "diagnostic" and rest[0].kind == IDENT and rest[0].text in ("GCC", "clang"):
+            self._diagnostic_pragma(rest, operator)
         first = rest[0] if rest else None
         name = first.text if first is not None and first.kind == IDENT else None
         sub = rest[1].text if len(rest) > 1 and rest[1].kind == IDENT else None

@@ -79,7 +79,6 @@ DEFINITIONS = [
     ("int __builtin_clz(unsigned x) { return 0; }\n", "1:5: definition of builtin function '__builtin_clz'"),
     ("void __atomic_thread_fence(int o) { }\n", "1:6: definition of builtin function '__atomic_thread_fence'"),
     ("int __builtin_abs(x) int x; { return x; }\n", "1:5: definition of builtin function '__builtin_abs'"),
-    ("int __builtin_abs() { return 0; }\n", "1:5: definition of builtin function '__builtin_abs'"),
     ("extern int __builtin_abs(int x) { return x; }\n", "1:12: definition of builtin function '__builtin_abs'"),
     ("extern inline __attribute__((gnu_inline)) int __builtin_abs(int x) { return x; }\n",
      "1:47: definition of builtin function '__builtin_abs'"),
@@ -100,6 +99,15 @@ def check(tmp_path, cases, targets=ALL, modes=("gnu", "strict"), tier="plain", p
 
 def test_definition_of_a_generic_builtin(tmp_path):
     check(tmp_path, DEFINITIONS)
+
+
+def test_definition_of_a_builtin_with_empty_parentheses(tmp_path):
+    # (audit9 P: -pedantic-errors reports -Wstrict-prototypes while the declarator is parsed, at its `(`, before
+    # Sema's "definition of builtin function" at the name)
+    text = "int __builtin_abs() { return 0; }\n"
+    for target in ALL:
+        assert verdict(tmp_path, text, target, "gnu") == "F:1:5: definition of builtin function '__builtin_abs'"
+        assert verdict(tmp_path, text, target, "strict").startswith("F:1:18: a function declaration without a prototype")
 
 
 def test_target_builtins_differ_per_target(tmp_path):

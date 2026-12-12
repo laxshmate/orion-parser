@@ -4189,6 +4189,7 @@ class _Flow:
         self.visit(fn.entry)
         out = self.stmt(body, [(fn.entry, M.FLOW)])
         self.link(out, fn.exit)
+        self.b.analysis_warnings(self, body, out)       # (spec 12.22.5: warnings a diagnostic pragma made errors)
         for jump, label in fn.gotos:
             target = fn.labels.get(label)
             if target is not None:

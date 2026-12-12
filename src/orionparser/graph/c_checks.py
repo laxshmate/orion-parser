@@ -31,6 +31,9 @@ Checks (Clang's diagnostic in parentheses):
 """
 from __future__ import annotations
 
+from .c_analysis_warnings import AnalysisWarnings
+from .c_diag_pragmas import DiagPragmas
+
 PTR, ARR, FUN = "ptr", "array", "func"
 
 _UNSIGNED_NAMES = {"unsigned char", "unsigned short", "unsigned int", "unsigned long", "unsigned long long",
@@ -72,24 +75,35 @@ class SemanticError(ValueError):
         self.offset = offset
 
 
-class SemanticChecks:
+class SemanticChecks(AnalysisWarnings):
     """Mixin of CGraphBuilder: the checks above."""
 
     def checks_init(self, unit):
         self.check_on = (not getattr(unit, "tolerant", False) or getattr(unit, "force_checks", False)) \
             and hasattr(unit, "diagnostic")
         self.strict = not getattr(unit, "gnu_extensions", True)
+        self.diag_pragmas = DiagPragmas(getattr(unit, "source", None))
+        self.pedantic_on = self.strict or bool(self.diag_pragmas)    # (an extension check can matter: spec 12.22.5)
         self.extension_depth = 0
         self.switch_cases = []
         self.check_node = None
         self.held_rejects = None        # (while not None: the errors of the checks run later in Clang, see hold)
 
     # -- reporting ---------------------------------------------------------------------------------------------
-    def reject(self, offset, message, pedantic=False):
+    def diag_override(self, offset, message, kind=None):
+        """What ``#pragma GCC|clang diagnostic`` makes of the diagnostic: "error", "drop" or None (spec 12.22.5)."""
+        if not self.diag_pragmas:
+            return None
+        return self.diag_pragmas.override(offset, message, kind)
+
+    def reject(self, offset, message, pedantic=False, forced=False):
         if not self.check_on or offset is None:
             return
+        override = None if forced else self.diag_override(offset, message, "pedantic" if pedantic else None)
+        if override == "drop":
+            return
         if pedantic:
-            if not self.strict or self.extension_depth:
+            if self.extension_depth or (not self.strict and override != "error"):
                 return
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):
@@ -210,12 +224,19 @@ class SemanticChecks:
                 return "void"
         return None
 
+    def designator_kind(self, ct):
+        """"function" for a function designator (`h + 1`: it decays to a pointer to the function type)."""
+        ct = self.resolve(ct)
+        return "function" if ct is not None and ct[1][:1] == (FUN,) else None
+
     # -- pointer arithmetic, sizeof ----------------------------------------------------------------------------
     def check_pointer_arithmetic(self, e, op, left, right):
         self.about(e)
-        if not self.check_on or not self.strict or op not in ("+", "-"):
+        self.check_operand_values(e, op)
+        if not self.check_on or not self.pedantic_on or op not in ("+", "-"):
             return
-        kinds = [self.pointee_kind(self.ctype.get(side)) for side in (left, right)]
+        kinds = [self.pointee_kind(self.ctype.get(side)) or self.designator_kind(self.ctype.get(side))
+                 for side in (left, right)]
         if op == "-" and kinds[0] and kinds[1]:
             self.reject(self.operator_after(e["left"], "-"), "arithmetic on pointers to void is a GNU extension",
                         pedantic=True)
@@ -227,7 +248,7 @@ class SemanticChecks:
 
     def check_increment(self, e, op, child):
         self.about(e)
-        if not self.check_on or not self.strict:
+        if not self.check_on or not self.pedantic_on:
             return
         kind = self.pointee_kind(self.ctype.get(child))
         if kind:
@@ -237,7 +258,8 @@ class SemanticChecks:
 
     def check_compound_assignment(self, e, op, left):
         self.about(e)
-        if not self.check_on or not self.strict or op not in ("+=", "-="):
+        self.check_operand_values(e, op, compound=True)
+        if not self.check_on or not self.pedantic_on or op not in ("+=", "-="):
             return
         kind = self.pointee_kind(self.ctype.get(left))
         if kind:
@@ -247,7 +269,7 @@ class SemanticChecks:
 
     def check_sizeof(self, e, op, ct, type_operand):
         self.about(e)
-        if not self.check_on or not self.strict or ct is None:
+        if not self.check_on or not self.pedantic_on or ct is None:
             return
         resolved = self.resolve(ct)
         if resolved is None:
@@ -262,7 +284,7 @@ class SemanticChecks:
     # -- conditional, return -----------------------------------------------------------------------------------
     def check_conditional(self, e, then_node, else_node):
         self.about(e)
-        if not self.check_on or not self.strict or e.get("consequent") is None:
+        if not self.check_on or not self.pedantic_on or e.get("consequent") is None:
             return
         sides = [(e["consequent"], then_node), (e["alternate"], else_node)]
         voids = [self.void_type(self.ctype.get(node)) for _, node in sides]
@@ -289,8 +311,11 @@ class SemanticChecks:
         # (-Wno-error=return-type, the lenient tier: GNU mode only, -pedantic-errors keeps them errors)
         return_type = not (getattr(self.unit, "lenient", False) and not self.strict)
         if expression is None:
-            if not void_function and return_type:      # (Clang: ext_return_missing_expr, DefaultError)
-                self.reject(keyword, f"non-void function '{name}' should return a value")
+            if not void_function:                      # (Clang: ext_return_missing_expr, DefaultError)
+                message = f"non-void function '{name}' should return a value"
+                override = self.diag_override(keyword, message)
+                if override == "error" or (override is None and return_type):
+                    self.reject(keyword, message, forced=True)
             return
         ct = self.ctype.get(value)
         if ct is None:
@@ -299,14 +324,19 @@ class SemanticChecks:
             except (KeyError, TypeError, AttributeError, ValueError):
                 typed = None
             ct = typed[0] if typed is not None else None
-        if ct is None:
+        # (a type the checker knows and the builder's ctype does not: `*(c ? a : b)` of incompatible pointers is void)
+        known = self.value_ft(expression)
+        void_value = (known is not None and self.void_t(known)) or (ct is not None and self.void_type(ct))
+        if ct is None and not void_value:
             return
-        void_value = self.void_type(ct)
         if void_function:
             if void_value:
                 self.reject(keyword, f"void function '{name}' should not return void expression", pedantic=True)
-            elif return_type:                    # (Clang: ext_return_has_expr, DefaultError)
-                self.reject(keyword, f"void function '{name}' should not return a value")
+            else:                                # (Clang: ext_return_has_expr, DefaultError)
+                message = f"void function '{name}' should not return a value"
+                override = self.diag_override(keyword, message)
+                if override == "error" or (override is None and return_type):
+                    self.reject(keyword, message, forced=True)
         elif void_value:
             self.reject(self.written_start(expression),
                         "returning 'void' from a function with incompatible result type")
@@ -330,7 +360,7 @@ class SemanticChecks:
     # -- inline functions (C17 6.7.4p3) ------------------------------------------------------------------------
     def check_internal_in_inline(self, e, target):
         self.about(e)
-        if not self.check_on or not self.strict or self.fn is None or self.unevaluated:
+        if not self.check_on or not self.pedantic_on or self.fn is None or self.unevaluated:
             return
         fdata = self.nodes[self.fn.node]
         if not fdata.get("inline") or fdata.get("storage") == "static":

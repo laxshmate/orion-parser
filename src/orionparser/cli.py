@@ -730,7 +730,40 @@ def cmd_target(args: argparse.Namespace) -> None:
     print(f"in use: {chosen if chosen is not None else 'minimal (no system headers)'}  [{how}]")
 
 
+_ASCII_PUNCTUATION = {"\u2014": "-", "\u2013": "-", "\u2012": "-", "\u2212": "-", "\u2018": "'", "\u2019": "'",
+                      "\u201c": '"', "\u201d": '"', "\u2026": "...", "\u2192": "->", "\u00a0": " "}
+
+
+def _console_fallback(error):
+    """Encoding error handler of the console streams: a character the console's code page (cp932 ...) cannot show
+    is written as plain ASCII punctuation (an em dash as ``-``), else as ``\\uXXXX`` — never an exception."""
+    if not isinstance(error, UnicodeEncodeError):
+        raise error
+    out = []
+    for ch in error.object[error.start:error.end]:
+        code = ord(ch)
+        out.append(_ASCII_PUNCTUATION.get(ch) or (f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"))
+    return "".join(out), error.end
+
+
+def _tolerant_console() -> None:
+    """``python -m orionparser --help`` on a cp932 console wrote an em dash and died with UnicodeEncodeError: the
+    standard streams keep their encoding but no longer fail on what it cannot encode."""
+    import codecs
+    codecs.register_error("orion_console", _console_fallback)
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            if (getattr(stream, "errors", "strict") or "strict") in ("strict", "surrogateescape"):
+                reconfigure(errors="orion_console")
+        except (ValueError, OSError):
+            pass
+
+
 def main() -> None:
+    _tolerant_console()
     parser = argparse.ArgumentParser(
         prog="orion-parser",
         description="OrionParser — Multi-language source code analysis engine",

@@ -240,14 +240,19 @@ class TypeChecks:
             self.reject(offset, message, pedantic=True)
             return
         if level in ("default", "ext"):
-            if level == "ext" and not self.strict:
+            # (a `#pragma GCC|clang diagnostic` before the place decides first: spec 12.22.5)
+            override = self.diag_override(offset, message, level)
+            if override == "drop":
                 return
-            if level == "default" and getattr(self.unit, "lenient", False) and not self.strict:
-                return
+            if override is None:
+                if level == "ext" and not self.strict:
+                    return
+                if level == "default" and getattr(self.unit, "lenient", False) and not self.strict:
+                    return
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):
                 return
-        self.reject(offset, message)
+        self.reject(offset, message, forced=True)
 
     # -- declared types ----------------------------------------------------------------------------------------
     def attribute_in(self, node):
@@ -2465,6 +2470,11 @@ class TypeChecks:
         old = self.var_ft.get(previous)
         if old is not None and new is not None and old[0] == "f" and new[0] == "f":
             same = self.redeclared_function_compatible(old, new)
+            if same is not False and definition and ast is not None and old[2] is not None and new[2] is None \
+                    and new[4] is None and not (self.chain(ast["declarator"])[1][0].get("parameters") or []):
+                # (a definition `f() {}` is an old-style one with no parameter: it conflicts with a prototype of
+                # parameters or a variadic one — MergeFunctionDecl; the converse, a later prototype, merges)
+                same = False if old[2] or old[3] else same
             if same is False:
                 self.type_reject(offset, f"conflicting types for '{name}'")
                 return

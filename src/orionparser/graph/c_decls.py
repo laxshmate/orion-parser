@@ -88,7 +88,7 @@ class DeclChecks:
         """Before the type of an array size is checked, Clang's Sema has checked the size expression itself: its
         pedantic diagnostics come first (strict mode) — a conditional expression with one void side (at that
         side), arithmetic on a pointer to void or to a function (at the operator)."""
-        if not self.check_on or not self.strict:
+        if not self.check_on or not self.pedantic_on:
             return
         stack = [e]
         while stack:

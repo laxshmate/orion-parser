@@ -1,0 +1,213 @@
+"""`#pragma GCC|clang diagnostic` (docs/specs/c-property-graph-spec.md §12.22.5).
+
+Clang keeps a diagnostic state per source position: ``push`` / ``pop`` and ``error`` / ``fatal`` / ``warning`` /
+``ignored "-Wname"`` change the severity of the diagnostics in the group ``name`` from there on.  The pragmas stay in
+the preprocessed text (both preprocessors print them), so the state at an offset is a replay of the pragmas before it.
+
+Only diagnostics Orion can detect are mapped (``DIAGNOSTICS``: message pattern -> flag, groups).  Everything else a
+pragma could name is a warning Orion does not model (the unknown-group warning, ``-Wunused-*`` …): no effect.
+"""
+import re
+from bisect import bisect_right
+
+_PRAGMA = re.compile(r'^[ \t]*#[ \t]*pragma[ \t]+(?:GCC|clang)[ \t]+diagnostic[ \t]+([a-z]+)(?:[ \t]+"((?:[^"\\\n]|\\.)*)")?',
+                     re.M)
+_SEVERITY = {"error": "error", "fatal": "error", "warning": "warning", "ignored": "ignored"}
+
+# flag -> the groups that contain it (besides itself and "everything")
+_GNU = ("gnu", "pedantic")
+GROUPS = {
+    "gnu-pointer-arith": ("pointer-arith", *_GNU),
+    "pointer-arith": ("pedantic",),
+    "gnu-folding-constant": ("gnu",),
+    "gnu-flexible-array-initializer": _GNU,
+    "gnu-variable-sized-type-not-at-end": ("gnu",),
+    "gnu-union-cast": _GNU,
+    "gnu-complex-integer": _GNU,
+    "flexible-array-extensions": ("pedantic",),
+    "incompatible-pointer-types-discards-qualifiers": ("incompatible-pointer-types",),
+    "incompatible-pointer-types": (),
+    "incompatible-function-pointer-types": ("incompatible-pointer-types",),
+    "pointer-sign": (),
+    "int-conversion": ("conversion",),
+    "compare-distinct-pointer-types": (),
+    "ordered-compare-function-pointers": (),
+    "pointer-integer-compare": (),
+    "void-ptr-dereference": (),
+    "pointer-type-mismatch": (),
+    "conditional-type-mismatch": (),
+    "excess-initializers": (),
+    "knr-promoted-parameter": (),
+    "static-in-inline": ("pedantic",),
+    "main": (),
+    "return-type": ("most", "all"),
+    "implicit-function-declaration": ("implicit", "most", "all"),
+    "division-by-zero": ("div-by-zero",),
+    "shift-count-overflow": (),
+    "shift-count-negative": (),
+    "": ("pedantic",),                       # (an extension with no flag of its own: -Wpedantic only)
+    # (the parser's extensions, require_gnu: PARSER_FLAGS)
+    "gnu-empty-struct": _GNU,
+    "gnu-case-range": _GNU,
+    "gnu-conditional-omitted-operand": _GNU,
+    "gnu-label-as-value": _GNU,
+    "gnu-alignof-expression": ("gnu",),
+    "gnu-offsetof-extensions": _GNU,
+    "gnu-auto-type": _GNU,
+    "gnu-statement-expression": _GNU,
+    "gnu-designator": ("gnu",),
+    "gnu-range-designator": (*_GNU, "gnu-designator"),
+    "zero-length-array": _GNU,
+    "c23-extensions": ("c2x-extensions", "pedantic"),
+    "c23-label": ("c23-extensions", "c2x-extensions"),
+    "fixed-enum-extension": ("pedantic",),
+    "extra-semi": ("pedantic",),
+    "strict-prototypes": ("pedantic",),
+    "duplicate-decl-specifier": (),
+    "plain-complex": (),
+    "missing-declarations": (),
+}
+
+# the `what` of the parser's require_gnu -> the flag of Clang's diagnostic
+PARSER_FLAGS = {
+    "complex integer types": "gnu-complex-integer",
+    "empty struct or union": "gnu-empty-struct",
+    "empty initializer": "c23-extensions",
+    "declaration does not declare anything": "missing-declarations",
+    "forward reference to an 'enum' type": "",
+    "enumeration types with a fixed underlying type are a Clang extension": "fixed-enum-extension",
+    "'_Static_assert' with no message": "c23-label",
+    "zero size array": "zero-length-array",
+    "old-style field designator": "gnu-designator",
+    "range designator": "gnu-range-designator",
+    "missing '=' in designator": "gnu-designator",
+    "case range": "gnu-case-range",
+    "conditional with omitted operand": "gnu-conditional-omitted-operand",
+    "computed goto": "gnu-label-as-value",
+    "label address": "gnu-label-as-value",
+    "'_Alignof' applied to an expression": "gnu-alignof-expression",
+    "type defined in __builtin_offsetof": "gnu-offsetof-extensions",
+    "extra ';' inside a struct or union": "extra-semi",
+    "label at end of compound statement": "c23-label",
+    "__auto_type": "gnu-auto-type",
+    "statement expression": "gnu-statement-expression",
+    "plain '_Complex' requires a type specifier": "plain-complex",
+}
+
+# (pattern of the message, flag, default error?)  First match wins; a flag of "" has no group of its own.
+DIAGNOSTICS = [(re.compile(p), f, d) for p, f, d in (
+    (r"arithmetic on (?:a )?pointers? to (?:void|the function type)", "gnu-pointer-arith", False),
+    (r"subscript of a pointer to void", "gnu-pointer-arith", False),
+    (r"invalid application of '.*' to a (?:void|function) type", "pointer-arith", False),
+    (r"incompatible (?:integer to pointer|pointer to integer) conversion", "int-conversion", True),
+    (r"incompatible function pointer types", "incompatible-function-pointer-types", True),
+    (r".* discards qualifiers", "incompatible-pointer-types-discards-qualifiers", False),
+    (r"incompatible pointer types", "incompatible-pointer-types", False),
+    (r".* converts between pointers to integer types", "pointer-sign", False),
+    (r"comparison of distinct pointer types", "compare-distinct-pointer-types", False),
+    (r"ordered comparison of function pointers", "ordered-compare-function-pointers", False),
+    (r"comparison between pointer and integer", "pointer-integer-compare", False),
+    (r"ISO C does not allow indirection on operand", "void-ptr-dereference", False),
+    (r"cast to union type", "gnu-union-cast", False),
+    (r"ISO C does not support '\+\+'/'--' on complex integer type", "gnu-complex-integer", False),
+    (r"pointer type mismatch", "pointer-type-mismatch", False),
+    (r"pointer/integer type mismatch in conditional", "conditional-type-mismatch", False),
+    (r"initializer-string for char array is too long", "excess-initializers", False),
+    (r"promoted type .* of K&R function parameter", "knr-promoted-parameter", False),
+    (r".*is used in an inline function with external linkage", "static-in-inline", False),
+    (r"'main' is not allowed to be declared", "main", False),
+    (r".*folding it to a constant is a GNU extension|variable length array folded to constant array",
+     "gnu-folding-constant", False),
+    (r"GNU extension \((.*)\) outside GNU mode", None, False),     # (the parser's: see PARSER_FLAGS)
+    (r"flexible array initialization", "gnu-flexible-array-initializer", False),
+    (r"field '.*' with variable sized type .* not at the end", "gnu-variable-sized-type-not-at-end", False),
+    (r".*may not be (?:used as an array element|nested in a struct) due to flexible array member",
+     "flexible-array-extensions", False),
+    (r"non-void function '.*' should return a value", "return-type", True),
+    (r"void function '.*' should not return a value", "return-type", True),
+    (r"non-void function does not return a value", "return-type", False),
+    (r"a function declaration without a prototype is deprecated", "strict-prototypes", False),
+    (r"\[\[\]\] attributes are a C23 extension", "c23-extensions", False),
+    (r"call to undeclared function", "implicit-function-declaration", True),
+    (r"use of unknown builtin", "implicit-function-declaration", True),
+    (r"division by zero is undefined|remainder by zero is undefined", "division-by-zero", False),
+    (r"shift count >= width of type", "shift-count-overflow", False),
+    (r"shift count is negative", "shift-count-negative", False),
+)]
+
+
+def classify(message, kind=None):
+    """(flag, default_error) of the diagnostic ``message``; an unlisted extension has the flag ""."""
+    for pattern, flag, default in DIAGNOSTICS:
+        found = pattern.match(message)
+        if found:
+            if flag is None:
+                what = found[1]
+                if what.startswith("duplicate '"):
+                    return "duplicate-decl-specifier", False
+                return PARSER_FLAGS.get(what, ""), False
+            return flag, default
+    return ("", kind == "default") if kind in ("pedantic", "ext", "default") else (None, False)
+
+
+def _targets(flag):
+    """The pragma names that reach a diagnostic of ``flag``."""
+    names = {flag, "everything", *GROUPS.get(flag, ())}
+    if "c23-extensions" in names:
+        names.add("c2x-extensions")
+    if flag == "gnu-pointer-arith":
+        names.add("pointer-arith")
+    return names
+
+
+class DiagPragmas:
+    """The diagnostic-pragma timeline of a preprocessed source."""
+
+    def __init__(self, source):
+        self.offsets = []
+        self.states = []                # (after the pragma at the same index) the mappings, oldest first
+        current, stack = (), []
+        for m in _PRAGMA.finditer(source or ""):
+            op, name = m[1], m[2]
+            if op == "push":
+                stack.append(current)
+            elif op == "pop":
+                if not stack:
+                    continue
+                current = stack.pop()
+            elif op in _SEVERITY and name is not None and name.startswith("-W") and len(name) > 2:
+                current = current + ((name[2:], _SEVERITY[op]),)
+            else:
+                continue
+            self.offsets.append(m.start())
+            self.states.append((current, len(stack)))
+
+    def __bool__(self):
+        return bool(self.offsets)
+
+    def severity(self, offset, flag, default_error=False):
+        """The mapping of ``flag`` at ``offset`` after replaying the pragmas before it: "error" / "warning" /
+        "ignored", or None (no pragma named it).  Clang: `error` and `ignored` always set; `warning` does not
+        lower an error (one a pragma set, or a DefaultError diagnostic's own)."""
+        if not self.offsets or offset is None or flag is None:
+            return None
+        i = bisect_right(self.offsets, offset)
+        if not i:
+            return None
+        names = _targets(flag)
+        state = None
+        for target, severity in self.states[i - 1][0]:
+            if target not in names:
+                continue
+            if severity == "warning" and (state == "error" or (state is None and default_error)):
+                continue
+            state = severity
+        return state
+
+    def override(self, offset, message, kind=None):
+        """"error" (report it whatever the mode), "drop" (do not report it), or None (the pragmas do not matter)."""
+        flag, default = classify(message, kind)
+        severity = self.severity(offset, flag, default)
+        if severity is None:
+            return None
+        return "error" if severity == "error" else "drop"
