@@ -3812,6 +3812,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         # label whose address is taken; one in a scope it cannot enter is an error at the goto)
         taken = [key for _, key in fn.label_refs]
         if fn.indirect and not taken:
+            self.param_layout_attrs(var, param)
             self.jump_fail(fn.indirect[0][0], "indirect goto in function with no address-of-label expressions",
                            definition)
         for statement, context in fn.indirect:

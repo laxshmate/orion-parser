@@ -438,7 +438,9 @@ class Evaluator:
             target = b.lookup(e["name"])
             aligns = getattr(b, "var_aligns", {})
             if target is not None and target in aligns:
-                return None if aligns[target] is None else max(align, aligns[target])
+                # (getDeclAlign: an object with an alignment attribute has that alignment only — `aligned` may
+                # lower it below its type's; a member is below)
+                return aligns[target]
             return align
         if e["type"] == "MemberExpression":
             inner = self.type_of(e["base"])

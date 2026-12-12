@@ -338,8 +338,36 @@ class LayoutAttributes:
                                                        len(self.derivs(chain)), info.get("words", ""))
             self.decl_chain = None
         aligns += [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
+        aligns = [a for a in aligns if a != 0]          # (`_Alignas(0)` has no effect)
         if aligns:
-            self.var_aligns[var] = None if None in aligns else max(a for a in aligns) or None
+            self.var_aligns[var] = None if None in aligns else max(aligns)
+
+    def param_layout_attrs(self, var, param):
+        """``aligned`` of a parameter of a definition (a parameter is a variable: getDeclAlign reads the attribute
+        only, which may lower the alignment below its type's — audit9 O)."""
+        if param.get("type") == "Identifier" or param.get("declarator") is None:
+            return
+        first = self.declarator_begin(param["declarator"])
+        if first is None:
+            return
+        found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(param)), first),
+                                   param["specifiers"])
+        end = self.end_of(param)
+        if end is not None:
+            found += self.attributes_in(first, end)
+            at = end                    # (the attributes right after the declarator: the span ends before them)
+            while True:
+                while at < len(self.source) and self.source[at].isspace():
+                    at += 1
+                i = bisect_right(self.attribute_offsets, at - 1)
+                if i < len(self.attribute_offsets) and self.attribute_offsets[i] == at:
+                    found.extend(self.attributes_in(at, at + 1))
+                    at = self.attribute_end(at)
+                    continue
+                break
+        aligns = [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
+        if aligns:
+            self.var_aligns[var] = None if None in aligns else max(aligns)
 
     # -- mode / vector_size: the type a declaration gets (Clang's handleModeAttr, HandleVectorSizeAttr) ----------
     def typed_by_attributes(self, ct, specifiers, own, declarator_derivs, words):

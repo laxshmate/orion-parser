@@ -826,7 +826,7 @@ def _base_alignment(ev, pointer):
             return None
         aligns = getattr(b, "var_aligns", {})
         if base[1] in aligns:
-            return None if aligns[base[1]] is None else max(sa[1], aligns[base[1]])
+            return aligns[base[1]]      # (getDeclAlign: the attribute's alignment only, even below the type's)
         return sa[1]
     if base[0] == "func":
         return 4                        # (GCC extension: alignof(function) is 32 bits)
