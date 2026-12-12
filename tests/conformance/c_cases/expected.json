@@ -657,6 +657,22 @@
   ],
   "result": "match"
  },
+ "a9q_builtin_redeclared.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
+ "a9q_static_address_init.c": {
+  "tier": "strict",
+  "functions": 1,
+  "constants": 1,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "b01_block_exprstmt.c": {
   "tier": "strict",
   "functions": 2,

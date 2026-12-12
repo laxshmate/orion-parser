@@ -2852,6 +2852,73 @@ Latin-1 を期待するように直した(コードは直さない: 直すと R1
 **P5 cp932 の端末の `--help`**。`UnicodeEncodeError: 'cp932' codec can't encode character '\u2014'` は説明文の長いダッシュ。標準出力・標準エラーの
 エラー処理を差し替えた(`cli._tolerant_console`: 端末の文字コードで書けない文字は ASCII の `-` などに、なければ `\uXXXX`)ので、どの出力でも落ちない。
 
+#### 12.22.6 担当 Q の項目(組込み関数の宣言の型・定義してよい実行時関数・静的な初期化子の定数・余分な要素)
+
+正解役は clang 18.1.8(x86_64 / arm / aarch64 の linux、`-std=c17 -nostdinc`。GNU モードは `-fgnu-keywords`、厳密モードは `-pedantic-errors`)。
+値の出力(グラフ)は変わらない(`GRAPH_SCHEMA_VERSION` はそのまま)。テストは `tests/graph/test_c_audit9_q.py`、
+`tests/conformance/c_pedantic/a9q_*.c`(49 件)、`tests/conformance/c_cases/a9q_*.c`(2 件)。
+
+**Q1 定義してよい実行時関数(属性 `i`)**(`tools/conformance/gen_c_builtin_decls.py`、表 `languages/c/clang_builtin_decls.py`、
+`graph/c_decls.py` の `runtime_builtin`)。Builtins*.def の属性 `i`(compiler-rt / libgcc の関数、`isPredefinedRuntimeFunction`)の組込みは
+ActOnStartOfFunctionDef が定義を許す(型は照合する: 違えば `conflicting types`)。clang 18 では `__clear_cache`(arm・aarch64)だけ。
+生成器は .def の属性を読み、表に `RUNTIME_*` を書く(以前は `void __clear_cache(void *a, void *b) { }` を `definition of builtin function` で拒否)。
+同時に直した表の誤り: 属性 `h`(ヘッダの組込み)で `f` の無い `_mm_clflush` `_mm_getcsr` `_mm_setcsr` `_mm_sfence` `_mm_lfence` `_mm_mfence`
+`_mm_pause`(x86-64)は ライブラリ関数ではない(clang は再宣言の型の違いも定義もエラー、呼び出しは `call to undeclared library function`)→ `HEADER_*`。
+`_mm_prefetch` は `h` の無いターゲット組込み → 暗黙宣言される `EXTRA_X86`。ライブラリ関数(`LIBRARY_*`)は属性 `f` の名前だけにした。
+表は Windows でも LF で書く。
+
+**Q2 組込み関数の暗黙宣言の型**(`graph/c_decls.py` の `builtin_declared_type`・`builtin_signature_types(declared=True)`・
+`builtin_vector_type`)。clang の ASTContext::GetBuiltinType / DecodeTypeFromStr と同じに型文字列を読み、Orion が他では型として持たない
+部分を **不透明な型 `("b", clang の綴り)`** にする: `V`/`E` のベクトル(`__attribute__((__vector_size__(N * sizeof(T)))) T`)、`q` の SVE 型
+(AArch64SVEACLETypes.def の名前: `__SVInt8_t`、組は `__clang_svint8x2_t`、述語は `__SVBool_t`、`Qa` は `__SVCount_t`)、`h` `x` `y` `LLd`
+(`__fp16` `_Float16` `__bf16` `__float128`)、アドレス空間付きのポインタ、`F`(`__NSConstantString`)、`a`/`A` の va_list(x86-64 は
+`struct __va_list_tag *`、arm・aarch64 は `__builtin_va_list`)、`P` は宣言された `FILE`(typedef でもタグでもよい。宣言前の 6 個
+`__builtin_fprintf` などは組込みでない)。`v.` は原型の無い関数。宣言側で Orion が型を持たない(None)部分は「不明」で衝突にしない。
+宣言側が Orion の型(`int` など)なら不透明な型と合わず `conflicting types`。結果の型が不明(ベクトル・SVE 型)でも引数で衝突が分かる
+よう、組込みの名前の宣言に限り結果を `("?", …)`(不明)として型を作る(`c_builder.py`、`compatible` は `"?"` を不明として扱う)。
+表に型文字列の無かった組込み(`__builtin_assume_aligned`、`__builtin_hlsl_*` 2 つ、SVE2.1 の `*_neonq_*` 36、x86 の `_mm_*` 8)は
+`clang_builtins.EXTRA_SIGNATURES`(clang 18 の .def の通り。`svdup_neonq_s64` `svget_neonq_u16` `svset_neonq_u16` は clang 18 自身の誤った文字列のまま)。
+- 型表の総当たり(`C:/tmp/mq9/bt/dump.py` が各名前の呼び出しの `-ast-dump` から clang の暗黙宣言の型を取り、`cmp.py` が Orion の型を
+  clang の綴りにして比べる。Maker P の方法を全名前に広げた)。Orion が原型付き組込み(`typed`)とする名前 x86-64 2563、arm 1793、
+  aarch64 10146 のうち: **以前** 比べられた(型が表せた)のは 670 / 843 / 841(残りは型が表せず照合しない)、**今** 2548 / 1778 / 10131 を
+  比べて不一致 0。比べていない 15 は clang の暗黙宣言の無い名前(`__builtin_offsetof` `__builtin_va_arg` `__builtin_choose_expr` などの
+  キーワード扱い 12、`__builtin_FUNCSIG` など未定義 3〜4)。
+- 再宣言・定義の照合(`C:/tmp/mq9/var/d6s_*`、`gen_sample.py`): 各ターゲットで 308〜324 名(汎用 `__builtin_*` 100、ターゲット組込み、
+  NEON / SVE / SME / MVE、接頭辞の無い組込み、`cannot redeclare` の組込み、ライブラリ関数 30、`FILE` の 6)について、clang の型どおりの
+  宣言(m)、別の型の宣言(c)、定義(d)、結果の型はそのまま引数だけ違う宣言(r)を GNU / 厳密で clang と比べる(受理か拒否か、最初のエラーの位置):
+  変更前 x86-64 1896/2484、arm 2236/2534、aarch64 2072/2438 → **変更後 2484/2484、2534/2534、2438/2438**(種類別・ファイル種別とも全部一致。
+  変更前の不一致は c と r の受理(型の表せない組込みの衝突を見逃し)、FILE の 6 個、`__clear_cache` の定義、`_mm_clflush` など)。
+  `_Float16` `__fp16` `__bf16` `__NSConstantString` を書いた m・d のファイル(x86-64 108、arm 58、aarch64 26 判定)は前後とも不一致で、上の数に含めない(下の残り)。
+- **残り(直していない)**: Orion は `_Float16` `__fp16` `__bf16` という型の語を知らない(`use of undeclared identifier`・`type specifier
+  missing`)。これらの型を書いた宣言・定義は clang と合わない(上の別数)。宣言側のベクトル型は Orion に型が無いので、**ベクトルの要素や長さを
+  間違えた**再宣言は clang の `conflicting types` を Orion は受理する(型の分かる部分が合っているとき)。`__NSConstantString` の typedef 名も無い。
+  arm・aarch64 の `__float128 is not supported on this target` は検出しない(本項目の外)。
+
+**Q3 静的記憶域の初期化子の定数**(`graph/c_decls.py` の `constant_kind` / `converted_kind` / `constant_culprit`)。clang の
+Expr::isConstantInitializer と評価器(ExprConstant.cpp)の規則:
+- 値の種類を分ける: 数(`arith`)、静的なオブジェクトのアドレス(`addr`)、基底の無いアドレス(`naddr`: 整数をポインタにしたもの、
+  `&((struct S *)0)->b`)、**整数に入ったアドレス**(`iaddr`: clang の整数型の LValue、`(long)&g`)。
+- ポインタ → 整数(CK_PointerToIntegral)はポインタと同じ幅の整数だけ `iaddr`、狭い・広い整数は定数でない(`(int)&g` は x86-64・aarch64 で
+  エラー、arm は受理。`(long long)&g` は arm でエラー)。`iaddr` の整数変換も同じ幅だけ。`naddr` を整数にすると数(`(int)(long)&((struct S*)0)->b` は受理)。
+- `_Bool` への変換は真(`(_Bool)&g`、`char v = (_Bool)&g;` は受理)。浮動小数への変換は定数でない(`(float)(long)&g`、`(double)(uintptr_t)&g`)。
+- 演算: `iaddr ± 数`・`数 + iaddr` は `iaddr`、`!` と `&&` `||` `?:` の条件は真として読む、`+` はそのまま。それ以外(`& | ^ * / % << >>`、
+  単項 `-` `~`、比較、`iaddr - iaddr`、`数 - iaddr`)は定数でない。
+- エラーの位置(culprit): 演算子の式はその演算子、明示のキャスト・単項はその先頭。**宣言の型への暗黙の変換**(型が違う: `int v = (long)&g;`、
+  `long v = (long)&g == 0;`、`double v = (long)&g & 0;`)があれば、変換が culprit で 式の先頭。同じ型へのキャスト(CK_NoOp)は中を見る
+  (`(long)((long)&g & 0)` は `&`)。スカラーを囲む波括弧(`long v = { (long)&g & 0 };`、`int v = { g };`、構造体のメンバの `{ g }`)は
+  その `{`。配列の要素はその要素の型への変換を見る。
+- 変種(`C:/tmp/mq9/var/d5q` 70 件 + `d5r` 13 件、3 ターゲット × 2 モード): 変更前 x86-64 74/166、arm 82/166、aarch64 74/166 → **変更後 166/166(3 ターゲットとも)**。
+
+**Q4 初期化子の余分な要素**(`constant_culprit`、`c_builder.run_init_checks`)。clang の意味上の初期化子(InitListExpr)には余分な要素も
+上書きされた要素も無いので、定数かどうかを見ない(GNU モードは警告 `excess elements` だけで受理: `int a[1] = {1, g};`、`{1, f()}`、
+`{1, 2, 1/0}`、入れ子の `{ g }`)。Orion は初期化子の歩き(Maker の D8/D11)が付けた `excess` / `overridden` の項目を飛ばす。
+厳密モードの順序: InitListChecker の検査(余分な要素・変換・指示子)は 初期化子全体の構文解析の後なので、その誤りは 初期化子全体についての
+ものとして集める(`int a[1] = { 1, 2, undeclared_q };` は clang と同じく 1:20 の未宣言が先、1:17 の余分な要素は後)。
+変種(`C:/tmp/mq9/var/d11q` 30 件、3 ターゲット × 2 モード): 変更前 38/60(各ターゲット)→ **60/60**。監査役の変種(`C:/tmp/ck9lm/var` の d5・d5b・d6・d11*、200 ファイル)は 各ターゲット 397/400、残る 3 は担当 O の複合リテラルの指示子(d11v の v01・v03・v04)。
+
+検査: `check_c_target_builtins` 71 ファイル・142 回で差 0、`check_c_pedantic` 3090 ファイル・6180 回で想定外の差 0(`a9q_*` 49 件を足した)、
+`check_c_cases` 207 件(一致 162、clang が拒否 45。`a9q_*` 2 件を足した)、audit9 の 159 件の調べは 158 件一致(残りは担当 N の `df06_cond_def_forms.c`)。
+
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
 エディタで開いているファイルは書きかけが普通なので、構文エラーが 1 つあるだけでファイル全体が失敗する(従来の `[FAIL] x.c:2:28: unexpected ';'`)のでは使えない。
