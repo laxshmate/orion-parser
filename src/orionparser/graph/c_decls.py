@@ -1749,6 +1749,34 @@ class DeclChecks:
                     return start
             start, end = before, after + 1
 
+    _PREDECLARED_TYPEDEFS = {"__NSConstantString": "__NSConstantString", "__int128_t": "__int128",
+                             "__uint128_t": "unsigned __int128"}
+
+    def check_predeclared_typedef(self, name, offset, node=None, enumerator=False):
+        """A file-scope declaration of one of the typedef names Clang predeclares (``__NSConstantString``,
+        ``__int128_t``, ``__uint128_t``): a typedef of another type is a "typedef redefinition with different
+        types", anything else "redefinition as different kind of symbol" — at the name (audit9 T)."""
+        self.about(None)
+        wanted = self._PREDECLARED_TYPEDEFS.get(name)
+        if wanted is None or not self.check_on or offset is None or self.fn is not None or len(self.scopes) != 1:
+            return
+        from orionparser.languages.c.system_headers import SOFT_TYPEDEFS
+        if name not in SOFT_TYPEDEFS:
+            return
+        previous = self.scopes[-1].get(name)
+        if previous is not None and previous != node:
+            return                      # (the program's own earlier declaration reports it)
+        if node is None:
+            self.type_reject(offset, f"redefinition of '{name}'" if enumerator else
+                                     f"redefinition of '{name}' as different kind of symbol")
+            return
+        new = self.canonical_type(self.typedef_ct.get(node), self.typedef_dims.get(node, ()))
+        if new is None:
+            return
+        same = new == (("builtin", wanted), (), ())
+        if not same:
+            self.type_reject(offset, "typedef redefinition with different types")
+
     def check_builtin_object_declaration(self, name, offset, static):
         """A file-scope object (or a block-scope ``extern``) named like a builtin: a different kind of symbol."""
         self.about(None)

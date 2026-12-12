@@ -10,7 +10,7 @@ from ply.lex import LexToken
 from orionparser.languages.c_family import CFamilyPipeline, CParseError, stack_prefix
 from .declarations import DeclarationRules, KR_PENDING
 from .lexer import LexicalRules
-from .system_headers import header_tokens
+from .system_headers import SOFT_TYPEDEFS, header_tokens
 
 
 # Built-ins that take type names: keywords of Clang in every mode (-pedantic-errors accepts them)
@@ -1092,6 +1092,13 @@ class CGrammar(DeclarationRules, LexicalRules):
                 return True
         return name in self.file_scope or name in self.assumed_types
 
+    def user_declared(self, name, stack):
+        """The program itself declares ``name`` in a scope that is open (not Clang's predeclared typedef)."""
+        for symbol in reversed(stack):
+            if hasattr(symbol, "scope") and name in symbol.scope and symbol.scope[name] is not KR_PENDING:
+                return True
+        return name in self.file_scope
+
     def classify_name(self, token, parser):
         fallback = "NAME"
         for kind in ("TYPEDEF_NAME", "DECL_NAME", "MEMBER_NAME", "TAG_NAME", "ENUM_NAME", "NAME"):
@@ -1681,6 +1688,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                                 and previous in {"TYPE", "TYPEDEF_NAME", "QUALIFIER", "STORAGE"}
                                 and self.stack_prefix(parser, "DECL_NAME") is not None)
                     token.type = "DECL_NAME" if declared else "TYPE"
+                if token.type == "NAME" and token.value in SOFT_TYPEDEFS \
+                        and not self.user_declared(token.value, parser.symstack) \
+                        and self.stack_prefix(parser, "TYPEDEF_NAME") is not None:
+                    token.type = "TYPE"         # (Clang's predeclared typedef name, where a type name may stand)
                 if token.type == "NAME":
                     token.type = self.classify_name(token, parser)
                     if token.type in ("DECL_NAME", "ENUM_NAME") and not self.tolerant:

@@ -2198,6 +2198,15 @@ class TypeChecks:
         end = self.end_of(e)
         name_at = end - len(e["member"]) if end is not None and self.source[end - len(e["member"]):end] == \
             e["member"] else None
+        # (Clang's predeclared `__NSConstantString`: struct __NSConstantString_tag { isa; flags; str; length })
+        holder = self.expr_ft(e["base"]) if op == "." else self.value_ft(e["base"])
+        if op == "->" and self.is_pointer(holder):
+            holder = holder[1]
+        if holder is not None and holder[0] == "b" and holder[1] == "__NSConstantString" and \
+                (op == "." or self.is_pointer(self.value_ft(e["base"]))):
+            if e["member"] not in ("isa", "flags", "str", "length"):
+                self.type_reject(name_at, f"no member named '{e['member']}' in 'struct __NSConstantString_tag'")
+            return
         if op == ".":
             t = self.expr_ft(e["base"])
             if self.vecish(t):

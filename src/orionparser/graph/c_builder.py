@@ -1208,6 +1208,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.about(None)
                 self.type_reject(self.start_of(item), f"enumerator value {value} is not representable in the "
                                                       f"underlying type '{fixed_name}'")
+            self.check_predeclared_typedef(name, self.start_of(item), None, enumerator=True)
             var = self.add(M.VAR, item, idspec, name=name, type=self.type_label(node), role="enumerator",
                            storage="", qualifiers=[], pointer_depth=0, array_dims=[], bit_width=None,
                            scope=self.fn.name if self.fn is not None else "file")
@@ -1504,6 +1505,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.bounds(node, chain, innermost_first=True)
         self.owner = saved
         self.check_typedef_redefinition(name, node, self.name_offset(item["declarator"]))
+        self.check_predeclared_typedef(name, self.name_offset(item["declarator"]), node)
         self.scopes[-1][name] = node
         return node
 
@@ -1569,6 +1571,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                                   inline="inline" in info["funcspecs"], declarator=outer.get("declarator"),
                                   spec_start=self.start_of(decl if item is None else self.cur_decl))
         self.check_ordinary_redefinition(name, self.name_offset(outer.get("declarator")))
+        self.check_predeclared_typedef(name, self.name_offset(outer.get("declarator")))
         if name == "main" and not via_typedef:
             self.check_main(info, chain, outer.get("declarator"))
         self.check_kind_redefinition(name, self.name_offset(outer.get("declarator")), True)
@@ -1831,6 +1834,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                                   init=item.get("initializer"), local=self.fn is not None,
                                   declarator=item["declarator"], spec_start=self.start_of(self.cur_decl))
         self.check_ordinary_redefinition(name, self.declaring_offset)
+        self.check_predeclared_typedef(name, self.declaring_offset)
         storage_words = info["storage"]
         self.fix_variably_modified(chain, "file" if self.fn is None else "extern" if "extern" in storage_words
                                    else "static" if "static" in storage_words else "init",

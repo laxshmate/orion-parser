@@ -56,6 +56,11 @@ def _without_int128():
 _ALIASES.update(_target_types())
 if _without_int128():
     del _ALIASES["__int128_t"], _ALIASES["__uint128_t"]
+# The typedef names Clang predeclares (implicit TypedefDecls of the translation unit): they are type names where a
+# type specifier may stand and ordinary identifiers elsewhere — a declarator after a type specifier, a member, a
+# parameter, a tag or a label of that name, a variable that hides them (pipeline.py: a NAME the parser turns into
+# TYPE; audit9 T).
+SOFT_TYPEDEFS = frozenset(name for name in ("__NSConstantString", "__int128_t", "__uint128_t") if name in _ALIASES)
 # The reserved spellings that are keywords in every mode (Clang -std=c17, with or without -pedantic-errors), in
 # user code too: the strict parse (gnu_extensions=False) stands for Clang -std=c17 -pedantic-errors (spec §12.1).
 # `_Float128` is a type only where GCC's headers use it (Clang has no such keyword on x86_64).
@@ -184,6 +189,9 @@ def header_tokens(tokens, grammar, extensions):
             yield token
             continue
         spelling = token.value
+        if spelling in SOFT_TYPEDEFS and not is_asm:
+            yield token                 # (a NAME: the parser decides, pipeline.py)
+            continue
         if gnu and spelling == "typeof":
             token.spelling = spelling           # GNU keyword `typeof` (Clang -fgnu-keywords): `__typeof__`
             token.type, token.value = "GNU_TYPEOF", "__typeof__"
