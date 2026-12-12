@@ -411,6 +411,15 @@ class LexicalRules:
         if flags is not None:          # (offset, in a system header from here on): pedantic checks (pipeline)
             flags.append((token.lexpos, self.in_system_header))
 
+    def has_diagnostic_pragmas(self):
+        """Is there a `#pragma GCC|clang diagnostic` in the text?  Then the GNU parse keeps the extensions it would
+        pass silently (``token.pedantic``) for the parser to ask the pragmas about (spec 12.22.5)."""
+        cached = getattr(self, "_diag_pragma_text", None)
+        if cached is None or cached[0] is not self.source:
+            found = re.search(r"^[ \t]*#[ \t]*pragma[ \t]+(?:GCC|clang)[ \t]+diagnostic\b", self.source, re.M) is not None
+            cached = self._diag_pragma_text = (self.source, found)
+        return cached[1]
+
     def t_pragma(self, token):
         r'\#[ \t]*(?:pragma|ident|sccs)\b[^\r\n]*'
         # (`#ident "x"` / `#sccs "x"`: GNU cpp passes them on like a pragma; Clang accepts them, as GNU extensions)
@@ -436,7 +445,7 @@ class LexicalRules:
     def check_literal(self, token):
         """Clang 18's literal checks (``literal_problems``): the first error is raised; an extension before it
         (``\\e`` …) is reported when the parser takes the token, in the strict parse, as for numbers."""
-        gnu = self.in_system_header or getattr(self, "gnu_extensions", False)
+        gnu = self.in_system_header or (getattr(self, "gnu_extensions", False) and not self.has_diagnostic_pragmas())
         kind = None
         if token.type == "STRING":
             kind = self.string_kind(token)
@@ -502,7 +511,8 @@ class LexicalRules:
         # system header: the strict C17 parse rejects it; GNU mode and system headers accept it.
         # The UCN ``\u0024`` stays outside identifiers in every mode, as in Clang 18 ("character '$'
         # cannot be specified by a universal character name"); it is not in Annex D.
-        dollar_ok = getattr(self, "gnu_extensions", False) or self.in_system_header
+        dollar_ok = (getattr(self, "gnu_extensions", False) and not self.has_diagnostic_pragmas()) \
+            or self.in_system_header
         if "$" in token.value and not dollar_ok:
             # reported when the parser takes the token (``__extension__`` silences it, as in Clang)
             token.pedantic = (token.lexpos + token.value.index("$"), "'$' in identifier (GNU extension) outside GNU mode")
@@ -538,7 +548,7 @@ class LexicalRules:
         # them when the parser takes the token (``__extension__`` silences it, as in Clang -pedantic-errors).  A
         # binary constant with an error reports the extension first (Clang does, at the literal).
         error, info = numeric_literal(token.value)
-        gnu = self.in_system_header or getattr(self, "gnu_extensions", False)
+        gnu = self.in_system_header or (getattr(self, "gnu_extensions", False) and not self.has_diagnostic_pragmas())
         if info["binary"] and not gnu:
             token.pedantic = (token.lexpos, "GNU extension (binary integer literal) outside GNU mode")
         if error is not None:

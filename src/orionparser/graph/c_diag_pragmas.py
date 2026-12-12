@@ -66,6 +66,11 @@ GROUPS = {
     "duplicate-decl-specifier": (),
     "plain-complex": (),
     "missing-declarations": (),
+    "gnu-binary-literal": _GNU,
+    "gnu-imaginary-constant": _GNU,
+    "dollar-in-identifier-extension": ("pedantic",),
+    "delimited-escape-sequence-extension": ("pedantic",),
+    "unknown-escape-sequence": (),
 }
 
 # the `what` of the parser's require_gnu -> the flag of Clang's diagnostic
@@ -92,6 +97,8 @@ PARSER_FLAGS = {
     "__auto_type": "gnu-auto-type",
     "statement expression": "gnu-statement-expression",
     "plain '_Complex' requires a type specifier": "plain-complex",
+    "binary integer literal": "gnu-binary-literal",
+    "imaginary constant": "gnu-imaginary-constant",
 }
 
 # (pattern of the message, flag, default error?)  First match wins; a flag of "" has no group of its own.
@@ -128,6 +135,11 @@ DIAGNOSTICS = [(re.compile(p), f, d) for p, f, d in (
     (r"non-void function does not return a value", "return-type", False),
     (r"a function declaration without a prototype is deprecated", "strict-prototypes", False),
     (r"\[\[\]\] attributes are a C23 extension", "c23-extensions", False),
+    (r"'_BitInt' suffix for literals is a C23 extension", "c23-label", False),
+    (r"'\$' in identifier", "dollar-in-identifier-extension", False),
+    (r"use of non-standard escape character", "", False),
+    (r"unknown escape sequence", "unknown-escape-sequence", False),
+    (r"delimited escape sequences are a Clang extension", "delimited-escape-sequence-extension", False),
     (r"call to undeclared function", "implicit-function-declaration", True),
     (r"use of unknown builtin", "implicit-function-declaration", True),
     (r"division by zero is undefined|remainder by zero is undefined", "division-by-zero", False),

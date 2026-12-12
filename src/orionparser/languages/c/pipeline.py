@@ -1542,9 +1542,11 @@ class CGrammar(DeclarationRules, LexicalRules):
         token = next(tokens, None)
         while token is not None:
             pedantic = getattr(token, "pedantic", None)
-            if pedantic is not None and not getattr(self, "gnu_extensions", False) \
-                    and not self.pedantic_silenced(pedantic[0]):
-                self.pedantic_error(*pedantic)    # a lexical GNU extension in the strict parse (lexer.py)
+            if pedantic is not None:
+                override = self.pragma_override(*pedantic)       # (`#pragma GCC|clang diagnostic`: spec 12.22.5)
+                if override != "drop" and (override == "error" or not getattr(self, "gnu_extensions", False)) \
+                        and not self.pedantic_silenced(pedantic[0]):
+                    self.pedantic_error(*pedantic)    # a lexical GNU extension in the strict parse (lexer.py)
             if getattr(token, "lex_error", None) is not None:
                 raise self.error(*token.lex_error)  # an error after a reported extension (lexer.py t_NUMBER)
             if token.type == "GNU_EXTENSION" and close_pending and braces and braces[-1] is None:

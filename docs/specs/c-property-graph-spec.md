@@ -2781,6 +2781,74 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
   (clang 2:6 の strict-prototypes、Orion 2:5 `redefinition`)にある(宣言子の処理の中の順序: 構文側の pedantic と意味側の検査)。
   (2) `__arithmetic_fence(f)`(w05): x86-64・aarch64 で clang は受理、Orion は戻り値の型の不一致(`void`)で拒否(この組込みの型を Orion が持たない。本変更の前からの差)。
 
+#### 12.22.5 担当 P の項目(`#pragma diagnostic`・strict-prototypes の順・`__arithmetic_fence` と組込みの型表・`.i` の文字コード・cp932 の端末)
+
+正解役は clang 18.1.8(x86_64 / arm / aarch64 の linux、`-std=c17`。GNU モードは `-fgnu-keywords`、厳密モードは `-pedantic-errors`)。
+値の出力(グラフ)は変わらない(`GRAPH_SCHEMA_VERSION` はそのまま)。テストは `tests/graph/test_c_audit9_p.py`(271 + 31 件)、
+`tests/conformance/c_pedantic/p9p_*.c`(168 件)。
+
+**P1 `#pragma GCC|clang diagnostic`**(`graph/c_diag_pragmas.py`、`graph/c_analysis_warnings.py`)。前処理済みの文章に残る
+`#pragma … diagnostic push|pop|error|fatal|warning|ignored "-W名"` の並びを置き換えて、各診断の位置での重大度を決める(clang の
+診断状態は位置ごと)。規則(clang で 120 通り × 3 種の診断を実測):
+- `error` / `fatal` は常にエラー、`ignored` は常に無視。**`warning` は エラーを下げない**(先に `error` があった診断、DefaultError の
+  診断(`-Wint-conversion` `-Wincompatible-function-pointer-types` `-Wimplicit-function-declaration` `-Wreturn-type` の `return;`)は
+  そのまま。`ignored` の後なら警告に戻る)。何も言われていない診断は今まで通り(GNU モードは出さない、厳密モードは拡張ならエラー)。
+- `push` / `pop` は状態全体を積む。名前が診断を含む群のとき効く(`-Wpointer-arith` ⊃ `-Wgnu-pointer-arith`、`-Wgnu`、`-Wpedantic`(拡張の
+  大半。`-Wgnu-folding-constant` `-Wgnu-variable-sized-type-not-at-end` `-Wpointer-sign` `-Wcompare-distinct-pointer-types` などは含まない)、
+  `-Wall` / `-Wmost`(`-Wreturn-type` `-Wimplicit-function-declaration`。`-Wextra` は含まない)、`-Wconversion`(`-Wint-conversion`)、
+  `-Wincompatible-pointer-types`(`-discards-qualifiers` と `-function-pointer-types`)、`-Weverything`、`-Wdiv-by-zero`)。群の表は
+  `GROUPS`(clang で名前ごとに実測)。
+- 診断の表(`DIAGNOSTICS`、メッセージ → 名前): 意味検査の拡張(`reject` / `type_reject`)、構文の拡張(`require_gnu`: 空の struct・case 範囲・
+  `?:` の省略・文式・`__auto_type`・指示子・`[[]]`・`_Static_assert` の省略 …)、字句の拡張(`0b101`・`1.0i`・`\e`・`$`・不明なエスケープ)、
+  `-Wstrict-prototypes`、暗黙の関数宣言。**`_Pragma` はマクロの引数の中でも**同じ(前処理が指令の行にする)。
+- 以前は検出していなかった警告を、**昇格する pragma がある時だけ**検出する(ほかの入力は何も変わらない):
+  `-Wdivision-by-zero`(`x / 0`、`x % 0`、`/=`、`%=`)、`-Wshift-count-overflow` / `-Wshift-count-negative`(昇格後の左辺の幅。`<<=` `>>=` も)は
+  clang の DiagRuntimeBehavior と同じく関数の最後に出す(到達できない文には出さない、ほかの Sema のエラーより後)、`-Wreturn-type`
+  (`non-void function does not return a value [in all control paths]`、閉じ `}` の位置。`main` は除く、CFG で終端に届くときだけ。`for(;;)`・
+  noreturn 呼び出し・全分岐の `return` は届かない)。
+- pragma 自体の読み(PragmaDiagnosticHandler): 文字列が無い・`-W` で始まらない・余分なトークン・`pop` の相手の無い・**知らない群**(`-Wno-x`、
+  `-Werror=x`、gcc の名前 `-Wmaybe-uninitialized`)。**GNU モードでは「expected string literal in pragma diagnostic」(エラー)だけ**、
+  残りは警告で、厳密モードでは `-pedantic-errors` により全部エラー(clang の群の表 1007 名は `languages/c/clang_warning_groups.py`、clang の
+  バイナリの表から読み、名前ごとに pragma で確かめた)。
+- **検出しない(昇格しても Orion は何も出さない)警告**: `-Wunused-*`(variable / function / label / value / parameter / but-set)、
+  `-Wuninitialized`、`-Wsign-compare`、`-Wmissing-prototypes`、`-Wconversion` の仲間(`-Wint-conversion` 以外)、`-Wformat*`、`-Wcomment`、
+  `-Wshadow`、`-Wcast-*`、`-Wdeprecated-non-prototype`、`-Wvla`、`-Wextra-semi`(ファイル先頭の `;;`)、`-Wswitch`、`-Wparentheses` など
+  clang の診断の大半。`-Wall` / `-Wextra` / `-Weverything` に昇格すると、clang はこれらでエラーになる(`#pragma … error "-Wall"` の
+  後の未使用変数)が Orion は受理する。
+- 実測(`C:/tmp/mp9/var` の変種、clang との一致 = 受理か拒否か、最初のエラーの `行:桁`): `p1`・`p1b`・`p1c`(86 件 × GNU / 厳密)は 166/172(残る 6 判定は上の検出しない警告 3 件 `a23` `a24` `a34`)、重大度の組み合わせ(`m1`: 3 診断 × 40 通りの
+  `error` / `warning` / `ignored` の並び × 2 モード)240/240、群の表(`g1` `g2` `g3` `g4` `p2` `p5`)は 736/736・624/624・192/192・80/82・342/342・176/176。
+
+**P2 厳密モードの `-Wstrict-prototypes` の順**(`languages/c/source_map.py` の `_semantic_error_before`、`pipeline.check_redeclared_kind`)。
+clang は `f(` の `(` で strict-prototypes を宣言子の解析中に出し、`f` のところの Sema の検査(組込みの定義・再定義・型の衝突・別の種類の
+記号)はその後。名前の直後が `(` の strict-prototypes に対しては、名前のところの意味エラーを先に出さない。`int __builtin_abs() { return 0; }`
+(1:18 が先)、`int f(void){} int f() {}`(1:31)、`typedef int T; int T() {…}`(1:21)。変種 30 件(`p2o`)の GNU / 厳密 60/60。
+Maker M のテストの `int __builtin_abs() {…}` の期待値(厳密 1:5)は clang の 1:18 に直した。
+これを測る中で見つけた GNU モードの差も直した: `int f(int); int f() { return 1; }` は clang が `conflicting types`(`f() {}` の定義は引数 0 個の
+旧式の定義として原型と照合する。後ろに原型が来る `int f() {…} int f(int);` は受理のまま)。`(h + 1)`(関数名の算術)は厳密モードの
+`arithmetic on a pointer to the function type`。`*(c ? a : b)`(型の違うポインタ)は `void` で `returning 'void'`。変種 `kr` 24/24。
+
+**P3 `__arithmetic_fence` と組込みの型表**。clang は x86-64 と AArch64 で受理(結果の型は引数の型の右辺値。引数は 1 個、浮動小数・複素・ベクトル
+でなければ `invalid operand of type 'T' where floating, complex or a vector of such types is required` を `)` の位置で)、ARM は
+`builtin is not supported on this target`(呼び出しの先頭)。以前は型が `void`(`"v."`)で `returning 'void'` になっていた。変種 25 件(`p3`、
+`_Float16` を含む。`__fp16` は Orion に型が無いので別)× 3 ターゲット × 2 モード = 150 判定のうち、以前は 82 が不一致(x86-64 30、aarch64 30、arm 22。arm の他は位置がたまたま一致)、今は 0。
+型表の総当たり(`C:/tmp/mp9/bt/compare.py`): 各ターゲットで、Orion の名前表(Builtins*.def)と clang のバイナリの `__builtin_` 系の文字列の全部を
+`name();` で呼び、`-ast-dump` の暗黙宣言の型を Orion の型文字列(`c_builtin_args` の ARITY 表と `builtin_signature_types`)と比べる。
+clang が組込みとする名前(x86-64 2832、arm 2553、aarch64 10424)のうち、原型を Orion が持つ 681 / 854 / 861 を比べて不一致 **22 / 22 / 22 → 0**
+(`__builtin_c*l`(`cabsl` `conjl` …)の `_Complex long double` が `_Complex double` になっていた: 型文字列の `XLd`)。型の文字列が表せない
+(ベクトル・`va_list` など)1879 / 936 / 9246 と、型検査を自前で持つ(clang の暗黙宣言が `void ()`・`int ()`)272 / 763 / 317 は比べていない。
+clang にあって Orion の名前表に無かった `__builtin_hlsl_*` 2 つと SVE2.1 の `__builtin_sve_{svdup,svget,svset}_neonq_*` 36 を足した(以前は
+`use of unknown builtin`)。逆に、`FILE` が宣言される前の `__builtin_fprintf` `__builtin_fscanf` `__builtin_vfprintf` `__builtin_vfscanf`
+`__builtin___fprintf_chk` `__builtin___vfprintf_chk` は clang では組込みでない(`use of unknown builtin`)のを合わせた(`<stdio.h>` の後は組込み)。
+`__builtin_vectorelements()`(`expected expression`)と非ベクトルの引数も。**残る不一致**: `__builtin_vectorelements(型名)` の型名の形、`__fp16`。
+
+**P4 `tests/core/test_encoding.py::test_preprocessed_file_prefers_utf8_with_legacy_fallback[.i]`**。原因は audit8 R15(コミット b495562)で C の前処理済み
+`.i` を「文字コードの推測(chardet)+ Latin-1」から「UTF-8 + 不正なバイトの代理のエスケープ」に変えたこと(§12.21 R15。clang の字句解析も
+バイトのまま読む)。テストは古い期待(`.i` も Latin-1 に回す)だったので、`.i` は代理のエスケープ(`"\udcb5s"`)、`.ii`(C++)は従来どおりの
+Latin-1 を期待するように直した(コードは直さない: 直すと R15 の `tests/graph/test_c_audit8_bytes.py` が壊れる)。
+
+**P5 cp932 の端末の `--help`**。`UnicodeEncodeError: 'cp932' codec can't encode character '\u2014'` は説明文の長いダッシュ。標準出力・標準エラーの
+エラー処理を差し替えた(`cli._tolerant_console`: 端末の文字コードで書けない文字は ASCII の `-` などに、なければ `\uXXXX`)ので、どの出力でも落ちない。
+
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
 エディタで開いているファイルは書きかけが普通なので、構文エラーが 1 つあるだけでファイル全体が失敗する(従来の `[FAIL] x.c:2:28: unexpected ';'`)のでは使えない。
