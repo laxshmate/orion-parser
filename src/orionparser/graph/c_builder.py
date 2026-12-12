@@ -984,8 +984,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 prebuilt = None
                 if width is not None and self.fn is not None and _has_statement_expression(width):
                     prebuilt = self.expr(width)     # (its body's scopes are needed to evaluate it: audit9 O)
+                # (a width with a statement expression: its range is checked by N's refold_bitfield once built, in
+                # Clang's order after the extension diagnostics inside it - not here with O's prebuilt value)
                 self.check_member(node, name, field_ft, field_at, chain, width,
-                                  self.constant(width) if width is not None else None, self.start_of(member), seen)
+                                  self.constant(width) if width is not None and prebuilt is None else None,
+                                  self.start_of(member), seen)
                 self.check_alignas(info, ct, self.array_dims(chain), field_ft)
                 seen.add(name)
                 flexible.append((name, field_ft, field_at))
@@ -1024,7 +1027,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 if width is not None:
                     self.bitfield_vars.add(var)
                     self.ast(var, prebuilt if prebuilt is not None else self.expr(width), "width", 90)
-                    if bit_width is None and has_statement_expression(width):
+                    if has_statement_expression(width):
                         held = self.refold_bitfield(var, width, name, field_ft, field_at, member) or held
                     self.release(held, width)   # (after the expression's own checks: Clang's order)
                     self.check_value_known(width, self.nodes[var].get("bit_width"), "bit-field width")
