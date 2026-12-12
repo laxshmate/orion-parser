@@ -1297,6 +1297,15 @@ class CGrammar(DeclarationRules, LexicalRules):
                 return "{" if kind in ("BLOCK_OPEN", "FUNCTION_OPEN", "GNU_BLOCK_OPEN") else kind
         return None
 
+    def attribute_error(self, parser, token, pos, message):
+        """A CParseError of a [[]] attribute list at ``token``: the parse is cut there and completed as at any
+        syntax error, so that a constraint error of what comes before (the body of the tag the attributes follow)
+        is found first, as Clang's Sema acts on it before the attributes are read (audit9)."""
+        error = self.error(pos, message)
+        error.cut = token.lexpos
+        error.completion = completion(parser, parser.statestack)
+        return error
+
     def c23_attributes(self, token, following, tokens, parser, previous):
         """`[[ ... ]]` (system_headers._c23_attribute_groups): C23 attributes, which Clang 18 takes in C17 as an
         extension (-Wc23-extensions; the strict mode is -pedantic-errors: "[[]] attributes are a C23 extension" at
@@ -1321,7 +1330,15 @@ class CGrammar(DeclarationRules, LexicalRules):
             self.attributes_end_declarator(token, parser, c23=True)
         if not getattr(self, "gnu_extensions", False) and not getattr(token, "in_system", False) \
                 and not self.pedantic_silenced(token.lexpos):
-            self.pedantic_error(token.lexpos, "[[]] attributes are a C23 extension")
+            try:
+                self.pedantic_error(token.lexpos, "[[]] attributes are a C23 extension")
+            except CParseError as error:
+                # (cut and completed as at a syntax error: a constraint error of what comes before, a tag's body,
+                # is found first; the attributes may be an error of their own later, audit9)
+                if previous == "}" and self.closes_tag_body(kinds):
+                    error.cut = token.lexpos
+                    error.completion = completion(parser, parser.statestack)
+                raise
         attributes = [a for t in group for a in t.attributes]
         self._c23_check_arguments(attributes)
         decl_specifiers = {"TYPE", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC", "STRUCT", "UNION", "ENUM",
@@ -1438,7 +1455,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                 # ignored with a warning, "attribute 'x' ignored, because it cannot be applied to a type")
                 continue
             if place in ("type", "chunk") and known and name not in self._TYPE_ATTRIBUTES:
-                raise self.error(attribute["offset"], f"'{label}' attribute cannot be applied to types")
+                raise self.attribute_error(parser, token, attribute["offset"], f"'{label}' attribute cannot be applied to types")
             if place == "declaration" and known and name == "fallthrough":
                 raise self.error(attribute["offset"], f"'{label}' attribute cannot be applied to a declaration")
             if place == "statement" and nxt is not None and nxt.type == "NAME" \
