@@ -148,6 +148,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.linkage = {}
         self.fn = None
         self.referenced = set()       # Var / Func nodes named by an identifier expression (Clang's isReferenced)
+        self.used = set()             # Var / Func nodes an evaluated expression names (not from their own body)
+        self.unused_attr_decls = set()  # (name) of file-scope declarations with `unused` / `used` attributes
         self.param_offsets = {}       # parameter Var -> offset of its name (-Wunused-parameter)
         self.param_unused = {}        # parameter Var -> `__attribute__((unused))`
         self.local_decls = {}         # local Var node -> (name offset, unused attribute?): -Wunused-variable
@@ -1563,6 +1565,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         if typedef_noreturn:
             marks = marks + ["decl"]        # (`nr_fn f;`: the typedef's noreturn function type)
         groups = self.item_attribute_groups(item) if item is not None else self.definition_attribute_groups(decl)
+        self.note_unused_attribute(groups, name)
         self.check_attribute_parse(groups)
         if not via_typedef:
             self.check_parameter_shapes(chain, decl if item is None else None, names=True)
@@ -1647,7 +1650,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.record_decl(node, self.declarator_loc(outer, outer["declarator"]),
                              type=self.render(info["words"], chain, True),
                              storage=_written_storage(info["storage"]), is_definition=False,
-                             inline="inline" in info["funcspecs"])
+                             inline="inline" in info["funcspecs"], offset=self.name_offset(outer["declarator"]))
         elif item is not None:
             # a block-scope declaration: the Func is the one of its linkage; the place of this declaration
             # (its name, as Clang's FunctionDecl loc) and of its parameters go on the decl edge (block())
@@ -1836,6 +1839,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.declaring_offset = self.name_offset(item["declarator"])
         self.declarator_of_var = item["declarator"]
         groups = self.item_attribute_groups(item)
+        self.note_unused_attribute(groups, name)
         self.check_attribute_parse(groups)      # (the attributes are parsed with the declarator: audit8 R17)
         # (the declarator's type is built first — GetTypeForDeclarator: its arrays' element checks and bounds
         # chunk by chunk, from the specifiers outwards — before ActOnVariableDeclarator's own checks)
@@ -1935,7 +1939,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                     written = done      # a redeclaration after the definition has the completed type (C17 6.2.7)
                 self.record_decl(node, self.declarator_loc(item, item["declarator"]), type=written,
                                  storage=_written_storage(info["storage"]),
-                                 is_definition=init is not None or "extern" not in info["storage"])
+                                 is_definition=init is not None or "extern" not in info["storage"],
+                                 offset=self.name_offset(item["declarator"]))
                 if init is None and "extern" not in info["storage"]:
                     self.last_tentative[node] = len(self.nodes[node]["decls"]) - 1
             # C17 6.2.7: the composite type - a length known from an earlier declaration stays (`int c[2];
@@ -2324,6 +2329,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         else:
             data = self.nodes[target]
             self.referenced.add(target)
+            if not self.unevaluated and not (self.fn is not None and target == self.fn.node):
+                self.used.add(target)
             self.flow_identifier(node, target)
             if data["kind"] == M.VAR:
                 ct = self.ctype.get(target)
@@ -2697,6 +2704,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                     data["resolved"] = M.BUILTIN
                 else:
                     self.direct_calls.append((node, target))
+                    self.referenced.add(target)
+                    if not self.unevaluated and not (self.fn is not None and target == self.fn.node):
+                        self.used.add(target)
                 self.edge(node, target, M.CALL_LAYER, certainty=M.CERTAIN)
                 self.ctype[use] = self.ctype.get(target)
             else:

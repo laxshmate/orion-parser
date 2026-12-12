@@ -11,6 +11,15 @@ pragma before it makes it an error (``SemanticChecks.diag_override``): no change
 """
 from __future__ import annotations
 
+from . import model as _model
+
+M_FUNC = _model.FUNC
+M_VAR = _model.VAR
+
+
+def quals_of_text(text):
+    return (text or "").split()
+
 _COMPOUND = {"/=": "/", "%=": "%", "<<=": "<<", ">>=": ">>"}
 
 
@@ -114,6 +123,56 @@ class AnalysisWarnings:
         for offset, message in sorted(found):
             self.about(owner)
             self.type_reject(offset, message, "warning")
+
+    def note_unused_attribute(self, groups, name):
+        """A file-scope declaration with `__attribute__((unused))` / `((used))`: the name is exempt from
+        -Wunused-function / -Wunused-variable at the end of the unit."""
+        if not self.diag_pragmas or self.fn is not None:
+            return
+        try:
+            attributes = self.attributes_of(groups)
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            return
+        if any(isinstance(a, dict) and str(a.get("name", "")).strip("_") in ("unused", "used", "maybe_unused")
+               for a in attributes):
+            self.unused_attr_decls.add(name)
+
+    def unused_file_scope(self):
+        """-Wunused-function / -Wunused-variable / -Wunneeded-internal-declaration at the end of the unit
+        (ActOnEndOfTranslationUnit: UnusedFileScopedDecls, in the order of the declarations, only if no error
+        occurred before): a `static` function or variable no expression names (audit9 W 7)."""
+        if not self.diag_pragmas or not self.check_on:
+            return
+        found = []
+        for node, data in enumerate(self.nodes):
+            if not isinstance(data, dict) or data.get("kind") not in (M_FUNC, M_VAR) or not self.linkage_static.get(node):
+                continue
+            records = data.get("decls") or []
+            if not records or data.get("role") not in (None, "global"):
+                continue
+            if data.get("name") in self.unused_attr_decls:
+                continue
+            if data["kind"] == M_FUNC:
+                definition = next((r for r in records if r.get("is_definition")), records[-1])
+                offset = definition.get("offset")
+                if offset is None:
+                    continue
+                if node not in self.referenced:
+                    found.append((offset, f"unused function '{data['name']}'", "unused-function"))
+                elif node not in self.used:
+                    found.append((offset, f"function '{data['name']}' is not needed and will not be emitted",
+                                  "unneeded-internal-declaration"))
+            else:
+                definition = records[0]
+                offset = definition.get("offset")
+                if offset is None or node in self.referenced:
+                    continue
+                const = "const" in (data.get("qualifiers") or ()) or "const" in quals_of_text(data.get("type"))
+                found.append((offset, f"unused variable '{data['name']}'",
+                              "unused-const-variable" if const else "unused-variable"))
+        for offset, message, flag in sorted(found):
+            self.about(None)
+            self.type_reject(offset, message, "warning", flag=flag)
 
     def unused_parameters(self, fn):
         """-Wunused-parameter (ActOnFinishFunctionBody, after the scope's variables): a named parameter no

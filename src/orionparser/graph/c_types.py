@@ -256,7 +256,7 @@ class TypeChecks:
         self.type_attribute_offsets = sorted(offsets)
 
     # -- reporting ---------------------------------------------------------------------------------------------
-    def type_reject(self, offset, message, level="error"):
+    def type_reject(self, offset, message, level="error", flag=None):
         """``level``: "error" (Clang's err_), "default" (a DefaultError warning: -Wno-error in the lenient tier,
         not reported in a system header), "ext" (an ExtWarn: an error with -pedantic-errors only, not in a system
         header, also under ``__extension__``), "pedantic" (an Extension: as "ext", silenced by ``__extension__``)."""
@@ -268,7 +268,7 @@ class TypeChecks:
         if level == "warning":
             # (a plain Warning: no oracle mode makes it an error, only a `#pragma clang diagnostic error` before it;
             # spec 12.22.10)
-            if self.diag_override(offset, message, level) != "error":
+            if self.diag_override(offset, message, level if flag is None else "flag:" + flag) != "error":
                 return
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):

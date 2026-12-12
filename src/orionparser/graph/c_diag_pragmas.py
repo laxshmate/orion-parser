@@ -21,6 +21,9 @@ GROUPS = {
     "pointer-to-int-cast": (),
     "vla": (),
     "unused-variable": ("unused", "all", "most"),
+    "unused-const-variable": ("unused-variable", "unused", "all", "most"),
+    "unused-function": ("unused", "all", "most"),
+    "unneeded-internal-declaration": ("unused-function", "unused", "all", "most"),
     "unused-label": ("unused", "all", "most"),
     "unused-parameter": ("extra",),
     "comment": ("all", "most"),
@@ -184,7 +187,10 @@ DIAGNOSTICS = [(re.compile(p), f, d) for p, f, d in (
 
 
 def classify(message, kind=None):
-    """(flag, default_error) of the diagnostic ``message``; an unlisted extension has the flag ""."""
+    """(flag, default_error) of the diagnostic ``message``; an unlisted extension has the flag "".  ``kind``
+    "flag:NAME": the caller names the flag itself (one message, several flags)."""
+    if kind and kind.startswith("flag:"):
+        return kind[5:], False
     for pattern, flag, default in DIAGNOSTICS:
         found = pattern.match(message)
         if found:

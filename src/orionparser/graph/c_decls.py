@@ -626,6 +626,7 @@ class DeclChecks:
             if not self.nodes[t[1]].get("is_complete"):
                 self.about(None)
                 self.type_reject(offset, f"tentative definition has type {self.show(t)} that is never completed")
+        self.unused_file_scope()
 
     def check_vla_initializer(self, chain, init):
         """`int a[n] = {…}` (C17 6.7.9p3): "variable-sized object may not be initialized", at the length."""
