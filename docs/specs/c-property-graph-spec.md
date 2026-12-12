@@ -3575,3 +3575,67 @@ clang の規則を、変種(各 24〜74 本 × GNU / 厳密、x86-64 を全部�
 **検出しない(昇格しても Orion は何も出さない)警告**(§12.22.5 の一覧から、上で足したものを除く): `-Wunused-value`(式の結果が未使用)・`-Wunused-but-set-variable`・`-Wunused-comparison`・`-Wunused-local-typedef`・
 `-Wuninitialized`(CFG の解析。既存の def-use は clang の `isUninit` と同じ規則でない)・`-Wsign-compare`(整数の範囲の解析)・`-Wformat*`(printf の書式の解析)・`-Wdeprecated-non-prototype`・`-Wconversion` の仲間(`-Wint-conversion` 以外)・
 `-Wshadow` `-Wcast-*` `-Wswitch` `-Wparentheses` など。`-Wall` / `-Wextra` / `-Weverything` に昇格すると、clang はこれらでエラーになるが Orion は受理する。
+
+#### 12.22.13 担当 Y の項目(遅延した未宣言の識別子と GNU の `?:`・case 範囲の順・K&R の識別子並び・ハードフロートの表・ARM の三つ組・pragma の残り)
+
+正解役は clang 18.1.8(x86_64 / arm / aarch64 の linux と ARM の三つ組、`-std=c17 -nostdinc`。GNU モードは `-fgnu-keywords`、厳密モードは `-pedantic-errors`)。
+テストは `tests/graph/test_c_audit9_y.py`(clang の判定を埋め込んだ実測の表 約 330 本 × 3 ターゲット × 2 モード、ARM の三つ組の表、ターゲットの選び方 6 件)と
+`tests/conformance/c_pedantic/w9y_*.c`(310 本、x86-64 で両モード一致したもの)。変種は `C:/tmp/my9/var`(`rb` `rd` `re` `pl`、clang の判定付き)、検査側の攻撃入力は `C:/tmp/ck9g/att`(`ve` `ve2` `ve3` `vd` `vc2` `nn`)。
+数字は「直す前(9c9bd22)→ 直した後」、位置(行:桁)の一致。
+
+**R-B 未宣言の識別子(遅延した typo 訂正)と GNU の `?:` / case 範囲の順**。clang は式の中の未宣言の識別子を `TypoExpr`(Sema::CorrectTypoDelayed)にして、
+**訂正する所**で初めて報告する。C で訂正する所を測った: 条件演算子は `Sema::ActOnConditionalOp` が 3 つの被演算子を全部読んでから(だから `u ?: 1` の
+`omitting middle operand` は `:` で先に出る。`p + u ?: 1`・`!u ?: 1`・`u = 1 ?: 2`・`u.x ?: 1`・`u->x ?: 1`・`u++ ?: 1` も同じ。二項演算子・単項演算子・メンバ・
+呼び出しの引数(`__builtin_expect(u, 1) ?: 1`)は訂正しない)、括弧の式・キャストの被演算子・添字(添字は**添字の式と土台**: `u[0] ?: 1` は `u` が先、
+`v + p[0] ?: 1` は拡張が先)、`_Generic`(制御式は読んだ直後に、関連付けの式は `_Generic` の終わりに: `_Generic(u, int: 1) ?: 1` と `_Generic(p, int: u) ?: 1` は `u` が先)、
+case の値(`Sema::ActOnCaseExpr`)、完全式の終わり。case 範囲の拡張(`use of GNU case range extension`)は `Parser::ParseCaseStatement` が **`...` を読んだ所**で出す:
+1 つ目の値は訂正済み(`case u ... 2:` は `u` が先)、2 つ目はまだ読んでいない(`case 1 ... u:`・`case 1 ... ({ 2; }):`・`case 1 ... 2 ?: 3:` は `...` が先)。
+実装: `?:` の `:` で拡張を報告するとき(tokens_for_parse)、その `:` を式の終わりと見なさない(`colon_of_conditional`。以前は `:` が式の終わりに見えて未宣言を先に出していた。
+担当 T の `gnu_colon` 規則はこれと同じ順を文法で出していたが、`_Generic` の訂正が無いので f16 を誤っていた)。`_Generic` は空規則 `generic_control` で制御式の訂正、
+還元で全体の訂正。添字は `postfix_base_start`(未宣言の識別子から `[` までが 1 つの後置式の続きなら土台)。case 範囲は空規則 `gnu_case_range` を `...` の直後に移し、
+そこで 1 つ目の値の訂正と拡張の報告。変種 123 本(`ve` `ve2` `ve3` + `rb` 55 本): 厳密 81 → 123 / 123(3 ターゲットとも)、GNU は 123 のまま。担当 N の `n12_gnu_cond`(`C:/tmp/mn9/var/d9` 27 本)、担当 T の `var_i5b` `var_i7`: 全一致。
+
+**R-D K&R の識別子並び**。clang の `isFunctionDeclaratorIdentifierList`: 最初の名前が**キーワードか型名**なら識別子並びではなく型の並び(`f(__int128_t) {` `f(__NSConstantString)` `f(__builtin_va_list)`
+`f(__fp16)` `typedef int T; f(T)` は暗黙の int、1:1)。2 つ目以降(`ParseFunctionDeclaratorIdentifierList`)は識別子だけ: キーワードは `expected identifier`、型名は `unexpected type name 'T': expected identifier`。
+**キーワードはモードで違う**: `typeof` と `asm` は GNU モード(`-fgnu-keywords`)だけのキーワードで、厳密な C17 では識別子(`f(a, typeof) int a; {` は厳密で `parameter 'typeof' was not declared`)。
+C23 の `typeof_unqual` `alignof` `bool` は C17 では識別子。`_KR_NOT_NAMES` は C17 のキーワード + 予約綴り(`system_headers._KEYWORDS`)+ `_Float16` `__fp16` `__bf16` `__float128`、
+GNU モードは `typeof` `asm` を足す(`kr_not_name`。予約済みの typedef 名 `__int128_t` などはプログラムが別の物として宣言していなければ型名)。
+`__extension__` は引数の宣言を始められない: 型の並びでは `expected parameter declarator`、識別子並びの `,` の後は `expected identifier`(`check_extension_in_parameters`)、
+K&R の宣言の並びはそこで終わる(`f(a, b) int a; __extension__ int b; {` は `b` が宣言されていない)。**`f(void) int a; {`**(型の並びの関数宣言子の後に宣言指定子): clang は宣言子を処理して
+(暗黙の int、宣言子の先頭)から `expected ';' after top level declarator` を出す(以前は独自の文言で `int` の所)。`__fp16` の引数の誤り(関数型を作るとき)は暗黙の int(宣言指定子の変換)の後
+(`f(__fp16 x) {` は 1:1。`source_map` の順の判定で `implicit_int` の誤りの前に出さない)。変種 117 本(`rd` 67 + `vd` 50): x86 GNU 91 → 117、厳密 87 → 117、ARM 97 / 93 → 117、AArch64 94 / 90 → 117。
+
+**R-E `arm-linux-gnueabihf` の clang の表**。`cpp/clang_predefined.TABLES` に `arm-linux-gnueabihf` を足した(`gen_c_clang_predefined.py` の `TRIPLES`。全部作り直し: 他の三つ組の差は
+`__has_builtin(fscanf|vfprintf|vfscanf)` が 1 になったことだけ = 生成器の候補が増えていた分)。これで `builtin:arm-hf` の厳密モードに `__clang__` `__clang_major__` `__FILE_NAME__` `__has_feature` などが入る。
+`__is_target_environment` は解析の三つ組(`ORION_CLANG_TARGET`)の環境で答える(`arm-linux-musleabihf` は `gnueabihf` の表を使うが環境は `musleabihf`)。
+変種 `re`(20 本 + 監査 px08)+ `vc2`(24 本)の厳密モード: `arm-linux-gnueabihf` 32 → 45 / 45、`arm-linux-musleabihf` 32 → 45、`arm-linux-gnueabihf-elf` 21 → 45、`armv6kz-linux-gnueabihf` 32 → 45、
+`arm-linux-musleabi` 44 → 45。GNU モードの残り 13 本(`#ifndef __clang__` `__has_feature` `__FILE_NAME__` …)は設計どおり(GNU モードの前処理の正解役は GNU cpp: §3.1 の決定)。
+
+**C1 ARM の三つ組と設定**。三つ組の**環境**の読み方を clang に合わせた(`clang_predefined_rules.triple_environment`、clang の `-dM -E` で測った): 4 つ目の成分が環境の名前ならそれ
+(`arm-linux-gnueabihf-musl` は musl = ソフトフロート、`arm-linux-eabihf-gnu` も)、でなければ ARCH の後で最初に環境の名前で始まる成分(`arm-linux-gnueabihf-elf` は gnueabihf =
+ハードフロート。以前は最後の成分 `elf` で見てソフト扱い)。**組込みの ARM が立つ三つ組**はマクロが同じものだけ(`__NO_MATH_ERRNO__` の glibc / musl の差を除き clang で一致を確かめた):
+`builtin:arm` = `arm` `thumb` `armv4t` `thumbv4t` のソフトフロート(ARMv4T、FPU 無し)、`builtin:arm-hf` = `arm` `thumb` `armv6kz` `armv6zk` `thumbv6kz` のハードフロート(ARMv6KZ + VFPv2)。
+**決めたこと**: v7 のプロファイルは作らず、それ以外の ARM の三つ組(`armv5te` `armv6` `armv7*` `armv7hl-redhat-linux-gnueabi` `armv8*` `armeb` …: `__ARM_ARCH` `__ARM_NEON` `__ARM_FP`
+`__ARM_ARCH_PROFILE` などが違う)は、設定を名前で指定しない限り `TargetMismatch`(「組込みのどれのマクロでもない。`orion-parser target make` で作って指定する」)。名前で指定した組込みの ARM も、
+三つ組がそのマクロでなければ `TargetMismatch`。利用者の設定は ABI(`__ARM_PCS_VFP`)と、三つ組が版を書くなら `__ARM_ARCH` が合えば使う(違えば `TargetMismatch`)。
+**置き場所の設定**(名前の指定なし)の ARM は、三つ組と ABI・版が合うときだけ使い、合わなければ三つ組の組込み(以前は構成だけ見て、ソフトの設定のマクロ + 三つ組の `__bf16` の混ざった ABI。CLI も `builtin:arm` と表示)。
+**`__bf16`** は clang の `ARMTargetInfo::hasBFloat16Type`(FPU があり `-mfloat-abi=soft` でない)= 測ると **`__ARM_FP` が定義される三つ組**(`armv6-linux-gnueabi` `armv7-linux-gnueabi`
+`armv7hl-redhat-linux-gnueabi` は softfp で `__ARM_FP` あり → 使える。`arm-linux-gnueabi` `armv5*` `armv7m-none-eabi` は無し)。使う設定の `__ARM_FP` で決める(`targets.arm_fp_registers`)。
+`--target "builtin:arm-hf "`(前後の空白)は `ORION_C_TARGET` と同じく除く(CLI と API で同じ)。変種: `armv7-linux-gnueabihf` / `armv7hl-redhat-linux-gnueabi` は以前 28 / 25(厳密、45 本中)が
+一致していたのが、決定により全部 `TargetMismatch`(clang と比べない)。
+
+**PL pragma の残り**。(1) 厳密モードの `#pragma clang diagnostic ignored "-Wgnu"`(`-Wgnu-complex-integer`)の後の `_Complex int c; c++;`: clang は `ISO C does not support '++'/'--' on complex integer type`
+(`-Wpedantic` だけ。`-Wgnu-complex-integer` は宣言の `_Complex int` だけを黙らせる)を出す。§12.22.10 の記述どおりで、担当 W の合流後の Orion は既に一致(変種 11 本、3 ターゲット)。
+(2) **アドレスの大小比較**: 違う物(関数 2 つ・変数 2 つ・文字列リテラル・null と関数)へのポインタの `<` `>` `<=` `>=` は clang の評価器が定まらない
+(`note_constexpr_pointer_comparison_unspecified`)ので静的な初期化子の定数でない(GNU でも `initializer element is not a compile-time constant`。同じ物の中の比較 `&arr[3] > &arr[1]`
+と `==` `!=` は定数)。`constant_kind` が評価器で畳めないとき False にする。位置(`(&a < &b)` は `(`、`h < k` は演算子)は既存の culprit の規則で一致。
+(3) **void を返す組込みの呼び出しの `sizeof` / `__alignof`**(`sizeof(__builtin_trap())` など): 厳密モードで `invalid application of 'sizeof' to a void type`(`-Wpointer-arith`)。
+グラフに型が無い組込みの呼び出しは宣言の型(`expr_ft`)で見る。変種 `pl`(71 本): x86 GNU 47 → 71、厳密 43 → 70、ARM / AArch64 GNU 47 → 71、厳密 42 → 70。検査側の `nn`(273 本 × 3): 全一致(以前 厳密 x86 8・ARM / AArch64 4 本)。
+**残る差**: `void h(void), k(void); int x[(h < k) + 1];` の厳密モード — clang は大きさの式の `ordered comparison of function pointers`(1:33)を先に、Orion はファイル有効範囲の VLA(1:28)を先に出す
+(大きさの式の型の診断を宣言子の処理より前に出す順の問題。3 ターゲット)。
+
+**退行の確認**(2026-12-13): 検査側の `vr/`(57 組、43,536 判定): 退行 0、直ったもの 147。担当 T の比較(`var/t0b` … `var_q4`、26 組): 検査側の結果と同じ(`var_n` 31/32・`var_n2` 2/3・`var_q5` の AArch64 厳密 155/157 は以前から)。
+担当 V・W の変種(1,938 本 × x86-64 / `arm-linux-gnueabihf` / AArch64): GNU 1926・厳密 1925、不一致の 16 本は 3 ターゲットとも同じで、直す前(9c9bd22)も不一致(検出しない警告など)。
+監査の 159 例: 158 一致(`df06_cond_def_forms.c` は以前から)。`tgt.py` の `arm-linux-musleabi` / `arm-linux-gnueabihf` / `aarch64-linux-gnu`: 残りは GNU モードの `px02` `px08` `px23` `px24` だけ(GNU cpp が正解役: 設計どおり)。
+`arm-linux-gnueabihf` の厳密モードの `px08`(`__FILE_NAME__`)は直った。`check_c_cases` 218 本(match 172、clang-rejects 46)、`check_c_pedantic` 3927 本 / 7854 回で差 0、`check_c_graph` 不一致 0、
+`check_c_dataflow` GNU / 厳密とも差 0、`check_c_target_builtins` 差 0。全体の pytest: 5370 passed、61 skipped。
