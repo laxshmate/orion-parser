@@ -410,16 +410,19 @@ class CGrammar(DeclarationRules, LexicalRules):
             marks.pop()
 
     def p_gnu_case_range(self, p):
-        "statement : CASE conditional ELLIPSIS conditional ':' gnu_case_range statement"
+        "statement : CASE conditional ELLIPSIS gnu_case_range conditional ':' statement"
         if self.enclosing_control(p.stack, {"SWITCH"}) is None:
             raise self.error(p.lexpos(1), "case outside switch")
-        p[0] = {"type": "CaseStatement", "test": p[2], "last": p[4], "body": p[7]}
+        p[0] = {"type": "CaseStatement", "test": p[2], "last": p[5], "body": p[7]}
 
     def p_gnu_case_range_mark(self, p):
         "gnu_case_range :"
-        # (Clang reports the range extension at the `...` before it parses the statement after the `:`: a
-        # diagnostic of that statement comes after it; audit9 T)
-        self.require_gnu(p.stack[-3].lexpos, "case range")
+        # (Parser::ParseCaseStatement reports the range extension at the `...` as it reads it: after the case's
+        # first value was acted on — Sema::ActOnCaseExpr, its typos corrected: `case u ... 2:` the undeclared
+        # `u` first — and before the second is read — `case 1 ... u:`, `case 1 ... ({ 2; }):` the extension
+        # first; audit9 Y)
+        self.typos_corrected(p.stack[-3].lexpos)
+        self.require_gnu(p.stack[-1].lexpos, "case range")
         p[0] = None
 
     def p_gnu_conditional(self, p):
@@ -849,7 +852,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         elif len(p) == 3:
             p[0] = {"type": "UnaryExpression", "operator": p[2], "operand": p[1], "prefix": False}
         elif p[2] == "[":
-            self.typos_corrected(p.lexpos(2))
+            # (the base's typos too — `u[0] ?: 1`: the undeclared `u` first; not those before the base —
+            # `v + p[0] ?: 1`: the extension first; audit9 Y)
+            self.typos_corrected(self.postfix_base_start(p.lexpos(2)))
             p[0] = {"type": "SubscriptExpression", "base": p[1], "index": p[3]}
         elif p[2] == "(":
             p[0] = {"type": "CallExpression", "callee": p[1], "arguments": p[3] if len(p) == 5 else []}
@@ -900,8 +905,18 @@ class CGrammar(DeclarationRules, LexicalRules):
             p[0] = {"type": "SubscriptExpression", "base": p[1], "index": p[3]}
 
     def p_generic(self, p):
-        "primary : _GENERIC '(' assignment ',' associations ')'"
-        p[0] = {"type": "GenericSelection", "expression": p[3], "associations": p[5]}
+        "primary : _GENERIC '(' assignment generic_control ',' associations ')'"
+        # (and those of the associations' expressions once the selection is read: `_Generic(p, int: u) ?: 1`)
+        self.typos_corrected(p.lexpos(1))
+        p[0] = {"type": "GenericSelection", "expression": p[3], "associations": p[6]}
+
+    def p_generic_control(self, p):
+        "generic_control :"
+        # (Parser::ParseGenericSelectionExpression corrects the typos of the controlling expression once it is
+        # read: an undeclared identifier in it comes before anything in the associations or after the `)` —
+        # `_Generic(u, int: 1) ?: 1`; audit9 Y)
+        self.typos_corrected(p.stack[-2].lexpos)
+        p[0] = None
 
     def p_association(self, p):
         """association : type_name ':' assignment
@@ -1163,7 +1178,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         is complete: Clang has reported it by then, before anything found later."""
         pending = getattr(self, "pending_undeclared", None)
         if pending is not None and (pending[2] or not self.pending_in_progress(pending[0]) or
-                                    self.expression_complete()):
+                                    (self.expression_complete() and not getattr(self, "colon_of_conditional",
+                                                                                False))):
             self.pending_undeclared = None
             error = CParseError(self.source, pending[0], pending[1])
             error.pending_flush = True
@@ -1203,6 +1219,29 @@ class CGrammar(DeclarationRules, LexicalRules):
         pending = getattr(self, "pending_undeclared", None)
         if pending is not None and not pending[2] and start is not None and pending[0] >= start:
             self.pending_undeclared = (pending[0], pending[1], True)
+
+    def postfix_base_start(self, bracket):
+        """Where the postfix expression before the `[` at ``bracket`` starts, as far as the pending undeclared
+        identifier is concerned: its offset when the text from it to the `[` is the rest of one postfix
+        expression (names, `.` `->`, bracketed groups — a group it stands in closes into the base), else
+        ``bracket``."""
+        pending = getattr(self, "pending_undeclared", None)
+        if pending is None or pending[0] >= bracket:
+            return bracket
+        text, depth, at = self.source, 0, pending[0]
+        while at < bracket:
+            c = text[at]
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth = max(depth - 1, 0) if depth else 0
+            elif depth == 0 and not (c.isalnum() or c in "_$ \t\r\n."):
+                if text.startswith("->", at):
+                    at += 2
+                    continue
+                return bracket
+            at += 1
+        return pending[0]
 
     def flush_undeclared(self):
         """The pending undeclared identifier at the end of the unit (no error came after it)."""
@@ -1759,8 +1798,14 @@ class CGrammar(DeclarationRules, LexicalRules):
                                 and not self.is_typedef(following.value, parser.symstack[:prefix]))):
                         token.type = "PARAM_OPEN"
             elif token.type == ":" and previous == "?":
-                # (`a ?: b`: Clang reports the extension at the `:` as it reads it, before an extension in `b`)
-                self.require_gnu(token.lexpos, "conditional with omitted operand")
+                # (`a ?: b`: Clang reports the extension at the `:` as it reads it, before an extension in `b`.
+                # An undeclared identifier in `a` is a delayed typo that Sema::ActOnConditionalOp corrects once
+                # the whole conditional is read: it comes after the extension — this `:` ends nothing; audit9 Y)
+                self.colon_of_conditional = True
+                try:
+                    self.require_gnu(token.lexpos, "conditional with omitted operand")
+                finally:
+                    self.colon_of_conditional = False
             elif token.type == ":" and enum_head:
                 if following is None:
                     following = next(tokens, None)
