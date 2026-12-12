@@ -19,7 +19,8 @@ _GNU = ("gnu", "pedantic")
 GROUPS = {
     "gnu-pointer-arith": ("pointer-arith", *_GNU),
     "pointer-arith": ("pedantic",),
-    "gnu-folding-constant": ("gnu",),
+    "gnu-folding-constant": _GNU,                  # (the ICE one: `expression is not an integer constant expression; folding it …`)
+    "gnu-folding-constant:vla": ("gnu",),          # (the VLA one: clang puts only this message of the group outside -Wpedantic)
     "gnu-flexible-array-initializer": _GNU,
     "gnu-variable-sized-type-not-at-end": ("gnu",),
     "gnu-union-cast": _GNU,
@@ -37,6 +38,10 @@ GROUPS = {
     "pointer-type-mismatch": (),
     "conditional-type-mismatch": (),
     "excess-initializers": (),
+    "many-braces-around-scalar-init": (),
+    "incompatible-library-redeclaration": (),
+    "builtin-requires-header": (),
+    "implicit-int": ("implicit", "most", "all"),
     "knr-promoted-parameter": (),
     "static-in-inline": ("pedantic",),
     "main": (),
@@ -116,15 +121,24 @@ DIAGNOSTICS = [(re.compile(p), f, d) for p, f, d in (
     (r"comparison between pointer and integer", "pointer-integer-compare", False),
     (r"ISO C does not allow indirection on operand", "void-ptr-dereference", False),
     (r"cast to union type", "gnu-union-cast", False),
-    (r"ISO C does not support '\+\+'/'--' on complex integer type", "gnu-complex-integer", False),
+    (r"ISO C does not support '\+\+'/'--' on complex integer type", "", False),     # (-Wpedantic only; not -Wgnu-complex-integer)
     (r"pointer type mismatch", "pointer-type-mismatch", False),
     (r"pointer/integer type mismatch in conditional", "conditional-type-mismatch", False),
     (r"initializer-string for char array is too long", "excess-initializers", False),
+    (r"incompatible redeclaration of library function", "incompatible-library-redeclaration", False),
+    (r"declaration of built-in function '.*' requires inclusion of the header", "builtin-requires-header", False),
+    (r"type specifier missing, defaults to 'int'|parameter '.*' was not declared, defaults to 'int'",
+     "implicit-int", True),
+    (r"declaration requires a declarator, tag or enumerators?|declaration does not declare anything",
+     "missing-declarations", False),
+    (r"excess elements in .* initializer", "excess-initializers", False),
+    (r"too many braces around scalar initializer", "many-braces-around-scalar-init", False),
+    (r"(?:struct|union) without named members is a GNU extension", "gnu-empty-struct", False),
     (r"promoted type .* of K&R function parameter", "knr-promoted-parameter", False),
     (r".*is used in an inline function with external linkage", "static-in-inline", False),
     (r"'main' is not allowed to be declared", "main", False),
-    (r".*folding it to a constant is a GNU extension|variable length array folded to constant array",
-     "gnu-folding-constant", False),
+    (r".*folding it to a constant is a GNU extension", "gnu-folding-constant", False),
+    (r"variable length array folded to constant array", "gnu-folding-constant:vla", False),
     (r"GNU extension \((.*)\) outside GNU mode", None, False),     # (the parser's: see PARSER_FLAGS)
     (r"flexible array initialization", "gnu-flexible-array-initializer", False),
     (r"field '.*' with variable sized type .* not at the end", "gnu-variable-sized-type-not-at-end", False),
@@ -157,6 +171,8 @@ def classify(message, kind=None):
                 what = found[1]
                 if what.startswith("duplicate '"):
                     return "duplicate-decl-specifier", False
+                if what == "implicit int":
+                    return "implicit-int", True
                 return PARSER_FLAGS.get(what, ""), False
             return flag, default
     return ("", kind == "default") if kind in ("pedantic", "ext", "default") else (None, False)
@@ -164,7 +180,7 @@ def classify(message, kind=None):
 
 def _targets(flag):
     """The pragma names that reach a diagnostic of ``flag``."""
-    names = {flag, "everything", *GROUPS.get(flag, ())}
+    names = {flag, flag.split(":")[0], "everything", *GROUPS.get(flag, ())}
     if "c23-extensions" in names:
         names.add("c2x-extensions")
     if flag == "gnu-pointer-arith":

@@ -4786,3 +4786,21 @@ EXTRA_SIGNATURES = {
                 "__builtin_sve_svdup_neonq_s64": "q4iV4i", "__builtin_sve_svget_neonq_u16": "V16Usq16Us",
                 "__builtin_sve_svset_neonq_u16": "q8Usq8UsV8s"},
 }
+
+# The type strings (Builtins.def, Clang 18.1.8's LIBBUILTIN) of the library functions that have no `__builtin_` twin in
+# the tables above, and the ones of <stdio.h>'s FILE: the type of their implicit declaration, for a redeclaration's
+# "incompatible redeclaration of library function" (audit9 V).  A name of `STDIO_FILE_LIBRARY` is no builtin before a
+# `FILE` is declared ("declaration of built-in function ... requires inclusion of the header <stdio.h>").
+LIBRARY_SIGNATURES = {
+    "_Exit": "vi", "exit": "vi", "__cospi": "dd", "__cospif": "ff", "__exp10": "dd", "__exp10f": "ff",
+    "__finite": "id", "__finitef": "if", "__finitel": "iLd", "__sinpi": "dd", "__sinpif": "ff", "__tanpi": "dd",
+    "__tanpif": "ff", "aligned_alloc": "v*zz", "isalnum": "ii", "isalpha": "ii", "isblank": "ii", "iscntrl": "ii",
+    "isdigit": "ii", "isgraph": "ii", "islower": "ii", "isprint": "ii", "ispunct": "ii", "isspace": "ii",
+    "isupper": "ii", "isxdigit": "ii", "tolower": "ii", "toupper": "ii", "strerror": "c*i", "strtod": "dcC*c**",
+    "strtof": "fcC*c**", "strtok": "c*c*cC*", "strtol": "LicC*c**i", "strtold": "LdcC*c**", "strtoll": "LLicC*c**i",
+    "strtoul": "ULicC*c**i", "strtoull": "ULLicC*c**i", "strxfrm": "zc*cC*z",
+    "_Block_object_assign": "vv*vC*iC", "_Block_object_dispose": "vvC*iC",
+    "fprintf": "iP*cC*.", "vfprintf": "iP*cC*a", "fscanf": "iP*RcC*R.", "vfscanf": "iP*RcC*Ra",
+    "fopen": "P*cC*cC*", "fread": "zv*zzP*", "fwrite": "zvC*zzP*",
+}
+STDIO_FILE_LIBRARY = frozenset({"fprintf", "vfprintf", "fscanf", "vfscanf", "fopen", "fread", "fwrite"})

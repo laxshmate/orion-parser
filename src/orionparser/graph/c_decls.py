@@ -1343,6 +1343,13 @@ class DeclChecks:
             ("arm", "thumb")) else "x86"
 
     @staticmethod
+    def arm_hard_float():
+        """The ARM target is of the hard-float ABI (``arm-linux-gnueabihf``): it has fp registers, so `__bf16` is a
+        type (ARMTargetInfo::hasBFloat16Type: any FPU and not -mfloat-abi=soft; spec 12.22.10)."""
+        from orionparser.languages.c.targets import clang_target, hard_float
+        return bool(hard_float(clang_target()))
+
+    @staticmethod
     def neon_lanes(tv, shift, force_quad):
         """Clang's RFT: the highest lane (or shift) of a NEON type code."""
         quad = True if force_quad else bool(tv & 0x20)
@@ -1680,7 +1687,35 @@ class DeclChecks:
             return None
         return ("f", types[0], tuple(types[1:]), bool(variadic), None)
 
-    def check_builtin_function_declaration(self, name, offset, new, static, definition, overloadable=False):
+    def library_declared_type(self, name):
+        """The type of Clang's implicit declaration of the library function ``name`` (its `__builtin_` twin's, or a
+        LIBBUILTIN's of its own: ``LIBRARY_SIGNATURES``), or None where Orion does not know it."""
+        expected = self.builtin_declared_type("__builtin_" + name)
+        if expected is not None:
+            return expected
+        from orionparser.languages.c.clang_builtins import LIBRARY_SIGNATURES
+        signature = LIBRARY_SIGNATURES.get(name)
+        if signature is None:
+            return None
+        types = self.builtin_signature_types(signature, self.builtin_target(), declared=True)
+        if types is None or any(t is None for t in types):
+            return None
+        variadic = signature.endswith(".")
+        return ("f", types[0], tuple(types[1:]), variadic, None)
+
+    def check_library_redeclaration(self, name, offset, new):
+        """Clang's MergeFunctionDecl: a library function (printf, strlen ...) redeclared or defined with a type that is
+        not compatible with its builtin type is a warning (-Wincompatible-library-redeclaration; an error only
+        where a pragma makes it one: spec 12.22.10)."""
+        if not self.diag_pragmas:
+            return                  # (nothing can make it an error: do not work out the types)
+        expected = self.library_declared_type(name)
+        if expected is not None and new is not None and new[0] == "f" \
+                and self.redeclared_function_compatible(expected, new) is False:
+            self.type_reject(offset, f"incompatible redeclaration of library function '{name}'", "warning")
+
+    def check_builtin_function_declaration(self, name, offset, new, static, definition, overloadable=False,
+                                           fresh=True):
         """A function declared or defined with the name of a builtin of the target (Clang's MergeFunctionDecl and
         ActOnStartOfFunctionDef): "cannot redeclare builtin function", a type that conflicts with the builtin's
         prototype, "definition of builtin function".  A ``static`` function or an ``overloadable`` one is another
@@ -1689,7 +1724,22 @@ class DeclChecks:
         if not self.check_on or offset is None or static or overloadable:
             return
         kind = self.builtin_name_class(name)
-        if kind is None or kind == "library":
+        from orionparser.languages.c.clang_builtins import STDIO_FILE_LIBRARY
+        if fresh and self.diag_pragmas and (name in STDIO_FILE_LIBRARY or name in self._FILE_BUILTINS):
+            # (LazilyCreateBuiltin: the type of a builtin of `FILE *` is not known before a `FILE` is declared —
+            # -Wbuiltin-requires-header; after it, a library function like the others)
+            if self.file_type() is None:
+                self.type_reject(offset, f"declaration of built-in function '{name}' requires inclusion of the "
+                                         f"header <stdio.h>", "warning")
+                return
+            if name in STDIO_FILE_LIBRARY:
+                self.check_library_redeclaration(name, offset, new)
+                return
+        if kind == "library":
+            if fresh:
+                self.check_library_redeclaration(name, offset, new)
+            return
+        if kind is None:
             return
         if kind == "cannot":
             self.type_reject(offset, f"cannot redeclare builtin function '{name}'")

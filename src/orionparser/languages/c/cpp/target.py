@@ -173,7 +173,7 @@ class TargetProfile:
                 "%s: target profile format %s, this orion-parser reads format %d: make the target again with "
                 "'orion-parser target make --out %s' (or tools/conformance/make_c_target.py --out %s)"
                 % (directory / "profile.json", version, FORMAT, directory, directory))
-        sysroot = directory / data.get("sysroot", "sysroot")
+        sysroot = Path(os.path.normpath(directory / data.get("sysroot", "sysroot")))     # ("../arm/sysroot": builtin:arm-hf)
         dirs = []
         for d in data["system_dirs"]:
             host = os.path.join(str(sysroot), *d["path"].strip("/").split("/"))

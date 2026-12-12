@@ -58,9 +58,13 @@ def run(args, env):
                           encoding="utf-8", env=env)
 
 
-def test_the_package_ships_three_targets():
-    assert [n for n, _ in list_builtin_targets()] == ["builtin:aarch64", "builtin:arm", "builtin:x86_64"]
-    for _, folder in list_builtin_targets():
+def test_the_package_ships_four_targets():
+    assert [n for n, _ in list_builtin_targets()] == ["builtin:aarch64", "builtin:arm", "builtin:arm-hf",
+                                                      "builtin:x86_64"]
+    for name, folder in list_builtin_targets():
+        if name == "builtin:arm-hf":            # (the hard-float ARM profile has builtin:arm's headers: audit9 V)
+            assert json.loads((folder / "profile.json").read_text(encoding="utf-8"))["sysroot"] == "../arm/sysroot"
+            continue
         assert (folder / "sysroot" / "usr" / "include" / "stdio.h").is_file()
         assert (folder / "sysroot" / "usr" / "include" / "bits" / "alltypes.h").is_file()
         assert (folder / "sysroot" / "usr" / "include" / "stddef.h").is_file()    # musl's own, not GCC's
@@ -220,7 +224,7 @@ def clang_env(clean_env, monkeypatch):
 
 
 @pytest.mark.parametrize("triple, arch", [("arm-linux-musleabi", "arm"), ("aarch64-linux-gnu", "aarch64"),
-                                          ("armv7-linux-gnueabihf", "arm")])
+                                          ("armv7-linux-gnueabihf", "arm-hf"), ("arm-linux-gnueabihf", "arm-hf")])
 def test_clang_target_alone_picks_the_builtin_profile_of_its_architecture(clang_env, monkeypatch, triple, arch):
     x86_user_target(clang_env / "no-targets" / "gcc-x86")          # the targets folder has only an x86_64 profile
     monkeypatch.setenv("ORION_CLANG_TARGET", triple)
