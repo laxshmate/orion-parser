@@ -2697,6 +2697,41 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
 `linemarker-leave-unchecked`、`linemarker-clang-as-gnu`、`unterminated-args-after-token`、`gnu-inline-as-c99`、
 `cache-once-unstamped`、`cache-clock-ignored`、`cache-probes-case-blind`、`cache-key-env-blind`(どれも狙ったケースで検出)。
 
+#### 12.22.3 担当 L の項目(`_Static_assert` の失敗の位置・ポインタのキャスト・初期化子のエラーの順)
+
+監査 9 回目の D4・D5・D11。値の出力(グラフ)は変わらない(`GRAPH_SCHEMA_VERSION` はそのまま)。
+
+- **D4 失敗した `_Static_assert` の位置**(`c_checks.failed_condition_at`): clang の `BuildStaticAssertDeclaration` は
+  `findFailedBooleanCondition` で失敗した項を探す。条件を `&&` の項に分け(`IgnoreParenImpCasts` で括弧・暗黙のキャストを
+  剥がした二項 `&&` だけを、括弧の中も含めて左右に再帰する。`||`・`!`・比較は分けない)、先頭から順に、剥がしたものが整数リテラル
+  (文字・浮動小数点・虚数のリテラルは違う)でなく、`EvaluateAsBooleanCondition` が偽になる最初の項を選ぶ。その項の先頭(括弧の
+  内側、明示のキャストは `(` から、マクロならマクロの展開の位置)に「static assertion failed」を出す。選べない(全項が真か
+  リテラル)とき、または選んだものが整数リテラルのときは条件全体の先頭(括弧を含む)。`IgnoreParens` が剥がす `__extension__`・
+  選ばれた `_Generic` の枝・`__builtin_choose_expr` の選ばれた腕も剥がす(`_Generic(K, int: 0, default: 1)` は 0 のリテラルになり
+  全体の先頭)。メッセージの文面(`due to requirement '…'`)は写さない(位置だけ)。
+- **D5 条件がポインタのキャストの `_Static_assert`**: `(long)&g` のように、オブジェクトのアドレスをポインタと同じ幅の整数へ
+  キャストしたものは clang の評価器が LValue のまま持つ(`Ptr.as_int`)。静的表明の条件は bool に変換されるので畳み込める値
+  (真)になり、GNU モードは受理、厳密モードは「folding it to a constant is a GNU extension」(式の先頭)。これまでは `as_int` を
+  畳み込めない値にしていたため、ARM(`(int)(long)&g` は 32 ビット = ポインタの幅)で誤って拒否していた。ポインタより狭い整数への
+  キャスト(x86-64・AArch64 の `(int)(long)&g`、全ターゲットの `(short)(long)&g`)は clang が注記なしで失敗する(整数の
+  CK_IntegralCast は「損失がないときだけ」)ので位置は式全体の先頭(`_ff("other")`)。浮動小数点へのキャスト(`(float)(long)&g`)は
+  `EvaluateInteger` の注記で、オペランドの先頭。列挙子・配列の大きさ・case など bool 変換のない文脈は、どのターゲットでも
+  整数でないので拒否する。
+- **D11 初期化子の中のエラーの順**(`c_builder.run_init_checks`): 指示子のエラー・変換のエラー(`flush_init_checks` が溜めたもの)と
+  `-pedantic-errors` で誤りになる警告(excess elements、too many braces: 並びの走査 `check_initializer`)を、これまでは前者を
+  全部先に出していた。clang の `InitListChecker` は並びの要素の順に 1 つずつ見るので、両方を溜めて要素の位置の順に並べて出す
+  (`hold` / `release`)。入れ子の複合リテラルは外側の並びより先に組み立てられるので、その並びのエラーは外側より先に出す。
+  あふれた(excess)要素が出たら、その並びの残りは指示子つきのものも clang は見ない(`{ 3, "s", 1, .zz = 1 }` は GNU で受理、
+  値もその要素以降は落ちる)ので、走査もその要素以降を捨てた要素にし、溜めた検査もそれらと中身を飛ばす。
+  新しく写した診断: `field designator cannot initialize a non-struct, non-union type`(`.` の位置)と
+  `array designator cannot initialize non-array type`(`[` の位置)。
+- 指示子のあとの要素の型(`c_types.init_list_targets`): 指示子つきの要素の次の位置の要素は、指示した構造体メンバ(配列の添字)
+  の次のメンバ(添字)を初期化する。`.x[1] = v, w` のように配列メンバの最後の要素を指したときは次のメンバ。これまでは最初の
+  指示子で止まり、後ろの要素の変換エラー(`{ .a = 5, 7 }` の `7` の `incompatible integer to pointer conversion`)を出さず、
+  指示子のエラーが別にあると順が逆になっていた。共用体と、途中で波括弧が省かれる形は従来どおり止める(clang と同じ結果)。
+
+検証: `tests/graph/test_c_audit9_l.py`(3 ターゲット)、`tests/conformance/c_pedantic/a9l_*`(68 本)。
+
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
 エディタで開いているファイルは書きかけが普通なので、構文エラーが 1 つあるだけでファイル全体が失敗する(従来の `[FAIL] x.c:2:28: unexpected ';'`)のでは使えない。
