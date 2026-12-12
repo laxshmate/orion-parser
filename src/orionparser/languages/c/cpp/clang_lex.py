@@ -12,6 +12,8 @@ for the header name of an ``#include``, ``ReadToEndOfLine`` for ``#error`` / ``#
   trigraph ``??/`` when trigraphs are on, with optional white space before the newline), unless the character after
   the escaped newline(s) is ``/``, the one after it is ``/``, or it is white space and the next non-white characters
   are ``//`` — at the character before the newline (``SkipLineComment``).
+* ``'/*' within block comment`` (-Wcomment, a plain warning: reported only where a diagnostic pragma made it an
+  error): a ``/*`` inside a block comment that is not ``/*/`` (``SkipBlockComment``), at its slash.
 * ``invalid UTF-8 in comment`` (-Winvalid-utf8, an extension): the first byte of an ill-formed UTF-8 subsequence in a
   comment.  In a ``//`` comment every run of invalid bytes is reported (a valid character or an ASCII byte ends the
   run).  In a ``/* */`` comment only the first is certain: Clang's block-comment scanner skips ASCII in 16-byte
@@ -222,7 +224,7 @@ class _Scan:
                                 f += 1
                             quiet = t[f] == "/" and t[f + 1] == "/"
                         if not quiet:
-                            out.append((*self.place(k - 1), "multi-line // comment", *where))
+                            out.append((*self.place(k - 1), "multi-line // comment", *where, k - 1))
                         break
             if c in "\n\r" or p == n + 1:
                 p -= 1
@@ -256,6 +258,9 @@ class _Scan:
                     return p
                 if t[p - 2] in "\n\r" and self.escaped_end(p - 2):
                     return p
+                if t[p] == "*" and t[p + 1] != "/":
+                    # (a `/*` inside the comment, not `/*/`: -Wcomment, a warning; audit9 W 7)
+                    out.append((*self.place(p - 1), "'/*' within block comment", *where, p - 1))
             elif c == "\0" and p == n + 1:
                 return n
             c = t[p]

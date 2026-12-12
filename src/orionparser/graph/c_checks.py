@@ -104,6 +104,8 @@ class SemanticChecks(AnalysisWarnings):
             return None
         return self.diag_pragmas.override(offset, message, kind)
 
+    rejects_made = 0        # (errors reported or held so far: a check that only dropped a warning made none)
+
     def reject(self, offset, message, pedantic=False, forced=False):
         if not self.check_on or offset is None:
             return
@@ -116,6 +118,7 @@ class SemanticChecks(AnalysisWarnings):
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):
                 return
+        self.rejects_made += 1
         if self.held_rejects is not None:
             self.held_rejects.append((offset, message, self.check_node))
             return
@@ -238,6 +241,22 @@ class SemanticChecks(AnalysisWarnings):
         ct = self.resolve(ct)
         return "function" if ct is not None and ct[1][:1] == (FUN,) else None
 
+    def null_pointer_cast(self, e):
+        """``e`` (of a pointer type) is a null pointer constant: casts to pointer types of an integer constant
+        expression of value 0 (Clang's CK_NullToPointer chain)."""
+        while e.get("type") == "UnaryExpression" and e.get("operator") == "__extension__":
+            e = e["operand"]
+        if e.get("type") != "CastExpression":
+            return False
+        target = self.type_name_ft(e["target"])
+        if target is None or target[0] != "p":
+            return False
+        operand = e["operand"]
+        inner = self.value_ft(operand)
+        if inner is not None and inner[0] == "p":
+            return self.null_pointer_cast(operand)
+        return self.null_constant(operand) is True
+
     # -- pointer arithmetic, sizeof ----------------------------------------------------------------------------
     def check_pointer_arithmetic(self, e, op, left, right):
         self.about(e)
@@ -246,6 +265,20 @@ class SemanticChecks(AnalysisWarnings):
             return
         kinds = [self.pointee_kind(self.ctype.get(side)) or self.designator_kind(self.ctype.get(side))
                  for side in (left, right)]
+        if op == "+":
+            from .c_types import B, strip_cvr
+            # (diagnoseArithmeticOnNullPointer, the GNU idiom: a null pointer constant of a char type plus an integer;
+            # audit9 W 4)
+            for side_e in (e["left"], e["right"]):
+                other = e["right"] if side_e is e["left"] else e["left"]
+                t = self.value_ft(side_e)
+                if t is not None and t[0] == "p" and t[1] is not None and strip_cvr(t[1]) in (
+                        B("char"), B("signed char"), B("unsigned char")) and self.is_integer(self.value_ft(other)) \
+                        and self.null_pointer_cast(side_e):
+                    self.reject(self.operator_after(e["left"], "+"),
+                                "arithmetic on a null pointer treated as a cast from integer to pointer is a GNU "
+                                "extension", pedantic=True)
+                    break
         if op == "-" and kinds[0] and kinds[1]:
             self.reject(self.operator_after(e["left"], "-"), "arithmetic on pointers to void is a GNU extension",
                         pedantic=True)
@@ -392,8 +425,11 @@ class SemanticChecks(AnalysisWarnings):
         if not self.check_on or self.fn is not None or getattr(self.unit, "lenient", False) \
                 or not chain or chain[0]["type"] != "FunctionDeclarator":
             return
-        type_start, inline_at, noreturn_at = self.positions.get(("main", id(declarator)), (None, None, None))
+        type_start, inline_at, noreturn_at, static_at = self.positions.get(("main", id(declarator)),
+                                                                          (None, None, None, None))
         name_at = self.name_offset(declarator)
+        if static_at is not None:       # (a Warning of -Wmain: an error only under a diagnostic pragma)
+            self.type_reject(static_at, "'main' should not be declared static", "warning")
         if inline_at is not None:
             self.reject(inline_at, "'main' is not allowed to be declared inline")
         if noreturn_at is not None:

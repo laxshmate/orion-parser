@@ -260,7 +260,7 @@ class TypeChecks:
         self.type_attribute_offsets = sorted(offsets)
 
     # -- reporting ---------------------------------------------------------------------------------------------
-    def type_reject(self, offset, message, level="error"):
+    def type_reject(self, offset, message, level="error", flag=None):
         """``level``: "error" (Clang's err_), "default" (a DefaultError warning: -Wno-error in the lenient tier,
         not reported in a system header), "ext" (an ExtWarn: an error with -pedantic-errors only, not in a system
         header, also under ``__extension__``), "pedantic" (an Extension: as "ext", silenced by ``__extension__``)."""
@@ -272,7 +272,7 @@ class TypeChecks:
         if level == "warning":
             # (a plain Warning: no oracle mode makes it an error, only a `#pragma clang diagnostic error` before it;
             # spec 12.22.10)
-            if self.diag_override(offset, message, level) != "error":
+            if self.diag_override(offset, message, level if flag is None else "flag:" + flag) != "error":
                 return
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):
@@ -2355,6 +2355,9 @@ class TypeChecks:
         elif op in ("++", "--"):
             t = self.expr_ft(operand)
             if t is None:
+                if self.complex_integer_operand(operand) == (True, 0):
+                    # (the type of a GNU complex integer is not modelled: audit9 W 6)
+                    self.type_reject(at, "ISO C does not support '++'/'--' on complex integer type", "pedantic")
                 return
             word = "increment" if op == "++" else "decrement"
             if t[0] in ("a", "s") or self.void_t(t):
@@ -2379,6 +2382,32 @@ class TypeChecks:
         if t is None or t[0] != "a" or self.wrapped(e, self.paren_owned.get(id(e), 0)):
             return
         self.type_reject(self.start_of(e), "address of register variable requested")
+
+    def complex_integer_operand(self, e):
+        """(``e`` is a GNU complex integer, derivation levels left): an object declared `_Complex int *p`, `_Complex
+        short c[2]` … read through the declared type text (Orion folds `_Complex int` into `int`); (False, 0) when
+        not known."""
+        kind = e.get("type")
+        if kind == "Identifier":
+            target = self.lookup(e["name"])
+            data = self.nodes[target] if target is not None else None
+            return self.declared_complex_integer(target, data)
+        if kind == "MemberExpression":
+            field = self.member_field(e)
+            return self.declared_complex_integer(field, self.nodes[field] if field is not None else None)
+        if kind == "SubscriptExpression" or (kind == "UnaryExpression" and e.get("operator") == "*"):
+            inner = self.complex_integer_operand(e["base"] if kind == "SubscriptExpression" else e["operand"])
+            return (inner[0], inner[1] - 1) if inner[0] and inner[1] > 0 else (False, 0)
+        return (False, 0)
+
+    def declared_complex_integer(self, target, data):
+        if data is None or data.get("kind") != "Var":
+            return (False, 0)
+        words = set((data.get("type") or "").replace("*", " ").replace("[", " ").replace("]", " ").split())
+        if "_Complex" not in words or words & {"float", "double", "_Float16", "__float128"}:
+            return (False, 0)
+        levels = (data.get("pointer_depth") or 0) + len(data.get("array_dims") or ())
+        return (True, levels)
 
     def member_field(self, e):
         if e["operator"] == "->":
@@ -2552,6 +2581,32 @@ class TypeChecks:
             else:
                 return start
 
+    def check_cast_size(self, e, target, source):
+        """-Wpointer-to-int-cast / -Wint-to-pointer-cast (Warning, only an error under a diagnostic pragma;
+        audit9 W 7): a pointer cast to an integer type narrower than a pointer (not `_Bool`), an integer that is no
+        constant cast to a pointer when narrower than it (not `_Bool`, not an enumeration)."""
+        if not self.diag_pragmas:
+            return
+        pointer_bits = self.int_bits("long")
+        if pointer_bits is None:
+            return
+        if self.is_integer(target) and self.is_pointer(source):
+            name = self.integer_name(unqual(target))
+            bits = self.int_bits(name) if name else None
+            if bits is not None and name != "_Bool" and bits < pointer_bits:
+                self.type_reject(self.start_of(e), f"cast to smaller integer type {self.show(target)} from "
+                                                   f"{self.show(source)}", "warning")
+        elif self.is_pointer(target) and self.is_integer(source):
+            unq = unqual(source)
+            if unq[0] == "e":
+                return
+            name = self.integer_name(unq)
+            bits = self.int_bits(name) if name else None
+            if bits is not None and name != "_Bool" and bits < pointer_bits \
+                    and not isinstance(self.constant(e["operand"]), int):
+                self.type_reject(self.start_of(e), f"cast to {self.show(target)} from smaller integer type "
+                                                   f"{self.show(source)}", "warning")
+
     def check_cast_types(self, e):
         self.about(e)
         if not self.check_on:
@@ -2592,6 +2647,8 @@ class TypeChecks:
                 self.type_reject(at, f"operand of type {self.show(source)} cannot be cast to a pointer type")
             elif self.is_floating(target) and self.is_pointer(source):
                 self.type_reject(at, f"pointer cannot be cast to type {self.show(unqual(target))}")
+            else:
+                self.check_cast_size(e, target, source)
             return
         if self.is_record(target) and self.nodes[target[1]].get("category") == "union" and not (
                 self.is_record(source) and source[1] == target[1]):

@@ -413,7 +413,7 @@ class _Frame:
 
 class _Buffer:
     __slots__ = ("ref", "lx", "li", "cur", "pos", "cur_index", "ifs", "key", "host", "dir", "is_include",
-                 "warned_cxx", "imacros", "di", "xs", "xi", "clang_marks", "marker_sysp")
+                 "warned_cxx", "imacros", "di", "xs", "xi", "clang_marks", "marker_sysp", "xpragmas")
 
     def __init__(self, ref, lx, key, host, dir_, is_include):
         self.ref = ref
@@ -430,6 +430,7 @@ class _Buffer:
         self.warned_cxx = False   # "C++ style comments are not allowed in ISO C90" given (once per file)
         self.imacros = False      # an -imacros file (and the files it includes): no output
         self.di = 0               # lexer diagnostics reported so far
+        self.xpragmas = None
         self.xs = None            # the strict analysis: Clang's comment diagnostics of the file (clang_lex.py)
         self.xi = 0               # how many of them are reported or dropped
         self.clang_marks = []     # the strict analysis: Clang's `# N "file" 1` entries of this file (its line table)
@@ -999,7 +1000,7 @@ class _Run:
             owner = self.buffers[-1] if self.buffers else None
             self.lm_frames.append(_Frame("real", owner, parent_ref.presumed, parent_ref.sysp,
                                          include_line + parent_ref.delta, b))
-        if self.clang and self.pedantic and sysp <= 0:
+        if sysp <= 0 and ((self.clang and self.pedantic) or _promoting_pragma(host)):
             b.xs = _clang_lexical(host, self.lexopts.trigraphs, not is_include)
         self.buffers.append(b)
         self.buf = b
@@ -1025,9 +1026,31 @@ class _Run:
             i += 1
             b.xi = i
             if not drop:
-                d, sysp = self._diag((b.ref, x[0], x[1]), "pedwarn", x[2])
+                severity = self.extra_severity(b, x)
+                if severity is None:
+                    continue
+                d, sysp = self._diag((b.ref, x[0], x[1]), severity, x[2])
                 if sysp <= 0:
                     self.diagnostics.append(d)
+
+    _COMMENT_WARNINGS = ("multi-line // comment", "'/*' within block comment")
+
+    def extra_severity(self, b, x):
+        """The severity of a comment diagnostic ``x`` of ``b``: "pedwarn" (an extension: an error with
+        -pedantic-errors), "error" (a `#pragma clang diagnostic error` made it one), or None (not reported).  Only
+        the -Wcomment diagnostics are decided by the diagnostic pragmas (audit9 W 7)."""
+        message = x[2]
+        if message not in self._COMMENT_WARNINGS or len(x) < 6 or getattr(b.xs, "raw", None) is None:
+            return "pedwarn" if self.pedantic and self.clang else None
+        if getattr(b, "xpragmas", None) is None:
+            from orionparser.graph.c_diag_pragmas import DiagPragmas
+            b.xpragmas = DiagPragmas(b.xs.raw)
+        override = b.xpragmas.override(x[5], message)
+        if override == "error":
+            return "error"
+        if override == "drop":
+            return None
+        return "pedwarn" if self.pedantic and self.clang and message == "multi-line // comment" else None
 
     def extras_line(self, b, idx, drop=False):
         """The pending comment diagnostics of ``b``'s logical line ``idx`` (and before it)."""
@@ -3799,6 +3822,27 @@ def _comma_paste(m):
     return None
 
 
+class _Extras(list):
+    """The comment diagnostics of a file (and its text, for the diagnostic pragmas that decide them)."""
+    raw = None
+
+
+_PROMOTING = None
+
+
+def _promoting_pragma(host):
+    """The file has a `#pragma clang|GCC diagnostic error|fatal` (a warning of its comments may be an error)."""
+    global _PROMOTING
+    if _PROMOTING is None:
+        import re
+        _PROMOTING = re.compile(rb'^[ \t]*#[ \t]*pragma[ \t]+(?:clang|GCC)[ \t]+diagnostic[ \t]+(?:error|fatal)', re.M)
+    try:
+        with open(host, "rb") as stream:
+            return _PROMOTING.search(stream.read()) is not None
+    except OSError:
+        return False
+
+
 def _clang_lexical(host, trigraphs, main=False):
     """Clang -pedantic-errors diagnostics of a file's text that GCC does not give (clang_lex.py): a `//` comment
     continued on the next line by an escaped newline ("multi-line // comment") and invalid UTF-8 in a comment, in
@@ -3811,7 +3855,8 @@ def _clang_lexical(host, trigraphs, main=False):
             raw = stream.read().decode("utf-8", "surrogateescape")
     except OSError:
         return []
-    out = comment_diagnostics(raw, trigraphs)
+    out = _Extras(comment_diagnostics(raw, trigraphs))
+    out.raw = raw
     if not main and raw and not raw.endswith(("\n", "\r")):
         last = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         if last[0].startswith("\ufeff"):

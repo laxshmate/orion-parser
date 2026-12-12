@@ -11,6 +11,15 @@ pragma before it makes it an error (``SemanticChecks.diag_override``): no change
 """
 from __future__ import annotations
 
+from . import model as _model
+
+M_FUNC = _model.FUNC
+M_VAR = _model.VAR
+
+
+def quals_of_text(text):
+    return (text or "").split()
+
 _COMPOUND = {"/=": "/", "%=": "%", "<<=": "<<", ">>=": ">>"}
 
 
@@ -71,6 +80,128 @@ class AnalysisWarnings:
             late = self.fn.late_diags = []
         late.append((at, message))
 
+    def unused_attribute(self, item):
+        """The declaration of ``item`` (an init-declarator) carries `__attribute__((unused))` (its own or its
+        specifiers')."""
+        try:
+            attributes = self.attributes_of(self.item_attribute_groups(item))
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            return False
+        return any(str(a.get("name", "")).strip("_") in ("unused", "maybe_unused") for a in attributes
+                   if isinstance(a, dict))
+
+    def scope_exit_warnings(self, scope, owner, labels=None):
+        """-Wunused-variable (and, for a function's outermost block, -Wunused-label) at the end of a scope
+        (ActOnPopScope: DiagnoseUnusedDecl, in declaration order): a local variable no expression names, without
+        `__attribute__((unused))`; a label no goto names (an error only under a diagnostic pragma; audit9 W 7)."""
+        found = []
+        for name, node in scope.items():
+            entry = self.local_decls.get(node)
+            if entry is None or node in self.referenced:
+                continue
+            offset, exempt = entry
+            if exempt or self.nodes[node].get("role") != "local" or self.nodes[node].get("implicit"):
+                continue
+            found.append((offset, f"unused variable '{name}'"))
+        if labels is not None:
+            used = {key for _, key in labels.label_refs} | labels.label_uses | {j[1] for j in labels.jumps}
+            for key, statement in labels.label_stmts.items():
+                if key in used:
+                    continue
+                at = self.start_of(statement)
+                body = self.start_of(statement["body"])
+                try:
+                    around = self.attributes_of(self.group_offsets(self.leading_attributes(at), body))
+                except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+                    around = []
+                if any(isinstance(a, dict) and str(a.get("name", "")).strip("_") in ("unused", "maybe_unused")
+                       for a in around):
+                    continue
+                if "@" in key and isinstance(key, str):       # (a local label: reported at its `__label__`)
+                    at = int(key.rsplit("@", 1)[1])
+                found.append((at, f"unused label '{statement['label']}'"))
+        for offset, message in sorted(found):
+            self.about(owner)
+            self.type_reject(offset, message, "warning")
+
+    def note_unused_attribute(self, groups, name):
+        """A file-scope declaration with `__attribute__((unused))` / `((used))`: the name is exempt from
+        -Wunused-function / -Wunused-variable at the end of the unit."""
+        if not self.diag_pragmas or self.fn is not None:
+            return
+        try:
+            attributes = self.attributes_of(groups)
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            return
+        if any(isinstance(a, dict) and str(a.get("name", "")).strip("_") in ("unused", "used", "maybe_unused")
+               for a in attributes):
+            self.unused_attr_decls.add(name)
+
+    def unused_file_scope(self):
+        """-Wunused-function / -Wunused-variable / -Wunneeded-internal-declaration at the end of the unit
+        (ActOnEndOfTranslationUnit: UnusedFileScopedDecls, in the order of the declarations, only if no error
+        occurred before): a `static` function or variable no expression names (audit9 W 7)."""
+        if not self.diag_pragmas or not self.check_on:
+            return
+        found = []
+        for node, data in enumerate(self.nodes):
+            if not isinstance(data, dict) or data.get("kind") not in (M_FUNC, M_VAR) or not self.linkage_static.get(node):
+                continue
+            records = data.get("decls") or []
+            if not records or data.get("role") not in (None, "global"):
+                continue
+            if data.get("name") in self.unused_attr_decls:
+                continue
+            if data["kind"] == M_FUNC:
+                offsets = self.record_offsets.get(node) or []
+                index = next((i for i, r in enumerate(records) if r.get("is_definition")), len(records) - 1)
+                offset = offsets[index] if index < len(offsets) else None
+                if offset is None:
+                    continue
+                if node not in self.referenced:
+                    found.append((offset, f"unused function '{data['name']}'", "unused-function"))
+                elif node not in self.used:
+                    found.append((offset, f"function '{data['name']}' is not needed and will not be emitted",
+                                  "unneeded-internal-declaration"))
+            else:
+                offsets = self.record_offsets.get(node) or []
+                offset = offsets[0] if offsets else None
+                if offset is None or node in self.referenced:
+                    continue
+                const = "const" in (data.get("qualifiers") or ()) or "const" in quals_of_text(data.get("type"))
+                found.append((offset, f"unused variable '{data['name']}'",
+                              "unused-const-variable" if const else "unused-variable"))
+        for offset, message, flag in sorted(found):
+            self.about(None)
+            self.type_reject(offset, message, "warning", flag=flag)
+
+    def unused_parameters(self, fn):
+        """-Wunused-parameter (ActOnFinishFunctionBody, after the scope's variables): a named parameter no
+        expression names, without `__attribute__((unused))`."""
+        for var in fn.params:
+            data = self.nodes[var]
+            name = data.get("name")
+            if not name or var in self.referenced or self.param_unused.get(var):
+                continue
+            offset = self.param_offsets.get(var)
+            if offset is not None:
+                self.type_reject(offset, f"unused parameter '{name}'", "warning")
+
+    def missing_prototype_message(self, node, name, definition):
+        """-Wmissing-prototypes (Sema::ShouldWarnIfMissingPrototype at the start of a definition): a function with
+        external linkage, not inline, not `main`, none of whose earlier declarations has a prototype and that is
+        not a library function Clang declares itself (an error only under a diagnostic pragma; audit9 W 7)."""
+        if not self.check_on or not self.diag_pragmas or name is None:
+            return None
+        data = self.nodes[node]
+        if data.get("storage") == "static" or data.get("inline") or name == "main":
+            return None
+        if any(not d["type"].endswith("()") for d in data["decls"][:-1]):
+            return None
+        if self.builtin_name_class(name) == "library":
+            return None
+        return self.name_offset(definition["declarator"]), f"no previous prototype for function '{name}'"
+
     def analysis_warnings(self, flow, body, falls_off):
         """After the body of a function: the deferred warnings of its reachable statements, then the end of a
         non-void function.  ``falls_off``: the cfg preds that flow out of the body into Exit."""
@@ -78,6 +209,10 @@ class AnalysisWarnings:
         late = getattr(fn, "late_diags", None)
         if not self.check_on or not self.diag_pragmas:
             return
+        self.unused_parameters(fn)
+        missing = getattr(fn, "missing_prototype", None)
+        if missing is not None:
+            self.type_reject(missing[0], missing[1], "warning")
         reachable = None
         if late:
             reachable = flow.reachable(skips=True)

@@ -18,6 +18,19 @@ _SEVERITY = {"error": "error", "fatal": "error", "warning": "warning", "ignored"
 _GNU = ("gnu", "pedantic")
 GROUPS = {
     "gnu-pointer-arith": ("pointer-arith", *_GNU),
+    "pointer-to-int-cast": (),
+    "vla": (),
+    "unused-variable": ("unused", "all", "most"),
+    "unused-const-variable": ("unused-variable", "unused", "all", "most"),
+    "unused-function": ("unused", "all", "most"),
+    "unneeded-internal-declaration": ("unused-function", "unused", "all", "most"),
+    "unused-label": ("unused", "all", "most"),
+    "unused-parameter": ("extra",),
+    "comment": ("all", "most"),
+    "comment:multiline": ("all", "most", "pedantic"),
+    "missing-prototypes": (),
+    "int-to-pointer-cast": (),
+    "gnu-null-pointer-arithmetic": ("null-pointer-arithmetic", "extra", *_GNU),
     "pointer-arith": ("pedantic",),
     "gnu-folding-constant": _GNU,                  # (the ICE one: `expression is not an integer constant expression; folding it …`)
     "gnu-folding-constant:vla": ("gnu",),          # (the VLA one: clang puts only this message of the group outside -Wpedantic)
@@ -110,6 +123,17 @@ PARSER_FLAGS = {
 DIAGNOSTICS = [(re.compile(p), f, d) for p, f, d in (
     (r"arithmetic on (?:a )?pointers? to (?:void|the function type)", "gnu-pointer-arith", False),
     (r"subscript of a pointer to void", "gnu-pointer-arith", False),
+    (r"cast to smaller integer type .* from ", "pointer-to-int-cast", False),
+    (r"variable length array used", "vla", False),
+    (r"unused variable '", "unused-variable", False),
+    (r"unused label '", "unused-label", False),
+    (r"unused parameter '", "unused-parameter", False),
+    (r"'/\*' within block comment", "comment", False),
+    (r"multi-line // comment", "comment:multiline", False),
+    (r"extra ';' outside of a function", "extra-semi", False),
+    (r"no previous prototype for function", "missing-prototypes", False),
+    (r"cast to .* from smaller integer type", "int-to-pointer-cast", False),
+    (r"arithmetic on a null pointer treated as a cast from integer to pointer", "gnu-null-pointer-arithmetic", False),
     (r"invalid application of '.*' to a (?:void|function) type", "pointer-arith", False),
     (r"incompatible (?:integer to pointer|pointer to integer) conversion", "int-conversion", True),
     (r"incompatible function pointer types", "incompatible-function-pointer-types", True),
@@ -136,7 +160,7 @@ DIAGNOSTICS = [(re.compile(p), f, d) for p, f, d in (
     (r"(?:struct|union) without named members is a GNU extension", "gnu-empty-struct", False),
     (r"promoted type .* of K&R function parameter", "knr-promoted-parameter", False),
     (r".*is used in an inline function with external linkage", "static-in-inline", False),
-    (r"'main' is not allowed to be declared", "main", False),
+    (r"'main' is not allowed to be declared|'main' should not be declared static", "main", False),
     (r".*folding it to a constant is a GNU extension", "gnu-folding-constant", False),
     (r"variable length array folded to constant array", "gnu-folding-constant:vla", False),
     (r"GNU extension \((.*)\) outside GNU mode", None, False),     # (the parser's: see PARSER_FLAGS)
@@ -163,7 +187,10 @@ DIAGNOSTICS = [(re.compile(p), f, d) for p, f, d in (
 
 
 def classify(message, kind=None):
-    """(flag, default_error) of the diagnostic ``message``; an unlisted extension has the flag ""."""
+    """(flag, default_error) of the diagnostic ``message``; an unlisted extension has the flag "".  ``kind``
+    "flag:NAME": the caller names the flag itself (one message, several flags)."""
+    if kind and kind.startswith("flag:"):
+        return kind[5:], False
     for pattern, flag, default in DIAGNOSTICS:
         found = pattern.match(message)
         if found:

@@ -2913,11 +2913,7 @@ Orion 4:26(式の先頭)。幅の値の評価(`check_member` の `constant`)が�
   `-Werror=x`、gcc の名前 `-Wmaybe-uninitialized`)。**GNU モードでは「expected string literal in pragma diagnostic」(エラー)だけ**、
   残りは警告で、厳密モードでは `-pedantic-errors` により全部エラー(clang の群の表 1007 名は `languages/c/clang_warning_groups.py`、clang の
   バイナリの表から読み、名前ごとに pragma で確かめた)。
-- **検出しない(昇格しても Orion は何も出さない)警告**: `-Wunused-*`(variable / function / label / value / parameter / but-set)、
-  `-Wuninitialized`、`-Wsign-compare`、`-Wmissing-prototypes`、`-Wconversion` の仲間(`-Wint-conversion` 以外)、`-Wformat*`、`-Wcomment`、
-  `-Wshadow`、`-Wcast-*`、`-Wdeprecated-non-prototype`、`-Wvla`、`-Wextra-semi`(ファイル先頭の `;;`)、`-Wswitch`、`-Wparentheses` など
-  clang の診断の大半。`-Wall` / `-Wextra` / `-Weverything` に昇格すると、clang はこれらでエラーになる(`#pragma … error "-Wall"` の
-  後の未使用変数)が Orion は受理する。
+- **検出しない(昇格しても Orion は何も出さない)警告**: `-Wunused-value` `-Wunused-but-set-variable` `-Wunused-comparison` `-Wunused-local-typedef`、`-Wuninitialized`、`-Wsign-compare`、`-Wformat*`、`-Wdeprecated-non-prototype`、`-Wconversion` の仲間(`-Wint-conversion` 以外)、`-Wshadow`、`-Wcast-*`、`-Wswitch`、`-Wparentheses` など clang の診断の大半。**`-Wunused-variable` `-Wunused-const-variable` `-Wunused-function` `-Wunused-label` `-Wunused-parameter` `-Wpointer-to-int-cast` `-Wint-to-pointer-cast` `-Wvla` `-Wmissing-prototypes` `-Wmain`(`static main`)`-Wextra-semi`(ファイルスコープの `;`)`-Wcomment` は 担当 W が足した(§12.22.11)**。`-Wall` / `-Wextra` / `-Weverything` に昇格すると、clang は上の検出しないものでエラーになる(`#pragma … error "-Wall"` の後の `a + 1;`)が Orion は受理する。
 - 実測(`C:/tmp/mp9/var` の変種、clang との一致 = 受理か拒否か、最初のエラーの `行:桁`): `p1`・`p1b`・`p1c`(86 件 × GNU / 厳密)は 166/172(残る 6 判定は上の検出しない警告 3 件 `a23` `a24` `a34`)、重大度の組み合わせ(`m1`: 3 診断 × 40 通りの
   `error` / `warning` / `ignored` の並び × 2 モード)240/240、群の表(`g1` `g2` `g3` `g4` `p2` `p5`)は 736/736・624/624・192/192・80/82・342/342・176/176。
 
@@ -3503,3 +3499,79 @@ ARMv6KZ + VFP2): `__ARM_PCS_VFP` `__SOFTFP__` `__ARM_ARCH` `__ARM_FEATURE_*` `__
 `armv7-linux-gnueabi`(ソフトフロートの v7、`__bf16` は使える)は `builtin:arm`(`__bf16` は使えない扱い)。担当 U の全 builtin の調べ(`C:/tmp/mu9/all_final_arm.jsonl`)の、`arm-linux-gnueabihf` で `__bf16 is not supported on this target` と誤って拒否していた 6 本(`__builtin_neon_vduph_lane_bf16` など。`__bf16` のベクトル引数)は、`builtin:arm-hf` で拒否しなくなった(以前 6 → 0)。
 その 6 本に残る差は別: `sizeof(__builtin_neon_vduph_lane_bf16(a0, 0))` の値を Orion が知らない(担当 U の組込みの結果の型)。ソフトフロート(`arm-linux-musleabi`)では clang が `4:62`(`sizeof(__bf16)` の `__bf16`)、Orion が `4:9`(typedef の `__bf16`)で位置が違う(6 本。担当 S の領域)。
 変種 `s2`(20 本 × 3 三つ組 `arm-linux-gnueabihf` `arm-linux-musleabi` `arm-linux-musleabihf`): 全一致。
+
+#### 12.22.11 担当 W の項目(全 builtin の調べの残り・静的な初期化子の読み・複合リテラル・警告を昇格する pragma の検出)
+
+正解役は clang 18.1.8(x86_64 / arm / aarch64 の linux、`-std=c17`。GNU モードは `-fgnu-keywords`、厳密モードは `-pedantic-errors`)。
+`GRAPH_SCHEMA_VERSION` はそのまま(グラフの辺・属性は変えていない)。テストは `tests/graph/test_c_audit9_w.py`(変種 681 本を、clang の判定を埋め込んで
+GNU / 厳密 × 3 ターゲット)、`tests/conformance/c_pedantic/w9w_*.c`(171 本)。変種は `C:/tmp/mw9/var`(`tgt.py` で比べる。名前がぶつからない形は `flat/`)。
+
+**W1 複合リテラルと静的な初期化子**(`graph/c_decls.py` `constant_kind` / `constant_culprit`、`c_builder.e_CompoundLiteral`)。clang の
+ActOnCompoundLiteral は、**関数の中でない所**(ファイルスコープ・enum の値・ビットフィールドの幅。`CurContext` が関数でない: 関数の中の enum も)の複合リテラルを
+静的な記憶域として扱い、初期化子が定数でなければ `initializer element is not a compile-time constant` を、定数でない要素の位置(スカラの括弧は `{`)で出す。
+`enum { A = ((struct { int a; }){ g }).a };` は 2:34(以前は enum の `expression is not an integer constant expression` の 2:13)。
+関数の中の `static` の初期化子では、**自動記憶域の複合リテラル**を読む式を定数と見ない: 配列リテラルの要素・アドレス・復元(`(int[]){1}` `&(…).a` `*(int[2]){…}`)、
+構造体リテラルの `.a`(リテラルの要素が一つでも定数でないとき。配列メンバの添字も)。失敗した式の clang の位置(`getExprLoc`: メンバ名・演算子・先頭)に出す。
+併せて見つけた一般の漏れ: **静的な対象を読む `s.a` `h[1]` `*h` `*&g`**(const でない型)は定数でない(以前は受理)。
+変種 `i1`・`i1b`・`i1c`・`i1d`(約 70 本): 全一致(以前 約 30 本が不一致)。**残る差**: `int a[((struct { int a; }){ g }).a];`(ファイルスコープの配列の長さ)は、clang が
+複合リテラルのエラー(2:29)を先に出し、Orion は VLA の `variable length array declaration not allowed at file scope`(2:5)を先に出す(宣言子の診断の順。`i1b/b05` `i4/n04`)。
+
+**W2 組込み関数の引数の検査**。担当 U の全 builtin の調べ(`C:/tmp/mu9/all_w0_*.jsonl`、`gen_all.py`)を Orion に通して、clang が拒否して Orion が受理した(または逆の)呼び出しを数えた:
+x86-64 11 / ARM 5 / AArch64 7 = 23 件 → **x86-64 0 / ARM 0 / AArch64 0**(Orion が拒否して clang が受理する呼び出しは最初から 0)。
+- AMX の `__builtin_ia32_tcmmimfp16ps(0, 0, 0)` など: `tile arguments must refer to different tiles` を出す検査はあったが、`False in values`(`0 == False`)で、引数が 0 のとき飛ばしていた。`is False` にした。
+- `__builtin___CFStringMakeConstantString(x)`: 引数は、括弧とキャストを外して**普通の文字列リテラル**でなければならない(`CFString literal is not a string constant`、その引数の先頭)。`L""` `u""` `u8""` `0` `1 ? "a" : "b"` `*&"abc"` も拒否。
+  `__builtin___NSStringMakeConstantString` は検査しない。
+- `__builtin_expect_with_probability(x, y, p)`: `p` は定数式で `double` に畳める(整数の定数も可)こと(`probability argument to __builtin_expect_with_probability must be constant
+  floating-point expression`)、`0.0 <= p <= 1.0`(NaN と inf は範囲外: `… is outside the range [0.0, 1.0]`)。位置は引数の先頭。
+- `__builtin_function_start(f)`: 引数の個数を数え(`too few` は `)`、`too many` は余分な引数)、引数は**関数のアドレスの定数(オフセット 0)**でなければならない(`argument must be a function`、呼び出しの先頭)。
+  `f` `&f` `(f)` `*f` `(void *)f` `1 ? f : f` は可、`fp`(関数ポインタの変数)・`f + 1`・`0`・配列・`gd` は拒否。
+- `__builtin_setjmp` / `__builtin_longjmp`: AArch64 では `… is not supported for the current target`(呼び出しの先頭、個数・引数の型の検査の後)。x86-64 と ARM では `longjmp` の第 2 引数が定数
+  `1` でなければならない(`argument to '__builtin_longjmp' must be a constant integer` / `… must be a constant 1`)。
+- 副産物の直し: 組込み関数の原型による引数の変換の検査が、**既定の警告で止まる変換**(GNU モードで出さない `incompatible pointer types` など)の後に、以降の検査を飛ばしていた。実際にエラーを出したときだけ止める
+  (`SemanticChecks.rejects_made`)。`L"abc"` を `const char *` に渡す呼び出しで CFString の検査が先に落ちていたのがこれ。
+- 変種 `i3`(78 本 = 20 + 25 + 17 + 16 の呼び出し、× 3 ターゲット × 2 モード): 全一致。
+- **ベクトルの仮引数にスカラ**(`__builtin_neon_vqrdmlah_s16(a0, a1, 3, a3)`、a0 a1 が 8 要素の `signed char` ベクトル): clang は `passing 'int' to parameter of incompatible type '__attribute__((__vector_size__(8 * sizeof(signed char)))) signed char' (vector of 8 'signed char' values)` をその引数の先頭で出す。Orion は型表がベクトルの仮引数を持たず(`builtin_signature_types(declared=False)`)検査しなかったので、`declared=True`(不透明なベクトル型)で仮引数がベクトルと分かるとき、算術型・ポインタ型の引数を拒否する(`check_scalar_to_vector`)。ベクトルの引数どうしの変換(寛容なベクトル変換)は担当 T のベクトルの規則に任せた。変種 `i3n`(6 本)と全 builtin の調べの 2 + 2 本: 一致(最終は 3 ターゲット全部 0 件)。
+
+**W3 `arithmetic on a null pointer treated as a cast from integer to pointer is a GNU extension [-Wgnu-null-pointer-arithmetic]`**(`c_checks.check_pointer_arithmetic`、`null_pointer_cast`)。
+clang の diagnoseArithmeticOnNullPointer は、`+` の片方が**`char` `signed char` `unsigned char`(cv 付きも)へのポインタの null ポインタ定数**(整数定数式 0 のポインタへのキャストの連なり。`(char *)0` `(char *)(void *)0`
+`(char *)(1 - 1)` `(char *)Z`(enum)`(char *)(sizeof(int) - 4)` など。`(0, 0)` と変数は違う)でもう片方が整数のとき、`+` の位置で出す。`-`・添字・`+=`・`short *`・`struct { char } *`・`_Bool *` は出さない。
+拡張なので GNU モードは出さず、厳密モードと、昇格する pragma(`-Wgnu-null-pointer-arithmetic`・その親の `null-pointer-arithmetic` `extra` `gnu` `pedantic`)のあるときだけ。`__extension__` で黙る。
+sizeof の中や到達できない文でも出す。変種 `i4` `i4b`(60 本 × 3 ターゲット): 全一致(以前 厳密モードで 約 40 本が不一致)。残る差: `i4/n04`(W1 の配列の長さの診断の順)・`i4b/m20`(`((char *)0)++` の `expression is not assignable` の位置、既存の別の差)。
+
+**W4 `-Wreturn-type` と `do { } while (cond)`**。`do { } while (p ? ({ return 1; 0; }) : 0);` で、本体が空だと条件の入口の流れが捕捉のしるし(負の元)で、飛ばす道の辺(`alt_edges`)が落ちていた。
+捕捉のしるしからの飛ばす道は `alt_captured` に取っておき、do-while の入口の `preds` が決まった所で辺にする。`continue` の元からも条件の最初の文の式を飛ばして持ち主の節へ行く辺を足した。
+変種 `i5`(24 本): 全一致(以前 8 本が不一致)。
+
+**W5 厳密モードで `-Wgnu-complex-integer` を `ignored` にした `++` / `--`**(`c_types.complex_integer_operand`)。clang は `ISO C does not support '++'/'--' on complex integer type`(`-Wpedantic` だけ)を別に出す。
+Orion は `_Complex int` を `int` と同じ型にしているので(複素整数型を持たない)、宣言の型の文字列(`_Complex int *p` など)から、`++` `--` の被演算子が複素整数かを読む(識別子・メンバ・添字・間接参照)。typedef 経由は読めない。
+変種 `i6`(30 本): 28 本が一致(以前 14 本が不一致)。残る差: `i6/c28`(`_Complex int c[2]; c++;` の `cannot increment value of type '_Complex int[2]'`)、`i6/c31`(`typedef _Complex int CI; CI c; c++;`)。
+
+**W6 警告を昇格する pragma で出すもの**(`#pragma clang|GCC diagnostic error "-W名"` があるときだけ検出する。`graph/c_analysis_warnings.py`、`c_diag_pragmas.py` の `DIAGNOSTICS` `GROUPS`)。
+clang の規則を、変種(各 24〜74 本 × GNU / 厳密、x86-64 を全部、ARM / AArch64 を目標に依る群で)で測って合わせた。群の表(`-Werror=群` で測った): `unused-*`(`unused-variable` `unused-const-variable` `unused-function` `unused-label` は
+`unused` `all` `most`)、`unused-parameter` は `extra` だけ、`pointer-to-int-cast` `int-to-pointer-cast` `vla` `missing-prototypes` `main` は自分だけ、`comment`(nested)は `all` `most`、`multi-line // comment` は更に `pedantic`、
+`extra-semi` は `pedantic`、`gnu-null-pointer-arithmetic` は `null-pointer-arithmetic` `extra` `gnu` `pedantic`。
+**出す時刻(clang の順)**: スコープの終わり(`ActOnPopScope`: 宣言の順に unused-variable、関数の最も外側の複文では unused-label と宣言の順に混ぜる)→ 関数の終わりで unused-parameter → missing-prototypes →
+(既存)遅延する除算・シフトの警告 → `-Wreturn-type`。unused-function と静的変数の unused-variable は翻訳単位の終わり(それまでにエラーがなければ。clang も、エラーがあれば出さない)。構文を拡張した警告(`-Wextra-semi` `-Wcomment`)は字句・構文の段で。
+- **`-Wpointer-to-int-cast`**(`cast to smaller integer type 'int' from 'char *'`)/ **`-Wint-to-pointer-cast`**(`cast to 'char *' from smaller integer type 'int'`): キャストの先頭。ポインタ → `_Bool` 以外の整数でポインタより狭いとき。
+  整数 → ポインタで整数がポインタより狭く、`_Bool` でも enum でもなく、**定数式でない**とき。サイズは目標の `long`(ARM は 32 ビット)。変種 `w_pi`(59 本 × 3 ターゲット): 全一致。
+- **`-Wvla`**(`variable length array used`): 配列宣言子の大きさが整数定数式でないとき、その式の先頭(`[*]` は `[`)。複数あれば**後ろの宣言子が先**(BuildArrayType は内側の型から)。宣言・パラメータ・typedef・`sizeof`・キャスト・複合リテラル。変種 `w_vla`(30 本): 全一致。
+- **`-Wmissing-prototypes`**(`no previous prototype for function 'f'`): 定義の名前の位置。`static`(先の宣言が `static` でも)・`inline`(先の宣言が `inline` でも)・`main`・先に原型のある宣言(`void f();` は原型でない。型 `F f;` は原型)・clang が組込みとして宣言するライブラリ関数は出さない。
+  **関数の本体の後**(`ActOnFinishFunctionBody`)に出す: 本体のエラー・unused-parameter の後、`-Wreturn-type` の前。変種 `w_mp`(74 本): 全一致。
+- **`-Wmain`**(`'main' should not be declared static`): `static` の位置(`CheckMain` の順で、`inline` のエラーの前)。変種 `w_main`(30 本): 28 本。残る差: `static int main();`(厳密モードの `-Wstrict-prototypes` が先: `w_main/a02`)、`typedef int F(void); static F main;`(`a25`)。
+- **`-Wextra-semi`**(`extra ';' outside of a function`): ファイルスコープの `;`(`;`・`int x;;`・関数の定義の後の `;`・`};`)。**厳密モードは今までも拒否していた**(`unexpected ';'`)が、pragma の `ignored` を見ず、`__extension__` でも拒否していた。GNU モードは `-Wextra-semi` `-Wpedantic` `-Wextra`
+  の昇格で拒否。`;` だけの翻訳単位は空でない(clang は `EmptyDecl` を作るので `ISO C requires a translation unit…` を出さない)。変種 `w_semi`(30 本): 全一致。
+- **`-Wcomment`**(`'/*' within block comment`、`multi-line // comment`): 厳密モードの字句の検査(`clang_lex.py`、clang の `SkipLineComment` / `SkipBlockComment` の写し)に、ブロックコメントの中の `/*`(`/*/` でない)を足した(位置は内側の `/`)。
+  **`multi-line // comment` は厳密モードでは常にエラー**(今まで通り)、GNU モードと、`/*` の方は**昇格する pragma のあるファイルだけ**この検査を動かし、`#pragma` の状態で決める(`-Wcomment` `-Wall` `-Wmost`、前者は `-Wpedantic` も)。
+  `#if 0` の中は出さない。変種 `w_cm`(41 本): 全一致。
+- **`-Wunused-variable`**: ローカル変数が一度も識別子として使われない(`sizeof` `&` `=` `++` `typeof` の中でも使われたことになる)、`__attribute__((unused))` が宣言全体か自分の宣言子にない。位置は名前。
+  `static` ローカル・`register`・`const`・`volatile`・`for (int i…)` の `i`(本体が使わなければ)も出す。`extern` のブロック宣言・typedef・enum は出さない。ファイルスコープの `static` の変数は翻訳単位の終わりで
+  `unused variable`(`const` なら `-Wunused-const-variable`。群は同じ)。変種 `w_uv`(50 本): 全一致。
+- **`-Wunused-label`**(`unused label 'L'`): どの goto・`&&L`・asm goto も名指さないラベル、`__attribute__((unused))` なし。位置はラベル(`__label__ L;` で宣言したものは宣言)。変種 `w_ul`(32 本): 全一致(厳密モードの `goto *&&L` の既存の位置の差が 1 本)。
+- **`-Wunused-parameter`**(`unused parameter 'p'`): 名前のあるパラメータが使われず `__attribute__((unused))` なし。`(void)p` `sizeof(p)` `p = 1` は使用。変種 `w_ulp`(36 本): 全一致。
+- **`-Wunused-function`**(`unused function 'f'`): `static` の関数(定義があればその名前の位置、宣言だけならその位置。`static inline` も)が一度も使われない。**使われたが評価されない式の中(`sizeof(f)`)や自分の本体だけ**のとき
+  `function 'f' is not needed and will not be emitted`(`-Wunneeded-internal-declaration`、`-Wunused-function` に含まれる)。`__attribute__((unused))` / `((used))` で出さない。
+  使われない関数から呼ばれる関数は出さない(clang も)。変種 `w_uf`(40 本): 全一致。
+
+**検出しない(昇格しても Orion は何も出さない)警告**(§12.22.5 の一覧から、上で足したものを除く): `-Wunused-value`(式の結果が未使用)・`-Wunused-but-set-variable`・`-Wunused-comparison`・`-Wunused-local-typedef`・
+`-Wuninitialized`(CFG の解析。既存の def-use は clang の `isUninit` と同じ規則でない)・`-Wsign-compare`(整数の範囲の解析)・`-Wformat*`(printf の書式の解析)・`-Wdeprecated-non-prototype`・`-Wconversion` の仲間(`-Wint-conversion` 以外)・
+`-Wshadow` `-Wcast-*` `-Wswitch` `-Wparentheses` など。`-Wall` / `-Wextra` / `-Weverything` に昇格すると、clang はこれらでエラーになるが Orion は受理する。
