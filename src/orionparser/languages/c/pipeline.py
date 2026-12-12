@@ -2045,7 +2045,7 @@ _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v
 # declaration: "call to undeclared library function").  Since 2026-12-11 the names are Clang 18's own list
 # (clang_builtins.py, spec §12.17.1): a call of an unknown `__builtin_x` is Clang's "use of unknown builtin"
 # (DefaultError: the lenient tier accepts it), another unknown `__sync_x` … an implicit function declaration.
-_IMPLICIT_NAMES = frozenset({"__func__", "__FUNCTION__", "__PRETTY_FUNCTION__", "__rdtsc", "__arithmetic_fence"})
+_IMPLICIT_NAMES = frozenset({"__func__", "__FUNCTION__", "__PRETTY_FUNCTION__"})
 _IMPLICIT_PREFIXES = ("__builtin_", "__sync_", "__atomic_", "__c11_atomic_", "__scoped_atomic_", "__hip_atomic_",
                       "__opencl_atomic_")
 
@@ -2082,8 +2082,23 @@ def _known_builtins():
 _KNOWN_BUILTINS = _known_builtins()
 
 
+def _extra_builtins():
+    """The builtins of the target that carry no `__builtin_` / `__sync_` ... prefix (`__rdtsc`, `__clear_cache` ...,
+    clang_builtin_decls.py): implicitly declared like the others (audit9 D6)."""
+    from . import clang_builtin_decls as decls
+    from orionparser.languages.c.targets import clang_target
+    target = clang_target().lower()
+    family = "AARCH64" if target.startswith(("aarch64", "arm64")) else "ARM" if target.startswith(
+        ("arm", "thumb")) else "X86"
+    return decls.EXTRA_COMMON | getattr(decls, "EXTRA_" + family)
+
+
+_EXTRA_BUILTINS = _extra_builtins()
+
+
 def _implicitly_declared(name):
-    return name in _IMPLICIT_NAMES or (name.startswith(_IMPLICIT_PREFIXES) and name in _KNOWN_BUILTINS)
+    return name in _IMPLICIT_NAMES or name in _EXTRA_BUILTINS or (name.startswith(_IMPLICIT_PREFIXES)
+                                                                  and name in _KNOWN_BUILTINS)
 
 
 def _literal_text(literal):

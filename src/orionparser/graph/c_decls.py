@@ -1375,6 +1375,116 @@ class DeclChecks:
             return False
         return True
 
+    # -- declarations named like a builtin (audit9 D6, spec §12.17.1) ------------------------------------------------
+    _BUILTIN_CLASSES = {}
+
+    def builtin_name_class(self, name):
+        """How Clang treats a declaration of ``name`` on this target: None (no builtin), "library" (printf, memcpy ...:
+        any type, a definition are fine), "cannot" (a builtin with a type of its own: "cannot redeclare builtin
+        function") or "typed" (a prototype: a definition is an error, another type conflicts)."""
+        target = self.builtin_target()
+        table = self._BUILTIN_CLASSES.get(target)
+        if table is None:
+            from orionparser.languages.c import clang_builtin_decls as D
+            from orionparser.languages.c.pipeline import _IMPLICIT_PREFIXES, _known_builtins
+            up = target.upper()
+            library = D.LIBRARY_COMMON | getattr(D, "LIBRARY_" + up)
+            cannot = (D.NO_REDECLARE_COMMON | getattr(D, "NO_REDECLARE_" + up)) - library
+            absent = D.ABSENT_COMMON | getattr(D, "ABSENT_" + up)
+            extra = D.EXTRA_COMMON | getattr(D, "EXTRA_" + up)
+            typed = {n for n in _known_builtins() if n.startswith(_IMPLICIT_PREFIXES)} | set(extra)
+            typed -= library | cannot | absent
+            table = self._BUILTIN_CLASSES[target] = (library, cannot, typed)
+        library, cannot, typed = table
+        if name in library:
+            # (-ffreestanding, the lenient tier: no library function is a builtin; the other builtins stay)
+            return None if getattr(self.unit, "lenient", False) else "library"
+        return "cannot" if name in cannot else "typed" if name in typed else None
+
+    def builtin_function_type(self, name):
+        """The full function type of a builtin with a prototype (its type string, Builtins.def), or None where Orion
+        does not model a type of it (vectors, va_list ...)."""
+        from . import c_builtin_args as tables
+        target = self.builtin_target()
+        family = {"x86": tables.X86_ARITY, "arm": tables.ARM_ARITY, "aarch64": tables.AARCH64_ARITY}[target]
+        prototype = tables.GENERIC_ARITY.get(name) or family.get(name)
+        if prototype is None:
+            return None
+        count, variadic, signature = prototype
+        types = self.builtin_signature_types(signature, target)
+        if types is None or len(types) != count + 1 or any(t is None for t in types):
+            return None
+        if any(t == B("void") for t in types[1:]):
+            return None
+        return ("f", types[0], tuple(types[1:]), bool(variadic), None)
+
+    def check_builtin_function_declaration(self, name, offset, new, static, definition, overloadable=False):
+        """A function declared or defined with the name of a builtin of the target (Clang's MergeFunctionDecl and
+        ActOnStartOfFunctionDef): "cannot redeclare builtin function", a type that conflicts with the builtin's
+        prototype, "definition of builtin function".  A ``static`` function or an ``overloadable`` one is another
+        function; a library function (printf ...) may be redeclared and defined."""
+        self.about(None)
+        if not self.check_on or offset is None or static or overloadable:
+            return
+        kind = self.builtin_name_class(name)
+        if kind is None or kind == "library":
+            return
+        if kind == "cannot":
+            self.type_reject(offset, f"cannot redeclare builtin function '{name}'")
+            return
+        expected = self.builtin_function_type(name)
+        if expected is not None and new is not None and new[0] == "f" \
+                and self.redeclared_function_compatible(expected, new) is False:
+            self.type_reject(offset, f"conflicting types for '{name}'")
+            return
+        if definition:
+            self.type_reject(offset, f"definition of builtin function '{name}'")
+
+    def check_builtin_use(self, name, e):
+        """A builtin the program names but does not call (``p = __builtin_abs``, ``sizeof __builtin_trap``, the
+        operand of a comma that is called): Clang's "builtin functions must be directly called", at the name (a
+        callee in parentheses is a call).  Only a name nothing declared: a declaration of the program is a function."""
+        self.about(None)
+        if not self.check_on or self.builtin_name_class(name) not in ("typed", "cannot"):
+            return
+        self.type_reject(self.parenthesized_start(e), "builtin functions must be directly called")
+
+    _PAREN_WORDS = frozenset({"sizeof", "_Alignof", "__alignof", "__alignof__", "return", "case", "else", "do"})
+
+    def parenthesized_start(self, e):
+        """Where ``e`` starts as written with the parentheses that are a ParenExpr around it (not a call's, not an
+        ``if (…)``'s: Clang points at the outermost one)."""
+        start, end, source = self.start_of(e), self.end_of(e), self.source
+        if start is None or end is None:
+            return start
+        while True:
+            before = start - 1
+            while before >= 0 and source[before].isspace():
+                before -= 1
+            after = end
+            while after < len(source) and source[after].isspace():
+                after += 1
+            if not (before >= 0 and source[before] == "(" and after < len(source) and source[after] == ")"):
+                return start
+            prior = before - 1
+            while prior >= 0 and source[prior].isspace():
+                prior -= 1
+            if prior >= 0 and (source[prior] in ")]" or source[prior].isalnum() or source[prior] == "_"):
+                word_start = prior
+                while word_start > 0 and (source[word_start - 1].isalnum() or source[word_start - 1] == "_"):
+                    word_start -= 1
+                if source[prior] in ")]" or source[word_start:prior + 1] not in self._PAREN_WORDS:
+                    return start
+            start, end = before, after + 1
+
+    def check_builtin_object_declaration(self, name, offset, static):
+        """A file-scope object (or a block-scope ``extern``) named like a builtin: a different kind of symbol."""
+        self.about(None)
+        if not self.check_on or offset is None or static:
+            return
+        if self.builtin_name_class(name) is not None:
+            self.type_reject(offset, f"redefinition of '{name}' as different kind of symbol")
+
     def builtin_signature_types(self, signature, target):
         """The full types of a builtin type string (Builtins.def's grammar): [returned, parameters …]; None for a
         type Orion does not model (vectors, half, va_list, FILE …)."""

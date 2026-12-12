@@ -1,5 +1,5 @@
 """Regressions for the ninth independent audit of the C analysis, Maker L's items (2026-12-12,
-docs/specs/c-property-graph-spec.md §12.22.3): where a failed _Static_assert is reported (D4), a static assertion on
+docs/specs/c-property-graph-spec.md §12.22.1): where a failed _Static_assert is reported (D4), a static assertion on
 a pointer cast to an integer, per target (D5), and the order of the errors in one initializer (D11).  Places are
 clang 18.1.8's (`-std=c17 -fgnu-keywords` / `-pedantic-errors`; the target's builtin sysroot for ARM / AArch64),
 checked here by hand; tests/conformance/c_pedantic/a9l_* compare the same files with clang mechanically."""

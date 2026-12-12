@@ -173,6 +173,9 @@ class Result:
     stamps: dict = field(default_factory=dict)
     # the clock the text depends on: "date" (__DATE__), "time" (__TIME__), "timestamps" {path: __TIMESTAMP__}
     clock: dict = field(default_factory=dict)
+    # every search directory given (-I, -iquote, -isystem, -idirafter) with whether it was one (a folder, ``..``
+    # through existing folders): native path -> bool.  A folder appearing or disappearing changes the search
+    dir_probes: dict = field(default_factory=dict)
 
 
 def file_found(host, sysroot=None):
@@ -188,13 +191,34 @@ def file_found(host, sysroot=None):
     return True
 
 
+def dir_usable(raw):
+    """Whether a -I / -isystem / -iquote / -idirafter directory is one for the preprocessor: a folder, and ``a/../b``
+    only through an existing ``a`` (the graph cache asks it again, spec §12.10)."""
+    return os.path.isdir(raw) and _dotdot_exists(raw)
+
+
+def _absolute_raw(path):
+    """``path`` made absolute without collapsing ``..`` (the folder before a ``..`` has to exist)."""
+    return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+
+
 def _dotdot_exists(host):
-    """POSIX resolves ``a/../b`` through ``a``, which must exist; Windows drops ``a/..`` lexically."""
+    """POSIX resolves ``a/../b`` through ``a``, which must exist (and ``a/./..`` the same); Windows drops ``a/..``
+    lexically.  Every folder a ``..`` leaves is looked at (spec §12.10, audit9 D12)."""
     parts = re.split(r"[\\/]", host)
+    stack = []
     for k, part in enumerate(parts):
-        if part == ".." and k > 0 and parts[k - 1] not in ("", ".", ".."):
-            if not os.path.isdir("/".join(parts[:k]) or "/"):
-                return False
+        if part == "..":
+            if stack and stack[-1] not in ("", "..") and not (len(stack) == 1 and re.match(r"^[A-Za-z]:$", stack[-1])):
+                if not os.path.isdir("/".join(stack) or "/"):
+                    return False
+                stack.pop()
+                continue
+            if stack and stack[-1] == "":
+                continue            # (the root's parent is the root)
+        elif part == ".":
+            continue
+        stack.append(part)
     return True
 
 
@@ -622,6 +646,7 @@ class _Run:
         self.probes = {}         # native path -> os.path.isfile when it was looked at (Result.probes)
         self.list_cache = {}
         self.date, self.time = clock_texts()
+        self.dir_probes = {}     # search directories given -> usable (Result.dir_probes)
         self.probe_roots = {}    # probes answered with the sysroot's case (Result.probe_roots)
         self.stamps = {}         # files the #pragma once identity looked at (Result.stamps)
         self.clock = {}          # __DATE__ / __TIME__ / __TIMESTAMP__ used (Result.clock)
@@ -655,6 +680,11 @@ class _Run:
                 return os.path.join(self.sysroot_raw, *name.strip("/").split("/"))
         return name
 
+    def _dir_ok(self, d):
+        raw = _absolute_raw(d)
+        ok = self.dir_probes[raw] = dir_usable(raw)         # (Result.dir_probes: asked again by the graph cache)
+        return ok
+
     def _setup_chain(self):
         """GCC's include chains (incpath.c merge_include_chains): QUOTE (-iquote) -> BRACKET (-I) -> SYSTEM
         (-isystem, the profile's directories, -idirafter).  A directory that is also a system one is dropped
@@ -664,11 +694,16 @@ class _Run:
         def norm(host):
             return os.path.normcase(os.path.normpath(host))
         system = []
+        self.dir_probes = {}
         for d in cfg.system_dirs:
+            if not self._dir_ok(d):
+                continue
             system.append((os.path.abspath(d), 2, False))      # -isystem: "3 4" in C, like the defaults
         for sd in self.profile.system_dirs:
             system.append((sd.host, sd.sysp, True))
         for d in cfg.after_dirs:
+            if not self._dir_ok(d):
+                continue
             system.append((os.path.abspath(d), 2, False))      # -idirafter: a system directory too
         sys_chain = []
         seen = set()
@@ -686,7 +721,7 @@ class _Run:
             for d in dirs:
                 host = os.path.abspath(d).rstrip("\\/") or os.path.abspath(d)
                 key = norm(host)
-                if key in keys or key in sys_keys or not os.path.isdir(host):
+                if key in keys or key in sys_keys or not self._dir_ok(d):
                     continue
                 keys.add(key)
                 out.append((host, 0, False))
@@ -733,12 +768,7 @@ class _Run:
     @staticmethod
     def _dotdot_ok(host):
         """POSIX resolves ``a/../b`` through ``a``, which must exist; Windows drops ``a/..`` lexically."""
-        parts = re.split(r"[\\/]", host)
-        for k, part in enumerate(parts):
-            if part == ".." and k > 0 and parts[k - 1] not in ("", ".", ".."):
-                if not os.path.isdir("/".join(parts[:k]) or "/"):
-                    return False
-        return True
+        return _dotdot_exists(host)
 
     def _exact_case(self, host):
         """On Windows the sysroot is case-insensitive; Linux is not: check every component's case."""
@@ -3570,13 +3600,14 @@ class _Run:
         files = list(self.files.values())
         return Result(p.tokens, text, p.offsets, self.history, self.conditionals, self.includes, self.diagnostics,
                       files, main_host, self.had_error, self.std.name, dict(self.probes), dict(self.probe_roots),
-                      dict(self.stamps), dict(self.clock))
+                      dict(self.stamps), dict(self.clock), dict(self.dir_probes))
 
     def _cmdline_file(self, f):
         """-include / -imacros: the file as given (relative: from the current folder, printed "./name" like
         GCC), else searched like #include "..." -> (host, spelled, dir)."""
         host = os.path.abspath(f)
-        if self.probes.setdefault(host, os.path.isfile(host)):
+        raw = _absolute_raw(f)         # (probed with its ``..``: the folder before one has to exist, spec §12.10)
+        if self.probes.setdefault(raw, os.path.isfile(raw) and _dotdot_exists(raw)):
             if os.path.isabs(f):
                 return host, self.spell(host), None
             rel = f.replace("\\", "/") if self.posix else f.replace("/", "\\")

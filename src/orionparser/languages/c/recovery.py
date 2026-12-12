@@ -915,7 +915,8 @@ class TolerantParse:
             if span is not None and declaration["type"] == "FunctionDefinition":
                 starts[span[0]] = declaration
         for node in list(grammar.alive):
-            if node.get("type") != "ExpressionStatement" or node.get("expression") is not None:
+            if not isinstance(node, dict) or node.get("type") != "ExpressionStatement" \
+                    or node.get("expression") is not None:
                 continue
             span = positions.get(id(node))
             error = marked.get(span[0]) if span else None
