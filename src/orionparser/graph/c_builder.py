@@ -145,6 +145,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.saved_scopes = {}           # id(block or for statement) -> (scope, tags) it had
         self.linkage = {}
         self.fn = None
+        self.referenced = set()       # Var / Func nodes named by an identifier expression (Clang's isReferenced)
+        self.local_decls = {}         # local Var node -> (name offset, unused attribute?): -Wunused-variable
         self.nonfn_ctx = 0            # >0 inside an enumerator value / bit-field width: Clang's CurContext is no function
         self.owner = None
         self.ctx = []
@@ -1976,6 +1978,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.type_edge(node, ct)
         self.unresolved_type_edge(node, ct)
         self.fn.locals.add(node)
+        if self.diag_pragmas and storage != "extern":
+            self.local_decls[node] = (self.name_offset(item["declarator"]), self.unused_attribute(item))
         self.scopes[-1][name] = node   # in scope from its own initializer on
         if init is not None and storage != "static":
             # (a static local's initializer runs once, before the program starts: at a call, the value comes
@@ -2315,6 +2319,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             target = self.unresolved_named(M.WHAT_SYMBOL, name, e, M.REASON_UNDECLARED)
         else:
             data = self.nodes[target]
+            self.referenced.add(target)
             self.flow_identifier(node, target)
             if data["kind"] == M.VAR:
                 ct = self.ctype.get(target)
@@ -3603,6 +3608,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 index += 1
         # (kept for the evaluator: a statement expression's statements are evaluated with their names, §12.18-1)
         self.saved_scopes[id(compound)] = (self.scopes[-1], self.tags[-1])
+        if self.diag_pragmas and self.check_on:
+            self.scope_exit_warnings(self.scopes[-1], compound)
         self.pop()
         self.depth = saved
         if self.fn is not None:
@@ -3758,6 +3765,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.ast(node, root, "update", 2)
             self.sub(node, s["body"], "body", 3)
             self.saved_scopes[id(s)] = (self.scopes[-1], self.tags[-1])
+            if self.diag_pragmas and self.check_on:
+                self.scope_exit_warnings(self.scopes[-1], s)
             self.pop()
         elif kind == "ReturnStatement":
             node = self.add(M.JUMP, s, self.num(), type="return", label="")

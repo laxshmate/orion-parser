@@ -71,6 +71,30 @@ class AnalysisWarnings:
             late = self.fn.late_diags = []
         late.append((at, message))
 
+    def unused_attribute(self, item):
+        """The declaration of ``item`` (an init-declarator) carries `__attribute__((unused))` (its own or its
+        specifiers')."""
+        try:
+            attributes = self.attributes_of(self.item_attribute_groups(item))
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            return False
+        return any(str(a.get("name", "")).strip("_") in ("unused", "maybe_unused") for a in attributes
+                   if isinstance(a, dict))
+
+    def scope_exit_warnings(self, scope, owner):
+        """-Wunused-variable at the end of a scope (ActOnPopScope: DiagnoseUnusedDecl, in declaration order): a local
+        variable no expression names, without `__attribute__((unused))` (an error only under a diagnostic pragma;
+        audit9 W 7)."""
+        for name, node in scope.items():
+            found = self.local_decls.get(node)
+            if found is None or node in self.referenced:
+                continue
+            offset, exempt = found
+            if exempt or self.nodes[node].get("role") != "local" or self.nodes[node].get("implicit"):
+                continue
+            self.about(owner)
+            self.type_reject(offset, f"unused variable '{name}'", "warning")
+
     def missing_prototype_message(self, node, name, definition):
         """-Wmissing-prototypes (Sema::ShouldWarnIfMissingPrototype at the start of a definition): a function with
         external linkage, not inline, not `main`, none of whose earlier declarations has a prototype and that is
