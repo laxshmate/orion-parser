@@ -148,6 +148,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.linkage = {}
         self.fn = None
         self.referenced = set()       # Var / Func nodes named by an identifier expression (Clang's isReferenced)
+        self.record_offsets = {}      # file-scope Func / Var node -> the name offset of each of its decls records
         self.used = set()             # Var / Func nodes an evaluated expression names (not from their own body)
         self.unused_attr_decls = set()  # (name) of file-scope declarations with `unused` / `used` attributes
         self.param_offsets = {}       # parameter Var -> offset of its name (-Wunused-parameter)
@@ -1738,6 +1739,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         written there, its storage class, whether it defines.  ``list`` reads these (every redeclaration
         has its own record; the node itself is the merged entity)."""
         loc = self.where(loc)
+        self.record_offsets.setdefault(node, []).append(attrs.pop("offset", None))   # (-Wunused-function, not in the graph)
         record = {"file": loc[0], "in_system_header": loc[4], **self.place_dict(loc), **attrs}
         previous = self.nodes[node].get("decls")
         if previous:

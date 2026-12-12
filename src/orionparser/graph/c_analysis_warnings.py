@@ -153,8 +153,9 @@ class AnalysisWarnings:
             if data.get("name") in self.unused_attr_decls:
                 continue
             if data["kind"] == M_FUNC:
-                definition = next((r for r in records if r.get("is_definition")), records[-1])
-                offset = definition.get("offset")
+                offsets = self.record_offsets.get(node) or []
+                index = next((i for i, r in enumerate(records) if r.get("is_definition")), len(records) - 1)
+                offset = offsets[index] if index < len(offsets) else None
                 if offset is None:
                     continue
                 if node not in self.referenced:
@@ -163,8 +164,8 @@ class AnalysisWarnings:
                     found.append((offset, f"function '{data['name']}' is not needed and will not be emitted",
                                   "unneeded-internal-declaration"))
             else:
-                definition = records[0]
-                offset = definition.get("offset")
+                offsets = self.record_offsets.get(node) or []
+                offset = offsets[0] if offsets else None
                 if offset is None or node in self.referenced:
                     continue
                 const = "const" in (data.get("qualifiers") or ()) or "const" in quals_of_text(data.get("type"))

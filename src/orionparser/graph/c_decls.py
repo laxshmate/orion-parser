@@ -1534,8 +1534,13 @@ class DeclChecks:
             if not self.check_argument_count(e, arguments, count, variadic, open_at):
                 return
             parameters = self.builtin_signature_types(signature, target)
+            vectors = self.builtin_signature_types(signature, target, declared=True)
             for index, argument in enumerate(arguments[:count]):
                 parameter = parameters[index + 1] if parameters is not None and index + 1 < len(parameters) else None
+                if parameter is None and vectors is not None and index + 1 < len(vectors) \
+                        and self.check_scalar_to_vector(vectors[index + 1], argument,
+                                                        self.argument_start(argument, open_at)):
+                    return
                 made = self.rejects_made
                 if parameter is not None and self.check_conversion(parameter, argument,
                                                                    self.argument_start(argument, open_at), "pass") \
@@ -2193,6 +2198,24 @@ class DeclChecks:
             self.type_reject(end - 1 if end is not None and self.source[end - 1] == ")" else None,
                              f"invalid operand of type {self.show(t)} where floating, complex or a vector of such "
                              f"types is required")
+
+    def check_scalar_to_vector(self, parameter, argument, offset):
+        """A scalar (arithmetic or pointer) argument for a vector parameter of a builtin (Clang's
+        CheckSingleAssignmentConstraints: "passing 'int' to parameter of incompatible type '…' (vector of 8 'signed
+        char' values)"; a vector argument is the vector rules': audit9 W 2).  True if reported."""
+        if parameter is None or parameter[0] != "b":
+            return False
+        shape = vector_shape(parameter[1])
+        if shape is None:
+            return False
+        source = self.value_ft(argument)
+        if source is None or not (self.is_arithmetic(source) or self.is_pointer(source)):
+            return False
+        element, count = shape
+        made = self.rejects_made
+        self.type_reject(offset, f"passing {self.show(source)} to parameter of incompatible type "
+                                 f"'{parameter[1]}' (vector of {count} '{element}' values)")
+        return self.rejects_made != made
 
     def check_special_builtin(self, e, name, target, arguments, at, open_at):
         """The builtins Clang checks by hand: __builtin_cpu_supports / __builtin_cpu_is (x86), the ARM special
