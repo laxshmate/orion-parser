@@ -81,19 +81,51 @@ class AnalysisWarnings:
         return any(str(a.get("name", "")).strip("_") in ("unused", "maybe_unused") for a in attributes
                    if isinstance(a, dict))
 
-    def scope_exit_warnings(self, scope, owner):
-        """-Wunused-variable at the end of a scope (ActOnPopScope: DiagnoseUnusedDecl, in declaration order): a local
-        variable no expression names, without `__attribute__((unused))` (an error only under a diagnostic pragma;
-        audit9 W 7)."""
+    def scope_exit_warnings(self, scope, owner, labels=None):
+        """-Wunused-variable (and, for a function's outermost block, -Wunused-label) at the end of a scope
+        (ActOnPopScope: DiagnoseUnusedDecl, in declaration order): a local variable no expression names, without
+        `__attribute__((unused))`; a label no goto names (an error only under a diagnostic pragma; audit9 W 7)."""
+        found = []
         for name, node in scope.items():
-            found = self.local_decls.get(node)
-            if found is None or node in self.referenced:
+            entry = self.local_decls.get(node)
+            if entry is None or node in self.referenced:
                 continue
-            offset, exempt = found
+            offset, exempt = entry
             if exempt or self.nodes[node].get("role") != "local" or self.nodes[node].get("implicit"):
                 continue
+            found.append((offset, f"unused variable '{name}'"))
+        if labels is not None:
+            used = {key for _, key in labels.label_refs} | labels.label_uses | {j[1] for j in labels.jumps}
+            for key, statement in labels.label_stmts.items():
+                if key in used:
+                    continue
+                at = self.start_of(statement)
+                body = self.start_of(statement["body"])
+                try:
+                    around = self.attributes_of(self.group_offsets(self.leading_attributes(at), body))
+                except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+                    around = []
+                if any(isinstance(a, dict) and str(a.get("name", "")).strip("_") in ("unused", "maybe_unused")
+                       for a in around):
+                    continue
+                if "@" in key and isinstance(key, str):       # (a local label: reported at its `__label__`)
+                    at = int(key.rsplit("@", 1)[1])
+                found.append((at, f"unused label '{statement['label']}'"))
+        for offset, message in sorted(found):
             self.about(owner)
-            self.type_reject(offset, f"unused variable '{name}'", "warning")
+            self.type_reject(offset, message, "warning")
+
+    def unused_parameters(self, fn):
+        """-Wunused-parameter (ActOnFinishFunctionBody, after the scope's variables): a named parameter no
+        expression names, without `__attribute__((unused))`."""
+        for var in fn.params:
+            data = self.nodes[var]
+            name = data.get("name")
+            if not name or var in self.referenced or self.param_unused.get(var):
+                continue
+            offset = self.param_offsets.get(var)
+            if offset is not None:
+                self.type_reject(offset, f"unused parameter '{name}'", "warning")
 
     def missing_prototype_message(self, node, name, definition):
         """-Wmissing-prototypes (Sema::ShouldWarnIfMissingPrototype at the start of a definition): a function with
@@ -117,6 +149,7 @@ class AnalysisWarnings:
         late = getattr(fn, "late_diags", None)
         if not self.check_on or not self.diag_pragmas:
             return
+        self.unused_parameters(fn)
         missing = getattr(fn, "missing_prototype", None)
         if missing is not None:
             self.type_reject(missing[0], missing[1], "warning")

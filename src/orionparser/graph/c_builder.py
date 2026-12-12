@@ -85,6 +85,8 @@ class _Fn:
         self.labels = {}
         self.gotos = []
         self.label_refs = []    # (Use node, label) of GNU `&&label`
+        self.label_stmts = {}   # label key -> its LabeledStatement (-Wunused-label)
+        self.label_uses = set() # label keys an asm goto names
         # jumps into a protected scope (Clang: "cannot jump …"): the variably modified locals and the GNU statement
         # expressions open at each point; a label records them, a goto must have them all (spec §12.1.2)
         self.protected = []
@@ -146,6 +148,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.linkage = {}
         self.fn = None
         self.referenced = set()       # Var / Func nodes named by an identifier expression (Clang's isReferenced)
+        self.param_offsets = {}       # parameter Var -> offset of its name (-Wunused-parameter)
+        self.param_unused = {}        # parameter Var -> `__attribute__((unused))`
         self.local_decls = {}         # local Var node -> (name offset, unused attribute?): -Wunused-variable
         self.nonfn_ctx = 0            # >0 inside an enumerator value / bit-field width: Clang's CurContext is no function
         self.owner = None
@@ -3609,7 +3613,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         # (kept for the evaluator: a statement expression's statements are evaluated with their names, §12.18-1)
         self.saved_scopes[id(compound)] = (self.scopes[-1], self.tags[-1])
         if self.diag_pragmas and self.check_on:
-            self.scope_exit_warnings(self.scopes[-1], compound)
+            self.scope_exit_warnings(self.scopes[-1], compound, labels=self.fn if depth == 1 and src is None
+                                     and self.fn is not None else None)
         self.pop()
         self.depth = saved
         if self.fn is not None:
@@ -3792,8 +3797,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             fn.indirect.append((s, tuple(fn.protected)))
         elif kind == "GNUAsmStatement":
             node = self.asm_statement(s)
+            fn.label_uses.update(s.get("label_keys") or s.get("labels") or ())
         elif kind == "LabeledStatement":
             key = s.get("key", s["label"])
+            fn.label_stmts[key] = s
             # a local label's statement and its `__label__` declaration are one label (Clang: the LabelStmt's
             # LabelDecl is the one the declaration made): both nodes carry the same ``key``
             node = self.add(M.LABEL, s, self.num(), name=s["label"],
@@ -4010,6 +4017,18 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             self.var_ft[var] = self.adjust_parameter(self.declaration_ft(pinfo, pchain, marks=pmarks),
                                                      keep_quals=True)
             self.check_definition_parameter(var, param, src, pname)
+            if self.diag_pragmas and pname is not None:
+                self.param_offsets[var] = self.start_of(src) if src["type"] == "Identifier" else \
+                    self.name_offset(src["declarator"])
+                try:
+                    following = parameters[position + 1] if position + 1 < len(parameters) else None
+                    limit = self.start_of(following) if following is not None else self.start_of(definition["body"])
+                    from_text = self.attributes_of(self.group_offsets(self.leading_attributes(self.start_of(src)),
+                                                                      limit))
+                except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+                    from_text = []
+                self.param_unused[var] = any(isinstance(a, dict) and str(a.get("name", "")).strip("_") in (
+                    "unused", "maybe_unused") for a in from_text)
             self.param_layout_attrs(var, param)
             self.type_edge(var, ct)
             self.unresolved_type_edge(var, ct)
