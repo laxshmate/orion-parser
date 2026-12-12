@@ -2781,6 +2781,54 @@ SemaChecking.cpp、SemaInit.cpp、SemaType.cpp、RecordLayoutBuilder.cpp、ASTCo
   (clang 2:6 の strict-prototypes、Orion 2:5 `redefinition`)にある(宣言子の処理の中の順序: 構文側の pedantic と意味側の検査)。
   (2) `__arithmetic_fence(f)`(w05): x86-64・aarch64 で clang は受理、Orion は戻り値の型の不一致(`void`)で拒否(この組込みの型を Orion が持たない。本変更の前からの差)。
 
+#### 12.22.3 担当 N の項目(文の式の中の代入の流れ・文の式が宣言する名前の型・値の分からない整数定数式)
+
+監査 9 回目の D9 と D1 の取り残し。正解役は clang 18.1.8(x86_64 / arm / aarch64 の linux、`-std=c17 -fgnu-keywords` /
+`-pedantic-errors`)。グラフの形式は変わらない(`GRAPH_SCHEMA_VERSION` はそのまま)。
+
+- **D9 文の式(`({ … })`)は式の中のその位置で評価する**(`c_builder._Flow.dataflow`・`place`): clang の CFGBuilder は
+  `VisitStmtExpr` で文の式の複合文をその位置のブロックに置く(`?:` の腕、`&&` / `||` の右、ループの条件の中)。Orion の cfg は
+  文の式の文を、それを含む文の前に置いた文の列にしている(cfg の層はそのまま)。dfg はこれまでその並びを使っていたので、腕の
+  中の代入を必ず起きる定義として扱っていた(`p ? ({ x = d2(); 0; }) : 1; u(x);` で `x = d1()` が届かない)。いまは式の評価順の
+  細かい節点(§6.3)で、文の式に来たところで最初の文へ入り、文の式の文から次へ出る辺をその式の直後へ戻す。含む文へ外から入る
+  辺はその文の評価の最初へ入れる(入れ子の文の式、ループの戻り、`continue`、`for` の更新式の文の式も同じ)。`return` /
+  `break` / `goto` で文の式から出る辺はそのまま。決して評価しない腕(clang が刈る枝)の文の式の文は入口にしない: ループの
+  戻りの辺がその文へ入っていた(cfg の層の誤りでもあった)のを、評価される最初の文へ直した。`Exit` は最初に辺を張った時点で
+  並びに入るので、文の式の中の noreturn の呼び出しのあとでは文の式の範囲の中に置かれることがある: `Exit` への辺(`return`)は
+  範囲の判定に使わない。
+- **CFGBuilder が文の式の中で畳み込むもの**(`c_constant`): `tryEvaluateBool` は `EvaluateAsBooleanCondition`
+  (`EM_IgnoreSideEffects`)で、文の式の文は副作用を無視して進む(`({ c(); 1; })` は真)。ただし評価器の後始末
+  `HandleDestruction` は副作用が記録された後は失敗する。このため、(1) GNU `a ?: b` の一時オブジェクト(共通の `a`)は
+  その完全式の終わり(式文・宣言・`if` / `switch` / ループの条件・`for` の初期化と更新。最後の式は文の式のブロックの終わり)で
+  壊され、そのとき副作用があれば畳み込めない(`({ c(); 1 ?: 0; })`、`(c(), ({ 1 ?: 0; }))`、`({ 0; (c(), (1 ?: 0)); })` は
+  刈らない。`({ 1 ?: 0; c(); 1; })` と評価しない腕の `?:` は刈る)。(2) 文の式・ブロック・`for` の宣言の自動変数(関数の
+  宣言・`extern`・`typedef` は除く)はそのブロックの終わりで壊され、そのとき副作用があれば畳み込めない(`({ int k = 1; c(); 1; })`
+  は刈らない、`({ { int k = 1; } c(); 1; })` は刈る)。(3) ただし左が畳み込めない `&&` / `||` の右(`VisitBinOp` が右で決める
+  `X || 1`)で評価する文の式では、この失敗は起きない(`(p || ({ c(); 1 ?: 0; })) + 0` は真。`0 || …` や `(p || 1) && …` の
+  ように左が畳み込めれば (1)(2) のとおり)。その `&&` / `||` が畳み込む式の全体(`if ((p || ({ … })))` の括弧の中身)のときは
+  この例外は無く、GNU `a ?: b` の条件(OpaqueValueExpr の元)の `a` は全体とみなさない。いずれも DumpCFG で実測した規則で、clang の内部の理由は確かめていない。
+- **D1 文の式が宣言する名前の型**(`c_constant.type_of`・`c_types.expr_ft`): 文の式の値の型は、その文の式のスコープ(局所変数・
+  `typedef`・タグ・入れ子のブロック・外の名前の隠し)で最後の式の型を求める。ビルダがまだその文の式を組み立てていない時点
+  (列挙子・`_Static_assert`・配列の大きさ・ビットフィールドの幅は式を組み立てる前に畳み込んでいた)ではスコープが無いので
+  値を出さず(`expr_ft` はその結果を覚えない、`vla_bound` も覚えない)、組み立てた後で畳み込み直す: `_Static_assert` は式の後で
+  畳み込む、列挙子・ビットフィールドの幅(名前つき・無名)は値が無くて文の式を含むとき組み立て後にもう一度畳み込み検査を
+  やり直す、配列の大きさの負の検査は組み立て後、局所配列の長さ(`int a[sizeof ({ char k; k; }) * 3]` は VLA でなく 3)も
+  組み立て後に直す。これまでは型が分からず値が None になり、`_Static_assert(H == 5)` が黙って通っていた。
+- **値の分からない整数定数式で止める**(`c_checks.check_value_known`): clang の `CheckICE` で整数定数式(`ice`)なら clang は
+  必ず値を持つ。Orion の評価器がその値を出せないまま `_Static_assert`・列挙子・`case`・ビットフィールドの幅・配列の大きさの
+  検査を通すと、偽の受理になる。そこで値が None で整数定数式の形のときは「the value of this integer constant expression (…)
+  is not known to Orion」で止める(その式の位置)。調べた None の消費先: 列挙子(値が無いと範囲の検査と後続の列挙子の値が
+  無い)、`_Static_assert`(`value == 0` だけを拒否)、`case`(重複の検査を飛ばす)、ビットフィールドの幅(負・0・型より広いの
+  検査を飛ばす)、配列の大きさ(負の検査を飛ばし、`vla_bound` は VLA 扱い)。既存のコーパス(c_cases・c_pedantic の GNU /
+  厳密、監査の 159 本、監査 9 の変種)で整数定数式の値が None のまま受理されたのは 1 件で、`sizeof(__builtin_shufflevector(…))`
+  の型を Orion が持たなかったため。結果の型(第 1 引数のベクトルの要素型、要素数は添字の数、2 引数なら第 2 引数の要素数)を
+  入れた。
+- 検査器 `tools/conformance/c_dfg_oracle.py` の生成する関数に、条件の中の文の式(`?:` の腕、`&&` / `||` の右、GNU `?:` の
+  右、`,` の左。入れ子は 2 段まで、中の文はループ・`switch`・`return` も)を足した(GNU モードだけ。厳密モードは文の式を
+  使わない)。
+
+検証: `tests/graph/test_c_audit9_n.py`、`tests/conformance/c_cases/a9n_*`(2 本)、`tests/conformance/c_pedantic/a9n_*`(23 本)。
+
 #### 12.22.5 担当 P の項目(`#pragma diagnostic`・strict-prototypes の順・`__arithmetic_fence` と組込みの型表・`.i` の文字コード・cp932 の端末)
 
 正解役は clang 18.1.8(x86_64 / arm / aarch64 の linux、`-std=c17`。GNU モードは `-fgnu-keywords`、厳密モードは `-pedantic-errors`)。

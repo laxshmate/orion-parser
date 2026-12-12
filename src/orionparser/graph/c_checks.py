@@ -911,6 +911,16 @@ class SemanticChecks(AnalysisWarnings):
         self.about(s)                   # (Clang acts on the static assertion after its `;`)
         if value == 0:
             self.reject(self.failed_condition_at(s["test"]), "static assertion failed")
+        self.check_value_known(s["test"], value, "static assertion")
+
+    def check_value_known(self, e, value, what):
+        """(audit9 N) An integer constant expression (CheckICE) always has a value for Clang: one Orion's evaluator
+        does not find must not pass as if the checks on it had passed (a static assertion, a case label, a
+        bit-field width, an array bound) - Orion stops there, at the expression, saying so."""
+        if value is not None or not self.check_on or not isinstance(e, dict):
+            return
+        if self.ice_kind(e) == "ice":
+            self.fail(e, f"the value of this integer constant expression ({what}) is not known to Orion")
 
     def strip_to_written(self, e):
         """Expr::IgnoreParenImpCasts of the AST (parentheses and implicit casts are not in it): also what

@@ -113,6 +113,31 @@ def _has_side_effects(e):
     return False
 
 
+def has_statement_expression(e):
+    """A GNU statement expression in ``e`` (its names are known to the evaluator once the builder built it)."""
+    stack = [e]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            stack.extend(x)
+        elif isinstance(x, dict):
+            if x.get("type") == "GNUStatementExpression":
+                return True
+            stack.extend(v for v in x.values() if isinstance(v, (dict, list)))
+    return False
+
+
+def _declares_function(declarator):
+    """The declarator names a function (the derivation next to the name is a function's): no object."""
+    node, last = declarator, None
+    while isinstance(node, dict) and node.get("type") != "Identifier":
+        if node.get("type") in ("InitDeclarator",):
+            node = node.get("declarator")
+            continue
+        last, node = node, node.get("declarator")
+    return last is not None and last.get("type") == "FunctionDeclarator"
+
+
 def _static_storage(data):
     """A Var of static storage duration (its address is a constant)."""
     return data.get("role") == "global" or (data.get("role") == "local" and data.get("storage") in ("static", "extern"))
@@ -179,6 +204,10 @@ class Evaluator:
         self._structs = {}
         self.folding = False                 # Clang's folding evaluator (fold()), not the ICE rules
         self.side_effect = False             # (folding) an operand was evaluated only for its side effects
+        self.temps = 0                       # (folding) GNU `?:` temporaries made inside a statement expression
+        self.autos = 0                       # (folding) automatic objects declared in a statement expression
+        self.cleanups_ignored = 0            # (folding) in the right operand of `&&` / `||` whose left did not fold
+        self.fold_root = None                # (folding) the expression fold() was asked for
         self.constant_context = False        # EvalInfo::InConstantContext (an integer constant expression's fold)
         self.notes = []                      # (folding) Clang's EvalStatus.Diag: [(kind, expression)], see _ff
         self.hard = False                    # HasFoldFailureDiagnostic
@@ -660,6 +689,8 @@ class Evaluator:
                     found = result_type(self, name)
                     if found is not None:
                         return found
+                if e["callee"]["name"] == "__builtin_shufflevector" and len(e["arguments"]) >= 2:
+                    return self._shuffled_type(e["arguments"], depth)
                 if name == "__builtin_choose_expr" and len(e["arguments"]) == 3:
                     cond = self.ice_value(e["arguments"][0])
                     if cond is None:
@@ -683,8 +714,39 @@ class Evaluator:
                 last = last.get("body")
             if last is None or last.get("type") != "ExpressionStatement" or last.get("expression") is None:
                 return ("void", ()), []
-            return self._decayed(self.type_of(last["expression"], depth + 1))
+            # (audit9 N: with the names declared in it - its locals, typedefs and tags)
+            with self._scope_of(e.get("body") or {}) as ok:
+                return self._decayed(self.type_of(last["expression"], depth + 1)) if ok else None
         return None
+
+    def _shuffled_type(self, arguments, depth):
+        """The type of `__builtin_shufflevector(a, b, i...)` (Sema::SemaBuiltinShuffleVector): a vector of the
+        element type of ``a`` with as many elements as indices (with two arguments, as many as the mask ``b``) -
+        audit9 N: `sizeof` of it is a constant."""
+        vectors = getattr(self.b, "vector_types", None)
+        if vectors is None:
+            return None
+        shapes = []
+        for argument in arguments[:2]:
+            typed = self.type_of(argument, depth + 1)
+            resolved = self.resolve(typed) if typed is not None and typed[0] is not None else None
+            if resolved is None or resolved[0][1] or resolved[0][0] not in vectors:
+                return None
+            shapes.append(vectors[resolved[0][0]])
+        words, size = shapes[0]
+        element = self.scalar_layout(words)
+        if element is None or not element[0]:
+            return None
+        if len(arguments) == 2:
+            mask = self.scalar_layout(shapes[1][0])
+            if mask is None or not mask[0]:
+                return None
+            count = shapes[1][1] // mask[0]
+        else:
+            count = len(arguments) - 2
+        key = f"__vector_size_{element[0] * count}_{words.replace(' ', '_')}"
+        vectors.setdefault(key, (words, element[0] * count))
+        return (key, ()), []
 
     def _decayed(self, typed):
         """(ctype, dims) after lvalue conversion: an array as a pointer to its element, a function as a pointer."""
@@ -931,7 +993,7 @@ class Evaluator:
         return True
 
     # -- folding: Clang's evaluator outside an integer constant expression ----------------------------------------
-    def fold(self, e, constant=False):
+    def fold(self, e, constant=False, opaque=False):
         """(value, side effects?): the value Clang's evaluator folds ``e`` to (Int, float, Ptr, or a const
         aggregate's list / dict; None when it cannot), and whether an operand was evaluated only for its side
         effects (a comma's left operand it cannot fold: Expr::EvalStatus::HasSideEffects).  ``constant``: in a
@@ -940,15 +1002,16 @@ class Evaluator:
         (see _ff)."""
         if e is None:
             return None, False
-        saved = self.folding, self.side_effect, self.constant_context, self.notes, self.hard, self.ub
+        saved = self.folding, self.side_effect, self.constant_context, self.notes, self.hard, self.ub, self.fold_root
         self.folding, self.side_effect, self.constant_context, self.notes, self.hard = True, False, constant, [], False
         self.ub = False
+        self.fold_root = None if opaque else e     # (``opaque``: under an OpaqueValueExpr, audit9 N)
         try:
             found = self.evaluate(e)
             self.last_notes, self.last_ub = self.notes, self.ub
             return found, self.side_effect
         finally:
-            self.folding, self.side_effect, self.constant_context, self.notes, self.hard, self.ub = saved
+            self.folding, self.side_effect, self.constant_context, self.notes, self.hard, self.ub, self.fold_root = saved
 
     def fold_value(self, e):
         """Expr::EvaluateKnownConstInt of an expression Clang accepts as a folded constant (a case value, an
@@ -996,16 +1059,26 @@ class Evaluator:
         else None."""
         if self.constant_context:
             return None
-        truth = _truth(self.evaluate(e["right"], depth + 1))
+        # (audit9 N, checked against clang's DumpCFG: there the end of a scope of a statement expression in the right
+        # operand does not fail after a side effect - `(p || ({ c(); 1 ?: 0; })) + 0` is true; `({ c(); 1 ?: 0; })`
+        # alone, the right of `0 || …`, or `if ((p || ({ c(); 1 ?: 0; })))` (the `||` is the whole condition) is
+        # not folded; see _full)
+        lenient = e is not self.fold_root     # (not when the `&&` / `||` is the whole expression folded)
+        self.cleanups_ignored += lenient
+        try:
+            truth = _truth(self.evaluate(e["right"], depth + 1))
+        finally:
+            self.cleanups_ignored -= lenient
         if truth is None or truth != (op == "||"):
             return None
         self.side_effect = True
         return Int(int(truth))
 
-    def fold_truth(self, e):
+    def fold_truth(self, e, opaque=False):
         """Expr::EvaluateAsBooleanCondition: True / False, or None.  (The address of an automatic object is not a
-        constant: CheckConstantExpression.)"""
-        found, _ = self.fold(e)
+        constant: CheckConstantExpression.)  ``opaque``: ``e`` is the source of an OpaqueValueExpr (the condition of
+        GNU `a ?: b`)."""
+        found, _ = self.fold(e, opaque=opaque)
         if isinstance(found, Ptr) and not found.is_global():
             return None
         return _truth(found)
@@ -2165,6 +2238,13 @@ class Evaluator:
             self.running -= 1
 
     def _statement_expression(self, body, items, depth):
+        mark = self.autos
+        found = self._statement_expression_items(body, items, depth)
+        failed = self.autos > mark and self.side_effect and not self.cleanups_ignored     # (its BlockScopeRAII: see _end_scope)
+        self.autos = mark
+        return None if failed else found
+
+    def _statement_expression_items(self, body, items, depth):
         with self._scope_of(body) as ok:
             if not ok:
                 return None
@@ -2175,7 +2255,22 @@ class Evaluator:
             if last["type"] != "ExpressionStatement" or last.get("expression") is None \
                     or last.get("error") is not None:
                 return None
-            return self.evaluate(last["expression"], depth + 1)
+            value, failed = self._full(last["expression"], depth)
+            return None if failed else value
+
+    def _full(self, e, depth, ignored=False):
+        """(value, failed) of a full expression in a statement expression (audit9 N): the temporary of a GNU `?:`
+        evaluated in it is destroyed at its end (FullExpressionRAII, the final expression's with the block -
+        BlockScopeRAII), and HandleDestruction fails once a side effect was noted (EvalStatus.HasSideEffects: the
+        state may be wrong) - checked against clang's DumpCFG: `p || ({ c(); 1 ?: 0; })` is not pruned, `p || ({
+        1 ?: 0; })` and `p || ({ c(); 1 ? 1 : 0; })` are."""
+        mark = self.temps
+        value = self.evaluate(e, depth + 1)
+        if value is None and ignored:
+            self.side_effect = True     # (EvaluateIgnoredValue: noteSideEffect, and go on)
+        failed = self.temps > mark and self.side_effect and not self.cleanups_ignored
+        self.temps = mark
+        return value, failed
 
     def _scope_of(self, owner):
         """The scope the builder made for a block (or a `for`) the statements of ``owner`` stand in, pushed while
@@ -2194,7 +2289,11 @@ class Evaluator:
                     evaluator.own_scopes = getattr(evaluator, "own_scopes", []) + [saved[0]]
                     return True
                 items = owner.get("items") if owner.get("type") == "CompoundStatement" else None
-                return items is not None and not any(i.get("type") == "Declaration" for i in items)
+                ok = items is not None and not any(i.get("type") == "Declaration" for i in items)
+                if not ok:
+                    # (audit9 N: not built yet - a result without its names is not to be kept, see vla_bound)
+                    evaluator.unsure = getattr(evaluator, "unsure", 0) + 1
+                return ok
 
             def __exit__(self, *exc):
                 if self.pushed:
@@ -2249,10 +2348,18 @@ class Evaluator:
         if kind == "ExpressionStatement":
             if s.get("error") is not None:
                 return None
-            if s.get("expression") is not None and self.evaluate(s["expression"], depth + 1) is None:
-                if self._writes_own_object(s["expression"]):
-                    return None                  # (an object of the statement expression changed: Clang stops)
-                self.side_effect = True          # (EvaluateIgnoredValue: noteSideEffect, and go on)
+            if s.get("expression") is not None:
+                mark = self.temps
+                value = self.evaluate(s["expression"], depth + 1)
+                if value is None:
+                    if self._writes_own_object(s["expression"]):
+                        self.temps = mark
+                        return None              # (an object of the statement expression changed: Clang stops)
+                    self.side_effect = True      # (EvaluateIgnoredValue: noteSideEffect, and go on)
+                failed = self.temps > mark and self.side_effect and not self.cleanups_ignored     # (FullExpressionRAII: see _full)
+                self.temps = mark
+                if failed:
+                    return None
             return "ok"
         if kind == "Declaration":
             words = [w for w in s["specifiers"] if isinstance(w, str)]
@@ -2261,7 +2368,13 @@ class Evaluator:
             if "static" in words or "_Thread_local" in words:
                 return None                      # (a static local: not in a constant evaluation)
             for item in s.get("declarators") or ():
-                if not self._initializer_folds(item.get("initializer"), depth):
+                if "extern" not in words and not _declares_function(item.get("declarator")):
+                    self.autos += 1          # (EvaluateVarDecl: a temporary of the block's scope)
+                mark = self.temps
+                folds = self._initializer_folds(item.get("initializer"), depth)
+                failed = self.temps > mark and self.side_effect and not self.cleanups_ignored     # (FullExpressionRAII: see _full)
+                self.temps = mark
+                if not folds or failed:
                     return None
             return "ok"
         if kind in ("StaticAssertion", "LocalLabelDeclaration"):
@@ -2273,7 +2386,8 @@ class Evaluator:
         if kind == "CompoundStatement":
             return self._block(s, depth, None)
         if kind == "IfStatement":
-            truth = _truth(self.evaluate(s["test"], depth + 1))
+            value, failed = self._full(s["test"], depth)
+            truth = None if failed else _truth(value)
             if truth is None:
                 return None
             branch = s["consequent"] if truth else s["alternate"]
@@ -2281,8 +2395,8 @@ class Evaluator:
         if kind in ("WhileStatement", "DoWhileStatement", "ForStatement"):
             return self._loop(s, depth, None)
         if kind == "SwitchStatement":
-            value = self.evaluate(s["test"], depth + 1)
-            if not isinstance(value, Int):
+            value, failed = self._full(s["test"], depth)
+            if failed or not isinstance(value, Int):
                 return None
             found = default = None
             for label in self._case_labels(s["body"]):
@@ -2335,6 +2449,19 @@ class Evaluator:
         return False
 
     def _block(self, s, depth, case):
+        mark = self.autos
+        result = self._block_items(s, depth, case)
+        return self._end_scope(mark, result)
+
+    def _end_scope(self, mark, result):
+        """The end of a block (BlockScopeRAII::destroy, also when it is left by `break` / `continue`): an automatic
+        object declared in it is destroyed, and HandleDestruction fails once a side effect was noted (audit9 N,
+        clang's DumpCFG: `p || ({ int k = 1; c(); 1; })` is not pruned, `p || ({ int k = 1; 1; })` is)."""
+        failed = self.autos > mark and self.side_effect and not self.cleanups_ignored
+        self.autos = mark
+        return None if failed and result is not None else result
+
+    def _block_items(self, s, depth, case):
         with self._scope_of(s) as ok:
             if not ok:
                 return None
@@ -2350,6 +2477,10 @@ class Evaluator:
 
     def _loop(self, s, depth, case):
         """while / do / for (EvaluateLoopBody); with ``case``, the first pass starts at the label in the body."""
+        mark = self.autos                       # (the scope of a `for` declaration)
+        return self._end_scope(mark, self._loop_run(s, depth, case))
+
+    def _loop_run(self, s, depth, case):
         kind = s["type"]
         with self._scope_of(s) if kind == "ForStatement" else _NoScope() as ok:
             if kind == "ForStatement":
@@ -2360,14 +2491,15 @@ class Evaluator:
                     if init.get("type") in ("Declaration", "StaticAssertion"):
                         if self._run(init, depth) != "ok":
                             return None
-                    elif self.evaluate(init, depth + 1) is None:
-                        self.side_effect = True
+                    elif self._full(init, depth, ignored=True)[1]:
+                        return None
             first = True
             while True:
                 hunting = case is not None and first
                 if not hunting and kind != "DoWhileStatement" or (kind == "DoWhileStatement" and not first):
                     if kind != "DoWhileStatement" and s.get("test") is not None:
-                        truth = _truth(self.evaluate(s["test"], depth + 1))
+                        value, failed = self._full(s["test"], depth)
+                        truth = None if failed else _truth(value)
                         if truth is None:
                             return None
                         if not truth:
@@ -2379,10 +2511,11 @@ class Evaluator:
                 if result == "break":
                     return "ok"
                 if kind == "ForStatement" and s.get("update") is not None \
-                        and self.evaluate(s["update"], depth + 1) is None:
-                    self.side_effect = True
+                        and self._full(s["update"], depth, ignored=True)[1]:
+                    return None
                 if kind == "DoWhileStatement":
-                    truth = _truth(self.evaluate(s["test"], depth + 1))
+                    value, failed = self._full(s["test"], depth)
+                    truth = None if failed else _truth(value)
                     if truth is None:
                         return None
                     if not truth:
@@ -2654,14 +2787,16 @@ class Evaluator:
             if truth is None:
                 return None
             if e["consequent"] is None:              # GNU `a ?: b`
+                if getattr(self, "running", 0):
+                    self.temps += 1         # (its common operand: a temporary, destroyed with the scope - _full)
                 return test if truth else self.evaluate(e["alternate"], depth + 1)
             chosen = self.evaluate(e["consequent"] if truth else e["alternate"], depth + 1)
             if chosen is None:
                 return None
             # (the arm not taken is not evaluated: it is only looked at for the type of the result)
-            saved = self.notes, self.hard, self.side_effect
+            saved = self.notes, self.hard, self.side_effect, self.temps
             other = self.evaluate(e["alternate"] if truth else e["consequent"], depth + 1)
-            self.notes, self.hard, self.side_effect = saved
+            self.notes, self.hard, self.side_effect, self.temps = saved
             if isinstance(chosen, Int) and isinstance(other, Int):
                 bits, signed = _common(chosen, other)
                 return Int(chosen.value, bits, signed)

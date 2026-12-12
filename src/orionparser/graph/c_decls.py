@@ -79,9 +79,11 @@ class DeclChecks:
                 self.type_reject(self.written_start(size), f"size of array has non-integer type {self.show(t)}")
         if found is None:
             saved = getattr(self, "ice_error_at", None)
+            unsure = getattr(self.evaluator, "unsure", 0)
             found = not isinstance(self.constant(size), int) or self.ice_problem(size) is not None
             self.ice_error_at = saved
-            self.vla_memo[key] = found
+            if getattr(self.evaluator, "unsure", 0) == unsure:
+                self.vla_memo[key] = found      # (not when a statement expression in it is not built yet)
         return found
 
     def size_expression_pedantic(self, e):
@@ -621,14 +623,21 @@ class DeclChecks:
                                      f"bit-field '{name}' has non-integral type {self.show(t)}" if name else
                                      f"anonymous bit-field has non-integral type {self.show(t)}")
                 return
-            bits = 1 if integer == "_Bool" else self.int_bits(integer) if integer else None
-            if isinstance(width_value, int) and bits is not None and width_value > bits:
-                unit = "bit" if bits == 1 else "bits"
-                self.type_reject(offset if name else member_offset,
-                                 f"width of bit-field '{name}' ({width_value} bits) exceeds the width of its type "
-                                 f"({bits} {unit})" if name else
-                                 f"width of anonymous bit-field ({width_value} bits) exceeds the width of its type "
-                                 f"({bits} {unit})")
+            self.check_bitfield_exceeds(name, t, width_value, offset, member_offset)
+
+    def check_bitfield_exceeds(self, name, t, width_value, offset, member_offset):
+        """VerifyBitField: a width wider than the bit-field's integer type."""
+        if t is None or not self.check_on:
+            return
+        integer = self.integer_name(t)
+        bits = 1 if integer == "_Bool" else self.int_bits(integer) if integer else None
+        if isinstance(width_value, int) and bits is not None and width_value > bits:
+            unit = "bit" if bits == 1 else "bits"
+            self.type_reject(offset if name else member_offset,
+                             f"width of bit-field '{name}' ({width_value} bits) exceeds the width of its type "
+                             f"({bits} {unit})" if name else
+                             f"width of anonymous bit-field ({width_value} bits) exceeds the width of its type "
+                             f"({bits} {unit})")
 
     def check_flexible_members(self, owner, keyword, members):
         """At the end of a struct / union (Clang's ActOnFields): an array without length is allowed as the last
