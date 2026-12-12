@@ -145,6 +145,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         self.saved_scopes = {}           # id(block or for statement) -> (scope, tags) it had
         self.linkage = {}
         self.fn = None
+        self.nonfn_ctx = 0            # >0 inside an enumerator value / bit-field width: Clang's CurContext is no function
         self.owner = None
         self.ctx = []
         self.noreturn_ctx = []        # per statement context: a noreturn call is always evaluated in it
@@ -987,7 +988,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                                           spec_start=self.start_of(member))
                 prebuilt = None
                 if width is not None and self.fn is not None and _has_statement_expression(width):
-                    prebuilt = self.expr(width)     # (its body's scopes are needed to evaluate it: audit9 O)
+                    self.nonfn_ctx += 1
+                    try:
+                        prebuilt = self.expr(width)     # (its body's scopes are needed to evaluate it: audit9 O)
+                    finally:
+                        self.nonfn_ctx -= 1
                 # (the range of a width is checked with the other checks of VerifyBitField (check_bitfield, held),
                 # with its folded value, after the width's own diagnostics - audit9 U B1/B2)
                 self.check_member(node, name, field_ft, field_at, chain, width, None, self.start_of(member), seen)
@@ -1029,7 +1034,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 self.bounds(var, chain, evaluated=False)
                 if width is not None:
                     self.bitfield_vars.add(var)
-                    self.ast(var, prebuilt if prebuilt is not None else self.expr(width), "width", 90)
+                    self.nonfn_ctx += 1
+                    try:
+                        built = prebuilt if prebuilt is not None else self.expr(width)
+                    finally:
+                        self.nonfn_ctx -= 1
+                    self.ast(var, built, "width", 90)
                     if has_statement_expression(width):
                         held = self.refold_bitfield(var, width, name, field_ft, field_at, member) or held
                     self.release(held, width)   # (after the expression's own checks: Clang's order)
@@ -1187,7 +1197,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
             if item["value"] is not None and self.fn is not None and _has_statement_expression(item["value"]):
                 # (the evaluation of a statement expression needs the scopes its blocks are built with: the
                 # expression is walked first — audit9 O: the place Clang's first note is at)
-                prebuilt = self.expr(item["value"])
+                self.nonfn_ctx += 1
+                try:
+                    prebuilt = self.expr(item["value"])
+                finally:
+                    self.nonfn_ctx -= 1
             if item["value"] is not None:
                 found = self.folded(item["value"])
                 value = found if isinstance(found, int) else None
@@ -1216,7 +1230,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
                 saved = self.owner
                 if self.fn is None:
                     self.owner = (self.nodes[var]["file"], name)
-                self.ast(var, prebuilt if prebuilt is not None else self.expr(item["value"]), "value", 0)
+                self.nonfn_ctx += 1
+                try:
+                    built = prebuilt if prebuilt is not None else self.expr(item["value"])
+                finally:
+                    self.nonfn_ctx -= 1
+                self.ast(var, built, "value", 0)
                 self.owner = saved
                 if value is None and has_statement_expression(item["value"]):
                     # (audit9 N: folded again once built - the names its statement expressions declare are known)
@@ -2745,6 +2764,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, DeclChecks, AtomicChe
         # list around it is checked)
         self.run_init_checks(e, ct, dims, queued_from)
         self.flex_entity = saved
+        self.ctype[node] = ct
+        if self.fn is None or self.nonfn_ctx:
+            # (ActOnCompoundLiteral: a literal outside a function body (the file scope, an enumerator value, a
+            # bit-field width) has static storage: CheckForConstantInitializer — audit9 W 1)
+            self.check_constant_initializer(e, target=self.type_name_ft(e["target"]))
         self.ctype[node] = ct
         return node
 
@@ -4337,6 +4361,8 @@ class _Flow:
         self.chains = []
         self.dead_nodes = set()         # the statements of the statement expressions never evaluated
         self.alt_edges = []             # (source, node): the paths that skip a statement expression (reachability only)
+        self.alt_captured = []          # (capture mark, node): the same, from a flow not placed yet (a loop's entry)
+        self.first_skip = {}            # node -> where the flow goes that skips its first statement expression
 
     def visit(self, node):
         if node not in self.seen:
@@ -4364,26 +4390,43 @@ class _Flow:
                 self.dead_nodes.update(self.order[start:])
         before = len(self.order)
         pending = []                    # the entering flow of the statement expressions that may be skipped
+        first_live = True
+        first_cond = skipped = False
         for gnu in gnus:
             if id(gnu) not in self.fn.dead_gnu:
                 start = len(self.order)
                 entering = list(preds)
                 preds = self.items(gnu["body"]["items"], preds)
                 self.gnu_spans[id(gnu)] = (node, start, len(self.order), self.entered(start))
-                if pending:                     # (a skipped statement expression: the flow goes on to this one)
-                    self.alt_edges += [(source, self.entered(start) or node) for source, _ in pending if source >= 0]
-                    pending = []
+                if skipped:                     # (a skipped statement expression: the flow goes on to this one)
+                    self.skip_to(pending, self.entered(start) or node)
+                    if first_cond:
+                        self.first_skip.setdefault(node, self.entered(start) or node)
+                        first_cond = False
+                    pending, skipped = [], False
                 if id(gnu) in self.fn.cond_gnu:
-                    pending = entering
+                    pending, skipped = entering, True
+                    first_cond = first_live
+                first_live = False
         # (`p && ({ return 1; 0; })`, `p ? ({ return 1; 0; }) : 0`: the flow that skips the statement expression
         # reaches what follows it; only the reachability of the end of the function uses these edges, not the
         # dataflow, which keeps the statements of the statement expressions in a chain: spec 12.22.10)
-        self.alt_edges += [(source, node) for source, _ in pending if source >= 0]
+        self.skip_to(pending, node)
+        if first_cond:
+            self.first_skip.setdefault(node, node)
         self.link(preds, node)
         if len(self.order) > before + 1 and self.order[-1] == node:
             self.chains.append((node, before, self.entered(before)))
         # (not a statement of a statement expression never evaluated, placed first: audit9 N)
         return (self.entered(before) or node) if len(self.order) > before else node
+
+    def skip_to(self, sources, target):
+        """The flow ``sources`` skips a statement expression and goes on to ``target`` (reachability only)."""
+        for source, _ in sources:
+            if source >= 0:
+                self.alt_edges.append((source, target))
+            else:
+                self.alt_captured.append((source, target))
 
     def entered(self, start):
         """The first node placed from ``start`` on that is not in a statement expression never evaluated: where the
@@ -4568,10 +4611,14 @@ class _Flow:
             condition_entry = self.place(node, out)
             for source in self.captures.pop(again):
                 self.link([(source, M.CONTINUE)], condition_entry)
+                if node in self.first_skip and source >= 0:
+                    self.alt_edges.append((source, self.first_skip[node]))
             dead = node in self.fn.noreturn
             value = None if dead else self.fn.known.get(node)
             self.after(node, [])
             entries = self.captures.pop(mark)
+            for source, target in [a for a in self.alt_captured if a[0] == mark]:
+                self.skip_to(preds, target)
             for entry in entries:
                 self.link(preds, entry)
                 if not dead and value is not False:

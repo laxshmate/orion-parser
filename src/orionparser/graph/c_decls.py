@@ -1029,6 +1029,15 @@ class DeclChecks:
         kind = e.get("type")
         if kind in ("InitializerList", "CompoundLiteral"):
             items = self.list_items.get(self.list_node_of.get(id(e)), ()) if kind == "InitializerList" else ()
+            if kind == "CompoundLiteral" and self.literal_is_automatic() and (self.type_name_ft(
+                    e["target"]) or ("",))[0] == "a":
+                return ("start", e)         # (it decays to the address of an automatic object: not a constant)
+            if kind == "CompoundLiteral" and self.is_scalar(self.type_name_ft(e["target"])):
+                first = e["elements"][0] if e["elements"] else None
+                first = first["value"] if isinstance(first, dict) and first.get("type") == "DesignatedInitializer" \
+                    else first
+                return ("brace", e) if first is not None and self.constant_culprit(first, depth + 1) \
+                    is not None else None
             if kind == "InitializerList" and (id(e) in self.scalar_lists or self.is_scalar(target)):
                 # (the braces around a scalar's value: an InitListExpr Clang evaluates whole — the culprit is the
                 # list, at its `{`)
@@ -1136,6 +1145,79 @@ class DeclChecks:
             return "addr" if self.fn is None or kind == "StringLiteral" else None
         return None
 
+    def string_based(self, e):
+        while isinstance(e, dict) and e.get("type") in ("CastExpression", "BinaryExpression", "UnaryExpression"):
+            e = e.get("operand") or e.get("left")
+        return isinstance(e, dict) and e.get("type") == "StringLiteral"
+
+    def reads_static_object(self, e):
+        """The member / element chain ``e`` is rooted at a named object of static storage (not a literal, not a
+        pointer dereference)."""
+        while isinstance(e, dict):
+            kind = e.get("type")
+            if kind == "MemberExpression" and e.get("operator") == ".":
+                e = e["base"]
+            elif kind == "SubscriptExpression":
+                base = e["base"]
+                bt = self.expr_ft(base)
+                if bt is None or bt[0] != "a":
+                    return False
+                e = base
+            else:
+                return kind == "Identifier"
+        return False
+
+    def literal_is_automatic(self):
+        """A compound literal here has automatic storage duration (inside a function body, Clang's
+        CurContext is a function)."""
+        return self.fn is not None and not self.nonfn_ctx
+
+    def automatic_literal_read(self, e, depth):
+        """A member / element read (or address, dereference) of a compound literal of automatic storage duration
+        in a constant initializer (audit9 W 1).  Clang's evaluator reads a member of a struct / union literal (and
+        an element of an array member of it) when every element of the literal is a constant; it never reads an
+        element of an array literal, nor takes or decays the address of a literal.  False when it fails, None
+        when the rule does not apply."""
+        if not self.literal_is_automatic():
+            return None
+        kind = e.get("type")
+        if kind == "UnaryExpression":
+            if e.get("operator") not in ("&", "*"):
+                return None
+            operand = e["operand"]
+            if e["operator"] == "&":
+                return False if self.literal_root(operand) is not None else None
+            inner = operand
+            return False if self.literal_root(inner) is not None and \
+                (self.expr_ft(inner) or ("",))[0] == "a" else None
+        root = self.literal_root(e)
+        if root is None:
+            return None
+        literal, through_array = root
+        result = self.expr_ft(e)
+        if through_array or (result is not None and result[0] in ("a", "f")):
+            return False            # (an array literal's element, or a decayed array: an address of a temporary)
+        return False if self.constant_culprit(literal, depth + 1) is not None else None
+
+    def literal_root(self, e):
+        """For a chain of `.` members (and subscripts of array members) over a compound literal: (the literal,
+        whether an array literal itself is subscripted); else None."""
+        kind = e.get("type")
+        if kind == "CompoundLiteral":
+            return e, False
+        if kind == "MemberExpression" and e.get("operator") == ".":
+            return self.literal_root(e["base"])
+        if kind == "SubscriptExpression":
+            base = e["base"]
+            bt = self.expr_ft(base)
+            if bt is None or bt[0] != "a":
+                return None
+            if base.get("type") == "CompoundLiteral":
+                return base, True
+            inner = self.literal_root(base)
+            return inner
+        return None
+
     def converted_kind(self, inner, target):
         """The kind of a value of kind ``inner`` converted to ``target`` (Clang's evaluator, ExprConstant.cpp:
         CK_PointerToIntegral keeps an address only into an integer as wide as a pointer, CK_IntegralCast of such a
@@ -1171,6 +1253,10 @@ class DeclChecks:
         if not isinstance(e, dict) or depth > 200:
             return None
         kind = e.get("type")
+        if kind in ("MemberExpression", "SubscriptExpression", "UnaryExpression"):
+            read = self.automatic_literal_read(e, depth)
+            if read is not None:
+                return read
         if kind in ("NumericLiteral", "CharacterLiteral"):
             return "arith"
         if kind == "StringLiteral":
@@ -1204,6 +1290,10 @@ class DeclChecks:
             if inner is False:
                 return False
             if op == "*":
+                t = self.expr_ft(e)
+                if inner in ("addr", "naddr") and t is not None and t[0] not in ("a", "f") \
+                        and "const" not in quals_of(t) and not self.string_based(e["operand"]):
+                    return False        # (a read through an address constant: not a constant — audit9 W 1)
                 return None
             if inner == "iaddr":       # (only `+` keeps the address, `!` tests it: `-`, `~` need a number)
                 return "iaddr" if op == "+" else "arith" if op == "!" else False
@@ -1294,6 +1384,8 @@ class DeclChecks:
             inner = self.address_kind(e, depth + 1)
             if inner is False:
                 return False
+            if inner == "addr" and t is not None and "const" not in quals_of(t) and self.reads_static_object(e):
+                return False        # (the value of a static object is read: not a constant — audit9 W 1)
             return None
         if kind == "BuiltinExpression":
             return "arith" if e.get("name") in ("__builtin_offsetof", "offsetof", "__builtin_vectorelements") \
@@ -1425,8 +1517,10 @@ class DeclChecks:
             parameters = self.builtin_signature_types(signature, target)
             for index, argument in enumerate(arguments[:count]):
                 parameter = parameters[index + 1] if parameters is not None and index + 1 < len(parameters) else None
+                made = self.rejects_made
                 if parameter is not None and self.check_conversion(parameter, argument,
-                                                                   self.argument_start(argument, open_at), "pass"):
+                                                                   self.argument_start(argument, open_at), "pass") \
+                        and self.rejects_made != made:      # (a dropped warning does not stop the checks)
                     return
         if prototype is None and (self.check_atomic_builtin(e, name, arguments, at, open_at)
                                   or self.check_sync_builtin(e, name, arguments, at, open_at)):
@@ -1457,7 +1551,7 @@ class DeclChecks:
                 return
             if kind == "distinct":
                 values = [constant(i) for i in check[1]]
-                if False in values:
+                if any(v is False for v in values):     # (not `False in`: 0 == False)
                     return
                 known = [v for v in values if isinstance(v, int)]
                 if len(known) != len(set(known)):
@@ -2102,6 +2196,57 @@ class DeclChecks:
                                  f"floating point classification requires argument of floating point type "
                                  f"(passed in {self.show(t)})")
                 return True
+        if name == "__builtin___CFStringMakeConstantString" and arguments:
+            # (Sema::CheckObjCString: after IgnoreParenCasts, an ordinary string literal)
+            inner = arguments[0]
+            while isinstance(inner, dict) and inner.get("type") == "CastExpression":
+                inner = inner["operand"]
+            from .c_constant import string_prefix
+            if inner.get("type") != "StringLiteral" or string_prefix(inner.get("parts") or ()) not in ("",):
+                self.type_reject(self.argument_start(inner, open_at), "CFString literal is not a string constant")
+                return True
+            return False
+        if name == "__builtin_expect_with_probability" and len(arguments) == 3:
+            # (SemaBuiltinExpectWithProbability: the probability is a constant floating-point value in [0.0, 1.0])
+            from .c_constant import Int
+            found, _ = self.evaluator.fold(arguments[2], constant=True)
+            found = found.value if isinstance(found, Int) else found
+            where = self.argument_start(arguments[2], open_at)
+            if isinstance(found, complex) or not isinstance(found, (int, float)):
+                self.type_reject(where, "probability argument to __builtin_expect_with_probability must be "
+                                        "constant floating-point expression")
+                return True
+            if not (0.0 <= float(found) <= 1.0):
+                self.type_reject(where, "probability argument to __builtin_expect_with_probability is outside the "
+                                        "range [0.0, 1.0]")
+                return True
+            return False
+        if name == "__builtin_function_start":
+            # (SemaBuiltinFunctionStart: the address of a function, at the start of the call)
+            if not self.check_argument_count(e, arguments, 1, False, open_at):
+                return True
+            from .c_constant import Ptr
+            found, _ = self.evaluator.fold(arguments[0], constant=True)
+            if not (isinstance(found, Ptr) and isinstance(found.base, tuple) and found.base[0] == "func"
+                    and not found.nbytes):
+                self.type_reject(at, "argument must be a function")
+                return True
+            return False
+        if name in ("__builtin_setjmp", "__builtin_longjmp"):
+            # (SemaBuiltinSetjmp / SemaBuiltinLongjmp: not on a target without SjLj lowering — AArch64; the
+            # second argument of longjmp is the constant 1)
+            if target == "aarch64":
+                self.type_reject(at, f"{name} is not supported for the current target")
+                return True
+            if name == "__builtin_longjmp" and len(arguments) == 2:
+                if self.ice_problem(arguments[1]) == "error":
+                    self.type_reject(at, f"argument to '{name}' must be a constant integer")
+                    return True
+                value = self.constant(arguments[1])
+                if isinstance(value, int) and value != 1:
+                    self.type_reject(at, f"argument to {name} must be a constant 1")
+                    return True
+            return False
         if target == "x86" and name in ("__builtin_cpu_supports", "__builtin_cpu_is"):
             if not arguments:
                 return False

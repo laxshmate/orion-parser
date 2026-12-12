@@ -2198,6 +2198,9 @@ class TypeChecks:
         elif op in ("++", "--"):
             t = self.expr_ft(operand)
             if t is None:
+                if self.complex_integer_operand(operand) == (True, 0):
+                    # (the type of a GNU complex integer is not modelled: audit9 W 6)
+                    self.type_reject(at, "ISO C does not support '++'/'--' on complex integer type", "pedantic")
                 return
             word = "increment" if op == "++" else "decrement"
             if t[0] in ("a", "s") or self.void_t(t):
@@ -2222,6 +2225,32 @@ class TypeChecks:
         if t is None or t[0] != "a" or self.wrapped(e, self.paren_owned.get(id(e), 0)):
             return
         self.type_reject(self.start_of(e), "address of register variable requested")
+
+    def complex_integer_operand(self, e):
+        """(``e`` is a GNU complex integer, derivation levels left): an object declared `_Complex int *p`, `_Complex
+        short c[2]` … read through the declared type text (Orion folds `_Complex int` into `int`); (False, 0) when
+        not known."""
+        kind = e.get("type")
+        if kind == "Identifier":
+            target = self.lookup(e["name"])
+            data = self.nodes[target] if target is not None else None
+            return self.declared_complex_integer(target, data)
+        if kind == "MemberExpression":
+            field = self.member_field(e)
+            return self.declared_complex_integer(field, self.nodes[field] if field is not None else None)
+        if kind == "SubscriptExpression" or (kind == "UnaryExpression" and e.get("operator") == "*"):
+            inner = self.complex_integer_operand(e["base"] if kind == "SubscriptExpression" else e["operand"])
+            return (inner[0], inner[1] - 1) if inner[0] and inner[1] > 0 else (False, 0)
+        return (False, 0)
+
+    def declared_complex_integer(self, target, data):
+        if data is None or data.get("kind") != "Var":
+            return (False, 0)
+        words = set((data.get("type") or "").replace("*", " ").replace("[", " ").replace("]", " ").split())
+        if "_Complex" not in words or words & {"float", "double", "_Float16", "__float128"}:
+            return (False, 0)
+        levels = (data.get("pointer_depth") or 0) + len(data.get("array_dims") or ())
+        return (True, levels)
 
     def member_field(self, e):
         if e["operator"] == "->":
