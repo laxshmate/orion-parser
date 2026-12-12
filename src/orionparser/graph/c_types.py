@@ -1375,6 +1375,8 @@ class TypeChecks:
         if found is None:
             return None
         element, count, kind = found
+        if kind == "ext" and element == "_Bool":
+            return B(vector_name("_Bool", count, "ext"))
         size = self.evaluator.scalar_layout(element)
         if size is None:
             return None
@@ -1411,38 +1413,6 @@ class TypeChecks:
         if n == 1:
             return B(element, quals)
         return B(vector_name(element, n, "ext"), quals)
-
-    def vector_operation_ft(self, e):
-        """The type of a unary or binary operation with a vector operand (Sema's CheckVectorOperands: a scalar
-        operand is converted to the vector; a comparison gives GetSignedVectorType), or None."""
-        kind = e["type"]
-        if kind == "UnaryExpression":
-            t = unqual(self.value_ft(e["operand"]))
-            found = self.vector_of(t)
-            if found is None:
-                return None
-            if e["operator"] in ("+", "-", "~"):
-                return t
-            if e["operator"] == "!" and found[2] == "ext":
-                return self.signed_vector_ft(t)
-            return None
-        op = e["operator"]
-        left, right = unqual(self.value_ft(e["left"])), unqual(self.value_ft(e["right"]))
-        lv, rv = self.vector_of(left), self.vector_of(right)
-        if lv is None and rv is None:
-            return None
-        if lv is not None and rv is not None and (lv[:2] != rv[:2] or (lv[2] == "ext") != (rv[2] == "ext")):
-            return None
-        if lv is None and not self.is_arithmetic(left) or rv is None and not self.is_arithmetic(right):
-            return None
-        vector = left if lv is not None else right
-        if op in ("<", ">", "<=", ">=", "==", "!="):
-            return self.signed_vector_ft(vector)
-        if op in ("&&", "||"):
-            return self.signed_vector_ft(vector) if (lv or rv)[2] == "ext" else None
-        if op in ("<<", ">>"):
-            return left if lv is not None else None
-        return vector
 
     # (Clang's builtins with custom type checking (Builtins.def's `t`): their result types, Sema::CheckBuiltinFunctionCall)
     _INT_RESULT = frozenset({
