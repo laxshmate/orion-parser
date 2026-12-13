@@ -47,7 +47,7 @@ _ATTRIBUTES = {
     "weakref": (0, 1, {"var", "function"}, True), "weak": (0, 0, {"var", "function"}, False),
     "visibility": (1, 1, None, False), "aligned": (0, 1, None, False), "packed": (0, 0, None, False),
     "mode": (1, 1, {"var", "enum", "typedef", "field"}, True), "vector_size": (1, 1, None, False),
-    "ext_vector_type": (1, 1, None, False), "neon_vector_type": (1, 1, None, False),
+    "ext_vector_type": (1, 1, {"typedef"}, True), "neon_vector_type": (1, 1, None, False),
     "neon_polyvector_type": (1, 1, None, False),
     "cleanup": (1, 1, {"local"}, False), "constructor": (0, 1, {"function"}, False),
     "destructor": (0, 1, {"function"}, False), "noreturn": (0, 0, None, False), "const": (0, 0, None, False),
@@ -341,6 +341,8 @@ class AttributeChecks:
         groups = self.group_offsets(self.leading_attributes(self.start_of(definition)), end)
         spans = [(self.start_of(s), self.end_of(s)) for s in definition.get("specifiers") or ()
                  if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)]
+        # (not those of its parameters: in its parameter lists; audit9 X)
+        spans += self.parameter_list_spans(definition.get("declarator"))
         return [g for g in groups if not any(a is not None and b is not None and a <= g < b for a, b in spans)]
 
     def member_attribute_groups(self, member, field):
@@ -514,6 +516,7 @@ class AttributeChecks:
         items = self.attributes_of(self.sema_order(groups, declarator, spec_start))
         if not items:
             return
+        self.attr_declarator_at = self.declarator_begin(declarator) if declarator is not None else None
         subjects = self.attribute_subjects(kind, t, storage, local, inline)
         seen = []
         # (the attributes of the earlier declarations of a function: Clang's mergeDeclAttributes — `hot` after a
@@ -567,6 +570,12 @@ class AttributeChecks:
     def attribute_vector_size(self, item, kind, t, decl, storage, definition, init, local):
         """`vector_size` (and the ext / neon ones) of a function: a vector of a function type (Clang's
         BuildVectorType: "invalid vector element type", at the attribute's name; audit9 T)."""
+        at = getattr(self, "attr_declarator_at", None)
+        if at is not None and item["at"] < at:
+            return              # (of the specifiers: a vector of the return type; audit9 X R-C)
+        if kind == "param" and t is not None and t[0] in ("p", "a", "f"):
+            self.type_reject(item["at"], f"invalid vector element type {self.show(t)}")
+            return              # (of the declarator: a vector of the parameter's declared type)
         if kind == "function" and t is not None and t[0] == "f":
             self.type_reject(item["at"], f"invalid vector element type {self.show(t)}")
 
@@ -633,7 +642,8 @@ class AttributeChecks:
                 "error": "functions", "warning": "functions", "tls_model": "thread-local variables",
                 "target": "functions", "target_clones": "functions",
                 "no_sanitize": "functions, Objective-C methods, and global variables",
-                "zero_call_used_regs": "functions", "overloadable": "functions"}.get(name, "functions")
+                "zero_call_used_regs": "functions", "overloadable": "functions",
+                "ext_vector_type": "typedefs"}.get(name, "functions")
 
     # -- helpers of the handlers -------------------------------------------------------------------------------
     def attribute_arg(self, item, index):

@@ -39,10 +39,10 @@ class VectorChecks:
 
     vquiet = False
 
-    def vrej(self, offset, message, level="error"):
+    def vrej(self, offset, message, level="error", flag=None):
         """type_reject, unless the type of an expression is being asked for (no report)."""
         if not self.vquiet:
-            self.type_reject(offset, message, level)
+            self.type_reject(offset, message, level, flag=flag)
 
     def vector_quiet(self, call, *args):
         """``call(*args)`` without a report."""
@@ -110,7 +110,7 @@ class VectorChecks:
         info = self.vinfo(unqual(t))
         if info is not None:
             if op == "!":
-                return self.int_vector_of(info) if info[0] == "ext" else None
+                return self.signed_vector_ft(unqual(t)) if info[0] == "ext" else None
             return None if op == "~" and not self.vec_int_element(info) else unqual(t)
         sve = self.sve_info(t)
         if sve is None or op == "!" or sve[0] in ("count", "tuple"):
@@ -144,14 +144,6 @@ class VectorChecks:
         if info is not None:
             return self.vec_int_element(info)
         return self.is_integer(t)
-
-    def int_vector_of(self, info):
-        """The vector of the signed integer type of the element's width Clang gives a comparison / logical result."""
-        size = self.elem_bytes(info[1]) or 4
-        name = {1: "signed char", 2: "short", 4: "int", 8: "long", 16: "__int128"}.get(size, "int")
-        if size == 8 and self.int_bits("long") != 64:
-            name = "long long"
-        return self.vec_type("ext" if info[0] == "ext" else "gcc", name, info[2])
 
     def type_bytes(self, t):
         t = unqual(t)
@@ -458,8 +450,7 @@ class VectorChecks:
             common = self.vec_operands(left, right, left_e, right_e, at, compound)
             if not common:
                 return None, True
-            info = self.vinfo(unqual(common))
-            return (self.int_vector_of(info) if info is not None else None), True
+            return self.signed_vector_ft(unqual(common)), True
         if op in ("&&", "||"):
             common = self.vec_operands(left, right, left_e, right_e, at, compound)
             if not common:
@@ -476,7 +467,7 @@ class VectorChecks:
                     self.vrej(at, f"logical expression with vector types {self.show(left)} and "
                                          f"{self.show(right)} is only supported in C++")
                 return None, True
-            return self.int_vector_of(info), True
+            return self.signed_vector_ft(unqual(common)), True
         return None, True
 
     def vector_shift(self, left, right, at, compound):
@@ -588,7 +579,7 @@ class VectorChecks:
         return True
 
     # -- conversions as by assignment ----------------------------------------------------------------------------
-    def vector_conversion(self, dst, src, value, offset, action):
+    def vector_conversion(self, dst, src, value, offset, action, warn=True):
         """Clang's CheckAssignmentConstraints with a vector on one side (``dst`` and ``src`` the unqualified value
         types); True when judged (an error reported or the conversion fine)."""
         vd, vs = self.vinfo(dst), self.vinfo(src)
@@ -610,6 +601,12 @@ class VectorChecks:
             a, b = self.vec_bytes(vd), self.vec_bytes(vs)
             if a is not None and b is not None and a != b:
                 self.vrej(offset, incompatible)
+            elif a is not None and a == b and warn and self.diag_pragmas:
+                # (Sema::IncompatibleVectors: a lax conversion between vectors of the same size —
+                # -Wvector-conversion, off by default; DiagnoseAssignmentResult only: an element of a brace list
+                # is not diagnosed; audit9 X VW)
+                self.vrej(offset, "incompatible vector types " + self._ACTIONS[action][0].format(
+                    d=self.show(dst), s=self.show(src)), "warning", flag="vector-conversion")
             return True
         if vd is not None:
             name = self.scalar_name(src)

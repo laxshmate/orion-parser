@@ -303,6 +303,14 @@ class TypeChecks:
         i = bisect_left(self.type_attribute_offsets, span[0])
         return i < len(self.type_attribute_offsets) and self.type_attribute_offsets[i] < span[1]
 
+    def attribute_around(self, node):
+        """attribute_in ``node`` with the attributes right before and after it (the lexer dropped them: its span
+        does not hold them)."""
+        start, end = node if isinstance(node, tuple) else (self.start_of(node), self.end_of(node))
+        if start is None or end is None:
+            return False
+        return self.attribute_in((self.leading_attributes(start), self.trailing_attrs(end)))
+
     def builtin_ft(self, words, quals):
         parts = words.split()
         if "_Complex" in parts and not ({"float", "double", "_Float16", "__float128"} & set(parts)):
@@ -404,32 +412,31 @@ class TypeChecks:
             return None
         return with_quals(base, quals)
 
-    def type_name_attributes(self, type_name):
-        """The GNU attributes written in a type name, those right before it included (outside the bodies of its
-        struct / union / enum), that change a type."""
+    def type_name_attribute_split(self, type_name):
+        """(specifiers', own) GNU attributes of a type name, those right before and after it included
+        (declarator_attribute_split), or ([], []) when none changes a type."""
         start, end = self.start_of(type_name), self.end_of(type_name)
         if start is None or end is None or not self.type_attribute_offsets:
-            return []
+            return [], []
         lead = self.leading_attributes(start)
-        later = self.attributes_after(end)
-        if not self.attribute_in((lead, end)) and not later:
-            return []
-        return [f for f in self.outside_types(self.attributes_in(lead, end), type_name["specifiers"]) + later
-                if f[1] in _TYPE_ATTRIBUTES]
+        if not self.attribute_in((lead, end)) and not self.attributes_after(end):
+            return [], []
+        return self.declarator_attribute_split(type_name, type_name)
+
+    def type_name_attributes(self, type_name):
+        """The GNU attributes of the specifiers of a type name that change a type (a vector_size there makes a
+        vector of the specifier type: `(__attribute__((vector_size(16))) int *)` is a pointer to a vector)."""
+        return [f for f in self.type_name_attribute_split(type_name)[0] if f[1] in _TYPE_ATTRIBUTES]
 
     def type_name_ft(self, type_name):
-        vector = None
-        found = self.type_name_attributes(type_name)
-        if found:
-            if not all(f[1] in _VECTOR_ATTRIBUTES for f in found):
-                return None
-            vector = self.declared_vector_of(found, self.spec_ft(type_name["specifiers"]))
-            if vector is None:
-                return None
-        base = vector if vector is not None else self.spec_ft(type_name["specifiers"])
         declarator = type_name.get("declarator")
         _, chain = self.chain(declarator)
-        t = self.derive_ft(base, chain)
+        spec, own = self.type_name_attribute_split(type_name)
+        t = self.attributed_ft(self.spec_ft(type_name["specifiers"]), chain, spec, own) if spec or own else False
+        if t is False:
+            t = self.derive_ft(self.spec_ft(type_name["specifiers"]), chain)
+        elif t is None:
+            return None
         if self.noreturn_attrs:
             start = self.start_of(type_name)
             marks, _ = self.noreturn_marks(start, declarator, self.trailing_attrs(self.end_of(type_name)),
@@ -498,14 +505,11 @@ class TypeChecks:
                 marks, declared = self.parameter_noreturn(p)
                 self.check_noreturn_appertains(declared)
                 t = self.apply_noreturn(self.derive_ft(base, chain), chain, marks)
-                if not chain and self.attribute_in(p):
-                    saved_param, self.cur_param = self.cur_param, p
-                    try:
-                        found = self.vector_attribute_scope()
-                        typed = self.declared_vector_of(found, base) if found is not None else None
-                    finally:
-                        self.cur_param = saved_param
-                    t = typed if typed is not None else t
+                if self.attribute_around(p):
+                    spec, own = self.declarator_attribute_split(p, p)
+                    typed = self.attributed_ft(base, chain, spec, own)
+                    if typed is not False:
+                        t = self.apply_noreturn(typed, chain, marks) if typed is not None else None
                 params.append(self.adjust_parameter(t))
         finally:
             self.pop()
@@ -526,26 +530,43 @@ class TypeChecks:
     def declaration_ft(self, info, chain, specifiers=None, definition=None, marks=None):
         """The full type a declarator declares (None if not known).  ``marks``: the GNU noreturn attributes written
         for it (``noreturn_marks``)."""
-        if self.cur_decl is not None and self.attribute_in(self.cur_decl):
-            typed = self.vector_declaration_ft(info, chain, specifiers)
+        if self.cur_decl is not None and self.attribute_around(self.cur_decl):
+            typed = self.vector_declaration_ft(info, chain, specifiers, definition)
             if typed is not False:
-                return typed
+                return self.apply_noreturn(typed, chain, marks) if marks and typed is not None else typed
         t = self.derive_ft(self.info_ft(info, specifiers), chain, definition)
         return self.apply_noreturn(t, chain, marks) if marks else t
 
-    def vector_declaration_ft(self, info, chain, specifiers=None):
-        """The vector type a declaration of one name makes with its only type attribute (``vector_size(N)`` bytes,
-        ``ext_vector_type(N)`` / ``neon_vector_type(N)`` elements: a typedef or an object of a plain arithmetic
-        type, nothing else written for it), else None (not known).  Audit9 S."""
+    def vector_declaration_ft(self, info, chain, specifiers=None, definition=None):
+        """The type a declarator gets with the type attributes that apply to it (vector_attribute_scope), False
+        when none does, None when not known (Audit9 S, T; X: per place)."""
         found = self.vector_attribute_scope()
-        if found is not None and not any(f[1] in _TYPE_ATTRIBUTES for f in found):
-            return False                    # (no attribute that changes the type applies to this declarator)
         if found is None:
             return None
-        if chain:
-            # (a vector attribute of a pointer / array / function: an error, the type stays as declared)
-            return False if all(f[1] in _VECTOR_ATTRIBUTES for f in found if f[1] in _TYPE_ATTRIBUTES) else None
-        return self.declared_vector_of(found, self.info_ft(info, specifiers))
+        return self.attributed_ft(self.info_ft(info, specifiers), chain, found[0], found[1], definition)
+
+    def attributed_ft(self, base, chain, spec, own, definition=None):
+        """``base`` derived by ``chain`` with the vector type attributes ``spec`` (of the specifiers: they make a
+        vector of ``base``) and ``own`` (of the declarator: of the declared type — a vector of a pointer, an array
+        or a function is an error, reported by the layout, the type stays as derived); False when no attribute
+        changes the type, None when not known (another type attribute: mode, address_space …)."""
+        spec = [f for f in spec if f[1] in _TYPE_ATTRIBUTES or f[1] not in _BENIGN_ATTRIBUTES]
+        own = [f for f in own if f[1] in _TYPE_ATTRIBUTES or f[1] not in _BENIGN_ATTRIBUTES]
+        if not any(f[1] in _TYPE_ATTRIBUTES for f in spec + own):
+            return False
+        if any(f[1] in _TYPE_ATTRIBUTES and f[1] not in _VECTOR_ATTRIBUTES for f in spec + own):
+            return None
+        t = base
+        if any(f[1] in _VECTOR_ATTRIBUTES for f in spec):
+            t = self.declared_vector_of(spec, base)
+            if t is None:
+                return None
+        t = self.derive_ft(t, chain, definition)
+        if any(f[1] in _VECTOR_ATTRIBUTES for f in own):
+            if chain:
+                return t
+            t = self.declared_vector_of(own, t) if not any(f[1] in _VECTOR_ATTRIBUTES for f in spec) else None
+        return t
 
     def declared_vector_of(self, found, element):  # (audit9 T; renamed at the merge with U's vector_of(t))
         """The vector type the attributes ``found`` of one declarator make of the element type ``element``."""
@@ -586,49 +607,23 @@ class TypeChecks:
         return found
 
     def vector_attribute_scope(self):
-        """The GNU attributes that apply to the declarator being built — those written before its declaration's
-        declarators (outside any struct body) and its own, up to the next declarator — or None when not known
-        (audit9 T: a declarator of several, a parameter, a member)."""
+        """(specifiers', own) GNU attributes of the declarator being built — a declaration's, a member's, a
+        parameter's (declarator_attribute_split) — or None when not known."""
         member = self.cur_member
         if member is not None:
             decl, field, following = member
-            first = next((f["declarator"] for f in decl["members"] if f.get("declarator") is not None), None)
-            if first is None or field.get("declarator") is None:
-                return None
-            outside = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                            self.declarator_begin(first)), decl["specifiers"])
-            end = self.declarator_begin(following["declarator"]) if following is not None and \
-                following.get("declarator") is not None else self.end_of(decl)
-            if end is None:
-                return None
-            return outside + self.attributes_in(self.declarator_begin(field["declarator"]), end)
+            return self.declarator_attribute_split(decl, field, following)
         param = self.cur_param
         if param is not None:
-            if param.get("declarator") is None:
-                return None
-            first = self.declarator_begin(param["declarator"])
-            end = self.end_of(param)
-            if first is None or end is None:
-                return None
-            found = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(param)), first),
-                                       param["specifiers"]) + self.attributes_in(first, end)
-            return found + self.attributes_after(end)
+            return self.declarator_attribute_split(param, param)
         decl, item = self.cur_decl, self.cur_item
         if not isinstance(decl, dict) or not decl.get("declarators"):
             return None
-        if item is None or len(decl["declarators"]) == 1:
+        if item is None:
             if len(decl["declarators"]) != 1:
                 return None
-            return self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                         self.end_of(decl)), decl["specifiers"])
-        first = decl["declarators"][0]
-        outside = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(decl)),
-                                                        self.declarator_begin(first)), decl["specifiers"])
-        following = self.cur_following
-        end = self.declarator_begin(following) if following is not None else self.end_of(decl)
-        if end is None:
-            return None
-        return outside + self.attributes_in(self.declarator_begin(item), end)
+            item = decl["declarators"][0]
+        return self.declarator_attribute_split(decl, item, self.cur_following)
 
     # -- noreturn attributes (audit7 R4) ---------------------------------------------------------------------
     def noreturn_init(self):
@@ -1375,6 +1370,8 @@ class TypeChecks:
         if found is None:
             return None
         element, count, kind = found
+        if kind == "ext" and element == "_Bool":
+            return B(vector_name("_Bool", count, "ext"))
         size = self.evaluator.scalar_layout(element)
         if size is None:
             return None
@@ -1411,38 +1408,6 @@ class TypeChecks:
         if n == 1:
             return B(element, quals)
         return B(vector_name(element, n, "ext"), quals)
-
-    def vector_operation_ft(self, e):
-        """The type of a unary or binary operation with a vector operand (Sema's CheckVectorOperands: a scalar
-        operand is converted to the vector; a comparison gives GetSignedVectorType), or None."""
-        kind = e["type"]
-        if kind == "UnaryExpression":
-            t = unqual(self.value_ft(e["operand"]))
-            found = self.vector_of(t)
-            if found is None:
-                return None
-            if e["operator"] in ("+", "-", "~"):
-                return t
-            if e["operator"] == "!" and found[2] == "ext":
-                return self.signed_vector_ft(t)
-            return None
-        op = e["operator"]
-        left, right = unqual(self.value_ft(e["left"])), unqual(self.value_ft(e["right"]))
-        lv, rv = self.vector_of(left), self.vector_of(right)
-        if lv is None and rv is None:
-            return None
-        if lv is not None and rv is not None and (lv[:2] != rv[:2] or (lv[2] == "ext") != (rv[2] == "ext")):
-            return None
-        if lv is None and not self.is_arithmetic(left) or rv is None and not self.is_arithmetic(right):
-            return None
-        vector = left if lv is not None else right
-        if op in ("<", ">", "<=", ">=", "==", "!="):
-            return self.signed_vector_ft(vector)
-        if op in ("&&", "||"):
-            return self.signed_vector_ft(vector) if (lv or rv)[2] == "ext" else None
-        if op in ("<<", ">>"):
-            return left if lv is not None else None
-        return vector
 
     # (Clang's builtins with custom type checking (Builtins.def's `t`): their result types, Sema::CheckBuiltinFunctionCall)
     _INT_RESULT = frozenset({
@@ -1936,7 +1901,7 @@ class TypeChecks:
                 "init": ("initializing {d} with an expression of type {s}",
                          "initializing {d} with an expression of incompatible type {s}")}
 
-    def check_conversion(self, dst, value, offset, action):
+    def check_conversion(self, dst, value, offset, action, warn=True):
         """The value of expression ``value`` converted to type ``dst`` as by assignment; the diagnostic at
         ``offset``.  True if an error was reported."""
         if not self.check_on or dst is None or value is None or offset is None:
@@ -1955,7 +1920,7 @@ class TypeChecks:
                 and not self.void_t(src) and not self.void_t(dst):
             written = self.expr_ft(value)
             if not (written is not None and written[0] in ("a", "f")):
-                self.vector_conversion(dst, src, value, offset, action)
+                self.vector_conversion(dst, src, value, offset, action, warn)
                 return True
         if src is None or not self.known_kind(src) or not self.known_kind(dst) or self.void_t(src) \
                 or self.void_t(dst):
@@ -2275,7 +2240,11 @@ class TypeChecks:
                 return
             target = self.expr_ft(e["left"])
             if target is not None and target[0] not in ("a", "f"):
-                self.check_conversion(target, e["right"], at, "assign")
+                if self.check_conversion(target, e["right"], at, "assign"):
+                    return
+            field = self.member_bitfield(e["left"]) if self.diag_pragmas else None
+            if field is not None:
+                self.check_bitfield_constant(field, e["right"], at)
             return
         left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
         if self.vecish(left) or self.vecish(right):
@@ -2969,8 +2938,9 @@ class TypeChecks:
             # "illegal initializer type", at the `{`; the list's elements initialize nothing — audit8 R10)
             self.pending_init.append(("illegal", src, t))
             return
+        whole = None
         if t is not None and t[0] == "b" and vector_shape(t[1]) is not None:
-            t = None            # (a vector: its elements are checked from its ctype below)
+            whole, t = t, None  # (a vector: its elements are checked from its ctype below)
         if t is not None:
             for item in elements:
                 if item.get("type") != "DesignatedInitializer":
@@ -2996,14 +2966,94 @@ class TypeChecks:
                     if item.get("type") in ("DesignatedInitializer", "InitializerList"):
                         break
                     if index == 0 and self.vector_valued(item):
+                        if whole is not None and self.vecish(self.value_ft(item)):
+                            # (CheckVectorType: a vector expression copy-initializes the vector — the conversion
+                            # as by assignment, -Wvector-conversion included; audit9 X VW)
+                            self.pending_init.append(("vinit", item, whole))
                         break
                     self.pending_init.append((item, element))
+
+    def member_bitfield(self, e):
+        """The bit-field Var a member access ``e`` names (Clang's getSourceBitField), else None."""
+        if not isinstance(e, dict) or e.get("type") != "MemberExpression":
+            return None
+        if e["operator"] == "->":
+            base = self.value_ft(e["base"])
+            record = base[1] if self.is_pointer(base) else None
+        else:
+            record = self.expr_ft(e["base"])
+        if not self.is_record(record):
+            return None
+        field = self.find_field(record[1], e["member"])
+        return field if field is not None and field in self.bitfield_vars else None
+
+    def check_bitfield_constant(self, field, value, at):
+        """Clang's AnalyzeBitFieldAssignment (SemaChecking): an integer constant stored in the bit-field ``field``
+        (an assignment, at its `=`; an initializer, at the value) that its width changes — "implicit truncation from
+        T to bit-field changes value from V to W" (-Wbitfield-constant-conversion; a 1 stored in a one-bit wide
+        signed field: -Wsingle-bit-bitfield-constant-conversion).  A warning: an error only by a `#pragma clang
+        diagnostic` (audit9 X VW).  Not a `_Bool` field; the value's own width, or for a negative (or unsigned)
+        value of a unary `-` / `~` its significant bits, has to exceed the field's."""
+        width = self.nodes[field].get("bit_width")
+        ftype = unqual(self.var_ft.get(field)) if self.var_ft.get(field) is not None else None
+        if not isinstance(width, int) or width <= 0 or ftype is None or not self.is_integer(ftype) \
+                or (ftype[0] == "b" and ftype[1] == "_Bool"):
+            return
+        original = value
+        while isinstance(original, dict) and original.get("type") == "ParenthesizedExpression":
+            original = original.get("expression")
+        vtype = self.value_ft(original)
+        if vtype is None or not self.is_integer(unqual(vtype)):
+            return
+        v = self.evaluator.fold_int(original)
+        if not isinstance(v, int) or isinstance(v, bool):
+            return
+        vt = unqual(vtype)
+        name = vt[1] if vt[0] == "b" else self.underlying(vt[1]) if vt[0] == "e" else None
+        found = self.evaluator.int_type(name) if name is not None and name != "_Bool" else (8, False) \
+            if name == "_Bool" else None
+        if found is None:
+            return
+        bits, signed = found
+        mask = (1 << bits) - 1
+        raw = v & mask
+        number = raw - (1 << bits) if signed and raw >> (bits - 1) else raw
+        original_width = bits
+        if (not signed or number < 0) and isinstance(original, dict) and original.get("type") == "UnaryExpression" \
+                and original.get("operator") in ("-", "~"):
+            top = (raw >> (bits - 1)) & 1
+            same = 0
+            for i in range(bits - 1, -1, -1):
+                if (raw >> i) & 1 != top:
+                    break
+                same += 1
+            original_width = bits - same + 1
+        if original_width <= width:
+            return
+        fname = ftype[1] if ftype[0] == "b" else self.underlying(ftype[1]) if ftype[0] == "e" else None
+        fsigned = self.evaluator.int_type(fname) if fname is not None else None
+        if fsigned is None:
+            return
+        truncated = raw & ((1 << width) - 1)
+        if fsigned[1] and truncated >> (width - 1):
+            truncated -= 1 << width
+        if truncated == number:
+            return
+        shown = self.show(vtype)
+        if width == 1 and number == 1:
+            self.type_reject(at, f"implicit truncation from {shown} to a one-bit wide bit-field changes value from "
+                                 f"{number} to {truncated}", "warning",
+                             flag="single-bit-bitfield-constant-conversion")
+        else:
+            self.type_reject(at, f"implicit truncation from {shown} to bit-field changes value from {number} to "
+                                 f"{truncated}", "warning", flag="bitfield-constant-conversion")
 
     def flush_init_checks(self, start=0):
         pending = self.pending_init[start:]
         del self.pending_init[start:]
         for entry in pending:
-            if id(entry[1] if entry[0] in ("designators", "nonaggregate", "illegal") else entry[0]) in self.excess_ids:
+            if id(entry[1] if entry[0] in ("designators", "nonaggregate", "illegal", "bitfield", "vinit") else entry[0]) \
+                    in self.excess_ids:
                 continue                # (never examined by Clang: it is, or follows, an excess element)
             if entry[0] == "designators":
                 self.about(entry[1])
@@ -3013,6 +3063,14 @@ class TypeChecks:
                 self.about(entry[1])
                 self.type_reject(entry[2], f"initialization of non-aggregate type {entry[3]} with a designated "
                                            f"initializer list")
+                continue
+            if entry[0] == "vinit":
+                self.about(entry[1])
+                self.check_conversion(entry[2], entry[1], self.written_start(entry[1]), "init")
+                continue
+            if entry[0] == "bitfield":
+                self.about(entry[1])
+                self.check_bitfield_constant(entry[2], entry[1], self.written_start(entry[1]))
                 continue
             if entry[0] == "illegal":
                 self.about(entry[1])
@@ -3024,7 +3082,7 @@ class TypeChecks:
                 # (a vector the braces of its list are elided around takes its elements one by one: each is
                 # converted to the element type — a vector expression initializes it whole; audit9 T)
                 target = B(self.vinfo(target)[1])
-            self.check_conversion(target, item, self.written_start(item), "init")
+            self.check_conversion(target, item, self.written_start(item), "init", warn=False)
 
     def check_nonaggregate_designation(self, src, elements, ct, dims):
         """A brace-enclosed list with a designator that initializes a scalar, a vector or an _Atomic object

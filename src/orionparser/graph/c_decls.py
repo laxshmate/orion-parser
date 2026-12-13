@@ -584,7 +584,24 @@ class DeclChecks:
     def check_type_name(self, type_name):
         if not self.check_on or not isinstance(type_name, dict):
             return
-        if self.attribute_in(type_name):
+        if self.attribute_around(type_name):
+            _, own = self.type_name_attribute_split(type_name)
+            own = [f for f in own if f[1] in ("vector_size", "ext_vector_type", "neon_vector_type",
+                                               "neon_polyvector_type")]
+            _, chain = self.chain(type_name.get("declarator"))
+            if own and chain:
+                # (a vector attribute in a declarator chunk of the type name: a vector of the type there — Clang's
+                # BuildVectorType, "invalid vector element type", at the attribute's name; audit9 X R-C)
+                at = own[0][0]
+                t = self.spec_ft(type_name["specifiers"])
+                for d in reversed(chain):
+                    start = self.start_of(d)
+                    if t is None or start is None or start >= at:
+                        break
+                    t = self.derive_ft(t, [d])
+                if t is not None and t[0] in ("p", "a", "f"):
+                    self.type_reject(self.attribute_name_at(at, own[0][1]), f"invalid vector element type "
+                                                                             f"{self.show(t)}")
             return
         _, chain = self.chain(type_name.get("declarator"))
         self.check_parameter_shapes(chain)
@@ -1076,7 +1093,11 @@ class DeclChecks:
                     unqual(self.type_name_ft(e["target"]))) is not None):
                 # (a vector's braces: Clang's evaluator makes the vector whole, of numbers only - an address in an
                 # element, or an element that is no constant, makes the list the culprit, at its `{`; audit9 U QO)
-                for item in e["elements"]:
+                items = self.list_items.get(self.list_node_of.get(id(e)), ())
+                for position, item in enumerate(e["elements"]):
+                    if position < len(items) and (self.nodes[items[position]].get("excess")
+                                                  or self.nodes[items[position]].get("overridden")):
+                        continue        # (an excess element is never examined: audit9 X R-F)
                     value = item["value"] if item.get("type") == "DesignatedInitializer" else item
                     kind_of = self.constant_kind(value)
                     if kind_of is False or kind_of in ("addr", "iaddr", "naddr") or \
@@ -1104,6 +1125,8 @@ class DeclChecks:
         if value is False:
             if converted:
                 return ("start", e)                 # (the implicit cast is the culprit: at its operand's start)
+            if self.swizzle_expression(e):
+                return ("begin", e)                 # (ExtVectorElementExpr: at its getBeginLoc; audit9 X VS)
             return self.noop_cast_culprit(e)
         if converted and value is not None and self.converted_kind(value, target) is False:
             return ("start", e)
@@ -1271,6 +1294,92 @@ class DeclChecks:
             return "arith" if inner == "arith" else False if inner in ("addr", "iaddr", "naddr") else None
         return inner if inner == "addr" else None
 
+    def swizzle_expression(self, e):
+        """``e`` is the component access of an ext vector (Clang's ExtVectorElementExpr)."""
+        if not isinstance(e, dict) or e.get("type") != "MemberExpression" or e.get("operator") != "." \
+                or not isinstance(e.get("base"), dict):
+            return False
+        t = self.value_ft(e["base"])
+        return t is not None and self.vinfo(unqual(t)) is not None
+
+    def vector_fold(self, e, info, depth=0):
+        """The elements (Python ints) of the integer vector expression ``e`` of the vector shape ``info`` (vinfo:
+        kind, element, count) as Clang's VectorExprEvaluator makes them — a vector compound literal (the missing
+        elements zero), a scalar splat, a bit cast between vectors of the same size (little-endian), the
+        element-wise + - * & | ^ << >> / %, unary - ~ + — or None when not known."""
+        if not isinstance(e, dict) or depth > 50 or info is None or info[1] not in _INT_RANK or not info[2]:
+            return None
+        kind, element, count = info
+        size = self.elem_bytes(element)
+        if not size:
+            return None
+        bits = size * 8
+        signed = self.evaluator.int_type(element)
+
+        def wrap(v):
+            v &= (1 << bits) - 1
+            return v - (1 << bits) if signed and signed[1] and v >= 1 << (bits - 1) else v
+        t = self.value_ft(e)
+        own = self.vinfo(unqual(t)) if t is not None else None
+        if own is None:
+            value = self.constant(e)
+            return [wrap(value)] * count if isinstance(value, int) and not isinstance(value, bool) else None
+        if (own[1], own[2]) != (element, count):
+            if self.elem_bytes(own[1]) is None or own[1] not in _INT_RANK:
+                return None
+            other = self.vector_fold(e, own, depth + 1)
+            if other is None:
+                return None
+            width = self.elem_bytes(own[1])
+            if width * own[2] != size * count:
+                return None
+            raw = b"".join((v & ((1 << width * 8) - 1)).to_bytes(width, "little") for v in other)
+            return [wrap(int.from_bytes(raw[i * size:(i + 1) * size], "little")) for i in range(count)]
+        k = e.get("type")
+        if k == "CompoundLiteral":
+            out = []
+            for item in e.get("elements") or ():
+                if not isinstance(item, dict) or item.get("type") in ("DesignatedInitializer", "InitializerList"):
+                    return None
+                if self.vinfo(unqual(self.value_ft(item)) if self.value_ft(item) is not None else None) is not None:
+                    return None
+                value = self.constant(item)
+                if not isinstance(value, int) or isinstance(value, bool):
+                    return None
+                out.append(wrap(value))
+            return (out + [0] * count)[:count] if len(out) <= count else None
+        if k == "CastExpression":
+            inner = self.value_ft(e["operand"])
+            return self.vector_fold(e["operand"], info, depth + 1) if inner is not None and \
+                self.vinfo(unqual(inner)) is not None else None
+        if k == "CommaExpression":
+            return self.vector_fold(e["right"], info, depth + 1)
+        if k == "UnaryExpression" and e.get("operator") in ("+", "-", "~"):
+            inner = self.vector_fold(e["operand"], info, depth + 1)
+            if inner is None:
+                return None
+            return [wrap({"+": v, "-": -v, "~": ~v}[e["operator"]]) for v in inner]
+        if k == "BinaryExpression" and e.get("operator") in ("+", "-", "*", "&", "|", "^", "<<", ">>", "/", "%"):
+            a, b = self.vector_fold(e["left"], info, depth + 1), self.vector_fold(e["right"], info, depth + 1)
+            if a is None or b is None:
+                return None
+            op = e["operator"]
+            out = []
+            for x, y in zip(a, b):
+                if op in ("/", "%"):
+                    if y == 0:
+                        return None
+                    q = abs(x) // abs(y) * (1 if (x < 0) == (y < 0) else -1)
+                    out.append(wrap(q if op == "/" else x - q * y))
+                elif op in ("<<", ">>"):
+                    if y < 0 or y >= bits:
+                        return None
+                    out.append(wrap(x << y if op == "<<" else x >> y))
+                else:
+                    out.append(wrap({"+": x + y, "-": x - y, "*": x * y, "&": x & y, "|": x | y, "^": x ^ y}[op]))
+            return out
+        return None
+
     def constant_kind(self, e, depth=0):
         """The kind of a constant expression: "arith" (a number), "addr" (an address of an object of static storage,
         a pointer), "naddr" (a pointer without a base: an integer made a pointer, `&((struct S *)0)->b`), "iaddr" (an
@@ -1279,6 +1388,9 @@ class DeclChecks:
         if not isinstance(e, dict) or depth > 200:
             return None
         kind = e.get("type")
+        if kind == "MemberExpression" and self.swizzle_expression(e):
+            return False            # (an ext vector's components, ExtVectorElementExpr: Clang's evaluator has no
+            #                          rule for it, `.xyzw` included; audit9 X VS)
         if kind in ("MemberExpression", "SubscriptExpression", "UnaryExpression"):
             read = self.automatic_literal_read(e, depth)
             if read is not None:
@@ -1339,6 +1451,12 @@ class DeclChecks:
             if op in ("/", "%") and left == "arith" and right == "arith" and self.is_integer(self.value_ft(e)) \
                     and self.constant(e["right"]) == 0:
                 return False
+            if op in ("/", "%"):
+                info = self.vinfo(unqual(self.value_ft(e)) if self.value_ft(e) is not None else None)
+                if info is not None and info[1] in _INT_RANK:
+                    divisor = self.vector_fold(e["right"], info)
+                    if divisor is not None and 0 in divisor:
+                        return False    # (an element divided by zero: the vector is not a constant; audit9 X VS)
             if left == "arith" and right == "arith":
                 return "arith"
             if "iaddr" in (left, right):
@@ -1405,6 +1523,9 @@ class DeclChecks:
                     return "arith"
                 return False if isinstance(found, Ptr) or self.constant_kind(arguments[0], depth + 1) is False \
                      else None
+            if name == "__builtin_shufflevector" or name.startswith(("__builtin_reduce_", "__builtin_elementwise_")):
+                return False        # (Clang 18's evaluator has none of them: ShuffleVectorExpr, the elementwise
+                #                    and reduction builtins - constant only from Clang 19; audit9 X VS)
             if name.startswith("__builtin"):
                 return None
             return False
@@ -1421,6 +1542,8 @@ class DeclChecks:
                 return False        # (the value of a static object is read: not a constant — audit9 W 1)
             return None
         if kind == "BuiltinExpression":
+            if e.get("name") == "__builtin_convertvector":
+                return False        # (ConvertVectorExpr: not evaluated by Clang 18; audit9 X VS)
             return "arith" if e.get("name") in ("__builtin_offsetof", "offsetof", "__builtin_vectorelements") \
                 else None
         return None
@@ -1434,6 +1557,8 @@ class DeclChecks:
         culprit = self.constant_culprit(init, target=target)
         if culprit is not None:
             at = self.brace_at(culprit[1]) if isinstance(culprit, tuple) and culprit[0] == "brace" else \
+                self.written_start(culprit[1], begin=True) if isinstance(culprit, tuple) and culprit[0] == "begin" \
+                else \
                 self.written_start(culprit[1]) if isinstance(culprit, tuple) else self.expression_place(culprit)
             self.type_reject(at, "initializer element is not a compile-time constant")
 

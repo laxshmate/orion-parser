@@ -1,0 +1,2 @@
+typedef int v4si __attribute__((vector_size(16))); typedef float v4f __attribute__((vector_size(16))); typedef int e4 __attribute__((ext_vector_type(4))); typedef short v8hi __attribute__((vector_size(16))); typedef long long v2di __attribute__((vector_size(16)));
+void fn(void) { v4si x = (v4si){1} / 0; e4 y = ((e4){1}).xyzw; v4si z = __builtin_shufflevector(x, x, 0, 1, 2, 3); (void)x; (void)y; (void)z; }

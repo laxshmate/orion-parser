@@ -89,6 +89,9 @@ GROUPS = {
     "dollar-in-identifier-extension": ("pedantic",),
     "delimited-escape-sequence-extension": ("pedantic",),
     "unknown-escape-sequence": (),
+    "vector-conversion": ("vector-conversions",),
+    "bitfield-constant-conversion": ("constant-conversion", "conversion"),
+    "single-bit-bitfield-constant-conversion": ("bitfield-constant-conversion", "constant-conversion", "conversion"),
 }
 
 # the `what` of the parser's require_gnu -> the flag of Clang's diagnostic

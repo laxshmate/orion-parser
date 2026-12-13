@@ -3246,7 +3246,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     return None
                 fields = self.fields.get(base, ())
                 return (category, [(self.ctype.get(var), self.var_dims.get(var, [])) for _, var in fields],
-                        [name for name, _ in fields])
+                        [name for name, _ in fields], [var for _, var in fields])
         if isinstance(base, str) and base in self.vector_types:
             # (a GNU vector: Clang's CheckVectorType in C — its elements like an array's, a vector expression
             # initializes it whole; audit8 R11)
@@ -3566,6 +3566,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     raise _UnknownShape()
             path = self.path_of(base, stack)
         self.placements.append(("value" if target[0] == "scalar" else "whole", path, item))
+        frame = stack[-1]
+        if target[0] == "scalar" and frame[0][0] in _STRUCTS and len(frame[0]) > 3 and self.diag_pragmas \
+                and frame[1] < len(frame[0][3]) and frame[0][3][frame[1]] in self.bitfield_vars:
+            # (InitListChecker's CheckBitFieldInitialization: -Wbitfield-constant-conversion; audit9 X VW)
+            self.pending_init.append(("bitfield", element, frame[0][3][frame[1]]))
         self.consumed(stack)
 
     def value_node(self, item):
