@@ -527,6 +527,8 @@ class DeclarationRules:
         """field : declarator
                  | declarator ':' conditional
                  | ':' conditional"""
+        if len(p) > 2:
+            self.typos_corrected(self.start_of(p, len(p) - 1))     # (a constant expression's typos: audit9 Z)
         p[0] = {"type": "Field", "declarator": p[1] if p.slice[1].type == "declarator" else None,
                 "width": p[len(p)-1] if len(p) > 2 else None}
 
@@ -591,6 +593,8 @@ class DeclarationRules:
     def p_enumerator(self, p):
         """enumerator : ENUM_NAME
                       | ENUM_NAME '=' conditional"""
+        if len(p) == 4:
+            self.typos_corrected(self.start_of(p, 3))              # (a constant expression's typos: audit9 Z)
         name = {"type": "Identifier", "name": p[1]}
         self.declare(p.stack, name, False)
         p[0] = {"type": "Enumerator", "name": p[1], "value": p[3] if len(p) == 4 else None}
@@ -598,6 +602,7 @@ class DeclarationRules:
     def p_static_assertion(self, p):
         """static_assertion : _STATIC_ASSERT '(' conditional ',' string_literal ')' ';'
                             | _STATIC_ASSERT '(' conditional ')' ';'"""
+        self.typos_corrected(p.lexpos(1))      # (the condition's typos, before the `)`'s extension: audit9 Z)
         if len(p) == 6:
             # C23, which Clang 18 accepts in C17 as an extension (pedantic: at the `)`)
             self.require_gnu(p.lexpos(4), "'_Static_assert' with no message")
@@ -613,6 +618,8 @@ class DeclarationRules:
         """alignment : _ALIGNAS '(' type_name ')'
                      | _ALIGNAS '(' conditional ')'"""
         p.set_lexpos(0, p.lexpos(1))
+        if p.slice[3].type == "conditional":
+            self.typos_corrected(p.lexpos(1))  # (a constant expression's typos: audit9 Z)
         p[0] = {"type": "AlignmentSpecifier", "operand": p[3]}
 
     def p_modifier(self, p):
@@ -703,6 +710,10 @@ class DeclarationRules:
         quals = p[3] if p.slice[2].type == "STATIC" else p[2]
         p[0] = {"type": "ArrayDeclarator", "qualifiers": quals, "size": None if star else p[len(p)-2],
                 "static": static, "star": star}
+        if p[0]["size"] is not None:
+            # (Parser::ParseBracketDeclarator corrects the bound's typos: `sizeof(int[u]) ?: 1` reports `u` first;
+            # audit9 Z)
+            self.typos_corrected(p.lexpos(1))
         self.name_slots[id(p[0])] = p.lexpos(1)        # where a name would stand if it has none: the `[`
         size = p[0]["size"]
         if size is not None and _literal_value(size) == 0:
@@ -982,12 +993,16 @@ class DeclarationRules:
     def p_initializer_item(self, p):
         """initializer_item : initializer
                             | designators '=' initializer"""
+        # (Parser::ParseBraceInitializer corrects each element's typos, its designators' too, once it is read:
+        # `(int){u} ?: 1` reports `u` first, `{ [u] = 1 ?: 2 }` the extension; audit9 Z)
+        self.typos_corrected(self.start_of(p, 1))
         p[0] = p[1] if len(p) == 2 else {"type": "DesignatedInitializer", "designators": p[1], "value": p[3]}
 
     def p_gnu_designation(self, p):
         """initializer_item : LABEL_NAME ':' initializer
                             | '[' conditional ']' initializer
                             | '[' conditional ELLIPSIS conditional ']' initializer"""
+        self.typos_corrected(p.lexpos(1))
         p[0] = self.gnu_designation(p)
 
     def gnu_designation(self, p):
@@ -999,8 +1014,6 @@ class DeclarationRules:
             designator = {"type": "FieldDesignator", "name": p[1]}
             self.positions[id(designator)] = (p.lexpos(1), p.lexpos(1) + len(p[1]))
         else:
-            if len(p) == 7:
-                self.require_gnu(p.lexpos(3), "range designator")
             self.require_gnu(p.slice[-1].span[0], "missing '=' in designator")
             designator = {"type": "IndexDesignator", "index": p[2]} if len(p) == 5 else \
                 {"type": "IndexDesignator", "index": p[2], "last": p[4]}
@@ -1025,7 +1038,7 @@ class DeclarationRules:
 
     def p_gnu_range_designator(self, p):
         "designator : '[' conditional ELLIPSIS conditional ']'"
-        self.require_gnu(p.lexpos(3), "range designator")
+        # (the extension is reported where the `...` is read: range_extension)
         p[0] = {"type": "IndexDesignator", "index": p[2], "last": p[4]}
 
     def p_initializer(self, p):

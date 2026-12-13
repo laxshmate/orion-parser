@@ -439,20 +439,30 @@ class CGrammar(DeclarationRules, LexicalRules):
             marks.pop()
 
     def p_gnu_case_range(self, p):
-        "statement : CASE conditional ELLIPSIS gnu_case_range conditional ':' statement"
+        "statement : CASE conditional ELLIPSIS conditional ':' statement"
+        # (the extension is reported where the `...` is read: range_extension)
         if self.enclosing_control(p.stack, {"SWITCH"}) is None:
             raise self.error(p.lexpos(1), "case outside switch")
-        p[0] = {"type": "CaseStatement", "test": p[2], "last": p[5], "body": p[7]}
+        p[0] = {"type": "CaseStatement", "test": p[2], "last": p[4], "body": p[6]}
 
-    def p_gnu_case_range_mark(self, p):
-        "gnu_case_range :"
-        # (Parser::ParseCaseStatement reports the range extension at the `...` as it reads it: after the case's
-        # first value was acted on — Sema::ActOnCaseExpr, its typos corrected: `case u ... 2:` the undeclared
-        # `u` first — and before the second is read — `case 1 ... u:`, `case 1 ... ({ 2; }):` the extension
-        # first; audit9 Y)
-        self.typos_corrected(p.stack[-3].lexpos)
-        self.require_gnu(p.stack[-1].lexpos, "case range")
-        p[0] = None
+    def range_extension(self, token, parser):
+        """The GNU range at a `...` token, reported as Clang's parser reads it — before anything in the last value,
+        a lexical extension of its first token too (`case 1 ... 0b10:`; audit9 Z).  A case range (Parser::
+        ParseCaseStatement) after the first value was acted on — Sema::ActOnCaseExpr, its typos corrected:
+        `case u ... 2:` the undeclared `u` first; `case 1 ... u:`, `case 1 ... ({ 2; }):` the extension first
+        (audit9 Y).  A range designator (Parser::ParseInitializerWithPotentialDesignator) before its element's
+        typos are corrected: `{ [u ... 1] = 1 }` the extension first (audit9 Z)."""
+        # (called once the parser has shifted the `...`: its first value is reduced, its identifiers looked up)
+        symbols = [symbol.type for symbol in parser.symstack[-3:]]
+        if symbols == ["CASE", "conditional", "ELLIPSIS"]:
+            self.typos_corrected(parser.symstack[-3].lexpos)
+            self.require_gnu(token.lexpos, "case range")
+        elif symbols == ["[", "conditional", "ELLIPSIS"]:
+            self.expression_goes_on = True
+            try:
+                self.require_gnu(token.lexpos, "range designator")
+            finally:
+                self.expression_goes_on = False
 
     def p_gnu_conditional(self, p):
         "conditional : logical_or '?' ':' conditional"
@@ -896,9 +906,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         elif len(p) == 3:
             p[0] = {"type": "UnaryExpression", "operator": p[2], "operand": p[1], "prefix": False}
         elif p[2] == "[":
-            # (the base's typos too — `u[0] ?: 1`: the undeclared `u` first; not those before the base —
-            # `v + p[0] ?: 1`: the extension first; audit9 Y)
-            self.typos_corrected(self.postfix_base_start(p.lexpos(2)))
+            # (the base's typos too — `u[0] ?: 1`, `__builtin_shufflevector(a, u, 0, 1, 2, 3)[0] ?: 1`: the
+            # undeclared `u` first; not those before the base — `v + p[0] ?: 1`: the extension first; audit9 Y, Z)
+            self.typos_corrected(self.start_of(p, 1))
             p[0] = {"type": "SubscriptExpression", "base": p[1], "index": p[3]}
         elif p[2] == "(":
             p[0] = {"type": "CallExpression", "callee": p[1], "arguments": p[3] if len(p) == 5 else []}
@@ -913,6 +923,10 @@ class CGrammar(DeclarationRules, LexicalRules):
         """type_specifier : GNU_TYPEOF '(' expression ')'
                           | GNU_TYPEOF '(' type_name ')'"""
         p.set_lexpos(0, p.lexpos(1))
+        if p.slice[3].type == "expression":
+            # (Parser::ParseTypeofSpecifier corrects the operand's typos: `sizeof(__typeof__(u)) ?: 1` reports `u`
+            # first; audit9 Z)
+            self.typos_corrected(p.lexpos(1))
         p[0] = {"type": "GNUTypeof", "operand": p[3]}
 
     def p_builtin(self, p):
@@ -920,11 +934,47 @@ class CGrammar(DeclarationRules, LexicalRules):
                    | BUILTIN_CONVERTVECTOR '(' assignment ',' type_name ')'
                    | BUILTIN_OFFSETOF '(' type_name ',' offset_member ')'"""
         p[0] = {"type": "BuiltinExpression", "name": p[1], "arguments": [p[3], p[5]]}
+        if p.slice[1].type == "BUILTIN_CONVERTVECTOR":
+            self.convertvector_type(p)
         if p.slice[1].type == "BUILTIN_OFFSETOF":
             for spec in p[3]["specifiers"]:
                 if isinstance(spec, dict) and spec.get("members") is not None and id(spec) in self.aggregate_offsets:
                     # Clang -pedantic-errors: "defining a type within '__builtin_offsetof' is a Clang extension"
                     self.require_gnu(self.aggregate_offsets[id(spec)], "type defined in __builtin_offsetof")
+
+    def offsetof_definition(self, parser, previous_token):
+        """A struct / union / enum defined in the type name of `__builtin_offsetof` (Clang -pedantic-errors:
+        "defining a type within '__builtin_offsetof' is a Clang extension", at the tag name, else the keyword):
+        reported as Sema::ActOnTag acts on the definition's `{`, before anything inside it or later
+        (`__builtin_offsetof(struct { int a[u]; }, a)`; audit9 Z)."""
+        kinds = [getattr(sym, "type", None) for sym in parser.symstack]
+        if "BUILTIN_OFFSETOF" not in kinds:
+            return
+        at = len(kinds) - 1 - kinds[::-1].index("BUILTIN_OFFSETOF")
+        if kinds[at + 1:at + 2] != ["("] or any(k in ("{", ",", "(", ")") for k in kinds[at + 2:]):
+            return
+        self.require_gnu(previous_token.lexpos, "type defined in __builtin_offsetof")
+
+    def convertvector_type(self, p):
+        """Sema::ActOnConvertVectorExpr checks `__builtin_convertvector(e, T)` as the `)` is read, before the typos
+        of ``e`` are corrected — an operand with an undeclared identifier is dependent and only the type is checked:
+        a type that is surely no vector (no typedef name, no attribute, no typeof; or a pointer, array or function)
+        is reported at the builtin before the identifier (`__builtin_convertvector(u, int) ?: 1`; audit9 Z).
+        Without such an identifier the graph builder checks both (check_convertvector)."""
+        pending = getattr(self, "pending_undeclared", None)
+        operand = getattr(p.slice[3], "span", None)
+        target = getattr(p.slice[5], "span", None)
+        if pending is None or pending[2] or operand is None or target is None \
+                or not operand[0] <= pending[0] < operand[1]:
+            return
+        text = self.source[target[0]:target[1]]
+        if re.search(r"__attribute__|typeof|_Atomic|__auto_type", text):
+            return
+        if p[5].get("declarator") is None and any(
+                isinstance(spec, dict) and spec.get("type") == "TypedefName" for spec in p[5].get("specifiers") or ()):
+            return
+        raise CParseError(self.source, p.lexpos(1), "second argument to __builtin_convertvector must be of vector "
+                                                    "type")
 
     def p_builtin_bit_cast(self, p):
         "primary : BUILTIN_BIT_CAST '(' type_name ',' assignment ')'"
@@ -933,9 +983,10 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def p_builtin_vectorelements(self, p):
         """primary : BUILTIN_VECTORELEMENTS '(' type_name ')'
-                   | BUILTIN_VECTORELEMENTS '(' expression ')'"""
-        # (Clang 18's UnaryExprOrTypeTrait: the number of elements of a vector type, or of an expression's)
-        p[0] = {"type": "BuiltinExpression", "name": p[1], "arguments": [p[3]]}
+                   | BUILTIN_VECTORELEMENTS unary"""
+        # (Clang 18's UnaryExprOrTypeTrait: the number of elements of a vector type, or of an expression's - a
+        # parenthesized one or not, as sizeof's; audit9 Z)
+        p[0] = {"type": "BuiltinExpression", "name": p[1], "arguments": [p[3] if len(p) == 5 else p[2]]}
 
     def p_offset_member(self, p):
         """offset_member : MEMBER_NAME
@@ -1094,8 +1145,13 @@ class CGrammar(DeclarationRules, LexicalRules):
         # Clang reports an undeclared identifier inside an expression through a delayed typo correction (a
         # TypoExpr, Sema::CorrectTypoDelayed): when its full expression is complete — after an error met inside
         # that expression (`int x = q + ;`: "expected expression" first).  Kept until then (see error()).
-        if getattr(self, "pending_undeclared", None) is None:
+        pending = getattr(self, "pending_undeclared", None)
+        if pending is None:
             self.pending_undeclared = (token.lexpos, message, False)
+            self.later_undeclared = []
+        elif not pending[2]:
+            # (a later one may be corrected first: `u + (int){v}` reports `v` — audit9 Z)
+            self.later_undeclared.append((token.lexpos, message))
 
     def check_redeclared_kind(self, token, parser):
         """A name declared again in the same scope as another kind of symbol — a typedef name as an object,
@@ -1217,14 +1273,17 @@ class CGrammar(DeclarationRules, LexicalRules):
                                      "logical_or", "conditional", "assignment", "expression", "optional_expression",
                                      "optional_assignment"})
 
+    _EXPRESSION_PARTS = frozenset({"arguments", "designators", "designator", "offset_member"})
+
     def error(self, pos, message):
         """A CParseError — or the pending "use of undeclared identifier" (undeclared()) when its full expression
         is complete: Clang has reported it by then, before anything found later."""
         pending = getattr(self, "pending_undeclared", None)
         if pending is not None and (pending[2] or not self.pending_in_progress(pending[0]) or
-                                    (self.expression_complete() and not getattr(self, "colon_of_conditional",
+                                    (self.expression_complete() and not getattr(self, "expression_goes_on",
                                                                                 False))):
             self.pending_undeclared = None
+            self.later_undeclared = []
             error = CParseError(self.source, pending[0], pending[1])
             error.pending_flush = True
             return error
@@ -1238,6 +1297,13 @@ class CGrammar(DeclarationRules, LexicalRules):
             return False
         positions = getattr(self, "positions", None) or {}
         for sym in parser.symstack:
+            if sym.type in self._EXPRESSION_PARTS:
+                # (a call's arguments, an element's designators, an offsetof's member: the expression goes on —
+                # `g(u, 1 ?: 2)`, `{ [u] = 1 ?: 2 }` report the extension first; audit9 Z)
+                span = getattr(sym, "span", None)
+                if span is not None and span[0] <= offset < span[1]:
+                    return True
+                continue
             if sym.type not in self._EXPRESSION_SYMBOLS:
                 continue
             if sym.type == "NAME":
@@ -1257,35 +1323,31 @@ class CGrammar(DeclarationRules, LexicalRules):
                                           for kind in (";", ")", "]", ",", "}", ":"))
 
     def typos_corrected(self, start):
-        """A construct that ends here, from ``start``, has Clang correct the typos inside it (a parenthesized
-        expression, a cast's operand, a subscript: CorrectDelayedTyposInExpr): a pending undeclared identifier in
-        it is reported before anything later."""
+        """A construct that ends here, from ``start``, has Clang correct the typos inside it
+        (CorrectDelayedTyposInExpr): a parenthesized expression, a cast's operand, a subscript with its base, an
+        element of braces, an array bound, a `typeof` operand, a bit-field width, an enumerator's value, an
+        `_Alignas` operand, a `_Static_assert` condition.  The first undeclared identifier inside it is reported
+        then, before anything later — before an undeclared identifier that came earlier but is still delayed
+        (`u + (int){v}`: `v` first; audit9 Z)."""
         pending = getattr(self, "pending_undeclared", None)
-        if pending is not None and not pending[2] and start is not None and pending[0] >= start:
+        if pending is None or pending[2] or start is None:
+            return
+        if pending[0] >= start:
             self.pending_undeclared = (pending[0], pending[1], True)
+            return
+        later = next((item for item in getattr(self, "later_undeclared", ()) if item[0] >= start), None)
+        if later is not None:
+            self.pending_undeclared = (later[0], later[1], True)
 
-    def postfix_base_start(self, bracket):
-        """Where the postfix expression before the `[` at ``bracket`` starts, as far as the pending undeclared
-        identifier is concerned: its offset when the text from it to the `[` is the rest of one postfix
-        expression (names, `.` `->`, bracketed groups — a group it stands in closes into the base), else
-        ``bracket``."""
-        pending = getattr(self, "pending_undeclared", None)
-        if pending is None or pending[0] >= bracket:
-            return bracket
-        text, depth, at = self.source, 0, pending[0]
-        while at < bracket:
-            c = text[at]
-            if c in "([{":
-                depth += 1
-            elif c in ")]}":
-                depth = max(depth - 1, 0) if depth else 0
-            elif depth == 0 and not (c.isalnum() or c in "_$ \t\r\n."):
-                if text.startswith("->", at):
-                    at += 2
-                    continue
-                return bracket
-            at += 1
-        return pending[0]
+    @staticmethod
+    def start_of(p, index):
+        """Where the ``index``-th symbol of a production starts (a token's offset, a reduced symbol's span), or
+        None."""
+        symbol = p.slice[index]
+        if isinstance(symbol, LexToken):
+            return symbol.lexpos
+        span = getattr(symbol, "span", None)
+        return span[0] if span is not None else None
 
     def flush_undeclared(self):
         """The pending undeclared identifier at the end of the unit (no error came after it)."""
@@ -1366,6 +1428,9 @@ class CGrammar(DeclarationRules, LexicalRules):
             # `;` `,` `=` nor a declaration specifier: "expected function body after function declarator", at
             # the token (`typeof(g) a;` without GNU keywords: `typeof(g)` is a K&R declarator)
             return None
+        if top == "RETURN":
+            return None     # (Parser::ParseReturnStatement parses an expression unless a `;` follows: "expected
+            #                  expression" at the token — `return int ?: 1;`, `return __typeof__(u) ?: 1;`; audit9 Z)
         if takes(";"):
             if takes("RETURN"):
                 # the start of a statement (`{`, after a statement or a label, the body of `if` / `while` / `for`):
@@ -1842,15 +1907,20 @@ class CGrammar(DeclarationRules, LexicalRules):
                             or (following.type == "NAME" and following.value in _FLOAT_KEYWORDS
                                 and not self.is_typedef(following.value, parser.symstack[:prefix]))):
                         token.type = "PARAM_OPEN"
+            elif token.type == "_ALIGNAS" and previous == "(" and stack_prefix(parser, "NUMBER") is not None:
+                # (a `(` where an expression may start: Clang's isTypeIdInParens takes `_Alignas` for no type name —
+                # it is no type specifier or qualifier — and parses an expression: `(_Alignas(8) int){1}`,
+                # `sizeof(_Alignas(8) int)`, `__typeof__(_Alignas(8) int)`; audit9 Z)
+                raise self.error(token.lexpos, "expected expression")
             elif token.type == ":" and previous == "?":
                 # (`a ?: b`: Clang reports the extension at the `:` as it reads it, before an extension in `b`.
                 # An undeclared identifier in `a` is a delayed typo that Sema::ActOnConditionalOp corrects once
                 # the whole conditional is read: it comes after the extension — this `:` ends nothing; audit9 Y)
-                self.colon_of_conditional = True
+                self.expression_goes_on = True
                 try:
                     self.require_gnu(token.lexpos, "conditional with omitted operand")
                 finally:
-                    self.colon_of_conditional = False
+                    self.expression_goes_on = False
             elif token.type == ":" and enum_head:
                 if following is None:
                     following = next(tokens, None)
@@ -1904,6 +1974,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             elif token.type == "{":
                 # (None: the body of a struct / union / enum definition)
                 if previous in ("TAG_NAME", "STRUCT", "UNION", "ENUM"):
+                    self.offsetof_definition(parser, previous_token)
                     braces.append(None)
                     tag_keywords.append(previous_keyword)
                 else:
@@ -1916,6 +1987,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                     and token.lexpos in (getattr(self, "attribute_starts", None) or {}):
                 self.attributes_end_declarator(token, parser)
             yield token
+            if token.type == "ELLIPSIS":
+                self.range_extension(token, parser)
             if token.type == "FUNCTION_OPEN":
                 # The header has reduced before the first body token is read.
                 head = next(sym for sym in reversed(parser.symstack)
