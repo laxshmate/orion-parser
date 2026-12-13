@@ -1901,7 +1901,7 @@ class TypeChecks:
                 "init": ("initializing {d} with an expression of type {s}",
                          "initializing {d} with an expression of incompatible type {s}")}
 
-    def check_conversion(self, dst, value, offset, action):
+    def check_conversion(self, dst, value, offset, action, warn=True):
         """The value of expression ``value`` converted to type ``dst`` as by assignment; the diagnostic at
         ``offset``.  True if an error was reported."""
         if not self.check_on or dst is None or value is None or offset is None:
@@ -1920,7 +1920,7 @@ class TypeChecks:
                 and not self.void_t(src) and not self.void_t(dst):
             written = self.expr_ft(value)
             if not (written is not None and written[0] in ("a", "f")):
-                self.vector_conversion(dst, src, value, offset, action)
+                self.vector_conversion(dst, src, value, offset, action, warn)
                 return True
         if src is None or not self.known_kind(src) or not self.known_kind(dst) or self.void_t(src) \
                 or self.void_t(dst):
@@ -2240,7 +2240,11 @@ class TypeChecks:
                 return
             target = self.expr_ft(e["left"])
             if target is not None and target[0] not in ("a", "f"):
-                self.check_conversion(target, e["right"], at, "assign")
+                if self.check_conversion(target, e["right"], at, "assign"):
+                    return
+            field = self.member_bitfield(e["left"]) if self.diag_pragmas else None
+            if field is not None:
+                self.check_bitfield_constant(field, e["right"], at)
             return
         left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
         if self.vecish(left) or self.vecish(right):
@@ -2934,8 +2938,9 @@ class TypeChecks:
             # "illegal initializer type", at the `{`; the list's elements initialize nothing — audit8 R10)
             self.pending_init.append(("illegal", src, t))
             return
+        whole = None
         if t is not None and t[0] == "b" and vector_shape(t[1]) is not None:
-            t = None            # (a vector: its elements are checked from its ctype below)
+            whole, t = t, None  # (a vector: its elements are checked from its ctype below)
         if t is not None:
             for item in elements:
                 if item.get("type") != "DesignatedInitializer":
@@ -2961,14 +2966,94 @@ class TypeChecks:
                     if item.get("type") in ("DesignatedInitializer", "InitializerList"):
                         break
                     if index == 0 and self.vector_valued(item):
+                        if whole is not None and self.vecish(self.value_ft(item)):
+                            # (CheckVectorType: a vector expression copy-initializes the vector — the conversion
+                            # as by assignment, -Wvector-conversion included; audit9 X VW)
+                            self.pending_init.append(("vinit", item, whole))
                         break
                     self.pending_init.append((item, element))
+
+    def member_bitfield(self, e):
+        """The bit-field Var a member access ``e`` names (Clang's getSourceBitField), else None."""
+        if not isinstance(e, dict) or e.get("type") != "MemberExpression":
+            return None
+        if e["operator"] == "->":
+            base = self.value_ft(e["base"])
+            record = base[1] if self.is_pointer(base) else None
+        else:
+            record = self.expr_ft(e["base"])
+        if not self.is_record(record):
+            return None
+        field = self.find_field(record[1], e["member"])
+        return field if field is not None and field in self.bitfield_vars else None
+
+    def check_bitfield_constant(self, field, value, at):
+        """Clang's AnalyzeBitFieldAssignment (SemaChecking): an integer constant stored in the bit-field ``field``
+        (an assignment, at its `=`; an initializer, at the value) that its width changes — "implicit truncation from
+        T to bit-field changes value from V to W" (-Wbitfield-constant-conversion; a 1 stored in a one-bit wide
+        signed field: -Wsingle-bit-bitfield-constant-conversion).  A warning: an error only by a `#pragma clang
+        diagnostic` (audit9 X VW).  Not a `_Bool` field; the value's own width, or for a negative (or unsigned)
+        value of a unary `-` / `~` its significant bits, has to exceed the field's."""
+        width = self.nodes[field].get("bit_width")
+        ftype = unqual(self.var_ft.get(field)) if self.var_ft.get(field) is not None else None
+        if not isinstance(width, int) or width <= 0 or ftype is None or not self.is_integer(ftype) \
+                or (ftype[0] == "b" and ftype[1] == "_Bool"):
+            return
+        original = value
+        while isinstance(original, dict) and original.get("type") == "ParenthesizedExpression":
+            original = original.get("expression")
+        vtype = self.value_ft(original)
+        if vtype is None or not self.is_integer(unqual(vtype)):
+            return
+        v = self.evaluator.fold_int(original)
+        if not isinstance(v, int) or isinstance(v, bool):
+            return
+        vt = unqual(vtype)
+        name = vt[1] if vt[0] == "b" else self.underlying(vt[1]) if vt[0] == "e" else None
+        found = self.evaluator.int_type(name) if name is not None and name != "_Bool" else (8, False) \
+            if name == "_Bool" else None
+        if found is None:
+            return
+        bits, signed = found
+        mask = (1 << bits) - 1
+        raw = v & mask
+        number = raw - (1 << bits) if signed and raw >> (bits - 1) else raw
+        original_width = bits
+        if (not signed or number < 0) and isinstance(original, dict) and original.get("type") == "UnaryExpression" \
+                and original.get("operator") in ("-", "~"):
+            top = (raw >> (bits - 1)) & 1
+            same = 0
+            for i in range(bits - 1, -1, -1):
+                if (raw >> i) & 1 != top:
+                    break
+                same += 1
+            original_width = bits - same + 1
+        if original_width <= width:
+            return
+        fname = ftype[1] if ftype[0] == "b" else self.underlying(ftype[1]) if ftype[0] == "e" else None
+        fsigned = self.evaluator.int_type(fname) if fname is not None else None
+        if fsigned is None:
+            return
+        truncated = raw & ((1 << width) - 1)
+        if fsigned[1] and truncated >> (width - 1):
+            truncated -= 1 << width
+        if truncated == number:
+            return
+        shown = self.show(vtype)
+        if width == 1 and number == 1:
+            self.type_reject(at, f"implicit truncation from {shown} to a one-bit wide bit-field changes value from "
+                                 f"{number} to {truncated}", "warning",
+                             flag="single-bit-bitfield-constant-conversion")
+        else:
+            self.type_reject(at, f"implicit truncation from {shown} to bit-field changes value from {number} to "
+                                 f"{truncated}", "warning", flag="bitfield-constant-conversion")
 
     def flush_init_checks(self, start=0):
         pending = self.pending_init[start:]
         del self.pending_init[start:]
         for entry in pending:
-            if id(entry[1] if entry[0] in ("designators", "nonaggregate", "illegal") else entry[0]) in self.excess_ids:
+            if id(entry[1] if entry[0] in ("designators", "nonaggregate", "illegal", "bitfield", "vinit") else entry[0]) \
+                    in self.excess_ids:
                 continue                # (never examined by Clang: it is, or follows, an excess element)
             if entry[0] == "designators":
                 self.about(entry[1])
@@ -2978,6 +3063,14 @@ class TypeChecks:
                 self.about(entry[1])
                 self.type_reject(entry[2], f"initialization of non-aggregate type {entry[3]} with a designated "
                                            f"initializer list")
+                continue
+            if entry[0] == "vinit":
+                self.about(entry[1])
+                self.check_conversion(entry[2], entry[1], self.written_start(entry[1]), "init")
+                continue
+            if entry[0] == "bitfield":
+                self.about(entry[1])
+                self.check_bitfield_constant(entry[2], entry[1], self.written_start(entry[1]))
                 continue
             if entry[0] == "illegal":
                 self.about(entry[1])
@@ -2989,7 +3082,7 @@ class TypeChecks:
                 # (a vector the braces of its list are elided around takes its elements one by one: each is
                 # converted to the element type — a vector expression initializes it whole; audit9 T)
                 target = B(self.vinfo(target)[1])
-            self.check_conversion(target, item, self.written_start(item), "init")
+            self.check_conversion(target, item, self.written_start(item), "init", warn=False)
 
     def check_nonaggregate_designation(self, src, elements, ct, dims):
         """A brace-enclosed list with a designator that initializes a scalar, a vector or an _Atomic object

@@ -39,10 +39,10 @@ class VectorChecks:
 
     vquiet = False
 
-    def vrej(self, offset, message, level="error"):
+    def vrej(self, offset, message, level="error", flag=None):
         """type_reject, unless the type of an expression is being asked for (no report)."""
         if not self.vquiet:
-            self.type_reject(offset, message, level)
+            self.type_reject(offset, message, level, flag=flag)
 
     def vector_quiet(self, call, *args):
         """``call(*args)`` without a report."""
@@ -579,7 +579,7 @@ class VectorChecks:
         return True
 
     # -- conversions as by assignment ----------------------------------------------------------------------------
-    def vector_conversion(self, dst, src, value, offset, action):
+    def vector_conversion(self, dst, src, value, offset, action, warn=True):
         """Clang's CheckAssignmentConstraints with a vector on one side (``dst`` and ``src`` the unqualified value
         types); True when judged (an error reported or the conversion fine)."""
         vd, vs = self.vinfo(dst), self.vinfo(src)
@@ -601,6 +601,12 @@ class VectorChecks:
             a, b = self.vec_bytes(vd), self.vec_bytes(vs)
             if a is not None and b is not None and a != b:
                 self.vrej(offset, incompatible)
+            elif a is not None and a == b and warn and self.diag_pragmas:
+                # (Sema::IncompatibleVectors: a lax conversion between vectors of the same size —
+                # -Wvector-conversion, off by default; DiagnoseAssignmentResult only: an element of a brace list
+                # is not diagnosed; audit9 X VW)
+                self.vrej(offset, "incompatible vector types " + self._ACTIONS[action][0].format(
+                    d=self.show(dst), s=self.show(src)), "warning", flag="vector-conversion")
             return True
         if vd is not None:
             name = self.scalar_name(src)
