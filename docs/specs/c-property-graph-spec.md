@@ -3575,3 +3575,52 @@ clang の規則を、変種(各 24〜74 本 × GNU / 厳密、x86-64 を全部�
 **検出しない(昇格しても Orion は何も出さない)警告**(§12.22.5 の一覧から、上で足したものを除く): `-Wunused-value`(式の結果が未使用)・`-Wunused-but-set-variable`・`-Wunused-comparison`・`-Wunused-local-typedef`・
 `-Wuninitialized`(CFG の解析。既存の def-use は clang の `isUninit` と同じ規則でない)・`-Wsign-compare`(整数の範囲の解析)・`-Wformat*`(printf の書式の解析)・`-Wdeprecated-non-prototype`・`-Wconversion` の仲間(`-Wint-conversion` 以外)・
 `-Wshadow` `-Wcast-*` `-Wswitch` `-Wparentheses` など。`-Wall` / `-Wextra` / `-Weverything` に昇格すると、clang はこれらでエラーになるが Orion は受理する。
+
+#### 12.22.12 担当 X の項目(ベクトルの比較の型・属性の置き場所・ベクトルの初期化子の余分な要素と定数・`-Wvector-conversion` `-Wbitfield-constant-conversion`)
+
+正解役は clang 18.1.8(x86_64-linux-gnu / arm-linux-musleabi / aarch64-linux-gnu、`-std=c17`。GNU モードは `-fgnu-keywords`、厳密モードは `-pedantic-errors`)。
+`GRAPH_SCHEMA_VERSION` はそのまま(グラフの辺・属性は変えていない)。テストは `tests/graph/test_c_audit9_x.py`(下の変種を clang の判定を埋め込んで GNU / 厳密 × 3 ターゲット。
+3 ターゲットで判定が同じものは x86-64 だけ)、`tests/conformance/c_pedantic/w9x_*.c`(265 本)。変種は `C:/tmp/mx9/var/{a,c,c2,f,s,w,b}`。
+
+**X1 ベクトルの比較・ext ベクトルの `! && ||` の結果の型**(`c_types.signed_vector_ft` だけにした)。統合のときに担当 T の `int_vector_of`(要素の幅から `signed char` / `long` を選ぶ)が
+使われ、担当 U の `signed_vector_ft`(clang の GetSignedVectorType の写し)が使われずに残っていた。GetSignedVectorType: ext ベクトルは要素の大きさが同じ最初の型を
+`char` `short` `int` `__int128` `long` `long long` の順に、それ以外(GNU・neon)は `__int128` `long long` `long` `int` `short` `char` の順に探す(**`char` は素の `char`**。
+32 ビット ARM の 4 バイトの要素は `long`、x86-64 の 8 バイトの要素は `long long`)。ext の `_Bool` ベクトルは `_Bool` のベクトル。T の `int_vector_of` と U の使われない
+`vector_operation_ft` は消し、比較・`!`・`&&` `||`・`__builtin_isfpclass` は全部 `signed_vector_ft` を使う。
+検査役の結果型の表(`_Generic` と `_Static_assert`、14 要素型 × 14 演算 × gcc / ext): x86-64 339/392 → 392/392、ARM 311/364 → 364/364、AArch64 339/392 → 392/392。変種 `a`(23 本): 13〜14 → 22。
+**残る差**: `_Bool __attribute__((ext_vector_type(8)))`(ext の bool ベクトル)を Orion は `invalid vector element type '_Bool'` で拒否する(`a/a12`、既存。bool ベクトルの型を持たない)。
+
+**X2 GNU 属性の置き場所**(`c_layout.declarator_attribute_split`、`nested_attribute_spans`。レイアウト(`typed_by_attributes`)・完全な型(`c_types.vector_attribute_scope`
+`attributed_ft` `type_name_ft`)・属性の検査(`c_attributes`)が同じ分け方を使う)。clang の構文解析の通り:
+- **指定子の属性**(最初の宣言子の前、指定子の間。struct / union / enum の本体・`typeof` / `_Atomic` / `_Alignas` の被演算子の中は除く)は DeclSpec の属性。型の属性(`vector_size`
+  `ext_vector_type` `neon_vector_type`)は**指定子の型**に掛かり、各宣言子はそこから派生する: `__attribute__((vector_size(16))) long long *p, q, r[3];` は ベクトルへのポインタ・ベクトル・ベクトルの配列、
+  関数の宣言では戻り値の型(関数の型への `invalid vector element type` は出さない)。
+- **宣言子自身の属性**(2 番目以降の宣言子の前、ポインタの `*` の後、宣言子の後)は**宣言された型**に掛かる: `int *p __attribute__((vector_size(16)))` は `invalid vector element type 'int *'`
+  (パラメータでも)、`long long a, __attribute__((vector_size(16))) b;` の `b` だけがベクトル。
+- 宣言子の中でも、**パラメータの並び・配列の `[ ]`・初期化子・ビットフィールドの幅**の中の属性は、そこに書かれたパラメータ・型名のもの: `int n = sizeof(__attribute__((vector_size(16))) long long *);`
+  の `n` は `int` のまま(以前は宣言全体の範囲から拾って `n` がベクトルになった)。関数の定義の属性からもパラメータの並びの中を除く。
+- 型名(`sizeof` キャスト 複合リテラル `_Generic` `typeof`)も同じ: 抽象宣言子の前は指定子(要素の型)、ポインタの後・型名の後ろは宣言子(`sizeof(int * __attribute__((vector_size(16))))` は
+  `invalid vector element type 'int *'`、属性の名前の位置)。
+- `ext_vector_type` は **typedef にだけ**書ける(`'ext_vector_type' attribute only applies to typedefs`、変数・パラメータ・メンバ・ローカル変数。型名は可)。
+- `mode` と `aligned` は宣言の属性で、置き場所によらず宣言全体に掛かる(`mode` はポインタの宣言なら `mode attribute only supported for integer and floating-point types`)。既存の通り。
+検査役の 16 本(`vg`): GNU 4/16・厳密 3/16 → 16/16、変種 `c`(48 本)15 / 12 → 47、`c2`(35 本)21 / 20 → 34。担当 Q の `Q6x`: 2564/2592 → 2592/2592。
+**残る差**: `int (__attribute__((vector_size(16))) e11)[2];`(括弧の宣言子の中の属性: clang は `invalid vector element type 'int[2]'`、Orion は受理。`c/c36`)。
+
+**X3 ベクトルの初期化子の余分な要素**(`c_decls.constant_culprit`)。静的な `v4si v = { 1, 2, 3, 4, g };` の 5 番目は InitListChecker が見ない(配列・構造体と同じ)。ベクトルの
+括弧の要素の定数の検査で、`excess` / `overridden` の要素を飛ばす(複合リテラルの括弧も)。変種 `f`(24 本): GNU 11 → 24(厳密モードは余分な要素がエラーなので最初から一致)。
+
+**X4 ベクトルの式と静的な初期化子**(`c_decls.constant_kind`)。clang 18 の定数の評価器が持たない(`initializer element is not a compile-time constant`)もの:
+`__builtin_shufflevector`・`__builtin_convertvector`・`__builtin_reduce_*`・`__builtin_elementwise_*`(スカラの引数でも)、**ext ベクトルの成分**(`.x` `.xyzw` `.s0123` `.hi` …。
+恒等の並びでも。位置は式の先頭)、整数のベクトルを**要素に 0 のあるベクトル**で `/` `%` する式(足りない要素は 0、スカラは全要素へ、同じ大きさのベクトルのビットのキャスト(リトルエンディアン)、
+要素ごとの演算を `vector_fold` で畳む。位置は演算子)。浮動小数点のベクトルの `/ 0`・シフトの幅の超過・評価されない枝・`sizeof` の中は定数のまま。
+変種 `s`(59 本): 31 → 59。
+
+**X5 `-Wvector-conversion` と `-Wbitfield-constant-conversion`**(昇格する pragma のあるファイルだけ。`c_diag_pragmas.GROUPS`: `vector-conversion` は `vector-conversions`、
+`bitfield-constant-conversion` は `constant-conversion` `conversion`、`single-bit-bitfield-constant-conversion` は更に `bitfield-constant-conversion`。`-Wvector-conversion` は既定で無効、`-Wall` 等に入らない)。
+- **`incompatible vector types returning|initializing|assigning to|passing …`**(`c_vectors.vector_conversion`): 代入・初期化・`return`・引数で、どちらも(ext / GNU の)ベクトルで、要素の型か数が
+  違い、大きさが同じ(寛容な変換。整数と浮動小数点の間も)とき、値の先頭(代入は `=`)。ext どうしはエラー(既存)、要素が同じなら(ext と GNU でも)出さない。**集成体の括弧の要素は出さない**
+  (InitListChecker は診断しない)が、ベクトルの括弧の最初の要素がベクトルのときはベクトル全体の複写初期化として出す(`v4si y = { x };`。大きさの違うベクトルはエラー)。
+- **`implicit truncation from 'int' to bit-field changes value from 7 to -1`**(`c_types.check_bitfield_constant`、clang の AnalyzeBitFieldAssignment): ビットフィールドへの代入(`=` の位置。
+  複合代入は出さない)と初期化子(値の先頭。指示子つきも)で、値が整数定数に畳め、値の型の幅(負の値か符号なしの値の単項 `-` `~` は有効ビット数)が幅より大きく、切り詰めた値が変わるとき。
+  `_Bool` のビットフィールドは出さない。幅 1 に 1 を入れると `… to a one-bit wide bit-field changes value from 1 to -1`(`-Wsingle-bit-bitfield-constant-conversion`)。
+変種 `w`(41 本): 17 → 41、`b`(38 本): 17 → 38。検査役の `vb`(32 本): 27 → 31。**残る差**: `vb/b24`(`-Wsign-conversion`、ベクトルへの符号の変わる変換。検出しない警告)。
