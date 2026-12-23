@@ -1182,7 +1182,11 @@ class DeclarationRules:
             except ValueError as error:             # (before the type)
                 error.unacted = getattr(error, "unacted", frozenset()) | {at}
                 raise
-            self.check_restrict(p.slice[1], p[1], p.stack)
+            try:
+                self.check_restrict(p.slice[1], p[1], p.stack)
+            except ValueError as error:
+                error.unacted = getattr(error, "unacted", frozenset()) | {at}
+                raise
             if declarator is not None and p.slice[2].type == "declarator":
                 self.check_restrict_declarator(declarator, p[1], p.stack)
             if not self.tolerant and declarator is not None:

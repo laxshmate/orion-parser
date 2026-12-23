@@ -1032,7 +1032,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         elif p[2] == "[":
             # (the base's typos too — `u[0] ?: 1`, `__builtin_shufflevector(a, u, 0, 1, 2, 3)[0] ?: 1`: the
             # undeclared `u` first; not those before the base — `v + p[0] ?: 1`: the extension first; audit9 Y, Z)
-            self.typos_corrected(self.start_of(p, 1))
+            self.typos_corrected(self.start_of(p, 1), p.lexpos(4))
             p[0] = {"type": "SubscriptExpression", "base": p[1], "index": p[3]}
         elif p[2] == "(":
             p[0] = {"type": "CallExpression", "callee": p[1], "arguments": p[3] if len(p) == 5 else []}
@@ -1152,7 +1152,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                    | string_literal
                    | '(' expression ')'"""
         if len(p) == 4:
-            self.typos_corrected(p.lexpos(1))
+            self.typos_corrected(p.lexpos(1), p.lexpos(3))
             p[0] = p[2]
         elif p.slice[1].type == "NAME":
             p[0] = {"type": "Identifier", "name": p[1]}
@@ -1505,25 +1505,26 @@ class CGrammar(DeclarationRules, LexicalRules):
         return parser is not None and any(self.stack_prefix(parser, kind) is not None
                                           for kind in (";", ")", "]", ",", "}", ":"))
 
-    def typos_corrected(self, start):
+    def typos_corrected(self, start, closing=None):
         """A construct that ends here, from ``start``, has Clang correct the typos inside it
         (CorrectDelayedTyposInExpr): a parenthesized expression, a cast's operand, a subscript with its base, an
         element of braces, an array bound, a `typeof` operand, a bit-field width, an enumerator's value, an
         `_Alignas` operand, a `_Static_assert` condition.  The first undeclared identifier inside it is reported
         then, before anything later — before an undeclared identifier that came earlier but is still delayed, in
         the same full expression (`u + (int){v}`: `v` first; one of an earlier full expression was reported when
-        that ended, see undeclared; audit9 Z)."""
+        that ended, see undeclared; audit9 Z).  ``closing``: the offset of the bracket that ends it (what Sema acts on
+        later may end there too: `{ [y] = p[u] }`)."""
         pending = getattr(self, "pending_undeclared", None)
         if pending is None or pending[2] or start is None:
             return
         if pending[0] >= start:
             self.pending_undeclared = (pending[0], pending[1], True)
-            self.typo_bound = self.lookahead_offset
+            self.typo_bound = closing if closing is not None else self.lookahead_offset
             return
         later = next((item for item in getattr(self, "later_undeclared", ()) if item[0] >= start), None)
         if later is not None:
             self.pending_undeclared = (later[0], later[1], True)
-            self.typo_bound = self.lookahead_offset
+            self.typo_bound = closing if closing is not None else self.lookahead_offset
 
     def typos_corrected_in(self, start, declarator):
         """typos_corrected for a construct of a declarator (an array bound): Sema has not acted on that declarator
@@ -1996,7 +1997,11 @@ class CGrammar(DeclarationRules, LexicalRules):
                         self.implicit_parameter_error(self.implicit_parameter[0], token.lexpos)
                     if self.implicit_start is not None:
                         self.implicit_int(self.implicit_start, token.lexpos)
-                raise self.attribute_error(parser, token, attribute["offset"], f"'{label}' attribute cannot be applied to types")
+                error = self.attribute_error(parser, token, attribute["offset"],
+                                             f"'{label}' attribute cannot be applied to types")
+                if place == "chunk":        # (while the declarator's type is made, the last chunk's first)
+                    error.unacted = getattr(error, "unacted", frozenset()) | {self.declarator_read(parser)[1]}
+                raise error
             if place == "declaration" and known and name == "fallthrough":
                 raise self.error(attribute["offset"], f"'{label}' attribute cannot be applied to a declaration")
             if place == "statement" and nxt is not None and nxt.type == "NAME" \
@@ -2597,7 +2602,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         stack = parser.symstack
         kinds = [getattr(sym, "type", None) for sym in stack]
         depth, at = 0, None
-        if kinds[-3:-1] == ["(", "expression"] and kinds[-1] == ")":
+        if kinds[-4:-1] == ["(", "type_name", ")"]:
+            self.typos_corrected(stack[-2].lexpos)      # (`(int)u 1`: a cast's operand, as p_cast)
+        elif kinds[-3:-1] == ["(", "expression"] and kinds[-1] == ")":
             self.typos_corrected(stack[-3].lexpos)      # (`(u) 1;`: parentheses read, not reduced yet)
         elif kinds[-4:] == ["postfix", "[", "expression", "]"]:
             self.typos_corrected(getattr(stack[-4], "span", (stack[-3].lexpos,))[0])    # (`p[u] 1`: as p_postfix)
