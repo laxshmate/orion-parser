@@ -2857,3 +2857,33 @@ def test_knr_definition_keeps_its_parameters(tmp_path):
     found = analyzed(tmp_path, "int f(n, a, s) __attribute__((unused)) int n; int a[n]; register char *s;\n"
                                "{ return a[0] + *s; }\n")
     assert list(found) == ["n", "a", "s"] and found["n"] == "int" and found["s"] == "char *"
+
+
+# (source, target, the message Clang 18.1.8 gives at 1:<column>): the tables above compare places only, and "unknown
+# type name" and "type specifier missing" stand at the same one.
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("source, place, message", [
+    ("Foo x;\n", "1:1", "unknown type name 'Foo'"),
+    ("Foo x = 1;\n", "1:1", "unknown type name 'Foo'"),
+    ("Foo *x;\n", "1:1", "unknown type name 'Foo'"),
+    ("Foo f(void);\n", "1:1", "unknown type name 'Foo'"),
+    ("static Foo x;\n", "1:8", "unknown type name 'Foo'"),
+    ("const Foo *x;\n", "1:7", "unknown type name 'Foo'"),
+    ("Foo __attribute__((unused)) x;\n", "1:1", "unknown type name 'Foo'"),
+    ("Foo;\n", "1:1", "type specifier missing, defaults to 'int'"),
+    ("static x;\n", "1:8", "type specifier missing, defaults to 'int'"),
+    ("static *x;\n", "1:9", "type specifier missing, defaults to 'int'"),
+    ("x __asm__(\"y\") __attribute__((unused));\n", "1:1", "type specifier missing, defaults to 'int'"),
+    ("f(a) int a; { return a; }\n", "1:1", "type specifier missing, defaults to 'int'"),
+])
+def test_unknown_type_name_or_implicit_int(tmp_path, source, place, message, target):
+    path = tmp_path / "m.c"
+    path.write_text(source, encoding="utf-8")
+    code = ("import sys\nfrom pathlib import Path\nfrom orionparser.graph.c_builder import build_c_graph\n"
+            "from orionparser.languages.c.source_map import analyze_c_unit\np = Path(sys.argv[1])\n"
+            "try:\n    build_c_graph(analyze_c_unit(p, root=p.parent), root=p.parent)\n    print('ok')\n"
+            "except Exception as e:\n    print(e)\n")
+    env = dict(os.environ, PYTHONPATH=SRC, PYTHONUTF8="1", ORION_CLANG_TARGET=target)
+    env.pop("ORION_C_TARGET", None)
+    found = subprocess.run([sys.executable, "-c", code, str(path)], capture_output=True, text=True, env=env).stdout
+    assert f"m.c:{place}: {message}" in found, found

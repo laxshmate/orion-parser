@@ -1896,6 +1896,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                 # after an asm label: an initializer, the next declarator or the end of the declaration
                 # (`int f(void) __asm__("g") { … }` is no function definition: Clang rejects it too)
                 self.unexpected(token.lexpos)
+            labelled = self.after_asm_label
             self.after_asm_label = False
             if token.type == "GNU_ASM":
                 if self.stack_prefix(parser, "GNU_ASM") is not None:
@@ -2044,7 +2045,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 if entry is not None and len(entry) > 4 and previous_offset == entry[0] \
                         and token.lexpos != entry[0] and (
                             token.type in _DECLARATION_SPECIFIER_TOKENS
-                            or (not self.tolerant and self.attribute_starts.get(token.lexpos, -1) > entry[0])):
+                            or (not self.tolerant and not labelled
+                                and self.attribute_starts.get(token.lexpos, -1) > entry[0])):
                     # `x int y;`, `x __attribute__((a));`: Clang takes the identifier before a declaration specifier
                     # for a type name it does not know (Parser::ParseDeclarationSpecifiers), at the identifier
                     raise self.error(entry[0], f"unknown type name '{entry[4]}'")
