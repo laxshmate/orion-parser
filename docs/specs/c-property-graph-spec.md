@@ -3847,5 +3847,5 @@ GNU モードはこの表を使わない(値は GCC 11 のもの: §3.1)。
 `__is_identifier`: c89 `inline` `restrict`、c2x `bool` `true` `nullptr` `typeof` など 10 個、gnu の版で `asm` `typeof` など。`__has_builtin`: gnu の版で `alloca` `bzero` `index` など 24 個、`__has_constexpr_builtin`: gnu の版で `bcmp`。
 `__is_target_arch` は clang が ARM の知らない版名も受けるので(`arm3` `armv32` …)、表に無い名前では違いうる。
 
-**統合(Z と Zb)**: `GRAPH_SCHEMA_VERSION` は 20 → 21。グラフの形は変えていないが、判定(Z)と厳密モードの `__has_*` の表・
+**統合(Z と Zb)**: `GRAPH_SCHEMA_VERSION` は 20 → 21。判定(Z)と厳密モードの `__has_*` の表・
 三つ組ごとの定義済みマクロ(Zb)が変わったので、それ以前に作ったキャッシュを使わせない。

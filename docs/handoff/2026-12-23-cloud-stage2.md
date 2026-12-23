@@ -1,81 +1,112 @@
-# 引き継ぎ書: クラウドでの段階 2(監査9回目の続き)の途中経過(2026-12-23)
+# 引き継ぎ書: クラウドでの段階 2(監査9回目の続き)の経過(2026-12-23)
 
-`docs/handoff/2026-12-23-cloud.md` の「段階 2」を、クラウド(Ubuntu 24.04)で進めている途中の記録です。
+`docs/handoff/2026-12-23-cloud.md` の「段階 2」を、クラウド(Ubuntu 24.04)で進めた記録です。
 段階 1 の結果は `docs/handoff/2026-12-23-cloud-stage1.md`、解析器の状況は `docs/handoff/2026-12-13-c-audit9.md` にあります。
-**この文書は途中経過です。下の「まだ終わっていないこと」を先に読んでください。**
 
-## 1. ブランチ
+## 1. 一言でいうと
+
+Maker Z の残りの項目は実装が終わり、統合ブランチ `cloud/audit9-stage2`(`0492e31a`)で、司令塔の測定では
+**表の検査 9 項目・再測定・Checker 3 の攻撃がすべて基準どおりか、それ以上**です。
+テスト全体は 測定中です。
+独立検証(Checker 4)は 実行中です。
+**`feat/c-property-graph` への統合はしていません**(ユーザの了承が要ります)。
+
+## 2. ブランチ
 
 | ブランチ | 中身 |
 |---|---|
-| `cloud/env-setup` | 段階 1 の成果(環境の道具、`gnu_env.py`、POSIX のパスの 1 行)。`maker-z-audit9` から作成 |
-| `cloud/audit9-stage2` | **段階 2 の統合ブランチ。** `cloud/env-setup` + `tools/cloud/remeasure.py`。Maker の成果はまだ統合していない |
-| `cloud/maker-za` | Maker Za(構文側)の作業ブランチ |
-| `cloud/maker-zb` | Maker Zb(ターゲット側)の作業ブランチ |
+| `cloud/env-setup` | 段階 1 の成果(環境の道具、`gnu_env.py`、POSIX のパスの 1 行) |
+| `cloud/audit9-stage2` | **段階 2 の統合ブランチ。** `cloud/env-setup` + `tools/cloud/remeasure.py` + Maker Za + Maker Zb。検証の対象は `0492e31a` |
+| `cloud/maker-za` / `cloud/maker-zb` | 各 Maker の作業ブランチ(すべて統合済み) |
 
-`main` と `feat/c-property-graph` には触れていません。
+`main` と `feat/c-property-graph` には触れていません。`GRAPH_SCHEMA_VERSION` は 20 → 21 です。
 
-## 2. 基準の確認(Maker の変更が入る前)
+## 3. 司令塔の測定(固定した detached worktree で、1 つずつ)
 
-| 対象 | 表の検査 9 項目 | 再測定(153 組・62,876 判定) | テスト全体 |
-|---|---|---|---|
-| 202a865 + 1 行 | 手元と一致(段階 1) | 一致 62,607。Checker 3 の結果と比べて退行 0・改善 0・clang の判定の違い 0 | 5211 passed, 147 skipped, 56 failed, 59 errors |
-| `cloud/audit9-stage2`(= 前回の Z の修正 18577fe + 1 行) | 202a865 と同じ値(159 本は 158 / 1、tgt は px の 4 本) | 一致 62,607。退行 0・改善 0 | 5211 passed, 147 skipped, 58 failed, 59 errors(202a865 より失敗が 2 件多い。下記) |
+| 対象 | 表の検査 9 項目 | 再測定(153 組・62,876 判定) | Checker 3 の攻撃 | テスト全体 |
+|---|---|---|---|---|
+| 202a865 + 1 行 | 手元と一致(段階 1) | 一致 62,607。Checker 3 の結果と比べて退行 0・改善 0・clang の判定の違い 0 | — | 5211 passed, 147 skipped, 56 failed, 59 errors |
+| 統合前(前回の Z の修正 18577fe + 1 行。`41c898d5`) | 同じ値 | 退行 0・改善 0 | — | 5211 passed, 147 skipped, 58 failed, 59 errors |
+| 途中の統合(Za 2 回目 + Zb。`e845c842`) | 同じ値(pedantic は 5,306 本で差 0) | 退行 0・改善 0 | xk 25、vf 31、ty 36、ty2 30、xa 24、pw 27 | 5421 passed, 153 skipped, 59 failed, 59 errors |
+| **最終の統合(`0492e31a`)** | **同じ値**(cases 172 / 46、pedantic 5,739 本・11,478 回で差 0、graph 0、dataflow 0 / 0、cache 0、target_builtins 0、159 本は 158 / 1、tgt は px02 / px08 / px23 / px24 だけ) | **退行 0・改善 0** | **xk 25 / 25、vf 31 / 31、ty 36 / 36、ty2 30 / 30、xa 24 / 24、pw 27 / 28**(3 ターゲット × 2 モードとも。残りは `pw22.c`) | (測定中) |
 
-- 再測定は `tools/cloud/remeasure.py`(材料の `ck9h/vr2.py` を、Checker 3 の一覧 `ck9h/re/list.txt` に沿って回す)。
-  比べる相手は材料に入っている Checker 3 の結果(`ck9h/re/*.jsonl`、202a865 時点)です。
-  **Windows 版と Linux 版の clang 18.1.8 の判定は、62,876 判定すべてで同じでした。**
-- 一覧の 156 組のうち 3 組(`ck2vr__CK_*`、1,512 本)は、元ファイル(PC の `C:/tmp/ck9`、`C:/tmp/ck9lm`)が材料に無く、測れていません。
-- 前回の Z の修正(18577fe)は、既存の変種の判定を 1 つも変えていません(退行 0・改善 0)。手元では全体の検査を通していなかった分の確認です。
-- ただしテスト全体では、**18577fe 由来の退行が 1 件**見つかりました: `tests/graph/test_c_audit6_pp.py::test_strict_mode_defines_what_clang_defines`
-  (前の宣言の未宣言の名前より、後ろの `_Static_assert` の条件の未宣言の名前を先に報告する。202a865 では通る)。Maker Za に差し戻し中です。
-  もう 1 件の `tests/languages/python/test_scaling.py`(処理時間の比を測るテスト)は、Maker と並行で負荷が高かった回だけの失敗と見ています(未確認。統合後の全体確認で見ます)。
+- 再測定は `tools/cloud/remeasure.py`。比べる相手は材料に入っている Checker 3 の結果(`ck9h/re/*.jsonl`、202a865 時点)です。
+  **Windows 版と Linux 版の clang 18.1.8 の判定は、62,876 判定すべてで同じでした。** 156 組のうち 3 組(`ck2vr__CK_*`、1,512 本)は、
+  元ファイル(PC の `C:/tmp/ck9`、`C:/tmp/ck9lm`)が材料に無く、測れていません。
+- テスト全体の失敗と error のうち、115 件は段階 1 と同じもの(PC にしか無いファイル 108 件、Windows 専用 7 件)です。
+- `tests/languages/python/test_scaling.py`(処理時間の比を測るテスト)は不安定です。Python の解析器を変えていない 202a865 でも 2 回に 1 回落ちます。
+- `check_c_variants` は回していません(手元でも終わっていません。316 構成まで差 0)。
 
-## 3. Maker の作業(報告は Maker 自身の測定。統合後に司令塔と Checker 4 が測り直す)
+### テスト全体で見つかった退行(どれも直して最終の統合に入っている)
 
-### Maker Za(`cloud/maker-za`): 回帰 B、xk の既存の差、vf10 / vf11
+| 見つけた所 | 内容 | 原因 |
+|---|---|---|
+| 統合前(`41c898d5`) | `tests/graph/test_c_audit6_pp.py::test_strict_mode_defines_what_clang_defines`。前の宣言の未宣言の名前より、後ろの `_Static_assert` の条件の未宣言の名前を先に報告する | **前回の Z の修正 18577fe**(手元では全体のテストに通していなかった)。規則を「遅延した typo 訂正は同じ完全式の中だけ」に直した |
+| 途中の統合(`e845c842`) | `tests/graph/test_c_audit8_literals.py::test_int128_typedef_names_are_not_predeclared_on_arm`。`__int128_t x;`(ARM)を「知らない型名」でなく「暗黙の int」と報告する | Maker Za の 1 回目の変更(位置は同じ 1:1 で文言だけ違うため、位置だけ比べる変種では見つからなかった) |
 
-- 規則: K&R の引数の宣言は関数自身の Sema より先に、書かれた順に処理する。暗黙の int は宣言子の中の誤りの後、その宣言子の Sema の前。
-  定数式の中の ext ベクトルの成分(左辺値の土台は失敗、位置は定数式の始まり)。仕様 §12.22.14(Z1 は前回の 18577fe の規則)。
-- Maker の測定(3 ターゲット × 2 モードとも同じ数): xk 18 / 19 → **25 / 25**、vf 29 → **31 / 31**、ty 36、ty2 30、xa 24、pw 27(残りは `pw22.c`。昇格した `-Wsign-conversion`)。
-- `check_c_cases` は 172 / 46、`check_c_pedantic` は 4920 本(w9z が 728 本増)で差 0。
-- 自作の変種 1,045 本のうち 22 本は clang と合わないまま(仕様 §12.22.14 の「残る差」に記載)。
-- **差し戻して作業中**: `int f(const char *); int f(a) char *a; {…}` を clang(GNU)は受理し Orion は拒否する件(誤拒否)。
+司令塔の切り分けの誤りが 1 つありました: 2 件目を「Za と Zb の統合で生じた」と判断しましたが、Za が作業中の worktree(未コミットの修正入り)を
+測ったための誤りで、実際は Za 単独の退行でした。**測定は固定したコミットの worktree だけで行う**こと。
 
-### Maker Zb(`cloud/maker-zb`): ARM の三つ組、`--target` のヘルプ
+## 4. Maker がしたこと(数値は Maker の測定。上の表が司令塔の測り直し)
 
-- 規則: 組込みの設定が三つ組の代わりに立つのは、clang の定義済みマクロ(11 個の `-std` すべて)と基本の型の配置がその設定のものと同じときだけ。
+### Maker Za(構文側。仕様 §12.22.14 の Z1〜Z6)
+
+- **Z1**(前回の 18577fe の規則を直したもの): 遅延した typo 訂正で報告が後ろへずれるのは、同じ完全式の中だけ。
+- **Z2〜Z4**: K&R の引数の宣言は関数自身の Sema より先に、書かれた順に処理する。暗黙の int は宣言子の中の誤りの後、その宣言子の Sema の前。
+  定数式の中の ext ベクトルの成分(vf10 / vf11)。
+- **Z5**: プロトタイプの後の K&R の定義を clang と同じに合併する(修飾子だけの違いは GNU の拡張として受理、厳密モードは `promoted type …`)。
+  **誤拒否の修正**です: `int f(const char *); int f(a) char *a; {…}` を以前は拒否していました(変種 2,613 本で、誤拒否は GNU 110 本 → 0 本、厳密 10 本 → 0 本)。
+- **Z6**: 定義の戻り値が不完全な型なら `incomplete result type`。
+- 変種の一致数(3 ターゲットとも同じ): 1,045 本で GNU 1027 / 厳密 1027、2,613 本で 2608 / 2605、typo の 1,071 本で 1071 / 1071。
+  `tests/conformance/c_pedantic/w9z_*.c` が 1,547 本増えて 5,739 本に。
+- 残る差は仕様 §12.22.14 の「残る差」に列挙(K&R と未定義のタグ、`const void` を返す定義、`const x 5;` の文言 など)。
+
+### Maker Zb(ターゲット側。仕様 §12.22.15、§3.1、§12.19 R9)
+
+- **三つ組**: 組込みの設定が三つ組の代わりに立つのは、clang の定義済みマクロ(11 個の `-std` すべて)と基本の型の配置がその設定のものと同じときだけ。
   表は `tools/conformance/gen_c_builtin_triples.py` が clang 18.1.8 から作る(`src/orionparser/languages/c/builtin_triples.py`。実行時に clang は不要)。
-  `__NO_MATH_ERRNO__` だけが違う三つ組(glibc 系など)は、その差分を当てて clang と同じにする。仕様 §12.22.15。
-- Maker の測定: `arm-none-eabi`、`arm-linux-androideabi`、`*-apple-*`、`*-w64-mingw32` などは TargetMismatch に。`x86_64-linux-gnu`、`aarch64-linux-gnu`、
-  `arm-linux-gnueabi`、`arm-linux-musleabihf` は GNU・厳密とも clang との差 0。`check_c_target_builtins` 0、`tgt.py` は 3 ターゲットとも 155 OK。
+  `arm-none-eabi`、`arm-linux-androideabi`、`*-apple-*`、`*-w64-mingw32` などは TargetMismatch になった。
+- **glibc / musl の違い**: `__NO_MATH_ERRNO__` だけが違う三つ組(`x86_64-linux-gnu`、`aarch64-linux-gnu`、`arm-linux-gnueabi`、`arm-linux-musleabihf` など)は、
+  その差分を当てて GNU・厳密とも clang と差 0 にした(以前は 1 個違っていた)。
+- **`__has_*` の表の欠け(誤拒否の修正)**: 厳密モードで `#if __has_builtin(acosf)` などを clang は受理し、以前の Orion は拒否していた。
+  原因は、表の候補を clang の実行ファイルの文字列だけから集めていたこと(Windows 版では多くの名前が別の文字列の末尾にまとめられて見つからない)。
+  候補に LLVM 18.1.8 の定義ファイルなどを足して作り直した(builtin 1240 → 1446 など。既存の名前の値の変化は 0 個)。乱数の名前での比較は 13 種類 × 3 ターゲットで不一致 0。
 - `--target` のヘルプは同梱の一覧から作る(`builtin:arm-hf` も出る)。
-- **追加で作業中**: 厳密モードが使う `__has_*` の表(clang_predefined)に名前が欠けていて、`#if __has_builtin(acosf)` などを clang は受理し Orion は拒否する件(誤拒否。
-  Zb が発見。builtin 198 個ほか)。
+- 残る差: `__has_*` の表は `-std=c17` の答えだけ(c89 / c99 / c2x / gnu の版の厳密モードでは `__has_feature` 14 個、`__is_identifier` 2〜11 個などが違う)。
 
-## 4. ユーザの判断が要ること(Maker Zb の報告から)
+## 5. 独立検証(Checker 4。opus、固定した worktree `0492e31a`、専用の材料の写し)
 
-1. **構成名だけの三つ組**(`ORION_CLANG_TARGET=arm` / `aarch64` / `x86_64`)。clang のマクロは組込みの設定と 13〜15 個違いますが、既存のテスト
-   (`test_c_audit9_l`、`test_c_audit8_h`、`test_c_audit7_constants`)が使っているので、今は以前どおり組込みで受けています。
-   規則どおり TargetMismatch にする(テストは正式な三つ組に書き換える)か、このまま例外として残すか。
-2. **名前で指定した組込みの意味が、構成で違う**(以前から)。ARM は三つ組のマクロまで見る、x86-64 / AArch64 は構成しか見ない。
-3. **置き場所にある利用者の設定は、三つ組の OS と libc を見ない**(以前から)。x86-64 Linux の GCC の設定があると、`x86_64-apple-darwin` でも
+実行中です。結果が出たらここに原文を載せます。
+
+## 6. ユーザの判断が要ること
+
+1. **`feat/c-property-graph` への統合。** Checker 4 の判定と下の点を見たうえで、了承をお願いします。
+2. **構成名だけの三つ組**(`ORION_CLANG_TARGET=arm` / `aarch64` / `x86_64`)。clang のマクロは組込みの設定と 13〜15 個違いますが、既存のテスト
+   (`test_c_audit9_l`、`test_c_audit8_h`、`test_c_audit7_constants`)が使っているので、今は例外として以前どおり組込みで受けています。
+   規則どおり TargetMismatch にする(テストは正式な三つ組に書き換える)か、例外のまま残すか。
+3. **名前で指定した組込みの意味が、構成で違う**(以前から)。ARM は三つ組のマクロまで見る、x86-64 / AArch64 は構成しか見ない。
+4. **置き場所にある利用者の設定は、三つ組の OS と libc を見ない**(以前から)。x86-64 Linux の GCC の設定があると、`x86_64-apple-darwin` でも
    `x86_64-linux-musl` でも黙ってそれを使います。
-4. 段階 1 から残っているもの: PC にしか無いファイル(テスト 176 件分、再測定 3 組分、`check_c_graph` の 2 コーパス分)、Windows 専用のテスト 9 件の扱い。
+5. **`-std=c17` 以外の厳密モードの `__has_*`** を合わせるか(版ごとの差分を表に持たせれば直せる、という Maker Zb の見立て)。
+6. **位置だけの比較の限界。** `check_c_pedantic` と変種の比較は (行, 桁) だけを見るので、同じ位置で別の誤りを出しても差になりません。
+   文言まで比べる検査に広げるかどうか(今回の退行の 1 件はこれで見逃されていました)。
+7. 段階 1 から残っているもの: PC にしか無いファイル(テスト 176 件分、再測定 3 組分、`check_c_graph` の 2 コーパス分)、Windows 専用のテスト 9 件の扱い、
+   「完成」の条件。
 
-## 5. まだ終わっていないこと(この順で)
+## 7. 次にやること
 
-1. Maker Za / Zb の追加作業の完了。
-2. `cloud/audit9-stage2` への統合(競合は片側に寄せない。統合後に両方の Maker の変種を流し直す)。
-3. 統合後の全体確認(1 つずつ): 表の検査 9 項目(`tools/cloud/baseline_chain.sh`)、テスト全体(`tools/cloud/pytest_chunks.py`)、
-   再測定(`tools/cloud/remeasure.py`)、Checker 3 の攻撃(`ck9h/att`)。`check_c_variants` は手元でも終わっていません(316 構成まで差 0)。
-4. Checker 4(opus。固定した detached worktree を新しく作って渡す): Checker 3 の攻撃と再測定の流し直し、新しい攻撃。
-5. 合格したら、ユーザの了承を得て `feat/c-property-graph` に統合。そのあと監査10回目。
+1. Checker 4 の指摘への対応(あれば)。
+2. ユーザの了承を得て `cloud/audit9-stage2` を `feat/c-property-graph` へ統合。
+3. 監査10回目(新しい独立監査役。対象は統合後のコミット)。
 
-## 6. クラウドでの進め方の覚え書き
+## 8. クラウドでの進め方の覚え書き
 
 - マシンが再起動されると Docker デーモンとコンテナが止まります。`tools/cloud/setup.sh llvm gnu python target` で元に戻ります(確認済み)。
 - Maker / Checker ごとに worktree と材料の写しを作ります(材料の道具は worktree の場所を直に書いているため):
-  `git worktree add -b <ブランチ> /home/user/wt/<名前> <出発点>`、`(cd /home/user/wt/<名前> && tools/cloud/setup.sh python)`、
+  `git worktree add -b <ブランチ> /home/user/wt/<名前> <出発点>`(Checker は `--detach <コミット>`)、`(cd /home/user/wt/<名前> && tools/cloud/setup.sh python)`、
   `ORION_MATERIAL=/home/user/a9<名前> ORION_TEST_TREE=/home/user/wt/<名前> tools/cloud/setup.sh material`。
-- 所要時間の目安(4 コア、他の作業と並行): 表の検査約 30 分、テスト全体 70〜90 分、再測定は初回約 70 分(clang の結果がキャッシュされた後は約 40 分)。
+- 司令塔の測定は、固定したコミットの detached worktree で行い、材料(`/home/user/a9`)は `fix_material_paths.py --remap` でその worktree に向けます。
+  Maker が作業中の worktree は測らない(§3 の誤りの原因)。
+- 所要時間の目安(4 コア): 表の検査 30〜60 分、テスト全体 70〜100 分、再測定 40〜70 分(初回は clang の結果のキャッシュが無いので長い)。
+  Maker や Checker と並行すると 1.5〜2 倍かかります。
+- Maker には、変更に関わるテストファイルだけでなく `tests/graph` 全部と `tests/languages/c` を流させること(今回、流す一覧に無いファイルの退行を 2 件見逃しました)。
