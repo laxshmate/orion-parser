@@ -6,21 +6,28 @@ values of Clang's built-in function-like macros (``__has_attribute``, ``__has_c_
 every name that gives a non-zero value, and the names ``__is_identifier`` answers 0 for (the keywords).  (With
 -pedantic-errors ``__has_extension`` is ``__has_feature``.)
 
-    PYTHONUTF8=1 python tools/conformance/gen_c_clang_predefined.py [--check]
+    PYTHONUTF8=1 python tools/conformance/gen_c_clang_predefined.py [--check] [--sources DIR]
 
-The candidate names are the identifier-like strings of the clang executable (the tables Clang answers from are
-compiled into it; a name that is not among them answers 0) plus the GNU target profiles' names; each candidate is
-asked of clang itself (``-E`` of a probe file), so the tables are Clang's answers, not a reading of its sources.
+The candidate names (``candidate_sets``) are the identifiers of Clang's own definitions (SOURCES: Builtins*.def,
+Attr.td, TokenKinds.def, Features.def, the diagnostics …, fetched once from the tag llvmorg-18.1.8 and checked against
+SOURCES_SHA256; ``--sources``: a checkout or the folder to keep them in), the names of the module as it is, the
+identifier-like strings of the clang executable, and the names of the target profiles and of Orion's builtin tables.
+The strings of the executable alone are not enough: a linker that merges the tails of strings (the Windows build) leaves
+no `acosf` of its own beside `__builtin_acosf`.  Each candidate is asked of clang itself (``-E`` of a probe file), so the
+tables are Clang's answers, not a reading of its sources.
 ``--check`` regenerates in memory and compares with the module (exit 1 on a difference).
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -30,6 +37,40 @@ TRIPLES = ("x86_64-linux-gnu", "x86_64-linux-musl", "arm-linux-musleabi", "arm-l
 # Orion's canonical standard names (cpp/std.py) -> the spelling given to clang
 SPELLINGS = {"c89": "c89", "c94": "iso9899:199409", "c99": "c99", "c11": "c11", "c17": "c17", "c2x": "c2x",
              "gnu89": "gnu89", "gnu99": "gnu99", "gnu11": "gnu11", "gnu17": "gnu17", "gnu2x": "gnu2x"}
+
+# Clang's definitions the candidate names are read from: llvm-project at the tag, SHA-256 of the files one after another
+SOURCES_URL = "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-18.1.8/"
+SOURCES = tuple("clang/include/clang/Basic/" + name for name in """
+    Attr.td Builtins.def BuiltinsAArch64.def BuiltinsAArch64NeonSVEBridge.def
+    BuiltinsAArch64NeonSVEBridge_cg.def BuiltinsAMDGPU.def BuiltinsARM.def BuiltinsBPF.def
+    BuiltinsHexagon.def BuiltinsHexagonDep.def BuiltinsHexagonMapCustomDep.def BuiltinsLoongArch.def
+    BuiltinsLoongArchBase.def BuiltinsLoongArchLASX.def BuiltinsLoongArchLSX.def BuiltinsMips.def
+    BuiltinsNEON.def BuiltinsNVPTX.def BuiltinsPPC.def BuiltinsRISCV.def BuiltinsSME.def BuiltinsSVE.def
+    BuiltinsSystemZ.def BuiltinsVE.def BuiltinsVEVL.gen.def BuiltinsWebAssembly.def BuiltinsX86.def
+    BuiltinsX86_64.def BuiltinsXCore.def Diagnostic.td DiagnosticASTKinds.td DiagnosticCategories.td
+    DiagnosticCommentKinds.td DiagnosticCommonKinds.td DiagnosticCrossTUKinds.td DiagnosticDriverKinds.td
+    DiagnosticFrontendKinds.td DiagnosticGroups.td DiagnosticLexKinds.td DiagnosticParseKinds.td
+    DiagnosticRefactoringKinds.td DiagnosticSemaKinds.td DiagnosticSerializationKinds.td Features.def
+    TokenKinds.def TransformTypeTraits.def
+""".split()) + ("clang/lib/Lex/PPMacroExpansion.cpp",)
+SOURCES_SHA256 = "bb4c733b2d72c7e23ceff3eaed80e742da409699fc3d5bfac976056585d816e8"
+
+
+def source_text(folder):
+    """The text of SOURCES, from ``folder`` (a file that is not there is fetched into it), checked."""
+    data = []
+    for name in SOURCES:
+        path = Path(folder) / name
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with urllib.request.urlopen(SOURCES_URL + name, timeout=120) as answer:
+                path.write_bytes(answer.read())
+        data.append(path.read_bytes())
+    data = b"".join(data)
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != SOURCES_SHA256:
+        raise SystemExit(f"{folder}: SHA-256 of Clang's sources {digest}, expected {SOURCES_SHA256}")
+    return data
 
 
 def clang_exe():
@@ -53,25 +94,41 @@ def macros(triple, spelling):
     return out
 
 
-def candidates():
-    data = clang_exe().read_bytes()
-    words = set(re.findall(rb"[A-Za-z_][A-Za-z0-9_]{1,80}", data))
-    names = {w.decode() for w in words}
+def shipped_names():
+    """(names, warning names) of the module as it is: a name once found stays a candidate."""
+    from orionparser.languages.c.cpp.clang_predefined import TABLES
+    names, warnings = set(), set()
+    for table in TABLES.values():
+        for kind, values in table["has"].items():
+            if kind == "warning":
+                warnings.update(w[2:] for w in values)
+            elif kind == "target":
+                names.update(name for known in values.values() for name in known)
+            else:
+                names.update(name.rpartition("::")[2] for name in values)
+    return names, warnings
+
+
+def candidate_sets(folder):
+    """({origin: names}, {origin: warning names}): the candidates, by where they come from."""
+    identifier, option = rb"[A-Za-z_][A-Za-z0-9_]*", rb"[a-z0-9][a-z0-9+_=.-]{1,80}"
+    source, binary = source_text(folder), clang_exe().read_bytes()
+    shipped, shipped_warnings = shipped_names()
+    tables = set()
     for profile in ROOT.glob("src/orionparser/languages/c/builtin_targets/*/profile.json"):
         d = json.loads(profile.read_text(encoding="utf-8"))
         for key in ("has_attribute", "has_builtin", "has_c_attribute"):
-            names.update(d.get(key, {}))
+            tables.update(d.get(key, {}))
     from orionparser.languages.c import clang_builtins as cb   # noqa: E402
     for value in vars(cb).values():
         if isinstance(value, frozenset):
-            names.update(value)
-    return sorted(n for n in names if not n[0].isdigit())
-
-
-def warning_candidates():
-    data = clang_exe().read_bytes()
-    words = set(re.findall(rb"[a-z0-9][a-z0-9+_=.-]{1,80}", data))
-    return sorted(w.decode() for w in words if b"-" in w or w.isalpha())
+            tables.update(value)
+    names = {"sources": {w.decode() for w in re.findall(identifier, source)}, "module": shipped,
+             "executable": {w.decode() for w in re.findall(rb"[A-Za-z_][A-Za-z0-9_]{1,80}", binary)}, "tables": tables}
+    warnings = {"sources": {w.decode() for w in re.findall(rb'"(' + option + rb')"', source)},
+                "module": shipped_warnings,
+                "executable": {w.decode() for w in re.findall(option, binary) if b"-" in w or w.isalpha()}}
+    return names, warnings
 
 
 def probe(triple, lines, zeros=False):
@@ -92,18 +149,22 @@ def probe(triple, lines, zeros=False):
 BUILTIN_MACROS = ("__FILE__", "__LINE__", "__DATE__", "__TIME__", "__TIMESTAMP__", "__COUNTER__", "__INCLUDE_LEVEL__",
                   "__BASE_FILE__", "__FILE_NAME__", "__FLT_EVAL_METHOD__", "_Pragma", "__building_module", "__MODULE__", "defined",
                   "__VA_ARGS__", "__VA_OPT__")
+# the kinds whose operand Clang does not macro-expand: the names of built-in macros can be asked of them too
+UNEXPANDED = ("builtin", "feature", "constexpr_builtin")
 
 
 def has_tables(triple, names, warnings):
     """(A name that is a macro is expanded in the operand by Clang too: those are not asked.)"""
     tables = {}
     defined = set(macros(triple, "c17"))
-    ok = [n for n in names if not n.startswith(("__has", "__is_")) and n not in BUILTIN_MACROS and n not in defined]
+    ok = [n for n in names if not n.startswith("__has_") and n not in BUILTIN_MACROS and n not in defined
+          and not n.startswith(("__is_target_", "__is_identifier"))]
+    macro_names = sorted(set(names) - set(ok))
     for kind, fmt in (("attribute", "__has_attribute({})"), ("builtin", "__has_builtin({})"),
                       ("feature", "__has_feature({})"), ("constexpr_builtin", "__has_constexpr_builtin({})"),
                       ("declspec_attribute", "__has_declspec_attribute({})"),
                       ("c_attribute", "__has_c_attribute({})")):
-        keys = list(ok)
+        keys = ok + macro_names if kind in UNEXPANDED else list(ok)
         if kind == "c_attribute":
             keys += [f"{scope}::{n}" for scope in ("gnu", "clang", "__gnu__", "_Clang") for n in ok]
         if kind == "attribute":
@@ -116,8 +177,9 @@ def has_tables(triple, names, warnings):
         values = probe(triple, [f"@{k} " + fmt.format(name) for k, name in enumerate(more)])
         found.update({more[k]: v for k, v in values.items()})
         tables[kind] = dict(sorted(found.items()))
-    values = probe(triple, [f"@{k} __is_identifier({n})" for k, n in enumerate(ok)], zeros=True)
-    tables["keyword"] = {ok[k]: 1 for k in sorted(values)}
+    keys = sorted(ok + macro_names)
+    values = probe(triple, [f"@{k} __is_identifier({n})" for k, n in enumerate(keys)], zeros=True)
+    tables["keyword"] = {keys[k]: 1 for k in sorted(values)}
     values = probe(triple, [f'@{k} __has_warning("-W{w}")' for k, w in enumerate(warnings)])
     tables["warning"] = {"-W" + warnings[k]: v for k, v in sorted(values.items())}
     # __is_target_<kind>(name): Clang parses the lower-cased name as that part of a triple (llvm::Triple: the
@@ -138,11 +200,15 @@ def has_tables(triple, names, warnings):
     return tables
 
 
-def generate():
-    names = candidates()
-    warnings = warning_candidates()
-    data = {}
-    for triple in TRIPLES:
+def generate(folder):
+    by_origin, warnings_by_origin = candidate_sets(folder)
+    names = sorted(n for n in set().union(*by_origin.values()) if re.fullmatch(r"[A-Za-z_]\w*", n))
+    warnings = sorted(set().union(*warnings_by_origin.values()))
+    print("candidates: " + ", ".join(f"{k} {len(v)}" for k, v in by_origin.items()) + f"; together {len(names)}")
+    print("warning names: " + ", ".join(f"{k} {len(v)}" for k, v in warnings_by_origin.items())
+          + f"; together {len(warnings)}", flush=True)
+
+    def table(triple):
         base = macros(triple, SPELLINGS["c17"])
         delta = {}
         for name, spelling in SPELLINGS.items():
@@ -151,7 +217,10 @@ def generate():
             changed = {k: v for k, v in sorted(other.items()) if base.get(k) != v}
             if removed or changed:
                 delta[name] = {"removed": removed, "set": changed}
-        data[triple] = {"predefined": sorted(base.items()), "std": delta, "has": has_tables(triple, names, warnings)}
+        return {"predefined": sorted(base.items()), "std": delta, "has": has_tables(triple, names, warnings)}
+
+    with ThreadPoolExecutor(len(TRIPLES)) as pool:
+        data = dict(zip(TRIPLES, pool.map(table, TRIPLES)))
     version = subprocess.run([CLANG, "--version"], capture_output=True, text=True).stdout.splitlines()[0]
     text = [
         '"""What Clang predefines for the strict analysis (``pedantic="clang"``, spec §12.19): per target triple the',
@@ -169,7 +238,9 @@ def generate():
 
 def main():
     sys.path.insert(0, str(ROOT / "src"))
-    text = generate()
+    folder = Path(sys.argv[sys.argv.index("--sources") + 1]) if "--sources" in sys.argv else \
+        Path(tempfile.gettempdir()) / "clang-definitions-llvmorg-18.1.8"
+    text = generate(folder)
     if "--check" in sys.argv:
         same = OUT.read_text(encoding="utf-8") == text
         print("clang_predefined.py: " + ("up to date" if same else "DIFFERS"))

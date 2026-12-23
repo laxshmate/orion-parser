@@ -2206,10 +2206,14 @@ GCC の x86-64 GNU/Linux の設定は `x86_64-linux-gnu`。表の無いターゲ
 `__has_feature` `__has_extension`(-pedantic-errors では `__has_feature` と同じ)・`__has_warning("-W…")`・
 `__has_declspec_attribute`・`__has_constexpr_builtin`・`__is_identifier`・`__is_target_arch/vendor/os/environment`
 (OS と環境は llvm::Triple の前方一致の規則、`clang_predefined_rules.py`)・`__is_target_variant_*`・`__building_module`
-(どちらも 0)、`__has_attribute` `__has_c_attribute` `__has_builtin` の clang の答え(clang の実行ファイルの識別子 約 29 万個を
-候補に clang 自身に聞いた 0 でない値)。`__has_cpp_attribute` は C では定義しない。`__has_attribute(gnu::x)` は C17 では
+(どちらも 0)、`__has_attribute` `__has_c_attribute` `__has_builtin` の clang の答え(候補の名前を
+clang 自身に聞いた 0 でない値。候補の集め方は 2026-12-23 に直した: 下)。`__has_cpp_attribute` は C では定義しない。`__has_attribute(gnu::x)` は C17 では
 「missing ')'」(最初の `:`)、`__has_attribute` `__has_c_attribute` `__has_declspec_attribute` の被演算子はマクロ展開する
-(clang の ExpandArgs。`__has_feature` `__has_builtin` などはしない)、`__has_c_attribute` の 2 以上の値は `201910L` と綴る。
+(clang の ExpandArgs。`__has_feature` `__has_builtin` などはしない)、2 以上の値は `201910L` `20230206L`(`__has_attribute(external_source_symbol)`)と `L` を付けて綴る。
+**候補の集め方**(2026-12-23): LLVM のタグ `llvmorg-18.1.8` の定義(`Builtins*.def` `Attr.td` `TokenKinds.def` `Features.def` `TransformTypeTraits.def` `Diagnostic*.td` と
+`PPMacroExpansion.cpp`。生成器が取りに行き、SHA-256 で確かめる。リポジトリには入れない)の識別子 28,791、いまの表の名前 6,087(作り直す前)、clang の実行ファイルの識別子の形の文字列 581,452(Linux 版。Windows 版は 285,865)、
+ターゲット設定と Orion の組込みの表の名前 13,837 の和、591,342 個。`-W` の名前は同じく 44,040 個。値はどの候補も clang に聞く。以前は実行ファイルの文字列だけに頼っていて、公式の Windows 版 clang.exe では、
+別の文字列の末尾と同じ文字列がまとめられ(`acosf` は `__builtin_acosf` の末尾としてしか無い)、`__has_builtin(acosf)` などが 0 になっていた(§12.22.15)。
 `stdc-predef.h`: clang 18 のドライバは Linux でも読まない(`clang -###` で確かめた)ので、厳密モードはそのマクロを残さない
 (ファイルは GCC と同じく読み、グラフ(File ノード)は GNU モードと同じ)。比べ方: 空のファイルの Orion の厳密モードの
 マクロ表と `clang --target=x86_64-linux-gnu -std=c17 -pedantic-errors -dM -E` が両方向に一致(名前と本体)、組込みマクロの
@@ -3735,3 +3739,27 @@ K&R の宣言の並びはそこで終わる(`f(a, b) int a; __extension__ int b;
 `orion-parser target make` で作った設定は、マクロを三つ組と比べない(GCC のマクロは clang のものと同じにならない)。そのため置き場所に x86-64 Linux の設定があると、`x86_64-apple-darwin` でもそれを使う(以前と同じ)。
 
 **`--target` のヘルプ**は同梱の組込みの一覧から作る(`targets.target_help`。`builtin:arm-hf` が抜けていた)。
+
+**厳密モードの `__has_*` の表の欠け**(2026-12-23)。`gen_c_clang_predefined.py` が候補を clang の実行ファイルの文字列から集めていて、表を作った Windows 版の実行ファイルに単独の文字列として無い名前が抜けていた。
+公式の `clang+llvm-18.1.8-x86_64-pc-windows-msvc` の `clang.exe` で確かめた: 属性・組込み・キーワードで足りなかった 212 個のうち 204 個がこの実行ファイルの文字列に無く、201 個は別の文字列の末尾
+(`acosf` ← `__builtin_acosf`、`lockable` ← `scoped_lockable`、`__alignof__` ← `u11__alignof__`)、3 個(`cudart_builtin` `device_builtin` `nv_weak`)はどの文字列の末尾でもない。残り 8 個は、生成器が `__is_` で始まる名前を聞いていなかった
+(`__has_builtin(__is_target_os)` など 6 個と、キーワード `__is_destructible` `__is_nothrow_destructible`)。`-W` の 11 個は Linux 版の文字列からも出ない: 警告の名前の表は長さの 1 バイトを名前の前に置くので、それが `+` `.` `5` などの文字のとき隣の名前とつながり、`-` の無い `effc++` `format=2` は候補の条件で落ちていた。定義のファイルから足した。
+候補の集め方(§12.19 R9)を直して作り直した。前からある名前の値の変化は 0。Windows 版の実行ファイルの文字列を候補に使っても、できる表は同じ(値を答えるのは Linux 版の clang)。
+
+| 種類 | 変更前 → 変更後(x86-64 の gnu と musl / ARM の 2 つ / AArch64) |
+|---|---|
+| `__has_builtin` | 1240 → 1446 / 4906 → 5112 / 1685 → 1891 |
+| `__has_attribute` | 644 → 652 / 644 → 652 / 638 → 646 |
+| `__has_c_attribute` | 952 / 944 / 940(変化なし) |
+| `__has_feature`(`__has_extension` も) | 116(変化なし) |
+| `__has_constexpr_builtin` | 161 → 164 |
+| `__is_identifier` が 0(キーワード) | 122 → 126 |
+| `__has_declspec_attribute` | 0(変化なし) |
+| `__has_warning` | 987 → 998 |
+| `__is_target_arch` | 2 → 3 / gnueabihf 36 → 45・musleabi 34 → 43 / 3 |
+
+乱数で選んだ名前(種類ごとに 824〜1,625 個、表にある名前と無い名前)の値と綴りを、13 種類のマクロ × `x86_64-linux-gnu` `aarch64-linux-gnu` `arm-linux-musleabi` で clang `-std=c17 -pedantic-errors` と比べて差 0。
+GNU モードはこの表を使わない(値は GCC 11 のもの: §3.1)。
+**残る差**: 表は `-std=c17` の答えだけなので、ほかの版の厳密モードでは次が clang と違う(x86-64 で、実行ファイルの文字列だけにある候補を除いて数えた)。`__has_feature`: c89 / c94 / c99 / gnu89 / gnu99 で 14 個(`c_alignas` `c_atomic` `c_static_assert` …が clang では 0)。
+`__is_identifier`: c89 `inline` `restrict`、c2x `bool` `true` `nullptr` `typeof` など 10 個、gnu の版で `asm` `typeof` など。`__has_builtin`: gnu の版で `alloca` `bzero` `index` など 24 個、`__has_constexpr_builtin`: gnu の版で `bcmp`。
+`__is_target_arch` は clang が ARM の知らない版名も受けるので(`arm3` `armv32` …)、表に無い名前では違いうる。

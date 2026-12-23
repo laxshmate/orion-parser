@@ -1844,8 +1844,8 @@ class _Run:
         if kind in _HAS:
             value = self.has_operator(m.name, _HAS[kind] if kind in _HAS else kind, t)
             text, tk = str(value), NUMBER
-            if self.clang_tables is not None and kind == "__has_c_attribute" and value > 1:
-                text += "L"             # (Clang spells a standard attribute's version as a long: 201910L)
+            if self.clang_tables is not None and value > 1:
+                text += "L"             # (Clang spells a dated value as a long: 201910L, 20230206L)
         elif kind == "__FILE_NAME__":
             # Clang: the presumed file name after its last path separator
             ref, _ = self._point(t)

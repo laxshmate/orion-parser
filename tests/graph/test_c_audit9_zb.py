@@ -5,6 +5,7 @@ import functools
 import importlib.util
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -245,3 +246,67 @@ def test_a_profile_without_a_triple_is_unchanged(nothing_set_up, monkeypatch):
     assert "__NO_MATH_ERRNO__" in dict(targets.load_profile(folder).predefined)       # (the shared one is not touched)
     monkeypatch.setenv("ORION_CLANG_TARGET", "x86_64-apple-darwin")                   # (named, not the triple's)
     assert targets.target_profile(folder) is targets.load_profile(folder)
+
+
+# -- the strict mode's __has_* answers are Clang's (clang_predefined.py, spec §12.19, §12.22.15) ------------------------
+@pytest.mark.parametrize("condition", [
+    "__has_builtin(acosf)", "__has_builtin(aligned_alloc)", "__has_attribute(lockable)", "__has_attribute(nv_weak)",
+    "!__is_identifier(__alignof__)", "!__is_identifier(__FUNCTION__)", "__has_constexpr_builtin(wcscmp)",
+    '__has_warning("-Wformat=2")', '__has_warning("-Wincompatible-pointer-types")', "__has_builtin(__is_target_os)",
+    "!__has_builtin(__is_target_oss)", "__is_identifier(__alignof_)", "!__has_attribute(lockabl)"])
+def test_names_the_table_did_not_have(nothing_set_up, monkeypatch, tmp_path, condition):
+    from orionparser.languages.c.source_map import analyze_c_unit
+    text = f"#if !({condition})\n#error no\n#endif\nint x;\n"
+    source = tmp_path / "h.c"
+    source.write_text(text, encoding="utf-8")
+    for triple in ("x86_64-linux-gnu", "aarch64-linux-gnu", "arm-linux-musleabi"):
+        monkeypatch.setenv("ORION_CLANG_TARGET", triple)
+        analyze_c_unit(source, gnu_extensions=False)
+        if _clang_18_1_8():
+            assert subprocess.run(["clang", f"--target={triple}", "-std=c17", "-pedantic-errors", "-fsyntax-only",
+                                   str(source)], capture_output=True).returncode == 0
+
+
+_KINDS = {"__has_builtin": "builtin", "__has_attribute": "attribute", "__has_c_attribute": "c_attribute",
+          "__has_feature": "feature", "__has_extension": "feature", "__has_constexpr_builtin": "constexpr_builtin",
+          "__is_identifier": "keyword", "__has_declspec_attribute": "declspec_attribute", "__has_warning": "warning"}
+
+
+@needs_clang
+@pytest.mark.parametrize("triple", ["x86_64-linux-gnu", "aarch64-linux-gnu", "arm-linux-musleabi"])
+@pytest.mark.parametrize("macro", _KINDS)
+def test_random_names_are_answered_as_clang_does(nothing_set_up, monkeypatch, tmp_path, macro, triple):
+    """Names of the table of the kind, names of the other tables and names of none: the value and its spelling."""
+    from orionparser.languages.c import clang_builtins
+    from orionparser.languages.c.cpp.clang_predefined import TABLES
+    from orionparser.languages.c.cpp.preprocessor import Preprocessor
+    monkeypatch.setenv("ORION_CLANG_TARGET", triple)
+    profile = targets.target_profile(targets.find_target()[0])
+    has = TABLES[profile.clang_target]["has"]
+    pick = random.Random(macro + triple)
+    kind = _KINDS[macro]
+    known = sorted(n for n in has[kind] if kind != "attribute" or "::" not in n)
+    names = set(pick.sample(known, min(300, len(known))))
+    if kind == "warning":
+        names |= {n[:-1] for n in names} | {n + "x" for n in names}
+    else:
+        others = {n for table in TABLES.values() for k, v in table["has"].items() if k not in ("warning", "target")
+                  for n in v if "::" not in n}
+        others |= {n for v in vars(clang_builtins).values() if isinstance(v, frozenset) for n in v}
+        names |= set(pick.sample(sorted(others), 300))
+        names |= {n + "x" for n in pick.sample(sorted(names), 100) if not n.startswith("__is_target")}
+    names -= set(macros(triple))
+    if kind in ("attribute", "c_attribute", "declspec_attribute"):       # (the operand is expanded: no built-in macro)
+        names = {n for n in names if not n.startswith("__is_target_")}
+    source = tmp_path / "r.c"
+    names = sorted(names)
+    source.write_text("".join(f'@{k} {macro}("{n}")\n' if kind == "warning" else f"@{k} {macro}({n})\n"
+                              for k, n in enumerate(names)), encoding="utf-8")
+    theirs = subprocess.run(["clang", f"--target={triple}", "-std=c17", "-pedantic-errors", "-E", "-P",
+                             "-Wno-everything", str(source)], capture_output=True, text=True).stdout
+    ours = Preprocessor(profile=profile, strict=True, std="c17", pedantic="clang").preprocess(str(source)).text
+    answers = [dict(re.findall(r"@ *(\d+) +(\w+)", text)) for text in (theirs, ours)]
+    assert len(answers[0]) == len(names) >= 300
+    wrong = [(n, *(a.get(str(k)) for a in answers)) for k, n in enumerate(names)
+             if answers[0].get(str(k)) != answers[1].get(str(k))]
+    assert not wrong, f"(name, clang, Orion): {wrong[:12]}"
