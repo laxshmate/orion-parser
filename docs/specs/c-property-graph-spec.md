@@ -3878,7 +3878,7 @@ clang は GNU モードでも `"-W" "all"` を受けるが、Orion の GNU モ�
 
 **`__is_target_arch`**(厳密モード)。llvm::Triple は ARM の版(`arm` `aarch64` `arm64` `arm64e` `aarch64_32` `arm64_32` の後ろ)に、1 文字か `v` + 数字で始まる名前なら何でも受け、知らない版は「版の指定なし」と読む(`armv32` は ARM の、`arm64v8` は AArch64 の三つ組で 1)。
 規則は `clang_predefined_rules.arm_version`(`eb` = ビッグエンディアンの扱いも)。**三つ組の版でない版**(1 を返さないもの。37〜42 個)は有限なので、表 `target.other_versions` に clang の答えで持つ。生成器は 1 文字と、`v` + 数字 + 0〜2 文字の全部(14,000 個)を聞いて規則と比べる
-(3 文字は 506,530 個全部を 1 度聞き、LLVM の知る版は `v5tej` だけ)。
+(3 文字は 506,530 個全部を 1 度聞き、LLVM の知る版は `v5tej` だけ。候補の名前に出る版は `arm` と `aarch64` の両方で聞く)。
 **`__is_target_vendor`** は三つ組のベンダーの綴りとの比較(`x86_64-pc-linux-gnu` で `pc` が 1、書かなければ `unknown`)。以前は設定の `clang_target` のもの(いつも `unknown`)だった。
 
 **残る差**(ユーザの判断を待つもの。変えていない): 置き場所にある利用者の設定(と、パスで指定したもの)は、三つ組の OS と libc だけでなく**構成も**、Orion が知らない構成のときは見ない。Checker 4 の測定: 置き場所に x86-64 GNU の設定があると `riscv64-linux-gnu` と `i686-linux-gnu` は

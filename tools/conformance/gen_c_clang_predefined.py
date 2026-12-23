@@ -161,7 +161,8 @@ UNEXPANDED = ("builtin", "feature", "constexpr_builtin")
 
 
 # every ARM version of up to two characters after `v` and its digit, after `arm` and `aarch64` (of three, asked once of
-# clang for all 506,530: only `v5tej`, of the executable's names, is a version LLVM knows); up to one, and the `eb` spellings, after every other name an ARM version may follow
+# clang for all 506,530: only `v5tej` is a version LLVM knows, and has_tables adds the versions of the names); up to one
+# character, and the `eb` spellings, after every other name an ARM version may follow
 _LETTERS = string.ascii_lowercase + string.digits + "_"
 _VERSIONS = [["".join(v) for v in itertools.product("v", string.digits, *[_LETTERS] * k)] for k in range(3)]
 ARM_NAMES = [p + v for p in ("arm", "aarch64") for v in itertools.chain(_LETTERS, *_VERSIONS)] + [
@@ -204,7 +205,8 @@ def has_tables(triple, names, warnings):
     # architecture names without a version that answer 1 (lower-cased) and the ARM versions that answer 0; the rules
     # (clang_predefined_rules.is_target) are checked here against every candidate
     from orionparser.languages.c.cpp.clang_predefined_rules import arm_version, is_target    # noqa: E402
-    arches = sorted(set(ok) | set(ARM_NAMES) - defined)
+    written = {found[1] for n in ok if (found := arm_version(n.lower()))}       # (`armv5tej`: asked of aarch64 too)
+    arches = sorted(set(ok) | (set(ARM_NAMES) | {p + v for p in ("arm", "aarch64") for v in written}) - defined)
     values = probe(triple, [f"@{k} __is_target_arch({n})" for k, n in enumerate(arches)])
     target = tables["target"] = {"arch": sorted({arches[k].lower() for k in values
                                                  if arm_version(arches[k].lower()) is None})}
