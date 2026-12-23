@@ -237,7 +237,15 @@ class CGrammar(DeclarationRules, LexicalRules):
             start = self.after_colon
         elif p.slice[1].type != "LABEL_NAME":
             start = (getattr(self, "attribute_starts", None) or {}).get(start, start)
-        self.after_statement(p, self.require_extension, start, "label followed by a declaration is a C23 extension")
+        self.after_statement(p, self.extension_warning, start, "label followed by a declaration is a C23 extension")
+
+    def extension_warning(self, offset, message):
+        """An ExtWarn of Clang's: as require_gnu, but `__extension__` does not silence it (spec 12.22.16)."""
+        override = self.pragma_override(offset, message)
+        if override == "drop" or (override is None and getattr(self, "gnu_extensions", False)) \
+                or self.in_system_text(offset):
+            return
+        self.pedantic_error(offset, message)
 
     def after_statement(self, p, report, *args):
         """``report(*args)``, an error Clang makes when the statement or declaration the production ``p`` ends with
@@ -476,10 +484,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         (``gnu_extensions=False``) stands for Clang ``-std=c17 -pedantic-errors`` (spec §12.1): it rejects the
         extension unless Clang would stay silent there too — inside a system header (line marker flag 3) or
         under ``__extension__`` (the operand of the operator, or the declaration it starts)."""
-        self.require_extension(offset, f"GNU extension ({what}) outside GNU mode")
-
-    def require_extension(self, offset, message):
-        """require_gnu with a message of its own (Clang's)."""
+        message = f"GNU extension ({what}) outside GNU mode"
         override = self.pragma_override(offset, message)       # (`#pragma GCC|clang diagnostic`: spec 12.22.5)
         if override == "drop" or (override is None and getattr(self, "gnu_extensions", False)) \
                 or self.pedantic_silenced(offset):
@@ -862,25 +867,33 @@ class CGrammar(DeclarationRules, LexicalRules):
                 # C17 6.8.5p3 wants a declaration of objects there; Clang 18 rejects `_Static_assert` in every mode
                 # ("expected identifier or '('", at the keyword)
                 raise self.error(self.static_assert_offsets.get(id(p[1]), 0), "expected identifier or '('")
-            if p[1] is not None and p[1].get("type") == "Declaration" and getattr(self, "collect_pedantic", None) is not None:
-                pass                                # (an analysis that reads on past such errors)
-            elif p[1] is not None and p[1].get("type") == "Declaration" and not p[1]["declarators"]:
-                # (specifiers alone: a tag they declare or name is a declaration of no variable — at the tag, or at
-                # the keyword of one without; `for (int;;)` declares nothing, a warning reported before)
-                at = self.tag_place(p[1]["specifiers"])
-                if at is not None:
-                    raise self.error(at, "non-variable declaration in 'for' loop")
-            elif p[1] is not None and p[1].get("type") == "Declaration":
-                storage = self.storage_classes(p[1]["specifiers"])
-                offset = self.declared_name_offset
-                if "typedef" in storage:
-                    raise self.error(offset, "non-variable declaration in 'for' loop")
-                if "static" in storage or "extern" in storage:
-                    raise self.error(offset, "declaration of non-local variable in 'for' loop")
-                if "_Thread_local" in storage:
-                    raise self.error(offset, "'_Thread_local' variables must have global storage")
+            if p[1] is not None and p[1].get("type") == "Declaration":
+                found = self.for_declaration_error(p[1])
+                if found is not None and self.tolerant:
+                    raise self.error(*found)
+                p.slice[0].for_error = found
         else:
             p[0] = {"type": "ForStatement", "init": p[3], "test": p[4], "update": p[6], "body": p[8]}
+            found = getattr(p.slice[3], "for_error", None)
+            if found is not None:           # (Sema::ActOnForStmt, once the whole statement is read)
+                self.after_statement(p, self.pedantic_error, *found)
+
+    def for_declaration_error(self, declaration):
+        """(offset, message) if the first clause of a `for` declares what is no variable of its own (C17 6.8.5p3), or
+        None."""
+        if not declaration["declarators"]:
+            # (specifiers alone: a tag they declare or name is a declaration of no variable — at the tag, or at
+            # the keyword of one without; `for (int;;)` declares nothing, a warning reported before)
+            at = self.tag_place(declaration["specifiers"])
+            return (at, "non-variable declaration in 'for' loop") if at is not None else None
+        storage = self.storage_classes(declaration["specifiers"])
+        if "typedef" in storage:
+            return self.declared_name_offset, "non-variable declaration in 'for' loop"
+        if "static" in storage or "extern" in storage:
+            return self.declared_name_offset, "declaration of non-local variable in 'for' loop"
+        if "_Thread_local" in storage and getattr(self, "collect_pedantic", None) is None:
+            raise self.error(self.declared_name_offset, "'_Thread_local' variables must have global storage")
+        return None
 
     def tag_place(self, specifiers):
         """Where the tag of a struct / union / enum specifier among ``specifiers`` stands (its keyword when it has
@@ -1321,10 +1334,24 @@ class CGrammar(DeclarationRules, LexicalRules):
             raise self.error(end, "cannot use an empty string literal in 'asm'")
         from orionparser.graph.c_types import _asm_register_target, _valid_clobber
         if name in ("memory", "cc", "unwind") or not _valid_clobber(name):
-            self.pedantic_error(offset, f"unknown register name '{name}' in asm")
+            self.register_error = offset, f"unknown register name '{name}' in asm"
         elif _asm_register_target() == "x86_64" and name not in ("esp", "ebp", "rsp", "rbp") \
                 and not any(getattr(sym, "type", None) == "FUNCTION_OPEN" for sym in stack):
-            self.pedantic_error(offset, f"register '{name}' unsuitable for global register variables on this target")
+            self.register_error = offset, f"register '{name}' unsuitable for global register variables on this target"
+
+    def report_register(self, at):
+        """The register name's error (register_variable), as ``at``, the token after the label and the attributes that
+        follow it, is read: what Sema checks before the label — `inline`, the type, the attributes — comes first."""
+        if self.register_error is None:
+            return
+        found, self.register_error = self.register_error, None
+        try:
+            self.pedantic_error(*found)
+        except CParseError as error:
+            if not getattr(error, "pending_flush", False):
+                error.acts_first, error.process_at = True, at
+                error.cut, error.completion = at, self.completion_here()
+            raise
 
     def plain_string(self, literal, offset):
         prefix = literal[:literal.index('"')]
@@ -2118,7 +2145,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.goto_targets = {}
         self.after_colon = 0
         self.lookahead_offset, self.lookahead_type = 0, None        # (the token read last)
-        self.after_asm_label = False
+        self.after_asm_label, self.register_error = False, None
         self.asm_spots = {}
         self.asm_strings = {}
         self.label_scopes = []           # per open block: {name: key} of its `__label__` declarations
@@ -2232,6 +2259,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                     # cannot follow a type specifier is taken for a missing `;`, reported at the end of the `}`
                     end = previous_token.lexpos + len(getattr(previous_token, "spelling", None) or "}")
                     raise self.error(end, f"expected ';' after {previous_tag}")
+            if self.after_asm_label:
+                self.report_register(token.lexpos)
             if self.after_asm_label and token.type not in ("=", ",", ";"):
                 # after an asm label: an initializer, the next declarator or the end of the declaration
                 # (`int f(void) __asm__("g") { … }` is no function definition: Clang rejects it too)
@@ -2256,6 +2285,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                         self.attribute_label = token.after_attribute[1]
                     token = following if following is not None else next(tokens, None)
                     following = None
+                    if token is None:
+                        self.report_register(len(self.source))
                     continue
                 elif self.knr_function is not None and self.stack_prefix(parser, ";") is not None \
                         and "PARAM_OPEN" not in [sym.type for sym in parser.symstack][-2:]:

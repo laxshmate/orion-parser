@@ -3599,7 +3599,7 @@ clang の規則を、変種(各 24〜74 本 × GNU / 厳密、x86-64 を全部�
 32 ビット ARM の 4 バイトの要素は `long`、x86-64 の 8 バイトの要素は `long long`)。ext の `_Bool` ベクトルは `_Bool` のベクトル。T の `int_vector_of` と U の使われない
 `vector_operation_ft` は消し、比較・`!`・`&&` `||`・`__builtin_isfpclass` は全部 `signed_vector_ft` を使う。
 検査役の結果型の表(`_Generic` と `_Static_assert`、14 要素型 × 14 演算 × gcc / ext): x86-64 339/392 → 392/392、ARM 311/364 → 364/364、AArch64 339/392 → 392/392。変種 `a`(23 本): 13〜14 → 22。
-**残る差**: `_Bool __attribute__((ext_vector_type(8)))`(ext の bool ベクトル)を Orion は `invalid vector element type '_Bool'` で拒否する(`a/a12`、既存。bool ベクトルの型を持たない)。
+**残る差**: `_Bool __attribute__((ext_vector_type(8)))`(ext の bool ベクトル)を Orion は `invalid vector element type '_Bool'` で拒否する(`a/a12`、既存。bool ベクトルの型を持たない)。→ §12.22.17 で直した。
 
 **X2 GNU 属性の置き場所**(`c_layout.declarator_attribute_split`、`nested_attribute_spans`。レイアウト(`typed_by_attributes`)・完全な型(`c_types.vector_attribute_scope`
 `attributed_ft` `type_name_ft`)・属性の検査(`c_attributes`)が同じ分け方を使う)。clang の構文解析の通り:
@@ -3783,7 +3783,7 @@ clang が受理して Orion が拒否するもの: GNU 110 → 0、厳密 10 →
 - 再宣言: プロトタイプの中で初めて現れた `struct q *` `enum e *`(その有効範囲だけの型。Orion は型不明として受理)、`packed` の enum の格上げ、厳密モードの `function cannot return qualified void type`、`_Atomic struct q` の戻り値の位置、
   不完全な型を返す関数の呼び出し、固定の引数の K&R 関数の中の `va_start`。
 - K&R と関係なく元からある差: `weak` と `static`、`vector_size("x")` `vector_size(4.0)`、`_Atomic` のベクトル、引数の `mode` の大きさ、属性の引数の複合リテラル、属性の括弧の誤りの位置、
-  引数と同じ名前の列挙子、`sizeof(const *)`、ベクトルへの文字列の代入、昇格した `-Wsign-conversion`(`pw22`)。
+  引数と同じ名前の列挙子、ベクトルへの文字列の代入、昇格した `-Wsign-conversion`(`pw22`)。
 
 #### 12.22.15 担当 Zb の項目(三つ組と組込みターゲットの対応・`--target` のヘルプ)
 
@@ -3865,7 +3865,7 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 - 同じ名前のタグが見えていれば文言は `must use 'struct' tag to refer to type 'k'`(文の先頭の識別子も同じ)。
 - 型名だけの所(`_Generic` の関連、`_Atomic( )`、`_Alignas( )`、`__builtin_offsetof` などの引数、enum の基底型)に暗黙の int は無い: 識別子は必ず知らない型名、`const` だけなら `expected a type`。`sizeof(const x)` は `x` で `expected ')'`。
 - 引数の並びの `f(x, y)` は識別子の並び、`f(x y)` `f(x[3])` `f(int a, x)` `f(*x)` は指定子の無い引数。文の先頭の `x y;` は式(`use of undeclared identifier`)。
-- GNU の属性で始まるブロックの要素は宣言(`__attribute__((unused)) x = 1;`)。続きが式なら `expected identifier or '('`(宣言済みの識別子も)、文なら `'unused' attribute cannot be applied to a statement`(文を読み終えてから)。ラベルの直後の属性はラベルのもの。
+- GNU の属性で始まるブロックの要素は宣言(`__attribute__((unused)) x = 1;`)。続きが式なら `expected identifier or '('`(宣言済みの識別子も)、文なら `'unused' attribute cannot be applied to a statement`(文を読み終えてから)。制御文の本体と `case` `default` の後も同じ(§12.22.17 D2)。名前のラベルの直後の属性はラベルのもの。
 - `(__extension__ int)1` は `int` で `expected expression`、`_Generic(1, __extension__ int: 1)` は `expected a type`。
 
 **R2 typo を訂正する前に出るもの**(§12.22.14 Z1 の続き)。
@@ -3915,7 +3915,6 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 この 5 組で、以前一致していて合わなくなったものは 0 本。自分で作った変種(宣言子 1,472・式と構文の誤り 1,377・再宣言 867): 計 3,716 本で GNU 2812 → 3652、厳密 3001 → 3650、誤拒否 13 → 0。以前一致していて合わなくなったものは 1 本(`_Alignas(__builtin_offsetof(struct k, z)) int a = __builtin_offsetof(struct k, z);`。`_Alignas` の式を初期化子の後に調べている)。
 
 **残る差**:
-- 制御文(`if` など)の本体に立つ宣言(担当 Zd)。ii の残りのほとんど。
 - 不完全な型の検査: `(enum x)1`、`_Generic` の関連、`_Alignas(struct x)`、`va_arg`、`_Atomic(struct x)`(仮の定義の誤りになる)。
 - 配列の境界の式の中の誤りより `variable length array declaration not allowed at file scope` や境界の型の誤りを先に出す(`int a[y.m];` `int a[1 = 2];`)。
 - 属性の引数の式は型を検査しない(`aligned(y.m)`)、`_Generic` と複合リテラルを読まない。asm の被演算子の誤りの順。
@@ -3972,6 +3971,7 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 - 宣言子の無い `inline;` `_Noreturn struct s {…};` は `'inline' can only appear on functions`(両モード)。
 - 型指定子の無い宣言子(`static x`)は、宣言子を読み終えた所で `type specifier missing`(後の asm ラベルのレジスタ名、`:` や余分な語より先。本体・ラベルの後・`for` の最初の節でも、ブロックの宣言と同じ)。名前のすぐ後が `( [ ) ; , = { :` でも asm でもなければ `unknown type name 'x'`(`ParseImplicitInt`)。
   ファイル有効範囲の関数の宣言子だけは `expected function body after function declarator` が先。`inline struct k x y;` は `;` の誤りより `'inline' can only appear on functions` が先。
+  (実装は §12.22.16 の R1・R3 のもの。`declarator_without_type` は asm ラベルのレジスタ名の検査だけが使う。)
 - `mode` は宣言の属性なので、型名の中では何もしない(`sizeof(int __attribute__((mode(DI))))` は 4)。
 - `_Bool` の `ext_vector_type`: 可(`vector_size` は不可)。1 要素 1 ビットで、大きさは 2 のべきのバイト数に切り上げ。使えるのは比較・`& | ^ ~ !`・添字・代入。`+ - * / % << >> && ||` と、スカラーの条件の `?:` は `invalid operands to binary expression`、成分は `illegal vector component name`(名前の位置)。
 - `register` 変数の asm ラベルは、ターゲットのレジスタ名(破壊リストと同じ表。`memory` `cc` は不可): `unknown register name 'foo' in asm`(文字列の位置)。空文字列は `cannot use an empty string literal in 'asm'`。
@@ -3982,7 +3982,7 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 - `-Wformat-pedantic`: `printf` の仲間(組込みと `format(printf, m, n)` の関数)の `%p` に `void *` 以外のポインタを渡すと `format specifies type 'void *' but the argument has type …`(引数の位置)。
 
 **残る差**: `_BitInt(N)`(clang は C17 でも拡張として受理。字句・指定子・整数型のすべてに幅が要るので、この変更には入れていない)、列挙型の `ext_vector_type`、`scanf` の `%p`、大きさの合わないグローバルレジスタ変数、
-同じ名前の `register` 変数の再定義と知らないレジスタ名の順、出力がメモリだけのときに番号で結んだ右辺値の入力(`"=m"(x) : "0"(1)`)、引数の `mode` の大きさ。
+同じ名前の `register` 変数の再定義や不完全な型と、知らないレジスタ名の順(`register struct q x __asm__("foo");`。clang はレジスタ名が先)、出力がメモリだけのときに番号で結んだ右辺値の入力(`"=m"(x) : "0"(1)`)、引数の `mode` の大きさ。
 
 #### 12.22.18 担当 Ze の項目(構成を聞く所を 1 つに・`__has_warning`・`__is_target_arch`・知らない構成の三つ組)
 
@@ -4017,3 +4017,13 @@ clang は GNU モードでも `"-W" "all"` を受けるが、Orion の GNU モ�
 エラーにならず、x86-64 GNU の設定で黙って解析される(`__x86_64__` が定義され、`long` は 8 バイト。i686 の clang では 4)。
 
 `GRAPH_SCHEMA_VERSION` は 21 → 22(同じ三つ組の配置と定数の値が変わったので、前のキャッシュを使わせない)。
+
+#### 12.22.19 統合(Zc・Zd・Ze)
+
+`GRAPH_SCHEMA_VERSION` は 22 → 23(判定・本体の宣言のグラフ・定数の値が変わったので、それ以前に作ったキャッシュを使わせない)。3 人の規則(§12.22.16〜18)は全部成り立つ。重なっていた所は次のとおりにした:
+
+- **型指定子の無い宣言子**: 判定(暗黙の int か知らない型名か)と順は Zc の R1・R3 の 1 組だけ。制御文の本体・ラベルの後・`for` の最初の節は Zd の文法で宣言になり、Zc の `specifiers_place` が "block" と答える。だから `if (1) static x y;` は `unknown type name 'x'`、`if (1) static x : 3;` は暗黙の int。
+  文法が宣言を受けなかった間の回避策(本体の `__attribute__((unused)) x` をその場で報告する)は消した。
+- **asm ラベル**: 文字列の検査(接頭辞)→ 暗黙の int → レジスタ名 → 宣言子の Sema → ラベルの後の余分な語。
+- **宣言子の無い宣言**: `typedef requires a name` は `typedef` の位置、`declaration does not declare anything` は宣言の最初の指定子の位置で、文言は clang のもの。ラベルの後の宣言の拡張の文言も clang のもの(`label followed by a declaration is a C23 extension`)。
+- **asm の制約**の「版の無い 32 ビット ARM か」は、三つ組の文字列でなく `targets.arm_without_version`(正規化した三つ組)で決める。
