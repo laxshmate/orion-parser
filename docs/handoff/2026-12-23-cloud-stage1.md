@@ -55,7 +55,7 @@ GNU の設定の照合(`tools/cloud/check_target_profile.py`):
 
 | 検査 | 手元の値 | クラウド(未変更) | クラウド(1 行変更) | 一致(1 行変更) |
 |---|---|---|---|---|
-| `pytest`(全体) | `5396 passed, 77 skipped` | (測定中) | `5211 passed, 147 skipped, 56 failed, 59 errors` | **不一致**(§5。差 185 件は説明済み) |
+| `pytest`(全体) | `5396 passed, 77 skipped` | `5156 passed, 147 skipped, 111 failed, 59 errors` | `5211 passed, 147 skipped, 56 failed, 59 errors` | **不一致**(§5。差 185 件は説明済み) |
 | `check_c_cases` | `total 218: {'match': 172, 'clang-rejects': 46}` | `total 218: {'mismatch': 172, 'clang-rejects': 46}` | `total 218: {'match': 172, 'clang-rejects': 46}` | 一致 |
 | `check_c_pedantic` | `files: 4192 runs: 8384 unexpected differences: 0` | `files: 4192 runs: 8384 unexpected differences: 3` | `files: 4192 runs: 8384 unexpected differences: 0` | 一致 |
 | `check_c_graph` | mismatches 0 | `files checked: 271 … mismatches: 0` | `files checked: 271 … mismatches: 0` | 一致(※1) |
@@ -114,10 +114,13 @@ path_style="posix-mnt" if (self.posix or os.sep == "/") else "native", …
 | Windows でだけ実行するテスト | 2 | skipped | `WSL is a Windows host feature`、`/mnt/<drive>/ paths name Windows files` |
 | **Windows のホスト専用 小計** | **9** | | |
 
-ほかに `tests/gui/test_views.py`(16 件)は、5 回中 2 回、Qt の中で異常終了しました(segfault。`test_welcome_page_hidden_after_file_load`、
-裏のスレッドがファイルを読んでいる最中)。通った回は 16 件とも成功で、上の集計は通った回の値です。
+ほかに `tests/gui/test_views.py`(16 件)は、12 回中 6 回、Qt の中で異常終了しました(segfault。`test_welcome_page_hidden_after_file_load`、
+裏のスレッドがファイルを読んでいる最中。未変更の側でも同じ)。通った回は 16 件とも成功で、上の集計は通った回の値です。
 
-未変更の側の pytest は 測定中です。
+未変更の側の pytest は `5156 passed, 147 skipped, 111 failed, 59 errors` で、1 行変更の側より失敗が 55 件多くなります
+(`tests/graph/test_recovery.py` 17、`test_c_audit9_m.py` 9、`test_lists.py` 8、`test_variants.py` 4、`test_macro_origin.py` 4、
+`tests/languages/c/test_source_map.py` 3、`tests/conformance/test_c_cases.py` 2 ほか)。どれも §4 のファイル名の書き方が原因で、
+1 行変更の側では通ります。
 
 ## 6. 判断が要ること
 
