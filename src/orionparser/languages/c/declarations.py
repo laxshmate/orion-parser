@@ -521,8 +521,9 @@ class DeclarationRules:
         if state is None:
             return
         at = next((offset for value, offset in state["mods"] if value == "restrict"), None)
-        if at is None:
-            return
+        if at is None or all(isinstance(spec, str) and self.keywords.get(spec) in (
+                "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC") for spec in specifiers):
+            return                              # (no type specifier: implicit int is reported, at the declarator)
         for spec in specifiers:
             if isinstance(spec, dict) and spec.get("type") in ("GNUTypeof", "AtomicType"):
                 return                          # (not known here)
@@ -572,7 +573,9 @@ class DeclarationRules:
                     raise self.error(offset, "illegal storage class on function")
                 if value == "static" and block:
                     raise self.error(offset, "function declared in block scope cannot have 'static' storage class")
-            elif value in ("auto", "register") and not block and is_function is False:
+            elif value in ("auto", "register") and not block and is_function is False \
+                    and not (value == "register" and getattr(self, "declarator_labelled", False)):
+                # (GNU C's global register variable has an asm label, `register long sp __asm__("rsp");`)
                 raise self.error(name_at if name_at is not None else offset,
                                  "illegal storage class on file-scoped variable")
             elif value == "_Thread_local" and block and not names & {"static", "extern"} and inline is None:
@@ -1229,7 +1232,7 @@ class DeclarationRules:
             # declarations: `#pragma clang diagnostic error|ignored` decides, spec 12.22.10)
             override = self.pragma_override(p.lexpos(1), "declaration does not declare anything")
             if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
-                self.pedantic_error(p.lexpos(1), "declaration requires a declarator, tag or enumerators")
+                self.pedantic_error(p.lexpos(1), "declaration does not declare anything")
         self.end_extension(p)
         p[0] = {"type": "Declaration", "specifiers": p[1], "declarators": []}
 

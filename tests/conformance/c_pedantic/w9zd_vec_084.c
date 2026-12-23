@@ -1,0 +1,2 @@
+typedef int I4 __attribute__((ext_vector_type(4))); typedef int I2 __attribute__((ext_vector_type(2))); typedef unsigned U4 __attribute__((ext_vector_type(4))); typedef float F4 __attribute__((ext_vector_type(4))); typedef char C8 __attribute__((ext_vector_type(8))); typedef unsigned char UC8 __attribute__((ext_vector_type(8))); typedef double D2 __attribute__((ext_vector_type(2))); typedef long long L2 __attribute__((ext_vector_type(2))); typedef _Float16 H4 __attribute__((ext_vector_type(4))); typedef int G4 __attribute__((vector_size(16)));
+int a = ((I4)1, (I4)2).x;

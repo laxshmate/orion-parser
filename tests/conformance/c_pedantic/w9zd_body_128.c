@@ -1,0 +1,1 @@
+int; void f(void) { }

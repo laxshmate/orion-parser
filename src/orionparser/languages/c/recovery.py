@@ -33,6 +33,7 @@ MAX_RETRIES = 1000            # a retry resumes at the failing declaration, so i
 TIME_FACTOR = 20
 TIME_FLOOR = 30.0
 FUNCTION_ATTEMPTS = 12        # statement-level cuts in one function before its whole body goes
+STALLED = 3                   # recoveries without progress before the whole rest of the declaration goes
 
 _DECL_START = frozenset({"TYPE", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC", "STRUCT", "UNION", "ENUM",
                          "_ALIGNAS", "_ATOMIC", "_STATIC_ASSERT", "GNU_TYPEOF"})
@@ -128,6 +129,8 @@ class TolerantParse:
         self.retries = 0
         self.coarse = False
         self.function_attempts: dict[int, int] = {}
+        self.removed = 0            # tokens of the source cut out so far (see _progress)
+        self.stalled = 0            # recoveries in a row that neither cut a token of the source nor assumed a type
         self.started = time.monotonic()
         self.deadline = None
         self.internal_error = None
@@ -392,7 +395,7 @@ class TolerantParse:
                 if failed_at is None:
                     failed_at = time.monotonic() - self.started
                     self.deadline = self.started + max(TIME_FLOOR, TIME_FACTOR * failed_at)
-                cp = self._recover(error, cp)
+                cp = self._progress(error, cp)
         if self.extensions:
             tree["systemHeaderExtensions"] = self.extensions
         grammar.checkpoint_hook = None
@@ -400,6 +403,22 @@ class TolerantParse:
         return tree
 
     # -- recovery -------------------------------------------------------------------------------------
+    def _progress(self, error, current):
+        """One recovery step, with the proof that the loop of :meth:`run` ends: a step cuts out at least one token
+        of the source or assumes one more type name, both of which run out; a step that does neither (a cut of
+        placeholders only, a body closed) may happen ``STALLED`` times in a row, then the declaration goes as a
+        whole, which makes the token list shorter."""
+        before = self.removed, len(self.assumed)
+        cp = self._recover(error, current)
+        self.stalled = 0 if (self.removed, len(self.assumed)) != before else self.stalled + 1
+        if self.stalled > STALLED and cp.idx < len(self.norm):
+            self._cut(cp.idx, max(self._extent(cp.idx)[0], cp.idx + 1), "declaration", error.message)
+        return cp
+
+    def _written(self, a, b):
+        """The number of tokens of the source (no placeholder, no closing brace of the analysis) in norm[a:b]."""
+        return sum(not getattr(token, "placeholder", False) for token in self.norm[a:b])
+
     def _recover(self, error, current):
         norm = self.norm
         n = len(norm)
@@ -455,13 +474,17 @@ class TolerantParse:
         return cp
 
     def _extent(self, s, error_at=None):
-        """-> (end index, (open, close) of a function body or None, balanced).  ``end`` is exclusive."""
+        """-> (end index, (open, close) of a function body or None, balanced).  ``end`` is exclusive.
+
+        Braces inside parentheses or brackets are a compound literal or a statement expression, not a body
+        (`int a[sizeof((int[4]){ 1 })];`) — where the parentheses close after them: a head whose `)` is missing
+        (`int f(int (*a)(int) { … }`) keeps its body."""
         norm = self.norm
         n = len(norm)
         depth = 0
         seen_eq = False
         opener = None
-        body = None
+        groups = 0                  # open parentheses and brackets outside any brace
         self._stray = False
         i = s
         while i < n:
@@ -469,7 +492,7 @@ class TolerantParse:
             if kind == "{":
                 if depth == 0:
                     previous = norm[i - 1].type if i > s else None
-                    is_body = not seen_eq and previous in (")", ";")
+                    is_body = not seen_eq and previous in (")", ";") and not (groups and self._closes_group(i))
                     opener = i if is_body else None
                 depth += 1
             elif kind == "}":
@@ -483,12 +506,34 @@ class TolerantParse:
                 return i + 1, None, True
             elif kind == "=" and depth == 0:
                 seen_eq = True
+            elif depth == 0 and kind in ("(", "["):
+                groups += 1
+            elif depth == 0 and kind in (")", "]"):
+                groups = max(0, groups - 1)
             i += 1
         # braces never closed: cut where a new top-level declaration starts
         first = (opener if opener is not None else s) + 1
         file = self._file_at(s)
         stop = next((j for j in range(first, n) if self._starts_declaration(j, file)), n)
         return stop, ((opener, stop) if opener is not None else None), False
+
+    def _closes_group(self, i):
+        """The `{` at ``i`` stands in open parentheses or brackets, and one of them closes after its `}` before
+        the declaration ends (a `;` or another `{` … `}` does)."""
+        norm = self.norm
+        close = self._match(i, len(norm))
+        depth = 0
+        for j in range(close + 1 if close is not None else len(norm), len(norm)):
+            kind = norm[j].type
+            if kind in ("(", "["):
+                depth += 1
+            elif kind in (")", "]"):
+                if depth == 0:
+                    return True
+                depth -= 1
+            elif kind == ";" or kind in _DECL_START and depth == 0:
+                return False
+        return False
 
     # -- cuts -----------------------------------------------------------------------------------------
     def _span(self, a, b):
@@ -517,6 +562,7 @@ class TolerantParse:
             b = a + 1
         start, end = self._span(a, b)
         self._drop_inside(start, end)
+        self.removed += self._written(a, b)
         token = None
         if granularity in ("statement", "block"):
             token = self._placeholder(a, start)
@@ -544,6 +590,8 @@ class TolerantParse:
             closer.value = "}"
             closer.lexpos = max(stop - 1, start)
             closer.__dict__.pop("spelling", None)
+            closer.placeholder = True
+            self.removed += self._written(ob + 1, end)
             norm[ob + 1:end] = [token, closer]
             if self.collected is not None:        # the closing brace is a token of the unit like any other
                 self.collected.append(self.token_record(closer))
@@ -555,6 +603,7 @@ class TolerantParse:
         start, stop = self._span(a, b)
         self._drop_inside(start, stop)
         token = self._placeholder(a, start)
+        self.removed += self._written(a, b)
         norm[a:b] = [token]
         self.errors.append(RangeError(start, stop, message, "parse", "body", function, token))
         self._reindex()
