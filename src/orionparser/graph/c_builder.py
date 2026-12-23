@@ -1647,7 +1647,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.check_predeclared_typedef(name, self.name_offset(outer.get("declarator")))
         if name == "main" and not via_typedef:
             self.check_main(info, chain, outer.get("declarator"), decl if item is None else None)
-        self.check_kind_redefinition(name, self.name_offset(outer.get("declarator")), True)
+        self.check_kind_redefinition(name, self.name_offset(outer.get("declarator")), True, linked=True)
         node = self.linkage.get(name)
         previous = node if node is not None and self.nodes[node]["kind"] == M.FUNC else None
         new_ft = self.declaration_ft(info, chain, definition=decl if item is None else None, marks=marks)
@@ -1930,7 +1930,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         attrs = dict(name=name, type=self.render(info["words"], chain), storage=storage, qualifiers=info["quals"],
                      pointer_depth=derivs.count(PTR), array_dims=self.dims(chain), bit_width=None)
         local = self.fn is not None and "extern" not in info["storage"]
-        self.check_kind_redefinition(name, self.declaring_offset, False)
+        self.check_kind_redefinition(name, self.declaring_offset, False,
+                                     linked=self.fn is None or "extern" in info["storage"])
         if self.fn is None or "extern" in storage_words:
             self.check_builtin_object_declaration(name, self.declaring_offset, "static" in storage_words)
         marks, declared_at = self.item_noreturn(item)

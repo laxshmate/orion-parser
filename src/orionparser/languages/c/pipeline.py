@@ -195,7 +195,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         else:
             switch = self.enclosing_control(p.stack, {"SWITCH"})
             if switch is None:
-                # (`case` was reported at its `:`, case_outside_switch; Sema::ActOnDefaultStmt comes after the body)
+                # (`case` was reported at its `:`, tokens_for_parse; Sema::ActOnDefaultStmt comes after the body)
                 self.after_statement(p, self.pedantic_error, p.lexpos(1),
                                      f"'{p[1]}' statement not in switch statement")
             elif p.slice[1].type == "DEFAULT":
@@ -2850,7 +2850,7 @@ def _literal_chars(literal, offsets):
 def _target_constraint(text, i):
     """(length, (an input?, an output?, kind, immediates)) of the target's constraint at ``text[i]``
     (graph/c_asm_constraints.py, measured with clang for x86-64, ARM and AArch64), or None: the target has none.
-    On an ARM with floating-point registers `t` `w` `x` are register classes too."""
+    On an ARM with floating-point registers `t` `w` `x` are register classes too, other profiles have a few more."""
     from orionparser.graph.c_asm_constraints import CONSTRAINTS
     from orionparser.graph.c_types import _asm_register_target
     target = _asm_register_target()
@@ -2866,6 +2866,12 @@ def _target_constraint(text, i):
         from .targets import arm_fp_registers
         if arm_fp_registers():
             return 1, (True, True, "register", None)
+    if target == "arm" and text[i] in "hNOj":
+        # (Thumb's `h`, Thumb-1's `N` and `O`, `j` from ARMv7 on: the table is ARMv4's; another profile may have
+        # them, and is not known well enough here to say that it has not)
+        from .targets import clang_target
+        if not clang_target().lower().startswith("arm-"):
+            return (2 if text[i:i + 2] == "jw" else 1), (True, True, "register", None)
     return None
 
 

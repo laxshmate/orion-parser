@@ -3260,13 +3260,16 @@ class TypeChecks:
         return self.start_of(src)
 
     # -- redeclarations ----------------------------------------------------------------------------------------
-    def check_kind_redefinition(self, name, offset, function):
+    def check_kind_redefinition(self, name, offset, function, linked=False):
         """A function named like an object of the same scope, or the other way round (Clang's
-        "redefinition of 'x' as different kind of symbol", at the new name)."""
+        "redefinition of 'x' as different kind of symbol", at the new name).  ``linked``: the new declaration has
+        linkage — one with linkage in another scope counts too (`void f(void) { int x(void); } int x;`)."""
         self.about(None)
         if not self.check_on or offset is None:
             return
         previous = self.scopes[-1].get(name)
+        if previous is None and linked:
+            previous = self.linkage.get(name)
         if previous is None:
             return
         data = self.nodes[previous]

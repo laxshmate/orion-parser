@@ -3906,7 +3906,8 @@ GNU モードはこの表を使わない(値は GCC 11 のもの: §3.1)。
   ファイル有効範囲の `register long x __asm__("rsp");` は可(GNU C のグローバルレジスタ変数)。x86-64 では `esp` `ebp` `rsp` `rbp` 以外は `register 'rax' unsuitable for global register variables on this target`。
 - asm の制約の文字はターゲットごとの表(`c_asm_constraints.py`。`tools/conformance/gen_c_asm_constraints.py` が clang から作る)で見る: 知らない文字は `invalid input / output constraint`、メモリだけの制約(ARM の `Q` `Uv` など)に右辺値は `invalid lvalue in asm input for constraint`、
   即値だけの制約の範囲外は `value '64' out of range for constraint 'I'`。
+- 結合のある宣言どうしの種類の違いは、別の有効範囲でも `redefinition of 'x' as different kind of symbol`(`void f(void) { int x(void); } int x;`)。
 - `-Wformat-pedantic`: `printf` の仲間(組込みと `format(printf, m, n)` の関数)の `%p` に `void *` 以外のポインタを渡すと `format specifies type 'void *' but the argument has type …`(引数の位置)。
 
 **残る差**: `_BitInt(N)`(clang は C17 でも拡張として受理。字句・指定子・整数型のすべてに幅が要るので、この変更には入れていない)、列挙型の `ext_vector_type`、`scanf` の `%p`、大きさの合わないグローバルレジスタ変数、
-同じ名前の `register` 変数の再定義と知らないレジスタ名の順、出力がメモリだけのときに番号で結んだ右辺値の入力(`"=m"(x) : "0"(1)`)、引数の `mode` の大きさ、ブロックの中の `extern` / 関数の宣言と、後のファイル有効範囲の別の種類の宣言(`void f(void) { int x(void); } int x;`)。
+同じ名前の `register` 変数の再定義と知らないレジスタ名の順、出力がメモリだけのときに番号で結んだ右辺値の入力(`"=m"(x) : "0"(1)`)、引数の `mode` の大きさ。
