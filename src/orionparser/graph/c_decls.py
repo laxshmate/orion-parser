@@ -307,6 +307,11 @@ class DeclChecks:
                     return
             elif kind == "FunctionDeclarator":
                 if t[0] in ("a", "f"):
+                    for outer in reversed(chain[index + 1:]):       # (BuildArrayType of the chunks before: audit9 Zc)
+                        size = outer.get("size") if outer["type"] == "ArrayDeclarator" else None
+                        if size is not None and not has_statement_expression(size):
+                            self.check_bound(size, self.constant(size), name)
+                    self.about(None)
                     what = "array" if t[0] == "a" else "function"
                     self.type_reject(self.declarator_mark(d, "("), f"function cannot return {what} type "
                                                                    f"{self.show(t)}")
@@ -415,9 +420,11 @@ class DeclChecks:
                 self.vla_bound(size)
                 self.check_bound(size, self.constant(size), name)
         spec, own = self.declarator_attribute_split(declaration, item, following)
-        self.check_parameter_specifiers(declaration, specifiers, chain, spec, own)
-        self.check_attribute_sema(groups, "param", self.derive_ft(base, chain), name or "",
-                                  declarator=item["declarator"], spec_start=self.start_of(declaration))
+        self.acting_on(("attributes", self.acting), self.check_parameter_specifiers, declaration, specifiers, chain, spec,
+                       own)
+        self.acting_on(("attributes", self.acting), self.check_attribute_sema, groups, "param",
+                       self.derive_ft(base, chain), name or "", declarator=item["declarator"],
+                       spec_start=self.start_of(declaration))
 
     def check_parameter_specifiers(self, declaration, specifiers, chain, spec, own):
         """What the specifiers of a parameter (``declaration``: a Parameter or an old-style Declaration) and its
@@ -448,6 +455,17 @@ class DeclChecks:
         if aligned is not None and declaration is not None:
             at = self.keyword_in(self.start_of(declaration), ("_Alignas",), self.end_of(declaration))
             self.type_reject(at, "'_Alignas' attribute cannot be applied to a function parameter")
+
+    def check_alignas_subject(self, specifiers, storage=()):
+        """`_Alignas` in the specifiers of a function or a typedef, or of a `register` variable (Sema::
+        ProcessDeclAttributes, before the redeclaration checks): at the `_Alignas`; audit9 Zc."""
+        found = next((s for s in specifiers or () if isinstance(s, dict) and s.get("type") == "AlignmentSpecifier"),
+                     None)
+        if found is not None and self.check_on:
+            self.about(None)
+            self.type_reject(self.start_of(found), "'_Alignas' attribute cannot be applied to a variable with "
+                             "'register' storage class" if "register" in storage else
+                             "'_Alignas' attribute only applies to variables and fields")
 
     def names_any(self, e, names):
         stack = [e]
@@ -596,7 +614,7 @@ class DeclChecks:
         for d in chain:
             if d["type"] in ("PointerDeclarator", "ArrayDeclarator"):
                 continue
-            seen = set() if names and d is chain[0] else None
+            seen = set()                        # (every parameter list: `int (*a)(int x, int x)`; audit9 Zc)
             # (in the prototype's scope, as function_ft reads them: a tag defined in a parameter is its own)
             self.push()
             try:
@@ -613,18 +631,10 @@ class DeclChecks:
                 groups = self.parameter_groups(d, p)
                 self.check_attribute_parse(groups)
                 self.check_parameter_shapes(pchain, depth=depth + 1)
-                if pchain:
-                    base = self.spec_ft(p["specifiers"])
-                    if base is None:
-                        self.check_new_tag_element(p["specifiers"], pchain)
-                    self.check_declarator_shape(base, pchain, name, p["specifiers"])
-                self.check_parameter_specifiers(p, p["specifiers"], pchain, *(
-                    self.declarator_attribute_split(p, p) if groups else ((), ())))
-                if groups:
-                    self.check_attribute_sema(groups, "param", self.derive_ft(self.spec_ft(p["specifiers"]), pchain),
-                                              name or "", declarator=p.get("declarator"),
-                                              spec_start=self.start_of(p))
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
+                self.acting_on(at if at is not None else self.start_of(p), self.check_parameter_declarator, p, name,
+                               pchain, groups, {self.chain(q.get("declarator"))[0] for q in d["parameters"]
+                                                if q.get("type") == "Parameter"})
             elif p.get("type") == "Identifier":
                 name, at = p["name"], self.start_of(p)
             else:
@@ -636,6 +646,23 @@ class DeclChecks:
                     return False
                 seen.add(name)
         return True
+
+    def check_parameter_declarator(self, p, name, pchain, groups, names):
+        """ActOnParamDeclarator for one parameter of a parameter type list: its type, specifiers, attributes."""
+        if pchain:
+            base = self.spec_ft(p["specifiers"])
+            if base is None:
+                self.check_new_tag_element(p["specifiers"], pchain)
+            self.check_declarator_shape(base, pchain, name, p["specifiers"])
+            for d in reversed(pchain):
+                size = d.get("size") if d["type"] == "ArrayDeclarator" else None
+                if size is not None and not has_statement_expression(size) and not self.names_any(size, names):
+                    self.check_bound(size, self.constant(size), name)    # (before the function's own Sema: audit9 Zc)
+        self.check_parameter_specifiers(p, p["specifiers"], pchain, *(
+            self.declarator_attribute_split(p, p) if groups else ((), ())))
+        if groups:
+            self.check_attribute_sema(groups, "param", self.derive_ft(self.spec_ft(p["specifiers"]), pchain),
+                                      name or "", declarator=p.get("declarator"), spec_start=self.start_of(p))
 
     def check_new_tag_element(self, specifiers, chain):
         """`void f(struct S a[]);` with no `struct S` in scope: the parameter declares a new, incomplete
@@ -1090,7 +1117,7 @@ class DeclChecks:
         while stack:
             x = stack.pop()
             if isinstance(x, dict):
-                if x.get("type") == "Identifier" and self.lookup(x["name"]) is None:
+                if ("undeclared", id(x)) in self.positions:      # (noted by the parser: pipeline.p_primary)
                     return True
                 stack.extend(x.values())
             elif isinstance(x, list):

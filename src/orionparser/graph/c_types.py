@@ -229,6 +229,7 @@ class TypeChecks:
     def types_init(self, unit):
         self.knr_merged = {}        # Func node last declared by an old-style definition → its merged prototype
         self.declared_quals = {}    # Func node → parameter_use of the parameters of its last declaration
+        self.inherited_prototypes = set()   # Funcs whose last declaration `int f();` took an earlier prototype
         self.parameter_quals = {}   # id of a FunctionDeclarator → parameter_use of its parameters (function_ft)
         self.var_ft = {}            # Var / Func node → its full type (a global's: the composite so far)
         self.typedef_ft = {}        # typedef Type node → full type
@@ -1982,6 +1983,10 @@ class TypeChecks:
             if not (written is not None and written[0] in ("a", "f")):
                 self.vector_conversion(dst, src, value, offset, action, warn)
                 return True
+        if action == "pass" and self.void_t(src) and self.known_kind(dst) and not self.void_t(dst):
+            # (the other conversions of a void value: c_checks.check_void_value)
+            self.type_reject(offset, self._ACTIONS[action][1].format(d=f"'{self.spell(dst)}'", s="'void'"))
+            return True
         if src is None or not self.known_kind(src) or not self.known_kind(dst) or self.void_t(src) \
                 or self.void_t(dst):
             return False
@@ -2599,7 +2604,7 @@ class TypeChecks:
         """The arguments no parameter type converts (`...`, a call without a prototype): of complete types."""
         for argument in arguments:
             t = self.expr_ft(argument)
-            if t is not None and t[0] == "s" and self.incomplete(t):
+            if t is not None and (self.void_t(t) or t[0] == "s" and self.incomplete(t)):
                 self.type_reject(self.argument_start(argument, open_at), f"argument type {self.show(unqual(t))} is "
                                                                          f"incomplete")
                 return
@@ -2718,8 +2723,9 @@ class TypeChecks:
                                                    f"pointer type is required")
 
     def check_condition_types(self, s, expression, switch=False):
-        """The controlling expression of if / while / do / for (scalar) and switch (integer), at the keyword."""
-        self.about(s)
+        """The controlling expression of if / while / do / for (scalar) and switch (integer), at the keyword (once it
+        is read, before the body)."""
+        self.about(expression if expression is not None else s)
         if not self.check_on or expression is None:
             return
         t = self.value_ft(expression)
@@ -3233,31 +3239,48 @@ class TypeChecks:
         promoted = self.promote(t)
         return t if promoted == unqual(t) else promoted
 
-    def strip_deep(self, t):
-        """``t`` without const / volatile / restrict at any level, as mergeTypes(..., Unqualified) compares types:
-        the pointee, the result and the parameters of a function — not those of an array's element, which the
-        canonical array type keeps (`const int (*)[3]`; but see use_type)."""
-        if t is None:
-            return None
-        if t[0] == "f":
-            return ("f", self.strip_deep(t[1]), None if t[2] is None else tuple(self.strip_deep(p) for p in t[2]),
-                    t[3], None if t[4] is None else tuple(self.strip_deep(p) for p in t[4])) + tuple(t[5:])
-        if t[0] == "a":
-            element = self.strip_deep(t[1])
-            if t[1] is not None and t[1][0] not in ("a", "f") and t[1][2] & _CVR:
-                element = with_quals(element, t[1][2] & _CVR)
-            return ("a", element, t[2])
-        t = strip_cvr(t)
-        return ("p", self.strip_deep(t[1]), t[2]) if t[0] == "p" else t
+    def loosely_compatible(self, a, b, canonical=False, depth=0):
+        """The types are compatible once const / volatile / restrict of every level are ignored, as Clang's
+        mergeTypes(..., Unqualified) compares them, level by level: two parts that are compatible as they are need
+        no more; the pointee, the result and the parameters of a function lose their qualifiers, not an array's
+        element, which the array type keeps as it is written (`const int (*)[3]`; but see use_type).  ``canonical``:
+        ``a`` is of the prototype `int f();` took from the declaration before it — its canonical parameter types,
+        where an array has its element's qualifiers itself: dropped too (audit9 Z, Zc)."""
+        same = self.compatible(a, b)
+        if same is not False or a is None or b is None or depth > 40:
+            return same
+        if a[0] != b[0] or a[0] != "a":
+            a, b = strip_cvr(a), strip_cvr(b)       # (of an array: its element's, below)
+        if a[0] != b[0]:
+            return self.compatible(a, b)
+        if a[0] == "p":
+            return self.loosely_compatible(a[1], b[1], canonical, depth + 1)
+        if a[0] == "f":
+            if (a[2] is None) != (b[2] is None) or a[3] != b[3]:
+                return self.compatible(a, b)
+            pairs = [(a[1], b[1])] + list(zip(a[2] or (), b[2] or ())) + list(zip(a[4] or (), b[4] or ()))
+            if len(a[2] or ()) != len(b[2] or ()):
+                return False
+            return _combine([self.loosely_compatible(x, y, canonical, depth + 1) for x, y in pairs])
+        if a[0] == "a":
+            if isinstance(a[2], int) and isinstance(b[2], int) and a[2] != b[2]:
+                return False
+            quals = [t[1][2] & _CVR if t[1] is not None and t[1][0] not in ("a", "f") else frozenset() for t in (a, b)]
+            if (frozenset() if canonical else quals[0]) != quals[1]:
+                return False
+            return self.loosely_compatible(a[1], b[1], canonical, depth + 1) if quals[0] == quals[1] else \
+                self.loosely_compatible(strip_cvr(a[1]), b[1], canonical, depth + 1)
+        return self.compatible(a, b)
 
-    def merge_function(self, old, new, old_style=False, old_quals=None, new_quals=None):
+    def merge_function(self, old, new, old_style=False, old_quals=None, new_quals=None, inherited=False):
         """Clang's MergeFunctionDecl on the types: (compatible, the type of the later declaration, the positions of
         the parameters only the GNU extension accepts).  ``old``: the earlier declaration's type — of an
         old-style definition the prototype made of it, with ``old_style``.  The types are compatible (C17 6.2.7; an
         old-style definition has the prototype of its promoted parameters), or — GNU C — an old-style definition
         follows a prototype with as many parameters whose *declared* types match once the qualifiers of every
         level are ignored; it then has the declared types and may follow a variadic prototype.  ``…_quals``: what
-        the function types do not hold of the parameters (parameter_use).  (audit9 Z)"""
+        the function types do not hold of the parameters (parameter_use).  ``inherited``: the earlier declaration
+        is `int f();` with the prototype of the one before it (loosely_compatible).  (audit9 Z, Zc)"""
         definition = new[2] is None and new[4] is not None
         if not definition:
             same = self.compatible(old, new)
@@ -3279,7 +3302,7 @@ class TypeChecks:
                 after = frozenset()         # (a promoted type is unqualified)
             direct = self.compatible(strip_cvr(p), strip_cvr(up)) if before == after else False
             if direct is False:
-                direct = self.compatible(self.strip_deep(p_use or p), self.strip_deep(k_use or k))
+                direct = self.loosely_compatible(p if inherited else p_use or p, k_use or k, inherited)
                 if direct is False:
                     return False, proto, []
                 warned.append(index)
@@ -3298,19 +3321,29 @@ class TypeChecks:
         FunctionDecl::hasPrototype is false, whatever was declared before); its merged prototype is kept
         (``knr_merged``) for later declarations and the arguments of direct calls (audit9 Z)."""
         old, old_style = self.function_type_so_far(node) if not first else (None, False)
+        inherited = node in self.inherited_prototypes
         definition = new is not None and new[2] is None and new[4] is not None
-        if first and definition and not static and self.check_on:
+        empty = new is not None and new[0] == "f" and new[2] is None and not definition     # (`int f();`)
+        if first and (definition or empty) and not static and self.check_on:
             old = self.builtin_function_expected(name)
         quals = self.function_parameter_quals(chain)
         before = self.declared_quals.get(node) if not first else None
-        self.declared_quals[node] = quals
+        self.declared_quals[node] = quals if not empty else before
         self.knr_merged.pop(node, None)
+        # (MergeFunctionDecl: a declaration without a prototype after one with it takes that prototype — a builtin
+        # library function's too: `int strcmp(); int strcmp(a) char *a; {…}` conflicts; audit9 Zc)
+        self.inherited_prototypes.discard(node)
+        if empty and self.fn is None and old is not None and old[0] == "f" and old[2] is not None:
+            self.inherited_prototypes.add(node)
+        elif empty and first and old is not None:
+            # (`int abs();` in a block: the builtin's prototype is this declaration's only)
+            self.scope_restores.setdefault(id(self.scopes[-1]), []).append(lambda: self.var_ft.update({node: new}))
         if new is None:
             self.var_ft[node] = None
             return
         merged = new
         if old is not None and old[0] == "f" and new[0] == "f":
-            same, result, _ = self.merge_function(old, new, old_style, before, quals)
+            same, result, _ = self.merge_function(old, new, old_style, before, quals, inherited)
             if same is not False:
                 merged = result
             elif definition:
@@ -3337,14 +3370,15 @@ class TypeChecks:
         them), or None."""
         return self.parameter_quals.get(id(chain[0])) if chain else None
 
-    def knr_promotions(self, old, new, definition, old_quals=None, name=None):
+    def knr_promotions(self, old, new, definition, old_quals=None, inherited=False):
         """A prototype then an old-style definition with a parameter only GNU C accepts (merge_function): Clang's
         ext_param_promoted_not_compatible_with_prototype, an ExtWarn at the parameter's name."""
         if old is None or new is None or old[2] is None or new[2] is not None or new[4] is None \
                 or definition is None:
             return
         chain = self.chain(definition["declarator"])[1]
-        same, _, warned = self.merge_function(old, new, False, old_quals, self.function_parameter_quals(chain))
+        same, _, warned = self.merge_function(old, new, False, old_quals, self.function_parameter_quals(chain),
+                                              inherited)
         if same is False or not warned:
             return
         offsets = {}
@@ -3376,7 +3410,8 @@ class TypeChecks:
         if old is not None and new is not None and old[0] == "f" and new[0] == "f":
             quals = self.declared_quals.get(previous)
             same = self.merge_function(old, new, old_style, quals, self.function_parameter_quals(
-                self.chain(ast["declarator"])[1]) if ast is not None and definition else None)[0]
+                self.chain(ast["declarator"])[1]) if ast is not None and definition else None,
+                previous in self.inherited_prototypes)[0]
             if same is not False and definition and ast is not None and old[2] is not None and new[2] is None \
                     and new[4] is None and not (self.chain(ast["declarator"])[1][0].get("parameters") or []):
                 # (a definition `f() {}` is an old-style one with no parameter: it conflicts with a prototype of
@@ -3386,7 +3421,8 @@ class TypeChecks:
                 self.type_reject(offset, f"conflicting types for '{name}'")
                 return
             if not old_style:
-                self.knr_promotions(old, new, ast if definition else None, quals)
+                self.knr_promotions(old, new, ast if definition else None, quals,
+                                    previous in self.inherited_prototypes)
         aliased = bool({"alias", "ifunc"} & getattr(self, "function_attributes", {}).get(name, set()))
         if definition and (defined_before or aliased) and not inline and not self.nodes[previous].get("inline") \
                 and not self.nodes[previous].get("builtin"):

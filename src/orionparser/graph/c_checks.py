@@ -755,10 +755,16 @@ class SemanticChecks(AnalysisWarnings):
                     and builtin_name(self.evaluator, "__builtin_choose_expr") is not None:
                 cond = x["arguments"][0]
                 stack.append(cond)
-                problem = self.ice_problem(cond)
+                problem = self.ice_problem(cond) if not self.names_unresolved(cond) else None
                 if problem is not None:
-                    self.reject(self.fold_at if problem == "fold" else self.ice_error_at,
-                                "'__builtin_choose_expr' requires a constant expression")
+                    # (acted on as the call is read, before a typo in the other arguments is corrected; audit9 Zc)
+                    about, before = self.check_node, getattr(self, "before_typos", False)
+                    self.check_node, self.before_typos = x, True
+                    try:
+                        self.reject(self.fold_at if problem == "fold" else self.ice_error_at,
+                                    "'__builtin_choose_expr' requires a constant expression")
+                    finally:
+                        self.check_node, self.before_typos = about, before
                 stack.extend(reversed(x["arguments"][1:]))
                 continue
             stack.extend(reversed([v for v in x.values() if isinstance(v, (dict, list))]))

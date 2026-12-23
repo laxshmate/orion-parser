@@ -1082,17 +1082,34 @@ class _ExpressionParser:
         return self.b.positions[id(e)]
 
     def expression(self):
-        e = self.conditional()
+        e = self.assignment()
         while self.peek(","):
             self.take()
-            right = self.conditional()
+            right = self.assignment()
             e = self.node({"type": "CommaExpression", "left": e, "right": right}, self.span(e)[0], self.span(right)[1])
         return e
+
+    def assignment(self):
+        left = self.conditional()
+        if self.peek("="):
+            self.take()
+            right = self.assignment()
+            return self.node({"type": "AssignmentExpression", "operator": "=", "left": left, "right": right},
+                             self.span(left)[0], self.span(right)[1])
+        return left
 
     def conditional(self):
         test = self.binary(0)
         if self.peek("?"):
             self.take()
+            if self.peek(":"):
+                if self.b.strict:
+                    raise _Syntax(self.peek()[2], "use of GNU ?: conditional expression extension, omitting middle "
+                                                  "operand")
+                self.take()
+                other = self.conditional()
+                return self.node({"type": "ConditionalExpression", "test": test, "consequent": None,
+                                  "alternate": other}, self.span(test)[0], self.span(other)[1])
             then = self.expression()
             self.expect(":")
             other = self.conditional()
@@ -1188,6 +1205,12 @@ class _ExpressionParser:
             return self.node({"type": "StringLiteral", "parts": parts}, first, end)
         if kind == "punct" and value == "(":
             self.take()
+            if self.peek("{"):
+                # (Parser::ParseParenExpression: the extension at the `{`, then no function to be in; audit9 Zc)
+                if self.b.strict:
+                    raise _Syntax(self.peek()[2], "use of GNU statement expression extension")
+                if self.b.fn is None:
+                    raise _Syntax(start, "statement expression not allowed at file scope")
             inner = self.expression()
             self.expect(")")
             return inner
@@ -1202,10 +1225,10 @@ class _ExpressionParser:
                 self.take()
                 args = []
                 if not self.peek(")"):
-                    args.append(self.conditional())
+                    args.append(self.assignment())
                     while self.peek(","):
                         self.take()
-                        args.append(self.conditional())
+                        args.append(self.assignment())
                 close = self.expect(")")
                 e = self.node({"type": "CallExpression", "callee": e, "arguments": args}, self.span(e)[0], close[3])
             elif token[1] == "[":
