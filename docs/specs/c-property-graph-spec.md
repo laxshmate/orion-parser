@@ -50,10 +50,10 @@ src/orionparser/engine/
   `--target DIR` → 環境変数 `ORION_C_TARGET` → 置き場所(`%LOCALAPPDATA%/orion-parser/targets/<名前>`、Windows 以外は
   `~/.cache/orion-parser/targets/<名前>`、`ORION_TARGETS_DIR` で変更。複数あれば置き場所の `default` ファイルに書いた名前、
   無ければ名前順で最初)→ **組込みターゲット**(§3.1。置き場所に何も無いときだけ。`builtin:x86_64`)。`--target` /
-  `ORION_C_TARGET` は `builtin:x86_64` / `builtin:arm` / `builtin:aarch64` も受ける。明示した場所に `profile.json` が無い、
+  `ORION_C_TARGET` は `builtin:x86_64` / `builtin:arm` / `builtin:arm-hf` / `builtin:aarch64` も受ける。明示した場所に `profile.json` が無い、
   または知らない `builtin:` 名ならエラー。**ターゲットの設定は 1 つで足りる**(2026-12-12): clang のターゲット
   (`ORION_CLANG_TARGET`)だけを指定すると、置き場所のターゲットがその構成(x86_64 / arm / aarch64、定義済みマクロで判定)で
-  なければ、その構成の組込みターゲットを使う(`arm-linux-musleabi` → `builtin:arm`)。設定だけを指定すると、clang の
+  なければ、clang のマクロがその三つ組と同じ組込みターゲットを使う(`arm-linux-musleabi` → `builtin:arm`。無ければ `TargetMismatch`: §12.22.15)。設定だけを指定すると、clang の
   ターゲットはその設定のもの(`clang_target`、無ければ構成の通常の triple。`targets.clang_target()`)。両方を指定して
   構成が違えば `TargetMismatch`(「… is a profile for x86_64, but ORION_CLANG_TARGET=… is arm」)で、CLI(終了コード 1)・
   API(`analyze_c_unit`)・`build_project`(どの単位より前)のどれでも失敗する(別の ABI の値で黙って解析しない)。パッケージに組込みターゲットも無い(壊れた導入)ときだけ、C17 が要求するマクロだけの最小設定で
@@ -193,7 +193,11 @@ pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含�
   unsigned long / long。`__atomic_always_lock_free` のインラインの最大幅は定義済みマクロから(`target.max_atomic_inline`)。
   `__float128` は x86-64 だけ、`__int128`(と `__int128_t` / `__uint128_t`)は 64 ビットのターゲットだけ(§12.21.1)。
 - **選ばれ方**は §3 のとおり: 明示指定と置き場所のターゲットが先で、何も無いときだけ `builtin:x86_64`。
-  `ORION_CLANG_TARGET` が ARM / AArch64 で設定を指定しなければ、その構成の組込み(`builtin:arm` / `builtin:arm-hf`(三つ組の環境が `gnueabihf` `musleabihf` `eabihf` のとき) / `builtin:aarch64`)。**ARM は CPU の版と浮動小数点 ABI も合わせる**(2026-12-13、§12.22.13 C1): 置き場所の ARM の設定は、三つ組と ABI(`hf`)が同じで、三つ組が版(`armv7` など)を書くなら `__ARM_ARCH` も同じときだけ使い、違えば三つ組の組込み。組込みが立つのは clang のマクロが同じ三つ組だけ(`builtin:arm` = `arm` `thumb` `armv4t` のソフトフロート、`builtin:arm-hf` = `arm` `thumb` `armv6kz` のハードフロート)で、それ以外(`armv5te` `armv6` `armv7*` `armv8*` `armeb` …)は設定を名前で指定しない限り `TargetMismatch`。名前で指定した組込みの ARM も、三つ組のマクロでなければ `TargetMismatch`。`--target` は `ORION_C_TARGET` と同じく前後の空白を除く。使ったことは
+  `ORION_CLANG_TARGET` を指定して設定を指定しなければ、**定義済みマクロが clang のその三つ組のものと同じ組込み**だけを使い、
+  無ければ `TargetMismatch`(4 つの組込みすべて。2026-12-23、§12.22.15。表は clang から生成した `languages/c/builtin_triples.py`)。
+  置き場所の設定は先に見る: 構成が同じなら使う。ARM は CPU の版と浮動小数点 ABI も合わせる(§12.22.13 C1): 三つ組と ABI(`hf`)が同じで、
+  三つ組が版(`armv7` など)を書くなら `__ARM_ARCH` も同じときだけ使い、違えば三つ組の組込み。
+  名前で指定した設定の扱いは §12.22.15。`--target` は `ORION_C_TARGET` と同じく前後の空白を除く。使ったことは
   `preprocessor`(`target` `builtin_target` `note`)とエンジンの `warnings` に出る。`orion-parser target list` は組込みも並べる。
 - **検証**(2026-12-08、`tools/conformance/fetch_c_corpus.py derive --target builtin:<名前>` で同じソースの別の根を作り、
   GNU cpp に `-E -std=c17 -undef -nostdinc -isystem <同梱ヘッダ> -include predef.h`(predef.h = 組込みの定義済みマクロ)を
@@ -3689,3 +3693,41 @@ K&R の宣言の並びはそこで終わる(`f(a, b) int a; __extension__ int b;
 監査の 159 例: 158 一致(`df06_cond_def_forms.c` は以前から)。`tgt.py` の `arm-linux-musleabi` / `arm-linux-gnueabihf` / `aarch64-linux-gnu`: 残りは GNU モードの `px02` `px08` `px23` `px24` だけ(GNU cpp が正解役: 設計どおり)。
 `arm-linux-gnueabihf` の厳密モードの `px08`(`__FILE_NAME__`)は直った。`check_c_cases` 218 本(match 172、clang-rejects 46)、`check_c_pedantic` 3927 本 / 7854 回で差 0、`check_c_graph` 不一致 0、
 `check_c_dataflow` GNU / 厳密とも差 0、`check_c_target_builtins` 差 0。全体の pytest: 5370 passed、61 skipped。
+
+#### 12.22.15 担当 Zb の項目(三つ組と組込みターゲットの対応・`--target` のヘルプ)
+
+正解役は clang 18.1.8 の `clang --target=<三つ組> -std=<版> -dM -E -x c /dev/null`。テストは `tests/graph/test_c_audit9_zb.py`(期待値はその場で clang に聞く)。
+
+**直したこと**。以前は、ARM は構成の名前と浮動小数点 ABI だけ、x86-64 / AArch64 は構成だけを見て組込みを選び、OS を見なかった。`arm-none-eabi`(13 個)
+`arm-linux-androideabi`(2)`arm-windows-gnu`(90)`aarch64-none-elf`(15)`aarch64-apple-darwin`(120)`x86_64-w64-mingw32`(113)などが、マクロの違う組込みで解析されていた(括弧は `-std=c17` で違うマクロの数)。
+知らない構成(`riscv64-linux-gnu` 54、`i686-linux-gnu` 95)も `builtin:x86_64` になっていた。
+
+**規則**: 組込みが三つ組の代わりに立つのは、clang がその三つ組で定義するマクロが、組込みの `clang_target` のものと**全部の版(c89 … gnu2x の 11 通り)で同じ**で、基本の型の大きさと整列(`type_layout`)も同じときだけ。
+判定は `tools/conformance/gen_c_builtin_triples.py` が clang に聞いて決め、結果の表 `languages/c/builtin_triples.py` を実行時に引く(実行時に clang は要らない)。`--check` は作り直して比べる(4 コアで 3〜5 分)。
+
+- **三つ組の読み方**: clang のドライバと同じ正規化(`clang_predefined_rules.normalize_triple` = `llvm::Triple::normalize`。生成器が `-print-target-triple` と比べる)をして、「構成・OS・環境」の形(`triple_shape`)で引く。版の数字
+  (`linux5.10` `gnueabihf5`)と成分の順は形に影響しない。大文字小文字は clang と同じく区別する(`ARM-linux-gnueabihf` は clang も拒否)。`arm-suse-linux-gnueabi` は `gnueabihf` と読む(LLVM の SUSE の規則。以前は `builtin:arm` で 40 個違った)。
+- **ベンダー**は形に入れない。影響するのは `mti` + Linux + 環境なし(MIPS のツールチェーンになる。x86-64 では clang が落ちる)だけで、表の `VENDORS` にある。
+- 生成器が聞いていない形は表に無く、`TargetMismatch` になる(聞く構成名は LLVM 18 が知る名前。clang は `armv2foo` のような名前も汎用の ARMv4T として受けるが、組込みは立たない)。
+
+**組込みが立つ形**(どれも OS は `linux`):
+
+| 組込み | 構成 | 環境: 差 0 | 環境: `__NO_MATH_ERRNO__` だけ違う |
+|---|---|---|---|
+| `builtin:x86_64` | `x86_64` `amd64` | `musl` `musleabi` `musleabihf` | なし、`gnu`、`gnueabi` など(`gnux32` `muslx32` `android` `ohos` は立たない) |
+| `builtin:aarch64` | `aarch64` `arm64` | `musl` `musleabi` `musleabihf` `muslx32` | なし、`gnu`、`gnu_ilp32` など(`android` `ohos` は立たない) |
+| `builtin:arm` | `arm` `thumb` `armv4t` `thumbv4t` | `musl` `musleabi` `muslx32` | なし、`gnu` `gnueabi` `eabi` など |
+| `builtin:arm-hf` | `arm` `thumb` と、`armv6kz` `armv6z` `armv6zk` とその `thumb` | `gnueabihf` `eabihf` | `musleabihf` |
+
+(「など」は LLVM が知っていて Linux では意味のない環境の名前。全部は表の `ROWS`。)
+
+**未決定の 2 点**(規則どおりなら立たないが、既存のテストと適合検査が使うので変えていない):
+
+1. `__NO_MATH_ERRNO__`(musl では定義され glibc では定義されない)1 個だけの差は許す(生成器の `TOLERATED`)。`x86_64-linux-gnu` `aarch64-linux-gnu` `arm-linux-gnueabi` `arm-linux-musleabihf` が当たる。表の行に違うマクロの名前が残る(`targets.triple_differences`)。
+2. 構成だけの `arm` `aarch64` `x86_64`(差は 13・13・15 個: `__linux__` `__WINT_TYPE__` など)は以前どおり組込みを使う(`KEPT`)。`aarch64-unknown-unknown` のように書けば `TargetMismatch`。
+
+**名前で指定した設定**(`--target` / `ORION_C_TARGET`)の扱いは以前と同じ: 構成が三つ組と違えば `TargetMismatch`。ARM は、組込みなら三つ組に組込みが立たないとき、また版か浮動小数点 ABI が違うときも `TargetMismatch`
+(表が直ったので `arm-none-eabi` に `builtin:arm` を指定するとエラーになる。以前は通った)。x86-64 / AArch64 は構成だけを見る(`aarch64-none-elf` に `builtin:aarch64` を名前で指定すれば使う)。
+`orion-parser target make` で作った設定は、マクロを三つ組と比べない(GCC のマクロは clang のものと同じにならない)。そのため置き場所に x86-64 Linux の設定があると、`x86_64-apple-darwin` でもそれを使う(以前と同じ)。
+
+**`--target` のヘルプ**は同梱の組込みの一覧から作る(`targets.target_help`。`builtin:arm-hf` が抜けていた)。
