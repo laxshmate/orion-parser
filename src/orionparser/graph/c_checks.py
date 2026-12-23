@@ -973,8 +973,8 @@ class SemanticChecks(AnalysisWarnings):
         """``what``: "case", "enumerator", "bit-field", "static-assert", "designator".  ``about``: the construct
         the check belongs to (its end bounds where the error may be reported: c_checks.reject), else ``e``."""
         self.about(e if about is None else about)
-        if not self.check_on or e is None:
-            return
+        if not self.check_on or e is None or self.names_unresolved(e):
+            return                      # (an undeclared identifier: a dependent expression, not checked; audit9 Z)
         self.check_choose_conditions(e)
         if what != "static-assert" and self.floating_rules():
             # (VerifyIntegerConstantExpression: the type first; a static assertion is converted to bool instead)

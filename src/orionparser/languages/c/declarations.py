@@ -1137,6 +1137,7 @@ class DeclarationRules:
         p.slice[0].fspec = getattr(p.slice[1], "fspec", None)
         p.slice[0].head_state = getattr(p.slice[1], "head_state", None)
         if len(p) == 4:
+            self.typos_corrected(self.start_of(p, 3))       # (an initializer is a full expression; audit9 Z)
             p[0]["declarators"][-1]["initializer"] = p[3]
 
     def p_initializer_item(self, p):
@@ -1144,6 +1145,8 @@ class DeclarationRules:
                             | designators '=' initializer"""
         # (Parser::ParseBraceInitializer corrects each element's typos, its designators' too, once it is read:
         # `(int){u} ?: 1` reports `u` first, `{ [u] = 1 ?: 2 }` the extension; audit9 Z)
+        # (TreeTransform takes the value of a designated initializer before its designators: `{ [u] = v }`: `v`)
+        self.typos_corrected(self.start_of(p, len(p) - 1))
         self.typos_corrected(self.start_of(p, 1))
         p[0] = p[1] if len(p) == 2 else {"type": "DesignatedInitializer", "designators": p[1], "value": p[3]}
 
@@ -1151,8 +1154,16 @@ class DeclarationRules:
         """initializer_item : LABEL_NAME ':' initializer
                             | '[' conditional ']' initializer
                             | '[' conditional ELLIPSIS conditional ']' initializer"""
-        self.typos_corrected(p.lexpos(1))
+        # (the extension is reported before the initializer is read)
+        pending = getattr(self, "pending_undeclared", None)
+        hidden = pending is not None and pending[0] >= p.lexpos(1)
+        if hidden:
+            self.pending_undeclared = None
         p[0] = self.gnu_designation(p)
+        if hidden:
+            self.pending_undeclared = pending
+        self.typos_corrected(self.start_of(p, len(p) - 1))
+        self.typos_corrected(p.lexpos(1))
 
     def gnu_designation(self, p):
         """GNU designations Clang accepts and reports under -pedantic (Parser::ParseInitializerWithPotentialDesignator):
@@ -1187,7 +1198,9 @@ class DeclarationRules:
 
     def p_gnu_range_designator(self, p):
         "designator : '[' conditional ELLIPSIS conditional ']'"
-        # (the extension is reported where the `...` is read: range_extension)
+        # (the extension is reported where the `...` is read: range_extension; the second bound is parsed as a
+        # constant expression, its typos corrected at its end: `[u ... v] = w` reports `v`; audit9 Z)
+        self.typos_corrected(self.start_of(p, 4))
         p[0] = {"type": "IndexDesignator", "index": p[2], "last": p[4]}
 
     def p_initializer(self, p):
