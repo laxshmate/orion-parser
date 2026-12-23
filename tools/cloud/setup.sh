@@ -7,10 +7,11 @@
 #
 #   llvm      clang 18.1.8, llvm-nm and libclang.so from the LLVM release on GitHub -> $ORION_ENV/llvm
 #   gnu       Docker image "orion-jammy:11.4" (Ubuntu 22.04.4, gcc-11 11.4.0-1ubuntu1~22.04, libc6-dev 2.35-0ubuntu3.8,
-#             linux-libc-dev 5.15.0-119.129 from the archive snapshot of 2024-09-05), a running container "orion-jammy"
+#             linux-libc-dev 5.15.0-119.129 from the archive snapshot of 2024-09-05; xbitmaps and x11-apps for two
+#             headers the preprocessor cases include), a running container "orion-jammy"
 #             that mounts the work folders at the same paths, `orion-gnu` and the cpp / gcc shims
-#   python    the repository's .venv from uv.lock with every extra (the GUI tests need PySide6), libclang==18.1.1,
-#             the system libraries Qt loads
+#   python    CPython 3.13.1, the repository's .venv from uv.lock with every extra (the GUI tests need PySide6),
+#             libclang==18.1.1, openpyxl, the system libraries Qt loads, Graphviz
 #   target    `orion-parser target make` with the container's GCC -> ~/.cache/orion-parser/targets/gnu-11.4-glibc-2.35,
 #             compared with the record of the PC's profile (branch audit9-material, target-profile/)
 #   material  the audit material (branch audit9-material) unpacked into $ORION_MATERIAL, Windows paths rewritten
@@ -104,12 +105,16 @@ step_gnu() {
 
 step_python() {
     say "Python environment ($REPO/.venv)"
-    # (uv.lock predates networkx as a core dependency: --frozen keeps the lock, the extras bring networkx)
-    (cd "$REPO" && uv sync --frozen --all-extras --python 3.13 2>&1 | tail -1)
-    (cd "$REPO" && uv pip install -q libclang==18.1.1)
-    if ! ldconfig -p | grep -q 'libEGL\.so\.1'; then
+    # CPython 3.13.1 exactly: tests/languages/python/test_syntax_errors.py compares with the running interpreter
+    # (3.13.18 words three messages differently).  uv.lock predates networkx as a core dependency: --frozen keeps
+    # the lock and the extras bring networkx.  openpyxl (the GUI's Excel export) and libclang are in no extra.
+    uv python install 3.13.1 > /dev/null
+    (cd "$REPO" && uv sync --frozen --all-extras --python 3.13.1 2>&1 | tail -1)
+    (cd "$REPO" && uv pip install -q libclang==18.1.1 openpyxl==3.1.5)
+    # what Qt loads on a machine without a display, and Graphviz with its bmp / tiff writers (tests/gui, tests/graph)
+    if ! ldconfig -p | grep -q 'libEGL\.so\.1' || ! dot -Tnone < /dev/null 2>&1 | grep -q ' bmp '; then
         apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 \
-            libglib2.0-0t64 > "$ORION_ENV/log/apt-qt.log" 2>&1
+            libglib2.0-0t64 graphviz libgvc6-plugins-gtk > "$ORION_ENV/log/apt-python.log" 2>&1
     fi
     "$REPO/.venv/bin/python" --version
 }
@@ -127,6 +132,9 @@ step_target() {
         PATH="$ORION_ENV/shims-make:$PATH" "$REPO/.venv/bin/orion-parser" target make | tail -12
     fi
     "$REPO/.venv/bin/python" "$REPO/tools/cloud/check_target_profile.py" "$reference" "$target" --adopt-missing-names
+    # the tools and one test also look for the profile inside the corpus root (<corpus>/target/<name>)
+    mkdir -p "$ORION_C_CORPUS/target/gnu-11.4-glibc-2.35"
+    cp -a "$target/." "$ORION_C_CORPUS/target/gnu-11.4-glibc-2.35/"
 }
 
 step_material() {

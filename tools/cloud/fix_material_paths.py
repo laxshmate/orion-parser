@@ -14,7 +14,7 @@ doubled backslashes), and the MSYS / WSL spellings ``/c/tmp/x`` , ``/mnt/c/tmp/x
     C:/tmp/<anything else>                                       -> MATERIAL_DIR/<anything else>
 
 Every separator of a rewritten path becomes ``/``.  Other ``C:`` paths (examples in comments such as ``C:/x.h``)
-are left alone.  Copies of the repository's source kept in the material (folders that hold ``src/orionparser`` or
+are left alone.  The corpora (``MATERIAL_DIR/orion-c-corpus``) and copies of the repository's source kept in the material (folders that hold ``src/orionparser`` or
 ``tools/conformance``) are not touched.  The rewrite is idempotent; ``--remap`` replaces one absolute prefix by
 another afterwards (a new worktree for a later check).
 """
@@ -88,7 +88,9 @@ def is_source_copy(path, root):
 
 
 def text_files(root):
-    for folder, _dirs, names in os.walk(root):
+    for folder, dirs, names in os.walk(root):
+        if Path(folder) == root and "orion-c-corpus" in dirs:
+            dirs.remove("orion-c-corpus")      # the corpora (third-party sources) are not material
         for name in names:
             path = Path(folder, name)
             if path.is_symlink() or not path.is_file():
@@ -107,9 +109,9 @@ def main():
     args = parser.parse_args()
     root = args.material.resolve()
     if args.remap:
-        old, new = args.remap
-        pattern = re.compile(re.escape(old.rstrip("/")) + r"(?![A-Za-z0-9_.-])")
-        edit = lambda text: pattern.subn(lambda _m: new.rstrip("/"), text)
+        old_prefix, new_prefix = (value.rstrip("/") for value in args.remap)
+        pattern = re.compile(re.escape(old_prefix) + r"(?![A-Za-z0-9_.-])")
+        edit = lambda text: pattern.subn(lambda _m: new_prefix, text)
     else:
         if args.repo is None:
             parser.error("--repo is required")
@@ -138,13 +140,13 @@ def main():
             encoding = "latin-1"
         else:
             encoding = "utf-8"
-        new, count = edit(text)
-        if count and new != text:
+        edited, count = edit(text)
+        if count and edited != text:
             changed += 1
             replaced += count
             if not args.dry_run:
                 stat = path.stat()
-                path.write_bytes(new.encode(encoding))
+                path.write_bytes(edited.encode(encoding))
                 os.utime(path, (stat.st_atime, stat.st_mtime))
     print(f"text files {files}, rewritten {changed}, paths replaced {replaced}, "
           f"left alone (source copies) {skipped}{' (dry run)' if args.dry_run else ''}")
