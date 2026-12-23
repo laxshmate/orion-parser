@@ -3696,13 +3696,20 @@ K&R の宣言の並びはそこで終わる(`f(a, b) int a; __extension__ int b;
 `GRAPH_SCHEMA_VERSION` はそのまま。テストは `tests/graph/test_c_audit9_z.py`(clang の判定を埋め込んだ表。x86-64 は全部、ARM / AArch64 は判定の違うものと 4 本に 1 本)と
 `tests/conformance/c_pedantic/w9z_*.c`。
 
-**Z1 typo を訂正する所の残り**(2026-12-13、`18577fe`)。§12.22.13 R-B の続き。clang が未宣言の識別子(`TypoExpr`)を訂正して報告する所は `?:`・括弧・キャスト・添字のほかに:
-**括弧の初期化子の要素**(指示子も。`Parser::ParseBraceInitializer` が 1 要素ごとに)、**配列の境界**、**`typeof` の被演算子**、**ビットフィールドの幅**、**列挙子の値**、**`_Alignas` の被演算子**、
-**`_Static_assert` の条件**、添字の**土台**(本当の始まりから。`__builtin_shufflevector` `__builtin_convertvector` が土台のときも)。だから厳密モードでも `(int){u} ?: 1`・`sizeof(int[u]) ?: 1` は `u` が GNU の拡張より先。
-後の識別子が先に訂正されれば、後のものを先に報告する(`u + (int){v}` は `v`)。呼び出しの引数・指示子・`offsetof` のメンバの中では式はまだ途中(`g(u, 1 ?: 2)`、`{ [u] = 1 ?: 2 }` は拡張が先)。
-実装は `pipeline.typos_corrected`(その構文の始まりから後の最初の未宣言の識別子を、訂正済みにする)と `pending_in_progress`。あわせて: 範囲指示子・case 範囲の拡張は `...` を shift した所で報告
-(その後の字句の拡張 `0b10` より先)、`(_Alignas` は型名の始まりではない(`expected expression`)、`return <型>` は `expected expression`、`__builtin_convertvector` のベクトルでない型は未宣言の被演算子より先、
-`__builtin_offsetof` の中で定義した型は `{` で報告、`__builtin_vectorelements` は括弧が無くてもキーワード。
+**Z1 typo を訂正する所の残り**(2026-12-13 の `18577fe`、2026-12-23 に書き直し)。§12.22.13 R-B の続き。clang は式の中の未宣言の識別子(`TypoExpr`)を、訂正する所で報告する。
+**遅れるのは同じ完全式の中だけ**: 完全式が終われば必ず報告されるので、前の宣言・前の宣言子・前の文の誤りを、後ろの誤りが追い越すことはない
+(`const char *c = u;` の次の `_Static_assert(4 == 4 && v == 18, "");`、`int c = u, d[v];` は `u`)。完全式の終わりは、式文の `;`、`return` の式、初期化子(宣言子ごと)、`if` `while` `switch` の `( )`、`do … while ( )`、
+`for` の 3 つの式、`goto *` の式、`case` の値の `:`(GNU の範囲の 1 つ目は `...`)。文の式 `({ … })` の中の文も同じなので、外の式より先になる(`u + ({ x = v; 1; })` は `v`)。
+**同じ完全式の中**では、内側の構文がその終わりで自分の範囲だけを先に訂正する(`u + (int){v}`・`u + sizeof(int[v])`・`u + (v)` は `v`): `?:`・括弧・キャスト・添字のほかに
+**括弧の初期化子の要素**(`Parser::ParseBraceInitializer` が 1 要素ごとに。指示子付きの要素は**値が先、指示子が後**: `{ [u] = v }` は `v`)、**範囲指示子の 2 つ目**(定数式として読む: `{ [u ... v] = w }` は `v`)、**配列の境界**、**`typeof` の被演算子**、
+**ビットフィールドの幅**、**列挙子の値**、**`_Alignas` の被演算子**、**`_Static_assert` の条件**、添字の**土台**(本当の始まりから。`__builtin_shufflevector` `__builtin_convertvector` が土台のときも)。だから厳密モードでも `(int){u} ?: 1`・`sizeof(int[u]) ?: 1` は `u` が GNU の拡張より先。
+呼び出しの引数・指示子・`offsetof` のメンバの中では式はまだ途中(`g(u, 1 ?: 2)`、`{ [u] = 1 ?: 2 }` は拡張が先)。**遅れない誤り**: 未宣言の関数の呼び出しと、文の先頭の識別子はその場で出る(`u + f(1)` は `f`、`u + ({ v; })` は `v`)。
+未宣言の識別子を含む定数式は検査しない(依存式。`expression is not an integer constant expression` を重ねて出さない)。
+実装は `pipeline.typos_corrected`(その構文の始まりから後の最初の未宣言の識別子を、訂正済みにする)、`undeclared`(前の完全式のものが残っていれば訂正済みにする)、`pending_in_progress`(識別子を含む式がまだ終わっていないか)、`error_at_once`、`c_checks.check_ice`(`names_unresolved`)。
+あわせて: 範囲指示子・case 範囲の拡張は `...` を shift した所で報告(その後の字句の拡張 `0b10` より先)、古い指示子 `a : u` の拡張は値より先、`(_Alignas` は型名の始まりではない(`expected expression`)、`return <型>` は `expected expression`、
+`__builtin_convertvector` のベクトルでない型は未宣言の被演算子より先、`__builtin_offsetof` の中で定義した型は `{` で報告、`__builtin_vectorelements` は括弧が無くてもキーワード。
+実測(3 ターゲットとも同じ数): 変種 1,071 本(前の宣言の誤り 13 形 × 後ろの宣言 22 形、文・ブロック・構造体・文の式の中の 4 通り × 21 形、同じ宣言・前の文・条件・同じ式など 16 の位置 × 訂正する構文 30 形、手書き 221 本)、`8c6b61cb` → 後: GNU 711 → 1071、厳密 732 → 1071。
+(`18577fe` は前の完全式のものを区別せず、後ろの誤りを先に出していた。`tests/graph/test_c_audit6_pp.py` の退行。)
 
 **Z2 K&R の宣言の並び**(`f(a, b) int a; char *b; {`)。clang の `Parser::ParseFunctionDefinition` は、関数の宣言子を読み終えたら**先に** `ParseKNRParamDeclarations` で引数の宣言を読み、
 宣言子ごとに `ActOnParamDeclarator` を行う。関数の宣言子の Sema(暗黙の int、戻り値の型、属性、再宣言)はその後の `ActOnStartOfFunctionDef`。だから報告の順は:

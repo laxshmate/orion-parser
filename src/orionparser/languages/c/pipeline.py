@@ -134,6 +134,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                      | BREAK ';'
                      | CONTINUE ';'"""
         kind = p.slice[1].type
+        if kind in ("optional_expression", "RETURN"):
+            # (the end of a full expression: `u + ({ v; })` reports `v`; audit9 Z)
+            self.typos_corrected(self.start_of(p, 1))
         if kind == "block":
             p[0] = p[1]
         elif kind == "optional_expression":
@@ -156,6 +159,10 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def p_control_scope(self, p):
         "control_scope :"
+        if len(p.stack) > 2 and p.stack[-1].type == ")" and p.stack[-3].type in ("(", ";"):
+            # (the condition of `if` `while` `switch`, the last clause of `for`, is a full expression:
+            # `if (u) return (v);` reports `u`; audit9 Z)
+            self.typos_corrected(p.stack[-3].lexpos)
         p.slice[0].scope = {}
         p.slice[0].control = next(sym.type for sym in reversed(p.stack)
                                   if sym.type in {"IF", "ELSE", "WHILE", "DO", "FOR", "SWITCH"})
@@ -478,6 +485,7 @@ class CGrammar(DeclarationRules, LexicalRules):
     def p_gnu_computed_goto(self, p):
         "statement : GOTO '*' expression ';'"
         self.require_gnu(p.lexpos(2), "computed goto")
+        self.typos_corrected(self.start_of(p, 3))
         p[0] = {"type": "GNUComputedGoto", "target": p[3]}
 
     # -- GNU asm (https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html, Basic Asm) ----------------------------
@@ -713,6 +721,8 @@ class CGrammar(DeclarationRules, LexicalRules):
     def p_loop(self, p):
         """statement : WHILE '(' expression ')' controlled
                      | DO controlled WHILE '(' expression ')' ';'"""
+        if p.slice[1].type == "DO":
+            self.typos_corrected(p.lexpos(4))
         if p.slice[1].type == "WHILE":
             p[0] = {"type": "WhileStatement", "test": p[3], "body": p[5]}
         else:
@@ -723,6 +733,8 @@ class CGrammar(DeclarationRules, LexicalRules):
            for_init : declaration
                     | optional_expression ';'"""
         if p.slice[0].type == "for_init":
+            if len(p) == 3:
+                self.typos_corrected(self.start_of(p, 1))
             p[0] = p[1]
             if p[1] is not None and p[1].get("type") == "StaticAssertion":
                 # C17 6.8.5p3 wants a declaration of objects there; Clang 18 rejects `_Static_assert` in every mode
@@ -1156,12 +1168,12 @@ class CGrammar(DeclarationRules, LexicalRules):
                 return              # (a DefaultError warning: Clang shows none in a system header)
             if token.value.startswith("__builtin_"):
                 # (Clang's warn_builtin_unknown, in -Wimplicit-function-declaration: DefaultError)
-                raise self.error(token.lexpos, f"use of unknown builtin '{token.value}'")
-            raise self.error(token.lexpos, f"call to undeclared function '{token.value}'; ISO C99 and later do not "
-                                           f"support implicit function declarations")
+                raise self.error_at_once(token.lexpos, f"use of unknown builtin '{token.value}'")
+            raise self.error_at_once(token.lexpos, f"call to undeclared function '{token.value}'; ISO C99 and later do "
+                                                   f"not support implicit function declarations")
         message = f"use of undeclared identifier '{token.value}'"
         if getattr(token, "statement_start", False) or getattr(self, "_parser", None) is None:
-            raise self.error(token.lexpos, message)     # (Clang's ClassifyName: at once)
+            raise self.error_at_once(token.lexpos, message)     # (Clang's ClassifyName: at once)
         # Clang reports an undeclared identifier inside an expression through a delayed typo correction (a
         # TypoExpr, Sema::CorrectTypoDelayed): when its full expression is complete — after an error met inside
         # that expression (`int x = q + ;`: "expected expression" first).  Kept until then (see error()).
@@ -1169,6 +1181,10 @@ class CGrammar(DeclarationRules, LexicalRules):
         if pending is None:
             self.pending_undeclared = (token.lexpos, message, False)
             self.later_undeclared = []
+        elif not pending[2] and not self.pending_in_progress(pending[0]):
+            # (its full expression ended before this one began: Clang has reported it — a declarator, a declaration
+            # or a statement further on never comes first; audit9 Z)
+            self.pending_undeclared = (pending[0], pending[1], True)
         elif not pending[2]:
             # (a later one may be corrected first: `u + (int){v}` reports `v` — audit9 Z)
             self.later_undeclared.append((token.lexpos, message))
@@ -1328,6 +1344,16 @@ class CGrammar(DeclarationRules, LexicalRules):
                 found.add(self.name_offsets[id(node)])
         return frozenset(found)
 
+    def error_at_once(self, offset, message):
+        """An error Clang reports while the expression goes on (an undeclared function called, an identifier that
+        starts a statement): before a typo still delayed in that expression (`u + f(1)`: `f` first), after one of
+        an earlier full expression; audit9 Z."""
+        self.expression_goes_on = True
+        try:
+            return self.error(offset, message)
+        finally:
+            self.expression_goes_on = False
+
     def pending_in_progress(self, offset):
         """The expression that holds the identifier at ``offset`` is still being read (a symbol of it is on the
         parser's stack)."""
@@ -1335,7 +1361,12 @@ class CGrammar(DeclarationRules, LexicalRules):
         if parser is None:
             return False
         positions = getattr(self, "positions", None) or {}
-        for sym in parser.symstack:
+        stack = parser.symstack
+        for at, sym in enumerate(stack):
+            after = stack[at + 1].type if at + 1 < len(stack) else None
+            if after == ";" or (after == ")" and (stack[at - 1].type == ";" or stack[at - 1].type == "(" and
+                                                  stack[at - 2].type in ("IF", "WHILE", "SWITCH"))):
+                continue                # (a full expression that has ended: a condition, a clause of `for`)
             if sym.type in self._EXPRESSION_PARTS:
                 # (a call's arguments, an element's designators, an offsetof's member: the expression goes on —
                 # `g(u, 1 ?: 2)`, `{ [u] = 1 ?: 2 }` report the extension first; audit9 Z)
@@ -1366,8 +1397,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         (CorrectDelayedTyposInExpr): a parenthesized expression, a cast's operand, a subscript with its base, an
         element of braces, an array bound, a `typeof` operand, a bit-field width, an enumerator's value, an
         `_Alignas` operand, a `_Static_assert` condition.  The first undeclared identifier inside it is reported
-        then, before anything later — before an undeclared identifier that came earlier but is still delayed
-        (`u + (int){v}`: `v` first; audit9 Z)."""
+        then, before anything later — before an undeclared identifier that came earlier but is still delayed, in
+        the same full expression (`u + (int){v}`: `v` first; one of an earlier full expression was reported when
+        that ended, see undeclared; audit9 Z)."""
         pending = getattr(self, "pending_undeclared", None)
         if pending is None or pending[2] or start is None:
             return
@@ -2080,6 +2112,11 @@ class CGrammar(DeclarationRules, LexicalRules):
                 self.modifier_implicit = None
             if token.type == "ELLIPSIS":
                 self.range_extension(token, parser)
+            elif token.type == ":" and len(parser.symstack) > 3 and parser.symstack[-2].type == "conditional" \
+                    and (parser.symstack[-3].type == "CASE" or (parser.symstack[-3].type == "ELLIPSIS"
+                                                                and "CASE" in (s.type for s in parser.symstack[-5:]))):
+                # (Sema::ActOnCaseExpr, before the statement: `case u: x = (v);` reports `u`; audit9 Z)
+                self.typos_corrected(parser.symstack[-3].lexpos)
             if token.type == "FUNCTION_OPEN":
                 # The header has reduced before the first body token is read.
                 head = next(sym for sym in reversed(parser.symstack)
@@ -2381,16 +2418,6 @@ class CGrammar(DeclarationRules, LexicalRules):
                     and token.type in ("NAME", "DECL_NAME", "TYPEDEF_NAME")
                     and self._parser.symstack[-2].type in ("modifiers", "specifiers")):
                 self.knr_syntax_error(token)
-        if self.implicit_start is not None and self.knr_function is None and token is not None \
-                and not self.tolerant and self.expected_after_previous(token) == "expected ';'":
-            # (`static *x 5;`: the declarator is acted on before the `;` is wanted; audit9 Z)
-            self.implicit_int(self.implicit_start, token.lexpos)
-        if token is not None and self.knr_function is None and not self.tolerant and (
-                self.implicit_parameter is not None or self.identifier_lists) \
-                and self.expected_after_previous(token) == "expected ';'":
-            if self.implicit_parameter is not None:
-                self.implicit_parameter_error(self.implicit_parameter[0], token.lexpos)
-            self.identifier_list_error()
         if not self.tolerant and (self.identifier_lists or self.parameter_arrays):
             # (an identifier list or an inner array's `static` / qualifiers in a declaration that ended before the
             # syntax error: Clang acted on that declaration first — audit8 R20)
@@ -2428,6 +2455,16 @@ class CGrammar(DeclarationRules, LexicalRules):
             # identifier for a type name it does not know ("unknown type name", there)
             at = top.lexpos if top.type == "DECL_NAME" else self.name_offsets.get(id(top.value), top.lexpos)
             raise self.error(at, f"unknown type name '{name}'")
+        if self.implicit_start is not None and self.knr_function is None and token is not None \
+                and not self.tolerant and self.expected_after_previous(token) == "expected ';'":
+            # (`static *x 5;`: the declarator is acted on before the `;` is wanted; audit9 Z)
+            self.implicit_int(self.implicit_start, token.lexpos)
+        if token is not None and self.knr_function is None and not self.tolerant and (
+                self.implicit_parameter is not None or self.identifier_lists) \
+                and self.expected_after_previous(token) == "expected ';'":
+            if self.implicit_parameter is not None:
+                self.implicit_parameter_error(self.implicit_parameter[0], token.lexpos)
+            self.identifier_list_error()
         if token is None:
             raise self.error(len(self.source), "unexpected end of file")
         at = self.parameter_without_specifiers(stack, token)

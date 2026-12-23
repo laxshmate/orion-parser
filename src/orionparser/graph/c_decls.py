@@ -1082,6 +1082,21 @@ class DeclChecks:
         finally:
             self.before_typos = False
 
+    def names_unresolved(self, e):
+        """An identifier of ``e`` names nothing (kept only by the analyses that go on after an error)."""
+        if getattr(self.unit, "collected_semantic", None) is None:
+            return False
+        stack = [e]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, dict):
+                if x.get("type") == "Identifier" and self.lookup(x["name"]) is None:
+                    return True
+                stack.extend(x.values())
+            elif isinstance(x, list):
+                stack.extend(x)
+        return False
+
     def designation_checks(self, item):
         for designator in item["designators"]:
             if designator["type"] == "FieldDesignator":
