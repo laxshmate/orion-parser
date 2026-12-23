@@ -304,9 +304,8 @@ class LayoutAttributes:
     def default_aligned(self):
         """``aligned`` without an argument: the target's largest alignment (Clang's
         getDefaultAlignForAttributeAligned: 16 on x86-64 and AArch64, 8 on 32-bit ARM)."""
-        from orionparser.languages.c.targets import clang_target
-        target = clang_target().lower()
-        return 8 if target.startswith(("arm", "thumb")) and not target.startswith("arm64") else 16
+        from orionparser.languages.c.targets import target_arch
+        return 8 if target_arch() == "arm" else 16
 
     def aligned_value(self, argument):
         """The alignment of ``aligned(argument)`` in bytes, or None when it is not known."""

@@ -18,12 +18,15 @@ predefined macros and a copy of the system headers of one toolchain.  It is look
 ``--target`` / ``ORION_C_TARGET`` take a folder or ``builtin:<name>`` (list_builtin_targets).  ``ORION_CLANG_TARGET``
 (the Clang target triple) alone is enough too: it picks the built-in profile whose macros are Clang's for the triple
 (builtin_triples.py) when the targets folder has none of its architecture, TargetMismatch if there is none, and an explicit profile of another
-architecture is rejected; the profile alone sets the Clang target (clang_target).
+architecture (a built-in one: of any but its own) is rejected; the profile alone sets the Clang target (clang_target).  What the analysis
+decides by the architecture asks target_arch.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import os
 from pathlib import Path
+import re
 
 TARGET_ENVIRONMENT = "ORION_C_TARGET"
 CLANG_TARGET_ENVIRONMENT = "ORION_CLANG_TARGET"
@@ -91,7 +94,8 @@ def find_target(explicit=None):
     One setting is enough (spec §3.1): with ``ORION_CLANG_TARGET`` (the Clang target the analysis stands for) and no
     profile named, a profile of another architecture found in the targets folder gives way to the built-in one whose
     macros are the triple's (``arm-linux-musleabi`` → ``builtin:arm``; builtin_name_for), TargetMismatch if none is; a profile named explicitly whose architecture
-    differs from ``ORION_CLANG_TARGET`` is an error (TargetMismatch), never used with the other ABI."""
+    differs from ``ORION_CLANG_TARGET`` is an error (TargetMismatch), never used with the other ABI (a built-in one also
+    with a triple of an architecture Orion does not know: `riscv64-linux-gnu`; spec 12.22.18)."""
     if explicit is not None:
         explicit = str(explicit).strip() or None    # (`--target "builtin:arm-hf "`: as ORION_C_TARGET, trimmed)
     requested = explicit if explicit is not None else os.environ.get(TARGET_ENVIRONMENT, "").strip() or None
@@ -107,6 +111,8 @@ def find_target(explicit=None):
                 raise TargetNotFound(f"{source}={requested}: no profile.json there (make one with "
                                      f"'orion-parser target make --out {requested}')")
         have = profile_arch(load_profile(folder))
+        if triple and wanted is None and is_builtin(folder):
+            raise _no_builtin_for(triple, f"; {source}={requested} is not it")     # (riscv64, i686 ...; audit9 Ze)
         if wanted is not None and have is not None and have != wanted:
             raise TargetMismatch(
                 f"{source}={requested} is a profile for {have}, but {CLANG_TARGET_ENVIRONMENT}="
@@ -182,10 +188,17 @@ def _found_target():
 
 def triple_arch(triple):
     """The architecture of a Clang target triple (``x86_64``, ``arm``, ``aarch64``), or None (not given or not one of
-    these: no check)."""
+    these).  Read from the triple as Clang's driver normalizes it (`linux-arm64-gnu` is AArch64)."""
     if not triple:
         return None
-    t = str(triple).lower()
+    return _spelled_arch(str(triple).strip())
+
+
+@lru_cache(maxsize=256)
+def _spelled_arch(triple):
+    """(triple_arch)  The one place where the text of an architecture name decides."""
+    from .cpp.clang_predefined_rules import normalize_triple
+    t = normalize_triple(triple)[0].lower()
     if t.startswith(("aarch64", "arm64")):
         return "aarch64"
     if t.startswith(("arm", "thumb")):
@@ -231,8 +244,8 @@ def triple_entry(triple):
 
 def triple_arm_version(triple):
     """The ARM architecture version a triple names (`armv7` → 7, `thumbv6m` → 6), else None."""
-    import re
-    m = re.match(r"(?:arm|thumb)(?:eb)?v(\d+)", str(triple).lower())
+    from .cpp.clang_predefined_rules import normalize_triple
+    m = re.match(r"(?:arm|thumb)(?:eb)?v(\d+)", normalize_triple(str(triple).strip())[0].lower())
     return int(m[1]) if m else None
 
 
@@ -330,6 +343,14 @@ def clang_target():
         _clang_targets[key] = named if named and triple_arch(named) == arch else DEFAULT_TRIPLES.get(
             arch, "x86_64-linux-gnu")
     return _clang_targets[key]
+
+
+def target_arch():
+    """The architecture the analysis stands for (``x86_64``, ``arm``, ``aarch64``): of ``ORION_CLANG_TARGET`` if it is
+    given, else of the selected profile (clang_target); x86-64 for an architecture Orion has no tables of (such a triple
+    is only analysed with a profile the user made).  Everything that depends on the architecture asks this, never the
+    environment variables or the text of a triple (spec 12.22.18)."""
+    return triple_arch(clang_target()) or "x86_64"
 
 
 _arm_fp = {}

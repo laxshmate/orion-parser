@@ -580,9 +580,8 @@ class DeclChecks:
     @staticmethod
     def max_atomic_promote():
         """MaxAtomicPromoteWidth in bytes: 16 on x86-64 and AArch64, 8 on 32-bit ARM (clang 18 Targets)."""
-        import os
-        target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
-        return 8 if target.startswith(("arm", "thumb")) else 16
+        from orionparser.languages.c.targets import target_arch
+        return 8 if target_arch() == "arm" else 16
 
     def check_parameter_shapes(self, chain, depth=0, names=False):
         """The parameters of the function declarators in ``chain`` (in the order they are written: from the name
@@ -1710,10 +1709,9 @@ class DeclChecks:
 
     @staticmethod
     def builtin_target():
-        from orionparser.languages.c.targets import clang_target
-        target = clang_target().lower()
-        return "aarch64" if target.startswith(("aarch64", "arm64")) else "arm" if target.startswith(
-            ("arm", "thumb")) else "x86"
+        from orionparser.languages.c.targets import target_arch
+        arch = target_arch()
+        return "x86" if arch == "x86_64" else arch
 
     @staticmethod
     def arm_hard_float():

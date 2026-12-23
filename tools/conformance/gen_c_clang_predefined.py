@@ -21,9 +21,11 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import itertools
 import json
 from pathlib import Path
 import re
+import string
 import subprocess
 import sys
 import tempfile
@@ -103,7 +105,7 @@ def shipped_names():
             if kind == "warning":
                 warnings.update(w[2:] for w in values)
             elif kind == "target":
-                names.update(name for known in values.values() for name in known)
+                names.update(values["arch"])
             else:
                 names.update(name.rpartition("::")[2] for name in values)
     return names, warnings
@@ -111,7 +113,9 @@ def shipped_names():
 
 def candidate_sets(folder):
     """({origin: names}, {origin: warning names}): the candidates, by where they come from."""
-    identifier, option = rb"[A-Za-z_][A-Za-z0-9_]*", rb"[a-z0-9][a-z0-9+_=.-]{1,80}"
+    # (a warning name may have capitals and `#`: -WCL4, -W#warnings; sources: every string literal that may be one, among
+    # them every DiagGroup<"...">, so that no property of a name decides)
+    identifier, option = rb"[A-Za-z_][A-Za-z0-9_]*", rb"[A-Za-z0-9#+_=.-]{1,80}"
     source, binary = source_text(folder), clang_exe().read_bytes()
     shipped, shipped_warnings = shipped_names()
     tables = set()
@@ -125,7 +129,7 @@ def candidate_sets(folder):
             tables.update(value)
     names = {"sources": {w.decode() for w in re.findall(identifier, source)}, "module": shipped,
              "executable": {w.decode() for w in re.findall(rb"[A-Za-z_][A-Za-z0-9_]{1,80}", binary)}, "tables": tables}
-    warnings = {"sources": {w.decode() for w in re.findall(rb'"(' + option + rb')"', source)},
+    warnings = {"sources": {w.decode() for w in re.findall(rb'"([!#-~]{1,80})"', source) if b"\\" not in w},
                 "module": shipped_warnings,
                 "executable": {w.decode() for w in re.findall(option, binary) if b"-" in w or w.isalpha()}}
     return names, warnings
@@ -136,10 +140,13 @@ def probe(triple, lines, zeros=False):
     with tempfile.TemporaryDirectory() as work:
         src = Path(work) / "probe.c"
         src.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        run = subprocess.run([CLANG, f"--target={triple}", "-std=c17", "-pedantic-errors", "-E", "-P", "-Wno-everything", "-ferror-limit=0", str(src)],
-                             capture_output=True)
+        run = subprocess.run([CLANG, f"--target={triple}", "-std=c17", "-pedantic-errors", "-E", "-P", "-Wno-everything", "-ferror-limit=0", "-fno-caret-diagnostics", str(src)],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     out = {}
-    for line in run.stdout.decode("utf-8", "replace").splitlines():
+    answered = run.stdout.decode("utf-8", "replace").splitlines()
+    if len(answered) < len(lines):              # (a name that is no string or identifier: the rest would be lost)
+        raise SystemExit(f"{triple} {lines[0]} ...: {len(answered)} answers to {len(lines)} questions")
+    for line in answered:
         m = re.match(r"\s*@(\d+)\s+(\d+)L?\s*$", line)
         if m and (m[2] == "0") == zeros:
             out[int(m[1])] = int(m[2])
@@ -151,6 +158,17 @@ BUILTIN_MACROS = ("__FILE__", "__LINE__", "__DATE__", "__TIME__", "__TIMESTAMP__
                   "__VA_ARGS__", "__VA_OPT__")
 # the kinds whose operand Clang does not macro-expand: the names of built-in macros can be asked of them too
 UNEXPANDED = ("builtin", "feature", "constexpr_builtin")
+
+
+# every ARM version of up to two characters after `v` and its digit, after `arm` and `aarch64` (of three, asked once of
+# clang for all 506,530: only `v5tej`, of the executable's names, is a version LLVM knows); up to one, and the `eb` spellings, after every other name an ARM version may follow
+_LETTERS = string.ascii_lowercase + string.digits + "_"
+_VERSIONS = [["".join(v) for v in itertools.product("v", string.digits, *[_LETTERS] * k)] for k in range(3)]
+ARM_NAMES = [p + v for p in ("arm", "aarch64") for v in itertools.chain(_LETTERS, *_VERSIONS)] + [
+    p + v for p in ("armeb", "thumb", "thumbeb", "aarch64_be", "aarch64_32", "arm64", "arm64_32", "arm64e", "arm64ec")
+    for v in ("", *_LETTERS, *_VERSIONS[0], *_VERSIONS[1])] + [
+    p + v for p in ("arm", "thumb", "aarch64", "aarch64_32", "arm64", "arm64_32", "arm64e")
+    for w in ("", "v", "v4", "v7", "v8", "v4x", "xx") for v in ("eb" + w, w + "eb", w + "ebx")]
 
 
 def has_tables(triple, names, warnings):
@@ -182,19 +200,21 @@ def has_tables(triple, names, warnings):
     tables["keyword"] = {keys[k]: 1 for k in sorted(values)}
     values = probe(triple, [f'@{k} __has_warning("-W{w}")' for k, w in enumerate(warnings)])
     tables["warning"] = {"-W" + warnings[k]: v for k, v in sorted(values.items())}
-    # __is_target_<kind>(name): Clang parses the lower-cased name as that part of a triple (llvm::Triple: the
-    # architecture and the vendor by their exact names, the OS and the environment by the first known name it
-    # starts with).  Kept: the architecture / vendor names that answer 1 (lower-cased), and the OS / environment
-    # rule, checked here against every candidate
-    from orionparser.languages.c.cpp.clang_predefined_rules import is_target    # noqa: E402
-    target = {}
-    for kind in ("arch", "vendor"):
-        values = probe(triple, [f"@{k} __is_target_{kind}({n})" for k, n in enumerate(ok)])
-        target[kind] = sorted({ok[k].lower() for k in values})
-    tables["target"] = target
-    for kind in ("os", "environment"):
-        values = probe(triple, [f"@{k} __is_target_{kind}({n})" for k, n in enumerate(ok)])
-        wrong = [n for k, n in enumerate(ok) if is_target(triple, target, kind, n) != (k in values)]
+    # __is_target_<kind>(name): Clang parses the lower-cased name as that part of a triple (llvm::Triple).  Kept: the
+    # architecture names without a version that answer 1 (lower-cased) and the ARM versions that answer 0; the rules
+    # (clang_predefined_rules.is_target) are checked here against every candidate
+    from orionparser.languages.c.cpp.clang_predefined_rules import arm_version, is_target    # noqa: E402
+    arches = sorted(set(ok) | set(ARM_NAMES) - defined)
+    values = probe(triple, [f"@{k} __is_target_arch({n})" for k, n in enumerate(arches)])
+    target = tables["target"] = {"arch": sorted({arches[k].lower() for k in values
+                                                 if arm_version(arches[k].lower()) is None})}
+    target["other_versions"] = sorted({found[1] for k, n in enumerate(arches) if k not in values
+                                       and (found := arm_version(n.lower())) and found[0] in target["arch"]})
+    for kind in ("arch", "vendor", "os", "environment"):
+        asked = arches if kind == "arch" else ok
+        if kind != "arch":
+            values = probe(triple, [f"@{k} __is_target_{kind}({n})" for k, n in enumerate(asked)])
+        wrong = [n for k, n in enumerate(asked) if is_target(triple, target, kind, n) != (k in values)]
         if wrong:
             raise SystemExit(f"{triple} __is_target_{kind}: the rule differs from clang for {wrong[:20]}")
     return tables
@@ -226,7 +246,7 @@ def generate(folder):
         '"""What Clang predefines for the strict analysis (``pedantic="clang"``, spec §12.19): per target triple the',
         "object-like macros of ``clang -dM -E`` (``predefined`` = -std=c17, ``std`` = per standard the names removed and",
         "set), and ``has`` = the non-zero answers of Clang's built-in function-like macros (``__has_attribute`` …,",
-        "``target`` = the names ``__is_target_<kind>`` accepts).  Generated by tools/conformance/gen_c_clang_predefined.py",
+        "``target`` = what clang_predefined_rules.is_target reads).  Generated by tools/conformance/gen_c_clang_predefined.py",
         f'from {version}; do not edit."""',
         "",
         "VERSION = " + repr(version),
