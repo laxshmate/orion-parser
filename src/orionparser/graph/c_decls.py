@@ -405,6 +405,8 @@ class DeclChecks:
         specifiers = declaration["specifiers"]
         base = self.spec_ft(specifiers)
         if chain:
+            if base is None:
+                self.check_new_tag_element(specifiers, chain)
             self.check_declarator_shape(base, chain, name, specifiers)
             for d in reversed(chain):
                 size = d.get("size") if d["type"] == "ArrayDeclarator" else None
@@ -420,7 +422,7 @@ class DeclChecks:
     def check_parameter_specifiers(self, declaration, specifiers, chain, spec, own):
         """What the specifiers of a parameter (``declaration``: a Parameter or an old-style Declaration) and its
         type attributes (``spec`` the specifiers', ``own`` the declarator's) allow: the element type and the
-        size of a vector, a machine mode; no `_Alignas`."""
+        size of a vector, a machine mode; no `_Alignas`.  (Also the specifiers of a function's declaration.)"""
         self.about(None)
         spec, own = list(spec), list(own)
         if any(f[1] in _SIZE_ATTRIBUTES for f in spec + own):
@@ -443,7 +445,7 @@ class DeclChecks:
                                              words)
                     self.decl_chain = None
         aligned = next((s for s in specifiers if isinstance(s, dict) and s.get("type") == "AlignmentSpecifier"), None)
-        if aligned is not None:
+        if aligned is not None and declaration is not None:
             at = self.keyword_in(self.start_of(declaration), ("_Alignas",), self.end_of(declaration))
             self.type_reject(at, "'_Alignas' attribute cannot be applied to a function parameter")
 

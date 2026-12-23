@@ -855,6 +855,21 @@ class CGrammar(DeclarationRules, LexicalRules):
                 raise self.error(token.lexpos, "expected parameter declarator")
             if kinds[-2] == "declared_list" and self.in_knr_declarations(parser.symstack[:-2]):
                 raise self.error(token.lexpos, "expected identifier or '('")
+        self.not_a_parameter_declaration(token, parser)
+
+    def not_a_parameter_declaration(self, token, parser):
+        """``token`` (`__extension__`, `[[`) cannot start a parameter declaration of a K&R definition nor its body
+        (Clang's isDeclarationSpecifier): "expected function body after function declarator"; audit9 Z."""
+        if self.tolerant:
+            return
+        if self.knr_function is not None:
+            if self.knr_between_declarations(parser):
+                self.knr_undeclared(parser, token.lexpos)
+                raise self.attribute_error(parser, token, token.lexpos, "expected function body after function "
+                                                                        "declarator")
+        elif token.type == "GNU_EXTENSION" and self.stack_prefix(parser, "FUNCTION_OPEN") is not None \
+                and self.reading_function_declarator(parser):
+            raise self.attribute_error(parser, token, token.lexpos, "expected function body after function declarator")
 
     def gnu_extension_run(self, token, tokens, parser):
         """A run of ``__extension__`` (GNU mode only; the header adapter drops them in strict C17).
@@ -1474,7 +1489,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.knr_function = None         # the name's offset of the K&R definition whose declarations are read
         self.knr_names = {}              # its parameters: declared yet?
         self.modifier_implicit = None    # declaration specifiers without a type were reduced (p_gnu_implicit_specifiers)
-        self.implicit_parameter = None   # (offset, paren depth, bracket depth, named) of such a K&R declaration
+        self.implicit_parameter = None   # (offset, paren depth, bracket depth, named) of such a declaration in a
+        #                                  block or among K&R parameter declarations
+        self.implicit_function_specifier = None      # its `inline` (of a K&R parameter)
 
     def journals(self):
         return (self.file_scope, self.prototype_openings, self.parameter_arrays, self.identifier_lists,
@@ -1555,6 +1572,10 @@ class CGrammar(DeclarationRules, LexicalRules):
         declaration declares) where Clang's parser takes them - the start of a declaration or a statement, after
         a declarator's name, an enumerator, `struct` / `union` / `enum`, at a parameter - and Clang's errors are
         reproduced for the others (spec §12.19).  Returns (the token after them, the token stream)."""
+        self.not_a_parameter_declaration(token, parser)
+        if [sym.type for sym in parser.symstack[-3:]] == ["PARAM_OPEN", "identifiers", ")"] and not self.tolerant:
+            # (`f(a) [[x]] int a;`: a function declarator with an identifier list takes no attributes; audit9 Z)
+            raise self.attribute_error(parser, token, token.lexpos, "an attribute list cannot appear here")
         group = [token]
         nxt = following if following is not None else next(tokens, None)
         while nxt is not None and nxt.type == "C23_ATTRIBUTE":
@@ -2035,7 +2056,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                 entry = [token.lexpos, depth[0] - (opened == 0), depth[1] - (opened == 1), token.type == "DECL_NAME"]
                 if token.type == "DECL_NAME":
                     entry.append(token.value)
-                if self.modifier_implicit == "knr":
+                if self.modifier_implicit == "inner":
                     self.implicit_parameter = entry
                 else:
                     implicit = entry
@@ -2052,7 +2073,14 @@ class CGrammar(DeclarationRules, LexicalRules):
                     self.check_identifier_declarations(constructor["parameters"], declarations, token.lexpos)
                     self.knr_function = None
                     del self.identifier_lists[id(constructor)]
-                    token.scope.update({k: (False if v is KR_PENDING else v) for k, v in head.scope.items()})
+                    # (only the parameters: the enumerators, tags of their declarations were the prototype scope's
+                    # of ParseKNRParamDeclarations, closed before the body; audit9 Z)
+                    listed = {p["name"] for p in constructor["parameters"]}
+                    token.scope.update({k: (False if v is KR_PENDING else v) for k, v in head.scope.items()
+                                        if self.tolerant or k in listed})
+                    if not self.tolerant:
+                        for name in [k for k in head.scope if k not in listed]:
+                            del head.scope[name]
                 else:
                     parameters = constructor["parameters"]
                     if parameters and parameters[0]["type"] == "Identifier":
@@ -2195,7 +2223,11 @@ class CGrammar(DeclarationRules, LexicalRules):
             raise
 
     def implicit_parameter_error(self, offset, at):
-        """implicit_int for a K&R parameter declaration, `f(a) const a; {` (at the declarator's name)."""
+        """implicit_int for a declaration in a block or a K&R parameter's, `f(a) const a; {` (at the declarator's
+        name).  (ActOnParamDeclarator checks `inline` before it converts the specifiers.)"""
+        if self.implicit_function_specifier is not None:
+            raise self.error(self.implicit_function_specifier[1],
+                             f"'{self.implicit_function_specifier[0]}' can only appear on functions")
         error = self.error(offset, "type specifier missing, defaults to 'int'; ISO C99 and later do not support "
                                    "implicit int")
         if not getattr(error, "pending_flush", False):
@@ -2203,6 +2235,21 @@ class CGrammar(DeclarationRules, LexicalRules):
             error.process_at = at
             error.unacted = getattr(error, "unacted", frozenset()) | {offset}
         raise error
+
+    @staticmethod
+    def knr_between_declarations(parser):
+        """A parameter declaration of the K&R definition being read is complete, the next one not begun."""
+        kinds = [sym.type for sym in parser.symstack]
+        at = max((i for i, k in enumerate(kinds) if k in ("old_head", "implicit_old_head")), default=None)
+        if at is None:
+            return False
+        rest = kinds[at + 1:]
+        if rest[:1] == ["old_declarations"]:
+            rest = rest[1:]
+            if not rest:
+                return True
+        return rest in (["declaration"], ["declared_list", ";"], ["specifiers", ";"], ["first_head", ";"],
+                        ["next_head", ";"])
 
     def knr_token(self, token, parser):
         """``token`` comes while the parameter declarations of a K&R definition are read: what ParseKNRParamDeclarations
@@ -2213,7 +2260,6 @@ class CGrammar(DeclarationRules, LexicalRules):
             return
         if kinds[at + 1:at + 2] == ["old_declarations"]:
             at += 1
-        rest = kinds[at + 1:]
         if token.type == ";" and _symbols_before(parser, ";")[at + 1:] == ["specifiers"]:
             start = parser.symstack[at + 1].lexpos
             if kinds[at] == "old_declarations" or start != self.knr_first_declaration:
@@ -2221,9 +2267,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             self.lookahead_offset = token.lexpos
             self.knr_error(start, "declaration does not declare a parameter")
             return
-        if not (kinds[-1] == "old_declarations" or rest in (["declaration"], ["declared_list", ";"],
-                                                            ["specifiers", ";"], ["first_head", ";"],
-                                                            ["next_head", ";"])):
+        if not self.knr_between_declarations(parser):
             return                      # (inside a declaration)
         # a declaration starts here, or the body
         if token.type == "_STATIC_ASSERT":
@@ -2291,14 +2335,16 @@ class CGrammar(DeclarationRules, LexicalRules):
         if not rest:
             self.knr_undeclared(parser, place)
             raise self.error(place, "expected function body after function declarator")
-        if len(rest) == 1 and rest[0] in ("specifiers", "builtin_specs", "named_specs", "modifiers", "modifier",
-                                          "type_specifier"):
-            symbol = parser.symstack[-1]
+        if all(k in ("specifiers", "builtin_specs", "named_specs", "modifiers", "modifier", "type_specifier", "TYPE",
+                     "TYPEDEF_NAME", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC", "aggregate",
+                     "enumeration", "atomic_type") for k in rest):
             self.lookahead_offset = place
-            state = getattr(symbol, "spec_state", None)
-            if rest[0] == "modifier" and isinstance(symbol.value, str):
-                state = {"mods": [(symbol.value, symbol.lexpos)]}
-            self.knr_storage(state)
+            mods = []
+            for symbol in parser.symstack[-len(rest):]:
+                mods += (getattr(symbol, "spec_state", None) or {}).get("mods", ())
+                if symbol.type in ("modifier", "STORAGE", "STATIC") and isinstance(symbol.value, str):
+                    mods.append((symbol.value, symbol.lexpos))
+            self.knr_storage({"mods": mods})
             raise self.error(place, "expected identifier or '('")
         if "(" in rest or "PARAM_OPEN" in rest and ")" not in rest or "[" in rest and "]" not in rest:
             return
@@ -2317,12 +2363,20 @@ class CGrammar(DeclarationRules, LexicalRules):
                 and not self.tolerant and self.expected_after_previous(token) == "expected ';'":
             # (`static *x 5;`: the declarator is acted on before the `;` is wanted; audit9 Z)
             self.implicit_int(self.implicit_start, token.lexpos)
+        if token is not None and self.knr_function is None and not self.tolerant and (
+                self.implicit_parameter is not None or self.identifier_lists) \
+                and self.expected_after_previous(token) == "expected ';'":
+            if self.implicit_parameter is not None:
+                self.implicit_parameter_error(self.implicit_parameter[0], token.lexpos)
+            self.identifier_list_error()
         if not self.tolerant and (self.identifier_lists or self.parameter_arrays):
             # (an identifier list or an inner array's `static` / qualifiers in a declaration that ended before the
             # syntax error: Clang acted on that declaration first — audit8 R20)
             done = self.declarations_end(token.lexpos if token is not None else len(self.source))
+            # (not the list of the K&R definition whose parameter declarations are being read: audit9 Z)
+            own = range(self.knr_function, self.knr_first_declaration) if self.knr_function is not None else ()
             pending = [(offset, IDENTIFIER_LIST_ERROR) for offset in self.identifier_lists.values()
-                       if offset < done] + \
+                       if offset < done and offset not in own] + \
                 [(offset, "array qualifiers and static require an outermost parameter array")
                  for offset in self.parameter_arrays.values() if offset < done]
             if pending:

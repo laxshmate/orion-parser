@@ -438,11 +438,12 @@ class SemanticChecks(AnalysisWarnings):
                         pedantic=True)
 
     # -- main (Clang's Sema::CheckMain: a hosted implementation; -ffreestanding, the lenient tier, skips it) --
-    def check_main(self, info, chain, declarator):
+    def check_main(self, info, chain, declarator, definition=None):
         """The file-scope declarations of `main`: not `inline` (at it), not `_Noreturn` (an extension, at it),
         returning `int` ("'main' must return 'int'", at the first type specifier), at most 3 parameters, of the
         types `int`, `char **`, `char **` (`char const **`, `char * const *`, `char const * const *` too) — at
-        the name.  A K&R or `()` main is not checked (Clang's FunctionNoProtoType)."""
+        the name.  A `()` main is not checked (Clang's FunctionNoProtoType); the parameters of a K&R definition
+        are those of its declarations (``definition``; audit9 Z)."""
         self.about(None)
         if not self.check_on or self.fn is not None or getattr(self.unit, "lenient", False) \
                 or not chain or chain[0]["type"] != "FunctionDeclarator":
@@ -461,6 +462,12 @@ class SemanticChecks(AnalysisWarnings):
         if returned is not None and (returned[:2] != (("builtin", "int"), ()) or (len(chain) == 1 and info["quals"])):
             self.reject(type_start if type_start is not None else name_at, "'main' must return 'int'")
         parameters = chain[0]["parameters"]
+        if parameters and parameters[0]["type"] == "Identifier" and definition is not None:
+            declared = {self.chain(item["declarator"])[0]: {"type": "Parameter", "specifiers": decl["specifiers"],
+                                                            "declarator": item["declarator"]}
+                        for decl in definition.get("parameterDeclarations") or () for item in decl["declarators"]}
+            parameters = [declared.get(p["name"], {"type": "Parameter", "specifiers": ["int"], "declarator": None})
+                          for p in parameters]
         if not parameters or parameters[0]["type"] == "Identifier":
             return
         variadic = any(p["type"] == "Ellipsis" for p in parameters)

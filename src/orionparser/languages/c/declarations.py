@@ -179,8 +179,9 @@ class DeclarationRules:
 
     def p_gnu_implicit_old_head(self, p):
         "implicit_old_head : implicit_head"
-        constructor = self.definition_declarator(p[1], self.lookahead_offset)
+        constructor = self.old_style_declarator(p[1])
         if not constructor["parameters"] or constructor["parameters"][0]["type"] != "Identifier":
+            self.identifier_list_error()
             # (`f(void) int a; {`: a declaration specifier after a function declarator with a parameter type list -
             # Clang acts on the declarator first (implicit int, at its start), then wants the `;` after it; audit9 Y)
             start = getattr(self, "implicit_start", None)
@@ -192,9 +193,10 @@ class DeclarationRules:
     def p_old_head(self, p):
         "old_head : first_head"
         p[0] = p[1]
-        constructor = self.definition_declarator(p[1], self.lookahead_offset)
+        constructor = self.old_style_declarator(p[1])
         parameters = constructor["parameters"]
         if not parameters or parameters[0]["type"] != "Identifier":
+            self.identifier_list_error()
             start = getattr(self, "implicit_start", None)
             if start is not None and not self.implicit_int_allowed(start):
                 self.implicit_int(start, self.lookahead_offset)     # (`static f(void) int a; {`: as below)
@@ -211,6 +213,21 @@ class DeclarationRules:
         self.knr_names = {param["name"]: False for param in parameters}
         if self.source.startswith("_Static_assert", self.lookahead_offset) and not self.tolerant:
             raise self.error(self.lookahead_offset, "expected identifier or '('")
+
+    def old_style_declarator(self, head):
+        """definition_declarator of a head followed by a declaration specifier."""
+        try:
+            return self.definition_declarator(head, self.lookahead_offset)
+        except ValueError:
+            self.identifier_list_error()        # (`int (*f)(a) int a;`)
+            raise
+
+    def identifier_list_error(self):
+        """An identifier list in the declarator just read, which starts no function definition: Clang acts on the
+        declarator (err_ident_list_in_fn_declaration, as it makes its type) before it goes on; audit9 Z."""
+        if self.tolerant or not self.identifier_lists or self.knr_function is not None:
+            return
+        raise self.error(min(self.identifier_lists.values()), IDENTIFIER_LIST_IN_DECLARATION)
 
     # -- the parameter declarations of a K&R definition (Clang's Parser::ParseKNRParamDeclarations; audit9 Z) -----
     @staticmethod
@@ -381,7 +398,13 @@ class DeclarationRules:
                 earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and v in kinds), None)
                 if earlier == last.value:
                     self.require_gnu(offset, f"duplicate '{last.value}' declaration specifier")
-                elif earlier is not None:
+                elif earlier is None:
+                    # (`_Thread_local` goes with `extern` / `static` only: at the second one; audit9 Z)
+                    apart = {"register", "auto", "typedef"}
+                    earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and (
+                        v in apart if last.value == "_Thread_local" else
+                        v == "_Thread_local" and last.value in apart)), None)
+                if earlier not in (None, last.value):
                     raise self.error(offset, f"cannot combine with previous '{earlier}' declaration specifier")
             state["mods"].append((last.value, offset))
         p.slice[0].spec_state = state
@@ -550,6 +573,7 @@ class DeclarationRules:
         self.knr_specifiers(p.slice[1], p[1], p.stack)
         p.slice[0].spec_state = getattr(p.slice[1], "spec_state", None)
         in_knr = self.in_knr_declarations(p.stack)
+        at_file = all(sym.type in ("$end", "translation_unit") for sym in p.stack)
         if in_knr and not self.tolerant and self.source.startswith(";", self.lookahead_offset):
             pass                        # (`const;`: "declaration does not declare a parameter", p_declaration)
         elif not self.implicit_int_allowed(self.lookahead_offset):
@@ -557,9 +581,10 @@ class DeclarationRules:
                     p.stack[-1].type in ("items", "$end", "translation_unit")):
                 pass                    # (`const;`: "declaration does not declare anything", p_declaration)
             elif not self.tolerant and not self.source.startswith(";", self.lookahead_offset) \
-                    and (in_knr or all(sym.type in ("$end", "translation_unit") for sym in p.stack)):
+                    and (in_knr or at_file or p.stack[-1].type == "items"):
                 # (Clang reports it once the declarator is read, at its name: tokens_for_parse; audit9 Z)
-                self.modifier_implicit = "knr" if in_knr else "file"
+                self.modifier_implicit = "file" if at_file else "inner"
+                self.implicit_function_specifier = self.function_specifier(p.slice[1]) if in_knr else None
             else:
                 self.implicit_int(self.lookahead_offset)
         if len(self.storage_classes(p[1])) > 1:
@@ -1080,6 +1105,15 @@ class DeclarationRules:
         if fspec is not None and (binding or is_function is False):
             raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
         self.knr_head(declarator, decl["specifiers"], p.stack)
+        if self.identifier_lists and self.source.startswith("=", self.lookahead_offset):
+            node = declarator
+            while node is not None and node.get("type") != "Identifier":
+                node = node.get("declarator")
+            try:
+                self.identifier_list_error()
+            except ValueError as error:
+                error.unacted = frozenset({self.name_offsets.get(id(node))})     # (the initializer comes later)
+                raise
         self.declare(p.stack, declarator, binding)
         decl["declarators"].append({"type": "InitDeclarator", "declarator": declarator, "initializer": None})
         p[0] = decl
