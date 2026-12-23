@@ -759,12 +759,13 @@ class SemanticChecks(AnalysisWarnings):
                 if problem is not None:
                     # (acted on as the call is read, before a typo in the other arguments is corrected; audit9 Zc)
                     about, before = self.check_node, getattr(self, "before_typos", False)
+                    acting, self.acting = self.acting, None
                     self.check_node, self.before_typos = x, True
                     try:
                         self.reject(self.fold_at if problem == "fold" else self.ice_error_at,
                                     "'__builtin_choose_expr' requires a constant expression")
                     finally:
-                        self.check_node, self.before_typos = about, before
+                        self.check_node, self.before_typos, self.acting = about, before, acting
                 stack.extend(reversed(x["arguments"][1:]))
                 continue
             stack.extend(reversed([v for v in x.values() if isinstance(v, (dict, list))]))

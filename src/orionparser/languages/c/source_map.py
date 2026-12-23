@@ -533,11 +533,25 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         # the declarator's specifiers, a K&R function's declarator waits for its parameter declarations: the errors
         # of that declarator's own Sema come later, though they stand before; audit9 Z)
         unacted, begins = getattr(error, "unacted", ()), getattr(error, "begins", None)
+        acted_from = getattr(error, "acted_from", None)
+        # (what stands before the syntax error is complete, and the parser finds an error of its Sema: `static int
+        # x(void) 5` in a block; audit9 Zc)
+        first = next(iter(getattr(unit, "collected_checks", ())), None) if getattr(error, "acts_first", False) \
+            and hasattr(extra.get("edit_preprocessed"), "unchanged_before") else None
+        if first is not None and first[0].offset < cut and getattr(first[0], "raised_at", 0) <= cut + 1:
+            unacted = set(unacted) | set(getattr(first[0], "unacted", ()))
+            acted_from = getattr(first[0], "acted_from", None)
+        else:
+            first = None
         for at, until, message, early, start, acting in unit.collected_semantic:
-            if acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted):
+            if acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
+                    and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from):
                 continue
             if begins is not None and at is not None and at >= begins:
                 continue
+            name_at = acting[1] if isinstance(acting, tuple) else acting
+            if isinstance(name_at, int) and name_at > typo_limit:
+                continue                        # (a declarator whose name is not read yet: audit9 Zc)
             # (a construct that holds the undeclared identifier is acted on after the typo is reported, unless
             # Clang checks it first: ``early``)
             holds = start is not None and until is not None and start <= error.offset < until
@@ -548,6 +562,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 if implicit and "cannot have __fp16 type" in message:
                     continue
                 found.append((at, message))
+        if not found and first is not None:
+            return first[1]
         if found or (complete and unacted and not extra.get("tolerant")):
             break               # (complete: the declarator was read as a whole, the tolerant analysis cuts it)
     return _first_found(found)
@@ -878,6 +894,12 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
                  positions=positions, _alive=alive, _tokens={t["offset"]: t["value"] for t in tokens})
     base = path.absolute().parent
     unit.errors, unit.assumed_types = errors, assumed
+    unit.collected_checks = []
+    for error in getattr(pipeline, "collected_checks", None) or ():
+        message = source_diagnostic(source, path, error)
+        if result is not None and (not edited or error.offset < getattr(edit_preprocessed, "unchanged_before", 0)):
+            message = _recorded_error_message(result, error, message)
+        unit.collected_checks.append((error, message))
     unit.gnu_extensions, unit.tolerant, unit.lenient = gnu_extensions, bool(tolerant), bool(lenient)
     _build_line_map(unit, raw, base=base)
     if tolerant and result is not None:

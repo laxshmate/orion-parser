@@ -3337,7 +3337,8 @@ class TypeChecks:
             self.inherited_prototypes.add(node)
         elif empty and first and old is not None:
             # (`int abs();` in a block: the builtin's prototype is this declaration's only)
-            self.scope_restores.setdefault(id(self.scopes[-1]), []).append(lambda: self.var_ft.update({node: new}))
+            self.scope_restores.setdefault(id(self.scopes[-1]), []).append(
+                lambda: self.var_ft.update({node: None}))        # (a later one is the builtin's: no conflict)
         if new is None:
             self.var_ft[node] = None
             return

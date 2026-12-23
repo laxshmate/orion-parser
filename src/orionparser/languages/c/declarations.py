@@ -159,7 +159,7 @@ class DeclarationRules:
             self.require_gnu(self.lookahead_offset, "implicit int")
         if not self.tolerant and not self.knr_definition_head(p[1], p.stack):
             self.implicit_declarator_error(p.stack)
-        self.report_prototypes(None)
+        self.act_on_declarator(lambda: self.report_prototypes(None), None)
         self.declare(p.stack, p[1], False)
         p[0] = {"type": "Declaration", "specifiers": [],
                 "declarators": [{"type": "InitDeclarator", "declarator": p[1], "initializer": None}]}
@@ -238,7 +238,7 @@ class DeclarationRules:
         declarator (err_ident_list_in_fn_declaration, as it makes its type) before it goes on; audit9 Z.
         ``definition``: the list nearest the name is the definition's own (`f(a)(c) int a; {`: `c` is not)."""
         if self.tolerant or not self.identifier_lists or self.knr_function is not None \
-                or getattr(self, "collect_pedantic", None) is not None:
+                or declarator is None and getattr(self, "collect_pedantic", None) is not None:
             return
         if declarator is not None:
             node, at = declarator, None             # (Clang goes through the chunks from the specifiers' end)
@@ -246,12 +246,14 @@ class DeclarationRules:
                 if node.get("type") == "FunctionDeclarator" and node["parameters"] and not (
                         definition and (node.get("declarator") or {}).get("type") == "Identifier"):
                     at = self.identifier_lists.get(id(node))
+                    opening = self.prototype_openings[id(node)].lexpos
                 node = node.get("declarator")
             if at is None:
                 return
             while node is not None and node.get("type") != "Identifier":
                 node = node.get("declarator")
             error = self.error(at, IDENTIFIER_LIST_IN_DECLARATION)
+            error.acted_from = opening              # (the chunks from there on were acted on)
             if node is not None:                    # (its initializer, storage class … come later)
                 error.unacted = getattr(error, "unacted", frozenset()) | {self.name_offsets.get(id(node))}
             raise error
@@ -310,7 +312,7 @@ class DeclarationRules:
             self.knr_error(offset, f"parameter named '{name}' is missing")
         elif self.knr_names[name]:
             # (ActOnParamDeclarator: after its type, before its attributes)
-            self.knr_error(offset, f"redefinition of parameter '{name}'", {("attributes", offset)})
+            self.knr_error(offset, f"redefinition of parameter '{name}'", {("later", offset)})
         else:
             self.knr_names[name] = True
 
@@ -547,7 +549,7 @@ class DeclarationRules:
                     raise self.error(self.pointer_offsets[id(item)],
                                      "pointer to function type may not be 'restrict' qualified")
 
-    def check_storage_place(self, state, declarator, is_function, stack):
+    def check_storage_place(self, state, declarator, is_function, stack, inline=None):
         """Storage classes the place of the declaration does not allow (Clang, Sema): `auto` / `register` at
         file scope ("illegal storage class on file-scoped variable", at the name; on a function, at the storage
         class), a block-scope function with `static` / `auto` / `register`, a block-scope `_Thread_local` object
@@ -571,7 +573,7 @@ class DeclarationRules:
             elif value in ("auto", "register") and not block and is_function is False:
                 raise self.error(name_at if name_at is not None else offset,
                                  "illegal storage class on file-scoped variable")
-            elif value == "_Thread_local" and block and not names & {"static", "extern"}:
+            elif value == "_Thread_local" and block and not names & {"static", "extern"} and inline is None:
                 raise self.error(offset, "'_Thread_local' variables must have global storage")
 
     @staticmethod
@@ -581,6 +583,29 @@ class DeclarationRules:
         if state is None:
             return None
         return next(((value, offset) for value, offset in state["mods"] if value in ("inline", "_Noreturn")), None)
+
+    def act_on_declarator(self, run, name_at):
+        """Run Sema's checks of a declarator that the parser makes (``run``, in Clang's order), once it is read;
+        ``name_at``: the offset of its name.  Clang parses on after them: their error is ordered with those the graph
+        builder finds (source_map: after the declarator's type, before its attributes) — an analysis that looks for
+        earlier errors notes it (``collected_checks``) and goes on; audit9 Zc."""
+        collected = getattr(self, "collected_checks", None)
+        try:
+            run()
+        except ValueError as error:
+            if self.tolerant:
+                raise
+            if not hasattr(error, "cut"):
+                # (what comes before is looked for in the text completed here too)
+                error.cut, error.completion = self.lookahead_offset, self.completion_here()
+            if not hasattr(error, "implicit_int"):
+                if not getattr(error, "pending_flush", False):
+                    error.pedantic = True
+                    error.process_at = max(getattr(error, "process_at", 0), self.lookahead_offset)
+                error.unacted = getattr(error, "unacted", frozenset()) | {("later", name_at)}
+            if collected is None:
+                raise
+            collected.append(error)
 
     def knr_definition_head(self, declarator, stack):
         """The declarator just read starts a function definition with an identifier list, `f(a) int a; {` or
@@ -755,7 +780,8 @@ class DeclarationRules:
             self.check_type_specifiers(p)
             if len(p) == 3:
                 self.check_no_declarator(p.slice[1], p[1])
-            self.check_restrict(p.slice[1], p[1], p.stack)
+            if self.tolerant:                   # (else p_field's, with the first declarator)
+                self.check_restrict(p.slice[1], p[1], p.stack)
             if len(p) == 3 and not any(
                 isinstance(spec, dict) and spec["type"] in {"StructSpecifier", "UnionSpecifier", "EnumSpecifier"}
                 and spec["tag"] is None for spec in p[1]
@@ -778,10 +804,15 @@ class DeclarationRules:
             self.implicit_parameter = None
             self.implicit_parameter_error(entry[0], self.lookahead_offset)
         if not self.tolerant and p.slice[1].type == "declarator":
-            if p.stack[-1].type == "specifiers":
-                self.check_restrict(p.stack[-1], p.stack[-1].value, p.stack)
-            self.identifier_list_error(p[1])
-        self.report_prototypes(self.start_of(p, 1))
+            def run_checks():
+                if p.stack[-1].type == "specifiers":
+                    self.check_restrict(p.stack[-1], p.stack[-1].value, p.stack)
+                self.identifier_list_error(p[1])
+                self.report_prototypes(self.start_of(p, 1))
+            node = p[1]
+            while node.get("type") != "Identifier":
+                node = node["declarator"]
+            self.act_on_declarator(run_checks, self.name_offsets.get(id(node)))
         p[0] = {"type": "Field", "declarator": p[1] if p.slice[1].type == "declarator" else None,
                 "width": p[len(p)-1] if len(p) > 2 else None}
 
@@ -1064,7 +1095,7 @@ class DeclarationRules:
                      | specifiers abstract_declarator"""
         self.check_type_specifiers(p)
         self.check_restrict(p.slice[1], p[1], p.stack)
-        self.report_prototypes(p.lexpos(1))
+        self.act_on_declarator(lambda: self.report_prototypes(p.lexpos(1)), None)
         p[0] = {"type": "TypeName", "specifiers": p[1], "declarator": p[2] if len(p) == 3 else None}
 
     def place_identifier(self, name, offset):
@@ -1129,19 +1160,29 @@ class DeclarationRules:
                      | specifiers abstract_declarator"""
         self.end_extension(p)
         state = getattr(p.slice[1], "spec_state", None)
-        self.check_parameter_storage(p[1], next((o for v, o in (state or {}).get("mods", ()) if isinstance(v, str)
-                                                 and v in _STORAGE_CLASSES and v != "register"), p.lexpos(1)))
         fspec = self.function_specifier(p.slice[1])
-        if fspec is not None:
-            raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
-        self.check_restrict(p.slice[1], p[1], p.stack)
         declarator = p[2] if len(p) == 3 else None
-        if declarator is not None and p.slice[2].type == "declarator":
-            self.check_restrict_declarator(declarator, p[1], p.stack)
+        node = declarator
+        while node is not None and node.get("type") != "Identifier":
+            node = node.get("declarator")
+        at = self.name_offsets.get(id(node)) if node is not None else None
+
+        def run_checks():
+            # (ActOnParamDeclarator: the storage class and `inline`, the type, a name declared before)
+            self.check_parameter_storage(p[1], next((o for v, o in (state or {}).get("mods", ()) if isinstance(v, str)
+                                                     and v in _STORAGE_CLASSES and v != "register"), p.lexpos(1)))
+            if fspec is not None:
+                raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
+            self.check_restrict(p.slice[1], p[1], p.stack)
+            if declarator is not None and p.slice[2].type == "declarator":
+                self.check_restrict_declarator(declarator, p[1], p.stack)
+            if not self.tolerant and declarator is not None:
+                self.identifier_list_error(declarator)
+            self.report_prototypes(p.lexpos(1))
+            if at in self.kind_errors:
+                raise self.error(at, self.kind_errors.pop(at))
+        self.act_on_declarator(run_checks, at)
         self.allow_parameter_array(declarator)
-        if not self.tolerant and declarator is not None:
-            self.identifier_list_error(declarator)
-        self.report_prototypes(p.lexpos(1))
         if len(p) == 3 and p.slice[2].type == "declarator":
             self.declare(p.stack, declarator, False)
         p[0] = {"type": "Parameter", "specifiers": p[1], "declarator": declarator}
@@ -1175,7 +1216,7 @@ class DeclarationRules:
             # declarations: `#pragma clang diagnostic error|ignored` decides, spec 12.22.10)
             override = self.pragma_override(p.lexpos(1), "declaration does not declare anything")
             if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
-                raise self.error(p.lexpos(1), "declaration requires a declarator, tag or enumerators")
+                self.pedantic_error(p.lexpos(1), "declaration requires a declarator, tag or enumerators")
         self.end_extension(p)
         p[0] = {"type": "Declaration", "specifiers": p[1], "declarators": []}
 
@@ -1256,6 +1297,9 @@ class DeclarationRules:
         stack = list(p.stack)
 
         def check():
+            self.act_on_declarator(run_checks, name_at)
+
+        def run_checks():
             # what Sema::ActOnDeclarator does once the declarator is read, in Clang's order: the specified type
             # (implicit int first), the declarator's chunks, then the storage class and `inline` (audit9 Zc)
             if len(p.slice) == 3 and not self.tolerant:
@@ -1266,11 +1310,20 @@ class DeclarationRules:
                 self.identifier_list_error(declarator, definition)
             self.report_prototypes(start)
             self.check_restrict_declarator(declarator, decl["specifiers"], stack)
+            misplaced = fspec if fspec is not None and (binding or is_function is False) else None
+            if misplaced is not None and misplaced[0] == "_Noreturn":
+                raise self.error(misplaced[1], "'_Noreturn' can only appear on functions")
             if head_state is not None and not binding:
-                self.check_storage_place(head_state, declarator, is_function, stack)
-            if fspec is not None and (binding or is_function is False):
-                raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
+                self.check_storage_place(head_state, declarator, is_function, stack, misplaced)
+            if misplaced is not None:
+                raise self.error(misplaced[1], f"'{misplaced[0]}' can only appear on functions")
+            if name_at in self.kind_errors:
+                raise self.error(name_at, self.kind_errors.pop(name_at))
         first = p.slice[1] if len(p) == 3 else None
+        node = declarator
+        while node is not None and node.get("type") != "Identifier":
+            node = node.get("declarator")
+        name_at = self.name_offsets.get(id(node))
         if definition and not self.tolerant:
             self.deferred_head = [check]        # (after the parameter declarations: tokens_for_parse)
         else:

@@ -90,7 +90,7 @@ _TOKEN = re.compile(r"""\s*(?:
     (?P<char>(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*')|
     (?P<number>\.?[0-9](?:[eEpP][+-]|[0-9A-Za-z_.])*)|
     (?P<name>[A-Za-z_$][A-Za-z_0-9$]*)|
-    (?P<punct>->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^~!<>?:,()\[\].])
+    (?P<punct>->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^~!<>?:,()\[\].=])
 )""", re.X)
 _BINARY = [("||",), ("&&",), ("|",), ("^",), ("&",), ("==", "!="), ("<", ">", "<=", ">="), ("<<", ">>"), ("+", "-"),
            ("*", "/", "%")]
@@ -217,7 +217,7 @@ class AttributeChecks:
             m = _TOKEN.match(self.source, at, end)
             if m is None or m.end() == at:
                 if self.source[at:end].strip():
-                    tokens.append(("bad", self.source[at], at + len(self.source[at:end]) - len(
+                    tokens.append(("bad", self.source[at:end].lstrip()[0], at + len(self.source[at:end]) - len(
                         self.source[at:end].lstrip()), at + 1))
                 break
             kind = m.lastgroup

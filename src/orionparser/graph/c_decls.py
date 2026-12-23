@@ -420,9 +420,9 @@ class DeclChecks:
                 self.vla_bound(size)
                 self.check_bound(size, self.constant(size), name)
         spec, own = self.declarator_attribute_split(declaration, item, following)
-        self.acting_on(("attributes", self.acting), self.check_parameter_specifiers, declaration, specifiers, chain, spec,
+        self.acting_on(("later", self.acting), self.check_parameter_specifiers, declaration, specifiers, chain, spec,
                        own)
-        self.acting_on(("attributes", self.acting), self.check_attribute_sema, groups, "param",
+        self.acting_on(("later", self.acting), self.check_attribute_sema, groups, "param",
                        self.derive_ft(base, chain), name or "", declarator=item["declarator"],
                        spec_start=self.start_of(declaration))
 
@@ -642,7 +642,7 @@ class DeclChecks:
             if seen is not None and name is not None:
                 if name in seen:
                     self.about(None)
-                    self.type_reject(at, f"redefinition of parameter '{name}'")
+                    self.acting_on(at, self.type_reject, at, f"redefinition of parameter '{name}'")
                     return False
                 seen.add(name)
         return True
@@ -820,7 +820,7 @@ class DeclChecks:
             if name is None:
                 continue
             if name in seen:
-                self.type_reject(at, f"redefinition of parameter '{name}'")
+                self.acting_on(at, self.type_reject, at, f"redefinition of parameter '{name}'")
                 return
             seen.add(name)
 
@@ -989,7 +989,7 @@ class DeclChecks:
 
     # -- _Atomic, _Alignas -------------------------------------------------------------------------------------
     def check_atomic_specifier(self, spec):
-        self.about(None)
+        self.about(spec)                # (acted on once it is read: `_Atomic(int [u])`)
         if not self.check_on:
             return
         t = self.type_name_ft(spec["target"])
@@ -1108,6 +1108,56 @@ class DeclChecks:
             self.designation_checks(item)
         finally:
             self.before_typos = False
+
+    def check_offsetof(self, e, struct=None):
+        """Sema::BuildBuiltinOffsetOf, as the `)` is read: a complete struct or union, its members one by one (an
+        unknown one: at the builtin; of what is no struct: at the member's name), arrays under a subscript (at its
+        `]`) of integer type (at the subscript); audit9 Zc."""
+        if not self.check_on:
+            return
+        saved, self.before_typos = getattr(self, "before_typos", False), True
+        self.about(e)
+        try:
+            path, node = [], e["arguments"][1]
+            while node["type"] != "Identifier":
+                path.append(node)
+                node = node["base"]
+            path = [node] + path[::-1]
+            t, at = self.type_name_ft(e["arguments"][0]), self.start_of(e)
+            if t is None and struct is not None:
+                t = ("s", struct, frozenset())      # (one defined there without a tag)
+            if t is not None and t[0] in ("s", "e") and self.incomplete(t):
+                if t[0] == "s":
+                    self.type_reject(at, f"offsetof of incomplete type {self.show(t)}")
+                    return
+            for part in path:
+                if t is None:
+                    return
+                if part["type"] == "SubscriptExpression":
+                    if t[0] != "a":
+                        self.type_reject(self.end_of(part) - 1, f"offsetof requires array type, {self.show(t)} invalid")
+                        return
+                    index = None if self.names_unresolved(part["index"]) else self.value_ft(part["index"])
+                    if index is not None and self.vk(index) and not self.is_integer(index):
+                        self.type_reject(self.written_start(part["index"]), "array subscript is not an integer")
+                        return
+                    t = t[1]
+                    continue
+                name = part["name"] if part["type"] == "Identifier" else part["member"]
+                place = at if part["type"] == "Identifier" else self.end_of(part) - len(name)
+                if t[0] != "s":
+                    if t[0] in ("b", "p", "e", "a", "f"):
+                        self.type_reject(place, f"offsetof requires struct, union, or class type, {self.show(t)} invalid")
+                    return
+                if not self.fields_known(t[1]) or self.incomplete(t):
+                    return
+                field = self.find_field(t[1], name)
+                if field is None:
+                    self.type_reject(at, f"no member named '{name}' in {self.show(t)}")
+                    return
+                t = self.var_ft.get(field)
+        finally:
+            self.before_typos = saved
 
     def names_unresolved(self, e):
         """An identifier of ``e`` names nothing (kept only by the analyses that go on after an error)."""
