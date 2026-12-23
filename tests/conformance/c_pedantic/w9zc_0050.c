@@ -1,0 +1,1 @@
+struct { const x y; };

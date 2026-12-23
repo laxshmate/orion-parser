@@ -448,13 +448,14 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         # (an extension Clang reports with -pedantic-errors and parses on: the whole text is read on past it,
         # extensions only collected, and a constraint error of a construct that ends before it comes first —
         # `enum { A = sizeof((char[]){ { "x" } }), B = sizeof((int[]){ }) };`: A's conversion error)
-        passes.insert(0, dict(tolerant=False, _collect_pedantic=True))
+        passes.insert(0, dict(tolerant=False, _collect_pedantic=True, keep_undeclared=True))
         # (a syntax error later in the file stops that analysis: again on the text up to the end of the declaration
         # that holds the extension, the rest blank — audit8 R20)
         def through_declaration(source, at=error.offset):
             end = _declaration_end_after(source, at)
             return source[:end] + "".join(c if c in "\r\n" else " " for c in source[end:])
-        passes.insert(1, dict(tolerant=False, _collect_pedantic=True, edit_preprocessed=through_declaration))
+        passes.insert(1, dict(tolerant=False, _collect_pedantic=True, keep_undeclared=True,
+                              edit_preprocessed=through_declaration))
     if cut is not None and completed is not None:
         def edit(source, cut=cut, completed=completed):
             tail = " " + completed + " "
@@ -462,11 +463,35 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if len(rest) > len(tail):       # (the same length: the line map stays as it is)
                 tail += "".join(c if c in "\r\n" else " " for c in rest[len(tail):])
             return source[:cut] + tail
-        passes.insert(0, dict(tolerant=False, edit_preprocessed=edit, _collect_pedantic=True))
+        edit.unchanged_before = cut         # (the places before it are the file's)
+        passes.insert(0, dict(tolerant=False, edit_preprocessed=edit, _collect_pedantic=True, keep_undeclared=True))
     elif cut is None:
         as_zero = _zero_literal_edit(error)
         if as_zero is not None:
-            passes.insert(0, dict(tolerant=False, edit_preprocessed=as_zero, _collect_pedantic=True))
+            passes.insert(0, dict(tolerant=False, edit_preprocessed=as_zero, _collect_pedantic=True,
+                                  keep_undeclared=True))
+    if getattr(error, "pending_flush", False):
+        # (an undeclared identifier: the text parses, the identifier kept — a syntax error may come later, then
+        # through the end of its declaration; audit9 Zc)
+        def typo_declaration(source, at=error.offset):
+            end = _declaration_end_after(source, at)
+            return source[:end] + "".join(c if c in "\r\n" else " " for c in source[end:])
+        passes[:0] = [dict(tolerant=False, _collect_pedantic=True, keep_undeclared=True),
+                      dict(tolerant=False, _collect_pedantic=True, keep_undeclared=True,
+                           edit_preprocessed=typo_declaration)]
+    if getattr(error, "knr", False):
+        # (a parameter declaration of a K&R definition: the declarations through this one, then an empty body — the
+        # definition may have none, or an error of its own; audit9 Zc)
+        def closed_definition(source, at=getattr(error, "process_at", error.offset)):
+            if source.startswith("{", at):
+                return source               # (the body is reached: complete)
+            # (reported between two declarations: those before it)
+            end = at if source[:at].rstrip().endswith(";") else _declaration_end_after(source, at)
+            body = " { } " if end < len(source) or source.endswith(";") else " ; { } "
+            rest = "".join(c if c in "\r\n" else " " for c in source[end:])
+            return source[:end] + body + rest[len(body):]
+        passes.insert(0, dict(tolerant=False, _collect_pedantic=True, keep_undeclared=True,
+                              edit_preprocessed=closed_definition))
     # (-Wstrict-prototypes is reported while the declarator is parsed, at its `(`: the redeclaration checks of Sema
     # — a builtin's definition, a redefinition, conflicting types, a different kind of symbol — come after it,
     # though they stand at the name just before the `(`; audit9 P)
@@ -477,7 +502,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     for extra in passes:
         _ORDERING.active = True
         try:
-            unit = _analyze_c_unit(path, include_dirs, defines, root, gnu_extensions, **extra, **options)
+            unit = _analyze_c_unit(path, include_dirs, defines, root, gnu_extensions, **{**options, **extra})
             unit.force_checks = True
             unit.collected_semantic = []
             complete = False
@@ -486,7 +511,15 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 complete = True
             except Exception:
                 pass
-        except Exception:       # (the analysis may still stop, at the preprocessor or the completion: nothing)
+        except Exception as stop:   # (the analysis may still stop, at the preprocessor or the completion: nothing)
+            earlier = getattr(stop, "__cause__", None)
+            if getattr(error, "acts_first", False) and hasattr(extra.get("edit_preprocessed"), "unchanged_before") \
+                    and isinstance(earlier, CParseError) and earlier.offset < cut \
+                    and getattr(earlier, "raised_at", 0) <= cut + 1 \
+                    and not getattr(earlier, "pending_flush", False):
+                # (what stands before the syntax error is complete, and the parser finds an error of its Sema:
+                # `static int x(void) 5` in a block; audit9 Zc)
+                return str(stop)
             continue
         finally:
             _ORDERING.active = False
@@ -497,16 +530,37 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         limit = max(error.offset, getattr(error, "process_at", error.offset))
         typo_limit = limit
         if getattr(error, "pending_flush", False) and getattr(error, "source_text", None) is not None:
-            typo_limit = max(limit, _full_expression_end(error.source_text, error.offset))
+            typo_limit = max(limit, getattr(error, "typo_end", None)
+                             or _full_expression_end(error.source_text, error.offset))
         # (the declarator Clang's Sema has not acted on when it reports the error — implicit int comes as it converts
         # the declarator's specifiers, a K&R function's declarator waits for its parameter declarations: the errors
         # of that declarator's own Sema come later, though they stand before; audit9 Z)
-        unacted = getattr(error, "unacted", ())
+        unacted, begins = getattr(error, "unacted", ()), getattr(error, "begins", None)
+        acted_from = getattr(error, "acted_from", None)
+        # (what stands before the syntax error is complete, and the parser finds an error of its Sema: `static int
+        # x(void) 5` in a block; audit9 Zc)
+        first = next(iter(getattr(unit, "collected_checks", ())), None) if getattr(error, "acts_first", False) \
+            and hasattr(extra.get("edit_preprocessed"), "unchanged_before") else None
+        if first is not None and first[0].offset < cut and getattr(first[0], "raised_at", 0) <= cut + 1:
+            unacted = set(unacted) | set(getattr(first[0], "unacted", ()))
+            acted_from = getattr(first[0], "acted_from", None)
+        else:
+            first = None
         for at, until, message, early, start, acting in unit.collected_semantic:
-            if acting is not None and acting in unacted:
+            if acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
+                    and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from):
+                continue
+            if begins is not None and at is not None and at >= begins:
+                continue
+            name_at = acting[1] if isinstance(acting, tuple) else acting
+            if isinstance(name_at, int) and name_at > typo_limit and start is None:
+                # (a declarator whose name is not read yet — not an expression in its specifiers: audit9 Zc)
                 continue
             # (a construct that holds the undeclared identifier is acted on after the typo is reported, unless
             # Clang checks it first: ``early``)
+            literal = getattr(extra.get("edit_preprocessed"), "literal", None)
+            if literal is not None and start is not None and until is not None and start <= literal < until:
+                continue                        # (it holds the literal: `if ((I4)5.xx)`)
             holds = start is not None and until is not None and start <= error.offset < until
             bound = typo_limit if early or not holds else limit
             if at is not None and at < bound and until is not None and until <= bound:
@@ -514,7 +568,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     continue            # (an error about the name `f` of `f(`: Sema acts on it after the declarator)
                 if implicit and "cannot have __fp16 type" in message:
                     continue
-                found.append((at, message))
+                found.append((at, message, start, until))
+        if not found and first is not None:
+            return first[1]
         if found or (complete and unacted and not extra.get("tolerant")):
             break               # (complete: the declarator was read as a whole, the tolerant analysis cuts it)
     return _first_found(found)
@@ -523,7 +579,15 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
 def _first_found(found):
     """The first error found: the builder checks in Clang's order — `int a[1][] = 0;` has the element type's error
     (GetTypeForDeclarator) before the initializer's, though the initializer's is at the name, earlier (audit8 R20)."""
-    return found[0][1] if found else None
+    if not found:
+        return None
+    first = found[0]
+    for item in found[1:]:
+        # (two expressions: the one that ends before the other starts was acted on first, whatever the order the
+        # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
+        if item[2] is not None and first[2] is not None and item[3] <= first[2]:
+            first = item
+    return first[1]
 
 
 def _zero_literal_edit(error):
@@ -543,6 +607,7 @@ def _zero_literal_edit(error):
 
     def as_zero(source, at=literal.start(), end=literal.end()):
         return source[:at] + "0" + " " * (end - at - 1) + source[end:]
+    as_zero.literal = literal.start()
     return as_zero
 
 
@@ -809,8 +874,10 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
         # A .i is reported at the original file:line:col of its line markers, like a .c
         message = source_diagnostic(source, path, error) if preprocessed or _MARKER_ANYWHERE.search(source) \
             else str(error)
-        if result is not None and not edited:
+        if result is not None and (not edited or error.offset < getattr(edit_preprocessed, "unchanged_before", 0)):
             message = _recorded_error_message(result, error, message)
+        if preprocessed and not edited and error.offset >= len(source):
+            message = _at_end_of_file(path, message)
         mount = _WSL_MOUNT.match(message)
         if mount and os.name == "nt":
             message = f"{mount[1].upper()}:/{mount[2]}"
@@ -843,6 +910,12 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
                  positions=positions, _alive=alive, _tokens={t["offset"]: t["value"] for t in tokens})
     base = path.absolute().parent
     unit.errors, unit.assumed_types = errors, assumed
+    unit.collected_checks = []
+    for error in getattr(pipeline, "collected_checks", None) or ():
+        message = source_diagnostic(source, path, error)
+        if result is not None and (not edited or error.offset < getattr(edit_preprocessed, "unchanged_before", 0)):
+            message = _recorded_error_message(result, error, message)
+        unit.collected_checks.append((error, message))
     unit.gnu_extensions, unit.tolerant, unit.lenient = gnu_extensions, bool(tolerant), bool(lenient)
     _build_line_map(unit, raw, base=base)
     if tolerant and result is not None:
@@ -858,6 +931,21 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
     if not with_defines:
         _macros_from_originals(unit)
     return unit
+
+
+def _at_end_of_file(path, message):
+    """An error at the end of the file, placed as Clang places its end-of-file token: before the file's last newline
+    (Preprocessor::HandleEndOfFile), in characters; audit9 Zc."""
+    try:
+        text = Path(path).read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return message
+    for newline in ("\r\n", "\n\r", "\n", "\r"):
+        if text.endswith(newline):
+            text = text[:-len(newline)]
+            break
+    lines = re.split(r"\r\n|\n|\r", text)
+    return re.sub(r":\d+:\d+: ", lambda m: f":{len(lines)}:{len(lines[-1]) + 1}: ", message, count=1)
 
 
 def _raw_ucn_offsets(result):

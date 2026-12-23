@@ -1,0 +1,1 @@
+int f(inline x);
