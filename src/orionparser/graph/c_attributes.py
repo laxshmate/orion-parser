@@ -1092,8 +1092,12 @@ class _ExpressionParser:
     def assignment(self):
         left = self.conditional()
         if self.peek("="):
-            self.take()
+            op = self.take()
             right = self.assignment()
+            if left["type"] in ("NumericLiteral", "CharacterLiteral", "BinaryExpression", "CallExpression",
+                                "ConditionalExpression", "AssignmentExpression") and not (
+                                    right["type"] == "Identifier" and self.b.lookup(right["name"]) is None):
+                raise _Syntax(op[2], "expression is not assignable")
             return self.node({"type": "AssignmentExpression", "operator": "=", "left": left, "right": right},
                              self.span(left)[0], self.span(right)[1])
         return left

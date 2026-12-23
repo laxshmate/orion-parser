@@ -1141,6 +1141,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         """association : type_name ':' assignment
                        | DEFAULT ':' assignment"""
         p.set_lexpos(0, p.lexpos(1))
+        self.typos_corrected(self.start_of(p, 3))       # (each association's: ParseGenericSelectionExpression)
         p[0] = {"type": "GenericAssociation", "target": None if p.slice[1].type == "DEFAULT" else p[1],
                 "expression": p[3]}
 
@@ -1716,6 +1717,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.identifier_lists = make_dict()
         self.void_parameters = make_set()
         self.void_declarations = make_set()
+        self.implicit_start = None       # the name's offset of a file-scope declaration with implicit int
+        self.acts_first = self.implicit_pending = False
+        self.pending_unacted, self.pending_knr, self.typo_bound = frozenset(), False, None
         self.knr_function = None         # the name's offset of the K&R definition whose declarations are read
         self.knr_names = {}              # its parameters: declared yet?
         self.modifier_implicit = None    # declaration specifiers without a type were reduced (p_gnu_implicit_specifiers)
@@ -1819,8 +1823,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         reproduced for the others (spec §12.19).  Returns (the token after them, the token stream)."""
         c23_message = "[[]] attributes are a C23 extension"
         if self.c23_extension(token) and not self.tolerant and (
-                self.knr_function is not None and self.knr_between_declarations(parser)
-                or [sym.type for sym in parser.symstack[-3:]] == ["PARAM_OPEN", "identifiers", ")"]):
+                [sym.type for sym in parser.symstack[-3:]] == ["PARAM_OPEN", "identifiers", ")"]):
             self.pedantic_error(token.lexpos, c23_message)      # (as the `[[` is read, before its place is judged)
         self.not_a_parameter_declaration(token, parser)
         if [sym.type for sym in parser.symstack[-3:]] == ["PARAM_OPEN", "identifiers", ")"] and not self.tolerant:
@@ -2019,6 +2022,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.labels = {}
         self.goto_targets = {}
         self.after_colon = 0
+        self.lookahead_offset, self.lookahead_type = 0, None        # (the token read last)
         self.after_asm_label = False
         self.asm_spots = {}
         self.asm_strings = {}
@@ -2891,12 +2895,15 @@ class CGrammar(DeclarationRules, LexicalRules):
             if self.expected_after_previous(None, after_declarator=True) == "expected ';'" and not self.tolerant:
                 raise self.after_previous_error(len(self.source), "expected ';'")
             raise self.error(len(self.source), "unexpected end of file")
-        if top is not None and top.type == ")" and not self.tolerant:
+        # (a type name in parentheses, `sizeof(int();`, wants its `)` first: Parser::ParseParenExpression)
+        type_name = _symbols_before(self._parser, ")")[-3:]
+        parenthesized = type_name[1:] == ["(", "type_name"] and type_name[0] not in self._TYPE_NAME_KEYWORDS
+        if top is not None and top.type == ")" and not self.tolerant and not parenthesized:
             opening = stack[-2] if stack[-2].type == "PARAM_OPEN" else stack[-3] if len(stack) > 2 and \
                 stack[-3].type == "PARAM_OPEN" and stack[-2].type == "parameters_opt" and not stack[-2].value else None
             if opening is not None:
                 self.require_prototype(opening.lexpos)      # (its declarator is not reduced yet)
-        if self.pending_prototypes and _symbols_before(self._parser, ")")[-1:] in (
+        if self.pending_prototypes and not parenthesized and _symbols_before(self._parser, ")")[-1:] in (
                 ["parameters_opt"], ["type_name"], ["abstract_declarator"]):
             self.report_prototypes(None)        # (`h(int();`: the parameter is acted on before the `)` is wanted)
         kinds = [getattr(sym, "type", None) for sym in stack]

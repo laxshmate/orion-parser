@@ -3712,6 +3712,8 @@ K&R の宣言の並びはそこで終わる(`f(a, b) int a; __extension__ int b;
 **括弧の初期化子の要素**(`Parser::ParseBraceInitializer` が 1 要素ごとに。指示子付きの要素は**値が先、指示子が後**: `{ [u] = v }` は `v`)、**範囲指示子の 2 つ目**(定数式として読む: `{ [u ... v] = w }` は `v`)、**配列の境界**、**`typeof` の被演算子**、
 **ビットフィールドの幅**、**列挙子の値**、**`_Alignas` の被演算子**、**`_Static_assert` の条件**、添字の**土台**(本当の始まりから。`__builtin_shufflevector` `__builtin_convertvector` が土台のときも)。だから厳密モードでも `(int){u} ?: 1`・`sizeof(int[u]) ?: 1` は `u` が GNU の拡張より先。
 呼び出しの引数・指示子・`offsetof` のメンバの中では式はまだ途中(`g(u, 1 ?: 2)`、`{ [u] = 1 ?: 2 }` は拡張が先)。**遅れない誤り**: 未宣言の関数の呼び出しと、文の先頭の識別子はその場で出る(`u + f(1)` は `f`、`u + ({ v; })` は `v`)。
+(**訂正**: 遅れている間に、同じ完全式の中で先に読み終わった部分式の Sema の誤りは先に出る: `g(u, y.m)` は `y.m`。構文の誤りとの順、`,` の後に式が始まらないときの扱い、
+`goto *` の拡張の位置とともに §12.22.16 の R2。)
 未宣言の識別子を含む定数式は検査しない(依存式。`expression is not an integer constant expression` を重ねて出さない)。
 実装は `pipeline.typos_corrected`(その構文の始まりから後の最初の未宣言の識別子を、訂正済みにする)、`undeclared`(前の完全式のものが残っていれば訂正済みにする)、`pending_in_progress`(識別子を含む式がまだ終わっていないか)、`error_at_once`、`c_checks.check_ice`(`names_unresolved`)。
 あわせて: 範囲指示子・case 範囲の拡張は `...` を shift した所で報告(その後の字句の拡張 `0b10` より先)、古い指示子 `a : u` の拡張は値より先、`(_Alignas` は型名の始まりではない(`expected expression`)、`return <型>` は `expected expression`、
@@ -3731,7 +3733,7 @@ K&R の宣言の並びはそこで終わる(`f(a, b) int a; __extension__ int b;
    (K&R の定義の型は、この時点では引数のある型なので `nonnull(3)` の範囲や `main` の引数の型も検査される)。
 - **`,` の後に属性は書けない**: `ParseDeclGroup` と違い、`ParseKNRParamDeclarations` は `,` の後ですぐ宣言子を読む。`int a, __attribute__((x)) b;` は `__attribute__` の所で `expected identifier or '('`(`*` の後や宣言子の後は書ける)。`__extension__` も同じ。
 - 宣言子の後は `,` か `;` だけ(`=`・asm ラベル・`{` は `expected ';' at end of declaration`、前のトークンの終わり。`:` だけはその位置)。
-- 宣言の始まりに `_Static_assert` と属性は書けるが(`isDeclarationSpecifier`)、続きが宣言子でなければ `expected identifier or '('`(`_Static_assert` はそれ自身の位置、`__attribute__((x)) {` は `{`)。`__extension__` と `[[…]]` は並びを終わらせる(2 と 3)。`f(a) [[x]]` は `an attribute list cannot appear here`。
+- 宣言の始まりに `_Static_assert` と属性は書けるが(`isDeclarationSpecifier`)、続きが宣言子でなければ `expected identifier or '('`(`_Static_assert` はそれ自身の位置、`__attribute__((x)) {` は `{`)。`__extension__` と `[[…]]` は並びを終わらせる(2 と 3)。`f(a) [[x]]` は `an attribute list cannot appear here`(厳密モードは `[[` の拡張が先: `[[]] attributes are a C23 extension`)。
 - 引数の宣言の中で定義した**タグと列挙子は本体からは見えない**(プロトタイプの有効範囲が閉じる)。プロトタイプの有効範囲では同じタグをもう一度定義できる(定義の引数の並び `void f(struct s {…} a, struct s {…} b) { }` も)。
 - `=` や `;` が要る所で、定義でない宣言子に識別子の並びがあれば、それが先(`int (*f)(a) int a;`、`int f(a) = 3;`)。
 実装: 構文の側は `declarations.py` の `p_old_head`(`knr_function` = まだ処理していない関数の名前の位置)・`knr_specifiers`・`knr_head`・`knr_declarator`、`pipeline.py` の `knr_token`・`knr_syntax_error`・`not_a_parameter_declaration`。
@@ -3742,7 +3744,7 @@ K&R の引数の属性は `declarator_attribute_split` で分け(最初の宣言
 その宣言子**自身**の Sema(配列の大きさ・要素、戻り値の型、ベクトルと属性の Sema、再宣言、引数の不完全型)は後: `x[-1];`・`f(void)[3];`・`f(int a) __attribute__((ext_vector_type(4))) {` は 1:1、`f(int a[-1]);`・`x[u];` は中の誤り。
 グラフの検査は「どの宣言子の Sema か」を名前の位置で記録し(`SemanticChecks.acting_on`)、構文の誤りは「まだ処理していない宣言子」(`unacted`)を持つ。両者が一致する誤りは順の判定で数えない。以前は、宣言子の終わりより前に立つ誤りを全部先としていた。
 - 指定子だけのとき(`static f(a)` `const *p`)も同じ時点・**名前の位置**(以前は指定子の直後で、`*` や `(` の位置)。ファイル有効範囲・ブロック・K&R の引数。`const;` は `declaration does not declare anything`(GNU では警告)。
-- `x __attribute__((y));` は `unknown type name 'x'`(`ParseImplicitInt`: 名前の後が `( [ ) ; , = { :` か asm でなければ型名の書き誤り)。`x __asm__("y");` は暗黙の int。
+- `x __attribute__((y));` は `unknown type name 'x'`、`x __asm__("y");` は暗黙の int。どちらかは**次のトークンだけ**で決まる(§12.22.16 の R1。2026-12-23 に直した: 以前は宣言指定子か属性が続くときだけ見ていて、`static x 5;` `x->y;` を暗黙の int、`static x : 3;` を構文の誤りとしていた)。
 - 宣言子の後に `;` が無い誤り(`static *x 5;`)は暗黙の int の後。
 - `_Thread_local` と `register` `auto` `typedef` の組は 2 つ目の語の位置(`cannot combine with previous …`)。
 
@@ -3758,7 +3760,7 @@ K&R の引数の属性は `declarator_attribute_split` で分け(最初の宣言
    格上げ後の型と適合しない引数があれば、厳密モードは**最初のその引数の名前**(K&R の宣言の中)で `promoted type … of K&R function parameter is not compatible with …`(`-Wknr-promoted-parameter`)。この比較は引数自身の修飾子も見る(`f(const int, const char *)` と `int a` は `a` が先)。
    無視しない修飾子: 配列の要素のもの(`const int (*)[3]` と `int (*)[3]` は誤り)。ただし配列の typedef に使う所で付けたもの(`const A *`)は無視する。
 3. それ以外は `conflicting types for 'f'`(関数の名前): 指す型・符号・幅・`_Atomic` の違い、個数、戻り値の違い(戻り値は修飾子も見る)、**K&R の定義が先**で後のプロトタイプが格上げ後の型と違うとき(拡張は使えない)。
-- 2 で合併した関数の型は**宣言した型**のプロトタイプ(可変引数は先のもの)。だから `int f(const char *); int f(a) char *a; {…} int f(const char *);` は 3 つ目が誤りで、`int f(char *);` なら受理。1 なら格上げ後の型のまま。`int f();` は先の宣言のプロトタイプを引き継ぐ。
+- 2 で合併した関数の型は**宣言した型**のプロトタイプ(可変引数は先のもの)。だから `int f(const char *); int f(a) char *a; {…} int f(const char *);` は 3 つ目が誤りで、`int f(char *);` なら受理。1 なら格上げ後の型のまま。`int f();` は先の宣言のプロトタイプを引き継ぐ(引き継いだプロトタイプでは配列の要素の修飾子も無視する。組込みのライブラリ関数のプロトタイプも引き継ぐ: §12.22.16 の R5)。
 - **式の中の K&R 関数はプロトタイプの無い型**(`hasPrototype()` が偽。先にプロトタイプがあっても): `int (*p)(int, int) = f;` は受理、`int (*p)(char) = f;` は誤り。後でまたプロトタイプを宣言すれば戻る。直接の呼び出し(`f(…)` `(&f)(…)`)は引数の型だけを検査し、個数は警告どまり。
 - 組込みのライブラリ関数(`strcmp` `printf` など)の K&R の定義は、組込みの宣言が「先のプロトタイプ」(適合しなければ警告で、定義だけの型になる)。
 実装: `c_types.merge_function`(判定と合併した型と 2 の引数)、`declare_function_type`(`var_ft` = 式の型、`knr_merged` = 合併したプロトタイプ)、`parameter_use`(引数自身の修飾子)、`knr_promotions`、`check_call_types`。
@@ -3773,9 +3775,8 @@ K&R の引数の属性は `declarator_attribute_split` で分け(最初の宣言
 **Z5・Z6 の実測**(2026-12-23、3 ターゲットとも同じ数): 型の組 36 × 36(プロトタイプが先。後のものは一部)と手書き 346 本の計 2,613 本: 直す前 → 後、GNU 2451 → 2608、厳密 2433 → 2605。
 clang が受理して Orion が拒否するもの: GNU 110 → 0、厳密 10 → 0。Z2〜Z4 の変種 1,045 本は 1,027 / 1,027 になった。
 
-**残る差**:
-- K&R の並び: `typedef int f; int f(a) int a, a; {`(`redefinition of 'f' as different kind of symbol` を名前の所で出す)、宣言の間の `#pragma pack` など(clang ではそこで並びが終わる。K&R に限らず、宣言の途中の pragma のトークンを見ていない)、
-  `f(a[u])`(指定子の無い引数の宣言子の中の式)。
+**残る差**(§12.22.16 で直したものは除いた):
+- K&R の並び: 宣言の間の `#pragma pack` など(clang ではそこで並びが終わる。K&R に限らず、宣言の途中の pragma のトークンを見ていない)。
 - 再宣言: プロトタイプの中で初めて現れた `struct q *` `enum e *`(その有効範囲だけの型。Orion は型不明として受理)、`packed` の enum の格上げ、厳密モードの `function cannot return qualified void type`、`_Atomic struct q` の戻り値の位置、
   不完全な型を返す関数の呼び出し、固定の引数の K&R 関数の中の `va_start`。
 - K&R と関係なく元からある差: `weak` と `static`、`vector_size("x")` `vector_size(4.0)`、`_Atomic` のベクトル、引数の `mode` の大きさ、属性の引数の複合リテラル、属性の括弧の誤りの位置、
@@ -3849,3 +3850,52 @@ GNU モードはこの表を使わない(値は GCC 11 のもの: §3.1)。
 
 **統合(Z と Zb)**: `GRAPH_SCHEMA_VERSION` は 20 → 21。判定(Z)と厳密モードの `__has_*` の表・
 三つ組ごとの定義済みマクロ(Zb)が変わったので、それ以前に作ったキャッシュを使わせない。
+
+#### 12.22.16 担当 Zc の項目(暗黙の int と知らない型名・宣言子の Sema の順・typo を訂正する前に処理されるもの・K&R の誤りの順・引き継いだプロトタイプ)
+
+Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした規則の漏れ)への対応。正解役と組は §12.22.14 と同じ。**位置だけでなく文言も比べる**(以前の比較は位置だけで、同じ位置の別の誤りを 2 度見逃した)。
+テストは `tests/graph/test_c_audit9_zc.py`(clang の位置と文言を埋め込んだ表)と `tests/conformance/c_pedantic/w9zc_*.c`。
+
+**R1 暗黙の int か、知らない型名か**(`Parser::ParseImplicitInt`)。宣言指定子を読んでいて、型指定子がまだ無く、型名でない識別子 `x` が来たら、**次のトークンだけ**で決める:
+- 次が `[` `(` `)` `;` `,` `=` `{` `:` か asm(GNU モードの `asm` を含む)なら `x` は宣言する名前(暗黙の int)。それ以外(識別子、数、`->`、`]`、宣言指定子、GNU の属性、ファイルの終わり …)なら **`unknown type name 'x'` をその場で**(後ろの何よりも先に)出す。`[[` は `[`。
+- 同じ名前のタグが見えていれば文言は `must use 'struct' tag to refer to type 'k'`(文の先頭の識別子も同じ)。
+- 型名だけの所(`_Generic` の関連、`_Atomic( )`、`_Alignas( )`、`__builtin_offsetof` などの引数、enum の基底型)に暗黙の int は無い: 識別子は必ず知らない型名、`const` だけなら `expected a type`。`sizeof(const x)` は `x` で `expected ')'`。
+- 引数の並びの `f(x, y)` は識別子の並び、`f(x y)` `f(x[3])` `f(int a, x)` `f(*x)` は指定子の無い引数。文の先頭の `x y;` は式(`use of undeclared identifier`)。
+- GNU の属性で始まるブロックの要素は宣言(`__attribute__((unused)) x = 1;`)。続きが式なら `expected identifier or '('`(宣言済みの識別子も)、文なら `'unused' attribute cannot be applied to a statement`(文を読み終えてから)。ラベルの直後の属性はラベルのもの。
+- `(__extension__ int)1` は `int` で `expected expression`、`_Generic(1, __extension__ int: 1)` は `expected a type`。
+
+**R2 typo を訂正する前に出るもの**(§12.22.14 Z1 の続き)。
+- 未宣言の識別子が訂正される所(その構文の終わり)までに Sema が処理し終えた、**その識別子を含まない**部分式の誤りは先: `g(u, y.m)`、`y + u, y.m`。含むものは依存式で検査しない。例外は型を見ない検査(`__builtin_choose_expr(y, u, 1)` の条件、`__builtin_offsetof` の添字の型)。
+- 条件(`if` `while` `switch` …)の型の検査は `)` で、本体より先(`switch (1.5) { case u: ; }`)。
+- **構文の誤りとの順**: 足りないトークンに気付いた構文が、先に自分の中の typo を訂正するかどうかで決まる。括弧・添字・呼び出しの引数・条件・初期化子・`case` は訂正が先(`y = (x z);` は `x`)、
+  式文の `;`、`?:` の `:`、`(T)(…)` の `)`、指示子と `offsetof` の `]`、専用の構文を持つ組込みの `,` は**足りないトークンが先**(`y = x z;` は `expected ';'`)。被演算子が無い誤り(`(x + )`)は常に先。
+- `,` の後が式の始まりでない(宣言指定子、`{` `}` `if` `for` …)とき、clang はコンマ演算子を読まない(`isNotExpressionStart`): `(x, int)` の誤りは `,` の所。`(T)(x, int)` だけは式の並びとして読む。
+- `goto *u;` の拡張は `*` を読んだ所(`u` より先)。`goto *e;` の `e` は `const void *` に変換できなければ誤り。
+- 式の後の GNU の属性は構文の誤り(`y + 1 __attribute__((unused));`。以前は字句の段階で捨てて受理していた)。ビットフィールドの幅の後だけ書ける。
+
+**R3 宣言子の Sema の順**(`Sema::ActOnDeclarator`)。1 つの宣言子を読み終えると: 暗黙の int → 指定子の `restrict` → 宣言子の型(外側の部分から。関数の部分では戻り値の型、識別子の並び `a parameter list without types …`)→ `-Wstrict-prototypes` →
+`_Noreturn` → 記憶域クラス → `inline` → `_Thread_local` → 属性(`_Alignas` は関数・typedef・`register` の変数に付けられない)→ 再宣言(別の種類の記号)。引数は 記憶域クラス・`inline` → 型 → 名前の重なり → 属性。メンバはビットフィールドの幅を読んでから。
+- 次のトークンが宣言子の続きでも `;` でもない誤り(`static x : 3;` `int x(a) y;` `x __asm__("l") y;`)では、**宣言子の Sema が先、`;` の誤りが後**。ただしファイル有効範囲の関数の宣言子の後が本体でも `;` `,` `=` 指定子でもなければ
+  `expected function body after function declarator` だけで、宣言子は処理されない。ブロックの中の `int x(a) {` は `function definition is not allowed here` が先。
+- `typedef` の付いた関数定義は、K&R の宣言や Sema より先に `function definition declared 'typedef'`(宣言子の次のトークン)。`f(void) _Noreturn` は `'_Noreturn' keyword must precede function declarator`。
+- 名前だけの宣言の無い宣言: `restrict` `inline` `_Noreturn` は両モードで誤り、`typedef` は厳密モードで `typedef requires a name`。`[[x]] int;` は `an attribute list cannot appear here`。
+- メンバの宣言と型名の記憶域クラス・関数指定子は指定子を読み終えた所で(宣言子の中の誤りより先)。`struct s { int a }` の最後の `;` は無くてもよい(拡張。厳密モードだけ誤り)。
+
+**R4 K&R の引数の宣言の誤り**(Z2 の漏れ)。並びの途中の誤り(未宣言の識別子、名前の重なり、名前違い、本体が無い …)より前の宣言の Sema の誤りは、その宣言が読み終わっていれば必ず先。関数の宣言子自身の Sema(R3 の全部)は `{` の後。
+引数の宣言の中の関数の引数の名前も重なりを見る(`int f(a) int (*a)(int x, int x); {`。すべての関数の宣言子で同じ)。`f(a, b);` `f(a, b) __asm__("g") int a;` は定義ではない(識別子の並びの誤り)。
+
+**R5 引き継いだプロトタイプ**(Z5 の漏れ。`Sema::MergeFunctionDecl`)。プロトタイプの後の `int f();`(同じ有効範囲)は先のプロトタイプの**正規の型**を引き継ぐ。正規の配列の型は要素の修飾子を自分に持つので、K&R の定義との「宣言した型どうし」の比較で
+**先の型の側の**配列の要素の修飾子も無視される: `int f(const int (*)[2]); int f(); int f(a) int (*a)[2]; {…}` は受理、修飾子が K&R の側にだけあれば誤り。比較は段ごとで、そのまま適合する部分はそれ以上見ない。
+- 組込みのライブラリ関数も同じ: `int strcmp();` は組込みのプロトタイプを引き継ぎ、後の食い違う宣言・定義は `conflicting types`、呼び出しは引数の個数も検査する(`int strcmp();` 無しの K&R の定義は警告どまり)。戻り値が違うか可変引数なら引き継がない。ブロックの中の `int abs();` はそのブロックの中だけ。
+- `__typeof__(f) f;`(K&R の定義の後)は `int ()` として合併する: `char` などの引数があれば `conflicting types`。
+- 呼び出しの引数の `void`: `passing 'void' to parameter of incompatible type …`、プロトタイプの無い所では `argument type 'void' is incomplete`。
+
+**R6 ほか**: ファイルの終わりの誤りの位置は最後の改行の所(以前は次の行の 1 桁目)。`__builtin_offsetof` のメンバの検査(無いメンバ、構造体でない、配列でない、添字の型)。プロトタイプの中の後の引数の境界は前の引数の型を知る(`int f(char a, int b[sizeof(a)]);` の誤拒否を修正)。
+属性の引数の `=`・`?:`・文の式。厳密モードの暗黙の int の文言は clang と同じ(以前は `unexpected 'x'`)。
+
+**実装**: `pipeline.py` の `unknown_type_name`・`parameter_without_specifiers` と `implicit_specifiers`(指定子が無いことを表す、文字の無いトークン)・`typos_at_error`・`comma_ends_expression`・`after_attributes`・`report_prototypes`・`after_label_error`、
+`declarations.py` の `specifiers_place`(指定子の立つ所)・`act_on_declarator`(構文の側で見つける Sema の誤り。先の誤りを探す解析の中では記録だけして読み進む = `collected_checks`)・`knr_definition_head`。
+誤りは次の印を持ち、`source_map._semantic_error_before` が順を決める: `unacted`(まだ処理していない宣言子の名前。`("later", 名前)` は属性以後の段)・`begins`(その宣言の始まり)・`typo_end`(typo を訂正した所)・`acts_first`(誤りの前までが完成している)・`acted_from`・`knr`(そこまでの宣言に空の本体を付けて調べる)。
+グラフの側は `SemanticChecks.acting_on` の値が同じ形で対応する。
+
+@@MEASURE@@

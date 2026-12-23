@@ -3257,7 +3257,9 @@ class TypeChecks:
             return self.loosely_compatible(a[1], b[1], canonical, depth + 1)
         if a[0] == "f":
             if (a[2] is None) != (b[2] is None) or a[3] != b[3]:
-                return self.compatible(a, b)
+                # (one without a prototype: its result as it is compared above, the parameters as they are)
+                return _combine([self.loosely_compatible(a[1], b[1], canonical, depth + 1),
+                                 self.compatible(a, (b[0], a[1]) + tuple(b[2:]))])
             pairs = [(a[1], b[1])] + list(zip(a[2] or (), b[2] or ())) + list(zip(a[4] or (), b[4] or ()))
             if len(a[2] or ()) != len(b[2] or ()):
                 return False

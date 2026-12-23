@@ -482,7 +482,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     if getattr(error, "knr", False):
         # (a parameter declaration of a K&R definition: the declarations through this one, then an empty body — the
         # definition may have none, or an error of its own; audit9 Zc)
-        def closed_definition(source, at=error.offset):
+        def closed_definition(source, at=getattr(error, "process_at", error.offset)):
+            if source.startswith("{", at):
+                return source               # (the body is reached: complete)
             end = _declaration_end_after(source, at)
             body = " { } " if end < len(source) or source.endswith(";") else " ; { } "
             rest = "".join(c if c in "\r\n" else " " for c in source[end:])
@@ -550,8 +552,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if begins is not None and at is not None and at >= begins:
                 continue
             name_at = acting[1] if isinstance(acting, tuple) else acting
-            if isinstance(name_at, int) and name_at > typo_limit:
-                continue                        # (a declarator whose name is not read yet: audit9 Zc)
+            if isinstance(name_at, int) and name_at > typo_limit and start is None:
+                # (a declarator whose name is not read yet — not an expression in its specifiers: audit9 Zc)
+                continue
             # (a construct that holds the undeclared identifier is acted on after the typo is reported, unless
             # Clang checks it first: ``early``)
             holds = start is not None and until is not None and start <= error.offset < until
@@ -561,7 +564,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     continue            # (an error about the name `f` of `f(`: Sema acts on it after the declarator)
                 if implicit and "cannot have __fp16 type" in message:
                     continue
-                found.append((at, message))
+                found.append((at, message, start, until))
         if not found and first is not None:
             return first[1]
         if found or (complete and unacted and not extra.get("tolerant")):
@@ -572,7 +575,15 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
 def _first_found(found):
     """The first error found: the builder checks in Clang's order — `int a[1][] = 0;` has the element type's error
     (GetTypeForDeclarator) before the initializer's, though the initializer's is at the name, earlier (audit8 R20)."""
-    return found[0][1] if found else None
+    if not found:
+        return None
+    first = found[0]
+    for item in found[1:]:
+        # (two expressions: the one that ends before the other starts was acted on first, whatever the order the
+        # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
+        if item[2] is not None and first[2] is not None and item[3] <= first[2]:
+            first = item
+    return first[1]
 
 
 def _zero_literal_edit(error):

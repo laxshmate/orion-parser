@@ -2980,7 +2980,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         (with two arguments: the second an integer vector of as many elements), every index an integer constant
         expression, -1 or below twice the number of elements (at the builtin's name; audit8 R11)."""
         self.about(e)
-        if not self.check_on:
+        if not self.check_on or self.names_unresolved(e):
             return
         arguments = e["arguments"]
         at = self.start_of(e)
@@ -3917,7 +3917,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         elif kind == "GNUComputedGoto":
             node = self.add(M.JUMP, s, self.num(), type="goto", label="*")
             self.cond(node, s["target"], "value", 0)
-            if self.check_on:                   # (Sema::ActOnIndirectGotoStmt, at the `*`; audit9 Zc)
+            if self.check_on and not self.names_unresolved(s["target"]):       # (Sema::ActOnIndirectGotoStmt, at the `*`; audit9 Zc)
                 self.about(s["target"])
                 self.check_conversion(("p", ("b", "void", frozenset({"const"})), frozenset()), s["target"],
                                       self.token_after(self.start_of(s) + len("goto"), "*"), "pass")
