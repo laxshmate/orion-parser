@@ -1,6 +1,7 @@
 """Target settings: predefined macros, system include directories (mapped into a sysroot), has_* tables."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -83,6 +84,12 @@ class SystemDir:
 _C17_REQUIRED = (("__STDC__", "1"), ("__STDC_HOSTED__", "1"), ("__STDC_VERSION__", "201710L"))
 
 
+def changed_macros(macros, changes):
+    """[(name, body)] with ``changes`` ((name, body or None = not defined), ...) made."""
+    names = {name for name, _ in changes}
+    return [p for p in macros if p[0] not in names] + [(name, body) for name, body in changes if body is not None]
+
+
 class TargetProfile:
     """What ``cpp -E`` of one toolchain knows before it reads the first line.
 
@@ -121,6 +128,19 @@ class TargetProfile:
         self.type_layout = {k: tuple(v) for k, v in (type_layout or type_layout_from_macros(self.predefined)
                                                      or X86_64_LAYOUT).items()}
         self._by_std = {}
+        # ((name, body or None), ...): what the analysed triple's macros differ in from the profile's (with_changes)
+        self.macro_changes = ()
+
+    def with_changes(self, changes):
+        """This profile for a triple whose predefined macros differ from its own in ``changes``: ((name, body to define
+        or None = not defined), ...), the same for every standard (builtin_triples.py, spec §12.22.15)."""
+        if not changes:
+            return self
+        out = copy.copy(self)
+        out.macro_changes = tuple(changes)
+        out.predefined = changed_macros(self.predefined, changes)
+        out._by_std = {}
+        return out
 
     @property
     def is_minimal(self):
@@ -156,6 +176,7 @@ class TargetProfile:
                     continue
                 out.append(define.pop(name, (head, body)))
             out.extend(define.values())
+            out = changed_macros(out, self.macro_changes)
         self._by_std[std] = out
         return out
 

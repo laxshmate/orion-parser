@@ -22,7 +22,7 @@ from . import expr as _expr
 from .lexer import lex_string, lex_text, paste_lex
 from .output import Printer, quote
 from .std import DEFAULT as DEFAULT_STD, standard
-from .target import TargetProfile
+from .target import TargetProfile, changed_macros
 from .tokens import PRAGMA_LATER, RAW_UCN
 from .tokens import (AVOID_PASTE, BOL, CHAR, EOF, IDENT, NO_EXPAND, NUMBER, OTHER, PADDING, PARAM,
                      PASTE_LEFT, PREV_WHITE, PUNCT, STRING, STRINGIFY, SYNTH, VIA_ARG, PASTED, Expansion, SourceRef,
@@ -1844,8 +1844,8 @@ class _Run:
         if kind in _HAS:
             value = self.has_operator(m.name, _HAS[kind] if kind in _HAS else kind, t)
             text, tk = str(value), NUMBER
-            if self.clang_tables is not None and kind == "__has_c_attribute" and value > 1:
-                text += "L"             # (Clang spells a standard attribute's version as a long: 201910L)
+            if self.clang_tables is not None and value > 1:
+                text += "L"             # (Clang spells a dated value as a long: 201910L, 20230206L)
         elif kind == "__FILE_NAME__":
             # Clang: the presumed file name after its last path separator
             ref, _ = self._point(t)
@@ -3647,6 +3647,8 @@ class _Run:
             for name in delta.get("removed", ()):
                 predefined.pop(name, None)
             predefined.update(delta.get("set", {}))
+            # (the tables are of the profile's own triple: what the analysed triple's macros differ in, §12.22.15)
+            predefined = dict(changed_macros(predefined.items(), self.profile.macro_changes))
             # (the macros of the header Clang includes on Linux, stdc-predef.h, come from the target's copy)
             for head, body in sorted(predefined.items()):
                 self.define_text(head + " " + body, bref)

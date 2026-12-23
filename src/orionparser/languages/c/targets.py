@@ -8,16 +8,16 @@ predefined macros and a copy of the system headers of one toolchain.  It is look
 2. the targets folder (``%LOCALAPPDATA%/orion-parser/targets`` on Windows, ``~/.cache/orion-parser/targets``
    elsewhere; ``ORION_TARGETS_DIR`` moves it): the one named in its ``default`` file, else the only one,
    else the first by name;
-3. the built-in target shipped with the package (``builtin_targets/``: musl libc headers, MIT; ``x86_64`` =
-   LP64 and ``arm`` = 32-bit ILP32), ``builtin:x86_64`` unless ``builtin:arm`` is named.  Only used when
-   steps 1 and 2 find nothing, and said so in the preprocessor information (``info()``);
+3. the built-in target shipped with the package (``builtin_targets/``: musl libc headers, MIT; ``x86_64`` and
+   ``aarch64`` = LP64, ``arm`` (soft float) and ``arm-hf`` = 32-bit ILP32), ``builtin:x86_64`` unless ``builtin:arm`` is named.  Only used when
+   steps 1 and 2 find nothing (and ``ORION_CLANG_TARGET``, if set, is a triple whose macros are the profile's), and said so in the preprocessor information (``info()``);
 4. none (the package has no ``builtin_targets/``): the minimal profile (only the macros C17 requires, no
    system headers).  Files that include no ``<...>`` header still preprocess; an ``#include <...>`` that is
    not found reports how to make a target.
 
-``--target`` / ``ORION_C_TARGET`` take a folder or ``builtin:<name>`` (``builtin:x86_64``, ``builtin:arm``,
-``builtin:aarch64``).  ``ORION_CLANG_TARGET`` (the Clang target triple) alone is enough too: it picks the built-in
-profile of its architecture when the targets folder has none (find_target), and an explicit profile of another
+``--target`` / ``ORION_C_TARGET`` take a folder or ``builtin:<name>`` (list_builtin_targets).  ``ORION_CLANG_TARGET``
+(the Clang target triple) alone is enough too: it picks the built-in profile whose macros are Clang's for the triple
+(builtin_triples.py) when the targets folder has none of its architecture, TargetMismatch if there is none, and an explicit profile of another
 architecture is rejected; the profile alone sets the Clang target (clang_target).
 """
 from __future__ import annotations
@@ -89,14 +89,15 @@ def find_target(explicit=None):
     """(folder or None, how it was chosen).  ``explicit`` (``--target``) comes before ``ORION_C_TARGET``.
 
     One setting is enough (spec §3.1): with ``ORION_CLANG_TARGET`` (the Clang target the analysis stands for) and no
-    profile named, a profile of another architecture found in the targets folder gives way to the built-in one of
-    that architecture (``arm-linux-musleabi`` → ``builtin:arm``); a profile named explicitly whose architecture
+    profile named, a profile of another architecture found in the targets folder gives way to the built-in one whose
+    macros are the triple's (``arm-linux-musleabi`` → ``builtin:arm``; builtin_name_for), TargetMismatch if none is; a profile named explicitly whose architecture
     differs from ``ORION_CLANG_TARGET`` is an error (TargetMismatch), never used with the other ABI."""
     if explicit is not None:
         explicit = str(explicit).strip() or None    # (`--target "builtin:arm-hf "`: as ORION_C_TARGET, trimmed)
     requested = explicit if explicit is not None else os.environ.get(TARGET_ENVIRONMENT, "").strip() or None
     source = "--target" if explicit is not None else TARGET_ENVIRONMENT
-    wanted = triple_arch(os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip() or None)
+    triple = os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip()
+    wanted = triple_arch(triple)
     if requested is not None:
         if str(requested).startswith(BUILTIN_PREFIX):
             folder = builtin_target(str(requested))
@@ -106,14 +107,13 @@ def find_target(explicit=None):
                 raise TargetNotFound(f"{source}={requested}: no profile.json there (make one with "
                                      f"'orion-parser target make --out {requested}')")
         have = profile_arch(load_profile(folder))
-        triple = os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip()
         if wanted is not None and have is not None and have != wanted:
             raise TargetMismatch(
                 f"{source}={requested} is a profile for {have}, but {CLANG_TARGET_ENVIRONMENT}="
                 f"{triple} is {wanted}: the type ABI would not be "
                 f"the target's.  Name a profile for {wanted} ({_suggestion(triple)}), or set only one "
                 f"of the two")
-        if wanted == "arm" and have == "arm" and is_builtin(folder) and arm_builtin_for(triple) is None:
+        if wanted == "arm" and have == "arm" and is_builtin(folder) and builtin_name_for(triple) is None:
             raise _no_builtin_for(triple, f"; {source}={requested} is not it")
         version, have_version = triple_arm_version(triple), profile_arm_version(load_profile(folder))
         if wanted == "arm" and version is not None and have_version is not None and version != have_version:
@@ -130,28 +130,30 @@ def find_target(explicit=None):
                 f"{_suggestion(triple)}, or set only one of the two")
         return folder, source
     folder, how = _found_target()
-    triple = os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip()
-    if wanted is None or folder is None:
+    if not triple or folder is None:
         return folder, how
-    profile = load_profile(folder)
-    if profile_arch(profile) in (None, wanted):
-        if wanted != "arm":
-            return folder, how
-        # (an ARM profile found, none named: it must be of the triple's float ABI, and a built-in one of its
-        # architecture too — else the built-in profile of the triple, never a mixed ABI; audit9 Y)
-        version, have_version = triple_arm_version(triple), profile_arm_version(profile)
-        if is_builtin(folder):
-            if arm_builtin_for(triple) == folder.name:
-                return folder, how
-        elif hard_float(triple) == profile_hard_float(profile) and (
-                version is None or have_version is None or version == have_version):
+    name = builtin_name_for(triple)
+    if is_builtin(folder):
+        # (nothing set up: a built-in profile only for a triple whose macros are its own; audit9 Zb)
+        if name == folder.name:
             return folder, how
         reason = f"; {folder.name} is not"
     else:
-        reason = f"; {folder.name} is not {wanted}"
-    name = builtin_name_for(triple)
+        profile = load_profile(folder)
+        if wanted is None or profile_arch(profile) in (None, wanted):
+            if wanted != "arm":
+                return folder, how
+            # (an ARM profile found, none named: it must be of the triple's float ABI and architecture version, else
+            # the built-in profile of the triple, never a mixed ABI; audit9 Y)
+            version, have_version = triple_arm_version(triple), profile_arm_version(profile)
+            if hard_float(triple) == profile_hard_float(profile) and (
+                    version is None or have_version is None or version == have_version):
+                return folder, how
+            reason = f"; {folder.name} is not"
+        else:
+            reason = f"; {folder.name} is not {wanted}"
     if name is None:
-        raise _no_builtin_for(triple, f" and the target profile {folder} is not it")
+        raise _no_builtin_for(triple, "" if is_builtin(folder) else f" and the target profile {folder} is not it")
     try:
         return builtin_target(BUILTIN_PREFIX + name), f"built-in ({CLANG_TARGET_ENVIRONMENT} is {triple}{reason})"
     except TargetNotFound:
@@ -211,21 +213,20 @@ def hard_float(triple):
     return triple_environment(triple) in _HARD_ENVIRONMENTS
 
 
-# The ARM architecture names of a triple whose Clang macros are those of a built-in ARM profile (measured: `clang
-# -dM -E` the same but for __NO_MATH_ERRNO__ of glibc / musl): builtin:arm stands for ARMv4T (arm7tdmi, no FPU,
-# soft-float), builtin:arm-hf for ARMv6KZ (arm1176jzf-s, VFPv2, hard-float).  Another ARM architecture
-# (armv5te, armv6, armv7, armv8, big-endian …) has other macros (__ARM_ARCH, __ARM_NEON, __ARM_FP …): no built-in
-# profile stands for it (audit9 Y).
-_SOFT_ARCHES = frozenset({"arm", "thumb", "armv4t", "thumbv4t"})
-_HARD_ARCHES = frozenset({"arm", "thumb", "armv6kz", "armv6zk", "thumbv6kz", "thumbv6zk"})
-
-
-def arm_builtin_for(triple):
-    """``arm`` / ``arm-hf``: the built-in profile whose macros are the ARM triple's, or None (none is)."""
-    arch = str(triple).lower().split("-")[0]
-    if hard_float(triple):
-        return "arm-hf" if arch in _HARD_ARCHES else None
-    return "arm" if arch in _SOFT_ARCHES else None
+def triple_entry(triple):
+    """(built-in profile, changes) for a Clang target triple a built-in profile stands for, else (None, ()): Clang's
+    predefined macros of the triple are the profile's with the changes made, ((name, body or None = not defined), ...)
+    (builtin_triples.py, generated from clang; spec 12.22.15): () or ``__NO_MATH_ERRNO__``, in which glibc's and musl's
+    triples differ.  (A KEPT bare architecture name: () although its macros differ.)"""
+    from .builtin_triples import KEPT, SHAPES, VENDORS
+    from .cpp.clang_predefined_rules import normalize_triple, triple_shape
+    triple = str(triple)
+    shape = triple_shape(triple)
+    if (normalize_triple(triple) + [""])[1] in VENDORS.get(shape, ()):
+        return None, ()
+    if triple in KEPT:
+        return KEPT[triple][0], ()
+    return SHAPES.get(shape, (None, ()))
 
 
 def triple_arm_version(triple):
@@ -243,10 +244,10 @@ def profile_hard_float(profile):
 
 
 def builtin_name_for(triple):
-    """The built-in profile that stands for the Clang target ``triple``: its architecture's; for ARM ``arm`` /
-    ``arm-hf`` when the triple's macros are theirs (arm_builtin_for), else None."""
-    arch = triple_arch(triple)
-    return arm_builtin_for(triple) if arch == "arm" else arch
+    """The built-in profile that stands for the Clang target ``triple`` (``x86_64``, ``arm``, ``arm-hf``,
+    ``aarch64``): the one whose predefined macros are, with the changes of target_profile, Clang's for the triple
+    (triple_entry), or None."""
+    return triple_entry(triple)[0]
 
 
 def profile_arm_version(profile):
@@ -274,11 +275,21 @@ def _suggestion(triple):
 
 
 def _no_builtin_for(triple, how):
+    known = ", ".join(f"{name} is {load_profile(folder).clang_target}" for name, folder in list_builtin_targets())
     return TargetMismatch(
-        f"{CLANG_TARGET_ENVIRONMENT}={triple}: no built-in profile has its macros (builtin:arm is ARMv4T soft-float "
-        f"= arm-linux-musleabi, builtin:arm-hf is ARMv6KZ hard-float = arm-linux-gnueabihf){how}.  Make a profile "
+        f"{CLANG_TARGET_ENVIRONMENT}={triple}: no built-in profile has its macros ({known}){how}.  Make a profile "
         f"for it with 'orion-parser target make' and name it (--target / {TARGET_ENVIRONMENT}), or set a triple of "
         f"one of them")
+
+
+def target_help():
+    """The help text of ``--target`` (the built-in targets are the shipped ones)."""
+    names = " / ".join(name for name, _ in list_builtin_targets())
+    return (f"C: target profile of the built-in preprocessor: a folder or a built-in target ({names or 'none here'}; "
+            f"default: ${TARGET_ENVIRONMENT}, else the targets folder, else {BUILTIN_DEFAULT}; with "
+            f"${CLANG_TARGET_ENVIRONMENT} the built-in profile whose macros are Clang's for that triple unless one is "
+            "named, an error if there is none; a named profile of another architecture is an error; see "
+            "'orion-parser target list')").replace("%", "%%")
 
 
 def profile_arch(profile):
@@ -352,6 +363,18 @@ def load_profile(folder):
     if key not in _profiles:
         _profiles[key] = TargetProfile.load(folder)
     return _profiles[key]
+
+
+def target_profile(folder):
+    """The profile an analysis uses: load_profile, and for the built-in one that stands for ``ORION_CLANG_TARGET`` (named
+    or not) the macros in which that triple differs from it (triple_entry)."""
+    profile = load_profile(folder)
+    triple = os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip()
+    if triple and is_builtin(folder):
+        name, changes = triple_entry(triple)
+        if name == Path(folder).name:
+            return profile.with_changes(changes)
+    return profile
 
 
 BUILTIN_NOTE = ("no target profile in {dir}: using the built-in target {name} (musl libc headers; GNU C 4.2.1 "

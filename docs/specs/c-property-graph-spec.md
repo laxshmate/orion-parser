@@ -50,10 +50,10 @@ src/orionparser/engine/
   `--target DIR` → 環境変数 `ORION_C_TARGET` → 置き場所(`%LOCALAPPDATA%/orion-parser/targets/<名前>`、Windows 以外は
   `~/.cache/orion-parser/targets/<名前>`、`ORION_TARGETS_DIR` で変更。複数あれば置き場所の `default` ファイルに書いた名前、
   無ければ名前順で最初)→ **組込みターゲット**(§3.1。置き場所に何も無いときだけ。`builtin:x86_64`)。`--target` /
-  `ORION_C_TARGET` は `builtin:x86_64` / `builtin:arm` / `builtin:aarch64` も受ける。明示した場所に `profile.json` が無い、
+  `ORION_C_TARGET` は `builtin:x86_64` / `builtin:arm` / `builtin:arm-hf` / `builtin:aarch64` も受ける。明示した場所に `profile.json` が無い、
   または知らない `builtin:` 名ならエラー。**ターゲットの設定は 1 つで足りる**(2026-12-12): clang のターゲット
   (`ORION_CLANG_TARGET`)だけを指定すると、置き場所のターゲットがその構成(x86_64 / arm / aarch64、定義済みマクロで判定)で
-  なければ、その構成の組込みターゲットを使う(`arm-linux-musleabi` → `builtin:arm`)。設定だけを指定すると、clang の
+  なければ、clang のマクロがその三つ組と同じ組込みターゲットを使う(`arm-linux-musleabi` → `builtin:arm`。無ければ `TargetMismatch`: §12.22.15)。設定だけを指定すると、clang の
   ターゲットはその設定のもの(`clang_target`、無ければ構成の通常の triple。`targets.clang_target()`)。両方を指定して
   構成が違えば `TargetMismatch`(「… is a profile for x86_64, but ORION_CLANG_TARGET=… is arm」)で、CLI(終了コード 1)・
   API(`analyze_c_unit`)・`build_project`(どの単位より前)のどれでも失敗する(別の ABI の値で黙って解析しない)。パッケージに組込みターゲットも無い(壊れた導入)ときだけ、C17 が要求するマクロだけの最小設定で
@@ -162,7 +162,7 @@ pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含�
 |---|---|---|---|
 | `builtin:x86_64`(既定) | LP64: `long` `void *` 8、`long double` 16 | 符号あり / int | `clang --target=x86_64-linux-musl` |
 | `builtin:arm` | ILP32: `long` `void *` 4、`long long` `double` は 8 整列、`long double` 8 | **符号なし** / unsigned int | `clang --target=arm-linux-musleabi`(32 ビット ARM EABI、ARMv4T: インラインの不可分操作は無し) |
-| `builtin:aarch64` | LP64: `long` `void *` 8、`long double` 16(IEEE binary128)、`__builtin_va_list` 32 / 8 | **符号なし** / unsigned int | `clang --target=aarch64-linux-musl`(AArch64 Linux。`aarch64-linux-gnu` とのマクロの差は `__NO_MATH_ERRNO__` だけ) |
+| `builtin:aarch64` | LP64: `long` `void *` 8、`long double` 16(IEEE binary128)、`__builtin_va_list` 32 / 8 | **符号なし** / unsigned int | `clang --target=aarch64-linux-musl`(AArch64 Linux。`aarch64-linux-gnu` とのマクロの差は `__NO_MATH_ERRNO__` だけで、その三つ組の解析では消す: §12.22.15) |
 | `builtin:arm-hf` | `builtin:arm` と同じ(ILP32) | 符号なし / unsigned int | `clang --target=arm-linux-gnueabihf`(ハードフロートの ARM EABI、既定の CPU は ARMv6KZ + VFP2: `__ARM_PCS_VFP` `__ARM_ARCH 6`、不可分操作はインライン、`__bf16` が使える)。ヘッダは `builtin:arm` のもの(`"sysroot": "../arm/sysroot"`) |
 
 - **ヘッダ**: musl libc 1.2.5(MIT)。公式の配布物 `https://musl.libc.org/releases/musl-1.2.5.tar.gz`(SHA-256
@@ -193,7 +193,11 @@ pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含�
   unsigned long / long。`__atomic_always_lock_free` のインラインの最大幅は定義済みマクロから(`target.max_atomic_inline`)。
   `__float128` は x86-64 だけ、`__int128`(と `__int128_t` / `__uint128_t`)は 64 ビットのターゲットだけ(§12.21.1)。
 - **選ばれ方**は §3 のとおり: 明示指定と置き場所のターゲットが先で、何も無いときだけ `builtin:x86_64`。
-  `ORION_CLANG_TARGET` が ARM / AArch64 で設定を指定しなければ、その構成の組込み(`builtin:arm` / `builtin:arm-hf`(三つ組の環境が `gnueabihf` `musleabihf` `eabihf` のとき) / `builtin:aarch64`)。**ARM は CPU の版と浮動小数点 ABI も合わせる**(2026-12-13、§12.22.13 C1): 置き場所の ARM の設定は、三つ組と ABI(`hf`)が同じで、三つ組が版(`armv7` など)を書くなら `__ARM_ARCH` も同じときだけ使い、違えば三つ組の組込み。組込みが立つのは clang のマクロが同じ三つ組だけ(`builtin:arm` = `arm` `thumb` `armv4t` のソフトフロート、`builtin:arm-hf` = `arm` `thumb` `armv6kz` のハードフロート)で、それ以外(`armv5te` `armv6` `armv7*` `armv8*` `armeb` …)は設定を名前で指定しない限り `TargetMismatch`。名前で指定した組込みの ARM も、三つ組のマクロでなければ `TargetMismatch`。`--target` は `ORION_C_TARGET` と同じく前後の空白を除く。使ったことは
+  `ORION_CLANG_TARGET` を指定して設定を指定しなければ、**定義済みマクロが clang のその三つ組のものと同じになる組込み**(`__NO_MATH_ERRNO__` は三つ組の値に合わせる)だけを使い、
+  無ければ `TargetMismatch`(4 つの組込みすべて。2026-12-23、§12.22.15。表は clang から生成した `languages/c/builtin_triples.py`)。
+  置き場所の設定は先に見る: 構成が同じなら使う。ARM は CPU の版と浮動小数点 ABI も合わせる(§12.22.13 C1): 三つ組と ABI(`hf`)が同じで、
+  三つ組が版(`armv7` など)を書くなら `__ARM_ARCH` も同じときだけ使い、違えば三つ組の組込み。
+  名前で指定した設定の扱いは §12.22.15。`--target` は `ORION_C_TARGET` と同じく前後の空白を除く。使ったことは
   `preprocessor`(`target` `builtin_target` `note`)とエンジンの `warnings` に出る。`orion-parser target list` は組込みも並べる。
 - **検証**(2026-12-08、`tools/conformance/fetch_c_corpus.py derive --target builtin:<名前>` で同じソースの別の根を作り、
   GNU cpp に `-E -std=c17 -undef -nostdinc -isystem <同梱ヘッダ> -include predef.h`(predef.h = 組込みの定義済みマクロ)を
@@ -2202,10 +2206,14 @@ GCC の x86-64 GNU/Linux の設定は `x86_64-linux-gnu`。表の無いターゲ
 `__has_feature` `__has_extension`(-pedantic-errors では `__has_feature` と同じ)・`__has_warning("-W…")`・
 `__has_declspec_attribute`・`__has_constexpr_builtin`・`__is_identifier`・`__is_target_arch/vendor/os/environment`
 (OS と環境は llvm::Triple の前方一致の規則、`clang_predefined_rules.py`)・`__is_target_variant_*`・`__building_module`
-(どちらも 0)、`__has_attribute` `__has_c_attribute` `__has_builtin` の clang の答え(clang の実行ファイルの識別子 約 29 万個を
-候補に clang 自身に聞いた 0 でない値)。`__has_cpp_attribute` は C では定義しない。`__has_attribute(gnu::x)` は C17 では
+(どちらも 0)、`__has_attribute` `__has_c_attribute` `__has_builtin` の clang の答え(候補の名前を
+clang 自身に聞いた 0 でない値。候補の集め方は 2026-12-23 に直した: 下)。`__has_cpp_attribute` は C では定義しない。`__has_attribute(gnu::x)` は C17 では
 「missing ')'」(最初の `:`)、`__has_attribute` `__has_c_attribute` `__has_declspec_attribute` の被演算子はマクロ展開する
-(clang の ExpandArgs。`__has_feature` `__has_builtin` などはしない)、`__has_c_attribute` の 2 以上の値は `201910L` と綴る。
+(clang の ExpandArgs。`__has_feature` `__has_builtin` などはしない)、2 以上の値は `201910L` `20230206L`(`__has_attribute(external_source_symbol)`)と `L` を付けて綴る。
+**候補の集め方**(2026-12-23): LLVM のタグ `llvmorg-18.1.8` の定義(`Builtins*.def` `Attr.td` `TokenKinds.def` `Features.def` `TransformTypeTraits.def` `Diagnostic*.td` と
+`PPMacroExpansion.cpp`。生成器が取りに行き、SHA-256 で確かめる。リポジトリには入れない)の識別子 28,791、いまの表の名前 6,087(作り直す前)、clang の実行ファイルの識別子の形の文字列 581,452(Linux 版。Windows 版は 285,865)、
+ターゲット設定と Orion の組込みの表の名前 13,837 の和、591,342 個。`-W` の名前は同じく 44,040 個。値はどの候補も clang に聞く。以前は実行ファイルの文字列だけに頼っていて、公式の Windows 版 clang.exe では、
+別の文字列の末尾と同じ文字列がまとめられ(`acosf` は `__builtin_acosf` の末尾としてしか無い)、`__has_builtin(acosf)` などが 0 になっていた(§12.22.15)。
 `stdc-predef.h`: clang 18 のドライバは Linux でも読まない(`clang -###` で確かめた)ので、厳密モードはそのマクロを残さない
 (ファイルは GCC と同じく読み、グラフ(File ノード)は GNU モードと同じ)。比べ方: 空のファイルの Orion の厳密モードの
 マクロ表と `clang --target=x86_64-linux-gnu -std=c17 -pedantic-errors -dM -E` が両方向に一致(名前と本体)、組込みマクロの
@@ -3772,3 +3780,72 @@ clang が受理して Orion が拒否するもの: GNU 110 → 0、厳密 10 →
   不完全な型を返す関数の呼び出し、固定の引数の K&R 関数の中の `va_start`。
 - K&R と関係なく元からある差: `weak` と `static`、`vector_size("x")` `vector_size(4.0)`、`_Atomic` のベクトル、引数の `mode` の大きさ、属性の引数の複合リテラル、属性の括弧の誤りの位置、
   引数と同じ名前の列挙子、浮動小数点の ext ベクトルの値の成分、`sizeof(const *)`、ベクトルへの文字列の代入、昇格した `-Wsign-conversion`(`pw22`)。
+
+#### 12.22.15 担当 Zb の項目(三つ組と組込みターゲットの対応・`--target` のヘルプ)
+
+正解役は clang 18.1.8 の `clang --target=<三つ組> -std=<版> -dM -E -x c /dev/null`。テストは `tests/graph/test_c_audit9_zb.py`(期待値はその場で clang に聞く)。
+
+**直したこと**。以前は、ARM は構成の名前と浮動小数点 ABI だけ、x86-64 / AArch64 は構成だけを見て組込みを選び、OS を見なかった。`arm-none-eabi`(13 個)
+`arm-linux-androideabi`(2)`arm-windows-gnu`(90)`aarch64-none-elf`(15)`aarch64-apple-darwin`(120)`x86_64-w64-mingw32`(113)などが、マクロの違う組込みで解析されていた(括弧は `-std=c17` で違うマクロの数)。
+知らない構成(`riscv64-linux-gnu` 54、`i686-linux-gnu` 95)も `builtin:x86_64` になっていた。
+
+**規則**: 組込みが三つ組の代わりに立つのは、clang がその三つ組で定義するマクロが、組込みの `clang_target` のものと**全部の版(c89 … gnu2x の 11 通り)で同じ**で、基本の型の大きさと整列(`type_layout`)も同じときだけ。
+例外は `__NO_MATH_ERRNO__`(musl の三つ組で定義、glibc の三つ組で未定義)で、違ってもよい代わりに、**解析では clang の値に合わせる**(次の「差分」)。
+判定は `tools/conformance/gen_c_builtin_triples.py` が clang に聞いて決め、結果の表 `languages/c/builtin_triples.py` を実行時に引く(実行時に clang は要らない)。`--check` は作り直して比べる(4 コアで 3〜5 分)。
+
+- **三つ組の読み方**: clang のドライバと同じ正規化(`clang_predefined_rules.normalize_triple` = `llvm::Triple::normalize`。生成器が `-print-target-triple` と比べる)をして、「構成・OS・環境」の形(`triple_shape`)で引く。版の数字
+  (`linux5.10` `gnueabihf5`)と成分の順は形に影響しない。大文字小文字は clang と同じく区別する(`ARM-linux-gnueabihf` は clang も拒否)。`arm-suse-linux-gnueabi` は `gnueabihf` と読む(LLVM の SUSE の規則。以前は `builtin:arm` で 40 個違った)。
+- **ベンダー**は形に入れない。影響するのは `mti` + Linux + 環境なし(MIPS のツールチェーンになる。x86-64 では clang が落ちる)だけで、表の `VENDORS` にある。
+- **差分**: 表の行は、組込みから変えるマクロを clang の値(定義しない、または本体)で持つ。`x86_64-linux-gnu` `aarch64-linux-gnu` `arm-linux-gnueabi` は `__NO_MATH_ERRNO__` を消し、`arm-linux-musleabihf`(組込みは `gnueabihf`)は `1` で足す。
+  `targets.target_profile` が、組込みが `ORION_CLANG_TARGET` の三つ組に立つとき(暗黙でも、名前で指定しても)プロファイルの写しに当てる。GNU モードと厳密モードの両方に効く(厳密モードの表 `clang_predefined` も組込みの `clang_target` のものなので、同じ差分が要る)。
+  差分は全部の版で同じ(違えば表に入れない)。変えてよい名前の上限は生成器の `CHANGEABLE`(今は `__NO_MATH_ERRNO__` だけ)で、値は clang の出力。ほかの名前が違う三つ組は `TargetMismatch`。
+  生成器は、差分を当てた後に前処理系が実際に定義するマクロを、表の 320 形 × 11 版 × 2 モードで clang と比べ、差があれば止まる(実測 0)。GNU モードでは、組込みがわざと変えているもの(Clang 専用の名前、`__GNUC__` の 3 つ、`__VERSION__`: §3.1)を除く。
+- **記録とキャッシュ**: 差分を当てたときは `preprocessor` に `target_macros`(`["-U__NO_MATH_ERRNO__"]` など)が入る。グラフのキャッシュの鍵には、以前からの `ORION_CLANG_TARGET` に加えてこれも入る。
+- 生成器が聞いていない形は表に無く、`TargetMismatch` になる(聞く構成名は LLVM 18 が知る名前。clang は `armv2foo` のような名前も汎用の ARMv4T として受けるが、組込みは立たない)。
+
+**組込みが立つ形**(どれも OS は `linux`):
+
+| 組込み | 構成 | 環境: そのまま | 環境: `__NO_MATH_ERRNO__` を合わせる |
+|---|---|---|---|
+| `builtin:x86_64` | `x86_64` `amd64` | `musl` `musleabi` `musleabihf` | なし、`gnu`、`gnueabi` など(`gnux32` `muslx32` `android` `ohos` は立たない) |
+| `builtin:aarch64` | `aarch64` `arm64` | `musl` `musleabi` `musleabihf` `muslx32` | なし、`gnu`、`gnu_ilp32` など(`android` `ohos` は立たない) |
+| `builtin:arm` | `arm` `thumb` `armv4t` `thumbv4t` | `musl` `musleabi` `muslx32` | なし、`gnu` `gnueabi` `eabi` など |
+| `builtin:arm-hf` | `arm` `thumb` と、`armv6kz` `armv6z` `armv6zk` とその `thumb` | `gnueabihf` `eabihf` | `musleabihf` |
+
+(「など」は LLVM が知っていて Linux では意味のない環境の名前。全部は表の `ROWS`。)
+
+**未決定**(規則どおりなら立たないが、既存のテストが使うので変えていない): 構成だけの `arm` `aarch64` `x86_64`(差は `-std=c17` で 13・13・15 個、gnu の版で 15・15・17 個: `__linux__` `__WINT_TYPE__` など)は以前どおり組込みをそのまま使う(`KEPT`。差分は当てない)。
+`aarch64-unknown-unknown` のように書けば `TargetMismatch`。
+
+**名前で指定した設定**(`--target` / `ORION_C_TARGET`)の扱いは以前と同じ: 構成が三つ組と違えば `TargetMismatch`。ARM は、組込みなら三つ組に組込みが立たないとき、また版か浮動小数点 ABI が違うときも `TargetMismatch`
+(表が直ったので `arm-none-eabi` に `builtin:arm` を指定するとエラーになる。以前は通った)。x86-64 / AArch64 は構成だけを見る(`aarch64-none-elf` に `builtin:aarch64` を名前で指定すれば使う)。
+`orion-parser target make` で作った設定は、マクロを三つ組と比べない(GCC のマクロは clang のものと同じにならない)。そのため置き場所に x86-64 Linux の設定があると、`x86_64-apple-darwin` でもそれを使う(以前と同じ)。
+
+**`--target` のヘルプ**は同梱の組込みの一覧から作る(`targets.target_help`。`builtin:arm-hf` が抜けていた)。
+
+**厳密モードの `__has_*` の表の欠け**(2026-12-23)。`gen_c_clang_predefined.py` が候補を clang の実行ファイルの文字列から集めていて、表を作った Windows 版の実行ファイルに単独の文字列として無い名前が抜けていた。
+公式の `clang+llvm-18.1.8-x86_64-pc-windows-msvc` の `clang.exe` で確かめた: 属性・組込み・キーワードで足りなかった 212 個のうち 204 個がこの実行ファイルの文字列に無く、201 個は別の文字列の末尾
+(`acosf` ← `__builtin_acosf`、`lockable` ← `scoped_lockable`、`__alignof__` ← `u11__alignof__`)、3 個(`cudart_builtin` `device_builtin` `nv_weak`)はどの文字列の末尾でもない。残り 8 個は、生成器が `__is_` で始まる名前を聞いていなかった
+(`__has_builtin(__is_target_os)` など 6 個と、キーワード `__is_destructible` `__is_nothrow_destructible`)。`-W` の 11 個は Linux 版の文字列からも出ない: 警告の名前の表は長さの 1 バイトを名前の前に置くので、それが `+` `.` `5` などの文字のとき隣の名前とつながり、`-` の無い `effc++` `format=2` は候補の条件で落ちていた。定義のファイルから足した。
+候補の集め方(§12.19 R9)を直して作り直した。前からある名前の値の変化は 0。Windows 版の実行ファイルの文字列を候補に使っても、できる表は同じ(値を答えるのは Linux 版の clang)。
+
+| 種類 | 変更前 → 変更後(x86-64 の gnu と musl / ARM の 2 つ / AArch64) |
+|---|---|
+| `__has_builtin` | 1240 → 1446 / 4906 → 5112 / 1685 → 1891 |
+| `__has_attribute` | 644 → 652 / 644 → 652 / 638 → 646 |
+| `__has_c_attribute` | 952 / 944 / 940(変化なし) |
+| `__has_feature`(`__has_extension` も) | 116(変化なし) |
+| `__has_constexpr_builtin` | 161 → 164 |
+| `__is_identifier` が 0(キーワード) | 122 → 126 |
+| `__has_declspec_attribute` | 0(変化なし) |
+| `__has_warning` | 987 → 998 |
+| `__is_target_arch` | 2 → 3 / gnueabihf 36 → 45・musleabi 34 → 43 / 3 |
+
+乱数で選んだ名前(種類ごとに 824〜1,625 個、表にある名前と無い名前)の値と綴りを、13 種類のマクロ × `x86_64-linux-gnu` `aarch64-linux-gnu` `arm-linux-musleabi` で clang `-std=c17 -pedantic-errors` と比べて差 0。
+GNU モードはこの表を使わない(値は GCC 11 のもの: §3.1)。
+**残る差**: 表は `-std=c17` の答えだけなので、ほかの版の厳密モードでは次が clang と違う(x86-64 で、実行ファイルの文字列だけにある候補を除いて数えた)。`__has_feature`: c89 / c94 / c99 / gnu89 / gnu99 で 14 個(`c_alignas` `c_atomic` `c_static_assert` …が clang では 0)。
+`__is_identifier`: c89 `inline` `restrict`、c2x `bool` `true` `nullptr` `typeof` など 10 個、gnu の版で `asm` `typeof` など。`__has_builtin`: gnu の版で `alloca` `bzero` `index` など 24 個、`__has_constexpr_builtin`: gnu の版で `bcmp`。
+`__is_target_arch` は clang が ARM の知らない版名も受けるので(`arm3` `armv32` …)、表に無い名前では違いうる。
+
+**統合(Z と Zb)**: `GRAPH_SCHEMA_VERSION` は 20 → 21。グラフの形は変えていないが、判定(Z)と厳密モードの `__has_*` の表・
+三つ組ごとの定義済みマクロ(Zb)が変わったので、それ以前に作ったキャッシュを使わせない。
