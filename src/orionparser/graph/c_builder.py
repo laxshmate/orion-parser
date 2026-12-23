@@ -2134,6 +2134,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.init_ft[id(init)] = self.var_ft.get(node)
             value = self.initializer(init, ct, [node], full)
             self.ast(node, value, "init", index)
+            declared = self.var_ft.get(node)
+            if self.check_on and declared is not None and (
+                    self.void_t(declared) or declared[0] == "s" and self.incomplete(declared)):
+                # (AddInitializerToDecl: a complete type, before the conversion; audit9 Zc)
+                self.about(None)
+                self.type_reject(self.name_offset_of_var(node), f"variable has incomplete type {self.show(declared)}")
             if init.get("type") != "InitializerList" and not self.void_type(ct):
                 self.about(init)
                 self.check_void_value(self.name_offset_of_var(node), value,

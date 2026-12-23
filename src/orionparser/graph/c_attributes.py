@@ -533,6 +533,12 @@ class AttributeChecks:
             self.about(None)
             if wanted is not None and not (wanted & subjects):
                 if error:
+                    at = getattr(self, "attr_declarator_at", None)
+                    if name == "ext_vector_type" and t is not None and t[0] in ("p", "a", "f") \
+                            and not (at is not None and item["at"] < at):
+                        # (of the declarator: the vector type is made first, BuildExtVectorType; audit9 Zc)
+                        self.type_reject(item["at"], f"invalid vector element type {self.show(t)}")
+                        continue
                     self.type_reject(item["at"], f"'{item['written']}' attribute only applies to "
                                                  f"{self.subject_text(name)}")
                 continue

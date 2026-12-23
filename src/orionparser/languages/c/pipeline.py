@@ -1844,6 +1844,10 @@ class CGrammar(DeclarationRules, LexicalRules):
             # `int z __attribute__((aligned(4))) [[gnu::cold]];`: Clang reads C23 attributes right after the
             # declarator's name (ParseDirectDeclarator), not after the GNU ones that end a declarator (audit9 D3)
             self.attributes_end_declarator(token, parser, c23=True)
+        if (kinds[-3:] == ["(", "declarator", ")"] or kinds[-1] == "," and kinds[-2:-1] in (
+                ["declared_list"], ["member_list"])) and not self.tolerant:
+            # (`(x) [[y]]`, `int a, [[y]] b;`: refused before the attributes are read as such, ProhibitCXX11Attributes; audit9 Zc)
+            raise self.error(token.lexpos, "an attribute list cannot appear here")
         if self.c23_extension(token):
             try:
                 self.pedantic_error(token.lexpos, c23_message)
@@ -1895,8 +1899,6 @@ class CGrammar(DeclarationRules, LexicalRules):
                                            and self.is_typedef(nxt.value, stack)):
                 raise self.error(token.lexpos, "an attribute list cannot appear here")
             place = "type"
-        elif previous == ")" and kinds[-3:] == ["(", "declarator", ")"] and not self.tolerant:
-            raise self.error(token.lexpos, "an attribute list cannot appear here")      # (`(x) [[y]]`; audit9 Zc)
         elif (previous == "*" and self.stack_prefix(parser, "DECL_NAME") is not None) or (
                 previous in ("]", ")") and self.stack_prefix(parser, "PARAM_OPEN") is not None):
             place = "chunk"                 # (on a declarator chunk: a pointer, array or function type)

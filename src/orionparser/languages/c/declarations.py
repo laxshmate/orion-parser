@@ -338,6 +338,8 @@ class DeclarationRules:
         return [spec for spec in specifiers if isinstance(spec, str) and self.keywords.get(spec) in {"STORAGE", "STATIC"}]
 
     def check_parameter_storage(self, specifiers, offset):
+        if not self.tolerant and self.storage_classes(specifiers) == ["_Thread_local"]:
+            raise self.error(offset, "'_Thread_local' is only allowed on variable declarations")
         if self.storage_classes(specifiers) not in ([], ["register"]):
             raise self.error(offset, "invalid storage class specifier in function declarator")
 
@@ -702,7 +704,10 @@ class DeclarationRules:
                                     and v in _STORAGE_CLASSES and v != "register"), None)
                     fspec = self.function_specifier(p.slice[1])
                     if storage is not None and place == "parameter":
-                        self.implicit_specifier_error = storage[1], "invalid storage class specifier in function declarator"
+                        self.implicit_specifier_error = storage[1], (
+                            "'_Thread_local' is only allowed on variable declarations"
+                            if storage[0] == "_Thread_local" else
+                            "invalid storage class specifier in function declarator")
                     elif fspec is not None:
                         self.implicit_specifier_error = fspec[1], f"'{fspec[0]}' can only appear on functions"
                 if self.lookahead_type in (",", ")", "=", ";") or (self.lookahead_type == ":" and place != "member"):
@@ -1113,7 +1118,7 @@ class DeclarationRules:
         if name["name"] in scope:
             raise self.error(p.lexpos(len(p)-1), "duplicate identifier-list parameter")
         if self.is_typedef(name["name"], p.stack):
-            raise self.error(p.lexpos(len(p)-1), "typedef name in identifier list")
+            raise self.error(p.lexpos(len(p)-1), f"unexpected type name '{name['name']}': expected identifier")
         scope[name["name"]] = KR_PENDING
         if len(p) == 2:
             p[0] = [name]
@@ -1169,10 +1174,14 @@ class DeclarationRules:
 
         def run_checks():
             # (ActOnParamDeclarator: the storage class and `inline`, the type, a name declared before)
-            self.check_parameter_storage(p[1], next((o for v, o in (state or {}).get("mods", ()) if isinstance(v, str)
-                                                     and v in _STORAGE_CLASSES and v != "register"), p.lexpos(1)))
-            if fspec is not None:
-                raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
+            try:
+                self.check_parameter_storage(p[1], next((o for v, o in (state or {}).get("mods", ()) if isinstance(
+                    v, str) and v in _STORAGE_CLASSES and v != "register"), p.lexpos(1)))
+                if fspec is not None:
+                    raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
+            except ValueError as error:             # (before the type)
+                error.unacted = getattr(error, "unacted", frozenset()) | {at}
+                raise
             self.check_restrict(p.slice[1], p[1], p.stack)
             if declarator is not None and p.slice[2].type == "declarator":
                 self.check_restrict_declarator(declarator, p[1], p.stack)
@@ -1305,7 +1314,11 @@ class DeclarationRules:
             if len(p.slice) == 3 and not self.tolerant:
                 self.implicit_declarator_error(stack)
             if first:
-                self.check_restrict(first, decl["specifiers"], stack)
+                try:
+                    self.check_restrict(first, decl["specifiers"], stack)
+                except ValueError as error:         # (of the specified type: before the declarator's)
+                    error.unacted = getattr(error, "unacted", frozenset()) | {name_at}
+                    raise
             if not self.in_knr_declarations(stack):
                 self.identifier_list_error(declarator, definition)
             self.report_prototypes(start)

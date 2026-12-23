@@ -485,7 +485,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         def closed_definition(source, at=getattr(error, "process_at", error.offset)):
             if source.startswith("{", at):
                 return source               # (the body is reached: complete)
-            end = _declaration_end_after(source, at)
+            # (reported between two declarations: those before it)
+            end = at if source[:at].rstrip().endswith(";") else _declaration_end_after(source, at)
             body = " { } " if end < len(source) or source.endswith(";") else " ; { } "
             rest = "".join(c if c in "\r\n" else " " for c in source[end:])
             return source[:end] + body + rest[len(body):]
@@ -557,6 +558,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 continue
             # (a construct that holds the undeclared identifier is acted on after the typo is reported, unless
             # Clang checks it first: ``early``)
+            literal = getattr(extra.get("edit_preprocessed"), "literal", None)
+            if literal is not None and start is not None and until is not None and start <= literal < until:
+                continue                        # (it holds the literal: `if ((I4)5.xx)`)
             holds = start is not None and until is not None and start <= error.offset < until
             bound = typo_limit if early or not holds else limit
             if at is not None and at < bound and until is not None and until <= bound:
@@ -603,6 +607,7 @@ def _zero_literal_edit(error):
 
     def as_zero(source, at=literal.start(), end=literal.end()):
         return source[:at] + "0" + " " * (end - at - 1) + source[end:]
+    as_zero.literal = literal.start()
     return as_zero
 
 
