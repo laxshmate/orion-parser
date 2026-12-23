@@ -68,6 +68,7 @@ class _Pending:
 
 
 KR_PENDING = _Pending()
+IDENTIFIER_LIST_IN_DECLARATION = "a parameter list without types is only allowed in a function definition"
 
 _STORAGE_CLASSES = frozenset({"typedef", "extern", "static", "auto", "register", "_Thread_local"})
 _WIDTHS = {"short": "short", "long": "long"}
@@ -120,6 +121,7 @@ class DeclarationRules:
                     | first_head FUNCTION_OPEN items '}'
                     | old_head old_declarations FUNCTION_OPEN items '}'"""
         self.end_extension(p)
+        self.knr_function = None
         if len(p) == 2:
             p[0] = p[1]
         else:
@@ -177,8 +179,9 @@ class DeclarationRules:
 
     def p_gnu_implicit_old_head(self, p):
         "implicit_old_head : implicit_head"
-        constructor = self.definition_declarator(p[1], self.lookahead_offset)
+        constructor = self.old_style_declarator(p[1])
         if not constructor["parameters"] or constructor["parameters"][0]["type"] != "Identifier":
+            self.identifier_list_error()
             # (`f(void) int a; {`: a declaration specifier after a function declarator with a parameter type list -
             # Clang acts on the declarator first (implicit int, at its start), then wants the `;` after it; audit9 Y)
             start = getattr(self, "implicit_start", None)
@@ -190,12 +193,114 @@ class DeclarationRules:
     def p_old_head(self, p):
         "old_head : first_head"
         p[0] = p[1]
-        constructor = self.definition_declarator(p[1], self.lookahead_offset)
+        constructor = self.old_style_declarator(p[1])
         parameters = constructor["parameters"]
         if not parameters or parameters[0]["type"] != "Identifier":
+            self.identifier_list_error()
+            start = getattr(self, "implicit_start", None)
+            if start is not None and not self.implicit_int_allowed(start):
+                self.implicit_int(start, self.lookahead_offset)     # (`static f(void) int a; {`: as below)
             # Clang: no K&R definition, a missing `;` (at the end of the previous token)
             raise self.after_previous_error(self.lookahead_offset, "expected ';' after top level declarator")
         p.slice[0].scope = self.prototype_openings[id(constructor)].scope.copy()
+        # (Clang acts on the function's declarator only after its parameter declarations: until the body, the
+        # errors of its own Sema are not reported — error(), source_map's ordering; audit9 Z)
+        node = p[1]["declarators"][0]["declarator"]
+        while node is not None and node.get("type") != "Identifier":
+            node = node.get("declarator")
+        self.knr_function = self.name_offsets.get(id(node)) if node is not None else None
+        self.knr_first_declaration = self.lookahead_offset
+        self.knr_names = {param["name"]: False for param in parameters}
+        if self.source.startswith("_Static_assert", self.lookahead_offset) and not self.tolerant:
+            raise self.error(self.lookahead_offset, "expected identifier or '('")
+
+    def old_style_declarator(self, head):
+        """definition_declarator of a head followed by a declaration specifier."""
+        try:
+            return self.definition_declarator(head, self.lookahead_offset)
+        except ValueError:
+            self.identifier_list_error()        # (`int (*f)(a) int a;`)
+            raise
+
+    def identifier_list_error(self):
+        """An identifier list in the declarator just read, which starts no function definition: Clang acts on the
+        declarator (err_ident_list_in_fn_declaration, as it makes its type) before it goes on; audit9 Z."""
+        if self.tolerant or not self.identifier_lists or self.knr_function is not None:
+            return
+        raise self.error(min(self.identifier_lists.values()), IDENTIFIER_LIST_IN_DECLARATION)
+
+    # -- the parameter declarations of a K&R definition (Clang's Parser::ParseKNRParamDeclarations; audit9 Z) -----
+    @staticmethod
+    def in_knr_declarations(stack):
+        """The symbol at the end of ``stack`` is where a parameter declaration of a K&R definition starts (a
+        production's ``p.stack``: what it stands on)."""
+        return bool(stack) and stack[-1].type in ("old_head", "implicit_old_head", "old_declarations")
+
+    def knr_error(self, offset, message):
+        """An error of ParseKNRParamDeclarations after which Clang parses on: what it reported before (the Sema of
+        the declarators read so far) comes first — source_map's ordering, as for an extension."""
+        found = getattr(self, "collect_pedantic", None)
+        if found is not None:
+            found.append((offset, message))
+            return
+        error = self.error(offset, message)
+        if not getattr(error, "pending_flush", False):
+            error.pedantic = True
+            error.process_at = max(offset, self.lookahead_offset)
+        raise error
+
+    def knr_specifiers(self, symbol, specifiers, stack):
+        """The specifiers of a K&R parameter declaration are read (before its declarator): a storage class other
+        than `register` is an error at it and dropped; none may stand without a declarator (p_declaration)."""
+        if self.tolerant or not self.in_knr_declarations(stack) or self.source.startswith(";", self.lookahead_offset):
+            return
+        self.knr_storage(getattr(symbol, "spec_state", None))
+        specifiers[:] = [s for s in specifiers if not (isinstance(s, str) and s in _STORAGE_CLASSES)
+                         or s == "register"]
+
+    def knr_storage(self, state):
+        mods = [(v, o) for v, o in (state or {}).get("mods", ()) if isinstance(v, str)]
+        for kind in (_STORAGE_CLASSES - {"register", "_Thread_local"}, {"_Thread_local"}):
+            for value, offset in mods:
+                if value in kind:
+                    self.knr_error(offset, "invalid storage class specifier in function declarator")
+                    break
+
+    def knr_declarator(self, name, offset):
+        """A declarator of a K&R parameter declaration is read and acted on: it must name a parameter of the
+        identifier list that is not declared yet."""
+        pending = [(at, IDENTIFIER_LIST_IN_DECLARATION) for key, at in self.identifier_lists.items()
+                   if self.knr_function is not None and at > self.knr_first_declaration]
+        pending += [(at, "array qualifiers and static require an outermost parameter array")
+                    for at in self.parameter_arrays.values() if at > self.knr_first_declaration]
+        if pending:
+            self.knr_error(*min(pending))
+        if name is None:
+            return
+        if name not in self.knr_names:
+            self.knr_error(offset, f"parameter named '{name}' is missing")
+        elif self.knr_names[name]:
+            self.knr_error(offset, f"redefinition of parameter '{name}'")
+        else:
+            self.knr_names[name] = True
+
+    def knr_head(self, declarator, specifiers, stack):
+        if self.tolerant or not self.in_knr_declarations(stack):
+            return
+        if "__auto_type" in specifiers:
+            at = self.source.rfind("__auto_type", 0, self.lookahead_offset)
+            self.knr_error(at, "'__auto_type' not allowed in K&R-style function parameter")
+        self.allow_parameter_array(declarator)
+        node = declarator
+        while node is not None and node.get("type") != "Identifier":
+            node = node.get("declarator")
+        self.knr_declarator(node["name"] if node else None, self.name_offsets.get(id(node), self.lookahead_offset))
+        if self.source.startswith("=", self.lookahead_offset):
+            # (no initializer: ParseKNRParamDeclarations wants a `,` or the `;`)
+            error = self.after_previous_error(self.lookahead_offset, "expected ';' at end of declaration")
+            if getattr(self, "collect_pedantic", None) is None:
+                error.pedantic, error.process_at = True, self.lookahead_offset
+                raise error
 
     def storage_classes(self, specifiers):
         return [spec for spec in specifiers if isinstance(spec, str) and self.keywords.get(spec) in {"STORAGE", "STATIC"}]
@@ -212,6 +317,10 @@ class DeclarationRules:
 
     def check_identifier_declarations(self, parameters, declarations, offset):
         pending = {param["name"] for param in parameters}
+        if not self.tolerant:
+            # (the declarations were checked as they were read: knr_specifiers, knr_head, p_declaration)
+            pending = {name for name in pending if not (self.knr_function is not None and self.knr_names.get(name))}
+            declarations = ()
         for decl in declarations:
             if not decl.get("declarators"):
                 raise self.error(offset, "expected a named parameter declaration")
@@ -225,9 +334,13 @@ class DeclarationRules:
         if pending and not self.implicit_int_allowed(offset):     # C89 (the lenient tier): the rest are int
             # the last one: Clang's ActOnFinishKNRParamDeclarations walks the identifier list from its end
             first = next(param for param in self.kr_report_order(parameters) if param["name"] in pending)
-            raise self.error(self.name_offsets.get(id(first), offset),
-                             f"parameter '{first['name']}' was not declared, defaults to 'int'; ISO C99 and later "
-                             f"do not support implicit int")
+            error = self.error(self.name_offsets.get(id(first), offset),
+                               f"parameter '{first['name']}' was not declared, defaults to 'int'; ISO C99 and later "
+                               f"do not support implicit int")
+            if not self.tolerant and not getattr(error, "pending_flush", False):
+                error.pedantic = True           # (after the errors of the declarations: audit9 Z)
+                error.process_at = offset
+            raise error
 
     def p_old_declarations(self, p):
         """old_declarations : declaration
@@ -261,6 +374,7 @@ class DeclarationRules:
                 self.finish_type_specifiers(state)
             p.slice[0].spec_state = state
             p[0] = p[1]
+            self.knr_specifiers(p.slice[1], p[0], p.stack)
             return
         last = p.slice[-1]
         # Clang's DeclSpec: the type specifiers seen so far (and where), checked as they come
@@ -284,7 +398,13 @@ class DeclarationRules:
                 earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and v in kinds), None)
                 if earlier == last.value:
                     self.require_gnu(offset, f"duplicate '{last.value}' declaration specifier")
-                elif earlier is not None:
+                elif earlier is None:
+                    # (`_Thread_local` goes with `extern` / `static` only: at the second one; audit9 Z)
+                    apart = {"register", "auto", "typedef"}
+                    earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and (
+                        v in apart if last.value == "_Thread_local" else
+                        v == "_Thread_local" and last.value in apart)), None)
+                if earlier not in (None, last.value):
                     raise self.error(offset, f"cannot combine with previous '{earlier}' declaration specifier")
             state["mods"].append((last.value, offset))
         p.slice[0].spec_state = state
@@ -450,8 +570,23 @@ class DeclarationRules:
         "specifiers : modifiers"
         # C89 implicit int after a storage class or qualifier: `static x;`, `const y = 1;` (GNU mode only).
         p.set_lexpos(0, p.lexpos(1))
-        if not self.implicit_int_allowed(self.lookahead_offset):
-            self.implicit_int(self.lookahead_offset)
+        self.knr_specifiers(p.slice[1], p[1], p.stack)
+        p.slice[0].spec_state = getattr(p.slice[1], "spec_state", None)
+        in_knr = self.in_knr_declarations(p.stack)
+        at_file = all(sym.type in ("$end", "translation_unit") for sym in p.stack)
+        if in_knr and not self.tolerant and self.source.startswith(";", self.lookahead_offset):
+            pass                        # (`const;`: "declaration does not declare a parameter", p_declaration)
+        elif not self.implicit_int_allowed(self.lookahead_offset):
+            if not self.tolerant and self.source.startswith(";", self.lookahead_offset) and (
+                    p.stack[-1].type in ("items", "$end", "translation_unit")):
+                pass                    # (`const;`: "declaration does not declare anything", p_declaration)
+            elif not self.tolerant and not self.source.startswith(";", self.lookahead_offset) \
+                    and (in_knr or at_file or p.stack[-1].type == "items"):
+                # (Clang reports it once the declarator is read, at its name: tokens_for_parse; audit9 Z)
+                self.modifier_implicit = "file" if at_file else "inner"
+                self.implicit_function_specifier = self.function_specifier(p.slice[1]) if in_knr else None
+            else:
+                self.implicit_int(self.lookahead_offset)
         if len(self.storage_classes(p[1])) > 1:
             raise self.error(p.lexpos(1), "incompatible storage-class specifiers")
         p[0] = p[1]
@@ -899,6 +1034,10 @@ class DeclarationRules:
             self.end_extension(p)
             p[0] = p[1]
             return
+        if not self.tolerant and self.in_knr_declarations(p.stack):
+            # (reported at its `;`: knr_token)
+            p[0] = {"type": "Declaration", "specifiers": p[1], "declarators": []}
+            return
         if not self.declares_tag_or_enumerators(p[1]) and not self.pedantic_silenced(p.lexpos(1)):
             # GNU mode: `static T;` (T a typedef) declares nothing; GCC and Clang only warn (Clang
             # -pedantic-errors: "declaration does not declare anything" at the first specifier; -Wmissing-
@@ -965,6 +1104,16 @@ class DeclarationRules:
         self.check_restrict_declarator(declarator, decl["specifiers"], p.stack)
         if fspec is not None and (binding or is_function is False):
             raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
+        self.knr_head(declarator, decl["specifiers"], p.stack)
+        if self.identifier_lists and self.source.startswith("=", self.lookahead_offset):
+            node = declarator
+            while node is not None and node.get("type") != "Identifier":
+                node = node.get("declarator")
+            try:
+                self.identifier_list_error()
+            except ValueError as error:
+                error.unacted = frozenset({self.name_offsets.get(id(node))})     # (the initializer comes later)
+                raise
         self.declare(p.stack, declarator, binding)
         decl["declarators"].append({"type": "InitDeclarator", "declarator": declarator, "initializer": None})
         p[0] = decl

@@ -273,7 +273,7 @@ class AttributeChecks:
         first = decl["declarators"][0] if decl.get("declarators") else None
         groups = []
         if first is not None:
-            start = self.leading_attributes(self.start_of(decl))
+            start = self.declaration_begin(decl)
             spans = [(self.start_of(s), self.end_of(s)) for s in decl.get("specifiers") or ()
                      if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)]
             groups = [g for g in self.group_offsets(start, self.declarator_begin(first))
@@ -629,7 +629,9 @@ class AttributeChecks:
         x = t
         while x is not None and x[0] == "p":
             x = x[1]
-        if x is not None and x[0] == "f" and x[2] is not None and kind in ("function", "var", "param", "field",
+        # (a K&R definition's type is a prototype by the time its attributes are processed; audit9 Z)
+        if x is not None and x[0] == "f" and (x[2] is not None or x[4] is not None) \
+                and kind in ("function", "var", "param", "field",
                                                                           "typedef"):
             out.add("proto")
         return out
@@ -692,6 +694,8 @@ class AttributeChecks:
             t = t[1]
         if t is None or t[0] != "f":
             return None
+        if t[2] is None and t[4] is not None:
+            return t[4], False          # (a K&R definition's own attributes: its declared parameters; audit9 Z)
         return t[2], bool(t[3])
 
     def parameter_index(self, item, index, t, number=None):
@@ -1016,7 +1020,7 @@ class AttributeChecks:
         if self.nodes[target].get("kind") != "Func":
             self.type_reject(at, f"'cleanup' argument '{e['name']}' is not a function")
             return
-        function = self.var_ft.get(target)
+        function = self.function_type_so_far(target)[0]
         if function is None or function[0] != "f":
             return
         params = function[2] if function[2] is not None else function[4]

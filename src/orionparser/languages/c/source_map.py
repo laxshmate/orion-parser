@@ -480,8 +480,10 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             unit = _analyze_c_unit(path, include_dirs, defines, root, gnu_extensions, **extra, **options)
             unit.force_checks = True
             unit.collected_semantic = []
+            complete = False
             try:
                 build_c_graph(unit, root=root)
+                complete = True
             except Exception:
                 pass
         except Exception:       # (the analysis may still stop, at the preprocessor or the completion: nothing)
@@ -496,7 +498,13 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         typo_limit = limit
         if getattr(error, "pending_flush", False) and getattr(error, "source_text", None) is not None:
             typo_limit = max(limit, _full_expression_end(error.source_text, error.offset))
-        for at, until, message, early, start in unit.collected_semantic:
+        # (the declarator Clang's Sema has not acted on when it reports the error — implicit int comes as it converts
+        # the declarator's specifiers, a K&R function's declarator waits for its parameter declarations: the errors
+        # of that declarator's own Sema come later, though they stand before; audit9 Z)
+        unacted = getattr(error, "unacted", ())
+        for at, until, message, early, start, acting in unit.collected_semantic:
+            if acting is not None and acting in unacted:
+                continue
             # (a construct that holds the undeclared identifier is acted on after the typo is reported, unless
             # Clang checks it first: ``early``)
             holds = start is not None and until is not None and start <= error.offset < until
@@ -507,8 +515,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 if implicit and "cannot have __fp16 type" in message:
                     continue
                 found.append((at, message))
-        if found:
-            break
+        if found or (complete and unacted and not extra.get("tolerant")):
+            break               # (complete: the declarator was read as a whole, the tolerant analysis cuts it)
     return _first_found(found)
 
 

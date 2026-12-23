@@ -31,7 +31,7 @@ from .c_vectors import VectorChecks
 from .c_decls import DeclChecks
 from .c_atomics import AtomicChecks, sync_fixed
 from .c_attributes import AttributeChecks
-from .c_layout import LayoutAttributes
+from .c_layout import LayoutAttributes, _VECTOR_KINDS
 
 _STORAGE = {"typedef", "extern", "static", "auto", "register", "_Thread_local"}
 _FUNCSPEC = {"inline", "_Noreturn"}
@@ -780,7 +780,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             reported = self.__dict__.setdefault("target_type_reported", set())
             if offset not in reported:
                 reported.add(offset)
-                self.type_reject(offset, f"{name} is not supported on this target")
+                self.acting_on(self.name_offset(declarator) if declarator is not None else self.acting,
+                               self.type_reject, offset, f"{name} is not supported on this target")
 
     def typeof_type(self, spec):
         """The ctype ``__typeof__(…)`` names: of a type name, or of an expression whose type the constant
@@ -1426,11 +1427,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             if "typedef" in info["storage"]:
                 out.append(self.typedef(name, info, chain, item))
                 if item.get("initializer") is not None:
-                    self.check_initializer_allowed(name, self.name_offset(item["declarator"]), "typedef")
+                    self.acting_on(self.name_offset(item["declarator"]), self.check_initializer_allowed, name,
+                                   self.name_offset(item["declarator"]), "typedef")
             elif derivs[:1] == (FUN,):
                 out.append(self.declare_func(name, info, chain, decl, item))
                 if item.get("initializer") is not None:
-                    self.check_initializer_allowed(name, self.name_offset(item["declarator"]), "function")
+                    self.acting_on(self.name_offset(item["declarator"]), self.check_initializer_allowed, name,
+                                   self.name_offset(item["declarator"]), "function")
                 continue
             elif not derivs and self.function_typedef(info["base"]) is not None:
                 # `fn_t f;` with `typedef int fn_t(int);`: a function declaration (Clang: a FunctionDecl), with
@@ -1449,7 +1452,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             else:
                 following = decl["declarators"][position + 1] if position + 1 < len(decl["declarators"]) else None
                 out.append(self.declare_var(name, info, chain, item))
-                self.var_layout_attrs(out[-1], info, item, following)
+                self.acting_on(self.name_offset(item["declarator"]), self.var_layout_attrs, out[-1], info, item,
+                               following)
             if position == 0:
                 self.attach_typeof(out[-1], decl["specifiers"])
         return out
@@ -1504,7 +1508,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
 
     def typedef(self, name, info, chain, item):
         if self.fn is None:
-            self.fix_variably_modified(chain, "typedef", self.name_offset(item["declarator"]), info=info)
+            self.acting_on(self.name_offset(item["declarator"]), self.fix_variably_modified, chain, "typedef",
+                           self.name_offset(item["declarator"]), info=info)
         loc = self.where(self.declarator_loc(item, item["declarator"]))
         idspec = self.num() if self.fn is not None else ("s", loc[0], name)
         node = self.add(M.TYPE, None, idspec, loc=loc, name=name, category="typedef", is_complete=True,
@@ -1515,10 +1520,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         groups = self.item_attribute_groups(item)
         self.check_attribute_parse(groups)
         self.check_parameter_shapes(chain)
-        self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
-        self.check_attribute_sema(groups, "typedef", self.declaration_ft(info, chain), name, info["storage"],
-                                  local=self.fn is not None, declarator=item["declarator"],
-                                  spec_start=self.start_of(self.cur_decl))
+        at = self.name_offset(item["declarator"])
+        self.acting_on(at, self.check_declarator_shape, self.declaration_ft(info, []), chain, name,
+                       info.get("specifiers"))
+        self.acting_on(at, self.check_attribute_sema, groups, "typedef", self.declaration_ft(info, chain), name,
+                       info["storage"], local=self.fn is not None, declarator=item["declarator"],
+                       spec_start=self.start_of(self.cur_decl))
         marks, declared_at = self.item_noreturn(item)
         self.check_noreturn_appertains(declared_at)
         self.typedef_ft[node] = self.declaration_ft(info, chain, marks=marks)
@@ -1526,7 +1533,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         declarators = (self.cur_decl or {}).get("declarators") or []
         position = next((i for i, d in enumerate(declarators) if d is item), None)
         following = declarators[position + 1] if position is not None and position + 1 < len(declarators) else None
-        self.typedef_layout_attrs(node, item, following)
+        self.acting_on(at, self.typedef_layout_attrs, node, item, following)
         if self.fn is not None and self.variably_modified(info, chain):
             self.fn.protected.append(("variably modified type", node))
             self.vm_typedefs.add(node)
@@ -1591,10 +1598,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.note_unused_attribute(groups, name)
         self.check_attribute_parse(groups)
         if not via_typedef:
-            self.check_parameter_shapes(chain, decl if item is None else None, names=True)
+            self.check_parameter_shapes(chain, names=True)
+        saved_acting, self.acting = self.acting, self.name_offset(outer.get("declarator"))
+        if not via_typedef:
             self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
+            if self.check_on and self.cur_decl is not None and self.attribute_around(self.cur_decl):
+                found = self.vector_attribute_scope()       # (a vector of the return type: audit9 Z)
+                if found is not None and found[0]:
+                    self.check_parameter_specifiers(None, info.get("specifiers") or (), chain, [
+                        f for f in found[0] if f[1] != "mode"], ())
             if item is None:
-                self.check_knr_half(decl)
+                self.check_knr_types(decl)
             if self.check_on and any(self.vla_bound(b) for b in self.vm_bounds(chain[1:] + self.typedef_chain(info))):
                 # (CheckFunctionDeclaration: a variably modified return type, at the name)
                 self.about(None)
@@ -1611,7 +1625,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.check_ordinary_redefinition(name, self.name_offset(outer.get("declarator")))
         self.check_predeclared_typedef(name, self.name_offset(outer.get("declarator")))
         if name == "main" and not via_typedef:
-            self.check_main(info, chain, outer.get("declarator"))
+            self.check_main(info, chain, outer.get("declarator"), decl if item is None else None)
         self.check_kind_redefinition(name, self.name_offset(outer.get("declarator")), True)
         node = self.linkage.get(name)
         previous = node if node is not None and self.nodes[node]["kind"] == M.FUNC else None
@@ -1633,6 +1647,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             name, self.name_offset(outer.get("declarator")), builtin_ft, "static" in info["storage"], item is None,
             any(i["name"] == "overloadable" for i in self.attributes_of(groups)),
             fresh=previous is None or bool(self.nodes[previous].get("implicit")))
+        if item is None:
+            if previous is None and "static" not in info["storage"] and self.check_on:
+                self.knr_promotions(self.builtin_function_expected(name), new_ft, decl)
+            self.check_definition_result(name, self.declaration_ft(info, chain[1:]), decl)
+        self.acting = saved_acting
         if node is None or self.nodes[node]["kind"] != M.FUNC:
             loc = self.placed(decl)
             base = info["base"]
@@ -1658,8 +1677,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 data["inline"] = True
         if "_Noreturn" in info["funcspecs"]:
             self.nodes[node]["noreturn"] = True
-        old_ft = self.var_ft.get(node) if previous is not None else None
-        self.var_ft[node] = new_ft if old_ft is None or new_ft is None or             self.redeclared_function_compatible(old_ft, new_ft) is False else self.composite(old_ft, new_ft)
+        self.declare_function_type(node, name, new_ft, chain, previous is None,
+                                   "static" in info["storage"] and self.fn is None)
         if declared_noreturn is not None or fn_noreturn(self.var_ft[node]) or \
                 (new_ft is None and any(m == "decl" or m == ("fn", 0) for m in marks)):
             # (Clang's FunctionDecl::isNoReturn: a noreturn attribute of a declaration so far, or the function's
@@ -1869,6 +1888,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         # (the declarator's type is built first — GetTypeForDeclarator: its arrays' element checks and bounds
         # chunk by chunk, from the specifiers outwards — before ActOnVariableDeclarator's own checks)
         self.check_parameter_shapes(chain)
+        saved_acting, self.acting = self.acting, self.declaring_offset
         self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
         # (then ProcessDeclAttributes, before the redeclaration checks: audit8 R16 / R17)
         self.check_attribute_sema(groups, "var", self.declaration_ft(info, chain), name, info["storage"],
@@ -1880,6 +1900,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.fix_variably_modified(chain, "file" if self.fn is None else "extern" if "extern" in storage_words
                                    else "static" if "static" in storage_words else "init",
                                    self.name_offset(item["declarator"]), item["initializer"] is not None, info=info)
+        self.acting = saved_acting
         base = info["base"]
         derivs = self.derivs(chain)
         ct = (base[0], derivs + base[1])
@@ -2182,8 +2203,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 index = self.parameter_bounds(node, size["parameters"], path, index)
                 continue
             late = has_statement_expression(size)
+            own = self.bound_owner(node) or self.acting
             if self.check_on and not late:
-                self.check_bound(size, self.constant(size), named)
+                self.acting_on(own, self.check_bound, size, self.constant(size), named)
             evaluate = evaluated == "leading" and path == "[]" * (len(path) // 2)
             if not evaluate:
                 self.unevaluated += 1
@@ -2192,13 +2214,22 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.unevaluated -= 1
             if self.check_on and late:
                 # (audit9 N: once built - the names its statement expressions declare are known then)
-                self.check_bound(size, self.constant(size), named)
+                self.acting_on(own, self.check_bound, size, self.constant(size), named)
             if self.check_on:
                 self.check_value_known(size, self.constant(size), "array bound")
             self.edges.append((node, child, {"layer": M.AST, "role": "size", "index": index,
                                              "derivation": path}))
             index += 1
         return index
+
+    def bound_owner(self, node):
+        """The name's offset of the variable being declared when ``node`` is its Var (acting_on), else None."""
+        item = self.cur_item
+        if not isinstance(item, dict) or self.nodes[node]["kind"] not in (M.VAR, M.TYPE) \
+                or self.nodes[node].get("role") == "param" \
+                or self.nodes[node].get("name") != self.chain(item["declarator"])[0]:
+            return None
+        return self.name_offset(item["declarator"])
 
     def parameter_bounds(self, owner, parameters, path, index):
         """The bounds in the parameters of a function type written in a declarator (see bounds): children of
@@ -3972,15 +4003,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         span = self.positions.get(id(definition))
         saved_decl = self.cur_decl
         self.cur_decl = (span[0], body_span[0]) if span and body_span else definition
+        saved_definition, self.cur_definition = self.cur_definition, definition
         try:
             return self.function_body(definition, index)
         finally:
             self.cur_decl = saved_decl
+            self.cur_definition = saved_definition
             self.param_scope = None
 
     def function_body(self, definition, index):
-        for declaration in definition.get("parameterDeclarations") or ():     # (old-style: converted first)
-            self.check_target_type(declaration["specifiers"], (declaration["declarators"] or [{}])[0].get("declarator"))
+        self.check_knr_declarations(definition)          # (old-style: acted on before the function's declarator)
         info = self.specs(definition["specifiers"], declarator=definition["declarator"])
         name, chain = self.chain(definition["declarator"])
         node = self.declare_func(name, info, chain, definition, None)
@@ -4024,11 +4056,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.param_scope = len(self.scopes) - 1
         declared = {}
         knr_marks = {}
+        knr_place = {}
         for declaration in definition.get("parameterDeclarations") or ():
             pinfo = self.specs(declaration["specifiers"])
             for item_index, item in enumerate(declaration["declarators"]):
                 pname, pchain = self.chain(item["declarator"])
                 declared[pname] = (pinfo, pchain, item)
+                knr_place[pname] = (declaration, item_index)
                 knr_marks[pname] = self.knr_parameter_noreturn(definition, declaration, item_index)[0]
         position = 0
         for param in parameters:
@@ -4065,12 +4099,24 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.ctype[var] = ct
             pmarks = knr_marks.get(pname) if param["type"] == "Identifier" else self.parameter_noreturn(param)[0]
             saved_param, self.cur_param = self.cur_param, param if param.get("type") == "Parameter" else None
+            saved_place = self.cur_decl, self.cur_item, self.cur_following
+            if pname in knr_place and param["type"] == "Identifier":
+                # (the attributes that apply are those of its old-style declaration, not the function's)
+                self.cur_decl, at = knr_place[pname]
+                items = self.cur_decl["declarators"]
+                self.cur_item = items[at]
+                self.cur_following = items[at + 1] if at + 1 < len(items) else None
             try:
                 self.var_ft[var] = self.adjust_parameter(self.declaration_ft(pinfo, pchain, marks=pmarks),
                                                          keep_quals=True)
+                if self.cur_decl is not saved_place[0] and not pchain and any(
+                        f[1] in _VECTOR_KINDS for f in self.attributes_around(self.cur_decl)):
+                    self.var_layout_attrs(var, pinfo, src, self.cur_following)
             finally:
                 self.cur_param = saved_param
-            self.check_definition_parameter(var, param, src, pname)
+                self.cur_decl, self.cur_item, self.cur_following = saved_place
+            self.acting_on(self.name_offset(definition["declarator"]), self.check_definition_parameter, var, param,
+                           src, pname)
             if self.diag_pragmas and pname is not None:
                 self.param_offsets[var] = self.start_of(src) if src["type"] == "Identifier" else \
                     self.name_offset(src["declarator"])
@@ -4088,7 +4134,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.unresolved_type_edge(var, ct)
             if _typeof_expression(pinfo.get("specifiers")):
                 self.attach_typeof(var, pinfo["specifiers"])      # (audit8 R21)
-            self.bounds(var, pchain)
+            self.acting_on(self.name_offset(src["declarator"]) if pname in knr_place and src is not param else None,
+                           self.bounds, var, pchain)
             self.ast(node, var, "param", position)
             self.flow_param(node, position, var, ct)
             position += 1
@@ -4096,6 +4143,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             fn.params.append(var)
             if pname is not None:
                 self.scopes[-1][pname] = var
+        if definition.get("parameterDeclarations"):
+            # (the tags and enumerators of old-style declarations end with them: Clang closes the prototype scope of
+            # ParseKNRParamDeclarations before the body; audit9 Z)
+            self.tags[-1] = type(self.tags[-1])()
+            self.scopes[-1] = {name_: var for name_, var in self.scopes[-1].items() if var in fn.locals}
         # array bounds in the declarator of the returned type (`int (*row(int i))[4]`): nodes of the function, as
         # in Clang's TypeLoc of the FunctionDecl
         self.bounds(node, chain[1:])

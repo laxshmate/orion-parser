@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import re
 
-from .c_types import B, quals_of, strip_cvr, unqual, with_quals, vector_shape, _INT_RANK
+from .c_constant import has_statement_expression
+from .c_layout import _SIZE_ATTRIBUTES, _VECTOR_KINDS
+from .c_types import B, quals_of, strip_cvr, unqual, with_quals, vector_shape, _INT_RANK, _QUALS
 
 
 class DeclChecks:
@@ -352,17 +354,112 @@ class DeclChecks:
             at += 1
         return at
 
-    def check_knr_half(self, definition):
-        """The old-style parameter declarations of a definition (after the function's own return type check)."""
-        if not self.check_on or self.builtin_target() != "x86":
+    def check_knr_types(self, definition):
+        """The types of the old-style parameters, as the function's type is built from them (GetTypeForDeclarator,
+        after the check of the return type), in the order of the identifier list: void (at the name in the
+        list), __fp16 where the target does not pass it (at the name in the declaration)."""
+        if not self.check_on or not definition.get("parameterDeclarations"):
             return
-        for declaration in definition.get("parameterDeclarations") or ():
+        declared = {}
+        for declaration in definition["parameterDeclarations"]:
             base = self.spec_ft(declaration["specifiers"])
             for item in declaration.get("declarators") or ():
-                _, pchain = self.chain(item["declarator"])
-                if self.half_storage_only(self.derive_ft(base, pchain)):
-                    self.type_reject(self.name_offset(item["declarator"]),
-                                     "parameters cannot have __fp16 type; did you forget * ?")
+                name, pchain = self.chain(item["declarator"])
+                declared.setdefault(name, (self.derive_ft(base, pchain), item))
+        parameters = self.chain(definition["declarator"])[1][0]["parameters"]
+        self.about(None)
+        for p in parameters:
+            t, item = declared.get(p.get("name"), (None, None))
+            if t is not None and self.void_t(t):
+                self.type_reject(self.start_of(p), "argument may not have 'void' type" if len(parameters) == 1 else
+                                 "'void' must be the first and only parameter if specified")
+            elif self.half_storage_only(t):
+                self.type_reject(self.name_offset(item["declarator"]),
+                                 "parameters cannot have __fp16 type; did you forget * ?")
+
+    def check_knr_declarations(self, definition):
+        """The old-style parameter declarations of a definition as Clang acts on them while it reads them
+        (Parser::ParseKNRParamDeclarations: MaybeParseGNUAttributes, then ActOnParamDeclarator for each declarator)
+        — before Sema sees the function's own declarator, its implicit int, return type and attributes (audit9
+        Z).  (The parser itself reports a name that is no parameter, or declared twice, a storage class.)"""
+        declarations = definition.get("parameterDeclarations") or ()
+        names = {p.get("name") for p in self.chain(definition["declarator"])[1][0]["parameters"]} if declarations \
+            else ()
+        for declaration in declarations:
+            items = declaration.get("declarators") or []
+            specifiers = declaration["specifiers"]
+            self.check_target_type(specifiers, items[0]["declarator"] if items else None)
+            if not self.check_on:
+                continue
+            for position, item in enumerate(items):
+                following = items[position + 1] if position + 1 < len(items) else None
+                name, chain = self.chain(item["declarator"])
+                groups = self.declarator_groups(declaration, item, following)
+                self.check_attribute_parse(groups)
+                self.check_parameter_shapes(chain, names=True)
+                self.acting_on(self.name_offset(item["declarator"]), self.check_knr_parameter, declaration, item,
+                               following, name, chain, groups, names)
+
+    def check_knr_parameter(self, declaration, item, following, name, chain, groups, names):
+        """ActOnParamDeclarator for one declarator of an old-style parameter declaration."""
+        specifiers = declaration["specifiers"]
+        base = self.spec_ft(specifiers)
+        if chain:
+            if base is None:
+                self.check_new_tag_element(specifiers, chain)
+            self.check_declarator_shape(base, chain, name, specifiers)
+            for d in reversed(chain):
+                size = d.get("size") if d["type"] == "ArrayDeclarator" else None
+                if size is None or has_statement_expression(size) or self.names_any(size, names):
+                    continue            # (a bound with a parameter in it: it names no node yet)
+                self.vla_bound(size)
+                self.check_bound(size, self.constant(size), name)
+        spec, own = self.declarator_attribute_split(declaration, item, following)
+        self.check_parameter_specifiers(declaration, specifiers, chain, spec, own)
+        self.check_attribute_sema(groups, "param", self.derive_ft(base, chain), name or "",
+                                  declarator=item["declarator"], spec_start=self.start_of(declaration))
+
+    def check_parameter_specifiers(self, declaration, specifiers, chain, spec, own):
+        """What the specifiers of a parameter (``declaration``: a Parameter or an old-style Declaration) and its
+        type attributes (``spec`` the specifiers', ``own`` the declarator's) allow: the element type and the
+        size of a vector, a machine mode; no `_Alignas`.  (Also the specifiers of a function's declaration.)"""
+        self.about(None)
+        spec, own = list(spec), list(own)
+        if any(f[1] in _SIZE_ATTRIBUTES for f in spec + own):
+            tagged = next((s for s in specifiers if isinstance(s, dict) and s.get("type") in (
+                "StructSpecifier", "UnionSpecifier", "EnumSpecifier")), None)
+            if tagged is not None:
+                written = next((f for f in spec + ([] if chain else own) if f[1] in _VECTOR_KINDS), None)
+                if written is not None:
+                    self.type_reject(self.attribute_name_at(written[0], written[1]),
+                                     f"invalid vector element type '{self.spec_words(specifiers)}'")
+            else:
+                named = next((s for s in specifiers if isinstance(s, dict)), None)
+                words = self.spec_words(specifiers)
+                plain = " ".join(w for w in words.split() if w not in _QUALS) or "int"
+                found = self.lookup(named["name"]) if named is not None and named.get("type") == "TypedefName" else None
+                ct = (found, ()) if found is not None else (plain, ()) if named is None else None
+                if ct is not None:
+                    self.decl_chain = chain
+                    self.typed_by_attributes((ct[0], self.derivs(chain) + ct[1]), spec, own, len(self.derivs(chain)),
+                                             words)
+                    self.decl_chain = None
+        aligned = next((s for s in specifiers if isinstance(s, dict) and s.get("type") == "AlignmentSpecifier"), None)
+        if aligned is not None and declaration is not None:
+            at = self.keyword_in(self.start_of(declaration), ("_Alignas",), self.end_of(declaration))
+            self.type_reject(at, "'_Alignas' attribute cannot be applied to a function parameter")
+
+    def names_any(self, e, names):
+        stack = [e]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, dict):
+                if x.get("type") == "Identifier" and x.get("name") in names:
+                    return True
+                stack.extend(x.values())
+            elif isinstance(x, list):
+                stack.extend(x)
+        return False
 
     def check_half_parameter(self, p):
         """A parameter of type `__fp16` (not a pointer; an array parameter is a pointer): Clang's CheckParameter."""
@@ -487,14 +584,13 @@ class DeclChecks:
         target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
         return 8 if target.startswith(("arm", "thumb")) else 16
 
-    def check_parameter_shapes(self, chain, definition=None, depth=0, names=False):
+    def check_parameter_shapes(self, chain, depth=0, names=False):
         """The parameters of the function declarators in ``chain`` (in the order they are written: from the name
         outwards), each as Clang's ActOnParamDeclarator builds its type — an array of an incomplete type (`struct
         S a[]` with S not defined, `void a[]`, `int a[][]`) is an error at its `[` though the parameter becomes a
         pointer (audit7 R8); the parameters of a function declarator inside a parameter first.  ``names``: the
         parameters of a declared function (``chain[0]``) are checked for a redefinition too, after each one's
-        type ("redefinition of parameter").  ``definition``: the FunctionDefinition whose old-style parameter
-        declarations are checked too."""
+        type ("redefinition of parameter")."""
         if not self.check_on or depth > 20:
             return
         for d in chain:
@@ -508,15 +604,6 @@ class DeclChecks:
                     return
             finally:
                 self.pop()
-        if definition is not None:
-            for declaration in definition.get("parameterDeclarations") or ():
-                base = self.spec_ft(declaration["specifiers"])
-                for item in declaration.get("declarators") or ():
-                    name, pchain = self.chain(item["declarator"])
-                    self.check_parameter_shapes(pchain, depth=depth + 1)
-                    if pchain:
-                        self.check_declarator_shape(base, pchain, name, declaration["specifiers"])
-
 
     def parameters_shapes(self, d, seen, depth):
         """check_parameter_shapes for the parameters of one function declarator; False after a redefinition."""
@@ -531,6 +618,8 @@ class DeclChecks:
                     if base is None:
                         self.check_new_tag_element(p["specifiers"], pchain)
                     self.check_declarator_shape(base, pchain, name, p["specifiers"])
+                self.check_parameter_specifiers(p, p["specifiers"], pchain, *(
+                    self.declarator_attribute_split(p, p) if groups else ((), ())))
                 if groups:
                     self.check_attribute_sema(groups, "param", self.derive_ft(self.spec_ft(p["specifiers"]), pchain),
                                               name or "", declarator=p.get("declarator"),
@@ -580,6 +669,14 @@ class DeclChecks:
             while at is not None and at < len(self.source) and self.source[at].isspace():
                 at += 1
         self.type_reject(at, f"variable has incomplete type {self.show(t)}")
+
+    def check_definition_result(self, name, returned, definition):
+        """The result type of a function definition is complete or void (C17 6.9.1p3, Clang's ActOnStartOfFunctionDef:
+        after the redeclaration checks, before those of the parameters), at the function's name; audit9 Z."""
+        self.about(None)
+        if self.check_on and returned is not None and returned[0] in ("s", "e") and self.incomplete(returned):
+            self.type_reject(self.name_offset(definition["declarator"]),
+                             f"incomplete result type {self.show(returned)} in function definition")
 
     def check_type_name(self, type_name):
         if not self.check_on or not isinstance(type_name, dict):
@@ -823,6 +920,10 @@ class DeclChecks:
             return
         body = spec.get("members") if keyword != "enum" else spec.get("enumerators")
         same_scope = self.tags[-1].get(tag)
+        if same_scope is None and body is not None and self.param_scope is not None \
+                and not (self.cur_definition or {}).get("parameterDeclarations") \
+                and len(self.scopes) - 1 == self.param_scope + 1 and len(self.tags) > 1:
+            same_scope = self.tags[-2].get(tag)     # (the outermost block of the body is the parameters' scope)
         found = same_scope if (body is not None or standalone) else self.lookup_tag(tag)
         if found is None:
             return
@@ -832,7 +933,10 @@ class DeclChecks:
                                                   f"declaration")
             return
         defined = found in self.enum_defined if keyword == "enum" else data.get("is_complete")
-        if body is not None and defined:
+        if body is not None and defined and not (self.param_scope is not None
+                                                  and len(self.scopes) - 1 == self.param_scope):
+            # (in a function prototype's scope — the parameters of a definition — a tag may be defined again:
+            # Sema::ActOnTag's isFunctionPrototypeScope; audit9 Z)
             self.type_reject(self.tag_name_offset(spec), f"redefinition of '{tag}'")
 
     # -- sizeof ------------------------------------------------------------------------------------------------
@@ -1350,8 +1454,11 @@ class DeclChecks:
             return (out + [0] * count)[:count] if len(out) <= count else None
         if k == "CastExpression":
             inner = self.value_ft(e["operand"])
+            # (a scalar cast to an ext vector is each element, to a GNU vector its bits)
             return self.vector_fold(e["operand"], info, depth + 1) if inner is not None and \
-                self.vinfo(unqual(inner)) is not None else None
+                (self.vinfo(unqual(inner)) is not None or (kind == "ext" and self.is_integer(inner))) else None
+        if k == "MemberExpression":
+            return self.vector_component_values(e) if self.swizzle_of(e) is not None else None
         if k == "CommaExpression":
             return self.vector_fold(e["right"], info, depth + 1)
         if k == "UnaryExpression" and e.get("operator") in ("+", "-", "~"):
@@ -1389,8 +1496,9 @@ class DeclChecks:
             return None
         kind = e.get("type")
         if kind == "MemberExpression" and self.swizzle_expression(e):
-            return False            # (an ext vector's components, ExtVectorElementExpr: Clang's evaluator has no
-            #                          rule for it, `.xyzw` included; audit9 X VS)
+            # (an ext vector's components, ExtVectorElementExpr, `.xyzw` included: of an lvalue Clang's evaluator
+            # gives none, audit9 X VS; those of a vector value are evaluated, audit9 Z)
+            return "arith" if self.vector_component_values(e) is not None else False
         if kind in ("MemberExpression", "SubscriptExpression", "UnaryExpression"):
             read = self.automatic_literal_read(e, depth)
             if read is not None:

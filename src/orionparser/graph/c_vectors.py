@@ -680,6 +680,36 @@ class VectorChecks:
         error, typed, repeated = self.swizzle(info, e["member"])
         return info, error, typed, repeated
 
+    def vector_lvalue(self, e):
+        """The vector expression ``e`` is an lvalue: an object, a compound literal, an element, a member, `*p`."""
+        kind = e.get("type") if isinstance(e, dict) else None
+        if kind == "MemberExpression":
+            return e["operator"] == "->" or self.vector_lvalue(e["base"])
+        return kind in ("Identifier", "CompoundLiteral", "SubscriptExpression") or (
+            kind == "UnaryExpression" and e.get("operator") in ("*", "__extension__")
+            and (e["operator"] == "*" or self.vector_lvalue(e["operand"])))
+
+    def vector_component_values(self, e):
+        """The values of the components of an ext vector value (an rvalue base Clang evaluates: `((E){1, 2} +
+        1).yx`), Python ints, or None when it is none or not known."""
+        found = self.swizzle_of(e)
+        if found is None or found[1] is not None or e["operator"] == "->" or self.vector_lvalue(e["base"]):
+            return None
+        name, count = e["member"], found[0][2]
+        size = (count + 1) // 2
+        if name in ("lo", "hi", "even", "odd"):
+            indices = {"lo": range(size), "hi": range(size, 2 * size), "even": range(0, 2 * size, 2),
+                       "odd": range(1, 2 * size, 2)}[name]
+        elif name[:1] in ("s", "S") and len(name) > 1:
+            indices = [int(c, 16) for c in name[1:]]
+        else:
+            group = _EXT_POINT if name[0] in _EXT_POINT else _EXT_COLOR
+            indices = [group[c] for c in name]
+        values = self.vector_fold(e["base"], found[0])
+        if values is None or max(indices) >= len(values):
+            return None
+        return [values[i] for i in indices]
+
     def vector_member(self, e, base, at):
         """`.` / `->` whose (pointee) base is a vector; True when judged."""
         info = self.vinfo(unqual(base))
