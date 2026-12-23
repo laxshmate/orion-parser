@@ -1,0 +1,4 @@
+#!/bin/sh
+# Installed under the name of a GNU tool (cpp, gcc; sh and tar for `orion-parser target make`): runs the tool of
+# that name inside the Ubuntu 22.04 container (see orion-gnu).  Put the folder of the shims first on PATH.
+exec "${ORION_ENV:-/opt/orion-env}/bin/orion-gnu" "$(basename "$0")" "$@"

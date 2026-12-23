@@ -41,6 +41,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "src"))
 sys.path.insert(0, str(HERE))
+import gnu_env  # noqa: E402
 
 ROOT = Path(os.environ.get("ORION_C_CORPUS", "C:/tmp/orion-c-corpus"))
 CASES = HERE.parents[1] / "tests" / "conformance" / "c_variants"
@@ -228,11 +229,11 @@ def clang_source_place(file, defs, common):
 
 
 def gnu_cpp_verdict(file, defs, common):
-    """(accepted, first error) of GNU cpp (WSL, as check_c_preprocessor runs it) on the configuration, without
+    """(accepted, first error) of GNU cpp (as check_c_preprocessor runs it) on the configuration, without
     -pedantic-errors as the GNU-mode analysis preprocesses (spec section 3); (None, reason) if it cannot be run."""
     import subprocess
     from fetch_c_corpus import to_wsl
-    cmd = ["wsl", "-e", "cpp", "-E", "-std=c17"]
+    cmd = [*gnu_env.gnu_prefix(), "cpp", "-E", "-std=c17"]
     cmd += ["-U" + name for name in common.get("undefines", ())]
     cmd += ["-D" + d for d in defs]
     for d in common.get("include_dirs", ()):

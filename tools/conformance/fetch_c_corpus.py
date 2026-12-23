@@ -30,6 +30,8 @@ import zipfile
 
 ROOT = Path(os.environ.get("ORION_C_CORPUS", "C:/tmp/orion-c-corpus"))
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import gnu_env  # noqa: E402
 
 # sha256 pinned from the first fetch (None would mean 'print the digest only').
 DOWNLOADS = {
@@ -85,10 +87,7 @@ except (OSError, ValueError):
     pass
 
 
-def to_wsl(path):
-    p = str(path).replace("\\", "/")
-    m = re.match(r"^([A-Za-z]):/(.*)$", p)
-    return "/mnt/" + m.group(1).lower() + "/" + m.group(2) if m else p
+to_wsl = gnu_env.gnu_path   # a path as the GNU side sees it (/mnt/... with WSL only)
 
 
 def sha256_file(path):
@@ -218,7 +217,7 @@ def preprocess_one(args):
     name, corpus, f, flags = args
     out = i_path(name, corpus, f)
     out.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["wsl", "-e", "cpp", *flags]
+    cmd = [*gnu_env.gnu_prefix(), "cpp", *flags]
     for d in corpus["include_dirs"]:
         cmd += ["-I", to_wsl(d)]
     for d in corpus["defines"]:

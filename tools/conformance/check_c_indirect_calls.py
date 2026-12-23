@@ -4,8 +4,9 @@
     python tools/conformance/check_c_indirect_calls.py --target cases  # or zlib / lua, repeatable
     python tools/conformance/check_c_indirect_calls.py --only c039     # cases whose name contains this
 
-The oracle is the program itself.  Each target is compiled with GCC in WSL (``-g -O0 -finstrument-functions``
-plus ``c_indirect_recorder.c``) and run; every function entry reports the address it was called from, which
+The oracle is the program itself.  Each target is compiled with GCC (in WSL on Windows;
+``-g -O0 -finstrument-functions`` plus ``c_indirect_recorder.c``) and run; every
+function entry reports the address it was called from, which
 ``addr2line`` turns into file:line.  That gives "call site (file, line) → function actually called".  The graph is
 built from the same sources (the merged project graph, so a call can reach another unit).  Then:
 
@@ -39,6 +40,8 @@ import time
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "src"))
+sys.path.insert(0, str(HERE))
+import gnu_env  # noqa: E402
 
 ROOT = Path(os.environ.get("ORION_C_CORPUS", "C:/tmp/orion-c-corpus"))
 CASES = REPO / "tests" / "conformance" / "c_indirect_cases"
@@ -49,15 +52,10 @@ ANNOTATION = re.compile(r"/\*@(~?)(.*?)\*/")
 LUA_SCRIPTS = HERE / "c_indirect_lua"
 
 
-# -- WSL ----------------------------------------------------------------------------------
-def to_wsl(path):
-    path = str(path).replace("\\", "/")
-    return "/mnt/" + path[0].lower() + path[2:] if len(path) > 1 and path[1] == ":" else path
-
-
-def wsl(script, timeout=900):
-    return subprocess.run(["wsl", "-e", "bash", "-c", script], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=timeout)
+# -- the GNU side (WSL on Windows; gnu_env.py) -------------------------------------------
+def gnu_bash(script, timeout=900):
+    return subprocess.run([*gnu_env.gnu_prefix(), "bash", "-c", script], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=timeout)
 
 
 # -- targets --------------------------------------------------------------------------------
@@ -109,7 +107,7 @@ def lua_targets():
     src = Path(manifest["include_dirs"][0])
     files = [Path(f).relative_to(src).as_posix() for f in manifest["files"] if Path(f).name != "luac.c"]
     scripts = sorted(LUA_SCRIPTS.glob("*.lua")) if LUA_SCRIPTS.is_dir() else []
-    runs = [f"{{bin}} {to_wsl(p)}" for p in scripts] or ["{bin} -e 'print(1)'"]
+    runs = [f"{{bin}} {gnu_env.gnu_path(p)}" for p in scripts] or ["{bin} -e 'print(1)'"]
     return [Target("lua", src, files, include_dirs=["."], defines=["LUA_USE_POSIX"] + list(manifest["defines"]),
                    runs=runs, group="lua")]
 
@@ -167,15 +165,15 @@ def fid(nodes, root, node):
 # -- the run ----------------------------------------------------------------------------------
 def compile_and_run(target, log):
     work = f"{WSL_WORK}/{target.name}"
-    recorder = to_wsl(HERE / "c_indirect_recorder.c")
+    recorder = gnu_env.gnu_path(HERE / "c_indirect_recorder.c")
     sources = " ".join(target.files)
     includes = " ".join(f"-I{d}" for d in target.include_dirs)
     defines = " ".join(f"-D{d}" for d in target.defines)
     libs = " ".join(target.libs)
-    script = (f"rm -rf {work} && mkdir -p {work} && cp -r {to_wsl(target.root)}/. {work}/ && cd {work} && "
+    script = (f"rm -rf {work} && mkdir -p {work} && cp -r {gnu_env.gnu_path(target.root)}/. {work}/ && cd {work} && "
               f"gcc -g -O0 -w -no-pie -fno-pie -finstrument-functions -fno-omit-frame-pointer {includes} {defines} "
               f"{sources} -o ind.bin -x c {recorder} {libs} 2>&1 | tail -20; test -x ind.bin")
-    result = wsl(script)
+    result = gnu_bash(script)
     if result.returncode != 0:
         log(f"   gcc failed: {result.stdout[-1500:]}{result.stderr[-500:]}")
         return None
@@ -185,11 +183,11 @@ def compile_and_run(target, log):
         command = f"IND_OUT={out} timeout 300 " + run.replace("{bin}", "./ind.bin") + f" 2>run{index}.err"
         if ">" not in run:
             command = command.replace(f" 2>run{index}.err", f" > /dev/null 2>run{index}.err")
-        wsl(f"cd {work} && {command}", timeout=400)
-        got = wsl(f"cd {work} && cat rec{index}.txt 2>/dev/null")
+        gnu_bash(f"cd {work} && {command}", timeout=400)
+        got = gnu_bash(f"cd {work} && cat rec{index}.txt 2>/dev/null")
         if not got.stdout.strip():
             log(f"   run {index} ({run[:50]!r}): no record (crash or _exit); stderr: "
-                f"{wsl(f'cd {work}; head -c 300 run{index}.err').stdout.strip()[:200]}")
+                f"{gnu_bash(f'cd {work}; head -c 300 run{index}.err').stdout.strip()[:200]}")
         records += [line.split() for line in got.stdout.splitlines() if line.strip()]
     return work, records
 
@@ -201,8 +199,8 @@ def resolve_addresses(work, records):
         wanted.add(int(site, 16) - 1)
         wanted.add(int(fn, 16))
     ordered = sorted(wanted)
-    lines = wsl(f"cd {work} && printf '%s\\n' {' '.join(hex(a) for a in ordered)} | addr2line -e ind.bin -f -a",
-                timeout=600).stdout.splitlines()
+    lines = gnu_bash(f"cd {work} && printf '%s\\n' {' '.join(hex(a) for a in ordered)} | addr2line -e ind.bin -f -a",
+                     timeout=600).stdout.splitlines()
     resolved = {}
     for index in range(0, len(lines) - 2, 3):
         address = int(lines[index], 16)

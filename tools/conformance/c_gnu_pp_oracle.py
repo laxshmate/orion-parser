@@ -17,22 +17,19 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gnu_env  # noqa: E402
 
 _DIAG = re.compile(r"^(.*?):(\d+):(?:(\d+):)? (fatal error|error): (.*)$")
 _TOKEN = re.compile(r'''(?:u8|[LuU])?"(?:[^"\\\n]|\\.)*"|(?:[LuU])?'(?:[^'\\\n]|\\.)*'|\.?\d(?:[eEpP][+-]|[\w.])*'''
                     r'''|[A-Za-z_$][\w$]*|\.\.\.|<<=|>>=|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||##|[-+*/%&|^]=|\S''')
 
 
-def _wsl(path):
-    p = str(path).replace("\\", "/")
-    m = re.match(r"^([A-Za-z]):/(.*)$", p)
-    return "/mnt/" + m.group(1).lower() + "/" + m.group(2) if m else p
-
-
-def _native(path):
-    m = re.match(r"^/mnt/([a-z])/(.*)$", path)
-    return f"{m[1].upper()}:/{m[2]}" if m else path
+_wsl = gnu_env.gnu_path
+_native = gnu_env.native_path
 
 
 def _gcc_flags(path, include_dirs, options, quote_dirs):
@@ -48,11 +45,11 @@ def _gcc_flags(path, include_dirs, options, quote_dirs):
 
 
 def gnu_cpp(path, include_dirs=None, options=(), quote_dirs=(), args=()):
-    """GNU cpp 11 (WSL) without -pedantic-errors on ``path`` with -I its folder (or ``include_dirs``), ``options``
+    """GNU cpp 11 without -pedantic-errors on ``path`` with -I its folder (or ``include_dirs``), ``options``
     (("U", name) / ("D", definition) in order) and -iquote ``quote_dirs``."""
     from c_clang_oracle import char_column
     path = Path(path)
-    cmd = ["wsl", "-e", "cpp", "-E", "-std=c17", "-fdiagnostics-column-unit=byte"]
+    cmd = [*gnu_env.gnu_prefix(), "cpp", "-E", "-std=c17", "-fdiagnostics-column-unit=byte"]
     cmd += _gcc_flags(path, include_dirs, options, quote_dirs) + list(args)
     cmd.append(_wsl(path.resolve()))
     run = subprocess.run(cmd, capture_output=True)
@@ -254,7 +251,7 @@ def _gcc_include_name(probe, include_dirs, line, original, options=()):
     text = "\n".join(lines[:line + 1]) + "\n"
     work = Path(tempfile.mkdtemp())
     (work / original.name).write_text(text, encoding="utf-8", errors="surrogateescape")
-    cmd = ["wsl", "-e", "cpp", "-E", "-std=c17", "-H"]
+    cmd = [*gnu_env.gnu_prefix(), "cpp", "-E", "-std=c17", "-H"]
     cmd += _gcc_flags(original, include_dirs, options, [original.parent])
     cmd.append(_wsl((work / original.name).resolve()))
     run = subprocess.run(cmd, capture_output=True)
@@ -280,7 +277,8 @@ def clang_only_macros(flags):
     if key not in _clang_only:
         run = subprocess.run(["clang", *flags, "-dM", "-E", "-x", "c", "-"], input=b"", capture_output=True)
         theirs = set(re.findall(r"(?m)^#define (\w+)", run.stdout.decode()))
-        run = subprocess.run(["wsl", "-e", "cpp", "-dM", "-E", "-std=c17", "-"], input=b"", capture_output=True)
+        run = subprocess.run([*gnu_env.gnu_prefix(), "cpp", "-dM", "-E", "-std=c17", "-"], input=b"",
+                             capture_output=True)
         gcc = set(re.findall(r"(?m)^#define (\w+)", run.stdout.decode()))
         _clang_only[key] = sorted((theirs - gcc) | set(_CLANG_ONLY_BUILTINS))
     return _clang_only[key]
@@ -420,7 +418,8 @@ def _comparable(tokens):
     for t in tokens:
         if t.startswith('"'):
             t = t.replace("\\\\", "/")
-            t = re.sub(r'^"/mnt/([a-z])/', lambda m: '"' + m[1].upper() + ":/", t)
+            if gnu_env.uses_wsl():
+                t = re.sub(r'^"/mnt/([a-z])/', lambda m: '"' + m[1].upper() + ":/", t)
             t = re.sub(r'^"([a-z]):/', lambda m: '"' + m[1].upper() + ":/", t)
         out.append(t)
     return out
@@ -479,7 +478,7 @@ def gnu_view(path, flags, include_dirs=(), options=()):
 
 
 def gcc_args(system_include_dirs=(), forced_includes=(), standard=None):
-    """The other GNU cpp options of a unit: -isystem, -include, -std (WSL paths)."""
+    """The other GNU cpp options of a unit: -isystem, -include, -std (paths as GNU cpp sees them)."""
     out = []
     for d in system_include_dirs:
         out += ["-isystem", _wsl(Path(d).resolve())]

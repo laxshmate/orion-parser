@@ -42,6 +42,8 @@ import time
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO / "src"))
+sys.path.insert(0, str(HERE))
+import gnu_env  # noqa: E402
 
 ROOT = Path(os.environ.get("ORION_C_CORPUS", "C:/tmp/orion-c-corpus"))
 TARGET = ROOT / "target" / "gnu-11.4-glibc-2.35"
@@ -102,7 +104,7 @@ def tokens_of(text):
 
 
 def gnu_command(fetch, corpus, f, out):
-    cmd = ["wsl", "-e", "cpp", *fetch.CPP_FLAGS]
+    cmd = [*gnu_env.gnu_prefix(), "cpp", *fetch.CPP_FLAGS]
     for d in corpus["include_dirs"]:
         cmd += ["-I", fetch.to_wsl(d)]
     for d in corpus["defines"]:
@@ -426,10 +428,7 @@ def instantiate(src, dst):
         t.unlink()
 
 
-def _wsl(path):
-    p = str(path).replace("\\", "/")
-    m = re.match(r"^([A-Za-z]):/(.*)$", p)
-    return "/mnt/" + m.group(1).lower() + "/" + m.group(2) if m else p
+_wsl = gnu_env.gnu_path
 
 
 def parse_flags(path, extra):
@@ -507,9 +506,9 @@ def run_ours(path, o, profile, root):
 
 
 def run_gnu(path, o, root):
-    """GNU cpp in WSL -> {"tokens", "diagnostics", "rc"}."""
+    """GNU cpp -> {"tokens", "diagnostics", "rc"}."""
     root_mnt = _wsl(root)
-    cmd = ["wsl", "-e", "cpp", "-E", "-std=" + o["std"]] + (SPOOF if o["spoof"] else []) + (
+    cmd = [*gnu_env.gnu_prefix(), "cpp", "-E", "-std=" + o["std"]] + (SPOOF if o["spoof"] else []) + (
         ["-pedantic"] if o["pedantic"] else [])
     for d in o["iquote"]:
         cmd += ["-iquote", _wsl(d)]
@@ -627,7 +626,8 @@ _profiles = {}
 
 def gnu_available():
     try:
-        return subprocess.run(["wsl", "-e", "cpp", "--version"], capture_output=True, timeout=60).returncode == 0
+        cmd = [*gnu_env.gnu_prefix(), "cpp", "--version"]
+        return subprocess.run(cmd, capture_output=True, timeout=60).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -655,7 +655,7 @@ def run_cases(cases_dir=CASES_DIR, target=None, use_gnu=None, jobs=3, regenerate
     if use_gnu is None:
         use_gnu = gnu_available()
     if regenerate and not use_gnu:
-        raise RuntimeError("--regenerate needs GNU cpp (wsl -e cpp)")
+        raise RuntimeError("--regenerate needs GNU cpp (see gnu_env.py)")
     expected_file = Path(cases_dir) / "expected" / "expected.json"
     expected = {} if regenerate or not expected_file.exists() else json.loads(expected_file.read_text(encoding="utf-8"))
     tmp = Path(tempfile.mkdtemp(prefix="orion_pp_cases_"))

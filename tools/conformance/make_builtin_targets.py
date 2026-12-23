@@ -25,9 +25,11 @@ import urllib.request
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gnu_env  # noqa: E402
 
 from orionparser.languages.c.cpp.make_target import (  # noqa: E402
-    STD_SPELLING, parse_dm, query_names, evaluate_names, specials, to_wsl)
+    STD_SPELLING, parse_dm, query_names, evaluate_names, specials)
 from orionparser.languages.c.cpp.target import FORMAT  # noqa: E402
 
 OUT = REPO / "src" / "orionparser" / "languages" / "c" / "builtin_targets"
@@ -97,13 +99,14 @@ def fetch_tarball(path):
 
 
 def install_headers(tarball, work):
-    """``make install-headers`` of musl for every target arch, in WSL; the headers are copied under ``work``."""
+    """``make install-headers`` of musl for every target arch (GNU side); the headers are copied under ``work``."""
     script = ("set -e; d=$(mktemp -d); cd $d; tar xzf '%s'; for a in %s; do cp -r musl-%s m-$a; "
               "(cd m-$a && make ARCH=$a prefix=/usr DESTDIR=$d/out-$a install-headers >/dev/null); "
               "mkdir -p '%s'/$a; cp -r $d/out-$a/usr/include '%s'/$a/include; done; "
               "cp musl-%s/COPYRIGHT '%s'/COPYRIGHT; rm -rf $d") % (
-        to_wsl(tarball), " ".join(TARGETS), MUSL_VERSION, to_wsl(work), to_wsl(work), MUSL_VERSION, to_wsl(work))
-    run(["wsl", "-e", "sh", "-c", script])
+        gnu_env.gnu_path(tarball), " ".join(TARGETS), MUSL_VERSION, gnu_env.gnu_path(work), gnu_env.gnu_path(work),
+        MUSL_VERSION, gnu_env.gnu_path(work))
+    run([*gnu_env.gnu_prefix(), "sh", "-c", script])
 
 
 def clang_macros(clang, triple, spelling):

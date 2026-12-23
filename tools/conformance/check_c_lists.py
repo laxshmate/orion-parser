@@ -73,6 +73,7 @@ import traceback
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "src"))
 sys.path.insert(0, str(HERE))
+import gnu_env  # noqa: E402
 
 ROOT = Path(os.environ.get("ORION_C_CORPUS", "C:/tmp/orion-c-corpus"))
 TARGET = ROOT / "target" / "gnu-11.4-glibc-2.35"
@@ -503,17 +504,15 @@ def clang_macros(c_path, flags, sysroot, predef):
     return macros, proc.returncode, proc.stderr.decode("utf-8", "replace")
 
 
-def _wsl(path):
-    p = str(path).replace("\\", "/")
-    m = re.match(r"^([A-Za-z]):/(.*)$", p)
-    return "/mnt/" + m.group(1).lower() + "/" + m.group(2) if m else p
+_wsl = gnu_env.gnu_path
 
 
 def gcc_entered(c_path, corpus, sysroot):
-    """What GNU cpp (WSL ``cpp -E -dI``, the tool the corpus .i files and Orion's preprocessor model) did with
+    """What GNU cpp (``cpp -E -dI``, the tool the corpus .i files and Orion's preprocessor model) did with
     #include: ({(includer, included, line of the directive)} it entered, from its line markers;
     {(includer, line, directive, operand as written)} of every directive it processed, from ``-dI``)."""
-    cmd = ["wsl", "-e", "cpp", "-E", "-dI", "-std=c17", "-D__GNUC__=4", "-D__GNUC_MINOR__=2", "-D__GNUC_PATCHLEVEL__=1"]
+    cmd = [*gnu_env.gnu_prefix(), "cpp", "-E", "-dI", "-std=c17",
+           "-D__GNUC__=4", "-D__GNUC_MINOR__=2", "-D__GNUC_PATCHLEVEL__=1"]
     for d in corpus["include_dirs"]:
         cmd += ["-I", _wsl(d)]
     for d in corpus["defines"]:
@@ -525,8 +524,7 @@ def gcc_entered(c_path, corpus, sysroot):
         name = re.sub(r"\\(.)", r"\1", raw_name)
         if name.startswith("<"):
             return name
-        m = re.match(r"^/mnt/([a-z])/(.*)$", name)
-        return norm_path(f"{m[1].upper()}:/{m[2]}" if m else name, sysroot)
+        return norm_path(gnu_env.native_path(name), sysroot)
 
     entered, stack, directives = [], [], set()
     file, line = None, 0
