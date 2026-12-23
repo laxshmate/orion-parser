@@ -3736,12 +3736,32 @@ K&R の引数の属性は `declarator_attribute_split` で分け(最初の宣言
 `p->x` は `p` を読む注記があるので `p`。土台が**右辺値**(`((E){1,2,3,4} + 1).x`、`((E)5).y`)なら要素が取れて定数(GNU では畳み込み、厳密では `folding it to a constant is a GNU extension`、静的な初期化子でも定数)。`.xy[0]` の添字の注記は土台の始まり(`ExtVectorElementExpr` は独自の getExprLoc を持たない)。
 実装: `c_constant.Evaluator.vector_component`(注記 `unnoted`)、`c_vectors.vector_lvalue` `vector_component_values`、`c_decls.vector_fold`。
 
+**Z5 関数の再宣言と K&R の定義の型**(`Sema::MergeFunctionDecl`)。引数のある K&R の定義は、**格上げした引数の型のプロトタイプ**を持つ(`char` `short` `_Bool` `enum` → 格上げ、`float` → `double`。`_Atomic` の型は格上げしない)。
+1. 型が適合すれば(C17 6.2.7。可変引数かどうか、個数、引数、戻り値)合併して受理。`int f(int); int f(a) char a;` はここ。
+2. 適合しなくても、**プロトタイプが先・K&R の定義が後**で、個数が同じ、戻り値が適合、各引数が「格上げ後の型と適合」か「**宣言した型どうし**が、すべての段の `const` `volatile` `restrict` を無視して適合」なら受理(GNU C の拡張)。
+   `f(const char *)` と `char *a`、`f(char **)` と `const char **a`、`f(int (*)(const char *))` と `int (*a)(char *)`、`f(char)` と `char a`、`f(float)` と `float a`。可変引数のプロトタイプ(`f(const char *, ...)`)の後もここで受理。
+   格上げ後の型と適合しない引数があれば、厳密モードは**最初のその引数の名前**(K&R の宣言の中)で `promoted type … of K&R function parameter is not compatible with …`(`-Wknr-promoted-parameter`)。この比較は引数自身の修飾子も見る(`f(const int, const char *)` と `int a` は `a` が先)。
+   無視しない修飾子: 配列の要素のもの(`const int (*)[3]` と `int (*)[3]` は誤り)。ただし配列の typedef に使う所で付けたもの(`const A *`)は無視する。
+3. それ以外は `conflicting types for 'f'`(関数の名前): 指す型・符号・幅・`_Atomic` の違い、個数、戻り値の違い(戻り値は修飾子も見る)、**K&R の定義が先**で後のプロトタイプが格上げ後の型と違うとき(拡張は使えない)。
+- 2 で合併した関数の型は**宣言した型**のプロトタイプ(可変引数は先のもの)。だから `int f(const char *); int f(a) char *a; {…} int f(const char *);` は 3 つ目が誤りで、`int f(char *);` なら受理。1 なら格上げ後の型のまま。`int f();` は先の宣言のプロトタイプを引き継ぐ。
+- **式の中の K&R 関数はプロトタイプの無い型**(`hasPrototype()` が偽。先にプロトタイプがあっても): `int (*p)(int, int) = f;` は受理、`int (*p)(char) = f;` は誤り。後でまたプロトタイプを宣言すれば戻る。直接の呼び出し(`f(…)` `(&f)(…)`)は引数の型だけを検査し、個数は警告どまり。
+- 組込みのライブラリ関数(`strcmp` `printf` など)の K&R の定義は、組込みの宣言が「先のプロトタイプ」(適合しなければ警告で、定義だけの型になる)。
+実装: `c_types.merge_function`(判定と合併した型と 2 の引数)、`declare_function_type`(`var_ft` = 式の型、`knr_merged` = 合併したプロトタイプ)、`parameter_use`(引数自身の修飾子)、`knr_promotions`、`check_call_types`。
+引数の並びが開いている間の誤り(`f(int (*)())` の `-Wstrict-prototypes`)は、外の宣言子の Sema(`conflicting types`)より先(`pipeline.unacted_declarators`。Z3 と同じ規則)。
+
+**Z6 関数の定義の戻り値の型**。`ActOnStartOfFunctionDef`: 定義の戻り値の型が void でなく不完全(未定義の struct / union / enum)なら、関数の名前で `incomplete result type 'struct q' in function definition`。再宣言の検査の後、引数の不完全型と本体の前。宣言だけなら誤りでない。
+実装: `c_decls.check_definition_result`。
+
 **実測**(2026-12-23、位置の一致、3 ターゲットとも同じ数): 検査側の `xk` GNU 18 → 25・厳密 19 → 25 / 25、`vf` 29 → 31 / 31、`ty` 36 / 36・`ty2` 30 / 30・`xa` 24 / 24(変わらず)、`pw` 27 / 28(変わらず)。
-変種 1,045 本(`w9z_*.c` 728 本を含む。残る差の 22 本はどちらの集合にも入れず、表は 1,023 本): 直す前 → 後、x86-64 GNU 511 → 1025・厳密 542 → 1023、ARM 513 → 1025・544 → 1023、AArch64 514 → 1025・545 → 1023。
+変種 1,045 本(`w9z_*.c` の素。合わないものはどちらの集合にも入れない): 直す前 → 後、x86-64 GNU 511 → 1025・厳密 542 → 1023、ARM 513 → 1025・544 → 1023、AArch64 514 → 1025・545 → 1023。
+
+**Z5・Z6 の実測**(2026-12-23、3 ターゲットとも同じ数): 型の組 36 × 36(プロトタイプが先。後のものは一部)と手書き 346 本の計 2,613 本: 直す前 → 後、GNU 2451 → 2608、厳密 2433 → 2605。
+clang が受理して Orion が拒否するもの: GNU 110 → 0、厳密 10 → 0。Z2〜Z4 の変種 1,045 本は 1,027 / 1,027 になった。
 
 **残る差**:
 - K&R の並び: `typedef int f; int f(a) int a, a; {`(`redefinition of 'f' as different kind of symbol` を名前の所で出す)、宣言の間の `#pragma pack` など(clang ではそこで並びが終わる。K&R に限らず、宣言の途中の pragma のトークンを見ていない)、
   `f(a[u])`(指定子の無い引数の宣言子の中の式)。
-- K&R の定義の型を使う検査: 定義の後の呼び出しの引数の型(`f("x")`)、プロトタイプの後の定義で指す先の修飾子だけが違うとき(clang は受理、厳密では `promoted type …`。組込みの `strcmp` なども)。
-- K&R と関係なく元からある差: `weak` と `static`、`vector_size("x")` `vector_size(4.0)`、`_Atomic` のベクトル、引数の `mode` の大きさ、属性の引数の複合リテラル、属性の括弧の誤りの位置、`struct q f(int a) {`(`incomplete result type`)、
+- 再宣言: プロトタイプの中で初めて現れた `struct q *` `enum e *`(その有効範囲だけの型。Orion は型不明として受理)、`packed` の enum の格上げ、厳密モードの `function cannot return qualified void type`、`_Atomic struct q` の戻り値の位置、
+  不完全な型を返す関数の呼び出し、固定の引数の K&R 関数の中の `va_start`。
+- K&R と関係なく元からある差: `weak` と `static`、`vector_size("x")` `vector_size(4.0)`、`_Atomic` のベクトル、引数の `mode` の大きさ、属性の引数の複合リテラル、属性の括弧の誤りの位置、
   引数と同じ名前の列挙子、浮動小数点の ext ベクトルの値の成分、`sizeof(const *)`、ベクトルへの文字列の代入、昇格した `-Wsign-conversion`(`pw22`)。

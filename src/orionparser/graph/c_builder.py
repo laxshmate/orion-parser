@@ -1647,6 +1647,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             name, self.name_offset(outer.get("declarator")), builtin_ft, "static" in info["storage"], item is None,
             any(i["name"] == "overloadable" for i in self.attributes_of(groups)),
             fresh=previous is None or bool(self.nodes[previous].get("implicit")))
+        if item is None:
+            if previous is None and "static" not in info["storage"] and self.check_on:
+                self.knr_promotions(self.builtin_function_expected(name), new_ft, decl)
+            self.check_definition_result(name, self.declaration_ft(info, chain[1:]), decl)
         self.acting = saved_acting
         if node is None or self.nodes[node]["kind"] != M.FUNC:
             loc = self.placed(decl)
@@ -1673,8 +1677,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 data["inline"] = True
         if "_Noreturn" in info["funcspecs"]:
             self.nodes[node]["noreturn"] = True
-        old_ft = self.var_ft.get(node) if previous is not None else None
-        self.var_ft[node] = new_ft if old_ft is None or new_ft is None or             self.redeclared_function_compatible(old_ft, new_ft) is False else self.composite(old_ft, new_ft)
+        self.declare_function_type(node, name, new_ft, chain, previous is None,
+                                   "static" in info["storage"] and self.fn is None)
         if declared_noreturn is not None or fn_noreturn(self.var_ft[node]) or \
                 (new_ft is None and any(m == "decl" or m == ("fn", 0) for m in marks)):
             # (Clang's FunctionDecl::isNoReturn: a noreturn attribute of a declaration so far, or the function's

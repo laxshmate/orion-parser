@@ -227,6 +227,9 @@ class TypeChecks:
     """Mixin of CGraphBuilder (after SemanticChecks): full types of declarations and expressions, and the checks."""
 
     def types_init(self, unit):
+        self.knr_merged = {}        # Func node last declared by an old-style definition → its merged prototype
+        self.declared_quals = {}    # Func node → parameter_use of the parameters of its last declaration
+        self.parameter_quals = {}   # id of a FunctionDeclarator → parameter_use of its parameters (function_ft)
         self.var_ft = {}            # Var / Func node → its full type (a global's: the composite so far)
         self.typedef_ft = {}        # typedef Type node → full type
         self.ft_memo = {}
@@ -475,7 +478,7 @@ class TypeChecks:
         if parameters[0].get("type") == "Identifier":
             knr = None
             if definition is not None:
-                declared = {}
+                declared, quals = {}, {}
                 for declaration in definition.get("parameterDeclarations") or ():
                     base = self.spec_ft(declaration["specifiers"])
                     for position, item in enumerate(declaration["declarators"]):
@@ -491,10 +494,12 @@ class TypeChecks:
                             if typed is not False:
                                 t = self.apply_noreturn(typed, chain, marks) if typed is not None else None
                         declared[name] = self.adjust_parameter(t)
+                        quals[name] = self.parameter_use(t, declaration["specifiers"], chain)
+                self.parameter_quals[id(d)] = tuple(quals.get(p.get("name"), (frozenset(), None)) for p in parameters)
                 knr = tuple(declared.get(p["name"], B("int")) if p.get("type") == "Identifier" else None
                             for p in parameters)
             return ("f", returned, None, False, knr)
-        params, variadic = [], False
+        params, variadic, quals = [], False, []
         # (the parameters are read in the prototype's scope: a tag declared there — `int a[sizeof(struct S
         # {…})]` — is the prototype's, not the enclosing scope's: Clang's function prototype scope)
         self.push()
@@ -518,9 +523,29 @@ class TypeChecks:
                     if typed is not False:
                         t = self.apply_noreturn(typed, chain, marks) if typed is not None else None
                 params.append(self.adjust_parameter(t))
+                quals.append(self.parameter_use(t, p["specifiers"], chain))
         finally:
             self.pop()
+        self.parameter_quals[id(d)] = tuple(quals)
         return ("f", returned, tuple(params), variadic, None)
+
+    def parameter_use(self, t, specifiers, chain):
+        """(the qualifiers of a parameter itself; its type without those written on a typedef of an array, or None)
+        — `const A *` with `typedef int A[3]`: the qualifier is the use's (QualType::getUnqualifiedType removes it),
+        unlike that of `const int (*)[3]`, the element's."""
+        use = None
+        if any(isinstance(s, str) and s in _CVR for s in specifiers) and any(isinstance(s, dict) for s in specifiers):
+            base = self.spec_ft([s for s in specifiers if not (isinstance(s, str) and s in _CVR)])
+            if base is not None and base[0] == "a":
+                use = self.adjust_parameter(self.derive_ft(base, chain))
+        return self.own_quals(t, chain), use
+
+    @staticmethod
+    def own_quals(t, chain):
+        """The const / volatile / restrict of a parameter itself (`char *const p`, `int a[const]`)."""
+        if t is not None and t[0] == "a":
+            return frozenset(chain[0].get("qualifiers") or () if chain else ()) & _CVR
+        return frozenset() if t is None or t[0] == "f" else frozenset(t[2]) & _CVR
 
     @staticmethod
     def adjust_parameter(t, keep_quals=False):
@@ -1080,11 +1105,11 @@ class TypeChecks:
             # C17 6.7.6.3p15: no ellipsis, each parameter compatible with its promoted type
             if proto[3]:
                 return False
-            return _combine([returned] + [self.compatible(unqual(p), self.promote(p), True, depth + 1)
-                                          for p in proto[2]])
+            return _combine([returned] + [self.compatible(strip_cvr(p), strip_cvr(self.knr_promoted(p)), True,
+                                                          depth + 1) for p in proto[2]])
         if len(knr) != len(proto[2]) or proto[3]:
             return False
-        return _combine([returned] + [self.compatible(unqual(p), self.promote(k), True, depth + 1)
+        return _combine([returned] + [self.compatible(strip_cvr(p), strip_cvr(self.knr_promoted(k)), True, depth + 1)
                                       for p, k in zip(proto[2], knr)])
 
     def composite(self, old, new, conditional=False):
@@ -2543,9 +2568,16 @@ class TypeChecks:
             return
         function = callee[1]
         params = function[2]
-        if params is None:
-            return
         arguments = e["arguments"]
+        if params is None:
+            # (a direct call of an old-style definition: its arguments are converted to its parameters, their
+            # number is not checked — BuildResolvedCallExpr; audit9 Z)
+            merged = self.knr_merged.get(self.called_function(e["callee"]))
+            known = merged[2] if merged is not None else ()
+            for param, argument in zip(known, arguments):
+                self.check_conversion(param, argument, self.argument_start(argument, open_at), "pass")
+            self.check_promoted_arguments(arguments[len(known):], open_at)
+            return
         end = self.end_of(e)
         if len(arguments) < len(params):
             close_at = end - 1 if end is not None and self.source[end - 1] == ")" else None
@@ -2561,12 +2593,23 @@ class TypeChecks:
             return
         for param, argument in zip(params, arguments):
             self.check_conversion(param, argument, self.argument_start(argument, open_at), "pass")
-        for argument in arguments[len(params):]:
+        self.check_promoted_arguments(arguments[len(params):], open_at)
+
+    def check_promoted_arguments(self, arguments, open_at):
+        """The arguments no parameter type converts (`...`, a call without a prototype): of complete types."""
+        for argument in arguments:
             t = self.expr_ft(argument)
             if t is not None and t[0] == "s" and self.incomplete(t):
                 self.type_reject(self.argument_start(argument, open_at), f"argument type {self.show(unqual(t))} is "
                                                                          f"incomplete")
                 return
+
+    def called_function(self, callee):
+        """The Func a call names directly, `f(…)` or `(&f)(…)`, else None."""
+        if callee.get("type") == "UnaryExpression" and callee.get("operator") == "&":
+            callee = callee["operand"]
+        node = self.lookup(callee["name"]) if callee.get("type") == "Identifier" else None
+        return node if node is not None and self.nodes[node]["kind"] == "Func" else None
 
     def argument_start(self, e, open_at):
         """Where an argument starts as written, its own parentheses included (not those of the call)."""
@@ -3182,23 +3225,139 @@ class TypeChecks:
         if other:
             self.type_reject(offset, f"redefinition of '{name}' as different kind of symbol")
 
-    def knr_promotions(self, old, new, definition):
-        """A prototype then an old-style definition whose parameter is compatible as declared but not once
-        promoted (Clang's ext_knr_promoted_parameter, an ExtWarn: at the parameter's name)."""
-        if old[2] is None or new[2] is not None or new[4] is None or len(old[2]) != len(new[4])                 or definition is None:
+    def knr_promoted(self, t):
+        """The type an old-style parameter declared ``t`` has in the function's type (GetFullTypeForDeclarator): an
+        integer type of low rank and float are promoted, anything else (an atomic type too) stays as declared."""
+        if t is None or t[0] in ("a", "f") or atomic_of(t):
+            return t
+        promoted = self.promote(t)
+        return t if promoted == unqual(t) else promoted
+
+    def strip_deep(self, t):
+        """``t`` without const / volatile / restrict at any level, as mergeTypes(..., Unqualified) compares types:
+        the pointee, the result and the parameters of a function — not those of an array's element, which the
+        canonical array type keeps (`const int (*)[3]`; but see use_type)."""
+        if t is None:
+            return None
+        if t[0] == "f":
+            return ("f", self.strip_deep(t[1]), None if t[2] is None else tuple(self.strip_deep(p) for p in t[2]),
+                    t[3], None if t[4] is None else tuple(self.strip_deep(p) for p in t[4])) + tuple(t[5:])
+        if t[0] == "a":
+            element = self.strip_deep(t[1])
+            if t[1] is not None and t[1][0] not in ("a", "f") and t[1][2] & _CVR:
+                element = with_quals(element, t[1][2] & _CVR)
+            return ("a", element, t[2])
+        t = strip_cvr(t)
+        return ("p", self.strip_deep(t[1]), t[2]) if t[0] == "p" else t
+
+    def merge_function(self, old, new, old_style=False, old_quals=None, new_quals=None):
+        """Clang's MergeFunctionDecl on the types: (compatible, the type of the later declaration, the positions of
+        the parameters only the GNU extension accepts).  ``old``: the earlier declaration's type — of an
+        old-style definition the prototype made of it, with ``old_style``.  The types are compatible (C17 6.2.7; an
+        old-style definition has the prototype of its promoted parameters), or — GNU C — an old-style definition
+        follows a prototype with as many parameters whose *declared* types match once the qualifiers of every
+        level are ignored; it then has the declared types and may follow a variadic prototype.  ``…_quals``: what
+        the function types do not hold of the parameters (parameter_use).  (audit9 Z)"""
+        definition = new[2] is None and new[4] is not None
+        if not definition:
+            same = self.compatible(old, new)
+            return same, self.composite(old, new) if same is not False else new, []
+        declared = new[4]
+        promoted = tuple(self.knr_promoted(t) for t in declared)
+        proto = set_noreturn(("f", new[1], tuple(strip_cvr(t) for t in promoted), False, None), fn_noreturn(new))
+        same = self.compatible(old, proto)
+        if same is not False:
+            return same, self.composite(old, proto), []
+        returned = self.compatible(old[1], new[1])
+        if old_style or old[2] is None or len(old[2]) != len(declared) or returned is False:
+            return False, proto, []
+        results, warned = [returned], []
+        for index, (p, k, up) in enumerate(zip(old[2], declared, promoted)):
+            before, p_use = old_quals[index] if old_quals and index < len(old_quals) else (frozenset(), None)
+            after, k_use = new_quals[index] if new_quals and index < len(new_quals) else (frozenset(), None)
+            if up is not k and up != k:
+                after = frozenset()         # (a promoted type is unqualified)
+            direct = self.compatible(strip_cvr(p), strip_cvr(up)) if before == after else False
+            if direct is False:
+                direct = self.compatible(self.strip_deep(p_use or p), self.strip_deep(k_use or k))
+                if direct is False:
+                    return False, proto, []
+                warned.append(index)
+            results.append(direct)
+        merged = ("f", self.composite(old[1], new[1]), tuple(strip_cvr(t) for t in declared), old[3], None)
+        return _combine(results), set_noreturn(merged, fn_noreturn(old) or fn_noreturn(new)), warned
+
+    def function_type_so_far(self, node):
+        """(the type of the last declaration of Func ``node``, whether that is an old-style definition)."""
+        merged = self.knr_merged.get(node)
+        return (merged, True) if merged is not None else (self.var_ft.get(node), False)
+
+    def declare_function_type(self, node, name, new, chain, first, static):
+        """The type of Func ``node`` after a declaration of type ``new`` (declarator ``chain``).
+        An expression that names an old-style definition has a type without a prototype (BuildDeclarationNameExpr:
+        FunctionDecl::hasPrototype is false, whatever was declared before); its merged prototype is kept
+        (``knr_merged``) for later declarations and the arguments of direct calls (audit9 Z)."""
+        old, old_style = self.function_type_so_far(node) if not first else (None, False)
+        definition = new is not None and new[2] is None and new[4] is not None
+        if first and definition and not static and self.check_on:
+            old = self.builtin_function_expected(name)
+        quals = self.function_parameter_quals(chain)
+        before = self.declared_quals.get(node) if not first else None
+        self.declared_quals[node] = quals
+        self.knr_merged.pop(node, None)
+        if new is None:
+            self.var_ft[node] = None
+            return
+        merged = new
+        if old is not None and old[0] == "f" and new[0] == "f":
+            same, result, _ = self.merge_function(old, new, old_style, before, quals)
+            if same is not False:
+                merged = result
+            elif definition:
+                merged = result             # (the prototype of the definition alone)
+        elif definition:
+            merged = set_noreturn(("f", new[1], tuple(strip_cvr(self.knr_promoted(t)) for t in new[4]), False, None),
+                                  fn_noreturn(new))
+        if definition:
+            self.knr_merged[node] = merged
+            merged = set_noreturn(("f", merged[1], None, False, None), fn_noreturn(merged))
+        self.var_ft[node] = merged
+
+    def builtin_function_expected(self, name):
+        """The type of Clang's builtin declaration of ``name`` that a first declaration is merged with, or None."""
+        kind = self.builtin_name_class(name)
+        try:
+            return self.library_declared_type(name) if kind == "library" else \
+                self.builtin_declared_type(name) if kind == "typed" else None
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            return None
+
+    def function_parameter_quals(self, chain):
+        """The parameter_use of the parameters written in the function declarator ``chain[0]`` (function_ft notes
+        them), or None."""
+        return self.parameter_quals.get(id(chain[0])) if chain else None
+
+    def knr_promotions(self, old, new, definition, old_quals=None, name=None):
+        """A prototype then an old-style definition with a parameter only GNU C accepts (merge_function): Clang's
+        ext_param_promoted_not_compatible_with_prototype, an ExtWarn at the parameter's name."""
+        if old is None or new is None or old[2] is None or new[2] is not None or new[4] is None \
+                or definition is None:
+            return
+        chain = self.chain(definition["declarator"])[1]
+        same, _, warned = self.merge_function(old, new, False, old_quals, self.function_parameter_quals(chain))
+        if same is False or not warned:
             return
         offsets = {}
         for declaration in definition.get("parameterDeclarations") or ():
             for item in declaration["declarators"]:
                 pname, _ = self.chain(item["declarator"])
                 offsets[pname] = self.name_offset(item["declarator"])
-        names = [p.get("name") for p in self.chain(definition["declarator"])[1][0]["parameters"]]
-        for p, k, pname in zip(old[2], new[4], names):
-            if self.compatible(unqual(p), unqual(k)) and self.compatible(unqual(p), self.promote(k)) is False:
-                self.type_reject(offsets.get(pname), f"promoted type {self.show(self.promote(k))} of K&R function "
-                                                     f"parameter is not compatible with the parameter type "
-                                                     f"{self.show(unqual(p))} declared in a previous prototype", "ext")
-                return
+        names = [p.get("name") for p in chain[0]["parameters"]]
+        index = warned[0]
+        self.type_reject(offsets.get(names[index]),
+                         f"promoted type {self.show(self.knr_promoted(new[4][index]))} of K&R function parameter is "
+                         f"not compatible with the parameter type {self.show(old[2][index])} declared in a previous "
+                         f"prototype", "ext")
 
     def check_function_redeclaration(self, name, new, previous, offset, static, definition, defined_before,
                                      inline, ast=None):
@@ -3213,9 +3372,11 @@ class TypeChecks:
         if static and not self.linkage_static.get(previous, False):
             self.type_reject(offset, f"static declaration of '{name}' follows non-static declaration")
             return
-        old = self.var_ft.get(previous)
+        old, old_style = self.function_type_so_far(previous)
         if old is not None and new is not None and old[0] == "f" and new[0] == "f":
-            same = self.redeclared_function_compatible(old, new)
+            quals = self.declared_quals.get(previous)
+            same = self.merge_function(old, new, old_style, quals, self.function_parameter_quals(
+                self.chain(ast["declarator"])[1]) if ast is not None and definition else None)[0]
             if same is not False and definition and ast is not None and old[2] is not None and new[2] is None \
                     and new[4] is None and not (self.chain(ast["declarator"])[1][0].get("parameters") or []):
                 # (a definition `f() {}` is an old-style one with no parameter: it conflicts with a prototype of
@@ -3224,7 +3385,8 @@ class TypeChecks:
             if same is False:
                 self.type_reject(offset, f"conflicting types for '{name}'")
                 return
-            self.knr_promotions(old, new, ast if definition else None)
+            if not old_style:
+                self.knr_promotions(old, new, ast if definition else None, quals)
         aliased = bool({"alias", "ifunc"} & getattr(self, "function_attributes", {}).get(name, set()))
         if definition and (defined_before or aliased) and not inline and not self.nodes[previous].get("inline") \
                 and not self.nodes[previous].get("builtin"):
@@ -3249,17 +3411,8 @@ class TypeChecks:
             self.type_reject(offset, f"conflicting types for '{name}'")
 
     def redeclared_function_compatible(self, old, new):
-        """Like ``compatible``, with Clang's merge of a prototype and a later old-style definition (C17 6.9.1p7:
-        each parameter as declared, or its promoted type, compatible with the prototype's)."""
-        if old[2] is not None and new[2] is None and new[4] is not None:
-            if self.compatible(old[1], new[1]) is False or len(old[2]) != len(new[4]):
-                return False
-            results = [self.compatible(old[1], new[1])]
-            for p, k in zip(old[2], new[4]):
-                direct = self.compatible(unqual(p), unqual(k))
-                results.append(True if direct else self.compatible(unqual(p), self.promote(k)))
-            return _combine(results)
-        return self.compatible(old, new)
+        """Like ``compatible``, with Clang's merge of a prototype and a later old-style definition."""
+        return self.merge_function(old, new)[0]
 
     def check_variable_redeclaration(self, name, new, previous, offset, storage, definition):
         """A file-scope object (or a block-scope `extern`) declared again: `static` / non-static, the type."""

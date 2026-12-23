@@ -1020,7 +1020,7 @@ class AttributeChecks:
         if self.nodes[target].get("kind") != "Func":
             self.type_reject(at, f"'cleanup' argument '{e['name']}' is not a function")
             return
-        function = self.var_ft.get(target)
+        function = self.function_type_so_far(target)[0]
         if function is None or function[0] != "f":
             return
         params = function[2] if function[2] is not None else function[4]

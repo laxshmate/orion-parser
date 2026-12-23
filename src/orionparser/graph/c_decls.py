@@ -670,6 +670,14 @@ class DeclChecks:
                 at += 1
         self.type_reject(at, f"variable has incomplete type {self.show(t)}")
 
+    def check_definition_result(self, name, returned, definition):
+        """The result type of a function definition is complete or void (C17 6.9.1p3, Clang's ActOnStartOfFunctionDef:
+        after the redeclaration checks, before those of the parameters), at the function's name; audit9 Z."""
+        self.about(None)
+        if self.check_on and returned is not None and returned[0] in ("s", "e") and self.incomplete(returned):
+            self.type_reject(self.name_offset(definition["declarator"]),
+                             f"incomplete result type {self.show(returned)} in function definition")
+
     def check_type_name(self, type_name):
         if not self.check_on or not isinstance(type_name, dict):
             return

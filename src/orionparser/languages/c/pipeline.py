@@ -1309,9 +1309,24 @@ class CGrammar(DeclarationRules, LexicalRules):
             error.pending_flush = True
         else:
             error = CParseError(self.source, pos, message)
-        if getattr(self, "knr_function", None) is not None:
-            error.unacted = frozenset({self.knr_function})      # (p_old_head: Sema has not seen the function yet)
+        unacted = self.unacted_declarators()
+        if unacted:
+            error.unacted = unacted
         return error
+
+    def unacted_declarators(self):
+        """The places of the names of the declarators Sema has not seen yet: that of a K&R definition whose
+        parameter declarations are being read (p_old_head), those whose parameter list is open."""
+        found = {self.knr_function} if getattr(self, "knr_function", None) is not None else set()
+        parser = getattr(self, "_parser", None)
+        stack = parser.symstack if parser is not None else []
+        for before, symbol in zip(stack, stack[1:]):
+            node = getattr(before, "value", None) if symbol.type == "PARAM_OPEN" else None
+            while isinstance(node, dict) and node.get("type") != "Identifier":
+                node = node.get("declarator")
+            if isinstance(node, dict) and id(node) in getattr(self, "name_offsets", ()):
+                found.add(self.name_offsets[id(node)])
+        return frozenset(found)
 
     def pending_in_progress(self, offset):
         """The expression that holds the identifier at ``offset`` is still being read (a symbol of it is on the
@@ -2087,7 +2102,12 @@ class CGrammar(DeclarationRules, LexicalRules):
                     parameters = constructor["parameters"]
                     if parameters and parameters[0]["type"] == "Identifier":
                         # C89: `f(a, b) { … }` — undeclared parameters are int (the lenient tier only)
+                        name = constructor
+                        while name.get("type") != "Identifier":
+                            name = name["declarator"]
+                        self.knr_function, self.knr_names = self.name_offsets.get(id(name)), {}
                         self.check_identifier_declarations(parameters, [], token.lexpos)
+                        self.knr_function = None
                         self.identifier_lists.pop(id(constructor), None)
                     if len(parameters) != 1 or id(parameters[0]) not in self.void_parameters:
                         for param in parameters:
