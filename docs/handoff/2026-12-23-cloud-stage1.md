@@ -1,7 +1,8 @@
 # 引き継ぎ書: クラウドへの移行 段階 1 の結果(2026-12-23)
 
 `docs/handoff/2026-12-23-cloud.md` の「段階 1: 環境を移す」をクラウド(Ubuntu 24.04)で行った結果です。
-作業ブランチは `cloud/env-setup`(`maker-z-audit9` から作成)。このブランチは **`src/` と `tests/` を 1 行も変えていません**。
+作業ブランチは `cloud/env-setup`(`maker-z-audit9` から作成)。`tests/` は変えていません。`src/` は、ユーザの了承を得た
+§4 の 1 行だけを最後に入れました(それより前のコミットは `src/` 未変更です)。
 
 ## 1. 結論
 
@@ -12,8 +13,8 @@
 - その 1 行だけを実験用に変えると、**pytest 以外の 9 項目はすべて手元と同じ値**になりました(§3)。
 - pytest は、その場合でも 185 件が手元と違います。176 件は手元の PC にしか無いファイルが要るテスト、
   9 件は Windows のホストでしか成り立たないテストです(§5)。
-- **判断が要ること(§6)**: (a) §4 の 1 行を `src` に入れてよいか、(b) PC にしか無いファイルを材料に足せるか、
-  (c) Windows 専用のテスト 9 件の扱い。
+- §4 の 1 行は、2026-12-23 にユーザの了承を得て `cloud/env-setup` に入れました。
+- **残っている判断(§6)**: (a) PC にしか無いファイルを材料に足せるか、(b) Windows 専用のテスト 9 件の扱い。
 
 ## 2. クラウドに作った環境
 
@@ -51,7 +52,7 @@ GNU の設定の照合(`tools/cloud/check_target_profile.py`):
 ## 3. 表の値(コミット 202a865)
 
 「未変更」は 202a865 に道具の修正(`gnu_env.py`)だけを当てたもの(`src` と `tests` は 202a865 のまま)。
-「1 行変更」は、それに §4 の 1 行を加えた実験用のもの(作業ブランチには入れていません)。
+「1 行変更」は、それに §4 の 1 行を加えたもの(測定は実験用の worktree で行い、了承のあと同じ変更を作業ブランチに入れました)。
 
 | 検査 | 手元の値 | クラウド(未変更) | クラウド(1 行変更) | 一致(1 行変更) |
 |---|---|---|---|---|
@@ -84,7 +85,7 @@ Windows 以外では `path_style="native"` になり、前処理エンジン(`cp
 `host.replace("/", "\\")` でファイル名を書きます。Linux では行マーカーが `# 0 "\\home\\user\\…\\a01_kr.c"` になり、
 グラフの File ノードが起点のファイルと結び付きません(`check_c_cases` の 172 本が `no File node`)。
 
-実験で使った変更(これだけです):
+入れた変更(これだけです。測定に使ったものと同じ):
 
 ```python
 path_style="posix-mnt" if (self.posix or os.sep == "/") else "native", …
@@ -92,7 +93,11 @@ path_style="posix-mnt" if (self.posix or os.sep == "/") else "native", …
 
 `posix-mnt` は「ユーザのファイルは POSIX のパス、設定のヘッダーは `/usr/include/...`」という、GNU cpp と同じ書き方です。
 判定の規則には触れません。ただし `/mnt/<1 文字>/` で始まる Linux の実パスを Windows のドライブと読む動作が残るので、
-正式に入れるなら「POSIX のホスト用の書き方」を分けるのがよいと思います(段階 2 の Maker の仕事)。
+「POSIX のホスト用の書き方」を分けるのが本来の形です(段階 2 の Maker の仕事。仕様 §3 に既知の制限として書きました)。
+
+作業ブランチ(`maker-z-audit9` + この 1 行)での確認: `check_c_cases` は `total 218: {'match': 172, 'clang-rejects': 46}`。
+`tests/languages/c` と、未変更の側で落ちていた `tests/graph` の 8 ファイルは `687 passed, 2 skipped, 3 failed`
+(落ちる 3 件は §5 の Windows 専用のもの)。このブランチでの全体の検査は、段階 2 の「Z の分の全体確認」で行います。
 
 ## 5. pytest の差 185 件の内訳(1 行変更の側)
 
@@ -124,12 +129,12 @@ path_style="posix-mnt" if (self.posix or os.sep == "/") else "native", …
 
 ## 6. 判断が要ること
 
-1. **§4 の 1 行(または同じ働きの正式な修正)を `src` に入れてよいか。** 入れない限り、クラウドでは `check_c_cases`・`check_c_pedantic`・監査 159 本が再現できません。
+1. ~~§4 の 1 行を `src` に入れてよいか。~~ → 了承済み(2026-12-23)。`cloud/env-setup` に入れました。
 2. **PC にしか無いファイルを `audit9-material` に足せるか。** `C:/tmp/fc_test`、`C:/tmp/reconstruct_test`、`C:/tmp/dfd_test`、
    `C:/workspace/vscode-triview/samples`、`C:/workspace/OrionParser/parser_sample/python`、`C:/workspace/beginners-C-program-examples`。
    足せば 176 件と `check_c_graph` の残り 2 コーパスも測れます(テストの中の `C:/` のパスは、環境変数などで切り替える修正が別に要ります)。
 3. **Windows 専用の 9 件。** Linux では原理的に通りません。「Windows でだけ実行する」印を付けるか、基準値から外すかの判断です。
-4. 判断 1〜3 が決まるまで、段階 2(監査9回目の続き)には進んでいません。
+4. 段階 2(監査9回目の続き)には、まだ進んでいません。pytest が手元と一致していないので、進めてよいかはユーザに確認します。
 
 ## 7. 環境の作り直し方
 

@@ -76,7 +76,9 @@ src/orionparser/engine/
   関数形式マクロの呼び出しはマクロ名の位置。
   `-U`/`-D` はコマンドラインの順に適用できる(`Preprocessor(options=[("D","X=1"),("U","Y")])`。`build_project` などは従来どおり
   全 `-U` → 全 `-D` で渡す)。行マーカーと `__FILE__` は wsl-gnu-cpp と同じ綴り(利用者のファイルは Windows のパス、
-  ターゲットのシステムヘッダは `/usr/include/...`)。
+  ターゲットのシステムヘッダは `/usr/include/...`)。POSIX のホスト(Linux)では、利用者のファイルは `/` 区切りの
+  そのホストのパスで綴る(GNU cpp をそのホストで動かしたときと同じ。`OrionCpp` が `path_style="posix-mnt"` を選ぶ)。
+  `/mnt/<1 文字>/...` をドライブと読む動作は POSIX のホストでも残っている(既知の制限)。
 - **`-std`** は前処理系の正式な入力(`Preprocessor(std=...)`、`OrionCpp.preprocess/run(standard=...)`)。受け付けるのは GCC 11 の
   C の綴り全部: `c89` `c90` `ansi` `iso9899:1990` `iso9899:199409` `c99` `c9x` `iso9899:1999` `c11` `c1x` `iso9899:2011` `c17` `c18`
   `iso9899:2017` `iso9899:2018` `c2x`、`gnu89` `gnu90` `gnu99` `gnu9x` `gnu11` `gnu1x` `gnu17` `gnu18` `gnu2x`(`cpp/std.py`)。
