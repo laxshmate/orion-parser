@@ -631,7 +631,7 @@ class LayoutAttributes:
         ev = self.evaluator
         words = resolved[0] if not resolved[1] and isinstance(resolved[0], str) else None
         names = words.split() if words is not None else []
-        arithmetic = words is not None and words not in self.vector_types and "_Bool" not in names \
+        arithmetic = words is not None and words not in self.vector_types and ("_Bool" not in names or kind == "ext") \
             and "_Complex" not in names and (ev.int_type(words) is not None or any(
                 w in names for w in ("float", "double", "_Float128", "__float128", "_Float16", "__fp16", "__bf16")))
         if not arithmetic:

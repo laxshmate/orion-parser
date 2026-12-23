@@ -102,6 +102,10 @@ class CGrammar(DeclarationRules, LexicalRules):
         if p.slice[0].type == "statement":
             scope = self.label_scopes[-1] if self.label_scopes else None
             labels = []
+            if p.stack[-1].type != "items":
+                # (a block item only: the body of `if` …, what follows a label is a statement in Clang's
+                # ParseStatement, which begins no such declaration; spec 12.22.17 D2)
+                raise self.error(p.lexpos(1), "expected expression")
             for name, offset in p[2]:
                 if scope is None:
                     raise self.error(offset, "__label__ outside a block")
@@ -149,11 +153,15 @@ class CGrammar(DeclarationRules, LexicalRules):
         else:
             enclosing = {"WHILE", "FOR", "DO"} if kind == "CONTINUE" else {"WHILE", "FOR", "DO", "SWITCH"}
             if self.enclosing_control(p.stack, enclosing) is None:
-                raise self.error(p.lexpos(1), f"{p[1]} outside its enclosing control statement")
+                raise self.error(p.lexpos(1), _OUTSIDE[p[1]])
             p[0] = {"type": p[1].capitalize() + "Statement"}
 
     def p_controlled(self, p):
-        "controlled : control_scope statement"
+        """controlled : control_scope statement
+                      | control_scope declaration"""
+        # (the body of `if` / `else` / `while` / `do` / `for` / `switch` may be a declaration: Clang 18 takes one in
+        # C, in every mode and without a diagnostic; its scope is the body's own (C17 6.8.4p3, 6.8.5p5) — the
+        # ``scope`` of control_scope, which goes with this reduction; spec 12.22.17 D2)
         p[0] = p[2]
         p.slice[0].default_offsets = getattr(p.slice[1], "default_offsets", None)
 
@@ -178,7 +186,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         if p.slice[1].type == "LABEL_NAME":
             key = self.label_key(p[1])
             if key in self.labels:
-                raise self.error(max(self.labels[key], p.lexpos(1)), f"duplicate label {p[1]!r}")
+                # (a label is acted on after its statement: `L: { L: ; }` redefines it at the outer one)
+                raise self.error(p.lexpos(1), f"redefinition of label '{p[1]}'")
             self.labels[key] = p.lexpos(1)
             p[0] = {"type": "LabeledStatement", "label": p[1], "body": p[3]}
             if key != p[1]:
@@ -186,8 +195,10 @@ class CGrammar(DeclarationRules, LexicalRules):
         else:
             switch = self.enclosing_control(p.stack, {"SWITCH"})
             if switch is None:
-                raise self.error(p.lexpos(1), f"{p[1]} outside switch")
-            if p.slice[1].type == "DEFAULT":
+                # (`case` was reported at its `:`, case_outside_switch; Sema::ActOnDefaultStmt comes after the body)
+                self.after_statement(p, self.pedantic_error, p.lexpos(1),
+                                     f"'{p[1]}' statement not in switch statement")
+            elif p.slice[1].type == "DEFAULT":
                 # checked when the switch ends (Clang's ActOnFinishSwitchStmt)
                 if not hasattr(switch, "default_offsets"):
                     switch.default_offsets = []
@@ -198,10 +209,34 @@ class CGrammar(DeclarationRules, LexicalRules):
         """statement : LABEL_NAME ':' declaration
                      | CASE conditional ':' declaration
                      | DEFAULT ':' declaration"""
-        # C2x (Clang 18 accepts it in C17 mode as an extension): a label right before a declaration.
-        if not getattr(self, "gnu_extensions", False):
-            self.unexpected(self.after_colon)    # where the strict parse always stopped
+        # C23, which Clang 18 accepts in C17 as an extension: a label right before a declaration.  It is reported
+        # (DiagnoseLabelFollowedByDecl) once the declaration is read and acted on, at its first specifier,
+        # before the label itself is acted on (spec 12.22.17 D2).
+        self.label_before_declaration(p)
         self.p_label(p)
+
+    def label_before_declaration(self, p):
+        """`L: int x;`: Clang's DiagnoseLabelFollowedByDecl, at the declaration's first specifier; the attributes
+        before it are a label's (`L: __attribute__((unused)) int x;`), but the declaration's after `case 1:`."""
+        start = self.start_of(p, len(p) - 1)
+        if start is None:
+            start = self.after_colon
+        elif p.slice[1].type != "LABEL_NAME":
+            start = (getattr(self, "attribute_starts", None) or {}).get(start, start)
+        self.after_statement(p, self.require_gnu, start, "label followed by a declaration")
+
+    def after_statement(self, p, report, *args):
+        """``report(*args)``, an error Clang makes when the statement or declaration the production ``p`` ends with
+        has been read and acted on (and after which it goes on): what is wrong inside that comes first — the text up
+        to its end, completed, is what source_map._semantic_error_before builds."""
+        try:
+            report(*args)
+        except CParseError as error:
+            span = getattr(p.slice[len(p) - 1], "span", None)
+            if span is not None and getattr(error, "pedantic", False):
+                error.process_at = error.cut = span[1]
+                error.completion = completion(p.parser, p.parser.statestack)
+            raise
 
     def p_goto(self, p):
         "statement : GOTO LABEL_NAME ';'"
@@ -448,10 +483,11 @@ class CGrammar(DeclarationRules, LexicalRules):
             marks.pop()
 
     def p_gnu_case_range(self, p):
-        "statement : CASE conditional ELLIPSIS conditional ':' statement"
-        # (the extension is reported where the `...` is read: range_extension)
-        if self.enclosing_control(p.stack, {"SWITCH"}) is None:
-            raise self.error(p.lexpos(1), "case outside switch")
+        """statement : CASE conditional ELLIPSIS conditional ':' statement
+                     | CASE conditional ELLIPSIS conditional ':' declaration"""
+        # (the extension is reported where the `...` is read: range_extension; a `case` outside a switch at its `:`)
+        if p.slice[6].type == "declaration":
+            self.label_before_declaration(p)
         p[0] = {"type": "CaseStatement", "test": p[2], "last": p[4], "body": p[6]}
 
     def range_extension(self, token, parser):
@@ -740,7 +776,13 @@ class CGrammar(DeclarationRules, LexicalRules):
                 # C17 6.8.5p3 wants a declaration of objects there; Clang 18 rejects `_Static_assert` in every mode
                 # ("expected identifier or '('", at the keyword)
                 raise self.error(self.static_assert_offsets.get(id(p[1]), 0), "expected identifier or '('")
-            if p[1] is not None and p[1].get("type") == "Declaration":
+            if p[1] is not None and p[1].get("type") == "Declaration" and not p[1]["declarators"]:
+                # (specifiers alone: a tag they declare or name is a declaration of no variable — at the tag, or at
+                # the keyword of one without; `for (int;;)` declares nothing, a warning reported before)
+                at = self.tag_place(p[1]["specifiers"])
+                if at is not None:
+                    raise self.error(at, "non-variable declaration in 'for' loop")
+            elif p[1] is not None and p[1].get("type") == "Declaration":
                 storage = self.storage_classes(p[1]["specifiers"])
                 offset = self.declared_name_offset
                 if "typedef" in storage:
@@ -751,6 +793,20 @@ class CGrammar(DeclarationRules, LexicalRules):
                     raise self.error(offset, "'_Thread_local' variables must have global storage")
         else:
             p[0] = {"type": "ForStatement", "init": p[3], "test": p[4], "update": p[6], "body": p[8]}
+
+    def tag_place(self, specifiers):
+        """Where the tag of a struct / union / enum specifier among ``specifiers`` stands (its keyword when it has
+        none), or None."""
+        for spec in specifiers:
+            if isinstance(spec, dict) and spec.get("type") in ("StructSpecifier", "UnionSpecifier", "EnumSpecifier"):
+                span = (getattr(self, "positions", None) or {}).get(id(spec))
+                if span is None:
+                    return self.declared_name_offset
+                if spec.get("tag"):
+                    found = re.compile(r"\b" + re.escape(spec["tag"]) + r"\b").search(self.source, span[0] + 4)
+                    return found.start() if found is not None else span[0]
+                return span[0]
+        return None
 
     def p_optional(self, p):
         """optional_expression : empty
@@ -899,8 +955,11 @@ class CGrammar(DeclarationRules, LexicalRules):
             following = next(tokens, None)
         keep = []
         if self.stack_prefix(parser, "GNU_EXTENSION") is not None:
-            if self.stack_prefix(parser, "STORAGE") is not None:      # the start of a block item
-                declaration = following is not None and (
+            if self.stack_prefix(parser, "STORAGE") is not None:      # the start of a block item or of a body
+                # (Clang reads `__extension__` before a declaration only at a block item, ParseCompoundStatement-
+                # Body; the body of `if` …, what follows a label and the first clause of `for` begin an expression)
+                before = parser.symstack[-1].type
+                declaration = before not in (":", "ELSE", "DO", "control_scope", ")", "(") and following is not None and (
                     following.type in self._DECLARATION_START
                     or (following.type == "NAME" and self.is_typedef(following.value, parser.symstack)))
                 keep = [] if declaration else run[:1]
@@ -1135,10 +1194,33 @@ class CGrammar(DeclarationRules, LexicalRules):
             self.unexpected(group[1].lexpos if len(group) > 1 else token.lexpos)
         for item in group[1:-1]:
             self.plain_string(item.value, item.lexpos)
+        if len(group) > 2:
+            self.register_variable("".join(_constraint_text({"parts": [item.value]}) for item in group[1:-1]),
+                                   group[1].lexpos, group[-1].lexpos)
         sink, record = token.asm_record
         if not getattr(token, "asm_noted", False):
             token.asm_noted = True
             sink.append(record)
+
+    def register_variable(self, name, offset, end):
+        """The asm label of a `register` variable names a register of the target (Sema::ActOnVariableDeclarator,
+        isValidGCCRegisterName, at the string), at file scope on x86-64 one a global variable may have; Clang goes
+        on, so an earlier error of the declarator comes first; spec 12.22.17."""
+        parser = getattr(self, "_parser", None)
+        stack = parser.symstack if parser is not None else []
+        specifiers = next((sym.value if sym.type == "specifiers" else sym.value.get("specifiers")
+                           for sym in reversed(stack) if getattr(sym, "type", None) == "specifiers"
+                           or getattr(sym, "type", None) == "declared_list" and isinstance(sym.value, dict)), None)
+        if not isinstance(specifiers, list) or "register" not in specifiers or self.reading_function_declarator(parser):
+            return
+        if not name:
+            raise self.error(end, "cannot use an empty string literal in 'asm'")
+        from orionparser.graph.c_types import _asm_register_target, _valid_clobber
+        if name in ("memory", "cc", "unwind") or not _valid_clobber(name):
+            self.pedantic_error(offset, f"unknown register name '{name}' in asm")
+        elif _asm_register_target() == "x86_64" and name not in ("esp", "ebp", "rsp", "rbp") \
+                and not any(getattr(sym, "type", None) == "FUNCTION_OPEN" for sym in stack):
+            self.pedantic_error(offset, f"register '{name}' unsuitable for global register variables on this target")
 
     def plain_string(self, literal, offset):
         prefix = literal[:literal.index('"')]
@@ -1896,7 +1978,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                 # after an asm label: an initializer, the next declarator or the end of the declaration
                 # (`int f(void) __asm__("g") { … }` is no function definition: Clang rejects it too)
                 self.unexpected(token.lexpos)
-            labelled = self.after_asm_label
+            labelled = self.declarator_labelled = self.after_asm_label
             self.after_asm_label = False
             if token.type == "GNU_ASM":
                 if self.stack_prefix(parser, "GNU_ASM") is not None:
@@ -1995,7 +2077,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                             or (following.type == "NAME" and following.value in _FLOAT_KEYWORDS
                                 and not self.is_typedef(following.value, parser.symstack[:prefix]))):
                         token.type = "PARAM_OPEN"
-            elif token.type == "_ALIGNAS" and previous == "(" and stack_prefix(parser, "NUMBER") is not None:
+            elif token.type == "_ALIGNAS" and previous == "(" and stack_prefix(parser, "NUMBER") is not None \
+                    and [sym.type for sym in parser.symstack[-2:]] != ["FOR", "("]:
                 # (a `(` where an expression may start: Clang's isTypeIdInParens takes `_Alignas` for no type name —
                 # it is no type specifier or qualifier — and parses an expression: `(_Alignas(8) int){1}`,
                 # `sizeof(_Alignas(8) int)`, `__typeof__(_Alignas(8) int)`; audit9 Z)
@@ -2119,6 +2202,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                                                                 and "CASE" in (s.type for s in parser.symstack[-5:]))):
                 # (Sema::ActOnCaseExpr, before the statement: `case u: x = (v);` reports `u`; audit9 Z)
                 self.typos_corrected(parser.symstack[-3].lexpos)
+                case = next(sym for sym in reversed(parser.symstack) if sym.type == "CASE")
+                if self.enclosing_control(parser.symstack, {"SWITCH"}) is None:
+                    # (Sema::ActOnCaseStmt, before the statement too)
+                    raise self.error(case.lexpos, "'case' statement not in switch statement")
             if token.type == "FUNCTION_OPEN":
                 # The header has reduced before the first body token is read.
                 head = next(sym for sym in reversed(parser.symstack)
@@ -2484,7 +2571,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             # (Clang acts on `break` / `continue` before it looks for the `;`)
             enclosing = {"WHILE", "FOR", "DO"} if top.type == "CONTINUE" else {"WHILE", "FOR", "DO", "SWITCH"}
             if self.enclosing_control(stack, enclosing) is None:
-                raise self.error(top.lexpos, f"{top.value} outside its enclosing control statement")
+                raise self.error(top.lexpos, _OUTSIDE[top.value])
         if token.value == "{" and self.nested_function_definition(stack):
             # (Clang's ParseDeclGroup: the first declarator of a declaration in a function declares a function and
             # a `{` follows: err_function_definition_not_allowed, at the `{`; audit7 R9)
@@ -2564,7 +2651,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         if start < 2 or kinds[start - 1] != "specifiers" or "FUNCTION_OPEN" not in kinds[:start - 1]:
             return False
         before = kinds[start - 2]
-        return before in ("items", "FUNCTION_OPEN", "BLOCK_OPEN", ":") or (
+        return before in ("items", "FUNCTION_OPEN", "BLOCK_OPEN", ":", "control_scope") or (
             before == "(" and start >= 3 and kinds[start - 3] == "FOR")
 
 
@@ -2580,6 +2667,10 @@ _SPECIFIERS_ONLY = frozenset({"specifiers", "named_specs", "TYPEDEF_NAME", "TYPE
                               "aggregate_keyword", "_ATOMIC", "_ALIGNAS"})
 _PUNCTUATORS = ("...", "<<=", ">>=", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "*=", "/=",
                 "%=", "+=", "-=", "&=", "^=", "|=", "##", "<:", ":>", "<%", "%>")
+
+
+_OUTSIDE = {"break": "'break' statement not in loop or switch statement",
+            "continue": "'continue' statement not in loop statement"}
 
 
 def _token_end(source, at):
@@ -2756,10 +2847,59 @@ def _literal_chars(literal, offsets):
     return "".join(chars), places
 
 
+def _target_constraint(text, i):
+    """(length, (an input?, an output?, kind, immediates)) of the target's constraint at ``text[i]``
+    (graph/c_asm_constraints.py, measured with clang for x86-64, ARM and AArch64), or None: the target has none.
+    On an ARM with floating-point registers `t` `w` `x` are register classes too."""
+    from orionparser.graph.c_asm_constraints import CONSTRAINTS
+    from orionparser.graph.c_types import _asm_register_target
+    target = _asm_register_target()
+    table = CONSTRAINTS[target]
+    if text[i] == "@":                          # (`@cc<condition>`: the rest of the constraint, matchAsmCCConstraint)
+        found = table.get(text[i:])
+        return (len(text) - i, found) if found is not None else None
+    for length in range(min(6, len(text) - i), 0, -1):
+        found = table.get(text[i:i + length])
+        if found is not None:
+            return length, found
+    if target == "arm" and text[i] in "twx":
+        from .targets import arm_fp_registers
+        if arm_fp_registers():
+            return 1, (True, True, "register", None)
+    return None
+
+
+def _constraint_kinds(text):
+    """The kinds ("register", "memory", "other") a constraint allows (Clang's ConstraintInfo), and the immediates of
+    its last constraint that wants one."""
+    kinds, immediates, i = set(), None, 0
+    while i < len(text):
+        c = text[i]
+        if c in "moV<>":
+            kinds.add("memory")
+        elif c in "gX":
+            kinds |= {"memory", "register"}
+        elif c == "r" or c.isdigit() or c == "[":
+            kinds.add("register")
+        elif c == "#":
+            while i + 1 < len(text) and text[i + 1] != ",":
+                i += 1
+        elif c in "?!*%inEFp,=+&]":
+            kinds |= {"other"} if c in "inEFp" else set()
+        else:
+            found = _target_constraint(text, i)
+            if found is not None:
+                kinds.add(found[1][2])
+                immediates = found[1][3] or immediates
+                i += found[0] - 1
+        i += 1
+    return kinds, immediates
+
+
 def _output_constraint(text):
-    """{"readwrite", "early", "register", "memory"} of an output constraint, or None if Clang rejects it on every
-    target (TargetInfo::validateOutputConstraint; a letter the generic code does not know is the target's and is
-    taken as a register class)."""
+    """{"readwrite", "early", "register", "memory"} of an output constraint, or None if Clang rejects it
+    (TargetInfo::validateOutputConstraint; a letter the generic code does not know is the target's:
+    _target_constraint)."""
     if not text or text[0] not in "=+":
         return None
     info = {"readwrite": text[0] == "+", "early": False, "register": False, "memory": False}
@@ -2785,7 +2925,12 @@ def _output_constraint(text):
         elif c in "=+[" or c.isdigit():
             return None                         # no target takes these (checked: x86_64, aarch64, riscv64, arm)
         else:
-            info["register"] = True             # a target's constraint (`a`, `@cc…`): taken as a register class
+            found = _target_constraint(text, i)
+            if found is None or not found[1][1] or (found[1][1] == "+" and not info["readwrite"]):
+                return None
+            if found[1][2] != "other":          # (an immediate: allowed beside a register, `=Ir`)
+                info[found[1][2]] = True
+            i += found[0] - 1
         i += 1
     if info["early"] and info["readwrite"] and not info["register"]:
         return None
@@ -2794,7 +2939,7 @@ def _output_constraint(text):
 
 def _input_constraint(text, outputs, names):
     """The output an input constraint is tied to (by number or ``[name]``), None if it is not tied, False if Clang
-    rejects it on every target (TargetInfo::validateInputConstraint)."""
+    rejects it (TargetInfo::validateInputConstraint)."""
     if not text:
         return False
     tied = None
@@ -2822,8 +2967,11 @@ def _input_constraint(text, outputs, names):
         elif c == "#":
             while i + 1 < len(text) and text[i + 1] != ",":
                 i += 1
-        elif c in "&=+":
-            return False                        # no target takes these in an input (the target's letters: taken)
+        elif c not in "%mo<>rVgXinEFp,?!*":
+            found = _target_constraint(text, i)
+            if found is None or not found[1][0]:
+                return False
+            i += found[0] - 1
         i += 1
     return tied
 

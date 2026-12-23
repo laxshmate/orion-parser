@@ -537,7 +537,9 @@ class DeclarationRules:
                     raise self.error(offset, "illegal storage class on function")
                 if value == "static" and block:
                     raise self.error(offset, "function declared in block scope cannot have 'static' storage class")
-            elif value in ("auto", "register") and not block and is_function is False:
+            elif value in ("auto", "register") and not block and is_function is False \
+                    and not (value == "register" and getattr(self, "declarator_labelled", False)):
+                # (GNU C's global register variable has an asm label, `register long sp __asm__("rsp");`)
                 raise self.error(name_at if name_at is not None else offset,
                                  "illegal storage class on file-scoped variable")
             elif value == "_Thread_local" and block and not names & {"static", "extern"}:
@@ -574,15 +576,16 @@ class DeclarationRules:
         p.slice[0].spec_state = getattr(p.slice[1], "spec_state", None)
         in_knr = self.in_knr_declarations(p.stack)
         at_file = all(sym.type in ("$end", "translation_unit") for sym in p.stack)
+        for_init = len(p.stack) > 1 and p.stack[-1].type == "(" and p.stack[-2].type == "FOR"
         if in_knr and not self.tolerant and self.source.startswith(";", self.lookahead_offset):
             pass                        # (`const;`: "declaration does not declare a parameter", p_declaration)
         elif not self.implicit_int_allowed(self.lookahead_offset):
             if not self.tolerant and self.source.startswith(";", self.lookahead_offset) and (
-                    p.stack[-1].type in ("items", "$end", "translation_unit")):
+                    p.stack[-1].type in ("items", "control_scope", ":", "$end", "translation_unit") or for_init):
                 pass                    # (`const;`: "declaration does not declare anything", p_declaration)
             elif not self.tolerant and not self.source.startswith(";", self.lookahead_offset) \
-                    and (in_knr or at_file or p.stack[-1].type == "items"):
-                # (Clang reports it once the declarator is read, at its name: tokens_for_parse; audit9 Z)
+                    and (in_knr or at_file or for_init or p.stack[-1].type in ("items", "control_scope", ":")):
+                # (`control_scope`, `:`: the body of `if` …, after a label; spec 12.22.17 D2.  Clang reports it once the declarator is read, at its name: tokens_for_parse; audit9 Z)
                 self.modifier_implicit = "file" if at_file else "inner"
                 self.implicit_function_specifier = self.function_specifier(p.slice[1]) if in_knr else None
             else:
@@ -1038,13 +1041,18 @@ class DeclarationRules:
             # (reported at its `;`: knr_token)
             p[0] = {"type": "Declaration", "specifiers": p[1], "declarators": []}
             return
-        if not self.declares_tag_or_enumerators(p[1]) and not self.pedantic_silenced(p.lexpos(1)):
+        found = self.function_specifier(p.slice[1]) if not self.tolerant else None
+        if found is not None:
+            raise self.error(found[1], f"'{found[0]}' can only appear on functions")
+        untitled = "typedef" in self.storage_classes(p[1])      # (reported also when it declares a tag)
+        if (untitled or not self.declares_tag_or_enumerators(p[1])) and not self.pedantic_silenced(p.lexpos(1)):
             # GNU mode: `static T;` (T a typedef) declares nothing; GCC and Clang only warn (Clang
             # -pedantic-errors: "declaration does not declare anything" at the first specifier; -Wmissing-
             # declarations: `#pragma clang diagnostic error|ignored` decides, spec 12.22.10)
             override = self.pragma_override(p.lexpos(1), "declaration does not declare anything")
             if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
-                raise self.error(p.lexpos(1), "declaration requires a declarator, tag or enumerators")
+                raise self.error(p.lexpos(1), "typedef requires a name" if untitled else
+                                 "declaration does not declare anything")
         self.end_extension(p)
         p[0] = {"type": "Declaration", "specifiers": p[1], "declarators": []}
 

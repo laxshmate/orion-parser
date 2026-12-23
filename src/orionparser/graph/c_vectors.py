@@ -131,6 +131,8 @@ class VectorChecks:
         not round up a length that is not a power of two); None for a sizeless one."""
         if not info[2]:
             return None
+        if info[1] == "_Bool":
+            return (info[2] + 7) // 8       # (ExtVectorBoolType: a bit for each element)
         size = self.elem_bytes(info[1])
         return None if size is None else size * info[2]
 
@@ -436,6 +438,9 @@ class VectorChecks:
         if left is None or right is None:
             return None, True
         bad = f"invalid operands to binary expression ({self.show(left)} and {self.show(right)})"
+        if op in ("+", "-", "*", "/", "%", "<<", ">>", "&&", "||") and self.bool_vectors(vl, vr):
+            self.vrej(at, bad)
+            return None, True
         if op == "%" or op in ("&", "|", "^"):
             if not (self.has_integer_rep(left) and self.has_integer_rep(right)):
                 if self.vk(left) and self.vk(right) and self.void_t(left) is False:
@@ -469,6 +474,12 @@ class VectorChecks:
                 return None, True
             return self.signed_vector_ft(unqual(common)), True
         return None, True
+
+    @staticmethod
+    def bool_vectors(vl, vr):
+        """The operands are vectors of `_Bool` (one of them, the other a scalar): only comparisons, `&` `|` `^`, `~`
+        and `!` take them (CheckVectorOperands: AllowBoolOperation)."""
+        return any(v is not None for v in (vl, vr)) and all(v is None or v[1] == "_Bool" for v in (vl, vr))
 
     def vector_shift(self, left, right, at, compound):
         """Clang's checkVectorShift."""
@@ -630,6 +641,8 @@ class VectorChecks:
         repeated) — an error is "name:<c>" (illegal vector component name) or "exceeds"."""
         count = info[2]
         element = info[1]
+        if element == "_Bool":
+            return f"name:'{name}'", None, False        # (Clang quotes the whole name once more)
         if name in ("lo", "hi", "even", "odd"):
             size = (count + 1) // 2
             return None, (B(element) if size == 1 else self.vec_type("ext", element, size)), False
@@ -681,34 +694,51 @@ class VectorChecks:
         return info, error, typed, repeated
 
     def vector_lvalue(self, e):
-        """The vector expression ``e`` is an lvalue: an object, a compound literal, an element, a member, `*p`."""
+        """The vector expression ``e`` is an lvalue: an object, a compound literal, an element, a member, `*p`; also
+        through `__extension__`, the selected `_Generic` association and the chosen arm of `__builtin_choose_expr`."""
+        for _ in range(200):
+            inner = self.selected_operand(e)
+            if inner is None:
+                break
+            e = inner
         kind = e.get("type") if isinstance(e, dict) else None
         if kind == "MemberExpression":
             return e["operator"] == "->" or self.vector_lvalue(e["base"])
         return kind in ("Identifier", "CompoundLiteral", "SubscriptExpression") or (
-            kind == "UnaryExpression" and e.get("operator") in ("*", "__extension__")
-            and (e["operator"] == "*" or self.vector_lvalue(e["operand"])))
+            kind == "UnaryExpression" and e.get("operator") == "*")
 
-    def vector_component_values(self, e):
-        """The values of the components of an ext vector value (an rvalue base Clang evaluates: `((E){1, 2} +
-        1).yx`), Python ints, or None when it is none or not known."""
+    def selected_operand(self, e):
+        """The expression ``e`` stands for as an lvalue or rvalue alike: what `__extension__` extends, the selected
+        `_Generic` association, the chosen arm of `__builtin_choose_expr`; None for any other expression."""
+        if not isinstance(e, dict):
+            return None
+        kind = e.get("type")
+        if kind == "UnaryExpression" and e.get("operator") == "__extension__":
+            return e["operand"]
+        if kind == "GenericSelection":
+            selected = self.generic_selected(e)
+            return None if selected is None else e["associations"][selected]["expression"]
+        if kind == "CallExpression" and isinstance(e.get("callee"), dict) and len(e.get("arguments") or ()) == 3 \
+                and e["callee"].get("name") == "__builtin_choose_expr" \
+                and self.lookup("__builtin_choose_expr") is None:
+            chosen = self.constant(e["arguments"][0])
+            return e["arguments"][1 if chosen else 2] if isinstance(chosen, int) else None
+        return None
+
+    def swizzle_indices(self, e):
+        """The elements a (valid) component access of an ext vector names (getEncodedElementAccess), or None."""
         found = self.swizzle_of(e)
-        if found is None or found[1] is not None or e["operator"] == "->" or self.vector_lvalue(e["base"]):
+        if found is None or found[1] is not None:
             return None
         name, count = e["member"], found[0][2]
         size = (count + 1) // 2
         if name in ("lo", "hi", "even", "odd"):
-            indices = {"lo": range(size), "hi": range(size, 2 * size), "even": range(0, 2 * size, 2),
-                       "odd": range(1, 2 * size, 2)}[name]
-        elif name[:1] in ("s", "S") and len(name) > 1:
-            indices = [int(c, 16) for c in name[1:]]
-        else:
-            group = _EXT_POINT if name[0] in _EXT_POINT else _EXT_COLOR
-            indices = [group[c] for c in name]
-        values = self.vector_fold(e["base"], found[0])
-        if values is None or max(indices) >= len(values):
-            return None
-        return [values[i] for i in indices]
+            return list({"lo": range(size), "hi": range(size, 2 * size), "even": range(0, 2 * size, 2),
+                         "odd": range(1, 2 * size, 2)}[name])
+        if name[:1] in ("s", "S") and len(name) > 1:
+            return [int(c, 16) for c in name[1:]]
+        group = _EXT_POINT if name[0] in _EXT_POINT else _EXT_COLOR
+        return [group[c] for c in name]
 
     def vector_member(self, e, base, at):
         """`.` / `->` whose (pointee) base is a vector; True when judged."""
@@ -722,6 +752,10 @@ class VectorChecks:
             self.vrej(at, f"member reference base type {self.show(base)} is not a structure or union")
             return True
         error, _, _ = self.swizzle(info, e["member"])
+        if error is not None and info[1] == "_Bool" and at is not None:
+            at += len(e["operator"])        # (at the name, not at the operator)
+            while self.source[at:at + 1].isspace():
+                at += 1
         if error is not None:
             if error == "exceeds":
                 self.vrej(at, f"vector component access exceeds type {self.show(base)}")
@@ -782,6 +816,9 @@ class VectorChecks:
                 self.vrej(at, f"used type {self.show(test)} where floating point type is not allowed")
                 return True
         if va is None and vb is None or a is None or b is None:
+            return True
+        if vt is None and self.bool_vectors(va, vb):
+            self.vrej(at, f"invalid operands to binary expression ({self.show(a)} and {self.show(b)})")
             return True
         common = self.vec_operands(a, b, e.get("consequent"), e["alternate"], at)
         if not common:

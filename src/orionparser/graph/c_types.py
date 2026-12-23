@@ -390,10 +390,13 @@ class TypeChecks:
                     return None
             elif kind in ("StructSpecifier", "UnionSpecifier", "EnumSpecifier"):
                 tag = spec.get("tag")
-                found = self.lookup_tag(tag) if tag else None
+                body = spec.get("members") if kind != "EnumSpecifier" else spec.get("enumerators")
+                # (a definition seen again is the type it made, tagless ones included: 12.22.17 F2)
+                found = self.defined_tags.get(id(spec)) if body is not None else None
+                if found is None:
+                    found = self.lookup_tag(tag) if tag else None
                 if found is None:
                     return None
-                body = spec.get("members") if kind != "EnumSpecifier" else spec.get("enumerators")
                 if body is not None and not self.nodes[found].get("is_complete"):
                     return None
                 base = self.tag_ft(found)
@@ -424,7 +427,10 @@ class TypeChecks:
         lead = self.leading_attributes(start)
         if not self.attribute_in((lead, end)) and not self.attributes_after(end):
             return [], []
-        return self.declarator_attribute_split(type_name, type_name)
+        # (`mode` is a declaration attribute: Clang ignores it in a type name, `sizeof(int __attribute__((mode(DI))))`
+        # is 4; spec 12.22.17)
+        return tuple([f for f in found if f[1] != "mode"]
+                     for found in self.declarator_attribute_split(type_name, type_name))
 
     def type_name_attributes(self, type_name):
         """The GNU attributes of the specifiers of a type name that change a type (a vector_size there makes a
@@ -606,7 +612,7 @@ class TypeChecks:
         if len(kinds) != 1 or any(f[1] not in _VECTOR_ATTRIBUTES and f[1] not in _BENIGN_ATTRIBUTES for f in found):
             return None
         if element is None or element[0] != "b" or not (element[1] in _INT_RANK or element[1] in _FLOATS) \
-                or element[1] == "_Bool":
+                or element[1] == "_Bool" and kinds[0][1] != "ext_vector_type":
             return None
         _, name, argument = kinds[0]
         try:
@@ -1616,16 +1622,25 @@ class TypeChecks:
         return with_quals(self.var_ft.get(field), record[2])
 
     def null_constant(self, e):
-        """``e`` is a null pointer constant (C17 6.3.2.3p3, Clang): an integer constant expression of value 0, or
-        one cast to an unqualified `void *`.  None: not known."""
-        if e.get("type") == "UnaryExpression" and e.get("operator") == "__extension__":
-            return self.null_constant(e["operand"])
-        if e.get("type") == "CastExpression":
+        """``e`` is a null pointer constant (C17 6.3.2.3p3) as Clang's Expr::isNullPointerConstant finds it: an
+        integer constant expression of value 0, or one cast once to `void *` (the pointer itself may be qualified,
+        the `void` not: `(void * const)0` is one, `(const void *)0` and `(void *)(void *)0` are not), through the
+        selected `_Generic` association and the chosen arm of `__builtin_choose_expr`; no other operator is looked
+        through (`__extension__ (void *)0`, `(0, (void *)0)` are none).  None: not known.  Spec 12.22.17 D1."""
+        kind = e.get("type")
+        if kind in ("GenericSelection", "CallExpression"):
+            chosen = self.selected_operand(e)
+            if chosen is not None:
+                return self.null_constant(chosen)
+        if kind == "CastExpression":
             target = self.type_name_ft(e["target"])
-            if target is not None and target[0] == "p" and target[1] == B("void"):
-                return self.null_constant(e["operand"])
             if target is None:
                 return None
+            if target[0] == "p" and target[1] == B("void"):
+                operand = self.value_ft(e["operand"])
+                if operand is None:
+                    return None
+                return self.null_constant(e["operand"]) if self.is_integer(operand) else False
         t = self.value_ft(e)
         if not self.is_integer(t):
             return False if t is not None else None
@@ -1660,8 +1675,9 @@ class TypeChecks:
             if self.void_t(then[1]) or self.void_t(other[1]):
                 void = then if self.void_t(then[1]) else other
                 rest = other if void is then else then
+                # (a function pointer and a `void *` that is no null pointer constant: incompatible, `void *`)
                 return ("p", with_quals(B("void"), quals_of(then[1]) | quals_of(other[1])), _NO_QUALS) \
-                    if not (rest[1] is not None and rest[1][0] == "f") else None
+                    if not (rest[1] is not None and rest[1][0] == "f") else ("p", B("void"), _NO_QUALS)
             if self.compatible(then[1], other[1], quals=False):
                 return ("p", with_quals(self.composite(unqual(then[1]), unqual(other[1]), conditional=True),
                                         quals_of(then[1]) | quals_of(other[1])), _NO_QUALS)
@@ -1828,6 +1844,8 @@ class TypeChecks:
         for operand in s.get("inputs") or ():
             e = operand["expression"]
             constraint = _constraint_text(operand["constraint"])
+            if self.check_asm_immediate(constraint, e):
+                return
             if not self.memory_constraint(constraint):
                 continue
             kind, inner = self.asm_lvalue(e)
@@ -1870,13 +1888,28 @@ class TypeChecks:
 
     @staticmethod
     def memory_constraint(constraint):
-        """The constraint allows memory (Clang's ConstraintInfo::allowsMemory on x86: m o V < > g X)."""
-        return any(c in "moV<>gX" for c in constraint.lstrip("=+&"))
+        """The constraint allows memory (Clang's ConstraintInfo::allowsMemory: m o V < > g X, the target's own)."""
+        from orionparser.languages.c.pipeline import _constraint_kinds
+        return "memory" in _constraint_kinds(constraint)[0]
 
     @staticmethod
     def register_constraint(constraint):
         """The constraint also allows a register or an immediate (then an input need not be an lvalue)."""
-        return any(c.isalpha() and c not in "moV" or c.isdigit() or c in "gX" for c in constraint)
+        from orionparser.languages.c.pipeline import _constraint_kinds
+        return bool(_constraint_kinds(constraint)[0] - {"memory"})
+
+    def check_asm_immediate(self, constraint, e):
+        """An operand that is an integer constant, for a constraint that takes only certain immediates and neither a
+        register nor memory: "value '64' out of range for constraint 'I'"; spec 12.22.17.  True if reported."""
+        from orionparser.languages.c.pipeline import _constraint_kinds
+        kinds, taken = _constraint_kinds(constraint)
+        if taken is None or kinds != {"other"}:
+            return False
+        value = self.evaluator.fold_int(e)
+        if value is None or (taken[0] <= value <= taken[1] if len(taken) == 2 else value in taken):
+            return False
+        self.type_reject(self.asm_operand_start(e), f"value '{value}' out of range for constraint '{constraint}'")
+        return True
 
     def is_bitfield(self, e):
         if not isinstance(e, dict) or e.get("type") != "MemberExpression":
@@ -1982,6 +2015,12 @@ class TypeChecks:
             if not (written is not None and written[0] in ("a", "f")):
                 self.vector_conversion(dst, src, value, offset, action, warn)
                 return True
+        if action == "pass" and src is not None and self.void_t(src) and self.known_kind(dst) \
+                and not self.void_t(dst):
+            # (`f((void)0)`; the void operand of the other conversions is c_checks')
+            self.type_reject(offset, self._ACTIONS[action][1].format(d=f"'{self.spell(dst)}'",
+                                                                     s=f"'{self.spell(unqual(src))}'"))
+            return True
         if src is None or not self.known_kind(src) or not self.known_kind(dst) or self.void_t(src) \
                 or self.void_t(dst):
             return False
@@ -2257,21 +2296,22 @@ class TypeChecks:
             lp, rp = left[1], right[1]
             if lp is None or rp is None:
                 return False
-            if self.void_t(lp) or self.void_t(rp):
-                other = rp if self.void_t(lp) else lp
-                if other[0] == "f":
-                    self.type_reject(at, f"{'equality' if equality else 'ordered'} comparison between function "
-                                         f"pointer and void pointer {both}", "pedantic")
-                    return True
-                return False
-            same = self.compatible(strip_cvr(lp), strip_cvr(rp), quals=False)
-            if same is False:
-                self.type_reject(at, f"comparison of distinct pointer types {both}", "ext")
-                return True
-            if same and not equality and lp[0] == "f":
+            if not equality and lp[0] == "f" and rp[0] == "f":
+                # (Sema::CheckCompareOperands looks at this first, whatever the function types)
                 self.type_reject(at, f"ordered comparison of function pointers {both}", "ext")
                 return True
-            return False
+            if self.compatible(strip_cvr(lp), strip_cvr(rp), quals=False) is not False:
+                return False
+            if equality and (self.void_t(lp) or self.void_t(rp)):
+                # (C17 6.5.9p2: a pointer to an object type against `void *`, or a null pointer constant)
+                if "f" not in (lp[0], rp[0]) or self.null_constant(left_e) is not False or \
+                        self.null_constant(right_e) is not False:
+                    return False
+                self.type_reject(at, f"equality comparison between function pointer and void pointer {both}",
+                                 "pedantic")
+                return True
+            self.type_reject(at, f"comparison of distinct pointer types {both}", "ext")
+            return True
         if (self.is_pointer(left) and self.is_integer(right)) or (self.is_integer(left) and self.is_pointer(right)):
             number = right_e if self.is_integer(right) else left_e
             null = self.null_constant(number)
@@ -2283,7 +2323,8 @@ class TypeChecks:
                                      "pedantic")
                     return True
                 return False
-            self.type_reject(at, f"comparison between pointer and integer {both}", "ext")
+            self.type_reject(at, f"{'' if equality else 'ordered '}comparison between pointer and integer {both}",
+                             "ext")
             return True
         self.type_reject(at, invalid)
         return True
@@ -2599,7 +2640,7 @@ class TypeChecks:
         """The arguments no parameter type converts (`...`, a call without a prototype): of complete types."""
         for argument in arguments:
             t = self.expr_ft(argument)
-            if t is not None and t[0] == "s" and self.incomplete(t):
+            if t is not None and (self.void_t(t) or t[0] == "s" and self.incomplete(t)):
                 self.type_reject(self.argument_start(argument, open_at), f"argument type {self.show(unqual(t))} is "
                                                                          f"incomplete")
                 return
@@ -2760,7 +2801,15 @@ class TypeChecks:
         if self.is_record(a) and self.is_record(b) and a[1] == b[1]:
             return
         if self.is_pointer(a) and self.is_pointer(b):
-            if a[1] is None or b[1] is None or self.void_t(a[1]) or self.void_t(b[1]):
+            if a[1] is None or b[1] is None:
+                return
+            if self.void_t(a[1]) or self.void_t(b[1]):
+                # (a `void *` goes with a pointer to an object type; a function pointer only with a null pointer
+                # constant, which C17 6.5.15p6 looks at first)
+                if "f" not in (a[1][0], b[1][0]) or self.null_constant(e["alternate"]) is not False \
+                        or self.null_constant(e["consequent"]) is not False:
+                    return
+                self.type_reject(at, f"pointer type mismatch {both}", "ext")
                 return
             if self.compatible(strip_cvr(a[1]), strip_cvr(b[1]), quals=False) is False:
                 self.type_reject(at, f"pointer type mismatch {both}", "ext")

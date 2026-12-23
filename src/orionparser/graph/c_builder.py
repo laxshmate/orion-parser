@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from contextlib import contextmanager
 import math
 import re
 
@@ -54,8 +55,26 @@ _SPACE = re.compile(r"\s+")
 _WORD = re.compile(r"[A-Za-z_]\w*")
 TEXT_LIMIT = 120
 
+_CONTROL_STATEMENTS = frozenset({"IfStatement", "SwitchStatement", "WhileStatement", "DoWhileStatement",
+                                 "ForStatement"})
+
 PTR, ARR, FUN = "ptr", "array", "func"
 _STRUCTS = ("struct", "union")
+
+
+def names_a_tag(x):
+    """A struct / union / enum specifier in the syntax tree ``x``, outside the blocks of statement expressions."""
+    stack = [x]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            stack.extend(x)
+        elif isinstance(x, dict):
+            if x.get("type") in ("StructSpecifier", "UnionSpecifier", "EnumSpecifier"):
+                return True
+            if x.get("type") != "CompoundStatement":
+                stack.extend(v for v in x.values() if isinstance(v, (dict, list)))
+    return False
 
 
 _MISSING = object()
@@ -191,6 +210,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.list_node_of = {}        # id(InitializerList ast) -> its Init(list) node
         self.vector_lists = set()     # id(InitializerList / CompoundLiteral ast) of a vector's braces
         self.scalar_lists = set()     # id(InitializerList ast) of the braces around a scalar's value (`int x = {1};`)
+        self.formats = {}             # function name -> (format argument, first formatted argument) of `format(printf)`
         self.block_decls = {}         # Func -> [(place, parameter places)] of block-scope declarations
         self.scope_restores = {}      # id of a scope -> what to undo when it ends (restore_on_pop)
         self.hidden_ft = {}           # Var -> the type of a block-scope `extern` declaration no longer visible
@@ -1596,6 +1616,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             marks = marks + ["decl"]        # (`nr_fn f;`: the typedef's noreturn function type)
         groups = self.item_attribute_groups(item) if item is not None else self.definition_attribute_groups(decl)
         self.note_unused_attribute(groups, name)
+        self.note_format(groups, name)
         self.check_attribute_parse(groups)
         if not via_typedef:
             self.check_parameter_shapes(chain, names=True)
@@ -2106,6 +2127,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             if init.get("type") != "InitializerList" and not self.void_type(ct):
                 self.about(init)
                 self.check_void_value(self.name_offset_of_var(node), value,
+                                      f"initializing {self.show(unqual(self.var_ft[node]))} with"
+                                      " an expression of incompatible type 'void'"
+                                      if self.var_ft.get(node) is not None else
                                       "initializing with an expression of incompatible type 'void'")
                 self.check_scalar_init(node, init, self.name_offset_of_var(node))
                 self.check_array_init(node, init, self.name_offset_of_var(node))
@@ -2805,6 +2829,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.edge(sync_use, target, M.REF, access="call")
         self.check_call_types(e)
         self.check_builtin_arguments(e)
+        self.check_format_pointers(e)
         ct = self.returned(self.ctype.get(callee_node))
         if ct is not None:
             self.ctype[node] = ct
@@ -3682,14 +3707,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         index = 0
         for item in compound["items"]:
             for child, role in self.statement(item):
-                self.ast(node, child, role, index)
-                pending = self.block_decls.get(child) if role == "decl" else None
-                if pending:
-                    place, params, *children = pending.pop(0)
-                    self.edges[-1][2]["decl_place"] = place
-                    self.edges[-1][2]["param_places"] = params
-                    if children and children[0]:
-                        self.edges[-1][2]["decl_children"] = children[0]
+                self.item_edge(node, child, role, index)
                 index += 1
         # (kept for the evaluator: a statement expression's statements are evaluated with their names, §12.18-1)
         self.saved_scopes[id(compound)] = (self.scopes[-1], self.tags[-1])
@@ -3709,9 +3727,64 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.ast(node, child, role, index)
         return child
 
+    def item_edge(self, node, child, role, index, kind=None):
+        """The ast edge to a statement of ``node``; a block-scope declaration (``kind``, by default the edge's
+        role, is "decl") of a function or a tag declared elsewhere has its own place on the edge."""
+        self.ast(node, child, role, index)
+        pending = self.block_decls.get(child) if (kind or role) == "decl" else None
+        if pending:
+            place, params, *children = pending.pop(0)
+            self.edges[-1][2]["decl_place"] = place
+            self.edges[-1][2]["param_places"] = params
+            if children and children[0]:
+                self.edges[-1][2]["decl_children"] = children[0]
+
     def sub(self, node, statement, role, index):
-        for child, _ in self.statement(statement):
-            self.ast(node, child, role, index)
+        for child, kind in self.statement(statement):
+            self.item_edge(node, child, role, index, kind)
+
+    def controlled(self, node, statement, role, index):
+        """The body of a selection or iteration statement: a block of its own (C17 6.8.4p3, 6.8.5p5; Clang's
+        ParseScope InnerScope), whose names and tags — `if (1) int x;`, `if (1) p = sizeof(struct s { int a; });` —
+        end with it.  No node stands for the scope (Clang's AST has none): spec 12.22.17 D2."""
+        if statement["type"] in _CONTROL_STATEMENTS:        # (statement() opens its scope)
+            self.sub(node, statement, role, index)
+            return
+        with self.statement_scope(statement):
+            self.sub(node, statement, role, index)
+
+    @contextmanager
+    def statement_scope(self, s):
+        """A block without braces: ``s`` is a selection or iteration statement, or the body of one.  (The scope is
+        made only where something is declared in it: an `else if` chain of thousands of links stays flat.)"""
+        if not self.declares_itself(s):
+            yield
+            return
+        protected = len(self.fn.protected)
+        self.push()
+        yield
+        # (kept for the evaluator, as a block's: a statement expression's `if (1) int x = 1;`)
+        self.saved_scopes[id(s)] = (self.scopes[-1], self.tags[-1])
+        if self.diag_pragmas and self.check_on:
+            self.scope_exit_warnings(self.scopes[-1], s)
+        self.pop()
+        del self.fn.protected[protected:]
+
+    @staticmethod
+    def declares_itself(s):
+        """A name or a tag may be declared in ``s`` outside the blocks (and the bodies of the control statements)
+        it contains, which have their own scopes."""
+        while s["type"] in ("LabeledStatement", "CaseStatement"):
+            if s.get("test") is not None and names_a_tag([s["test"], s.get("last")]):
+                return True
+            s = s["body"]
+        kind = s["type"]
+        if kind in ("Declaration", "ForStatement"):
+            return True
+        if kind == "CompoundStatement":
+            return False
+        return names_a_tag([value for key, value in s.items() if key not in ("body", "consequent", "alternate")]
+                           if kind in _CONTROL_STATEMENTS else s)
 
     def static_assert(self, s):
         """``_Static_assert(cond, "message")`` → Ope(StaticAssert) with the condition and the message."""
@@ -3729,6 +3802,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         return node
 
     def statement(self, s):
+        if s["type"] in _CONTROL_STATEMENTS:
+            # (a block of its own: a tag or an enumerator its condition declares ends with it, spec 12.22.17 D2)
+            with self.statement_scope(s):
+                return self.one_statement(s)
+        return self.one_statement(s)
+
+    def one_statement(self, s):
         kind = s["type"]
         fn = self.fn
         if kind == "CompoundStatement":
@@ -3769,9 +3849,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             # (after the condition is built: a statement expression in it is evaluated with its own names)
             fn.known[node] = self.known_condition(s["test"])
             self.check_condition_types(s, s["test"])
-            self.sub(node, s["consequent"], "then", 1)
+            self.controlled(node, s["consequent"], "then", 1)
             if s["alternate"] is not None:
-                self.sub(node, s["alternate"], "else", 2)
+                self.controlled(node, s["alternate"], "else", 2)
         elif kind == "SwitchStatement":
             node = self.add(M.SEL, s, self.num(), type="switch")
             found, _ = self.evaluator.fold(s["test"])
@@ -3781,7 +3861,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.check_condition_types(s, s["test"], switch=True)
             self.switch_cases.append([])
             self.switch_protected.append(tuple(fn.protected))
-            self.sub(node, s["body"], "body", 1)
+            self.controlled(node, s["body"], "body", 1)
             self.switch_protected.pop()
             self.check_switch(self.switch_cases.pop(), s)
         elif kind == "CaseStatement":
@@ -3815,18 +3895,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.cond(node, s["test"])
             fn.known[node] = self.known_condition(s["test"])
             self.check_condition_types(s, s["test"])
-            self.sub(node, s["body"], "body", 1)
+            self.controlled(node, s["body"], "body", 1)
         elif kind == "DoWhileStatement":
             node = self.add(M.LOOP, s, self.num(), type="do")
             fn.complexity += 1
-            self.sub(node, s["body"], "body", 0)
+            self.controlled(node, s["body"], "body", 0)
             self.cond(node, s["test"], "cond", 1)
             fn.known[node] = self.known_condition(s["test"])
             self.check_condition_types(s, s["test"])
         elif kind == "ForStatement":
             node = self.add(M.LOOP, s, self.num(), type="for")
             fn.complexity += 1
-            self.push()
             init = s["init"]
             if init is not None:
                 if init["type"] == "Declaration":
@@ -3849,11 +3928,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 root = self.stmt_expr(s["update"])
                 fn.stmt_map[id(s["update"])] = root
                 self.ast(node, root, "update", 2)
-            self.sub(node, s["body"], "body", 3)
-            self.saved_scopes[id(s)] = (self.scopes[-1], self.tags[-1])
-            if self.diag_pragmas and self.check_on:
-                self.scope_exit_warnings(self.scopes[-1], s)
-            self.pop()
+            self.controlled(node, s["body"], "body", 3)
         elif kind == "ReturnStatement":
             node = self.add(M.JUMP, s, self.num(), type="return", label="")
             value = None

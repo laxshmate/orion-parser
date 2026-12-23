@@ -402,8 +402,10 @@ class SemanticChecks(AnalysisWarnings):
                 if override == "error" or (override is None and return_type):
                     self.reject(keyword, message, forced=True)
         elif void_value:
-            self.reject(self.written_start(expression),
-                        "returning 'void' from a function with incompatible result type")
+            whole = self.var_ft.get(self.fn.node) if self.fn is not None else None
+            self.reject(self.written_start(expression), "returning 'void' from a function with incompatible result "
+                        "type" + (f" {self.show(whole[1])}" if whole is not None and whole[0] == "f" and whole[1]
+                                  else ""))
 
     def check_void_value(self, offset, value, message):
         """A void expression used as a value: an initializer of an object, the right side of an assignment."""
@@ -415,8 +417,11 @@ class SemanticChecks(AnalysisWarnings):
     def check_void_assignment(self, e, op, right):
         self.about(e)
         if op == "=":
-            self.check_void_value(self.operator_after(e["left"], op), right,
-                                  "assigning from incompatible type 'void'")
+            from .c_types import unqual
+            target = self.expr_ft(e["left"])
+            self.check_void_value(self.operator_after(e["left"], op), right, (
+                f"assigning to {self.show(unqual(target))} from" if target is not None else "assigning from")
+                + " incompatible type 'void'")
         else:
             self.check_void_value(self.operator_after(e["left"], op), right,
                                   "invalid operands to binary expression (void)")

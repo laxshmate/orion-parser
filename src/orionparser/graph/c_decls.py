@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from .c_constant import has_statement_expression
+from .c_constant import Int, has_statement_expression
 from .c_layout import _SIZE_ATTRIBUTES, _VECTOR_KINDS
 from .c_types import B, quals_of, strip_cvr, unqual, with_quals, vector_shape, _INT_RANK, _QUALS
 
@@ -1421,87 +1421,6 @@ class DeclChecks:
         t = self.value_ft(e["base"])
         return t is not None and self.vinfo(unqual(t)) is not None
 
-    def vector_fold(self, e, info, depth=0):
-        """The elements (Python ints) of the integer vector expression ``e`` of the vector shape ``info`` (vinfo:
-        kind, element, count) as Clang's VectorExprEvaluator makes them — a vector compound literal (the missing
-        elements zero), a scalar splat, a bit cast between vectors of the same size (little-endian), the
-        element-wise + - * & | ^ << >> / %, unary - ~ + — or None when not known."""
-        if not isinstance(e, dict) or depth > 50 or info is None or info[1] not in _INT_RANK or not info[2]:
-            return None
-        kind, element, count = info
-        size = self.elem_bytes(element)
-        if not size:
-            return None
-        bits = size * 8
-        signed = self.evaluator.int_type(element)
-
-        def wrap(v):
-            v &= (1 << bits) - 1
-            return v - (1 << bits) if signed and signed[1] and v >= 1 << (bits - 1) else v
-        t = self.value_ft(e)
-        own = self.vinfo(unqual(t)) if t is not None else None
-        if own is None:
-            value = self.constant(e)
-            return [wrap(value)] * count if isinstance(value, int) and not isinstance(value, bool) else None
-        if (own[1], own[2]) != (element, count):
-            if self.elem_bytes(own[1]) is None or own[1] not in _INT_RANK:
-                return None
-            other = self.vector_fold(e, own, depth + 1)
-            if other is None:
-                return None
-            width = self.elem_bytes(own[1])
-            if width * own[2] != size * count:
-                return None
-            raw = b"".join((v & ((1 << width * 8) - 1)).to_bytes(width, "little") for v in other)
-            return [wrap(int.from_bytes(raw[i * size:(i + 1) * size], "little")) for i in range(count)]
-        k = e.get("type")
-        if k == "CompoundLiteral":
-            out = []
-            for item in e.get("elements") or ():
-                if not isinstance(item, dict) or item.get("type") in ("DesignatedInitializer", "InitializerList"):
-                    return None
-                if self.vinfo(unqual(self.value_ft(item)) if self.value_ft(item) is not None else None) is not None:
-                    return None
-                value = self.constant(item)
-                if not isinstance(value, int) or isinstance(value, bool):
-                    return None
-                out.append(wrap(value))
-            return (out + [0] * count)[:count] if len(out) <= count else None
-        if k == "CastExpression":
-            inner = self.value_ft(e["operand"])
-            # (a scalar cast to an ext vector is each element, to a GNU vector its bits)
-            return self.vector_fold(e["operand"], info, depth + 1) if inner is not None and \
-                (self.vinfo(unqual(inner)) is not None or (kind == "ext" and self.is_integer(inner))) else None
-        if k == "MemberExpression":
-            return self.vector_component_values(e) if self.swizzle_of(e) is not None else None
-        if k == "CommaExpression":
-            return self.vector_fold(e["right"], info, depth + 1)
-        if k == "UnaryExpression" and e.get("operator") in ("+", "-", "~"):
-            inner = self.vector_fold(e["operand"], info, depth + 1)
-            if inner is None:
-                return None
-            return [wrap({"+": v, "-": -v, "~": ~v}[e["operator"]]) for v in inner]
-        if k == "BinaryExpression" and e.get("operator") in ("+", "-", "*", "&", "|", "^", "<<", ">>", "/", "%"):
-            a, b = self.vector_fold(e["left"], info, depth + 1), self.vector_fold(e["right"], info, depth + 1)
-            if a is None or b is None:
-                return None
-            op = e["operator"]
-            out = []
-            for x, y in zip(a, b):
-                if op in ("/", "%"):
-                    if y == 0:
-                        return None
-                    q = abs(x) // abs(y) * (1 if (x < 0) == (y < 0) else -1)
-                    out.append(wrap(q if op == "/" else x - q * y))
-                elif op in ("<<", ">>"):
-                    if y < 0 or y >= bits:
-                        return None
-                    out.append(wrap(x << y if op == "<<" else x >> y))
-                else:
-                    out.append(wrap({"+": x + y, "-": x - y, "*": x * y, "&": x & y, "|": x | y, "^": x ^ y}[op]))
-            return out
-        return None
-
     def constant_kind(self, e, depth=0):
         """The kind of a constant expression: "arith" (a number), "addr" (an address of an object of static storage,
         a pointer), "naddr" (a pointer without a base: an integer made a pointer, `&((struct S *)0)->b`), "iaddr" (an
@@ -1513,7 +1432,8 @@ class DeclChecks:
         if kind == "MemberExpression" and self.swizzle_expression(e):
             # (an ext vector's components, ExtVectorElementExpr, `.xyzw` included: of an lvalue Clang's evaluator
             # gives none, audit9 X VS; those of a vector value are evaluated, audit9 Z)
-            return "arith" if self.vector_component_values(e) is not None else False
+            found, effects = self.evaluator.fold(e)
+            return "arith" if found is not None and not effects else False
         if kind in ("MemberExpression", "SubscriptExpression", "UnaryExpression"):
             read = self.automatic_literal_read(e, depth)
             if read is not None:
@@ -1577,8 +1497,9 @@ class DeclChecks:
             if op in ("/", "%"):
                 info = self.vinfo(unqual(self.value_ft(e)) if self.value_ft(e) is not None else None)
                 if info is not None and info[1] in _INT_RANK:
-                    divisor = self.vector_fold(e["right"], info)
-                    if divisor is not None and 0 in divisor:
+                    divisor, _ = self.evaluator.fold(e["right"])
+                    if any(isinstance(v, Int) and v.value == 0
+                           for v in (divisor if isinstance(divisor, list) else [divisor])):
                         return False    # (an element divided by zero: the vector is not a constant; audit9 X VS)
             if left == "arith" and right == "arith":
                 return "arith"
@@ -1652,7 +1573,11 @@ class DeclChecks:
             if name.startswith("__builtin"):
                 return None
             return False
-        if kind in ("AssignmentExpression", "GNUStatementExpression"):
+        if kind == "GNUStatementExpression":
+            # (Clang's evaluator runs its statements: `static int a = ({ int k = 1; 3; });`; spec 12.22.17 D2)
+            found, _ = self.evaluator.fold(e)
+            return False if found is None else "arith" if isinstance(found, (Int, float)) else None
+        if kind == "AssignmentExpression":
             return False
         if kind in ("MemberExpression", "SubscriptExpression"):
             t = self.expr_ft(e)
@@ -2571,7 +2496,6 @@ class DeclChecks:
             return False
         if name == "__builtin_expect_with_probability" and len(arguments) == 3:
             # (SemaBuiltinExpectWithProbability: the probability is a constant floating-point value in [0.0, 1.0])
-            from .c_constant import Int
             found, _ = self.evaluator.fold(arguments[2], constant=True)
             found = found.value if isinstance(found, Int) else found
             where = self.argument_start(arguments[2], open_at)
