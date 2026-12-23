@@ -1985,12 +1985,14 @@ class CGrammar(DeclarationRules, LexicalRules):
             if self.knr_function is not None and not self.tolerant:
                 self.knr_token(token, parser)
             if previous == "," and token.lexpos in self.attribute_starts and self.knr_function is not None \
-                    and not self.tolerant and getattr(self, "collect_pedantic", None) is None and parser.symstack[-1].type == "," \
+                    and not self.tolerant and getattr(self, "collect_pedantic", None) is None \
+                    and parser.symstack[-1].type == "," \
                     and parser.symstack[-2].type == "declared_list" \
                     and self.in_knr_declarations(parser.symstack[:-2]):
                 # (`f(a, b) int a, __attribute__((x)) b;`: ParseKNRParamDeclarations reads no attributes after
                 # the `,`, unlike ParseDeclGroup; audit9 Z)
-                raise self.attribute_error(parser, token, self.attribute_starts[token.lexpos], "expected identifier or '('")
+                raise self.attribute_error(parser, token, self.attribute_starts[token.lexpos],
+                                           "expected identifier or '('")
             for entry in (self.implicit_parameter, implicit):
                 if entry is not None and len(entry) > 4 and previous_offset == entry[0] \
                         and token.lexpos != entry[0] and (

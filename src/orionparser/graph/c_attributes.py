@@ -630,7 +630,8 @@ class AttributeChecks:
         while x is not None and x[0] == "p":
             x = x[1]
         # (a K&R definition's type is a prototype by the time its attributes are processed; audit9 Z)
-        if x is not None and x[0] == "f" and (x[2] is not None or x[4] is not None) and kind in ("function", "var", "param", "field",
+        if x is not None and x[0] == "f" and (x[2] is not None or x[4] is not None) \
+                and kind in ("function", "var", "param", "field",
                                                                           "typedef"):
             out.add("proto")
         return out

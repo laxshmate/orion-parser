@@ -913,7 +913,8 @@ class DeclChecks:
         body = spec.get("members") if keyword != "enum" else spec.get("enumerators")
         same_scope = self.tags[-1].get(tag)
         if same_scope is None and body is not None and self.param_scope is not None \
-                and not (self.cur_definition or {}).get("parameterDeclarations") and len(self.scopes) - 1 == self.param_scope + 1 and len(self.tags) > 1:
+                and not (self.cur_definition or {}).get("parameterDeclarations") \
+                and len(self.scopes) - 1 == self.param_scope + 1 and len(self.tags) > 1:
             same_scope = self.tags[-2].get(tag)     # (the outermost block of the body is the parameters' scope)
         found = same_scope if (body is not None or standalone) else self.lookup_tag(tag)
         if found is None:

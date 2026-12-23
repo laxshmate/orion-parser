@@ -780,7 +780,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             reported = self.__dict__.setdefault("target_type_reported", set())
             if offset not in reported:
                 reported.add(offset)
-                self.type_reject(offset, f"{name} is not supported on this target")
+                self.acting_on(self.name_offset(declarator) if declarator is not None else self.acting,
+                               self.type_reject, offset, f"{name} is not supported on this target")
 
     def typeof_type(self, spec):
         """The ctype ``__typeof__(…)`` names: of a type name, or of an expression whose type the constant
