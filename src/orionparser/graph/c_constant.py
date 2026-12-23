@@ -2743,6 +2743,30 @@ class Evaluator:
             self.notes, self.hard = [("silent", e)], True
         return found
 
+    def vector_component(self, e, depth):
+        """A component of an ext vector (Clang's VisitExtVectorElementExpr: it evaluates the base and takes the
+        element of a vector value).  An lvalue base — a compound literal, an object — evaluates to an lvalue, no
+        vector: the evaluation fails without a note of its own, and VerifyIntegerConstantExpression reports at the
+        start of the whole expression; a note of the base (the read of a pointer, an index) stays (audit9 Z)."""
+        b = self.b
+        base = e["base"]
+        if e["operator"] == "->":
+            if self.evaluate(base, depth + 1) is None:
+                return None
+        elif not b.vector_lvalue(base):
+            saved = self.folding, self.side_effect, self.constant_context, self.notes, self.hard
+            values = b.vector_component_values(e)
+            self.folding, self.side_effect, self.constant_context, self.notes, self.hard = saved
+            if values is None or len(values) != 1:
+                return None
+            kind = self.int_type(b.swizzle_of(e)[0][1])
+            return Int(values[0], *kind) if kind is not None else None
+        elif b.swizzle_of(base) is None:
+            self.address(base, depth + 1)
+        if not self.hard:
+            self.notes, self.hard = [("unnoted", e)], True
+        return None
+
     def _array_typed(self, e):
         """The expression ``e`` has an array type (it decays to a pointer to its first element)."""
         typed = self.type_of(e)
@@ -2830,6 +2854,8 @@ class Evaluator:
                 return self.decay(found)
             return self.read(found, e)
         if kind == "MemberExpression" and self.folding:
+            if b.swizzle_of(e) is not None:
+                return self.vector_component(e, depth)
             if self._array_typed(e):
                 return self.decay(self.address(e, depth + 1))
             base = self.evaluate(e["base"], depth + 1)

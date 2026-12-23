@@ -104,6 +104,20 @@ class SemanticChecks(AnalysisWarnings):
             return None
         return self.diag_pragmas.override(offset, message, kind)
 
+    acting = None           # (the offset of the name of the declarator whose own Sema the checks run stand for)
+
+    def acting_on(self, offset, check, *args, **kwargs):
+        """Run ``check(…)``, what Clang's Sema does with the declarator whose name is at ``offset`` once it is read
+        (GetTypeForDeclarator and after: its type, attributes, redeclarations — not what the parser acts on inside
+        it: parameters, expressions).  An error collected there comes after an error Clang reports before it acts
+        on that declarator: implicit int, the parameter declarations of a K&R definition (source_map's ordering;
+        audit9 Z)."""
+        saved, self.acting = self.acting, offset
+        try:
+            return check(*args, **kwargs)
+        finally:
+            self.acting = saved
+
     rejects_made = 0        # (errors reported or held so far: a check that only dropped a warning made none)
 
     def reject(self, offset, message, pedantic=False, forced=False):
@@ -132,7 +146,7 @@ class SemanticChecks(AnalysisWarnings):
             # a designated initializer's designators: an undeclared identifier in its value comes after it)
             start = self.start_of(node) if isinstance(node, dict) else None
             collected.append((offset, until, self.unit.diagnostic(offset, message),
-                              bool(getattr(self, "before_typos", False)), start))
+                              bool(getattr(self, "before_typos", False)), start, self.acting))
             return
         raise SemanticError(self.unit.diagnostic(offset, message), offset)
 
@@ -574,6 +588,8 @@ class SemanticChecks(AnalysisWarnings):
             if self.written_start(x["base"]) != self.start_of(x["base"]):
                 return self.written_start(x["base"], begin=True)     # (a ParenExpr base: its `(`)
             return self.expr_loc(x["base"], depth + 1)
+        if kind == "MemberExpression" and self.swizzle_of(x) is not None:
+            return self.begin_loc(x)                # (ExtVectorElementExpr has no getExprLoc of its own; audit9 Z)
         if kind == "MemberExpression":
             at = self.op_after(x["base"], x["operator"])
             if at is None:

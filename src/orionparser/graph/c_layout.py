@@ -255,7 +255,7 @@ class LayoutAttributes:
         first_at = self.declarator_begin(first)
         if first_at is None:
             return [], []
-        spec = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(holder)), first_at),
+        spec = self.outside_types(self.attributes_in(self.declaration_begin(holder), first_at),
                                   holder.get("specifiers"))
         if item is None:
             return spec, []
@@ -269,6 +269,14 @@ class LayoutAttributes:
             return spec, []
         nested = self.nested_attribute_spans(item)
         return spec, [f for f in self.attributes_in(start, end) if not any(a <= f[0] < b for a, b in nested)]
+
+    def declaration_begin(self, decl):
+        """Where declaration ``decl`` begins with the attributes before it — not for the first old-style parameter
+        declaration of a function definition: those are the function's (Clang reads them after its declarator)."""
+        start = self.start_of(decl)
+        definition = getattr(self, "cur_definition", None)
+        declarations = definition.get("parameterDeclarations") if definition is not None else None
+        return start if declarations and declarations[0] is decl else self.leading_attributes(start)
 
     def outside_types(self, found, specifiers):
         """``found`` without the attributes written inside a struct / union / enum body of ``specifiers``."""

@@ -483,6 +483,13 @@ class TypeChecks:
                         marks, declared_at = self.knr_parameter_noreturn(definition, declaration, position)
                         self.check_noreturn_appertains(declared_at)
                         t = self.apply_noreturn(self.derive_ft(base, chain), chain, marks)
+                        if self.attribute_around(declaration):
+                            items = declaration["declarators"]
+                            following = items[position + 1] if position + 1 < len(items) else None
+                            spec, own = self.declarator_attribute_split(declaration, item, following)
+                            typed = self.attributed_ft(base, chain, spec, own)
+                            if typed is not False:
+                                t = self.apply_noreturn(typed, chain, marks) if typed is not None else None
                         declared[name] = self.adjust_parameter(t)
                 knr = tuple(declared.get(p["name"], B("int")) if p.get("type") == "Identifier" else None
                             for p in parameters)
@@ -606,6 +613,32 @@ class TypeChecks:
             break
         return found
 
+    cur_definition = None       # (the FunctionDefinition being read)
+
+    def attributes_around(self, node):
+        """The attributes in ``node`` and right before and after it."""
+        start, end = self.start_of(node), self.end_of(node)
+        return [] if start is None or end is None else self.attributes_in(self.leading_attributes(start), end) + \
+            self.attributes_after(end)
+
+    def definition_attribute_split(self, definition):
+        """(specifiers', own) GNU attributes of a function definition's declarator, as declarator_attribute_split:
+        up to its body, or its old-style parameter declarations (audit9 Z)."""
+        declarator = definition["declarator"]
+        first = self.declarator_begin(declarator)
+        end = self.start_of(definition.get("body"))
+        declarations = definition.get("parameterDeclarations") or ()
+        if declarations and self.start_of(declarations[0]) is not None:
+            end = self.start_of(declarations[0])
+        if first is None or end is None:
+            return [], []
+        while first > 0 and self.source[first - 1] in "*( \t\r\n" and self.start_of(definition) < first:
+            first -= 1                  # (the `*`s and parentheses before the name are the declarator's)
+        spec = self.outside_types(self.attributes_in(self.leading_attributes(self.start_of(definition)), first),
+                                  definition.get("specifiers"))
+        nested = self.nested_attribute_spans(declarator)
+        return spec, [f for f in self.attributes_in(first, end) if not any(a <= f[0] < b for a, b in nested)]
+
     def vector_attribute_scope(self):
         """(specifiers', own) GNU attributes of the declarator being built — a declaration's, a member's, a
         parameter's (declarator_attribute_split) — or None when not known."""
@@ -617,6 +650,8 @@ class TypeChecks:
         if param is not None:
             return self.declarator_attribute_split(param, param)
         decl, item = self.cur_decl, self.cur_item
+        if isinstance(decl, tuple) and self.cur_definition is not None:
+            return self.definition_attribute_split(self.cur_definition)
         if not isinstance(decl, dict) or not decl.get("declarators"):
             return None
         if item is None:
