@@ -2289,10 +2289,20 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         """A Var node of a parameter of a prototype (``prototype=True``, role ``param``, not in the ast)."""
         ploc = self.where(self.parameter_name_loc(param)) if pname is None else \
             self.where(self.declarator_loc(param, param["declarator"]))
-        return self.add(M.VAR, None, self.num(), loc=ploc, name=pname, type=self.render(pinfo["words"], pchain),
-                        role="param", storage="register" if "register" in pinfo["storage"] else "",
-                        qualifiers=pinfo["quals"], pointer_depth=self.derivs(pchain).count(PTR),
-                        array_dims=self.dims(pchain), bit_width=None, scope=scope, prototype=True)
+        var = self.add(M.VAR, None, self.num(), loc=ploc, name=pname, type=self.render(pinfo["words"], pchain),
+                       role="param", storage="register" if "register" in pinfo["storage"] else "",
+                       qualifiers=pinfo["quals"], pointer_depth=self.derivs(pchain).count(PTR),
+                       array_dims=self.dims(pchain), bit_width=None, scope=scope, prototype=True)
+        # (its type, adjusted: a later bound may ask for it, `int f(char a[7], int b[sizeof(a)]);`; audit9 Zc)
+        derivs = self.derivs(pchain)
+        derivs = ((PTR,) + derivs[1:]) if derivs[:1] == (ARR,) else ((PTR,) + derivs) if derivs[:1] == (FUN,) else derivs
+        self.ctype[var] = (pinfo["base"][0], derivs + pinfo["base"][1])
+        saved, self.cur_param = self.cur_param, param
+        try:
+            self.var_ft[var] = self.adjust_parameter(self.declaration_ft(pinfo, pchain), keep_quals=True)
+        finally:
+            self.cur_param = saved
+        return var
 
     # -- statement contexts (uses per cfg node) ------------------------------
     def push_ctx(self):

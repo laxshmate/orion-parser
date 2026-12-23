@@ -2559,8 +2559,8 @@ class TypeChecks:
         """C17 6.5.2.2: a function (pointer) is called; with a prototype, the number of arguments and their
         conversions (Clang's ConvertArgumentsForCall)."""
         self.about(e)
-        if not self.check_on:
-            return
+        if not self.check_on or self.names_unresolved(e):
+            return                      # (a typo in it: a dependent call, not checked; audit9 Zc)
         callee = self.value_ft(e["callee"])
         if not self.known_kind(callee):
             return

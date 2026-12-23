@@ -2591,6 +2591,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         depth, at = 0, None
         if kinds[-3:-1] == ["(", "expression"] and kinds[-1] == ")":
             self.typos_corrected(stack[-3].lexpos)      # (`(u) 1;`: parentheses read, not reduced yet)
+        elif kinds[-4:] == ["postfix", "[", "expression", "]"]:
+            self.typos_corrected(getattr(stack[-4], "span", (stack[-3].lexpos,))[0])    # (`p[u] 1`: as p_postfix)
         for i in range(len(kinds) - 1, 0, -1):
             if kinds[i] in (")", "]", "}"):
                 depth += 1
