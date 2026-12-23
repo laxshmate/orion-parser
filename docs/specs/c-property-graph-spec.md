@@ -4024,6 +4024,31 @@ clang は GNU モードでも `"-W" "all"` を受けるが、Orion の GNU モ�
 
 - **型指定子の無い宣言子**: 判定(暗黙の int か知らない型名か)と順は Zc の R1・R3 の 1 組だけ。制御文の本体・ラベルの後・`for` の最初の節は Zd の文法で宣言になり、Zc の `specifiers_place` が "block" と答える。だから `if (1) static x y;` は `unknown type name 'x'`、`if (1) static x : 3;` は暗黙の int。
   文法が宣言を受けなかった間の回避策(本体の `__attribute__((unused)) x` をその場で報告する)は消した。
-- **asm ラベル**: 文字列の検査(接頭辞)→ 暗黙の int → レジスタ名 → 宣言子の Sema → ラベルの後の余分な語。
+- **asm ラベル**: ラベルの文字列の接頭辞 → 暗黙の int → 宣言子の型・記憶域クラス・`inline`・属性(ラベルの後に書いたものも)→ レジスタ名 → ラベルの後の余分な語(`register inline int x __asm__("foo") y;` は `inline`、`register int x __asm__("foo") __attribute__((aligned(3)));` は `aligned`)。
+  レジスタ名の誤りはラベルの次のトークンを読んだ所で出す(`register_variable` が覚え、`report_register` が出す)。
+- **`for` の最初の節**の `non-variable declaration` / `declaration of non-local variable` は `Sema::ActOnForStmt` のもので、**文全体を読み終えてから**(`for (struct s;;) u;` は `u`、`for (static int x[-1];;)` は大きさ、`for (struct s;;) int x[-1];` は本体が先)。
+- **ラベルの後の宣言の拡張**は ExtWarn なので `__extension__` では黙らない(`__extension__ ({ L: int x; })`。`extension_warning`)。
+- **先の誤りを探す解析の補い方**(`completion`)に `while (0)` を足した: `do int x[-1] 5; while (1);` は切った所から `do` を閉じて調べる。
+- 条件の中の未宣言の識別子は、本体の宣言子の誤りより先(`while (u) int x(a) __asm__("l") y;`、厳密モードの `case u: int x[-1];`)。
+- **プロトタイプの引数の境界**: 前の引数の型を尋ねる前に覚えた「型不明」を使い回さない(`int f(int a[3][4], int b[sizeof(a[0]) - 15]);` の誤拒否。Zc の「大きすぎる配列」の検査と重なって現れた)。
 - **宣言子の無い宣言**: `typedef requires a name` は `typedef` の位置、`declaration does not declare anything` は宣言の最初の指定子の位置で、文言は clang のもの。ラベルの後の宣言の拡張の文言も clang のもの(`label followed by a declaration is a C23 extension`)。
 - **asm の制約**の「版の無い 32 ビット ARM か」は、三つ組の文字列でなく `targets.arm_without_version`(正規化した三つ組)で決める。
+
+テストは `tests/graph/test_c_audit9_zi.py`(439 例 × 3 ターゲット。clang の位置と文言)。
+
+**実測**(2026-12-23、位置の一致。GNU / 厳密。3 ターゲットのうち x86-64。ほかの 2 つの数が違うのは tg と、ARM の 0492e31a・Zd の kd・kc だけ):
+
+| 組 | 本数 | 0492e31a | Zc | Zd | 統合 |
+|---|---|---|---|---|---|
+| kd | 1096 | 1007 / 1010 | 1096 / 1094 | 1007 / 1010 | 1096 / 1094 |
+| kr | 1375 | 1374 / 1374 | 1375 / 1375 | 1374 / 1374 | 1375 / 1375 |
+| kc | 936 | 916 / 923 | 931 / 932 | 926 / 930 | 931 / 932 |
+| ii | 2215 | 1809 / 1854 | 2142 / 2152 | 1960 / 1994 | 2201 / 2208 |
+| tp | 2515 | 2282 / 2196 | 2409 / 2343 | 2287 / 2214 | 2412 / 2357 |
+| ve | 1240 | 1049 / 1048 | 1058 / 1057 | 1127 / 1118 | 1136 / 1127 |
+| tg | 1208 | 1060 / 1065 | 1060 / 1065 | 1189 / 1194 | 1189 / 1194 |
+
+Zc・Zd・Ze のどれかの最終版で位置が一致していて、統合で合わなくなったものは、3 ターゲット × 2 モードとも 0 本。Zc の宣言子の変種を制御文の本体・ラベルの後に入れたもの(1,500 本ずつ 3 組)で、ブロックの宣言としては合い、本体としては合わないものも 0 本。
+
+**残る差**(統合の後に分かったもの。どれも本体や `for` に限らず、ブロックの宣言でも同じ): `register x __asm__("");`(clang は空文字列の誤りが暗黙の int より先)、`__typeof__(1 = 2) q = <構文は正しい誤った初期化子>;`(`typeof` が先)、`_Alignas(16) int x(void)` の後の `;` が無いとき(`_Alignas` が先)、
+ブロックの `extern const x[u] = 1;` の厳密モード(`u` が先)、`for` の条件の `__builtin_choose_expr(y, u, 1)`(`requires a constant expression` が先)、`for` の最初の節の関数の宣言 `for (int x();;)`(`non-variable declaration` を出さない)。
