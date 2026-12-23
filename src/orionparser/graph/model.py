@@ -10,7 +10,7 @@ import re
 
 # Version of the graph's shape (node kinds, attributes, edges).  Raise it whenever the builder
 # changes what it produces: cached graphs of another version are rebuilt (graph/cache.py).
-GRAPH_SCHEMA_VERSION = 20
+GRAPH_SCHEMA_VERSION = 21
 
 # -- node kinds (§5) ------------------------------------------------------------
 FILE = "File"

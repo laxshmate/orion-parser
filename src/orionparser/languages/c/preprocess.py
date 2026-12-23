@@ -269,10 +269,10 @@ class OrionCpp:
 
     def __init__(self, folder, source):
         from orionparser import __version__
-        from .targets import load_profile
+        from .targets import target_profile
         self.folder = Path(folder) if folder is not None else None
         self.source = source
-        self.profile = load_profile(folder)
+        self.profile = target_profile(folder)
         self.version = f"{__version__} (target {self.profile.name})"
         self.posix = os.name == "nt"
         self.command = ()
@@ -295,6 +295,9 @@ class OrionCpp:
             from .targets import BUILTIN_NOTE, default_targets_dir, is_builtin
             if is_builtin(self.folder):
                 out["builtin_target"] = True        # shipped with the package (musl headers), not made by the user
+                if self.profile.macro_changes:      # (those of ORION_CLANG_TARGET; in the graph cache's key too)
+                    out["target_macros"] = ["-U" + name if body is None else f"-D{name}={body}"
+                                            for name, body in self.profile.macro_changes]
                 if str(self.source).startswith("built-in (no target"):    # chosen because nothing else was set up
                     out["note"] = BUILTIN_NOTE.format(dir=default_targets_dir(), name=self.profile.name)
         return out

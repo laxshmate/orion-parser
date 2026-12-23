@@ -841,15 +841,12 @@ def main() -> None:
         command.add_argument("--cache-dir", metavar="DIR",
                              help="C: graph cache folder (default: $ORION_CACHE_DIR or the user cache folder)")
 
+    from orionparser.languages.c.targets import target_help
     for command in (p_analyze, p_graph):
         add_c_options(command)
     for command in (p_parse, p_tokens, p_analyze, p_graph):
         command.add_argument("--target", metavar="DIR",
-                             help="C: target profile of the built-in preprocessor: a folder or builtin:x86_64 / "
-                                  "builtin:arm / builtin:aarch64 (default: $ORION_C_TARGET, else the targets folder, "
-                                  "else builtin:x86_64; with $ORION_CLANG_TARGET the built-in profile of its "
-                                  "architecture unless one is named, and a named profile of another architecture "
-                                  "is an error; see 'orion-parser target list')")
+                             help=target_help())
 
     # list
     from orionparser.graph.lists import FORMATS as list_formats, CHOICES as list_kinds
@@ -879,11 +876,7 @@ def main() -> None:
                         help="C: graph cache folder (default: $ORION_CACHE_DIR or the user cache folder)")
     add_c_options(p_list)
     p_list.add_argument("--target", metavar="DIR",
-                        help="C: target profile of the built-in preprocessor: a folder or builtin:x86_64 / "
-                             "builtin:arm / builtin:aarch64 (default: $ORION_C_TARGET, else the targets folder, "
-                             "else builtin:x86_64; with $ORION_CLANG_TARGET the built-in profile of its "
-                             "architecture unless one is named, and a named profile of another architecture is "
-                             "an error; see 'orion-parser target list')")
+                        help=target_help())
     p_list.set_defaults(func=cmd_list)
 
     # target
