@@ -22,7 +22,7 @@ from . import expr as _expr
 from .lexer import lex_string, lex_text, paste_lex
 from .output import Printer, quote
 from .std import DEFAULT as DEFAULT_STD, standard
-from .target import TargetProfile
+from .target import TargetProfile, changed_macros
 from .tokens import PRAGMA_LATER, RAW_UCN
 from .tokens import (AVOID_PASTE, BOL, CHAR, EOF, IDENT, NO_EXPAND, NUMBER, OTHER, PADDING, PARAM,
                      PASTE_LEFT, PREV_WHITE, PUNCT, STRING, STRINGIFY, SYNTH, VIA_ARG, PASTED, Expansion, SourceRef,
@@ -3647,6 +3647,8 @@ class _Run:
             for name in delta.get("removed", ()):
                 predefined.pop(name, None)
             predefined.update(delta.get("set", {}))
+            # (the tables are of the profile's own triple: what the analysed triple's macros differ in, §12.22.15)
+            predefined = dict(changed_macros(predefined.items(), self.profile.macro_changes))
             # (the macros of the header Clang includes on Linux, stdc-predef.h, come from the target's copy)
             for head, body in sorted(predefined.items()):
                 self.define_text(head + " " + body, bref)

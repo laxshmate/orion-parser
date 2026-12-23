@@ -5,8 +5,8 @@ target triples (spec §3.1, §12.22.15).
 
 A built-in profile stands for a triple when Clang predefines for it the profile's macros: ``clang --target=<triple>
 -std=<std> -dM -E -x c /dev/null`` is the output for the profile's ``clang_target``, for each of the standards the
-profiles distinguish (c89 … gnu2x), and the sizes and alignments of the basic types are the profile's
-(``type_layout``).  Every decision is Clang's output; nothing is decided from the name of a triple.  The triples are
+profiles distinguish (c89 … gnu2x), but for the macros of ``CHANGEABLE``, and the sizes and alignments of the basic
+types are the profile's (``type_layout``).  Every decision is Clang's output; nothing is decided from the name of a triple.  The triples are
 asked by shape (clang_predefined_rules.triple_shape: architecture, OS, environment): every candidate architecture name
 Clang accepts, with Linux × the environments of SCREEN; those a profile stands for in one of them, with Linux × every
 environment LLVM knows and with every other OS × SCREEN.  A shape not asked is not in the table: no profile stands for
@@ -14,13 +14,19 @@ it (the safe side).  The run stops if
 
 * the macros of a shipped profile.json are not those of its ``clang_target``;
 * normalize_triple differs from ``clang -print-target-triple`` for a triple asked or for RANDOM random ones;
+* the macros Orion's preprocessor starts with for a shape (the profile with the changes of the table; GNU and strict
+  mode, every standard) are not Clang's (GNU mode: but for the Clang-only names, __GNUC__ … and __VERSION__, which the
+  profiles set on purpose: make_builtin_targets.py);
 * a version suffix or another spelling of a shape changes a macro of a shape of the table (the vendors that do are in the
   module, ``VENDORS``).
 
-``TOLERATED``: macros that may differ (each entry of the table names those that do).  ``KEPT``: bare architecture names
-the existing tests use, kept although their macros differ (the table has the names of the macros); see the spec.
+``CHANGEABLE``: the names in which a triple may differ from the profile.  The table has Clang's value for the triple
+(None: not defined; the same with every standard), and the analysis makes the change (targets.target_profile): the names
+are only a limit, the changes are Clang's output.  ``KEPT``: bare architecture names the existing tests use, kept
+although their macros differ (the table has the names of the macros); see the spec.
 ``--check`` regenerates in memory and compares with the module (exit 1 on a difference); ``--measure`` prints, for the
-triples given, the number of macros that differ from the profile Orion selects and from the closest one.
+triples given, the number of macros in which Orion's differ from Clang's (GNU and strict mode; the most of any standard)
+and the closest profile.
 """
 from __future__ import annotations
 
@@ -40,11 +46,13 @@ sys.path[:0] = [str(ROOT / "src"), str(HERE)]
 import make_builtin_targets as profiles  # noqa: E402
 from orionparser.languages.c.cpp import clang_predefined_rules as rules  # noqa: E402
 from orionparser.languages.c.cpp.make_target import STD_SPELLING  # noqa: E402
+from orionparser.languages.c.cpp.preprocessor import Preprocessor, _Run  # noqa: E402
+from orionparser.languages.c.targets import load_profile  # noqa: E402
 
 OUT = ROOT / "src" / "orionparser" / "languages" / "c" / "builtin_triples.py"
 CLANG = "clang"
 # glibc's libm sets errno, musl's does not: the one macro in which `*-linux-gnu*` and `*-linux-musl*` differ
-TOLERATED = frozenset({"__NO_MATH_ERRNO__"})
+CHANGEABLE = frozenset({"__NO_MATH_ERRNO__"})
 KEPT = {"arm": "arm", "aarch64": "aarch64", "x86_64": "x86_64"}
 RANDOM = 2000
 # the environments an architecture is first asked with, and those asked with the other systems
@@ -80,6 +88,25 @@ def macros(triple, spelling="c17"):
         _, name, *body = line.split(" ", 2)
         out[name] = body[0] if body else ""
     return out
+
+
+def effective(profile, std, strict):
+    """{name: body without spaces} of the predefined macros Orion's preprocessor starts with for the profile."""
+    run = _Run(Preprocessor(profile=profile, std=STD_SPELLING[std], pedantic="clang" if strict else False), {})
+    run.define_builtins()
+    return {name: "".join(t.text for t in m.body_tokens) for name, m in run.macros.items() if not m.builtin}
+
+
+def effective_difference(profile, std, strict, table):
+    """The names in which those differ from Clang's ``table`` (GNU mode: of the names the profiles keep)."""
+    ours = effective(profile, std, strict)
+    theirs = {k.split("(")[0]: "".join(v.split()) for k, v in table.items()}
+    if not strict:
+        own = {name for name, _ in profiles.GNUC} | {"__VERSION__"}
+        ours = {k: v for k, v in ours.items() if k not in own}
+        theirs = {k: v for k, v in theirs.items() if profiles.keep(k)}
+    return sorted(k for k in ours.keys() | theirs.keys()
+                  if k not in ours or k not in theirs or "".join(ours[k].split()) != theirs[k])
 
 
 def difference(one, other):
@@ -151,7 +178,7 @@ def generate():
         if table is None:
             return None
         best = min(((difference(table, base), name) for name, base in c17.items()), key=lambda d: (len(d[0]), d[1]))
-        return (best[1], best[0]) if best[0] <= TOLERATED else None
+        return (best[1], best[0]) if best[0] <= CHANGEABLE else None
 
     accepted = [a for a, table in zip(architectures(), pool.map(macros, (f"{a}-unknown-linux" for a in architectures())))
                 if table is not None]
@@ -169,11 +196,23 @@ def generate():
     step(f"{len(asked) + len(others)} shapes asked, {len(found)} match with -std=c17")
 
     def confirm(item):
-        """The differing macros over every standard; None if one is not tolerated or the layout is another."""
+        """((name, Clang's body for the triple or None), ...) of the differing macros; None if one is not changeable,
+        the standards do not agree or the layout is another."""
         triple, (name, _) = item
         by_std, layout = refs[name]
-        differ = frozenset().union(*(difference(macros(triple, STD_SPELLING[std]), base) for std, base in by_std.items()))
-        return differ if differ <= TOLERATED and layout_agrees(triple, layout) else None
+        theirs = {std: macros(triple, STD_SPELLING[std]) for std in by_std}
+        found = {tuple((n, theirs[std].get(n)) for n in sorted(difference(theirs[std], base)))
+                 for std, base in by_std.items()}
+        changes = found.pop()
+        if found or not {n for n, _ in changes} <= CHANGEABLE or not layout_agrees(triple, layout):
+            return None
+        profile = load_profile(profiles.OUT / name).with_changes(changes)
+        for std, table in theirs.items():
+            for strict in (False, True):
+                wrong = effective_difference(profile, std, strict, table)
+                if wrong:
+                    raise SystemExit(f"{triple} {std} strict={strict}: Orion's macros are not clang's: {wrong[:9]}")
+        return changes
 
     shapes = {}
     items = sorted(found.items())
@@ -181,7 +220,7 @@ def generate():
         if differ is None:
             print(f"left out (another standard or the type layout differs): {triple}")
             continue
-        entry = (name, tuple(sorted(differ)))
+        entry = (name, differ)
         if shapes.setdefault(rules.triple_shape(triple), entry) != entry:
             raise SystemExit(f"{triple}: its shape has two answers")
 
@@ -192,8 +231,9 @@ def generate():
         shape = rules.triple_shape(triple)
         entry = shapes.get(shape) if (rules.normalize_triple(triple) + [""])[1] not in vendors.get(shape, ()) else None
         if entry is not None:
-            differ = None if table is None else tuple(sorted(difference(table, c17[entry[0]])))
-        best = None if table is None else next((n for n, b in c17.items() if difference(table, b) <= TOLERATED), None)
+            differ = None if table is None else tuple((n, table.get(n))
+                                                      for n in sorted(difference(table, c17[entry[0]])))
+        best = None if table is None else next((n for n, b in c17.items() if difference(table, b) <= CHANGEABLE), None)
         return entry, differ, best
 
     vendors = {}            # shape -> the vendors with which Clang's macros are not the shape's
@@ -248,8 +288,9 @@ def render(shapes, vendors, kept):
     lines = [
         '"""Which built-in target profile stands for which Clang target triples (spec §3.1, §12.22.15): the shapes of the',
         "triples (clang_predefined_rules.triple_shape) whose macros (``clang --target=<triple> -std=<each standard> -dM -E``)",
-        "and type layout are the profile's.  A row: the profile, the macros that differ all the same (TOLERATED in the",
-        "generator), the architectures, the `OS environment` pairs (``-``: none).  ``VENDORS``: the vendors with which a shape",
+        "and type layout are the profile's, once the changes of the row are made (targets.target_profile).  A row: the",
+        "profile, the changes ((macro, Clang's body for the triple or None = not defined); the same with every standard),",
+        "the architectures, the `OS environment` pairs (``-``: none).  ``VENDORS``: the vendors with which a shape",
         "of the table has other macros (or Clang rejects the triple).  ``KEPT``: triples answered by a profile",
         "whose macros are not theirs (the names that differ), until that is decided.  Generated by",
         f'tools/conformance/gen_c_builtin_triples.py from {version}; do not edit."""',
@@ -279,28 +320,33 @@ def render(shapes, vendors, kept):
                 text = "        "
             text += repr(value) + ", "
         lines += [text.rstrip() + ")),"]
-    lines += ["}", "SHAPES = {f\"{arch} {rest}\": (name, differ) for name, differ, arches, rests in ROWS",
+    lines += ["}", "SHAPES = {f\"{arch} {rest}\": (name, changes) for name, changes, arches, rests in ROWS",
               "          for arch in arches for rest in rests}", ""]
     return "\n".join(lines)
 
 
 def measure(triples):
-    from orionparser.languages.c.targets import builtin_name_for
+    from orionparser.languages.c.targets import triple_entry
     refs = references()
     wrong = 0
     for triple in triples:
-        table = macros(triple)
-        chosen = builtin_name_for(triple)
-        if table is None:
-            print(f"{triple:36} clang rejects it  orion: {chosen}")
+        tables = {std: macros(triple, spelling) for std, spelling in STD_SPELLING.items()}
+        chosen, changes = triple_entry(triple)
+        if tables["c17"] is None:
+            print(f"{triple:36} clang rejects it  orion: {chosen or 'mismatch'}")
             wrong += chosen is not None
             continue
-        count, near = closest(table, refs)
-        differ = sorted(difference(table, refs[chosen][0]["c17"])) if chosen else []
-        wrong += bool(set(differ) - TOLERATED)
-        print(f"{triple:36} orion: {str(chosen):8} differing {len(differ) if chosen else '-':>3}   closest: {near:8} {count:3}"
-              f"  {' '.join(differ[:4])}")
-    print(f"triples: {len(triples)}  answered with a profile of other macros: {wrong}")
+        count, near = closest(tables["c17"], refs)
+        gnu = strict = "-"
+        if chosen:
+            profile = load_profile(profiles.OUT / chosen).with_changes(changes)
+            gnu, strict = (max(len(effective_difference(profile, std, mode, table)) for std, table in tables.items())
+                           for mode in (False, True))
+            wrong += bool(gnu or strict)
+        made = " ".join("-U" + n if body is None else f"-D{n}={body}" for n, body in changes)
+        print(f"{triple:36} orion: {chosen or 'mismatch':8} differing: gnu {gnu:>2} strict {strict:>2}   closest: "
+              f"{near:8} {count:3}  {made}".rstrip())
+    print(f"triples: {len(triples)}  answered with other macros than clang's: {wrong}")
     return 1 if wrong else 0
 
 

@@ -162,7 +162,7 @@ pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含�
 |---|---|---|---|
 | `builtin:x86_64`(既定) | LP64: `long` `void *` 8、`long double` 16 | 符号あり / int | `clang --target=x86_64-linux-musl` |
 | `builtin:arm` | ILP32: `long` `void *` 4、`long long` `double` は 8 整列、`long double` 8 | **符号なし** / unsigned int | `clang --target=arm-linux-musleabi`(32 ビット ARM EABI、ARMv4T: インラインの不可分操作は無し) |
-| `builtin:aarch64` | LP64: `long` `void *` 8、`long double` 16(IEEE binary128)、`__builtin_va_list` 32 / 8 | **符号なし** / unsigned int | `clang --target=aarch64-linux-musl`(AArch64 Linux。`aarch64-linux-gnu` とのマクロの差は `__NO_MATH_ERRNO__` だけ) |
+| `builtin:aarch64` | LP64: `long` `void *` 8、`long double` 16(IEEE binary128)、`__builtin_va_list` 32 / 8 | **符号なし** / unsigned int | `clang --target=aarch64-linux-musl`(AArch64 Linux。`aarch64-linux-gnu` とのマクロの差は `__NO_MATH_ERRNO__` だけで、その三つ組の解析では消す: §12.22.15) |
 | `builtin:arm-hf` | `builtin:arm` と同じ(ILP32) | 符号なし / unsigned int | `clang --target=arm-linux-gnueabihf`(ハードフロートの ARM EABI、既定の CPU は ARMv6KZ + VFP2: `__ARM_PCS_VFP` `__ARM_ARCH 6`、不可分操作はインライン、`__bf16` が使える)。ヘッダは `builtin:arm` のもの(`"sysroot": "../arm/sysroot"`) |
 
 - **ヘッダ**: musl libc 1.2.5(MIT)。公式の配布物 `https://musl.libc.org/releases/musl-1.2.5.tar.gz`(SHA-256
@@ -193,7 +193,7 @@ pip で入れただけ(GCC も WSL も無い PC)で `#include <stdio.h>` を含�
   unsigned long / long。`__atomic_always_lock_free` のインラインの最大幅は定義済みマクロから(`target.max_atomic_inline`)。
   `__float128` は x86-64 だけ、`__int128`(と `__int128_t` / `__uint128_t`)は 64 ビットのターゲットだけ(§12.21.1)。
 - **選ばれ方**は §3 のとおり: 明示指定と置き場所のターゲットが先で、何も無いときだけ `builtin:x86_64`。
-  `ORION_CLANG_TARGET` を指定して設定を指定しなければ、**定義済みマクロが clang のその三つ組のものと同じ組込み**だけを使い、
+  `ORION_CLANG_TARGET` を指定して設定を指定しなければ、**定義済みマクロが clang のその三つ組のものと同じになる組込み**(`__NO_MATH_ERRNO__` は三つ組の値に合わせる)だけを使い、
   無ければ `TargetMismatch`(4 つの組込みすべて。2026-12-23、§12.22.15。表は clang から生成した `languages/c/builtin_triples.py`)。
   置き場所の設定は先に見る: 構成が同じなら使う。ARM は CPU の版と浮動小数点 ABI も合わせる(§12.22.13 C1): 三つ組と ABI(`hf`)が同じで、
   三つ組が版(`armv7` など)を書くなら `__ARM_ARCH` も同じときだけ使い、違えば三つ組の組込み。
@@ -3703,16 +3703,22 @@ K&R の宣言の並びはそこで終わる(`f(a, b) int a; __extension__ int b;
 知らない構成(`riscv64-linux-gnu` 54、`i686-linux-gnu` 95)も `builtin:x86_64` になっていた。
 
 **規則**: 組込みが三つ組の代わりに立つのは、clang がその三つ組で定義するマクロが、組込みの `clang_target` のものと**全部の版(c89 … gnu2x の 11 通り)で同じ**で、基本の型の大きさと整列(`type_layout`)も同じときだけ。
+例外は `__NO_MATH_ERRNO__`(musl の三つ組で定義、glibc の三つ組で未定義)で、違ってもよい代わりに、**解析では clang の値に合わせる**(次の「差分」)。
 判定は `tools/conformance/gen_c_builtin_triples.py` が clang に聞いて決め、結果の表 `languages/c/builtin_triples.py` を実行時に引く(実行時に clang は要らない)。`--check` は作り直して比べる(4 コアで 3〜5 分)。
 
 - **三つ組の読み方**: clang のドライバと同じ正規化(`clang_predefined_rules.normalize_triple` = `llvm::Triple::normalize`。生成器が `-print-target-triple` と比べる)をして、「構成・OS・環境」の形(`triple_shape`)で引く。版の数字
   (`linux5.10` `gnueabihf5`)と成分の順は形に影響しない。大文字小文字は clang と同じく区別する(`ARM-linux-gnueabihf` は clang も拒否)。`arm-suse-linux-gnueabi` は `gnueabihf` と読む(LLVM の SUSE の規則。以前は `builtin:arm` で 40 個違った)。
 - **ベンダー**は形に入れない。影響するのは `mti` + Linux + 環境なし(MIPS のツールチェーンになる。x86-64 では clang が落ちる)だけで、表の `VENDORS` にある。
+- **差分**: 表の行は、組込みから変えるマクロを clang の値(定義しない、または本体)で持つ。`x86_64-linux-gnu` `aarch64-linux-gnu` `arm-linux-gnueabi` は `__NO_MATH_ERRNO__` を消し、`arm-linux-musleabihf`(組込みは `gnueabihf`)は `1` で足す。
+  `targets.target_profile` が、組込みが `ORION_CLANG_TARGET` の三つ組に立つとき(暗黙でも、名前で指定しても)プロファイルの写しに当てる。GNU モードと厳密モードの両方に効く(厳密モードの表 `clang_predefined` も組込みの `clang_target` のものなので、同じ差分が要る)。
+  差分は全部の版で同じ(違えば表に入れない)。変えてよい名前の上限は生成器の `CHANGEABLE`(今は `__NO_MATH_ERRNO__` だけ)で、値は clang の出力。ほかの名前が違う三つ組は `TargetMismatch`。
+  生成器は、差分を当てた後に前処理系が実際に定義するマクロを、表の 320 形 × 11 版 × 2 モードで clang と比べ、差があれば止まる(実測 0)。GNU モードでは、組込みがわざと変えているもの(Clang 専用の名前、`__GNUC__` の 3 つ、`__VERSION__`: §3.1)を除く。
+- **記録とキャッシュ**: 差分を当てたときは `preprocessor` に `target_macros`(`["-U__NO_MATH_ERRNO__"]` など)が入る。グラフのキャッシュの鍵には、以前からの `ORION_CLANG_TARGET` に加えてこれも入る。
 - 生成器が聞いていない形は表に無く、`TargetMismatch` になる(聞く構成名は LLVM 18 が知る名前。clang は `armv2foo` のような名前も汎用の ARMv4T として受けるが、組込みは立たない)。
 
 **組込みが立つ形**(どれも OS は `linux`):
 
-| 組込み | 構成 | 環境: 差 0 | 環境: `__NO_MATH_ERRNO__` だけ違う |
+| 組込み | 構成 | 環境: そのまま | 環境: `__NO_MATH_ERRNO__` を合わせる |
 |---|---|---|---|
 | `builtin:x86_64` | `x86_64` `amd64` | `musl` `musleabi` `musleabihf` | なし、`gnu`、`gnueabi` など(`gnux32` `muslx32` `android` `ohos` は立たない) |
 | `builtin:aarch64` | `aarch64` `arm64` | `musl` `musleabi` `musleabihf` `muslx32` | なし、`gnu`、`gnu_ilp32` など(`android` `ohos` は立たない) |
@@ -3721,10 +3727,8 @@ K&R の宣言の並びはそこで終わる(`f(a, b) int a; __extension__ int b;
 
 (「など」は LLVM が知っていて Linux では意味のない環境の名前。全部は表の `ROWS`。)
 
-**未決定の 2 点**(規則どおりなら立たないが、既存のテストと適合検査が使うので変えていない):
-
-1. `__NO_MATH_ERRNO__`(musl では定義され glibc では定義されない)1 個だけの差は許す(生成器の `TOLERATED`)。`x86_64-linux-gnu` `aarch64-linux-gnu` `arm-linux-gnueabi` `arm-linux-musleabihf` が当たる。表の行に違うマクロの名前が残る(`targets.triple_differences`)。
-2. 構成だけの `arm` `aarch64` `x86_64`(差は 13・13・15 個: `__linux__` `__WINT_TYPE__` など)は以前どおり組込みを使う(`KEPT`)。`aarch64-unknown-unknown` のように書けば `TargetMismatch`。
+**未決定**(規則どおりなら立たないが、既存のテストが使うので変えていない): 構成だけの `arm` `aarch64` `x86_64`(差は `-std=c17` で 13・13・15 個、gnu の版で 15・15・17 個: `__linux__` `__WINT_TYPE__` など)は以前どおり組込みをそのまま使う(`KEPT`。差分は当てない)。
+`aarch64-unknown-unknown` のように書けば `TargetMismatch`。
 
 **名前で指定した設定**(`--target` / `ORION_C_TARGET`)の扱いは以前と同じ: 構成が三つ組と違えば `TargetMismatch`。ARM は、組込みなら三つ組に組込みが立たないとき、また版か浮動小数点 ABI が違うときも `TargetMismatch`
 (表が直ったので `arm-none-eabi` に `builtin:arm` を指定するとエラーになる。以前は通った)。x86-64 / AArch64 は構成だけを見る(`aarch64-none-elf` に `builtin:aarch64` を名前で指定すれば使う)。

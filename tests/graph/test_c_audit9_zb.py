@@ -1,7 +1,8 @@
 """Which built-in target profile stands for a Clang target triple (spec §3.1, §12.22.15; audit9 Maker Zb): the one whose
-predefined macros are Clang's for the triple.  The expected values come from clang 18.1.8 itself (skipped without it);
+predefined macros are Clang's for the triple, with the changes the generated table has for it.  The expected values come from clang 18.1.8 itself (skipped without it);
 the tests without clang check the selection against the generated table (builtin_triples.py)."""
 import functools
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -41,6 +42,15 @@ REVIEWED = """x86_64-linux-gnu x86_64-linux-musl x86_64-pc-linux-gnu x86_64-unkn
     thumb-linux-gnueabihf thumbv7em-none-eabihf ARM-linux-gnueabihf arm-Linux-gnueabihf riscv64-linux-gnu
     i686-linux-gnu nonsense""".split()
 TRIPLES = MATRIX + REVIEWED
+
+
+@functools.lru_cache(None)
+def _generator():
+    spec = importlib.util.spec_from_file_location("gen_c_builtin_triples",
+                                                  ROOT / "tools" / "conformance" / "gen_c_builtin_triples.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 @functools.lru_cache(None)
@@ -84,9 +94,16 @@ def test_the_selected_profile_is_the_one_with_clangs_macros(nothing_set_up, monk
                 targets.find_target()
         return
     assert targets.find_target()[0].name == expected
-    name, recorded = targets.triple_differences(triple)
+    name, changes = targets.triple_entry(triple)
     for std in ("c89", "c17", "gnu17", "gnu2x"):
-        assert differing(triple, name, std) == set(recorded)
+        assert {n: macros(triple, std).get(n) for n in differing(triple, name, std)} == dict(changes)
+    # the macros the preprocessor starts with are clang's, whether the profile is found or named, in both modes
+    generator = _generator()
+    for named in (None, "builtin:" + name):
+        profile = targets.target_profile(targets.find_target(named)[0])
+        for std, spelling in generator.STD_SPELLING.items():
+            for strict in (False, True):
+                assert generator.effective_difference(profile, std, strict, macros(triple, spelling)) == []
 
 
 @needs_clang
@@ -108,11 +125,11 @@ def test_triples_are_normalized_as_clang_does(triple):
 @needs_clang
 def test_every_architecture_of_the_table_has_clangs_macros():
     """(The whole table: gen_c_builtin_triples.py --check, some minutes.)"""
-    for name, recorded, arches, rests in builtin_triples.ROWS:
+    for name, changes, arches, rests in builtin_triples.ROWS:
         for arch in arches:
             for rest in {rests[0], rests[-1]}:
                 triple = f"{arch}-unknown-" + rest.replace(" -", "").replace(" ", "-")
-                assert differing(triple, name) == set(recorded), triple
+                assert {n: macros(triple).get(n) for n in differing(triple, name)} == dict(changes), triple
 
 
 def test_a_found_profile_of_another_architecture_does_not_hide_the_mismatch(monkeypatch, tmp_path):
@@ -175,3 +192,56 @@ def test_the_help_of_target_names_every_builtin_target(command):
     assert run.returncode == 0, run.stderr
     names = set(re.findall(r"builtin:[\w-]+", run.stdout))
     assert names == {name for name, _ in targets.list_builtin_targets()} and "builtin:arm-hf" in names
+
+
+# __NO_MATH_ERRNO__ is defined for musl's triples and not for glibc's: both directions of the change
+_ERRNO = "#ifdef __NO_MATH_ERRNO__\nenum { E = 1 };\n#else\nenum { E = 0 };\n#endif\n"
+_ERRNO_TRIPLES = [("x86_64-linux-gnu", 0, ["-U__NO_MATH_ERRNO__"]), ("x86_64-linux-musl", 1, None),
+                  ("aarch64-linux-gnu", 0, ["-U__NO_MATH_ERRNO__"]), ("aarch64-linux-musl", 1, None),
+                  ("arm-linux-gnueabi", 0, ["-U__NO_MATH_ERRNO__"]), ("arm-linux-musleabi", 1, None),
+                  ("arm-linux-gnueabihf", 0, None), ("arm-linux-musleabihf", 1, ["-D__NO_MATH_ERRNO__=1"])]
+
+
+def _value(graph):
+    return next(d["value"] for _, d in graph.nodes(data=True) if d.get("role") == "enumerator")
+
+
+@pytest.mark.parametrize("triple, value, changes", _ERRNO_TRIPLES)
+def test_ifdef_answers_as_for_the_triple(nothing_set_up, monkeypatch, tmp_path, triple, value, changes):
+    from orionparser.graph.c_builder import build_c_graph
+    from orionparser.languages.c.source_map import analyze_c_unit
+    if _clang_18_1_8():
+        assert ("__NO_MATH_ERRNO__" in macros(triple)) == bool(value)
+    source = tmp_path / "e.c"
+    source.write_text(_ERRNO, encoding="utf-8")
+    monkeypatch.setenv("ORION_CLANG_TARGET", triple)
+    for gnu in (True, False):
+        graph = build_c_graph(analyze_c_unit(source, gnu_extensions=gnu))
+        assert _value(graph) == value
+        assert graph.graph["preprocessor"].get("target_macros") == changes
+
+
+def test_the_graph_cache_keeps_the_triples_apart(nothing_set_up, monkeypatch, tmp_path):
+    from orionparser.graph.cache import cache_key, load_or_build
+    source = tmp_path / "e.c"
+    source.write_text(_ERRNO, encoding="utf-8")
+    keys = set()
+    for _ in range(2):
+        for triple, value, changes in _ERRNO_TRIPLES:
+            monkeypatch.setenv("ORION_CLANG_TARGET", triple)
+            key, material = cache_key(source)
+            keys.add(key)
+            assert material["preprocessor"].get("target_macros") == changes
+            assert _value(load_or_build(source, cache_dir=tmp_path / "cache")) == value
+    assert len(keys) == len(_ERRNO_TRIPLES)
+
+
+def test_a_profile_without_a_triple_is_unchanged(nothing_set_up, monkeypatch):
+    monkeypatch.delenv("ORION_CLANG_TARGET", raising=False)
+    folder = targets.builtin_target("builtin:x86_64")
+    assert targets.target_profile(folder) is targets.load_profile(folder)
+    monkeypatch.setenv("ORION_CLANG_TARGET", "x86_64-linux-gnu")
+    assert "__NO_MATH_ERRNO__" not in dict(targets.target_profile(folder).predefined)
+    assert "__NO_MATH_ERRNO__" in dict(targets.load_profile(folder).predefined)       # (the shared one is not touched)
+    monkeypatch.setenv("ORION_CLANG_TARGET", "x86_64-apple-darwin")                   # (named, not the triple's)
+    assert targets.target_profile(folder) is targets.load_profile(folder)

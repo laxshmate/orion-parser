@@ -213,18 +213,20 @@ def hard_float(triple):
     return triple_environment(triple) in _HARD_ENVIRONMENTS
 
 
-def triple_differences(triple):
-    """(built-in profile, names of the macros that differ all the same) for a Clang target triple a built-in profile
-    stands for, else (None, None): Clang's predefined macros of the triple are the profile's (builtin_triples.py,
-    generated from clang; spec 12.22.15).  The names are () or one the generator tolerates (``__NO_MATH_ERRNO__``,
-    glibc's), or those of a KEPT bare architecture name."""
+def triple_entry(triple):
+    """(built-in profile, changes) for a Clang target triple a built-in profile stands for, else (None, ()): Clang's
+    predefined macros of the triple are the profile's with the changes made, ((name, body or None = not defined), ...)
+    (builtin_triples.py, generated from clang; spec 12.22.15): () or ``__NO_MATH_ERRNO__``, in which glibc's and musl's
+    triples differ.  (A KEPT bare architecture name: () although its macros differ.)"""
     from .builtin_triples import KEPT, SHAPES, VENDORS
     from .cpp.clang_predefined_rules import normalize_triple, triple_shape
     triple = str(triple)
     shape = triple_shape(triple)
     if (normalize_triple(triple) + [""])[1] in VENDORS.get(shape, ()):
-        return None, None
-    return KEPT.get(triple) or SHAPES.get(shape) or (None, None)
+        return None, ()
+    if triple in KEPT:
+        return KEPT[triple][0], ()
+    return SHAPES.get(shape, (None, ()))
 
 
 def triple_arm_version(triple):
@@ -243,8 +245,9 @@ def profile_hard_float(profile):
 
 def builtin_name_for(triple):
     """The built-in profile that stands for the Clang target ``triple`` (``x86_64``, ``arm``, ``arm-hf``,
-    ``aarch64``): the one whose predefined macros are Clang's for the triple (triple_differences), or None."""
-    return triple_differences(triple)[0]
+    ``aarch64``): the one whose predefined macros are, with the changes of target_profile, Clang's for the triple
+    (triple_entry), or None."""
+    return triple_entry(triple)[0]
 
 
 def profile_arm_version(profile):
@@ -360,6 +363,18 @@ def load_profile(folder):
     if key not in _profiles:
         _profiles[key] = TargetProfile.load(folder)
     return _profiles[key]
+
+
+def target_profile(folder):
+    """The profile an analysis uses: load_profile, and for the built-in one that stands for ``ORION_CLANG_TARGET`` (named
+    or not) the macros in which that triple differs from it (triple_entry)."""
+    profile = load_profile(folder)
+    triple = os.environ.get(CLANG_TARGET_ENVIRONMENT, "").strip()
+    if triple and is_builtin(folder):
+        name, changes = triple_entry(triple)
+        if name == Path(folder).name:
+            return profile.with_changes(changes)
+    return profile
 
 
 BUILTIN_NOTE = ("no target profile in {dir}: using the built-in target {name} (musl libc headers; GNU C 4.2.1 "
