@@ -962,7 +962,7 @@ class DeclChecks:
 
     # -- _Atomic, _Alignas -------------------------------------------------------------------------------------
     def check_atomic_specifier(self, spec):
-        self.about(None)
+        self.about(spec)        # (made when its `)` is read: a syntax error inside, `_Atomic(const) a;`, comes first)
         if not self.check_on:
             return
         t = self.type_name_ft(spec["target"])
