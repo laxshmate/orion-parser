@@ -486,8 +486,9 @@ class DeclarationRules:
         if state is None:
             return
         at = next((offset for value, offset in state["mods"] if value == "restrict"), None)
-        if at is None:
-            return
+        if at is None or all(isinstance(spec, str) and self.keywords.get(spec) in (
+                "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC") for spec in specifiers):
+            return                              # (no type specifier: implicit int is reported, at the declarator)
         for spec in specifiers:
             if isinstance(spec, dict) and spec.get("type") in ("GNUTypeof", "AtomicType"):
                 return                          # (not known here)

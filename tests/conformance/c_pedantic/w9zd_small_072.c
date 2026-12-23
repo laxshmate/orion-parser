@@ -1,1 +1,1 @@
-static int x; void f(void) { int x(void); }
+void f(void) { extern int x __asm__("foo"); }

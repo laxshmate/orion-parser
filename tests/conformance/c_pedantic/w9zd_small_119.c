@@ -1,1 +1,1 @@
-void f(int *p, double d, long l) { __asm__("" : : "q"(*p)); }
+void h(void) { L: inline struct k x y; }

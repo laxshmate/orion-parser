@@ -1,1 +1,1 @@
-int printf(const char *, ...); void f(void) { printf("%p", "a"); }
+void h(void) { L: static x->y; }

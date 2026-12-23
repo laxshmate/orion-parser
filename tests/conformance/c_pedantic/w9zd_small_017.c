@@ -1,1 +1,1 @@
-void f(void) { register int x __asm__("foo"); }
+void h(void) { for (_Noreturn x return;;) ; }

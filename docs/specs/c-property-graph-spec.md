@@ -3900,6 +3900,8 @@ GNU モードはこの表を使わない(値は GCC 11 のもの: §3.1)。
 **小さい差**:
 - `for` の最初の節の宣言子の無い宣言: `for (int;;)` `for (typedef signed;;)` は GNU モードで可(警告)、厳密モードは `declaration does not declare anything` / `typedef requires a name`(`typedef` があればタグを宣言していても)。タグがあれば両モードとも `non-variable declaration in 'for' loop`(タグ名、無ければキーワードの位置)。
 - 宣言子の無い `inline;` `_Noreturn struct s {…};` は `'inline' can only appear on functions`(両モード)。
+- 型指定子の無い宣言子(`static x`)は、宣言子を読み終えた所で `type specifier missing`(後の asm ラベルのレジスタ名、`:` や余分な語より先。本体・ラベルの後・`for` の最初の節でも、ブロックの宣言と同じ)。名前のすぐ後が `( [ ) ; , = { :` でも asm でもなければ `unknown type name 'x'`(`ParseImplicitInt`)。
+  ファイル有効範囲の関数の宣言子だけは `expected function body after function declarator` が先。`inline struct k x y;` は `;` の誤りより `'inline' can only appear on functions` が先。
 - `mode` は宣言の属性なので、型名の中では何もしない(`sizeof(int __attribute__((mode(DI))))` は 4)。
 - `_Bool` の `ext_vector_type`: 可(`vector_size` は不可)。1 要素 1 ビットで、大きさは 2 のべきのバイト数に切り上げ。使えるのは比較・`& | ^ ~ !`・添字・代入。`+ - * / % << >> && ||` と、スカラーの条件の `?:` は `invalid operands to binary expression`、成分は `illegal vector component name`(名前の位置)。
 - `register` 変数の asm ラベルは、ターゲットのレジスタ名(破壊リストと同じ表。`memory` `cc` は不可): `unknown register name 'foo' in asm`(文字列の位置)。空文字列は `cannot use an empty string literal in 'asm'`。

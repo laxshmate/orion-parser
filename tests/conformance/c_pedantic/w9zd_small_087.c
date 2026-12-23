@@ -1,1 +1,1 @@
-void f(void) { for (__extension__ int x;;) ; }
+void f(void) { for (const struct s { int a; };;) ; }

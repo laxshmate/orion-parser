@@ -1,1 +1,1 @@
-typedef struct s { int a; };
+void f(void) { for (union u;;) ; }

@@ -1,1 +1,1 @@
-void f(void) { for (_Alignas(8);;) ; }
+enum { x }; void f(void) { extern int x; }

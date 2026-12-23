@@ -1,1 +1,1 @@
-void f(void) { int abs(int); extern int labs; }
+void f(void) { for (extern int x;;) ; }

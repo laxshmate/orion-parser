@@ -1,1 +1,1 @@
-void f(int *p, double d, long l) { __asm__("" : : "Yq"(1)); }
+void f(void) { register int x __asm__("r\145x"); }

@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wformat-pedantic"
-int printf(const char *, ...); void f(int *p) { printf("%p", p); }
+void h(void) { if (1) restrict x(a) int a; { } }

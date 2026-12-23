@@ -1,1 +1,1 @@
-typedef enum e { A };
+void f(void) { register double x __asm__("xmm0"); }

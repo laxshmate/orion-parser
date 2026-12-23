@@ -1,1 +1,1 @@
-void f(void) { int x(void); { int x; } }
+void f(int n) { default: }

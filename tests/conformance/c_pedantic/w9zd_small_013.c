@@ -1,1 +1,1 @@
-inline typedef int;
+void f(void) { int printf; } int printf(const char *, ...);

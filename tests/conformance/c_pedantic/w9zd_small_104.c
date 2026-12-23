@@ -1,1 +1,1 @@
-void f(void) { for (const x = 1;;) ; }
+void f(void) { for (enum { A };;) ; }

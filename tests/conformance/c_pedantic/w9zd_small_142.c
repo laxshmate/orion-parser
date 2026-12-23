@@ -1,1 +1,1 @@
-typedef _Bool B4 __attribute__((ext_vector_type(4))); typedef _Bool B9 __attribute__((ext_vector_type(9))); typedef int I4 __attribute__((ext_vector_type(4))); void f(B4 a, B4 b, I4 i) { (void)((B4){1,0,1,1,1}); }
+void f(int n) { switch (n) continue; }

@@ -1,1 +1,1 @@
-int printf(const char *, ...); void f(void) { printf("%p"); }
+void h(void) { for (typedef x __asm__("l") y;;) ; }

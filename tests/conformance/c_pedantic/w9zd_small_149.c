@@ -1,1 +1,1 @@
-_Static_assert(sizeof(float __attribute__((mode(DF)))) == 4, "");
+_Static_assert(sizeof(char * __attribute__((mode(SI)))) == 8, "");

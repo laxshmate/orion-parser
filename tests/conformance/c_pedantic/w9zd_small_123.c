@@ -1,1 +1,1 @@
-struct t { char x __attribute__((mode(SI))); }; _Static_assert(sizeof(struct t) == 4, "");
+void f(int *p, double d, long l) { __asm__("" : "=Ir"(d)); }

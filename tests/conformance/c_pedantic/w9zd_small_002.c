@@ -1,1 +1,1 @@
-void f(int n) { case 1: case 2: u; }
+void h(void) { for (volatile const x:;;) ; }

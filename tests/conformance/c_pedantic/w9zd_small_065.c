@@ -1,1 +1,1 @@
-register long x __asm__("rsp");
+void f(int *p, double d, long l) { __asm__("" : "=N"(d)); }

@@ -1,1 +1,1 @@
-void f(void) { for (union u;;) ; }
+int printf(const char *, ...); void f(void) { printf("%p", f); }

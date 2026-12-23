@@ -1,1 +1,1 @@
-void f(int *p, double d, long l) { __asm__("" : "=@cceq"(d)); }
+typedef int T; void f(void) { for (T x;;) ; }

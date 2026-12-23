@@ -1,1 +1,1 @@
-void f(int n) { L: int m[-1]; x = 1; }
+void f(int n) { case 1: case 2: u; }

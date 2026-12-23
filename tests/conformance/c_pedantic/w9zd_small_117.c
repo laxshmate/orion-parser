@@ -1,1 +1,1 @@
-int printf(const char *, ...); void f(void) { printf("%p", f); }
+void f(void) { register int x __asm__("#eax"); }

@@ -1,1 +1,1 @@
-enum { x }; void f(void) { int x(void); }
+register long x __asm__("rsp");

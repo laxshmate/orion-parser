@@ -1,1 +1,1 @@
-typedef _Bool B4 __attribute__((ext_vector_type(4))); typedef _Bool B9 __attribute__((ext_vector_type(9))); typedef int I4 __attribute__((ext_vector_type(4))); struct s { B4 a; char b; }; _Static_assert(sizeof(struct s) == 2, "");
+int printf(const char *, ...); void f(int *p) { printf("%2$p %1$d", 1, p); }

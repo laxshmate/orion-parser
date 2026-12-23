@@ -1,1 +1,1 @@
-void f(int *p, double d, long l) { __asm__("" : "=T"(d)); }
+void f(int *p, double d, long l) { __asm__("" : "+g"(l)); }

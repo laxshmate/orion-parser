@@ -1,1 +1,1 @@
-_Static_assert(_Alignof(_Atomic struct { char a[3]; }) == 1, "");
+void h(void) { L: const x = 1 y; }

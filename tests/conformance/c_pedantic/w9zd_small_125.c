@@ -1,1 +1,1 @@
-void f(int *p, double d, long l) { __asm__("" : : "n"(64)); }
+void h(void) { typedef x __asm__("l") y; }

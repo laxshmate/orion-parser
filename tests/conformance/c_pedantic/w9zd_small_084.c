@@ -1,1 +1,1 @@
-void f(void) { for (const x;;) ; }
+void f(int *p, double d, long l) { __asm__("" : : "B"(l)); }

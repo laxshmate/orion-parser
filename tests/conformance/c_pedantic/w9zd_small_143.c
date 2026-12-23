@@ -1,1 +1,1 @@
-void f(int n) { default: u; }
+void h(void) { extern x "s"; }

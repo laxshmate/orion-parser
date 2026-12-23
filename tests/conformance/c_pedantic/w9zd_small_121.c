@@ -1,1 +1,1 @@
-void f(void) { int printf; } int printf(const char *, ...);
+void h(void) { for (const x int;;) ; }

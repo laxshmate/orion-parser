@@ -1,1 +1,1 @@
-void f(void) { register int y, x __asm__("foo"); }
+void f(void) { for (__extension__ int x;;) ; }

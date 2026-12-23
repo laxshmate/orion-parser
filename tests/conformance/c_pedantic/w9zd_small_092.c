@@ -1,1 +1,1 @@
-int x = (int __attribute__((mode(foo))))1;
+void h(void) { for (static *x y;;) ; }

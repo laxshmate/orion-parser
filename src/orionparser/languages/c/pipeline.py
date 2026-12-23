@@ -1213,6 +1213,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                            or getattr(sym, "type", None) == "declared_list" and isinstance(sym.value, dict)), None)
         if not isinstance(specifiers, list) or "register" not in specifiers or self.reading_function_declarator(parser):
             return
+        self.declarator_without_type(offset)
         if not name:
             raise self.error(end, "cannot use an empty string literal in 'asm'")
         from orionparser.graph.c_types import _asm_register_target, _valid_clobber
@@ -1977,6 +1978,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             if self.after_asm_label and token.type not in ("=", ",", ";"):
                 # after an asm label: an initializer, the next declarator or the end of the declaration
                 # (`int f(void) __asm__("g") { … }` is no function definition: Clang rejects it too)
+                self.declarator_without_type(token.lexpos)
                 self.unexpected(token.lexpos)
             labelled = self.declarator_labelled = self.after_asm_label
             self.after_asm_label = False
@@ -2194,6 +2196,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                     self.implicit_parameter = entry
                 else:
                     implicit = entry
+                    self.implicit_start = entry[0]
                 self.modifier_implicit = None
             if token.type == "ELLIPSIS":
                 self.range_extension(token, parser)
@@ -2544,6 +2547,23 @@ class CGrammar(DeclarationRules, LexicalRules):
             # identifier for a type name it does not know ("unknown type name", there)
             at = top.lexpos if top.type == "DECL_NAME" else self.name_offsets.get(id(top.value), top.lexpos)
             raise self.error(at, f"unknown type name '{name}'")
+        if token is not None and self.knr_function is None and not self.tolerant and stack \
+                and self._declarator_end(self._parser) and (
+                    any(sym.type == "FUNCTION_OPEN" for sym in stack)
+                    or not self.reading_function_declarator(self._parser)):
+            # (the declarator is read: what follows cannot, whatever it is — `register x: ;`, `for (static x->y;;)`;
+            # a file-scope function declarator wants its body first: "expected function body …")
+            if name is not None and token.type not in ("(", "[", ")", ";", ",", "=", "{", ":") \
+                    and stack[-2].type not in ("qualifiers", "*", "(") \
+                    and (self.implicit_parameter is not None or self.implicit_start is not None):
+                # (Parser::ParseImplicitInt: only these after an identifier let it be a declarator)
+                at = top.lexpos if top.type == "DECL_NAME" else self.name_offsets.get(id(top.value), top.lexpos)
+                raise self.error(at, f"unknown type name '{name}'")
+            self.declarator_without_type(token.lexpos)
+            symbol = next((sym for sym in reversed(stack) if sym.type == "specifiers"), None)
+            found = self.function_specifier(symbol) if symbol is not None else None
+            if found is not None and not self.reading_function_declarator(self._parser):
+                raise self.error(found[1], f"'{found[0]}' can only appear on functions")
         if self.implicit_start is not None and self.knr_function is None and token is not None \
                 and not self.tolerant and self.expected_after_previous(token) == "expected ';'":
             # (`static *x 5;`: the declarator is acted on before the `;` is wanted; audit9 Z)
@@ -2580,6 +2600,16 @@ class CGrammar(DeclarationRules, LexicalRules):
         if expected is not None:
             raise self.after_previous_error(token.lexpos, expected)
         raise self.error(token.lexpos, f"unexpected {token.value!r}")
+
+    def declarator_without_type(self, at):
+        """The declarator just read has no type specifier (implicit int, pending): Clang reports it as it acts on the
+        declarator, before anything that follows it — an asm label's register, a missing `;`."""
+        if self.tolerant or self.knr_function is not None:
+            return
+        if self.implicit_parameter is not None:
+            self.implicit_parameter_error(self.implicit_parameter[0], at)
+        if self.implicit_start is not None:
+            self.implicit_int(self.implicit_start, at)
 
     def parameter_without_specifiers(self, stack, token):
         """A parameter declaration that begins with its declarator (`f(*p)`, `f(x[3])`, `f(g(void))`: no

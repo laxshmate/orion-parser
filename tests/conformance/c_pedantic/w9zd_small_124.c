@@ -1,2 +1,1 @@
-#define P(x) printf("%p", x)
-int printf(const char *, ...); void f(int *p) { P(p); }
+int x(void); void f(void) { static int x; }

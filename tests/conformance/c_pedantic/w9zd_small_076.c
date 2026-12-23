@@ -1,1 +1,1 @@
-void f(void) { register float x __asm__("rax"); }
+register int f(void) __asm__("f");

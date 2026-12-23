@@ -1,1 +1,1 @@
-void f(void) { register int x[-1] __asm__("foo"); }
+void h(void) { const x int; }

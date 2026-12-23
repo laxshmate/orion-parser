@@ -1,1 +1,1 @@
-void f(void) { for (enum { A };;) ; }
+_Noreturn;

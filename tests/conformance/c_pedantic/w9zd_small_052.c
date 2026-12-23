@@ -1,1 +1,1 @@
-void f(int n) { L: int x; L: ; }
+void h(void) { for (_Noreturn x sizeof;;) ; }

@@ -1,1 +1,1 @@
-int printf(const char *, ...); void f(int *p) { printf("%p", (p)); }
+void f(int *p, double d, long l) { __asm__("" : : "U"(64)); }

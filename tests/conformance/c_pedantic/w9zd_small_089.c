@@ -1,1 +1,1 @@
-_Static_assert(_Alignof(_Atomic(struct { char a[8]; })) == 8, "");
+void f(int *p, double d, long l) { __asm__("" : : "i"(*p)); }

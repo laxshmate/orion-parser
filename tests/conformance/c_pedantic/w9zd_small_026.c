@@ -1,1 +1,1 @@
-void f(void) { register double x __asm__("xmm0"); }
+void f(int *p, double d, long l) { __asm__("" : : "!"(l)); }

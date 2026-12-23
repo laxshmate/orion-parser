@@ -1,1 +1,1 @@
-int x = sizeof(float __attribute__((mode(DF))));
+void f(void) { for (_Alignas(8);;) ; }

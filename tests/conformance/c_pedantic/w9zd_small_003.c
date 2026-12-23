@@ -1,1 +1,1 @@
-void f(int *p, double d, long l) { __asm__("" : : "rI"(64)); }
+void h(void) { if (1) __thread x: ; }

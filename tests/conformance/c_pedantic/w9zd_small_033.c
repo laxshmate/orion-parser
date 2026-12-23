@@ -1,1 +1,1 @@
-void f(int n) { if (n) L: int m[-1]; else x = 1; }
+void f(int *p, double d, long l) { __asm__("" : "=m"(d)); }
