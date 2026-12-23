@@ -1239,6 +1239,9 @@ class TypeChecks:
             if target is None:
                 if self.fn is not None and e["name"] in ("__func__", "__FUNCTION__", "__PRETTY_FUNCTION__"):
                     return ("a", B("char", ("const",)), len(self.fn.name) + 1)
+                # (not declared yet: a parameter of a prototype whose bounds are read before its Var is made — asked
+                # again then, `int f(int a[3][4], int b[sizeof(a[0])]);`; audit9 integration)
+                self.ft_unsure = True
                 return None
             data = self.nodes[target]
             if data.get("implicit") and data.get("kind") == "Var":

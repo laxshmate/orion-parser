@@ -255,7 +255,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             report(*args)
         except CParseError as error:
             span = getattr(p.slice[len(p) - 1], "span", None)
-            if span is not None and getattr(error, "pedantic", False):
+            if span is not None and getattr(error, "pedantic", False) and not getattr(error, "pending_flush", False):
                 error.process_at = error.cut = span[1]
                 error.completion = completion(p.parser, p.parser.statestack)
             raise
@@ -2826,11 +2826,15 @@ class CGrammar(DeclarationRules, LexicalRules):
             message = "expected ';' at end of declaration" if block else "expected ';' after top level declarator"
             kinds = [sym.type for sym in parser.symstack]
             last_for = max((i for i, k in enumerate(kinds) if k == "FOR"), default=len(kinds))
-            if token.type == ":" or self.for_header(kinds, last_for):
+            in_for = self.for_header(kinds, last_for)
+            if in_for:
+                message = "expected ';' in 'for' statement specifier"
+            if token.type == ":" or in_for:
                 raise self.error(token.lexpos, message)
             raise self.after_previous_error(token.lexpos, message)
         except CParseError as error:
-            error.acts_first = not getattr(error, "implicit_int", False)
+            # (not an undeclared identifier of before, `while (u) int x(a) __asm__("l") y;`: it was reported there)
+            error.acts_first = not getattr(error, "implicit_int", False) and not getattr(error, "pending_flush", False)
             error.cut, error.completion = token.lexpos, completion(parser, parser.statestack)
             raise
 
@@ -3218,7 +3222,7 @@ class CGrammar(DeclarationRules, LexicalRules):
 IDENTIFIER_LIST_ERROR = "a parameter list without types is only allowed in a function definition"
 _COMPLETING = (("$end", None), (")", ")"), ("]", "]"), ("}", "}"), ("NUMBER", "0"), (";", ";"), (":", ":"),
                ("NAME", "__orion_completion"), ("DECL_NAME", "__orion_completion"), ("FUNCTION_OPEN", "{"),
-               ("TYPE", "int"))
+               ("TYPE", "int"), ("WHILE", "while"), ("(", "("))       # (`do int x[-1] 5`: the rest of the `do`)
 
 
 _DECLARATION_SPECIFIER_TOKENS = frozenset({"TYPE", "TYPEDEF_NAME", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC",
