@@ -202,10 +202,8 @@ class VectorChecks:
 
     def float_digits(self, name):
         if name == "long double":
-            from orionparser.languages.c.targets import clang_target
-            target = clang_target().lower()
-            return 113 if target.startswith(("aarch64", "arm64")) else 53 if target.startswith(("arm", "thumb")) \
-                else 64
+            from orionparser.languages.c.targets import target_arch
+            return {"aarch64": 113, "arm": 53, "x86_64": 64}[target_arch()]
         return _FLOAT_DIGITS.get(name)
 
     def round_to(self, value, name):

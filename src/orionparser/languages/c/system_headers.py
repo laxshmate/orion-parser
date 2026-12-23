@@ -37,9 +37,8 @@ _ALIASES = {
 def _target_types():
     """The builtin types Clang predeclares for the target of ``ORION_CLANG_TARGET`` (AArch64: the SVE / SME
     scalable vector types, clang_builtins.AARCH64_TYPES; spec §12.17.1)."""
-    from orionparser.languages.c.targets import clang_target
-    target = clang_target().lower()
-    if not target.startswith(("aarch64", "arm64")):
+    from orionparser.languages.c.targets import target_arch
+    if target_arch() != "aarch64":
         return {}
     from .clang_builtins import AARCH64_TYPES
     return {name: ("TYPE", name) for name in AARCH64_TYPES}
@@ -48,9 +47,8 @@ def _target_types():
 def _without_int128():
     """A 32-bit ARM target (``ORION_CLANG_TARGET``) has no 128-bit integer: Clang does not predeclare
     __int128_t / __uint128_t there (an unknown type name), and `__int128` is an error at its use."""
-    from orionparser.languages.c.targets import clang_target
-    target = clang_target().lower()
-    return target.startswith(("arm", "thumb")) and not target.startswith("arm64")
+    from orionparser.languages.c.targets import target_arch
+    return target_arch() == "arm"
 
 
 _ALIASES.update(_target_types())

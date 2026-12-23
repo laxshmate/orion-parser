@@ -74,14 +74,9 @@ def vector_shape(name):
 
 
 def _asm_register_target():
-    """The register table of the target (``ORION_CLANG_TARGET``: AArch64, 32-bit ARM, else x86-64)."""
-    from orionparser.languages.c.targets import clang_target
-    target = clang_target().lower()
-    if target.startswith(("aarch64", "arm64")):
-        return "aarch64"
-    if target.startswith(("arm", "thumb")):
-        return "arm"
-    return "x86_64"
+    """The register table of the target (targets.target_arch: AArch64, 32-bit ARM, else x86-64)."""
+    from orionparser.languages.c.targets import target_arch
+    return target_arch()
 
 
 def _valid_clobber(name, target=None):

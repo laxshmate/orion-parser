@@ -1986,9 +1986,10 @@ class _Run:
         if kind in ("arch", "vendor", "os", "environment"):
             from .clang_predefined_rules import is_target
             triple = self.clang_triple
-            if kind == "environment":
+            if kind in ("environment", "vendor"):
                 # (the triple the analysis stands for, when the profile's tables are its own: arm-linux-musleabihf
-                # reads builtin:arm-hf's gnueabihf tables, but its environment is musleabihf; audit9 Y)
+                # reads builtin:arm-hf's gnueabihf tables, but its environment is musleabihf; audit9 Y.  The vendor of
+                # x86_64-pc-linux-gnu is pc; audit9 Ze)
                 from ..targets import clang_target, triple_arch
                 actual = clang_target()
                 if triple_arch(actual) == triple_arch(triple):
@@ -2000,20 +2001,50 @@ class _Run:
         return tables.get(kind, {}).get(key, 0)
 
     def clang_has_warning(self, name, t):
-        """``__has_warning("-Wname")`` (Clang): 1 if Clang knows the warning option."""
+        """``__has_warning("-Wname")`` (Clang): 1 if Clang knows the warning option.  The operand is one string literal
+        in pieces, not macro-expanded (EvaluateFeatureLikeBuiltinMacro, FinishLexStringLiteral; spec 12.22.18)."""
         tok = self.get_nonpad()
         if not (tok.kind == PUNCT and tok.canon == "("):
-            self.error(t, "builtin warning check macro requires a parenthesized string")
+            self.error(self._eol() if tok.kind == EOF else tok, "missing '(' after '%s'" % name)
             return 0
-        tok = self.get_nonpad()
-        if tok.kind != STRING or not tok.text.startswith('"'):
-            self.error(tok, "builtin warning check macro requires a parenthesized string")
+        self.prevent_expansion += 1
+        try:
+            tok = first = self.get_nonpad()
+            if tok.kind == EOF:
+                self.error(self._eol(), "unterminated function-like macro invocation")
+                return 0
+            if tok.kind == PUNCT and tok.canon in ("(", ")", ","):
+                self.error(tok, {"(": "nested parentheses not permitted in '%s'" % name,
+                                 ")": "too few arguments provided to function-like macro invocation",
+                                 ",": "too many arguments provided to function-like macro invocation"}[tok.canon])
+                return 0
+            pieces = []
+            while tok.kind == STRING and tok.text.startswith('"'):
+                pieces.append(tok)
+                tok = self.get_nonpad()
+        finally:
+            self.prevent_expansion -= 1
+        if not pieces:
+            self.error(first, "expected string literal in '%s'" % name)
             return 0
-        text = tok.text[1:-1]
-        tok = self.get_nonpad()
-        if not (tok.kind == PUNCT and tok.canon == ")"):
-            self.error(tok, "builtin warning check macro requires a parenthesized string")
+        if not all([self._clang_literal(piece) for piece in pieces]):
             return 0
+        text = "".join(self._interpret(piece) for piece in pieces)
+        if len(text) < 3 or not text.startswith("-W"):
+            self.warn(first, '__has_warning expected option name (e.g. "-Wundef")', "pedwarn")
+        if tok.kind == EOF:
+            self.error(self._eol(), "unterminated function-like macro invocation")
+        elif tok.kind == PUNCT and tok.canon == ",":
+            self.error(tok, "too many arguments provided to function-like macro invocation")
+        elif not (tok.kind == PUNCT and tok.canon == ")"):
+            after = "'%s'" % tok.text
+            if tok.kind == NUMBER:
+                after = "<numeric_constant>"
+            elif tok.kind in (STRING, CHAR):
+                prefix = {"L": "wide_", "u": "utf16_", "U": "utf32_", "u8": "utf8_"}.get(
+                    re.split("[\"']", tok.text)[0], "")
+                after = "<%s%s>" % (prefix, "string_literal" if tok.kind == STRING else "char_constant")
+            self.error(tok, "missing ')' after " + after)
         return 1 if text in self.clang_tables["has"]["warning"] else 0
 
     def _call_had_space(self, expansion):

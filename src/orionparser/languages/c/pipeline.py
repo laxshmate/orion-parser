@@ -3299,10 +3299,8 @@ _KEYWORD_BUILTINS = frozenset(_BUILTINS) | {"__builtin_choose_expr", "__builtin_
 
 def _known_builtins():
     from . import clang_builtins as known
-    from orionparser.languages.c.targets import clang_target
-    target = clang_target().lower()
-    extra = known.AARCH64 if target.startswith(("aarch64", "arm64")) else known.ARM if target.startswith(
-        ("arm", "thumb")) else known.X86
+    from orionparser.languages.c.targets import target_arch
+    extra = {"aarch64": known.AARCH64, "arm": known.ARM, "x86_64": known.X86}[target_arch()]
     return known.GENERIC | extra | _BUILTIN_KEYWORDS
 
 
@@ -3313,10 +3311,8 @@ def _extra_builtins():
     """The builtins of the target that carry no `__builtin_` / `__sync_` ... prefix (`__rdtsc`, `__clear_cache` ...,
     clang_builtin_decls.py): implicitly declared like the others (audit9 D6)."""
     from . import clang_builtin_decls as decls
-    from orionparser.languages.c.targets import clang_target
-    target = clang_target().lower()
-    family = "AARCH64" if target.startswith(("aarch64", "arm64")) else "ARM" if target.startswith(
-        ("arm", "thumb")) else "X86"
+    from orionparser.languages.c.targets import target_arch
+    family = {"aarch64": "AARCH64", "arm": "ARM", "x86_64": "X86"}[target_arch()]
     return decls.EXTRA_COMMON | getattr(decls, "EXTRA_" + family)
 
 
@@ -3399,8 +3395,8 @@ def _target_constraint(text, i):
     if target == "arm" and text[i] in "hNOj":
         # (Thumb's `h`, Thumb-1's `N` and `O`, `j` from ARMv7 on: the table is ARMv4's; another profile may have
         # them, and is not known well enough here to say that it has not)
-        from .targets import clang_target
-        if not clang_target().lower().startswith("arm-"):
+        from .targets import arm_without_version
+        if not arm_without_version():
             return (2 if text[i:i + 2] == "jw" else 1), (True, True, "register", None)
     return None
 
