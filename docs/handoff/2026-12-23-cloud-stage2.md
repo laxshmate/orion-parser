@@ -20,13 +20,16 @@
 | 対象 | 表の検査 9 項目 | 再測定(153 組・62,876 判定) | テスト全体 |
 |---|---|---|---|
 | 202a865 + 1 行 | 手元と一致(段階 1) | 一致 62,607。Checker 3 の結果と比べて退行 0・改善 0・clang の判定の違い 0 | 5211 passed, 147 skipped, 56 failed, 59 errors |
-| `cloud/audit9-stage2`(= 前回の Z の修正 18577fe + 1 行) | 202a865 と同じ値(159 本は 158 / 1、tgt は px の 4 本) | 一致 62,607。退行 0・改善 0 | (測定中) |
+| `cloud/audit9-stage2`(= 前回の Z の修正 18577fe + 1 行) | 202a865 と同じ値(159 本は 158 / 1、tgt は px の 4 本) | 一致 62,607。退行 0・改善 0 | 5211 passed, 147 skipped, 58 failed, 59 errors(202a865 より失敗が 2 件多い。下記) |
 
 - 再測定は `tools/cloud/remeasure.py`(材料の `ck9h/vr2.py` を、Checker 3 の一覧 `ck9h/re/list.txt` に沿って回す)。
   比べる相手は材料に入っている Checker 3 の結果(`ck9h/re/*.jsonl`、202a865 時点)です。
   **Windows 版と Linux 版の clang 18.1.8 の判定は、62,876 判定すべてで同じでした。**
 - 一覧の 156 組のうち 3 組(`ck2vr__CK_*`、1,512 本)は、元ファイル(PC の `C:/tmp/ck9`、`C:/tmp/ck9lm`)が材料に無く、測れていません。
 - 前回の Z の修正(18577fe)は、既存の変種の判定を 1 つも変えていません(退行 0・改善 0)。手元では全体の検査を通していなかった分の確認です。
+- ただしテスト全体では、**18577fe 由来の退行が 1 件**見つかりました: `tests/graph/test_c_audit6_pp.py::test_strict_mode_defines_what_clang_defines`
+  (前の宣言の未宣言の名前より、後ろの `_Static_assert` の条件の未宣言の名前を先に報告する。202a865 では通る)。Maker Za に差し戻し中です。
+  もう 1 件の `tests/languages/python/test_scaling.py`(処理時間の比を測るテスト)は、Maker と並行で負荷が高かった回だけの失敗と見ています(未確認。統合後の全体確認で見ます)。
 
 ## 3. Maker の作業(報告は Maker 自身の測定。統合後に司令塔と Checker 4 が測り直す)
 
