@@ -1,0 +1,11 @@
+#!/bin/sh
+# Inside the container: change to the caller's directory, then run the command with the container's own PATH and
+# locale (the host's environment must not leak into GCC: LANG changes the quotes in its diagnostics).
+dir="$1"
+shift
+cd "$dir" 2>/dev/null || cd /
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+unset LANG LANGUAGE LC_ALL LC_MESSAGES LC_CTYPE CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH GCC_EXEC_PREFIX COMPILER_PATH \
+      LIBRARY_PATH LD_LIBRARY_PATH LD_PRELOAD DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES SOURCE_DATE_EPOCH
+exec "$@"

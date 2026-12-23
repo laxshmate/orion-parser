@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs a command inside the Ubuntu 22.04 container "orion-jammy" (GCC 11.4.0 / glibc 2.35), in the same working
+# directory: `orion-gnu cpp -E x.c`.  The container mounts the host's work directories at the same paths
+# (tools/cloud/setup.sh), so file names need no translation.  Used through ORION_GNU_PREFIX=orion-gnu by the
+# conformance tools, and through the cpp / gcc shims next to this script.
+#
+# nsenter into the container's mount namespace is used instead of `docker exec` (a few ms instead of ~100 ms a call:
+# the checks call cpp tens of thousands of times).
+set -e
+name="${ORION_GNU_CONTAINER:-orion-jammy}"
+pidfile="${ORION_ENV:-/opt/orion-env}/jammy.pid"
+pid=""
+[ -r "$pidfile" ] && pid="$(cat "$pidfile")"
+if [ -z "$pid" ] || [ ! -d "/proc/$pid" ]; then
+    pid="$(docker inspect -f '{{.State.Pid}}' "$name" 2>/dev/null || true)"
+    if [ -z "$pid" ] || [ "$pid" = "0" ]; then
+        echo "orion-gnu: the container '$name' is not running (run tools/cloud/setup.sh)" >&2
+        exit 127
+    fi
+    echo "$pid" > "$pidfile" 2>/dev/null || true
+fi
+exec nsenter -t "$pid" -m -- "${ORION_ENV:-/opt/orion-env}/bin/orion-enter" "$PWD" "$@"
