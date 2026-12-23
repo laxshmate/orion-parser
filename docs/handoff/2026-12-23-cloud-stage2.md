@@ -7,7 +7,7 @@
 
 Maker Z の残りの項目は実装が終わり、統合ブランチ `cloud/audit9-stage2`(`0492e31a`)で、司令塔の測定では
 **表の検査 9 項目・再測定・Checker 3 の攻撃がすべて基準どおりか、それ以上**です。
-テスト全体は 測定中です。
+テスト全体は 5466 passed、153 skipped、56 failed、59 errors です(130 ファイル)。落ちているのは段階 1 と同じもの(PC にしか無いファイルを使う 49 failed・59 errors と、Windows 専用の 7 件)だけで、段階 2 の変更で落ちるようになったテストは 0 件です。
 独立検証(Checker 4)の判定は **FAIL** です(§5)。再実測の退行は 0 件、段階 2 が新しく作った誤拒否も 0 件ですが、新しい攻撃で
 「以前は一致し今は位置や文言が違う」退行 65 本と、仕様が実装済みと書く規則の中の不一致が見つかりました。Maker 3 人(Zc / Zd / Ze)に差し戻して作業中です。
 **`feat/c-property-graph` への統合はしていません**(ユーザの了承が要ります)。
@@ -29,7 +29,7 @@ Maker Z の残りの項目は実装が終わり、統合ブランチ `cloud/audi
 | 202a865 + 1 行 | 手元と一致(段階 1) | 一致 62,607。Checker 3 の結果と比べて退行 0・改善 0・clang の判定の違い 0 | — | 5211 passed, 147 skipped, 56 failed, 59 errors |
 | 統合前(前回の Z の修正 18577fe + 1 行。`41c898d5`) | 同じ値 | 退行 0・改善 0 | — | 5211 passed, 147 skipped, 58 failed, 59 errors |
 | 途中の統合(Za 2 回目 + Zb。`e845c842`) | 同じ値(pedantic は 5,306 本で差 0) | 退行 0・改善 0 | xk 25、vf 31、ty 36、ty2 30、xa 24、pw 27 | 5421 passed, 153 skipped, 59 failed, 59 errors |
-| **最終の統合(`0492e31a`)** | **同じ値**(cases 172 / 46、pedantic 5,739 本・11,478 回で差 0、graph 0、dataflow 0 / 0、cache 0、target_builtins 0、159 本は 158 / 1、tgt は px02 / px08 / px23 / px24 だけ) | **退行 0・改善 0** | **xk 25 / 25、vf 31 / 31、ty 36 / 36、ty2 30 / 30、xa 24 / 24、pw 27 / 28**(3 ターゲット × 2 モードとも。残りは `pw22.c`) | (測定中) |
+| **最終の統合(`0492e31a`)** | **同じ値**(cases 172 / 46、pedantic 5,739 本・11,478 回で差 0、graph 0、dataflow 0 / 0、cache 0、target_builtins 0、159 本は 158 / 1、tgt は px02 / px08 / px23 / px24 だけ) | **退行 0・改善 0** | **xk 25 / 25、vf 31 / 31、ty 36 / 36、ty2 30 / 30、xa 24 / 24、pw 27 / 28**(3 ターゲット × 2 モードとも。残りは `pw22.c`) | 5466 passed、153 skipped、56 failed、59 errors(既知の 115 件だけ) |
 
 - 再測定は `tools/cloud/remeasure.py`。比べる相手は材料に入っている Checker 3 の結果(`ck9h/re/*.jsonl`、202a865 時点)です。
   **Windows 版と Linux 版の clang 18.1.8 の判定は、62,876 判定すべてで同じでした。** 156 組のうち 3 組(`ck2vr__CK_*`、1,512 本)は、
