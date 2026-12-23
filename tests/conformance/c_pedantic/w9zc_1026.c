@@ -1,1 +1,1 @@
-int f(a) int a; [[x]] { }
+int a, [[x]] b;

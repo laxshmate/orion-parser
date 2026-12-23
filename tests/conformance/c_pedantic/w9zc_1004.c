@@ -1,1 +1,1 @@
-int x; int a __attribute__((aligned(x + 1 = u)));
+int a(int) __attribute__((ext_vector_type(4)));

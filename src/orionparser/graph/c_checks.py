@@ -1103,6 +1103,9 @@ class SemanticChecks(AnalysisWarnings):
         if isinstance(value, int) and value < 0:
             self.reject(self.written_start(size), f"'{name}' declared as an array with a negative size" if name
                         else "array size is negative")
+        elif isinstance(value, int) and value.bit_length() > (32 if self.int_bits("long") == 32 else 61):
+            # (ConstantArrayType::getMaxSizeBits: more elements than bytes can be addressed; audit9 Zc)
+            self.reject(self.written_start(size), f"array is too large ({value} elements)")
 
     # -- switch ------------------------------------------------------------------------------------------------
     def check_switch(self, cases, switch=None):

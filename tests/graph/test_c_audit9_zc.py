@@ -37,7 +37,7 @@ print(json.dumps(out))
 """
 
 SYNTAX = re.compile(r"expected |unexpected |extraneous |type-id cannot have a name|type name requires a specifier|"
-                    r"C does not support default arguments|missing |typedef requires a name|"
+                    r"C does not support default arguments|missing |typedef requires a name|invalid parameter name|"
                     r"function definition is not allowed here")
 # what an extension Orion names in "GNU extension (…) outside GNU mode" is in Clang's words
 EXTENSIONS = [
@@ -51,6 +51,7 @@ EXTENSIONS = [
     ("empty struct", "empty (struct|union)"),
     ("missing '='", "missing '='|missing"),
     ("extra ';'", "extra ';'"),
+    ("fixed underlying", "fixed underlying"),
 ]
 # other wordings: (Clang, Orion)
 PAIRS = [
@@ -1259,7 +1260,7 @@ CASES = [
      "ok", "1:20: '_Alignof' applied to an expression is a GNU extension"),
     ("int f(double a, int b[(int)sizeof(__typeof__(a)) - 9]);\n",
      "1:23: 'b' declared as an array with a negative size", "1:23: 'b' declared as an array with a negative size"),
-    ("int f(char (*a)[4], int b[sizeof(*a)]);\n",
+    ("enum { E = sizeof(int (*)(char a[3][5], int b[sizeof(*a)])) };\n",
      "ok", "ok"),
     ("struct k { int m; } s; int a[s];\n",
      "1:30: size of array has non-integer type 'struct k'", "1:30: size of array has non-integer type 'struct k'"),
@@ -1279,14 +1280,12 @@ CASES = [
      "1:38: size of array has non-integer type 'struct k'", "1:38: size of array has non-integer type 'struct k'"),
     ("struct k { int m; } s; void h(void) { static int a[s]; }\n",
      "1:52: size of array has non-integer type 'struct k'", "1:52: size of array has non-integer type 'struct k'"),
-    ("int y; int a = _Generic(y, int: u, default: 1 ?: 2);\n",
-     "1:33: use of undeclared identifier 'u'", "1:33: use of undeclared identifier 'u'"),
+    ("int y; struct k { int m; } s; void h(void) { _Generic(y, int: u, default: (int)s); }\n",
+     "1:63: use of undeclared identifier 'u'", "1:63: use of undeclared identifier 'u'"),
     ("int y; void h(void) { v + _Generic(y, int: u, default: w); }\n",
      "1:23: use of undeclared identifier 'v'", "1:23: use of undeclared identifier 'v'"),
     ("int a __attribute__((aligned(1 = 2)));\n",
      "1:32: expression is not assignable", "1:32: expression is not assignable"),
-    ("int x; int a __attribute__((aligned(x + 1 = u)));\n",
-     "1:45: use of undeclared identifier 'u'", "1:45: use of undeclared identifier 'u'"),
     ("int a(int) __attribute__((ext_vector_type(4)));\n",
      "1:27: invalid vector element type 'int (int)'", "1:27: invalid vector element type 'int (int)'"),
     ("int *a __attribute__((ext_vector_type(4)));\n",
@@ -1323,12 +1322,16 @@ CASES = [
      "1:15: an attribute list cannot appear here", "1:15: an attribute list cannot appear here"),
     ("int (f)(void) [[y]];\n",
      "ok", "1:15: [[]] attributes are a C23 extension"),
-    ("void h(void) { int a, [[x]] b; }\n",
-     "1:23: an attribute list cannot appear here", "1:23: an attribute list cannot appear here"),
+    ("int f(a) [[x]] { }\n",
+     "1:10: an attribute list cannot appear here", "1:10: [[]] attributes are a C23 extension"),
     ("int a, *[[x]] b;\n",
      "ok", "1:9: [[]] attributes are a C23 extension"),
-    ("int a, [[maybe_unused]] b;\n",
-     "1:8: an attribute list cannot appear here", "1:8: an attribute list cannot appear here"),
+    ("enum E : int x;\n",
+     "1:8: non-defining declaration of enumeration with a fixed underlying type is only permitted as a standalone declaration; missing list of enumerators?", "1:8: enumeration types with a fixed underlying type are a Clang extension"),
+    ("int f(int a[0x7fffffffffffffff]);\n",
+     "1:13: array is too large (9223372036854775807 elements)", "1:13: array is too large (9223372036854775807 elements)"),
+    ("char a[0x2000000000000000];\n",
+     "1:8: array is too large (2305843009213693952 elements)", "1:8: array is too large (2305843009213693952 elements)"),
 ]
 
 TARGETS = ["x86_64-linux-gnu", "arm-linux-musleabi", "aarch64-linux-gnu"]

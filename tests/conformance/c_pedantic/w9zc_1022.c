@@ -1,1 +1,1 @@
-int (*x) [[y]];
+int f(int (x) [[y]]);

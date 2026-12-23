@@ -1,1 +1,1 @@
-int a, [[x]] b;
+void h(void) { int a, [[x]] b; }

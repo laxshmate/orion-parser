@@ -1,1 +1,1 @@
-int g(int, int); int a[g(1, 2)];
+double d; int a[d];

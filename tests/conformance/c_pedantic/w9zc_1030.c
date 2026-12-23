@@ -1,1 +1,1 @@
-struct { int a, [[x]] b; };
+int f(a, b) int a, [[x]] b; { }

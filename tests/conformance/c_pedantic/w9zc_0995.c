@@ -1,1 +1,1 @@
-struct k { int m; } s; void h(void) { int a[s]; }
+struct k { int m; } s; struct z { int a[s]; };

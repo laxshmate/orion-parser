@@ -1,1 +1,1 @@
-int a, *[[x]] b;
+struct { int a, [[x]] b; };

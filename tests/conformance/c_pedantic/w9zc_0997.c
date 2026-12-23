@@ -1,1 +1,1 @@
-struct k { int m; } s; typedef int a[s];
+struct k { int m; } s; void h(void) { static int a[s]; }

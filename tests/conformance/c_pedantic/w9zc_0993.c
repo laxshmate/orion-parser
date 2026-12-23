@@ -1,1 +1,1 @@
-double d; int a[d];
+int *p; int a[p];

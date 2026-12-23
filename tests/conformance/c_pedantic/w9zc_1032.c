@@ -1,1 +1,1 @@
-int a, [[maybe_unused]] b;
+enum E : int x;

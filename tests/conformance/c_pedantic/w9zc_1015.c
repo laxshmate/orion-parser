@@ -1,1 +1,1 @@
-void h(void) { struct s b = 1; }
+void h(void) { struct s b = { 1 }; }

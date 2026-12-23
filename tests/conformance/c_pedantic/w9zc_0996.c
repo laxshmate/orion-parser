@@ -1,1 +1,1 @@
-struct k { int m; } s; struct z { int a[s]; };
+struct k { int m; } s; typedef int a[s];

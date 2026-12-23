@@ -1845,8 +1845,9 @@ class CGrammar(DeclarationRules, LexicalRules):
             # declarator's name (ParseDirectDeclarator), not after the GNU ones that end a declarator (audit9 D3)
             self.attributes_end_declarator(token, parser, c23=True)
         if (kinds[-3:] == ["(", "declarator", ")"] or kinds[-1] == "," and kinds[-2:-1] in (
-                ["declared_list"], ["member_list"])) and not self.tolerant:
-            # (`(x) [[y]]`, `int a, [[y]] b;`: refused before the attributes are read as such, ProhibitCXX11Attributes; audit9 Zc)
+                ["declared_list"], ["member_list"]) or self.stack_prefix(parser, "INC") is not None
+                and self.stack_prefix(parser, "NUMBER") is None) and not self.tolerant:
+            # (`(x) [[y]]`, `int a, [[y]] b;`, `g[[0]]`: refused before the attributes are read as such, ProhibitCXX11Attributes; audit9 Zc)
             raise self.error(token.lexpos, "an attribute list cannot appear here")
         if self.c23_extension(token):
             try:
@@ -2503,7 +2504,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         if "ENUM_COLON" not in kinds:
             return
         at = len(kinds) - 1 - kinds[::-1].index("ENUM_COLON")
-        if not self.tolerant and _symbols_before(parser, "TYPEDEF_NAME")[at + 1:] in ([], ["modifiers"]):
+        symbols = _symbols_before(parser, "TYPEDEF_NAME")
+        if not self.tolerant and symbols and symbols[at + 1:] in ([], ["modifiers"]):
             return                          # (no type specifier yet: "unknown type name", "expected a type")
         if at < 1 or any(k not in self._ENUM_BASE_SYMBOLS for k in kinds[at + 1:]) or at + 1 == len(kinds):
             return

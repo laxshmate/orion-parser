@@ -1,1 +1,1 @@
-struct s b; struct q { int a; } c; struct s b = c;
+void h(void) { struct q { int a; } c; struct s b = c; }

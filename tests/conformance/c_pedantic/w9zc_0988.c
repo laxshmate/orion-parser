@@ -1,1 +1,1 @@
-int f(char (*a)[4], int b[sizeof(*a)]);
+enum { E = sizeof(int (*)(char a[3][5], int b[sizeof(*a)])) };

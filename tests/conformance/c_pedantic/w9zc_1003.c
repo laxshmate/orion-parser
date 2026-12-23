@@ -1,1 +1,1 @@
-int a __attribute__((aligned(1 = 2)));
+int x; int a __attribute__((aligned(x + 1 = u)));

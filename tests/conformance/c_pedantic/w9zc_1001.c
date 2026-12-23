@@ -1,1 +1,1 @@
-int y; struct k { int m; } s; void h(void) { _Generic(y, int: u, default: (int)s); }
+int y; void h(void) { v + _Generic(y, int: u, default: w); }

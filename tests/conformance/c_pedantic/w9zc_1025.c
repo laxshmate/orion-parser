@@ -1,1 +1,1 @@
-int f(a) [[x]] { }
+int f(a) int a; [[x]] { }

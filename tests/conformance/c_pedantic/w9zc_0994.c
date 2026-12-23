@@ -1,1 +1,1 @@
-int *p; int a[p];
+struct k { int m; } s; void h(void) { int a[s]; }

@@ -1,1 +1,1 @@
-int y; void h(void) { v + _Generic(y, int: u, default: w); }
+int a __attribute__((aligned(1 = 2)));
