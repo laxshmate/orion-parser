@@ -3111,6 +3111,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         finally:
             self.init_depth -= 1
         self.check_vla_compound_literal(e)
+        made = self.type_name_ft(e["target"])
+        if self.check_on and made is not None and (self.void_t(made) or made[0] in ("s", "e") and self.incomplete(made)):
+            # (BuildCompoundLiteralExpr: RequireCompleteType, before its initializers are converted; spec 12.22.22)
+            self.about(e)
+            self.type_reject(self.start_of(e), f"variable has incomplete type {self.show(made)}")
         sizeless = self.init_ft.get(id(e))
         if self.check_on and self.sizeless_t(sizeless) and e["elements"]:
             # (an SVE type: the first element, through the braces around it, is converted to the type)
