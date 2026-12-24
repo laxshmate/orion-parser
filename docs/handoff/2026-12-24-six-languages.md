@@ -25,7 +25,10 @@
 | `cloud/six-langs` | 6 言語の作業の統合ブランチ(`cloud/audit9-stage2` から作成。C の統合が進んだら取り込む) |
 | `cloud/lang-env` | JavaScript / TypeScript の正解役と材料をクラウドにそろえる道具(取り込み済み) |
 | `cloud/lang-js-spec` | JavaScript / TypeScript の統合グラフの仕様の案(取り込み済み) |
-| `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(取り込み済み。検証中) |
+| `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(取り込み済み。Checker J1 は FAIL) |
+| `cloud/js-j1b` | J1 の差し戻し(Maker J1b、opus、worktree `/home/user/wt/j1b`。作業中) |
+| `cloud/enc-fix` | 共通の読み込みが UTF-7 と誤推定して中身を変える不具合の直し(Maker、sonnet、worktree `/home/user/wt/enc`。作業中) |
+| `cloud/material-ckj1` | Checker J1 の攻撃と道具(材料。`ckj1.tar.gz`) |
 | `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(取り込み済み) |
 
 | `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(取り込み済み。検証中) |
@@ -46,7 +49,7 @@
 |---|---|---|---|
 | 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料はそろった(§3.1)。全ノード照合と Test262 の受理は再現した(§3.0)。`check_typescript.py` と設定つきの比較はまだ |
 | 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | Maker が作業中(`cloud/lang-lc`。測定は `nice 19`) |
-| 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | 実装を取り込んだ(§3.4)。司令塔の測り直しと Checker J1 の検証中 |
+| 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | 実装を取り込んだ(§3.4)。**Checker J1 は FAIL**。差し戻し(J1b)中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
 | 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を Maker が作業中 |
 | 5 | TypeScript の追補(型、宣言ファイル、`tsconfig`) | 同上 | 未着手 |
@@ -176,7 +179,26 @@
   (`pairs` で 16〜17 件。受理 / 拒否は同じ。J11 の範囲)。(4) 構文の検出の文面の再現は近似(テンプレートの中の `await`、正規表現を割り算と読む字句の誤り)。
   (5) 未確認: ルート直下の `/package.json`、`--preserve-symlinks`、UTF-8 でないソース、大文字の拡張子。
 - **司令塔の測り直し**: 固定した木 `/home/user/wt/s3`(`744733c1`)で、J1 の検査と既存の照合(全ノード照合の全件を含む)を流している(`/opt/orion-env/log/lang3`)。結果: (測定中)
-- **独立検証(Checker J1、opus)**: 固定した worktree `/home/user/wt/ckj1`(`744733c1`)、生成物は `/home/user/ckj1/`。判定: (検証中)
+- **独立検証(Checker J1、opus)**: 判定は **FAIL**。報告の原文は `docs/handoff/2026-12-24-checker-j1-report.md`、生成物は別ブランチ `cloud/material-ckj1`。要点(数値は Checker の測定):
+  - 再実測は全部 Maker の申告どおり(`kinds` 597 例で差 0、`forms` 木 130 本で差 0、`pairs` は Maker が使っていない種 2 つでも差 0、Test262 88,192 件で差 576 = 全部 ES2024 の外)。
+    明示の Script / Module は、Test262 3,326 本 + 自作 1,613 本で変更前と差 0。実コード(公開プロジェクト 822 本、`node_modules` の抜き取り 2,500 本)は差 0。乱数で壊した 2,600 本で例外 0・時間切れ 0。
+  - **(A) 影響が最大**: 本体が式のアロー関数を改行で終え、次の行が `await` / `yield` で始まるコード(セミコロン省略の普通の書き方)を誤る。
+    `const g = async () => 1⏎await g()` を CommonJS として受理(Node は Module)、`const g = () => 1⏎await g()` は拒否(Node は受理)。`.mjs` でも、async 関数・ジェネレータの中でも同じ。
+    **J1 の前からあるパーサの不具合**で、明示の Script / Module でも起きる(acorn が拒否するものを受理する形もある)。Test262 にも実コードにもこの形が無く、全ノード照合では見つからなかった。
+    セミコロン省略 × 次の行の 1,999 例で 147 件。
+  - **(B)** V8 の誤りの文面の再現が足りない: Node が拒否するファイルを Module として受理する(構文の検出の 6,449 例で 185 件)。`await /a=1/`、`await /a=>a/`、`await /super/`、
+    `` `${1 + await /a b/}` ``、包みの名前の再宣言と別の誤りが同じ文にある形 など。
+  - **(C)** `package.json` の `scripts` / `imports` / `exports` の中が壊れているとき、Node は失敗するが Orion は読む(仕様 §2.3 の記述も誤り)。逆向きの例もある。
+  - **(D)** 大文字の拡張子(`x.JS`): Node は `node x.JS` でも `ERR_UNKNOWN_FILE_EXTENSION`、Orion は受理する(50 例)。
+  - FAIL の理由にしなかった差: ES2024 の外の構文(記載あり)、`f() = 1`(Node は受理、acorn と Test262 は拒否)、`async () => { class C { x = await } }`(Node と acorn は受理、Orion は拒否)、
+    Unicode 16 / 17 で増えた識別子の文字、UTF-8 でないソース、極端に深い入力。
+  - 仕様と実装の食い違い: `JavaScriptPipeline("auto").analyze_file("a.mjs")` が Script として読んで失敗する(`from_path` か `get_pipeline` でだけ正しい)。
+    `get_pipeline(a.mjs)` で作ったものに別のファイルを渡すと、最初のファイルの規則で読む。
+  - **範囲外で見つかった問題**: 共通の読み込み `core/encoding.py` が、ASCII だけのファイルを **UTF-7 と推定して中身を変える**ことがある(`+AOk` に当たる並びがあると `+AOk` が `é` になる)。全言語に関わる。
+  - Maker の検査の穴: `pairs` の連結が必ず `\n;` なので、セミコロン省略の誤りは原理的に見つからなかった。
+- **差し戻し**: Maker J1b(opus、worktree `/home/user/wt/j1b`、ブランチ `cloud/js-j1b`)が (A)〜(C) と、申告済みの不具合 2 つ(明示の Module の `class C { x = await 1 }` の受理、
+  アロー関数の中のクラスのフィールドの `await`)、API の食い違いを直す。(D) は司令塔の判断で「Orion は大文字の拡張子も読む。Node との差として仕様に書く」(§6)。
+  `core/encoding.py` の件は別の Maker(`cloud/enc-fix`)に出す。
 
 ### 3.5 Java の準備(Maker の報告。`cloud/java-env` の `be832627` を `ab8d081f` で取り込み済み。`src/` は変えていない)
 
@@ -279,5 +301,10 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
   標準エラーに言語ごとに 1 行でまとめる。未対応の言語のファイルだけを渡したとき、フォルダに対応しているファイルが 1 つも無いときは終了コード 1。
   (Maker の最初の実装は、混ざっているだけで終了コード 1・ファイルごとに 1 行だった。`node_modules` を含む Python のプロジェクトが失敗扱いになるので変えた。)
 - **C のフォルダの `analyze` が `merge_graphs` で落ちる不具合**(以前から)と、**エンジンが `.py` を C の解析器で読む件**。どちらも今回は直さず記録だけ。C の差し戻しの区切りで Maker に出す。
+- **大文字の拡張子(`x.JS`、`x.MJS`)**。Node は読み込めない(`ERR_UNKNOWN_FILE_EXTENSION`)が、Orion は `.js` と同じに読む。司令塔の判断: 今の挙動のまま(解析器としては読めた方がよい)。
+  Node との差として仕様の「残っている差」に書く。
+- **`f() = 1` などを Node は受理し、acorn と Test262 は拒否する**(Web 互換の挙動)。司令塔の判断: 構文の正解役は acorn と Test262(ES2024)のままにして、Orion は拒否する。仕様の「残っている差」に書く。
+- **文字コード**。Node は常に UTF-8 として読む。Orion は文字コードを推定して読む(UTF-16 や Shift_JIS のファイルを受理する)。司令塔の判断: まず UTF-7 の誤推定(中身が変わる不具合)だけを直す。
+  言語ごとに正解役と同じ読み方(JavaScript / TypeScript は UTF-8 と BOM、Java は UTF-8、C は UTF-8、Python は PEP 263)にそろえるかどうかは、影響が広いのでユーザに確認したい。
 - **明示の Module で `class C { x = await 1 }` を受理する不具合**(J1 の前から。Node も acorn も拒否)。司令塔の判断: 直す(正解役と一致させる。結果が変わるのは不正な入力だけ)。
   Checker J1 の結果とあわせて、J1 の手直しとして Maker に出す。
