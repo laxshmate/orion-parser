@@ -287,3 +287,15 @@ def test_engine_workspace_list(project, tmp_path):
         server.dispatch("workspace/list", {"kind": "nope", "files": ["main.c"]})
     with pytest.raises(RpcError):
         server.dispatch("workspace/list", {"files": ["main.c"]})            # kind is required
+
+
+def test_a_block_scope_declaration_does_not_make_the_definition_part_of_the_function(tmp_path):
+    """`extern int q(void);` inside `a` refers to q; q's body (and its call of h) stays q's (spec §12.7)."""
+    source = tmp_path / "s.c"
+    source.write_text("static int h(void) { return 1; }\nvoid a(void) { extern int q(void); }\n"
+                      "int q(void) { return h(); }\n", encoding="utf-8", newline="\n")
+    from orionparser.graph.cache import load_or_build
+    g = load_or_build(source, root=tmp_path, use_cache=False)
+    rows = {r["name"]: (r["callers"], r["callees"]) for r in build_rows(g, "functions")}
+    assert rows == {"h": (1, 0), "a": (0, 0), "q": (0, 1)}
+    assert [(r["caller"], r["callee"]) for r in build_rows(g, "calls")] == [("q", "h")]

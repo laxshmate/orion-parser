@@ -23,6 +23,7 @@ import json
 import re
 
 from . import model as M
+from .walk import contains
 
 KINDS = ("functions", "globals", "macros", "typedefs", "structs", "enums", "includes", "calls")
 ERRORS = "errors"       # the ranges the tolerant mode could not analyze (spec §13); not part of ``all``
@@ -102,7 +103,7 @@ def _call_sites(g):
             if nodes[node]["kind"] == M.CALL:
                 found.append((func, node))
             for child, edge in _out(g, node, M.AST):
-                if child not in seen:
+                if child not in seen and contains(edge):
                     seen.add(child)
                     stack.append(child)
     return found

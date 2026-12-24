@@ -31,6 +31,7 @@ _C_SUFFIXES = (".c", ".i")
 def _project_calls(g) -> dict[str, Any]:
     """Defined functions and calls of a merged project graph (spec §7): resolved pairs and every edge."""
     from orionparser.graph import model as M
+    from orionparser.graph.walk import contains
 
     nodes = g.nodes
     defined = sorted((d["file"], d["line"], n) for n, d in nodes(data=True)
@@ -48,7 +49,7 @@ def _project_calls(g) -> dict[str, Any]:
             seen.add(node)
             children = []
             for order, (_, child, data) in enumerate(g.out_edges(node, data=True)):
-                if data["layer"] == M.AST:
+                if contains(data):
                     children.append((data["index"], order, child))
                 elif data["layer"] == M.CALL_LAYER and nodes[node]["kind"] == M.CALL:
                     callee = nodes[child]
@@ -72,6 +73,7 @@ def _project_calls(g) -> dict[str, Any]:
 def _c_summary(path: Path, args: argparse.Namespace, root: Path, options: dict | None = None) -> dict[str, Any]:
     """call_tree / data_flow / symbols of one C file, read from its property graph (spec §9)."""
     from orionparser.graph import model as M
+    from orionparser.graph.walk import contains
 
     options = dict(options or {})
     include_dirs = options.pop("include_dirs", None)
@@ -100,7 +102,7 @@ def _c_summary(path: Path, args: argparse.Namespace, root: Path, options: dict |
             owner[node] = name
             children = []
             for order, (_, child, data) in enumerate(g.out_edges(node, data=True)):
-                if data["layer"] == M.AST and child not in owner:
+                if contains(data) and child not in owner:
                     children.append((data["index"], order, child))
                 elif data["layer"] == M.CALL_LAYER and nodes[node]["kind"] == M.CALL:
                     callee = nodes[child]["name"]
@@ -154,7 +156,7 @@ def _c_summary(path: Path, args: argparse.Namespace, root: Path, options: dict |
         while stack:
             node = stack.pop()
             for _, child, data in g.out_edges(node, data=True):
-                if data["layer"] == M.AST:
+                if contains(data):
                     stack.append(child)
                 elif data["layer"] == M.REF and nodes[child]["kind"] == M.VAR and data["access"] != "write" \
                         and nodes[child]["role"] in ("global", "local", "param"):

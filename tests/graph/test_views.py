@@ -503,3 +503,16 @@ def test_flowchart_diff_of_two_configurations():
     assert not [n for n in view["nodes"] if n["change"] == "removed"]
     assert view["diff"]["added"] >= 1 and view["diff"]["removed"] == 0
     assert view["kind"] == "flowchart" and view["baseKind"] == "flowchart"
+
+
+def test_block_scope_extern_does_not_own_the_file_scope_initializer(c_graph):
+    """`int w = sizeof(h());` is at file scope even though `a` declares w (spec §12.7)."""
+    g = c_graph("""\
+        int h(void) { return 1; }
+        int w = sizeof(h());
+        void a(void) { extern int w; }
+        """)
+    view = build_view(g, "calltree", "a")
+    assert [n["label"] for n in view["nodes"]] == ["a"] and view["edges"] == []
+    process = [n for n in build_view(g, "dfd", "w")["nodes"] if n["type"] == "process"]
+    assert [n["detail"] for n in process] == ["初期化"]

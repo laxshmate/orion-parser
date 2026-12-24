@@ -134,6 +134,7 @@ def _semantic_values(g, init, M):
 
 def _walk(g, body, semantic, M, asm_out=None):
     """(calls, call nodes, callee definition lines, counts, problems) of a function body read one way."""
+    from orionparser.graph.walk import contains
     calls, call_nodes, call_defs = [], [], []
     counts = dict.fromkeys(KINDS, 0)
     problems = []
@@ -173,8 +174,8 @@ def _walk(g, body, semantic, M, asm_out=None):
             problems.append(f"初期化子の型が分からず意味上の形を求められない ({data['line']}:{data['col']})")
         # semantic: no expression written in a type; syntactic: no _Alignas(expr) — libclang does not visit the
         # arguments of attributes (AlignedAttr); the JSON shows them and the semantic reading compares them
-        children = [(child, d) for child, d in _ordered_children(g, node, M)
-                    if not (_in_type(g, node, d, M) if semantic else d["role"] == "align")]
+        children = [(child, d) for child, d in _ordered_children(g, node, M) if contains(d)
+                    and not (_in_type(g, node, d, M) if semantic else d["role"] == "align")]
         stack.extend(child for child, _ in reversed(children))
     if asm_out is not None:
         asm_out.extend(asm)
