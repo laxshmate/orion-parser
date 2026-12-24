@@ -329,7 +329,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
 
     def p_annex_function(self, p):
         "annex_function : ANNEX_FUNCTION identifier formals function_body"
-        self.strict_violation(p.lexpos(1), "legacy function declaration in strict code")
+        self.strict_declaration_violation(p.lexpos(1), "legacy function declaration in strict code")
         p[0] = self.function_node("FunctionDeclaration", p[2], p[3], p[4], p.lexpos(1))
 
     def p_if_arm(self, p):
@@ -903,6 +903,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         self.meta_locations = {}
         self.template_braces = []
         self.strict_errors = []
+        self.strict_declarations = []
         self.strict_regions = []
         self.function_ends = {}
         self.class_ends = {}

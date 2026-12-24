@@ -165,6 +165,10 @@ def assignment_pattern(grammar, node, offset, nested=False, *, allow_expression=
     return pattern
 
 
+# `var` declarations inside these do not reach the statement around them (static blocks are inside classes).
+_VAR_BOUNDARIES = frozenset({"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression", "ClassDeclaration", "ClassExpression"})
+
+
 def check_loop_scope(grammar, declaration, body, offset):
     """Loop-head lexical names cannot occur in VarDeclaredNames of the body."""
     if not declaration or declaration.get("kind") not in {"const", "let", "using", "await using"}:
@@ -179,7 +183,7 @@ def check_loop_scope(grammar, declaration, body, offset):
             for item in stmt["declarations"]:
                 if lexical.intersection(bound_names(item["id"])):
                     raise grammar.error(offset, "loop binding redeclared by var")
-        elif stmt["type"] != "FunctionDeclaration":
+        elif stmt["type"] not in _VAR_BOUNDARIES:
             for field in ("body", "consequent", "alternate", "init", "left", "block", "handler", "finalizer", "cases"):
                 child = stmt.get(field)
                 if isinstance(child, list):

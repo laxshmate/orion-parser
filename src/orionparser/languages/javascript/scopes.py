@@ -53,7 +53,7 @@ def lexical_scope(grammar, statements, *, block, catch_names=(), parameter_names
                     lexical[name] = kind
                     continue
                 if block and kind == lexical[name] == "function":
-                    grammar.strict_violation(offset, "duplicate block function " + name)
+                    grammar.strict_declaration_violation(offset, "duplicate block function " + name)
                 else:
                     raise grammar.error(offset, "duplicate lexical binding " + name)
             lexical[name] = kind

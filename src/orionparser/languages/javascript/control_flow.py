@@ -17,6 +17,8 @@ class ControlFlowRules:
                      | identifier COLON annex_function"""
         p[0] = {"type": "LabeledStatement", "label": p[1], "body": p[3]}
         self.jump_offsets[id(p[0])] = p.lexpos(1)
+        if p[1]["name"] == "arguments":      # acorn and V8 refuse it as a label too inside a field or a static block
+            self.arguments_offsets[id(p[1])] = p.lexpos(1)
 
     def p_jump(self, p):
         """statement : BREAK_STMT SEMICOLON

@@ -7,6 +7,12 @@ class StrictRules:
     def strict_statement(self, node, keyword, reason):
         self.strict_violation(keyword.lexpos, reason)
 
+    def strict_declaration_violation(self, offset, reason):
+        """The function declaration at `offset` is not allowed where strict code surrounds it: its own directive does not count."""
+        if self.source_type == "module":
+            raise self.error(offset, reason)
+        self.strict_declarations.append((offset, reason))
+
     def strict_violation(self, offset, reason):
         if self.source_type == "module":
             raise self.error(offset, reason)
@@ -25,10 +31,13 @@ class StrictRules:
         return False
 
     def check_strict_regions(self, body):
-        if not self.strict_errors:
+        if not self.strict_errors and not self.strict_declarations:
             return
         if self.strict_directive(body):
             self.strict_regions.append((0, len(self.source)))
         for offset, reason in self.strict_errors:
             if any(start <= offset <= end for start, end in self.strict_regions):
+                raise self.error(offset, reason)
+        for offset, reason in self.strict_declarations:
+            if any(start < offset <= end for start, end in self.strict_regions):
                 raise self.error(offset, reason)
