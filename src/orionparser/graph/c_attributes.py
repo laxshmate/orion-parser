@@ -394,8 +394,15 @@ class AttributeChecks:
     # -- when the declaration is parsed -------------------------------------------------------------------------
     def check_attribute_parse(self, groups):
         """Clang's parse-time errors of the attributes in ``groups`` (in the order written)."""
-        if not self.check_on:
+        if not self.check_on or not groups:
             return
+        saved, self.attribute_errors = self.attribute_errors, True
+        try:
+            self.attribute_parse_errors(groups)
+        finally:
+            self.attribute_errors = saved
+
+    def attribute_parse_errors(self, groups):
         previous = None
         for item in self.attributes_of(groups):
             self.about(None)

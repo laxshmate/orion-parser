@@ -127,6 +127,8 @@ class SemanticChecks(AnalysisWarnings):
         finally:
             self.acting = saved
 
+    attribute_errors = False        # (the errors reported now are of an attribute's argument, as it is parsed)
+
     rejects_made = 0        # (errors reported or held so far: a check that only dropped a warning made none)
 
     def reject(self, offset, message, pedantic=False, forced=False):
@@ -156,7 +158,10 @@ class SemanticChecks(AnalysisWarnings):
             until = self.end_of(node) if isinstance(node, dict) and self.end_of(node) is not None else offset
             # (``before_typos``: a check Clang makes before the typos of the enclosing expression are corrected —
             # a designated initializer's designators: an undeclared identifier in its value comes after it)
-            start = self.start_of(node) if isinstance(node, dict) else None
+            # (an error of an attribute's argument has no start: it keeps the builder's order, the attributes being read
+            # with the declarator, before Sema acts on it; spec 12.22.21)
+            start = self.start_of(node) if isinstance(node, dict) and not self.attribute_errors \
+                and node.get("type") != "AttributeArgument" else None
             collected.append((offset, until, self.unit.diagnostic(offset, message),
                               bool(getattr(self, "before_typos", False)), start, self.acting))
             return
