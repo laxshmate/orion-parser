@@ -10,4 +10,12 @@ export ORION_LIBCLANG="$ORION_ENV/llvm/lib/libclang.so"
 export ORION_GNU_PREFIX="orion-gnu"
 export ORION_C_CORPUS="${ORION_C_CORPUS:-/home/user/a9/orion-c-corpus}"
 export PYTHONUTF8=1
+# JavaScript / TypeScript checks (`setup.sh js ts`): Node 24.20.0 before the system's, and the pinned archives the
+# scripts in tools/conformance take as arguments.
+export ORION_LANG="${ORION_LANG:-$ORION_ENV/lang}"
+if [ -x "$ORION_LANG/node/bin/node" ]; then export PATH="$ORION_LANG/node/bin:$PATH"; fi
+export ORION_ACORN_TGZ="$ORION_LANG/js/acorn-8.14.1.tgz"
+export ORION_TEST262_TGZ="$ORION_LANG/js/test262-d2596e265142410a6cb7a01d0ae4bc2fce84ce8b.tar.gz"
+export ORION_TS_TGZ="$ORION_LANG/ts/typescript-5.9.3.tgz"
+export ORION_TS_SRC_TGZ="$ORION_LANG/ts/TypeScript-5.9.3-source.tar.gz"
 unset _orion_tree
