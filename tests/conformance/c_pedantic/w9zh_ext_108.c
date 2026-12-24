@@ -1,0 +1,1 @@
+__extension__ int f(int a) { switch (a) { case 1: } return 0; }

@@ -1,0 +1,1 @@
+enum { N = 8, M = 4 }; typedef long long ll; typedef int T; struct w { char c; double d; }; const int kn = 8; int n; struct __attribute__((aligned(__builtin_choose_expr(1, 8, n)), aligned(16))) z { ll a; }; enum { S = sizeof(struct z) };

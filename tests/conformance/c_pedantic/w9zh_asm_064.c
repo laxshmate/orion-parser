@@ -1,0 +1,1 @@
+int i, *ip; long l; long long ll; double d; float fl; char c; void f(void); struct s { int a, b; } sv; struct b3 { char x[3]; } b3; struct q *qp; void *vp; const int ci = 1; void h(void) { __asm__("%c%" : : [a] "r"(i)); }

@@ -1867,7 +1867,7 @@ class TypeChecks:
         found.sort(key=lambda pair: pair[0])
         for (earlier, _), (name, at) in zip(found, found[1:]):
             if earlier == name:
-                self.type_reject(at, f"duplicate use of asm operand name '{name}'")
+                self.type_reject(at, f'duplicate use of asm operand name "{name}"')
                 return
 
     @staticmethod
@@ -1886,16 +1886,19 @@ class TypeChecks:
     def check_asm_output(self, e, constraint):
         """An output expression: no bit-field with a memory constraint, a modifiable lvalue; True if reported."""
         at = self.asm_operand_start(e)
-        if e.get("type") == "CastExpression":
-            # (Clang's CheckAsmLValue: a cast that changes nothing of an lvalue — the same size, integers or
-            # pointers — is reported at the lvalue, any other at the cast)
-            operand = e["operand"]
-            if self.noop_cast(e) and self.lvalue_kind(operand) not in (None, "rvalue"):
-                self.type_reject(self.start_of(operand), "invalid use of a cast in a inline asm context requiring an "
-                                                         "lvalue: remove the cast or build with "
-                                                         "-fheinous-gnu-extensions")
-            else:
-                self.type_reject(at, "invalid lvalue in asm output")
+        inside = e
+        while inside.get("type") == "UnaryExpression" and inside.get("operator") == "__extension__":
+            inside = inside["operand"]
+        if inside.get("type") == "CastExpression" and self.lvalue_kind(inside["operand"]) not in (None, "rvalue") \
+                and not self.void_t(self.type_name_ft(inside["target"]) or ("?",)):
+            # (MLV_LValueCast, at IgnoreParenNoopCasts: past a cast that changes nothing of the lvalue — the same
+            # type, or integers or pointers of one size)
+            operand = inside["operand"]
+            same = self.type_name_ft(inside["target"]), self.expr_ft(operand)
+            noop = self.noop_cast(inside) or None not in same and unqual(same[0]) == unqual(same[1])
+            at = self.start_of(operand if noop else inside)
+            self.type_reject(at, "invalid use of a cast in a inline asm context requiring an lvalue: remove the cast or "
+                                 "build with -fheinous-gnu-extensions")
             return True
         from orionparser.languages.c.pipeline import _lvalue_shape
         kind, inner = self.asm_lvalue(e)

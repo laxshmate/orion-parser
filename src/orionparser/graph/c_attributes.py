@@ -1005,7 +1005,7 @@ class AttributeChecks:
                 found = self.fold_at if problem == "fold" else self.ice_error_at if problem else None
                 if found is not None and low <= found < high and len(notes) == 1 and notes[0][0] in ("sub", "read"):
                     at = found
-            self.type_reject(at, f"'{item['written']}' attribute requires integer constant")
+            self.type_reject(at, "'aligned' attribute requires integer constant")
             return
         if not isinstance(value, int):
             return

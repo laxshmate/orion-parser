@@ -1,0 +1,1 @@
+int i, *ip; long l; long long ll; double d; float fl; char c; void f(void); struct s { int a, b; } sv; struct bf { int x : 3; } bv; struct q *qp; void *vp; const int ci = 1; int ar[3]; void h(void) { __asm__ volatile ("%{" : [n] "=r"(i), "=m"(i), "=m"(ar) : "0"(i), "m"(1)); }

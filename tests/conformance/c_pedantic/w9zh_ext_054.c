@@ -1,0 +1,1 @@
+typedef __fp16;

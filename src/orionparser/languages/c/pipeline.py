@@ -801,6 +801,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         else:
             p[0] = {"type": "GNUAsmOperand", "name": p[2], "constraint": p[4], "expression": p[6]}
         opening = p.lexpos(len(p) - 3)          # the `(` before the expression
+        self.typos_corrected(self.start_of(p, len(p) - 2))      # (CorrectDelayedTyposInExpr of each operand)
         match = re.compile(r"\s*").match(self.source, opening + 1)
         self.asm_spots[id(p[0])] = (p.lexpos(len(p) - 4), match.end())
         self.asm_strings[id(p[len(p) - 4])] = p.slice[len(p) - 4].part_offsets
