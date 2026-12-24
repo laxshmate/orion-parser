@@ -35,7 +35,7 @@
 | `cloud/ts-diag2` | TS-D の差し戻し(Maker TS-D2、opus、worktree `/home/user/wt/tsd2`。作業中) |
 | `cloud/material-cktsd` | Checker TS-D の攻撃と道具(材料。`cktsd.tar.gz`) |
 | `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(取り込み済み。司令塔が測り直し済み) |
-| `cloud/c-merge-fix` | C のフォルダの `graph` / `list` が `merge_graphs` で落ちる不具合の直し(Maker、sonnet、worktree `/home/user/wt/cmf`。作業中) |
+| `cloud/c-merge-fix` | C のフォルダの結合が落ちる不具合と、ブロックの中の宣言による呼び出し関係の誤りの直し(`9b26bdb5` まで取り込み済み。残りの差 35 件の切り分けを Maker が作業中) |
 | `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクト 10 本の固定版、`setup.sh jscorpus`、全ノード照合)(取り込み済み) |
 
 | `cloud/js-j2` | 段階 J2: JavaScript の名前解決(取り込み済み。**Checker J2 は FAIL**。直しは `cloud/js-j3` で) |
@@ -110,7 +110,20 @@
     直す前に落ちなかった入力(`c_projects` の 12 フォルダ、zlib、lua、`c_cases` の 204 本)は、結合したグラフの JSON がバイト一致。`check_c_project.py` は 13 本とも一致(新しい事例 `p14_block_extern` を含む)。
   - **もう 1 つ誤りが見つかった**: `list` と `analyze` の呼び出し関係が、ブロックの中の宣言の先の**定義**を本体の一部としてたどるために誤る(1 ファイルでも起きる)。
     `static int h(void){return 1;}` / `void a(void){ extern int q(void); }` / `int q(void){ return h(); }` で、`analyze` が `a → h` を報告し、`q → h` が消える。グラフそのものは正しく、読む側の不具合。
-    同じ Maker が続けて直している(走査を全部洗い出し、clang の呼び出し関係と突き合わせる。なぜ今までの検査で見つからなかったかも調べさせている)。
+  - **2 回目の報告**(Maker。`9b26bdb5`。`6d5cbffc` で取り込み済み。司令塔の測り直しは `lang7` で順番待ち): 判定を新しい `graph/walk.py` に置き、
+    `decl_place` のある `ast` 辺は「宣言の参照」で本体の包含ではないとした。誤っていた走査: `lists._call_sites`、`backends/c.py` の `_c_summary` と `_project_calls`、
+    `views.py`(ファイルスコープの変数の初期化子、DFD の持ち主)、`variants.py`(`--all-variants` で図の文が欠けた)、**検査の道具 `check_c_graph._walk`(検査が同じ誤りを持っていた)**。
+    ブロックの中の宣言がある事例(clang が受理する 16 本 + 新しい `bd1`〜`bd4` + `p14`)で、`list`・`analyze`・コールツリーの clang との差は 0。
+    出力が変わったのは 238 対象・8,287 出力のうち 6 対象だけ(元の 218 本は 1 本も変わらない)。C と Python の CLI の出力の比較は 4,148 件で差 0。
+  - **なぜ今まで見つからなかったか**: `check_c_lists.py` は宣言の列だけを比べ、callers / callees は何とも比べていなかった。`analyze` の呼び出し関係を clang と突き合わせる検査が無かった。
+    `check_c_graph` / `check_c_cases` / `check_c_project` は走査が同じ誤りを持ち、事例の後ろの定義が何も呼ばないので通っていた。
+  - **新しい検査 `tools/conformance/check_c_calls.py`**(`list`・`analyze`・コールツリーの呼び出し関係を clang と比べる): 189 件を比べて **35 件に差が残る**(直す前は 40 件。悪化 0)。
+    残りは、clang の意味上の形に無い呼び出し(余分な / 上書きされた初期化子、`typeof` の被演算子、引数の配列長)、式を通した呼び出し、weak と inline の解決(道具の規則が単純)。
+    **呼び出し関係はこれまで一度も clang と突き合わせていなかった所。** 同じ Maker が 35 件を 1 件ずつ切り分け中(読む側の誤りは直す、グラフを作る側の誤りは最小例つきで報告、
+    検査の規則が単純なための見かけの差は検査を直す。zlib・lua・c-testsuite にも広げる)。
+  - **グラフを作る側の誤り(未修正)**: 定義より前のブロックの中の `extern`(`b15` の `ex`、`k04` の `y`)で、1 ファイルのグラフの Var が 2 つになる。仕様 §12.4 は「ファイルスコープの Var 1 つのまま」、
+    clang の AST でも同じ再宣言の連鎖。`graph/c_builder.py` の不具合(C の統合の後で Maker に出す)。
+  - DFD の警告の順が実行ごとに変わる不具合(同じ行番号の関数があるとき)も見つかった。同じ Maker が直している。
 
 ### 3.1 JS / TS の材料と道具(Maker の報告。`cloud/lang-env` の `401fb359` を取り込み済み)
 
@@ -401,6 +414,8 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
   (Maker の最初の実装は、混ざっているだけで終了コード 1・ファイルごとに 1 行だった。`node_modules` を含む Python のプロジェクトが失敗扱いになるので変えた。)
 - **エンジンが `.py` を C の解析器で読む件**(以前から)。今回は記録だけ。図とエンジンをつなぐ段階(J8)で、Python も含めて直す。
 - **C のフォルダの解析が `merge_graphs` で落ちる不具合**(以前から。実際の C のプロジェクトで普通に現れる書き方)。司令塔の判断: すぐ直す(Maker に出した)。
+- **C の呼び出し関係(`list`・`analyze`・コールツリー)は、これまで clang と突き合わせていなかった**(§3.0.1)。新しい検査で 189 件中 35 件に差。司令塔の判断: 1 件ずつ切り分けて、差 0 か、名前つきの既知の差にする。
+  C の「表の検査」に `check_c_calls.py` を足すかどうか(Checker 6 に渡す基準に入れるか)は、切り分けの結果を見て決める。
 - **大文字の拡張子(`x.JS`、`x.MJS`)**。Node は読み込めない(`ERR_UNKNOWN_FILE_EXTENSION`)が、Orion は `.js` と同じに読む。司令塔の判断: 今の挙動のまま(解析器としては読めた方がよい)。
   Node との差として仕様の「残っている差」に書く。
 - **`f() = 1` などを Node は受理し、acorn と Test262 は拒否する**(Web 互換の挙動)。司令塔の判断: 構文の正解役は acorn と Test262(ES2024)のままにして、Orion は拒否する。仕様の「残っている差」に書く。
