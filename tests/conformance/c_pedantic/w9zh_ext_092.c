@@ -1,1 +1,1 @@
-__extension__ int f(int a) { return (union { int x; double d; })a, 0; }
+struct s { int a; __extension__ int b[0]; int c; };

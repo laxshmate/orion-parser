@@ -1,1 +1,1 @@
-int i; void h(void) { __asm__("" : : "r"(i.m)) }
+int k[(1 << 33) + 1];

@@ -1,1 +1,1 @@
-_Thread_local _Float16;
+_Float16 const x;

@@ -1,1 +1,1 @@
-int i; long l; long long ll; struct s { int a, b; } sv; void h(void) { __asm__("" : "=r"(i) : "0"(l)); }
+struct z { int a; } __attribute__((aligned((char)4))); int k[_Alignof(struct z)];

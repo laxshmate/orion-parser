@@ -1,1 +1,2 @@
-struct xx; int fprintf(struct xx *, const char *, ...); void f(int *p, struct xx *q) { fprintf(q, "%p", p); }
+int printf(const char *, ...); int scanf(const char *, ...); int sscanf(const char *, const char *, ...);
+void f(int *p) { printf("%-+ #05.3lp|%p", (void *)0, p); }

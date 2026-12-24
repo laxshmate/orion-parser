@@ -1,1 +1,1 @@
-int i; char c; void h(void) { __asm__("%1" : "=r"(i) : "0"(c)); }
+int i; void h(void) { __asm__("" : : "r"(i.m)) }

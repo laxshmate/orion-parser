@@ -1,1 +1,1 @@
-int _Float16;
+__extension__ int f() { return 1; }

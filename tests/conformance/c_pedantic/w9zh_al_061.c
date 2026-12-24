@@ -1,1 +1,1 @@
-typedef int T; int b __attribute__((aligned(sizeof(T[u]))));
+enum { N = 8 }; int a __attribute__((aligned(N)));

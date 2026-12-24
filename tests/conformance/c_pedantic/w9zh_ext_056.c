@@ -1,1 +1,1 @@
-__extension__ struct s { int a : (int)(1.0 + 1.0); };
+int a __attribute__((aligned(__extension__ _Alignof 5)));

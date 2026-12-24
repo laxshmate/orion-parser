@@ -1,1 +1,1 @@
-int a __attribute__((aligned((3.0 > 2))));
+int a __attribute__((aligned(0x80000000)));

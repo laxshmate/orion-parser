@@ -1,1 +1,1 @@
-struct z { int a; } __attribute__((aligned(1 << 28))); int k[sizeof(struct z) == 1 << 28 ? 1 : -1];
+int b __attribute__((aligned(_Generic(1, long: 8))));

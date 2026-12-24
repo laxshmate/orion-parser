@@ -1,1 +1,1 @@
-__extension__ int f(int a) { ; return 0b11; }
+typedef _Complex float;

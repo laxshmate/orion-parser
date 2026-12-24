@@ -1,1 +1,1 @@
-int scanf(const char *, ...); void f(int **p, void *q) { scanf("%d %p", q, p); }
+int printf(const char *, ...); void f(int *p) { printf("%1$d%2$p%1$.*1$p", 1, p); }

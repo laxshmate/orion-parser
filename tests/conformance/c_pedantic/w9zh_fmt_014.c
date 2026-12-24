@@ -1,1 +1,1 @@
-int printf(const char *, ...); enum e { A }; void f(int *p, enum e b) { printf("%*d%p", b, 1, p); }
+int fscanf(int *, const char *, ...); void f(int **p) { fscanf(0, "%p", p); }

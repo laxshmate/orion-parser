@@ -1,1 +1,1 @@
-struct z { int a; } __attribute__((aligned((unsigned long)8))); int k[_Alignof(struct z)];
+int i; char c; void h(void) { __asm__("" : "=r"(c) : "0"(i)); }

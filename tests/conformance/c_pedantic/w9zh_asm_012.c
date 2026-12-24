@@ -1,1 +1,1 @@
-struct s { int a[9]; } d; void h(void) { __asm__("" : "=f"(d)); }
+int i; void h(void) { __asm__("" : : "r"(u), "@"(i)); }

@@ -1,1 +1,1 @@
-int printf(const char *, ...); void f(int *p) { const char s[5] = "%p"; printf(s + 1, p); }
+int printf(const char *, ...); typedef struct { const char s[4]; } T; void f(int *p) { const T t = {"%p"}; printf(t.s, p); }

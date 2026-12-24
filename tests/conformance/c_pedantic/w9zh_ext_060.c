@@ -1,1 +1,1 @@
-char s[] = 1 ? "x" : "y";
+void f(void) { __extension__ int x = sizeof(void); }

@@ -1,1 +1,1 @@
-typedef volatile __float128;
+void f(void *p) { __auto_type x = &*p; }

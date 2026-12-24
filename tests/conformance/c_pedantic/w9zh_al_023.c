@@ -1,1 +1,1 @@
-struct z { int a; } __attribute__((aligned(sizeof(struct z *))));
+int n; struct z { int a; } __attribute__((aligned(n)));

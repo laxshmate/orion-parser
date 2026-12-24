@@ -1,2 +1,2 @@
 #pragma GCC diagnostic error "-Wpedantic"
-int scanf(const char *, ...); void f(int **p) { scanf("%p", p); }
+void printf(const char *, ...); void f(int *p, int c) { printf("%p", p); }

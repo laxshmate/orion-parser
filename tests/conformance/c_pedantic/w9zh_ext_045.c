@@ -1,1 +1,1 @@
-char s[] = __extension__ "x" "y"; int k[sizeof s == 3 ? 1 : -1];
+static int q; __extension__ inline int f(void) { return q; }

@@ -1,1 +1,1 @@
-int a __attribute__((aligned(0)));
+int i; void h(void) { __asm__("" : : : : l); l: ; }

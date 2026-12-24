@@ -1,1 +1,1 @@
-struct z { int a; } __attribute__((aligned(sizeof(void *) == 8 ? 16 : 8))); int k[sizeof(struct z)];
+typedef int T __attribute__((aligned(sizeof(double)))); struct z { T a; }; int k[sizeof(struct z) == 8 ? 1 : -1];

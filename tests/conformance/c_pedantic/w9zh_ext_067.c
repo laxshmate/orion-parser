@@ -1,1 +1,1 @@
-struct s { int a; __extension__ int b[0]; };
+__extension__ int f(int a) { __typeof__(int) x; return 0; }

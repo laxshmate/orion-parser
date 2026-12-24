@@ -1,1 +1,1 @@
-__extension__ int f(int a) { return __builtin_types_compatible_p(int, int) + ({ int b = a; b; }); } int g(void) { return ({ 1; }); }
+__extension__ int f(int a) { int x = 1; switch (x) { case (int)1.0 + (2.0 > 1): ; } return 0; }

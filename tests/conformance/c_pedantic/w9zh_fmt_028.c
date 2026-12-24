@@ -1,1 +1,1 @@
-int printf(const char *, ...); int my(const char *, ...) __attribute__((format(freebsd_kprintf, 1, 2))); void f(int *p) { my("%p", p); }
+int printf(const char *, ...); void f(int *p) { static const char s[] = "%p"; printf(s, p); }

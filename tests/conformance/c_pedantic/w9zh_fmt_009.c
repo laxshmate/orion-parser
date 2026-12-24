@@ -1,1 +1,1 @@
-int printf(const char *, ...); void f(int *p, int (*printf)(const char *, ...)) { printf("%p", p); }
+int printf(const char *, ...); void f(int *p) { printf("%I32p%I3p", p, p); }

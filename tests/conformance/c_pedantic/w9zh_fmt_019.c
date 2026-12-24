@@ -1,1 +1,1 @@
-int (*a[2])(const char *, ...) __attribute__((format(printf, 1, 2))); void f(int *p) { a[0]("%p", p); }
+int f(int *p, __attribute__((format(printf, 1, 2))) int (*q)(const char *, ...)) { return q("%p", p); }

@@ -1,1 +1,1 @@
-typedef struct q FILE; int fprintf(struct q *restrict, const char *restrict, ...); void f(int *p) { fprintf(0, "%p", p); }
+int printf(const char *, ...); void f(int *p, const char *const s) { printf(s, p); }

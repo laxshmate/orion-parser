@@ -1,1 +1,1 @@
-int s[] = __extension__ (int[]){ 1 };
+typedef _Float16[3];

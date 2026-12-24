@@ -1,1 +1,1 @@
-_Float16 const;
+extern _Float16;

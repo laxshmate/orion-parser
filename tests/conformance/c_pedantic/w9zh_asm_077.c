@@ -1,1 +1,1 @@
-int i, *ip; long l; long long ll; double d; float fl; char c; void f(void); struct s { int a, b; } sv; struct b3 { char x[3]; } b3; struct q *qp; void *vp; const int ci = 1; void h(void) { __asm__("%5" : "=r"(sv.a), "=r"(i) : "r"(i) : "cc", "bar"); }
+int i, *ip; long l; long long ll; double d; float fl; char c; void f(void); struct s { int a, b; } sv; struct bf { int x : 3; } bv; struct q *qp; void *vp; const int ci = 1; int ar[3]; void h(void) { __asm__ ("%=%a1" : "=r"(i), "=&r"(i) : "r"(f()), "r"(f), "m"(*vp) : "memory"); }

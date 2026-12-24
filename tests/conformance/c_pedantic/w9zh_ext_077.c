@@ -1,1 +1,1 @@
-__extension__ int f(int a) { int b[] = { }; return 0; }
+__extension__ int f(int *a, int n) { return (char *)0 + n == 0; }

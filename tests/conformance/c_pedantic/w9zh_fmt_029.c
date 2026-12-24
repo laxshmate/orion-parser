@@ -1,1 +1,1 @@
-int printf(const char *, ...); const char s[] = "%p"; const char *const t = s; void f(int *p) { printf(t, p); }
+int printf(const char *, ...); void f(int *p) { static char s[] = "%p"; printf(s, p); }

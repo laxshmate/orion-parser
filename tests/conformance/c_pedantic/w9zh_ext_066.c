@@ -1,1 +1,1 @@
-typedef _Float16 *;
+__fp16;

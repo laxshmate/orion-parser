@@ -1,1 +1,1 @@
-int printf(const char *__restrict, ...) __asm__("foo"); void f(int *p) { printf("%p", p); }
+inline int printf(const char *s, ...) { return 0; } void f(int *p) { printf("%p", p); }

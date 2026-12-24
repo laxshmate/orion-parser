@@ -1,1 +1,1 @@
-__extension__ int f(int a) { return a ?: 1; }
+int a __attribute__((aligned(4) 5));

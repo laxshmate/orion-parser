@@ -1,1 +1,1 @@
-enum { N = 16 }; typedef float V __attribute__((vector_size(N))); int k[sizeof(V)];
+struct z { int a; } __attribute__((aligned(16.0 > 3 ? 8 : 4))); int k[sizeof(struct z) == 8 ? 1 : -1];

@@ -1,1 +1,1 @@
-struct z { int a; } __attribute__((aligned(sizeof(int)))); int k[_Alignof(struct z)];
+int i, *ip; long l; long long ll; double d; float fl; char c; void f(void); struct s { int a, b; } sv; struct bf { int x : 3; } bv; struct q *qp; void *vp; const int ci = 1; int ar[3]; void h(void) { __asm__ ("%" :  : "m"(*vp)); }

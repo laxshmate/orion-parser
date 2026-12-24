@@ -1,2 +1,2 @@
-#pragma GCC diagnostic error "-Wformat-pedantic"
-int scanf(const char *, ...); void f(int **p) { scanf("%p", p); }
+#pragma GCC diagnostic error "-Wpedantic"
+int printf(const char *, ...); void f(int *p, int c) { printf(c ?: "%p", p); }

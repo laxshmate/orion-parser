@@ -1,5 +1,1 @@
-enum e { E0 }; struct in { char a; short b; }; typedef double D4 __attribute__((aligned(4))); typedef long long L2 __attribute__((aligned(2))); 
-#pragma pack(4)
-union __attribute__((ms_struct, aligned(8))) r { _Bool m0; int m1 : 20 __attribute__((aligned(4))); long m2 : 16; };
-#pragma pack()
-  _Static_assert(sizeof(union r) == 8, ""); _Static_assert(_Alignof(union r) == 8, ""); _Static_assert(__builtin_offsetof(union r, m0) == 0, "");
+enum e { E0 }; struct in { char a; short b; }; typedef double D4 __attribute__((aligned(4))); typedef long long L2 __attribute__((aligned(2))); struct __attribute__((ms_struct, packed)) r { D4 m0; char * m1[2] __attribute__((aligned(2))); unsigned m2 : 32 __attribute__((packed)); char m3[3]; char m4 : 3; };  _Static_assert(sizeof(struct r) == 32, ""); _Static_assert(_Alignof(struct r) == 4, ""); _Static_assert(__builtin_offsetof(struct r, m0) == 0, ""); _Static_assert(__builtin_offsetof(struct r, m1) == 8, ""); _Static_assert(__builtin_offsetof(struct r, m3) == 28, "");

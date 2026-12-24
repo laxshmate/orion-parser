@@ -1,1 +1,1 @@
-int k = sizeof(_Float16 *);
+void f(void) { _Float16; typedef _Float16; const __fp16; }

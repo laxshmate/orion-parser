@@ -1,1 +1,1 @@
-typedef void F(const char *, ...); F printf; void f(int *p) { printf("%p", p); }
+int scanf(const char *, ...); void f(int **p, void *q) { scanf("%2$p", q, p); }

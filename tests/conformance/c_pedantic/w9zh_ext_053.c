@@ -1,1 +1,1 @@
-__extension__ int f(int *p, char *q) { return p == q; }
+__extension__ inline int main(void) { return 0; }

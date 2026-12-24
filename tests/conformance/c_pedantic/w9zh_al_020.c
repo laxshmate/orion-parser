@@ -1,1 +1,1 @@
-struct z { int a; } __attribute__((aligned(__builtin_ctz(256)))); int k[sizeof(struct z) == 8 ? 1 : -1];
+enum { N = 8 }; struct z { int a; } __attribute__((aligned(N))); void f(struct z *p) { switch (1) { case sizeof(struct z): ; } }

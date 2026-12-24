@@ -1,1 +1,1 @@
-typedef int T __attribute__((aligned(1 << 30))); int k[__alignof__(T) == 4 ? 1 : -1];
+struct z { int a; } __attribute__((aligned(sizeof("abcdefg")))); int k[sizeof(struct z) == 8 ? 1 : -1];

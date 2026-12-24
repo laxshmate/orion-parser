@@ -1,1 +1,1 @@
-int a[2]; int b __attribute__((aligned(&a[1] - &a[0])));
+struct z { int a __attribute__((aligned(1 << 28))); }; int k[sizeof(struct z) == 1 << 28 ? 1 : -1];

@@ -1,1 +1,1 @@
-struct z { _Alignas((char)8) int a; }; int k[sizeof(struct z)];
+int i; void h(void) { __asm__("" : : L"r"(i.m)); }

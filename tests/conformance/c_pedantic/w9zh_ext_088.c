@@ -1,1 +1,1 @@
-char s[] = __extension__ u8"x";
+__attribute__((unused)) typedef _Float16;

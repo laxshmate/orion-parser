@@ -1,1 +1,1 @@
-struct t { int n; char s[]; } v = { 1, __extension__ "abc" };
+struct s { int a; __extension__ struct { int b; }; };

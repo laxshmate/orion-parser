@@ -1,1 +1,1 @@
-int printf(const char *, ...); void f(int *p) { const char *const s = "%p"; { printf(s, p); } }
+int printf(const char *, ...); int my(const char *, int *, ...) __attribute__((format(printf, 1, 3))); void f(int *p) { my("%p", p, p); }

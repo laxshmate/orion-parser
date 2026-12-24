@@ -1,1 +1,1 @@
-union z { int a; } __attribute__((aligned(sizeof(double)))); int k[sizeof(union z) == 8 ? 1 : -1];
+int a __attribute__((aligned(1LL << 32)));

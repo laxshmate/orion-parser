@@ -1,1 +1,1 @@
-void f(int *p) { int printf(const char *, ...); printf("%p", p); }
+void f(int *p) { void printf(const char *, ...); printf("%p", p); }

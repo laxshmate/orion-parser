@@ -88,6 +88,11 @@ _TYPE_WORDS = {"void", "char", "short", "int", "long", "float", "double", "signe
                "__float128", "_Float16", "__fp16", "__bf16", "__NSConstantString", "__typeof__", "__typeof", "typeof"}
 _OPERATOR_WORDS = {"sizeof", "_Alignof", "__alignof__", "__alignof", "__extension__", "_Generic", "__func__",
                    "__FUNCTION__", "__PRETTY_FUNCTION__", "__real__", "__imag__", "__real", "__imag", "_Static_assert"}
+# the checks of the operand types of an argument's expression (c_types)
+_TYPE_CHECKS = {"BinaryExpression": "check_binary_types", "UnaryExpression": "check_unary_types",
+                "SubscriptExpression": "check_subscript_types", "MemberExpression": "check_member_types",
+                "CallExpression": "check_call_types", "CastExpression": "check_cast_types",
+                "ConditionalExpression": "check_conditional_types"}
 _TOKEN = re.compile(r"""\s*(?:
     (?P<string>(?:u8|[uUL])?"(?:[^"\\\n]|\\.)*")|
     (?P<char>(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*')|
@@ -248,8 +253,10 @@ class AttributeChecks:
             e = _ExpressionParser(self, [], end).parsed_operand("", start, end) if tokens and tokens[-1][0] == "bad" \
                 and "statement expression" not in error.message else None
             if e is None:
-                # (an identifier read before the error that names nothing: Clang reports the typo first)
-                error = next((_Syntax(t[2], f"use of undeclared identifier '{t[1]}'") for i, t in enumerate(tokens)
+                # (an identifier read before a missing token that names nothing: Clang reports the typo first; an
+                # extension, a statement expression at file scope as they are read)
+                # (`u + )`: "expected expression" at once, the typo is not corrected)
+                error = error if not re.match(r"expected (?!expression)", error.message) else next((_Syntax(t[2], f"use of undeclared identifier '{t[1]}'") for i, t in enumerate(tokens)
                               if t[0] == "name" and t[2] < error.offset and self.lookup(t[1]) is None
                               and t[1] not in _TYPE_WORDS and t[1] not in _OPERATOR_WORDS
                               and not t[1].startswith("__builtin_")
@@ -433,10 +440,17 @@ class AttributeChecks:
                 except _Syntax as error:
                     self.type_reject(error.offset, error.message)
                     return
+                self.about(self.argument_place(start, end))
                 self.attribute_undeclared(e)
                 self.attribute_operands(e)
+                self.about(self.argument_place(start, end))
+                self.size_expression_pedantic(e)
         if previous is not None:
             self.type_reject(previous, "expected ')'")
+
+    def argument_place(self, start, end):
+        """A node for the errors about the argument in [start, end) as a whole: made once it is read."""
+        return self.keep({"type": "AttributeArgument"}, start, end)
 
     def attribute_operands(self, e):
         """The errors Clang makes as it reads the operators of an attribute's argument that take a type:
@@ -459,7 +473,10 @@ class AttributeChecks:
         for x in e.values():
             self.attribute_operands(x)
         self.extension_depth -= silent
-        if kind == "GenericSelection":
+        if kind in _TYPE_CHECKS and not (kind == "UnaryExpression" and e.get("operator") in (
+                "sizeof", "_Alignof", "__alignof__", "__alignof", "__extension__")):
+            getattr(self, _TYPE_CHECKS[kind])(e)
+        elif kind == "GenericSelection":
             self.check_generic(e)
         elif kind == "ArrayDeclarator" and isinstance(e.get("size"), dict):
             bound = self.constant(e["size"])
@@ -506,7 +523,22 @@ class AttributeChecks:
         return None
 
     def attribute_undeclared(self, e):
-        """An identifier of an attribute's expression that names nothing: Clang's parse-time error."""
+        """An identifier of an attribute's expression that names nothing: Clang's parse-time error — for a function
+        called as the call is read, for another name once the argument is (a delayed typo)."""
+        saved, stack = self.check_node, [e]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, dict):
+                callee = x.get("callee")
+                if x.get("type") == "CallExpression" and isinstance(callee, dict) and callee.get("type") == "Identifier" \
+                        and self.lookup(callee["name"]) is None and not callee["name"].startswith("__builtin_"):
+                    self.about(x)
+                    self.type_reject(self.start_of(callee), f"call to undeclared function '{callee['name']}'; ISO C99 "
+                                                            f"and later do not support implicit function declarations")
+                    self.check_node = saved
+                stack.extend(reversed([v for v in x.values() if isinstance(v, (dict, list))]))
+            elif isinstance(x, list):
+                stack.extend(reversed(x))
         stack = [e]
         while stack:
             x = stack.pop()
@@ -648,6 +680,8 @@ class AttributeChecks:
                     self.type_reject(other["at"], f"'{item['written']}' and '{other['written']}' attributes are not "
                                                   f"compatible")
             count = len(item["args"] or ())
+            if count:
+                self.about(self.argument_place(item["args"][0][0], item["args"][-1][1]))
             if self.check_attribute_count(item, count, low, high):
                 continue
             seen.append(item)
@@ -1009,6 +1043,7 @@ class AttributeChecks:
             # (VerifyIntegerConstantExpression, as for `_Alignas`: at the place of its note, else the start)
             e = self.attribute_arg(item, 0)
             at, low, high = self.attribute_arg_start(item, 0), *item["args"][0]
+            self.about(self.argument_place(low, high))
             t = self.value_ft(e)
             if t is None or self.is_integer(t):
                 problem = self.ice_problem(e)
@@ -1303,20 +1338,31 @@ class _ExpressionParser:
         those of the unit, or None: a type name that defines a tag (it would be defined each time it is read) and
         what the parser rejects.  The typedef names of the text are declared before it."""
         source = self.b.source[start:end]
-        if "{" in source and re.search(r"\b(?:struct|union|enum)\b", source):
+        if "{" in source and re.search(r"\b(?:struct|union|enum)\b[\w\s]*\{", source):
             return None
         names = sorted({name for name in re.findall(r"[A-Za-z_$][\w$]*", source)
                         if name not in _TYPE_WORDS and self.b.lookup(name) in self.b.typedef_ct})
         head = "".join(f"typedef int {name}; " for name in names) + "int orion_attribute_operand = " + before
         from orionparser.languages.c_family import CParseError
         from orionparser.languages.c.pipeline import CPipeline
+        delta = start - len(head)
+        text = head + source + after + ";\n"
         try:
-            tree, positions, alive = CPipeline().parse_with_positions(head + source + after + ";\n",
-                                                                      gnu_extensions=True, keep_undeclared=True)
+            try:
+                tree, positions, alive = CPipeline().parse_with_positions(text, gnu_extensions=not self.b.strict,
+                                                                          keep_undeclared=True)
+            except CParseError as error:
+                message = error.message.replace("GNU extension (conditional with omitted operand) outside GNU mode",
+                                                "use of GNU ?: conditional expression extension, omitting middle operand")
+                if not getattr(error, "pedantic", False):
+                    return None
+                if len(head) <= error.offset and self.extension(error.offset + delta, message):
+                    raise _Syntax(error.offset + delta, message) from error
+                tree, positions, alive = CPipeline().parse_with_positions(text, gnu_extensions=True,
+                                                                          keep_undeclared=True)
             found = tree["declarations"][-1]["declarators"][0]["initializer"]
         except (CParseError, KeyError, IndexError, TypeError):
             return None
-        delta = start - len(head)
         for node in alive:
             span = positions.get(id(node))
             if span is not None and span[1] > len(head) - len(before):
@@ -1358,10 +1404,16 @@ class _ExpressionParser:
                 raise _Syntax(start, f"unexpected type name '{value}': expected expression")
             self.take()
             if value in ("_Generic", "__builtin_offsetof", "__builtin_types_compatible_p") and self.peek("("):
+                at = self.at
                 self.take()
-                close = self.skip_to_close()
-                found = self.parsed_operand("", start, close)
-                return found if found is not None else self.node({"type": "AttributeTypeName"}, start, close)
+                try:
+                    close = self.skip_to_close()
+                except _Syntax:
+                    close = None
+                found = self.parsed_operand("", start, close) if close is not None else None
+                if found is not None:
+                    return found
+                self.at = at            # (read on as a call: the error is in its arguments)
             return self.node({"type": "Identifier", "name": value}, start, end)
         if kind == "number":
             self.take()

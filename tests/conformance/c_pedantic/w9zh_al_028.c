@@ -1,1 +1,1 @@
-int n; struct z { int a; } __attribute__((aligned(n)));
+enum { N = 8, M = 4 }; typedef long long ll; typedef int T; struct w { char c; double d; }; const int kn = 8; int n; void h(int p) { struct z { ll a; } __attribute__((packed, aligned((1, 8)))) v; int a __attribute__((aligned)); int k[sizeof v == 8 ? 1 : -1]; }

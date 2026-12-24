@@ -1,1 +1,1 @@
-__attribute__((unused)) typedef _Float16;
+char s[] = _Generic(0, int: "x", default: u);

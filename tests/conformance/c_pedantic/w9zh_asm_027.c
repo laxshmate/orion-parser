@@ -1,1 +1,1 @@
-int a __attribute__((aligned(1 << 33)));
+double d; long f; void h(void) { __asm__("" : "=r"(f) : "0"(d)); }

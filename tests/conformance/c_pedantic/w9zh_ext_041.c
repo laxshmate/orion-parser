@@ -1,1 +1,1 @@
-typedef _Atomic _Float16;
+__extension__ enum { A = (int)(1.0 + 1.0) };

@@ -1,1 +1,1 @@
-__extension__ int f(const int a) { return (struct { int a; }){ a }.a; }
+__extension__ int f(int a) { return '\\e'; }

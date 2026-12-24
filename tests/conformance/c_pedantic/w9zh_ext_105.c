@@ -1,1 +1,1 @@
-int s[] = (int[]){ 1 };
+static __fp16;

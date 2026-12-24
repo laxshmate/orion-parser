@@ -1,1 +1,2 @@
-int dprintf(int, const char *, ...); void f(int *p, char *q) { dprintf(1, "%p", p); }
+int printf(const char *, ...); int scanf(const char *, ...); int sscanf(const char *, const char *, ...);
+void f(int c, int *p, void *q) { printf("%p", ((p))); }

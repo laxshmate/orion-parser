@@ -1,1 +1,1 @@
-int k[(1 << 33) + 1];
+void *p; int i; void h(void) { __asm__("" : "=r"(i) : "0"(p)); }

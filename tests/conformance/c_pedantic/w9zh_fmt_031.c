@@ -1,2 +1,2 @@
 int printf(const char *, ...); int scanf(const char *, ...); int sscanf(const char *, const char *, ...);
-struct q; void f(struct q *q) { printf("%p", q); }
+void f(int c, int **p, void *q) { sscanf("", "%p", p); }

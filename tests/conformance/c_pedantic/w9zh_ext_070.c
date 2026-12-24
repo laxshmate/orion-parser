@@ -1,1 +1,1 @@
-typedef unsigned __int128;
+__extension__ int f(a) int a; { return a; }

@@ -1,1 +1,1 @@
-enum { N = 8 }; struct z { int a; } __attribute__((aligned(N))); int k[_Alignof(struct z)];
+int i, *ip; long l; long long ll; double d; float fl; char c; void f(void); struct s { int a, b; } sv; struct b3 { char x[3]; } b3; struct q *qp; void *vp; const int ci = 1; void h(void) { __asm__("%0%1%2" : "+r"(i) : "r"(i)); }

@@ -1,1 +1,1 @@
-int i; void h(void) { __asm__("" : "=r"(__extension__ (int)i)); }
+struct z { int a; } __attribute__((aligned((8)))); int k[_Alignof(struct z)];

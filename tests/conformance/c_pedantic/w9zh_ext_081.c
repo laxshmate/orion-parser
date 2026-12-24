@@ -1,1 +1,1 @@
-int s[3] = (int[3]){ 1 };
+int a __attribute__((aligned(u) 5));

@@ -1,1 +1,1 @@
-void f(void) { typedef _Float16; __int128; }
+__extension__ int f(int a) { return (union { int x; double d; })a, 0; }

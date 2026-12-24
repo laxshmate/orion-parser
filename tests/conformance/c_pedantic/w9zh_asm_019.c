@@ -1,1 +1,1 @@
-int i; void h(void) { __asm__("" : : : : l); l: ; }
+int i; void h(void) { __asm__("" : : : "memory" : l); l: ; }

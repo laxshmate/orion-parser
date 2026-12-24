@@ -1,1 +1,1 @@
-__extension__ int f(void (*p)(void), void *q) { return p == q; }
+__extension__ int f(void) { goto *(void *)0; x: return 0; }

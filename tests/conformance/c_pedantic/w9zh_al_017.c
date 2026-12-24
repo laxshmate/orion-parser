@@ -1,1 +1,1 @@
-typedef float V __attribute__((vector_size(-(int)16)));
+void f(void) { const int n = 8; struct z { int a; } __attribute__((aligned(n))); int k[sizeof(struct z)]; }

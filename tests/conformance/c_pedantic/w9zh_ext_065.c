@@ -1,1 +1,1 @@
-__extension__ _Noreturn int main(void) { for (;;) ; }
+char *p = (char[]){ __extension__ "x" };

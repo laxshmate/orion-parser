@@ -1,1 +1,1 @@
-int scanf(const char *, ...); void f(char **p, int (**q)[3]) { scanf("%p", q); }
+void printf(const char *, ...); void printf(const char *, ...); void f(int *p) { printf("%p", p); }

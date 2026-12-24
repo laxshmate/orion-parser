@@ -1,1 +1,1 @@
-static int q; __extension__ inline int f(void) { return q; }
+char s[] = _Generic(0, int: 1);

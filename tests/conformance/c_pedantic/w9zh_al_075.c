@@ -1,1 +1,1 @@
-struct w { int q[4]; } v; struct z { int a; } __attribute__((aligned(sizeof(v)))); int k[sizeof(struct z) == 16 ? 1 : -1];
+typedef int T __attribute__((aligned(1 << 30))); int k[__alignof__(T) == 4 ? 1 : -1];

@@ -1,1 +1,1 @@
-int printf(const char *, ...); void f(int *p) { printf(("%d%p" + 3) - 1, p); }
+int printf(const char *, ...); int my(const char *, ...) __attribute__((format(freebsd_kprintf, 1, 2))); void f(int *p) { my("%p", p); }

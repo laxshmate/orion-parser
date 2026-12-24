@@ -1,1 +1,1 @@
-int i; long l; void h(void) { __asm__("%[x]" : [x] "=r"(l) : "0"(i)); }
+int i, *ip; long l; long long ll; double d; float fl; char c; void f(void); struct s { int a, b; } sv; struct bf { int x : 3; } bv; struct q *qp; void *vp; const int ci = 1; int ar[3]; void h(void) { __asm__ __volatile__ ("%{" : "=r"(i), "=rm"(i) : "r"(u)); }

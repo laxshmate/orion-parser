@@ -1,1 +1,1 @@
-__extension__ int f(int a) { x: int b; return 0; }
+struct t { char s[3]; char u[3]; } v = { __extension__ "abc", __extension__ "abcd" };

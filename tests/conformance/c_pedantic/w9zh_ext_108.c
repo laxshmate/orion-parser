@@ -1,1 +1,1 @@
-__extension__ int f(int a) { switch (a) { case 1: } return 0; }
+void f(int n) { char s[] = _Generic(n, struct q { int a; } *: 0, int: "x"); struct q v; }

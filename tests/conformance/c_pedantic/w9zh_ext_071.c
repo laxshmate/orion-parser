@@ -1,1 +1,1 @@
-int f(_Float16);
+int a __attribute__((nosuch(1, 2) 5));

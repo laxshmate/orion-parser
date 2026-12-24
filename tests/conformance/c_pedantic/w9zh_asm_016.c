@@ -1,1 +1,1 @@
-int i; void h(void) { int a[-1]; __asm__ goto("" : : "r"(i)); }
+struct s { int a[9]; } d; void h(void) { __asm__("" : : "r"(d)); }

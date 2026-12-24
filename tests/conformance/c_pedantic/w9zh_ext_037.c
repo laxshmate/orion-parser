@@ -1,1 +1,1 @@
-char s[] = _Generic(0, long: "x");
+int a __attribute__((const const));

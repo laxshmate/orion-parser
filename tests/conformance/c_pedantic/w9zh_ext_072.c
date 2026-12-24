@@ -1,1 +1,1 @@
-__extension__ int f(void) { return __builtin_offsetof(struct { int m; }, m); }
+__extension__ void f(void) { return (void)0; }

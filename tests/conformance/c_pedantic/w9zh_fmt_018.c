@@ -1,2 +1,2 @@
 int printf(const char *, ...); int scanf(const char *, ...); int sscanf(const char *, const char *, ...);
-void f(int *p) { printf("%'d%p", 1, p); }
+void f(int *p) { printf("%あ%p", p); }

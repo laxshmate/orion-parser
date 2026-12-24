@@ -1,1 +1,1 @@
-int f(register _Float16);
+__extension__ int f(void *p) { return *(int *)(p + 1); }

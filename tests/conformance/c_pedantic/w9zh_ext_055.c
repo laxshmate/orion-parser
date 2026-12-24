@@ -1,1 +1,1 @@
-__extension__ int f(a) int a; { return a ?: 1; }
+typedef _Float16 __attribute__((unused));

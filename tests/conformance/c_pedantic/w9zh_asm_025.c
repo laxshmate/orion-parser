@@ -1,1 +1,1 @@
-int i; void h(void) { __asm__("" : : "m"((int)i)); }
+int a __attribute__((aligned(1 << 33)));

@@ -1,1 +1,1 @@
-typedef __fp16;
+int *p = __extension__ "x";

@@ -1,1 +1,1 @@
-void f(void) { for (char s[] = __extension__ "x"; ; ) ; }
+struct s { int a; } __attribute__((packed 5));
