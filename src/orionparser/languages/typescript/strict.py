@@ -35,7 +35,7 @@ def check_binding(owner, binding, code, ambient_parameter=False):
 
 
 def check_strict_diagnostics(grammar, body):
-    module = grammar.source_type == "module"
+    module = grammar.strict_module
     strict = module or grammar.always_strict or grammar.strict_directive(body)
     pending = [(body, strict, False, grammar.declaration_file)]
     marked = []
