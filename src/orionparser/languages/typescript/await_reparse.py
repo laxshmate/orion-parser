@@ -8,64 +8,19 @@ is a division in the first one), so the statements of the result follow from the
 boundaries of both.
 
 This module holds the parts of that algorithm that do not depend on the grammar:
-
-* ``FirstPass`` collects the first pass.  It accepts a pass without diagnostics, and
-  the few recoveries of the compiler that consume no token and are therefore known
-  exactly: the missing operand (TS1109) and the missing ``:`` of a conditional
-  (TS1005).  Any other error raises ``InexactFirstPass``: the compiler would skip
-  tokens or leave a list there, and the caller must not guess the boundaries.
-* ``holds_await`` is the flag that selects the statements to parse again.
-* ``assemble`` is the loop of ``reparseTopLevelAwait`` over the statement boundaries.
+``holds_await`` is the flag that selects the statements to parse again, and ``assemble`` is
+the loop of ``reparseTopLevelAwait`` over the statement boundaries.  Both need a first pass
+that is known exactly; see ``first_pass`` for what is reproduced of the compiler's recovery.
 """
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
+from itertools import accumulate
 import re
 
 LINE_BREAK = re.compile(r"\r\n|[\r\n\u2028\u2029]")
 
-# Raw token kinds that can neither start nor be an operand.
-_ENDS_OPERAND = frozenset(
-    "SEMICOLON RPAREN RBRACKET RBRACE COMMA COLON QUESTION DOT OPTIONAL ASSIGN COMPOUND_ASSIGN EXTENDS IF ELSE FOR "
-    "WHILE DO RETURN BREAK CONTINUE THROW TRY CATCH FINALLY SWITCH CASE DEFAULT WITH DEBUGGER VAR CONST EXPORT "
-    "TEMPLATE_MIDDLE TEMPLATE_TAIL UNTAGGED_TEMPLATE_MIDDLE UNTAGGED_TEMPLATE_TAIL END".split())
-_BINARY = frozenset("MULTIPLY POWER REMAINDER BIT_AND BIT_OR BIT_XOR AND OR COALESCE EQUALITY INSTANCEOF IN".split())
-# After these an operand is mandatory, and its absence is reported without consuming anything.
-NEEDS_OPERAND = _BINARY | frozenset(
-    "RELATION SHIFT PLUS MINUS DIVIDE NOT BIT_NOT TYPEOF VOID DELETE INCREMENT DECREMENT AWAIT ASSIGN COMPOUND_ASSIGN "
-    "TEMPLATE_HEAD TEMPLATE_MIDDLE UNTAGGED_TEMPLATE_HEAD UNTAGGED_TEMPLATE_MIDDLE".split())
-# A conditional whose second operand is complete cannot go on with these.
-_ENDS_CONDITIONAL_ARM = (_ENDS_OPERAND - {"COLON", "QUESTION", "DOT", "OPTIONAL", "ASSIGN", "COMPOUND_ASSIGN"}) | {
-    "NUMBER", "STRING"}
-
-
-class InexactFirstPass(Exception):
-    """The first pass needs an error recovery that is not reproduced here."""
-
-
 class RegionEnd(Exception):
     """The statements parsed again have met a boundary of the first pass."""
-
-
-def ends_operand(kind, value, source, end):
-    """Whether the compiler cannot start an operand with this raw token."""
-    if kind in _ENDS_OPERAND:
-        return value != "/="
-    if kind in _BINARY:
-        return True
-    if kind in {"RELATION", "SHIFT"}:
-        return not value.startswith("<") or value == "<="
-    if kind == "RESERVED":
-        return value == "enum"
-    # import starts one only as a call or a meta property.
-    return kind == "IMPORT" and re.match(r"\s*[\w$\"'{*]", source[end:end + 100]) is not None
-
-
-def ends_conditional_arm(kind, value):
-    return kind in _ENDS_CONDITIONAL_ARM or (kind == "RESERVED" and value == "enum")
-
-
-def is_binary_operator(kind, value):
-    return kind in _BINARY or (kind in {"RELATION", "SHIFT"} and value[:1] != "<")
 
 
 class Statements(list):
@@ -81,30 +36,6 @@ class Statements(list):
             raise RegionEnd
 
 
-class FirstPass:
-    """Statements and diagnostics of a pass that the grammar follows exactly.
-
-    It takes the place of the grammar's ``script_pass``.  The grammar's own recoveries
-    record their error, which ends the attempt.
-    """
-
-    first_error = None
-
-    def __init__(self):
-        self.statements = []
-        self.errors = []
-        self.incomplete_module_indicator = False
-        self.has_jsx = False
-
-    def record(self, error):
-        raise InexactFirstPass(str(error))
-
-    def missing(self, error):
-        # The compiler reports one diagnostic at most for each position.
-        if not self.errors or self.errors[-1].offset != error.offset:
-            self.errors.append(error)
-
-
 # --- the flag of the statements to parse again -------------------------------------------------------------------
 
 _TYPE_FIELDS = frozenset({"typeAnnotation", "returnType", "typeParameters", "typeArguments", "superTypeArguments",
@@ -112,7 +43,8 @@ _TYPE_FIELDS = frozenset({"typeAnnotation", "returnType", "typeParameters", "typ
 # These never carry the flag to the node around them.
 _OPAQUE = frozenset({"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression", "TSDeclareFunction",
                      "TSModuleDeclaration", "TSEnumDeclaration", "TSInterfaceDeclaration", "TSTypeAliasDeclaration",
-                     "TSImportEqualsDeclaration", "TSIndexSignature"})
+                     "TSImportEqualsDeclaration", "TSIndexSignature", "ImportDeclaration", "ExportAllDeclaration",
+                     "TSExportAssignment", "TSNamespaceExportDeclaration"})
 
 
 def _binding(node, pending):
@@ -183,6 +115,11 @@ def holds_await(statement):
             pending.append(item.get("decorators"))
         elif kind in _OPAQUE:
             continue
+        elif kind in {"ExportNamedDeclaration", "ExportDefaultDeclaration"}:
+            # Only reached inside a block, where the declaration is an error of a later stage.
+            declaration = item.get("declaration") or {}
+            if declaration.get("type") in {"VariableDeclaration", "ClassDeclaration"}:
+                pending.append(declaration)
         elif kind in {"MemberExpression", "JSXMemberExpression"}:
             pending.append(item["object"])
             if item.get("computed"):
@@ -240,10 +177,14 @@ class Segment:
     parsed: object = None
 
 
-def rows_of(statements, awaits):
+def rows_of(statements, awaits, skipped=()):
+    """``skipped`` holds the ends of the tokens that belong to no statement."""
     rows, start = [], 0
     for statement, flag in zip(statements, awaits):
-        end = statement["range"][1]
+        first, end = statement["range"]
+        index = bisect_right(skipped, first)
+        if index:
+            start = max(start, skipped[index - 1])
         rows.append(Row(start, end, flag))
         start = end
     return rows
@@ -264,12 +205,17 @@ def assemble(rows, errors, parse_again):
         if first < last:
             segments.append(Segment(rows[first].start, rows[last - 1].end, first, last))
 
-    # Every diagnostic kept by FirstPass lies at the token being read, so they are in source order.
-    offsets = [error.offset for error in errors]
+    # The compiler takes the first diagnostic that starts at or after an offset, in the order of reporting.
+    # A name before a missing semicolon is reported behind its position, hence the running maximum.
+    reached = list(accumulate((error.offset for error in errors), max))
 
     def copied(first, last):
-        low = bisect_left(offsets, rows[first].start)
-        high = len(errors) if last is None else bisect_left(offsets, rows[last].start, low)
+        low = bisect_left(reached, rows[first].start)
+        if low == len(errors):
+            return
+        high = len(errors)
+        if last is not None:
+            high = max(low, bisect_left(reached, rows[last].start))
         if low < high:
             raise errors[low]
 

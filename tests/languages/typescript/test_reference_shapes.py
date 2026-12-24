@@ -43,6 +43,61 @@ CASES = [
     ('x.ts', '(...1:T)=>0;', [1003, 4, 1]),
     ('x.ts', '(a:A,/x/)=>0;', [1138, 5, 1]),
     ('x.ts', '[1?:T];', [1109, 3, 1]),
+    ('x.mts', '{ await /x/ }', ['BlockStatement']),
+    ('x.mts', 'await /{/\n', ['ExpressionStatement']),
+    ('x.mts', 'const r=await /\\d/\nconst o={a:1}\n', ['VariableDeclaration', 'VariableDeclaration']),
+    ('x.mts', 'await /\\d/\ntype T=await;', ['ExpressionStatement', 'TSTypeAliasDeclaration']),
+    ('x.mts', 'await /x/\nnamespace N{const n=await;}', [1109, 35, 1]),
+    ('x.mts', 'async function f(){await /a.b.c/; // c\nawait=1;};\n', [1109, 44, 1]),
+    ('x.mts', 'const m = await /(?<year>\\d{4})-(?<m>\\d\\d)/u;', [1127, 39, 0]),
+    ('x.mts', 'await /\\(/\nf({a:1});\n', ['ExpressionStatement', 'ExpressionStatement']),
+    ('x.mts', 'await /a"b/\nf({a:1});\n', ['ExpressionStatement', 'ExpressionStatement']),
+    ('x.mts', 'const r=await /[/]/;\nconst o={a:1};', ['VariableDeclaration', 'VariableDeclaration']),
+    ('x.mts', 'const m=await /\\//.exec(s);\ninterface I{a:1}', ['VariableDeclaration', 'TSInterfaceDeclaration']),
+    ('x.cts', 'await /\\)/; // c\ninterface I{await:1}', ['ExpressionStatement', 'TSInterfaceDeclaration']),
+    ('x.mts', 'await /@/;\nf({a:1});', ['ExpressionStatement', 'ExpressionStatement']),
+    ('x.mts', 'const r=await /a{2}/;\nconst o={a:1};', ['VariableDeclaration', 'VariableDeclaration']),
+    ('x.mts', 'await /\\bfoo\\b/; await y;', ['ExpressionStatement', 'ExpressionStatement', 'ExpressionStatement']),
+    ('x.mts', 'await /1;2;3/g; x; // t', ['ExpressionStatement', 'ExpressionStatement', 'ExpressionStatement']),
+    ('x.ts', 'await /;;/;await[x]; export {};', [1109, 7, 1]),
+    ('x.mts', 'await /x=>y/;namespace N{await;}', [1109, 30, 1]),
+    ('x.ts', 'await /(/;if(await)x; export {};', [1161, 8, 23]),
+    ('x.mts', 'await /@,/g;\ninterface I extends await{}', ['ExpressionStatement', 'TSInterfaceDeclaration']),
+    ('x.mts', 'await /^\\s*=\\s*/;\nconst x={await};', [1005, 32, 1]),
+    ('x.mts', 'await /x/;const x=await=>1;', ['ExpressionStatement', 'VariableDeclaration']),
+    ('x.mts', 'await /[^\\w.]+$/\nconst x={await:1};', [1109, 17, 5]),
+    ('x.mts', 'await /x/;type await=1;', ['ExpressionStatement', 'TSTypeAliasDeclaration']),
+    ('x.ts', 'await /x/;\nf();', [1109, 9, 1]),
+    ('x.ts', 'await /^a$/', [1109, 7, 1]),
+    ('x.d.ts', 'export {}; await /x/;', [1109, 20, 1]),
+    ('x.mts', 'await /(?:a|b)\\.c/g.test(s) ? 1 : 2;\nenum E{await}', ['ExpressionStatement', 'TSEnumDeclaration']),
+    ('x.mts', 'f(await /a\\/b/, 1);\nconst x=y as await;', ['ExpressionStatement', 'VariableDeclaration']),
+    ('x.ts', 'export {}; { await(1); interface I extends A,await.b{} }', [1109, 45, 5]),
+    ('x.ts', 'async function f(){interface I extends await{}}', [1109, 39, 5]),
+    ('x.mts', '`${await}`;', [1109, 8, 1]),
+    ('x.ts', 'const f=(~1:T)=>0;', [1005, 11, 1]),
+    ('x.ts', 'const f=(~1?:T)=>0;', [1109, 12, 1]),
+    ('x.ts', '(-~1:T)=>0;', [1005, 4, 1]),
+    ('x.ts', '(a:A,~1:T)=>0;', [1138, 5, 1]),
+    ('x.cts', 'a?(b,...a,1:T)=>0:c', [1109, 5, 3]),
+    ('x.ts', '(b,...a,1?:T)=>0;', [1109, 3, 3]),
+    ('x.ts', '(b,...1:T)=>0;', [1109, 3, 3]),
+    ('x.ts', 'f(...1:T);', [1005, 6, 1]),
+    ('x.ts', '1\relse', [1128, 2, 4]),
+    ('x.ts', '1\u2028else', [1128, 2, 4]),
+    ('x.ts', '1\u2029else', [1128, 2, 4]),
+    ('x.ts', '1\nelse', [1128, 2, 4]),
+    ('x.ts', 'do{} else;', [1005, 5, 4]),
+    ('x.ts', 'do x; else;', [1005, 6, 4]),
+    ('x.ts', 'if(a)let\n{} else c', [1005, 12, 4]),
+    ('x.ts', 'if(a)else', [1109, 5, 4]),
+    ('x.ts', '{} else c', [1128, 3, 4]),
+    ('x.ts', 'if(a)b;else c;else d', [1128, 14, 4]),
+    ('x.ts', 'return else', [1109, 7, 4]),
+    ('x.ts', 'switch(a){case 1: b; else}', [1129, 21, 4]),
+    ('x.ts', 'type T=1 else', [1005, 9, 4]),
+    ('x.ts', 'do x while(a)', [1434, 3, 1]),
+    ('x.ts', 'do let //c\nwhile\nwhile(a)', [1005, 17, 5]),
 ]
 
 
@@ -57,3 +112,10 @@ def test_matches_reference(name, source, expected):
         pipeline.parse(source)
     error = raised.value
     assert [error.code, error.offset, error.length or 0] == expected
+
+
+@pytest.mark.parametrize("source", [
+    "await /" + "(" * 1000 + ")" * 1000 + "/;", "(" * 1000 + "await /x/" + ")" * 1000 + ";", "await /" + "({" * 1000 + "/;",
+    "await /" + "!" * 3000 + "a/;", "await /x/;\n" * 1000, "await /\\d/;\ntype T=await;\n" * 500])
+def test_deep_and_long_modules_are_accepted(source):
+    assert TypeScriptPipeline("x.mts").parse(source)["body"]
