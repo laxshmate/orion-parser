@@ -25,12 +25,12 @@
 | `cloud/six-langs` | 6 言語の作業の統合ブランチ(`cloud/audit9-stage2` から作成。C の統合が進んだら取り込む) |
 | `cloud/lang-env` | JavaScript / TypeScript の正解役と材料をクラウドにそろえる道具(取り込み済み) |
 | `cloud/lang-js-spec` | JavaScript / TypeScript の統合グラフの仕様の案(取り込み済み) |
-| `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(Maker J1、sonnet、worktree `/home/user/wt/j1`。作業中) |
+| `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(取り込み済み。検証中) |
 | `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(取り込み済み) |
 
 | `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(Maker TS-D、sonnet、worktree `/home/user/wt/tsd`。作業中) |
 | `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(Maker、sonnet、worktree `/home/user/wt/lc`。作業中) |
-| `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクトの固定版、`setup.sh corpus`、全ノード照合)(Maker、sonnet、worktree `/home/user/wt/corpus`。作業中) |
+| `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクト 10 本の固定版、`setup.sh jscorpus`、全ノード照合)(取り込み済み) |
 
 | `cloud/js-j2` | 段階 J2: JavaScript の名前解決(`ast`・`ref` 層、改名の検査・eslint-scope・実行時のスコープ・変異)(Maker J2、opus、worktree `/home/user/wt/j2`。作業中) |
 | `cloud/java-env` | Java の固定版の材料(OpenJDK 21.0.2)、文書の数値の再現、位置の付与の下調べ(Maker、sonnet、worktree `/home/user/wt/java-env`。作業中。`src/` は変えない) |
@@ -43,7 +43,7 @@
 |---|---|---|---|
 | 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料はそろった(§3.1)。全ノード照合と Test262 の受理は再現した(§3.0)。`check_typescript.py` と設定つきの比較はまだ |
 | 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | Maker が作業中(`cloud/lang-lc`。測定は `nice 19`) |
-| 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | Maker J1 が作業中 |
+| 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | 実装を取り込んだ(§3.4)。司令塔の測り直しと Checker J1 の検証中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
 | 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を Maker が作業中 |
 | 5 | TypeScript の追補(型、宣言ファイル、`tsconfig`) | 同上 | 未着手 |
@@ -123,6 +123,26 @@
 - 弱い所: CommonJS の 492 本はどれも最上位の `return` / `new.target` を使わない(CommonJS ゴール特有の構文は、このコーパスでは試せない)。ソースは 1,951 本で「数千」に届かない。
   zod・vscode-languageserver-node・preact・hono のテストは実行していない(ビルドやブラウザが要る)。`api.github.com` は 403(作業は止まっていない)。
 
+### 3.4 段階 J1: `.js` のモジュール判定と CommonJS の読み方(Maker J1 の報告。`cloud/js-j1` の `6a6fe979` を `744733c1` で取り込み済み)
+
+- 実装: `languages/javascript/node_format.py`(`package.json` の読み方、判定、V8 の誤りの文面の再現)、`pipeline.py`(`source_type` = `auto` / `script` / `commonjs` / `module`)。
+  CLI は `parse` / `tokens` の `--source-type`。`registry.get_pipeline(path)` で作る `.js` / `.cjs` / `.mjs` は `auto`(GUI と vscode_bridge もこれを通る)。
+  ファイルを渡さない `JavaScriptPipeline().parse()` は今までどおり Script。
+- Node 24.20.0 で確かめた規則(仕様 §2.2・§2.3 に反映): シンボリックリンクは解決した先で決める。`.mjs` / `.cjs` は `package.json` を読まない。
+  `.js` の探索は `node_modules` という名前のディレクトリでやめる。`"type"` の未知の文字列は「無い」と同じ、数・`null`・配列はエラー。
+  構文の検出は V8 の誤りの文面で決まる(`import` 文・`export`・`import.meta` が最初の誤りなら Module。包みの 5 つの名前の再宣言や最上位の `await` は、Module として読めるとき Module)。
+- Maker の測定: `kinds` 597 例で差 0、`pairs` 2,863 例で差 0(seed 1・2。最初の実行では差 40 件が出て、直してから 0)、`forms` 198 例で受理 / 拒否の差 0・受理 130 件の木の差 0。
+  Test262 の否定でない Script 用 88,192 件を CommonJS として読んで差 576(全部が ES2024 の外の構文。Script として読んでも同じ)、否定 8,075 件で差 4。
+  明示の Script / Module は抜き取り 1,500 本 × 2 で変更前と完全に同じ。`tests/languages/javascript` 329 件・`tests/languages/typescript` 426 件が通過。
+- **テストの期待を 1 行変えた**: `tests/languages/typescript/test_pipeline.py` の 1 件は、`.js` の最上位の `return x;` の拒否を期待していた。Node は CommonJS として受理するので、
+  そのテストは `source_type="script"` を明示する形にした。
+- Maker が申告した残り: (1) **明示の Module で `class C { x = await 1 }` を受理する**(Node も acorn も拒否。J1 の前からの不具合。`auto` では拒否)。
+  (2) 明示の Module は `<!--` を acorn と同じく受理(Node は拒否。仕様 §2.5 の「acorn が主」のまま)。(3) 両方が拒否するファイルで、どちらの読み方の誤りとして報告するかの違い
+  (`pairs` で 16〜17 件。受理 / 拒否は同じ。J11 の範囲)。(4) 構文の検出の文面の再現は近似(テンプレートの中の `await`、正規表現を割り算と読む字句の誤り)。
+  (5) 未確認: ルート直下の `/package.json`、`--preserve-symlinks`、UTF-8 でないソース、大文字の拡張子。
+- **司令塔の測り直し**: 固定した木 `/home/user/wt/s3`(`744733c1`)で、J1 の検査と既存の照合(全ノード照合の全件を含む)を流している(`/opt/orion-env/log/lang3`)。結果: (測定中)
+- **独立検証(Checker J1、opus)**: 固定した worktree `/home/user/wt/ckj1`(`744733c1`)、生成物は `/home/user/ckj1/`。判定: (検証中)
+
 ## 4. JavaScript / TypeScript の仕様の案(2026-12-24)
 
 `docs/specs/javascript-property-graph-spec.md`(1,035 行。Maker が書いた**案**で、実装も測定もまだ。`cloud/lang-js-spec` の `abcd5b90` を取り込み済み)。
@@ -168,3 +188,5 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
 
 - **実コードのコーパスの 10 本**(§3.3)。司令塔の判断で、Maker の選んだ 10 本をそのまま固定した。別のプロジェクトを足す・替える希望があれば差し替える。
   展開後の大きさは 326 MB(目安の 300 MB を少し超える)。zustand のテスト 1 件が固定版の Node で落ちるが、そのまま使う(呼び出しの記録には、落ちるテストを除いて使う)。
+- **明示の Module で `class C { x = await 1 }` を受理する不具合**(J1 の前から。Node も acorn も拒否)。司令塔の判断: 直す(正解役と一致させる。結果が変わるのは不正な入力だけ)。
+  Checker J1 の結果とあわせて、J1 の手直しとして Maker に出す。
