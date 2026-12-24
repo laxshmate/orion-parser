@@ -665,11 +665,15 @@ class DeclChecks:
                 size = d.get("size") if d["type"] == "ArrayDeclarator" else None
                 if size is not None and not has_statement_expression(size) and not self.names_any(size, names):
                     self.check_bound(size, self.constant(size), name)    # (before the function's own Sema: audit9 Zc)
-        self.check_parameter_specifiers(p, p["specifiers"], pchain, *(
+        # (the attributes after the name: once the declarator's type is made, `int f(int x(void a, int b)
+        # __attribute__((aligned(3))));`; spec 12.22.22)
+        name_at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
+        self.type_attributes(name_at, self.check_parameter_specifiers, p, p["specifiers"], pchain, *(
             self.declarator_attribute_split(p, p) if groups else ((), ())))
         if groups:
-            self.check_attribute_sema(groups, "param", self.derive_ft(self.spec_ft(p["specifiers"]), pchain),
-                                      name or "", declarator=p.get("declarator"), spec_start=self.start_of(p))
+            self.type_attributes(name_at, self.check_attribute_sema, groups, "param",
+                                 self.derive_ft(self.spec_ft(p["specifiers"]), pchain), name or "",
+                                 declarator=p.get("declarator"), spec_start=self.start_of(p))
 
     def check_new_tag_element(self, specifiers, chain):
         """`void f(struct S a[]);` with no `struct S` in scope: the parameter declares a new, incomplete

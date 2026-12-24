@@ -2027,11 +2027,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.release(bounds)
         self.release(later)
 
-    def type_attributes(self, name_at, check, *args):
-        """Run ``check``, which reports the errors of the attributes that make the type of the member whose name is at
-        ``name_at`` (a vector's size, `mode`): Sema makes those written after the name with the declarator
+    def type_attributes(self, name_at, check, *args, **kwargs):
+        """Run ``check``, which reports the errors of the attributes of the member or parameter whose name is at
+        ``name_at`` (a vector's size, `mode` …): Sema makes those written after the name with the declarator
         (``("later", name_at)``), those among the specifiers before it; spec 12.22.22."""
-        for held in self.hold(check, *args):
+        for held in self.hold(check, *args, **kwargs):
             self.acting_on(("later", name_at) if name_at is not None and held[0] > name_at else self.acting, self.release,
                            [held[:3]])
 

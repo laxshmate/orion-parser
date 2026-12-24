@@ -2710,8 +2710,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                 self.implicit_int(implicit[0], token.lexpos)
             if token.type == "FUNCTION_OPEN" and not self.tolerant and any(
                     sym.type == "STORAGE" and sym.value == "typedef" or sym.type in ("specifiers", "modifiers")
-                    and "typedef" in sym.value for sym in parser.symstack[:4]):
-                # (Parser::ParseDeclGroup: before the parameter declarations and Sema)
+                    and "typedef" in sym.value for sym in parser.symstack[:4]) and self.declarator_read(parser)[0]:
+                # (Parser::ParseDeclGroup: before the parameter declarations and Sema; of a function's declarator only,
+                # `typedef int x[-1] { }` lacks a `;`: spec 12.22.22)
                 raise self.before_declarator(self.attribute_error(parser, token, token.lexpos,
                                                                   "function definition declared 'typedef'"))
             if implicit is not None and token.type in ("=", ",", ";", "FUNCTION_OPEN") \

@@ -1243,6 +1243,8 @@ class _ExpressionParser:
     def extension(self, offset, message):
         """Is the extension ``message`` (as the parser words it) at ``offset`` an error?"""
         override = self.b.diag_override(offset, message)
+        if any(start <= offset < end for start, end in self.b.extension_spans):
+            return False                # (`__extension__ int x __attribute__((aligned(1 ?: 8)));`; spec 12.22.22)
         return not self.silent and override != "drop" and (self.b.strict or override == "error")
 
     def peek(self, value=None):
