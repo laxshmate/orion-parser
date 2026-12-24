@@ -27,7 +27,7 @@
 
 | 順 | 単位 | 受け入れ基準 | 状況 |
 |---|---|---|---|
-| 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料はそろった(§3.1)。全件の再現: 司令塔が測定中 |
+| 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料はそろった(§3.1)。全ノード照合と Test262 の受理は再現した(§3.0)。`check_typescript.py` と設定つきの比較はまだ |
 | 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | C の統合の測定が終わってから |
 | 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | Maker J1 が作業中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
@@ -36,8 +36,26 @@
 | 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 未着手 |
 | 7 | C++(位置、標準ヘッダ、起動の速さ → 仕様 → グラフ → 図) | 同上 | 未着手 |
 
-全件の再現(司令塔): 固定した木 `/home/user/wt/s1`(`36d6bc46`)で、`/opt/orion-env/log/lang1/run.sh` を 1 本ずつ・`nice 19`・再開できる形で流している
-(Annex B → acorn → Test262 の全ノード照合 → TS の conformance / compiler tests / lib / src/compiler → Test262 の受理と差の監査)。結果はここに書く。
+### 3.0 全件の再現(司令塔の測定。固定した木 `/home/user/wt/s1` = `36d6bc46`、`/opt/orion-env/log/lang1/run.sh`、1 本ずつ・`nice 19`、約 24 分)
+
+**文書の数値をクラウドで再現した。** 全ノード照合(木・トークン・コメント)の不一致は全部 0。
+
+| 照合 | 件数 | 比べた本数 | 正解役が拒否 | 不一致 | 文書の値 |
+|---|---|---|---|---|---|
+| Test262(JS、acorn) | 50,585 | 45,975(ノード 4,390,270、トークン 5,965,385) | 4,610 | **0** | 45,975 本で差 0 |
+| acorn の配布物 | 3 | 3(ノード 64,352、トークン 82,923) | 0 | **0** | 同じ |
+| TS conformance | 6,920 | 6,357 | 562 | **0** | 6,357 |
+| TS compiler tests | 7,887 | 7,690 | 197 | **0** | 7,690 |
+| TS lib + compiler API | 101 | 101 | 0 | **0** | 101 |
+| TS `src/compiler` | 77 | 77(ノード 836,242) | 0 | **0** | 77 |
+| Annex B の受理 | 838 ファイル・888 件 | — | — | **0** | 888 / 888 |
+| Test262 の受理(Node との 3 者比較) | 23,228 ファイル・43,654 件 | — | — | 503 | 差 503 |
+
+- Test262 の受理の差 503 件は、監査の道具(`audit_js_differences.py`)で全部が既知の分類に入った: decorators 38、import-assertions 140、import-attributes 143、
+  source-phase-imports 178(ここまで ES2024 の外の提案構文で 499)、node-call-assignment 4(Node 側の差)。文書の内訳と同じ。
+- TS conformance は終了コード 1: 正解役(typescript-estree)が 1 件で例外を出す(`jsdocDisallowedInTypescript.ts#3860`、
+  `Cannot set properties of null (setting 'typeAnnotation')`)。Orion の側の不一致ではない。
+- 再現していないもの: `check_typescript.py`(受理と診断の比較。再開の機能が無い)、設定つきの `check_ts_fixture_options.py`、出所の無い材料(アプリ、Next.js、node_modules の標本)。
 
 ### 3.1 JS / TS の材料と道具(Maker の報告。`cloud/lang-env` の `401fb359` を取り込み済み)
 
