@@ -25,7 +25,7 @@
 
 | 順 | 単位 | 受け入れ基準 | 状況 |
 |---|---|---|---|
-| 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料の取得: 作業中。再現の測定: C の測定が空いてから |
+| 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料はそろった(§3.1)。全件の再現: 司令塔が測定中 |
 | 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | C の統合の測定が終わってから |
 | 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)、`.jsx` | Node と同じ判定 | 未着手 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
@@ -33,6 +33,26 @@
 | 5 | TypeScript の追補(型、宣言ファイル、`tsconfig`) | 同上 | 未着手 |
 | 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 未着手 |
 | 7 | C++(位置、標準ヘッダ、起動の速さ → 仕様 → グラフ → 図) | 同上 | 未着手 |
+
+### 3.1 JS / TS の材料と道具(Maker の報告。`cloud/lang-env` の `401fb359` を取り込み済み)
+
+- 使い方: `tools/cloud/setup.sh python js ts`(作り直しは 40 秒)。置き場所は `/opt/orion-env/lang`(442 MB)。`env.sh` が固定版の Node を PATH の先頭に足し、
+  `ORION_LANG` `ORION_ACORN_TGZ` `ORION_TEST262_TGZ` `ORION_TS_TGZ` `ORION_TS_SRC_TGZ` を設定する。システムの node 22 と tsc 6 は変えていない。
+- そろったもの(チェックサムは文書・スクリプトの値と全部一致): Node 24.20.0、typescript 5.9.3、typescript-estree 8.75.0、acorn 8.14.1、
+  Test262 `d2596e26`、TypeScript 5.9.3 の npm の tgz とソース。
+- 足した道具: `tools/conformance/ts_ast_cases.py`(TS の全ノード照合の一覧を作る。件数は文書と一致: conformance 6,920、compiler 7,887、src/compiler 77、lib + API 101)。
+  `estree_check.py` は Linux でも空きメモリを待つ。`estree_oracle.cjs` は Linux でパイプの出力が切れていたのを直した(`process.exit` → `process.exitCode`。
+  これが無いと全ノード照合は Linux で必ず落ちる)。比較の判定には触れていない。
+- 小さな標本の全ノード照合は JS・TS とも差 0。全件はまだ(下の表の「全件の再現」)。
+- **再現できない材料**: アプリ 1,072 本、Next.js 473 本、node_modules の標本(JS 2,995 本、`.d.ts` 2,996 本)。出所の記録が無い。
+- **小さい検査 43 回のうち 7 回が失敗**(文書では差 0 のもの。`src/` は変えていない):
+  `check_ts_options`(531 中 352 差。検査側が古い: 既定の木の形が変わった。`ast_shape="legacy"` を渡すと差 0)、
+  `check_ts_declaration_modifiers`(検査側の不具合: 変数名が関数を隠して `UnboundLocalError`)、
+  `check_ts_evidence`(台帳が参照する規則 2 つが実装に無い)、
+  `check_ts_access_trivia`(差 1: `obj?. #x in obj;`)、`check_ts_namespace_await`(差 3)、`check_ts_statement_starts`(差 4: `let #x` の系統)、
+  `check_ts_type_list_starts`(差 4: `(true:T)=>0` の系統)。後ろの 4 つは解析器と正解役の差の可能性があり、切り分けが要る。
+- `tools/conformance/check_tables.py` が終了コード 1: C17 の表に shift/reduce 衝突が 6 件(JS / TS の表には無い)。C 側の確認が要る。
+- 受理の照合(`check_js_exponentiation.py`、`check_typescript.py`)は途中から再開できない。
 
 ## 4. JavaScript / TypeScript の仕様の案(2026-12-24)
 
