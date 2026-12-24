@@ -182,10 +182,7 @@ class Placer:
             s[0].at = s[1].at
 
     p_prefix = p_names = p_reference_list = p_requires_modifiers = p_catch_types = _list
-    p_local_class_modifiers = _list
-
-    def p_parameter_modifiers(self, p, value):
-        self._list(p, value)
+    p_parameter_modifiers = p_local_class_modifiers = _list
 
     def _clause(self, p, value):
         """x : empty | KEYWORD list"""
