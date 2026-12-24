@@ -36,7 +36,7 @@ Maker Z の残りの項目は実装が終わり、統合ブランチ `cloud/audi
 | 途中の統合(Za 2 回目 + Zb。`e845c842`) | 同じ値(pedantic は 5,306 本で差 0) | 退行 0・改善 0 | xk 25、vf 31、ty 36、ty2 30、xa 24、pw 27 | 5421 passed, 153 skipped, 59 failed, 59 errors |
 | **最終の統合(`0492e31a`)** | **同じ値**(cases 172 / 46、pedantic 5,739 本・11,478 回で差 0、graph 0、dataflow 0 / 0、cache 0、target_builtins 0、159 本は 158 / 1、tgt は px02 / px08 / px23 / px24 だけ) | **退行 0・改善 0** | **xk 25 / 25、vf 31 / 31、ty 36 / 36、ty2 30 / 30、xa 24 / 24、pw 27 / 28**(3 ターゲット × 2 モードとも。残りは `pw22.c`) | 5466 passed、153 skipped、56 failed、59 errors(既知の 115 件だけ) |
 | **差し戻しの統合(`095d7c22`)** | **同じ値**(cases 172 / 46、pedantic 7,587 本・15,174 回で差 0、graph 0、dataflow 0 / 0、cache 0、target_builtins 0、159 本は 158 / 1、tgt は px02 / px08 / px23 / px24 だけ) | **退行 0・改善 12**(一致 62,607 → 62,619) | 同じ(xk 25、vf 31、ty 36、ty2 30、xa 24、pw 27 / 28) | (測っていない。下の `62290dfb` で測る) |
-| **Zf を入れた最終(`62290dfb`)** | (測定中) | (測っていない。`095d7c22` との `src` の差は `targets.py` と `builtin_triples.py` の例外の削除だけ) | (同左) | (測定中) |
+| **Zf を入れた最終(`62290dfb`)** | **同じ値**(cases 172 / 46、pedantic 7,587 本・15,174 回で差 0、graph 0、dataflow 0 / 0、cache 0、target_builtins 0、159 本は 158 / 1、tgt は 3 構成とも 155 本 OK で残りは px02 / px08 / px23 / px24) | (測っていない。`095d7c22` との `src` の差は `targets.py` と `builtin_triples.py` の例外の削除だけ) | (同左) | 5630 passed、153 skipped、56 failed、59 errors(135 ファイル。既知の 115 件だけ) |
 
 - 再測定は `tools/cloud/remeasure.py`。比べる相手は材料に入っている Checker 3 の結果(`ck9h/re/*.jsonl`、202a865 時点)です。
   **Windows 版と Linux 版の clang 18.1.8 の判定は、62,876 判定すべてで同じでした。** 156 組のうち 3 組(`ck2vr__CK_*`、1,512 本)は、
