@@ -1,0 +1,74 @@
+//# block-function script
+{ function g() {} } (function () { debugger })(typeof g)
+//# block-function-in-function script
+(function () { { function g() {} } debugger; return typeof g })()
+//# before-the-block script
+(function () { var a = typeof g; { function g() {} } debugger; return a })()
+//# outer-let-prevents script
+(function () { { let g = 1; { function g() {} debugger } } return typeof g })()
+//# parameter-prevents script
+(function (g) { { function g() {} debugger } debugger; return typeof g })(1)
+//# parameter-with-default-prevents script
+(function (g, h = 1) { { function g() {} } debugger; return typeof g })(1)
+//# pattern-parameter-prevents script
+(function ({ g }) { { function g() {} } debugger; return typeof g })({})
+//# top-level-let-prevents script
+(function () { let g = 1; { function g() {} debugger } debugger; return g })()
+//# async-function-is-not-hoisted script
+(function () { { async function g() {} debugger } debugger; return typeof g })()
+//# generator-is-not-hoisted script
+(function () { { function* g() {} debugger } debugger; return typeof g })()
+//# write-in-the-block script
+(function () { { g = 1; function g() {} debugger } debugger; return typeof g })()
+//# strict-code script
+(function () { 'use strict'; { function g() {} debugger } debugger; return typeof g })()
+//# strict-function-in-sloppy-block script
+(function () { { function g() { 'use strict' } } debugger; return typeof g })()
+//# with-explicit-var script
+(function () { var g = 1; { function g() {} } debugger; return g })()
+//# with-top-level-function script
+(function () { function g() { return 1 } { function g() { return 2 } } debugger; return g() })()
+//# two-blocks script
+(function () { { function g() { return 1 } } { function g() { return 2 } } debugger; return g() })()
+//# twice-in-a-block script
+(function () { { function g() { return 1 } function g() { return 2 } } debugger; return g() })()
+//# if-without-block script
+(function (a) { if (a) function g() {} debugger; return typeof g })(1)
+//# if-else-without-block script
+(function (a) { if (a) function g() {} else function h() {} debugger; return [g, h] })(0)
+//# if-function-uses-itself script
+(function (a) { if (a) function g() { g = 1; debugger; return g } g(); return typeof g })(1)
+//# switch-case-function script
+(function (a) { switch (a) { case 1: function g() {} debugger } debugger; return typeof g })(1)
+//# labelled-function script
+(function () { { l: function g() {} } debugger; return typeof g })()
+//# labelled-top-level-function script
+(function () { l: function g() {} debugger; return typeof g })()
+//# catch-var-is-the-parameter script
+(function () { var e = 0; try { throw 9 } catch (e) { var e = 1; debugger } return e })()
+//# catch-var-without-outer script
+(function () { try { throw 9 } catch (e) { var e = 1; debugger } debugger; return e })()
+//# catch-var-in-for-in script
+(function () { try { throw 9 } catch (e) { for (var e in { a: 1 }) { debugger } } return e })()
+//# catch-parameter-does-not-prevent script
+(function () { try { throw 9 } catch (f) { { function f() {} } debugger } debugger; return typeof f })()
+//# catch-pattern-prevents script
+(function () { try { throw {} } catch ({ f }) { { function f() {} } debugger } debugger; return typeof f })()
+//# for-head-prevents script
+(function () { for (let f = 0; f < 1; f++) { { function f() {} debugger } } debugger; return typeof f })()
+//# for-body-function script
+(function () { for (var i = 0; i < 1; i++) { function f() { return i } } debugger; return f() })()
+//# block-function-named-arguments script
+(function () { { function arguments() {} } debugger; return typeof arguments })()
+//# block-function-closure script
+(function () { { let l = 1; function g() { return l } } debugger; return g() })()
+//# in-an-arrow script
+(() => { { function g() {} } debugger; return typeof g })()
+//# in-separate-body script
+(function (a = () => typeof g) { { function g() {} } debugger; return a() })()
+//# commonjs-block-function commonjs
+{ function g() {} } (function () { debugger; return g })()
+//# module-block-function module
+{ function g() {} debugger } (function () { debugger; return typeof g })()
+//# for-in-with-initializer script
+(function () { for (var i = 0 in {}) {} debugger; return i })()

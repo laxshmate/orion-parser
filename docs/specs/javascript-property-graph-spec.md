@@ -1,6 +1,7 @@
 # JavaScript / TypeScript 属性つき統合グラフ 仕様書(案)
 
-状態: **案**(2026-12-24)。実装はまだ無い。司令塔とユーザの確認で確定する(決めていない点は §17)。
+状態: **案**(2026-12-24)。段階 J2(名前解決: §5・§6 のうち `File` / `Func` / `Type` / `Var` / `Use` / `Block` と `ast`・`ref` 層)は
+実装済みで、§5・§6・§15.2 はその結果で直した。ほかの節は案のまま(決めていない点は §17)。
 対象: `src/orionparser/languages/javascript` と `languages/typescript` の自作パーサが出す AST(ESTree の形)。
 C の仕様 [c-property-graph-spec.md](c-property-graph-spec.md) と Python の仕様
 [python-property-graph-spec.md](python-property-graph-spec.md) と同じ枠組み(ノード種別・辺の層・図の共通形・描画)を使う。
@@ -10,6 +11,7 @@ C の仕様 [c-property-graph-spec.md](c-property-graph-spec.md) と Python の�
 
 - **[確認]** この案を書くときに自分で動かして見たこと。条件は §16.1。**固定版(Node 24.20.0、TypeScript 5.9.3、acorn 8.14.1)では
   なく手元の版で動かしたものが多い**ので、採用する前に固定版で取り直す。
+- **[固定版]** 固定版(Node 24.20.0、acorn 8.14.1、eslint-scope 9.1.2)で確かめたこと。§6 の表は全部これで取り直した。
 - **[文書]** リポジトリの文書の記載。再実行していない。
 - **[案]** これから決めること・推測。印の無い規則も案であり、実装と検査で確かめるまで正しいとは言わない。
 - `ES §x` は ECMA-262 2024(第 15 版)の節番号。
@@ -136,7 +138,8 @@ Node と同じ規則にする。入力の例と結果は、Node 22.24.0 で動�
 ```
 src/orionparser/graph/
   js_model.py      語彙(model.py と py_model.py に無いものだけ)
-  js_builder.py    ESTree → 統合グラフ(スコープ、ノード、ref、type)
+  js_builder.py    ESTree → 統合グラフ(スコープ、ノード、ref、type)。J2 で `build_js_graph(source, *, path, goal)`
+  js_globals.py    大域の名前の表(ES2024 / Node 24.20.0 / lib.dom.d.ts)。`tools/conformance/gen_js_globals.cjs` が作る
   js_flow.py       cfg と dfg
   js_project.py    モジュール解決、複数ファイルの結合、呼び先の解決
   js_views.py / js_lists.py / js_cache.py
@@ -199,6 +202,9 @@ tests/conformance/
 | `Unresolved` | 解決できなかった対象 | `name`, `what`(`callee`/`type`/`symbol`/`module`), `reason` |
 | `Entry` / `Exit` | スコープの入口・出口。例外の出口は `Exit(how=raise)` | — |
 
+段階 J2 で作るのは `File` `Func` `Type` `Var` `Use` `Block` と、名前と同じ仕方で解決する `Ope`(`This` / `Super` / `Meta`。§6.5)、
+宣言の無い名前の `Unresolved`。ほかは J3 から。J2 の間は、間の式や文のノードが無いので、`ast` の親は一番近い上の 6 種類のノードになる。
+
 **新しい種類は `Export` だけ**(Python の追加分 `Import`・`Stmt` は使う)。Python の `With` は文脈管理の意味なので、JavaScript の
 `with` 文には使わない(`Stmt(type=with)` と `Block(scope_kind=with)`)。
 
@@ -216,8 +222,16 @@ tests/conformance/
 | `static-block` | `static { … }` | 本体は関数と同じ扱い(ES §15.7.11) |
 
 `async` とジェネレータは種類ではなく属性(どの種類とも組み合わさる)。フィールドの初期化子と `static` ブロックを `Func` にするのは、
-外側の関数の制御フローやデータフローに混ぜないため。ESLint の code path も別の経路にする。V8 は 1 クラスのフィールドを
-まとめて 1 つの関数にするはずなので(バイトコードでは未確認)、突き合わせのときに合わせる(§15.3)。
+外側の関数の制御フローやデータフローに混ぜないため。ESLint の code path も別の経路にする。V8 は 1 クラスのインスタンスの
+フィールドをまとめて 1 つの関数に、静的なフィールドと `static` ブロックをまとめて別の 1 つの関数にする [固定版: バイトコード]。
+突き合わせのときに合わせる(§15.3)。
+
+位置と名前(J2 で決めた細部):
+
+- メソッド・ゲッタ・セッタ・コンストラクタの `Func` の範囲は `MethodDefinition` / `Property`(キーを含む)。計算されるキーの式は
+  その範囲の中にあるが、`ast` の親は外側(クラスか外の関数)で、中の `this` も名前も外側に属する。
+- `static` ブロックの `Func` は、文を直接の子に持つ(本体の `Block` は作らない)。フィールドの初期化子は右辺の式の範囲。
+- 名前の付いた関数式は `Block(scope_kind=fn-name)` → `Func` の 2 段で、範囲は同じ。
 
 ### 5.2 位置
 
@@ -246,15 +260,23 @@ tests/conformance/
 | 属性 | 値 |
 |---|---|
 | `role` | `global` / `local` / `param` / `import` / `attr`(クラスのフィールド、`this.x`)/ `enumerator`(TypeScript) |
-| `decl_kind` | `var` `let` `const` `class` `function` `param` `catch` `import` `fn-name`(関数式の自分の名前)`class-name`(クラスの中から見える自分の名前)`arguments` `cjs-wrapper`(`require` など)`implicit-global` `undeclared`(読みだけで宣言が無い) |
-| `scope` | 属するスコープの節点の `scope_key` |
-| `mutable` | `const`・`import`・`class-name`・`fn-name` は `False` |
+| `decl_kind` | `var` `let` `const` `class` `function` `param` `catch` `import` `fn-name`(関数式の自分の名前)`class-name`(クラスの中から見える自分の名前)`arguments` `cjs-wrapper`(`require` など)`implicit-global` `undeclared`(既知の大域。宣言は無い)`default-export`(`*default*`)`private`(`#x`) |
+| `scope` | 属するスコープの節点(`File` / `Func` / `Type` / `Block`)の ID |
+| `mutable` | `const`・`import`・`class-name`・`fn-name`・`default-export` は `False` |
+| `global_object` | Script の大域のとき。`var`・関数・宣言の無い名前は `True`、`let` / `const` / `class` は `False`(宣言の環境) |
+| `per_iteration` | ループの先頭の `let`(`for`)、`let` / `const`(`for-in` / `for-of`)。`for (const …;;)` は反復ごとではない |
+| `written_by_eval` / `aliased_by_arguments` | §6.7 / §6.5 |
+| `builtin` | `undeclared` のとき `es` / `node` / `dom`(この順に調べる) |
+| `imported` / `module` | `import` のとき。相手での名前(`default`、`*`)と指定子 |
+| `member` / `is_static` | private 名のとき。`field` / `method` / `accessor`(get と set の組は 1 つの `Var`) |
 | `captured` | 内側の関数から使われる |
 | `default` / `annotation` / `param_index` | 引数のとき |
 | `annexb` | §6.3 でできた関数スコープの束縛 |
 
 Python は CPython の symtable に合わせて使う側のスコープにも `free` の `Var` を作るが、JavaScript には対応する正解の表が無いので
 **作らない**。`Use` から束縛の `Var` へ直接 `ref` を張る(関数をまたぐときは辺に `closure=True`)。
+同じスコープの同じ名前は 1 つの `Var` にまとめる(`var` の重複、`var` と関数、引数と本体の `var`)。`ast` の親は属するスコープの節点で、
+`role` は `decl`、宣言が無いもの(`arguments`、包みの引数、既知の大域、暗黙の大域)は `symbol`。位置は最初の宣言。
 
 ### 5.5 `Ope.type`
 
@@ -272,7 +294,7 @@ Python は CPython の symtable に合わせて使う側のスコープにも `f
 ID の付け方は `model.py` の `IdAllocator` と Python の形をそのまま使う(`パス::qualname`、`パス::qualname#連番`、
 `パス::スコープ:名前`、`パス::qualname#entry` / `#exit` / `#raise`、`パス::@file`)。絶対パスは入れない。
 
-JavaScript に公式の修飾名は無いので、次で決める [案]。
+JavaScript に公式の修飾名は無いので、次で決める(J2 で実装)。同じ修飾名の 2 つ目からは `#2`、`#3` … を付ける。
 
 | 入力 | qualname |
 |---|---|
@@ -283,9 +305,13 @@ JavaScript に公式の修飾名は無いので、次で決める [案]。
 | `xs.map(x => x)` | `<arrow>`。同名が複数あれば `scope_key` の `#n` で分ける |
 | `class C { ['a' + b](){} }` | `C.[computed]` |
 | 最上位 | `<module>`(どのゴールでも) |
+| 名前の無い関数・クラス・オブジェクト | `<anonymous>`、`<class>`、`<object>.k` |
+| フィールドの初期化子、`static` ブロック | `C.<field x>`、`C.static <field x>`、`C.<static>` |
 
 名前の推定は ES §8.4.5(NamedEvaluation)の範囲だけ: 変数の初期化、単純な代入、既定値、オブジェクトのプロパティ、フィールド。
-`module.exports = function(){}` には名前が付かない [確認: `name` は空文字列]。
+`module.exports = function(){}` には名前が付かない [固定版: `name` は空文字列]。代入先が括弧つき(`(y) = function(){}`)なら付かず
+[固定版]、右辺が括弧つき(`y = (function(){})`)なら付く [固定版: `y`]。括弧は AST に無いので代入先の前後の `tokens` で見る。
+`{ __proto__: function(){} }` は付かず、`export default` は `default`。V8 が関数に付けた名前(バイトコードの見出し)と全ファイルで照合する(§15.2)。
 
 ## 6. 名前解決(`ref` 層)
 
@@ -294,11 +320,16 @@ JavaScript に公式の修飾名は無いので、次で決める [案]。
 | 辺 | 属性 |
 |---|---|
 | `Use` → `Var` | `access` = `read` / `write` / `readwrite` / `call` / `del`、関数をまたげば `closure=True` |
-| 宣言の節点(`Func`・`Type`・`Import`・`Ope(Assign)`)→ `Var` | `access=bind` |
+| 宣言の節点(`Func`・`Type`・`Import`・`Ope(Assign)`)→ `Var` | `access=bind`、`range`(宣言の識別子の範囲)、`init`(そこで値が入るか)、`hoisted`(入口でできる)。**J2 の間は `Ope(Assign)` と `Import` が無いので、変数・引数・import の辺は、宣言を囲む `Block` / `Func` / `File` から出す**。J3 で出どころを替える |
 | `Var(import)` → 相手のモジュールの `Var` | `access=alias`(プロジェクト結合の後。§10) |
 | `Var`(ブロックの関数)→ `Var`(関数スコープ、`annexb`) | `access=annexb`(§6.3) |
-| `Use(#p)` → `Var(attr)` / `Func`(private 名) | ES §9.2。クラスの字句の入れ子で決まるので `direct` |
+| 宣言を囲む節点 → `Var` | `access=write`、`range`。`var x = 1` の書き込みが宣言した `var` と別の束縛へ行くときだけ(§6.3 の `catch`、`with`) |
+| `Use(#p)` → `Var(attr)`(private 名) | ES §9.2。クラスの字句の入れ子で決まるので `direct`。メソッドの `Func` からはその `Var` へ `bind` |
+| `Use` → `Unresolved` | 宣言が無い(§6.6)。`with` の中では、束縛への `candidate` に加えて張る(§6.7) |
 | `Use(ラベル)` は作らない | `break lab` は cfg の辺で表す |
+
+全部の `ref` の辺が `certainty` を持つ(`direct` / `candidate` / `unresolved`)。`delete x` は `access=del`、`typeof x` は `Use` に `typeof=True`、
+`export { x }` は `access=read` で `Use` に `export=True`(そこで値を読むわけではない)。省略形 `{ a }` の `Use` は 1 つ。
 
 プロパティ名(`a.b` の `b`、`{b: 1}` の `b`)は名前の使用ではない。`Use` にしない。受け手がそのクラスの `this` のときだけ、
 `Ope(Member)` から `Var(role=attr)` へ `ref` を張る(確度は §8.4)。
@@ -321,7 +352,17 @@ JavaScript に公式の修飾名は無いので、次で決める [案]。
 | `static` ブロック・フィールド | `Func` | §5.1 | ES §15.7.10、§15.7.11 |
 | `with` | `Block(scope_kind=with)` | 静的には分からない | ES §9.1.1.2、§14.11 |
 
-例と結果(すべて V8 で動かして確かめた [確認]):
+補足(J2 で決めた細部):
+
+- 「引数に式がある」は ContainsExpression(ES §15.1.2)= 既定値か計算されるキーが、入れ子のどこかにある。分割代入だけ(`{a}`)や残余引数だけ
+  なら分けない。V8 は「単純でない引数」なら全部分けるが、式が無ければ外から区別できない [固定版: `scopeChain`]。
+- 名前の付いた関数式のスコープは関数の外側に 1 つ。同名の引数・`var` があれば内側が勝つ。
+- `switch` の判断の式、`with` の対象の式、`for-in` / `for-of` の `var` の先頭は外側のスコープ。`for (let x of x)` の右の `x` は内側(TDZ)。
+- `extends` の式はクラスのスコープの中(自分の名前は TDZ)だが、private 名は外側のクラスのもの(ES §15.7.14)。
+- `export default` の束縛は `*default*`。名前のある関数・クラスなら、その名前の束縛だけを作る。
+- CommonJS は、包みの引数 5 つを常に `File` の `Var` にする。最上位の `arguments` は包みの関数のもの。
+
+例と結果(すべて V8 で動かして確かめた [固定版]):
 
 | 入力 | グラフ |
 |---|---|
@@ -337,9 +378,13 @@ JavaScript に公式の修飾名は無いので、次で決める [案]。
   (ES §10.2.11、§16.1.7)。関数宣言の束縛の定義の位置は「入口」とし、`bind` の辺に `hoisted=True` を付ける。
 - **ブロックの中の関数宣言**(ES §B.3.2): strict でなく、普通の関数(`async`・ジェネレータでない)で、外側のブロックの
   `let`/`const` や引数名と衝突しないときだけ、関数スコープにも `var` の束縛ができる。宣言の文を実行した時点で、ブロックの束縛の値が
-  関数スコープの束縛へ写る。`Var` を 2 つ作り、`ref(access=annexb)` と `dfg` で結ぶ。
+  関数スコープの束縛へ写る。`Var` を 2 つ作り、`ref(access=annexb)` と `dfg` で結ぶ。関数スコープに `var` か関数の束縛が既にあれば、
+  新しく作らずにそれへ結ぶ(`annexb` の印は、この規則だけでできた `Var` に付ける)。
+- 衝突として見るもの: 間にあるブロック・`for`・`switch` の `let` / `const` / `class` / **ブロックの関数**、分割代入の `catch` の引数、関数の引数、
+  関数の最上位の `let` など。単純な `catch (f)` の引数は妨げない(ES §B.3.4)。同じブロックの中の同名の関数 2 つは、両方とも写す(V8 と同じ)。
+- `arguments` という名前のブロックの関数は、新しい束縛を作らず `arguments` の束縛へ写る。
 
-| 入力(strict でない) | 結果 [確認] |
+| 入力(strict でない) | 結果 [固定版] |
 |---|---|
 | `{ function g(){} } typeof g` | `function`(外の `g` は関数スコープの `Var`) |
 | `var a = typeof g; { function g(){} } a` | `undefined`(束縛はあるが、まだ写っていない) |
@@ -348,10 +393,15 @@ JavaScript に公式の修飾名は無いので、次で決める [案]。
 | `{ async function g(){} } typeof g` | `undefined` |
 | `{ g=1; function g(){} } typeof g` | `number`(`g=1` はブロックの束縛への書き込み) |
 | `'use strict'; { function g(){} } typeof g` | `undefined` |
+| `{ function g(){return 1} { function g(){return 2} } } g()` | 言語仕様では 1、**V8 は 2** |
+
+  最後の行は V8 が言語仕様と違う: 内側の `g` を `var g` に替えると外側のブロックの関数 `g` とぶつかる(ES §B.3.2.1、§14.2.1)ので写らない。
+  Test262 の `annexB/language/function-code/block-decl-nested-blocks-with-fun-decl.js` が 1 を期待する。グラフは言語仕様に合わせ、内側から
+  関数スコープへの `annexb` の辺を張らない。外の `g` が関数スコープの `var` に結ばれることは、どちらでも同じ。
 
 - `catch (e) { var e = 1 }`(ES §B.3.4): `var e` の束縛は関数スコープにできるが、初期化の書き込みは `catch` の引数へ行く。
-  宣言と書き込みで行き先が違う唯一の形。`Ope(Assign, declared=var)` の `bind` は関数スコープの `Var`、`write` は `Var(catch)`
-  [確認: `var e=0; try{throw 9}catch(e){var e=1} e` は 0]。
+  宣言と書き込みで行き先が違う(ほかは `with` の中の `var x = 1` だけ)。`bind` は関数スコープの `Var`(`init=False`)、`write` は `Var(catch)`
+  [固定版: `var e=0; try{throw 9}catch(e){var e=1} e` は 0]。`for (var e in …)` も同じ。
 
 ### 6.4 TDZ
 
@@ -363,19 +413,31 @@ JavaScript に公式の修飾名は無いので、次で決める [案]。
 - 別の関数から外側の `let` を読む → 静的に順序が決まらないので付ける。
 - `switch(1){ case 0: let z=1; case 1: z=2 }` → `z=2` に付ける [確認: ReferenceError]。
 
-Python の `maybe_unbound`(`LOAD_FAST_CHECK`)に当たる。V8 のバイトコードは必要な読みにだけ `ThrowReferenceErrorIfHole` を
-出すので(上の 4 つの例の全部で、出る・出ないが表記のとおりだった [確認])、これを正解役にする。ただし V8 は同じ束縛の 2 回目以降の検査を省くことがあり、どの条件で省くかは
-調べていない。比べ方は「省かれた読みは、検査済みの読みが必ず先に通ること」を確かめる形にする [案]。
+Python の `maybe_unbound`(`LOAD_FAST_CHECK`)に当たる。**規則は V8 が `ThrowReferenceErrorIfHole` を出す条件と同じにした** [固定版: 全ファイルで
+束縛ごとの個数が一致。§15.2]。対象は `let` / `const` / `class`、クラスの中から見える自分の名前、import(名前空間 `* as ns` は除く)、単純でない引数、
+分割代入の `catch` の引数。次のどれかなら `maybe_tdz=True`:
+
+1. 束縛と別の関数にある(フィールドの初期化子・`static` ブロックも別の関数)。後から必ず呼ばれる関数でも付く。
+2. 束縛が `switch` のスコープにある。
+3. 初期化が終わる位置(宣言子の終わり、`for-in` / `for-of` は右の式の終わり、クラスは本体の終わり)より前に書かれている。
+   `let x = x`、`(a = b, b)`、`class A extends A` がこれ。`let { a, b = a } = o` の `a` は実際には読めるが、V8 も検査を出すので付ける。
+
+`delete x`、`export { x }`、import への書き込み(いつでも TypeError)には付けない。Script の最上位の `let` も同じ規則。
+
+V8 は既定では、**先に通った検査に支配される 2 回目以降の検査を省く**(`--ignition-elide-redundant-tdz-checks`、既定で有効)。上の比較は
+これを切って行う(`--no-ignition-elide-redundant-tdz-checks`)。
 
 ### 6.5 `this`・`super`・`arguments`・`new.target`
 
 - `this` は名前ではない。`Ope(This)` に `binds_to`(解決したスコープの節点の ID)を持たせる。アローと直接の `eval` は外側へたどる
-  (ES §9.4.4)。行き先は `Func`(普通の関数・メソッド・フィールド・`static` ブロック)か `File`。
+  (ES §9.4.4)。行き先は `Func`(普通の関数・メソッド・フィールド・`static` ブロック)か `File`。`super` は `Ope(Super)`、`new.target` は
+  `Ope(Meta, name=new.target)` で同じ規則、`import.meta` は `Ope(Meta, name=import.meta)` で `File`。計算されるキーと `extends` の中は外側。
+  途中のアローも含めて `Func.uses_this=True` にする。
 - 受け手の型が分かるのは、クラスのメソッド・ゲッタ・コンストラクタ・フィールドの `this`(そのクラスかサブクラスのインスタンス。
   `static` ならクラス自身)。普通の関数の `this` は呼び方で決まるので型を言わない。メソッドも `const m = c.m; m()` のように
   取り出せるので、`this` から作る呼び先は `candidate` までにする(private を除く。§9.2)。
 - `arguments` は `Var(decl_kind=arguments)`。使う関数にだけ作る。strict でなく引数が単純なとき、`arguments[0]` と引数は同じ値を指す
-  (ES §10.4.4)[確認: `(function(a){ arguments[0]=9; return a })(1)` は 9]。その引数の `Var` に `aliased_by_arguments=True`
+  (ES §10.4.4)[固定版: `(function(a){ arguments[0]=9; return a })(1)` は 9]。その引数の `Var` に `aliased_by_arguments=True`
   を付け、dfg が不完全であることを示す(C の `address_taken` と同じ考え)。
 
 ### 6.6 宣言の無い名前
@@ -383,7 +445,8 @@ Python の `maybe_unbound`(`LOAD_FAST_CHECK`)に当たる。V8 のバイトコ�
 どのスコープにも束縛が無い名前は、大域オブジェクトの名前として扱う。
 
 - 既知の名前(ES の組込み、Node の大域、`lib.dom.d.ts` の名前): `Var(role=global, decl_kind=undeclared, builtin=es|node|dom)`。
-- strict でない所での `q = 1`: `Var(decl_kind=implicit-global)` を作る(プロジェクト全体で 1 つ)。strict なら例外の辺。
+- strict でない所での `q = 1`: `Var(decl_kind=implicit-global)` を作る(J2 では 1 ファイルに 1 つ。プロジェクト結合で全体に 1 つ)。
+  そのファイルの `q` の使用は全部(strict の所も)これに結ぶ。strict なら例外の辺。
 - 読みだけで既知でもない: `Unresolved(what=symbol, reason=宣言が見つからない)`。その文に暗黙の例外の辺。`typeof q` は例外にならない
   (ES §13.5.3)。
 
@@ -391,10 +454,16 @@ Python の `maybe_unbound`(`LOAD_FAST_CHECK`)に当たる。V8 のバイトコ�
 
 | 形 | 扱い |
 |---|---|
-| 直接の `eval(…)`、strict でない | 呼び出した関数の `var` スコープに新しい束縛ができうる(ES §19.2.1.3)[確認]。そのスコープと、そこを通って外へ解決する内側の名前の `ref` を `certainty=candidate, basis=dynamic-scope` に落とす。スコープの節点に `dynamic_scope=["eval"]` |
-| 直接の `eval(…)`、strict | 新しい束縛は外へ漏れない [確認]。ただし外側の変数への書き込みはありうるので、見えている全束縛に `written_by_eval=True` を付け、dfg を不完全とする |
-| 間接の `eval`(`(0,eval)(…)`)、`new Function(…)` | 大域のスコープだけに影響する(ES §19.2.1.1、§20.2.1.1.1)。Script の大域の名前だけ確度を落とす |
-| `with (o) { x }` | 本体の中の名前は `o` のプロパティかもしれない(ES §14.11)。字句の束縛へ `candidate`、加えて `Unresolved(what=symbol, reason=with の対象のプロパティかもしれない)` へ。`with` の中で宣言された束縛は落とさない |
+| 直接の `eval(…)`、strict でない | 呼び出した関数の `var` スコープに新しい束縛ができうる(ES §19.2.1.3)[固定版]。そのスコープを**通って外へ**解決する名前(内側の関数の中も)の `ref` を `certainty=candidate, basis=dynamic-scope, dynamic=["eval"]` に落とす。そのスコープや内側のブロックに束縛がある名前は変わらないので落とさない。スコープの節点に `dynamic_scope=["eval"]` |
+| 引数の既定値の中の直接の `eval` | 引数の外側に専用の環境ができる(ES §10.2.11)。引数の名前は落とさず、関数の外へ出る名前だけ落とす |
+| Script の最上位の直接の `eval` | できるのは大域の束縛なので、名前の行き先は変わらない。落とさない(V8 も実行時の探索にしない)。`File` に `dynamic_scope=["eval"]` |
+| 直接の `eval(…)`、strict | 新しい束縛は外へ漏れない [固定版]。落とさない。節点に `dynamic_scope=["strict-eval"]` |
+| 直接の `eval` 全部 | 外側の変数への書き込みがありうるので、見えている全束縛に `written_by_eval=True` を付け、dfg を不完全とする |
+| 間接の `eval`(`(0,eval)(…)`、`eval?.(…)`)、`Function(…)` | 大域のスコープだけに影響する(ES §19.2.1.1、§20.2.1.1.1)。同じ名前の大域ができても行き先は同じなので落とさず、`eval` を直接の呼び出し以外に使ったときと `Function` を呼んだときに `File` の `dynamic_scope` に `indirect-eval` を入れる |
+| `with (o) { x }` | 本体の中の名前は `o` のプロパティかもしれない(ES §14.11)。字句の束縛へ `candidate`(`dynamic=["with"]`)、加えて `Unresolved(what=symbol, reason=with の対象のプロパティかもしれない)` へ。`with` の中で宣言された束縛は落とさない。`with (o) { var x = 1 }` は、宣言は関数、書き込みは `o.x` かもしれないので `write` の辺を別に張る |
+
+直接かどうかは、呼び先が識別子 `eval` で `?.` でないこと。`(eval)(…)` も直接(V8 も同じ [固定版])。`eval` が局所の束縛でも直接とみなす
+(値が本物の `eval` なら直接の `eval` になるため)。
 
 文字列リテラルの `eval("…")` の中身は解析しない(§17 D3)。
 

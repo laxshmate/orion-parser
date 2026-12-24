@@ -1,0 +1,16 @@
+//# for-let script
+{ let fs = []; for (let i = 0; i < 2; i++) fs.push(() => i); fs.map(f => f()) }
+//# for-let-two script
+{ let fs = []; for (let i = 0, j = 5; i < 2; i++, j--) fs.push(() => i + ',' + j); fs.map(f => f()) }
+//# for-const script
+{ let fs = []; for (const o = { n: 0 }; o.n < 2; o.n++) fs.push(() => o.n); fs.map(f => f()) }
+//# for-in-let script
+{ let fs = []; for (let k in { a: 1, b: 2 }) fs.push(() => k); fs.map(f => f()) }
+//# for-of-const script
+{ let fs = []; for (const v of [1, 2]) fs.push(() => v); fs.map(f => f()) }
+//# for-of-pattern script
+{ let fs = []; for (let [v, w = v] of [[1], [2]]) fs.push(() => v + ',' + w); fs.map(f => f()) }
+//# for-var script
+{ let fs = []; for (var q = 0; q < 2; q++) fs.push(() => q); fs.map(f => f()) }
+//# for-of-var script
+{ let fs = []; for (var r of [1, 2]) fs.push(() => r); fs.map(f => f()) }

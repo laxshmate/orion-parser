@@ -1,0 +1,92 @@
+//# read-before-let script
+(function () { { x1; let x1 = 1 } })()
+//# straight-line script
+(function () { let b = 1; const c = b; debugger; return c })()
+//# closure-called-early script
+(function () { function f() { return l } f(); let l = 1 })()
+//# closure-called-late script
+(function () { let l = 1; return (() => l)() })()
+//# switch-skips-declaration script
+(function () { switch (1) { case 0: let z = 1; case 1: z = 2 } })()
+//# switch-same-case script
+(function () { switch (0) { case 0: let z = 1; { z } } })()
+//# own-initializer script
+(function () { let x = x })()
+//# typeof-in-tdz script
+(function () { typeof t; let t })()
+//# typeof-undeclared script
+(function () { return typeof nowhere })()
+//# undeclared-read script
+(function () { return nowhere })()
+//# write-before-let script
+(function () { w = 1; let w })()
+//# update-before-let script
+(function () { w++; let w = 1 })()
+//# const-write script
+(function () { const c = 1; c = 2 })()
+//# default-reads-later-param script
+(function (a = b, b) {})()
+//# default-reads-earlier-param script
+(function (a, b = a) { return b })(1)
+//# default-reads-itself script
+(function (a = a) {})()
+//# for-of-head-reads-its-variable script
+(function () { for (let x of x) ; })()
+//# for-in-head-reads-its-variable script
+(function () { for (const x in { a: x }) ; })()
+//# for-let-initializer script
+(function () { for (let i = 0, j = i; j < 1; j++) i })()
+//# class-reads-itself-in-heritage script
+(function () { class A extends A {} })()
+//# class-reads-itself-in-computed-key script
+(function () { class A { [A]() {} } })()
+//# class-reads-itself-in-static-field script
+(function () { class A { static s = A } return A.s })()
+//# class-reads-itself-in-static-block script
+(function () { class A { static { A } } })()
+//# class-before-declaration script
+(function () { new K; class K {} })()
+//# class-expression-name script
+(function () { return new (class K { m() { return K } })().m() })()
+//# catch-pattern-default script
+(function () { try { throw {} } catch ({ a = b, b }) {} })()
+//# pattern-default-reads-earlier script
+(function () { let { a, b = a } = { a: 1 }; return b })()
+//# pattern-default-reads-later script
+(function () { let { a = b, b } = {} })()
+//# loop-body-let script
+(function () { for (var i = 0; i < 2; i++) { let l = i; l } })()
+//# use-after-loop-in-block script
+(function () { { let q = 1; while (q) { q = 0 } q } })()
+//# script-level-let script
+sl; let sl = 1
+//# script-level-let-from-function script
+(function () { return sm })(); let sm = 1
+//# module-let module
+(function () { return ml })(); let ml = 1
+//# module-import-read module
+import { sep } from 'node:path'; sep; (() => sep)()
+//# module-namespace module
+import * as ns from 'node:path'; ns; (() => ns)()
+//# delete-is-no-read script
+(function () { delete d; let d })()
+//# separate-body script
+(function (a = 1) { q; let q })()
+//# function-declaration-has-none script
+(function () { f(); function f() {} })()
+//# destructuring-target script
+(function () { [t] = [1]; let t })()
+//# commonjs-let commonjs
+cl; let cl
+//# const-write-from-closure script
+(function () { const c = 1; (() => { c++ })() })()
+//# fn-name-write script
+(function g() { 'use strict'; g = 1 })()
+//# class-name-write script
+(function () { class C { static m() { C = 1 } } C.m() })()
+//# outer-class-name-write script
+(function () { class C { static m() {} } C = 1; return C })()
+//# import-write module
+import { sep } from 'node:path'; (() => { eval; sep = 1 })()
+//# let-write script
+(function () { let l = 1; l = 2; return l })()

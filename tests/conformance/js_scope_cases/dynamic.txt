@@ -1,0 +1,54 @@
+//# sloppy-eval-adds script
+(function () { eval('var ev = 1'); debugger; return ev })()
+//# strict-eval-does-not script
+(function () { 'use strict'; eval('var ev = 1'); debugger; return typeof ev })()
+//# eval-shadows-outer script
+(function () { var x = 0; (function () { eval('var x = 1'); debugger; return x })() })()
+//# eval-in-arrow script
+(function () { var x = 0; (() => { eval('var x = 1'); debugger; return x })() })()
+//# eval-in-block-reaches-function script
+(function () { { eval('var ev = 1') } debugger; return ev })()
+//# eval-own-names-stay script
+(function (p) { var v = 1; let l = 2; eval('p = v = l = 3'); debugger; return [p, v, l] })(1)
+//# eval-in-default script
+(function (a = eval('var ev = 1'), b = ev) { var c = 1; debugger; return b })()
+//# eval-seen-by-nested-function script
+(function () { var x = 0; (function () { eval('var x = 1'); (function () { debugger; return x })() })() })()
+//# optional-eval-is-indirect script
+(function () { eval?.('var globalEv = 1'); debugger; return typeof globalEv })()
+//# comma-eval-is-indirect script
+(function () { (0, eval)('var globalEv2 = 1'); debugger; return typeof globalEv2 })()
+//# parenthesized-eval-is-direct script
+(function () { (eval)('var ev = 1'); debugger; return ev })()
+//# local-eval script
+(function (eval) { eval('var ev = 1'); debugger })(eval)
+//# script-level-eval script
+eval('var tev = 1'); { let k = tev; debugger }
+//# commonjs-eval commonjs
+eval('var cev = 1'); { let k = cev; debugger }
+//# strict-eval-writes script
+(function () { 'use strict'; let a = 1; eval('a = 2'); debugger; return a })()
+//# with-hides script
+(function (o) { var x = 1; with (o) { x; debugger } })({ x: 2 })
+//# with-own-declaration script
+(function (o) { with (o) { let x = 1; x; debugger } })({ x: 2 })
+//# with-var-initializer script
+(function (o) { with (o) { var x = 1 } debugger; return [o.x, x] })({ x: 2 })
+//# with-undeclared script
+(function (o) { with (o) { x = 5; debugger } return o.x })({ x: 2 })
+//# with-closure script
+(function (o) { var x = 1; with (o) { (function () { debugger; return x })() } })({ x: 2 })
+//# with-object-is-outside script
+(function (o) { with (o) { o; debugger } })({ y: 2 })
+//# with-nested script
+(function (a, b) { with (a) { with (b) { x; debugger } } })({ x: 1 }, { y: 2 })
+//# with-block-function script
+(function (o) { with (o) { function f() {} debugger } debugger; return typeof f })({ y: 1 })
+//# with-and-eval script
+(function (o) { with (o) { eval('var ev = 1'); debugger } return ev })({ y: 1 })
+//# with-call-receiver script
+(function (o) { with (o) { m(); debugger } })({ m() { return this } })
+//# eval-keeps-the-names-around-it script
+(function (p) { var a = 1; let b = 2; (function () { eval('0'); debugger })(); (function () { debugger })() })(3)
+//# strict-eval-keeps-the-names-around-it script
+(function (p) { let a = 1; { let b = 2; (() => { 'use strict'; eval('0'); debugger })() } })(3)

@@ -1,0 +1,46 @@
+//# function script
+f.call({}); function f() { return this }
+//# arrow script
+(function () { return (() => this)() }).call({})
+//# nested-arrows script
+(function () { return (() => () => this)()() }).call({})
+//# arrow-in-default script
+(function (a = () => this) { return a() }).call({})
+//# this-in-default script
+(function (a = this) { return a }).call({})
+//# nested-function script
+(function () { (function () { return this }).call({}); return this }).call({})
+//# method script
+({ m() { return [this, (() => this)()] } }).m()
+//# getter-and-setter script
+var ob = { get g() { return this }, set g(v) { this; } }; ob.g; ob.g = 1
+//# class-method script
+class A1 { m() { return this } static s() { return (() => this)() } } new A1().m(); A1.s()
+//# constructor script
+class B1 { constructor() { this.x = () => this; this.x() } } new B1()
+//# field script
+class C1 { x = this; y = (() => this)(); } new C1()
+//# static-field-and-block script
+class D1 { static x = this; static { this; (() => this)() } }
+//# computed-key-is-outside script
+(function () { class E1 { [String(this.k)]() { return this } } new E1()[String(this.k)]() }).call({ k: 1 })
+//# computed-field-key-is-outside script
+(function () { class E2 { [String(this.k)] = this } return new E2() }).call({ k: 1 })
+//# heritage-is-outside script
+(function () { class F1 extends (this.k) { m() { return this } } new F1().m() }).call({ k: Object })
+//# nested-class-field script
+class G1 { x = new (class { y = this; z = () => this })().z() } new G1()
+//# new-target script
+function H1() { (() => new.target)(); return new.target } new H1(); H1()
+//# new-target-in-method script
+({ m() { return (() => new.target)() } }).m()
+//# new-target-in-constructor script
+class I1 { constructor() { new.target } } class J1 extends I1 { constructor() { super(); new.target } } new J1()
+//# script-level script
+this; (() => this)()
+//# module-level module
+this; (() => this)()
+//# commonjs-level commonjs
+this; (() => this)()
+//# generator script
+(function* () { yield this; (() => this)() }).call({}).forEach(x => x)
