@@ -1,6 +1,6 @@
 """Compare what two source trees of orionparser write: CLI (stdout, stderr, exit code, -o files), the engine's
 responses and the VS Code bridge, for C and Python inputs (the one intended difference is counted apart, see
-``only_the_skipped_entries``).  Used to show that a change of the language dispatch
+``only_the_skipped_files``).  Used to show that a change of the language dispatch
 leaves C and Python as they were.
 
     python tools/conformance/check_cli_outputs.py --base OLD/src --work DIR [--new src] [--only c,py,misc,engine]
@@ -345,19 +345,24 @@ def worker(args) -> None:
 NO_GRAPH = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".java", ".cpp", ".cc", ".cxx", ".hpp", ".hh")
 
 
-def only_the_skipped_entries(a: dict | None, b: dict | None) -> bool:
-    """The one intended difference: ``analyze`` of a folder that also holds files of a language without a graph.
-    The new tree leaves out their (empty) entries, says so on stderr and exits 1; everything else is equal."""
-    if not a or not b or not a["case"].startswith("cli: analyze ") or (a["code"], b["code"]) != (0, 1):
+def only_the_skipped_files(a: dict | None, b: dict | None) -> bool:
+    """The one intended difference: a folder that also holds files of a language without a graph.  The new tree adds
+    one stderr line per such language and, in ``analyze``, leaves out their (empty) entries; the exit code and
+    everything else are equal."""
+    if not a or not b or a["code"] != b["code"] or not a["case"].startswith(("cli: analyze ", "cli: graph ",
+                                                                             "cli: list ")):
         return False
-    if not all("解析はまだ対応していない" in line for line in b["err"].splitlines()) or a["err"]:
+    lines = b["err"].splitlines(keepends=True)
+    added = [line for line in lines if line.startswith("[WARN] ") and "は解析していない(まだ対応していない言語)" in line]
+    if not added or len(added) != len(set(added)) or "".join(x for x in lines if x not in added) != a["err"]:
         return False
+    analyze = a["case"].startswith("cli: analyze ")
 
     def kept(text):
         return json.dumps([e for e in json.loads(text) if not e["file"].endswith(NO_GRAPH)], indent=2)
 
     def same(x, y):
-        return x == y or (x.startswith("[") and kept(x) == y.rstrip("\n"))
+        return x == y or (analyze and x.startswith("[") and kept(x) == y.rstrip("\n"))
 
     return (same(a["out"], b["out"]) and set(a["files"]) == set(b["files"])
             and all(same(a["files"][k], b["files"][k]) for k in a["files"]))
@@ -399,7 +404,7 @@ def main() -> None:
 
     base, new = read("base"), read("new")
     different = [case for case in sorted(set(base) | set(new)) if base.get(case) != new.get(case)]
-    intended = [case for case in different if only_the_skipped_entries(base.get(case), new.get(case))]
+    intended = [case for case in different if only_the_skipped_files(base.get(case), new.get(case))]
     different = [case for case in different if case not in intended]
     groups: dict[str, list[int]] = {}
     for case in sorted(set(base) | set(new)):
@@ -411,7 +416,7 @@ def main() -> None:
     for group, (total, bad) in sorted(groups.items()):
         print(f"{group}: {total} cases, {bad} differ")
     print(f"total: {len(set(base) | set(new))} cases, {len(different)} differ unexpectedly, {len(intended)} differ "
-          "only by the entries of languages without a graph (mixed folders)")
+          "only by the files of languages without a graph (mixed folders)")
     for case in intended:
         print(f"  intended: {case}")
     print("exit codes (base):", {code: sum(e["code"] == code for e in base.values())

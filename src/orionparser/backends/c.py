@@ -72,8 +72,6 @@ def _project_calls(g) -> dict[str, Any]:
 def _c_summary(path: Path, args: argparse.Namespace, root: Path, options: dict | None = None) -> dict[str, Any]:
     """call_tree / data_flow / symbols of one C file, read from its property graph (spec §9)."""
     from orionparser.graph import model as M
-    from orionparser.graph.c_builder import build_c_graph
-    from orionparser.languages.c.source_map import analyze_c_unit
 
     options = dict(options or {})
     include_dirs = options.pop("include_dirs", None)
@@ -277,10 +275,8 @@ def add_c_options(command):
 
 def graph_command(args: argparse.Namespace) -> None:
     """Draw one figure of a C file, or of a whole project, from its property graph (spec §7, §8, §9)."""
-    from orionparser.graph.c_builder import build_c_graph
     from orionparser.graph.render import render
     from orionparser.graph.views import ViewError, build_view
-    from orionparser.languages.c.source_map import analyze_c_unit
 
     from orionparser.graph.cache import load_or_build
 
@@ -382,7 +378,7 @@ def graph_command(args: argparse.Namespace) -> None:
 def list_command(args: argparse.Namespace) -> None:
     """List what a C file or project declares (functions, globals, macros, typedefs, structs, enums, includes, calls)."""
     from orionparser.graph.cache import load_or_build
-    from orionparser.graph.lists import KINDS, ListError, build_rows, render_rows
+    from orionparser.graph.lists import ListError, build_rows, render_rows
 
     path = Path(args.path)
     if not path.exists():

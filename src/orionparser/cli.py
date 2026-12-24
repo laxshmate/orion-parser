@@ -114,19 +114,45 @@ def cmd_tokens(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
-def _unsupported(path, language) -> None:
-    print(f"Error: {unsupported_message(path, language)}", file=sys.stderr)
-
-
 def _lacks_backend(path: Path):
     """The language of ``path`` if it is one without a property graph, else None."""
     language = language_of(path)
     return language if language is not None and language.backend is None else None
 
 
+def _without_backend(files) -> dict:
+    """The files of languages without a property graph, by language name."""
+    found: dict[str, list[Path]] = {}
+    for f in files:
+        language = _lacks_backend(f)
+        if language is not None:
+            found.setdefault(language.name, []).append(f)
+    return found
+
+
+def _refuse(skipped: dict) -> None:
+    """Nothing here can be analyzed (a named file, or a folder with no file of a language that has a graph): one
+    error line per language, exit code 1."""
+    for files in skipped.values():
+        more = f" (ほか {len(files) - 1:,} 個)" if len(files) > 1 else ""
+        print(f"Error: {unsupported_message(files[0], language_of(files[0]))}{more}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def _warn_skipped(skipped: dict) -> None:
+    """A folder that also holds files of languages without a graph: the others are analyzed (the exit code is
+    theirs), and one line per language says what was left out (``node_modules`` holds thousands)."""
+    for files in skipped.values():
+        print(f"[WARN] {language_of(files[0]).label} のファイル {len(files):,} 個は解析していない(まだ対応していない言語)",
+              file=sys.stderr)
+
+
 def cmd_analyze(args: argparse.Namespace) -> None:
     """Analyze file(s): call tree, data flow, symbols."""
     files = _collect_files(Path(args.path))
+    skipped = _without_backend(files)
+    if skipped and sum(map(len, skipped.values())) == len(files):
+        _refuse(skipped)
     sessions: dict[str, Any] = {}       # language → its state of this run
     for f in files:
         language = language_of(f)
@@ -134,7 +160,7 @@ def cmd_analyze(args: argparse.Namespace) -> None:
             continue
         if language.backend is not None and language.name not in sessions:
             sessions[language.name] = backend_named(language.name).analysis(args, files)
-    unsupported = 0
+    _warn_skipped(skipped)
     want_ct = args.call_tree or args.all or not (args.call_tree or args.data_flow or args.symbols)
     want_df = args.data_flow or args.all or not (args.call_tree or args.data_flow or args.symbols)
     want_sym = args.symbols or args.all or not (args.call_tree or args.data_flow or args.symbols)
@@ -148,10 +174,7 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     file_call_details: list[Any] = []
 
     for f in files:
-        language = _lacks_backend(f)
-        if language is not None:        # no property graph: say so (never an empty result)
-            _unsupported(f, language)
-            unsupported += 1
+        if _lacks_backend(f) is not None:   # no property graph: no entry (never an empty result), said above
             continue
         language = language_of(f)
         if language is None:
@@ -165,10 +188,6 @@ def cmd_analyze(args: argparse.Namespace) -> None:
         file_call_details = file_call_details + unit.call_details
         all_variables.update(unit.variables)
         all_flows = all_flows + unit.flows
-
-    failures = sum(session.failures for session in sessions.values())
-    if unsupported and not all_output and not failures:
-        raise SystemExit(1)
 
     # For directories with multiple files, add a merged cross-file summary
     if len(files) > 1 and all_output:
@@ -210,36 +229,42 @@ def cmd_analyze(args: argparse.Namespace) -> None:
         print(f"Output written to {out}")
     else:
         print(text)
-    if failures or unsupported:
+    if any(session.failures for session in sessions.values()):
         raise SystemExit(1)
 
 
 def _backend_for(args):
-    """The backend that ``graph`` / ``list`` of ``args.path`` goes to: ``--lang``, else the file's or the folder's
-    language, else the default one (which reports what it cannot read).  A file, or a folder, of a language without
-    a property graph is an error here."""
+    """The backend that ``graph`` / ``list`` of ``args.path`` goes to.  A file, or a folder, with nothing but
+    languages without a property graph is an error; a folder that holds some of them besides is said to."""
     path = Path(args.path)
-    language = _lacks_backend(path) if path.is_file() else None
-    if language is None:
-        if args.lang != "auto":
-            return backend_named(args.lang)
-        default = default_backend()
-        for backend in backends():
-            if backend is not default and backend.claims(args, path):
-                return backend
-        if not path.is_dir():
-            return default
-        # a folder nobody claims: an error if all the source files in it are of languages without a graph
-        found = [f for f in sorted(path.rglob("*")) if f.is_file()
-                 and not any(part.startswith(".") for part in f.relative_to(path).parts)]
-        if any(f.suffix in default.graph_suffixes or f.name == "compile_commands.json" for f in found):
-            return default
-        lacking = next((f for f in found if _lacks_backend(f) is not None), None)
-        if lacking is None:
-            return default
-        path, language = lacking, _lacks_backend(lacking)
-    _unsupported(path, language)
-    raise SystemExit(1)
+    if path.is_file():
+        if _lacks_backend(path) is not None:
+            _refuse(_without_backend([path]))
+        return _chosen_backend(args, path)
+    if not path.is_dir():
+        return _chosen_backend(args, path)
+    found = [f for f in sorted(path.rglob("*")) if f.is_file()]
+    skipped = _without_backend(found)
+    if skipped:
+        readable = [f for f in found if f.name == "compile_commands.json"
+                    or any(f.suffix in backend.graph_suffixes for backend in backends())]
+        if not readable:
+            _refuse(skipped)
+    backend = _chosen_backend(args, path)
+    _warn_skipped(skipped)
+    return backend
+
+
+def _chosen_backend(args, path: Path):
+    """``--lang``, else the file's or the folder's language, else the default one (which reports what it cannot
+    read)."""
+    if args.lang != "auto":
+        return backend_named(args.lang)
+    default = default_backend()
+    for backend in backends():
+        if backend is not default and backend.claims(args, path):
+            return backend
+    return default
 
 
 def cmd_graph(args: argparse.Namespace) -> None:

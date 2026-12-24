@@ -94,7 +94,7 @@ python -m orionparser langs
 python -m orionparser langs --json
 ```
 
-`analyze` / `graph` / `list` が使えるのは、統合グラフのある言語（C と Python）です。JavaScript・TypeScript・Java・C++ はまだ `parse`（と `tokens`）だけで、`analyze` / `graph` / `list` は「この言語の解析はまだ対応していない」と標準エラーに出して終了コード 1 になります（空の結果は返しません）。C / Python と混ざったフォルダの `analyze` は、C / Python の結果を出したうえで同じメッセージを出し、終了コード 1 です。この 4 言語では、構文エラーのあるファイルに対する `tokens` も終了コード 1 です。エンジンは、この 4 言語の `graph/build` に `{unsupported: true}` を、ほかの問い合わせに `-32001`（`kind: "unsupported-language"`）を返します。
+`analyze` / `graph` / `list` が使えるのは、統合グラフのある言語（C と Python）です。JavaScript・TypeScript・Java・C++ はまだ `parse`（と `tokens`）だけで、`analyze` / `graph` / `list` は「この言語の解析はまだ対応していない」と標準エラーに出して終了コード 1 になります（空の結果は返しません）。C / Python と混ざったフォルダでは、C / Python の分を出し（終了コードはその結果で決まります）、解析していないファイルは言語ごとに 1 行で標準エラーに数を出します。この 4 言語では、構文エラーのあるファイルに対する `tokens` も終了コード 1 です。エンジンは、この 4 言語の `graph/build` に `{unsupported: true}` を、ほかの問い合わせに `-32001`（`kind: "unsupported-language"`）を返します。
 
 ## C の統合グラフと図
 

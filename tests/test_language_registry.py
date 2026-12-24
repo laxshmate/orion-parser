@@ -155,12 +155,38 @@ def test_a_syntax_error_is_never_exit_code_0(name, text, tmp_path, monkeypatch, 
         assert run(monkeypatch, capsys, *argv)[0] == 1, argv
 
 
-def test_analyze_of_a_mixed_folder_keeps_the_others(tmp_path, monkeypatch, capsys):
+def test_a_mixed_folder_is_analyzed_and_says_once_per_language_what_was_left_out(tmp_path, monkeypatch, capsys):
     (tmp_path / "m.py").write_text("def g():\n    pass\n", encoding="utf-8")
-    (tmp_path / "a.js").write_text("function f() {}\n", encoding="utf-8")
-    code, out, err = run(monkeypatch, capsys, "analyze", tmp_path, "--call-tree")
-    assert code == 1 and "a.js" in err
-    assert [entry["file"] for entry in json.loads(out)] == [str(tmp_path / "m.py"), "(cross-file merged)"]
+    for name in ("a.js", "b.mjs", "node_modules/p/c.js", "d.ts"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("function f() {}\n", encoding="utf-8")
+    said = ["[WARN] JavaScript のファイル 3 個は解析していない(まだ対応していない言語)",
+            "[WARN] TypeScript のファイル 1 個は解析していない(まだ対応していない言語)"]
+    for argv in (["analyze", tmp_path, "--call-tree"], ["graph", tmp_path, "--kind", "calltree", "--no-cache"],
+                 ["list", tmp_path, "--kind", "functions", "--no-cache"]):
+        code, out, err = run(monkeypatch, capsys, *argv)
+        assert code == 0, (argv, err)
+        assert sorted(line for line in err.splitlines() if "解析していない" in line) == said, argv
+        if argv[0] == "analyze":
+            assert [entry["file"] for entry in json.loads(out)] == [str(tmp_path / "m.py"), "(cross-file merged)"]
+
+
+def test_a_folder_with_nothing_to_analyze_is_an_error_said_once_per_language(tmp_path, monkeypatch, capsys):
+    for name in ("a.js", "b.js", "c.js"):
+        (tmp_path / name).write_text("function f() {}\n", encoding="utf-8")
+    for argv in (["analyze", tmp_path], ["graph", tmp_path, "--kind", "calltree"],
+                 ["list", tmp_path, "--kind", "functions"]):
+        code, out, err = run(monkeypatch, capsys, *argv)
+        assert (code, out) == (1, ""), argv
+        assert len(err.splitlines()) == 1 and "JavaScript の解析はまだ対応していない" in err and "ほか 2 個" in err
+
+
+def test_source_type_reaches_the_parser_through_the_registry(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "a.cjs"
+    source.write_text("return 1;\n", encoding="utf-8")
+    for command in ("parse", "tokens"):
+        assert run(monkeypatch, capsys, command, source)[0] == 0, command
+        assert run(monkeypatch, capsys, command, source, "--source-type", "script")[0] == 1, command
 
 
 def test_the_engine_says_a_language_is_unsupported(tmp_path):
