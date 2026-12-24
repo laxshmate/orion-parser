@@ -1018,7 +1018,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     continue
                 name, chain = self.chain(field["declarator"])
                 own = self.name_offset(field["declarator"])     # (Sema of this declarator: acting_on; audit9 Zc)
-                self.acting_on(own, self.fix_variably_modified, chain, "field", own, info=info)
+                variably = self.hold(self.acting_on, own, self.fix_variably_modified, chain, "field", own, info=info)
                 ct = (info["base"][0], self.derivs(chain) + info["base"][1])
                 width = field.get("width")
                 first_declarator = next((f["declarator"] for f in member["members"] if f["declarator"] is not None),
@@ -1055,7 +1055,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 # (the range of a width is checked with the other checks of VerifyBitField (check_bitfield, held),
                 # with its folded value, after the width's own diagnostics - audit9 U B1/B2)
                 # (Sema::ActOnField: CheckFieldDecl, then the attributes; audit9 Zg)
-                later = self.hold(self.acting_on, ("later", own), self.check_member, node, name, field_ft, field_at, chain,
+                later = variably + self.hold(self.acting_on, ("later", own), self.check_member, node, name, field_ft, field_at, chain,
                                   width, None, self.start_of(member), seen)
                 later += self.hold(self.acting_on, ("later", own), self.check_attribute_sema, groups, "field", field_ft,
                                    name, declarator=field["declarator"], spec_start=self.start_of(member))
@@ -1609,7 +1609,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         declarators = (self.cur_decl or {}).get("declarators") or []
         position = next((i for i, d in enumerate(declarators) if d is item), None)
         following = declarators[position + 1] if position is not None and position + 1 < len(declarators) else None
-        self.acting_on(at, self.typedef_layout_attrs, node, item, following)
+        self.acting_on(("later", at), self.typedef_layout_attrs, node, item, following)
         if self.fn is not None and self.variably_modified(info, chain):
             self.fn.protected.append(("variably modified type", node))
             self.vm_typedefs.add(node)

@@ -1928,6 +1928,10 @@ class TypeChecks:
         """C17 6.5.16p2 / 6.5.2.4p1: the left operand of an assignment (``increment``: of ++ / --) is a modifiable
         lvalue (Clang's CheckForModifiableLvalue, at the operator).  True if an error was reported."""
         kind = self.lvalue_kind(target)
+        if target.get("type") == "Identifier" and target["name"] in ("__func__", "__FUNCTION__", "__PRETTY_FUNCTION__") \
+                and self.lookup(target["name"]) is None:
+            self.type_reject(offset, "read-only variable is not assignable")       # (a PredefinedExpr; audit9 Zg)
+            return True
         if kind is None:
             return False
         if self.vector_duplicates(target):
@@ -2851,7 +2855,7 @@ class TypeChecks:
         expression = s.get("expression")
         if expression is None or returned is None or self.void_t(returned):
             return
-        self.about(expression)
+        self.about(expression, written=True)
         self.check_conversion(returned, expression, self.written_start(expression), "return")
 
     # -- initializers ------------------------------------------------------------------------------------------

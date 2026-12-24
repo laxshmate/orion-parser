@@ -1245,8 +1245,8 @@ class DeclarationRules:
             self.report_prototypes(p.lexpos(1), own)
             if at in self.kind_errors:
                 raise self.error(at, self.kind_errors.pop(at))
-        self.act_on_declarator(run_checks, own)
         self.allow_parameter_array(declarator)
+        self.act_on_declarator(run_checks, own)
         if len(p) == 3 and p.slice[2].type == "declarator":
             self.declare(p.stack, declarator, False)
         p[0] = {"type": "Parameter", "specifiers": p[1], "declarator": declarator}
@@ -1425,6 +1425,8 @@ class DeclarationRules:
         while node is not None and node.get("type") != "Identifier":
             node = node.get("declarator")
         name_at = self.name_offsets.get(id(node))
+        if self.in_knr_declarations(p.stack):
+            self.allow_parameter_array(declarator)
         if definition and not self.tolerant:
             self.deferred_head = [check]        # (after the parameter declarations: tokens_for_parse)
         else:

@@ -579,8 +579,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 found.append((at, message, start, until, specified))
         if not found and first is not None:
             return first[1]
-        if found or (complete and not extra.get("tolerant") and (
-                unacted or hasattr(extra.get("edit_preprocessed"), "unchanged_before"))):
+        if found or (complete and unacted and not extra.get("tolerant")):
             break               # (complete: the declarator was read as a whole, the tolerant analysis cuts it)
     return _first_found(found)
 
