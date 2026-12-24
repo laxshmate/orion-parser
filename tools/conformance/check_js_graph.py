@@ -3,6 +3,7 @@
     python tools/conformance/check_js_graph.py CASES.json --state OUT.jsonl [--jobs 2] [--start N] [--end N] [--step N]
     python tools/conformance/check_js_graph.py --report OUT.jsonl [OUT2.jsonl …]
     python tools/conformance/check_js_graph.py --corpus OUT.json      # the case list of the public projects
+    python tools/conformance/check_js_graph.py CASES.json --answers tests/graph_js/graph_answers.json
 
 CASES.json: a list of {name, path, source, goal} (js_ast_cases.py, js_scope_cases.py, --corpus).  Files acorn 8.14.1
 rejects are counted and left out.  The run is resumable: a case is one line of --state.
@@ -20,7 +21,8 @@ For every file:
 * a second graph of the same input is equal;
 * parsing and building take less than LIMIT_SECONDS.
 
-Exit code 1 when anything differs.
+Exit code 1 when anything differs.  --answers keeps what the references say of the cases (nothing of Orion is in it)
+for tests/graph_js, which compare without them.
 """
 from __future__ import annotations
 
@@ -33,6 +35,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -331,6 +334,7 @@ def main():
     parser.add_argument("--state")
     parser.add_argument("--report", nargs="+")
     parser.add_argument("--corpus", metavar="OUT.json")
+    parser.add_argument("--answers", metavar="OUT.json")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--chunk", type=int, default=100)
     parser.add_argument("--start", type=int, default=0)
@@ -345,6 +349,12 @@ def main():
     if args.report:
         return 0 if all([report(path, list(load(path).values()), args.show) for path in args.report]) else 1
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
+    if args.answers:
+        with tempfile.TemporaryDirectory() as folder:
+            answers = {case["name"]: answer for case, answer in zip(cases, ask(cases, f"{folder}/cases"))}
+        lines = ",\n".join(f"{json.dumps(k)}: {json.dumps(v, ensure_ascii=True)}" for k, v in answers.items())
+        Path(args.answers).write_text("{\n" + lines + "\n}\n", encoding="utf-8")
+        return 0
     selected = args.only or [i for i in range(args.start, min(args.end, len(cases)), args.step)]
     state = Path(args.state)
     state.parent.mkdir(parents=True, exist_ok=True)

@@ -1,17 +1,22 @@
 """Break the JavaScript graph builder on purpose and check that a check notices (spec §15.1).
 
-    python tools/conformance/check_js_mutations.py [--mutation NAME …] [--all] [--list]
+    python tools/conformance/check_js_mutations.py [--mutation NAME …] [--stage j2|j3] [--all] [--list] [--jobs N]
+                                                   [--state OUT.jsonl]
 
 The mechanism of check_py_mutations.py: a mutation is an in-memory patch (``apply``) that js_mutation_hook/
 sitecustomize.py puts in at interpreter start (ORION_JS_MUTATION); no source file is touched.  A check detects a
-mutation when it ends with a failure AND the patched code ran in it.  The checks run on the cases of
-tests/conformance/js_scope_cases: ``names`` (check_js_names.py: V8's bytecode and eslint-scope) and ``scopes``
-(check_js_scopes.py: V8 running the case).  Without a mutation both must pass.  Exit code 1 when a mutation is not
-detected (or could not be applied).
+mutation when it ends with a failure AND the patched code ran in it.  The mutations of names (stage J2) are looked for
+by the checks on the cases of tests/conformance/js_scope_cases: ``names`` (check_js_names.py: V8's bytecode and
+eslint-scope) and ``scopes`` (check_js_scopes.py: V8 running the case); those of the other nodes, the lists and
+``analyze`` (stage J3) by the checks on tests/conformance/js_graph_cases: ``graph`` (check_js_graph.py: acorn's tree)
+and ``lists`` (check_js_lists.py: the command line against acorn's tree).  Without a mutation all must pass.  Exit
+code 1 when a mutation is not detected (or could not be applied).  --state: the answers are kept and not asked again.
 """
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -22,7 +27,7 @@ import time
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 PY = sys.executable
-CHECKS = ("names", "scopes")
+CHECKS = {"j2": ("names", "scopes"), "j3": ("graph", "lists")}
 
 MUTATIONS = {
     "next_binding": "a use is bound to the next binding of its name further out",
@@ -93,6 +98,92 @@ MUTATIONS = {
 }
 
 
+# the nodes of stage J3, the lists and ``analyze``
+MUTATIONS_J3 = {
+    "new_dropped": "new C() makes no Call",
+    "new_is_call": "call_kind of new C() is call",
+    "super_is_call": "call_kind of super() is call",
+    "tagged_is_call": "call_kind of a tagged template is call",
+    "import_is_call": "call_kind of import() is call",
+    "optional_lost": "f?.() is not optional",
+    "conditional_never": "no Call is conditional",
+    "conditional_logical": "the right side of && is not conditional",
+    "conditional_ternary": "the branches of ?: are not conditional",
+    "conditional_chain_rest": "only the element with ?. can be skipped, not the ones behind it",
+    "conditional_chain_all": "what stands before the ?. can be skipped too",
+    "conditional_default": "a default value is always evaluated",
+    "conditional_in_function": "what a function does is conditional when making it is",
+    "conditional_use_lost": "a Use does not say that it is conditional",
+    "callee_optional": "the callee of a?.b() is spelled a.b",
+    "callee_computed": "the callee of a[b]() is spelled like a name",
+    "callee_kept_apart": "the callee of (a?.b)() is not spelled",
+    "import_name_dropped": "the last name of an import is dropped",
+    "import_swapped": "the names of an import are the other way round",
+    "import_default_star": "import d is a namespace",
+    "require_shadowed": "a parameter named require is Node's",
+    "require_replaced": "a require the file replaced is Node's",
+    "require_everywhere": "scripts and modules have a require too",
+    "require_not_string": "require(k) imports the module k",
+    "require_names": "what a declaration takes from require() is lost",
+    "dynamic_import_lost": "import() makes no Import",
+    "export_swapped": "the names of an export are the other way round",
+    "export_declarators": "only the first variable of a declaration is exported",
+    "export_default_name": "export default function f is *default*",
+    "cjs_alias_ignored": "exports = module.exports = … replaces exports",
+    "cjs_replaced_ignored": "exports = {} replaces nothing",
+    "cjs_object_whole": "module.exports = { a } exports no a",
+    "cjs_define_ignored": "Object.defineProperty(exports, …) exports nothing",
+    "position_shifted": "a Jump starts one character late",
+    "end_shifted": "a Num ends one character late",
+    "statement_range_lost": "a declaration does not know its statement",
+    "elif_lost": "else if is not marked",
+    "case_outside_block": "the cases of a switch hang on the switch",
+    "finally_dropped": "a finally makes no Sel",
+    "catch_without_parameter": "catch without a parameter makes no Sel",
+    "template_text_dropped": "the texts of a template make no Str",
+    "template_empty_text": "the empty texts of a template make a Str",
+    "tag_has_template": "a tag gets one Ope(Template) instead of its parts",
+    "holes_lost": "[, a] does not say where it has holes",
+    "bigint_is_number": "10n is a number",
+    "null_dropped": "null makes no Num",
+    "regex_flags": "the flags of a regular expression are lost",
+    "member_access": "a member is always read",
+    "member_private": "o.#x is no private member",
+    "partial_base_lost": "a.b = 1 does not mark a",
+    "logical_assign": "a ||= b is an AugAssign",
+    "update_prefix": "a++ and ++a are the same",
+    "for_await": "for await is for-of",
+    "yield_star": "yield* is yield",
+    "jump_label": "break out loses its label",
+    "directive_expression": "a directive is an expression",
+    "empty_dropped": "an empty statement makes no node",
+    "declare_lost": "let x; makes no node",
+    "sides_swapped": "the left side of a binary operator is its right",
+    "arguments_reversed": "arguments are walked from the last to the first",
+    "field_without_value": "a field without a value makes no node",
+    "method_static": "static methods are not marked",
+    "accessor_kind": "a setter is a getter",
+    "arrow_kind": "an arrow is a function expression",
+    "exit_missing": "an arrow has no exceptional exit",
+    "parent_skipped": "what stands below a Chain hangs on the node around it",
+    "text_untrimmed": "the text of a node is cut one character early",
+    "doc_any_distance": "a comment before other code is the doc",
+    "doc_plain_comment": "/* … */ is a doc",
+    "doc_last_line": "the last line of the comment is the doc",
+    "unstable_ids": "the numbers of the IDs depend on what was built before",
+    "list_no_arrows": "list: arrows are left out",
+    "list_caller_class": "list: a call in a class body is the class's",
+    "list_function_globals": "list: a var that is a function too is a global",
+    "list_import_empty": "list: import \"m\" has no row",
+    "list_origin": "list: node:fs is external",
+    "list_methods": "list: static methods are not counted",
+    "list_exports_first": "list: only the first name of an export",
+    "list_optional": "list: the optional column is the conditional one",
+    "analyze_expression_callee": "analyze: calls of expressions are calls of \"\"",
+    "analyze_lines": "analyze: the lines of the symbols are 0-based",
+}
+
+
 def _wrap(owner, name, make):
     setattr(owner, name, make(getattr(owner, name)))
 
@@ -113,6 +204,8 @@ def apply(name):
     from orionparser.graph import js_model as J
     C = B._Builder
 
+    if name in MUTATIONS_J3:
+        return apply_j3(name, B, J, C)
     if name not in MUTATIONS:
         raise SystemExit(f"unknown mutation {name}")
 
@@ -350,8 +443,15 @@ def apply(name):
 
         def receiver(self, node, ctx, kind, what=None):
             original(self, node, ctx, kind, what)
-            if self.nodes[ctx.parent]["kind"] == "Type":
-                self.nodes[-1]["binds_to"] = self.ids[ctx.parent]
+            above = {v: (u, d["role"]) for u, v, d in self.edges if d["layer"] == "ast"}
+            at = len(self.nodes) - 1
+            while at in above and self.nodes[at]["kind"] not in ("Func", "Type"):
+                at, role = above[at]
+                if role == J.R_KEY:
+                    at = above[at][0] if self.nodes[at]["kind"] == "Ope" else at
+                    if self.nodes[at]["kind"] == "Type":
+                        self.nodes[-1]["binds_to"] = self.ids[at]
+                        break
         C.receiver = receiver
     elif name == "this_field_outside":
         original = C.initializer
@@ -377,13 +477,12 @@ def apply(name):
                 original(self, node, ctx, _)
         _handler(C, "on_property", on_property)
     elif name == "drop_default":
-        original = C.bind_pattern
+        original = C.on_default
 
-        def bind_pattern(self, *args, **kwargs):
-            depth = len(self.stack)
-            original(self, *args, **kwargs)
-            del self.stack[depth:]
-        C.bind_pattern = bind_pattern
+        def on_default(self, node, ctx, _):
+            original(self, node, ctx, _)
+            del self.stack[-2]          # the value (the target is on top)
+        _handler(C, "on_default", on_default)
     elif name == "drop_export":
         original = C.on_export_named
 
@@ -456,65 +555,493 @@ def apply(name):
         raise SystemExit(f"mutation {name} has no patch")
 
 
+def apply_j3(name, B, J, C):
+    from orionparser.graph import js_analyze as A
+    from orionparser.graph import js_lists as L
+    from orionparser.graph import model as M
+
+    def attributes(method, kind, change):
+        """Change the attributes of the nodes ``method`` (put / add) makes of a kind."""
+        original = getattr(C, method)
+
+        def make(self, what, /, *args, **attrs):
+            if what == kind:
+                change(attrs)
+            return original(self, what, *args, **attrs)
+        setattr(C, method, make)
+
+    def put(kind, change):
+        attributes("put", kind, change)
+
+    def renamed(kind, key, old, new):
+        put(kind, lambda attrs: attrs.update({key: new}) if attrs.get(key) == old else None)
+
+    def around(method, make):
+        """A handler replaced by make(original)."""
+        _handler(C, method, make(getattr(C, method)))
+
+    def dropped(method, when, children=lambda node: []):
+        """The node of some constructs is not made; what is in it hangs on the node around."""
+        def make(original):
+            def handler(self, node, ctx, what):
+                if not when(node):
+                    return original(self, node, ctx, what)
+                self.stack.extend((child, ctx, None) for child in reversed(children(node)))
+            return handler
+        around(method, make)
+
+    def unconditional(roles, method):
+        def make(original):
+            def handler(self, node, ctx, what):
+                depth = len(self.stack)
+                original(self, node, ctx, what)
+                self.stack[depth:] = [(n, c.but(conditional=ctx.conditional) if c.role in roles else c, w)
+                                      for n, c, w in self.stack[depth:]]
+            return handler
+        around(method, make)
+
+    # -- calls
+    if name == "new_dropped":
+        dropped("on_call", lambda n: n["type"] == "NewExpression", lambda n: [n["callee"], *n["arguments"]])
+    elif name == "new_is_call":
+        renamed(M.CALL, "call_kind", "new", "call")
+    elif name == "super_is_call":
+        renamed(M.CALL, "call_kind", "super", "call")
+    elif name == "tagged_is_call":
+        renamed(M.CALL, "call_kind", "tagged", "call")
+    elif name == "import_is_call":
+        renamed(M.CALL, "call_kind", "import", "call")
+    elif name == "optional_lost":
+        renamed(M.CALL, "optional", True, False)
+    elif name == "conditional_never":
+        renamed(M.CALL, "conditional", True, False)
+    elif name == "conditional_logical":
+        unconditional(("rhs",), "on_logical")
+    elif name == "conditional_ternary":
+        unconditional(("then", "else"), "on_ternary")
+    elif name == "conditional_default":
+        unconditional(("rhs",), "on_default")
+    elif name in ("conditional_chain_rest", "conditional_chain_all"):
+        def make(original):
+            def on_chain(self, node, ctx, _):
+                before = set(self.short)
+                original(self, node, ctx, _)
+                self.short.difference_update(self.short - before)
+                at = node["expression"]
+                while at["type"] in ("MemberExpression", "CallExpression"):
+                    if at["optional"] or name == "conditional_chain_all":
+                        self.short.add(id(at))
+                    at = at["object"] if at["type"] == "MemberExpression" else at["callee"]
+            return on_chain
+        around("on_chain", make)
+    elif name == "conditional_in_function":
+        original = C.function
+
+        def function(self, node, ctx, *args, **kwargs):
+            depth = len(self.stack)
+            func = original(self, node, ctx, *args, **kwargs)
+            self.stack[depth:] = [(n, c.but(conditional=ctx.conditional), w) for n, c, w in self.stack[depth:]]
+            return func
+        C.function = function
+    elif name == "conditional_use_lost":
+        original = C.use
+
+        def use(self, node, ctx, access, **attrs):
+            index = original(self, node, ctx, access, **attrs)
+            self.nodes[index].pop("conditional", None)
+            return index
+        C.use = use
+    elif name in ("callee_optional", "callee_computed", "callee_kept_apart"):
+        original = B._spelling
+
+        def _spelling(node):
+            if name == "callee_kept_apart" and node["type"] == "ChainExpression":
+                return J.EXPRESSION
+            if name == "callee_computed" and node["type"] == "MemberExpression" and node["computed"]:
+                return _spelling(node["object"]) + "[]"
+            found = original(node)
+            return found.replace("?.", ".") if name == "callee_optional" else found
+        B._spelling = _spelling
+    # -- imports and exports
+    elif name == "import_name_dropped":
+        around("on_import", lambda original: lambda self, node, ctx, _: original(
+            self, {**node, "specifiers": node["specifiers"][:-1]}, ctx, _))
+    elif name in ("import_swapped", "import_default_star"):
+        def make(original):
+            def on_import(self, node, ctx, _):
+                before = len(self.nodes)
+                original(self, node, ctx, _)
+                names = self.nodes[before]["names"]
+                names[:] = [[b, a] if name == "import_swapped" else ["*" if a == "default" else a, b] for a, b in names]
+            return on_import
+        around("on_import", make)
+    elif name == "require_shadowed":
+        original, modules = C.lookup, C.modules
+
+        def lookup(self, wanted, scope):
+            if getattr(self, "in_modules", False) and wanted == "require":
+                return self.scopes[0].vars["require"], []
+            return original(self, wanted, scope)
+        C.lookup = lookup
+
+        def modules_(self):
+            self.in_modules = True
+            modules(self)
+            self.in_modules = False
+        C.modules = modules_
+    elif name in ("require_replaced", "cjs_replaced_ignored"):
+        original = C.modules
+
+        def modules(self):
+            if self.goal == J.COMMONJS:
+                wanted = "require" if name == "require_replaced" else "exports"
+                self.aliased.update(self.nodes[u]["range"][0] for u, *_ in self.uses if self.nodes[u]["name"] == wanted)
+                self.aliased.update(site[0][0] for site in self.scopes[0].vars[wanted].sites)
+            original(self)
+        C.modules = modules
+    elif name == "require_everywhere":
+        original = C.on_call
+
+        def on_call(self, node, ctx, _):
+            before = len(self.nodes)
+            original(self, node, ctx, _)
+            if self.goal != J.COMMONJS and self.nodes[before].get("callee") == "require":
+                self.module_node(J.IMPORT, before, form="require", module="?", names=[])
+        _handler(C, "on_call", on_call)
+    elif name == "require_not_string":
+        original = C.string_of
+        C.string_of = staticmethod(lambda node: node["name"] if node["type"] == "Identifier" else original(node))
+    elif name == "require_names":
+        C.received = lambda self, node: []
+    elif name == "dynamic_import_lost":
+        original = C.put
+
+        def put_(self, kind, *args, **attrs):
+            if kind == J.IMPORT and attrs["form"] == J.I_DYNAMIC:
+                return None
+            return original(self, kind, *args, **attrs)
+        C.put = put_
+    elif name == "export_swapped":
+        put(J.EXPORT, lambda attrs: attrs.update(names=[[b, a] for a, b in attrs["names"]]))
+    elif name == "export_declarators":
+        original = C.declared_names
+        C.declared_names = staticmethod(lambda declaration: original(declaration)[:1])
+    elif name == "export_default_name":
+        put(J.EXPORT, lambda attrs: attrs["form"] == J.E_DEFAULT and attrs.update(names=[["*default*", "default"]]))
+    elif name == "cjs_alias_ignored":
+        original = C.modules
+
+        def modules(self):
+            self.aliased = set()
+            original(self)
+        C.modules = modules
+    elif name == "cjs_object_whole":
+        C.given = lambda self, value: [[None, J.WHOLE]]
+    elif name == "cjs_define_ignored":
+        original = C.modules
+
+        def modules(self):
+            self.cjs_defines = []
+            original(self)
+        C.modules = modules
+    # -- positions and statements
+    elif name in ("position_shifted", "end_shifted"):
+        original = C.add
+
+        def add(self, kind, node_id, span, **attrs):
+            if name == "position_shifted" and kind == M.JUMP:
+                span = (span[0] + 1, span[1])
+            elif name == "end_shifted" and kind == M.NUM and span[1] < self.map.length16:
+                span = (span[0], span[1] + 1)
+            return original(self, kind, node_id, span, **attrs)
+        C.add = add
+    elif name == "statement_range_lost":
+        around("on_declarator", lambda original: lambda self, item, ctx, _: original(self, item, ctx.but(stmt=None), _))
+    elif name == "elif_lost":
+        put(M.SEL, lambda attrs: attrs.update(is_elif=False) if "is_elif" in attrs else None)
+    elif name == "case_outside_block":
+        def make(original):
+            def on_switch(self, node, ctx, _):
+                before = len(self.nodes)
+                original(self, node, ctx, _)
+                self.stack[:] = [(n, c.but(parent=before) if n["type"] == "SwitchCase" and n in node["cases"] else c, w)
+                                 for n, c, w in self.stack]
+            return on_switch
+        around("on_switch", make)
+    elif name == "finally_dropped":
+        around("on_finally", lambda original: lambda self, item, ctx, _: self.push(item["node"], ctx))
+    elif name == "catch_without_parameter":
+        dropped("on_catch", lambda n: n["param"] is None, lambda n: [n["body"]])
+    elif name == "directive_expression":
+        around("on_expression_statement", lambda original: lambda self, node, ctx, _: original(
+            self, {**node, "directive": None}, ctx, _))
+    elif name == "empty_dropped":
+        dropped("on_simple", lambda n: n["type"] == "EmptyStatement")
+    elif name == "declare_lost":
+        original = C.put
+
+        def put_(self, kind, item, ctx, **attrs):
+            return ctx.parent if attrs.get("type") == J.OPE_DECLARE else original(self, kind, item, ctx, **attrs)
+        C.put = put_
+    elif name == "jump_label":
+        put(M.JUMP, lambda attrs: attrs.update(label=None) if attrs.get("label") else None)
+    elif name == "yield_star":
+        renamed(M.JUMP, "type", "yield*", "yield")
+    elif name == "for_await":
+        renamed(M.LOOP, "type", "for-await-of", "for-of")
+    # -- constants and operators
+    elif name == "template_text_dropped":
+        dropped("on_template_text", lambda n: True)
+    elif name == "template_empty_text":
+        original = C.pieces
+
+        def pieces(self, node, texts, values):
+            for quasi in node["quasis"]:
+                if not quasi["value"]["raw"]:
+                    self.stack.append((quasi, texts, None))
+            original(self, node, texts, values)
+        C.pieces = pieces
+    elif name == "tag_has_template":
+        around("on_tagged", lambda original: lambda self, node, ctx, _: (
+            original(self, {**node, "quasi": {**node["quasi"], "quasis": [], "expressions": []}}, ctx, _),
+            self.push(node["quasi"], ctx.inside(len(self.nodes) - 1, "arg")))[0])
+    elif name == "holes_lost":
+        C.holes = staticmethod(lambda node: {})
+    elif name == "bigint_is_number":
+        renamed(M.NUM, "literal", "bigint", "number")
+    elif name == "null_dropped":
+        dropped("on_literal", lambda n: n.get("raw") == "null")
+    elif name == "regex_flags":
+        put(M.STR, lambda attrs: attrs.update(regex={**attrs["regex"], "flags": ""}) if "regex" in attrs else None)
+    elif name == "member_access":
+        put(M.OPE, lambda attrs: attrs.update(access="read") if "access" in attrs else None)
+    elif name == "member_private":
+        renamed(M.OPE, "private", True, False)
+    elif name == "partial_base_lost":
+        original = C.use
+        C.use = lambda self, node, ctx, access, **attrs: original(
+            self, node, ctx, access, **({} if access == J.A_READ and ctx.role == "base" else attrs))
+    elif name == "logical_assign":
+        renamed(M.OPE, "type", J.OPE_LOGICALASSIGN, J.OPE_AUGASSIGN)
+    elif name == "update_prefix":
+        renamed(M.OPE, "prefix", True, False)
+    elif name == "sides_swapped":
+        original = C.on_binary
+        _handler(C, "on_binary", lambda self, node, ctx, _: (original(self, node, ctx, _), self.stack.__setitem__(
+            slice(-2, None), [(n, c.but(role="lhs" if c.role == "rhs" else "rhs"), w) for n, c, w in self.stack[-2:]]))[0])
+    elif name == "arguments_reversed":
+        around("on_call", lambda original: lambda self, node, ctx, _: original(
+            self, {**node, "arguments": node["arguments"][::-1]}, ctx, _))
+    elif name == "parent_skipped":
+        original = C.on_chain
+        _handler(C, "on_chain", lambda self, node, ctx, _: (original(self, node, ctx, _), self.stack.append(
+            (self.stack.pop()[0], ctx.but(stmt=None), None)))[0])
+    # -- functions and classes
+    elif name == "field_without_value":
+        dropped("on_field", lambda n: n["value"] is None and n["key"]["type"] != "PrivateIdentifier",
+                lambda n: [n["key"]] if n["computed"] else [])
+    elif name == "method_static":
+        attributes("add", M.FUNC, lambda attrs: attrs.update(is_static=False))
+    elif name == "accessor_kind":
+        attributes("add", M.FUNC, lambda attrs: attrs["func_kind"] == J.F_SETTER and attrs.update(func_kind=J.F_GETTER))
+    elif name == "arrow_kind":
+        attributes("add", M.FUNC, lambda attrs: attrs["func_kind"] == J.F_ARROW and attrs.update(func_kind=J.F_EXPRESSION))
+    elif name == "exit_missing":
+        original = C.child
+
+        def child(self, parent, node, role):
+            if self.nodes[node].get("how") != "raise" or self.nodes[parent].get("func_kind") != J.F_ARROW:
+                original(self, parent, node, role)
+        C.child = child
+    elif name == "text_untrimmed":
+        original = C.add
+
+        def add(self, *args, **attrs):
+            index = original(self, *args, **attrs)
+            self.nodes[index]["text"] = self.nodes[index]["text"][:-1]
+            return index
+        C.add = add
+    elif name == "doc_any_distance":
+        original = C.doc
+
+        def doc(self, start, others=()):
+            source, self.source = self.source, " " * len(self.source)
+            try:
+                return original(self, start, others)
+            finally:
+                self.source = source
+        C.doc = doc
+    elif name == "doc_plain_comment":
+        original = C.__init__
+
+        def __init__(self, source, path, goal, reason, tree):
+            tree = {**tree, "comments": [{**c, "value": "*" + c["value"]} for c in tree.get("comments") or ()]}
+            original(self, source, path, goal, reason, tree)
+        C.__init__ = __init__
+    elif name == "doc_last_line":
+        original = B._doc_line
+        B._doc_line = lambda text: next(filter(None, (original("*" + line.strip().lstrip("*"))
+                                                      for line in reversed(text.split("\n")))), "")
+    elif name == "unstable_ids":
+        original, count = C.numbered, [0]
+
+        def numbered(self, func):
+            count[0] += 1
+            return f"{original(self, func)}.{count[0]}"
+        C.numbered = numbered
+    # -- the lists and analyze
+    elif name == "list_no_arrows":
+        original = L.Facts.is_written
+        L.Facts.is_written = lambda self, func: original(self, func) and self.nodes[func]["func_kind"] != J.F_ARROW
+    elif name == "list_caller_class":
+        original = L.Facts.scope_name
+        L.Facts.scope_name = lambda self, node, kinds=(M.FUNC, M.TYPE): original(self, node)
+    elif name == "list_function_globals":
+        original = L._BUILDERS["globals"]
+
+        def rows(facts):
+            changed = {n: d["kind"] for n, d in facts.nodes(data=True) if d["kind"] == M.FUNC}
+            found = original(facts)
+            file = next(n for n, d in facts.nodes(data=True) if d["kind"] == M.FILE)
+            return found + [L._row(d, kind="global", decl_kind="var", mutable=True) for n, d in facts.nodes(data=True)
+                            if d["kind"] == M.VAR and d["scope"] == file and any(
+                                b in changed for b in facts.binders[n])]
+        L._BUILDERS["globals"] = _counting(rows)
+    elif name in ("list_import_empty", "list_exports_first", "list_optional", "list_methods"):
+        kind = {"list_import_empty": "imports", "list_exports_first": "exports", "list_optional": "calls",
+                "list_methods": "classes"}[name]
+        original = L._BUILDERS[kind]
+
+        def rows(facts):
+            found = original(facts)
+            if name == "list_import_empty":
+                return [r for r in found if r["name"] is not None]
+            if name == "list_exports_first":
+                return [r for i, r in enumerate(found) if not i or (r["line"], r["col"]) != (
+                    found[i - 1]["line"], found[i - 1]["col"])]
+            if name == "list_methods":
+                return [{**r, "methods": min(r["methods"], 1)} for r in found]
+            return [{**r, "optional": r["conditional"]} for r in found]
+        L._BUILDERS[kind] = _counting(rows)
+    elif name == "list_origin":
+        original = L.origin_of
+        L.origin_of = lambda module: "external" if original(module) == "builtin" else original(module)
+    elif name == "analyze_expression_callee":
+        original = A.call_tree
+
+        def call_tree(facts):
+            tree = original(facts)
+            tree["calls"] = [[d["caller"], d["callee"] or ""] for d in tree["call_details"]]
+            return tree
+        A.call_tree = call_tree
+    elif name == "analyze_lines":
+        original = A.symbols
+
+        def symbols(g, facts):
+            found = original(g, facts)
+            for rows in found.values():
+                for row in rows:
+                    row["line"] -= 1
+            return found
+        A.symbols = symbols
+    else:
+        raise SystemExit(f"mutation {name} has no patch")
+
+
+def _counting(function):
+    """A patch in a table: counted here (the hook only sees attributes)."""
+    import sitecustomize
+    return sitecustomize._counted(function)
+
+
 def command(check, folder):
     if check == "names":
         return [PY, str(HERE / "check_js_names.py"), str(folder / "cases.json"), "--state",
                 str(folder / "state.jsonl"), "--jobs", "1", "--chunk", "1000", "--show", "2"]
+    if check in ("graph", "lists"):
+        return [PY, str(HERE / f"check_js_{check}.py"), str(folder / "graph-cases.json"), "--state",
+                str(folder / "state.jsonl"), "--jobs", "1", "--chunk", "1000", "--show", "1"]
     return [PY, str(HERE / "check_js_scopes.py")]
 
 
 def run(check, mutation, folder):
     """(failed?, calls of the patched code, last line)."""
-    log = folder / "log"
-    for path in (log, folder / "state.jsonl"):
-        path.unlink(missing_ok=True)
-    env = dict(os.environ)
-    if mutation:
-        env["ORION_JS_MUTATION"] = mutation
-        env["ORION_JS_MUTATION_LOG"] = str(log)
-        env["PYTHONPATH"] = str(HERE / "js_mutation_hook") + os.pathsep + env.get("PYTHONPATH", "")
-    done = subprocess.run(command(check, folder), cwd=REPO, env=env, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace")
-    notes = log.read_text(encoding="utf-8").split() if log.exists() else []
+    with tempfile.TemporaryDirectory(dir=folder) as own:
+        own = Path(own)
+        for name in ("cases.json", "graph-cases.json"):
+            os.link(folder / name, own / name)
+        log = own / "log"
+        env = dict(os.environ)
+        if mutation:
+            env["ORION_JS_MUTATION"] = mutation
+            env["ORION_JS_MUTATION_LOG"] = str(log)
+            env["PYTHONPATH"] = str(HERE / "js_mutation_hook") + os.pathsep + env.get("PYTHONPATH", "")
+        done = subprocess.run(command(check, own), cwd=REPO, env=env, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace")
+        notes = log.read_text(encoding="utf-8").split() if log.exists() else []
     if any(not note.isdigit() for note in notes):
         raise SystemExit(f"{mutation}: the hook could not apply it: {notes} {done.stderr[-600:]}")
-    why = [line for line in done.stdout.splitlines() if line.startswith(" ! ") or line.startswith("! ")]
+    why = [line for line in done.stdout.splitlines() if line.startswith((" ! ", "! "))]
+    if done.returncode and not why and "RESULT" not in done.stdout:
+        why = ["the check broke: " + done.stderr.strip()[-200:].replace("\n", " ")]
     return done.returncode != 0, sum(map(int, notes)), (why or done.stdout.splitlines()[-1:] or [done.stderr[-200:]])[0]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mutation", nargs="+")
+    parser.add_argument("--stage", choices=("j2", "j3"), help="the mutations of this stage only")
     parser.add_argument("--all", action="store_true", help="run both checks for every mutation")
+    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--state", help="keep the results here and go on from them")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
+    every = {**{name: "j2" for name in MUTATIONS}, **{name: "j3" for name in MUTATIONS_J3}}
     if args.list:
-        for name, what in MUTATIONS.items():
-            print(f"{name:26s}{what}")
+        for name, what in {**MUTATIONS, **MUTATIONS_J3}.items():
+            print(f"{every[name]} {name:26s}{what}")
         return 0
+    chosen = args.mutation or [name for name, stage in every.items() if args.stage in (None, stage)]
+    unknown = [name for name in chosen if name not in every]
+    if unknown:
+        raise SystemExit(f"unknown mutation {unknown[0]}")
+    done = {}
+    if args.state and Path(args.state).exists():
+        done = dict(json.loads(line) for line in Path(args.state).read_text(encoding="utf-8").splitlines())
     started = time.time()
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)
-        subprocess.run([PY, str(HERE / "js_scope_cases.py"), str(folder / "cases.json")], check=True,
-                       stdout=subprocess.DEVNULL)
-        for check in CHECKS:
-            failed, _, last = run(check, None, folder)
-            print(f"unmutated {check}: {'FAIL' if failed else 'pass'}  {last}", flush=True)
-            if failed:
-                return 1
-        missed = []
-        for name in args.mutation or MUTATIONS:
-            found = []
-            for check in CHECKS:
+        for name, *cases in (("cases.json",), ("graph-cases.json", "js_graph_cases")):
+            subprocess.run([PY, str(HERE / "js_scope_cases.py"), str(folder / name), *cases], check=True,
+                           stdout=subprocess.DEVNULL)
+        for stage in sorted({every[name] for name in chosen if name not in done}):
+            for check in CHECKS[stage]:
+                failed, _, last = run(check, None, folder)
+                print(f"unmutated {check}: {'FAIL' if failed else 'pass'}  {last}", flush=True)
+                if failed:
+                    return 1
+
+        def look(name):
+            found, last = [], ""
+            for check in CHECKS[every[name]]:
                 failed, calls, last = run(check, name, folder)
                 if failed and calls:
                     found.append(check)
                     if not args.all:
                         break
+            return name, found, last
+
+        def say(name, found, last):
             print(f"{'detected' if found else 'MISSED  '} {name:26s}{','.join(found):14s}{last[:110]}", flush=True)
-            if not found:
-                missed.append(name)
-    total = len(args.mutation or MUTATIONS)
+        with ThreadPoolExecutor(args.jobs) as pool:
+            for name, found, last in pool.map(look, [n for n in chosen if n not in done]):
+                say(name, found, last)
+                done[name] = [found, last]
+                if args.state:
+                    with open(args.state, "a", encoding="utf-8") as handle:
+                        handle.write(json.dumps([name, done[name]]) + "\n")
+    missed = [name for name in chosen if not done[name][0]]
+    total = len(chosen)
     print(f"RESULT js-mutations: mutations={total} detected={total - len(missed)} missed={len(missed)} "
           f"{' '.join(missed)} seconds={time.time() - started:.0f}")
     return 1 if missed else 0

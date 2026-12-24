@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from orionparser.backends import pipeline_for
-from orionparser.registry import (backend_named, backends, default_backend, get_language, language_of, languages,
-                                  supported_extensions, unsupported_message)
+from orionparser.registry import (VIEWS, backend_named, backends, default_backend, get_language, language_of,
+                                  languages, supported_extensions, unsupported_message)
 
 
 def _collect_files(path: Path) -> list[Path]:
@@ -103,7 +103,7 @@ def cmd_tokens(args: argparse.Namespace) -> None:
             for tok in tokens:
                 print(f"{tok.get('type', '?'):20s} {tok.get('value', '')!r}")
 
-        if _lacks_backend(f) is not None:
+        if getattr(language_of(f), "lenient_lexer", False):
             # (the lexers accept most syntax errors: for these languages the parser says whether the file is one)
             result = pipeline_for(f, args).analyze_file(f)
             if not result.success:
@@ -114,17 +114,19 @@ def cmd_tokens(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
-def _lacks_backend(path: Path):
-    """The language of ``path`` if it is one without a property graph, else None."""
+def _lacks_backend(path: Path, figures: bool = False):
+    """The language of ``path`` if it is one without a property graph (``figures``: or without figures), else None."""
     language = language_of(path)
-    return language if language is not None and language.backend is None else None
+    if language is None or language.backend is not None and (not figures or VIEWS in language.capabilities):
+        return None
+    return language
 
 
-def _without_backend(files) -> dict:
-    """The files of languages without a property graph, by language name."""
+def _without_backend(files, figures: bool = False) -> dict:
+    """The files of languages without a property graph (``figures``: or without figures), by language name."""
     found: dict[str, list[Path]] = {}
     for f in files:
-        language = _lacks_backend(f)
+        language = _lacks_backend(f, figures)
         if language is not None:
             found.setdefault(language.name, []).append(f)
     return found
@@ -215,6 +217,9 @@ def cmd_analyze(args: argparse.Namespace) -> None:
                 merged["call_tree"]["call_details"] = merged["call_tree"].get("call_details", []) + file_call_details
         if want_df:
             merged["data_flow"] = {"variables": all_variables, "flows": all_flows}
+        not_joined = {name: session.not_joined for name, session in sessions.items() if session.not_joined}
+        if not_joined:
+            merged["cross_file"] = {"unavailable": not_joined}
         all_output = all_output + [merged]
 
     if len(all_output) == 1:
@@ -233,43 +238,50 @@ def cmd_analyze(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
-def _backend_for(args):
+def _backend_for(args, figures: bool = False):
     """The backend that ``graph`` / ``list`` of ``args.path`` goes to.  A file, or a folder, with nothing but
-    languages without a property graph is an error; a folder that holds some of them besides is said to."""
+    languages without a property graph (``figures``: or without figures) is an error; a folder that holds some of
+    them besides is said to."""
     path = Path(args.path)
     if path.is_file():
-        if _lacks_backend(path) is not None:
-            _refuse(_without_backend([path]))
+        if _lacks_backend(path, figures) is not None:
+            _refuse(_without_backend([path], figures))
         return _chosen_backend(args, path)
     if not path.is_dir():
         return _chosen_backend(args, path)
     found = [f for f in sorted(path.rglob("*")) if f.is_file()]
-    skipped = _without_backend(found)
+    skipped = _without_backend(found, figures)
     if skipped:
         readable = [f for f in found if f.name == "compile_commands.json"
-                    or any(f.suffix in backend.graph_suffixes for backend in backends())]
+                    or any(f.suffix in backend.graph_suffixes for backend in backends()
+                           if not figures or backend.view_kinds)]
         if not readable:
             _refuse(skipped)
-    backend = _chosen_backend(args, path)
+    backend = _chosen_backend(args, path, figures)
     _warn_skipped(skipped)
+    for other in backends():
+        left = [f for f in found if f.suffix in other.graph_suffixes]
+        if left and other is not backend and other.says_left_out and not figures:
+            print(f"[WARN] {other.language.label} のファイル {len(left):,} 個は一覧に入れていない"
+                  f"(--lang {other.language.name} で出せる)", file=sys.stderr)
     return backend
 
 
-def _chosen_backend(args, path: Path):
+def _chosen_backend(args, path: Path, figures: bool = False):
     """``--lang``, else the file's or the folder's language, else the default one (which reports what it cannot
     read)."""
     if args.lang != "auto":
         return backend_named(args.lang)
     default = default_backend()
     for backend in backends():
-        if backend is not default and backend.claims(args, path):
+        if backend is not default and (backend.view_kinds or not figures) and backend.claims(args, path):
             return backend
     return default
 
 
 def cmd_graph(args: argparse.Namespace) -> None:
     """Draw one figure of a file, or of a whole project, from its property graph."""
-    _backend_for(args).graph_command(args)
+    _backend_for(args, figures=True).graph_command(args)
 
 
 def cmd_list(args: argparse.Namespace) -> None:
@@ -467,13 +479,15 @@ def main() -> None:
     from orionparser.graph.lists import FORMATS as list_formats
     p_list = sub.add_parser("list", help="List the functions, globals, macros, typedefs, structs, enums, includes "
                                          "or calls of a C file / project; the functions, classes, globals, imports "
-                                         "or calls of a Python file / project")
-    p_list.add_argument("path", help="C source file (.c, .i, .h), Python file (.py), a folder (project) or "
-                                     "compile_commands.json")
+                                         "or calls of a Python file / project; the same and the exports of a "
+                                         "JavaScript file / folder")
+    p_list.add_argument("path", help="C source file (.c, .i, .h), Python file (.py), JavaScript file (.js, .mjs, .cjs), "
+                                     "a folder (project) or compile_commands.json")
     p_list.add_argument("--kind", required=True,
                         choices=tuple(dict.fromkeys(k for backend in backends() for k in backend.list_kinds)) + ("all",),
                         help="C: functions globals macros typedefs structs enums includes calls; "
-                             "Python: functions classes globals imports calls; all")
+                             "Python: functions classes globals imports calls; "
+                             "JavaScript: functions classes globals imports exports calls; all")
     p_list.add_argument("--lang", choices=graph_languages, default="auto",
                         help="language of a folder (default: by the files; .py files and no C file = python)")
     p_list.add_argument("--format", default="json", choices=list_formats)

@@ -22,6 +22,11 @@ function add(a, b) { return a + b }
  * @param {number} a
  */
 var sub = function (a) {}, other = function () {};
+/**
+ * The first of two lines,
+ * the second.
+ */
+function lines() {}
 /** @returns {number} */
 const none = () => 1;
 /* plain */ function p1() {}

@@ -822,7 +822,8 @@ class _Builder:
             M.FUNC, node_id, span, name=name or "", qualname=qual, func_kind=kind, name_source=source,
             is_async=node["async"], is_generator=node["generator"], is_static=static, is_private=private,
             computed=computed, strict=strict, uses_this=False, uses_arguments=False, has_direct_eval=False,
-            simple_params=all(p["type"] == "Identifier" for p in params), doc=self.doc(span[0], ctx.doc))
+            simple_params=all(p["type"] == "Identifier" for p in params), doc=self.doc(span[0], ctx.doc),
+            params=[p["name"] if p["type"] == "Identifier" else self.excerpt(p) for p in params])
         self.attach(ctx, index, role)
         self.ends(index, qual)
         func = _Func(index, qual, kind == J.F_ARROW, ctx.func)
@@ -866,6 +867,9 @@ class _Builder:
         target = _Target(kind=J.D_PARAM, scope=ctx.scope, site=ctx.parent, init=True, init_end=end, attrs=attrs,
                          tdz=None if item["simple"] else True)
         self.push(node, ctx.but(role="param", target=target))
+
+    def line(self, offset):
+        return self.map.position(self.map.index(offset))[0]
 
     def excerpt(self, node):
         first, last = (self.map.index(o) for o in node["range"])
@@ -951,7 +955,7 @@ class _Builder:
         index = self.add(M.FUNC, node_id, span, name=name, qualname=qual, func_kind=kind, name_source=J.NAME_NONE,
                          is_async=False, is_generator=False, is_static=static, is_private=False, computed=False,
                          strict=True, uses_this=False, uses_arguments=False, has_direct_eval=False,
-                         simple_params=True, doc="")
+                         simple_params=True, doc="", params=[])
         self.attach(ctx, index)
         self.ends(index, qual)
         func = _Func(index, qual, False, ctx.func)
@@ -1455,7 +1459,7 @@ class _Builder:
             var, dynamic = self.lookup(name, scope)
             own = scope.var_scope.vars[name]
             if dynamic or var is not own:
-                self.lay(parent, var, J.A_WRITE, func, dynamic, range=list(span))
+                self.lay(parent, var, J.A_WRITE, func, dynamic, range=list(span), line=self.line(span[0]))
                 own.sites = [(s, u, i and s is not span, h) for s, u, i, h in own.sites]
         for node, name, scope, access, func in self.private_uses:
             while scope is not None:
@@ -1552,7 +1556,7 @@ class _Builder:
             if site is None:
                 continue
             extra = {"hoisted": True} if hoisted else {}
-            self.ref(site, var.node, J.A_BIND, range=list(site_span), init=init, **extra)
+            self.ref(site, var.node, J.A_BIND, range=list(site_span), line=self.line(site_span[0]), init=init, **extra)
 
     def graph(self):
         g = nx.MultiDiGraph()

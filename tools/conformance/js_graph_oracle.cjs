@@ -16,6 +16,7 @@ if (isMainThread) {
   worker.on('exit', code => { process.exitCode = code; });
   return;
 }
+const {isBuiltin} = require('node:module');
 const acorn = require('acorn'), eslintScope = require('eslint-scope'), ts = require('typescript');
 if (acorn.version !== '8.14.1' || eslintScope.version !== '9.1.2' || ts.version !== '5.9.3') throw new Error('reference versions');
 
@@ -126,11 +127,11 @@ class Reader {
                    is_static: !!options.isStatic, computed: !!options.computed};
     const self = this.row('Func', span, attrs, at);
     const outer = this.scope;
-    const own = {getter: 'get ', setter: 'set '}[kind] ? (options.isStatic ? 'static ' : '') + {getter: 'get ', setter: 'set '}[kind] + name
-      : (options.isStatic ? 'static ' : '') + (name ?? (kind === 'arrow' ? '<arrow>' : '<anonymous>'));
+    const own = (options.isStatic ? 'static ' : '') + (kind === 'getter' ? 'get ' : kind === 'setter' ? 'set ' : '')
+      + (name ?? (kind === 'arrow' ? '<arrow>' : '<anonymous>'));
     this.scope = {name: outer.path + own, path: outer.path + own + '.<locals>.', func: node};
     this.lists.functions.push({name: name ?? '', func_kind: kind, start: span.start, scope: outer.name, async: !!node.async,
-      generator: !!node.generator, static: !!options.isStatic, params: (node.params || []).map(p => this.source.slice(p.start, p.end)),
+      generator: !!node.generator, static: !!options.isStatic, params: (node.params || []).map(p => p.type === 'Identifier' ? p.name : this.source.slice(p.start, p.end)),
       qualname: this.scope.name});
     if (node.params) {
       for (const p of node.params) if (p.type !== 'Identifier') this.visit(p, {parent: self, role: 'param', how: 'declare'});
@@ -163,7 +164,7 @@ class Reader {
       bases: node.superClass ? [this.source.slice(node.superClass.start, node.superClass.end)] : [],
       methods: members.filter(m => m.type === 'MethodDefinition').length,
       fields: members.filter(m => m.type === 'PropertyDefinition').map(m => propertyKey(m))});
-    this.scope = {name: outer.path + (name ?? '<class>'), path: outer.path + (name ?? '<class>') + '.', func: node, isClass: true};
+    this.scope = {name: outer.path + (name ?? '<class>'), path: outer.path + (name ?? '<class>') + '.', func: node, caller: outer.caller ?? outer.name};
     if (node.superClass) this.visit(node.superClass, {parent: self, role: 'heritage', maybe: at.maybe});
     for (const m of members) {
       const here = {parent: self, role: 'member', maybe: at.maybe};
@@ -190,7 +191,7 @@ class Reader {
     const text = callee === null ? '<expr>' : callee;
     const maybe = !!(at.maybe || node.$skippable);
     const caller = this.scope;
-    this.lists.calls.push({callee: text, call_kind: kind, optional, conditional: maybe, start: node.start, end: node.end, caller: caller.name});
+    this.lists.calls.push({callee: text, call_kind: kind, optional, conditional: maybe, start: node.start, end: node.end, caller: caller.caller ?? caller.name});
     return this.row('Call', node, {callee: text, callee_name: callee ?? '', call_kind: kind, optional, conditional: maybe}, at);
   }
   taken(node, form, module, taker, at) {        // require("m") / import("m"), and what the declaration around it takes
@@ -221,7 +222,8 @@ class Reader {
   }
   listImport(node, form, module, names) {
     for (const [imported, local] of names.length ? names : [[null, null]])
-      this.lists.imports.push({name: local, imported, module, statement: form, start: node.start, scope: this.scope.name});
+      this.lists.imports.push({name: local, imported, module, statement: form, start: node.start, scope: this.scope.name,
+        builtin: module !== null && isBuiltin(module)});
   }
   given(node, form, module, names, at) {
     this.row('Export', node, {form, module, names}, at);

@@ -152,3 +152,5 @@ let n = arguments.length; { let k; debugger }
 (function (x) { try { for (let x of [x]) ; } catch (e) { debugger; return e.name } })(1)
 //# line-separators script
 (function () { var a = ' '; /*   */ let b = a;  debugger; return b })()
+//# cjs-top-level-return commonjs
+var a = 1; const t = new.target; if (a) { let b = a; debugger; return b + t } a

@@ -97,7 +97,7 @@ _FORMS = {IMPORT: IMPORT_FORMS, EXPORT: EXPORT_FORMS}
 _ATTRS = {M.CALL: ("callee", "callee_name", "call_kind", "optional", "conditional", "resolved", "reason"),
           M.NUM: ("raw", "value", "literal"), M.STR: ("raw", "value"), IMPORT: ("form", "module", "names"),
           EXPORT: ("form", "module", "names"), M.LABEL: ("name",), M.USE: ("name", "access"),
-          M.FUNC: ("name", "qualname", "func_kind", "doc"), M.TYPE: ("name", "qualname", "category", "doc")}
+          M.FUNC: ("name", "qualname", "func_kind", "doc", "params"), M.TYPE: ("name", "qualname", "category", "doc")}
 
 
 def validate_js_graph(g):

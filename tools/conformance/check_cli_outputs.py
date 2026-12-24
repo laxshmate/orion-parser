@@ -368,6 +368,10 @@ def only_the_skipped_files(a: dict | None, b: dict | None) -> bool:
             and all(same(a["files"][k], b["files"][k]) for k in a["files"]))
 
 
+# the texts that name what a language added (stage J3: --source-type, --lang javascript, the kinds of ``list``)
+HELP = ("cli: analyze --help", "cli: graph --help", "cli: list --help", "cli: --help")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", help="src folder of the tree before the change")
@@ -405,7 +409,9 @@ def main() -> None:
     base, new = read("base"), read("new")
     different = [case for case in sorted(set(base) | set(new)) if base.get(case) != new.get(case)]
     intended = [case for case in different if only_the_skipped_files(base.get(case), new.get(case))]
-    different = [case for case in different if case not in intended]
+    help_texts = [case for case in different if case in HELP and base.get(case) and new.get(case)
+                  and base[case]["code"] == new[case]["code"]]
+    different = [case for case in different if case not in intended and case not in help_texts]
     groups: dict[str, list[int]] = {}
     for case in sorted(set(base) | set(new)):
         group = case.split(":")[0]
@@ -416,7 +422,7 @@ def main() -> None:
     for group, (total, bad) in sorted(groups.items()):
         print(f"{group}: {total} cases, {bad} differ")
     print(f"total: {len(set(base) | set(new))} cases, {len(different)} differ unexpectedly, {len(intended)} differ "
-          "only by the files of languages without a graph (mixed folders)")
+          f"only by the files of languages without a graph (mixed folders), {len(help_texts)} help texts differ")
     for case in intended:
         print(f"  intended: {case}")
     print("exit codes (base):", {code: sum(e["code"] == code for e in base.values())

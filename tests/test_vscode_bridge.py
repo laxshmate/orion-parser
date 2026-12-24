@@ -251,4 +251,21 @@ def test_other_language_keeps_legacy(tmp_path):
     js = tmp_path / "a.js"
     js.write_text("function f() { g(); }\nfunction g() {}\n", encoding="utf-8")
     ct = bridge("calltree", js)
-    assert set(ct) == {"success", "functions", "calls"}      # the legacy analysis, unchanged
+    # JavaScript is read from its graph (stage J3): the calls as written, and what is missing by name
+    assert set(ct) == {"success", "functions", "calls", "function_details", "call_details", "unavailable"}
+    assert ct["functions"] == ["f", "g"] and ct["calls"] == [["f", "g"]]
+    symbols = bridge("symbols", js)["symbols"]
+    assert [f["name"] for f in symbols["functions"]] == ["f", "g"]
+    everything = bridge("all", js)
+    assert everything["calltree"]["calls"] == [["f", "g"]] and "flowchart" in everything["unsupported"]["kinds"]
+    from orionparser import vscode_bridge
+    for command in (vscode_bridge.cmd_flowchart, vscode_bridge.cmd_dfd, vscode_bridge.cmd_classdiagram):
+        figure = command(str(js))
+        assert figure["success"] is False and "図 (graph) はまだ対応していない" in figure["error"]
+    (tmp_path / "b.mjs").write_text("import { f } from './a.js'; f();\n", encoding="utf-8")
+    folder = bridge("calltree", tmp_path)
+    assert folder["functions"] == ["f", "g"] and folder["calls"] == [["f", "g"], ["<module>", "f"]]
+    ts = tmp_path / "c" / "a.ts"
+    ts.parent.mkdir()
+    ts.write_text("function f() { g(); }\n", encoding="utf-8")
+    assert set(bridge("calltree", ts)) == {"success", "functions", "calls"}      # the legacy analysis, unchanged

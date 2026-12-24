@@ -127,8 +127,7 @@ def test_unregistered_again(tmp_path):
         registry.register(registry.Language("c", "C", {}))
 
 
-UNSUPPORTED = {"a.js": ("JavaScript", "function f() { g(); }\n"), "a.mjs": ("JavaScript", "export const x = 1;\n"),
-               "a.ts": ("TypeScript", "function f(a: number) { return a; }\n"),
+UNSUPPORTED = {"a.ts": ("TypeScript", "function f(a: number) { return a; }\n"),
                "A.java": ("Java", "class A { void f() {} }\n"), "a.cpp": ("C++", "int f() { return 0; }\n")}
 
 
@@ -157,11 +156,11 @@ def test_a_syntax_error_is_never_exit_code_0(name, text, tmp_path, monkeypatch, 
 
 def test_a_mixed_folder_is_analyzed_and_says_once_per_language_what_was_left_out(tmp_path, monkeypatch, capsys):
     (tmp_path / "m.py").write_text("def g():\n    pass\n", encoding="utf-8")
-    for name in ("a.js", "b.mjs", "node_modules/p/c.js", "d.ts"):
+    for name in ("b.mts", "node_modules/p/c.cts", "d.ts", "E.java"):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text("function f() {}\n", encoding="utf-8")
-    said = ["[WARN] JavaScript のファイル 3 個は解析していない(まだ対応していない言語)",
-            "[WARN] TypeScript のファイル 1 個は解析していない(まだ対応していない言語)"]
+    said = ["[WARN] Java のファイル 1 個は解析していない(まだ対応していない言語)",
+            "[WARN] TypeScript のファイル 3 個は解析していない(まだ対応していない言語)"]
     for argv in (["analyze", tmp_path, "--call-tree"], ["graph", tmp_path, "--kind", "calltree", "--no-cache"],
                  ["list", tmp_path, "--kind", "functions", "--no-cache"]):
         code, out, err = run(monkeypatch, capsys, *argv)
@@ -172,13 +171,13 @@ def test_a_mixed_folder_is_analyzed_and_says_once_per_language_what_was_left_out
 
 
 def test_a_folder_with_nothing_to_analyze_is_an_error_said_once_per_language(tmp_path, monkeypatch, capsys):
-    for name in ("a.js", "b.js", "c.js"):
+    for name in ("a.ts", "b.ts", "c.ts"):
         (tmp_path / name).write_text("function f() {}\n", encoding="utf-8")
     for argv in (["analyze", tmp_path], ["graph", tmp_path, "--kind", "calltree"],
                  ["list", tmp_path, "--kind", "functions"]):
         code, out, err = run(monkeypatch, capsys, *argv)
         assert (code, out) == (1, ""), argv
-        assert len(err.splitlines()) == 1 and "JavaScript の解析はまだ対応していない" in err and "ほか 2 個" in err
+        assert len(err.splitlines()) == 1 and "TypeScript の解析はまだ対応していない" in err and "ほか 2 個" in err
 
 
 def test_source_type_reaches_the_parser_through_the_registry(tmp_path, monkeypatch, capsys):
@@ -190,16 +189,68 @@ def test_source_type_reaches_the_parser_through_the_registry(tmp_path, monkeypat
 
 
 def test_the_engine_says_a_language_is_unsupported(tmp_path):
-    (tmp_path / "a.js").write_text("function f() {}\n", encoding="utf-8")
+    (tmp_path / "a.ts").write_text("function f() {}\n", encoding="utf-8")
     server = Server()
     server.dispatch("initialize", {"rootPath": str(tmp_path)})
-    built = server.dispatch("graph/build", {"kind": "flowchart", "file": "a.js"})
-    assert built["unsupported"] is True and built["language"] == "javascript"
-    for method, params in (("document/symbols", {"file": "a.js"}), ("resolve/blockRange", {"file": "a.js", "line": 1}),
-                           ("resolve/symbol", {"file": "a.js", "line": 1}),
-                           ("workspace/list", {"kind": "functions", "files": ["a.js"]})):
+    built = server.dispatch("graph/build", {"kind": "flowchart", "file": "a.ts"})
+    assert built["unsupported"] is True and built["language"] == "typescript"
+    for method, params in (("document/symbols", {"file": "a.ts"}), ("resolve/blockRange", {"file": "a.ts", "line": 1}),
+                           ("resolve/symbol", {"file": "a.ts", "line": 1}),
+                           ("workspace/list", {"kind": "functions", "files": ["a.ts"]})):
         with pytest.raises(RpcError) as raised:
             server.dispatch(method, params)
         assert raised.value.data["kind"] == "unsupported-language"
-    failed = server.dispatch("workspace/analyze", {"files": ["a.js"]})
+    failed = server.dispatch("workspace/analyze", {"files": ["a.ts"]})
     assert failed["analyzed"] == 0 and failed["failed"][0]["kind"] == "unsupported-language"
+
+
+# -- JavaScript: lists and ``analyze``, no figures yet (stage J3) --------------------------------------------------
+def test_javascript_has_lists_and_says_it_has_no_figures(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "a.js"
+    source.write_text("function f() { g(); }\n", encoding="utf-8")
+    assert run(monkeypatch, capsys, "list", source, "--kind", "calls")[0] == 0
+    assert run(monkeypatch, capsys, "list", tmp_path, "--kind", "calls")[0] == 0
+    assert run(monkeypatch, capsys, "analyze", source)[0] == 0
+    for argv in ([source], [tmp_path], [source, "--lang", "javascript"], [tmp_path, "--lang", "javascript"]):
+        code, out, err = run(monkeypatch, capsys, "graph", *argv, "--kind", "calltree")
+        assert (code, out) == (1, "") and "JavaScript の図 (graph) はまだ対応していない" in err, argv
+        assert "JavaScript でできること: parse, list, analyze" in err
+    code, out, _ = run(monkeypatch, capsys, "langs", "--json")
+    assert [lang["can"] for lang in json.loads(out) if lang["language"] == "javascript"] == [["parse", "list", "analyze"]]
+
+
+def test_a_folder_of_python_and_javascript(tmp_path, monkeypatch, capsys):
+    (tmp_path / "m.py").write_text("def g():\n    pass\n", encoding="utf-8")
+    (tmp_path / "a.js").write_text("function f() {}\n", encoding="utf-8")
+    code, out, err = run(monkeypatch, capsys, "analyze", tmp_path, "--call-tree")
+    found = json.loads(out)
+    assert code == 0 and err == "" and [e["call_tree"]["functions"] for e in found] == [["f"], ["g"], ["f", "g"]]
+    assert "J7" in found[-1]["cross_file"]["unavailable"]["javascript"]
+    code, out, err = run(monkeypatch, capsys, "list", tmp_path, "--kind", "functions", "--no-cache")
+    assert code == 0 and [r["name"] for r in json.loads(out)] == ["g"] and "JavaScript のファイル 1 個" in err
+    code, out, err = run(monkeypatch, capsys, "list", tmp_path, "--kind", "functions", "--lang", "javascript")
+    assert code == 0 and [r["name"] for r in json.loads(out)] == ["f"]
+    code, out, err = run(monkeypatch, capsys, "graph", tmp_path, "--kind", "calltree", "--no-cache")
+    assert code == 0 and "[WARN] JavaScript のファイル 1 個は解析していない" in err
+
+
+def test_the_engine_reads_javascript_symbols_and_lists_only(tmp_path):
+    (tmp_path / "a.js").write_text("const x = 1;\nfunction f(a) {}\nclass C { m() {} }\n", encoding="utf-8")
+    (tmp_path / "bad.js").write_text("x = (\n", encoding="utf-8")
+    server = Server()
+    server.dispatch("initialize", {"rootPath": str(tmp_path)})
+    found = server.dispatch("document/symbols", {"file": "a.js"})
+    assert [(s["name"], s["kind"], s["line"]) for s in found] == [
+        ("x", "variable", 1), ("f", "function", 2), ("C", "class", 3), ("m", "function", 3)]
+    rows = server.dispatch("workspace/list", {"kind": "globals", "files": ["a.js"]})
+    assert [r["name"] for r in rows["rows"]] == ["x"] and "decl_kind" in rows["columns"]
+    analyzed = server.dispatch("workspace/analyze", {"files": ["a.js", "bad.js"]})
+    assert analyzed["analyzed"] == 1 and analyzed["failed"][0]["kind"] == "syntax"
+    assert "line 2, column 1" in analyzed["failed"][0]["message"]
+    built = server.dispatch("graph/build", {"kind": "flowchart", "file": "a.js"})
+    assert built["unsupported"] is True and built["language"] == "javascript" and "図" in built["message"]
+    for method, params in (("resolve/blockRange", {"file": "a.js", "line": 1}),
+                           ("resolve/symbol", {"file": "a.js", "line": 1})):
+        with pytest.raises(RpcError) as raised:
+            server.dispatch(method, params)
+        assert raised.value.data["kind"] == "unsupported-language"
