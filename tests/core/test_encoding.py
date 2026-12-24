@@ -71,3 +71,59 @@ def test_preprocessed_file_prefers_utf8_with_legacy_fallback(tmp_path, monkeypat
     assert pipeline.preprocess_file(path) == text
     path.write_bytes(text.encode("latin-1"))
     assert pipeline.preprocess_file(path) == legacy
+
+
+# Source that is valid UTF-8 (ASCII included) is read as it is: chardet took each of these for another charset
+# (UTF-7, HZ-GB-2312, ISO-2022, the charset a text inside it declares) and changed the text.
+@pytest.mark.parametrize("raw", [
+    b"x = 1+AOk;\n",
+    b"var s = \"+AOk-\";\nx = a+-1;\n",
+    b"int x = a+AOk;\nint y = +-z;\n",
+    b"x+AOk|0",
+    b"/* +ZeZnLIqe */\n",
+    b"r = /~{ab~}/;\n",
+    b"x = \"~{<:Ky~}\";\n",
+    b"s = \"\x1b$B$3$s\x1b(B\";\n",
+    b"s = \"\x1b$)C\x0e!!\x0f\";\n",
+    b"s = \"\x1b(I1\x1b(B\";\n",
+    b"h = '<meta charset=\"cp037\">';\n",
+    b"h = '<meta charset=\"cp864\">'; x = y % 2;\n",
+    b"h = '<meta charset=\"utf-7\">+AOk';\n",
+    b"# coding: cp500\nx = 1\n",
+    "s = \"\u00e9+AOk\"; // \u65e5\u672c\n".encode(),
+])
+def test_utf8_source_is_not_reread_as_another_charset(tmp_path, raw):
+    path = tmp_path / "source.js"
+    path.write_bytes(raw)
+    assert read_file(path) == raw.decode("utf-8")
+    path.write_bytes(b"\xef\xbb\xbf" + raw)
+    assert read_file(path) == raw.decode("utf-8")
+
+
+@pytest.mark.parametrize("codec", ["utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
+def test_byte_order_mark_of_utf16_and_utf32(tmp_path, codec):
+    text = "const s = 'a+AOk \u65e5';\n"
+    path = tmp_path / "wide.ts"
+    path.write_bytes(("\ufeff" + text).encode(codec))
+    assert read_file(path).removeprefix("\ufeff") == text
+
+
+@pytest.mark.parametrize("codec, text", [
+    ("latin-1", "// Cette fonction v\u00e9rifie les donn\u00e9es re\u00e7ues avant de les enregistrer.\n"
+                "// Apr\u00e8s l'op\u00e9ration, le r\u00e9sultat est renvoy\u00e9 \u00e0 l'appelant d\u00e9j\u00e0 pr\u00eat.\n"
+                "x = a+-1;\n"),
+    ("shift_jis", "// \u65e5\u672c\u8a9e\u306e\u30b3\u30e1\u30f3\u30c8\u3067\u3059\nx = '\u3053\u3093\u306b\u3061\u306f' + a+-1;\n"),
+])
+def test_legacy_charsets_are_still_detected(tmp_path, codec, text):
+    path = tmp_path / "legacy.js"
+    path.write_bytes(text.encode(codec))
+    assert read_file(path) == text
+
+
+# A source that is not UTF-8 is not turned into another text by a charset whose ASCII bytes mean something else.
+@pytest.mark.parametrize("estimate", ["cp037", "cp864", "utf-7", "hz"])
+def test_estimate_that_rereads_ascii_is_not_used(tmp_path, monkeypatch, estimate):
+    path = tmp_path / "legacy.js"
+    path.write_bytes(b"x = a+-1; // ~ % \xe9\n")
+    monkeypatch.setattr("chardet.detect", lambda raw: {"encoding": estimate})
+    assert read_file(path) == "x = a+-1; // ~ % \ufffd\n"
