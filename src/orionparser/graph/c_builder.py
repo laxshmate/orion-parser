@@ -2035,9 +2035,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             if held is None:
                 return
         shape, later, self.held_rejects = held
+        # (the type of a size is the array's, whichever check asked for it first; spec 12.22.22)
+        sizes = [kept for kept in later if kept[1].startswith("size of array has non-integer type")]
         self.release(shape)
+        self.release(sizes)
         self.release(bounds)
-        self.release(later)
+        self.release([kept for kept in later if kept not in sizes] if sizes else later)
 
     def item_after(self, item):
         """The declarator after ``item`` in the declaration being read, or None."""
