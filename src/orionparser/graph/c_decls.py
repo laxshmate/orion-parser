@@ -1041,7 +1041,16 @@ class DeclChecks:
         elif self.incomplete(t):
             self.type_reject(at, f"_Atomic cannot be applied to incomplete type {self.show(t)}")
 
-    def check_alignas(self, info, ct, dims, t):
+    def attribute_alignment(self, groups):
+        """The greatest alignment the `aligned` attributes of ``groups`` give with a literal (16 without an argument)."""
+        values = [0]
+        for item in self.attributes_of(groups):
+            if item["name"] == "aligned":
+                text = self.source[item["args"][0][0]:item["args"][0][1]].strip() if item["args"] else "16"
+                values.append(int(text) if text.isdigit() else 0)
+        return max(values)
+
+    def check_alignas(self, info, ct, dims, t, least=0):
         """`_Alignas(n)`: a power of 2, not less than the type's own alignment (C17 6.7.5p4-5)."""
         self.about(None)
         if not self.check_on:
@@ -1085,7 +1094,7 @@ class DeclChecks:
         found = self.evaluator.size_align(ct, dims)
         if found is None or not isinstance(found[1], int):
             return
-        if max(values) < found[1]:
+        if max(values + [least]) < found[1]:        # (``least``: of the `aligned` attributes)
             self.type_reject(self.start_of(specs[0]), f"requested alignment is less than minimum alignment of "
                                                       f"{found[1]} for type {self.show(t)}")
 

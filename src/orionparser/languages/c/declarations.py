@@ -1058,7 +1058,16 @@ class DeclarationRules:
         size = p[0]["size"]
         if size is not None and _literal_value(size) == 0:
             # a zero-length array (GNU; Clang -pedantic-errors: "zero size arrays are an extension", at the size)
-            self.require_gnu(_ARRAY_HEAD.match(self.source, p.lexpos(1) + 1).end(), "zero size array")
+            try:
+                self.require_gnu(_ARRAY_HEAD.match(self.source, p.lexpos(1) + 1).end(), "zero size array")
+            except ValueError as error:
+                # (BuildArrayType: the attributes and what follows them in Sema come later; audit9 Zg)
+                node = getattr(p.stack[-1], "value", None)
+                while isinstance(node, dict) and node.get("type") != "Identifier":
+                    node = node.get("declarator")
+                if isinstance(node, dict) and not getattr(error, "pending_flush", False):
+                    error.unacted = getattr(error, "unacted", frozenset()) | {("later", self.name_offsets.get(id(node)))}
+                raise
 
         if static or quals:
             self.parameter_arrays[id(p[0])] = p.lexpos(1)
@@ -1179,7 +1188,13 @@ class DeclarationRules:
     def p_parameters_opt(self, p):
         """parameters_opt : empty
                           | parameters
-                          | parameters ',' ELLIPSIS"""
+                          | parameters ',' ELLIPSIS
+                          | ELLIPSIS"""
+        if p.slice[1].type == "ELLIPSIS":
+            # (GetFullTypeForDeclarator, once the declarator is read; C23 allows it)
+            self.chunk_error(p.lexpos(1), "ISO C requires a named parameter before '...'", p.stack[-1].lexpos)
+            p[0] = [{"type": "Ellipsis"}]
+            return
         p[0] = p[1] or []
         if len(p) == 4:
             p[0].append({"type": "Ellipsis"})

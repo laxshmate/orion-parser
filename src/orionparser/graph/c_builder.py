@@ -2049,7 +2049,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.align_checked = item if early_align else None
         if early_align:
             self.check_alignas(info, (info["base"][0], self.derivs(chain) + info["base"][1]), self.array_dims(chain),
-                               self.declaration_ft(info, chain))
+                               self.declaration_ft(info, chain), self.attribute_alignment(groups))
         self.check_ordinary_redefinition(name, self.declaring_offset)
         self.check_predeclared_typedef(name, self.declaring_offset)
         storage_words = info["storage"]
