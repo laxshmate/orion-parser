@@ -31,7 +31,9 @@
 | `cloud/material-ckj1` | Checker J1 の攻撃と道具(材料。`ckj1.tar.gz`) |
 | `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(取り込み済み) |
 
-| `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(取り込み済み。検証中) |
+| `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(取り込み済み。**Checker TS-D は FAIL**) |
+| `cloud/ts-diag2` | TS-D の差し戻し(Maker TS-D2、opus、worktree `/home/user/wt/tsd2`。作業中) |
+| `cloud/material-cktsd` | Checker TS-D の攻撃と道具(材料。`cktsd.tar.gz`) |
 | `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(1 回目の報告は済み。J1 との競合の解消と、混在フォルダの挙動の直しを Maker が作業中) |
 | `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクト 10 本の固定版、`setup.sh jscorpus`、全ノード照合)(取り込み済み) |
 
@@ -144,7 +146,20 @@
 - 既存の照合(Maker の測定): 全ノード照合 4 本とも不一致 0(conformance 6,357、compiler tests 7,690、lib 101、src/compiler 77)。
   TypeScript のテスト 426 → 460(追加 34)、JavaScript 323 → 323。小さい検査 10 種は前後で同じ。
 - 司令塔の測り直し: J1 の測り直し(`lang3`)が終わってから、取り込み後の固定した木 `/home/user/wt/s4`(`329504b8`)で流す(`/opt/orion-env/log/lang4/run.sh`)。結果: (未)
-- 独立検証: Checker TS-D(opus、固定した worktree `/home/user/wt/cktsd` = `329504b8`、生成物は `/home/user/cktsd/`)。判定: (検証中)
+- **独立検証(Checker TS-D、opus)**: 判定は **FAIL**。報告の原文は `docs/handoff/2026-12-24-checker-tsd-report.md`、生成物は別ブランチ `cloud/material-cktsd`。要点(数値は Checker の測定):
+  - 再実測は Maker の申告どおり(4 つの検査と変種 A・B・C・D は差 0、テスト 789 passed)。A・C・D は大きく良くなった(TypeScript との一致が A 791 → 2,296 / 2,500、
+    C 6,165 → 7,177 / 9,000、D 2,236 → 3,592 / 6,500。退行は D の 1 例だけ)。TypeScript のテストの拒否ファイル 759 本に退行は無い。
+  - **B(`await /正規表現/` のあるモジュール。新しい `await_reparse.py`)が壊れている**:
+    - **例外で落ちる**: `.mts` の `{ await /x/ }` で `IndexError`(CLI でも落ちる。変更前は受理で一致)。B の 24,209 例中 1,215 例、うち TypeScript が受理するもの 563 例。
+      深い入れ子(`await /((((…))))/;` の 200 重)で `RecursionError`(変更前は 3,000 重まで受理)。
+    - **退行 1,366 例**(変更前は TypeScript と一致、変更後は不一致): 落ちる 833、木 207、誤拒否 206、誤受理 66、診断 54。乱数の正規表現だけでなく、**普通のコード 3,417 例でも 414 例**。
+      誤拒否の例: `const m = await /(?<year>\d{4})-(?<m>\d\d)/u;`(1 行だけのモジュール)、`await /\(/\nf({a:1});`。受理されるファイルの木に余計な文が重複する(165 例)。
+    - Maker が「満たせなかった」と申告した例(`await /@,/g;\ninterface I extends await{}`)は、変更前は一致していた = 申告例そのものが退行。
+    - Maker の変種の検査の穴: B は `await 正規表現; namespace N{…}` の 1 形と区切り `; ` だけで、`;` なしの改行・ブロックの中・`const r = await …`・1 文だけのファイルを見ていなかった。
+  - ほかの指摘: `(~1:T)=>0` の診断が違う(D の残り)。番号なしだった診断に**間違った番号**を付けることがある(`1\relse`、`do{} else;` など 75 例。改行の判定が `\n` だけ)。
+  - 実コードへの影響: `await /正規表現/` は珍しい書き方で、公開プロジェクトの 500 本では退行 0。ただし 1 行足すだけで誤拒否になる(hono の `index.ts` の末尾に `const re = await /a{2}/;`)。
+- **差し戻し**: Maker TS-D2(opus、worktree `/home/user/wt/tsd2`、ブランチ `cloud/ts-diag2`)。基準は「例外 0、`744733c1`(TS-D の前)に対する退行 0」。
+  **統合ブランチ `cloud/six-langs` は、この退行を含んだままになっている**(`329504b8` 以降)。TS-D2 を取り込むまで、TypeScript の解析は TS-D の前より悪い所がある。
 
 ### 3.3 実コードのコーパス(Maker の報告。`cloud/lang-corpus` の `ef3b5d92` を取り込み済み。`src/` は変えていない)
 
@@ -290,7 +305,7 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
   展開後の大きさは 326 MB(目安の 300 MB を少し超える)。zustand のテスト 1 件が固定版の Node で落ちるが、そのまま使う(呼び出しの記録には、落ちるテストを除いて使う)。
 - **Java の位置の付け方**。javac の全ノードと 1 対 1 にするには、名前(`a.b.c`)を文字列 1 つで持つ今の AST の形を変える必要がある。
   司令塔の判断: AST の形は変えず、Orion のノード単位で javac の範囲と一致させる(javac だけにあるノードは、名前を付けた除外の分類に入れる)。名前の位置がグラフで要る所には `nameRange` を足す。
-- **TypeScript の `await /正規表現/` の後の文の区切り**(§3.2.1)。乱数の 1,000 例で 37 件が残る。全部合わせるには TypeScript のパーサのエラー回復を広く移す必要がある。
+- **TypeScript の `await /正規表現/` の後の文の区切り**(§3.2.1)。Maker の申告は乱数の 1,000 例で 37 件。**Checker TS-D はもっと悪いと判定した(例外と退行。§3.2.1 の独立検証)。**全部合わせるには TypeScript のパーサのエラー回復を広く移す必要がある。
   司令塔の判断: 諦めずに残る差として件数つきで記録し、TypeScript の構文エラーの段階(T の診断)で opus の Maker に差し戻す。JavaScript のグラフの実装は止めない。
 - **Java の仕様の D1・D3・D8**(§3.6。JA2 / JA3 の前までに決めればよい。それまでは勧めの案を前提に進める):
   - D1 式の型をどこまで計算するか。勧め: 書かれた型・単純な式・クラスの型引数の置き換えまで。総称メソッドの推論(JLS を全部)は、未解決の割合を公開プロジェクトで測ってから別の段階で。
