@@ -342,7 +342,7 @@ JavaScript に公式の修飾名は無いので、次で決める(J2 で実装)�
 | モジュール | `File` | 最上位のすべてと import | ES §9.1.1.5、§16.2.1.6.4 |
 | CommonJS | `File` | 最上位のすべてと、包みの引数 5 つ | Node |
 | 関数の引数 | `Func` | 引数、`arguments`(アロー以外)、引数に式が無ければ本体の `var` も | ES §10.2.11 |
-| 関数の本体 | `Block(scope_kind=function-body)` | **引数に式(既定値など)があるときだけ**別のスコープ。本体の `var` と `let` | ES §10.2.11 の手順 27〜30 |
+| 関数の本体 | `Block(scope_kind=function-body)` | **引数に式(既定値など)があるときだけ**別のスコープ。本体の `var` と `let`(アローの式の本体も。中の `eval` が作る束縛は引数から見えない) | ES §10.2.11 の手順 27〜30 |
 | 関数式の名前 | `Block(scope_kind=fn-name)` | `function g(){}` の `g`(書き換えられない) | ES §15.2.5 |
 | ブロック | `Block(scope_kind=block)` | `let` `const` `class` 関数宣言 | ES §14.2.3 |
 | `switch` | `Block(scope_kind=switch)` | 全 `case` で 1 つ | ES §14.12.4 |
@@ -1088,6 +1088,8 @@ TypeScript の未初期化の検査(TS2454)は一部にだけ答えるので、�
 - 記録の埋め込み(§15.4)。Inspector で全位置に止める方法の、実コードでの速さ。
 - 固定版の Node が受理する、ES2024 の外の構文の一覧。
 - ESLint は固定版が決まっていない(`eslint-scope` は 9.1.2 に固定した)。`tools/conformance/package.json` に足して固定する必要がある。
+- 正解役が受理するのに今の構文解析が拒否する形(J2 の乱択で見つけた。Test262 には無い): `if (a) function g(){ 'use strict' }`、
+  `{ function f(){} function f(){ 'use strict' } }`、`for (const a in f) { class b { static { var a } } }`。`languages/javascript/` で直す。
 - CommonJS の最上位の `return` / `new.target` があるファイルの名前解決(構文解析が段階 J1 の取り込みを待つ)。
 
 ### 16.3 共通スキーマで足りない所

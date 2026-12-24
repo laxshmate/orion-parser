@@ -119,9 +119,9 @@ class Program:
             self.depth -= 1
 
 
-def program(rng, limit):
+def program(rng, limit, dynamic):
     module = rng.random() < 0.15
-    maker = Program(rng, module, not module and rng.random() < 0.3, limit)
+    maker = Program(rng, module, not module and rng.random() < dynamic, limit)
     shape = rng.random()
     text = " ".join(maker.statement() for _ in range(rng.randrange(1, 5)))
     if shape < 0.6 and not module:
@@ -137,11 +137,12 @@ if __name__ == "__main__":
     parser.add_argument("--count", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--depth", type=int, default=6)
+    parser.add_argument("--dynamic", type=float, default=0.3, help="how many of the programs can have eval / with")
     args = parser.parse_args()
     rng = random.Random(args.seed)
     cases = []
     for number in range(args.count):
-        source, goal = program(rng, args.depth)
+        source, goal = program(rng, args.depth, args.dynamic)
         cases.append({"name": f"fuzz-{args.seed}-{number}", "path": "", "source": source, "goal": goal})
     Path(args.out).write_text(json.dumps(cases), encoding="utf-8")
     print(len(cases), "cases")

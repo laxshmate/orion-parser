@@ -602,7 +602,9 @@ class _Builder:
             body_ctx = self.function_body(body, inner, separate)
             self.statements(body["body"], body_ctx)
         else:
-            self.push(body, inner)      # an arrow's expression: there is nothing to declare in it
+            # an arrow's expression declares nothing, but an eval in it does (behind parameters with expressions: in
+            # the body's own scope, which the parameters do not see)
+            self.push(body, self.function_body(body, inner, separate) if separate else inner)
         # parameters: walked before the body, so pushed after it
         for number in range(len(params) - 1, -1, -1):
             self.stack.append(({"type": "$param", "node": params[number], "number": number,

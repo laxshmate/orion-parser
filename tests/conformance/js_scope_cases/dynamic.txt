@@ -60,3 +60,7 @@ u1 = 1; (function () { u2 = 2; [u3, ...u4] = [3]; for (u5 of [1]); for (u6 in { 
 (function () { try { throw 1 } catch (w1) {} w1 = 2; { let w2 } w2 = w1; return w2 })()
 //# delete-of-globals-beside-with script
 var dg1 = 1; dg2 = 2; delete dg1; delete dg2; with ({ x: '#3: dg1' }) { delete dg1; delete x; f = (function () { return x })() }
+//# eval-in-an-arrow-expression-behind-defaults script
+(function (a) { ((g = 1, { [a]: f } = {}) => eval('var a = 2; g'))(); debugger; return a })('k')
+//# eval-in-default-and-body script
+(function (a, b = eval('var a2 = a; 1')) { var c = a2; eval('var a3 = 1'); debugger; return a3 + c })(1)

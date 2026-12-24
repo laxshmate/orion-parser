@@ -111,7 +111,8 @@ def expected_chain(g, names, chain):
             split = own and (data["func_kind"] == J.F_STATIC or not data["simple_params"])
             out.append(("block+local" if split else "local" if own else "closure",
                         required if own else captured,
-                        everything | ({"arguments"} if evals else set()) if own else captured | {"arguments"} | {
+                        everything | ({"arguments"} if evals or any(
+                            nodes[v].get("written_by_eval") for v in by_scope[scope]) else set()) if own else captured | {"arguments"} | {
                             nodes[v]["name"] for v in by_scope[scope] if nodes[v].get("aliased_by_arguments")}, extra))
             own = False
         elif data["scope_kind"] == J.S_FN_NAME:
