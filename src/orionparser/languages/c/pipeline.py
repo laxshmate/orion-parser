@@ -655,6 +655,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 "missing": p.lexpos(5) if "goto" in qualifiers and not body["basic"] and body["labels"] is None
                 else None,
                 "labels": self.asm_spots.get(id(body["labels"]), ())}
+            if body["labels"]:
+                self.deferred_asm.append(body)
         else:
             self.check_asm(body)
         keys = [self.label_key(name) for name in body["labels"] or ()]
@@ -1568,6 +1570,11 @@ class CGrammar(DeclarationRules, LexicalRules):
     def error(self, pos, message):
         """A CParseError — or the pending "use of undeclared identifier" (undeclared()) when its full expression
         is complete: Clang has reported it by then, before anything found later."""
+        if message.startswith("undefined label") and getattr(self, "deferred_asm", None):
+            # (a label an asm goto names, reported at the end of the function: the statement's own errors come first)
+            bodies, self.deferred_asm = self.deferred_asm, []
+            for body in bodies:
+                self.check_asm(body)
         pending = getattr(self, "pending_undeclared", None)
         if pending is not None and (pending[2] or not self.pending_in_progress(pending[0]) or
                                     (self.expression_complete() and not getattr(self, "expression_goes_on",
@@ -2180,6 +2187,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.after_asm_label, self.register_error = False, None
         self.asm_spots = {}
         self.asm_strings = {}
+        self.deferred_asm = []           # the bodies of the asm goto statements left to the graph builder's checks
         self.label_scopes = []           # per open block: {name: key} of its `__label__` declarations
         self.local_labels = {}           # key -> offset of the declaration (must be defined in the function)
         self.local_label_offsets = {}

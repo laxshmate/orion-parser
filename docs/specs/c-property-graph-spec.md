@@ -4098,7 +4098,7 @@ Checker 5 の報告(`docs/handoff/2026-12-24-checker5-report.md`)の §4〜§6 �
 **深さ**: `a + b + …` の左の連なりは、定数の評価の深さに数えない(600 項のベクトルの和)。
 
 **残る差**
-- `asm goto` の被演算子の誤りと、定義の無いラベル(`__asm__ goto("" : : "@"(i) : : n);`)。clang は関数の終わりでラベルを報告する。Orion はラベルが先(ラベルの順は Zg の担当。Zg の変更と合わせると一致する見込み)。
+- `asm goto` の被演算子の型の要る誤りと、定義の無いラベル(`__asm__ goto("" : : "r"(i.m) : : n);`)。clang は関数の終わりでラベルを報告するが、Orion はラベルが先(型の要らない制約・テンプレートの誤りはラベルより先に出す)。ラベルの順は Zg の担当。
 - 破壊リストと被演算子のレジスタの衝突(`"=a"(i) : : "rax"`。`asm-specifier for input or output variable conflicts with asm clobber list`)、x86-64 の `x` `y` `t` `k` の大きさの検査(`invalid output size for constraint '=x'`)は受理してしまう(以前から。手書きの例で 8 形と 5 形)。
 - 終わりの `)` の無い asm(`__asm__("" : "=r"(i) : "r"(u);`)は、中の誤りより先に `__asm__` の位置で報告する。被演算子の式の誤りと、ワイド文字列の制約・破壊リストの順(`L"r"(u)`、`"r"(i.m) : L"r"`)。`goto` の無い 4 つ目の `:` の後がラベルでないとき(`: : : : 5`)。
 - 属性の引数の中でタグを定義する型名(`aligned(sizeof(struct q { int a; }))`、`aligned(sizeof(enum { A }))`)は拒否する(以前から。誤拒否 2 形)。定義の途中の構造体の `sizeof`(`struct z { … } __attribute__((aligned(sizeof(struct z))));`)は位置が違う。`_Alignas(3)` と `aligned(3)` の両方が誤りのとき、`aligned` を先に報告する。

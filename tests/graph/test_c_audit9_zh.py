@@ -2244,6 +2244,10 @@ CASES = [
      "ok", "1:26: ISO C does not allow indirection on operand of type 'void *'"),
     ("void f(void *p) { __builtin_types_compatible_p(__typeof__(*p), void); }\n",
      "ok", "ok"),
+    ("void h(int x) { __asm__ goto (\"\" : : \"@\"(x) : : u); }\n",
+     "1:38: invalid input constraint '@' in asm", "1:38: invalid input constraint '@' in asm"),
+    ("int i; void h(void) { __asm__ goto(\"\" : \"=@\"(i) : : : n); }\n",
+     "1:41: invalid output constraint '=@' in asm", "1:41: invalid output constraint '=@' in asm"),
 ]
 
 # (source, [(GNU mode, strict mode)] of the targets)
