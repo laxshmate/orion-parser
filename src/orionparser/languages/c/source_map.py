@@ -571,6 +571,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if isinstance(name_at, int) and name_at > typo_limit and start is None:
                 # (a declarator whose name is not read yet — not an expression in its specifiers: audit9 Zc)
                 continue
+            if name_at is not None and name_at == getattr(error, "process_at", None) != error.offset and start is None:
+                continue                # (the name is the token read next: `int f(a) _Alignas(8) typedef a;`)
             # (a construct that holds the undeclared identifier is acted on after the typo is reported, unless
             # Clang checks it first: ``early``)
             if literal is not None and whole is not None and until is not None and whole <= literal < until:

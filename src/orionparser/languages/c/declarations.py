@@ -319,6 +319,10 @@ class DeclarationRules:
     def knr_declarator(self, name, offset):
         """A declarator of a K&R parameter declaration is read and acted on: it must name a parameter of the
         identifier list that is not declared yet."""
+        entry = self.implicit_parameter
+        if entry is not None and self.knr_function is not None and not self.tolerant:
+            self.implicit_parameter = None          # (ActOnParamDeclarator: before its chunks; spec 12.22.22)
+            self.implicit_parameter_error(entry[0], self.lookahead_offset)
         pending = [(at, IDENTIFIER_LIST_IN_DECLARATION) for key, at in self.identifier_lists.items()
                    if self.knr_function is not None and at > self.knr_first_declaration]
         pending += [(at, "array qualifiers and static require an outermost parameter array")

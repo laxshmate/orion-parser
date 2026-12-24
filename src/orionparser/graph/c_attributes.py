@@ -154,7 +154,10 @@ class AttributeChecks:
             return out
         at = m.end()
         end = self.attribute_end(offset)
-        inner_end = end - 2 if end - 2 > at else at
+        inner_end = end - 1                         # (the inner `)`: `((packed) )`)
+        while inner_end > at and source[inner_end - 1].isspace():
+            inner_end -= 1
+        inner_end = max(inner_end - 1, at)
         while at < inner_end:
             while at < inner_end and (source[at].isspace() or source[at] == ","):
                 at += 1
@@ -1473,6 +1476,10 @@ class _ExpressionParser:
                     raise _Syntax(self.peek()[2], "use of GNU statement expression extension")
                 if self.b.fn is None:
                     raise _Syntax(start, "statement expression not allowed at file scope")
+                close = self.b.matching_paren(start) + 1        # (its body is not read: no constant)
+                self.at = len(self.tokens)
+                return self.node({"type": "GNUStatementExpression", "body": {"type": "CompoundStatement", "items": []}},
+                                 start, close)
             inner = self.expression()
             self.expect(")")
             return inner

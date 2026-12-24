@@ -2127,6 +2127,16 @@ class CGrammar(DeclarationRules, LexicalRules):
             else:
                 return at, "expected ','" if name is not None else "expected ']'"
 
+    def tag_end_error(self, parser, end, tag):
+        """The missing `;` after the `}` at ``end`` of a tag's body: what Sema found in the body comes first (`struct z {
+        int a __attribute__((aligned(n))); } 5;`; spec 12.22.22)."""
+        error = self.error(end, f"expected ';' after {tag}")
+        if not self.tolerant and not hasattr(error, "cut"):
+            text = completion(parser, parser.statestack)
+            if text is not None:
+                error.cut, error.completion = end, text
+        return error
+
     def before_declarator(self, error):
         """``error``, reported before Sema acts on the declarator being read."""
         name = self.declarator_read(self._parser)[1]
@@ -2437,7 +2447,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             if token.type == "GNU_EXTENSION" and close_pending and braces and braces[-1] is None:
                 # (`struct S { … } __extension__ x;`: no specifier follows a definition, see valid_after_tag_body)
                 end = previous_token.lexpos + len(getattr(previous_token, "spelling", None) or "}")
-                raise self.error(end, f"expected ';' after {previous_tag}")
+                raise self.tag_end_error(parser, end, previous_tag)
             if token.lexpos in self.attribute_starts and not self.tolerant:
                 self.after_attributes(token, parser, previous, previous_token)
             if token.type == "GNU_EXTENSION" and not getattr(token, "decided", False):
@@ -2510,7 +2520,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                     # Clang (Parser::ParseClassSpecifier / ParseEnumSpecifier): a definition followed by a token that
                     # cannot follow a type specifier is taken for a missing `;`, reported at the end of the `}`
                     end = previous_token.lexpos + len(getattr(previous_token, "spelling", None) or "}")
-                    raise self.error(end, f"expected ';' after {previous_tag}")
+                    raise self.tag_end_error(parser, end, previous_tag)
             if self.after_asm_label:
                 self.report_register(token.lexpos)
             if self.after_asm_label and token.type not in ("=", ",", ";"):
