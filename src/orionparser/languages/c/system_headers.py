@@ -1,4 +1,6 @@
 """Recognize implementation-reserved syntax emitted by GNU system headers."""
+import re
+
 # Only tokens under a preprocessor line marker with flag 3 enter this adapter.
 _ALIASES = {
     # Clang 18 TokenKinds.def: every ALIAS of a C keyword (the alternate spellings `__x` / `__x__`), and the
@@ -172,6 +174,52 @@ def _broken_group(token, spelling, opening=False, end=0):
     return token
 
 
+def _attribute_break(group, source):
+    """(the offset where Clang expects a `)` in the attribute group ``group`` — its tokens from the first `(`, never
+    closed —, how many `)` close what is read there, the offset of the token that stands there), or None: ParseGNUAttributes reads names, their arguments and
+    `,` between them, then `))`, and reports at the end of the token before (`__attribute__((aligned(4)) x;`; spec
+    12.22.22)."""
+    if len(group) < 2 or group[1].type != "(":
+        return None
+
+    def before(i, count):
+        start = group[i].lexpos if i < len(group) else len(source)
+        end = start
+        while True:
+            end = len(source[:end].rstrip())
+            line = source.rfind("\n", 0, end) + 1
+            if not source.startswith("#", line):
+                return end, count, start
+            end = line                      # (a line marker or a `#pragma` between the two tokens)
+    i = 2
+    while i < len(group) and re.match(r"[A-Za-z_]", source[group[i].lexpos:group[i].lexpos + 1]) or \
+            i < len(group) and group[i].type == ",":
+        if group[i].type == ",":
+            i += 1
+            continue
+        i += 1
+        if i < len(group) and group[i].type == "(":
+            depth = 0
+            while i < len(group):
+                kind = group[i].type
+                if kind in ("(", "["):
+                    depth += 1
+                elif kind in (")", "]"):
+                    depth -= 1
+                elif kind in (";", "{", "}"):
+                    return None             # (inside the arguments: an expression's error)
+                i += 1
+                if not depth:
+                    break
+            else:
+                return None
+        if i >= len(group) or group[i].type != ",":
+            break
+    if i < len(group) and group[i].type == ")":
+        return before(i + 1, 1)
+    return before(i, 2)
+
+
 def header_tokens(tokens, grammar, extensions):
     tokens = _c23_attribute_groups(tokens, extensions)
     # ``gnu_extensions`` (graph analysis only) applies the same adapter to every token,
@@ -269,10 +317,22 @@ def header_tokens(tokens, grammar, extensions):
                         break
             else:
                 if not tolerant:
+                    if not is_asm:
+                        token.missing_close = _attribute_break(group, grammar.source)
+                    else:               # (as a statement it is parsed up to the error; spec 12.22.22)
+                        token.asm_qualifiers = qualifiers
+                        token.asm_group = list(header_tokens(iter(group), grammar, extensions))
+                        token.asm_record = (extensions, {"spelling": spelling, "offset": token.lexpos})
+                        token.after_attribute = attribute_before
                     yield _broken_group(token, spelling)
                     return
                 notes.append((token.lexpos, f"unclosed {spelling}"))
                 group = None
+        if not is_asm and not tolerant and not token.in_system and len(group) > 1 and group[1].type != "(":
+            token = _broken_group(token, spelling)      # (`__attribute__(unused)`)
+            token.lex_error = (group[1].lexpos, "expected '(' after '('")
+            yield token
+            return
         record = {"spelling": grammar.source[token.lexpos:end], "offset": token.lexpos}
         if is_asm and group:
             # The parser decides (tokens_for_parse): where a statement or an external declaration may start it

@@ -2387,6 +2387,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                 if override != "drop" and (override == "error" or not getattr(self, "gnu_extensions", False)) \
                         and not self.pedantic_silenced(pedantic[0]):
                     self.pedantic_error(*pedantic)    # a lexical GNU extension in the strict parse (lexer.py)
+            if token.type == "BROKEN_GROUP" and getattr(token, "asm_group", None) and not self.tolerant \
+                    and self.stack_prefix(parser, "GNU_ASM") is not None:
+                token.type, token.lex_error = "GNU_ASM", None       # (an asm statement whose `)` is missing: the parser finds where)
             if token.type == "BROKEN_GROUP":
                 offset, message = token.lex_error
                 if self.inside_declarator(parser) and self.open_bracket(
@@ -2409,8 +2412,21 @@ class CGrammar(DeclarationRules, LexicalRules):
                             parser, "NUMBER") is not None else "expected identifier or '('"
                     elif self.stack_prefix(parser, "RETURN") is not None:
                         message = "expected 'volatile', 'inline', 'goto', or '('"
+                missing = getattr(token, "missing_close", None) if message.startswith("unclosed") else None
+                if missing is not None:
+                    offset, message = missing[0], "expected ')'"
+                elif message.startswith("unclosed") and getattr(token, "asm_group", None) and not token.asm_qualifiers \
+                        and token.asm_group[1:2] and self.at_declarator_end(parser):
+                    # (an asm label: `int x __asm__("r" = 5;`)
+                    offset, message = next((item.lexpos for item in token.asm_group[1:] if item.type != "STRING"),
+                                           len(self.source)), "expected ')'" \
+                        if token.asm_group[1].type == "STRING" else "expected string literal in 'asm'"
                 error = self.error(offset, message)
                 error.cut, error.completion = token.lexpos, completion(parser, parser.statestack)
+                if missing is not None and error.completion is not None:
+                    # (the attributes read so far, closed: the errors of their arguments come first)
+                    error.after_previous = missing[2]
+                    error.cut, error.completion = offset - (missing[1] == 1), ")) " + error.completion
                 raise self.before_declarator(error)
             if getattr(token, "lex_error", None) is not None:
                 raise self.error(*token.lex_error)  # an error after a reported extension (lexer.py t_NUMBER)
