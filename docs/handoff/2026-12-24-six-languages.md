@@ -26,7 +26,11 @@
 | `cloud/lang-env` | JavaScript / TypeScript の正解役と材料をクラウドにそろえる道具(取り込み済み) |
 | `cloud/lang-js-spec` | JavaScript / TypeScript の統合グラフの仕様の案(取り込み済み) |
 | `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(Maker J1、sonnet、worktree `/home/user/wt/j1`。作業中) |
-| `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(Maker、sonnet、worktree `/home/user/wt/tsfix`。作業中。`src/` は変えない) |
+| `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(取り込み済み) |
+
+| `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(Maker TS-D、sonnet、worktree `/home/user/wt/tsd`。作業中) |
+| `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(Maker、sonnet、worktree `/home/user/wt/lc`。作業中) |
+| `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクトの固定版、`setup.sh corpus`、全ノード照合)(Maker、sonnet、worktree `/home/user/wt/corpus`。作業中) |
 
 `main` と `feat/c-property-graph` には、ユーザの了承なしにマージも push もしません。
 
@@ -35,7 +39,7 @@
 | 順 | 単位 | 受け入れ基準 | 状況 |
 |---|---|---|---|
 | 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料はそろった(§3.1)。全ノード照合と Test262 の受理は再現した(§3.0)。`check_typescript.py` と設定つきの比較はまだ |
-| 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | C の統合の測定が終わってから |
+| 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | Maker が作業中(`cloud/lang-lc`。測定は `nice 19`) |
 | 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | Maker J1 が作業中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
 | 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 未着手 |
@@ -81,7 +85,8 @@
   `check_ts_evidence`(台帳が参照する規則 2 つが実装に無い)、
   `check_ts_access_trivia`(差 1: `obj?. #x in obj;`)、`check_ts_namespace_await`(差 3)、`check_ts_statement_starts`(差 4: `let #x` の系統)、
   `check_ts_type_list_starts`(差 4: `(true:T)=>0` の系統)。後ろの 4 つは解析器と正解役の差の可能性があり、切り分けが要る。
-- `tools/conformance/check_tables.py` が終了コード 1: C17 の表に shift/reduce 衝突が 6 件(JS / TS の表には無い)。C 側の確認が要る。
+- `tools/conformance/check_tables.py` が終了コード 1: C17 の表に shift/reduce 衝突が 6 件(JS / TS の表には無い)。
+  司令塔が確かめた: 段階 1 の基準(202a865 + 道具だけ)でも同じ 6 件(290 規則・577 状態)。以前からのもので、段階 2 の変更で入ったものではない。
 - 受理の照合(`check_js_exponentiation.py`、`check_typescript.py`)は途中から再開できない。
 
 ### 3.2 失敗した TS の検査 7 件の切り分け(Maker の報告。`cloud/js-tsfix` の `69e612bf` を取り込み済み。`src/` は変えていない)
