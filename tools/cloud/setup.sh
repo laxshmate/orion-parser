@@ -238,6 +238,47 @@ step_ts() {
     done
 }
 
+# ---- java -----------------------------------------------------------------------------------------------------
+#     tools/cloud/setup.sh java      (only when named; no .venv needed)
+# OpenJDK 21.0.2+13 (the reference tools/conformance/Java*Oracle.java insist on; its lib/src.zip is the whole-archive
+# corpus, 15,405 files), the 44 langtools inputs of docs/conformance/java-javac-tests.tsv and the 17 JLS pages
+# java_inventory.py pins -> $ORION_LANG/java (about 600 MB).  The system's java / javac stay as they are.
+# Network: download.java.net, raw.githubusercontent.com, docs.oracle.com.
+JDK_URL="https://download.java.net/java/GA/jdk21.0.2/f2283984656d49d69e91c558476027ac/13/GPL/openjdk-21.0.2_linux-x64_bin.tar.gz"
+JDK_SHA256=a2def047a73941e01a73739f92755f86b895811afb1f91243db214cff5bdac3f      # = the release's .sha256 file
+JDK_SRC_ZIP_SHA256=5928a04d650cb2c0a8e6a001bb0401d77045c0ab828dba7bf63c549baabdbd86   # = docs/conformance/README.md
+JAVAC_TESTS_URL="https://raw.githubusercontent.com/openjdk/jdk21u/375769c6986866210a0f36aad580e3ac8e9eb068/test/langtools/tools/javac"
+
+jdk_ready() {   # jdk_ready DIR: the pinned build with its pinned source archive
+    "$1/bin/java" -XshowSettings:properties -version 2>&1 | grep -q 'java\.runtime\.version = 21\.0\.2+13' \
+        && echo "$JDK_SRC_ZIP_SHA256  $1/lib/src.zip" | sha256sum -c --status
+}
+
+step_java() {
+    say "Java references -> $ORION_LANG/java"
+    local java="$ORION_LANG/java" path digest name page
+    mkdir -p "$java"/{dl,javac-inputs,jls}
+    if ! jdk_ready "$java/jdk-21.0.2" 2> /dev/null; then
+        fetch "$JDK_URL" "$java/dl/openjdk-21.0.2_linux-x64_bin.tar.gz" "$JDK_SHA256"
+        rm -rf "$java/jdk-21.0.2" "$java/jdk.partial"
+        mkdir -p "$java/jdk.partial"
+        tar -xzf "$java/dl/openjdk-21.0.2_linux-x64_bin.tar.gz" -C "$java/jdk.partial"
+        mv "$java/jdk.partial/jdk-21.0.2" "$java/jdk-21.0.2"
+        rmdir "$java/jdk.partial"
+    fi
+    jdk_ready "$java/jdk-21.0.2" || { echo "not OpenJDK 21.0.2+13 with the pinned src.zip" >&2; exit 1; }
+    while IFS=$'\t' read -r path digest _; do
+        mkdir -p "$java/javac-inputs/$(dirname "$path")"
+        fetch "$JAVAC_TESTS_URL/$path" "$java/javac-inputs/$path" "$digest"
+    done < <(tail -n +2 "$REPO/docs/conformance/java-javac-tests.tsv")
+    while read -r page digest; do
+        fetch "https://docs.oracle.com/javase/specs/jls/se21/html/$page" "$java/jls/$page" "$digest"
+    done < <(sed -n 's/^ *"\(jls-[0-9]*\.html\)": "\([0-9a-f]*\)",$/\1 \2/p' "$REPO/tools/conformance/java_inventory.py")
+    echo "JDK 21.0.2+13, $(find "$java/javac-inputs" -name '*.java' | wc -l) langtools inputs," \
+        "$(find "$java/jls" -name '*.html' | wc -l) JLS pages"
+}
+# ---- end java -------------------------------------------------------------------------------------------------
+
 steps=("$@")
 [ ${#steps[@]} -gt 0 ] || steps=(llvm gnu python target material corpus)
 for step in "${steps[@]}"; do
