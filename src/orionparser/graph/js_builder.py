@@ -1431,13 +1431,17 @@ class _Builder:
             what = "strict-eval" if strict else "eval"
             if what not in reasons:
                 reasons.append(what)
+            seen = set()                    # a name of an inner scope hides the outer ones of it
             while scope is not None:
-                for var in scope.vars.values():
-                    # (strict code cannot assign to ``arguments``, ES §13.15.1)
-                    if var.kind != J.D_PRIVATE and not (strict and var.name == "arguments"):
+                # (strict code cannot assign to ``arguments``, ES §13.15.1)
+                if scope.own_arguments and "arguments" not in seen and not strict:
+                    scope.eval_writes = True        # its object is made later, if something uses it
+                for name, var in scope.vars.items():
+                    if name not in seen and var.kind != J.D_PRIVATE and not (strict and name == "arguments"):
                         var.written_by_eval = True
-                # its ``arguments`` object is made later, if something uses it
-                scope.eval_writes = scope.eval_writes or not strict and scope.own_arguments
+                seen.update(scope.vars)
+                if scope.own_arguments:
+                    seen.add("arguments")
                 scope = scope.parent
         for scope in self.scopes:
             if scope.kind == J.S_WITH:

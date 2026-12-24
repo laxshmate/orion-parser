@@ -138,7 +138,30 @@ def test_eval_marks():
     assert g.nodes["a.js::f"]["has_direct_eval"] and g.nodes["a.js::f"]["dynamic_scope"] == ["eval"]
     assert g.nodes[one(g, kind=M.VAR, name="a")]["written_by_eval"]
     assert g.nodes["a.js::@file"].get("dynamic_scope") is None
-    assert graph("(0, eval)(s); eval?.(s)").nodes["a.js::@file"]["dynamic_scope"] == ["indirect-eval"]
+    for source in ("(0, eval)(s)", "const e = eval; e(s)", "f(eval)", "eval?.(s)", "new Function(s)", "globalThis.eval(s)"):
+        assert graph(source).nodes["a.js::@file"]["dynamic_scope"] == ["indirect-eval"], source
+    for source in ("typeof eval", "(function (eval) { (0, eval)(s) })", "class Function {} new Function(s)", "o.eval(s)"):
+        assert "dynamic_scope" not in graph(source).nodes["a.js::@file"], source
+
+
+def test_an_eval_can_write_to_arguments():
+    g = graph("function f() { eval(s); return arguments } function h() { 'use strict'; eval(s); return arguments }")
+    marks = {g.nodes[d["scope"]]["name"]: d.get("written_by_eval") for _, d in g.nodes(data=True)
+             if d["kind"] == M.VAR and d["decl_kind"] == J.D_ARGUMENTS}
+    assert marks == {"f": True, "h": None}
+
+
+def test_names_of_the_prototype_of_the_global_object_are_known():
+    g = graph("hasOwnProperty; constructor")
+    assert {d["builtin"] for _, d in g.nodes(data=True) if d["kind"] == M.VAR} == {"es"}
+
+
+def test_the_ids_of_many_functions_of_one_name():
+    """The allocator that counts on gives the IDs of the shared one, which searches from #2 every time."""
+    from orionparser.graph.js_builder import _Ids
+    names = ["a", "a", "a#2", "a", "a#4", "a#4", "a", "a#2", "b", "a"] * 3
+    fast, plain = _Ids(), M.IdAllocator()
+    assert [fast.scoped("p", n) for n in names] == [plain.scoped("p", n) for n in names]
 
 
 def test_columns_are_characters_and_ranges_utf16():

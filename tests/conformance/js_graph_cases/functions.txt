@@ -52,3 +52,5 @@ f(/** argument */ function () {});
 /** * starred */ function star() {}
 /**/ function empty() {}
 var late = /** right before */ function () {};
+//# this-and-arguments commonjs
+this; function f() { () => [this, arguments, new.target]; ({ m() { super.x; () => super.y } }) } () => this; class C extends f { a = () => super.z; static { this; () => this } [this]() {} } function g(a) { eval(a); () => eval("1") } (0, g)(eval); var a, a = 1, b; for (var b of a) ; function h() { let x; return () => x }

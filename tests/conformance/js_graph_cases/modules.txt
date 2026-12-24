@@ -80,3 +80,5 @@ import a from "./a.js"; import b from "../b"; import c from "node:fs"; import d 
 if (a) function module() { module.exports = 1 } module.exports = b; { function exports() { exports.c = 1 } exports.d = 1 } exports.e = 1
 //# cjs-replaced-in-with commonjs
 with (o) for (var [module] in p) ; module.exports = 1; with (o) { var exports = 1 } exports.a = 1
+//# import-meta-and-bindings module
+import p, { q as r } from "m"; function f(a, { b, c: [d = 1] }, ...e) { return () => import.meta.url + r + a } class A { static #s() {} get #g() { return 1 } set #g(v) {} static #f = 1; #h; m() { A.#s; this.#g = this.#h } } export { p }

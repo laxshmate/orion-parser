@@ -2,6 +2,7 @@
 //
 //   node js_names_oracle.cjs scan  IN.json OUT.json     acorn 8.14.1 + eslint-scope 9.1.2
 //   node js_names_oracle.cjs bytecode IN.json OUT.json  V8's bytecode of the file and of its renamed forms
+//   node js_names_oracle.cjs alive IN.json OUT.json     the file with nothing V8 can drop as unreachable
 //
 // Nothing here uses Orion's code or its tree: identifiers are found in acorn's tree; the graph only says which
 // identifiers belong together (`groups`), and V8 says whether that is so.
@@ -126,6 +127,43 @@ function scan(cases) {
   });
 }
 
+// Every jump and every condition depends on a name V8 knows nothing of (`eval_`): no code is unreachable.
+function alive({source, goal}) {
+  const tree = parse(source, goal), before = [], after = [], stack = [tree];
+  while (stack.length) {
+    const node = stack.pop();
+    if (/^(Return|Throw|Break|Continue)Statement$/.test(node.type)) { before.push([node.start, '{if (eval_) ']); after.push([node.end, '\n}']); }
+    const tests = /^(If|While|DoWhile|For)Statement$|^ConditionalExpression$/.test(node.type) ? [node.test] : node.type === 'LogicalExpression' ? [node.left] : [];
+    for (const test of tests) {
+      if (test) { before.push([test.start, '(eval_, ']); after.push([test.end, ')']); }
+      else before.push([source.indexOf(';', skipTo(source, node, node.init ? node.init.end : node.start)) + 1, ' eval_ ']);
+    }
+    for (const [, c] of children(node)) stack.push(c);
+  }
+  // at one place: what ends there, then what starts there
+  const edits = [...after.map(([at, text]) => [at, 0, text]), ...before.map(([at, text]) => [at, 1, text])].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let out = '', last = 0;
+  const shifts = [];
+  for (const [at, kind, text] of edits) { out += source.slice(last, at) + text; last = at; shifts.push([at, out.length - at]); }
+  out += source.slice(last);
+  const moved = new Map();
+  const places = [0, source.length, ...identifiers(tree).names.map(([n]) => n.start)];
+  (function ends(node) { places.push(node.end); for (const [, c] of children(node)) ends(c); })(tree);
+  for (const p of places) {
+    let lo = 0, hi = shifts.length;                 // the last edit at or before p
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (shifts[mid][0] <= p) lo = mid + 1; else hi = mid; }
+    moved.set(p, p + (lo ? shifts[lo - 1][1] : 0));
+  }
+  return {source: out, moved: [...moved]};
+}
+// for (;;): the first `;` of the head, behind the comments of an empty initializer
+function skipTo(source, node, at) {
+  if (node.init) return at - (source[at - 1] === ';' ? 1 : 0);
+  at = source.indexOf('(', node.start) + 1;
+  for (let m; (m = /^(\s+|\/\*[^]*?\*\/|\/\/.*)/.exec(source.slice(at)));) at += m[0].length;
+  return at;
+}
+
 // ---- the forms of a file ---------------------------------------------------------------------------------------
 // groups: start of an identifier -> new name (without '#').  Names the graph leaves alone are not in it.
 function edit(source, edits) {
@@ -172,7 +210,9 @@ function rewrite(source, found, rename, {neutral, extra = [], probe = false, cop
   }
   // the mark of a function (its end; 0: the file), to know in whose code V8 makes an `arguments` object
   // (a script has none, and `-->` must stay at the start of its line)
-  if (probe) for (const [at, end] of [...(file ? [[0, 0]] : []), ...found.bodies]) edits.push([at, at, `;F$_${end}_;`]);
+  // (`#!` stays at the start of the file)
+  const top = /^#!/.test(source) ? /^.*(\r\n|[\n\r\u2028\u2029]|$)/.exec(source)[0].length : 0;
+  if (probe) for (const [at, end] of [...(file ? [[top, 0]] : []), ...found.bodies]) edits.push([at, at, `;F$_${end}_;`]);
   edits.push(...extra);           // behind the functions' copies: the end of a body can be the end of a function
   // with (o) -> while (eval_, o): not `while (o)`, whose body V8 drops when `o` is a constant
   if (neutral) for (const w of found.withs) {
@@ -383,7 +423,7 @@ function bytecode(cases) {
     const push = (kind, source, wrapper = WRAPPER) => list.push([`${i}:${kind}`, c.goal, source, wrapper]);
     push('original', rewrite(c.source, found, new Map(), {neutral: true}));
     push('renamed', rewrite(c.source, found, rename, {neutral: true}), c.wrapper);
-    push('probe', rewrite(c.source, found, new Map(c.probe), {neutral: true, probe: true, writes: new Map(c.writes), file: c.goal === 'commonjs' && !/^#!/.test(c.source)}));
+    push('probe', rewrite(c.source, found, new Map(c.probe), {neutral: true, probe: true, writes: new Map(c.writes), file: c.goal === 'commonjs'}));
     if (neutral) push('dynamic', rewrite(c.source, found, new Map(c.dynamic), {neutral: false}), c.wrapper);
     const lets = {};
     for (const [kind, r, links, wrapper] of c.forms || []) {
@@ -461,5 +501,5 @@ function bytecode(cases) {
 if (mode === 'compile') compileAll(input);
 else {
   const cases = JSON.parse(fs.readFileSync(input, 'utf8'));
-  fs.writeFileSync(output, JSON.stringify(mode === 'scan' ? scan(cases) : bytecode(cases)));
+  fs.writeFileSync(output, JSON.stringify(mode === 'scan' ? scan(cases) : mode === 'alive' ? cases.map(alive) : bytecode(cases)));
 }

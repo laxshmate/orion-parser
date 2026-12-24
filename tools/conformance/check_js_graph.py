@@ -15,6 +15,10 @@ For every file:
 * every one of them is exactly one node of the graph, with these attributes, below the node of the construct around
   it, and the graph has no other nodes (``Var`` / ``Unresolved`` are check_js_names.py's; ``Entry`` / ``Exit`` are
   ``validate_js_graph``'s);
+* every identifier that declares has its ``bind`` edge, with ``init`` / ``hoisted``, from the node §6.1 names, to a Var
+  with the ``decl_kind``, ``param_index``, ``imported`` … of the declaration;
+* ``closure`` / ``captured``: a use and its binding are in different functions, counted again on the ast layer (which is
+  acorn's by the first point; that the binding is the right one is check_js_names.py's);
 * the children of a node with one role stand in source order;
 * ``doc`` is what typescript 5.9.3 finds as the JSDoc comment (three differences are meant and counted: ``doc_reason``);
 * ``validate_js_graph``, and ``line`` / ``col`` / ``text`` follow from ``range``;
@@ -52,10 +56,11 @@ LIMIT_SECONDS = 120
 OTHERS = (M.VAR, M.UNRESOLVED, M.ENTRY, M.EXIT)       # nodes that stand for no construct
 # the attributes that are compared, by kind (a missing one is None)
 ATTRS = {
-    M.FILE: ("goal",),
-    M.FUNC: ("func_kind", "name", "is_async", "is_generator", "is_static", "computed"),
+    M.FILE: ("goal", "strict", "uses_this", "uses_arguments", "has_direct_eval"),
+    M.FUNC: ("func_kind", "name", "is_async", "is_generator", "is_static", "computed", "strict", "is_private",
+             "simple_params", "uses_this", "uses_arguments", "has_direct_eval"),
     M.TYPE: ("name", "category"),
-    M.BLOCK: ("scope_kind", "implicit"),
+    M.BLOCK: ("scope_kind", "implicit", "depth"),
     M.SEL: ("type", "is_elif"),
     M.LOOP: ("type",),
     M.JUMP: ("type", "label", "conditional"),
@@ -101,18 +106,31 @@ def signature(kind, start, end, attrs):
 
 def expected(rows):
     """Counter of (signature, signature of the parent, role)."""
+    for row in rows:
+        if "binds" in row[3]:               # the function (or file) ``this`` … belongs to, by its range and kind
+            to = rows[row[3]["binds"]]
+            row[3]["binds_to"] = [to[0], to[1], to[2], to[3].get("func_kind")]
+    rows = [[*row[:3], {k: v for k, v in row[3].items() if k != "binds"}, *row[4:]] for row in rows]
     marks = [signature(kind, start, end, attrs) for kind, start, end, attrs, _, _ in rows]
     return collections.Counter((mark, marks[row[4]] if row[4] is not None else None, row[5])
                                for mark, row in zip(marks, rows))
 
 
-def found(g):
+def found(g, ask_arguments=True):
     """The same, read from the graph."""
     marks, parents = {}, {}
     for node, data in g.nodes(data=True):
         if data["kind"] not in OTHERS:
             attrs = {name: data.get(name) for name in ATTRS[data["kind"]]}
             attrs["stmt"] = data.get("stmt_range")
+            if data["kind"] in (M.FILE, M.FUNC):
+                for name in ("uses_this", "uses_arguments", "has_direct_eval"):
+                    attrs[name] = bool(attrs[name])
+                if not ask_arguments:
+                    attrs["uses_arguments"] = None
+            if data.get("binds_to"):
+                to = g.nodes[data["binds_to"]]
+                attrs["binds_to"] = [to["kind"], *to["range"], to.get("func_kind")]
             marks[node] = signature(data["kind"], *data["range"], attrs)
     for u, v, data in g.edges(data=True):
         if data["layer"] == M.AST:
@@ -159,6 +177,82 @@ def text_wrong(g, source):
                 whole.strip()) or len(data["text"]) > 120:
             bad.append(f"{node}: text {data['text'][:40]!r} for {whole[:40]!r}")
     return bad
+
+
+# the node a bind edge starts at (§6.1), by the kind of the declaration
+SOURCES = {J.D_VAR: (M.OPE,), J.D_LET: (M.OPE,), J.D_CONST: (M.OPE,), J.D_PARAM: (M.FUNC,), J.D_CATCH: (M.BLOCK,),
+           J.D_FUNCTION: (M.FUNC,), J.D_FN_NAME: (M.FUNC,), J.D_CLASS: (M.TYPE,), J.D_CLASS_NAME: (M.TYPE,),
+           J.D_IMPORT: (J.IMPORT,), J.D_DEFAULT: (J.EXPORT, M.FUNC, M.TYPE), J.D_PRIVATE: (M.OPE, M.FUNC)}
+# a ``var`` or a function can share the binding of a parameter or a function, and Node's names stay Node's
+SHARED = {J.D_VAR: (J.D_VAR, J.D_FUNCTION, J.D_PARAM, J.D_WRAPPER),
+          J.D_FUNCTION: (J.D_FUNCTION, J.D_PARAM, J.D_WRAPPER)}
+
+
+def bindings_wrong(g, binds):
+    """(what is wrong with the bind edges, how many declarations there are)."""
+    from check_js_lists import excerpt
+
+    nodes = g.nodes
+    edges, elsewhere, bad = collections.defaultdict(list), set(), []
+    for u, v, data in g.edges(data=True):
+        if data["layer"] != M.REF or nodes[u]["kind"] == M.USE:
+            continue
+        if data["access"] == J.A_BIND and not nodes[v].get("annexb"):
+            edges[data["range"][0]].append((u, v, data))
+        elif data["access"] == J.A_WRITE:
+            elsewhere.add(data["range"][0])     # ``catch (e) { var e = 1 }``: the value goes to another binding (§6.3)
+    said = {}                   # Var → what its declaration says (two parameters of a name: the last one counts)
+    for start, kind, init, hoisted, more in binds:
+        fitting = [e for e in edges[start] if nodes[e[1]]["decl_kind"] in SHARED.get(kind, (kind,))
+                   and nodes[e[0]]["kind"] in SOURCES[kind]]
+        if len(fitting) != 1:
+            bad.append(f"@{start}: {len(fitting)} bind edges for a {kind}")
+            continue
+        edges[start].remove(fitting[0])
+        _, var, data = fitting[0]
+        if data["init"] != (init and start not in elsewhere) or bool(data.get("hoisted")) != hoisted:
+            bad.append(f"@{start}: init {data['init']} hoisted {data.get('hoisted')}, a {kind} has {init} {hoisted}")
+        if more and (kind == J.D_PARAM or var not in said):
+            said[var] = more
+        if nodes[var]["mutable"] == (kind in J.IMMUTABLE_KINDS):
+            bad.append(f"{var}: mutable {nodes[var]['mutable']} of a {kind}")
+    bad += [f"@{start}: a bind edge to {v} that nothing declares" for start, left in edges.items() for _, v, _ in left]
+    for var, more in said.items():
+        for name, value in more.items():
+            value = excerpt(value) if name == "default" else value
+            if nodes[var].get(name) != value:
+                bad.append(f"{var}: {name} {nodes[var].get(name)!r} instead of {value!r}")
+    return bad, len(binds)
+
+
+def closures_wrong(g):
+    """``closure`` on the ref edges and ``captured`` on the Vars: is the binding of another function than the use?"""
+    nodes = g.nodes
+    parent = {v: u for u, v, d in g.edges(data=True) if d["layer"] == M.AST}
+    owners, captured, bad = {}, set(), []
+
+    def owner(node):
+        start = node
+        while start not in owners:
+            if nodes[node]["kind"] in (M.FUNC, M.FILE):
+                owners[start] = node
+            elif nodes[node].get("scope_kind") == J.S_FN_NAME:      # the name of a function expression is its own
+                owners[start] = next(v for _, v, d in g.out_edges(node, data=True)
+                                     if d["layer"] == M.AST and nodes[v]["kind"] == M.FUNC)
+            else:
+                node = parent[node]
+        return owners[start]
+    for u, v, data in g.edges(data=True):
+        if data["layer"] != M.REF or data["access"] in (J.A_BIND, J.A_ANNEXB) or nodes[v]["kind"] != M.VAR or \
+                nodes[v]["decl_kind"] in (J.D_IMPLICIT, J.D_UNDECLARED):
+            continue
+        far = owner(parent[u]) != owner(nodes[v]["scope"])
+        if far != bool(data.get("closure")):
+            bad.append(f"{u} -> {v}: closure {data.get('closure')}")
+        if far and nodes[v]["decl_kind"] != J.D_PRIVATE:
+            captured.add(v)
+    return bad + [f"{n}: captured {d['captured']}" for n, d in nodes(data=True)
+                  if d["kind"] == M.VAR and d["captured"] != (n in captured)]
 
 
 def doc_reason(g, node, mine, theirs, source):
@@ -210,7 +304,13 @@ def compare(case, answer):
                         ("text", text_wrong(g, source)), ("order", order_wrong(g))):
         for text in texts[:5]:
             problem(what, text)
-    mine, theirs = found(g), expected(answer["rows"])
+    wrong, note["bindings"] = bindings_wrong(g, answer["binds"])
+    for what, texts in (("binding", wrong), ("closure", closures_wrong(g))):
+        for text in texts[:5]:
+            problem(what, text)
+    whose = answer["rows"][0][3]["uses_arguments"] is not None
+    note["files that declare a name arguments"] += not whose
+    mine, theirs = found(g, whose), expected(answer["rows"])
     for (mark, _, _), count in theirs.items():
         note["n:" + subtype(mark)] += count
         if '"stmt"' in mark[3]:
@@ -297,7 +397,8 @@ def report(label, rows, show=12):
         parts = [f"{key[len(kind) + 3:-1]} {note[key]}" for key in sorted(note, key=lambda k: -note[k])
                  if key.startswith(f"n:{kind}(")]
         print(f"   {kind:8s}{totals[kind]:9d}  {', '.join(parts)}")
-    for key in ["statements: expression, declarator"] + sorted(k for k in note if k.startswith("docs")):
+    for key in ["statements: expression, declarator", "bindings"] + sorted(
+            k for k in note if k.startswith(("docs", "files that"))):
         print(f"   {key}: {note[key]}")
     bad = {k[4:]: v for k, v in note.items() if k.startswith("bad:")}
     examples = collections.defaultdict(list)

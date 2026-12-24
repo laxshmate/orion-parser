@@ -5,6 +5,7 @@
 // Read from the tree of acorn 8.14.1, with eslint-scope 9.1.2 for the question whose `require` / `exports` a name is
 // and typescript 5.9.3 for the JSDoc comments.  Nothing of Orion is used.  For every file:
 //   rows   every construct that has a node of its own: [kind, start, end, attributes, parent (index of a row), role]
+//   binds  every identifier that declares: [start, kind, init, hoisted, more (param_index, imported, module, member …)]
 //   docs   {start of a function or class: the first line of its JSDoc comment}, for files that have one
 //   lists  what `orion-parser list` has to say: functions, classes, globals, imports, exports, calls
 'use strict';
@@ -112,13 +113,46 @@ class Reader {
   }
   // `at`: {parent, role, maybe (can be skipped), stmt, how (what happens to a pattern's names)}
   row(kind, node, attrs, at, start = node.start, end = node.end) {
+    if (kind === 'Block') attrs.depth = this.depth(at.parent) + 1;
     if (at.stmt) attrs.stmt = [at.stmt.start, at.stmt.end];
     this.rows.push([kind, start, end, attrs, at.parent, at.role]);
     return this.rows.length - 1;
   }
+  // Blocks around a row in the same function (or the file)
+  depth(row) {
+    let n = 0;
+    for (; row !== null && this.rows[row][0] !== 'Func' && this.rows[row][0] !== 'File'; row = this.rows[row][4]) n += this.rows[row][0] === 'Block';
+    return n;
+  }
+  // this, super, new.target: they belong to the first function that is no arrow (ES 9.4.3)
+  receiver(isThis) {
+    let code = this.code;
+    for (; code.arrow; code = code.outer) if (isThis) code.attrs.uses_this = true;
+    if (isThis) code.attrs.uses_this = true;
+    return code.row;
+  }
+  // `arguments`, when nothing in the file declares the name: the object of the first function that has one
+  argumentsUsed() {
+    let code = this.code;
+    while (code.arrow) code = code.outer;
+    if (code.row !== 0 || this.goal === 'commonjs') code.attrs.uses_arguments = true;
+  }
+  inside(row, attrs, strict, arrow, run) {
+    const outer = this.code;
+    this.code = {row, attrs, strict, arrow, outer};
+    run();
+    this.code = outer;
+  }
+  bind(id, kind, init, hoisted, more = {}) { this.binds.push([id.start, kind, init, hoisted, more]); }
+  bindAll(pattern, kind, init, hoisted, more) { for (const id of boundNames(pattern)) this.bind(id, kind, init, hoisted, more); }
   read() {
     const tree = this.tree;
-    this.rows.push(['File', 0, this.source.length, {goal: this.goal}, null, null]);
+    // code: the function whose code it is ({row, its attributes, strict, arrow, outer})
+    const strict = this.goal === 'module' || strictBody(tree.body);
+    const file = {goal: this.goal, strict, uses_this: false, has_direct_eval: false, uses_arguments: false};
+    this.rows.push(['File', 0, this.source.length, file, null, null]);
+    this.code = {row: 0, attrs: file, strict, arrow: false, outer: null};
+    this.binds = [];
     this.scope = {name: '<module>', path: '', func: null};
     if (this.goal === 'commonjs') this.node = new CommonJS(this);
     for (const statement of tree.body) this.visit(statement, {parent: 0, role: 'body'});
@@ -129,9 +163,20 @@ class Reader {
 
   func(node, at, kind, name, options = {}) {
     const span = options.span || node;
+    const strict = this.code.strict || node.body.type === 'BlockStatement' && strictBody(node.body.body);
     const attrs = {func_kind: kind, name: name ?? '', is_async: !!node.async, is_generator: !!node.generator,
-                   is_static: !!options.isStatic, computed: !!options.computed};
+                   is_static: !!options.isStatic, computed: !!options.computed, strict,
+                   is_private: !!options.isPrivate, simple_params: node.params.every(p => p.type === 'Identifier'),
+                   uses_this: false, uses_arguments: false, has_direct_eval: false};
     const self = this.row('Func', span, attrs, at);
+    node.params.forEach((p, i) => {
+      const more = {param_index: i};
+      if (p.type === 'RestElement') more.rest = true;
+      if (p.type === 'AssignmentPattern' && p.left.type === 'Identifier') more.default = this.source.slice(p.right.start, p.right.end);
+      this.bindAll(p, 'param', true, false, more);
+    });
+    if (kind === 'declaration') this.bind(node.id || node, node.id ? 'function' : 'default-export', true, true);
+    if (kind === 'expression' && node.id) this.bind(node.id, 'fn-name', true, true);
     const outer = this.scope;
     const own = (options.isStatic ? 'static ' : '') + (kind === 'getter' ? 'get ' : kind === 'setter' ? 'set ' : '')
       + (name ?? (kind === 'arrow' ? '<arrow>' : '<anonymous>'));
@@ -139,7 +184,7 @@ class Reader {
     this.lists.functions.push({name: name ?? '', func_kind: kind, start: span.start, scope: outer.name, async: !!node.async,
       generator: !!node.generator, static: !!options.isStatic, params: (node.params || []).map(p => p.type === 'Identifier' ? p.name : this.source.slice(p.start, p.end)),
       qualname: this.scope.name});
-    if (node.params) {
+    this.inside(self, attrs, strict, kind === 'arrow', () => {
       for (const p of node.params) if (p.type !== 'Identifier') this.visit(p, {parent: self, role: 'param', how: 'declare'});
       let body = {parent: self, role: 'body'};
       const separate = node.params.some(hasExpression);
@@ -150,16 +195,18 @@ class Reader {
         if (separate) body.parent = this.row('Block', node.body, {scope_kind: 'function-body'}, body);
         this.visit(node.body, {...body, role: 'value'});
       }
-    }
+    });
     this.scope = outer;
     return self;
   }
   // the function a field's initializer / a static block is (ES 15.7.10, 15.7.11)
   initializer(span, at, kind, name, isStatic, label, inside) {
-    const self = this.row('Func', span, {func_kind: kind, name, is_async: false, is_generator: false, is_static: isStatic, computed: false}, at);
+    const attrs = {func_kind: kind, name, is_async: false, is_generator: false, is_static: isStatic, computed: false, strict: true,
+      is_private: false, simple_params: true, uses_this: false, uses_arguments: false, has_direct_eval: false};
+    const self = this.row('Func', span, attrs, at);
     const outer = this.scope;
     this.scope = {name: outer.path + label, path: outer.path + label + '.<locals>.', func: span};
-    inside(self);
+    this.inside(self, attrs, true, false, () => inside(self));
     this.scope = outer;
   }
   klass(node, at, name) {
@@ -171,15 +218,24 @@ class Reader {
       methods: members.filter(m => m.type === 'MethodDefinition').length,
       fields: members.filter(m => m.type === 'PropertyDefinition').map(m => propertyKey(m))});
     this.scope = {name: outer.path + (name ?? '<class>'), path: outer.path + (name ?? '<class>') + '.', func: node, caller: outer.caller ?? outer.name};
+    if (node.type === 'ClassDeclaration') this.bind(node.id || node, node.id ? 'class' : 'default-export', true, false);
+    if (node.id) this.bind(node.id, 'class-name', true, false);
+    const around = this.code;
+    this.code = {...around, strict: true};           // (a class is strict code, its keys and `extends` too)
     if (node.superClass) this.visit(node.superClass, {parent: self, role: 'heritage', maybe: at.maybe});
     for (const m of members) {
+      if (m.key && m.key.type === 'PrivateIdentifier') {
+        const first = members.find(x => x.key && x.key.type === 'PrivateIdentifier' && x.key.name === m.key.name);
+        const what = first.type === 'PropertyDefinition' ? 'field' : first.kind === 'method' ? 'method' : 'accessor';
+        this.bind(m.key, 'private', m.type === 'PropertyDefinition', false, {member: what, is_static: first.static});
+      }
       const here = {parent: self, role: 'member', maybe: at.maybe};
       if (m.type === 'StaticBlock') {
         this.initializer(m, here, 'static-block', '', true, '<static>', func => this.all(m.body, {parent: func, role: 'body'}));
       } else if (m.type === 'MethodDefinition') {
         if (m.computed) this.visit(m.key, {...here, role: 'key'});
         this.func(m.value, here, {get: 'getter', set: 'setter', constructor: 'constructor', method: 'method'}[m.kind],
-          propertyKey(m), {span: m, isStatic: m.static, computed: m.computed});
+          propertyKey(m), {span: m, isStatic: m.static, computed: m.computed, isPrivate: m.key.type === 'PrivateIdentifier'});
       } else {
         const name = propertyKey(m);
         const field = this.row('Ope', m, {type: 'Property', name, declared: 'field', computed: m.computed, shorthand: false, is_static: m.static}, here);
@@ -191,6 +247,7 @@ class Reader {
       }
     }
     this.scope = outer;
+    this.code = around;
     return self;
   }
   call(node, at, kind, callee, optional = false) {
@@ -251,6 +308,7 @@ class Reader {
         if (at.type) attrs.typeof = true;
         if (at.exported) attrs.export = true;
         this.row('Use', node, attrs, at);
+        if (node.name === 'arguments') this.argumentsUsed();
         return;
       }
       case 'PrivateIdentifier': {
@@ -259,9 +317,9 @@ class Reader {
         this.row('Use', node, attrs, at);
         return;
       }
-      case 'ThisExpression': ope('This'); return;
-      case 'Super': ope('Super'); return;
-      case 'MetaProperty': ope('Meta', node.meta.name + '.' + node.property.name); return;
+      case 'ThisExpression': ope('This', undefined, {binds: this.receiver(true)}); return;
+      case 'Super': ope('Super', undefined, {binds: this.receiver(false)}); return;
+      case 'MetaProperty': ope('Meta', node.meta.name + '.' + node.property.name, {binds: node.meta.name === 'import' ? 0 : this.receiver(false)}); return;
       // constants
       case 'Literal':
         if (node.regex) this.row('Str', node, {raw: node.raw, value: node.raw, regex: {pattern: node.regex.pattern, flags: node.regex.flags}}, at);
@@ -340,6 +398,7 @@ class Reader {
         const self = this.call(node, at, made ? 'new' : node.callee.type === 'Super' ? 'super' : 'call', written(node.callee), !!node.optional);
         this.visit(node.callee, down(self, 'callee', {how: 'call'}));
         this.all(node.arguments, down(self, 'arg', {maybe: at.maybe || node.$skippable}));
+        if (!made && !node.optional && node.callee.type === 'Identifier' && node.callee.name === 'eval') this.code.attrs.has_direct_eval = true;
         if (this.node && !made) this.node.call(node, self);
         return;
       }
@@ -440,6 +499,7 @@ class Reader {
           if (node.handler.param) {
             inner.parent = this.row('Block', node.handler, {scope_kind: 'catch'}, inner);
             this.visit(node.handler.param, {parent: inner.parent, role: 'param', how: 'declare'});
+            this.bindAll(node.handler.param, 'catch', true, false);
           }
           this.visit(node.handler.body, inner);
         }
@@ -457,7 +517,7 @@ class Reader {
         if (head && head.type === 'VariableDeclaration' && head.kind !== 'var') at = {parent: this.row('Block', node, {scope_kind: 'for'}, at), role: 'body'};
         const self = this.row('Loop', node, {type: {ForStatement: 'for', ForInStatement: 'for-in', ForOfStatement: node.await ? 'for-await-of' : 'for-of'}[node.type]}, at);
         const counted = node.type === 'ForStatement';
-        if (head && head.type === 'VariableDeclaration') this.declaration(head, {parent: self, role: counted ? 'init' : 'target'});
+        if (head && head.type === 'VariableDeclaration') this.declaration(head, {parent: self, role: counted ? 'init' : 'target'}, !counted);
         else if (counted) { if (head) this.visit(head, down(self, 'init')); }
         else this.visit(head, down(self, 'target', {how: 'write', part: /Pattern$/.test(head.type)}));
         if (counted) {
@@ -479,6 +539,7 @@ class Reader {
         const names = node.specifiers.map(s => [s.type === 'ImportSpecifier' ? moduleName(s.imported)
           : s.type === 'ImportDefaultSpecifier' ? 'default' : '*', s.local.name]);
         this.row('Import', node, {form: 'static', module: node.source.value, names}, at);
+        node.specifiers.forEach((s, i) => this.bind(s.local, 'import', true, true, {imported: names[i][0], module: node.source.value}));
         this.listImport(node, 'static', node.source.value, names);
         return;
       }
@@ -495,6 +556,7 @@ class Reader {
       case 'ExportDefaultDeclaration': {
         const d = node.declaration, plain = /Declaration$/.test(d.type), self = this.rows.length;
         this.given(node, 'default', null, [[plain && d.id ? d.id.name : '*default*', 'default']], at);
+        if (!plain) this.bind(node, 'default-export', true, false);
         this.visit(d, {parent: self, role: plain ? 'decl' : 'value', name: !plain && anonymous(d) ? 'default' : undefined});
         return;
       }
@@ -516,8 +578,9 @@ class Reader {
     const inferred = !at.how && !p.shorthand && !(name === '__proto__' && !p.computed) ? name : undefined;
     this.visit(p.value, {parent: self, role: 'value', maybe: at.maybe, how: at.how, part: at.part, name: inferred});
   }
-  declaration(node, at) {
+  declaration(node, at, head = false) {
     for (const d of node.declarations) {
+      this.bindAll(d.id, node.kind, !!d.init || head, false);
       const self = this.row('Ope', d, d.init ? {type: 'Assign', name: '=', declared: node.kind} : {type: 'Declare', name: node.kind, declared: node.kind}, at);
       this.visit(d.id, {parent: self, role: 'lhs', how: 'declare'});
       if (d.init) this.visit(d.init, {parent: self, role: 'rhs', name: targetName(d.id, this.tokens) ?? undefined});
@@ -548,6 +611,10 @@ class Reader {
     this.lists.globals = [...found.values()].filter(v => !functions.has(v.name));
   }
 }
+const strictBody = statements => {
+  for (const s of statements) { if (s.directive == null) return false; if (s.directive === 'use strict') return true; }
+  return false;
+};
 const holes = n => n.elements.includes(null) ? {holes: n.elements.flatMap((e, i) => e ? [] : [i])} : {};
 
 // -- CommonJS: is it Node's require / module / exports, and does nothing in the file replace it? ------------------------
@@ -692,6 +759,9 @@ const out = cases.map(c => {
     }
   })(reader.tree, []);
   reader.read();
-  return {ok: true, goal: reader.goal, rows: reader.rows, lists: reader.lists, docs: docs(c.source)};
+  // (a file that declares the name `arguments`: whose it is takes a scope analysis; V8 is asked by check_js_names.py)
+  const own = reader.binds.some(b => reader.tokens.byStart.has(b[0]) && reader.tokens.list[reader.tokens.byStart.get(b[0])].value === 'arguments');
+  if (own) for (const r of reader.rows) if (r[0] === 'Func' || r[0] === 'File') r[3].uses_arguments = null;
+  return {ok: true, goal: reader.goal, rows: reader.rows, binds: reader.binds, lists: reader.lists, docs: docs(c.source)};
 });
 fs.writeFileSync(process.argv[3], JSON.stringify(out));

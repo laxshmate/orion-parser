@@ -95,6 +95,17 @@ MUTATIONS = {
     "aliased_never": "arguments is never linked to the parameters",
     "written_by_eval_never": "what an eval can write to is not marked",
     "default_export_lost": "export default makes no binding",
+    "indirect_calls_only": "(0, eval)(…) and const e = eval leave no mark",
+    "indirect_member": "globalThis.eval(…) leaves no mark",
+    "eval_spares_arguments": "a direct eval cannot write to arguments",
+    "eval_marks_hidden": "a direct eval marks the bindings that inner ones hide",
+    "alias_not_var": "var arguments is not linked to the parameters",
+    "alias_not_wrapper": "arguments of a CommonJS file is not linked to its parameters",
+    "inherited_unknown": "hasOwnProperty is an undeclared name",
+    "first_of_two_parameters": "function (a, a) {}: a is the first one",
+    "wrapper_annexb": "{ function require() {} } is a var of a CommonJS file too",
+    "compound_is_write": "a += 1 only writes",
+    "for_of_target_read": "for (a of b) reads a",
 }
 
 
@@ -171,6 +182,24 @@ MUTATIONS_J3 = {
     "doc_plain_comment": "/* … */ is a doc",
     "doc_last_line": "the last line of the comment is the doc",
     "unstable_ids": "the numbers of the IDs depend on what was built before",
+    "closure_lost": "the ref edges do not say that they leave the function",
+    "bind_init_lost": "a declaration with a value does not say so",
+    "bind_hoisted_lost": "a function declaration is not hoisted",
+    "bind_second_lost": "the second declaration of a var has no edge",
+    "bind_from_function": "a variable's bind edge starts at the function",
+    "super_binds_file": "super belongs to the file",
+    "import_meta_binds_function": "import.meta belongs to the first function",
+    "uses_this_lost": "uses_this is never set",
+    "uses_arguments_lost": "uses_arguments is never set",
+    "direct_eval_lost": "has_direct_eval is never set",
+    "depth_flat": "every Block has depth 1",
+    "strict_flipped": "a function's strict is the wrong way round",
+    "simple_params_always": "every parameter list is simple",
+    "async_lost": "async functions are not marked",
+    "imported_local": "an imported Var has the local name as imported",
+    "member_field": "every private name is a field",
+    "param_index_zero": "every parameter is the first one",
+    "private_target_read": "[o.#x] = [1] reads o.#x",
     "list_no_arrows": "list: arrows are left out",
     "list_caller_class": "list: a call in a class body is the class's",
     "list_function_globals": "list: a var that is a function too is a global",
@@ -341,9 +370,8 @@ def apply(name):
 
         def on_param(self, item, ctx, _):
             original(self, item, ctx, _)
-            for var in ctx.scope.vars.values():
-                if var.kind == J.D_PARAM and var.tdz:
-                    var.init_end = 0 if item["number"] else var.init_end
+            if item["number"]:
+                self.stack[-1][1].target.init_end = 0
         _handler(C, "on_param", on_param)
     elif name == "private_outermost":
         original = C.resolve_uses
@@ -551,6 +579,64 @@ def apply(name):
             elif name == "written_by_eval_never":
                 data.pop("written_by_eval", None)
         C.make_var = make_var
+    elif name == "indirect_calls_only":
+        original = C.resolve_uses
+
+        def resolve_uses(self):
+            self.direct_evals = {node for node, wanted, *_ in self.uses if wanted == "eval"
+                                 and self.nodes[node]["access"] != "call"} | self.direct_evals
+            original(self)
+        C.resolve_uses = resolve_uses
+    elif name in ("indirect_member", "eval_marks_hidden", "eval_spares_arguments"):
+        original = C.mark_evals
+
+        def mark_evals(self):
+            original(self)
+            if name == "indirect_member":
+                self.global_evals = []
+            for scope, strict in self.evals:
+                while scope is not None:
+                    scope.eval_writes = scope.eval_writes and name != "eval_spares_arguments"
+                    for var in scope.vars.values():
+                        if name == "eval_marks_hidden":
+                            var.written_by_eval = True
+                    scope = scope.parent
+        C.mark_evals = mark_evals
+    elif name in ("alias_not_var", "alias_not_wrapper"):
+        original = C.make_var
+
+        def make_var(self, var, scope):
+            original(self, var, scope)
+            own = scope.vars.get("arguments")
+            if var.kind == J.D_WRAPPER if name == "alias_not_wrapper" else own is not None and own.kind == J.D_VAR:
+                self.nodes[var.node].pop("aliased_by_arguments", None)
+        C.make_var = make_var
+    elif name == "inherited_unknown":
+        from orionparser.graph import js_globals
+        original = B.builtin_of
+        B.builtin_of = lambda wanted: None if wanted in js_globals.INHERITED_NAMES else original(wanted)
+    elif name == "first_of_two_parameters":
+        original = C.declare
+
+        def declare(self, scope, wanted, kind, span=None, site=None, **rest):
+            if kind == J.D_PARAM and wanted in scope.vars:
+                rest = {k: v for k, v in rest.items() if k != "param_index"}
+            return original(self, scope, wanted, kind, span, site, **rest)
+        C.declare = declare
+    elif name == "wrapper_annexb":
+        original = C.annexb_conflict
+        C.annexb_conflict = staticmethod(lambda wanted, block, target: original(wanted, block, target) and not (
+            wanted in target.vars and target.vars[wanted].kind == J.D_WRAPPER))
+    elif name in ("compound_is_write", "for_of_target_read"):
+        original = C.use
+
+        def use(self, node, ctx, access, **attrs):
+            if name == "compound_is_write" and access == J.A_READWRITE:
+                access = J.A_WRITE
+            elif name == "for_of_target_read" and access == J.A_WRITE and ctx.role == J.R_TARGET:
+                access = J.A_READ
+            return original(self, node, ctx, access, **attrs)
+        C.use = use
     else:
         raise SystemExit(f"mutation {name} has no patch")
 
@@ -600,8 +686,76 @@ def apply_j3(name, B, J, C):
             return handler
         around(method, make)
 
+    def finished(change):
+        """Change the finished graph: change(graph)."""
+        original = C.graph
+
+        def graph(self):
+            g = original(self)
+            change(g)
+            return g
+        C.graph = graph
+
+    def every(when, **values):
+        finished(lambda g: [d.update(values) for _, d in g.nodes(data=True) if when(d)])
+
+    def bind_edges(g):
+        return [(u, v, k, d) for u, v, k, d in list(g.edges(keys=True, data=True)) if d.get("access") == J.A_BIND]
+
+    # -- attributes of names, functions and their edges
+    if name == "closure_lost":
+        finished(lambda g: [d.pop("closure", None) for _, _, d in g.edges(data=True)])
+    elif name == "bind_init_lost":
+        finished(lambda g: [d.update(init=False) for _, _, _, d in bind_edges(g)])
+    elif name == "bind_hoisted_lost":
+        finished(lambda g: [d.pop("hoisted", None) for _, _, _, d in bind_edges(g)])
+    elif name == "bind_second_lost":
+        def change(g):
+            seen = set()
+            for u, v, k, _ in bind_edges(g):
+                if v in seen:
+                    g.remove_edge(u, v, k)
+                seen.add(v)
+        finished(change)
+    elif name == "bind_from_function":
+        def change(g):
+            for u, v, k, d in bind_edges(g):
+                if g.nodes[u]["kind"] == M.OPE:
+                    g.remove_edge(u, v, k)
+                    g.add_edge(next(iter(g.nodes)), v, **d)
+        finished(change)
+    elif name == "super_binds_file":
+        finished(lambda g: [d.update(binds_to=next(iter(g.nodes))) for _, d in g.nodes(data=True)
+                            if d.get("type") == J.OPE_SUPER])
+    elif name == "import_meta_binds_function":
+        finished(lambda g: [d.update(binds_to=n) for _, d in g.nodes(data=True) if d.get("name") == "import.meta"
+                            and "binds_to" in d for n, f in g.nodes(data=True) if f["kind"] == M.FUNC])
+    elif name == "uses_this_lost":
+        every(lambda d: d.get("uses_this"), uses_this=False)
+    elif name == "uses_arguments_lost":
+        every(lambda d: d.get("uses_arguments"), uses_arguments=False)
+    elif name == "direct_eval_lost":
+        every(lambda d: d.get("has_direct_eval"), has_direct_eval=False)
+    elif name == "depth_flat":
+        every(lambda d: "depth" in d, depth=1)
+    elif name == "strict_flipped":
+        finished(lambda g: [d.update(strict=not d["strict"]) for _, d in g.nodes(data=True) if d["kind"] == M.FUNC])
+    elif name == "simple_params_always":
+        every(lambda d: "simple_params" in d, simple_params=True)
+    elif name == "async_lost":
+        every(lambda d: d.get("is_async"), is_async=False)
+    elif name == "imported_local":
+        finished(lambda g: [d.update(imported=d["name"]) for _, d in g.nodes(data=True) if "imported" in d])
+    elif name == "member_field":
+        every(lambda d: "member" in d, member="field")
+    elif name == "param_index_zero":
+        every(lambda d: "param_index" in d, param_index=0)
+    elif name == "private_target_read":
+        original = C.private_use
+        C.private_use = lambda self, node, ctx, access: original(
+            self, node, ctx, J.A_READ if access == J.A_WRITE else access)
     # -- calls
-    if name == "new_dropped":
+    elif name == "new_dropped":
         dropped("on_call", lambda n: n["type"] == "NewExpression", lambda n: [n["callee"], *n["arguments"]])
     elif name == "new_is_call":
         renamed(M.CALL, "call_kind", "new", "call")
