@@ -166,6 +166,9 @@ def name_first_pass_error(source, regexps, error):
         start = max(source.rfind(boundary, 0, offset) for boundary in ";{}\n") + 1
         first_pass = await_reparse.FirstPass(source, start)
         first_pass.statement()
+        if first_pass.at("}"):
+            # Nothing is open here, so the brace is a diagnostic of its own.
+            first_pass.report(1128)
         for code, position, length in first_pass.diagnostics:
             if position == error.offset:
                 error.code, error.length = code, length
@@ -829,12 +832,14 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
         same_line = "\n" not in self.source[len(before):token.lexpos]
         if token.value == "else" and before.endswith((";", "}")):
             raise self.token_error(token, "declaration or statement expected", 1128)
-        if token.value == "else" and same_line and re.search(r"#[\w$]+$", before):
+        if token.value == "else" and same_line and re.search(r"[#\w$)\]]$", before):
             raise self.token_error(token, "expected ';'", 1005)
         if len(stack) > 2 and stack[-2].type == "DO" and accepts_lookahead(self.parser, "WHILE"):
             raise self.token_error(token, "expected 'while'", 1005)
         if token.value == "while" and any(symbol.type == "DO" for symbol in stack):
             raise self.token_error(token, "expected ';' before 'while'", 1005)
+        if token.value == "return" and re.search(r"(?<![.\w$#])do\s+let$", before):
+            raise self.token_error(token, "expected 'while'", 1005)
         if not same_line:
             return
         if len(stack) > 1 and stack[-1].type == "ELLIPSIS" and stack[-2].type in {"ARROW_PARAMS", "FN_PARAMS"}:
@@ -2047,7 +2052,7 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
                     and not (token.type == "JSX_NAME" and "-" in token.value)):
                 following = peek()
                 if following and following.lineno == token.lineno and self.is_property_name_token(following):
-                    raise self.error(previous.lexpos + len(previous.value), "identifier expected after dot (TS1003)")
+                    raise self.error(previous.lexpos + len(previous.value), "identifier expected after dot (TS1003)", code=1003, length=0)
         if token.type == "RBRACKET" and previous and previous.type == "LBRACKET":
             if parser.symstack[-2].type in {"member", "call", "SUPER", "optional_base", "optional_chain", "decorator_optional_base"}:
                 raise self.error(previous.lexpos + 1, "element access requires an argument (TS1011)")
