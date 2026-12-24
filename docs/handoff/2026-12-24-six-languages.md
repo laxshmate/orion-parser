@@ -34,7 +34,7 @@
 | `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(取り込み済み。**Checker TS-D は FAIL**) |
 | `cloud/ts-diag2` | TS-D の差し戻し(Maker TS-D2、opus、worktree `/home/user/wt/tsd2`。作業中) |
 | `cloud/material-cktsd` | Checker TS-D の攻撃と道具(材料。`cktsd.tar.gz`) |
-| `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(取り込み済み。司令塔の測り直し中) |
+| `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(取り込み済み。司令塔が測り直し済み) |
 | `cloud/c-merge-fix` | C のフォルダの `graph` / `list` が `merge_graphs` で落ちる不具合の直し(Maker、sonnet、worktree `/home/user/wt/cmf`。作業中) |
 | `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクト 10 本の固定版、`setup.sh jscorpus`、全ノード照合)(取り込み済み) |
 
@@ -52,7 +52,7 @@
 | 順 | 単位 | 受け入れ基準 | 状況 |
 |---|---|---|---|
 | 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料はそろった(§3.1)。全ノード照合と Test262 の受理は再現した(§3.0)。`check_typescript.py` と設定つきの比較はまだ |
-| 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | 取り込んだ(§3.0.1)。司令塔の測り直し中 |
+| 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | 取り込んだ(§3.0.1)。司令塔が測り直し済み(独立検証はまだ) |
 | 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | 実装を取り込んだ(§3.4)。**Checker J1 は FAIL**。差し戻し(J1b)中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
 | 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を取り込んだ(§3.4.2。検証中)。J3 を Maker が作業中 |
@@ -95,6 +95,10 @@
   (`[WARN] JavaScript のファイル 3 個は解析していない(まだ対応していない言語)`)。対応言語のファイルが 1 つも無い・未対応のファイルを直接渡したときは終了コード 1。
 - C / Python の出力の比較(`tools/conformance/check_cli_outputs.py`。変更前の `src` と、CLI・エンジン・vscode_bridge の出力を突き合わせる): 5,460 件で想定外の差 0、
   終了コードは全部変更前と同じ。意図した差 47 件は全部 `.cpp` の混ざったフォルダ `p6_cc`(`analyze` の 2 件は空の項目が消えて標準エラーに 1 行、`graph` / `list` の 45 件は標準エラーに 1 行増えただけ)。
+- **司令塔の測り直し**(取り込み後の固定した木 `/home/user/wt/s5` = `2509103c`、変更前 = `203e00f2` の `src`、`/opt/orion-env/log/lang5`、約 25 分): Maker の数値を再現した。
+  `check_cli_outputs.py` は 5,460 件で想定外の差 0、意図した差 47(`analyze` 2、`graph` 32、`list` 13。全部 `.cpp` の混ざった `p6_cc`)。
+  テストは、登録表・CLI・エンジン・旧い解析・vscode_bridge・`tests/core` で 146 passed / 27 skipped、`tests/graph_py` 198 passed、`tests/graph` の 9 ファイルで 209 passed / 2 failed(既知の Windows 用)、
+  JavaScript と Java で 354 passed。J1 の `kinds` 597 例で差 0、`forms` の木 130 本で差 0。
 - 残っているもの: `vscode_bridge` は 4 言語でまだ空の成功を返す(既存のテストがその形を固定している。JavaScript のグラフをつなぐ段階で直す)。
   エンジンは `.py` を C の解析器で読む(以前からの挙動で、おそらく誤り)。`tests/engine` の 21 件は vscode-triview のサンプルがここに無いのでスキップ。
 - **以前からの C の不具合**(司令塔が段階 1 の基準 202a865 でも再現を確認): `void a(void) { extern int q(int); }`(ブロックの中の `extern` 宣言)を含むフォルダの `graph` / `list` が、
