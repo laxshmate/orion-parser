@@ -160,7 +160,10 @@
   一般の構文エラーに診断の番号と長さが無い(`(x+1:T)=>0;`、`let x y;`。以前からの性質)が残る。
 - 既存の照合(Maker の測定): 全ノード照合 4 本とも不一致 0(conformance 6,357、compiler tests 7,690、lib 101、src/compiler 77)。
   TypeScript のテスト 426 → 460(追加 34)、JavaScript 323 → 323。小さい検査 10 種は前後で同じ。
-- 司令塔の測り直し: J1 の測り直し(`lang3`)が終わってから、取り込み後の固定した木 `/home/user/wt/s4`(`329504b8`)で流す(`/opt/orion-env/log/lang4/run.sh`)。結果: (未)
+- **司令塔の測り直し**(取り込み後の固定した木 `/home/user/wt/s4` = `329504b8`、`/opt/orion-env/log/lang4`): Maker の数値はすべて再現した。
+  4 つの検査は差 0(`access_trivia` 61 / 43、`namespace_await` 294 / 194、`statement_starts` 1,614 / 1,004、`type_list_starts` 1,465 / 842 + 426)、変種の 4 組も差 0、
+  `options` 531・`declaration_modifiers` 368 / 96・`evidence` 330・`check_typescript` 15 ファイルで差 0。全ノード照合 4 本は不一致 0・例外 0(conformance 6,357、compiler tests 7,690、lib 101、`src/compiler` 77)。
+  JavaScript と TypeScript のテスト 789 件通過。(**ただし Checker TS-D は、これらの検査に無い形で例外と退行を見つけた。下の独立検証。**)
 - **独立検証(Checker TS-D、opus)**: 判定は **FAIL**。報告の原文は `docs/handoff/2026-12-24-checker-tsd-report.md`、生成物は別ブランチ `cloud/material-cktsd`。要点(数値は Checker の測定):
   - 再実測は Maker の申告どおり(4 つの検査と変種 A・B・C・D は差 0、テスト 789 passed)。A・C・D は大きく良くなった(TypeScript との一致が A 791 → 2,296 / 2,500、
     C 6,165 → 7,177 / 9,000、D 2,236 → 3,592 / 6,500。退行は D の 1 例だけ)。TypeScript のテストの拒否ファイル 759 本に退行は無い。
