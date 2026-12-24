@@ -110,3 +110,13 @@ def test_flowchart_with_inactive_branches(source):
     labels = {n["label"]: n for n in every["nodes"]}
     assert "r = h(3)" in labels and labels["r = h(3)"]["type"] == "variant" and labels["r = h(3)"]["variants"]
     assert "r = h(3)" not in {n["label"] for n in plain["nodes"]}
+
+
+def test_block_scope_declarations_in_a_branch_keep_one_all_branch_graph(tmp_path):
+    """The block that declares something defined outside is not its AST parent (spec §12.7)."""
+    path = tmp_path / "v.c"
+    path.write_text("int g;\nvoid a(void) {\n#ifdef X\n    extern int g;\n    g = 1;\n#endif\n}\n"
+                    "int q(void);\nvoid b(void) {\n#ifdef Y\n    extern int q(void);\n#endif\n    q();\n}\n"
+                    "int q(void) { return 0; }\n", encoding="utf-8")
+    full = build_all_variants(path)
+    assert not [w for w in full.graph.get("warnings", ()) if "構成ごとに解析する" in w["message"]]

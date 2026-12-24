@@ -45,6 +45,7 @@ import re
 import networkx as nx
 
 from . import model as M
+from .walk import ast_parents
 
 _NUMBERED = re.compile(r"^(?P<base>.*::.*?)#(?P<n>\d+)$")
 # attributes recomputed for each configuration (they follow from the place in the preprocessed text)
@@ -76,14 +77,6 @@ def _node_signatures(g):
         seen[base] += 1
         out[node] = base + (seen[base],)
     return out
-
-
-def _ast_parent(g):
-    parent = {}
-    for u, v, d in g.edges(data=True):
-        if d["layer"] == M.AST:
-            parent[v] = u
-    return parent
 
 
 def _token_keys(result):
@@ -230,7 +223,7 @@ def _macros_defined(unit, key, lines):
 
 def _misaligned(parent, parent_sigs, parent_parent, run, run_sigs, key, region):
     """None if, outside the region lines of ``key``, the run has the same nodes with the same AST parents."""
-    run_parent = _ast_parent(run)
+    run_parent = ast_parents(run)
 
     def outside(g, node):
         d = g.nodes[node]
@@ -414,7 +407,7 @@ def build_all_variants(path, include_dirs=(), defines=(), root=None, max_runs=40
     while queue:
         parent, force, context = queue.pop(0)
         unit, graph = parent["unit"], parent["graph"]
-        parent_parent = _ast_parent(graph)
+        parent_parent = ast_parents(graph)
         for key, line, occ, group in _groups(unit):
             group_key = f"{key}:{line}"
             if group_key in explored_keys or group_key in context:

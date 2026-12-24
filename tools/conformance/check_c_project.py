@@ -106,6 +106,7 @@ def edges_from_oracle(functions):
 # -- (b) Orion ------------------------------------------------------------------------
 def edges_from_graph(g, project_files):
     from orionparser.graph import model as M
+    from orionparser.graph.walk import contains
 
     nodes = g.nodes
     cross, same, outside = Counter(), Counter(), Counter()
@@ -126,9 +127,7 @@ def edges_from_graph(g, project_files):
                 continue
             seen.add(node)
             for _, child, edge in g.out_edges(node, data=True):
-                # an ast edge with ``decl_place`` is a block-scope declaration of something declared elsewhere (the
-                # callee's definition, maybe): not part of this function's body (spec §12.7)
-                if edge["layer"] == M.AST and "decl_place" not in edge:
+                if contains(edge):
                     stack.append(child)
             if nodes[node]["kind"] != M.CALL or nodes[node]["resolved"] not in M.DIRECT_RESOLUTIONS:
                 continue

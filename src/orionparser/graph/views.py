@@ -21,6 +21,7 @@ import gc
 import weakref
 
 from . import model as M
+from .walk import is_reference
 
 SCHEMA_VERSION = "1.0"
 KINDS = ("calltree", "flowchart", "dfd", "structgraph")
@@ -93,15 +94,17 @@ class _Shared:
     def ast_children(self, node):
         cached = self._children.get(node)
         if cached is None:
-            cached = [(d.get("index", 0), k, v, d) for k, (v, d) in enumerate(self.out(node, M.AST))]
+            cached = [(d.get("index", 0), k, v, d) for k, (v, d) in enumerate(self.out(node, M.AST))
+                      if not is_reference(d)]
             cached.sort(key=lambda item: (item[0], item[1]))
             self._children[node] = cached
         return cached
 
     def parent(self, node):
         if node not in self._parent:
-            found = self.into(node, M.AST)
-            self._parent[node] = found[0][0] if found else None
+            found = self.into(node, M.AST)       # (the holder; failing that, a block that only declares it)
+            held = [u for u, d in found if not is_reference(d)] or [u for u, _ in found]
+            self._parent[node] = held[0] if held else None
         return self._parent[node]
 
     def is_cfg(self, node):

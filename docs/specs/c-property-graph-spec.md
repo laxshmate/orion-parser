@@ -1022,8 +1022,11 @@ ODR 違反の 2 つ目以降の定義は `(種類, 名前, "odr", 番号)` の�
 辺の重複は (端点, 属性の中身) で除く。ブロック内の宣言の辺(§12.4)の `decl_place` / `param_places` / `decl_children` は
 dict / list なので、中身が同じなら(キーの順に依らず)同じとみなす。`decl_children`(ノードの ID の並び)は結合後の ID に
 付け替える。ブロック内の `extern`・関数の宣言の `decl` 辺の先は、結合後は定義のノード(他の翻訳単位の定義でも)になる。
-この辺は**宣言の参照であって関数の本体の包含ではない**: 関数の中の呼び出しを数える走査は `decl_place` のある `ast` 辺を
-辿らない(辿ると呼び先の本体の呼び出しが呼び出し元のものになる)。
+この辺は**宣言の参照であって包含ではない**(先は他の関数の定義や、ファイルスコープの Var のことがある): 関数が持つノードを
+集める走査(`list` の callers / callees、`analyze` の call_tree、図の本体)と「このノードを持つ親」を引く所(図の持ち主、
+`--all-variants` の親の比較)は `orionparser.graph.walk`(`contains` / `is_reference` / `ast_parents`)を使い、`decl_place` の
+ある `ast` 辺を辿らない。ブロック内の宣言だけが指すノードの親は最初の Block。報告される呼び出し関係は
+`tools/conformance/check_c_calls.py` で clang と比べる。
 
 プロジェクトの検証(`tools/conformance/check_c_project.py`): zlib(15 ファイル)と Lua(34 ファイル)を `.c` から
 `build_project` で作る。前処理は oracle の `.i` と同じ設定(manifest の `-I`/`-D` と、fetch_c_corpus の `CPP_FLAGS` の
