@@ -947,7 +947,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.enumerators(node, spec)
         else:
             self.members(node, spec, keyword, tag)
-        self.check_attribute_parse(tail)
+        if keyword == "enum":           # (a struct's: member_list, before ActOnFields)
+            self.check_attribute_parse(tail)
         self.check_attribute_sema(tail, "enum" if keyword == "enum" else "tag", None, tag or "")
         return node, True
 
@@ -1136,6 +1137,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.ast(node, self.static_assert(member), "member", index)
                 index += 1
         self.member_spec = spec
+        # (the attributes after the `}` are read before ActOnFields, the struct not complete yet; spec 12.22.22)
+        self.check_attribute_parse(self.tag_attribute_groups.get(id(spec), ([], []))[1])
         self.check_flexible_members(node, keyword, flexible)      # (ActOnFields: after the members' own errors)
         if not seen and any(member["type"] == "MemberDeclaration" for member in spec["members"]):
             # (Clang's ActOnFields, C: a struct / union with members but none named — only unnamed bit-fields, or

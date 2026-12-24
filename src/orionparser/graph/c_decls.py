@@ -398,11 +398,14 @@ class DeclChecks:
             self.check_target_type(specifiers, items[0]["declarator"] if items else None)
             if not self.check_on:
                 continue
+            self.alignas_errors(specifiers)
             for position, item in enumerate(items):
                 following = items[position + 1] if position + 1 < len(items) else None
                 name, chain = self.chain(item["declarator"])
                 groups = self.declarator_groups(declaration, item, following)
                 self.check_parameter_shapes(chain, names=True)
+                if groups:
+                    self.bound_errors(chain, names)
                 self.check_attribute_parse(groups)
                 self.acting_on(self.name_offset(item["declarator"]), self.check_knr_parameter, declaration, item,
                                following, name, chain, groups, names)
@@ -630,13 +633,11 @@ class DeclChecks:
             if p.get("type") == "Parameter":
                 name, pchain = self.chain(p.get("declarator"))
                 groups = self.parameter_groups(d, p)
+                self.alignas_errors(p["specifiers"])
                 self.check_parameter_shapes(pchain, depth=depth + 1)
-                if groups:              # (the bounds are read before the attributes after them; spec 12.22.22)
-                    names = {self.chain(q.get("declarator"))[0] for q in d["parameters"] if q.get("type") == "Parameter"}
-                    for size in [x["size"] for x in reversed(pchain) if x["type"] == "ArrayDeclarator"
-                                 and isinstance(x.get("size"), dict)]:
-                        if not self.names_any(size, names):
-                            self.operand_errors(size)
+                if groups:
+                    self.bound_errors(pchain, {self.chain(q.get("declarator"))[0] for q in d["parameters"]
+                                               if q.get("type") == "Parameter"})
                 self.check_attribute_parse(groups)
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
                 self.acting_on(at if at is not None else self.start_of(p), self.check_parameter_declarator, p, name,
@@ -1112,6 +1113,20 @@ class DeclChecks:
         if not self.check_on or has_statement_expression(e) or self.names_unresolved(e) or self.defines_tag(e):
             return
         self.acting_on(None, self.attribute_operands, e)
+
+    def bound_errors(self, chain, names):
+        """operand_errors of the array bounds in ``chain`` (a parameter's, read before the attributes after them) that
+        name none of ``names``, the parameters, which are not in scope yet; spec 12.22.22."""
+        for d in reversed(chain):
+            size = d.get("size") if d["type"] == "ArrayDeclarator" else None
+            if isinstance(size, dict) and not self.names_any(size, names):
+                self.operand_errors(size)
+
+    def alignas_errors(self, specifiers):
+        """operand_errors of the `_Alignas` among the specifiers of a parameter."""
+        for spec in specifiers:
+            if isinstance(spec, dict) and spec.get("type") == "AlignmentSpecifier":
+                self.operand_errors(spec["operand"])
 
     def forget_types(self, chain, parameters):
         """The types remembered for the bounds in ``chain`` that name one of ``parameters``: they were asked for before

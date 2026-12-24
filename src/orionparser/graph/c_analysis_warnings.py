@@ -247,8 +247,8 @@ class AnalysisWarnings:
     def check_format_pointers(self, e):
         """Sema::CheckFormatArguments, NoMatchPedantic of ArgType::CPointerTy: the argument of a `%p` is a pointer,
         but no `void *` (scanf: a pointer to a pointer, but no `void **`) — at the argument."""
-        if not self.check_on or not (self.strict or self.diag_pragmas):
-            return
+        if not self.check_on or not (self.strict or self.diag_pragmas) or self.names_unresolved(e):
+            return                      # (a typo in it: a dependent call, not checked)
         arguments = e.get("arguments") or []
         for family, form, first in self.called_formats(e["callee"]):
             if form < len(arguments):
