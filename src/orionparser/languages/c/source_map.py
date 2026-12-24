@@ -538,10 +538,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             max(error.offset, getattr(error, "process_at", error.offset))
         typo_limit = limit
         if getattr(error, "pending_flush", False) and getattr(error, "source_text", None) is not None:
-            typo_limit, through = getattr(error, "typo_end", None), _full_expression_end(error.source_text, error.offset)
-            if typo_limit is None or error.source_text.startswith("__attribute", through):
-                typo_limit = min(typo_limit or through, through)
-            typo_limit = max(limit, typo_limit)
+            typo_limit = getattr(error, "typo_end", None) or _full_expression_end(error.source_text, error.offset)
+            typo_limit = max(limit, _attribute_after(error.source_text, error.offset, typo_limit))
         # (the declarator Clang's Sema has not acted on when it reports the error — implicit int comes as it converts
         # the declarator's specifiers, a K&R function's declarator waits for its parameter declarations: the errors
         # of that declarator's own Sema come later, though they stand before; audit9 Z)
@@ -633,6 +631,20 @@ def _zero_literal_edit(error):
     return as_zero
 
 
+def _attribute_after(source, offset, end):
+    """The offset of the first `__attribute__` in [offset, end) outside the brackets opened after ``offset``, or
+    ``end``: the expression at ``offset`` ends before it (`int x : u __attribute__((…))`, `int x[u] __attribute__((…))`;
+    spec 12.22.22)."""
+    at = source.find("__attribute", offset, end)
+    while at >= 0:
+        between = source[offset:at]
+        if between.count("(") <= between.count(")") and between.count("[") <= between.count("]") \
+                and between.count("{") <= between.count("}"):
+            return at
+        at = source.find("__attribute", at + 1, end)
+    return end
+
+
 def _attribute_begin(source, offset):
     """The offset of the `__attribute__` whose parentheses hold ``offset``, or ``offset``."""
     begin = source.rfind("__attribute", 0, offset)
@@ -717,9 +729,8 @@ def _full_expression_end(source, offset):
             if depth == 0:
                 return at
             depth -= 1
-        elif depth == 0 and (c in ",;" or c == "_" and source.startswith("__attribute", at)
-                             and not (source[at - 1].isalnum() or source[at - 1] == "_")):
-            return at               # (an attribute after a bit-field's width is not part of it; spec 12.22.22)
+        elif c in ",;" and depth == 0:
+            return at
         at += 1
     return n
 
