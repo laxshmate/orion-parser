@@ -1006,7 +1006,10 @@ cd tools/conformance && npm ci && cd ../..
 python tools/conformance/check_ts_ast.py CASES.json --state OUT.jsonl      # TS / TSX / .d.ts against typescript-estree
 python tools/conformance/check_js_ast.py CASES.json --state OUT.jsonl      # JS against acorn (script, else module)
 python tools/conformance/js_ast_cases.py test262 TEST262.tgz CASES.json    # Test262 and acorn case lists
+python tools/conformance/ts_ast_cases.py GROUP TS.tgz TS-SOURCE.tar.gz CASES.json  # conformance, compiler-tests, compiler, lib
 ```
+
+On the cloud machine `tools/cloud/setup.sh js ts` installs the pinned Node.js, runs `npm ci`, downloads the pinned archives to `/opt/orion-env/lang` (the digests the scripts enforce) and builds these case lists in `/opt/orion-env/lang/cases`; `tools/cloud/env.sh` names the archives (`ORION_TEST262_TGZ`, `ORION_ACORN_TGZ`, `ORION_TS_TGZ`, `ORION_TS_SRC_TGZ`). The application, Next.js and node_modules corpora in the table below have no recorded source and are not rebuilt.
 
 `check_*_ast.py` compare every node type, every attribute the reference has (extra attributes on Orion's side count as differences; only the root metadata `scriptKind`, `declarationFile` and `references` are allowed), `range`, `loc` (derived from the range by code that is independent of the parser and checked against the reference's own `loc`), the token list (type, value, range) and the comment list. No attribute is excluded. The run is serial, resumable (`--state`) and waits for 6 GB of free memory (`ESTREE_MIN_FREE_GB` lowers that for small development runs). `gen_estree_defaults.py` rebuilds the attribute tables.
 

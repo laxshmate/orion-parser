@@ -13,7 +13,8 @@ const {Worker, isMainThread} = require('node:worker_threads');
 if (isMainThread) {
   const worker = new Worker(__filename, {argv: process.argv.slice(2), resourceLimits: {stackSizeMb: 900, maxOldGenerationSizeMb: 6144}});
   worker.on('error', e => { console.error(e); process.exit(1); });
-  worker.on('exit', code => process.exit(code));
+  // Not process.exit(): on Linux a pipe is written asynchronously, and exiting at once cuts the trees off.
+  worker.on('exit', code => { process.exitCode = code; });
   return;
 }
 const path = require('node:path');

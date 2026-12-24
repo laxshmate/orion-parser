@@ -7,7 +7,8 @@ Reference parsers (pinned in tools/conformance/package.json; run `npm ci` in too
     allowInvalidAST (typescript-estree adds checks of its own) and counted as "estree-strict".
   * JavaScript: acorn 8.14.1 (ecmaVersion 2024, locations, ranges).
 
-Cases come from a JSON list of {name, source, path}; the files the earlier survey built are used as they are.
+Cases come from a JSON list of {name, source, path}, built by js_ast_cases.py (Test262, acorn) and
+ts_ast_cases.py (the TypeScript test suites, compiler sources and libraries).
 The run is resumable: every case's outcome is appended to the --state file, and a rerun skips what is there.
 
 Usage:
@@ -34,6 +35,14 @@ SHOW = int(os.environ.get("ESTREE_SHOW", "40"))
 
 
 def free_memory_gb():
+    """Available physical memory, or None where it cannot be read."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as handle:      # Linux
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) / 2**20             # kB -> GB
+    except OSError:
+        pass
     try:
         import ctypes
 

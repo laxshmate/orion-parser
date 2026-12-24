@@ -3,7 +3,9 @@
 # numbers were measured on (docs/handoff/2026-12-23-cloud.md).  Idempotent: run it again after the machine was
 # recreated or restarted; finished steps are skipped.
 #
-#     tools/cloud/setup.sh [step ...]      steps: llvm gnu python target material corpus   (default: all)
+#     tools/cloud/setup.sh [step ...]      steps: llvm gnu python target material corpus   (default: all of these)
+#                                          js ts   (JavaScript / TypeScript checks; only when named; need `python`
+#                                          once, for the .venv)
 #
 #   llvm      clang 18.1.8, llvm-nm and libclang.so from the LLVM release on GitHub -> $ORION_ENV/llvm
 #   gnu       Docker image "orion-jammy:11.4" (Ubuntu 22.04.4, gcc-11 11.4.0-1ubuntu1~22.04, libc6-dev 2.35-0ubuntu3.8,
@@ -16,9 +18,14 @@
 #             compared with the record of the PC's profile (branch audit9-material, target-profile/)
 #   material  the audit material (branch audit9-material) unpacked into $ORION_MATERIAL, Windows paths rewritten
 #   corpus    zlib, c-testsuite, Lua, SQLite -> $ORION_C_CORPUS, preprocessed with GNU cpp, Clang's oracle run
+#   js        Node 24.20.0 -> $ORION_LANG/node, `npm ci` in tools/conformance (the lock file's references),
+#             acorn 8.14.1 and Test262 d2596e26 -> $ORION_LANG/js, their case lists -> $ORION_LANG/cases
+#   ts        the same Node and `npm ci`, the TypeScript 5.9.3 npm package and source archive -> $ORION_LANG/ts,
+#             case lists of the whole-tree comparison -> $ORION_LANG/cases
 #
 # Network: github.com (LLVM release, corpora), snapshot.ubuntu.com and archive.ubuntu.com (packages, Lua's
-# tarball), registry-1.docker.io (ubuntu:jammy-20240808), pypi.org; www.sqlite.org for the corpus step only.
+# tarball), registry-1.docker.io (ubuntu:jammy-20240808), pypi.org; www.sqlite.org for the corpus step only;
+# nodejs.org, registry.npmjs.org and codeload.github.com for the js / ts steps.
 # The machine's tar keeps links that point outside the unpacked folder as plain files, so a root file system
 # cannot be unpacked with it (debootstrap fails): that is why the 22.04 system is a Docker container.
 set -euo pipefail
@@ -35,6 +42,17 @@ LLVM_SHA256=54ec30358afcc9fb8aa74307db3046f5187f9fb89fb37064cdde906e062ebf36
 TINFO_URL="https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT/pool/universe/n/ncurses/libtinfo5_6.3-2ubuntu0.1_amd64.deb"
 TINFO_SHA256=ab89265d8dd18bda6a29d7c796367d6d9f22a39a8fa83589577321e7caf3857b
 LUA_URL="https://archive.ubuntu.com/ubuntu/pool/main/l/lua5.4/lua5.4_5.4.7.orig.tar.gz"   # = www.lua.org/ftp/lua-5.4.7.tar.gz
+
+ORION_LANG="${ORION_LANG:-$ORION_ENV/lang}"
+NODE_VERSION=24.20.0
+NODE_URL="https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz"
+NODE_SHA256=2f2c0da162318f0de47665410c7c8c2ed3d36c8f3105de4bbc61176c70a7cbf2      # = the release's SHASUMS256.txt
+# the digests the check scripts themselves enforce
+ACORN_SHA256=e9ca7f9939683a07d74565636ab8cc29f5fbc886a3e7a54af22c2f9e0f59930f
+TEST262_REV=d2596e265142410a6cb7a01d0ae4bc2fce84ce8b
+TEST262_SHA256=562bc1c60d66dbde6e4e128a99007ac91dc3ca0587d5e232d7a12d3fda75d9ec
+TS_SHA256=10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3
+TS_SRC_SHA256=d371a2430d6305290d1bddaf195fdd629d1a8708cda08f4a72fc923b65d36c4a
 
 mkdir -p "$ORION_ENV"/{dl,bin,shims,shims-make,log}
 say() { printf '\n== %s\n' "$*"; }
@@ -160,6 +178,64 @@ step_corpus() {
     [ -f "$ORION_C_CORPUS/manifest.json" ] || python "$REPO/tools/conformance/fetch_c_corpus.py" fetch
     python "$REPO/tools/conformance/fetch_c_corpus.py" preprocess | tail -8
     python "$REPO/tools/conformance/fetch_c_corpus.py" oracle | tail -8
+}
+
+node_ready() {   # the pinned Node.js and the references of tools/conformance/package-lock.json
+    mkdir -p "$ORION_LANG"/{dl,log}
+    if [ "$("$ORION_LANG/node/bin/node" --version 2> /dev/null)" != "v$NODE_VERSION" ]; then
+        fetch "$NODE_URL" "$ORION_LANG/dl/node-v$NODE_VERSION-linux-x64.tar.xz" "$NODE_SHA256"
+        rm -rf "$ORION_LANG/node"
+        mkdir -p "$ORION_LANG/node"
+        tar -xJf "$ORION_LANG/dl/node-v$NODE_VERSION-linux-x64.tar.xz" -C "$ORION_LANG/node" --strip-components=1
+    fi
+    local conformance="$REPO/tools/conformance" lock
+    lock="$(sha256sum "$conformance/package-lock.json" | cut -d' ' -f1)"
+    if [ "$(cat "$conformance/node_modules/.orion-lock" 2> /dev/null)" != "$lock" ] \
+            || [ "$("$conformance/node_modules/node/bin/node" --version 2> /dev/null)" != "v$NODE_VERSION" ]; then
+        (cd "$conformance" && PATH="$ORION_LANG/node/bin:$PATH" npm_config_cache="$ORION_LANG/npm-cache" \
+            npm ci --no-audit --no-fund > "$ORION_LANG/log/npm-ci.log" 2>&1) \
+            || { tail -20 "$ORION_LANG/log/npm-ci.log" >&2; exit 1; }
+        echo "$lock" > "$conformance/node_modules/.orion-lock"
+    fi
+    (cd "$conformance" && "$ORION_LANG/node/bin/node" -e '
+        const v = [process.version, require("typescript").version, require("acorn").version,
+                   require("@typescript-eslint/typescript-estree/package.json").version].join(" ");
+        console.log("node, typescript, acorn, typescript-estree:", v);
+        if (v !== "v24.20.0 5.9.3 8.14.1 8.75.0") process.exit(1);')
+}
+
+cases() {   # cases OUT.json COMMAND...: build a case list once (an interrupted run leaves no OUT.json)
+    local out="$1"
+    shift
+    if [ ! -f "$out" ]; then
+        "$@" "$out.partial"
+        mv "$out.partial" "$out"
+    fi
+}
+
+step_js() {
+    say "JavaScript references and corpora -> $ORION_LANG"
+    node_ready
+    mkdir -p "$ORION_LANG"/{js,cases}
+    fetch https://registry.npmjs.org/acorn/-/acorn-8.14.1.tgz "$ORION_LANG/js/acorn-8.14.1.tgz" "$ACORN_SHA256"
+    fetch "https://codeload.github.com/tc39/test262/tar.gz/$TEST262_REV" "$ORION_LANG/js/test262-$TEST262_REV.tar.gz" \
+        "$TEST262_SHA256"
+    local build=("$REPO/.venv/bin/python" "$REPO/tools/conformance/js_ast_cases.py")
+    cases "$ORION_LANG/cases/js-test262.json" "${build[@]}" test262 "$ORION_LANG/js/test262-$TEST262_REV.tar.gz"
+    cases "$ORION_LANG/cases/js-acorn.json" "${build[@]}" acorn "$ORION_LANG/js/acorn-8.14.1.tgz"
+}
+
+step_ts() {
+    say "TypeScript references and corpora -> $ORION_LANG"
+    node_ready
+    mkdir -p "$ORION_LANG"/{ts,cases}
+    local package="$ORION_LANG/ts/typescript-5.9.3.tgz" source="$ORION_LANG/ts/TypeScript-5.9.3-source.tar.gz"
+    fetch https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz "$package" "$TS_SHA256"
+    fetch https://codeload.github.com/microsoft/TypeScript/tar.gz/refs/tags/v5.9.3 "$source" "$TS_SRC_SHA256"
+    for group in conformance compiler-tests compiler lib; do
+        cases "$ORION_LANG/cases/ts-$group.json" env PYTHONPATH="$REPO/src" "$REPO/.venv/bin/python" \
+            "$REPO/tools/conformance/ts_ast_cases.py" "$group" "$package" "$source"
+    done
 }
 
 steps=("$@")
