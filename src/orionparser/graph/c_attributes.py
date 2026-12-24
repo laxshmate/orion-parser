@@ -90,7 +90,7 @@ _TOKEN = re.compile(r"""\s*(?:
     (?P<char>(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*')|
     (?P<number>\.?[0-9](?:[eEpP][+-]|[0-9A-Za-z_.])*)|
     (?P<name>[A-Za-z_$][A-Za-z_0-9$]*)|
-    (?P<punct>->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^~!<>?:,()\[\].])
+    (?P<punct>->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^~!<>?:,()\[\].=])
 )""", re.X)
 _BINARY = [("||",), ("&&",), ("|",), ("^",), ("&",), ("==", "!="), ("<", ">", "<=", ">="), ("<<", ">>"), ("+", "-"),
            ("*", "/", "%")]
@@ -217,7 +217,7 @@ class AttributeChecks:
             m = _TOKEN.match(self.source, at, end)
             if m is None or m.end() == at:
                 if self.source[at:end].strip():
-                    tokens.append(("bad", self.source[at], at + len(self.source[at:end]) - len(
+                    tokens.append(("bad", self.source[at:end].lstrip()[0], at + len(self.source[at:end]) - len(
                         self.source[at:end].lstrip()), at + 1))
                 break
             kind = m.lastgroup
@@ -533,6 +533,12 @@ class AttributeChecks:
             self.about(None)
             if wanted is not None and not (wanted & subjects):
                 if error:
+                    at = getattr(self, "attr_declarator_at", None)
+                    if name == "ext_vector_type" and t is not None and t[0] in ("p", "a", "f") \
+                            and not (at is not None and item["at"] < at):
+                        # (of the declarator: the vector type is made first, BuildExtVectorType; audit9 Zc)
+                        self.type_reject(item["at"], f"invalid vector element type {self.show(t)}")
+                        continue
                     self.type_reject(item["at"], f"'{item['written']}' attribute only applies to "
                                                  f"{self.subject_text(name)}")
                 continue
@@ -1082,17 +1088,38 @@ class _ExpressionParser:
         return self.b.positions[id(e)]
 
     def expression(self):
-        e = self.conditional()
+        e = self.assignment()
         while self.peek(","):
             self.take()
-            right = self.conditional()
+            right = self.assignment()
             e = self.node({"type": "CommaExpression", "left": e, "right": right}, self.span(e)[0], self.span(right)[1])
         return e
+
+    def assignment(self):
+        left = self.conditional()
+        if self.peek("="):
+            op = self.take()
+            right = self.assignment()
+            if left["type"] in ("NumericLiteral", "CharacterLiteral", "BinaryExpression", "CallExpression",
+                                "ConditionalExpression", "AssignmentExpression") and not (
+                                    right["type"] == "Identifier" and self.b.lookup(right["name"]) is None):
+                raise _Syntax(op[2], "expression is not assignable")
+            return self.node({"type": "AssignmentExpression", "operator": "=", "left": left, "right": right},
+                             self.span(left)[0], self.span(right)[1])
+        return left
 
     def conditional(self):
         test = self.binary(0)
         if self.peek("?"):
             self.take()
+            if self.peek(":"):
+                if self.b.strict:
+                    raise _Syntax(self.peek()[2], "use of GNU ?: conditional expression extension, omitting middle "
+                                                  "operand")
+                self.take()
+                other = self.conditional()
+                return self.node({"type": "ConditionalExpression", "test": test, "consequent": None,
+                                  "alternate": other}, self.span(test)[0], self.span(other)[1])
             then = self.expression()
             self.expect(":")
             other = self.conditional()
@@ -1188,6 +1215,12 @@ class _ExpressionParser:
             return self.node({"type": "StringLiteral", "parts": parts}, first, end)
         if kind == "punct" and value == "(":
             self.take()
+            if self.peek("{"):
+                # (Parser::ParseParenExpression: the extension at the `{`, then no function to be in; audit9 Zc)
+                if self.b.strict:
+                    raise _Syntax(self.peek()[2], "use of GNU statement expression extension")
+                if self.b.fn is None:
+                    raise _Syntax(start, "statement expression not allowed at file scope")
             inner = self.expression()
             self.expect(")")
             return inner
@@ -1202,10 +1235,10 @@ class _ExpressionParser:
                 self.take()
                 args = []
                 if not self.peek(")"):
-                    args.append(self.conditional())
+                    args.append(self.assignment())
                     while self.peek(","):
                         self.take()
-                        args.append(self.conditional())
+                        args.append(self.assignment())
                 close = self.expect(")")
                 e = self.node({"type": "CallExpression", "callee": e, "arguments": args}, self.span(e)[0], close[3])
             elif token[1] == "[":

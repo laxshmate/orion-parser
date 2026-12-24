@@ -304,9 +304,8 @@ class LayoutAttributes:
     def default_aligned(self):
         """``aligned`` without an argument: the target's largest alignment (Clang's
         getDefaultAlignForAttributeAligned: 16 on x86-64 and AArch64, 8 on 32-bit ARM)."""
-        from orionparser.languages.c.targets import clang_target
-        target = clang_target().lower()
-        return 8 if target.startswith(("arm", "thumb")) and not target.startswith("arm64") else 16
+        from orionparser.languages.c.targets import target_arch
+        return 8 if target_arch() == "arm" else 16
 
     def aligned_value(self, argument):
         """The alignment of ``aligned(argument)`` in bytes, or None when it is not known."""
@@ -631,7 +630,7 @@ class LayoutAttributes:
         ev = self.evaluator
         words = resolved[0] if not resolved[1] and isinstance(resolved[0], str) else None
         names = words.split() if words is not None else []
-        arithmetic = words is not None and words not in self.vector_types and "_Bool" not in names \
+        arithmetic = words is not None and words not in self.vector_types and ("_Bool" not in names or kind == "ext") \
             and "_Complex" not in names and (ev.int_type(words) is not None or any(
                 w in names for w in ("float", "double", "_Float128", "__float128", "_Float16", "__fp16", "__bf16")))
         if not arithmetic:

@@ -402,8 +402,10 @@ class SemanticChecks(AnalysisWarnings):
                 if override == "error" or (override is None and return_type):
                     self.reject(keyword, message, forced=True)
         elif void_value:
-            self.reject(self.written_start(expression),
-                        "returning 'void' from a function with incompatible result type")
+            whole = self.var_ft.get(self.fn.node) if self.fn is not None else None
+            self.reject(self.written_start(expression), "returning 'void' from a function with incompatible result "
+                        "type" + (f" {self.show(whole[1])}" if whole is not None and whole[0] == "f" and whole[1]
+                                  else ""))
 
     def check_void_value(self, offset, value, message):
         """A void expression used as a value: an initializer of an object, the right side of an assignment."""
@@ -415,8 +417,11 @@ class SemanticChecks(AnalysisWarnings):
     def check_void_assignment(self, e, op, right):
         self.about(e)
         if op == "=":
-            self.check_void_value(self.operator_after(e["left"], op), right,
-                                  "assigning from incompatible type 'void'")
+            from .c_types import unqual
+            target = self.expr_ft(e["left"])
+            self.check_void_value(self.operator_after(e["left"], op), right, (
+                f"assigning to {self.show(unqual(target))} from" if target is not None else "assigning from")
+                + " incompatible type 'void'")
         else:
             self.check_void_value(self.operator_after(e["left"], op), right,
                                   "invalid operands to binary expression (void)")
@@ -755,10 +760,17 @@ class SemanticChecks(AnalysisWarnings):
                     and builtin_name(self.evaluator, "__builtin_choose_expr") is not None:
                 cond = x["arguments"][0]
                 stack.append(cond)
-                problem = self.ice_problem(cond)
+                problem = self.ice_problem(cond) if not self.names_unresolved(cond) else None
                 if problem is not None:
-                    self.reject(self.fold_at if problem == "fold" else self.ice_error_at,
-                                "'__builtin_choose_expr' requires a constant expression")
+                    # (acted on as the call is read, before a typo in the other arguments is corrected; audit9 Zc)
+                    about, before = self.check_node, getattr(self, "before_typos", False)
+                    acting, self.acting = self.acting, None
+                    self.check_node, self.before_typos = x, True
+                    try:
+                        self.reject(self.fold_at if problem == "fold" else self.ice_error_at,
+                                    "'__builtin_choose_expr' requires a constant expression")
+                    finally:
+                        self.check_node, self.before_typos, self.acting = about, before, acting
                 stack.extend(reversed(x["arguments"][1:]))
                 continue
             stack.extend(reversed([v for v in x.values() if isinstance(v, (dict, list))]))
@@ -1096,6 +1108,23 @@ class SemanticChecks(AnalysisWarnings):
         if isinstance(value, int) and value < 0:
             self.reject(self.written_start(size), f"'{name}' declared as an array with a negative size" if name
                         else "array size is negative")
+        elif isinstance(value, int) and not self.holds_array_type(size) and value.bit_length() > (32 if self.int_bits("long") == 32 else 61):
+            # (ConstantArrayType::getMaxSizeBits: more elements than bytes can be addressed; audit9 Zc)
+            self.reject(self.written_start(size), f"array is too large ({value} elements)")
+
+    @staticmethod
+    def holds_array_type(e):
+        """An array type is written in ``e`` (`sizeof(int[-1])`: it has bounds, and errors, of its own)."""
+        stack = [e]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, dict):
+                if x.get("type") == "ArrayDeclarator":
+                    return True
+                stack.extend(x.values())
+            elif isinstance(x, list):
+                stack.extend(x)
+        return False
 
     # -- switch ------------------------------------------------------------------------------------------------
     def check_switch(self, cases, switch=None):

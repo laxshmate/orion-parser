@@ -1,0 +1,1 @@
+struct { static x y; };

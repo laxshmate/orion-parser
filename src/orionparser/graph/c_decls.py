@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from .c_constant import has_statement_expression
+from .c_constant import Int, has_statement_expression
 from .c_layout import _SIZE_ATTRIBUTES, _VECTOR_KINDS
 from .c_types import B, quals_of, strip_cvr, unqual, with_quals, vector_shape, _INT_RANK, _QUALS
 
@@ -75,7 +75,7 @@ class DeclChecks:
                 t = self.value_ft(size)
             except (KeyError, TypeError, AttributeError, ValueError, IndexError):
                 t = None
-            if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f"):
+            if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f", "s"):
                 self.about(size)
                 self.size_expression_pedantic(size)
                 self.type_reject(self.written_start(size), f"size of array has non-integer type {self.show(t)}")
@@ -307,6 +307,11 @@ class DeclChecks:
                     return
             elif kind == "FunctionDeclarator":
                 if t[0] in ("a", "f"):
+                    for outer in reversed(chain[index + 1:]):       # (BuildArrayType of the chunks before: audit9 Zc)
+                        size = outer.get("size") if outer["type"] == "ArrayDeclarator" else None
+                        if size is not None and not has_statement_expression(size):
+                            self.check_bound(size, self.constant(size), name)
+                    self.about(None)
                     what = "array" if t[0] == "a" else "function"
                     self.type_reject(self.declarator_mark(d, "("), f"function cannot return {what} type "
                                                                    f"{self.show(t)}")
@@ -415,9 +420,11 @@ class DeclChecks:
                 self.vla_bound(size)
                 self.check_bound(size, self.constant(size), name)
         spec, own = self.declarator_attribute_split(declaration, item, following)
-        self.check_parameter_specifiers(declaration, specifiers, chain, spec, own)
-        self.check_attribute_sema(groups, "param", self.derive_ft(base, chain), name or "",
-                                  declarator=item["declarator"], spec_start=self.start_of(declaration))
+        self.acting_on(("later", self.acting), self.check_parameter_specifiers, declaration, specifiers, chain, spec,
+                       own)
+        self.acting_on(("later", self.acting), self.check_attribute_sema, groups, "param",
+                       self.derive_ft(base, chain), name or "", declarator=item["declarator"],
+                       spec_start=self.start_of(declaration))
 
     def check_parameter_specifiers(self, declaration, specifiers, chain, spec, own):
         """What the specifiers of a parameter (``declaration``: a Parameter or an old-style Declaration) and its
@@ -448,6 +455,17 @@ class DeclChecks:
         if aligned is not None and declaration is not None:
             at = self.keyword_in(self.start_of(declaration), ("_Alignas",), self.end_of(declaration))
             self.type_reject(at, "'_Alignas' attribute cannot be applied to a function parameter")
+
+    def check_alignas_subject(self, specifiers, storage=()):
+        """`_Alignas` in the specifiers of a function or a typedef, or of a `register` variable (Sema::
+        ProcessDeclAttributes, before the redeclaration checks): at the `_Alignas`; audit9 Zc."""
+        found = next((s for s in specifiers or () if isinstance(s, dict) and s.get("type") == "AlignmentSpecifier"),
+                     None)
+        if found is not None and self.check_on:
+            self.about(None)
+            self.type_reject(self.start_of(found), "'_Alignas' attribute cannot be applied to a variable with "
+                             "'register' storage class" if "register" in storage else
+                             "'_Alignas' attribute only applies to variables and fields")
 
     def names_any(self, e, names):
         stack = [e]
@@ -580,9 +598,8 @@ class DeclChecks:
     @staticmethod
     def max_atomic_promote():
         """MaxAtomicPromoteWidth in bytes: 16 on x86-64 and AArch64, 8 on 32-bit ARM (clang 18 Targets)."""
-        import os
-        target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
-        return 8 if target.startswith(("arm", "thumb")) else 16
+        from orionparser.languages.c.targets import target_arch
+        return 8 if target_arch() == "arm" else 16
 
     def check_parameter_shapes(self, chain, depth=0, names=False):
         """The parameters of the function declarators in ``chain`` (in the order they are written: from the name
@@ -596,7 +613,7 @@ class DeclChecks:
         for d in chain:
             if d["type"] in ("PointerDeclarator", "ArrayDeclarator"):
                 continue
-            seen = set() if names and d is chain[0] else None
+            seen = set()                        # (every parameter list: `int (*a)(int x, int x)`; audit9 Zc)
             # (in the prototype's scope, as function_ft reads them: a tag defined in a parameter is its own)
             self.push()
             try:
@@ -613,18 +630,10 @@ class DeclChecks:
                 groups = self.parameter_groups(d, p)
                 self.check_attribute_parse(groups)
                 self.check_parameter_shapes(pchain, depth=depth + 1)
-                if pchain:
-                    base = self.spec_ft(p["specifiers"])
-                    if base is None:
-                        self.check_new_tag_element(p["specifiers"], pchain)
-                    self.check_declarator_shape(base, pchain, name, p["specifiers"])
-                self.check_parameter_specifiers(p, p["specifiers"], pchain, *(
-                    self.declarator_attribute_split(p, p) if groups else ((), ())))
-                if groups:
-                    self.check_attribute_sema(groups, "param", self.derive_ft(self.spec_ft(p["specifiers"]), pchain),
-                                              name or "", declarator=p.get("declarator"),
-                                              spec_start=self.start_of(p))
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
+                self.acting_on(at if at is not None else self.start_of(p), self.check_parameter_declarator, p, name,
+                               pchain, groups, {self.chain(q.get("declarator"))[0] for q in d["parameters"]
+                                                if q.get("type") == "Parameter"})
             elif p.get("type") == "Identifier":
                 name, at = p["name"], self.start_of(p)
             else:
@@ -632,10 +641,27 @@ class DeclChecks:
             if seen is not None and name is not None:
                 if name in seen:
                     self.about(None)
-                    self.type_reject(at, f"redefinition of parameter '{name}'")
+                    self.acting_on(at, self.type_reject, at, f"redefinition of parameter '{name}'")
                     return False
                 seen.add(name)
         return True
+
+    def check_parameter_declarator(self, p, name, pchain, groups, names):
+        """ActOnParamDeclarator for one parameter of a parameter type list: its type, specifiers, attributes."""
+        if pchain:
+            base = self.spec_ft(p["specifiers"])
+            if base is None:
+                self.check_new_tag_element(p["specifiers"], pchain)
+            self.check_declarator_shape(base, pchain, name, p["specifiers"])
+            for d in reversed(pchain):
+                size = d.get("size") if d["type"] == "ArrayDeclarator" else None
+                if size is not None and not has_statement_expression(size) and not self.names_any(size, names):
+                    self.check_bound(size, self.constant(size), name)    # (before the function's own Sema: audit9 Zc)
+        self.check_parameter_specifiers(p, p["specifiers"], pchain, *(
+            self.declarator_attribute_split(p, p) if groups else ((), ())))
+        if groups:
+            self.check_attribute_sema(groups, "param", self.derive_ft(self.spec_ft(p["specifiers"]), pchain),
+                                      name or "", declarator=p.get("declarator"), spec_start=self.start_of(p))
 
     def check_new_tag_element(self, specifiers, chain):
         """`void f(struct S a[]);` with no `struct S` in scope: the parameter declares a new, incomplete
@@ -793,7 +819,7 @@ class DeclChecks:
             if name is None:
                 continue
             if name in seen:
-                self.type_reject(at, f"redefinition of parameter '{name}'")
+                self.acting_on(at, self.type_reject, at, f"redefinition of parameter '{name}'")
                 return
             seen.add(name)
 
@@ -962,7 +988,7 @@ class DeclChecks:
 
     # -- _Atomic, _Alignas -------------------------------------------------------------------------------------
     def check_atomic_specifier(self, spec):
-        self.about(None)
+        self.about(spec)        # (made when its `)` is read: `_Atomic(int [u])`; a syntax error inside, `_Atomic(const) a;`, first)
         if not self.check_on:
             return
         t = self.type_name_ft(spec["target"])
@@ -1082,6 +1108,56 @@ class DeclChecks:
         finally:
             self.before_typos = False
 
+    def check_offsetof(self, e, struct=None):
+        """Sema::BuildBuiltinOffsetOf, as the `)` is read: a complete struct or union, its members one by one (an
+        unknown one: at the builtin; of what is no struct: at the member's name), arrays under a subscript (at its
+        `]`) of integer type (at the subscript); audit9 Zc."""
+        if not self.check_on:
+            return
+        saved, self.before_typos = getattr(self, "before_typos", False), True
+        self.about(e)
+        try:
+            path, node = [], e["arguments"][1]
+            while node["type"] != "Identifier":
+                path.append(node)
+                node = node["base"]
+            path = [node] + path[::-1]
+            t, at = self.type_name_ft(e["arguments"][0]), self.start_of(e)
+            if t is None and struct is not None:
+                t = ("s", struct, frozenset())      # (one defined there without a tag)
+            if t is not None and t[0] in ("s", "e") and self.incomplete(t):
+                if t[0] == "s":
+                    self.type_reject(at, f"offsetof of incomplete type {self.show(t)}")
+                    return
+            for part in path:
+                if t is None:
+                    return
+                if part["type"] == "SubscriptExpression":
+                    if t[0] != "a":
+                        self.type_reject(self.end_of(part) - 1, f"offsetof requires array type, {self.show(t)} invalid")
+                        return
+                    index = None if self.names_unresolved(part["index"]) else self.value_ft(part["index"])
+                    if index is not None and self.vk(index) and not self.is_integer(index):
+                        self.type_reject(self.written_start(part["index"]), "array subscript is not an integer")
+                        return
+                    t = t[1]
+                    continue
+                name = part["name"] if part["type"] == "Identifier" else part["member"]
+                place = at if part["type"] == "Identifier" else self.end_of(part) - len(name)
+                if t[0] != "s":
+                    if t[0] in ("b", "p", "e", "a", "f"):
+                        self.type_reject(place, f"offsetof requires struct, union, or class type, {self.show(t)} invalid")
+                    return
+                if not self.fields_known(t[1]) or self.incomplete(t):
+                    return
+                field = self.find_field(t[1], name)
+                if field is None:
+                    self.type_reject(at, f"no member named '{name}' in {self.show(t)}")
+                    return
+                t = self.var_ft.get(field)
+        finally:
+            self.before_typos = saved
+
     def names_unresolved(self, e):
         """An identifier of ``e`` names nothing (kept only by the analyses that go on after an error)."""
         if getattr(self.unit, "collected_semantic", None) is None:
@@ -1090,7 +1166,7 @@ class DeclChecks:
         while stack:
             x = stack.pop()
             if isinstance(x, dict):
-                if x.get("type") == "Identifier" and self.lookup(x["name"]) is None:
+                if ("undeclared", id(x)) in self.positions:      # (noted by the parser: pipeline.p_primary)
                     return True
                 stack.extend(x.values())
             elif isinstance(x, list):
@@ -1421,87 +1497,6 @@ class DeclChecks:
         t = self.value_ft(e["base"])
         return t is not None and self.vinfo(unqual(t)) is not None
 
-    def vector_fold(self, e, info, depth=0):
-        """The elements (Python ints) of the integer vector expression ``e`` of the vector shape ``info`` (vinfo:
-        kind, element, count) as Clang's VectorExprEvaluator makes them — a vector compound literal (the missing
-        elements zero), a scalar splat, a bit cast between vectors of the same size (little-endian), the
-        element-wise + - * & | ^ << >> / %, unary - ~ + — or None when not known."""
-        if not isinstance(e, dict) or depth > 50 or info is None or info[1] not in _INT_RANK or not info[2]:
-            return None
-        kind, element, count = info
-        size = self.elem_bytes(element)
-        if not size:
-            return None
-        bits = size * 8
-        signed = self.evaluator.int_type(element)
-
-        def wrap(v):
-            v &= (1 << bits) - 1
-            return v - (1 << bits) if signed and signed[1] and v >= 1 << (bits - 1) else v
-        t = self.value_ft(e)
-        own = self.vinfo(unqual(t)) if t is not None else None
-        if own is None:
-            value = self.constant(e)
-            return [wrap(value)] * count if isinstance(value, int) and not isinstance(value, bool) else None
-        if (own[1], own[2]) != (element, count):
-            if self.elem_bytes(own[1]) is None or own[1] not in _INT_RANK:
-                return None
-            other = self.vector_fold(e, own, depth + 1)
-            if other is None:
-                return None
-            width = self.elem_bytes(own[1])
-            if width * own[2] != size * count:
-                return None
-            raw = b"".join((v & ((1 << width * 8) - 1)).to_bytes(width, "little") for v in other)
-            return [wrap(int.from_bytes(raw[i * size:(i + 1) * size], "little")) for i in range(count)]
-        k = e.get("type")
-        if k == "CompoundLiteral":
-            out = []
-            for item in e.get("elements") or ():
-                if not isinstance(item, dict) or item.get("type") in ("DesignatedInitializer", "InitializerList"):
-                    return None
-                if self.vinfo(unqual(self.value_ft(item)) if self.value_ft(item) is not None else None) is not None:
-                    return None
-                value = self.constant(item)
-                if not isinstance(value, int) or isinstance(value, bool):
-                    return None
-                out.append(wrap(value))
-            return (out + [0] * count)[:count] if len(out) <= count else None
-        if k == "CastExpression":
-            inner = self.value_ft(e["operand"])
-            # (a scalar cast to an ext vector is each element, to a GNU vector its bits)
-            return self.vector_fold(e["operand"], info, depth + 1) if inner is not None and \
-                (self.vinfo(unqual(inner)) is not None or (kind == "ext" and self.is_integer(inner))) else None
-        if k == "MemberExpression":
-            return self.vector_component_values(e) if self.swizzle_of(e) is not None else None
-        if k == "CommaExpression":
-            return self.vector_fold(e["right"], info, depth + 1)
-        if k == "UnaryExpression" and e.get("operator") in ("+", "-", "~"):
-            inner = self.vector_fold(e["operand"], info, depth + 1)
-            if inner is None:
-                return None
-            return [wrap({"+": v, "-": -v, "~": ~v}[e["operator"]]) for v in inner]
-        if k == "BinaryExpression" and e.get("operator") in ("+", "-", "*", "&", "|", "^", "<<", ">>", "/", "%"):
-            a, b = self.vector_fold(e["left"], info, depth + 1), self.vector_fold(e["right"], info, depth + 1)
-            if a is None or b is None:
-                return None
-            op = e["operator"]
-            out = []
-            for x, y in zip(a, b):
-                if op in ("/", "%"):
-                    if y == 0:
-                        return None
-                    q = abs(x) // abs(y) * (1 if (x < 0) == (y < 0) else -1)
-                    out.append(wrap(q if op == "/" else x - q * y))
-                elif op in ("<<", ">>"):
-                    if y < 0 or y >= bits:
-                        return None
-                    out.append(wrap(x << y if op == "<<" else x >> y))
-                else:
-                    out.append(wrap({"+": x + y, "-": x - y, "*": x * y, "&": x & y, "|": x | y, "^": x ^ y}[op]))
-            return out
-        return None
-
     def constant_kind(self, e, depth=0):
         """The kind of a constant expression: "arith" (a number), "addr" (an address of an object of static storage,
         a pointer), "naddr" (a pointer without a base: an integer made a pointer, `&((struct S *)0)->b`), "iaddr" (an
@@ -1513,7 +1508,8 @@ class DeclChecks:
         if kind == "MemberExpression" and self.swizzle_expression(e):
             # (an ext vector's components, ExtVectorElementExpr, `.xyzw` included: of an lvalue Clang's evaluator
             # gives none, audit9 X VS; those of a vector value are evaluated, audit9 Z)
-            return "arith" if self.vector_component_values(e) is not None else False
+            found, effects = self.evaluator.fold(e)
+            return "arith" if found is not None and not effects else False
         if kind in ("MemberExpression", "SubscriptExpression", "UnaryExpression"):
             read = self.automatic_literal_read(e, depth)
             if read is not None:
@@ -1577,8 +1573,9 @@ class DeclChecks:
             if op in ("/", "%"):
                 info = self.vinfo(unqual(self.value_ft(e)) if self.value_ft(e) is not None else None)
                 if info is not None and info[1] in _INT_RANK:
-                    divisor = self.vector_fold(e["right"], info)
-                    if divisor is not None and 0 in divisor:
+                    divisor, _ = self.evaluator.fold(e["right"])
+                    if any(isinstance(v, Int) and v.value == 0
+                           for v in (divisor if isinstance(divisor, list) else [divisor])):
                         return False    # (an element divided by zero: the vector is not a constant; audit9 X VS)
             if left == "arith" and right == "arith":
                 return "arith"
@@ -1652,7 +1649,11 @@ class DeclChecks:
             if name.startswith("__builtin"):
                 return None
             return False
-        if kind in ("AssignmentExpression", "GNUStatementExpression"):
+        if kind == "GNUStatementExpression":
+            # (Clang's evaluator runs its statements: `static int a = ({ int k = 1; 3; });`; spec 12.22.17 D2)
+            found, _ = self.evaluator.fold(e)
+            return False if found is None else "arith" if isinstance(found, (Int, float)) else None
+        if kind == "AssignmentExpression":
             return False
         if kind in ("MemberExpression", "SubscriptExpression"):
             t = self.expr_ft(e)
@@ -1710,10 +1711,9 @@ class DeclChecks:
 
     @staticmethod
     def builtin_target():
-        from orionparser.languages.c.targets import clang_target
-        target = clang_target().lower()
-        return "aarch64" if target.startswith(("aarch64", "arm64")) else "arm" if target.startswith(
-            ("arm", "thumb")) else "x86"
+        from orionparser.languages.c.targets import target_arch
+        arch = target_arch()
+        return "x86" if arch == "x86_64" else arch
 
     @staticmethod
     def arm_hard_float():
@@ -2571,7 +2571,6 @@ class DeclChecks:
             return False
         if name == "__builtin_expect_with_probability" and len(arguments) == 3:
             # (SemaBuiltinExpectWithProbability: the probability is a constant floating-point value in [0.0, 1.0])
-            from .c_constant import Int
             found, _ = self.evaluator.fold(arguments[2], constant=True)
             found = found.value if isinstance(found, Int) else found
             where = self.argument_start(arguments[2], open_at)

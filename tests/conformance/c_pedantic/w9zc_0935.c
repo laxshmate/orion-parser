@@ -1,0 +1,1 @@
+inline register int x;

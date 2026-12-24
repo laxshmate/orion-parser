@@ -17,7 +17,6 @@ truth value Clang's CFG builder gives a condition (``CFGBuilder::tryEvaluateBool
 """
 from __future__ import annotations
 
-import os
 import re
 
 from . import model as M
@@ -187,10 +186,13 @@ def _common(a, b):
 
 
 def _zero_length_bitfield_alignment():
-    """Clang's TargetInfo::useZeroLengthBitfieldAlignment: true for 32-bit ARM (AAPCS) and AArch64
-    (``ORION_CLANG_TARGET``), false for x86-64."""
-    target = (os.environ.get("ORION_CLANG_TARGET") or "x86_64").lower()
-    return target.startswith(("arm", "thumb", "aarch64"))
+    """Clang's TargetInfo::useZeroLengthBitfieldAlignment: true for 32-bit ARM (AAPCS) and AArch64, false for
+    x86-64."""
+    from orionparser.languages.c.targets import target_arch
+    return target_arch() in ("arm", "aarch64")
+
+
+_CONDITION_STATEMENTS = frozenset({"IfStatement", "SwitchStatement", "WhileStatement", "DoWhileStatement"})
 
 
 class Evaluator:
@@ -205,6 +207,7 @@ class Evaluator:
         self.folding = False                 # Clang's folding evaluator (fold()), not the ICE rules
         self.side_effect = False             # (folding) an operand was evaluated only for its side effects
         self.temps = 0                       # (folding) GNU `?:` temporaries made inside a statement expression
+        self._entered = set()                # (ids of the control statements whose own scope _run has pushed)
         self.autos = 0                       # (folding) automatic objects declared in a statement expression
         self.cleanups_ignored = 0            # (folding) in the right operand of `&&` / `||` whose left did not fold
         self.fold_root = None                # (folding) the expression fold() was asked for
@@ -248,7 +251,9 @@ class Evaluator:
     def scalar_layout(self, name):
         vector = getattr(self.b, "vector_types", {}).get(name)
         if vector is not None:
-            return self.b.vector_layout(vector[1])
+            # (an ext vector of `_Bool` keeps a bit for each element, ExtVectorBoolType; its number of elements is
+            # kept as if they were bytes: vector_type; spec 12.22.17)
+            return self.b.vector_layout((vector[1] + 7) // 8 if vector[0] == "_Bool" else vector[1])
         words = name.split()
         if "_Complex" in words:
             inner = self.scalar_layout(" ".join(w for w in words if w != "_Complex") or "double")
@@ -1773,8 +1778,11 @@ class Evaluator:
                 return self.initial_value(elements[0], ct, dims, depth + 1)    # (`{ "ab" }`: the braces)
             return self._list_value(init, ct, dims, depth)
         if self.vector_shape_of(ct) is not None:
-            # (a vector: its elements, as an array's - audit9 U QO; one made of a vector expression is not followed)
-            return self._list_value(init, ct, dims, depth) if kind == "InitializerList" else None
+            # (a vector: its elements, as an array's - audit9 U QO; or those of a vector expression, 12.22.17 F2)
+            if kind == "InitializerList":
+                return self._list_value(init, ct, dims, depth)
+            found, effects = self.fold(init)
+            return found if isinstance(found, list) and not effects else None
         struct = self.b.struct_of(ct)
         if struct is not None:
             if kind != "InitializerList":
@@ -2481,6 +2489,14 @@ class Evaluator:
         if self.steps > self._STEPS or s is None:
             return None
         kind = s["type"]
+        if kind in _CONDITION_STATEMENTS and id(s) not in self._entered and id(s) in getattr(self.b, "saved_scopes", {}):
+            # (a tag declared in its condition: the statement is a block of its own, spec 12.22.17 D2)
+            self._entered.add(id(s))
+            try:
+                with self._scope_of(s):
+                    return self._run(s, depth, case)
+            finally:
+                self._entered.discard(id(s))
         if case is not None:
             # (Clang hunts the label through these statements; any other one is passed over)
             if kind in ("CaseStatement",) and s is case:
@@ -2490,10 +2506,10 @@ class Evaluator:
             if kind == "CompoundStatement":
                 return self._block(s, depth, case)
             if kind == "IfStatement":
-                result = self._run(s["consequent"], depth, case)
+                result = self._controlled(s["consequent"], depth, case)
                 if result != "notfound" or s["alternate"] is None:
                     return result
-                return self._run(s["alternate"], depth, case)
+                return self._controlled(s["alternate"], depth, case)
             if kind in ("WhileStatement", "ForStatement", "DoWhileStatement"):
                 return self._loop(s, depth, case)
             if kind == "Declaration":
@@ -2548,7 +2564,7 @@ class Evaluator:
             if truth is None:
                 return None
             branch = s["consequent"] if truth else s["alternate"]
-            return "ok" if branch is None else self._run(branch, depth)
+            return "ok" if branch is None else self._controlled(branch, depth)
         if kind in ("WhileStatement", "DoWhileStatement", "ForStatement"):
             return self._loop(s, depth, None)
         if kind == "SwitchStatement":
@@ -2569,11 +2585,21 @@ class Evaluator:
             found = found if found is not None else default
             if found is None:
                 return "ok"
-            result = self._run(s["body"], depth, found)
+            result = self._controlled(s["body"], depth, found)
             if result in ("break", "ok"):
                 return "ok"
             return None if result == "notfound" else result
         return None             # (return, goto, asm: the evaluation stops there)
+
+    def _controlled(self, s, depth, case=None):
+        """Run the body of a selection or iteration statement: without braces it is a block all the same, when it
+        declares something (`if (1) int k = 1;`; the builder keeps its scope, statement_scope)."""
+        if s["type"] in _CONDITION_STATEMENTS or s["type"] in ("CompoundStatement", "ForStatement") \
+                or not self.b.declares_itself(s):
+            return self._run(s, depth, case)
+        mark = self.autos
+        with self._scope_of(s) as ok:
+            return self._end_scope(mark, self._run(s, depth, case) if ok else None)
 
     def _test(self, s, depth, own=True):
         """The value of the condition ``s["test"]`` of a statement: the parentheses of the `if` / `while` /
@@ -2686,7 +2712,7 @@ class Evaluator:
                             return None
                         if not truth:
                             return "ok"
-                result = self._run(s["body"], depth, case if hunting else None)
+                result = self._controlled(s["body"], depth, case if hunting else None)
                 first = False
                 if result is None or result == "notfound":
                     return result
@@ -2744,28 +2770,176 @@ class Evaluator:
         return found
 
     def vector_component(self, e, depth):
-        """A component of an ext vector (Clang's VisitExtVectorElementExpr: it evaluates the base and takes the
-        element of a vector value).  An lvalue base — a compound literal, an object — evaluates to an lvalue, no
-        vector: the evaluation fails without a note of its own, and VerifyIntegerConstantExpression reports at the
-        start of the whole expression; a note of the base (the read of a pointer, an index) stays (audit9 Z)."""
+        """The components of an ext vector (Clang's VisitExtVectorElementExpr: it evaluates the base and takes the
+        elements of a vector value): one is a scalar, several a list.  An lvalue base — a compound literal, an
+        object — evaluates to an lvalue, no vector: the evaluation fails without a note of its own, and
+        VerifyIntegerConstantExpression reports at the start of the whole expression; a note of the base (the read
+        of a pointer, an index) stays (audit9 Z)."""
         b = self.b
         base = e["base"]
         if e["operator"] == "->":
             if self.evaluate(base, depth + 1) is None:
                 return None
         elif not b.vector_lvalue(base):
-            saved = self.folding, self.side_effect, self.constant_context, self.notes, self.hard
-            values = b.vector_component_values(e)
-            self.folding, self.side_effect, self.constant_context, self.notes, self.hard = saved
-            if values is None or len(values) != 1:
+            values = self.evaluate(base, depth + 1)
+            indices = b.swizzle_indices(e)
+            if not isinstance(values, list) or indices is None or max(indices) >= len(values):
                 return None
-            kind = self.int_type(b.swizzle_of(e)[0][1])
-            return Int(values[0], *kind) if kind is not None else None
+            return values[indices[0]] if len(indices) == 1 else [values[i] for i in indices]
         elif b.swizzle_of(base) is None:
             self.address(base, depth + 1)
         if not self.hard:
             self.notes, self.hard = [("unnoted", e)], True
         return None
+
+    # -- vector values (Clang's VectorExprEvaluator, spec 12.22.17 F2): a list of the elements, Int / float -------
+    def _vector_element(self, e):
+        """(kind, element name, count) of the vector type of ``e`` (after lvalue conversion), or None."""
+        from .c_types import unqual
+        t = self.b.value_ft(e)
+        return self.b.vinfo(unqual(t)) if t is not None else None
+
+    def _splat(self, value, element, count):
+        """A scalar converted to the element type, ``count`` times (CK_VectorSplat)."""
+        value = self.convert(value, (element, ()))
+        return None if value is None else [value] * count
+
+    def vector_cast(self, e, inner, info):
+        """A cast to the vector type ``info``: a scalar to an ext vector is each element, any other cast keeps the
+        bits (CK_BitCast)."""
+        kind, element, count = info
+        own = self._vector_element(e["operand"])
+        if own is None:
+            if not isinstance(inner, (Int, float)) or isinstance(inner, Cx):
+                return None
+            if kind == "ext":
+                return self._splat(inner, element, count)
+            inner = [inner]
+        elif own[1:] == (element, count):
+            return inner
+        if not isinstance(inner, list):
+            return None
+        parts = [self._element_bytes(value) for value in inner]
+        layout = self.scalar_layout(element)
+        if None in parts or layout is None or not layout[0]:
+            return None
+        return self._elements_of_bytes(b"".join(parts), element, layout[0], count)
+
+    def _element_bytes(self, value):
+        import struct
+        if isinstance(value, Int):
+            return (value.value & ((1 << value.bits) - 1)).to_bytes(value.bits // 8, "little")
+        code = {"half": "<e", "single": "<f", "double": "<d"}.get(F.fmt_of(value)) \
+            if isinstance(value, float) and not isinstance(value, Cx) else None
+        try:
+            return struct.pack(code, value) if code is not None else None
+        except (OverflowError, struct.error):
+            return None
+
+    def _elements_of_bytes(self, raw, element, size, count):
+        import struct
+        if len(raw) != size * count:
+            return None
+        found = self.int_type(element)
+        fmt = None if found is not None else self.float_format(element)
+        code = {"half": "<e", "single": "<f", "double": "<d"}.get(fmt)
+        if found is None and code is None:
+            return None
+        out = []
+        for i in range(count):
+            part = raw[i * size:(i + 1) * size]
+            out.append(Int(_wrap(int.from_bytes(part, "little"), *found), *found) if found is not None
+                       else F.convert(struct.unpack(code, part)[0], fmt))
+        return out
+
+    def vector_binary(self, e, op, left, right):
+        """handleVectorVectorBinOp: element by element, in the type of the elements (no promotion).  A comparison is
+        -1 or 0; `&&` and `||`, which evaluate both operands, are 1 or 0 (Clang 18)."""
+        info = self._vector_element(e)
+        if info is None:
+            return None
+        sides = []
+        vectors = [self._vector_element(e["left"]), self._vector_element(e["right"])]
+        for value, own, other in ((left, vectors[0], vectors[1]), (right, vectors[1], vectors[0])):
+            if own is None:
+                if not isinstance(value, (Int, float)) or isinstance(value, Cx) or other is None:
+                    return None
+                # (a scalar operand is converted to the other's elements; a shift count keeps its own type)
+                value = [value] * info[2] if op in ("<<", ">>") and other is vectors[0] else \
+                    self._splat(value, other[1], info[2])
+            if not isinstance(value, list) or len(value) != info[2]:
+                return None
+            sides.append(value)
+        found = self.int_type(info[1])
+        out = []
+        for x, y in zip(*sides):
+            if op in ("&&", "||"):
+                p, q = _truth(x), _truth(y)
+                if p is None or q is None:
+                    return None
+                value = Int(int((p and q) if op == "&&" else (p or q)))
+            elif isinstance(x, float) or isinstance(y, float):
+                value = F.binary(op, x if isinstance(x, float) else x.value, y if isinstance(y, float) else y.value)
+                if isinstance(value, float) and value != value:
+                    self.ub = True
+                if isinstance(value, int):
+                    value = Int(-value)
+            else:
+                value = self._vector_integer(e, op, x, y)
+            if value is None:
+                return None
+            if isinstance(value, Int):
+                if found is None:
+                    return None
+                value = Int(value.value, *found)
+            out.append(value)
+        return out
+
+    def _vector_integer(self, e, op, x, y):
+        """handleIntIntBinOp / handleCompareOpForVector on two elements."""
+        a, b = x.value, y.value
+        if op in ("<", ">", "<=", ">=", "==", "!="):
+            return Int(-int({"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b, "==": a == b, "!=": a != b}[op]))
+        if op in ("<<", ">>"):
+            if b < 0:
+                b, op = -b, ">>" if op == "<<" else "<<"
+            b = min(b, x.bits - 1)
+            return Int(a << b if op == "<<" else a >> b, x.bits, x.signed)
+        if op in ("/", "%"):
+            if b == 0:
+                self._ff("other", e)            # (note_expr_divide_by_zero)
+                return None
+            quotient = abs(a) // abs(b) * (1 if (a >= 0) == (b >= 0) else -1)
+            if _wrap(quotient, x.bits, x.signed) != quotient:
+                self.ub = True
+            return Int(quotient if op == "/" else a - quotient * b, x.bits, x.signed)
+        value = {"+": a + b, "-": a - b, "*": a * b, "&": a & b, "|": a | b, "^": a ^ b}.get(op)
+        if value is not None and x.signed and op in "+-*" and _wrap(value, x.bits, True) != value:
+            self.ub = True
+        return None if value is None else Int(value, x.bits, x.signed)
+
+    def vector_unary(self, e, op, inner):
+        """handleVectorUnaryOperator: `+` `-` `~` (integers) and `!`, which is -1 for true."""
+        info = self._vector_element(e)
+        found = self.int_type(info[1]) if info is not None else None
+        if info is None or op not in ("+", "-", "~", "!"):
+            return None
+        if op == "+":
+            return inner
+        out = []
+        for value in inner:
+            if op == "!":
+                truth = _truth(value)
+                if truth is None or found is None:
+                    return None
+                out.append(Int(-int(not truth), *found))
+            elif isinstance(value, Int):
+                out.append(Int(-value.value if op == "-" else ~value.value, value.bits, value.signed))
+            elif isinstance(value, float) and op == "-":
+                out.append(F.negate(value))
+            else:
+                return None
+        return out
 
     def _array_typed(self, e):
         """The expression ``e`` has an array type (it decays to a pointer to its first element)."""
@@ -2831,8 +3005,7 @@ class Evaluator:
             return self.statement_expression(e, depth)
         if kind == "CommaExpression" and self.folding:
             # (Clang evaluates the left operand only for its side effects: one it cannot fold is one)
-            if self.evaluate(e["left"], depth + 1) is None:
-                self.side_effect = True
+            self._ignored(e["left"], depth + 1)
             return self.evaluate(e["right"], depth + 1)
         if kind == "SubscriptExpression" and self.folding:
             typed = self.type_of(e["base"])
@@ -2906,6 +3079,8 @@ class Evaluator:
             inner = self.evaluate(operand, depth + 1)
             if inner is None:
                 return None
+            if isinstance(inner, list):
+                return self.vector_unary(e, op, inner)
             if op in ("__real__", "__imag__"):
                 # (GNU: the real / imaginary part of a complex value; of a real one, itself / zero)
                 if isinstance(inner, Cx):
@@ -2959,6 +3134,9 @@ class Evaluator:
             if resolved is None:
                 return None
             ct = resolved[0]
+            if self.folding and not ct[1] and (isinstance(inner, list) or self.vector_shape_of(ct) is not None):
+                info = self._vector_element(e)
+                return self.vector_cast(e, inner, info) if info is not None else None
             if self.folding and (ct[1][:1] == (PTR,) or isinstance(inner, Ptr)):
                 return self.cast_pointer(e, ct, inner)
             if not ct[1] and isinstance(ct[0], str) and "_Complex" in ct[0].split():
@@ -3031,6 +3209,9 @@ class Evaluator:
         if kind == "BinaryExpression":
             op = e["operator"]
             left = self.evaluate(e["left"], depth + 1)
+            if op in ("&&", "||") and self.folding and isinstance(left, list):
+                right = self.evaluate(e["right"], depth + 1)
+                return None if right is None else self.vector_binary(e, op, left, right)
             if op in ("&&", "||"):
                 truth = _truth(left)
                 if truth is None:
@@ -3044,6 +3225,8 @@ class Evaluator:
             right = self.evaluate(e["right"], depth + 1)
             if right is None:
                 return None
+            if isinstance(left, list) or isinstance(right, list):
+                return self.vector_binary(e, op, left, right)
             if isinstance(left, Ptr) or isinstance(right, Ptr):
                 return self.pointer_operation(e, op, left, right)
             if isinstance(left, Cx) or isinstance(right, Cx):
@@ -3116,6 +3299,14 @@ class Evaluator:
             return found
         return None
 
+    def _ignored(self, e, depth):
+        """EvaluateIgnoredValue: an operand evaluated for its side effects only; one Clang cannot fold is one.  (A
+        cast to void folds as its operand, itself ignored: `((void)0, 3)` has no side effect.)"""
+        while e.get("type") == "CastExpression" and self.b.type_name(e["target"]) == ("void", ()):
+            e = e["operand"]
+        if self.evaluate(e, depth) is None:
+            self.side_effect = True
+
     def _lift_read(self, inner, outer, outside=1):
         """The note of a failed read of ``inner`` moved to ``outer`` (`__extension__ x`, `_Generic(…, T: x)`,
         `__builtin_choose_expr(1, x, …)` are lvalues: the lvalue-to-rvalue conversion is theirs), with the
@@ -3141,6 +3332,15 @@ class Evaluator:
         import struct
         target = self.type_name_typed(e["arguments"][0])
         source = self._decayed(self.type_of(e["arguments"][1]))
+        shape = self.vector_shape_of(self.resolve(target)[0]) if target is not None and target[0] is not None \
+            and self.resolve(target) is not None else None
+        if shape is not None and self.folding:
+            # (to a vector: the bytes of a number or of a vector; 12.22.17 F2)
+            value = self.evaluate(e["arguments"][1], depth + 1)
+            parts = [self._element_bytes(x) for x in (value if isinstance(value, list) else [value])]
+            layout = self.scalar_layout(shape[0][0])
+            return None if None in parts or not layout else \
+                self._elements_of_bytes(b"".join(parts), shape[0][0], layout[0], shape[1])
         if target is None or source is None or target[0] is None or source[0] is None \
                 or target[0][1] or source[0][1] or not isinstance(target[0][0], str) \
                 or not isinstance(source[0][0], str):
