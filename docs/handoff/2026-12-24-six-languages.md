@@ -77,6 +77,22 @@
 - `tools/conformance/check_tables.py` が終了コード 1: C17 の表に shift/reduce 衝突が 6 件(JS / TS の表には無い)。C 側の確認が要る。
 - 受理の照合(`check_js_exponentiation.py`、`check_typescript.py`)は途中から再開できない。
 
+### 3.2 失敗した TS の検査 7 件の切り分け(Maker の報告。`cloud/js-tsfix` の `69e612bf` を取り込み済み。`src/` は変えていない)
+
+- **検査側・台帳の問題 3 件は直して差 0**: `check_ts_options`(検査が比べるのは以前の内部の木。`ast_shape="legacy"` を渡して 531 件・差 0)、
+  `check_ts_declaration_modifiers`(変数名が関数を隠していた。一致 368、両者拒否 96、差 0)、`check_ts_evidence`(台帳の規則名 2 つを実在の名前に。330 リンク、誤り 0)。
+  `check_ts_fixture_options` でも estree 形の導入後に出ていた 2 差を同じ理由で直した。判定は緩めていない。
+- **解析器と TypeScript 5.9.3 の本当の差 4 形(12 例)**。最初のコミット `87024724` の木でも同じ結果なので、後からの退行ではない(文書の「差 0」はその時点で再現しない):
+  - A `obj?. #x in obj;`: 診断 18030 の位置。TypeScript は `?.` の直後から(空白・コメントを含む)、Orion は `#` から。差 1。
+  - B `await /a\/b/; namespace N{const n=await;}`(Module): TypeScript は TS1109、Orion は受理。正規表現の中身で逆の差もある(`/a[/]b/` は TypeScript が受理、Orion が拒否)。差 3。
+  - C `if (ok) let #x;`、`label: let #x;`、改行つきの `let\n#x;`: TypeScript は TS1440 か、改行の所で文を切って受理。Orion は 18029 で拒否。差 4。
+  - D `const f=(true:T)=>0;`、`(null?:T)`: 最初の診断の位置。TypeScript は `:` の所、Orion は `=>` の所。差 4。
+  - 直す担当: Maker TS-D(`cloud/ts-diag`。作業中)。
+- **利用者に見える点**(意図どおりかは未判断): 既定の出力(estree 形)にはチェッカーの診断が出ない。`module: node16` を指定しても `.cts` を `script` と出す
+  (typescript-estree 8.75.0 と同じ。tsc は `module`)。
+- ほかに流して差 0: `check_ts_alias_shapes.py` の 30 余りの選択、`check_ts_fixture_options.py` の `externalModules` 615・`jsx` 332・`types` 854・`es6` 1181 ほか。
+  全体(8,965 件の行列)は未確認。
+
 ## 4. JavaScript / TypeScript の仕様の案(2026-12-24)
 
 `docs/specs/javascript-property-graph-spec.md`(1,035 行。Maker が書いた**案**で、実装も測定もまだ。`cloud/lang-js-spec` の `abcd5b90` を取り込み済み)。
