@@ -430,7 +430,7 @@ class DeclChecks:
         """What the specifiers of a parameter (``declaration``: a Parameter or an old-style Declaration) and its
         type attributes (``spec`` the specifiers', ``own`` the declarator's) allow: the element type and the
         size of a vector, a machine mode; no `_Alignas`.  (Also the specifiers of a function's declaration.)"""
-        self.about(None)
+        self.about(declaration if declaration is not None and declaration.get("type") == "Parameter" else None)
         spec, own = list(spec), list(own)
         if any(f[1] in _SIZE_ATTRIBUTES for f in spec + own):
             tagged = next((s for s in specifiers if isinstance(s, dict) and s.get("type") in (

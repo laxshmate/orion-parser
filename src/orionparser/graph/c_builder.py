@@ -1085,8 +1085,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     self.owner = (self.nodes[var]["file"], f"{label}.{name}")
                 self.var_dims[var] = self.array_dims(chain)
                 self.nodes[var]["array_lengths"] = self.var_dims[var]
-                self.decl_held = (shape, later, self.held_rejects)
-                self.acting_on(own, self.bounds, var, chain, evaluated=False)
+                outer_held, self.decl_held = self.decl_held, (shape, later, self.held_rejects)
+                self.acting_on(own, self.bounds, var, chain, evaluated=False, declared=True)
+                self.decl_held = outer_held
                 if width is not None:
                     self.bitfield_vars.add(var)
                     self.nonfn_ctx += 1
@@ -1606,7 +1607,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         saved = self.owner
         if self.fn is None:
             self.owner = (loc[0], name)
-        self.bounds(node, chain, innermost_first=True)
+        self.bounds(node, chain, innermost_first=True, declared=True)
         self.owner = saved
         self.check_typedef_redefinition(name, node, self.name_offset(item["declarator"]))
         self.check_predeclared_typedef(name, self.name_offset(item["declarator"]), node)
@@ -2225,7 +2226,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.check_object_type(node, name, offset, new_ft, storage, init, chain)
 
     def var_children(self, node, chain, init, ct, aligns=()):
-        index = self.bounds(node, chain)
+        index = self.bounds(node, chain, declared=True)
         if init is not None:
             self.completed = None
             # (the lengths of a `typeof(int[3])` base type follow those of the declarator: ``extra_dims``)
@@ -2310,7 +2311,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             return _vla_outward(dims)[:-1]
         return _vla_outward(dims)
 
-    def bounds(self, node, chain, innermost_first=False, start=0, evaluated="leading", prefix="", named=None):
+    def bounds(self, node, chain, innermost_first=False, start=0, evaluated="leading", prefix="", named=None,
+               declared=False):
         """Array bound expressions of a declarator → ``ast(size)`` children.
 
         The edge attribute ``derivation`` spells the type constructors from the outside down to
@@ -2340,7 +2342,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         index = start
         checks = []                 # (the bounds' own checks: once the expressions of all of them are built)
         held = None
-        if not prefix and self.decl_held is not None:
+        if declared and self.decl_held is not None:         # (of the declarator that is acted on: declarator_held)
             held, self.decl_held = self.decl_held, None
             self.held_rejects = held[2]
         if named is None:
@@ -4370,7 +4372,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         # array bounds in the declarator of the returned type (`int (*row(int i))[4]`): nodes of the function, as
         # in Clang's TypeLoc of the FunctionDecl
         self.decl_held = func_held
-        self.bounds(node, chain[1:])
+        self.bounds(node, chain[1:], declared=True)
         fn.missing_prototype = self.missing_prototype_message(node, name, definition)
         body = self.block(definition["body"], 1)
         self.ast(node, body, "body", position)

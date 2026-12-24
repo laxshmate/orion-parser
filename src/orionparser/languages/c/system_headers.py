@@ -157,6 +157,21 @@ def _c23_attribute_list(inner):
     return out
 
 
+def _broken_group(token, spelling, opening=False, end=0):
+    """`__attribute__` / `__asm__` without its `(` (``opening``: the token that stands there, None at the end of the
+    file) or whose `)` is missing: a token that is an error once the parser comes to it (tokens_for_parse) — what is
+    wrong with the token before it comes first (`static x __attribute__((unused) ;`; audit9 Zg)."""
+    token.type = "BROKEN_GROUP"
+    if opening is False:
+        token.lex_error = (token.lexpos, f"unclosed {spelling}")
+    elif spelling.startswith("__attribute"):            # (ExpectAndConsume: at the end of the previous token)
+        token.lex_error = (token.lexpos + len(spelling), "expected '(' after 'attribute'")
+    else:
+        token.lex_error = (opening.lexpos if opening is not None else end, "expected '(' after 'asm'")
+        token.asm_opening = True
+    return token
+
+
 def header_tokens(tokens, grammar, extensions):
     tokens = _c23_attribute_groups(tokens, extensions)
     # ``gnu_extensions`` (graph analysis only) applies the same adapter to every token,
@@ -228,7 +243,8 @@ def header_tokens(tokens, grammar, extensions):
                 opening = next(tokens, None)
             if opening is None or opening.type != "(":
                 if not tolerant:
-                    raise grammar.error(token.lexpos, f"expected ( after {spelling}")
+                    yield _broken_group(token, spelling, opening, len(grammar.source))
+                    return
                 notes.append((token.lexpos, f"expected ( after {spelling}"))
                 yield from header_tokens(iter(qualifiers), grammar, extensions)
                 if opening is not None:
@@ -253,7 +269,8 @@ def header_tokens(tokens, grammar, extensions):
                         break
             else:
                 if not tolerant:
-                    raise grammar.error(token.lexpos, f"unclosed {spelling}")
+                    yield _broken_group(token, spelling)
+                    return
                 notes.append((token.lexpos, f"unclosed {spelling}"))
                 group = None
         record = {"spelling": grammar.source[token.lexpos:end], "offset": token.lexpos}
@@ -284,3 +301,5 @@ def header_tokens(tokens, grammar, extensions):
             yield token
         if resume is not None:
             yield resume
+    if dropped is not None:             # (attributes at the end of the file: `int x __attribute__((unused))`)
+        starts[len(grammar.source)] = dropped[0]

@@ -571,7 +571,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if at is not None and at < bound and until is not None and until <= bound:
                 if proto and re.fullmatch(r"[A-Za-z_$][\w$]*\s*", unit.source[at:error.offset]):
                     continue            # (an error about the name `f` of `f(`: Sema acts on it after the declarator)
-                if implicit and "cannot have __fp16 type" in message:
+                if implicit and "cannot have __fp16 type" in message and at >= error.offset:
                     continue
                 found.append((at, message, start, until))
         if not found and first is not None:
