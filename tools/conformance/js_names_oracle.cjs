@@ -127,16 +127,16 @@ function scan(cases) {
   });
 }
 
-// Every jump and every condition depends on a name V8 knows nothing of (`eval_`): no code is unreachable.
+// Every jump and every condition depends on a name V8 knows nothing of (`reach_`): no code is unreachable.
 function alive({source, goal}) {
   const tree = parse(source, goal), before = [], after = [], stack = [tree];
   while (stack.length) {
     const node = stack.pop();
-    if (/^(Return|Throw|Break|Continue)Statement$/.test(node.type)) { before.push([node.start, '{if (eval_) ']); after.push([node.end, '\n}']); }
+    if (/^(Return|Throw|Break|Continue)Statement$/.test(node.type)) { before.push([node.start, '{if (reach_) ']); after.push([node.end, '\n}']); }
     const tests = /^(If|While|DoWhile|For)Statement$|^ConditionalExpression$/.test(node.type) ? [node.test] : node.type === 'LogicalExpression' ? [node.left] : [];
     for (const test of tests) {
-      if (test) { before.push([test.start, '(eval_, ']); after.push([test.end, ')']); }
-      else before.push([source.indexOf(';', skipTo(source, node, node.init ? node.init.end : node.start)) + 1, ' eval_ ']);
+      if (test) { before.push([test.start, '(reach_, ']); after.push([test.end, ')']); }
+      else before.push([source.indexOf(';', skipTo(source, node, node.init ? node.init.end : node.start)) + 1, ' reach_ ']);
     }
     for (const [, c] of children(node)) stack.push(c);
   }

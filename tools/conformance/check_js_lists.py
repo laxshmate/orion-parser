@@ -278,7 +278,7 @@ def main():
         return 0 if all([report(path, list(load(path).values()), args.show) for path in args.report]) else 1
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
     selected = list(range(args.start, min(args.end, len(cases)), args.step))
-    state = Path(args.state)
+    state = Path(args.state).resolve()
     state.parent.mkdir(parents=True, exist_ok=True)
     done = load(state)
     todo = [i for i in selected if i not in done]

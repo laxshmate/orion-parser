@@ -709,7 +709,8 @@ class Case:
                           for d in (self.g.nodes[v],) if d["decl_kind"] == J.D_PARAM]
                 # (``var arguments`` starts with the object, ES §10.2.11 step 28)
                 mapped = not scope.get("strict", True) and scope.get("simple_params", True) and (
-                    data["decl_kind"] == J.D_ARGUMENTS or data["decl_kind"] == J.D_VAR and node in used)
+                    data["decl_kind"] in (J.D_ARGUMENTS, J.D_VAR)) and node in used and scope.get(
+                        "func_kind") != J.F_ARROW
                 if data["scope"] == self.names.root:
                     params = [self.g.nodes[self.names.vars[self.names.root, name]] for name in J.WRAPPER_NAMES
                               if (self.names.root, name) in self.names.vars]
@@ -803,6 +804,7 @@ class Case:
         for start in self.unanswered():
             there = moved.get(start)
             if there not in other.by_v8:
+                self.v8_reason[start] = other.v8_reason.get(there, "no-code")
                 continue
             mine = self.names.key(self.names.target[self.names.uses[start]])
             theirs = other.names.key(other.names.target[other.names.uses[there]])
@@ -977,7 +979,7 @@ def main():
         return 0 if all(ok) else 1
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
     selected = args.only or [i for i in range(args.start, min(args.end, len(cases)), args.step)]
-    state = Path(args.state)
+    state = Path(args.state).resolve()
     state.parent.mkdir(parents=True, exist_ok=True)
     done = load(state)
     todo = [i for i in selected if i not in done]

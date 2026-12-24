@@ -458,7 +458,7 @@ def main():
         Path(args.answers).write_text("{\n" + lines + "\n}\n", encoding="utf-8")
         return 0
     selected = args.only or [i for i in range(args.start, min(args.end, len(cases)), args.step)]
-    state = Path(args.state)
+    state = Path(args.state).resolve()
     state.parent.mkdir(parents=True, exist_ok=True)
     done = load(state)
     todo = [i for i in selected if i not in done]
