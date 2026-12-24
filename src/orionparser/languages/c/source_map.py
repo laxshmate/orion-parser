@@ -575,9 +575,12 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 continue                # (the name is the token read next: `int f(a) _Alignas(8) typedef a;`)
             # (a construct that holds the undeclared identifier is acted on after the typo is reported, unless
             # Clang checks it first: ``early``)
-            if literal is not None and whole is not None and until is not None and whole <= literal < until:
+            at_once = "call to undeclared function" in message      # (as its `(` is read, not once the call is)
+            if literal is not None and whole is not None and until is not None and whole <= literal < until \
+                    and not at_once:
                 continue                        # (it holds the literal: `if ((I4)5.xx)`)
-            if literal is not None and at is not None and not hasattr(extra.get("edit_preprocessed"), "literal") \
+            if literal is not None and at is not None and not at_once \
+                    and not hasattr(extra.get("edit_preprocessed"), "literal") \
                     and _attribute_begin(error.source_text, literal) <= at < literal:
                 continue                        # (the text of the attribute's argument with the literal in it: not read)
             if literal is not None and isinstance(name_at, int) and name_at < literal \
@@ -650,9 +653,17 @@ def _attribute_after(source, offset, end):
 def _attribute_begin(source, offset):
     """The offset of the `__attribute__` whose parentheses hold ``offset``, or ``offset``."""
     begin = source.rfind("__attribute", 0, offset)
-    if begin < 0 or source.count("(", begin, offset) <= source.count(")", begin, offset):
+    if begin < 0:
         return offset
-    return begin
+    depth, opened = 0, False
+    for c in source[begin:offset]:
+        if c == "(":
+            depth, opened = depth + 1, True
+        elif c == ")":
+            depth -= 1
+            if not depth:
+                return offset               # (it is closed before)
+    return begin if opened and depth > 0 else offset
 
 
 def _in_declarator_attribute(source, name_at, offset):

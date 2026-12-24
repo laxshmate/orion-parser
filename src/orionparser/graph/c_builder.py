@@ -5766,7 +5766,7 @@ _TYPE_WORDS = {"void", "char", "short", "int", "long", "float", "double", "signe
 
 def _calls_builtin(e):
     """A call of a builtin whose arguments only the builder checks (`__builtin_clz()`), or a compound literal
-    (not of an array) with more than one element (`(int){ 1, 2 }`: excess elements), is in ``e``."""
+    whose elements may not fit (`(int){ 1, 2 }`, `(int){ sv }`), is in ``e``."""
     pending = [e]
     while pending:
         x = pending.pop()
@@ -5776,8 +5776,9 @@ def _calls_builtin(e):
             if x.get("type") == "CallExpression" and _BUILTIN.fullmatch(x["callee"].get("name") or "") \
                     and x["callee"]["name"] != "__builtin_choose_expr":
                 return True
-            if x.get("type") == "CompoundLiteral" and x["target"].get("declarator") is None \
-                    and len(x.get("elements") or ()) > 1:
+            if x.get("type") == "CompoundLiteral" and not (
+                    all(isinstance(item, dict) and item.get("type") == "NumericLiteral" for item in x.get("elements") or ())
+                    and (x["target"].get("declarator") is not None or len(x.get("elements") or ()) < 2)):
                 return True
             pending.extend(v for v in x.values() if isinstance(v, (dict, list)))
     return False
