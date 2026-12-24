@@ -109,9 +109,9 @@ def test_byte_order_mark_of_utf16_and_utf32(tmp_path, codec):
 
 
 @pytest.mark.parametrize("codec, text", [
-    ("latin-1", "// Cette fonction v\u00e9rifie les donn\u00e9es re\u00e7ues avant de les enregistrer.\n"
+    ("latin-1", ("// Cette fonction v\u00e9rifie les donn\u00e9es re\u00e7ues avant de les enregistrer.\n"
                 "// Apr\u00e8s l'op\u00e9ration, le r\u00e9sultat est renvoy\u00e9 \u00e0 l'appelant d\u00e9j\u00e0 pr\u00eat.\n"
-                "x = a+-1;\n"),
+                "x = a+-1;\n")),
     ("shift_jis", "// \u65e5\u672c\u8a9e\u306e\u30b3\u30e1\u30f3\u30c8\u3067\u3059\nx = '\u3053\u3093\u306b\u3061\u306f' + a+-1;\n"),
 ])
 def test_legacy_charsets_are_still_detected(tmp_path, codec, text):
