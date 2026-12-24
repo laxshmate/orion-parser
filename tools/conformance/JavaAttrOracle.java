@@ -91,7 +91,14 @@ class JavaAttrOracle {
         }
         var out = new PrintStream(System.out, false, StandardCharsets.UTF_8);
         if (separate) {
-            for (String name : names) run(options, List.of(name), out);
+            for (String name : names) {
+                try {
+                    run(options, List.of(name), out);
+                } catch (RuntimeException crash) {      // javac itself fails on some programs (java_scope_fuzz.py)
+                    out.println("error\t" + name + "\t0\tcrash " + crash);
+                    out.println("file\t" + name + "\trejected");
+                }
+            }
         } else {
             run(options, names, out);
         }

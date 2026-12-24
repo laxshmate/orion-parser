@@ -70,6 +70,24 @@ v	50	p	PARAMETER	e	-
 v	520	s	BINDING_VARIABLE	e	-
 v	563	t	BINDING_VARIABLE	e	-
 v	82	s	BINDING_VARIABLE	e	-
+# annotated-enum-constant
+m	19	value	METHOD
+n	107	E	ENUM	=123
+n	113	P	ENUM_CONSTANT	=39
+n	120	Q	ENUM_CONSTANT	=62
+n	41	N	ANNOTATION_TYPE	=29
+n	43	E	ENUM	=123
+n	45	K	FIELD	=92
+n	58	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	64	N	ANNOTATION_TYPE	=29
+t	123	ENUM	E
+t	29	ANNOTATION_TYPE	N
+t	73	ENUM	E$1
+v	108	e	FIELD	s	-
+v	115	f	FIELD	s	-
+v	39	P	ENUM_CONSTANT	sf	-
+v	62	Q	ENUM_CONSTANT	sf	-
+v	92	K	FIELD	sf	Integer 1
 # annotation-type
 m	107	c	METHOD
 m	19	a	METHOD
@@ -344,6 +362,32 @@ v	163	c	LOCAL_VARIABLE	-	-
 v	25	p	PARAMETER	e	-
 v	34	a	LOCAL_VARIABLE	-	-
 v	37	b	LOCAL_VARIABLE	-	-
+# assigned-behind-a-partly-constant-condition
+m	50	t	METHOD
+m	81	f	METHOD
+n	118	a	LOCAL_VARIABLE	=100
+n	136	t	METHOD	=50
+n	145	N	FIELD	=31
+n	155	b	LOCAL_VARIABLE	=103
+n	171	t	METHOD	=50
+n	179	N	FIELD	=31
+n	187	p	PARAMETER	=91
+n	191	N	FIELD	=31
+n	195	N	FIELD	=31
+n	200	p	PARAMETER	=91
+n	203	c	LOCAL_VARIABLE	=106
+n	210	c	LOCAL_VARIABLE	=106
+n	224	p	PARAMETER	=91
+n	239	d	LOCAL_VARIABLE	=109
+n	250	p	PARAMETER	=91
+t	264	CLASS	A
+v	100	a	LOCAL_VARIABLE	e	-
+v	103	b	LOCAL_VARIABLE	e	-
+v	106	c	LOCAL_VARIABLE	-	-
+v	109	d	LOCAL_VARIABLE	-	-
+v	31	N	FIELD	sf	Boolean false
+v	56	x	PARAMETER	e	-
+v	91	p	PARAMETER	e	-
 # assigned-behind-continue
 j	213	177
 j	240	177
@@ -381,6 +425,44 @@ v	47	p	PARAMETER	e	-
 v	56	a	LOCAL_VARIABLE	-	-
 v	59	b	LOCAL_VARIABLE	e	-
 v	62	c	LOCAL_VARIABLE	-	-
+# assigned-from-the-declaration-on
+m	46	f	METHOD
+n	107	a	PARAMETER	=52
+n	114	b	PARAMETER	=59
+n	149	c	LOCAL_VARIABLE	=130
+n	162	o	PARAMETER	=69
+n	180	String	CLASS	~java.lang.String
+n	187	s	BINDING_VARIABLE	=181
+n	205	a	PARAMETER	=52
+n	236	RuntimeException	CLASS	~java.lang.RuntimeException
+n	243	x	EXCEPTION_PARAMETER	=237
+n	266	d	LOCAL_VARIABLE	=258
+n	276	java	PACKAGE	~java
+n	281	util	PACKAGE	~java.util
+n	290	function	PACKAGE	~java.util.function
+n	307	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
+n	325	Y	FIELD	=31
+n	328	e	PARAMETER	=312
+n	335	e	PARAMETER	=312
+n	349	e	PARAMETER	=312
+n	363	o	PARAMETER	=69
+n	378	String	CLASS	~java.lang.String
+n	385	t	BINDING_VARIABLE	=379
+n	68	Object	CLASS	~java.lang.Object
+n	82	Y	FIELD	=31
+n	91	a	PARAMETER	=52
+t	414	CLASS	A
+v	130	c	LOCAL_VARIABLE	-	-
+v	181	s	BINDING_VARIABLE	-	-
+v	237	x	EXCEPTION_PARAMETER	-	-
+v	258	d	LOCAL_VARIABLE	-	-
+v	308	g	LOCAL_VARIABLE	e	-
+v	31	Y	FIELD	sf	Boolean true
+v	312	e	PARAMETER	-	-
+v	379	t	BINDING_VARIABLE	-	-
+v	52	a	PARAMETER	-	-
+v	59	b	PARAMETER	-	-
+v	69	o	PARAMETER	e	-
 # assigned-in-a-loop
 m	15	f	METHOD
 n	119	c	LOCAL_VARIABLE	=36
@@ -447,6 +529,58 @@ v	34	a	LOCAL_VARIABLE	e	-
 v	37	c	LOCAL_VARIABLE	-	-
 v	40	d	LOCAL_VARIABLE	e	-
 v	43	e	LOCAL_VARIABLE	-	-
+# assigned-in-code-that-is-cut-off
+m	138	g	METHOD
+m	390	h	METHOD
+m	45	f	METHOD
+n	115	c	LOCAL_VARIABLE	=107
+n	129	a	PARAMETER	=51
+n	153	Object	CLASS	~java.lang.Object
+n	175	Y	FIELD	=31
+n	180	a	PARAMETER	=144
+n	197	c	LOCAL_VARIABLE	=163
+n	202	a	PARAMETER	=144
+n	234	e	LOCAL_VARIABLE	=215
+n	247	o	PARAMETER	=154
+n	265	String	CLASS	~java.lang.String
+n	270	s	BINDING_VARIABLE	=266
+n	308	RuntimeException	CLASS	~java.lang.RuntimeException
+n	315	x	EXCEPTION_PARAMETER	=309
+n	335	o	PARAMETER	=154
+n	350	String	CLASS	~java.lang.String
+n	357	t	BINDING_VARIABLE	=351
+n	421	Y	FIELD	=31
+n	427	a	PARAMETER	=396
+n	450	q	LOCAL_VARIABLE	=416
+n	455	Y	FIELD	=31
+n	460	c	LOCAL_VARIABLE	=442
+n	477	Y	FIELD	=31
+n	486	d	PARAMETER	=403
+n	512	Y	FIELD	=31
+n	516	k	LOCAL_VARIABLE	=497
+n	79	Y	FIELD	=31
+n	89	b	PARAMETER	=58
+n	92	a	PARAMETER	=51
+n	99	b	PARAMETER	=58
+t	525	CLASS	A
+v	107	c	LOCAL_VARIABLE	-	-
+v	144	a	PARAMETER	-	-
+v	154	o	PARAMETER	e	-
+v	163	c	LOCAL_VARIABLE	e	-
+v	215	e	LOCAL_VARIABLE	-	-
+v	266	s	BINDING_VARIABLE	-	-
+v	309	x	EXCEPTION_PARAMETER	-	-
+v	31	Y	FIELD	sf	Boolean true
+v	351	t	BINDING_VARIABLE	-	-
+v	396	a	PARAMETER	e	-
+v	403	d	PARAMETER	e	-
+v	416	q	LOCAL_VARIABLE	-	-
+v	442	c	LOCAL_VARIABLE	e	-
+v	472	e	LOCAL_VARIABLE	e	-
+v	497	k	LOCAL_VARIABLE	e	-
+v	51	a	PARAMETER	e	-
+v	58	b	PARAMETER	e	-
+v	69	p	PARAMETER	e	-
 # assigned-in-conditions
 m	18	t	METHOD
 m	49	f	METHOD
@@ -1177,6 +1311,17 @@ v	168	d	FIELD	f	Integer 5
 v	27	X	FIELD	sf	Integer 1
 v	72	a	FIELD	sf	Integer 1
 v	89	b	FIELD	f	Integer 2
+# constant-shift-of-long-by-long
+n	168	String	CLASS	~java.lang.String
+t	192	CLASS	A
+v	119	f	FIELD	sf	Integer 4
+v	133	g	FIELD	sf	Integer 15
+v	169	h	FIELD	sf	-
+v	28	a	FIELD	sf	Long 4
+v	42	b	FIELD	sf	-
+v	57	c	FIELD	sf	Long 4
+v	71	d	FIELD	sf	Long 16
+v	85	e	FIELD	sf	Long 2147483647
 # constant-strings
 n	157	b	FIELD	=56
 n	170	String	CLASS	~java.lang.String
@@ -2748,6 +2893,46 @@ v	100	s	FIELD	-	-
 v	123	t	FIELD	-	-
 v	146	o	FIELD	-	-
 v	169	k	FIELD	-	-
+# interface-super-in-an-anonymous-class
+m	161	m	METHOD
+m	181	f	METHOD
+m	208	m	METHOD
+m	26	m	METHOD
+m	284	g	METHOD
+m	318	m	METHOD
+m	54	f	METHOD
+m	88	m	METHOD
+n	102	I	INTERFACE	=146
+n	110	m	METHOD	=26
+n	116	I	INTERFACE	=146
+n	123	m	METHOD	=26
+n	134	m	METHOD	=88
+n	180	A	CLASS	=352
+n	199	A	CLASS	=352
+n	222	A	CLASS	=352
+n	237	toString	METHOD	~java.lang.Object.toString()
+n	246	length	METHOD	~java.lang.String.length()
+n	252	A	CLASS	=352
+n	259	m	METHOD	=161
+n	271	m	METHOD	=161
+n	283	I	INTERFACE	=146
+n	302	I	INTERFACE	=146
+n	332	I	INTERFACE	=146
+n	340	m	METHOD	=26
+n	53	I	INTERFACE	=146
+n	72	I	INTERFACE	=146
+o	108	super	=141	-
+o	121	this	=146	=146
+o	132	this	=141	=141
+o	228	super	=352	-
+o	257	this	=352	=352
+o	269	super	=278	-
+o	338	super	=347	-
+t	141	CLASS	I$1
+t	146	INTERFACE	I
+t	278	CLASS	A$1
+t	347	CLASS	A$2
+t	352	CLASS	A
 # interface-super-of-an-enclosing-interface
 m	26	m	METHOD
 m	78	m	METHOD
@@ -4432,6 +4617,39 @@ t	32	CLASS	P
 v	14	x	FIELD	-	-
 v	28	y	FIELD	s	-
 v	57	x	FIELD	-	-
+# super-of-an-undecided-class
+m	143	n	METHOD
+m	229	run	METHOD
+m	50	m	METHOD
+n	110	modCount	FIELD	~java.util.AbstractList.modCount
+n	136	Thread	CLASS	~java.lang.Thread
+n	157	A	CLASS	=276
+n	168	size	METHOD	~java.util.ArrayList.size()
+n	174	A	CLASS	=276
+n	181	m	METHOD	=50
+n	20	java	PACKAGE	~java
+n	214	Runnable	INTERFACE	~java.lang.Runnable
+n	238	B	CLASS	=274
+n	248	run	METHOD	~java.lang.Thread.run()
+n	25	util	PACKAGE	~java.util
+n	253	A	CLASS	=276
+n	265	clear	METHOD	~java.util.ArrayList.clear()
+n	35	ArrayList	CLASS	~java.util.ArrayList
+n	42	String	CLASS	~java.lang.String
+n	64	A	CLASS	=276
+n	75	size	METHOD	~java.util.ArrayList.size()
+n	90	size	METHOD	~java.util.ArrayList.size()
+n	96	A	CLASS	=276
+o	101	this	=276	=276
+o	163	super	=276	-
+o	179	this	=276	=276
+o	244	super	=274	-
+o	259	super	=276	-
+o	70	super	=276	-
+o	85	super	=276	-
+t	272	CLASS	A$B$C
+t	274	CLASS	A$B
+t	276	CLASS	A
 # superclass-inside-another-class
 m	89	f	METHOD
 n	103	x	FIELD	=38

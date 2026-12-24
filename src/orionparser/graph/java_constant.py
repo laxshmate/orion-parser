@@ -274,6 +274,8 @@ def binary(operator, left, right):
         if operator == "<<":
             return kind, wrap(a << count, kind)
         if operator == ">>>":
+            if kind == "long" == rk:
+                return None                     # JLS §15.29 calls it constant; javac 21 does not fold it
             a &= (1 << _BITS[kind]) - 1
         return kind, wrap(a >> count, kind)
     kind = _binary_type(lk, rk)

@@ -3,7 +3,7 @@
 - ``Reach.bindings``: the pattern variables an expression introduces when true / when false
 - ``Reach.introduced``: the ones a statement introduces for the statements behind it
 - ``Reach.ends``: whether a statement can complete normally, and the jumps out of it
-- ``assigned_twice``: the local variables without an initializer that an assignment finds not definitely unassigned
+- ``assigned_twice``: the variables that an assignment finds not definitely unassigned
 
 Nothing is recursive in Python (generators run by ``java_constant.run``).  A condition can be a constant from outside
 the file; what depends on it is ``None`` (not known) beside ``True`` and ``False``.
@@ -250,46 +250,65 @@ class _Assigned:
     # expressions: the state behind them; ``condition``: behind it when true, when false
 
     def condition(self, node, state):
-        truth = self.reach.truth(node)
-        if truth is UNKNOWN:
-            self.uncertain = True
-        elif truth is not None:
-            return (state, 0) if truth else (0, state)
-        if id(node) not in self.inside:
-            return state, state
+        when_true, when_false, _ = yield self.decide(node, state)
+        return when_true, when_false
+
+    def decide(self, node, state):
+        """The states when true and when false, and the value: a bool, None (not constant) or UNKNOWN.  A constant
+        part cuts the way it never takes, also inside a condition that is not constant."""
         kind = node["type"]
+        operator = node.get("operator")
         if kind == "ParenthesizedExpression":
-            return (yield self.condition(node["expression"], state))
-        if kind == "UnaryExpression" and node["operator"] == "!":
-            when_true, when_false = yield self.condition(node["operand"], state)
-            return when_false, when_true
-        if kind == "BinaryExpression" and node["operator"] in ("&&", "||"):
-            when_true, when_false = yield self.condition(node["left"], state)
-            if node["operator"] == "&&":
-                right = yield self.condition(node["right"], when_true)
-                return right[0], when_false | right[1]
-            right = yield self.condition(node["right"], when_false)
-            return when_true | right[0], right[1]
-        if kind == "ConditionalExpression":
-            when_true, when_false = yield self.condition(node["condition"], state)
-            then = yield self.condition(node["then"], when_true)
-            other = yield self.condition(node["else"], when_false)
-            return then[0] | other[0], then[1] | other[1]
-        state = yield self.expression(node, state)
-        return state, state
+            return (yield self.decide(node["expression"], state))
+        if kind == "UnaryExpression" and operator == "!":
+            when_true, when_false, truth = yield self.decide(node["operand"], state)
+            return when_false, when_true, truth if truth is None or truth is UNKNOWN else not truth
+        if kind == "BinaryExpression" and operator in ("&&", "||"):
+            left = yield self.decide(node["left"], state)
+            if operator == "&&":
+                right = yield self.decide(node["right"], left[0])
+                states = right[0], left[1] | right[1]
+            else:
+                right = yield self.decide(node["right"], left[1])
+                states = left[0] | right[0], right[1]
+            values = left[2], right[2]
+        elif kind == "ConditionalExpression":
+            test = yield self.decide(node["condition"], state)
+            then = yield self.decide(node["then"], test[0])
+            other = yield self.decide(node["else"], test[1])
+            states = then[0] | other[0], then[1] | other[1]
+            values = test[2], then[2], other[2]
+        else:
+            truth = self.reach.truth(node)
+            after = yield self.expression(node, state)
+            states, values = (after, after), (truth,)
+        if None in values:
+            return *states, None
+        if UNKNOWN in values:
+            self.uncertain = True
+            return *states, UNKNOWN
+        if len(values) == 3:
+            truth = values[1] if values[0] else values[2]
+        elif len(values) == 2:
+            truth = values[0] and values[1] if operator == "&&" else values[0] or values[1]
+        return (state, 0, True) if truth else (0, state, False)
 
     def expression(self, node, state):
         if node is None or id(node) not in self.inside:
             return state
         kind = node["type"]
-        if kind == "AssignmentExpression":
-            target = node["left"]
+        if kind == "AssignmentExpression" or kind == "UnaryExpression" and node["operator"] in ("++", "--"):
+            assignment = kind == "AssignmentExpression"
+            target = node["left"] if assignment else node["operand"]
             while target["type"] == "ParenthesizedExpression":
                 target = target["expression"]
             if target["type"] != "NameExpression":
                 state = yield self.expression(target, state)
-            state = yield self.expression(node["right"], state)
+            if assignment:
+                state = yield self.expression(node["right"], state)
             return self.assign(target, state)
+        if kind == "Parameter":                 # a pattern variable: assigned where it is declared
+            return state | self.bits[id(node)]
         if kind == "BinaryExpression" and node["operator"] in ("&&", "||") or kind == "ConditionalExpression" \
                 or kind == "UnaryExpression" and node["operator"] == "!":
             when_true, when_false = yield self.condition(node, state)
@@ -339,6 +358,7 @@ class _Assigned:
         body = node["body"]
         self.jump_targets.append((node, labels, kind))
         saved = self.pending
+        each = self.bits.get(id(node["variable"]), 0) if kind == "EnhancedForStatement" else 0
         while True:
             self.pending = []
             if kind == "DoWhileStatement":
@@ -347,7 +367,7 @@ class _Assigned:
                 back, after = yield self.condition(node["condition"], end)
             else:
                 if kind == "EnhancedForStatement":
-                    inner, after = state, state
+                    inner, after = state | each, state
                 elif node["condition"] is None:
                     inner, after = state, 0
                 else:
@@ -379,6 +399,8 @@ class _Assigned:
         for entry in entries:
             now = fall | state
             for label in case_labels(entry):
+                if label["type"] == "CasePattern":
+                    now = yield self.expression(label["pattern"], now)
                 if label.get("guard") is not None:
                     now = (yield self.condition(label["guard"], now))[0]
             if entry["type"] == "SwitchGroup":
@@ -411,7 +433,7 @@ class _Assigned:
         end = yield self.statement(node["body"], state)
         thrown = self.tried
         for clause in node["catches"]:
-            end = end | (yield self.statement(clause["body"], thrown))
+            end = end | (yield self.statement(clause["body"], thrown | self.bits.get(id(clause["parameter"]), 0)))
         if node["finally"] is not None:
             jumps, self.pending = self.pending, []
             done = yield self.statement(node["finally"], self.tried)
@@ -508,11 +530,12 @@ class _Assigned:
         return state
 
 
-def assigned_twice(reach, body, targets, bits, children):
-    """The bits of ``targets`` / ``bits`` that an assignment in ``body`` finds possibly assigned already, and whether
-    a condition that is constant outside the file may change the answer.
+def assigned_twice(reach, body, first, targets, bits, children):
+    """The bits of the variables that an assignment in ``body`` finds possibly assigned already, and whether a
+    condition that is constant outside the file may change the answer.
 
-    ``body``: a statement or an expression; ``children(node)``: the child nodes in source order.
+    ``body``: a statement or an expression; ``first``: the bits of the parameters; ``targets``: id of an assigned name
+    -> bit; ``bits``: id of a declaration -> bit; ``children(node)``: the child nodes in source order.
     """
     flow = _Assigned(reach, targets, bits)
     inside = flow.inside = {}                   # expressions with an assignment -> their children that have one
@@ -526,12 +549,12 @@ def assigned_twice(reach, body, targets, bits, children):
                                 "EnumDeclaration"):
             pending.extend((child, node) for child in children(node))
     for node in reversed(order):                # the last child of a node comes first in ``order``
-        if id(node) in targets or id(node) in inside:
+        if id(node) in targets or id(node) in bits or id(node) in inside:
             inside.setdefault(id(node), [])
             parent = parents[id(node)]
             if parent is not None:
                 inside.setdefault(id(parent), []).append(node)
     for found in inside.values():
         found.sort(key=lambda child: child["range"][0])
-    run(flow.statement(body, 0) if body["type"].endswith("Statement") or body["type"] == "Block" else flow.expression(body, 0))
+    run(flow.statement(body, first) if body["type"] == "Block" else flow.expression(body, first))
     return flow.twice, flow.uncertain

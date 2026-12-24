@@ -87,6 +87,13 @@ def java_text(value):
     return "".join(out)
 
 
+def declared_at(data):
+    """Where javac has a variable: at its name, but an enum constant at its annotations and the parameters of a compact
+    constructor at the start of the component."""
+    first = data["decl_kind"] == J.D_ENUM or data["role"] == J.R_PARAM and data.get("implicit")
+    return data["range"][0] if first else data["name_range"][0]
+
+
 _BOX = {"int": "Integer", "char": "Character"}
 
 
@@ -146,9 +153,7 @@ def compare(source, tree, g, lines, lenient=True):
         elif kind == M.OPE:
             receivers[data["range"][1]] = node
         elif kind == M.VAR and data["decl_kind"] != J.D_COMPONENT:
-            # javac puts the parameters of a compact constructor at the start of the component
-            at = data["range"][0] if data["role"] == J.R_PARAM and data.get("implicit") else data["name_range"][0]
-            variables[at, VAR_KIND[data["decl_kind"]]] = node
+            variables[declared_at(data), VAR_KIND[data["decl_kind"]]] = node
         elif kind == M.TYPE:
             if data["category"] == J.C_TYPE_PARAM:
                 params[data["range"][0]] = node      # javac: where its annotations start
@@ -172,8 +177,7 @@ def compare(source, tree, g, lines, lenient=True):
             return f"={data['range'][1]}", TYPE_KIND[data["category"]]
         if data["kind"] == M.TYPE:
             return f"={data['range'][0]}", "TYPE_PARAMETER"
-        at = data["range"][0] if data["role"] == J.R_PARAM and data.get("implicit") else data["name_range"][0]
-        return f"={at}", VAR_KIND[data["decl_kind"]]
+        return f"={declared_at(data)}", VAR_KIND[data["decl_kind"]]
 
     module = tree["module"]
     module_name_ends = set()

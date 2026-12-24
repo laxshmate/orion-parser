@@ -29,3 +29,7 @@ class A { void f(A this) { } void g(A this, int a) { a++; } class B { B(A A.this
 interface I { default I f() { return this; } default Object g() { return new Object() { Object h = I.this, i = this; }; } class C { C j = this; } }
 //# this-in-initializers
 class A { Object a; { a = this; } int b = this.hashCode(); static class B { { new Object() { { Object o = this; o = B.this; } }; } } }
+//# interface-super-in-an-anonymous-class
+interface I { default int m() { return 1; } default I f() { return new I() { public int m() { return I.super.m() + I.this.m() + this.m(); } }; } } class A { int m() { return 1; } A f() { return new A() { int m() { return A.super.toString().length() + A.this.m() + super.m(); } }; } I g() { return new I() { public int m() { return I.super.m(); } }; } }
+//# super-of-an-undecided-class
+class A extends java.util.ArrayList<String> { int m() { return A.super.size() + super.size() + A.this.modCount; } class B extends Thread { int n() { return A.super.size() + A.this.m(); } class C implements Runnable { public void run() { B.super.run(); A.super.clear(); } } } }

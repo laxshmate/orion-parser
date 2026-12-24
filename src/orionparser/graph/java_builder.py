@@ -30,6 +30,9 @@ _BREAK = re.compile(r"\r\n|[\r\n]")
 _NOT_TYPES = K.PRIMITIVE | {"void", "var"}
 _CATEGORY = {"ClassDeclaration": J.C_CLASS, "InterfaceDeclaration": J.C_INTERFACE, "EnumDeclaration": J.C_ENUM,
              "RecordDeclaration": J.C_RECORD, "AnnotationInterfaceDeclaration": J.C_ANNOTATION}
+_CLASSES = frozenset(_CATEGORY)
+_CONDITIONS = frozenset(("IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "ConditionalExpression",
+                         "AssertStatement"))
 _INTRODUCES = frozenset(("IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "LabeledStatement"))
 _FOUND, _BLOCKED, _UNCERTAIN, _NOWHERE = "found", "blocked", "uncertain", "nowhere"
 _UNSET = object()
@@ -135,7 +138,7 @@ class _Var:
         self.node = None
         self.constant = _UNSET
         self.captured = False
-        self.writes = []                # (assigned NameExpression, plain "="?)
+        self.writes = []                # the NameExpressions that are assigned
 
 
 class _Ctx:
@@ -1253,13 +1256,13 @@ class _Builder:
             self.on_name(node, ctx)
 
     # -- expressions -----------------------------------------------------------------------------
-    def on_name(self, node, ctx, access=J.A_READ, assignment=None):
+    def on_name(self, node, ctx, access=J.A_READ):
         names = node["name"].split(".")
         parts = self.resolve(names, ctx.scope, "value")
         self.path_uses(names, node["ranges"]["name"], ctx, "value", access, parts)
         target = self.targets[id(node)] = self.constant_target(parts)
         if access != J.A_READ and target.__class__ is _Var and target.owner is not None:
-            target.writes.append((node, assignment))
+            target.writes.append(node)
 
     def on_head(self, node, ctx):
         """What stands before ``.m()`` or ``::``: a variable or a type."""
@@ -1384,19 +1387,26 @@ class _Builder:
         return cls
 
     def instance(self, node, ctx):
-        """The class whose instance ``this`` / ``super`` is (JLS §15.8.4, §15.11.2, §15.12.1)."""
+        return self.qualified_instance(node, ctx)[0]
+
+    def qualified_instance(self, node, ctx):
+        """The class whose instance ``this`` / ``super`` is (JLS §15.8.4, §15.11.2, §15.12.1), and whether the
+        qualifier names that class (not an interface of it)."""
         qualifier = node.get("qualifier")
         if qualifier is None:
-            return ctx.cls
+            return ctx.cls, False
         name = qualifier.rsplit(".", 1)[-1]
         if node["type"] == "SuperExpression":
             # ``I.super``: an interface that the innermost class names as a direct supertype
             ast = ctx.cls.ast
-            if ctx.cls.nesting != J.N_ANONYMOUS:
+            if ctx.cls.nesting == J.N_ANONYMOUS:
+                interfaces = [cls.name for cls in self.supers(ctx.cls) if cls is not None and cls.category == J.C_INTERFACE]
+            else:
                 interfaces = ast["extends"] if ctx.cls.category == J.C_INTERFACE else ast["implements"]
-                if any(_names(i).rsplit(".", 1)[-1] == name for i in interfaces):
-                    return ctx.cls
-        return self.enclosing(name, ctx.cls) or ctx.cls
+            if any(_names(i).rsplit(".", 1)[-1] == name for i in interfaces):
+                return ctx.cls, False
+        cls = self.enclosing(name, ctx.cls)
+        return cls or ctx.cls, cls is not None
 
     def on_this(self, node, ctx):
         self.receiver(node, ctx, J.OPE_THIS)
@@ -1405,15 +1415,14 @@ class _Builder:
         self.receiver(node, ctx, J.OPE_SUPER)
 
     def receiver(self, node, ctx, kind):
-        cls = self.instance(node, ctx)
+        cls, named = self.qualified_instance(node, ctx)
         index = self.add(M.OPE, self.numbered(ctx), node["range"], type=kind, binds_to=cls,
                          qualified="qualifier" in node)
         self.child(ctx.parent, index, "operand")
         if "qualifier" in node:
             inner = ctx.but(parent=index)
             places = node["ranges"]["qualifier"]
-            if self.enclosing(node["qualifier"].rsplit(".", 1)[-1], ctx.cls) is cls and \
-                    (kind == J.OPE_THIS or cls is not ctx.cls):
+            if named:
                 self.enclosing_use(node["qualifier"], places, inner)
             else:
                 self.type_name(node["qualifier"], places, inner)
@@ -1428,22 +1437,21 @@ class _Builder:
         self.path_uses(names, places, ctx, "type", J.A_TYPE, parts)
 
     def on_assignment(self, node, ctx):
-        plain = node["operator"] == "="
-        self.push(*self.target(node["left"], ctx, J.A_WRITE if plain else J.A_READWRITE, plain),
+        self.push(self.target(node["left"], ctx, J.A_WRITE if node["operator"] == "=" else J.A_READWRITE),
                   self.visit(node["right"], ctx))
 
-    def target(self, node, ctx, access, plain):
+    def target(self, node, ctx, access):
         while node["type"] == "ParenthesizedExpression":
             node = node["expression"]
         if node["type"] == "NameExpression":
-            return [(lambda self, n, c: self.on_name(n, c, access, plain), node, ctx)]
+            return (lambda self, n, c: self.on_name(n, c, access), node, ctx)
         if node["type"] == "MemberAccess":
-            return [(lambda self, n, c: self.on_member(n, c, access), node, ctx)]
-        return [self.visit(node, ctx)]
+            return (lambda self, n, c: self.on_member(n, c, access), node, ctx)
+        return self.visit(node, ctx)
 
     def on_unary(self, node, ctx):
         if node["operator"] in ("++", "--"):
-            self.push(*self.target(node["operand"], ctx, J.A_READWRITE, False))
+            self.push(self.target(node["operand"], ctx, J.A_READWRITE))
         else:
             self.push(self.visit(node["operand"], ctx))
 
@@ -1509,28 +1517,35 @@ class _Builder:
             self.nodes[var.node]["captured"] = var.captured
 
     def effectively_final(self):
-        """JLS §4.12.4 for the variables without ``final``: never assigned again.  One without an initializer may be
-        assigned where it is definitely unassigned.  (javac asks only the latter, so that a variable initialized in one
-        ``case`` can be assigned in a later one; the specification says no.)"""
-        open_vars = {}
+        """JLS §4.12.4 for the variables without ``final``: never assigned again, or only where they are definitely
+        unassigned.
+
+        The specification says the latter only of variables without an initializer.  javac says it of every variable,
+        which makes a difference in two places: a variable initialized in one ``case`` and assigned in a later one,
+        and code a constant condition cuts off, where every variable is definitely unassigned (§16)."""
+        written = {}
         for var in self.locals:
             data = self.nodes[var.node]
             if var.final or not self.nodes[var.owner.node].get("is_definition", True):
                 continue                        # (nothing asks it of a parameter without a body; javac does not say)
             data["effectively_final"] = not var.writes
-            if var.writes and all(w[1] for w in var.writes) and (
-                    var.kind in (J.D_LOCAL, J.D_FOR) and var.init is None
-                    or var.kind == J.D_LOCAL and self.in_group(var.scope)):
-                open_vars.setdefault(id(var.owner), []).append(var)
-        for owner, found in open_vars.items():
-            targets, bits = {}, {}
+            if var.writes:
+                written.setdefault(id(var.owner), []).append(var)
+        for owner, found in written.items():
+            bodies = self.bodies[owner]
+            if not any(var.kind in (J.D_LOCAL, J.D_FOR) and var.init is None or self.in_group(var.scope) for var in found) \
+                    and not any(self.has_cut(body) for body in bodies):
+                continue                        # every one is assigned from its declaration on
+            targets, bits, first = {}, {}, 0
             for index, var in enumerate(found):
                 bits[id(var.ast)] = 1 << index
-                for node, _ in var.writes:
+                if var.kind in (J.D_PARAM, J.D_LAMBDA):
+                    first |= 1 << index
+                for node in var.writes:
                     targets[id(node)] = 1 << index
             again = uncertain = 0
-            for body in self.bodies[owner]:
-                twice, unsure = assigned_twice(self.reach, body, targets, bits, children)
+            for body in bodies:
+                twice, unsure = assigned_twice(self.reach, body, first, targets, bits, children)
                 again |= twice
                 if unsure:
                     uncertain |= twice
@@ -1541,6 +1556,23 @@ class _Builder:
                     data["effectively_final_undecided"] = True
                 elif not again >> index & 1:
                     data["effectively_final"] = True
+
+    def has_cut(self, body):
+        """Is there a condition in the code that is constant, so that one of its ways is never taken?"""
+        pending = [body]
+        while pending:
+            node = pending.pop()
+            kind = node["type"]
+            if kind in _CLASSES or kind == "LambdaExpression":
+                continue
+            if kind in _CONDITIONS and node["condition"] is not None:
+                if self.reach.truth(node["condition"]) is not None:
+                    return True
+            elif kind == "BinaryExpression" and node["operator"] in ("&&", "||"):
+                if self.reach.truth(node["left"]) is not None or self.reach.truth(node["right"]) is not None:
+                    return True
+            pending.extend(children(node))
+        return False
 
     @staticmethod
     def in_group(scope):
