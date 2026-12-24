@@ -20,3 +20,8 @@ export ORION_TS_TGZ="$ORION_LANG/ts/typescript-5.9.3.tgz"
 export ORION_TS_SRC_TGZ="$ORION_LANG/ts/TypeScript-5.9.3-source.tar.gz"
 export ORION_JS_CORPUS="${ORION_JS_CORPUS:-$ORION_LANG/corpus}"   # `setup.sh jscorpus`
 unset _orion_tree
+# Java checks (`setup.sh java`): the pinned JDK is passed to the scripts as `--jdk "$ORION_JDK"`; it is not put
+# on PATH (the system's java / javac stay the default).
+export ORION_JDK="$ORION_LANG/java/jdk-21.0.2"
+export ORION_JAVAC_INPUTS="$ORION_LANG/java/javac-inputs"
+export ORION_JLS_DIR="$ORION_LANG/java/jls"
