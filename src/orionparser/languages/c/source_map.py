@@ -539,7 +539,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         # the declarator's specifiers, a K&R function's declarator waits for its parameter declarations: the errors
         # of that declarator's own Sema come later, though they stand before; audit9 Z)
         unacted, begins = getattr(error, "unacted", ()), getattr(error, "begins", None)
-        acted_from = getattr(error, "acted_from", None)
+        acted_from, later = getattr(error, "acted_from", None), getattr(error, "later", None)
         # (what stands before the syntax error is complete, and the parser finds an error of its Sema: `static int
         # x(void) 5` in a block; audit9 Zc)
         first = next(iter(getattr(unit, "collected_checks", ())), None) if getattr(error, "acts_first", False) \
@@ -554,6 +554,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from):
                 continue
             if begins is not None and at is not None and at >= begins:
+                continue
+            if later is not None and at is not None and later[0] <= at < later[1]:
                 continue
             name_at = acting[1] if isinstance(acting, tuple) else acting
             if isinstance(name_at, int) and name_at > typo_limit and start is None:

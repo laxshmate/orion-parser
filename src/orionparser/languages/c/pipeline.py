@@ -233,11 +233,20 @@ class CGrammar(DeclarationRules, LexicalRules):
         """`L: int x;`: Clang's DiagnoseLabelFollowedByDecl, at the declaration's first specifier; the attributes
         before it are a label's (`L: __attribute__((unused)) int x;`), but the declaration's after `case 1:`."""
         start = self.start_of(p, len(p) - 1)
+        attributes = None
         if start is None:
             start = self.after_colon
         elif p.slice[1].type != "LABEL_NAME":
             start = (getattr(self, "attribute_starts", None) or {}).get(start, start)
-        self.after_statement(p, self.extension_warning, start, "label followed by a declaration is a C23 extension")
+        else:
+            attributes = (getattr(self, "attribute_starts", None) or {}).get(start)
+        try:
+            self.after_statement(p, self.extension_warning, start,
+                                 "label followed by a declaration is a C23 extension")
+        except CParseError as error:
+            if attributes is not None:
+                error.later = attributes, start         # (the label's own attributes: acted on with the label)
+            raise
 
     def extension_warning(self, offset, message):
         """An ExtWarn of Clang's: as require_gnu, but `__extension__` does not silence it (spec 12.22.16)."""
@@ -538,10 +547,20 @@ class CGrammar(DeclarationRules, LexicalRules):
         else:
             self.pending_prototypes.append((offset, message))
 
-    def report_prototypes(self, start):
+    def report_prototypes(self, start, name=None):
         """-Wstrict-prototypes of the declarators read from ``start`` on: Sema reports it once it has built the type of
         the declarator that holds them (GetFullTypeForDeclarator, after implicit int and the chunks: `static f()
-        int a;`, `int f()[-1];`); audit9 Zc."""
+        int a;`, `int f()[-1];`); audit9 Zc.  Before it, the errors of the chunks themselves (chunk_error): the last
+        chunk's first."""
+        chunks = [item for item in self.pending_chunks if start is None or item[0] >= start]
+        if chunks:
+            self.pending_chunks = [item for item in self.pending_chunks if item not in chunks]
+            chunk, offset, message = max(chunks)
+            error = self.error(offset, message)
+            if not getattr(error, "pending_flush", False) and name is not None:
+                error.acted_from = chunk        # (the chunks after it, and what is checked of it before)
+                error.unacted = getattr(error, "unacted", frozenset()) | {name}
+            raise error
         found = [item for item in self.pending_prototypes if start is None or item[0] >= start]
         self.pending_prototypes = [item for item in self.pending_prototypes if item not in found]
         for offset, message in found:
@@ -1708,6 +1727,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         """A syntax error Clang reports with ExpectAndConsume: at the end of the previous token (its
         getLocForEndOfToken; the current token, ``offset``, when that place is inside a macro expansion: see
         source_map._recorded_error_message)."""
+        if message.startswith("expected ';'") and not self.tolerant and self.extraneous_bracket(offset):
+            return self.error(offset, f"extraneous '{self.source[offset]}' before ';'")
         end = getattr(self, "previous_end", None)
         if end is not None and offset in (getattr(self, "attribute_starts", None) or {}) \
                 and self.attribute_starts[offset] >= end:
@@ -1722,6 +1743,20 @@ class CGrammar(DeclarationRules, LexicalRules):
         if not getattr(error, "pending_flush", False):
             error.after_previous = offset
         return error
+
+    def extraneous_bracket(self, offset):
+        """A `)` or `]` right before the `;` that ends a declaration, an expression statement or `_Static_assert`
+        (Parser::ExpectAndConsumeSemi: "extraneous ')' before ';'", at the bracket; `return`, `break`, `goto`, a
+        member declaration want just the `;`); audit9 Zg."""
+        parser = getattr(self, "_parser", None)
+        if parser is None or self.source[offset:offset + 1] not in (")", "]") \
+                or not self.source.startswith(";", _skip_layout(self.source, offset + 1)):
+            return False
+        symbols = _symbols_before(parser, ";")
+        if symbols[-1:] == ["optional_expression"]:
+            return symbols[-2:-1] != ["RETURN"]
+        return symbols[-1:] in (["declared_list"], ["implicit_declared"]) \
+            or symbols[-1:] == [")"] and "_STATIC_ASSERT" in symbols[-7:]
 
     def reading_function_declarator(self, parser):
         """The declarator being read declares a function: the derivation nearest its name is a parameter list
@@ -1875,6 +1910,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.implicit_specifier_error = None         # (offset, message): its storage class or `inline` (of a parameter)
         self.statement_attributes = {}   # start of a statement -> (offset, message) of an attribute (after_attributes)
         self.kind_errors = {}            # offset of a declared name -> "redefinition … as different kind of symbol"
+        self.pending_chunks = []         # (place, offset, message): errors of declarator chunks (chunk_error)
         self.pending_prototypes = []     # (offset, message): -Wstrict-prototypes not reported yet (report_prototypes)
         self.deferred_head = []          # Sema's errors of a K&R definition's declarator (declaration_head_checks)
 
@@ -2979,6 +3015,12 @@ class CGrammar(DeclarationRules, LexicalRules):
             rest = rest[1:]
         if rest[-1:] == [";"] or rest == ["declaration"]:
             rest = []                   # (a complete declaration, not reduced: the token cannot follow it)
+        if rest[-1:] == ["TAG_NAME"] and rest[-2:-1] in (["aggregate_keyword"], ["STRUCT"], ["UNION"], ["ENUM"]):
+            rest[-2:] = ["aggregate"]   # (`struct q -> z;`: a type specifier, not reduced; audit9 Zg)
+        elif self.closes_tag_body(rest):
+            opening = len(rest) - 1 - rest[::-1].index("{")
+            opening -= 1 if rest[opening - 1] == "TAG_NAME" else 0
+            rest[opening - 1:] = ["aggregate"]
         place = token.lexpos if token is not None else len(self.source)
         if not rest:
             self.knr_undeclared(parser, place)

@@ -233,6 +233,7 @@ class TypeChecks:
         self.cur_item = None        # its declarator being built, and the one after it (audit9 T: per-declarator attributes)
         self.cur_following = None
         self.cur_param = None       # the parameter being built (its own attributes)
+        self.declared_parameters = {}   # Func -> the parameters of its last prototype as written
         self.cur_member = None      # (member declaration, field, the field after it)
         self.linkage_static = {}    # Func / global Var node → its first file-scope declaration had `static`
         self.initialized = set()    # global Vars with an initializer
@@ -2631,9 +2632,34 @@ class TypeChecks:
             self.type_reject(self.argument_start(arguments[len(params)], open_at),
                              f"too many arguments to function call, expected {len(params)}, have {len(arguments)}")
             return
-        for param, argument in zip(params, arguments):
-            self.check_conversion(param, argument, self.argument_start(argument, open_at), "pass")
+        for index, (param, argument) in enumerate(zip(params, arguments)):
+            at = self.argument_start(argument, open_at)
+            if param is None and self.void_t(self.value_ft(argument)):
+                self.reject_void_argument(e["callee"], index, at)
+            self.check_conversion(param, argument, at, "pass")
         self.check_promoted_arguments(arguments[len(params):], open_at)
+
+    def reject_void_argument(self, callee, index, at):
+        """A `void` argument for a parameter whose type has a tag of the prototype's own scope (`void g(struct z *);
+        g((void)0)`: the type is not known outside, but it is not void; audit9 Zg)."""
+        declared = self.declared_parameters.get(self.called_function(callee)) or ()
+        p = declared[index] if index < len(declared) else None
+        if p is None or p.get("type") != "Parameter":
+            return
+        tag = next((s for s in p["specifiers"] if isinstance(s, dict) and s.get("type") in (
+            "StructSpecifier", "UnionSpecifier", "EnumSpecifier")), None)
+        if tag is None or not tag.get("tag"):
+            return
+        _, chain = self.chain(p.get("declarator"))
+        shown = self.render(f"{self.nodes_keyword(tag)} {tag['tag']}", chain)
+        if not chain and not tag.get("members") and not tag.get("enumerators"):
+            self.type_reject(at, f"argument type '{shown}' is incomplete")
+        else:
+            self.type_reject(at, f"passing 'void' to parameter of incompatible type '{shown}'")
+
+    @staticmethod
+    def nodes_keyword(spec):
+        return {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[spec["type"]]
 
     def check_promoted_arguments(self, arguments, open_at):
         """The arguments no parameter type converts (`...`, a call without a prototype): of complete types."""

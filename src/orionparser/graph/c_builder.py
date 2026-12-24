@@ -730,8 +730,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         _, chain = self.chain(param["declarator"])
         return self.render(self.spec_words(param["specifiers"]), chain, values)
 
-    def specs(self, specs, standalone=False, declarator=None):
-        """Storage, qualifiers, function specifiers, base ctype and the Type nodes defined here."""
+    def specs(self, specs, standalone=False, declarator=None, nameless=False):
+        """Storage, qualifiers, function specifiers, base ctype and the Type nodes defined here.  ``nameless``: of a
+        declaration without a declarator (its type is never made: `__int128;` is no error on ARM; audit9 Zg)."""
         storage, quals, funcspecs, created, aligns = [], [], [], [], []
         base = None
         typeof_dims = []
@@ -755,7 +756,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 if defined:
                     created.append(node)
             elif kind == "AtomicType":
-                self.check_atomic_specifier(spec)
+                # (ConvertDeclSpecToType, with the declarator; audit9 Zg)
+                self.acting_on(self.name_offset(declarator) if declarator is not None else self.acting,
+                               self.check_atomic_specifier, spec)
                 base = self.type_name(spec["target"])
             elif kind == "GNUTypeof":
                 base = self.typeof_type(spec)
@@ -763,7 +766,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             elif kind == "AlignmentSpecifier":
                 aligns.append(spec["operand"])
         words = self.spec_words(specs)
-        self.check_target_type(specs, declarator)
+        if not standalone and not nameless:
+            self.check_target_type(specs, declarator)
         if base is None:
             plain = " ".join(w for w in words.split() if w not in _QUALS)
             if not plain:
@@ -967,7 +971,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         for member in spec["members"]:
             if member["type"] != "MemberDeclaration":
                 continue
-            info = self.specs(member["specifiers"], declarator=(member.get("declarators") or [{}])[0].get("declarator"))
+            info = self.specs(member["specifiers"], nameless=not member["members"], declarator=next(
+                (field["declarator"] for field in member["members"][:1]), None))
             for nested in info["created"]:
                 self.ast(node, nested, "member", index)
                 index += 1
@@ -1747,6 +1752,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 data["inline"] = True
         if "_Noreturn" in info["funcspecs"]:
             self.nodes[node]["noreturn"] = True
+        self.declared_parameters[node] = chain[0]["parameters"]
         self.declare_function_type(node, name, new_ft, chain, previous is None,
                                    "static" in info["storage"] and self.fn is None)
         if declared_noreturn is not None or fn_noreturn(self.var_ft[node]) or \

@@ -137,7 +137,7 @@ class DeclarationRules:
         else:
             for label, offset in self.goto_targets.items():
                 if label not in self.labels:
-                    self.function_end_error(p, offset, f"undefined label {label.split('@')[0]!r}")
+                    self.function_end_error(p, offset, f"use of undeclared label {label.split('@')[0]!r}")
             for label, offset in getattr(self, "local_labels", {}).items():
                 if label not in self.labels:      # a `__label__` declared but never defined (Clang rejects it)
                     self.function_end_error(p, offset, f"use of undeclared label {label.split('@')[0]!r}")
@@ -848,7 +848,7 @@ class DeclarationRules:
                 if p.stack[-1].type == "specifiers":
                     self.check_restrict(p.stack[-1], p.stack[-1].value, p.stack)
                 self.identifier_list_error(p[1])
-                self.report_prototypes(self.start_of(p, 1))
+                self.report_prototypes(self.start_of(p, 1), self.name_offsets.get(id(node)))
             node = p[1]
             while node.get("type") != "Identifier":
                 node = node["declarator"]
@@ -985,12 +985,24 @@ class DeclarationRules:
             if len(listed) != 1 or variadic:
                 at = self.name_offsets.get(id(declarator)) if declarator is not None else \
                     self.parameter_offsets.get(id(param))
-                raise self.error(at if at is not None else opening,
-                                 "'void' must be the first and only parameter if specified")
-            if declarator is not None:
-                raise self.error(self.name_offsets.get(id(declarator), opening), "argument may not have 'void' type")
-            if any(isinstance(s, str) and self.keywords.get(s) == "QUALIFIER" for s in specs):
-                raise self.error(opening, "'void' as parameter must not have type qualifiers")
+                self.chunk_error(at if at is not None else opening,
+                                 "'void' must be the first and only parameter if specified", opening)
+            elif declarator is not None:
+                self.chunk_error(self.name_offsets.get(id(declarator), opening), "argument may not have 'void' type",
+                                 opening)
+            elif any(isinstance(s, str) and self.keywords.get(s) == "QUALIFIER" for s in specs):
+                self.chunk_error(opening, "'void' as parameter must not have type qualifiers", opening)
+            else:
+                continue
+            return
+
+    def chunk_error(self, offset, message, chunk):
+        """An error Clang makes as it builds the type of a declarator from its chunks (GetFullTypeForDeclarator), once
+        the declarator is read: kept for the declarator that holds the ``chunk``'s place (report_prototypes); audit9
+        Zg."""
+        if self.tolerant:
+            raise self.error(offset, message)
+        self.pending_chunks.append((chunk, offset, message))
 
     def plain_void(self, specifiers, stack):
         if len(specifiers) != 1:
@@ -1053,8 +1065,9 @@ class DeclarationRules:
             opening = next((symbol for symbol in reversed(p.stack) if symbol.type == "PARAM_OPEN"), None)
             if opening is None:
                 # Clang (Sema::BuildArrayType): at the `[`
-                raise self.error(p.lexpos(1), "star modifier used outside of function prototype")
-            opening.star_offset = p.lexpos(3)
+                self.chunk_error(p.lexpos(1), "star modifier used outside of function prototype", p.lexpos(1))
+            else:
+                opening.star_offset = p.lexpos(3)
 
     def allow_parameter_array(self, node):
         while node and node["type"] != "Identifier":
@@ -1227,7 +1240,7 @@ class DeclarationRules:
                 self.check_restrict_declarator(declarator, p[1], p.stack)
             if not self.tolerant and declarator is not None:
                 self.identifier_list_error(declarator)
-            self.report_prototypes(p.lexpos(1))
+            self.report_prototypes(p.lexpos(1), own)
             if at in self.kind_errors:
                 raise self.error(at, self.kind_errors.pop(at))
         self.act_on_declarator(run_checks, own)
@@ -1392,7 +1405,9 @@ class DeclarationRules:
                     raise
             if not self.in_knr_declarations(stack):
                 self.identifier_list_error(declarator, definition)
-            self.report_prototypes(start)
+            elif self.implicit_parameter is not None and any(item[0] >= (start or 0) for item in self.pending_chunks):
+                self.implicit_parameter_error(self.implicit_parameter[0], self.lookahead_offset)
+            self.report_prototypes(start, name_at)
             self.check_restrict_declarator(declarator, decl["specifiers"], stack)
             misplaced = fspec if fspec is not None and (binding or is_function is False) else None
             if misplaced is not None and misplaced[0] == "_Noreturn":
