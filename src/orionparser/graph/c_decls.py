@@ -1719,7 +1719,7 @@ class DeclChecks:
     def check_constant_initializer(self, init, target=None):
         """An object of static storage duration is initialized with constant expressions (C17 6.7.9p4): Clang's
         "initializer element is not a compile-time constant", at the part that is not."""
-        self.about(init, written=True)
+        self.about(init, written=isinstance(init, dict) and init.get("type") != "CompoundLiteral")
         if not self.check_on or init is None:
             return
         culprit = self.constant_culprit(init, target=target)

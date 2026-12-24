@@ -3222,7 +3222,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                 and token.type == "TYPE" and token.value not in _WIDTH_SIGN and not self.tolerant:
             # (each specifier is taken as it is read: `(T typedef int)`, before the storage class; audit9 Zg)
             raise self.error(token.lexpos, "cannot combine with previous 'type-name' declaration specifier")
-        if self.implicit_parameter is not None and self.implicit_place == "parameter" and not self.tolerant \
+        named = re.compile(r"[A-Za-z_$][\w$]*").match(self.source, self.implicit_parameter[0]) \
+            if self.implicit_parameter is not None and self.implicit_parameter[3] else None
+        if named is not None and named.group() not in self.keywords \
+                and self.implicit_place == "parameter" and not self.tolerant \
                 and self.knr_function is None and tuple(self.depths[:2]) == tuple(self.implicit_parameter[1:3]) \
                 and self.stack_prefix(self._parser, ")") is not None \
                 and _symbols_before(self._parser, ")")[-1:] == ["parameters_opt"]:
