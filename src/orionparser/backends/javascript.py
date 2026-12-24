@@ -82,6 +82,8 @@ class JavaScriptBackend(Backend):
 
         if not path.is_dir():
             return path.is_file() and path.suffix in self.graph_suffixes
+        if (path / "compile_commands.json").is_file():      # a C project, whatever else is in it
+            return False
         others = default_backend().graph_suffixes
         return bool(js_files_below(path)[0]) and not any(
             p.suffix in others and p.is_file() and not any(

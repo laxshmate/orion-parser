@@ -23,7 +23,13 @@ if (acorn.version !== '8.14.1' || eslintScope.version !== '9.1.2' || ts.version 
 const NodeParser = acorn.Parser.extend(Base => class extends Base { get allowNewDotTarget() { return true; } });
 function read(source, goal) {
   const base = {ecmaVersion: 2024, ranges: true, allowHashBang: true};
-  if (goal === 'commonjs') return NodeParser.parse(source, {...base, sourceType: 'script', allowReturnOutsideFunction: true});
+  if (goal === 'commonjs') {
+    const tree = NodeParser.parse(source, {...base, sourceType: 'script', allowReturnOutsideFunction: true});
+    // the body of Node's function: its let / const / class cannot have the names of the parameters
+    for (const s of tree.body) for (const id of s.type === 'ClassDeclaration' ? [s.id] : s.type === 'VariableDeclaration' && s.kind !== 'var' ? s.declarations.flatMap(d => boundNames(d.id)) : [])
+      if (['exports', 'require', 'module', '__filename', '__dirname'].includes(id.name)) throw new SyntaxError(`${id.name} is a parameter`);
+    return tree;
+  }
   return acorn.parse(source, {...base, sourceType: goal});
 }
 
@@ -537,7 +543,7 @@ class Reader {
         const v = n[key];
         for (const c of Array.isArray(v) ? v : [v]) if (c && typeof c === 'object' && /Statement$|Declaration$|^SwitchCase$|^CatchClause$/.test(c.type)) inner.push(c);
       }
-      stack.push(...inner.reverse());
+      stack.push(...inner.sort((x, y) => y.start - x.start));
     }
     this.lists.globals = [...found.values()].filter(v => !functions.has(v.name));
   }
@@ -567,7 +573,9 @@ class CommonJS {
     const references = [];
     for (const scope of manager.scopes) for (const r of scope.references) references.push(r);
     this.replaced = new Set();
-    for (const v of top.variables) if (v.defs.some(d => d.type === 'FunctionName')) this.replaced.add(v.name);
+    // (eslint-scope puts the function of `if (a) function f() {}` outside; it is in a block of its own, ES B.3.3)
+    const alone = d => parents.get(d.node).type === 'IfStatement';
+    for (const v of top.variables) if (v.defs.some(d => d.type === 'FunctionName' && !alone(d))) this.replaced.add(v.name);
     for (const r of references) {
       const name = r.identifier.name;
       if (!['require', 'module', 'exports', 'Object'].includes(name)) continue;
@@ -581,6 +589,7 @@ class CommonJS {
   hidden(id) {
     for (let node = id, up = this.parents.get(id); up; node = up, up = this.parents.get(up)) {
       if (up.type === 'WithStatement' && up.body === node) return true;
+      if (up.type === 'IfStatement' && node.type === 'FunctionDeclaration' && node.id.name === id.name) return true;
       if (isFunction(up) && this.evaluates(up)) return true;
     }
     return false;

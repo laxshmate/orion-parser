@@ -1220,8 +1220,9 @@ TypeScript の未初期化の検査(TS2454)は一部にだけ答えるので、�
 ### 15.5.1 ノードの一覧(段階 J3)
 
 道具: `check_js_graph.py`(グラフのノード)、`check_js_lists.py`(CLI の `list` と `analyze` の出力)、正解の側は `js_graph_oracle.cjs`、変異は
-`check_js_mutations.py --stage j3`。事例集は `tests/conformance/js_graph_cases/`(89 例。期待値は書かない)、その答えの写しが
-`tests/graph_js/graph_answers.json`(`check_js_graph.py --answers`)。
+`check_js_mutations.py --stage j3`。事例集は `tests/conformance/js_graph_cases/`(93 例。期待値は書かない)、その答えの写しが
+`tests/graph_js/graph_answers.json`(`check_js_graph.py --answers`)。乱択の入力は `js_graph_fuzz.py`(§5 の構文を互いの中に入れ子に置く。
+acorn が拒否するものは落ちる)。
 
 - 正解役は acorn 8.14.1 の木。`js_graph_oracle.cjs` は Orion のコードを使わずに、ノードを持つべき構文を §5 の規則で数え上げる: 種類、範囲、
   属性(`type` `name` `callee` `call_kind` `conditional` `names` など)、文の範囲、囲む構文とその中での役。グラフのノード(`Var` / `Unresolved` は

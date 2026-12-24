@@ -76,3 +76,7 @@ if (a) return; const b = new.target; return b
 const load = () => { const { a } = require("a"); return import("b") }; class C { static x = require("c"); m() { exports.late = 1 } }
 //# origins module
 import a from "./a.js"; import b from "../b"; import c from "node:fs"; import d from "fs/promises"; import e from "#internal"; import f from "pkg/fs"; import g from "/abs"; import h from ".."; import("node:sqlite"); import "@scope/pkg"; import i from "fs-extra"
+//# cjs-block-functions commonjs
+if (a) function module() { module.exports = 1 } module.exports = b; { function exports() { exports.c = 1 } exports.d = 1 } exports.e = 1
+//# cjs-replaced-in-with commonjs
+with (o) for (var [module] in p) ; module.exports = 1; with (o) { var exports = 1 } exports.a = 1

@@ -31,3 +31,5 @@ var d
 //# separators script
 a; b; /* c
 d */ e;	f
+//# globals script
+for (var a = 1, b; ; ) { var b, a, c = 1 } if (d) var d; else { var e } function f() { var g } { let h; var i } var f, j; try { var k } catch (l) { var l } switch (m) { case 1: var m; let n } label: var o; let p; const { q, r: [s] } = t; class u {}

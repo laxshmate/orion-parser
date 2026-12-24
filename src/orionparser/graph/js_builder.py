@@ -1270,9 +1270,10 @@ class _Builder:
                 changed.add(name)
         for u, var, data in self.edges:
             if var.__class__ is _Var and var.scope is root and var.kind == J.D_WRAPPER and data["access"] in (
-                    J.A_WRITE, J.A_READWRITE) and self.nodes[u]["range"][0] not in self.aliased and \
-                    self.nodes[u]["kind"] == M.USE:
-                changed.add(var.name)
+                    J.A_WRITE, J.A_READWRITE):
+                start = (data.get("range") or self.nodes[u]["range"])[0]        # (range: ``var x = 1`` in a ``with``)
+                if start not in self.aliased:
+                    changed.add(var.name)
 
         def own(name, scope):
             if name in changed:

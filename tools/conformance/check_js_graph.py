@@ -165,7 +165,8 @@ def doc_reason(g, node, mine, theirs, source):
     """The places where the graph wants another answer than typescript's."""
     if mine and not theirs:
         # ``{ /** text */ m() {}``: behind another token of its line, a comment is none of the next token for typescript
-        before = source[:source.index(mine)].rpartition("/**")[0]
+        before = source.encode("utf-16-le", "surrogatepass")[:2 * g.nodes[node]["range"][0]].decode(
+            "utf-16-le", "surrogatepass").rpartition(mine)[0].rpartition("/**")[0]
         return "behind a token of the line" if re.split("[\n\r\u2028\u2029]", before)[-1].strip() else None
     if theirs and not mine and re.search(r"/\*\*\*[^/][^\n]*" + re.escape(theirs), source):
         return "more than two stars"       # a banner, which JSDoc's documentation leaves out
