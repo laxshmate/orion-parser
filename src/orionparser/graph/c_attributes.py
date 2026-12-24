@@ -256,7 +256,7 @@ class AttributeChecks:
                 # (an identifier read before a missing token that names nothing: Clang reports the typo first; an
                 # extension, a statement expression at file scope as they are read)
                 # (`u + )`: "expected expression" at once, the typo is not corrected)
-                error = error if not re.match(r"expected (?!expression)", error.message) else next((_Syntax(t[2], f"use of undeclared identifier '{t[1]}'") for i, t in enumerate(tokens)
+                error = error if error.message != "expected ')'" else next((_Syntax(t[2], f"use of undeclared identifier '{t[1]}'") for i, t in enumerate(tokens)
                               if t[0] == "name" and t[2] < error.offset and self.lookup(t[1]) is None
                               and t[1] not in _TYPE_WORDS and t[1] not in _OPERATOR_WORDS
                               and not t[1].startswith("__builtin_")
@@ -1315,6 +1315,11 @@ class _ExpressionParser:
                 found = self.parsed_operand("sizeof ", start, close)
                 operand = found["operand"] if found is not None and found.get("type") == "UnaryExpression" else \
                     self.node({"type": "AttributeTypeName"}, start, close)
+                following = self.peek()
+                if following is not None and following[1] in ("(", "[", ".", "->", "++", "--"):
+                    # (Parser::ParseUnaryExprOrTypeTraitExpression's operand is no postfix expression)
+                    raise _Syntax(following[2], f"expression cannot be followed by a postfix '{following[1]}' operator; "
+                                                f"add parentheses")
             else:
                 operand = self.unary()
             return self.node({"type": "UnaryExpression", "operator": token[1], "operand": operand, "prefix": True},
