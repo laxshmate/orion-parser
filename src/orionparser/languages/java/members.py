@@ -509,6 +509,13 @@ class MemberRules:
                           | expression"""
         p[0] = p[1]
 
+    def check_variable(self, expr, offset, where):
+        """The operand of an assignment, `++` or `--` is a variable, in any number of parentheses (JLS 15.8.5)."""
+        while expr["type"] == "ParenthesizedExpression":
+            expr = expr["expression"]
+        if expr["type"] not in {"NameExpression", "MemberAccess", "ArrayAccess"}:
+            raise self.source.error(offset, f"expected a variable {where}")
+
     def p_expression(self, p):
         """expression : conditional
                       | lambda_expression
@@ -517,8 +524,7 @@ class MemberRules:
         if len(p) == 2:
             p[0] = p[1]
         else:
-            if p[1]["type"] not in {"NameExpression", "MemberAccess", "ArrayAccess"}:
-                raise self.source.error(p.lexpos(2), "expected a variable before assignment")
+            self.check_variable(p[1], p.lexpos(2), "before assignment")
             p[0] = {"type": "AssignmentExpression", "operator": p[2], "left": p[1], "right": p[3]}
 
     def p_lambda(self, p):
@@ -883,6 +889,8 @@ class MemberRules:
             p[0] = p[1]
         else:
             operand = {"type": "Literal", "raw": p[2]} if p.slice[2].type == "LIMIT_NUMBER" else p[2]
+            if p.slice[1].type in {"INC", "DEC"}:
+                self.check_variable(operand, p.lexpos(2), f"after {p[1]}")
             p[0] = {"type": "UnaryExpression", "operator": p[1], "prefix": True, "operand": operand}
 
     def p_postfix(self, p):
@@ -891,6 +899,7 @@ class MemberRules:
                    | postfix INC
                    | postfix DEC"""
         if len(p) == 3:
+            self.check_variable(p[1], p.lexpos(2), f"before {p[2]}")
             p[0] = {"type": "UnaryExpression", "operator": p[2], "prefix": False, "operand": p[1]}
         elif p.slice[1].type == "name":
             p[0] = {"type": "NameExpression", "name": p[1]}

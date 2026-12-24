@@ -1,5 +1,7 @@
 """Check entire OpenJDK modules for syntax acceptance and compilation-unit structure."""
 import argparse
+import hashlib
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -27,10 +29,32 @@ def unit_surface(unit):
     }
 
 
+def fingerprint(names):
+    """What a --state file belongs to: the parser, this check, and the list of files."""
+    digest = hashlib.sha256("\n".join(names).encode())
+    for path in [*sorted((ROOT / "src/orionparser/languages/java").glob("*.*")), Path(__file__),
+                 ROOT / "tools/conformance/JavaParseOracle.java"]:
+        digest.update(path.name.encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+def finished(state, header):
+    """{first file of a bundle: failures} of an interrupted run; starts the file when there is none."""
+    if not state.exists():
+        state.write_text(json.dumps(header) + "\n")
+        return {}
+    lines = [line for line in state.read_text().splitlines(keepends=True) if line.endswith("\n")]
+    if not lines or json.loads(lines[0]) != header:
+        raise SystemExit(f"{state} belongs to another version of the parser or another list of files")
+    state.write_text("".join(lines))
+    return {line["first"]: line["failures"] for line in map(json.loads, lines[1:])}
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--jdk", type=Path, default=ROOT / ".venv/toolchains/jdk-21.0.2")
     cli.add_argument("--source-zip", type=Path, help="pinned OpenJDK source archive for an alternate JDK installation")
+    cli.add_argument("--state", type=Path, help="JSON lines, one per finished bundle: run again with it to go on")
     group = cli.add_mutually_exclusive_group()
     group.add_argument("--module", action="append", help="OpenJDK module to check (default java.base)")
     group.add_argument("--all", action="store_true", help="check all modules in the pinned source archive")
@@ -44,8 +68,13 @@ def main():
         modules = {n.split("/")[0] for n in names}
         if not args.all and requested != modules:
             raise ValueError(f"unknown modules: {requested-modules}")
+        done = finished(args.state, {"fingerprint": fingerprint(names)}) if args.state else {}
         subprocess.run([args.jdk / "bin/javac", "-d", stage, ROOT / "tools/conformance/JavaParseOracle.java"], check=True)
         for start in range(0, len(names), 192):
+            if names[start] in done:
+                failures += done[names[start]]
+                continue
+            before = failures
             paths = []
             for name in names[start:start+192]:
                 path = stage / name
@@ -65,6 +94,9 @@ def main():
                             failures += 1
                             break
                 path.unlink()
+            if args.state:
+                with args.state.open("a") as stream:
+                    stream.write(json.dumps({"first": names[start], "failures": failures - before}) + "\n")
     print(f"{len(names)-failures}/{len(names)} compilation units matched javac in {len(modules)} modules")
     return int(bool(failures))
 

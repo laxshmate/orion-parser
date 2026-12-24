@@ -9,6 +9,7 @@ from ply_trace import capture_reductions
 from check_java_operators import run as check_operators
 from check_java_lexical import run as check_lexical
 from check_java_modules import ROOT, functional_shapes, instance_tests, invocation_shapes, member_shape, reference_results, resource_and_array_shapes, switch_shapes, text_block_values
+from orionparser.languages.java.positions import without_positions
 from orionparser.registry import get_pipeline
 
 
@@ -42,6 +43,8 @@ def main():
             raise ValueError(f"{key}: missing reduction {row['production']}")
         for part in row["path"].split("."):
             value = value[int(part)] if isinstance(value, list) else value[part]
+        # Positions have their own check (check_java_positions.py); the rest of the value has to be equal.
+        value = without_positions(value)
         if value != json.loads(row["expected_json"]):
             raise ValueError(f"{key}: unexpected AST value {value!r}")
         seen.add(key)

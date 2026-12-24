@@ -180,6 +180,10 @@ The pinned langtools manifest covers 44 unmodified source inputs. Both parse pip
 
 The whole-archive check compares file acceptance, package, ordered imports, top-level declaration kinds and names, module name, annotations and directives. The detailed corpus separately checks member structure, projections of executable constructs and type information needed to disambiguate syntax. For reproducibility, the verified source archive digest is `5928a04d650cb2c0a8e6a001bb0401d77045c0ab828dba7bf63c549baabdbd86`. The independent Alpine setup uses the same archive with a musl-native Zulu 21.0.2+13 build (`zulu21.32.17-ca-jdk21.0.2-linux_musl_x64.tar.gz`, SHA-256 `ec8ca330eb65c626f9045414ec1646970a66e9afa8a8d91f8db8d5d5b0e18d51`). Pass --jdk to select that installation, and --source-zip to select the pinned archive for the corpus commands.
 
+Every node of the Java AST carries its position (`range`, `loc`, `nameRange`, `ranges`, `docRange`; java-property-graph-spec.md 5.2). check_java_positions.py projects the Orion tree onto the tree of javac's parser by one declared rule per kind and requires the same tree: kinds, starts, ends, names, preferred positions and documentation comments, in order. The archive's 15,405 files give 8,869,464 Orion nodes, all with a position, and 11,575,527 javac nodes in 111 kinds, with no difference; neither do the 32 accepted langtools inputs nor the 76 fixtures and special cases, which cover the kinds the JDK sources never use (annotated types, type annotations, record patterns). JavaPositionOracle.java `--names` prints the reference. The mutation part changes every kind of place in the finished trees by one and runs 28 broken copies of the parser; all 2,018 changes are found. The archive run takes hours on a busy machine; `--state` lets it continue.
+
+An assignment, `++` or `--` takes a variable in any number of parentheses (JLS 15.8.5). check_java_targets.py compares 1,691 operands and contexts with javac through attribution (944 accepted, 744 rejected, 3 rejected for their types only, which Orion accepts like javac's parser): no difference. javac's parser takes any operand and reports the others during attribution; Orion rejects them while parsing.
+
 ```sh
 python -m orionparser parse tests/languages/java/fixtures/Invocation.java --json
 python -m pytest -q tests/languages/java
@@ -187,7 +191,11 @@ python tools/conformance/check_java_examples.py
 python tools/conformance/check_java_numbers.py
 python tools/conformance/check_java_public.py /tmp/orion-javac-inputs --fetch
 python tools/conformance/check_java_modules.py
-python tools/conformance/check_java_corpus.py --all
+python tools/conformance/check_java_corpus.py --all --state /tmp/orion-java-corpus.jsonl
+python tools/conformance/check_java_targets.py
+python tools/conformance/check_java_positions.py
+python tools/conformance/check_java_positions.py --langtools /tmp/orion-javac-inputs
+python tools/conformance/check_java_positions.py --all --state /tmp/orion-java-positions.jsonl --jobs 2 --tables
 python tools/conformance/check_tables.py
 uv run --script tools/conformance/java_inventory.py > /tmp/orion-java-se21.tsv
 diff -u docs/conformance/java-se21.tsv /tmp/orion-java-se21.tsv
