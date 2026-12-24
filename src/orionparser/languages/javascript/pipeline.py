@@ -1,6 +1,7 @@
 """ECMAScript Script and Module pipelines."""
 from collections import deque
 from copy import copy
+from pathlib import Path
 import re
 import threading
 import unicodedata
@@ -9,6 +10,7 @@ from ply import lex, yacc
 
 from orionparser.core.encoding import read_file
 from orionparser.core.pipeline import BasePipeline, ParseResult
+from .node_format import SOURCE_TYPES, file_goal, has_esm_statement, node_keeps_commonjs, v8_module_error
 from .scopes import validate_scopes
 from .modules import ModuleRules, check_exports
 from .meta import validate_meta
@@ -231,7 +233,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
     def t_html_comment(self, token):
         r"<!--|-->"
         opener = token.value == "<!--"
-        if self.allow_html_comments and self.source_type == "script" and (opener or not self.line_has_token):
+        if self.allow_html_comments and self.source_type != "module" and (opener or not self.line_has_token):
             end = _LINE_BREAK.search(self.source, token.lexer.lexpos)
             token.lexer.lexpos = end.start() if end else len(self.source)
             self.comments[token.lexpos] = self.source[token.lexpos:token.lexer.lexpos]
@@ -908,7 +910,8 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         self.cover_errors = {}
         self.grouped_patterns = {}
         self.trailing_comma = {}
-        self.function_depth = 0
+        # A CommonJS file is the body of a function: `return` is allowed at its top level.
+        self.function_depth = 1 if source_type == "commonjs" else 0
         self.source_type = source_type
         self.source = source
 
@@ -1082,7 +1085,7 @@ def statement_tokens(grammar, parser, collected):
             # IdentifierName in a member or property key stays available even
             # where YieldExpression is forbidden (including formal parameters).
             token.type = "RESERVED"
-            if previous and previous.type == "FUNCTION" and grammar.source_type == "script":
+            if previous and previous.type == "FUNCTION" and grammar.source_type != "module":
                 token.type = "IDENTIFIER"
             elif ((yield_scope in {"generator", "async generator"} or grammar.allow_parameter_operators)
                   and not getattr(token, "escaped", False) and not accepts_lookahead(parser, "RESERVED")):
@@ -1336,14 +1339,31 @@ def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0, sp
 class JavaScriptPipeline(BasePipeline):
     grammar_class = Grammar
     declaration_file = False
-    source_type = "script"
+    source_type = "script"     # one of node_format.SOURCE_TYPES; "auto" decides from self.path as Node does
+    path = None
+    goal = goal_reason = None  # how the last parse read the source
+
+    def __init__(self, source_type=None):
+        if source_type is not None:
+            if source_type not in SOURCE_TYPES:
+                raise ValueError(f"unknown source type: {source_type!r}")
+            self.source_type = source_type
+
+    @classmethod
+    def from_path(cls, path: Path):
+        pipeline = cls("auto")
+        pipeline.path = Path(path)
+        return pipeline
 
     def preprocess(self, source):
         return source
 
     def tokenize(self, source):
         if "/" not in source:
-            grammar = self.grammar_class(source, self.source_type)
+            goal = self.source_type
+            if goal == "auto":   # without "/" the goals differ only in reserved words: no need to detect
+                goal = (file_goal(self.path)[0] if self.path is not None else None) or "script"
+            grammar = self.grammar_class(source, goal)
             grammar.lexer.input(source)
             return [{"type": t.type, "value": t.value, "line": t.lineno, "offset": t.lexpos} for t in grammar.raw_tokens()]
         tokens = []
@@ -1354,10 +1374,28 @@ class JavaScriptPipeline(BasePipeline):
         tokens = []
         try:
             text = self.preprocess(read_file(path))
+            self.check_marked_hashbang(path, text)
             ast = self.finish(self._parse(text, tokens), text, tokens)
-            return ParseResult(file_path=str(path), success=True, ast=ast, tokens=tokens)
+            return ParseResult(file_path=str(path), success=True, ast=ast, tokens=tokens, stats=self.goal_stats())
         except (ValueError, OSError) as error:
-            return ParseResult(file_path=str(path), success=False, errors=[str(error)], tokens=tokens)
+            return ParseResult(file_path=str(path), success=False, errors=[str(error)], tokens=tokens,
+                               stats=self.goal_stats())
+
+    def goal_stats(self):
+        return {"goal": self.goal, "goal_reason": self.goal_reason} if self.goal else {}
+
+    def check_marked_hashbang(self, path, text):
+        # Node's CommonJS loader keeps a byte order mark, so a `#!` after it is not at the start of the file.
+        self.goal = self.goal_reason = None
+        if self.source_type not in {"auto", "commonjs"} or not text.startswith("#!"):
+            return
+        with open(path, "rb") as stream:
+            if not stream.read(3) == b"\xef\xbb\xbf":
+                return
+        goal, reason = file_goal(path) if self.source_type == "auto" else ("commonjs", "option")
+        if goal != "module":
+            self.goal, self.goal_reason = goal or "commonjs", reason or "default"
+            raise SourceSyntaxError(0, "invalid character: byte order mark before #!")
 
     def parse(self, source):
         collected = []
@@ -1383,7 +1421,59 @@ class JavaScriptPipeline(BasePipeline):
         return finish_tree(tree, source, self.shaper_class(source), collected, comments)
 
     def _parse(self, source, collected):
-        return self._parse_goal(source, collected, self.source_type)
+        if self.source_type != "auto":
+            self.goal, self.goal_reason = self.source_type, "option"
+            return self._parse_goal(source, collected, self.source_type)
+        goal, reason = file_goal(self.path) if self.path is not None else ("script", "default")
+        if goal is None:
+            return self._detect_goal(source, collected)
+        self.goal, self.goal_reason = goal, reason
+        if goal == "module":
+            return self._parse_node_module(source, collected)
+        return self._parse_goal(source, collected, goal)
+
+    def _parse_node_module(self, source, collected):
+        """A module Node loads: the Module goal, and the few things V8 refuses beyond it."""
+        start = len(collected)
+        tree = self._parse_goal(source, collected, "module")
+        if "<!--" in source or "await" in source:
+            error = v8_module_error(source, self._positioned(source, tree), collected[start:])
+            if error:
+                lines = _LINE_BREAK.split(source[:error[0]])
+                raise SourceSyntaxError(error[0], f"line {len(lines)}, column {len(lines[-1]) + 1}: {error[1]}")
+        return tree
+
+    def _detect_goal(self, source, collected):
+        """A .js file without "type": CommonJS, or Module when the syntax of ES modules is what fails as CommonJS."""
+        start = len(collected)
+        self.goal, self.goal_reason = "commonjs", "default"
+        try:
+            return self._parse_goal(source, collected, "commonjs")
+        except SourceSyntaxError as error:
+            commonjs_error = error
+        tokens = []
+        try:
+            tree = self._parse_node_module(source, tokens)
+        except SourceSyntaxError as module_error:
+            if has_esm_statement(source, collected[start:], commonjs_error.offset):
+                self.goal, self.goal_reason = "module", "syntax-detection"
+                raise module_error
+            raise commonjs_error
+        if node_keeps_commonjs(source, self._positioned(source, tree), tokens, commonjs_error):
+            raise commonjs_error
+        self.goal, self.goal_reason = "module", "syntax-detection"
+        collected[start:] = tokens
+        return tree
+
+    def _positioned(self, source, tree):
+        """The tree with `range` on its nodes (the legacy shape is parsed without positions)."""
+        if self.ast_shape != "legacy":
+            return tree
+        shape, self.ast_shape = self.ast_shape, "internal"
+        try:
+            return self._parse_goal(source, [], "module")
+        finally:
+            self.ast_shape = shape
 
     def configure_grammar(self, grammar):
         grammar.declaration_file = self.declaration_file
@@ -1410,7 +1500,7 @@ class JavaScriptPipeline(BasePipeline):
         if grammar.check_private_name_early_errors and grammar.private_offsets:
             validate_private(body, grammar.private_offsets, grammar.error)
         if grammar.check_meta_early_errors and grammar.meta_locations:
-            validate_meta(body, grammar.meta_locations, grammar.error)
+            validate_meta(body, grammar.meta_locations, grammar.error, function=goal == "commonjs")
         if grammar.check_declaration_early_errors:
             validate_scopes(grammar, body)
         grammar.check_strict_regions(body)
@@ -1420,8 +1510,13 @@ class JavaScriptPipeline(BasePipeline):
         if grammar.check_control_flow_early_errors and grammar.jump_offsets:
             validate_jumps(body, grammar.jump_offsets, grammar.error)
         self.last_comments = grammar.comments
-        return {"type": "Program", "sourceType": goal, "body": body}
+        # acorn gives a CommonJS program the sourceType "script" (ESTree has no third value).
+        return {"type": "Program", "sourceType": "script" if goal == "commonjs" else goal, "body": body}
 
 
 class JavaScriptModulePipeline(JavaScriptPipeline):
     source_type = "module"
+
+
+class JavaScriptCommonJSPipeline(JavaScriptPipeline):
+    source_type = "commonjs"

@@ -37,7 +37,8 @@ def _collect_files(path: Path) -> list[Path]:
 def _pipeline(path, args):
     return get_pipeline(path, typescript_options=getattr(args, "tsconfig", None),
                         c_includes=getattr(args, "include_dirs", ()), c_defines=getattr(args, "defines", ()),
-                        ast_shape=getattr(args, "ast_shape", "estree"))
+                        ast_shape=getattr(args, "ast_shape", "estree"),
+                        source_type=getattr(args, "source_type", "auto"))
 
 
 def _null_non_finite(tree) -> None:
@@ -797,6 +798,11 @@ def main() -> None:
     p_analyze.add_argument("--engine", choices=("legacy", "graph"), default=os.environ.get("ORION_PY_ENGINE") or "graph",
                            help="Python: the property graph (default) or the legacy analysis ($ORION_PY_ENGINE)")
     p_analyze.set_defaults(func=cmd_analyze)
+
+    for command in (p_parse, p_tokens):
+        command.add_argument("--source-type", choices=("auto", "script", "commonjs", "module"), default="auto",
+                             help="JavaScript: how to read the file (default auto: as Node decides from the "
+                                  "extension, package.json \"type\" and the syntax)")
 
     from orionparser.languages.typescript.options import project_argument
     for command in (p_parse, p_tokens, p_analyze):
