@@ -366,6 +366,15 @@ class Evaluator:
         return found if found is not None else (32, True)
 
     def enum_layout(self, node):
+        """(size, alignment) of an enumeration: that of its integer type, the alignment replaced by its `aligned`
+        (ASTContext::getTypeInfoImpl; it may lower it)."""
+        found = self.enum_integer_layout(node)
+        attrs = getattr(self.b, "record_attrs", {}).get(node) or {}
+        if found is None or attrs.get("aligned_unknown"):
+            return None
+        return (found[0], attrs["aligned"]) if attrs.get("aligned") else found
+
+    def enum_integer_layout(self, node):
         fixed = getattr(self.b, "enum_fixed", {})
         if node in fixed:
             # (`enum E : T`: the layout of T, `packed` or not — audit7 R7)

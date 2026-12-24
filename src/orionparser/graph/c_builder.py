@@ -1091,7 +1091,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                         held = self.refold_bitfield(var, width, name, field_ft, field_at, member) or held
                     self.acting_on(own, self.release, held, width)      # (after the expression's own checks: Clang's order)
                     self.check_value_known(width, self.nodes[var].get("bit_width"), "bit-field width")
-                explicit = [self.alignment_value(a) for a in info["align"]]
+                explicit = [self.kept_alignment(self.alignment_value(a)) for a in info["align"]]
                 if explicit:
                     self.field_aligns[var] = max((a for a in explicit if a), default=0) or None
                 position = next(i for i, f in enumerate(member["members"]) if f is field)

@@ -6,7 +6,8 @@ reads a group again from the text: every attribute's name (its place: where Clan
 a string literal, an identifier (the first argument of ``format`` / ``mode`` / ``visibility`` …: Clang's
 attributeHasIdentifierArg, not looked up) or an expression, parsed here into the parser's AST dicts (identifiers,
 literals, the unary / binary / conditional operators, calls, subscripts, members, ``sizeof`` / ``_Alignof``;
-casts and type names are kept as nodes the evaluator does not know).
+a type name, `_Generic (…)` and `__builtin_offsetof (…)` are read by the C parser itself (``parsed_operand``),
+what it does not take is kept as a node the evaluator does not know).
 
 Two steps, in Clang's order:
 
@@ -85,6 +86,8 @@ _FORMAT_IGNORED = {"gcc_diag", "gcc_cdiag", "gcc_cxxdiag", "gcc_tdiag"}
 _TYPE_WORDS = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool", "_Complex",
                "struct", "union", "enum", "const", "volatile", "restrict", "_Atomic", "__int128", "_Float128",
                "__float128", "_Float16", "__fp16", "__bf16", "__NSConstantString", "__typeof__", "__typeof", "typeof"}
+_OPERATOR_WORDS = {"sizeof", "_Alignof", "__alignof__", "__alignof", "__extension__", "_Generic", "__func__",
+                   "__FUNCTION__", "__PRETTY_FUNCTION__", "__real__", "__imag__", "__real", "__imag", "_Static_assert"}
 _TOKEN = re.compile(r"""\s*(?:
     (?P<string>(?:u8|[uUL])?"(?:[^"\\\n]|\\.)*")|
     (?P<char>(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*')|
@@ -107,6 +110,12 @@ def _normal(name):
     if len(name) >= 4 and name.startswith("__") and name.endswith("__"):
         return name[2:-2]
     return name
+
+
+def power_of_two(value):
+    """APSInt::isPowerOf2 of the value of an alignment: one bit set — the most negative value of its type too
+    (`aligned(1 << 33)`: Clang folds the overflowing shift to `1 << 31`)."""
+    return value > 0 and value & (value - 1) == 0 or value in (-1 << 31, -1 << 63, -1 << 127)
 
 
 class AttributeChecks:
@@ -227,11 +236,21 @@ class AttributeChecks:
             parser = _ExpressionParser(self, tokens, end)
             e = parser.expression()
             if parser.at < len(tokens):
-                token = tokens[parser.at]
-                raise _Syntax(token[2], "expected ')'")
+                # (ExpectAndConsume of the `)` of the arguments: at the end of the token before)
+                raise _Syntax(tokens[parser.at - 1][3], "expected ')'")
         except _Syntax as error:
-            cache[(start, end)] = error
-            raise
+            # (what this small parser does not know — a compound literal — is read by the C parser)
+            e = _ExpressionParser(self, [], end).parsed_operand("", start, end) if tokens and tokens[-1][0] == "bad" \
+                and "statement expression" not in error.message else None
+            if e is None:
+                # (an identifier read before the error that names nothing: Clang reports the typo first)
+                error = next((_Syntax(t[2], f"use of undeclared identifier '{t[1]}'") for i, t in enumerate(tokens)
+                              if t[0] == "name" and t[2] < error.offset and self.lookup(t[1]) is None
+                              and t[1] not in _TYPE_WORDS and t[1] not in _OPERATOR_WORDS
+                              and not t[1].startswith("__builtin_")
+                              and not (i and tokens[i - 1][1] in (".", "->", "struct", "union", "enum"))), error)
+                cache[(start, end)] = error
+                raise error
         cache[(start, end)] = e
         return e
 
@@ -387,7 +406,11 @@ class AttributeChecks:
                     inner = text
                     while inner.startswith("(") and inner.endswith(")"):
                         inner = inner[1:-1].strip()
-                    if not re.fullmatch(r'(?:(?:u8|[uUL])?"(?:[^"\\\n]|\\.)*"\s*)+', inner):
+                    whole = re.match(r'(?:(?:u8|[uUL])?"(?:[^"\\\n]|\\.)*"\s*)+', inner)
+                    if whole is not None and whole.end() < len(inner) and inner is text:
+                        self.type_reject(at + len(whole[0].rstrip()), "expected ')'")
+                        return
+                    if whole is None or whole.end() < len(inner):
                         self.type_reject(at, f"expected string literal as argument of '{item['written']}' "
                                              f"attribute")
                         return
@@ -402,6 +425,60 @@ class AttributeChecks:
                     self.type_reject(error.offset, error.message)
                     return
                 self.attribute_undeclared(e)
+                self.attribute_operands(e)
+
+    def attribute_operands(self, e):
+        """The errors Clang makes as it reads the operators of an attribute's argument that take a type:
+        `sizeof` / `_Alignof` of an incomplete type (void and function types: extensions), an array bound that is
+        negative (0: an extension), an offsetof member, a `_Generic` without a match; `_Alignof` of an expression
+        and binary literals (extensions).  Spec 12.22.21."""
+        if isinstance(e, list):
+            for x in e:
+                self.attribute_operands(x)
+            return
+        if not isinstance(e, dict):
+            return
+        kind = e.get("type")
+        if kind == "BuiltinExpression":
+            if e.get("name") == "__builtin_offsetof":
+                self.check_offsetof(e)
+            return
+        for x in e.values():
+            self.attribute_operands(x)
+        if kind == "GenericSelection":
+            self.check_generic(e)
+        elif kind == "ArrayDeclarator" and isinstance(e.get("size"), dict):
+            bound = self.constant(e["size"])
+            if isinstance(bound, int) and bound <= 0:
+                self.about(None)
+                self.type_reject(self.written_start(e["size"]), *(
+                    ("array size is negative",) if bound else ("zero size arrays are an extension", "pedantic")))
+        elif kind == "NumericLiteral" and e.get("raw", "")[:2] in ("0b", "0B"):
+            self.about(None)
+            self.type_reject(self.start_of(e), "binary integer literals are a GNU extension", "pedantic")
+        elif kind == "UnaryExpression" and e.get("operator") in ("sizeof", "_Alignof", "__alignof__", "__alignof"):
+            op, operand = e["operator"], e["operand"]
+            if operand.get("type") != "TypeName":
+                if op == "_Alignof":
+                    self.about(None)
+                    self.type_reject(self.start_of(e), "'_Alignof' applied to an expression is a GNU extension",
+                                     "pedantic")
+                return
+            t = self.type_name_ft(operand)
+            if t is not None and (self.void_t(t) or t[0] == "f"):
+                self.about(None)
+                self.type_reject(self.start_of(e), f"invalid application of '{'sizeof' if op == 'sizeof' else 'alignof'}'"
+                                                   f" to a {'function' if t[0] == 'f' else 'void'} type", "pedantic")
+            elif t is not None:
+                self.check_sizeof_complete(e, op, operand)
+            else:
+                tag = next((s for s in operand.get("specifiers") or () if isinstance(s, dict) and s.get("tag")
+                            and s.get("type") in ("StructSpecifier", "UnionSpecifier", "AggregateSpecifier")), None)
+                if tag is not None and self.lookup_tag(tag["tag"]) is None and not self.chain(operand.get("declarator"))[1]:
+                    what = self.source[self.start_of(tag):self.end_of(tag)].split()
+                    self.about(None)
+                    self.type_reject(self.start_of(e), f"invalid application of '{'sizeof' if op == 'sizeof' else 'alignof'}'"
+                                                       f" to an incomplete type '{' '.join(what)}'")
 
     def unevaluated_escape(self, text, at):
         """An escape sequence an unevaluated string literal does not take (Clang 18: only the simple ones):
@@ -434,6 +511,8 @@ class AttributeChecks:
                 continue
             if x.get("type") == "AttributeTypeName":
                 continue
+            if x.get("type") == "BuiltinExpression":
+                continue                # (the members of an offsetof; a type name)
             stack.extend(reversed([v for k, v in x.items() if isinstance(v, (dict, list))]))
 
     # -- when the declaration is acted on -----------------------------------------------------------------------
@@ -652,6 +731,14 @@ class AttributeChecks:
                 "no_sanitize": "functions, Objective-C methods, and global variables",
                 "zero_call_used_regs": "functions", "overloadable": "functions",
                 "ext_vector_type": "typedefs"}.get(name, "functions")
+
+    def layout_argument(self, item):
+        """The integer an attribute that lays out a type (`aligned`, `vector_size` …) has for argument, evaluated as
+        an expression; None: not known, or no integer constant expression (an error of its own)."""
+        if item is None or not item["args"] or len(item["args"]) != 1:
+            return None
+        value = self.attribute_ice(item, 0)
+        return value if isinstance(value, int) else None
 
     # -- helpers of the handlers -------------------------------------------------------------------------------
     def attribute_arg(self, item, index):
@@ -905,14 +992,23 @@ class AttributeChecks:
             return
         value = self.attribute_ice(item, 0)
         if value == "error":
-            self.type_reject(self.expression_place(self.attribute_arg(item, 0)),
-                             f"'{item['written']}' attribute requires integer constant")
+            # (VerifyIntegerConstantExpression, as for `_Alignas`: at the place of its note, else the start)
+            e = self.attribute_arg(item, 0)
+            at, low, high = self.attribute_arg_start(item, 0), *item["args"][0]
+            t = self.value_ft(e)
+            if t is None or self.is_integer(t):
+                problem = self.ice_problem(e)
+                notes = self.evaluator.last_notes
+                found = self.fold_at if problem == "fold" else self.ice_error_at if problem else None
+                if found is not None and low <= found < high and len(notes) == 1 and notes[0][0] in ("sub", "read"):
+                    at = found
+            self.type_reject(at, f"'{item['written']}' attribute requires integer constant")
             return
         if not isinstance(value, int):
             return
         if value > (1 << 32):
             self.type_reject(item["at"], "requested alignment must be 4294967296 bytes or smaller")
-        elif not (value > 0 and value & (value - 1) == 0):
+        elif not power_of_two(value):
             self.type_reject(item["at"], "requested alignment is not a power of 2")
 
     def attribute_constructor(self, item, *rest):
@@ -1152,17 +1248,55 @@ class _ExpressionParser:
             if self.peek("(") and self.type_follows(self.at + 1):
                 start = self.take()[2]
                 close = self.skip_to_close()
-                operand = self.node({"type": "AttributeTypeName"}, start, close)
+                found = self.parsed_operand("sizeof ", start, close)
+                operand = found["operand"] if found is not None and found.get("type") == "UnaryExpression" else \
+                    self.node({"type": "AttributeTypeName"}, start, close)
             else:
                 operand = self.unary()
             return self.node({"type": "UnaryExpression", "operator": token[1], "operand": operand, "prefix": True},
                              token[2], self.span(operand)[1])
+        if token[0] == "name" and token[1] == "__extension__":
+            self.take()
+            operand = self.unary()
+            return self.node({"type": "UnaryExpression", "operator": "__extension__", "operand": operand,
+                              "prefix": True}, token[2], self.span(operand)[1])
         if token[0] == "punct" and token[1] == "(" and self.type_follows(self.at + 1):
             start = self.take()[2]
-            self.skip_to_close()
+            close = self.skip_to_close()
+            if self.peek("{"):
+                raise _Syntax(self.peek()[2], "expected expression")
             operand = self.unary()
+            found = self.parsed_operand("", start, close, " 0")
+            if found is not None and found.get("type") == "CastExpression":
+                return self.node({"type": "CastExpression", "target": found["target"], "operand": operand}, start,
+                                 self.span(operand)[1])
             return self.node({"type": "AttributeTypeName", "operand": operand}, start, self.span(operand)[1])
         return self.postfix(self.primary())
+
+    def parsed_operand(self, before, start, end, after=""):
+        """The AST of the text ``before [start, end) after`` read by the C parser as an expression, its positions
+        those of the unit, or None: a type name that defines a tag (it would be defined each time it is read) and
+        what the parser rejects.  The typedef names of the text are declared before it."""
+        source = self.b.source[start:end]
+        if "{" in source and re.search(r"\b(?:struct|union|enum)\b", source):
+            return None
+        names = sorted({name for name in re.findall(r"[A-Za-z_$][\w$]*", source)
+                        if name not in _TYPE_WORDS and self.b.lookup(name) in self.b.typedef_ct})
+        head = "".join(f"typedef int {name}; " for name in names) + "int orion_attribute_operand = " + before
+        from orionparser.languages.c_family import CParseError
+        from orionparser.languages.c.pipeline import CPipeline
+        try:
+            tree, positions, alive = CPipeline().parse_with_positions(head + source + after + ";\n",
+                                                                      gnu_extensions=True, keep_undeclared=True)
+            found = tree["declarations"][-1]["declarators"][0]["initializer"]
+        except (CParseError, KeyError, IndexError, TypeError):
+            return None
+        delta = start - len(head)
+        for node in alive:
+            span = positions.get(id(node))
+            if span is not None and span[1] > len(head) - len(before):
+                self.b.keep(node, max(span[0] + delta, start), min(span[1] + delta, end))
+        return found
 
     def type_follows(self, index):
         if index >= len(self.tokens):
@@ -1198,6 +1332,11 @@ class _ExpressionParser:
                     raise _Syntax(start, "expected expression")
                 raise _Syntax(start, f"unexpected type name '{value}': expected expression")
             self.take()
+            if value in ("_Generic", "__builtin_offsetof", "__builtin_types_compatible_p") and self.peek("("):
+                self.take()
+                close = self.skip_to_close()
+                found = self.parsed_operand("", start, close)
+                return found if found is not None else self.node({"type": "AttributeTypeName"}, start, close)
             return self.node({"type": "Identifier", "name": value}, start, end)
         if kind == "number":
             self.take()

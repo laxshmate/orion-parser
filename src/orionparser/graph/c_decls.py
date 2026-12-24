@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 
+from .c_attributes import power_of_two
 from .c_constant import Int, has_statement_expression
 from .c_layout import _SIZE_ATTRIBUTES, _VECTOR_KINDS
 from .c_types import B, quals_of, strip_cvr, unqual, with_quals, vector_shape, _INT_RANK, _QUALS
@@ -1041,10 +1042,10 @@ class DeclChecks:
             value = self.alignment_value(operand)
             if not isinstance(value, int):
                 return
-            if value and value & (value - 1):
+            if value and not power_of_two(value):
                 self.type_reject(self.start_of(spec), "requested alignment is not a power of 2")
                 return
-            values.append(value)
+            values.append(self.kept_alignment(value))
         if not values or not max(values) or t is None:
             return
         found = self.evaluator.size_align(ct, dims)
