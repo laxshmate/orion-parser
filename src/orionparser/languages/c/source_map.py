@@ -527,7 +527,10 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         # an undeclared identifier inside an expression is a delayed typo, reported when its full expression — an
         # initializer's element — is complete: the Sema of the constructs that end before then comes first, such
         # as a designated initializer's designators — audit8 R18)
-        limit = max(error.offset, getattr(error, "process_at", error.offset))
+        # (an undeclared identifier is reported at the end of its own full expression, wherever the error stands that
+        # made the parser notice it — `int b = u; int c[-1]; int g();`: `u`; audit9 Zg)
+        limit = error.offset if getattr(error, "pending_flush", False) else \
+            max(error.offset, getattr(error, "process_at", error.offset))
         typo_limit = limit
         if getattr(error, "pending_flush", False) and getattr(error, "source_text", None) is not None:
             typo_limit = max(limit, getattr(error, "typo_end", None)

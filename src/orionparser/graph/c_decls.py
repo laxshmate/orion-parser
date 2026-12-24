@@ -735,7 +735,7 @@ class DeclChecks:
         """A variable of incomplete type (C17 6.7p7, 6.9.2p3): void; a struct / union not defined (a file-scope
         tentative definition: at the end of the unit, if it is still not defined); an array without length and
         without initializer in a block."""
-        self.about(None)
+        self.about(init, written=True)          # (with an initializer: once it is read, audit9 Zg)
         if not self.check_on or t is None or offset is None:
             return
         extern = storage == "extern"
@@ -793,9 +793,10 @@ class DeclChecks:
                 self.type_reject(self.start_of(e), "variable-sized object may not be initialized")
                 return
 
-    def check_initializer_allowed(self, name, offset, what):
-        """An initializer on a function or a typedef (Clang: "illegal initializer"), on a block-scope `extern`."""
-        self.about(None)
+    def check_initializer_allowed(self, name, offset, what, init=None):
+        """An initializer on a function or a typedef (Clang: "illegal initializer"), on a block-scope `extern`:
+        once ``init`` is read (AddInitializerToDecl; audit9 Zg)."""
+        self.about(init, written=True)
         if what == "extern":
             self.type_reject(offset, "declaration of block scope identifier with linkage cannot have an initializer")
         else:
@@ -843,8 +844,7 @@ class DeclChecks:
         if t is None:
             return
         if t[0] == "f":
-            self.type_reject(offset, f"field '{name}' declared as a function")
-            return
+            return                      # (ActOnFields, at the end of the struct: check_flexible_members)
         if self.sizeless_t(t):
             self.type_reject(offset, f"field has sizeless type {self.show(t)}")
             return
@@ -880,10 +880,13 @@ class DeclChecks:
     def check_flexible_members(self, owner, keyword, members):
         """At the end of a struct / union (Clang's ActOnFields): an array without length is allowed as the last
         member of a struct that has another named member."""
-        self.about(None)
+        self.about(self.member_spec)            # (once the `}` is read)
         if not self.check_on:
             return
         for index, (name, t, offset) in enumerate(members):
+            if t is not None and t[0] == "f":
+                self.type_reject(offset, f"field '{name}' declared as a function")
+                return
             if t is not None and t[0] == "s" and t[1] in self.flexible_records:
                 # (a member whose type has a flexible array member makes one of the record too: Clang's ActOnFields)
                 self.flexible_records.add(owner)

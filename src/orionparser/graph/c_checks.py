@@ -134,7 +134,7 @@ class SemanticChecks(AnalysisWarnings):
                 return
         self.rejects_made += 1
         if self.held_rejects is not None:
-            self.held_rejects.append((offset, message, self.check_node))
+            self.held_rejects.append((offset, message, self.check_node, self.acting))
             return
         collected = getattr(self.unit, "collected_semantic", None)
         if collected is not None:
@@ -142,22 +142,28 @@ class SemanticChecks(AnalysisWarnings):
             # construct it is about; only those that end before the syntax error count)
             node = self.check_node
             until = self.end_of(node) if isinstance(node, dict) and self.end_of(node) is not None else offset
+            if self.check_written is node and isinstance(node, dict):
+                # (a check of the construct ``node`` is in: once its parentheses are read, `switch ((2.5 w))`)
+                begin = self.written_start(node)
+                until = max(until, self.written_end(node))
+            else:
+                begin = None
             # (``before_typos``: a check Clang makes before the typos of the enclosing expression are corrected —
             # a designated initializer's designators: an undeclared identifier in its value comes after it)
-            start = self.start_of(node) if isinstance(node, dict) else None
+            start = begin if begin is not None else self.start_of(node) if isinstance(node, dict) else None
             collected.append((offset, until, self.unit.diagnostic(offset, message),
                               bool(getattr(self, "before_typos", False)), start, self.acting))
             return
         raise SemanticError(self.unit.diagnostic(offset, message), offset)
 
-    def hold(self, check, *args):
+    def hold(self, check, *args, **kwargs):
         """Run ``check(*args)`` keeping its errors (returned) instead of reporting them: Clang makes them after the
         expression they are about is built (an integer constant expression is verified after Sema has built it —
         `enum { F = __builtin_fabs(--0.0) < 1 };` is "expression is not assignable" at the `--` first); report them
         with ``release`` once the expression's own checks have run."""
         saved, self.held_rejects = self.held_rejects, []
         try:
-            check(*args)
+            check(*args, **kwargs)
             return self.held_rejects
         finally:
             self.held_rejects = saved
@@ -165,17 +171,24 @@ class SemanticChecks(AnalysisWarnings):
     def release(self, held, expression=None):
         """Report the errors ``hold`` kept, in order, after those of ``expression`` (the one they are about: its own
         checks ran before, so the errors before a syntax error, kept in Clang's order, have them after)."""
-        saved = self.check_node
+        saved = self.check_node, self.check_written, self.acting
         try:
-            for offset, message, node in held or ():
-                self.check_node = node
-                self.reject(offset, message)
+            for offset, message, node, *acting in held or ():
+                self.check_node, self.check_written = node, None
+                if acting:
+                    self.acting = acting[0]
+                self.reject(offset, message, forced=True)
         finally:
-            self.check_node = saved
+            self.check_node, self.check_written, self.acting = saved
 
-    def about(self, node):
-        """The AST node the next check is about (its end bounds where the error can be reported, see reject)."""
+    check_written = None    # (the node ``about(…, written=True)`` was called with)
+
+    def about(self, node, written=False):
+        """The AST node the next check is about (its end bounds where the error can be reported, see reject).
+        ``written``: the check is one of the construct that holds the expression ``node`` (a condition, an
+        initializer), made once the parentheses around it are read (audit9 Zg)."""
         self.check_node = node
+        self.check_written = node if written else None
         return node
 
     def start_of(self, e):
@@ -206,6 +219,22 @@ class SemanticChecks(AnalysisWarnings):
                 start, end = before, after + 1
             else:
                 return start
+
+    def written_end(self, e):
+        """Where expression ``e`` ends as written, its enclosing parentheses included."""
+        start, end = self.start_of(e), self.end_of(e)
+        source = self.source
+        while start is not None and end is not None:
+            before = start - 1
+            while before >= 0 and source[before].isspace():
+                before -= 1
+            after = end
+            while after < len(source) and source[after].isspace():
+                after += 1
+            if before < 0 or source[before] != "(" or source[after:after + 1] != ")":
+                break
+            start, end = before, after + 1
+        return end if end is not None else -1
 
     def operand_start(self, e):
         """Where the operand of `sizeof x` / `sizeof(x)` starts (after the keyword): Clang points there."""
@@ -1188,7 +1217,8 @@ class SemanticChecks(AnalysisWarnings):
             if old[:2] != new[:2]:
                 self.reject(offset, f"typedef redefinition with different types")
             return
-        if old != new:
+        if old != new or self.compatible(self.typedef_ft.get(previous), self.typedef_ft.get(node)) is False:
+            # (hasSameType: the qualifiers count, `typedef const int T` after `typedef int T`; audit9 Zg)
             self.reject(offset, f"typedef redefinition with different types")
 
     def check_ordinary_redefinition(self, name, offset):

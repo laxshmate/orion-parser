@@ -94,6 +94,12 @@ _DEFINITION_FOLLOWS = frozenset({"FUNCTION_OPEN", "{", "TYPE", "TYPEDEF_NAME", "
 TARGET_TYPE_KEYWORDS = frozenset({"__int128", "__float128", "__bf16"})
 
 
+def completion_of(p):
+    """pipeline.completion after the production ``p`` (its last token is read)."""
+    from .pipeline import completion
+    return completion(p.parser, p.parser.statestack)
+
+
 def _shown(name):
     """The name Clang's diagnostics give a type specifier (`__fp16` is `half` there)."""
     return "half" if name == "__fp16" else name
@@ -131,10 +137,10 @@ class DeclarationRules:
         else:
             for label, offset in self.goto_targets.items():
                 if label not in self.labels:
-                    raise self.error(offset, f"undefined label {label.split('@')[0]!r}")
+                    self.function_end_error(p, offset, f"undefined label {label.split('@')[0]!r}")
             for label, offset in getattr(self, "local_labels", {}).items():
                 if label not in self.labels:      # a `__label__` declared but never defined (Clang rejects it)
-                    raise self.error(offset, f"use of undeclared label {label.split('@')[0]!r}")
+                    self.function_end_error(p, offset, f"use of undeclared label {label.split('@')[0]!r}")
             self.labels.clear()
             self.goto_targets.clear()
             if getattr(self, "local_labels", None):
@@ -145,6 +151,18 @@ class DeclarationRules:
                     "body": {"type": "CompoundStatement", "items": p[len(p)-2]}}
             if len(p) == 6:
                 p[0]["parameterDeclarations"] = p[2]
+
+    def function_end_error(self, p, offset, message):
+        """An error Clang makes as the function's scope ends (Sema::ActOnPopScope): what is wrong in its body comes
+        first (`goto L; int x[-1];`; audit9 Zg)."""
+        if self.tolerant:
+            raise self.error(offset, message)
+        try:
+            self.pedantic_error(offset, message)
+        except ValueError as error:
+            if not getattr(error, "pending_flush", False):
+                error.process_at = p.lexpos(len(p) - 1)
+            raise
 
     def p_gnu_implicit_external(self, p):
         """external : implicit_head FUNCTION_OPEN items '}'
@@ -305,7 +323,7 @@ class DeclarationRules:
         pending += [(at, "array qualifiers and static require an outermost parameter array")
                     for at in self.parameter_arrays.values() if at > self.knr_first_declaration]
         if pending:
-            self.knr_error(*min(pending))
+            self.knr_error(*min(pending), {("later", offset)})      # (its type: before its attributes)
         if name is None:
             return
         if name not in self.knr_names:
@@ -425,23 +443,7 @@ class DeclarationRules:
             self.add_type_specifier(state, last.value, p.lexpos(len(p) - 1))
         else:
             offset = p.lexpos(len(p) - 1)
-            if isinstance(last.value, str) and last.value in _STORAGE_CLASSES:
-                # Clang's DeclSpec::SetStorageClassSpec(Thread): a second storage class is an error at it, the
-                # same one again a duplicate (an extension: rejected by the strict parse)
-                kinds = ("_Thread_local",) if last.value == "_Thread_local" else \
-                    tuple(_STORAGE_CLASSES - {"_Thread_local"})
-                earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and v in kinds), None)
-                if earlier == last.value:
-                    self.require_gnu(offset, f"duplicate '{last.value}' declaration specifier")
-                elif earlier is None:
-                    # (`_Thread_local` goes with `extern` / `static` only: at the second one; audit9 Z)
-                    apart = {"register", "auto", "typedef"}
-                    earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and (
-                        v in apart if last.value == "_Thread_local" else
-                        v == "_Thread_local" and last.value in apart)), None)
-                if earlier not in (None, last.value):
-                    raise self.error(offset, f"cannot combine with previous '{earlier}' declaration specifier")
-            state["mods"].append((last.value, offset))
+            self.add_modifier(state, last.value, offset)
         p.slice[0].spec_state = state
         value = {"type": "TypedefName", "name": last.value} if last.type == "TYPEDEF_NAME" else last.value
         if last.type == "TYPEDEF_NAME":        # where the name stands (an unknown type name is reported there)
@@ -454,6 +456,34 @@ class DeclarationRules:
             # the builder's check_target_type)
             self.positions.setdefault(("type_keyword", id(p[0])), (value, p.lexpos(len(p) - 1)))
             self.alive.append(p[0])
+
+    def add_modifier(self, state, value, offset):
+        """A storage class, qualifier, function specifier or alignment joins the specifiers read so far (``state``)."""
+        if isinstance(value, str) and value in _STORAGE_CLASSES:
+            # Clang's DeclSpec::SetStorageClassSpec(Thread): a second storage class is an error at it, the
+            # same one again a duplicate (an extension: rejected by the strict parse)
+            kinds = ("_Thread_local",) if value == "_Thread_local" else tuple(_STORAGE_CLASSES - {"_Thread_local"})
+            earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and v in kinds), None)
+            if earlier == value:
+                self.require_gnu(offset, f"duplicate '{value}' declaration specifier")
+            elif earlier is None:
+                # (`_Thread_local` goes with `extern` / `static` only: at the second one; audit9 Z)
+                apart = {"register", "auto", "typedef"}
+                earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and (
+                    v in apart if value == "_Thread_local" else
+                    v == "_Thread_local" and value in apart)), None)
+            if earlier not in (None, value):
+                raise self.error(offset, f"cannot combine with previous '{earlier}' declaration specifier")
+        state["mods"].append((value, offset))
+
+    def check_pending_modifier(self, stack):
+        """The storage class on top of the parser's stack, shifted but not reduced: Clang takes each specifier as it
+        reads it, before it looks at the identifier that follows (`static extern x y;`; audit9 Zg)."""
+        top = stack[-1] if stack else None
+        if top is None or top.type not in ("STORAGE", "STATIC", "modifier") or self.tolerant:
+            return
+        before = stack[-2] if len(stack) > 1 else None
+        self.add_modifier(_spec_state(getattr(before, "spec_state", None)), top.value, top.lexpos)
 
     def add_type_specifier(self, state, spec, offset):
         """One type specifier, as Clang's DeclSpec::SetTypeSpec* takes it: a second width / sign / complex / type
@@ -716,7 +746,8 @@ class DeclarationRules:
                 if self.lookahead_type in (",", ")", "=", ";") or (self.lookahead_type == ":" and place != "member"):
                     self.implicit_parameter_error(at, at)       # (no declarator: `f(const)`)
                 self.modifier_implicit = "file" if place == "file" else "inner"
-        if len(self.storage_classes(p[1])) > 1:
+        # (`_Thread_local static x;`: two storage classes that go together; the others were rejected as they came)
+        if self.tolerant and len(set(self.storage_classes(p[1])) - {"_Thread_local"}) > 1:
             raise self.error(p.lexpos(1), "incompatible storage-class specifiers")
         p[0] = p[1]
         if NO_SPECIFIERS in p[0]:
@@ -787,7 +818,8 @@ class DeclarationRules:
         else:
             self.check_type_specifiers(p)
             if len(p) == 3:
-                self.check_no_declarator(p.slice[1], p[1])
+                self.attributes_without_name(p, "member")
+                self.check_no_declarator(p)
             if self.tolerant:                   # (else p_field's, with the first declarator)
                 self.check_restrict(p.slice[1], p[1], p.stack)
             if len(p) == 3 and not any(
@@ -1174,6 +1206,7 @@ class DeclarationRules:
         while node is not None and node.get("type") != "Identifier":
             node = node.get("declarator")
         at = self.name_offsets.get(id(node)) if node is not None else None
+        own = at if at is not None else p.lexpos(1)         # (the builder's name for the declarator)
 
         def run_checks():
             # (ActOnParamDeclarator: the storage class and `inline`, the type, a name declared before)
@@ -1183,12 +1216,12 @@ class DeclarationRules:
                 if fspec is not None:
                     raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
             except ValueError as error:             # (before the type)
-                error.unacted = getattr(error, "unacted", frozenset()) | {at}
+                error.unacted = getattr(error, "unacted", frozenset()) | {own}
                 raise
             try:
                 self.check_restrict(p.slice[1], p[1], p.stack)
             except ValueError as error:
-                error.unacted = getattr(error, "unacted", frozenset()) | {at}
+                error.unacted = getattr(error, "unacted", frozenset()) | {own}
                 raise
             if declarator is not None and p.slice[2].type == "declarator":
                 self.check_restrict_declarator(declarator, p[1], p.stack)
@@ -1197,7 +1230,7 @@ class DeclarationRules:
             self.report_prototypes(p.lexpos(1))
             if at in self.kind_errors:
                 raise self.error(at, self.kind_errors.pop(at))
-        self.act_on_declarator(run_checks, at)
+        self.act_on_declarator(run_checks, own)
         self.allow_parameter_array(declarator)
         if len(p) == 3 and p.slice[2].type == "declarator":
             self.declare(p.stack, declarator, False)
@@ -1225,22 +1258,57 @@ class DeclarationRules:
             # (reported at its `;`: knr_token)
             p[0] = {"type": "Declaration", "specifiers": p[1], "declarators": []}
             return
-        self.check_no_declarator(p.slice[1], p[1])
+        self.attributes_without_name(p, self.specifiers_place(p.stack))
+        self.check_no_declarator(p)
         if not self.declares_tag_or_enumerators(p[1]) and not self.in_system_text(p.lexpos(1)):
             # GNU mode: `static T;` (T a typedef) declares nothing; GCC and Clang only warn (Clang
             # -pedantic-errors: "declaration does not declare anything" at the first specifier; -Wmissing-
             # declarations: `#pragma clang diagnostic error|ignored` decides, spec 12.22.10)
-            override = self.pragma_override(p.lexpos(1), "declaration does not declare anything")
-            if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
-                self.pedantic_error(p.lexpos(1), "declaration does not declare anything")
+            self.no_name_extension(p, "declaration does not declare anything")
         self.end_extension(p)
         p[0] = {"type": "Declaration", "specifiers": p[1], "declarators": []}
 
-    def check_no_declarator(self, symbol, specifiers):
+    def attributes_without_name(self, p, place):
+        """`[[x]] T;`, `[[]] struct s { … };`: attributes before a declaration that declares no name appertain to
+        nothing.  Clang reports them once the specifiers are read, before their own Sema (ParsedFreeStandingDeclSpec):
+        at file scope after the keyword of a tag ("misplaced attributes"), else at the `[[` (audit9 Zg)."""
+        at = getattr(self, "c23_declarations", {}).get(p.lexpos(1))
+        if at is None:
+            return
+        message, tag = "an attribute list cannot appear here", None
+        if place == "file":
+            tag = next((item for item in p[1] if isinstance(item, dict) and item.get("type") in (
+                "StructSpecifier", "UnionSpecifier", "EnumSpecifier")), None)
+        if tag is not None:
+            keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[tag["type"]]
+            span = self.positions.get(id(tag))
+            at = (span[0] if span is not None else self.source.find(keyword, p.lexpos(1))) + len(keyword)
+            message = "misplaced attributes; expected attributes here"
+        error = self.error(at, message)
+        if not self.tolerant and not getattr(error, "pending_flush", False):
+            # (what is wrong inside the specifiers, a member's array, comes first)
+            error.pedantic, error.process_at = True, p.lexpos(2)
+            error.cut, error.completion = p.lexpos(2) + 1, completion_of(p)
+        raise error
+
+    def no_name_extension(self, p, message):
+        """An ExtWarn of ParsedFreeStandingDeclSpec, at the first specifier of the declaration (DS.getBeginLoc: `int
+        typedef;`): what is wrong in the specifiers (`typedef struct s { int x[-1]; };`) comes first; audit9 Zg."""
+        override = self.pragma_override(p.lexpos(1), message)
+        if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
+            try:
+                self.pedantic_error(p.lexpos(1), message)
+            except ValueError as error:
+                if not getattr(error, "pending_flush", False):
+                    error.process_at, error.cut, error.completion = p.lexpos(2), p.lexpos(2) + 1, completion_of(p)
+                raise
+
+    def check_no_declarator(self, p):
         """Sema::ParsedFreeStandingDeclSpec: `restrict`, `inline`, `_Noreturn`, `typedef` in a declaration that
         declares no name (audit9 Zc)."""
         if self.tolerant:
             return
+        symbol = p.slice[1]
         mods = (getattr(symbol, "spec_state", None) or {}).get("mods", ())
         for value, offset in mods:
             if value == "restrict":
@@ -1248,12 +1316,8 @@ class DeclarationRules:
         fspec = self.function_specifier(symbol)
         if fspec is not None:
             raise self.error(fspec[1], f"'{fspec[0]}' can only appear on functions")
-        at = next((offset for value, offset in mods if value == "typedef"), None)
-        if at is not None and not self.in_system_text(at):
-            message = "typedef requires a name"
-            override = self.pragma_override(at, message)
-            if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
-                self.pedantic_error(at, message)
+        if any(value == "typedef" for value, _ in mods) and not self.in_system_text(p.lexpos(1)):
+            self.no_name_extension(p, "typedef requires a name")
 
     @staticmethod
     def declares_tag_or_enumerators(specifiers):

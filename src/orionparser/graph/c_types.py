@@ -2760,7 +2760,7 @@ class TypeChecks:
     def check_condition_types(self, s, expression, switch=False):
         """The controlling expression of if / while / do / for (scalar) and switch (integer), at the keyword (once it
         is read, before the body)."""
-        self.about(expression if expression is not None else s)
+        self.about(expression if expression is not None else s, written=expression is not None)
         if not self.check_on or expression is None:
             return
         t = self.value_ft(expression)
@@ -2833,7 +2833,7 @@ class TypeChecks:
         """`T x = expr;`: the conversion, at the declared name."""
         if not self.check_on:
             return
-        self.about(init)
+        self.about(init, written=True)
         target = self.var_ft.get(var)
         if target is None or target[0] in ("a", "f"):
             return
@@ -3027,7 +3027,7 @@ class TypeChecks:
         InitializationSequence for an array: IsStringInit, FK_ArrayNeedsInitList), at the declared name."""
         if not self.check_on or init is None or init.get("type") == "InitializerList":
             return
-        self.about(init)
+        self.about(init, written=True)
         target = self.var_ft.get(var)
         if target is None or target[0] != "a":
             return
