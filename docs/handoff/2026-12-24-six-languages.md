@@ -28,7 +28,7 @@
 | `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(取り込み済み。検証中) |
 | `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(取り込み済み) |
 
-| `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(Maker TS-D、sonnet、worktree `/home/user/wt/tsd`。作業中) |
+| `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(取り込み済み。検証中) |
 | `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(Maker、sonnet、worktree `/home/user/wt/lc`。作業中) |
 | `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクト 10 本の固定版、`setup.sh jscorpus`、全ノード照合)(取り込み済み) |
 
@@ -109,6 +109,24 @@
   (typescript-estree 8.75.0 と同じ。tsc は `module`)。
 - ほかに流して差 0: `check_ts_alias_shapes.py` の 30 余りの選択、`check_ts_fixture_options.py` の `externalModules` 615・`jsx` 332・`types` 854・`es6` 1181 ほか。
   全体(8,965 件の行列)は未確認。
+
+### 3.2.1 TS の診断の差 4 形の直し(Maker TS-D の報告。`cloud/ts-diag` の `a8d25e8a` を取り込み済み)
+
+- 4 つの検査は差 0 になった(Maker の測定。一致 / 両者拒否): `access_trivia` 61 / 43、`namespace_await` 294 / 194、`statement_starts` 1,614 / 1,004、
+  `type_list_starts` 木の一致 1,465・最初の診断の一致 842・ほかの両者拒否 426。
+- 直し方: A = TS18030 の開始を直前の `?.` / `.` の終わりに。B = 新しい `languages/typescript/await_reparse.py`(523 行)で、TypeScript の 1 回目の読み
+  (`await /re/` を割り算として読む)のトークンの消費とエラー回復をたどり、`reparseTopLevelAwait` を同じ規則で回す。C = 埋め込み文の先頭の `let` を TS1440 に、
+  改行では文を切る。D = 引数の先頭のリテラルを普通の式として読み、`:` は TS1005、`?:` は TS1109 など。
+- 周辺の変種(新しい道具 `check_ts_diag_variants.py`。受理 / 拒否、最初の診断の番号・位置・長さ、木・トークン・コメントを TypeScript 5.9.3 と比べる):
+  A 504・B 296・C 3,612・D 2,772 例で差 0。
+- **満たせなかったもの(B の一部)**: 正規表現の中身を乱数で作った 1,000 例のうち **37 件**が食い違う(出発点は 296 件)。
+  最小例(`.mts`): `await /@,/g;\ninterface I extends await{}` は TypeScript が受理、Orion は TS1109 で拒否。割り算として読まれた任意の文字列に対する
+  TypeScript のエラー回復を、よく出るトークンの分しか再現していないため。全部合わせるには TypeScript のパーサの回復をほぼ丸ごと移す必要がある、という見立て。
+  ほかに、正規表現を含まない区切りのずれ(`await {}; type T=await; const z=1;` の系統。24 例中 14 件。出発点と同じ)と、
+  一般の構文エラーに診断の番号と長さが無い(`(x+1:T)=>0;`、`let x y;`。以前からの性質)が残る。
+- 既存の照合(Maker の測定): 全ノード照合 4 本とも不一致 0(conformance 6,357、compiler tests 7,690、lib 101、src/compiler 77)。
+  TypeScript のテスト 426 → 460(追加 34)、JavaScript 323 → 323。小さい検査 10 種は前後で同じ。
+- 司令塔の測り直し: J1 の測り直し(`lang3`)が終わってから、取り込み後の固定した木で流す。独立検証: Checker TS-D(opus)。
 
 ### 3.3 実コードのコーパス(Maker の報告。`cloud/lang-corpus` の `ef3b5d92` を取り込み済み。`src/` は変えていない)
 
@@ -217,5 +235,7 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
   展開後の大きさは 326 MB(目安の 300 MB を少し超える)。zustand のテスト 1 件が固定版の Node で落ちるが、そのまま使う(呼び出しの記録には、落ちるテストを除いて使う)。
 - **Java の位置の付け方**。javac の全ノードと 1 対 1 にするには、名前(`a.b.c`)を文字列 1 つで持つ今の AST の形を変える必要がある。
   司令塔の判断: AST の形は変えず、Orion のノード単位で javac の範囲と一致させる(javac だけにあるノードは、名前を付けた除外の分類に入れる)。名前の位置がグラフで要る所には `nameRange` を足す。
+- **TypeScript の `await /正規表現/` の後の文の区切り**(§3.2.1)。乱数の 1,000 例で 37 件が残る。全部合わせるには TypeScript のパーサのエラー回復を広く移す必要がある。
+  司令塔の判断: 諦めずに残る差として件数つきで記録し、TypeScript の構文エラーの段階(T の診断)で opus の Maker に差し戻す。JavaScript のグラフの実装は止めない。
 - **明示の Module で `class C { x = await 1 }` を受理する不具合**(J1 の前から。Node も acorn も拒否)。司令塔の判断: 直す(正解役と一致させる。結果が変わるのは不正な入力だけ)。
   Checker J1 の結果とあわせて、J1 の手直しとして Maker に出す。
