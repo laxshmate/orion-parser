@@ -1,6 +1,6 @@
 // Reference trees for check_ts_ast.py / check_js_ast.py.
 //   node estree_oracle.cjs ts <cases.json> <start> <end>
-//   node estree_oracle.cjs js <cases.json> <start> <end> [script|module]
+//   node estree_oracle.cjs js <cases.json> <start> <end> [script|module|commonjs]
 // cases.json: [{name, source}]. One JSON line per case on stdout:
 //   {i, ok:true, ast, locBad}  /  {i, ok:false, error}
 // `loc` is verified against `range` (line breaks \r\n \n \r U+2028 U+2029, columns in UTF-16 units)
@@ -134,8 +134,13 @@ for (let i = start; i < end; i++) {
       const wanted = c.goal || goal;
       const attempt = (sourceType) => {
         tokens = []; comments = [];
-        return acorn.parse(c.source, {ecmaVersion: 2024, sourceType, locations: true, ranges: true,
-          allowHashBang: true, allowReturnOutsideFunction: false,
+        // CommonJS: acorn >= 8.15 (ORION_ACORN_LATEST) has sourceType "commonjs"; 8.14.1 gets the closest settings.
+        const commonjs = sourceType === 'commonjs';
+        const latest = commonjs && process.env.ORION_ACORN_LATEST;
+        const parser = latest ? require(latest).Parser : !commonjs ? acorn.Parser
+          : acorn.Parser.extend(Base => class extends Base { get allowNewDotTarget() { return true; } });
+        return parser.parse(c.source, {ecmaVersion: 2024, sourceType: commonjs && !latest ? 'script' : sourceType,
+          locations: true, ranges: true, allowHashBang: true, allowReturnOutsideFunction: commonjs && !latest,
           onToken: t => { if (t.type.label !== 'eof') tokens.push(t); },
           onComment: (block, text, s, e) => comments.push({type: block ? 'Block' : 'Line', value: text, start: s, end: e})});
       };

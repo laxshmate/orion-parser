@@ -13,7 +13,7 @@ The run is resumable: every case's outcome is appended to the --state file, and 
 
 Usage:
   python tools/conformance/check_ts_ast.py CASES.json --state OUT.jsonl [--start N] [--end N] [--chunk 200]
-  python tools/conformance/check_js_ast.py CASES.json --state OUT.jsonl [--goal script|module|auto]
+  python tools/conformance/check_js_ast.py CASES.json --state OUT.jsonl [--goal script|module|commonjs|auto]
 """
 from __future__ import annotations
 
@@ -74,8 +74,9 @@ def orion_tree(mode, case, goal):
         pipeline = TypeScriptPipeline(case["name"])
         pipeline.ast_shape = "estree"
         return pipeline.parse(case["source"])
-    from orionparser.languages.javascript.pipeline import JavaScriptModulePipeline, JavaScriptPipeline
-    pipeline = (JavaScriptModulePipeline if goal == "module" else JavaScriptPipeline)()
+    from orionparser.languages.javascript.pipeline import (
+        JavaScriptCommonJSPipeline, JavaScriptModulePipeline, JavaScriptPipeline)
+    pipeline = {"module": JavaScriptModulePipeline, "commonjs": JavaScriptCommonJSPipeline}.get(goal, JavaScriptPipeline)()
     pipeline.ast_shape = "estree"
     return pipeline.parse(case["source"])
 
@@ -219,7 +220,7 @@ def _main(mode):
     parser.add_argument("--end", type=int, default=10**9)
     parser.add_argument("--chunk", type=int, default=200)
     parser.add_argument("--limit", type=int, default=8, help="differences kept per kind and case")
-    parser.add_argument("--goal", choices=("script", "module", "auto"), default="auto",
+    parser.add_argument("--goal", choices=("script", "module", "commonjs", "auto"), default="auto",
                         help="JavaScript source type: auto = script when acorn accepts it as a script, else module (a case may carry its own goal)")
     parser.add_argument("--keep-worktrees", action="store_true", help="do not drop cases under .claude/worktrees")
     parser.add_argument("--label")
