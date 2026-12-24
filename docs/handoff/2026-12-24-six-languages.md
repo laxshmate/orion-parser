@@ -99,7 +99,13 @@
   エンジンは `.py` を C の解析器で読む(以前からの挙動で、おそらく誤り)。`tests/engine` の 21 件は vscode-triview のサンプルがここに無いのでスキップ。
 - **以前からの C の不具合**(司令塔が段階 1 の基準 202a865 でも再現を確認): `void a(void) { extern int q(int); }`(ブロックの中の `extern` 宣言)を含むフォルダの `graph` / `list` が、
   `graph/project.py` の `merge_graphs` で `TypeError: unhashable type: 'dict'` で落ちる(`ast` 辺の属性 `decl_place` が dict)。ファイルが 2 つ以上あれば `analyze` も落ちる。
-  `tests/conformance/c_cases` では `b13_later_ok.c`、`c05_asm_labels.c`、`k05_composite_arrays.c` が単独で落ちる。直す担当: Maker(`cloud/c-merge-fix`。作業中)。
+  - **1 回目の報告**(Maker。`cloud/c-merge-fix` の `ab77bea4`。push 済み、まだ取り込んでいない): 原因は、結合のときの辺の重複の判定が属性をそのままハッシュしていたこと。
+    ブロックの中の宣言の `ast` 辺は `decl_place`(dict)、`param_places`(list)、`decl_children`(list)を持つ。値を中身で比べる形に直し、`decl_children`(ノードの ID の並び)の付け替えも足した。
+    `tests/conformance/c_cases`(218 本)で単独で落ちていたのは 14 本(`extern` の無い `void f(void) { int q(int); }` でも落ちていた)。
+    直す前に落ちなかった入力(`c_projects` の 12 フォルダ、zlib、lua、`c_cases` の 204 本)は、結合したグラフの JSON がバイト一致。`check_c_project.py` は 13 本とも一致(新しい事例 `p14_block_extern` を含む)。
+  - **もう 1 つ誤りが見つかった**: `list` と `analyze` の呼び出し関係が、ブロックの中の宣言の先の**定義**を本体の一部としてたどるために誤る(1 ファイルでも起きる)。
+    `static int h(void){return 1;}` / `void a(void){ extern int q(void); }` / `int q(void){ return h(); }` で、`analyze` が `a → h` を報告し、`q → h` が消える。グラフそのものは正しく、読む側の不具合。
+    同じ Maker が続けて直している(走査を全部洗い出し、clang の呼び出し関係と突き合わせる。なぜ今までの検査で見つからなかったかも調べさせている)。
 
 ### 3.1 JS / TS の材料と道具(Maker の報告。`cloud/lang-env` の `401fb359` を取り込み済み)
 
