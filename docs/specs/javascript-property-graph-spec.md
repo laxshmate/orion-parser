@@ -57,48 +57,99 @@ ES2024 の外の構文は今のパーサが拒否する。`import … with {…}
 | `.ts` / `.tsx` / `.d.ts` | TypeScript | §12.1 の判定(tsc の規則) |
 
 **ゴールは 3 種類ある。** 言語仕様のゴールは Script と Module の 2 つだが(ES §16)、Node は CommonJS のファイルを関数の本体として
-実行する。CommonJS では次が Script と違う。
+読む(`exports` `require` `module` `__filename` `__dirname` を引数に取る関数)。
 
 | 項目 | Script | CommonJS | Module |
 |---|---|---|---|
 | 最上位の `return` | 構文エラー | できる | 構文エラー |
 | 最上位の `new.target`、`arguments` | 構文エラー / 大域の名前 | 関数の中と同じ | 構文エラー / 大域の名前 |
+| 最上位の `let` / `const` / `class` で `exports` など 5 つの名前 | できる | 構文エラー(引数と重なる) | できる |
 | 最上位の `var` / 関数宣言 | 大域オブジェクトのプロパティ | そのファイルの局所 | モジュールの局所 |
 | 最上位の `this` | 大域オブジェクト | `module.exports` | `undefined` |
 | 既定で strict | いいえ | いいえ | はい(ES §11.2.2) |
-| 暗黙の名前 | なし | `exports` `require` `module` `__filename` `__dirname` | なし |
+| `<!--` `-->` のコメント | ある | ある | ない |
 | 最上位の `await` | 識別子 | 識別子 | await 式 |
 
-CommonJS の最上位の `return` と `new.target` が Node で通ることは確かめた [確認]。**今の Orion は `.cjs` を Script として読むので、
-この 2 つを構文エラーにする** [確認: `unexpected return outside function`、`unexpected invalid new.target`]。段階 J1 で直す。
+実装(段階 J1):
 
-既定のゴールでないものを読むため `--source-type {auto,script,commonjs,module}` を用意する。既定は `auto`。Test262 と、HTML の
-`<script>` で読むファイルは `script` を使う(`auto` が `script` を選ぶことは無い)。
+- `JavaScriptPipeline`(Script)、`JavaScriptModulePipeline`、`JavaScriptCommonJSPipeline`。`JavaScriptPipeline("auto"|"script"|"commonjs"|"module")`
+  でも指定できる。ファイルから作ったもの(`from_path`、`registry.get_pipeline`)の既定は `auto`。`get_pipeline(path, source_type=…)` で指定する。
+- CLI は `parse` と `tokens` に `--source-type {auto,script,commonjs,module}`(既定 `auto`)。Test262 と、HTML の `<script>` で読む
+  ファイルは `script` を使う(`auto` が `script` を選ぶことは無い)。
+- ファイルを渡さない使い方(`JavaScriptPipeline().parse(source)`)は、前と同じ Script。
+- 結果は `ParseResult.stats` の `goal`(`script` / `commonjs` / `module`)と `goal_reason`(`extension` / `package-type` /
+  `syntax-detection` / `default` / `option`)。グラフを作る段階で `File` ノードに移す。
+- ESTree の `Program.sourceType` は、CommonJS では `script`(acorn 8.15 以降の `sourceType: "commonjs"` と同じ)。
 
 ### 2.3 `.js` のモジュール判定
 
-Node と同じ規則にする。入力の例と結果は、Node 22.24.0 で動かして得た [確認]。**固定版の 24.20.0 で取り直す**(判定の細部は
-版で変わってきた所)。
+Node と同じ規則にする。以下はすべて固定版の Node 24.20.0 に聞いて確かめた(`tools/conformance/check_js_module_kind.py`。
+規則の出どころは Node の `lib/internal/modules/{cjs/loader.js, esm/get_format.js}`、`src/node_modules.cc`、`src/node_contextify.cc`)。
+正解役の答えは `node ファイル` の読み方とする。
 
-1. そのファイルから上へ、最も近い `package.json` を探す。`node_modules` の境界は越えない。
-   例: `v/package.json` が `"type": "module"` でも、`v/node_modules/dep/x.js` は CommonJS になった。`v/sub/x.js` は Module。
-2. `"type": "module"` なら Module。`"type": "commonjs"` なら CommonJS(中に `import` があれば構文エラー。判定し直さない)。
-3. `"type"` が無い、または `package.json` が無いとき、まず CommonJS として読む。ES モジュールの構文が原因で失敗したら、Module として
-   読み直す(Node の syntax detection)。
+**拡張子と場所**
+
+1. シンボリックリンクは先に解決し、解決した先の名前と場所で決める(`l.mjs` が `x.cjs` を指せば CommonJS)。
+2. `.mjs` は Module、`.cjs` は CommonJS。このとき `package.json` は読まない(壊れていてもよい)。
+3. `.js` は、そのファイルのディレクトリから上へ、最初にある `package.json` を使う。`node_modules` という名前(大文字小文字を区別)の
+   ディレクトリに着いたら、その中の `package.json` も見ずにやめる。`package.json` という名前のディレクトリは無いものとする。
+4. `"type"` が `"module"` なら Module、`"commonjs"` なら CommonJS(中に `import` があれば構文エラー。判定し直さない)。
+   ほかの文字列(`"Module"`、`""`、`"esm"`)は「無い」と同じ。
+5. 使う `package.json` が壊れていれば、そのファイルは読めない(`ERR_INVALID_PACKAGE_CONFIG`。Orion は `Invalid package config …` で失敗する)。
+   「壊れている」の範囲は Node の読み方(simdjson で最上位の項目だけをたどる)に合わせる:
+   - 壊れている: 空、根がオブジェクトでない、コメント、末尾のカンマ、閉じていない文字列・括弧、文字列の中の制御文字、不正な UTF-8、
+     文書の最後の文字が `}` でない、最上位の項目の区切りの誤り、`name` が文字列でない、`type` が文字列でない(数、`null`、配列)、
+     `name` / `type` / 文字列の `exports` の不正なエスケープ。
+   - 壊れていないことになる: 入れ子の値の中の誤り(`{"a":[1,,],…}`)、最上位の不正な数や単語(`"a": tru`)、根を閉じた後の余分な文字
+     (最後が `}` のとき)、ほかの項目の不正なエスケープ。
+   - キーはエスケープを解かずに比べる(`"t\u0079pe"` は `type` でない)。値は解く。`type` が 2 回あれば、後の `module` / `commonjs` が勝つ。
+     BOM は 1 つだけ読み飛ばす。
+
+**構文の検出(`"type"` が無い、または `package.json` が無い `.js`)**
+
+まず CommonJS として読む。読めればそれで決まり。読めないとき、Node は V8 の誤りの文面で次のように決める。
+
+| CommonJS としての最初の誤り | 結果 |
+|---|---|
+| `import` 文、`export`、`import.meta` | Module(Module として読めなければ、その誤りで拒否) |
+| 包みの 5 つの名前の再宣言、最上位の `await` が原因で、文面が `await is only valid…` / `Unexpected …` / `missing ) after argument list` | Module として読めれば Module、読めなければ CommonJS の誤りで拒否 |
+| ほかの文面 | CommonJS の誤りで拒否(Module として読める内容でも) |
+
+「ほかの文面」で Module として読めるファイルになる例(Node の癖。Orion も同じにする):
 
 | `.js` の中身(`"type"` なし) | 結果 |
 |---|---|
-| `import fs from 'fs'`、`export const q = 1`、`import.meta` | Module |
-| 最上位の `await 1` | Module |
-| `const require = 1; await 1;` | Module |
-| `const module = 1;` だけ | CommonJS の包みの名前と重なるので失敗し、Module になる(`typeof require` が `undefined`) |
-| `import('fs')` だけ、`return …` | CommonJS |
-| `var await = 1; import.meta;` | どちらでも読めず構文エラー |
+| `` `${await 1}` ``、`` `${x = await 1}` ``(`${…}` の直下の await) | 拒否(`Missing } in template expression`) |
+| `` `${f(await 1)}` ``、`` `${[await 1]}` ``、`` `${1 ? await 1 : 2}` `` | Module |
+| `` `${await 1}`; export {} `` | 拒否(先の誤りで決まる) |
+| `` export {}; `${await 1}` ``、`` const module = 1; `${await 1}` `` | Module |
+| `await /\d/`、`await /'/`(CommonJS では割り算と読んで字句の誤り) | 拒否 |
+| `await /^a/.source` | Module |
 
-`"type": "Module"` のような未知の値は CommonJS の中身で CommonJS になった。「無い」と同じ扱いかどうかは、この試しでは区別できていない。
+ほかの例: `const module = 1;` だけでも Module(`typeof require` が `undefined`)。`import('fs')` だけ、`return …` は CommonJS。
+`var await = 1; import.meta;` は Module として読まれて拒否。`node_modules` の下の `.js` でも検出は働く。
 
-結果は `File` ノードの `goal`(`script` / `commonjs` / `module`)と `goal_reason`(`extension` / `package-type` /
-`syntax-detection` / `option` / `default`)に入れる。
+**ファイルの先頭**
+
+`#!` の行はどのゴールでも使える(先頭の 1 文字目から)。BOM の後の `#!` は、`.mjs` と `"type":"module"` では使えるが、
+CommonJS と構文の検出では拒否される(CommonJS の読み込みは BOM を残す)。
+
+**Node の読み込み方で違う所**(正解役は `node ファイル`): BOM + `#!` のとき、`require` は ES モジュールを拒否し、`import` は
+CommonJS のファイルを受理する。大文字の拡張子(`.JS`、`.CJS`)は `import` が `ERR_UNKNOWN_FILE_EXTENSION` にする。
+
+**Module の読み方で、V8(Node)と acorn が違う所**
+
+Node として読む(`auto`)ときだけ、次の 2 つを拒否する。`--source-type module` で明示した読み方と `JavaScriptModulePipeline` は
+変えていない(§2.5 の通り acorn を正解役にする)。
+
+| 形 | V8 | acorn 8.14.1 | 明示した Module の Orion |
+|---|---|---|---|
+| Module の中の `<!--`(例 `a <!--b`) | 拒否(HTML コメントは使えない) | 受理(`a < !--b`) | 受理 |
+| クラスのフィールドの初期値の `await`(`class C { x = await 1 }`) | 拒否 | 拒否 | **受理(不具合。未修正)** |
+
+**残っている差**: 両方の読み方で拒否されるファイルは、Node と Orion で「どちらの読み方の誤りとして報告するか」が違うことがある
+(包みの名前の再宣言や `with` と、後ろの `import` が同じファイルにある場合)。受理 / 拒否は同じ。誤りの位置をそろえる段階(J11)で扱う。
+ES2024 の外の構文(正規表現の修飾子、import attributes など)は、Node は受理し Orion は拒否する(Script でも CommonJS でも同じ)。
 
 ### 2.4 出力
 
@@ -967,6 +1018,8 @@ TypeScript の未初期化の検査(TS2454)は一部にだけ答えるので、�
   `ecmaVersion: 2024` を指定)、ESLint 10.1.0、eslint-scope 9.1.2。固定版は手元に無かった。
 - どれも数行の自作の入力で、**道具が答えを出せるかと、答えの形を見ただけ**。コーパスでは 1 本も流していない。
 - Orion 側は `105930b9` の `parse --json` / `graph` / `list` / `analyze`。
+
+§2.2 と §2.3 は、段階 J1 で固定版の Node 24.20.0 に聞き直して書き直した(`tools/conformance/check_js_module_kind.py`)。
 
 ### 16.2 確かめていないこと
 
