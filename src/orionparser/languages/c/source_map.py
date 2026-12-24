@@ -445,7 +445,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     from orionparser.graph.c_builder import build_c_graph
     if getattr(_ORDERING, "active", False):     # (not again inside its own analyses)
         return None
-    found = []
+    found, literal = [], None           # (``literal``: the place of the literal the error is about)
     cut, completed = getattr(error, "cut", None), getattr(error, "completion", None)
     passes = [dict(tolerant=True)]
     if getattr(error, "pedantic", False):
@@ -472,6 +472,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     elif cut is None:
         as_zero = _zero_literal_edit(error)
         if as_zero is not None:
+            literal = as_zero.literal
             passes.insert(0, dict(tolerant=False, edit_preprocessed=as_zero, _collect_pedantic=True,
                                   keep_undeclared=True))
     if getattr(error, "pending_flush", False):
@@ -553,7 +554,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             acted_from = getattr(first[0], "acted_from", None)
         else:
             first = None
-        for at, until, message, early, start, acting in unit.collected_semantic:
+        for at, until, message, early, start, acting, whole in unit.collected_semantic:
             specified = isinstance(acting, tuple) and acting[0] == "specifiers"
             if specified and acted_from is not None or isinstance(acting, tuple) and acting[0] == "later" \
                     and acting[1] not in unacted and at is not None and acting[1] is not None and at < acting[1] \
@@ -572,9 +573,11 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 continue
             # (a construct that holds the undeclared identifier is acted on after the typo is reported, unless
             # Clang checks it first: ``early``)
-            literal = getattr(extra.get("edit_preprocessed"), "literal", None)
-            if literal is not None and start is not None and until is not None and start <= literal < until:
+            if literal is not None and whole is not None and until is not None and whole <= literal < until:
                 continue                        # (it holds the literal: `if ((I4)5.xx)`)
+            if literal is not None and isinstance(name_at, int) and name_at < literal \
+                    and _in_declarator_attribute(error.source_text, name_at, literal):
+                continue                        # (`int a[-1] __attribute__((aligned(08)))`: read with the declarator)
             holds = start is not None and until is not None and start <= error.offset < until
             bound = typo_limit if early or not holds else limit
             if at is not None and at < bound and until is not None and until <= bound:
@@ -623,6 +626,32 @@ def _zero_literal_edit(error):
         return source[:at] + "0" + " " * (end - at - 1) + source[end:]
     as_zero.literal = literal.start()
     return as_zero
+
+
+def _in_declarator_attribute(source, name_at, offset):
+    """Is ``offset`` in the arguments of a GNU attribute written after the declarator whose name is at ``name_at``
+    (before its initializer, the next declarator, a body)?  Clang reads them before Sema acts on the declarator."""
+    begin = source.rfind("__attribute", name_at, offset)
+    if begin < 0:
+        return False
+    inside = source[begin:offset]
+    if inside.count("(") <= inside.count(")"):
+        return False
+    depth = 0
+    for c in source[name_at:begin]:
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        elif depth == 0 and c in ",;={}":
+            return False
+        if depth < 0:
+            # (`(*a)[-1]`: the parenthesis of the declarator itself, not that of a parameter list)
+            opening = source.rfind("(", 0, name_at)
+            if c != ")" or opening < 0 or not re.fullmatch(r"[*\s]*", source[opening + 1:name_at]):
+                return False
+            name_at, depth = opening, 0
+    return depth == 0
 
 
 def _declaration_end_after(source, offset):

@@ -779,6 +779,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 typeof_dims = self.typeof_dims.get(id(spec), [])
             elif kind == "AlignmentSpecifier":
                 aligns.append(spec["operand"])
+                self.attributes_read_before(spec, specs)
+                self.operand_errors(spec["operand"])
         words = self.spec_words(specs)
         if not standalone and not nameless:
             self.check_target_type(specs, declarator)
@@ -1064,17 +1066,18 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 # (Sema::ActOnField: CheckFieldDecl, then the attributes; audit9 Zg)
                 later = variably + self.hold(self.acting_on, ("later", own), self.check_member, node, name, field_ft, field_at, chain,
                                   width, None, self.start_of(member), seen)
-                later += self.hold(self.acting_on, ("later", own), self.check_attribute_sema, groups, "field", field_ft,
-                                   name, declarator=field["declarator"], spec_start=self.start_of(member))
-                later += self.hold(self.acting_on, ("later", own), self.check_alignas, info, ct, self.array_dims(chain),
-                                   field_ft, groups)
+                later += self.attributes_as_written(
+                    self.hold(self.acting_on, ("later", own), self.check_attribute_sema, groups, "field", field_ft,
+                              name, declarator=field["declarator"], spec_start=self.start_of(member)),
+                    self.hold(self.acting_on, ("later", own), self.check_alignas, info, ct, self.array_dims(chain),
+                              field_ft, groups))
                 seen.add(name)
                 flexible.append((name, field_ft, field_at))
                 bit_width = self.folded(width) if width is not None else None   # None when not solved
                 held = None
                 if width is not None:
-                    held = self.hold(self.check_bitfield, width, bit_width, name, self.name_offset(field["declarator"]),
-                                     field_ft, self.start_of(member))
+                    held = self.hold(self.acting_on, own, self.check_bitfield, width, bit_width, name,
+                                     self.name_offset(field["declarator"]), field_ft, self.start_of(member))
                 idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.{name}")
                 var = self.add(M.VAR, None, idspec, loc=self.where(self.declarator_loc(field, field["declarator"])),
                                name=name, type=self.render(info["words"], chain),
@@ -1178,7 +1181,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if not isinstance(value, int):
             return None
         self.nodes[var]["bit_width"] = value
-        return self.hold(self.check_bitfield, width, value, name,
+        return self.hold(self.acting_on, field_at, self.check_bitfield, width, value, name,
                          field_at if name is not None else self.start_of(member), field_ft, self.start_of(member))
 
     def alignment_value(self, operand):
@@ -1864,6 +1867,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     continue
                 pinfo = self.specs(param["specifiers"])
                 pname, pchain = self.chain(param["declarator"]) if param["declarator"] is not None else (None, [])
+                self.forget_types(pchain, parameters)
                 var = self.prototype_param(param, pinfo, pname, pchain, name)
                 made.append(var)
                 self.attach_typeof(var, param["specifiers"])
@@ -2054,15 +2058,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.acting = ("later", self.acting)            # (an error the parser finds may come between: audit9 Zc)
         if "register" in info["storage"]:
             self.check_alignas_subject(info.get("specifiers"), info["storage"])
-        self.check_attribute_sema(groups, "var", self.declaration_ft(info, chain), name, info["storage"],
-                                  init=item.get("initializer"), local=self.fn is not None,
-                                  declarator=item["declarator"], spec_start=self.start_of(self.cur_decl))
+        attributes = self.hold(self.check_attribute_sema, groups, "var", self.declaration_ft(info, chain), name,
+                               info["storage"], init=item.get("initializer"), local=self.fn is not None,
+                               declarator=item["declarator"], spec_start=self.start_of(self.cur_decl))
         early_align = self.plain_alignments(info) and all(
             d is None or isinstance(d, int) for d in self.array_dims(chain))
         self.align_checked = item if early_align else None
         if early_align:
-            self.check_alignas(info, (info["base"][0], self.derivs(chain) + info["base"][1]), self.array_dims(chain),
-                               self.declaration_ft(info, chain), groups)
+            attributes = self.attributes_as_written(attributes, self.hold(
+                self.check_alignas, info, (info["base"][0], self.derivs(chain) + info["base"][1]), self.array_dims(chain),
+                self.declaration_ft(info, chain), groups))
+        self.release(attributes)
         self.check_ordinary_redefinition(name, self.declaring_offset)
         self.check_predeclared_typedef(name, self.declaring_offset)
         storage_words = info["storage"]
@@ -2252,12 +2258,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         return new_ft
 
     def plain_alignments(self, info):
-        """The operand of every `_Alignas` of the declaration is an integer constant expression without an error of its
-        own (or a type name): check_alignas may run before the operands are built (audit9 Zg)."""
+        """The errors of the operands of the declaration's `_Alignas` have been reported (operand_errors, with the
+        specifiers): check_alignas may run before the operands are built (audit9 Zg; spec 12.22.22)."""
         for operand in info["align"]:
-            if operand.get("type") != "TypeName" and (
-                    not _plain_expression(operand) or self.names_unresolved(operand) or self.ice_problem(operand) is not None
-                    or not isinstance(self.alignment_value(operand), int)):
+            if has_statement_expression(operand) or self.names_unresolved(operand) or self.defines_tag(operand):
                 return False
         return True
 
@@ -4364,6 +4368,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     continue                    # `f(void)`
                 pinfo = self.specs(param["specifiers"])
                 pname, pchain = self.chain(param["declarator"]) if param["declarator"] is not None else (None, [])
+                self.forget_types(pchain, parameters)
                 src = param
             pderivs = self.derivs(pchain)
             # A parameter of array / function type is adjusted to a pointer.
@@ -5710,26 +5715,6 @@ def _macro_record(macro, col):
 _TYPE_QUALS = {"const", "volatile", "restrict", "_Atomic"}
 _TYPE_WORDS = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
                "_Complex", "__int128"} | _TYPE_QUALS
-
-
-def _plain_expression(e):
-    """``e`` has only literals, names, operators and casts: nothing whose own errors the constant evaluator passes over
-    (`_Generic`, a call, a statement expression …)."""
-    pending = [e]
-    while pending:
-        x = pending.pop()
-        if isinstance(x, list):
-            pending.extend(x)
-        elif isinstance(x, dict):
-            if x.get("type") not in ("NumericLiteral", "CharacterLiteral", "Identifier", "UnaryExpression",
-                                     "BinaryExpression", "ConditionalExpression", "CastExpression", "TypeName"):
-                return False
-            if x.get("type") == "TypeName":
-                if x.get("declarator") is not None or not all(isinstance(s, str) for s in x["specifiers"]):
-                    return False
-            else:
-                pending.extend(v for v in x.values() if isinstance(v, (dict, list)))
-    return True
 
 
 def _written_storage(storage):

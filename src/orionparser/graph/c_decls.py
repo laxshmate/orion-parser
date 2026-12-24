@@ -631,6 +631,12 @@ class DeclChecks:
                 name, pchain = self.chain(p.get("declarator"))
                 groups = self.parameter_groups(d, p)
                 self.check_parameter_shapes(pchain, depth=depth + 1)
+                if groups:              # (the bounds are read before the attributes after them; spec 12.22.22)
+                    names = {self.chain(q.get("declarator"))[0] for q in d["parameters"] if q.get("type") == "Parameter"}
+                    for size in [x["size"] for x in reversed(pchain) if x["type"] == "ArrayDeclarator"
+                                 and isinstance(x.get("size"), dict)]:
+                        if not self.names_any(size, names):
+                            self.operand_errors(size)
                 self.check_attribute_parse(groups)
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
                 self.acting_on(at if at is not None else self.start_of(p), self.check_parameter_declarator, p, name,
@@ -1094,6 +1100,75 @@ class DeclChecks:
             self.type_reject(self.start_of(specs[0]), f"requested alignment is less than minimum alignment of "
                                                       f"{found[1]} for type {self.show(t)}")
 
+    def operand_errors(self, e):
+        """The errors of the operators in ``e``, an expression among the specifiers or in a declarator, as they are
+        read: before what comes after it is acted on, though its nodes are built later (attribute_operands; spec
+        12.22.22)."""
+        if not self.check_on or has_statement_expression(e) or self.names_unresolved(e) or self.defines_tag(e):
+            return
+        self.acting_on(None, self.attribute_operands, e)
+
+    def forget_types(self, chain, parameters):
+        """The types remembered for the bounds in ``chain`` that name one of ``parameters``: they were asked for before
+        the parameters were in scope (`char *n; int f(int n, int a[n * 2]);`; spec 12.22.22)."""
+        names = None
+        for d in chain:
+            size = d.get("size") if d["type"] == "ArrayDeclarator" else None
+            if not isinstance(size, dict):
+                continue
+            if names is None:
+                names = {self.chain(q.get("declarator"))[0] for q in parameters if q.get("type") == "Parameter"}
+            if not self.names_any(size, names):
+                continue
+            pending = [size]
+            while pending:
+                x = pending.pop()
+                if isinstance(x, dict):
+                    self.ft_memo.pop(id(x), None)
+                    self.vla_memo.pop(id(x), None)
+                    pending.extend(x.values())
+                elif isinstance(x, list):
+                    pending.extend(x)
+
+    def attributes_read_before(self, spec, specs):
+        """The errors of the attributes written before ``spec`` (an `_Alignas`) among the specifiers ``specs``: their
+        arguments are read before its operand (`__attribute__((aligned(u))) _Alignas(y.z) int a;`)."""
+        begin = self.start_of(spec)
+        if not self.check_on or begin is None or not self.attribute_offsets:
+            return
+        at, words = begin, {s for s in specs if isinstance(s, str)}
+        while True:
+            at = self.leading_attributes(at)
+            word = re.search(r"([A-Za-z_]\w*)\s*\Z", self.source[max(0, at - 60):at])
+            if word is None or word[1] not in words:
+                break
+            at -= len(word[0])
+        self.acting_on(None, self.check_attribute_parse, self.group_offsets(at, begin))
+
+    @staticmethod
+    def defines_tag(e):
+        """A structure, union or enumeration is defined in ``e`` (a type name in it)."""
+        pending = [e]
+        while pending:
+            x = pending.pop()
+            if isinstance(x, list):
+                pending.extend(x)
+            elif isinstance(x, dict):
+                if x.get("members") is not None or x.get("enumerators") is not None:
+                    return True
+                pending.extend(v for v in x.values() if isinstance(v, (dict, list)))
+        return False
+
+    @staticmethod
+    def attributes_as_written(attributes, alignas):
+        """The held errors of the attributes of a declaration (check_attribute_sema) and of its `_Alignas`
+        (check_alignas) in the order Clang makes them: ProcessDeclAttributes takes a value of `_Alignas` where it is
+        written among the attributes, CheckAlignasUnderalignment comes after all of them; spec 12.22.22."""
+        if not attributes or not alignas or alignas[0][1].startswith("requested alignment is less than"):
+            return attributes + alignas
+        at = next((i for i, held in enumerate(attributes) if held[0] > alignas[0][0]), len(attributes))
+        return attributes[:at] + alignas + attributes[at:]
+
     # -- _Generic ----------------------------------------------------------------------------------------------
     def check_generic(self, e):
         """C17 6.5.1.1p2: no two association types compatible; the controlling type compatible with one of
@@ -1116,6 +1191,10 @@ class DeclChecks:
                 return
             t = self.type_name_ft(target)
             if t is None:
+                return
+            if self.void_t(t) or t[0] == "f" or t[0] in ("a", "s", "e") and self.incomplete(t):
+                self.type_reject(self.start_of(target), f"type {self.show(t)} in generic association "
+                                                        f"{'not an object type' if t[0] == 'f' else 'incomplete'}")
                 return
             for earlier in seen:
                 if self.compatible(earlier, t):

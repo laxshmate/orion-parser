@@ -475,11 +475,18 @@ class AttributeChecks:
             if e.get("name") == "__builtin_offsetof":
                 self.check_offsetof(e)
             return
-        silent = kind == "UnaryExpression" and e.get("operator") == "__extension__"
-        self.extension_depth += silent
+        operator = e.get("operator") if kind == "UnaryExpression" else None
+        if operator == "&" and isinstance(e.get("operand"), dict) and e["operand"].get("operator") == "*":
+            self.after_amp.add(id(e["operand"]))        # (as the builder notes it: `&*vp`)
+        # (the operands that are not evaluated: `sizeof(*vp)` has the error of sizeof, not that of `*`)
+        unevaluated = e.get("operand") if operator in ("sizeof", "_Alignof", "__alignof__", "__alignof") \
+            or kind == "GNUTypeof" else e.get("expression") if kind == "GenericSelection" else None
+        self.extension_depth += operator == "__extension__"
         for x in e.values():
+            self.unevaluated_operand += x is unevaluated and x is not None
             self.attribute_operands(x)
-        self.extension_depth -= silent
+            self.unevaluated_operand -= x is unevaluated and x is not None
+        self.extension_depth -= operator == "__extension__"
         if kind in _TYPE_CHECKS and not (kind == "UnaryExpression" and e.get("operator") in (
                 "sizeof", "_Alignof", "__alignof__", "__alignof", "__extension__")):
             getattr(self, _TYPE_CHECKS[kind])(e)
@@ -505,6 +512,12 @@ class AttributeChecks:
                     self.about(None)
                     self.type_reject(self.start_of(e), "'_Alignof' applied to an expression is a GNU extension",
                                      "pedantic")
+                t = self.expr_ft(operand)
+                if t is not None and (self.void_t(t) or t[0] == "f"):
+                    self.about(e)
+                    self.type_reject(self.operand_start(e), f"invalid application of '{'sizeof' if op == 'sizeof' else 'alignof'}'"
+                                                            f" to a {'function' if t[0] == 'f' else 'void'} type", "pedantic")
+                self.check_sizeof_complete(e, op, operand)
                 return
             t = self.type_name_ft(operand)
             if t is not None and (self.void_t(t) or t[0] == "f"):

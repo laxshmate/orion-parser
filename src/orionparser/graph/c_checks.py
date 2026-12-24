@@ -169,12 +169,12 @@ class SemanticChecks(AnalysisWarnings):
             # a designated initializer's designators: an undeclared identifier in its value comes after it)
             # (an error of an attribute's argument has no start: it keeps the builder's order, the attributes being read
             # with the declarator, before Sema acts on it; spec 12.22.21)
-            if self.attribute_errors or isinstance(node, dict) and node.get("type") == "AttributeArgument":
-                start = None
-            else:
-                start = begin if begin is not None else self.start_of(node) if isinstance(node, dict) else None
+            # (``whole``: its start all the same, for a literal inside it that the lexer rejects; spec 12.22.22)
+            whole = begin if begin is not None else self.start_of(node) if isinstance(node, dict) else None
+            start = None if self.attribute_errors or isinstance(node, dict) and node.get("type") == "AttributeArgument" \
+                else whole
             collected.append((offset, until, self.unit.diagnostic(offset, message),
-                              bool(getattr(self, "before_typos", False)), start, self.acting))
+                              bool(getattr(self, "before_typos", False)), start, self.acting, whole))
             return
         raise SemanticError(self.unit.diagnostic(offset, message), offset)
 
