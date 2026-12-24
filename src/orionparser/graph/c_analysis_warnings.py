@@ -244,11 +244,14 @@ class AnalysisWarnings:
             return (("printf", 1, 2),)
         return written
 
+    constant_evaluated = False      # (in an array bound: Sema's ExpressionEvaluationContext::ConstantEvaluated)
+
     def check_format_pointers(self, e):
         """Sema::CheckFormatArguments, NoMatchPedantic of ArgType::CPointerTy: the argument of a `%p` is a pointer,
         but no `void *` (scanf: a pointer to a pointer, but no `void **`) — at the argument."""
-        if not self.check_on or not (self.strict or self.diag_pragmas) or self.names_unresolved(e):
-            return                      # (a typo in it: a dependent call, not checked)
+        if not self.check_on or not (self.strict or self.diag_pragmas) or self.names_unresolved(e) \
+                or self.constant_evaluated:
+            return                      # (a typo in it: a dependent call, not checked; an array bound: isConstantEvaluated)
         arguments = e.get("arguments") or []
         for family, form, first in self.called_formats(e["callee"]):
             if form < len(arguments):
@@ -414,7 +417,7 @@ class AnalysisWarnings:
                 continue
             if family == "printf" and conversion in self._INTEGERS and not m["length"]:
                 # (-Wformat, a warning: only a diagnostic pragma makes it an error)
-                self.about(argument)
+                self.about(e)           # (once the call is read)
                 self.type_reject(self.argument_start(argument, self.op_after(e["callee"], "(")),
                                  f"format specifies type '{self._INTEGERS[conversion]}' but the argument has type "
                                  f"{self.show(t)}", "warning", flag="format")
@@ -428,7 +431,7 @@ class AnalysisWarnings:
             else:
                 pointee = t[1]
             if not self.void_t(pointee):
-                self.about(argument)
+                self.about(e)           # (once the call is read)
                 self.type_reject(self.argument_start(argument, self.op_after(e["callee"], "(")),
                                  f"format specifies type '{wanted}' but the argument has type {self.show(t)}",
                                  "pedantic")

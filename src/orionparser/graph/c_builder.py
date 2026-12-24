@@ -2311,7 +2311,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if init is not None and self.fn is not None and storage == "extern":
             self.acting_on(offset, self.check_initializer_allowed, name, offset, "extern", init)
         if init is not None and self.fn is not None and storage not in ("static", "extern"):
-            self.check_vla_initializer(chain, init)
+            self.check_vla_initializer(chain, init, offset)
         if init is not None and (self.fn is None or storage in ("static", "extern")):
             self.check_constant_initializer(init, new_ft)
         self.check_object_type(node, name, offset, new_ft, storage, init, chain)
@@ -2449,9 +2449,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             if self.check_on and not late:
                 checks += self.hold(self.acting_on, own, self.check_bound, size, self.constant(size), named)
             evaluate = evaluated == "leading" and path == "[]" * (len(path) // 2)
+            saved_constant, self.constant_evaluated = self.constant_evaluated, declared      # (of a type name: built again)
             if not evaluate:
                 self.unevaluated += 1
             child = self.acting_on(None, self.expr, size)      # (its own errors: while the bound is read)
+            self.constant_evaluated = saved_constant
             if not evaluate:
                 self.unevaluated -= 1
             if self.check_on and late:

@@ -782,17 +782,19 @@ class DeclChecks:
                 self.type_reject(offset, f"tentative definition has type {self.show(t)} that is never completed")
         self.unused_file_scope()
 
-    def check_vla_initializer(self, chain, init):
-        """`int a[n] = {…}` (C17 6.7.9p3): "variable-sized object may not be initialized", at the length."""
+    def check_vla_initializer(self, chain, init, name_at):
+        """`int a[n] = {…}` (C17 6.7.9p3): "variable-sized object may not be initialized", at the length — without
+        braces (`char s[n] = "ab";`) at the name."""
         self.about(init)
-        if not self.check_on or init is None:
-            return
+        if not self.check_on or init is None or init.get("type") == "InitializerList" and not init["elements"]:
+            return                      # (`= {}`, of C23, is allowed)
         for d in chain:
             if d["type"] != "ArrayDeclarator":
                 return
             size = d.get("size")
             if size is not None and not isinstance(self.constant(size), int) and self.ice_problem(size) == "error":
-                self.type_reject(self.written_start(size), "variable-sized object may not be initialized")
+                self.type_reject(self.written_start(size) if init.get("type") == "InitializerList" else name_at,
+                                 "variable-sized object may not be initialized")
                 return
 
     def check_vla_compound_literal(self, e):
