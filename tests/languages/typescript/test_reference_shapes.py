@@ -98,6 +98,14 @@ CASES = [
     ('x.ts', 'type T=1 else', [1005, 9, 4]),
     ('x.ts', 'do x while(a)', [1434, 3, 1]),
     ('x.ts', 'do let //c\nwhile\nwhile(a)', [1005, 17, 5]),
+    ('x.mts', '`${await /\\d/}`', [1160, 15, 0]),
+    ('x.ts', 'export {};\n`${await /a[/]b/}`\nconst x={await};', ['ExportNamedDeclaration', 'ExpressionStatement', 'VariableDeclaration']),
+    ('x.mts', 'if (await /\\d/) g();\nenum E{await}', ['IfStatement', 'TSEnumDeclaration', 'TSEnumDeclaration']),
+    ('x.mts', 'await /^\\d{4}-\\d{2}$/;\nf(`${a}`);', [1127, 14, 0]),
+    ('x.mts', 'await /<\\/?a>/; namespace N{const n=await;}', [1109, 41, 1]),
+    ('x.mts', 'await /{a/; namespace N{const n=await;}', ['ExpressionStatement', 'TSModuleDeclaration']),
+    ('x.mts', 'const r=await /[^\\d,;]+/g\ntype T=await;', ['VariableDeclaration', 'TSTypeAliasDeclaration']),
+    ('x.mts', 'await /\\w+=\\w+/;\nclass C{m(){return 1}}', ['ExpressionStatement', 'ClassDeclaration', 'ClassDeclaration']),
 ]
 
 

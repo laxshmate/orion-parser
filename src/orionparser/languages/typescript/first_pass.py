@@ -359,7 +359,11 @@ class FirstPassRules:
             if self.stack_before(parser, "TYPE_GT")[-2:] == ["ASSERT_LT", "ts_type"] and (unknown or not self.first_pass_accepts(kind)):
                 self.report_token(token, 1005, "expected '>'")
                 return ["TYPE_GT"]
-        if not (unknown or kind in {"END", "SEMICOLON", "COMMA", "RBRACE"} or ends_expression(kind, value, previous)):
+        closing = closes_substitution(token)
+        if not (unknown or closing or kind in {"END", "SEMICOLON", "COMMA", "RBRACE"} or ends_expression(kind, value, previous)):
+            return []
+        if closing and (self.first_pass_accepts(kind.removeprefix("UNTAGGED_"))
+                        or self.first_pass_accepts("UNTAGGED_" + kind.removeprefix("UNTAGGED_"))):
             return []
         if not unknown and kind != "END" and self.first_pass_continues(kind, token.lexpos):
             return []
@@ -620,7 +624,7 @@ class FirstPassRules:
         return ["SEMICOLON"]
 
     def report_missing_semicolon(self, token, previous, unknown):
-        if previous.type in {"TEMPLATE", "TEMPLATE_TAIL", "UNTAGGED_TEMPLATE", "UNTAGGED_TEMPLATE_TAIL"}:
+        if previous.type in {"TEMPLATE", "TEMPLATE_TAIL"}:
             raise InexactFirstPass("a tagged template before the missing semicolon")
         head = self.first_pass_head
         if head is None or head.lexpos != previous.lexpos or previous.type != "IDENTIFIER" or not previous.value:
