@@ -2043,6 +2043,32 @@ class CGrammar(DeclarationRules, LexicalRules):
         error.completion = completion(parser, parser.statestack)
         return error
 
+    _ATTRIBUTE_NAME = re.compile(r"\s*[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)?")
+
+    def unclosed_attributes(self, first):
+        """(offset, message) where Clang stops in the attribute list `[[` at ``first`` that is not closed
+        (ParseCXX11AttributeSpecifier: names with a `,` between them, then `]]`; at the end of the previous token)."""
+        at = self.source.index("[", first + 1) + 1
+        while True:
+            name = self._ATTRIBUTE_NAME.match(self.source, at)
+            if name is not None:
+                at = name.end()
+                opened = _skip_layout(self.source, at)
+                if self.source.startswith("(", opened):
+                    depth, at = 0, opened
+                    while at < len(self.source):
+                        depth += {"(": 1, ")": -1}.get(self.source[at], 0)
+                        at += 1
+                        if depth == 0:
+                            break
+            following = _skip_layout(self.source, at)
+            if self.source.startswith(",", following):
+                at = following + 1
+            elif self.source.startswith("]", following):
+                return following + 1, "expected ']'"
+            else:
+                return at, "expected ','" if name is not None else "expected ']'"
+
     def before_declarator(self, error):
         """``error``, reported before Sema acts on the declarator being read."""
         name = self.declarator_read(self._parser)[1]
@@ -2273,7 +2299,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.c23_fallthrough = {}        # offset of the `;` of a `[[fallthrough]];` -> offset of its `[[`
         self.c23_declarations = {}       # start of a declaration -> offset of the `[[ ]]` before it
         self.extension_marks = []        # stack heights of declarations that `__extension__` starts
-        depth = [0, 0, 0]                # open ( [ { (Clang's bracket depths)
+        depth = self.depths = [0, 0, 0]  # open ( [ { (Clang's bracket depths)
         self.parameter_offsets = {}      # id of an unnamed parameter dict -> where its name would stand
         self.name_offsets = {}           # id of a declarator's Identifier dict -> where the name stands
         self.pointer_offsets = {}        # id of a PointerDeclarator -> where its `*` stands
@@ -3179,6 +3205,16 @@ class CGrammar(DeclarationRules, LexicalRules):
                 raise self.error(offset, message)
         self.name_shifted()
         top = self._parser.symstack[-1] if getattr(self, "_parser", None) is not None else None
+        if token is not None and token.type == "[" and not self.tolerant:
+            # (an attribute list that is not closed: the extension is reported as the `[[` is read)
+            first = top.lexpos if top is not None and top.type == "[" and self._parser.symstack[-2].type not in (
+                "postfix", "{", ",", "designator", "designators") \
+                else token.lexpos if self.source.startswith("[", _skip_layout(self.source, token.lexpos + 1)) \
+                and self.stack_prefix(self._parser, "INC") is None else None
+            if first is not None and not self.pedantic_silenced(first) and not getattr(self, "gnu_extensions", False):
+                raise self.error(first, "[[]] attributes are a C23 extension")
+            if first is not None:
+                raise self.error(*self.unclosed_attributes(first))
         if top is not None and top.type in ("aggregate_keyword", "STRUCT", "UNION") and not self.tolerant:
             # (Parser::ParseClassSpecifier: no name and no body; audit9 Zg)
             raise self.error(top.lexpos, f"declaration of anonymous {top.value} must be a definition")
@@ -3187,7 +3223,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             # (each specifier is taken as it is read: `(T typedef int)`, before the storage class; audit9 Zg)
             raise self.error(token.lexpos, "cannot combine with previous 'type-name' declaration specifier")
         if self.implicit_parameter is not None and self.implicit_place == "parameter" and not self.tolerant \
-                and self.knr_function is None and self.stack_prefix(self._parser, ")") is not None \
+                and self.knr_function is None and tuple(self.depths[:2]) == tuple(self.implicit_parameter[1:3]) \
+                and self.stack_prefix(self._parser, ")") is not None \
                 and _symbols_before(self._parser, ")")[-1:] == ["parameters_opt"]:
             # (`f(*a *b)`: the parameter is read, and acted on before the `)` is wanted; audit9 Zg)
             self.implicit_parameter_error(self.implicit_parameter[0], token.lexpos if token is not None else
