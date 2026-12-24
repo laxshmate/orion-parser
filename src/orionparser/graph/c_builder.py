@@ -2057,8 +2057,6 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.fix_variably_modified(chain, "file" if self.fn is None else "extern" if "extern" in storage_words
                                    else "static" if "static" in storage_words else "init",
                                    self.name_offset(item["declarator"]), item["initializer"] is not None, info=info)
-        self.check_void_variable(self.declaration_ft(info, chain), self.declaring_offset, storage_words,
-                                 item["initializer"])
         self.acting = saved_acting
         base = info["base"]
         derivs = self.derivs(chain)
@@ -2075,6 +2073,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         marks, declared_at = self.item_noreturn(item)
         self.check_noreturn_appertains(declared_at)
         new_ft = self.declaration_ft(info, chain, marks=marks)
+        self.acting_on(self.declaring_offset, self.check_void_variable, new_ft, self.declaring_offset, storage_words, init)
         if new_ft is None and not chain and "__auto_type" in (info.get("words") or "").split() \
                 and isinstance(init, dict) and init.get("type") != "InitializerList":
             # (GNU `__auto_type x = e;`: the type of `e` after its lvalue conversion and decay — GCC's stdatomic.h
