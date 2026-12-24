@@ -34,7 +34,7 @@ function children(node) {
 // #a: 'private' its declaration, 'member' o.#a, 'in' #a in o
 function identifiers(tree) {
   const out = [], stack = [[tree, null, null]];
-  const evals = [], withs = [], exports = [], defaults = [];
+  const evals = [], withs = [], exports = [], defaults = [], functions = [], bodies = [], ranges = [];
   while (stack.length) {
     const [node, parent, key] = stack.pop();
     const type = node.type;
@@ -59,6 +59,11 @@ function identifiers(tree) {
       out.push([node, how]);
       continue;
     }
+    // where a name declared in the node can be seen
+    if (/^(BlockStatement|For|CatchClause|Class(Decl|Expr)|Program|Function|Arrow|Method|StaticBlock)/.test(type)) ranges.push([node.start, node.end]);
+    if (type === 'Property' && (node.method || node.kind !== 'init')) ranges.push([node.start, node.end]);
+    if (type === 'Program') ranges.push([0, node.end]);
+    if (type === 'SwitchStatement') ranges.push([node.discriminant.end, node.end]);
     if (type === 'PrivateIdentifier') {
       out.push([node, parent.type === 'MemberExpression' ? 'member' : parent.type === 'BinaryExpression' ? 'in' : 'private']);
       continue;
@@ -68,12 +73,18 @@ function identifiers(tree) {
     if (type === 'ExportNamedDeclaration' && node.declaration) exports.push(node);
     if (type === 'ExportDefaultDeclaration' && !(/Declaration$/.test(node.declaration.type) && node.declaration.id))
       defaults.push(/Declaration$/.test(node.declaration.type) ? node.declaration.start : node.start);
+    if (type === 'FunctionDeclaration' && node.id) functions.push([node, parent.type === 'IfStatement']);
+    if ((type === 'FunctionExpression' || type === 'FunctionDeclaration')) {
+      let at = node.body.start + 1;                       // behind the directives
+      for (const s of node.body.body) { if (!s.directive) break; at = s.end; }
+      bodies.push([at, node.end]);
+    }
     if (type === 'WithStatement') withs.push(node);
     if (type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'eval' && !node.optional)
       evals.push(node.callee.start);
     for (const [k, c] of children(node)) if (!(node.type === 'Property' && node.shorthand && k === 'key')) stack.push([c, node, k]);
   }
-  return {names: out, evals, withs, exports, defaults};
+  return {names: out, evals, withs, exports, defaults, functions, bodies, ranges};
 }
 
 function scan(cases) {
@@ -88,7 +99,7 @@ function scan(cases) {
     }
     const found = identifiers(tree);
     const out = {ok: true, goal, names: found.names.map(([n, how]) => [n.start, n.end, n.name, how]),
-                 defaults: found.defaults, evals: found.evals.length, withs: found.withs.length};
+                 defaults: found.defaults, ranges: found.ranges, evals: found.evals.length, withs: found.withs.length};
     try {
       // optimistic: names are resolved through `with` and to the global scope's `var`s; ignoreEval: as if a direct
       // eval added nothing.  Both are the static answer; what eval / with can change is asked of V8.
@@ -104,6 +115,7 @@ function scan(cases) {
                                   (r.isRead() ? 1 : 0) + (r.isWrite() ? 2 : 0), r.init ? 1 : 0]);
       for (const scope of manager.scopes) scope.references.forEach(add);
       out.variables = variables; out.refs = refs;
+      out.implicit = [...new Set(manager.globalScope.implicit.variables.map(v => v.name))].sort();
     } catch (e) { out.eslintError = String(e && e.message); }
     return out;
   });
@@ -112,7 +124,7 @@ function scan(cases) {
 // ---- the forms of a file ---------------------------------------------------------------------------------------
 // groups: start of an identifier -> new name (without '#').  Names the graph leaves alone are not in it.
 function edit(source, edits) {
-  edits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  edits.sort((a, b) => a[0] - b[0] || a[1] - b[1] || (a[2] === ')') - (b[2] === ')'));
   let out = '', at = 0;
   for (const [s, e, text] of edits) { out += source.slice(at, s) + text; at = e; }
   return out + source.slice(at);
@@ -127,8 +139,9 @@ function boundNames(node, out) {
     case 'ObjectPattern': node.properties.forEach(p => boundNames(p.type === 'Property' ? p.value : p, out)); break;
   }
 }
-function rewrite(source, found, rename, {neutral, extra = [], probe = false}) {
-  const edits = [...extra];
+const tree0 = source => /^#!.*/.exec(source)?.[0].length || 0;
+function rewrite(source, found, rename, {neutral, extra = [], probe = false, copies = new Map()}) {
+  const edits = [];
   let tail = '';
   const evals = new Set(neutral ? found.evals : []);
   for (const [node, how] of found.names) {
@@ -143,6 +156,15 @@ function rewrite(source, found, rename, {neutral, extra = [], probe = false}) {
     else if (node.type === 'PrivateIdentifier') text = !probe ? '#' + name : how === 'in' ? `'${name}'` : name;
     edits.push([node.start, node.end, text]);
   }
+  // `function f() {}` -> `function f() {} f;`: V8 does not compile a function of an inner scope that nothing uses
+  for (const [node, bare] of found.functions) {
+    if (bare) edits.push([node.start, node.start, '{']);
+    const name = rename.get(node.id.start) || source.slice(node.id.start, node.id.end);
+    edits.push([node.end, node.end, `${copies.get(node.id.start) || ''} ${probe ? source.slice(node.id.start, node.id.end) : name};${bare ? '}' : ''}`]);
+  }
+  // the mark of a function (its end; 0: the file), to know in whose code V8 makes an `arguments` object
+  if (probe) for (const [at, end] of [[tree0(source), 0], ...found.bodies]) edits.push([at, at, `;F$_${end}_;`]);
+  edits.push(...extra);           // behind the functions' copies: the end of a body can be the end of a function
   if (neutral) for (const w of found.withs) edits.push([w.start, w.start + 4, 'while']);
   for (const node of found.exports) {
     const names = [], d = node.declaration;
@@ -160,9 +182,9 @@ function rewrite(source, found, rename, {neutral, extra = [], probe = false}) {
 //        [[start of the body's declaration, 'param', name of the parameter, name of the `var`], …]
 // The block's function must not become a `var` under its new name: a parameter (in a function) or a `let` (at the end
 // of a script) of that name prevents it (ES §B.3.2.1, §B.3.2.2); `compare` takes these out again.
-function spellOut(tree, links) {
+function spellOut(source, tree, links) {
   const wanted = new Map(links.map(l => [l[0] + l[1], l])), extra = [], stack = [[tree, null, null, null]];
-  const seen = new Set(), parameters = [];
+  const seen = new Set(), parameters = [], copies = new Map();
   let lets = 0;
   while (stack.length) {
     const [node, parent, key, func] = stack.pop();
@@ -171,9 +193,8 @@ function spellOut(tree, links) {
     if (node.type === 'FunctionDeclaration' && node.id) {
       const link = wanted.get(node.id.start + 'annexb');
       if (link) {
-        const [, , from, to, script] = link, bare = parent.type === 'IfStatement';
-        if (bare) extra.push([node.start, node.start, '{']);
-        extra.push([node.end, node.end, `${to} = ${from};` + (bare ? '}' : '')]);
+        const [, , from, to, script] = link;
+        copies.set(node.id.start, `${to} = ${from};`);
         const once = (at, text, what) => { if (!seen.has(at + text)) { seen.add(at + text); extra.push([at, at, what]); return true; } };
         if (script) {
           once(tree.end, to, `\nvar ${to};`);
@@ -184,6 +205,8 @@ function spellOut(tree, links) {
         } else {
           once(func.body.end - 1, to, `\nvar ${to};`);
           const last = func.params[func.params.length - 1];
+          const bare = last && /^Arrow/.test(func.type) && !source.slice(func.start, last.start).includes('(');   // x => {}
+          if (bare && once(last.start, '(', '(')) once(last.end, ')', ')');
           if (last) once(last.end, from, ', ' + from); else once(func.body.start, from, '@' + from);
         }
       }
@@ -195,7 +218,7 @@ function spellOut(tree, links) {
     }
     for (const [k, c] of children(node).reverse()) stack.push([c, node, k, inner]);     // in source order
   }
-  return {extra, lets, parameters};
+  return {extra, lets, parameters, copies};
 }
 // A function without parameters: its new ones go before the `)` (or before the `)` of an arrow's empty list).
 function placeParameters(source, extra) {
@@ -311,14 +334,16 @@ function forms(file, wanted) {    // the printed output, form by form (read in p
 const NAMED = /^(LdaGlobal|LdaGlobalInsideTypeof|StaGlobal)$/;
 
 function summary(blocks, renumber) {
-  const text = [], globals = {}, lookups = {}, holes = {}, marks = new Set();
+  const text = [], globals = {}, lookups = {}, holes = {}, marks = new Set(), makers = [];
   const bump = (t, n) => { t[n] = (t[n] || 0) + 1; };
   const cells = new Map();
   for (const block of blocks) {
     const f = parseFunction(block.split('\n'));
     text.push('FUNCTION ' + plain(f.head), ...f.counts);
+    const own = f.ops.find(o => o[0] === 'LdaGlobal' && /^F\$_\d+_$/.test(o[2] || ''));
+    if (own && f.ops.some(o => /^Create(Unm|M)appedArguments$/.test(o[0]))) makers.push(+own[2].slice(3, -1));
     f.ops.forEach(([op, args, name], i) => {
-      if (NAMED.test(op)) bump(globals, name);
+      if (NAMED.test(op)) bump(globals, name === null ? '?' : name);     // null: a name V8 prints with a line break
       else if (/^(LdaLookup|StaLookup)/.test(op)) bump(lookups, name);
       else if (op === 'ThrowReferenceErrorIfHole') bump(holes, name);
       else if (op === 'LdaConstant' && name !== null && f.ops.slice(i + 1, i + 5).some(o => o[0] === 'CallRuntime' || o[0] === 'CallRuntimeForPair'
@@ -332,7 +357,7 @@ function summary(blocks, renumber) {
     });
     text.push(...f.handlers);
   }
-  return {text, globals, lookups, holes, marks};
+  return {text, globals, lookups, holes, marks, makers};
 }
 
 function bytecode(cases) {
@@ -343,15 +368,15 @@ function bytecode(cases) {
     const rename = new Map(c.rename);
     const neutral = found.evals.length + found.withs.length > 0;
     const push = (kind, source, wrapper = WRAPPER) => list.push([`${i}:${kind}`, c.goal, source, wrapper]);
-    push('original', neutral ? rewrite(c.source, found, new Map(), {neutral: true}) : c.source);
+    push('original', rewrite(c.source, found, new Map(), {neutral: true}));
     push('renamed', rewrite(c.source, found, rename, {neutral: true}), c.wrapper);
     push('probe', rewrite(c.source, found, new Map(c.probe), {neutral: true, probe: true}));
     if (neutral) push('dynamic', rewrite(c.source, found, new Map(c.dynamic), {neutral: false}), c.wrapper);
     const lets = {};
     for (const [kind, r, links, wrapper] of c.forms || []) {
-      const spelled = spellOut(tree, links);
+      const spelled = spellOut(c.source, tree, links);
       lets[kind] = spelled.lets;
-      push(kind, rewrite(c.source, found, new Map(r), {neutral: true, extra: placeParameters(c.source, spelled.extra)}),
+      push(kind, rewrite(c.source, found, new Map(r), {neutral: true, extra: placeParameters(c.source, spelled.extra), copies: spelled.copies}),
            (wrapper || WRAPPER).concat(spelled.parameters));
     }
     info.push({neutral, lets});
@@ -413,7 +438,7 @@ function bytecode(cases) {
     const probe = get('probe');
     const count = op => original.text.filter(l => l.startsWith(op)).length;
     out.arguments = [count('CreateMappedArguments'), count('CreateUnmappedArguments')];
-    if (probe) out.live = [...summary(probe).marks];
+    if (probe) { const s = summary(probe); out.live = [...s.marks]; out.makers = s.makers; }
     if (info[i].neutral) { const d = get('dynamic'); if (d) { const s = summary(d); out.lookups = s.lookups; } }
     return out;
   });

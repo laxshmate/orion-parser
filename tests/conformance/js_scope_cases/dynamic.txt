@@ -52,3 +52,9 @@ eval('var cev = 1'); { let k = cev; debugger }
 (function (p) { var a = 1; let b = 2; (function () { eval('0'); debugger })(); (function () { debugger })() })(3)
 //# strict-eval-keeps-the-names-around-it script
 (function (p) { let a = 1; { let b = 2; (() => { 'use strict'; eval('0'); debugger })() } })(3)
+//# undeclared-writes script
+u1 = 1; (function () { u2 = 2; [u3, ...u4] = [3]; for (u5 of [1]); for (u6 in { a: 1 }); 'x'; (() => { u7 = 1 })(); function s() { 'use strict'; try { u8 = 1 } catch (e) { return e.name } } debugger; return s() })(); u1
+//# undeclared-read-and-write script
+(function () { try { r1 += 1 } catch (e) { try { r2++ } catch (e) { try { r3 ??= 1 } catch (e) { return e.name } } } })()
+//# undeclared-write-in-a-catch-for-a-parameter-name script
+(function () { try { throw 1 } catch (w1) {} w1 = 2; { let w2 } w2 = w1; return w2 })()

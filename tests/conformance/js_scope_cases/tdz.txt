@@ -90,3 +90,5 @@ cl; let cl
 import { sep } from 'node:path'; (() => { eval; sep = 1 })()
 //# let-write script
 (function () { let l = 1; l = 2; return l })()
+//# exported-const-write-before module
+try { (() => { ec = 1 })() } catch (e) { } export const ec = 1

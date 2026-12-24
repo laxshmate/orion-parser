@@ -16,6 +16,7 @@ by adding handlers; it is not silently treated as a binding construct.
 from __future__ import annotations
 
 from bisect import bisect_right
+from decimal import Decimal
 import re
 
 import networkx as nx
@@ -88,7 +89,7 @@ class _Func:
 
 
 class _Var:
-    __slots__ = ("name", "kind", "scope", "node", "sites", "init_end", "attrs", "tdz", "captured", "function",
+    __slots__ = ("name", "kind", "scope", "node", "sites", "init_end", "attrs", "tdz", "captured",
                  "simple_catch", "written_by_eval")
 
     def __init__(self, name, kind, scope):
@@ -101,7 +102,6 @@ class _Var:
         self.attrs = {}
         self.tdz = kind in J.TDZ_KINDS
         self.captured = False
-        self.function = kind == J.D_FUNCTION
         self.simple_catch = False
         self.written_by_eval = False
 
@@ -159,6 +159,23 @@ def _use_strict(statements):
         if directive == "use strict":
             return True
     return False
+
+
+def _number_text(value):
+    """Number::toString (ES §6.1.6.1.20) of a literal: 1e-7, 1e+21, 0.5, 100."""
+    if value != value or value in (float("inf"), float("-inf")):
+        return "NaN" if value != value else "Infinity"
+    digits, exponent = f"{Decimal(repr(value)):e}".lower().split("e") if value else ("0", "0")
+    digits = digits.replace(".", "").rstrip("0") or "0"
+    k, n = len(digits), int(exponent) + 1
+    if k <= n <= 21:
+        return digits + "0" * (n - k)
+    if 0 < n <= 21:
+        return f"{digits[:n]}.{digits[n:]}"
+    if -6 < n <= 0:
+        return "0." + "0" * -n + digits
+    text = digits[0] + ("." + digits[1:] if k > 1 else "")
+    return f"{text}e{'+' if n > 0 else '-'}{abs(n - 1)}"
 
 
 class _Builder:
@@ -237,8 +254,9 @@ class _Builder:
             var = scope.vars[name] = _Var(name, kind, scope)
             var.init_end = init_end
             var.attrs.update(attrs)
+        elif kind in (J.D_VAR, J.D_FUNCTION) and var.kind == J.D_PARAM:
+            var.tdz = False         # the body's own: it starts with the parameter's value (V8 checks nothing either)
         elif kind == J.D_FUNCTION:
-            var.function = True
             if var.kind == J.D_VAR:
                 var.kind = kind
         if span is not None:
@@ -517,8 +535,8 @@ class _Builder:
             return str(key["bigint"])
         if isinstance(value, str):
             return value
-        if isinstance(value, float) and value.is_integer() and abs(value) < 1e21:
-            return str(int(value))
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return _number_text(value)
         return str(value) if value is not None else key.get("raw", "")
 
     # -- functions -------------------------------------------------------------------------------
@@ -913,9 +931,10 @@ class _Builder:
 
     def resolve_uses(self):
         implicit = self.scopes[0]
-        # a sloppy assignment to an undeclared name makes a global (ES §6.2.5.6): one per file
+        # a sloppy assignment to an undeclared name makes a global (ES §6.2.5.6): one per file.  ``q += 1`` and ``q++``
+        # do not: they read it first, which fails
         for node, name, scope, access, position, func in self.uses:
-            if access in (J.A_WRITE, J.A_READWRITE) and not self.is_strict(scope):
+            if access == J.A_WRITE and not scope.strict:
                 if self.lookup(name, scope)[0] is None and builtin_of(name) is None and name not in self.unresolved:
                     var = _Var(name, J.D_IMPLICIT, implicit)
                     var.sites.append((self.nodes[node]["range"], None, False, False))
@@ -950,10 +969,6 @@ class _Builder:
                 self.unresolved_edge(node, name, access, M.REASON_UNDECLARED)
             else:
                 self.lay(node, scope.vars[name], access, func, ())
-
-    @staticmethod
-    def is_strict(scope):
-        return scope.strict
 
     @staticmethod
     def maybe_tdz(var, func, position):

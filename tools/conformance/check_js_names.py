@@ -43,9 +43,12 @@ sys.path.insert(0, str(HERE.parents[1] / "src"))
 from orionparser.graph import js_model as J  # noqa: E402
 from orionparser.graph import model as M  # noqa: E402
 from orionparser.graph.js_builder import build_js_graph, parse_js  # noqa: E402
+from orionparser.graph.js_globals import builtin_of  # noqa: E402
 
 ORACLE = HERE / "js_names_oracle.cjs"
-KEEP = ("undefined", "eval", "arguments")       # names V8 treats specially: never renamed (undefined: only as global)
+# names V8 treats specially are not renamed: undefined (only as a global), eval, the arguments object, and __proto__
+# (``{__proto__: x}`` is not ``{__proto__}``)
+KEEP = ("undefined", "eval", "arguments", "__proto__")
 
 
 def node_json(mode, payload, work):
@@ -76,6 +79,7 @@ class Names:
         self.uses = {}              # start -> node of the Use
         self.target = {}            # Use -> its Var (or Unresolved: undeclared)
         self.edge = {}              # Use -> the ref edge
+        self.container = {}         # start of a declaration -> the node it is written in
         self.sites = {}             # start of a declaration -> [Var]
         self.var_sites = collections.defaultdict(list)      # Var -> [(start, annexb site?)]
         self.writes = {}            # start of a declaration -> (Var, edge): the initializing write goes elsewhere
@@ -104,6 +108,9 @@ class Names:
                 self.edge[u] = data
             elif data["access"] == J.A_BIND:
                 self.sites.setdefault(data["range"][0], []).append(v)
+                if not nodes[v].get("annexb"):
+                    self.container[data["range"][0]] = self.parent[u] if nodes[u]["kind"] in (M.FUNC, M.TYPE) and \
+                        nodes[v]["decl_kind"] in (J.D_FUNCTION, J.D_CLASS) else u
                 self.var_sites[v].append(data["range"][0])
             elif data["access"] == J.A_WRITE and nodes[v]["kind"] == M.VAR:
                 self.writes[data["range"][0]] = (v, data)
@@ -191,6 +198,12 @@ class Names:
                 entry[1].add(why)
         return table
 
+    def body_start(self, func):
+        """Where the body of a function starts: its Block, or the expression of an arrow (0: not known)."""
+        return next((self.g.nodes[v]["range"][0] for v, d in ((v, d) for _, v, d in self.g.out_edges(func, data=True)
+                                                              if d["layer"] == M.AST)
+                     if self.g.nodes[v]["kind"] == M.BLOCK and d["role"] == "body"), 0)
+
     def eslint_declaration(self, var):
         """(key, why) of the variable eslint-scope puts a declaration of ``var`` in."""
         if not hasattr(self, "_eslint"):
@@ -203,13 +216,13 @@ class Names:
         starts, reasons = self._eslint[scope, data["name"], inner]
         return ("var", min(starts), inner), "+".join(sorted(reasons)) or None
 
-    def eslint_key(self, node, name):
+    def eslint_key(self, node, name, position=None):
         """eslint-scope's answer if the only differences are the known ones: (key, reason)."""
         if not hasattr(self, "_eslint"):
             self._eslint = self.eslint_table()
         nodes = self.g.nodes
         reasons = set()
-        position = nodes[node]["range"][0]
+        position = nodes[node]["range"][0] if position is None else position
         for scope in self.scope_chain(node):
             data = nodes[scope]
             var = self.vars.get((scope, name))
@@ -222,16 +235,17 @@ class Names:
                 continue
             entry = self._eslint.get((scope, name, data["kind"] == M.TYPE))
             if entry is not None:
-                body = next((d["range"][0] for d in (nodes[v] for v in self.g.successors(scope)) if d["kind"] == M.BLOCK),
-                            0) if data["kind"] == M.FUNC else 0
+                body = self.body_start(scope) if data["kind"] == M.FUNC else 0
                 if position < body and min(entry[0]) >= body:       # a parameter does not see the body's names
-                    if name == "arguments":     # …and eslint-scope has put the object of that name with them
-                        reasons.add("arguments-with-body-var")
-                        return ("global", name), "+".join(sorted(reasons))
+                    if name == "arguments" and data["func_kind"] != J.F_ARROW:
+                        reasons.add("arguments-in-default")
                     continue
                 return ("var", min(entry[0]), data["kind"] == M.TYPE), "+".join(sorted(reasons | entry[1])) or None
             if name == "arguments" and (data["kind"] == M.FUNC and data["func_kind"] not in (
                     J.F_ARROW, J.F_FIELD, J.F_STATIC) or data["kind"] == M.FILE and data["goal"] == J.COMMONJS):
+                if data["kind"] == M.FUNC and position < self.body_start(scope):
+                    reasons.add("arguments-in-default")     # eslint-scope looks for it outside the function
+                    continue
                 return ("arguments", data["range"][1]), "+".join(sorted(reasons)) or None
         return ("global", name), "+".join(sorted(reasons)) or None
 
@@ -269,6 +283,7 @@ def positions_wrong(g, source):
     return bad
 
 
+LIMIT_SECONDS = 120     # for parsing and building one file
 ANSWERS = False         # --answers: keep the confirmed binding of every use in the state (before the workers fork)
 
 
@@ -294,6 +309,8 @@ class Case:
         self.row["parse_seconds"] = round(parsed - started, 3)
         self.row["build_seconds"] = round(time.perf_counter() - parsed, 3)
         self.row["nodes"] = self.g.number_of_nodes()
+        if self.row["parse_seconds"] + self.row["build_seconds"] > LIMIT_SECONDS:
+            self.problem("time", f"{self.row['parse_seconds']} + {self.row['build_seconds']} s")
         for text in J.validate_js_graph(self.g)[:5]:
             self.problem("graph", text)
         for text in positions_wrong(self.g, source)[:5]:
@@ -350,6 +367,15 @@ class Case:
                     self.note["eslint-declaration:" + why] += 1
                 else:
                     self.problem("eslint-declaration", f"{name}@{start}: eslint {keys[index]} graph {sorted(map(str, found))}")
+        # globals an assignment makes (the graph keeps the known names of the global object apart)
+        mine = {d["name"] for _, d in self.g.nodes(data=True)
+                if d["kind"] == M.VAR and d["decl_kind"] == J.D_IMPLICIT}
+        # …and eslint-scope knows no ``var`` made for a function in a block: its assignment looks like a global's
+        annexb = {d["name"] for _, d in self.g.nodes(data=True) if d.get("annexb")}
+        others = {name for name in scan["implicit"] if name not in mine and name not in annexb and name != "arguments"}
+        self.note["eslint-implicit-globals"] += len(scan["implicit"])
+        if mine - set(scan["implicit"]) or any(builtin_of(name) is None for name in others):
+            self.problem("eslint-implicit", f"eslint {scan['implicit']} graph {sorted(mine)}")
         theirs = collections.defaultdict(set)
         for start, index, access, init in scan["refs"]:
             theirs[start].add(keys[index] if index >= 0 else None)
@@ -379,13 +405,22 @@ class Case:
                 self.problem("eslint-extra", f"@{start}")
                 continue
             if start in names.writes:
-                wanted = {names.key(names.writes[start][0])}
+                target = names.writes[start][0]
+                wanted = {names.key(target)}
+                if names.var_sites[target]:
+                    wanted.add(names.eslint_declaration(target)[0])
             else:
                 wanted = {names.key(v) for v in names.sites[start] if not self.g.nodes[v].get("annexb")}
                 wanted |= {names.eslint_declaration(v)[0] for v in names.sites[start]
                            if not self.g.nodes[v].get("annexb") and self.g.nodes[v]["name"] != J.DEFAULT_EXPORT}
             self.note["eslint-initializers"] += 1
-            if not {a for a in answers} <= wanted:
+            if not answers <= wanted:
+                name = self.g.nodes[names.sites[start][0]]["name"]
+                expected, why = names.eslint_key(names.container[start], name, start)
+                if why and answers == {expected}:
+                    self.note["eslint-initializer:" + why] += 1
+                    continue
+            if not answers <= wanted:
                 self.problem("eslint-initializer", f"@{start}: eslint {answers} graph {wanted}")
 
     # -- the renamed forms ----------------------------------------------------------------------
@@ -423,12 +458,26 @@ class Case:
             name = self.g.nodes[root]["name"]
             if name == "arguments" and "param-shadow" in spelled_out and names.parameter_twin(var):
                 pass        # ``var arguments`` of a separate body: spelled out as a copy of the object
-            elif name in ("eval", "arguments") or name == "undefined" and any(
+            elif name == "arguments" and not any(self.is_object(v) for v in members.get(root, {root})):
+                pass        # a parameter, a let …: a name like the others
+            elif name in ("eval", "arguments", "__proto__") or name == "undefined" and any(
                     names.is_global(v) for v in members.get(root, {root})):
                 return None
             index = number.setdefault(root, len(number) + 1)
             return f"{name.lstrip('#')}$_{index}_"
         return label, members, group
+
+    def is_object(self, var):
+        """Does the ``arguments`` object come into this binding (ES §10.2.11 steps 15 to 22)?"""
+        data = self.g.nodes[var]
+        if self.names.undeclared(var) or data["decl_kind"] == J.D_ARGUMENTS:
+            return True
+        scope = self.g.nodes[data["scope"]]
+        inside = scope["kind"] == M.FUNC and scope["func_kind"] != J.F_ARROW or scope.get("scope_kind") == J.S_BODY \
+            or scope["kind"] == M.FILE and scope["goal"] == J.COMMONJS
+        # (V8 makes the object beside a parameter of that name when the parameters are not plain names)
+        return inside and (data["decl_kind"] in (J.D_VAR, J.D_FUNCTION)
+                           or data["decl_kind"] == J.D_PARAM and not scope["simple_params"])
 
     def pairs_of_one_identifier(self):
         """[(Var, Var, why)]: bindings that one identifier of the source stands for."""
@@ -496,7 +545,8 @@ class Case:
         self.pairs_of_one_identifier()
         self.label, self.members, self.group = self.groups()
         probe = [(start, f"{'w' if self.g.nodes[node].get('private') else 'u'}$_{start}_")
-                 for start, node in names.uses.items() if not self.g.nodes[node].get("export")]
+                 for start, node in names.uses.items()
+                 if not self.g.nodes[node].get("export") and self.g.nodes[node]["name"] != "__proto__"]
         rename = self.renaming(self.label)
         job = {"source": self.case["source"], "goal": self.scan["goal"], "rename": rename, "probe": probe,
                "dynamic": rename, "wrapper": self.wrapper(self.label)}
@@ -538,12 +588,24 @@ class Case:
             self.note["spelled-out:" + ("different" if spelled["diff"] else "same")] += 1
             if spelled["diff"]:
                 self.row["spelled_out"] = [str(x)[:300] for x in spelled["diff"]]
+        self.makers = set(answer.get("makers", ()))
+        with_object = set()
+        for node, data in self.g.nodes(data=True):
+            if data["kind"] == M.VAR and data["name"] == "arguments" and not names.undeclared(node):
+                scope = self.g.nodes[data["scope"]]
+                with_object.add(0 if scope["kind"] == M.FILE else scope["range"][1])
+        if self.makers - with_object - {scope["range"][1] for scope in map(self.g.nodes.get, self.g.nodes)
+                                        if scope["kind"] == M.FUNC and not scope["simple_params"]}:
+            self.problem("arguments", f"V8 makes the object in the functions that end at {sorted(self.makers)}, "
+                                      f"the graph has it at {sorted(with_object)}")
         global_names = set()
         for var in names.g.nodes:
             if names.g.nodes[var]["kind"] in (M.VAR, M.UNRESOLVED) and names.is_global(var):
                 global_names.add(mark(self.label(var)) or names.g.nodes[var]["name"])
         for name in result.get("globals", {}):
-            if mark(name) not in global_names and name not in ("eval_", "this"):
+            if name == "?":
+                self.note["v8-unreadable-global-names"] += 1
+            elif mark(name) not in global_names and name not in ("eval_", "this"):
                 self.problem("v8-global", f"{name} is loaded / stored as a global")
         for start, node in names.uses.items():
             data = self.g.nodes[node]
@@ -552,13 +614,29 @@ class Case:
                 reason = "export-list"
             elif start not in live:
                 reason = "no-code"
+            elif data["name"] == "arguments" and self.g.nodes[var].get("decl_kind") == J.D_ARGUMENTS:
+                scope = self.g.nodes[self.g.nodes[var]["scope"]]
+                if (0 if scope["kind"] == M.FILE else scope["range"][1]) not in self.makers:
+                    self.problem("arguments", f"arguments@{start}: V8 makes no object in the function of the graph")
+                    reason = "different"
+                else:
+                    reason = None
             elif self.label(var) is None and data["name"] != "undefined" and not (
                     data["name"] == "arguments" and self.told_apart(var, answer, "arguments")):
                 reason = "special-name"
             elif data["access"] == J.A_DEL and not data.get("private") and not names.is_global(var):
                 reason = "delete"
             elif self.members.get(self.group(var)) and not self.told_apart(var, answer):
-                reason = "two-bindings"
+                # V8 confirms that it is one of the bindings that share the name: the use sees the innermost
+                # of them around it (their scopes' ranges are taken from acorn's tree)
+                around = [(end - begin, v) for v in self.members[self.group(var)]
+                          for begin, end in (self.g.nodes[self.g.nodes[v]["scope"]]["range"],)
+                          if begin <= start < end and [begin, end] in self.scan["ranges"]]
+                if result["diff"] or not around or min(around)[1] != var:
+                    reason = "two-bindings"
+                else:
+                    reason = None
+                    self.note["v8-agrees-by-nesting"] += 1
             elif result["diff"]:
                 reason = "different"
             else:
@@ -580,8 +658,9 @@ class Case:
         mine = collections.Counter()
         for _, data in self.g.nodes(data=True):
             if data["kind"] == M.FUNC and data["func_kind"] not in (J.F_FIELD, J.F_STATIC, J.F_CONSTRUCTOR):
-                name = "" if data["computed"] or data["name"] == "[computed]" else data["name"]
-                accessor = {J.F_GETTER: "get ", J.F_SETTER: "set "}.get(data["func_kind"], "") if name else ""
+                computed = data["computed"] or data["name"] == "[computed]"
+                name = "" if computed else data["name"]
+                accessor = {J.F_GETTER: "get ", J.F_SETTER: "set "}.get(data["func_kind"], "") if not computed else ""
                 mine[accessor + name] += 1
         classes = {data["name"] for _, data in self.g.nodes(data=True) if data["kind"] == M.TYPE}
         own = {"", *classes, "<static_initializer>", "<instance_members_initializer>"}
@@ -610,6 +689,10 @@ class Case:
                 mapped = data["decl_kind"] == J.D_ARGUMENTS and not scope["strict"] and scope.get("simple_params", True)
                 if any(bool(d.get("aliased_by_arguments")) != mapped for d in params):
                     self.problem("arguments", f"{node}: aliased_by_arguments")
+            elif data["kind"] == M.FUNC and not data["simple_params"] and data["func_kind"] != J.F_ARROW:
+                var = self.names.vars.get((node, "arguments"))
+                if var is None or self.g.nodes[var]["decl_kind"] == J.D_PARAM:
+                    mine[1] += 1        # V8 can make one nobody can see: beside a parameter or a body's name of it
             evals = evals or bool(data.get("has_direct_eval"))
         self.note["arguments-objects"] += sum(theirs)
         if not evals and (theirs[0] > mine[0] or theirs[1] > mine[1]):
@@ -626,6 +709,7 @@ class Case:
 
     def tdz(self, result, live):
         expected = collections.Counter()
+        spare = collections.Counter()
         for start, node in self.names.uses.items():
             data = self.g.nodes[node]
             if data.get("maybe_tdz") and start in live:
@@ -633,12 +717,20 @@ class Case:
                     2 if data["access"] == J.A_READWRITE and self.g.nodes[self.names.target[node]].get("role") != J.R_IMPORT
                     else 1)
                 self.note["tdz-uses"] += 1
+                var = self.g.nodes[self.names.target[node]]
+                if data["access"] in (J.A_WRITE, J.A_READWRITE) and var.get("decl_kind") == J.D_CONST and \
+                        self.scan["goal"] == J.MODULE and self.g.nodes[var["scope"]]["kind"] == M.FILE:
+                    # a write to an exported const: V8 throws the TypeError without looking whether it is initialized
+                    # (ES §9.1.1.1.5 looks first: a ReferenceError)
+                    spare[mark(self.label(self.names.target[node]))] += 1
         found = collections.Counter()
         for name, count in result.get("holes", {}).items():
             found[mark(name)] += count
         if "holes" in result and expected != found:
             for name in expected.keys() | found.keys():
-                if expected[name] != found[name]:
+                if 0 < expected[name] - found[name] <= spare[name]:
+                    self.note["v8-unchecked-const-writes"] += expected[name] - found[name]
+                elif expected[name] != found[name]:
                     self.problem("tdz", f"{name}: V8 checks {found[name]} graph {expected[name]}")
 
     def dynamic(self, lookups, live):
@@ -653,8 +745,21 @@ class Case:
             if data.get("basis") == J.BASIS_DYNAMIC and self.label(var):
                 expected[mark(self.label(var))] += 1
         found = {mark(k): v for k, v in lookups.items() if k not in KEEP}
+        spare = collections.Counter()       # see below
+        for start, node in self.names.uses.items():
+            var = self.names.target[node]
+            data = self.g.nodes[var]
+            func = self.g.nodes[data["scope"]] if data["kind"] == M.VAR else {}
+            if start in live and func.get("kind") == M.FUNC and not func["simple_params"] and "eval" in func.get(
+                    "dynamic_scope", ()) and not self.names.edge[node].get("basis"):
+                # V8 has a scope of its own for the body whenever the parameters are not plain names, and an eval in it
+                # then stands between; for the language it is one scope (no expression, ES §10.2.11 step 27)
+                spare[mark(self.label(var))] += 2 if self.g.nodes[node]["access"] == J.A_READWRITE else 1
         for name in expected.keys() | found.keys():
-            if expected.get(name, 0) != found.get(name, 0):
+            extra = found.get(name, 0) - expected.get(name, 0)
+            if 0 < extra <= spare.get(name, 0):
+                self.note["v8-looks-up-parameters"] += extra
+            elif extra:
                 self.problem("dynamic", f"{name}: V8 looks it up {found.get(name, 0)} times, graph {expected.get(name, 0)}")
 
     # -- the verdict ----------------------------------------------------------------------------

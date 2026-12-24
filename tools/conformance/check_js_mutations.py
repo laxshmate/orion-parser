@@ -65,6 +65,8 @@ MUTATIONS = {
     "tdz_declarator_start": "a let is initialized before its initializer",
     "tdz_import": "an import is always initialized",
     "implicit_everywhere": "an undeclared name that is written is a var of the function",
+    "implicit_compound": "q += 1 makes a global too",
+    "implicit_never": "q = 1 makes no global",
     "strict_missed": "'use strict' is not seen",
     "this_of_arrow": "an arrow has a this of its own",
     "this_computed_key": "a computed key's this is the class's",
@@ -320,6 +322,20 @@ def apply(name):
                 if access == J.A_WRITE and self.lookup(wanted, scope)[0] is None and func.scope.kind == "function":
                     self.declare(func.scope, wanted, J.D_VAR, self.nodes[node]["range"], func.node)
             original(self)
+        C.resolve_uses = resolve_uses
+    elif name in ("implicit_compound", "implicit_never"):
+        original = C.resolve_uses
+
+        def resolve_uses(self):
+            for node, wanted, scope, access, position, func in self.uses:
+                if access == J.A_READWRITE and name == "implicit_compound" and self.lookup(wanted, scope)[0] is None:
+                    var = self.unresolved[wanted] = B._Var(wanted, J.D_IMPLICIT, self.scopes[0])
+                    var.sites.append((self.nodes[node]["range"], None, False, False))
+            original(self)
+            if name == "implicit_never":
+                for var in self.unresolved.values():
+                    if isinstance(var, B._Var):
+                        var.kind = J.D_UNDECLARED
         C.resolve_uses = resolve_uses
     elif name == "strict_missed":
         B._use_strict = lambda statements: False
