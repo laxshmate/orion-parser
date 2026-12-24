@@ -3,6 +3,8 @@
 // es:   the global object of a bare V8 context (vm.createContext) of Node 24.20.0, minus what ES2024 does not have
 //       (kept in `later`, so that they are still known names: Node 24.20.0 has them).
 // node: what the global object of Node 24.20.0 adds.
+// inherited: what the global object finds on its prototype chain (``hasOwnProperty`` alone is no ReferenceError): the names
+//       of Object.prototype, which every host's global object ends in.
 // dom:  the values TypeScript 5.9.3's lib.dom.d.ts declares globally (var / function / class at the top level).
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
@@ -19,6 +21,9 @@ const ES2024 = new Set(('globalThis Infinity NaN undefined eval isFinite isNaN p
 for (const n of ES2024) if (!bare.has(n)) throw new Error('not in V8: ' + n);
 const es = [...ES2024], later = [...bare].filter(n => !ES2024.has(n));
 const node = Object.getOwnPropertyNames(globalThis).filter(n => !bare.has(n));
+const inherited = new Set();
+for (let o = globalThis; (o = Object.getPrototypeOf(o)) !== null;) for (const n of Object.getOwnPropertyNames(o)) inherited.add(n);
+for (const n of inherited) if (!(n in Object.prototype)) throw new Error('not of Object.prototype: ' + n);
 const lib = path.join(path.dirname(require.resolve('typescript')), 'lib.dom.d.ts');
 const file = ts.createSourceFile(lib, fs.readFileSync(lib, 'utf8'), ts.ScriptTarget.Latest);
 const dom = new Set();
@@ -46,6 +51,11 @@ ES_NAMES = frozenset("""
 ${wrap(es)}
 """.split())
 
+# found on the prototype chain of the global object
+INHERITED_NAMES = frozenset("""
+${wrap(inherited)}
+""".split())
+
 NODE_NAMES = frozenset("""
 ${wrap([...later, ...node])}
 """.split())
@@ -57,7 +67,7 @@ ${wrap(dom)}
 
 def builtin_of(name):
     """"es", "node", "dom" or None (not a name the global object is known to have)."""
-    if name in ES_NAMES:
+    if name in ES_NAMES or name in INHERITED_NAMES:
         return "es"
     if name in NODE_NAMES:
         return "node"

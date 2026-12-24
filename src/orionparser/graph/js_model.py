@@ -48,6 +48,8 @@ TDZ_KINDS = frozenset((D_LET, D_CONST, D_CLASS, D_CLASS_NAME, D_IMPORT))
 # The parameters of the function Node wraps a CommonJS file in, in order
 WRAPPER_NAMES = ("exports", "require", "module", "__filename", "__dirname")
 DEFAULT_EXPORT = "*default*"
+# names of the global object itself: ``globalThis.eval`` is the real eval (§6.7)
+GLOBAL_OBJECTS = frozenset(("globalThis", "global", "window", "self"))
 
 # Ope.type (§5.5).  The first three are resolved like names (§6.5): ``binds_to`` = the node of the scope
 OPE_THIS, OPE_SUPER, OPE_META = "This", "Super", "Meta"
@@ -141,6 +143,8 @@ def validate_js_graph(g):
                 problems.append(f"{u} -> {v}: unknown access {data.get('access')!r}")
             if data.get("certainty") not in (M.CERTAIN, M.CANDIDATE, M.UNRESOLVED_CALL):
                 problems.append(f"{u} -> {v}: unknown certainty {data.get('certainty')!r}")
+            if nodes[u]["kind"] == M.USE and nodes[u].get("access") != data.get("access"):
+                problems.append(f"{u} -> {v}: access {data.get('access')!r} of a {nodes[u].get('access')!r} use")
             if nodes[u]["kind"] in (M.CALL, M.NUM, M.STR, M.ENTRY, M.EXIT):
                 problems.append(f"{u} -> {v}: ref from a {nodes[u]['kind']}")
             if nodes[v]["kind"] not in (M.VAR, M.UNRESOLVED):

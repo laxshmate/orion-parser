@@ -64,7 +64,7 @@ class _Map:
 
 class Scope:
     __slots__ = ("kind", "node", "parent", "vars", "func", "eval_vars", "var_scope", "own_arguments", "label",
-                 "params", "strict")
+                 "params", "strict", "eval_writes")
 
     def __init__(self, kind, node, parent, func, label, strict):
         self.kind = kind            # global / module / commonjs / function / class or a Block.scope_kind
@@ -75,6 +75,7 @@ class Scope:
         self.eval_vars = False      # a sloppy direct eval can add ``var`` bindings here
         self.var_scope = self       # where ``var`` declared here goes
         self.own_arguments = False
+        self.eval_writes = False    # a sloppy direct eval in it can write to its ``arguments``
         self.label = label          # spelling of the scope in the IDs of its Vars
         self.params = None          # the scope of the parameters, when this is a separate function body
         self.strict = strict
@@ -108,6 +109,26 @@ class _Var:
         self.captured = False
         self.simple_catch = False
         self.written_by_eval = False
+
+
+class _Ids(M.IdAllocator):
+    """The same IDs; many of one name (``<arrow>#5000``) do not search from #2 every time."""
+
+    def __init__(self):
+        super().__init__()
+        self.last = {}
+
+    def scoped(self, path, name):
+        base = f"{path}::{name}"
+        if base not in self.used:
+            self.used.add(base)
+            return base
+        number = self.last.get(base, 1) + 1         # (the numbers below are taken, and stay so)
+        while f"{base}#{number}" in self.used:
+            number += 1
+        self.last[base] = number
+        self.used.add(f"{base}#{number}")
+        return f"{base}#{number}"
 
 
 class _Target:
@@ -262,7 +283,7 @@ class _Builder:
         self.nodes = []
         self.ids = []
         self.edges = []
-        self.alloc = M.IdAllocator()
+        self.alloc = _Ids()
         self.path = M.id_path(path)
         self.stack = []
         self.child_count = {}
@@ -275,6 +296,8 @@ class _Builder:
         self.unresolved = {}
         self.goal_reason = goal_reason
         self.indirect_eval = False
+        self.direct_evals = set()   # the Uses that are the callee of a direct eval
+        self.global_evals = []      # (name, scope) of ``globalThis.eval`` …
         self._token_index = None
         self.short = set()          # id() of the members and calls a ``?.`` before them (or their own) can skip
         self.init_of = {}           # id() of a ``require(…)`` / ``import(…)`` → what the declaration makes of it
@@ -375,6 +398,8 @@ class _Builder:
             var = scope.vars[name] = _Var(name, kind, scope)
             var.init_end = init_end
             var.attrs.update(attrs)
+        elif kind == J.D_PARAM:
+            var.attrs.update(attrs)     # (function (a, a) {}): the last one has the value (ES §10.2.11 step 25)
         elif kind in (J.D_VAR, J.D_FUNCTION) and var.kind == J.D_PARAM:
             var.tdz = False         # the body's own: it starts with the parameter's value (V8 checks nothing either)
         elif kind == J.D_FUNCTION:
@@ -552,6 +577,8 @@ class _Builder:
         base = node["object"]
         inner = ctx.inside(index, "base", doc=ctx.doc)
         if base["type"] == "Identifier":
+            if base["name"] in J.GLOBAL_OBJECTS and access in (J.A_READ, J.A_CALL) and self.property_of(node) == "eval":
+                self.global_evals.append((base["name"], ctx.scope))
             self.use(base, inner, J.A_READ, partial=access in (J.A_WRITE, J.A_READWRITE, J.A_DEL))
         else:
             self.push(base, inner)
@@ -688,14 +715,11 @@ class _Builder:
         self.items(node["arguments"], ctx.inside(index, "arg", id(node) in self.short))
         inner = ctx.inside(index, "callee", target=_CALLED)
         if callee["type"] == "Identifier":
-            self.use(callee, inner, J.A_CALL)
+            use = self.use(callee, inner, J.A_CALL)
             if callee["name"] == "eval":
                 if not new and not node["optional"]:
+                    self.direct_evals.add(use)
                     self.direct_eval(ctx)
-                else:
-                    self.indirect_eval = True
-            elif callee["name"] == "Function":
-                self.indirect_eval = True
             elif callee["name"] == "require" and not new and self.goal == J.COMMONJS:
                 self.requires.append((index, node, ctx.scope))
         else:
@@ -1392,6 +1416,7 @@ class _Builder:
         var = scope.vars.get("arguments")
         if var is None:
             var = self.declare(scope, "arguments", J.D_ARGUMENTS)
+        var.written_by_eval = var.written_by_eval or scope.eval_writes
         return var
 
     def mark_evals(self):
@@ -1408,7 +1433,11 @@ class _Builder:
                 reasons.append(what)
             while scope is not None:
                 for var in scope.vars.values():
-                    var.written_by_eval = var.kind != J.D_PRIVATE
+                    # (strict code cannot assign to ``arguments``, ES §13.15.1)
+                    if var.kind != J.D_PRIVATE and not (strict and var.name == "arguments"):
+                        var.written_by_eval = True
+                # its ``arguments`` object is made later, if something uses it
+                scope.eval_writes = scope.eval_writes or not strict and scope.own_arguments
                 scope = scope.parent
         for scope in self.scopes:
             if scope.kind == J.S_WITH:
@@ -1446,10 +1475,16 @@ class _Builder:
             data = self.nodes[node]
             if var is None:
                 self.global_use(node, name, access, dynamic)
+                # the real eval goes somewhere, or Function makes code: both run in the global scope (§6.7)
+                if name == "eval" and node not in self.direct_evals and access in (J.A_READ, J.A_CALL) and \
+                        not data.get("typeof") or name == "Function" and access == J.A_CALL:
+                    self.indirect_eval = True
                 continue
             self.lay(node, var, access, func, dynamic)
-            if var.kind == J.D_ARGUMENTS:
-                self.nodes[var.scope.node]["uses_arguments"] = True
+            if name == "arguments" and self.holds_arguments(var):
+                self.nodes[(var.scope.params or var.scope).node]["uses_arguments"] = True
+            elif name == "eval" and dynamic and access in (J.A_READ, J.A_CALL) and node not in self.direct_evals:
+                self.indirect_eval = True
             if access == J.A_DEL or data.get("export") or access == J.A_WRITE and var.kind == J.D_IMPORT:
                 continue        # these do not read the binding (writing to an import fails whatever its state is)
             if self.maybe_tdz(var, func, position):
@@ -1471,6 +1506,13 @@ class _Builder:
                 self.unresolved_edge(node, name, access, M.REASON_UNDECLARED)
             else:
                 self.lay(node, scope.vars[name], access, func, ())
+
+    def holds_arguments(self, var):
+        """Does the binding ``arguments`` start with the function's arguments object (ES §10.2.11 steps 15 to 22, 27 to
+        28)?  A plain ``var arguments`` does; a parameter, a function or a let / const / class of the name does not."""
+        scope = var.scope.params or var.scope
+        return var.kind == J.D_ARGUMENTS or var.kind == J.D_VAR and scope.own_arguments and (
+            var.scope is scope or "arguments" not in scope.vars or scope.vars["arguments"].kind != J.D_PARAM)
 
     @staticmethod
     def maybe_tdz(var, func, position):
@@ -1546,9 +1588,9 @@ class _Builder:
             attrs["global_object"] = kind not in _LEXICAL
         if var.written_by_eval:
             attrs["written_by_eval"] = True
-        if kind == J.D_PARAM and scope.vars.get("arguments") is not None and not scope.strict \
-                and scope.vars["arguments"].kind == J.D_ARGUMENTS and self.nodes[scope.node]["simple_params"]:
-            attrs["aliased_by_arguments"] = True
+        if (kind == J.D_PARAM or kind == J.D_WRAPPER) and self.nodes[scope.node].get("uses_arguments") \
+                and not scope.strict and self.nodes[scope.node].get("simple_params", True):
+            attrs["aliased_by_arguments"] = True        # ES §10.4.4; Node's wrapper is such a function too
         var.node = self.add(M.VAR, self.alloc.scoped(self.path, f"{scope.label}:{var.name}"), span, name=var.name,
                             role=role, decl_kind=kind, scope=self.ids[scope.node],
                             mutable=kind not in J.IMMUTABLE_KINDS, captured=var.captured, **attrs)
@@ -1562,7 +1604,7 @@ class _Builder:
     def graph(self):
         g = nx.MultiDiGraph()
         g.graph.update(language="javascript", schema=J.JS_GRAPH_SCHEMA_VERSION, file=self.file, goal=self.goal)
-        if self.indirect_eval:
+        if self.indirect_eval or any(self.lookup(name, scope)[0] is None for name, scope in self.global_evals):
             self.nodes[0].setdefault("dynamic_scope", []).append("indirect-eval")
         for scope in self.scopes:
             for var in scope.vars.values():
