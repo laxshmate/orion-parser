@@ -483,6 +483,10 @@ class AttributeChecks:
         if kind in _TYPE_CHECKS and not (kind == "UnaryExpression" and e.get("operator") in (
                 "sizeof", "_Alignof", "__alignof__", "__alignof", "__extension__")):
             getattr(self, _TYPE_CHECKS[kind])(e)
+        elif kind == "AssignmentExpression":
+            if self.lvalue_kind(e["left"]) == "rvalue":
+                self.about(e)
+                self.type_reject(self.op_after(e["left"], e["operator"]), "expression is not assignable")
         elif kind == "GenericSelection":
             self.check_generic(e)
         elif kind == "ArrayDeclarator" and isinstance(e.get("size"), dict):
