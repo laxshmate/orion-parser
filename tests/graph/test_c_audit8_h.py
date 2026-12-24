@@ -15,6 +15,8 @@ from orionparser.languages.c.source_map import analyze_c_unit
 
 from test_c_builder import graph_of
 
+_TRIPLES = {"arm": "arm-linux-musleabi", "aarch64": "aarch64-linux-gnu"}
+
 
 def values(g):
     return {d["name"]: d.get("value") for _, d in g.nodes(data=True) if d.get("role") == "enumerator"}
@@ -89,7 +91,7 @@ _BITFIELDS = """\
 ])
 def test_unnamed_bitfields_per_target(tmp_path, monkeypatch, target, expected):
     if target is not None:
-        monkeypatch.setenv("ORION_CLANG_TARGET", target)
+        monkeypatch.setenv("ORION_CLANG_TARGET", _TRIPLES[target])
     if target == "arm":
         monkeypatch.setenv("ORION_C_TARGET", "builtin:arm")
     path = tmp_path / "bf.c"
@@ -119,7 +121,7 @@ _ATOMIC_LAYOUT = """\
 ])
 def test_atomic_layout_per_target(tmp_path, monkeypatch, target, expected):
     if target is not None:
-        monkeypatch.setenv("ORION_CLANG_TARGET", target)
+        monkeypatch.setenv("ORION_CLANG_TARGET", _TRIPLES[target])
     if target == "arm":
         monkeypatch.setenv("ORION_C_TARGET", "builtin:arm")
     path = tmp_path / "at.c"
@@ -252,7 +254,7 @@ def test_attributes(tmp_path, text, error):
 
 
 def test_regparm_is_an_error_on_arm(tmp_path, monkeypatch):
-    monkeypatch.setenv("ORION_CLANG_TARGET", "aarch64")
+    monkeypatch.setenv("ORION_CLANG_TARGET", "aarch64-linux-gnu")
     assert first_error(tmp_path, "void f(int) __attribute__((regparm(1)));\n").startswith(
         "1:28: 'regparm' is not valid on this platform")
 

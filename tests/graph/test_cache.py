@@ -383,7 +383,7 @@ def test_key_has_the_clang_target_and_the_folder_of_relative_paths(tmp_path, mon
     source = project(tmp_path)
     monkeypatch.delenv("ORION_CLANG_TARGET", raising=False)
     plain = cache_key(source)[0]
-    monkeypatch.setenv("ORION_CLANG_TARGET", "aarch64")
+    monkeypatch.setenv("ORION_CLANG_TARGET", "aarch64-linux-gnu")
     assert cache_key(source)[0] != plain
     monkeypatch.delenv("ORION_CLANG_TARGET")
     other = tmp_path / "other"
