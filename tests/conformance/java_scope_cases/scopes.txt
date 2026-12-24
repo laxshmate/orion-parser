@@ -1,0 +1,121 @@
+//# local-hides-field
+class A { int x; int f() { int y = x; int x = y + 1; { x++; } return x + this.x; } }
+//# own-initializer-sees-the-variable
+class A { static int x = 5; int f() { int x = (x = 2) * 2; return x; } int g() { int a = x, x = a; return x; } }
+//# declarators-in-order
+class A { static int b = 1; void f() { int a = b, b = a, c = b; int[] d = { b, c }, e[] = { d }; } }
+//# block-ends-the-scope
+class A { static int x; void f() { { int x = 1; x++; } x++; { long x = 2; x--; } if (x > 0) { byte x = 0; x++; } else { short x = 0; x++; } x--; } }
+//# parameter-hides-field
+class A { int x, y; A(int x) { this.x = x; y = x; } void f(int x) { x = y; } int g(int... y) { return y.length + x; } }
+//# lambda-parameters
+import java.util.function.*;
+class A { int x; IntUnaryOperator a = x -> x + 1; IntBinaryOperator b = (x, y) -> x * y; IntUnaryOperator c = (int x) -> { x++; return x; };
+  IntBinaryOperator d = (var x, final var y) -> x + y; int e = x; ToIntFunction<int[]> v = (int... x) -> x[0]; }
+//# lambda-in-lambda
+import java.util.function.*;
+class A { int z; IntFunction<IntUnaryOperator> f = a -> b -> a + b + z; IntFunction<IntFunction<IntSupplier>> g = a -> { int c = a; return b -> () -> { int z = c; return a + b + c + z; }; };
+  void h(int p) { int q = p; Runnable r = () -> { int s = q; Runnable t = () -> { int u = s + q + p + z; }; }; } }
+//# lambda-parameter-does-not-leak
+import java.util.function.*;
+class A { int x; int f() { IntUnaryOperator a = x -> x, b = y -> x + y; return x + a.applyAsInt(x); } }
+//# same-name-in-sibling-lambdas
+import java.util.function.*;
+class A { void f() { IntUnaryOperator a = x -> { int t = x; return t; }; IntUnaryOperator b = x -> { int t = x + 1; return t; }; int t = 0; int x = t; } }
+//# for-variables
+class A { static int i, n = 3; void f() { for (int i = 0, k = i; i < n; i++, k--) { int m = i + k; } i++; for (i = 0; i < n; i++) n--; for (int i = 0; ; ) { i++; break; } for (int i : new int[] { i }) i++; } }
+//# for-each-expression-is-outside
+class A { int[] x; void f() { for (int x : x) { x++; } for (var y : x) { int z = y; } for (final int[] x : new int[][] { x }) { f(); int n = x.length; } } }
+//# for-without-braces
+class A { int j; void f() { for (int j = 0; j < 2; j++) for (int k = j; k < 2; k++) j += k; j = 1; } }
+//# catch-parameter
+class A { Exception e; void f() { try { f(); } catch (IllegalStateException e) { e.toString(); } catch (final RuntimeException e) { e.toString(); } finally { e.toString(); } e = null; }
+  void g() { try { g(); } catch (IllegalStateException | IllegalArgumentException e) { throw e; } } }
+//# resources
+import java.io.*;
+class A { Reader r; final Reader q = null; void f(final Reader p) throws IOException { try (Reader r = new StringReader(""); var b = new BufferedReader(r); p; this.q) { b.read(); r.read(); } catch (IOException x) { r.read(); } finally { r.close(); } r.close(); } }
+//# resource-is-a-variable
+import java.io.*;
+class A { static final Reader R = null; void f() throws IOException { Reader q = new StringReader(""); try (q; R; A.R) { q.read(); } } }
+//# local-class-in-its-block
+class A { static class L { } void f() { L a = new L(); class L { L me; L() { me = this; } } L b = new L(); { new L(); class M extends L { } new M(); } } void g() { new L(); } }
+//# local-class-captures
+class A { int n; void f(int p) { int q = 1; final int r = 2; class L { int n; int g() { int q2 = q; return p + q + r + n + A.this.n; } class I { int h() { return p + n; } } } new L().g(); } }
+//# anonymous-class-captures
+class A { interface I { int g(); } int n; I f(int p) { int q = 1; return new I() { int n = q; int m = p; public int g() { int q = m; return q + p + n + A.this.n; } }; } }
+//# anonymous-class-arguments-are-outside
+class A { static class B { B(int a) { } int b; } int b = 7, c; B f(int d) { return new B(b + c + d) { int c; int g() { return b + c + d; } }; } }
+//# local-enum-record-interface
+class A { static int s; void f() { int a = 1; enum E { X, Y; int v() { return s + ordinal(); } } record R(int a, E e) { R { a = a + s; } int t() { return a; } } interface I { int K = s; default int k() { return K; } } E e = E.X; R r = new R(a, E.Y); I i = new I() { }; } }
+//# initializer-blocks
+class A { static int s = 1; int i = s; static { int t = s; s = t; { int u = t; } } { int t = i; i = t; } static { int t = 3; s = t; } int j = i; { j++; int k = j; class L { int m = k; } } }
+//# forward-reference-to-members
+class A { int f() { return z + w(); } int w() { return B.q; } int z = 1; static class B { static int q; } int y = this.x2; int x2 = 3; }
+//# constructor-arguments
+class A { static int s; A(int a) { } A() { this(s); } class B extends A { int c; B(int b) { super(b + s); c = b; } } }
+//# switch-group-scope
+class A { static int y = 9; int f(int x) { switch (x) { case 1: int y = 2; case 2: y = 3; int z = y; break; default: y = 4; z = y; { int w = z; } } return y; } }
+//# switch-rule-scope
+class A { static int y = 9; int f(int x) { switch (x) { case 1 -> { int y = 2; y++; } case 2 -> y = 3; default -> { long y = 4; y++; } } return y; } }
+//# switch-group-local-class
+class A { static class L { } void f(int x) { switch (x) { case 1: new L(); class L { } new L(); case 2: new L(); class L2 { L l; } default: class L3 extends L { } } } }
+//# switch-expression-scope
+class A { static int y; int f(int x) { int r = switch (x) { case 1 -> { int y = x; yield y; } case 2 -> y; default -> { int q = y, y = q; yield y + x; } }; return r + switch (r) { case 3: int y = 5; yield y; default: y = 6; yield y; }; } }
+//# nested-switches
+class A { static int a, b; void f(int x) { switch (x) { case 1: int a = 1; switch (a) { case 1: int b = a; default: b = 2; } b = a; default: a = 3; } a = b; } }
+//# local-in-a-lambda-in-a-field
+import java.util.function.*;
+class A { static int v; static final IntSupplier S = () -> { int v = 1; class L { int w = v; } return new L().w; }; IntSupplier t = () -> v; }
+//# var-is-a-name
+class A { int var; int f() { int var = this.var; var x = var; for (var var2 : new int[1]) var += var2; return var + x; } }
+//# contextual-words-are-names
+class A { int record, sealed, permits, when, with, to, module, open, opens, exports, requires, uses, provides, transitive, yield;
+  void f(int record) { int sealed = record; permits = sealed; when = with + to + module + open; int yield = 1; this.yield = yield; yield = 2; opens = exports + requires + uses + provides + transitive; } }
+//# yield-the-statement-and-the-name
+class A { int f(int x) { return switch (x) { case 1 -> { int yield = 2; yield yield; } default -> { int yield = x; yield (yield) + 1; } }; } }
+//# scopes-of-both-branches
+class A { static int x; void f(boolean b) { if (b) { int x = 1; x++; } else x++; while (b) { int x = 1; b = x > 2; } do { int x = 1; } while (x > 2); synchronized (this) { int x = 2; x++; } } }
+//# enum-constant-arguments-and-bodies
+enum E { X(E.K) { int q = 1; int f() { return q + K + r(); } }, Y(2) { int f() { return Y.ordinal() + X.ordinal(); } }; static final int K = 3; private int p; E(int a) { p = a; } abstract int f(); static int r() { return X.p; } }
+//# enum-constants-in-order
+enum E { A, B, C; static E first = A; E next() { return this == A ? B : C; } static { E a = A; first = a; } }
+//# record-compact-constructor
+record R(int a, String b, int... c) { static int n; R { if (a < n) a = n; b = b.trim(); int d = c.length; } int f() { return a + c[0]; } R(int a) { this(a, ""); } static R of(int b) { return new R(b); } }
+//# record-canonical-constructor
+record R(int a, int b) { R(int a, int b) { this.a = b; this.b = a; } public int a() { return a; } int s(int b) { return a + b + this.b; } }
+//# record-members
+record R<T>(T a, R.In<T> in) { record In<U>(U a) { } static int k; T g() { return in.a; } class C { T t = a; } }
+//# generic-method-scope
+class A<T> { T t; <T> T f(T t) { T u = t; return u; } <U extends T, V extends U> V g(U u, V v) { class L<T> { T t; U u2 = u; } return v; } T h() { return t; } }
+//# unicode-names
+class A { int \u0061b; int 𠮷; int f(int é) { return ab + 𠮷 + é; } }
+//# comments-between-parts
+class A { static class B { static int c; } int f() { return A /* 1 */ . // 2
+ B
+ . c; } }
+//# lines-end-in-cr
+class A { int x;
+ int f() { return x; }}
+//# deep-nesting
+class A { int v0; class B { int v1; class C { int v2; class D { int v3; void f(int v4) { Runnable r = new Runnable() { int v5; public void run() { Runnable s = () -> { int v6 = v0 + v1 + v2 + v3 + v4 + v5; }; } }; } } } } }
+//# static-and-instance-initializers-in-lambdas
+import java.util.function.*;
+class A { Supplier<Supplier<Object>> s = () -> () -> new Object() { Object o = s; { Object o = this.o; o = s; } }; static { Runnable r = () -> { int i = 0; i++; }; } }
+//# method-parameters-of-anonymous-class
+class A { int a; Object f(int a) { return new Object() { int g(int b) { return a + b; } int h(int a) { return a; } int a() { return a; } }; } }
+//# for-body-declares-a-class
+class A { void f() { for (int i = 0; i < 3; i++) { final int j = i; class L { int k = j; } new L(); } int i = 0; } }
+//# two-top-level-types
+class A { int x = B.x; B b; } class B { static int x = 1; A a = new A(); interface I { } } interface J extends B.I { }
+//# array-access-and-length
+class A { int[] a; int f(int[] b) { int[] c = { 1 }; a[b[c[0]]] = c.length; b[0]++; c[1] += a[0]; return a.length; } }
+//# assert-and-throw
+class A { static boolean ok; static RuntimeException e; void f(boolean ok) { assert ok : ok; assert A.ok : e; if (ok) throw e; RuntimeException e = null; throw e; } }
+//# interface-fields-and-methods
+interface I { int A = 1, B = A + 1; default int f(int A) { return A + B; } static int g() { return A; } private int h() { return B; } class C { int d = A; } }
+//# annotation-type
+@interface N { int a() default N.K; int K = 1; String[] b() default { N.S, "x" }; String S = "s"; Class<?> c() default In.class; class In { } }
+//# local-record-implicitly-static
+class A { static int s = 2; void f(int p) { record R(int p) { static int q = s; int g(int s) { return p + s + q; } } new R(p).g(1); } }
+//# generic-local-class-uses-method-variable
+class A { <T> void f(T t) { class L { T u = t; <T> void g(T t) { T w = t; } } new L().u = t; } }

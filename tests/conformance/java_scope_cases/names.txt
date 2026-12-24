@@ -1,0 +1,76 @@
+//# same-name-in-every-space
+class a { static a a; a b; a a(a a) { a: for (;;) { a = a.a(a.a); if (a.a.b == a) break a; continue a; } return a.a.a(a.a); } }
+//# variable-obscures-type
+class A { static class B { static int c = 1; int d; } B B; int f() { return B.d; } static class C { int g() { B B = null; return B.d; } } int h(C A) { return A.g(); } }
+//# variable-obscures-type-in-a-method
+class A { static class B { static int c = 1; int e; } int f() { int n = B.c; B B = new B(); n = B.e; { n = B.c; } return n; } }
+//# variable-obscures-package
+class java { static int lang; } class A { int f() { String java = ""; return java.length(); } }
+//# type-name-in-type-context
+class A { static class B { } int B; B f(B b) { B c = (B) b; Object o = new B[B]; boolean d = c instanceof B; Class<?> k = B.class; return new B(); } }
+//# qualified-static-fields
+class A { static int s; static class B { static int s; static B b; static class C { static int s; } } int f() { return A.s + B.s + A.B.s + B.C.s + A.B.C.s + A.B.b.hashCode(); } }
+//# qualified-name-through-a-variable
+class A { A n; int v; A[] m; int f(A p) { return n.v + n.n.v + p.n.v + m[0].v + m.length + n.m.length; } }
+//# static-field-of-a-subclass
+class P { static int s; } class Q extends P { static int t; } class A { int f() { return Q.s + Q.t; } void g() { Q.s = 1; Q.s++; Q.t += Q.s; } }
+//# field-and-type-in-another-type
+class A { static class B { static int X; static class X { static int y; } } int f() { A.B.X x = null; return B.X; } Object g() { return new B.X(); } }
+//# method-and-field-names
+class A { int f; int f() { return f; } int g() { return f() + this.f() + this.f; } static A a() { return null; } int h() { return a().f + a().f(); } }
+//# method-references
+import java.util.function.*;
+class A { static class B { B() { } B(int a) { } static int m(int a) { return a; } int n() { return 1; } } B b; Supplier<B> s = B::new; IntFunction<B> t = A.B::new; IntUnaryOperator u = B::m; ToIntFunction<B> v = B::n; IntSupplier w = b::n, x = this.b::n;
+  IntFunction<B[]> y = B[]::new; IntFunction<int[]> z = int[]::new; Supplier<String> q = this::toString, r = super::toString; void f(B B) { IntSupplier i = B::n; } }
+//# class-literals
+class A { static class B { } int B; Class<?>[] c = { B.class, A.B.class, A.class, int.class, void.class, B[].class, int[][].class, String.class }; }
+//# annotations
+@interface N { int value() default 0; String[] s() default { }; N2[] n() default { }; } @interface N2 { Class<?> c() default A.class; }
+@N(A.K) class A { static final int K = 1, L = 2; static final String T = "t"; @N(value = A.K + 2, s = { T, A.T, "x" }, n = { @N2, @N2(c = B.class), @N2(c = int[].class) }) int f; class B { }
+  @N(K) A(@N(A.L) int M) { @N(K) int K2 = 3; } <T> @N(L) T g(@N(A.K) T... t) { return null; } }
+//# type-annotations
+import java.lang.annotation.*;
+@Target({ ElementType.TYPE_USE, ElementType.TYPE_PARAMETER }) @interface U { int value() default 0; }
+class A<@U T extends @U(A.K) Object> extends @U Object implements java.io.@U Serializable { static final int K = 1; @U String s; java.util.@U List<@U(K) String> l; String @U [] @U(K) [] a; int g(@U A<T> this, int @U ... b) throws @U RuntimeException { return (@U int) 1; }
+  Object o = new @U A<@U String>(), p = new int @U [1] @U(K) [], q = (@U Object & java.io.Serializable) null; boolean r = o instanceof @U String; <@U(K) X extends @U T> void h() { java.util.function.Supplier<Object> c = @U Object::new; } int b @U []; }
+//# enum-constant-by-name
+class A { enum E { P, Q; } static final E P = E.Q; E e = E.P, f = A.E.Q; int g(E x) { E P = E.P; return x == P ? E.P.ordinal() : P.ordinal(); } }
+//# imported-names-are-open
+import java.util.List; import java.util.*; import static java.lang.Math.PI; import static java.lang.Math.*; import java.util.Map.Entry;
+class A { List<String> a; Set<String> b; double c = PI + E + max(1, 2); Entry<String, String> d; double e = Math.PI; double f(double PI) { return PI; } static class E2 { } E2 g; Object h = E2.class; }
+//# static-import-and-a-type
+import static java.lang.Math.*;
+class A { static class B { static int c; } int d = B.c; static class PI2 { static int e; } int f = PI2.e; B g; int h = A.B.c; }
+//# unknown-heads
+class A { java.util.List<String> a = java.util.List.of(); int b = java.lang.Integer.MAX_VALUE; String c = String.valueOf(Integer.MIN_VALUE); java.util.Map.Entry<A, java.lang.String> d; }
+//# own-package-name
+package p.q; class A { p.q.A a; static int s; int f = p.q.A.s; static class B { } p.q.A.B b; }
+//# arrays-of-types
+class A { static class B { } B[] a = new B[2], b[] = { { new B() }, { } }; B[][] c = new B[][] { a }; int[] d = new int[] { a.length, b.length }; int e = d[a.length - 1]; }
+//# casts-and-instanceof
+class A<T> { T t; static class B extends A<String> { } Object f(Object o) { T u = (T) o; A<?> a = (A<?>) o; if (o instanceof A<?> && !(o instanceof B)) return (B) o; return (Runnable & java.io.Serializable) () -> f(t); } }
+//# labels
+class A { int L; void f(int n) { L: for (int i = 0; i < n; i++) { M: for (;;) { if (i == 1) continue L; if (i == 2) break L; if (i == 3) break M; if (i == 4) continue M; L = i; } } L: { if (n > 0) break L; L++; } M: L: while (true) { if (n == 1) break M; if (n == 2) continue L; break L; } } }
+//# labels-in-lambdas-and-classes
+class A { void f() { L: for (;;) { Runnable r = () -> { K: for (;;) { break K; } }; new Object() { void g() { L: { break L; } } }; int k = switch (1) { default -> { L2: { break L2; } yield 1; } }; break L; } } }
+//# labels-and-switch
+class A { void f(int n) { L: switch (n) { case 1: break L; case 2: break; default: M: do { switch (n) { case 3: continue M; case 4: break L; } n--; } while (n > 0); } } }
+//# case-names-of-an-enum
+class A { enum E { P, Q, R; int f() { switch (this) { case P: return 1; case Q: default: return 2; } } } static final int P = 1; static int Q; int f(E e, E... v) { switch (e) { case P: return P; case Q: return Q; default: } return switch (v[0]) { case P, R -> P; case Q -> { E Q = E.P; yield Q.ordinal(); } }; }
+  int g(E e) { return switch ((E) e) { case P -> 1; case Q -> 2; case R -> 3; }; } E h; int i() { switch (h) { case Q: } switch (this.h) { case Q: } switch ((h)) { case R: } return 0; } }
+//# case-names-of-constants
+class A { static final int P = 1, Q = 2; static final String S = "s"; static final char C = 'c'; void f(int i, String s, char c, byte b) { final int R = 3; switch (i) { case P: case Q: case R: case A.P + 9: case (Q) + 10: } switch (s) { case S: case "t": } switch (c) { case C: } switch (b) { case P, Q -> { } default -> { } } switch (i + 1) { case P: } } }
+//# case-names-that-need-the-type
+class A { enum E { P } static final int P = 1; static final String S = "s"; E e() { return E.P; } int i() { return 1; } String s; void f() { switch (e()) { case P: } switch (i()) { case P: } switch (s) { case S: } switch (i()) { case P: case 2: } var v = e(); switch (v) { case P: } } }
+//# case-names-qualified
+class A { sealed interface I permits E, F { } enum E implements I { P, Q } enum F implements I { P } int f(I i, E e) { switch (e) { case E.P: case Q: } return switch (i) { case E.P -> 1; case E.Q -> 2; case F.P -> 3; }; } }
+//# case-names-in-an-enum-body
+enum E { P { int f() { E e = this; switch (e) { case P: return 1; default: return Q.f(); } } }, Q { int f() { return switch (E.P) { case P -> 1; case Q -> 2; }; } }; abstract int f(); }
+//# case-names-and-local-types
+class A { enum E { P } E e; void f() { E a = null; enum E { Q, P } E b = null; switch (a) { case P: } switch (b) { case P: case Q: } switch (e) { case P: } } }
+//# explicit-type-arguments
+class A { static <T> T m() { return null; } static A a; <T> A() { } int f() { A.<String>m(); this.<A>m(); a.<Integer>m(); new <String>A(); return A.<Integer>m(); } static class B extends A { B() { <String>super(); super.<A>m(); } B(int i) { <A>this(); } } }
+//# inner-class-creation
+class A { class B { class C { } } B b = new B(), c = this.new B(); B.C d = b.new C(), e = this.new B().new C(); static class D extends A.B { D(A a) { a.super(); } } B f(A a) { return a.new B() { int g = 1; }; } }
+//# package-and-class-of-one-name
+package Case; class Case { static Case Case; Case f = Case.Case, g = Case.f; }

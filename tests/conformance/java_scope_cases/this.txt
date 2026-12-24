@@ -1,0 +1,31 @@
+//# this-in-nested-classes
+class A { A a = this; class B { B b = this; A c = A.this; class C { Object d = this, e = B.this, f = A.this, g = C.this; } } static class D { D h = this; } }
+//# this-in-lambdas
+import java.util.function.*;
+class A { Supplier<Object> a = () -> this, b = () -> A.this; Object c = new Object() { Supplier<Object> d = () -> this, e = () -> A.this; Object f() { return this; } }; void g() { Runnable r = () -> { Object o = this; Runnable s = () -> this.g(); }; } }
+//# this-in-anonymous-class-arguments
+class A { A(Object o) { } A() { } Object f() { return new A(this) { Object g = this, h = A.this; Object i() { return new A(this) { Object j = this; }; } }; } }
+//# this-in-local-classes
+class A { void f() { class L { Object a = this, b = A.this; L c() { return L.this; } class M { Object d = L.this, e = this, g = A.this; } } record R(int x) { R { Object o = R.class; } int h() { return this.x; } } enum E { P; E i() { return this; } } } }
+//# super-calls
+class P { int x; int m() { return 1; } } class A extends P { int m() { return super.m() + super.x + A.super.m() + A.super.x; } class B { int n() { return A.super.m() + A.this.m(); } } Runnable r = () -> super.m(); java.util.function.IntSupplier s = super::m, t = A.super::m; }
+//# interface-super-calls
+interface I { default int m() { return 1; } } interface J { default int m() { return 2; } } class A implements I, J { public int m() { return I.super.m() + J.super.m(); } class B implements I { public int m() { return I.super.m() + A.this.m(); } } } interface K extends I { default int m() { return I.super.m(); } }
+//# interface-super-of-an-enclosing-interface
+interface I { default int m() { return 1; } class C implements I { public int m() { return I.super.m(); } } }
+//# interface-super-in-a-lambda
+interface I { default int m() { return 1; } } class A implements I { java.util.function.IntSupplier s = () -> I.super.m(), t = I.super::m; Object o = new Object() { int k = A.this.m(); }; }
+//# this-in-an-enum-body
+enum E { P { Object a = this, b = super.f(); Object f() { return this; } }; Object f() { return this; } }
+//# this-with-a-hiding-inherited-type
+class X { static class A { static int s; } } class A { class B extends X { A a; int t = A.s; } class C { Object o = A.this; } }
+//# this-members
+class A { int x; A n; int f(int x) { this.x = x; this.n.x = 1; this.x++; (this).x = 2; A.this.x += this.n.n.x; return this.f(this.x); } static class B extends A { int y = this.x + super.x; } }
+//# generic-this
+class A<T> { T t; A<T> f() { return this; } class B<U> { A<T> g() { return A.this; } B<U> h() { return this; } T i() { return A.this.t; } } }
+//# receiver-parameters
+class A { void f(A this) { } void g(A this, int a) { a++; } class B { B(A A.this) { } B(A A.this, int b) { b++; } void h(A.B this) { } } }
+//# this-in-an-interface
+interface I { default I f() { return this; } default Object g() { return new Object() { Object h = I.this, i = this; }; } class C { C j = this; } }
+//# this-in-initializers
+class A { Object a; { a = this; } int b = this.hashCode(); static class B { { new Object() { { Object o = this; o = B.this; } }; } } }

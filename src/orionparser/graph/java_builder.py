@@ -1,0 +1,1585 @@
+"""Java AST → property graph, stage JA1: declarations and the names one file decides (the ``ast`` and ``ref`` layers).
+
+``build_java_graph(source, path=…)`` parses one file with the project's own parser and returns a
+``networkx.MultiDiGraph`` (docs/specs/java-property-graph-spec.md §5, §6).
+
+The tree is walked once, in source order, without recursion (an explicit stack of (handler, node, context)).  The
+members of a class are known before its body is walked (``_Type``, made for the whole file first and for a local class
+where it stands), a local variable is entered in its scope where it is declared, so that a name is looked up as soon as
+the walk reaches it.  Pattern variables come into scope by flow (``java_reach``).
+
+A name is bound only when the file decides it.  When a type between the use and the declaration has a supertype that is
+not declared in the file (or not decided), it may inherit a member of the name: the use goes to an ``Unresolved`` with
+the reason (``java_model.REASON_*``).  Types, imports and members that need the type of an expression come with JA2/JA3.
+"""
+from __future__ import annotations
+
+from bisect import bisect_right
+import re
+
+import networkx as nx
+
+from . import java_constant as K
+from . import java_model as J
+from . import model as M
+from .java_reach import Reach, assigned_twice, case_labels, pattern_variables
+
+TEXT_LIMIT = 120
+_SPACE = re.compile(r"\s+")
+_BREAK = re.compile(r"\r\n|[\r\n]")
+_NOT_TYPES = K.PRIMITIVE | {"void", "var"}
+_CATEGORY = {"ClassDeclaration": J.C_CLASS, "InterfaceDeclaration": J.C_INTERFACE, "EnumDeclaration": J.C_ENUM,
+             "RecordDeclaration": J.C_RECORD, "AnnotationInterfaceDeclaration": J.C_ANNOTATION}
+_INTRODUCES = frozenset(("IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "LabeledStatement"))
+_FOUND, _BLOCKED, _UNCERTAIN, _NOWHERE = "found", "blocked", "uncertain", "nowhere"
+_UNSET = object()
+
+
+class _Map:
+    """UTF-16 offsets → (line, column in characters), both 1-based."""
+
+    def __init__(self, source):
+        self.astral = []                # UTF-16 offsets of the characters above U+FFFF (they take two units)
+        if not source.isascii():
+            seen = 0
+            for index, char in enumerate(source):
+                if char > "\uffff":
+                    self.astral.append(index + seen)
+                    seen += 1
+        self.length16 = len(source) + len(self.astral)
+        self.starts = [0] + [m.end() for m in _BREAK.finditer(source)]
+
+    def index(self, offset16):
+        """The index in the Python string of a UTF-16 offset."""
+        return offset16 - bisect_right(self.astral, offset16 - 1) if self.astral else offset16
+
+    def position(self, index):
+        line = bisect_right(self.starts, index)
+        return line, index - self.starts[line - 1] + 1
+
+
+class _Scope:
+    """``kind``: file, header (the type variables a class header sees), class, func, block, group (the statements of
+    one ``case A:``) or flow (pattern variables)."""
+    __slots__ = ("kind", "parent", "vars", "types", "cls", "certain", "around")
+
+    def __init__(self, kind, parent, cls=None, certain=True, around=None):
+        self.kind = kind
+        self.parent = parent
+        self.vars = {}
+        self.types = {}
+        self.cls = cls
+        self.certain = certain
+        self.around = around            # header: the _Type around the class
+
+
+class _Owner:
+    """What a piece of code belongs to: a Func, or a Type / the file for what is outside of every Func."""
+    __slots__ = ("node", "tail", "qualname")
+
+    def __init__(self, node, tail, qualname):
+        self.node = node
+        self.tail = tail                # the ID without the path
+        self.qualname = qualname
+
+
+class _TypeParam:
+    __slots__ = ("name", "node", "ast")
+
+    def __init__(self, ast):
+        self.name = ast["name"]
+        self.ast = ast
+        self.node = None
+
+
+class _Type:
+    """A class, interface, enum, record or annotation interface, with the members it declares."""
+    __slots__ = ("name", "category", "nesting", "ast", "members", "outer", "scope", "header", "fields", "types",
+                 "parents", "supers", "node", "owner", "inits", "inherited", "private", "params")
+
+    def __init__(self, name, category, nesting, ast, members, outer, parents, params):
+        self.name = name
+        self.category = category
+        self.nesting = nesting
+        self.ast = ast
+        self.members = members
+        self.outer = outer              # the type around it, None at the top
+        self.fields = {}
+        self.types = {}
+        self.parents = parents          # the supertypes as written, or a _Type (the body of an enum constant)
+        self.supers = None              # the same as _Type, None for one that is not decided
+        self.params = params
+        self.node = self.owner = self.scope = self.header = None
+        self.inits = {}                 # static? -> _Owner of the initializer Func
+        self.inherited = {}
+        self.private = "private" in ast.get("modifiers", ())
+
+
+class _Var:
+    __slots__ = ("name", "kind", "node", "owner", "scope", "written", "dims", "init", "final", "private", "static",
+                 "constant", "captured", "writes", "ast", "bit")
+
+    def __init__(self, name, kind, ast, written, dims, *, init=None, final=False, private=False, static=False,
+                 owner=None, scope=None):
+        self.name = name
+        self.kind = kind
+        self.ast = ast
+        self.written = written          # the declared type: a Type node, a string or None
+        self.dims = dims                # the dimensions behind the name
+        self.init = init
+        self.final = final
+        self.private = private
+        self.static = static
+        self.owner = owner              # the _Owner of a local variable or parameter, None for a member
+        self.scope = scope              # the _Scope its initializer is looked up in
+        self.node = None
+        self.constant = _UNSET
+        self.captured = False
+        self.writes = []                # (assigned NameExpression, plain "="?)
+
+
+class _Ctx:
+    """Where the walk is: immutable, shared by the siblings of a node."""
+    __slots__ = ("scope", "parent", "owner", "cls", "labels")
+
+    def __init__(self, scope, parent, owner, cls, labels):
+        self.scope = scope
+        self.parent = parent            # index of the enclosing graph node (ast layer)
+        self.owner = owner
+        self.cls = cls                  # the _Type whose instance ``this`` is
+        self.labels = labels            # (name, Label node, outer labels) or None
+
+    def but(self, **changes):
+        out = _Ctx(self.scope, self.parent, self.owner, self.cls, self.labels)
+        for key, value in changes.items():
+            setattr(out, key, value)
+        return out
+
+
+def _names(value):
+    """The dotted name of a type as the tree holds it: a string or a Type node."""
+    return value if value.__class__ is str else value.get("name", "")
+
+
+def spell(value, dims=0, arguments=True):
+    """A type as one string: ``Map.Entry<K,V[]>[]``; without ``arguments`` also without the qualifier."""
+    out, pending = [], [(value, dims)]
+    while pending:
+        item, more = pending.pop()
+        if item.__class__ is str:
+            out.append(item if arguments or more is None else item.rsplit(".", 1)[-1])
+            if more:
+                out.append("[]" * more)
+            continue
+        kind = item.get("type")
+        if kind == "Wildcard":
+            out.append("?" if item["bound"] is None else f"? {item['boundKind']} ")
+            if item["bound"] is not None:
+                pending.append((item["bound"], 0))
+            continue
+        if kind == "IntersectionType":
+            parts = [(bound, 0) for bound in item["bounds"]]
+            pending.extend(reversed([p for part in parts for p in (("&", None), part)][1:]))
+            continue
+        more = (more or 0) + item.get("dimensions", 0)
+        if not arguments or "segments" not in item:
+            pending.append((item["name"], more))
+            continue
+        parts = []
+        for index, segment in enumerate(item["segments"]):
+            parts.append((("." if index else "") + segment["name"], None))
+            if segment["arguments"]:
+                parts.append(("<", None))
+                for number, argument in enumerate(segment["arguments"]):
+                    parts += [(",", None), (argument, 0)] if number else [(argument, 0)]
+                parts.append((">", None))
+        parts.append(("[]" * more, None))
+        pending.extend(reversed(parts))
+    return "".join(out)
+
+
+def children(node):
+    """The child nodes in source order (the untyped dicts of the tree are looked through)."""
+    found, pending = [], [value for key, value in node.items() if key != "ranges"]
+    while pending:
+        value = pending.pop()
+        if value.__class__ is list:
+            pending.extend(value)
+        elif value.__class__ is dict:
+            if "type" in value:
+                found.append(value)
+            elif "range" in value:              # a type segment or an annotation element
+                pending.extend(v for k, v in value.items() if k != "ranges")
+    if len(found) > 1:
+        found.sort(key=lambda child: (child["range"][0], child["range"][1]))
+    return found
+
+
+class _Builder:
+    def __init__(self, source, path, tree):
+        self.source = source
+        self.file = path
+        self.tree = tree
+        self.map = _Map(source)
+        self.nodes, self.ids, self.edges = [], [], []
+        self.alloc = M.IdAllocator()
+        self.path = M.id_path(path)
+        self.stack = []
+        self.child_count = {}
+        self.unresolved = {}
+        self.declared = {}              # id of a declaring node -> _Var
+        self.targets = {}               # id of a NameExpression -> _Var, None (not a constant) or K.UNKNOWN
+        self.types = {}                 # id of a type declaration -> _Type
+        self.locals = []
+        self.bodies = {}                # id of an _Owner -> its blocks and expressions
+        self.reach = Reach(self.constant_of)
+        self.package = tree["package"]["name"] if tree["package"] else ""
+        imports = tree["imports"]
+        self.imported = {i["name"].rsplit(".", 1)[-1] for i in imports if not i["static"] and not i["onDemand"]}
+        self.static_imported = {i["name"].rsplit(".", 1)[-1] for i in imports if i["static"] and not i["onDemand"]}
+        self.static_on_demand = any(i["static"] and i["onDemand"] for i in imports)
+
+    # -- nodes and edges -------------------------------------------------------------------------
+    def add(self, kind, node_id, span, **attrs):
+        start, end = span
+        first = self.map.index(start)
+        last = self.map.index(end)
+        line, col = self.map.position(first)
+        end_line, end_col = self.map.position(last - 1) if last > first else (line, col)
+        piece = self.source[first:min(last, first + 4 * TEXT_LIMIT)]
+        data = {"kind": kind, "file": self.file, "line": line, "col": col, "end_line": end_line, "end_col": end_col,
+                "text": _SPACE.sub(" ", piece).strip()[:TEXT_LIMIT], "range": [start, end]}
+        data.update(attrs)
+        self.nodes.append(data)
+        self.ids.append(node_id)
+        return len(self.nodes) - 1
+
+    def child(self, parent, node, role):
+        index = self.child_count.get(parent, 0)
+        self.child_count[parent] = index + 1
+        self.edges.append((parent, node, {"layer": M.AST, "role": role, "index": index}))
+
+    def ref(self, u, v, access, certainty=M.CERTAIN, **attrs):
+        self.edges.append((u, v, {"layer": M.REF, "access": access, "certainty": certainty, **attrs}))
+
+    def numbered(self, ctx):
+        return self.alloc.numbered(self.path, ctx.owner.tail)
+
+    def tail(self, node):
+        return self.ids[node][len(self.path) + 2:]
+
+    def named(self, qualname):
+        return self.alloc.scoped(self.path, qualname)
+
+    def block(self, span, ctx, scope_kind, scope="block", role="body"):
+        parent = self.nodes[ctx.parent]
+        depth = parent["depth"] + 1 if parent["kind"] == M.BLOCK else 1
+        node = self.add(M.BLOCK, self.numbered(ctx), span, depth=depth, scope_kind=scope_kind)
+        self.child(ctx.parent, node, role)
+        return ctx.but(parent=node, scope=_Scope(scope, ctx.scope))
+
+    def push(self, *items):
+        """Work in source order: (handler, node, context)."""
+        self.stack.extend(reversed(items))
+
+    def visit(self, node, ctx):
+        return self.handlers[node["type"]], node, ctx
+
+    def visits(self, nodes, ctx):
+        return [self.visit(node, ctx) for node in nodes if node.__class__ is dict]
+
+    # -- types of the file -----------------------------------------------------------------------
+    def make_type(self, ast, outer, scope, nesting):
+        """The _Type of a declaration and of the types it declares; ``scope``: the scope around it."""
+        first = None
+        pending = [(ast, outer, scope, nesting)]
+        made = []
+        while pending:
+            ast, outer, scope, nesting = pending.pop(0)
+            parents = [*ast.get("extends", ()), *ast.get("implements", ())]
+            cls = _Type(ast["name"], _CATEGORY[ast["type"]], nesting, ast, ast["members"], outer, parents,
+                        {p["name"]: _TypeParam(p) for p in ast.get("typeParameters", ())})
+            self.enter_scopes(cls, scope)
+            pending += self.enter_members(cls)
+            if nesting == J.N_MEMBER:
+                outer.types.setdefault(cls.name, cls)
+            self.types[id(ast)] = cls
+            made.append(cls)
+            first = first or cls
+        return first, made
+
+    def make_body(self, name, category, ast, members, outer, scope, parents):
+        """The _Type of an anonymous class or of the body of an enum constant."""
+        cls = _Type(name, category, J.N_ANONYMOUS, ast, members, outer, parents, {})
+        self.enter_scopes(cls, scope)
+        made, pending = [cls], self.enter_members(cls)
+        for item in pending:
+            made += self.make_type(*item)[1]
+        self.settle(made)
+        return cls
+
+    def enter_scopes(self, cls, scope):
+        cls.header = _Scope("header", scope, around=cls.outer)
+        cls.header.types = cls.params
+        cls.scope = _Scope("class", scope, cls)
+        cls.scope.vars, cls.scope.types = cls.fields, cls.types
+
+    def enter_members(self, cls):
+        """Enter the fields; the member types as work for ``make_type``."""
+        implicit = cls.category in (J.C_INTERFACE, J.C_ANNOTATION)
+        for constant in cls.ast.get("constants", ()):
+            self.enter_field(cls, _Var(constant["name"], J.D_ENUM, constant, cls.name, 0, final=True, static=True))
+        for part in cls.ast.get("components", ()):
+            self.enter_field(cls, _Var(part["name"], J.D_RECORD, part, part["parameterType"], int(part["variadic"]),
+                                       final=True, private=True, scope=cls.scope))
+        types = []
+        for member in cls.members:
+            kind = member["type"]
+            if kind == "FieldDeclaration":
+                modifiers = member["modifiers"]
+                static = implicit or "static" in modifiers
+                for variable in member["variables"]:
+                    self.enter_field(cls, _Var(
+                        variable["name"], J.D_STATIC if static else J.D_FIELD, variable, member["fieldType"],
+                        variable["dimensions"], init=variable["initializer"], final=implicit or "final" in modifiers,
+                        private="private" in modifiers, static=static, scope=cls.scope))
+            elif kind in _CATEGORY:
+                types.append((member, cls, cls.scope, J.N_MEMBER))
+        return types
+
+    def enter_field(self, cls, var):
+        cls.fields.setdefault(var.name, var)
+        self.declared[id(var.ast)] = var
+
+    def settle(self, made):
+        """Decide the supertypes and the constants of classes in a local scope now: later declarations of the block
+        must not be seen."""
+        for cls in made:
+            self.supers(cls)
+        for cls in made:
+            for var in cls.fields.values():
+                if var.final and var.init is not None:
+                    self.constant(var)
+
+    def supers(self, cls):
+        if cls.supers is None:
+            cls.supers = (None,)            # asked for again while it is looked up: not decided
+            cls.supers = tuple(parent if parent is None or parent.__class__ is _Type else self.type_of(parent, cls.header)
+                               for parent in cls.parents)
+        return cls.supers
+
+    def inherited(self, cls, name, what):
+        """(member, open types) of the supertypes of ``cls``: a member that the file decides, or None and the types
+        with a supertype that may have it.  ``what``: "fields" or "types".
+
+        A member that is found is the only one an accepted program can have: a second one from another supertype would
+        make the name ambiguous (JLS §8.3, §8.5).  A private member is not inherited, and hides what is behind it.
+        """
+        key = what, name
+        known = cls.inherited.get(key)
+        if known is not None:
+            return known
+        hits, opened, seen = [], [], {id(cls)}
+        pending = [cls]
+        while pending:
+            current = pending.pop()
+            if what == "types" and name == "EnumDesc" and current.category == J.C_ENUM:
+                opened.append(current)          # java.lang.Enum declares it; its fields are private
+            for parent in self.supers(current):
+                if parent is None:
+                    if current not in opened:
+                        opened.append(current)
+                elif id(parent) not in seen:
+                    seen.add(id(parent))
+                    own = getattr(parent, what).get(name)
+                    if own is None:
+                        pending.append(parent)
+                    elif not own.private:
+                        hits.append(own)
+        result = (hits[0], ()) if len(hits) == 1 else (None, tuple(opened) if not hits else (cls,))
+        cls.inherited[key] = result
+        return result
+
+    # -- lookup ----------------------------------------------------------------------------------
+    def find(self, name, scope, what):
+        """(state, declaration, detail) of a simple name: ``detail`` is the class a field is a member of, or the
+        types with an open supertype (then the declaration is what stands further out, if nothing is inherited).
+
+        In the header of a class javac asks the members of the class around it, also the inherited ones, before the
+        type variables of that class and before the scopes between the two except the innermost block."""
+        fields = what == "fields"
+        blocked = None
+        while scope is not None:
+            found = (scope.vars if fields else scope.types).get(name)
+            cls = scope.cls
+            if scope.around is not None and found is None:
+                near = scope.parent
+                while near.kind == "flow":
+                    near = near.parent
+                if near.kind in ("block", "group"):
+                    found = (near.vars if fields else near.types).get(name)
+                if found is None:
+                    state, found, opened = self.member(scope.around, name, what)
+                    if state is _FOUND:
+                        return (_FOUND, found, scope.around) if blocked is None else (_BLOCKED, found, blocked)
+                    if state is _BLOCKED and blocked is None:
+                        blocked = opened
+            if found is not None:
+                if blocked is not None:
+                    return _BLOCKED, found, blocked
+                if not scope.certain:
+                    return _UNCERTAIN, None, ()
+                return _FOUND, found, cls
+            if cls is not None:
+                if not fields and name in cls.params:
+                    return (_FOUND, cls.params[name], None) if blocked is None else (_BLOCKED, cls.params[name], blocked)
+                found, opened = self.inherited(cls, name, what)
+                if found is not None:
+                    return (_FOUND, found, cls) if blocked is None else (_BLOCKED, found, blocked)
+                if opened and blocked is None:
+                    blocked = opened
+            scope = scope.parent
+        return (_NOWHERE, None, ()) if blocked is None else (_BLOCKED, None, blocked)
+
+    def member(self, cls, name, what):
+        """(state, declaration, open types) of a member of a type of the file."""
+        own = getattr(cls, what).get(name)
+        if own is not None:
+            return _FOUND, own, ()
+        found, opened = self.inherited(cls, name, what)
+        return (_FOUND, found, ()) if found is not None else (_BLOCKED, None, opened) if opened else (_NOWHERE, None, ())
+
+    def type_of(self, value, scope):
+        """The _Type a type as written names, or None."""
+        if value.__class__ is dict and value.get("dimensions"):
+            return None
+        names = _names(value).split(".")
+        if names[0] in _NOT_TYPES:
+            return None
+        state, found, _ = self.find(names[0], scope, "types")
+        for name in names[1:]:
+            if state is not _FOUND or found.__class__ is not _Type:
+                return None
+            state, found, _ = self.member(found, name, "types")
+        return found if state is _FOUND and found.__class__ is _Type else None
+
+    def static_import_may_have(self, name):
+        return self.static_on_demand or name in self.static_imported
+
+    def outside(self, name, static=False):
+        """The reason for a name the file does not declare."""
+        if static:
+            if name in self.static_imported:
+                return J.REASON_IMPORT
+            return J.REASON_STATIC_IMPORT if self.static_on_demand else J.REASON_OUTSIDE
+        return J.REASON_IMPORT if name in self.imported or name in self.static_imported else J.REASON_OUTSIDE
+
+    def resolve(self, names, scope, mode):
+        """[(space, state, declaration, detail or reason)] per part of a dotted name (JLS §6.5).
+
+        ``mode``: "type" (every part is a package or a type), "value" (the last part is a variable) or "head" (what
+        stands before ``.m()`` or ``::``: a variable, else a type)."""
+        out, last = [], len(names) - 1
+        previous = None                         # what the part before means: _Type, _Var or None
+        for index, name in enumerate(names):
+            space = J.SP_AMBIGUOUS if index < last or mode == "head" else J.SP_TYPE if mode == "type" else J.SP_VALUE
+            state, found, detail = _NOWHERE, None, ()
+            if index == 0:
+                reason = self.outside(name)
+                if mode != "type":
+                    state, found, detail = self.find(name, scope, "fields")
+                    if state is _FOUND:
+                        space = J.SP_VALUE
+                    elif state is _NOWHERE and space == J.SP_VALUE:
+                        reason = self.outside(name, static=True)
+                    elif state is _NOWHERE and self.static_import_may_have(name):
+                        reason = J.REASON_STATIC_IMPORT
+                    elif state is _NOWHERE:
+                        state, found, detail = self.find(name, scope, "types")
+                        space = J.SP_TYPE if state is _FOUND else space
+                    elif state is _BLOCKED and found is None and space != J.SP_VALUE:
+                        found = self.find(name, scope, "types")[1]
+                else:
+                    state, found, detail = self.find(name, scope, "types")
+                    space = J.SP_TYPE if state is _FOUND else space
+            elif previous is None:
+                reason = J.REASON_HEAD
+            elif previous.__class__ is _Var:
+                space, reason = J.SP_VALUE, J.REASON_MEMBER
+            else:
+                reason = J.REASON_MEMBER
+                if previous.__class__ is _Type:
+                    if mode != "type":
+                        state, found, detail = self.member(previous, name, "fields")
+                        if state is _FOUND:
+                            space, detail = J.SP_VALUE, None
+                    if state is _NOWHERE and space != J.SP_VALUE:
+                        state, found, detail = self.member(previous, name, "types")
+                        space = J.SP_TYPE if state is _FOUND or mode == "type" else space
+            if state is _FOUND:
+                out.append((space, state, found, detail))
+                previous = found
+                continue
+            if state is _BLOCKED:
+                reason = J.REASON_INHERITED
+            elif state is _UNCERTAIN:
+                reason = J.REASON_FLOW
+            out.append((space, state, found, (reason, detail)))
+            # behind a variable everything is a member, also when it is not known which
+            previous = _MEMBER if space == J.SP_VALUE else None
+        return out
+
+    # -- constants (JLS §15.29) --------------------------------------------------------------------
+    def constant(self, var):
+        return K.run(self.constant_value(var)) if var.constant is _UNSET else var.constant
+
+    def constant_value(self, var):
+        """Generator: the value of a constant variable (JLS §4.12.4), None or K.UNKNOWN."""
+        if var.constant is not _UNSET:
+            return var.constant
+        var.constant = None
+        if not var.final or var.init is None or var.dims or var.written is None:
+            return None
+        written = var.written
+        name = _names(written)
+        if written.__class__ is dict and written.get("dimensions"):
+            return None
+        if name == "java.lang.String":
+            name = "String"
+        elif name == "String" and self.find(name, var.scope, "types")[0] is _FOUND:
+            return None
+        if name not in K.PRIMITIVE and name not in ("String", "var"):
+            return None
+        # ``String`` with a constant of type String behind it is java.lang.String: nothing else of that name takes one
+        value = yield K.evaluate(var.init, lambda node: self.named_constant(node, var.scope))
+        if value is not None and value is not K.UNKNOWN and name != "var":
+            value = K.convert(value, name)
+        var.constant = value
+        return value
+
+    def named_constant(self, node, scope):
+        target = self.targets.get(id(node), _UNSET)
+        if target is _UNSET:
+            target = self.constant_target(self.resolve(node["name"].split("."), scope, "value"))
+        if target.__class__ is _Var:
+            return (yield self.constant_value(target))
+        return target
+
+    @staticmethod
+    def constant_target(parts):
+        """What a name in a constant expression leads to: only ``x`` and ``Type.x`` can be constant."""
+        space, state, found, detail = parts[-1]
+        if len(parts) > 1 and parts[-2][0] == J.SP_VALUE:
+            return None
+        return found if state is _FOUND else K.UNKNOWN
+
+    def constant_of(self, node):
+        """The value of an expression that has been walked."""
+        return K.run(K.evaluate(node, lambda name: self.named_constant(name, None)))
+
+    # -- uses ------------------------------------------------------------------------------------
+    def use(self, name, span, ctx, space, access, found, *, reason=None, role=None, blocked=(), lexical=None, this=None,
+            **attrs):
+        if blocked:
+            attrs["blocked_by"] = blocked
+            if lexical is not None:
+                attrs["lexical"] = lexical
+        if this is not None:
+            attrs["implicit_this"] = this
+        node = self.add(M.USE, self.numbered(ctx), span, name=name, access=access, space=space, **attrs)
+        self.child(ctx.parent, node, role or (J.R_TYPE if access in (J.A_TYPE, J.A_IMPORT) else "operand"))
+        if found is not None:
+            extra = {}
+            if found.__class__ is _Var and found.owner is not None and found.owner is not ctx.owner:
+                extra["closure"] = found.captured = True
+            self.ref(node, found, access, **extra)
+        elif reason is not None:
+            self.unresolved_edge(node, name, space, access, reason)
+        return node
+
+    def unresolved_edge(self, node, name, space, access, reason):
+        what = {J.SP_TYPE: M.WHAT_TYPE, J.SP_METHOD: M.WHAT_CALLEE}.get(space, M.WHAT_SYMBOL)
+        key = name, what, reason
+        target = self.unresolved.get(key)
+        if target is None:
+            target = self.unresolved[key] = self.add(M.UNRESOLVED, self.named(f"?{name}"), self.nodes[node]["range"],
+                                                     name=name, what=what, reason=reason)
+            self.child(0, target, J.R_SYMBOL)
+        self.ref(node, target, access, M.UNRESOLVED_CALL)
+
+    def path_uses(self, names, places, ctx, mode, access=J.A_READ, parts=None):
+        """The uses of a dotted name, one per part.  Returns the meaning of the last part."""
+        if parts is None:
+            parts = self.resolve(names, ctx.scope, mode)
+        for index, (name, place, part) in enumerate(zip(names, places, parts)):
+            space, state, found, detail = part
+            how = J.A_TYPE if space == J.SP_TYPE else access if index == len(names) - 1 and space == J.SP_VALUE else J.A_READ
+            if state is _FOUND:
+                this = detail if found.__class__ is _Var and detail is not None and not found.static else None
+                self.use(name, place, ctx, space, how, found, this=this)
+            else:
+                reason, blocked = detail
+                self.use(name, place, ctx, space, how, None, reason=reason, blocked=blocked, lexical=found)
+        return parts[-1]
+
+    def method_use(self, name, place, ctx, access):
+        self.use(name, place, ctx, J.SP_METHOD, access, None, reason=J.REASON_METHOD, role="callee")
+
+    def type_name(self, name, places, ctx):
+        if name not in _NOT_TYPES:
+            self.path_uses(name.split("."), places, ctx, "type", J.A_TYPE)
+
+    def type_items(self, holder, field, ctx):
+        """Work for a field that holds a type or a list of types, each a string or a node."""
+        value = holder.get(field)
+        if value is None or value.__class__ is str and value in _NOT_TYPES:
+            return []
+        places = holder.get("ranges", {}).get(field)
+        if value.__class__ is not list:
+            value, places = [value], [places]
+        out = []
+        for index, item in enumerate(value):
+            if item.__class__ is str:
+                out.append((_Builder.on_type_string, (item, places[index]), ctx))
+            else:
+                out.append(self.visit(item, ctx))
+        return out
+
+    def on_type_string(self, item, ctx):
+        self.type_name(item[0], item[1], ctx)
+
+    def on_type(self, node, ctx):
+        """A Type node: its name, and behind each part the annotations and type arguments."""
+        name = node["name"]
+        if name in _NOT_TYPES:
+            self.push(*self.visits(node.get("annotations", ()), ctx), *self.extras(node, ctx))
+            return
+        self.typed(node, ctx, self.resolve(name.split("."), ctx.scope, "type"))
+
+    def typed(self, node, ctx, parts):
+        names, places = node["name"].split("."), node["ranges"]["name"]
+        # the uses are made at once, the rest is work; the numbering stays in the order of the walk
+        self.path_uses(names, places, ctx, "type", J.A_TYPE, parts)
+        self.push(*(self.visit(child, ctx) for child in children(node)))
+
+    def extras(self, node, ctx):
+        return [self.visit(a, ctx) for some in node.get("dimensionAnnotations", ()) for a in some]
+
+    # -- the walk --------------------------------------------------------------------------------
+    def build(self):
+        tree = self.tree
+        unit = J.U_MODULE if tree["module"] else J.U_ORDINARY
+        if self.path.rsplit("/", 1)[-1] == "package-info.java":
+            unit = J.U_PACKAGE
+        node = self.add(M.FILE, f"{self.path}::@file", (0, self.map.length16), path=self.file, package=self.package,
+                        unit_kind=unit)
+        self.nodes[node]["text"] = self.path
+        scope = _Scope("file", None)
+        ctx = _Ctx(scope, node, _Owner(node, "<file>", ""), None, None)
+        tops = []
+        for ast in tree["declarations"]:
+            if ast["type"] in _CATEGORY:
+                cls, _ = self.make_type(ast, None, scope, J.N_TOP)
+                scope.types.setdefault(cls.name, cls)
+                tops.append((_Builder.on_type_body, cls, ctx))
+        items = []
+        if tree["package"]:
+            items.append((_Builder.on_package, tree["package"], ctx))
+        items += [(_Builder.on_import, item, ctx) for item in tree["imports"]]
+        if tree["module"]:
+            items.append((_Builder.on_module, tree["module"], ctx))
+        self.push(*items, *tops)
+        stack = self.stack
+        while stack:
+            handler, item, ctx = stack.pop()
+            handler(self, item, ctx)
+        self.finish()
+        return self.graph()
+
+    def on_generic(self, node, ctx):
+        self.push(*(self.visit(child, ctx) for child in children(node)))
+
+    def on_leaf(self, node, ctx):
+        pass
+
+    # -- the head of a file ------------------------------------------------------------------------
+    def package_uses(self, name, places, ctx):
+        names = name.split(".")
+        for index, (part, place) in enumerate(zip(names, places)):
+            self.use(part, place, ctx, J.SP_PACKAGE, J.A_READ, None, fqn=".".join(names[:index + 1]))
+
+    def module_use(self, name, places, ctx):
+        self.use(name, [places[0][0], places[-1][1]], ctx, J.SP_MODULE, J.A_READ, None, fqn=name)
+
+    def on_package(self, node, ctx):
+        self.push(*self.visits(node["annotations"], ctx),
+                  (_Builder.on_package_name, (node["name"], node["ranges"]["name"]), ctx))
+
+    def on_package_name(self, item, ctx):
+        self.package_uses(*item, ctx)
+
+    def on_import(self, node, ctx):
+        names = node["name"].split(".")
+        last = len(names) - 1
+        type_at = last - 1 if node["static"] and not node["onDemand"] else last
+        for index, (name, place) in enumerate(zip(names, node["ranges"]["name"])):
+            is_type = index == type_at and (node["static"] or not node["onDemand"])
+            self.use(name, place, ctx, J.SP_TYPE if is_type else J.SP_AMBIGUOUS, J.A_IMPORT, None, reason=J.REASON_IMPORT)
+
+    def on_module(self, node, ctx):
+        index = self.add(M.TYPE, self.named(node["name"]), node["range"], name=node["name"], qualname=node["name"],
+                         category=J.C_MODULE, name_range=node["nameRange"], open=node["open"])
+        self.child(ctx.parent, index, "decl")
+        ctx = ctx.but(parent=index, owner=_Owner(index, self.tail(index), node["name"]))
+        self.push(*self.visits(node["annotations"], ctx), (_Builder.on_directives, node, ctx))
+
+    def on_directives(self, node, ctx):
+        self.module_use(node["name"], node["ranges"]["name"], ctx)
+        for item in node["directives"]:
+            kind, places = item["type"], item["ranges"]
+            if kind == "Requires":
+                self.module_use(item["name"], places["name"], ctx)
+            elif kind in ("Exports", "Opens"):
+                self.package_uses(item["name"], places["name"], ctx)
+                for name, place in zip(item["targets"], places.get("targets", ())):
+                    self.module_use(name, place, ctx)
+            else:
+                self.type_name(item["name"], places["name"], ctx)
+                for name, place in zip(item.get("implementations", ()), places.get("implementations", ())):
+                    self.type_name(name, place, ctx)
+
+    # -- types -----------------------------------------------------------------------------------
+    def on_type_declaration(self, node, ctx):
+        cls = self.types.get(id(node))
+        if cls is None:
+            cls = self.local_type(node, ctx)
+        self.on_type_body(cls, ctx)
+
+    def local_type(self, node, ctx):
+        cls, made = self.make_type(node, ctx.cls, ctx.scope, J.N_LOCAL)
+        scope = ctx.scope
+        while scope.kind == "flow":
+            scope = scope.parent
+        scope.types[cls.name] = cls
+        self.settle(made)
+        return cls
+
+    def modifiers(self, node):
+        return [m for m in node.get("modifiers", ()) if m.__class__ is str]
+
+    def on_type_body(self, cls, ctx):
+        """The Type node, the header and the members."""
+        ast, name = cls.ast, cls.name
+        anonymous = cls.nesting == J.N_ANONYMOUS
+        outer = ctx.owner.qualname
+        attrs = {}
+        if cls.nesting == J.N_TOP:
+            qualname = name
+        elif anonymous and ast["type"] == "EnumConstant":
+            qualname = f"{cls.outer.owner.qualname}.{ast['name']}.<body>"
+        elif anonymous:
+            qualname = f"{outer}.<anonymous {name}>"
+        else:
+            qualname = f"{outer}.{name}"
+        if cls.nesting in (J.N_TOP, J.N_MEMBER):
+            around = self.nodes[cls.outer.node] if cls.outer else None
+            if around is None:
+                attrs["binary_name"] = f"{self.package}.{name}" if self.package else name
+            elif "binary_name" in around:
+                attrs["binary_name"] = f"{around['binary_name']}${name}"
+            if "binary_name" in attrs:
+                attrs["fqn"] = f"{self.package}.{qualname}" if self.package else qualname
+        if not anonymous:
+            attrs["name_range"] = ast["nameRange"]
+        span = ast["ranges"]["members" if ast["type"] == "NewClass" else "body"] if anonymous else ast["range"]
+        cls.node = node = self.add(M.TYPE, self.named(qualname), span, name=name, qualname=qualname, category=cls.category,
+                                   nesting=cls.nesting, modifiers=[] if anonymous else self.modifiers(ast), **attrs)
+        self.child(ctx.parent, node, "decl")
+        cls.owner = _Owner(node, self.tail(node), qualname)
+        head = ctx.but(scope=cls.header, parent=node, owner=cls.owner, cls=cls, labels=None)
+        body = head.but(scope=cls.scope)
+        items = []
+        if not anonymous:
+            items += self.visits(ast["modifiers"], head)
+            items += [(_Builder.on_type_parameter, p, head) for p in cls.params.values()]
+            for part in ast.get("components", ()):
+                items.append((_Builder.on_component, part, body))
+            for field in ("extends", "implements", "permits"):
+                items += self.type_items(ast, field, head)
+        spans = {True: [], False: []}
+        constants = ast.get("constants", ())
+        for constant in constants:
+            spans[True].append(constant["range"])
+        for member in cls.members:
+            if member["type"] == "FieldDeclaration":
+                for variable in member["variables"]:
+                    if variable["initializer"] is not None:
+                        spans[self.declared[id(variable)].static].append(variable["range"])
+            elif member["type"] == "Initializer":
+                spans[member["static"]].append(member["range"])
+        for static, found in spans.items():
+            if found:
+                kind = J.F_STATIC if static else J.F_INSTANCE
+                cls.inits[static] = self.function(body, kind, f"<{kind}>", f"{qualname}.<{kind}>",
+                                                  [found[0][0], found[-1][1]], is_static=static)
+        items += [(_Builder.on_enum_constant, constant, body) for constant in constants]
+        items += self.visits(cls.members, body)
+        self.push(*items)
+
+    def on_type_parameter(self, param, ctx):
+        ast = param.ast
+        qualname = f"{ctx.owner.qualname}.<{param.name}>"
+        param.node = self.add(M.TYPE, self.named(qualname), ast["range"], name=param.name, qualname=qualname,
+                              category=J.C_TYPE_PARAM, name_range=ast["nameRange"],
+                              bounds=[spell(bound) for bound in ast["bounds"]])
+        self.child(ctx.parent, param.node, "param")
+        ctx = ctx.but(parent=param.node)
+        self.push(*self.visits(ast.get("annotations", ()), ctx), *self.type_items(ast, "bounds", ctx))
+
+    def on_component(self, part, ctx):
+        self.push(*self.visits(part["modifiers"], ctx), self.visit(part["parameterType"], ctx),
+                  *self.visits(part.get("varargAnnotations", ()), ctx), (_Builder.on_component_name, part, ctx))
+
+    def on_component_name(self, part, ctx):
+        var = _Var(part["name"], J.D_COMPONENT, part, part["parameterType"], int(part["variadic"]), final=True)
+        self.declare(var, part, ctx)
+        field = self.declared[id(part)]
+        self.declare(field, part, ctx, implicit=True)
+        self.nodes[field.node]["component"] = var
+
+    def function(self, ctx, kind, name, qualname, span, *, name_range=None, **attrs):
+        if name_range is not None:
+            attrs["name_range"] = name_range
+        node = self.add(M.FUNC, self.named(qualname), span, name=name, qualname=qualname, func_kind=kind, **attrs)
+        self.child(ctx.parent, node, "body")
+        return _Owner(node, self.tail(node), qualname)
+
+    def code(self, node, ctx):
+        """Work for an expression or a block that belongs to the Func of the context; kept for ``finish``."""
+        self.bodies.setdefault(id(ctx.owner), []).append(node)
+        return self.visit(node, ctx)
+
+    # -- variables -------------------------------------------------------------------------------
+    def declare(self, var, node, ctx, *, init=False, **attrs):
+        """The Var node, in the scope of the nearest node of the context."""
+        written = var.written
+        if written is not None:
+            attrs["declared_type"] = written if written.__class__ is str and not var.dims else spell(written, var.dims)
+        if var.kind in (J.D_STATIC, J.D_ENUM):
+            attrs["is_static"] = True
+        var.node = self.add(M.VAR, self.named(f"{self.tail(ctx.parent)}:{var.name}"), node["range"], name=var.name,
+                            role=J.ROLE_OF.get(var.kind, J.R_LOCAL), decl_kind=var.kind, name_range=node["nameRange"],
+                            scope=self.ids[ctx.parent], is_final=var.final, **attrs)
+        self.child(ctx.parent, var.node, "param" if var.kind in (J.D_PARAM, J.D_LAMBDA) else "decl")
+        self.ref(ctx.parent, var, J.A_BIND, init=init, range=list(node["nameRange"]))
+        if var.owner is not None:
+            self.locals.append(var)
+
+    def local(self, name, kind, ast, written, dims, ctx, **more):
+        """A local variable or parameter, entered in the scope that holds the variables here."""
+        var = _Var(name, kind, ast, written, dims, owner=ctx.owner, scope=ctx.scope, **more)
+        self.declared[id(ast)] = var
+        scope = ctx.scope
+        while scope.kind in ("flow", "group"):
+            scope = scope.parent
+        scope.vars[name] = var
+        return var
+
+    def on_enum_constant(self, node, ctx):
+        var = self.declared[id(node)]
+        init = ctx.cls.inits[True]
+        inner = ctx.but(parent=init.node, owner=init)
+        items = [*self.visits(node["annotations"], ctx), (_Builder.on_field_name, node, ctx),
+                 *(self.code(argument, inner) for argument in node["arguments"] or ())]
+        if node["body"] is not None:
+            items.append((_Builder.on_enum_body, node, inner))
+        self.push(*items)
+
+    def on_enum_body(self, node, ctx):
+        cls = self.make_body(node["name"], J.C_CLASS, node, node["body"], ctx.cls, ctx.scope, [ctx.cls])
+        self.on_type_body(cls, ctx)
+
+    def on_field(self, node, ctx):
+        items = [*self.visits(node["modifiers"], ctx), self.visit(node["fieldType"], ctx)]
+        for variable in node["variables"]:
+            items += [(_Builder.on_field_name, variable, ctx), *self.extras(variable, ctx)]
+            if variable["initializer"] is not None:
+                init = ctx.cls.inits[self.declared[id(variable)].static]
+                items.append(self.code(variable["initializer"], ctx.but(parent=init.node, owner=init)))
+        self.push(*items)
+
+    def on_field_name(self, node, ctx):
+        var = self.declared[id(node)]
+        self.declare(var, node, ctx, init=node.get("initializer") is not None or var.kind == J.D_ENUM)
+
+    def on_initializer(self, node, ctx):
+        init = ctx.cls.inits[node["static"]]
+        self.push(self.code(node["body"], ctx.but(parent=init.node, owner=init)))
+
+    def on_local_variables(self, node, ctx, kind=J.D_LOCAL):
+        items = [*self.visits(node["modifiers"], ctx), self.visit(node["variableType"], ctx)]
+        for variable in node["variables"]:
+            items += [(_Builder.on_declarator, (node, variable, kind), ctx), *self.extras(variable, ctx)]
+            if variable["initializer"] is not None:
+                items.append(self.visit(variable["initializer"], ctx))
+        self.push(*items)
+
+    def on_for_variables(self, node, ctx):
+        self.on_local_variables(node, ctx, J.D_FOR)
+
+    def on_resource_variable(self, node, ctx):
+        self.on_local_variables(node, ctx, J.D_RESOURCE)
+
+    def on_declarator(self, item, ctx):
+        node, variable, kind = item
+        var = self.local(variable["name"], kind, variable, node["variableType"], variable["dimensions"], ctx,
+                         init=variable["initializer"], final=node["final"] or kind == J.D_RESOURCE)
+        self.declare(var, variable, ctx, init=var.init is not None)
+        self.constant(var)                      # now: a later declaration must not be seen
+
+    def on_parameter(self, node, ctx, kind=J.D_PARAM):
+        self.push(*self.visits(node["modifiers"], ctx), self.visit(node["parameterType"], ctx),
+                  *self.visits(node.get("varargAnnotations", ()), ctx),
+                  (_Builder.on_parameter_name, (node, kind), ctx), *self.extras(node, ctx))
+
+    def on_parameter_name(self, item, ctx):
+        node, kind = item
+        var = self.local(node["name"], kind, node, node["parameterType"], node["dimensions"] + node["variadic"], ctx,
+                         final=node["final"])
+        extra = {"is_varargs": True} if node["variadic"] else {}
+        self.declare(var, node, ctx, init=True, **extra)
+
+    def on_lambda_parameter(self, node, ctx):
+        if node["type"] == "Parameter":
+            self.on_parameter(node, ctx, J.D_LAMBDA)
+        else:
+            self.declare(self.local(node["name"], J.D_LAMBDA, node, None, 0, ctx), node, ctx, init=True)
+
+    def on_for_each_variable(self, node, ctx):
+        self.on_parameter(node, ctx, J.D_FOR_EACH)
+
+    # -- members ---------------------------------------------------------------------------------
+    def on_method(self, node, ctx):
+        kind = {"MethodDeclaration": J.F_METHOD, "ConstructorDeclaration": J.F_CONSTRUCTOR,
+                "CompactConstructorDeclaration": J.F_COMPACT, "AnnotationElement": J.F_ELEMENT}[node["type"]]
+        cls = ctx.cls
+        parameters = node.get("parameters", ())
+        if kind == J.F_COMPACT:
+            parameters = cls.ast["components"]
+        types = ",".join(spell(p["parameterType"], p["dimensions"], arguments=False) + ("..." if p["variadic"] else "")
+                         for p in parameters)
+        name = node["name"] if kind in (J.F_METHOD, J.F_ELEMENT) else "<init>"
+        modifiers = self.modifiers(node)
+        attrs = {"signature": f"{name}({types})", "modifiers": modifiers, "is_static": "static" in modifiers,
+                 "is_definition": node.get("body") is not None,
+                 "is_varargs": bool(parameters) and parameters[-1]["variadic"],
+                 "throws": [spell(t) for t in node.get("throws", ())]}
+        result = node.get("returnType", node.get("elementType"))
+        if result is not None:
+            attrs["ret_type"] = spell(result, node.get("dimensions", 0))
+        owner = self.function(ctx, kind, name, f"{ctx.owner.qualname}.{name}({types})", node["range"],
+                              name_range=node["nameRange"], **attrs)
+        head = ctx.but(parent=owner.node, owner=owner)
+        scope = _Scope("func", ctx.scope)
+        params = {p["name"]: _TypeParam(p) for p in node.get("typeParameters", ())}
+        scope.types = params
+        inner = head.but(scope=scope)
+        items = [*self.visits(node["modifiers"], head),
+                 *((_Builder.on_type_parameter, p, inner) for p in params.values()),
+                 *self.visits(node.get("resultAnnotations", ()), inner),
+                 *self.type_items(node, "returnType", inner), *self.type_items(node, "elementType", inner)]
+        receiver = node.get("receiverParameter")
+        if receiver is not None:
+            items.append((_Builder.on_receiver, receiver, inner))
+        if kind == J.F_COMPACT:
+            items.append((_Builder.on_compact_parameters, parameters, inner))
+        else:
+            items += [(_Builder.on_parameter, p, inner) for p in parameters]
+        items += self.extras(node, inner)
+        items += self.type_items(node, "throws", inner)
+        if node.get("default") is not None:
+            items.append(self.visit(node["default"], head))
+        if node.get("body") is not None:
+            items.append(self.code(node["body"], inner))
+        self.push(*items)
+
+    def on_compact_parameters(self, parameters, ctx):
+        for part in parameters:                 # JLS §8.10.4: the parameters are those of the header
+            var = self.local(part["name"], J.D_PARAM, {"type": "Parameter"}, part["parameterType"], int(part["variadic"]), ctx)
+            extra = {"is_varargs": True} if part["variadic"] else {}
+            self.declare(var, part, ctx, init=True, implicit=True, **extra)
+
+    def on_receiver(self, node, ctx):
+        self.push(*self.visits(node["annotations"], ctx), self.visit(node["receiverType"], ctx),
+                  (_Builder.on_receiver_name, node, ctx))
+
+    def on_receiver_name(self, node, ctx):
+        if node["qualifier"] is not None:       # ``Outer this`` of an inner class's constructor
+            self.enclosing_use(node["qualifier"], node["ranges"]["qualifier"], ctx)
+
+    def on_lambda(self, node, ctx):
+        owner = self.function(ctx, J.F_LAMBDA, "<lambda>", f"{ctx.owner.qualname}.<lambda>", node["range"],
+                              is_definition=True)
+        inner = ctx.but(parent=owner.node, owner=owner, scope=_Scope("func", ctx.scope), labels=None)
+        self.push(*((_Builder.on_lambda_parameter, p, inner) for p in node["parameters"]), self.code(node["body"], inner))
+
+    # -- statements ------------------------------------------------------------------------------
+    def on_block(self, node, ctx):
+        self.on_statements((node["statements"], 0), self.block(node["range"], ctx, J.S_BLOCK))
+
+    def on_statements(self, item, ctx):
+        """The statements from an index on; behind one that can introduce pattern variables the scope changes."""
+        statements, index = item
+        if index:
+            names, certain = self.reach.introduced(statements[index - 1])
+            ctx = self.flow(ctx, names, certain)
+        items = []
+        while index < len(statements):
+            statement = statements[index]
+            index += 1
+            items.append(self.visit(statement, ctx))
+            if statement["type"] in _INTRODUCES and index < len(statements):
+                items.append((_Builder.on_statements, (statements, index), ctx))
+                break
+        self.push(*items)
+
+    def flow(self, ctx, names, certain=True):
+        """The context with the pattern variables ``names`` (Parameter nodes) in scope."""
+        if not names:
+            return ctx
+        scope = _Scope("flow", ctx.scope, certain=certain)
+        for node in names:
+            scope.vars[node["name"]] = self.pattern_variable(node, ctx)
+        return ctx.but(scope=scope)
+
+    def pattern_variable(self, node, ctx):
+        var = self.declared.get(id(node))
+        if var is None:
+            var = self.declared[id(node)] = _Var(node["name"], J.D_PATTERN, node, node["parameterType"],
+                                                 node["dimensions"], final=node["final"], owner=ctx.owner, scope=ctx.scope)
+        return var
+
+    def on_type_pattern(self, node, ctx):
+        node = node["variable"]
+        self.push(*self.visits(node["modifiers"], ctx), self.visit(node["parameterType"], ctx),
+                  (_Builder.on_pattern_name, node, ctx), *self.extras(node, ctx))
+
+    def on_pattern_name(self, node, ctx):
+        self.declare(self.pattern_variable(node, ctx), node, ctx, init=True)
+
+    def on_if(self, node, ctx):
+        when_true, when_false = self.reach.bindings(node["condition"])
+        items = [self.visit(node["condition"], ctx), self.visit(node["then"], self.flow(ctx, when_true))]
+        if node["else"] is not None:
+            items.append(self.visit(node["else"], self.flow(ctx, when_false)))
+        self.push(*items)
+
+    def on_while(self, node, ctx):
+        inner = self.flow(ctx, self.reach.bindings(node["condition"])[0])
+        self.push(self.visit(node["condition"], ctx), self.visit(node["body"], inner))
+
+    def on_for(self, node, ctx):
+        ctx = self.block(node["range"], ctx, J.S_FOR)
+        init, condition = node["init"], node["condition"]
+        items = [(_Builder.on_for_variables, init, ctx)] if init.__class__ is dict else self.visits(init, ctx)
+        inner = ctx
+        if condition is not None:
+            items.append(self.visit(condition, ctx))
+            inner = self.flow(ctx, self.reach.bindings(condition)[0])
+        self.push(*items, *self.visits(node["update"], inner), self.visit(node["body"], inner))
+
+    def on_for_each(self, node, ctx):
+        inner = self.block(node["range"], ctx, J.S_FOR)
+        self.push((_Builder.on_for_each_variable, node["variable"], inner),
+                  self.visit(node["iterable"], inner.but(scope=ctx.scope)), self.visit(node["body"], inner))
+
+    def on_labeled(self, node, ctx):
+        label = self.add(M.LABEL, self.numbered(ctx), node["range"], name=node["label"], name_range=node["nameRange"])
+        self.child(ctx.parent, label, J.R_LABEL)
+        self.push(self.visit(node["body"], ctx.but(labels=(node["label"], label, ctx.labels))))
+
+    def on_jump(self, node, ctx):
+        if node["label"] is None:
+            return
+        labels = ctx.labels
+        while labels is not None and labels[0] != node["label"]:
+            labels = labels[2]
+        if labels is None:
+            raise ValueError(f"no label {node['label']} around the jump at line {node['loc']['line']}")
+        jump = self.add(M.JUMP, self.numbered(ctx), node["range"], type="break" if node["type"][0] == "B" else "continue",
+                        label=node["label"], binds_to=self.ids[labels[1]])
+        self.child(ctx.parent, jump, "body")
+
+    def on_try(self, node, ctx):
+        items = []
+        if node["resources"]:
+            inner = self.block([node["resources"][0]["range"][0], node["body"]["range"][1]], ctx, J.S_RESOURCES)
+            for resource in node["resources"]:
+                if resource["type"] == "LocalVariableDeclaration":
+                    items.append((_Builder.on_resource_variable, resource, inner))
+                else:
+                    items.append(self.visit(resource, inner))
+            items.append(self.visit(node["body"], inner))
+        else:
+            items.append(self.visit(node["body"], ctx))
+        items += self.visits(node["catches"], ctx)
+        if node["finally"] is not None:
+            items.append(self.visit(node["finally"], ctx))
+        self.push(*items)
+
+    def on_catch(self, node, ctx):
+        ctx = self.block(node["range"], ctx, J.S_CATCH)
+        param = node["parameter"]
+        self.push(*self.visits(param["modifiers"], ctx), *self.type_items(param, "types", ctx),
+                  (_Builder.on_catch_name, param, ctx), *self.extras(param, ctx), self.visit(node["body"], ctx))
+
+    def on_catch_name(self, node, ctx):
+        types = node["types"]
+        final = "final" in node["modifiers"] or len(types) > 1      # JLS §14.20
+        var = self.local(node["name"], J.D_CATCH, node, "|".join(map(spell, types)), 0, ctx, final=final)
+        self.declare(var, node, ctx, init=True)
+
+    # -- switch ----------------------------------------------------------------------------------
+    def on_switch(self, node, ctx):
+        self.push(self.visit(node["selector"], ctx), (_Builder.on_switch_body, node, ctx))
+
+    def on_switch_body(self, node, ctx):
+        ctx = self.block(node["body"]["range"], ctx, J.S_SWITCH)
+        kind = self.selector(node, ctx)
+        items = []
+        for entry in node["body"]["entries"]:
+            items.append((_Builder.on_entry, (entry, kind), ctx))
+        self.push(*items)
+
+    def on_entry(self, item, ctx):
+        """The labels of an entry, then its statements in the scope of what the labels introduce."""
+        entry, kind = item
+        items, inner = [], ctx
+        for label in case_labels(entry):
+            if label["type"] == "CaseConstants":
+                for value in label["values"]:
+                    if value["type"] == "NameExpression" and "." not in value["name"]:
+                        items.append((_Builder.on_case_name, (value, kind), ctx))
+                    else:
+                        items.append(self.visit(value, ctx))
+            elif label["type"] == "CasePattern":
+                items.append(self.visit(label["pattern"], ctx))
+                inner = self.flow(inner, pattern_variables(label["pattern"]))
+                if label["guard"] is not None:
+                    items.append(self.visit(label["guard"], inner))
+                    inner = self.flow(inner, self.reach.bindings(label["guard"])[0])
+        if entry["type"] == "SwitchGroup":
+            items.append((_Builder.on_statements, (entry["statements"], 0),
+                          inner.but(scope=_Scope("group", inner.scope))))
+        else:
+            items.append(self.visit(entry["body"], inner))
+        self.push(*items)
+
+    def selector(self, node, ctx):
+        """What a simple name in a ``case`` can be (JLS §14.11.1): the constant of an enum (its _Type), a constant
+        variable (False), or not known without the type of the selector (None)."""
+        for entry in node["body"]["entries"]:
+            for label in case_labels(entry):
+                for value in label.get("values", ()):
+                    while value["type"] == "ParenthesizedExpression":
+                        value = value["expression"]
+                    if value["type"] in ("UnaryExpression", "BinaryExpression", "CastExpression") \
+                            or value["type"] == "Literal" and value["raw"] != "null":
+                        return False
+        return self.enum_type(node["selector"], ctx)
+
+    def enum_type(self, node, ctx):
+        """The type of an expression as far as names and written types tell it: a _Type that is an enum, False for
+        something that is no enum, None when it is not known."""
+        dims = 0
+        while node["type"] in ("ParenthesizedExpression", "ArrayAccess"):
+            dims += node["type"] == "ArrayAccess"
+            node = node["array"] if node["type"] == "ArrayAccess" else node["expression"]
+        kind = node["type"]
+        if kind in ("Literal", "UnaryExpression", "BinaryExpression"):
+            return False
+        if kind == "ThisExpression" and "qualifier" not in node and not dims:
+            return self.as_enum(ctx.cls)
+        if kind == "CastExpression":
+            written, scope = node["target"], ctx.scope
+        elif kind in ("NameExpression", "MemberAccess"):
+            var = self.targets.get(id(node))
+            if var.__class__ is not _Var or var.written is None:
+                return None
+            if var.kind == J.D_ENUM:
+                return None
+            written, dims, scope = var.written, dims - var.dims, var.scope
+            if var.owner is None and scope is None:
+                return None
+        else:
+            return None
+        if written.__class__ is dict:
+            dims -= written.get("dimensions", 0)
+        if dims:
+            return None
+        name = _names(written)
+        if name in K.PRIMITIVE:
+            return False
+        if name == "var" or scope is None or not self.lasting(scope):
+            return None
+        return self.as_enum(self.type_of({**written, "dimensions": 0} if written.__class__ is dict else written, scope))
+
+    @staticmethod
+    def lasting(scope):
+        """Does a type name mean the same in the scope now as at an earlier declaration?  Not when a local class can
+        have been declared since."""
+        while scope is not None:
+            if scope.kind in ("block", "group") and scope.types:
+                return False
+            scope = scope.parent
+        return True
+
+    @staticmethod
+    def as_enum(cls):
+        if cls is None:
+            return None
+        if cls.nesting == J.N_ANONYMOUS:
+            return None
+        return cls if cls.category == J.C_ENUM else False
+
+    def on_case_name(self, item, ctx):
+        node, kind = item
+        name, place = node["name"], node["ranges"]["name"][0]
+        constant = kind.fields.get(name) if kind.__class__ is _Type else None
+        if constant is not None and constant.kind == J.D_ENUM:
+            self.targets[id(node)] = constant
+            self.use(name, place, ctx, J.SP_VALUE, J.A_READ, constant)
+        elif kind is None:
+            self.targets[id(node)] = K.UNKNOWN
+            self.use(name, place, ctx, J.SP_VALUE, J.A_READ, None, reason=J.REASON_CASE)
+        else:
+            self.on_name(node, ctx)
+
+    # -- expressions -----------------------------------------------------------------------------
+    def on_name(self, node, ctx, access=J.A_READ, assignment=None):
+        names = node["name"].split(".")
+        parts = self.resolve(names, ctx.scope, "value")
+        self.path_uses(names, node["ranges"]["name"], ctx, "value", access, parts)
+        target = self.targets[id(node)] = self.constant_target(parts)
+        if access != J.A_READ and target.__class__ is _Var and target.owner is not None:
+            target.writes.append((node, assignment))
+
+    def on_head(self, node, ctx):
+        """What stands before ``.m()`` or ``::``: a variable or a type."""
+        self.path_uses(node["name"].split("."), node["ranges"]["name"], ctx, "head")
+
+    def on_receiver_expression(self, node, ctx):
+        if node["type"] == "NameExpression":
+            self.on_head(node, ctx)
+        else:
+            handler, node, ctx = self.visit(node, ctx)
+            handler(self, node, ctx)
+
+    def on_member(self, node, ctx, access=J.A_READ):
+        self.push((_Builder.on_receiver_expression, node["receiver"], ctx), (_Builder.on_member_name, (node, access), ctx))
+
+    def on_member_name(self, item, ctx):
+        node, access = item
+        receiver, name = node["receiver"], node["name"]
+        state, found, opened = _NOWHERE, None, ()
+        if receiver["type"] in ("ThisExpression", "SuperExpression") and ctx.cls is not None:
+            cls = self.instance(receiver, ctx)
+            if receiver["type"] == "ThisExpression":
+                state, found, opened = self.member(cls, name, "fields")
+            else:
+                state, found, opened = self.super_field(cls, name)
+        reason = J.REASON_INHERITED if state is _BLOCKED else J.REASON_MEMBER
+        self.targets[id(node)] = found
+        self.use(name, node["ranges"]["name"][0], ctx, J.SP_VALUE, access, found, reason=reason, blocked=opened,
+                 role="member")
+
+    def super_field(self, cls, name):
+        """``super.x``: the field of the superclass (JLS §15.11.2)."""
+        if cls.category != J.C_CLASS or not cls.parents:
+            return _NOWHERE, None, ()
+        if cls.nesting != J.N_ANONYMOUS and not cls.ast.get("extends"):
+            return _NOWHERE, None, ()
+        parent = self.supers(cls)[0]
+        if parent is None:
+            return _BLOCKED, None, (cls,)
+        return self.member(parent, name, "fields")
+
+    def on_call(self, node, ctx):
+        names, places = node["name"].split("."), node["ranges"]["name"]
+        items = []
+        if node["receiver"] is not None:
+            items.append((_Builder.on_receiver_expression, node["receiver"], ctx))
+        elif len(names) > 1:
+            items.append((_Builder.on_call_head, (names[:-1], places[:-1]), ctx))
+        items += self.visits(node.get("typeArguments", ()), ctx)
+        items.append((_Builder.on_method_name, (names[-1], places[-1], J.A_CALL), ctx))
+        self.push(*items, *self.visits(node["arguments"], ctx))
+
+    def on_call_head(self, item, ctx):
+        self.path_uses(*item, ctx, "head")
+
+    def on_method_name(self, item, ctx):
+        self.method_use(item[0], item[1], ctx, item[2])
+
+    def on_method_reference(self, node, ctx):
+        self.push((_Builder.on_receiver_expression, node["qualifier"], ctx), *self.visits(node["typeArguments"], ctx),
+                  (_Builder.on_method_name, (node["name"], node["ranges"]["name"][0], J.A_METHOD_REF), ctx))
+
+    def on_constructor_call(self, node, ctx):
+        items = [self.visit(node["qualifier"], ctx)] if node.get("qualifier") else []
+        items += self.visits(node.get("typeArguments", ()), ctx)
+        items.append((_Builder.on_method_name, (node["target"], node["ranges"]["target"][0], J.A_CALL), ctx))
+        self.push(*items, *self.visits(node["arguments"], ctx))
+
+    def on_new(self, node, ctx):
+        qualifier = node.get("qualifier")
+        items = [self.visit(qualifier, ctx)] if qualifier is not None else []
+        items += self.visits(node.get("constructorTypeArguments", ()), ctx)
+        if qualifier is None:
+            items += self.type_items(node, "name", ctx)
+        else:
+            items.append((_Builder.on_inner_name, node, ctx))
+        items += self.visits(node["arguments"], ctx)
+        if "members" in node:
+            items.append((_Builder.on_anonymous, node, ctx))
+        self.push(*items)
+
+    def inner_type(self, node, ctx):
+        """``this.new C()``: (state, type, open types) of the member C; other receivers need the type of an expression."""
+        if node["qualifier"]["type"] != "ThisExpression":
+            return _NOWHERE, None, ()
+        return self.member(self.instance(node["qualifier"], ctx), _names(node["name"]), "types")
+
+    def on_inner_name(self, node, ctx):
+        value = node["name"]
+        state, found, opened = self.inner_type(node, ctx)
+        reason = J.REASON_INHERITED if state is _BLOCKED else J.REASON_MEMBER
+        part = (J.SP_TYPE, state, found, None if state is _FOUND else (reason, opened))
+        if value.__class__ is str:
+            self.path_uses([value], node["ranges"]["name"], ctx, "type", J.A_TYPE, [part])
+        else:
+            self.typed(value, ctx, [part])
+
+    def on_anonymous(self, node, ctx):
+        value = node["name"]
+        if node.get("qualifier") is not None:
+            parent = self.inner_type(node, ctx)[1]
+        else:
+            parent = self.type_of(value, ctx.scope)
+        cls = self.make_body(_names(value).rsplit(".", 1)[-1], J.C_CLASS, node, node["members"], ctx.cls, ctx.scope,
+                             [parent])
+        self.on_type_body(cls, ctx)
+
+    def on_new_array(self, node, ctx):
+        self.push(*self.type_items(node, "elementType", ctx), *self.visits(node["dimensions"], ctx),
+                  *self.visits([node["initializer"]], ctx))
+
+    def on_class_literal(self, node, ctx):
+        self.type_name(node["name"], node["ranges"]["name"], ctx)
+
+    def on_intersection(self, node, ctx):
+        self.push(*self.type_items(node, "bounds", ctx))
+
+    def enclosing(self, name, cls):
+        """The type of the simple name around (or at) a type; two nested ones never have the same name (JLS §8.1)."""
+        while cls is not None and (cls.name != name or cls.nesting == J.N_ANONYMOUS):
+            cls = cls.outer
+        return cls
+
+    def instance(self, node, ctx):
+        """The class whose instance ``this`` / ``super`` is (JLS §15.8.4, §15.11.2, §15.12.1)."""
+        qualifier = node.get("qualifier")
+        if qualifier is None:
+            return ctx.cls
+        name = qualifier.rsplit(".", 1)[-1]
+        if node["type"] == "SuperExpression":
+            # ``I.super``: an interface that the innermost class names as a direct supertype
+            ast = ctx.cls.ast
+            if ctx.cls.nesting != J.N_ANONYMOUS:
+                interfaces = ast["extends"] if ctx.cls.category == J.C_INTERFACE else ast["implements"]
+                if any(_names(i).rsplit(".", 1)[-1] == name for i in interfaces):
+                    return ctx.cls
+        return self.enclosing(name, ctx.cls) or ctx.cls
+
+    def on_this(self, node, ctx):
+        self.receiver(node, ctx, J.OPE_THIS)
+
+    def on_super(self, node, ctx):
+        self.receiver(node, ctx, J.OPE_SUPER)
+
+    def receiver(self, node, ctx, kind):
+        cls = self.instance(node, ctx)
+        index = self.add(M.OPE, self.numbered(ctx), node["range"], type=kind, binds_to=cls,
+                         qualified="qualifier" in node)
+        self.child(ctx.parent, index, "operand")
+        if "qualifier" in node:
+            inner = ctx.but(parent=index)
+            places = node["ranges"]["qualifier"]
+            if self.enclosing(node["qualifier"].rsplit(".", 1)[-1], ctx.cls) is cls and \
+                    (kind == J.OPE_THIS or cls is not ctx.cls):
+                self.enclosing_use(node["qualifier"], places, inner)
+            else:
+                self.type_name(node["qualifier"], places, inner)
+
+    def enclosing_use(self, name, places, ctx):
+        """The name of a type around: it is known whatever the types between inherit."""
+        names = name.split(".")
+        cls = self.enclosing(names[-1], ctx.cls)
+        parts = self.resolve(names, ctx.scope, "type")
+        if cls is not None:
+            parts[-1] = J.SP_TYPE, _FOUND, cls, None
+        self.path_uses(names, places, ctx, "type", J.A_TYPE, parts)
+
+    def on_assignment(self, node, ctx):
+        plain = node["operator"] == "="
+        self.push(*self.target(node["left"], ctx, J.A_WRITE if plain else J.A_READWRITE, plain),
+                  self.visit(node["right"], ctx))
+
+    def target(self, node, ctx, access, plain):
+        while node["type"] == "ParenthesizedExpression":
+            node = node["expression"]
+        if node["type"] == "NameExpression":
+            return [(lambda self, n, c: self.on_name(n, c, access, plain), node, ctx)]
+        if node["type"] == "MemberAccess":
+            return [(lambda self, n, c: self.on_member(n, c, access), node, ctx)]
+        return [self.visit(node, ctx)]
+
+    def on_unary(self, node, ctx):
+        if node["operator"] in ("++", "--"):
+            self.push(*self.target(node["operand"], ctx, J.A_READWRITE, False))
+        else:
+            self.push(self.visit(node["operand"], ctx))
+
+    def on_binary(self, node, ctx):
+        right = ctx
+        if node["operator"] in ("&&", "||"):
+            right = self.flow(ctx, self.reach.bindings(node["left"])[node["operator"] == "||"])
+        self.push(self.visit(node["left"], ctx), self.visit(node["right"], right))
+
+    def on_conditional(self, node, ctx):
+        when_true, when_false = self.reach.bindings(node["condition"])
+        self.push(self.visit(node["condition"], ctx), self.visit(node["then"], self.flow(ctx, when_true)),
+                  self.visit(node["else"], self.flow(ctx, when_false)))
+
+    def on_annotation(self, node, ctx):
+        self.type_name(node["name"], node["ranges"]["name"], ctx)
+        if node["type"] == "SingleElementAnnotation":
+            self.push(self.visit(node["value"], ctx))
+        items = []
+        for pair in node.get("elements", ()):
+            items += [(_Builder.on_method_name, (pair["name"], pair["nameRange"], J.A_ELEMENT), ctx),
+                      self.visit(pair["value"], ctx)]
+        self.push(*items)
+
+    handlers = {
+        "Type": on_type, "IntersectionType": on_intersection, "MarkerAnnotation": on_annotation,
+        "NormalAnnotation": on_annotation, "SingleElementAnnotation": on_annotation,
+        "ClassDeclaration": on_type_declaration, "InterfaceDeclaration": on_type_declaration, "EnumDeclaration": on_type_declaration,
+        "RecordDeclaration": on_type_declaration, "AnnotationInterfaceDeclaration": on_type_declaration,
+        "FieldDeclaration": on_field, "MethodDeclaration": on_method,
+        "ConstructorDeclaration": on_method, "CompactConstructorDeclaration": on_method, "AnnotationElement": on_method,
+        "Initializer": on_initializer, "EmptyDeclaration": on_leaf, "EmptyStatement": on_leaf, "Literal": on_leaf,
+        "Block": on_block, "LocalVariableDeclaration": on_local_variables, "IfStatement": on_if, "WhileStatement": on_while,
+        "ForStatement": on_for, "EnhancedForStatement": on_for_each, "LabeledStatement": on_labeled,
+        "BreakStatement": on_jump, "ContinueStatement": on_jump, "TryStatement": on_try, "CatchClause": on_catch,
+        "SwitchStatement": on_switch, "SwitchExpression": on_switch, "ConstructorInvocation": on_constructor_call,
+        "NameExpression": on_name, "MemberAccess": on_member, "MethodInvocation": on_call,
+        "MethodReference": on_method_reference, "NewClass": on_new, "NewArray": on_new_array,
+        "ClassLiteral": on_class_literal, "ThisExpression": on_this, "SuperExpression": on_super,
+        "LambdaExpression": on_lambda, "AssignmentExpression": on_assignment, "UnaryExpression": on_unary,
+        "BinaryExpression": on_binary, "ConditionalExpression": on_conditional, "TypePattern": on_type_pattern,
+    }
+    handlers.update(dict.fromkeys(             # nodes that neither declare nor name anything: their children in order
+        ("ArrayAccess", "ArrayDimension", "ArrayInitializer", "AssertStatement", "CastExpression", "DoWhileStatement",
+         "ElementValueArrayInitializer", "ExpressionStatement", "InstanceOfExpression", "ParenthesizedExpression",
+         "RecordPattern", "ReturnStatement", "SynchronizedStatement", "ThrowStatement", "Wildcard", "YieldStatement"),
+        on_generic))
+
+    # -- after the walk --------------------------------------------------------------------------
+    def finish(self):
+        self.effectively_final()
+        for var in self.declared.values():
+            if var.node is None:
+                continue
+            data = self.nodes[var.node]
+            value = self.constant(var)
+            if value is K.UNKNOWN:
+                data["constant_undecided"] = True
+            elif value is not None:
+                data["constant"] = K.attribute(value)
+                data["constant_type"] = value[0]
+        for var in self.locals:
+            self.nodes[var.node]["captured"] = var.captured
+
+    def effectively_final(self):
+        """JLS §4.12.4 for the variables without ``final``: never assigned again.  One without an initializer may be
+        assigned where it is definitely unassigned.  (javac asks only the latter, so that a variable initialized in one
+        ``case`` can be assigned in a later one; the specification says no.)"""
+        open_vars = {}
+        for var in self.locals:
+            data = self.nodes[var.node]
+            if var.final or not self.nodes[var.owner.node].get("is_definition", True):
+                continue                        # (nothing asks it of a parameter without a body; javac does not say)
+            data["effectively_final"] = not var.writes
+            if var.writes and all(w[1] for w in var.writes) and (
+                    var.kind in (J.D_LOCAL, J.D_FOR) and var.init is None
+                    or var.kind == J.D_LOCAL and self.in_group(var.scope)):
+                open_vars.setdefault(id(var.owner), []).append(var)
+        for owner, found in open_vars.items():
+            targets, bits = {}, {}
+            for index, var in enumerate(found):
+                bits[id(var.ast)] = 1 << index
+                for node, _ in var.writes:
+                    targets[id(node)] = 1 << index
+            again = uncertain = 0
+            for body in self.bodies[owner]:
+                twice, unsure = assigned_twice(self.reach, body, targets, bits, children)
+                again |= twice
+                if unsure:
+                    uncertain |= twice
+            for index, var in enumerate(found):
+                data = self.nodes[var.node]
+                if uncertain >> index & 1:
+                    del data["effectively_final"]
+                    data["effectively_final_undecided"] = True
+                elif not again >> index & 1:
+                    data["effectively_final"] = True
+
+    @staticmethod
+    def in_group(scope):
+        while scope.kind == "flow":
+            scope = scope.parent
+        return scope.kind == "group"
+
+    def graph(self):
+        g = nx.MultiDiGraph()
+        g.graph.update(language="java", schema=J.JAVA_GRAPH_SCHEMA_VERSION, file=self.file)
+        ids = self.ids
+        for data in self.nodes:
+            for key in ("binds_to", "implicit_this", "lexical", "component"):
+                value = data.get(key)
+                if value is not None and value.__class__ is not str:
+                    data[key] = ids[value.node]
+            if "blocked_by" in data:
+                data["blocked_by"] = [ids[cls.node] for cls in data["blocked_by"]]
+        for index, data in enumerate(self.nodes):
+            g.add_node(ids[index], **data)
+        for u, v, attrs in self.edges:
+            g.add_edge(ids[u], ids[v if v.__class__ is int else v.node], **attrs)
+        return g
+
+
+_MEMBER = _Var("", J.D_FIELD, None, None, 0)       # stands for a variable that is not known
+
+
+def build_java_graph(source, *, path="<input>", tree=None):
+    """The property graph of one Java file (§5, §6): ``ast`` and ``ref`` layers.
+
+    ``tree``: the AST with positions when the caller has parsed the file already.  A syntax error raises the parser's
+    ValueError.
+    """
+    if tree is None:
+        from ..languages.java.pipeline import JavaPipeline
+
+        tree = JavaPipeline().parse(source)
+    return _Builder(source, path, tree).build()
