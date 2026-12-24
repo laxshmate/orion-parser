@@ -1,1 +1,1 @@
-__extension__ int f(int a) { return __builtin_offsetof(struct { int m; }, m); }
+__extension__ int f(void) { goto *(void *)0; x: return 0; }

@@ -1,1 +1,1 @@
-__extension__ int f(int *p, unsigned *q) { p = q; return 0; }
+char s[] = { __builtin_choose_expr(1, "x", 0) };

@@ -1,1 +1,1 @@
-enum { N = 8 }; struct z { _Alignas(N) int a; }; int k[sizeof(struct z)];
+int a[2]; int b __attribute__((aligned(a[1])));

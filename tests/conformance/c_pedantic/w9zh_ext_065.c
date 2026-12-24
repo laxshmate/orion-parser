@@ -1,1 +1,1 @@
-struct s { int a; __extension__ int b[0]; int c; };
+__extension__ int f(int a) { return __builtin_offsetof(struct { int m; }, m); }

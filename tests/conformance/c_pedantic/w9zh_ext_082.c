@@ -1,1 +1,1 @@
-void f(int n) { char s[] = _Generic(n, struct q { int a; } *: 0, int: "x"); struct q v; }
+void f(void *p) { (void)_Generic(0, int: *p, default: 0); }

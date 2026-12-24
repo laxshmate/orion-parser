@@ -1,1 +1,1 @@
-extern _Float16;
+char s[] = (char[]){ "x" };

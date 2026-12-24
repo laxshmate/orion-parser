@@ -1,1 +1,1 @@
-__extension__ void *f(char *p) { return p; }
+__extension__ int f(int a) { return '\\e'; }

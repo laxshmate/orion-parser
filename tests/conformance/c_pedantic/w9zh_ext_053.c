@@ -1,1 +1,1 @@
-__extension__ int f(void) { union u { int a; } x = (union u)1; return 0; }
+__extension__ _Static_assert(1 ? 1.0 : 2, "");

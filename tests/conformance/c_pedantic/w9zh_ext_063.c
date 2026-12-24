@@ -1,1 +1,1 @@
-void f(void *p) { sizeof(*p); }
+__extension__ int f() { return 1; }

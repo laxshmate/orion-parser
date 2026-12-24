@@ -1,1 +1,1 @@
-__extension__ _Static_assert(1 ? 1.0 : 2, "");
+__extension__ int f(int a) { __typeof__(int) x; return 0; }

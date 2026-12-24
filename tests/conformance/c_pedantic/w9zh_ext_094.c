@@ -1,1 +1,1 @@
-__extension__ int f(int a) { return ({ a; }); }
+typedef _Float16 x, y;

@@ -1,1 +1,1 @@
-__extension__ void main(void) { }
+__extension__ int f(int a) { return 1; };

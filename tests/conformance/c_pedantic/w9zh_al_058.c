@@ -1,1 +1,1 @@
-typedef float V __attribute__((vector_size(sizeof(float) * 3 + 1)));
+enum { N = 8 }; struct z { _Alignas(N) int a; }; int k[sizeof(struct z)];

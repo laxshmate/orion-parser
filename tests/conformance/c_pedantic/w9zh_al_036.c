@@ -1,1 +1,1 @@
-enum { N = 8, M = 4 }; typedef long long ll; typedef int T; struct w { char c; double d; }; const int kn = 8; int n; typedef int A __attribute__((aligned(__alignof__(ll)))); _Static_assert(sizeof(A) == 16, "");
+const int n = 4; int a __attribute__((aligned(n)));

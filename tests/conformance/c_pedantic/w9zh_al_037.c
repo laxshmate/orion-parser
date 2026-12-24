@@ -1,1 +1,1 @@
-typedef int T; struct k { int m; int n[4]; } ks, *kp; int x, arr[4]; double d; int g(int, int); void vf(void); struct q; struct q *qp; enum { N = 8 }; const int kn = 8; typedef float V4 __attribute__((ext_vector_type(4))); V4 v4; void *fn(int p, char *q, ...) __attribute__((nonnull(*vf || 8 < 2 % sizeof ks * 8 * +*kp)));
+enum __attribute__((aligned(8))) z { A }; struct w { char c; enum z e : 3; }; int k[sizeof(struct w) == 8 ? 1 : -1];

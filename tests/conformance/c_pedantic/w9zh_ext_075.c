@@ -1,1 +1,1 @@
-void f(void *p) { (void)_Generic(0, int: *p, default: 0); }
+char *p[] = { __extension__ "x", _Generic(0, int: "y") };

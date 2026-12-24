@@ -1,1 +1,1 @@
-char *p[] = { __extension__ "x", _Generic(0, int: "y") };
+int a __attribute__((aligned(4) 5));

@@ -1,1 +1,1 @@
-struct s { int a; } __attribute__((packed 5));
+f(a) _Float16; { return 0; }

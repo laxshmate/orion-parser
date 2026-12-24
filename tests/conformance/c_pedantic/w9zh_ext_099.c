@@ -1,1 +1,1 @@
-__extension__ _Static_assert(1.0, "");
+void f(void *p) { sizeof(int[sizeof(*p)]); }

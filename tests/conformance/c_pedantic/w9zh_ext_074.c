@@ -1,1 +1,1 @@
-int k = sizeof(_Float16);
+__extension__ int x = (void *)0 + 1 == 0;

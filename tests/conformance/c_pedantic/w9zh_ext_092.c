@@ -1,1 +1,1 @@
-void f(void *p) { sizeof(int[sizeof(*p)]); }
+__extension__ int f(void) { return __builtin_offsetof(struct { int m; }, m); }

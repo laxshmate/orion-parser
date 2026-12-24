@@ -1,1 +1,1 @@
-int b __attribute__((aligned(sizeof((int){8}))));
+int a __attribute__((aligned(__builtin_offsetof(int, a))));

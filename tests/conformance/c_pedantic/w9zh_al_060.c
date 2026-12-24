@@ -1,1 +1,1 @@
-int b __attribute__((aligned(1 ?: 8)));
+int a __attribute__((aligned(1 / 0)));

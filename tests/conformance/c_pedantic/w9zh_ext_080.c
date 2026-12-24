@@ -1,1 +1,1 @@
-__extension__ static int main(void) { return 0; }
+int a __attribute__((unused)) __attribute__((used 5, aligned(u)));

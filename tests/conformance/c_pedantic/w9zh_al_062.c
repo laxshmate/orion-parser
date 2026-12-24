@@ -1,1 +1,1 @@
-int b __attribute__((aligned(sizeof(int) 5)));
+typedef float V __attribute__((vector_size(sizeof(float) * 3 + 1)));

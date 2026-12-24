@@ -1,1 +1,1 @@
-int b __attribute__((aligned(4)  5));
+struct z { int a; } __attribute__((aligned(1, 8)));

@@ -1,1 +1,1 @@
-int a __attribute__((aligned(1 << 31)));
+void f(void) { int n = 16; typedef float V __attribute__((ext_vector_type(n + 0))); }

@@ -1,1 +1,1 @@
-int a __attribute__((aligned(__extension__ 0b100)));
+__extension__ int f(int a) { double _Complex z = 1.0i; return 0; }

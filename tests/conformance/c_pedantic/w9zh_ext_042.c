@@ -1,1 +1,1 @@
-__extension__ void f(void) { return (void)0; }
+const _Float16;

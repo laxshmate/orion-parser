@@ -1,1 +1,1 @@
-int a __attribute__((unused)) __attribute__((used 5, aligned(u)));
+__extension__ int f(int a) { struct s { int n; int d[]; } x = { 1, { 2 } }; return 0; }

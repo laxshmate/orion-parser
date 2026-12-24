@@ -1,1 +1,1 @@
-char *p = (char[]){ __extension__ "x" };
+__extension__ int f(int a) { void *p = &&l; l: return 0; }

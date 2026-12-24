@@ -1,1 +1,1 @@
-char s[] = { _Generic(0, int: "x") }; int k[sizeof s == 2 ? 1 : -1];
+int a __attribute__((aligned(__extension__ 0b100)));

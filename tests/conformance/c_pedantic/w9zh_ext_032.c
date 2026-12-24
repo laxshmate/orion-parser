@@ -1,1 +1,1 @@
-typedef _Float16[3];
+int *p = __extension__ "x";

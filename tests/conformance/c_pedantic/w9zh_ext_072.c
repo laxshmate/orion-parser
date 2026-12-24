@@ -1,1 +1,1 @@
-__extension__ int f(int a) { int x[(int)(1.0 + 1.0)]; return 0; }
+struct s { int a; __extension__ int b[0]; int c; };

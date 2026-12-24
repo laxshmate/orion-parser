@@ -1,1 +1,1 @@
-typedef _Atomic _Float16;
+char s[] = __extension__ "x";

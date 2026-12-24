@@ -1,1 +1,1 @@
-int a __attribute__((aligned(__builtin_offsetof(int, a))));
+enum { N = 8, M = 4 }; typedef long long ll; typedef int T; struct w { char c; double d; }; const int kn = 8; int n; void h(int p) { struct z { int a; } __attribute__((aligned(sizeof(ll) + N))) v; int a __attribute__((aligned(1 ? 8 : 4))); int k[sizeof v == 8 ? 1 : -1]; }

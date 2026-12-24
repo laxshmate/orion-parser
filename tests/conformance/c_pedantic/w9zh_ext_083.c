@@ -1,1 +1,1 @@
-void f(void *p) { __asm__("" : : "m"(*p)); }
+__extension__ int f(int a) { int x = { { 1 } }; return 0; }

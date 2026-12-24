@@ -1,1 +1,1 @@
-struct s { int a; __extension__ struct { int b; }; };
+char s[] = __extension__ "x" "y"; int k[sizeof s == 3 ? 1 : -1];

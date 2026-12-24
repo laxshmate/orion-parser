@@ -1,1 +1,1 @@
-int b __attribute__((aligned(sizeof(int(void)))));
+int y __attribute__((aligned(f(u 2))));

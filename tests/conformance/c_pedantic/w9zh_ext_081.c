@@ -1,1 +1,1 @@
-__extension__ int f(int a) { return '\\e'; }
+int k = sizeof(_Float16);

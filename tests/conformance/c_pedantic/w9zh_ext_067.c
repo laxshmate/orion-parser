@@ -1,1 +1,1 @@
-__extension__ int x = (void *)0 + 1 == 0;
+__attribute__((unused)) typedef _Float16;

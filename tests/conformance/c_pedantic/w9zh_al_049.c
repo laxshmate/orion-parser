@@ -1,1 +1,1 @@
-struct z { int a; } __attribute__((aligned((char)300)));
+int b __attribute__((aligned(_Alignof(void))));

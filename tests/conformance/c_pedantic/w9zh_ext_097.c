@@ -1,1 +1,1 @@
-void f(void) { __extension__ _Static_assert(1.0, ""); }
+__extension__ int f(int a) { switch (a) { default: int x; } return 0; }

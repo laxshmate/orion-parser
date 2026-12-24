@@ -1,1 +1,1 @@
-__attribute__((unused)) typedef _Float16;
+char s[] = __builtin_choose_expr(1, "x", 0);

@@ -1,1 +1,1 @@
-char s[] = +"x";
+__extension__ void *f(char *p) { return p; }

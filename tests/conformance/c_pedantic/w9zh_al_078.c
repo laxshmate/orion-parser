@@ -1,1 +1,1 @@
-typedef long long ll; struct z { int a; } __attribute__((aligned((ll)8))); int k[sizeof(struct z) == 8 ? 1 : -1];
+struct z { struct { int a; } __attribute__((aligned(sizeof(double)))) b; char c; }; int k[sizeof(struct z) == 16 ? 1 : -1];

@@ -1,1 +1,1 @@
-struct z { int a; } __attribute__((aligned(1.0)));
+struct z { int a; } __attribute__((aligned(_Alignof(double)))); int k[sizeof(struct z)];

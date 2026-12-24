@@ -1,1 +1,1 @@
-typedef _Float32;
+__extension__ inline int main(void) { return 0; }

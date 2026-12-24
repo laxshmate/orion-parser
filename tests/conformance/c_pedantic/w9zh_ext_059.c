@@ -1,1 +1,1 @@
-void f(void *p) { return *p; }
+int a __attribute__((aligned(u) 5));

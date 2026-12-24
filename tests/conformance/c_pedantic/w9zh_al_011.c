@@ -1,1 +1,1 @@
-int a __attribute__((aligned(1 << 29)));
+enum { N = 8 }; struct z { int a : N; }; int k[sizeof(struct z)];

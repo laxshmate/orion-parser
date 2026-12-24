@@ -1,1 +1,1 @@
-int b __attribute__((aligned(_Alignof 5)));
+int b __attribute__((aligned("a" "b"  4)));

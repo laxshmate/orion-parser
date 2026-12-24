@@ -1,1 +1,1 @@
-char s[] = __extension__ "x";
+void f(void *p) { sizeof(*p); }

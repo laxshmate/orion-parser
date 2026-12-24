@@ -1,1 +1,1 @@
-void f(void *p) { __builtin_constant_p(*p); }
+__extension__ int f(int a) { return a ?: 1; }

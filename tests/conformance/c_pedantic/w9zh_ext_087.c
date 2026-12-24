@@ -1,1 +1,1 @@
-typedef _Float16 x, y;
+__extension__ static int main(void) { return 0; }

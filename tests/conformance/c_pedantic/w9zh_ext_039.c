@@ -1,1 +1,1 @@
-typedef _Float16 _Float16;
+typedef _Float32;

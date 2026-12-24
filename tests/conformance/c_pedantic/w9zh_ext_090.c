@@ -1,1 +1,1 @@
-__extension__ int f(int a) { switch (a) { default: int x; } return 0; }
+void f(void *p) { __asm__("" : : "m"(*p)); }

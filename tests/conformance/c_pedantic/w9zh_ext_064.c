@@ -1,1 +1,1 @@
-char s[] = _Generic(0, int: "x", default: u);
+struct s { int a; } __attribute__((packed 5));

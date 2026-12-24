@@ -1,1 +1,1 @@
-void f(void) { int n = 16; typedef float V __attribute__((vector_size(n))); }
+int y __attribute__((aligned(sizeof(int)[2])));

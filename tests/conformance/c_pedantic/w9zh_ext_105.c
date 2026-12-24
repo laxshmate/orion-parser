@@ -1,1 +1,1 @@
-__extension__ int x[(int)(1.0 + 1.0)];
+__extension__ _Static_assert(1.0, "");
