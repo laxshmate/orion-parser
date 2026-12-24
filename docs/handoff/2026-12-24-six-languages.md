@@ -126,7 +126,8 @@
   一般の構文エラーに診断の番号と長さが無い(`(x+1:T)=>0;`、`let x y;`。以前からの性質)が残る。
 - 既存の照合(Maker の測定): 全ノード照合 4 本とも不一致 0(conformance 6,357、compiler tests 7,690、lib 101、src/compiler 77)。
   TypeScript のテスト 426 → 460(追加 34)、JavaScript 323 → 323。小さい検査 10 種は前後で同じ。
-- 司令塔の測り直し: J1 の測り直し(`lang3`)が終わってから、取り込み後の固定した木で流す。独立検証: Checker TS-D(opus)。
+- 司令塔の測り直し: J1 の測り直し(`lang3`)が終わってから、取り込み後の固定した木 `/home/user/wt/s4`(`329504b8`)で流す(`/opt/orion-env/log/lang4/run.sh`)。結果: (未)
+- 独立検証: Checker TS-D(opus、固定した worktree `/home/user/wt/cktsd` = `329504b8`、生成物は `/home/user/cktsd/`)。判定: (検証中)
 
 ### 3.3 実コードのコーパス(Maker の報告。`cloud/lang-corpus` の `ef3b5d92` を取り込み済み。`src/` は変えていない)
 
