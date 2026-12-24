@@ -97,3 +97,7 @@ class A { Object x; String s; Object n() { return x; } void f() { Object o; whil
 class A { String s; void f(Object o) { if (!(o instanceof String s)) { while (true) { if (o == null) { o = 1; } else { return; } } } s.trim(); } void g(Object o) { while (true) { if (!(o instanceof String s)) { o = ""; continue; } s.trim(); break; } s.trim(); } }
 //# long-else-if-chain
 class A { String s; int f(Object o) { if (!(o instanceof String s)) return 1; else if (s.isEmpty()) return 2; else if (s.length() == 1) { } else return 3; return s.length(); } }
+//# or-introduces-nothing-when-true
+class A { String s; void f(Object o, boolean b) { if (o instanceof String s || b) s.trim(); if (!(o instanceof String s) && b) s.trim(); else s.trim(); while (o instanceof String s || b) { s.trim(); b = false; } s.trim(); } }
+//# open-flow-of-a-constant-outside
+class A { String s; void f(Object o) { if (!(o instanceof String s)) { while (Integer.MAX_VALUE > 0) { } } s.trim(); } }

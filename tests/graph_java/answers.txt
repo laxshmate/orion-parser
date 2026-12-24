@@ -1,0 +1,5796 @@
+# and-or-not
+m	125	g	METHOD
+m	199	h	METHOD
+m	31	f	METHOD
+m	323	i	METHOD
+m	467	j	METHOD
+n	103	s	FIELD	=17	=585
+n	111	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	133	Object	CLASS	~java.lang.Object
+n	149	o	PARAMETER	=134
+n	16	String	CLASS	~java.lang.String
+n	167	String	CLASS	~java.lang.String
+n	175	s	BINDING_VARIABLE	=168
+n	183	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	207	Object	CLASS	~java.lang.Object
+n	217	Object	CLASS	~java.lang.Object
+n	233	o	PARAMETER	=208
+n	251	String	CLASS	~java.lang.String
+n	258	p	PARAMETER	=218
+n	276	String	CLASS	~java.lang.String
+n	284	s	BINDING_VARIABLE	=252
+n	292	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	299	t	BINDING_VARIABLE	=277
+n	307	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	331	Object	CLASS	~java.lang.Object
+n	341	Object	CLASS	~java.lang.Object
+n	359	o	PARAMETER	=332
+n	377	String	CLASS	~java.lang.String
+n	387	p	PARAMETER	=342
+n	39	Object	CLASS	~java.lang.Object
+n	405	String	CLASS	~java.lang.String
+n	414	s	BINDING_VARIABLE	=378
+n	422	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	429	t	BINDING_VARIABLE	=406
+n	437	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	443	s	BINDING_VARIABLE	=378
+n	451	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	475	Object	CLASS	~java.lang.Object
+n	485	Object	CLASS	~java.lang.Object
+n	49	Object	CLASS	~java.lang.Object
+n	501	o	PARAMETER	=476
+n	519	String	CLASS	~java.lang.String
+n	527	s	FIELD	=17	=585
+n	535	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	544	p	PARAMETER	=486
+n	562	String	CLASS	~java.lang.String
+n	570	t	FIELD	=20	=585
+n	578	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	63	o	PARAMETER	=40
+n	81	String	CLASS	~java.lang.String
+n	88	s	BINDING_VARIABLE	=82
+n	96	isEmpty	METHOD	~java.lang.String.isEmpty()
+t	585	CLASS	A
+v	134	o	PARAMETER	e	-
+v	168	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	20	t	FIELD	-	-
+v	208	o	PARAMETER	e	-
+v	218	p	PARAMETER	e	-
+v	252	s	BINDING_VARIABLE	e	-
+v	277	t	BINDING_VARIABLE	e	-
+v	332	o	PARAMETER	e	-
+v	342	p	PARAMETER	e	-
+v	378	s	BINDING_VARIABLE	e	-
+v	40	o	PARAMETER	e	-
+v	406	t	BINDING_VARIABLE	e	-
+v	476	o	PARAMETER	e	-
+v	486	p	PARAMETER	e	-
+v	50	p	PARAMETER	e	-
+v	520	s	BINDING_VARIABLE	e	-
+v	563	t	BINDING_VARIABLE	e	-
+v	82	s	BINDING_VARIABLE	e	-
+# annotation-type
+m	107	c	METHOD
+m	19	a	METHOD
+m	56	b	METHOD
+n	103	Class	CLASS	~java.lang.Class
+n	121	In	CLASS	=141
+n	127	class	FIELD	~N.In.class
+n	32	N	ANNOTATION_TYPE	=143
+n	34	K	FIELD	=40
+n	53	String	CLASS	~java.lang.String
+n	71	N	ANNOTATION_TYPE	=143
+n	73	S	FIELD	=89
+n	88	String	CLASS	~java.lang.String
+t	141	CLASS	N$In
+t	143	ANNOTATION_TYPE	N
+v	40	K	FIELD	sf	Integer 1
+v	89	S	FIELD	sf	String s
+# annotations
+m	113	c	METHOD
+m	19	value	METHOD
+m	335	<init>	CONSTRUCTOR
+m	386	g	METHOD
+m	47	s	METHOD
+m	69	n	METHOD
+n	109	Class	CLASS	~java.lang.Class
+n	126	A	CLASS	=422
+n	132	class	FIELD	~A.class
+n	138	N	ANNOTATION_TYPE	=87
+n	140	A	CLASS	=422
+n	142	K	FIELD	=171
+n	204	String	CLASS	~java.lang.String
+n	216	N	ANNOTATION_TYPE	=87
+n	222	value	METHOD	=19
+n	226	A	CLASS	=422
+n	228	K	FIELD	=171
+n	235	s	METHOD	=47
+n	241	T	FIELD	=205
+n	244	A	CLASS	=422
+n	246	T	FIELD	=205
+n	256	n	METHOD	=69
+n	264	N2	ANNOTATION_TYPE	=135
+n	269	N2	ANNOTATION_TYPE	=135
+n	271	c	METHOD	=113
+n	275	B	CLASS	=326
+n	281	class	FIELD	~A.B.class
+n	287	N2	ANNOTATION_TYPE	=135
+n	289	c	METHOD	=113
+n	303	class	FIELD	~Array.class
+n	331	N	ANNOTATION_TYPE	=87
+n	333	K	FIELD	=171
+n	339	N	ANNOTATION_TYPE	=87
+n	341	A	CLASS	=422
+n	343	L	FIELD	=178
+n	356	N	ANNOTATION_TYPE	=87
+n	358	K	FIELD	=171
+n	380	N	ANNOTATION_TYPE	=87
+n	382	L	FIELD	=178
+n	385	T	TYPE_PARAMETER	=375
+n	390	N	ANNOTATION_TYPE	=87
+n	392	A	CLASS	=422
+n	394	K	FIELD	=171
+n	397	T	TYPE_PARAMETER	=375
+n	44	String	CLASS	~java.lang.String
+n	66	N2	ANNOTATION_TYPE	=135
+p	375	T
+t	135	ANNOTATION_TYPE	N2
+t	326	CLASS	A$B
+t	422	CLASS	A
+t	87	ANNOTATION_TYPE	N
+v	171	K	FIELD	sf	Integer 1
+v	178	L	FIELD	sf	Integer 2
+v	205	T	FIELD	sf	String t
+v	312	f	FIELD	-	-
+v	349	M	PARAMETER	e	-
+v	364	K2	LOCAL_VARIABLE	e	-
+v	401	t	PARAMETER	e	-
+# anonymous-class-and-lambda-bodies
+m	22	f	METHOD
+m	80	h	METHOD
+n	101	b	FIELD	=72	=135
+n	105	c	LOCAL_VARIABLE	=90
+n	108	g	FIELD	=14	=201
+n	112	b	FIELD	=72	=135
+n	126	d	LOCAL_VARIABLE	=118
+n	145	Runnable	INTERFACE	~java.lang.Runnable
+n	166	e	LOCAL_VARIABLE	=162
+n	170	a	LOCAL_VARIABLE	=32
+n	173	g	FIELD	=14	=201
+n	177	e	LOCAL_VARIABLE	=162
+n	191	i	LOCAL_VARIABLE	=183
+n	36	a	LOCAL_VARIABLE	=32
+n	48	Object	CLASS	~java.lang.Object
+n	63	Object	CLASS	~java.lang.Object
+n	94	c	LOCAL_VARIABLE	=90
+n	98	a	LOCAL_VARIABLE	=32
+t	135	CLASS	A$1
+t	201	CLASS	A
+v	118	d	LOCAL_VARIABLE	-	-
+v	14	g	FIELD	-	-
+v	146	r	LOCAL_VARIABLE	e	-
+v	162	e	LOCAL_VARIABLE	e	-
+v	183	i	LOCAL_VARIABLE	-	-
+v	32	a	LOCAL_VARIABLE	e	-
+v	49	o	LOCAL_VARIABLE	e	-
+v	72	b	FIELD	-	-
+v	90	c	LOCAL_VARIABLE	e	-
+# anonymous-class-arguments-are-outside
+m	113	g	METHOD
+m	27	<init>	CONSTRUCTOR
+m	65	f	METHOD
+n	127	b	FIELD	=44	=140
+n	131	c	FIELD	=106	=140
+n	135	d	PARAMETER	=71
+n	64	B	CLASS	=48
+n	88	B	CLASS	=48
+n	90	b	FIELD	=53	=145
+n	94	c	FIELD	=60	=145
+n	98	d	PARAMETER	=71
+t	140	CLASS	A$1
+t	145	CLASS	A
+t	48	CLASS	A$B
+v	106	c	FIELD	-	-
+v	33	a	PARAMETER	e	-
+v	44	b	FIELD	-	-
+v	53	b	FIELD	-	-
+v	60	c	FIELD	-	-
+v	71	d	PARAMETER	e	-
+# anonymous-class-captures
+m	116	g	METHOD
+m	28	g	METHOD
+m	44	f	METHOD
+n	103	p	PARAMETER	=50
+n	131	m	FIELD	=98	=165
+n	141	q	LOCAL_VARIABLE	=126
+n	145	p	PARAMETER	=50
+n	149	n	FIELD	=87	=165
+n	153	A	CLASS	=170
+n	160	n	FIELD	=39
+n	43	I	INTERFACE	=34
+n	78	I	INTERFACE	=34
+n	92	q	LOCAL_VARIABLE	=59
+o	158	this	=170	=170
+t	165	CLASS	A$1
+t	170	CLASS	A
+t	34	INTERFACE	A$I
+v	126	q	LOCAL_VARIABLE	e	-
+v	39	n	FIELD	-	-
+v	50	p	PARAMETER	e	-
+v	59	q	LOCAL_VARIABLE	e	-
+v	87	n	FIELD	-	-
+v	98	m	FIELD	-	-
+# anonymous-class-of-a-file-class
+m	155	run	METHOD
+m	84	k	METHOD
+n	102	g	FIELD	=77	=111
+n	106	h	FIELD	=54
+n	121	Runnable	INTERFACE	~java.lang.Runnable
+n	138	Runnable	INTERFACE	~java.lang.Runnable
+n	172	f	FIELD	=40	=180
+n	58	P	CLASS	=25
+n	68	P	CLASS	=25
+n	98	f	FIELD	=14	=111
+t	111	CLASS	A$1
+t	177	CLASS	A$2
+t	180	CLASS	A
+t	25	CLASS	P
+v	122	r	FIELD	-	-
+v	14	f	FIELD	-	-
+v	167	z	LOCAL_VARIABLE	e	-
+v	21	g	FIELD	-	-
+v	40	f	FIELD	-	-
+v	54	h	FIELD	s	-
+v	59	p	FIELD	-	-
+v	77	g	FIELD	-	-
+# array-access-and-length
+m	23	f	METHOD
+n	106	a	FIELD	=16	=118
+n	113	length	FIELD	~Array.length
+n	54	a	FIELD	=16	=118
+n	56	b	PARAMETER	=31
+n	58	c	LOCAL_VARIABLE	=42
+n	67	c	LOCAL_VARIABLE	=42
+n	74	length	FIELD	~Array.length
+n	77	b	PARAMETER	=31
+n	85	c	LOCAL_VARIABLE	=42
+n	93	a	FIELD	=16	=118
+t	118	CLASS	A
+v	16	a	FIELD	-	-
+v	31	b	PARAMETER	e	-
+v	42	c	LOCAL_VARIABLE	e	-
+# arrays-of-types
+n	125	a	FIELD	=33	=172
+n	132	length	FIELD	~Array.length
+n	135	b	FIELD	=47	=172
+n	142	length	FIELD	~Array.length
+n	155	d	FIELD	=108	=172
+n	157	a	FIELD	=33	=172
+n	164	length	FIELD	~Array.length
+n	30	B	CLASS	=28
+n	42	B	CLASS	=28
+n	62	B	CLASS	=28
+n	76	B	CLASS	=28
+n	90	B	CLASS	=28
+n	98	a	FIELD	=33	=172
+t	172	CLASS	A
+t	28	CLASS	A$B
+v	108	d	FIELD	-	-
+v	150	e	FIELD	-	-
+v	33	a	FIELD	-	-
+v	47	b	FIELD	-	-
+v	81	c	FIELD	-	-
+# assert-and-definite-assignment
+m	18	t	METHOD
+m	49	f	METHOD
+n	106	p	PARAMETER	=59
+n	110	t	METHOD	=18
+n	112	b	LOCAL_VARIABLE	=71
+n	120	b	LOCAL_VARIABLE	=71
+n	156	c	LOCAL_VARIABLE	=130
+n	176	p	PARAMETER	=59
+n	196	d	LOCAL_VARIABLE	=168
+n	218	java	PACKAGE	~java
+n	221	io	PACKAGE	~java.io
+n	234	StringReader	CLASS	~java.io.StringReader
+n	247	java	PACKAGE	~java
+n	250	io	PACKAGE	~java.io
+n	263	StringReader	CLASS	~java.io.StringReader
+n	271	e	LOCAL_VARIABLE	=206
+n	82	t	METHOD	=18
+n	84	a	LOCAL_VARIABLE	=68
+n	92	a	LOCAL_VARIABLE	=68
+o	151	this	=286	=286
+t	286	CLASS	A
+v	130	c	LOCAL_VARIABLE	e	-
+v	168	d	LOCAL_VARIABLE	e	-
+v	206	e	LOCAL_VARIABLE	e	-
+v	235	r	RESOURCE_VARIABLE	f	-
+v	24	x	PARAMETER	e	-
+v	59	p	PARAMETER	e	-
+v	68	a	LOCAL_VARIABLE	-	-
+v	71	b	LOCAL_VARIABLE	e	-
+# assert-and-throw
+m	61	f	METHOD
+n	101	A	CLASS	=166
+n	104	ok	FIELD	=25
+n	108	e	FIELD	=53
+n	116	ok	PARAMETER	=71
+n	125	e	FIELD	=53
+n	143	RuntimeException	CLASS	~java.lang.RuntimeException
+n	161	e	LOCAL_VARIABLE	=144
+n	52	RuntimeException	CLASS	~java.lang.RuntimeException
+n	86	ok	PARAMETER	=71
+n	91	ok	PARAMETER	=71
+t	166	CLASS	A
+v	144	e	LOCAL_VARIABLE	e	-
+v	25	ok	FIELD	s	-
+v	53	e	FIELD	s	-
+v	71	ok	PARAMETER	e	-
+# assigned-again-behind-finally
+j	120	109
+m	15	f	METHOD
+n	103	a	LOCAL_VARIABLE	=34
+n	142	b	LOCAL_VARIABLE	=37
+n	153	b	LOCAL_VARIABLE	=37
+n	188	p	PARAMETER	=25
+n	210	c	LOCAL_VARIABLE	=163
+n	229	c	LOCAL_VARIABLE	=163
+n	62	p	PARAMETER	=25
+n	92	a	LOCAL_VARIABLE	=34
+t	238	CLASS	A
+v	163	c	LOCAL_VARIABLE	-	-
+v	25	p	PARAMETER	e	-
+v	34	a	LOCAL_VARIABLE	-	-
+v	37	b	LOCAL_VARIABLE	-	-
+# assigned-behind-continue
+j	213	177
+j	240	177
+m	15	f	METHOD
+m	159	g	METHOD
+n	115	n	PARAMETER	=21
+n	124	b	LOCAL_VARIABLE	=96
+n	207	n	PARAMETER	=165
+n	223	c	LOCAL_VARIABLE	=174
+n	234	n	PARAMETER	=165
+n	41	n	PARAMETER	=21
+n	48	n	PARAMETER	=21
+n	59	n	PARAMETER	=21
+n	77	a	LOCAL_VARIABLE	=30
+t	267	CLASS	A
+v	165	n	PARAMETER	e	-
+v	174	c	LOCAL_VARIABLE	-	-
+v	21	n	PARAMETER	-	-
+v	30	a	LOCAL_VARIABLE	e	-
+v	96	b	LOCAL_VARIABLE	-	-
+# assigned-behind-finally
+j	151	140
+m	14	g	METHOD
+m	37	f	METHOD
+n	116	b	LOCAL_VARIABLE	=59
+n	134	a	LOCAL_VARIABLE	=56
+n	173	c	LOCAL_VARIABLE	=62
+n	184	c	LOCAL_VARIABLE	=62
+n	215	d	LOCAL_VARIABLE	=194
+n	87	p	PARAMETER	=47
+n	97	a	LOCAL_VARIABLE	=56
+t	248	CLASS	A
+v	194	d	LOCAL_VARIABLE	e	-
+v	47	p	PARAMETER	e	-
+v	56	a	LOCAL_VARIABLE	-	-
+v	59	b	LOCAL_VARIABLE	e	-
+v	62	c	LOCAL_VARIABLE	-	-
+# assigned-in-a-loop
+m	15	f	METHOD
+n	119	c	LOCAL_VARIABLE	=36
+n	130	n	PARAMETER	=21
+n	151	d	LOCAL_VARIABLE	=39
+n	167	n	PARAMETER	=21
+n	209	g	LOCAL_VARIABLE	=205
+n	213	i	LOCAL_VARIABLE	=183
+n	216	e	LOCAL_VARIABLE	=42
+n	220	g	LOCAL_VARIABLE	=205
+n	53	n	PARAMETER	=21
+n	62	a	LOCAL_VARIABLE	=30
+n	69	n	PARAMETER	=21
+n	83	n	PARAMETER	=21
+n	92	b	LOCAL_VARIABLE	=33
+t	235	CLASS	A
+v	183	i	LOCAL_VARIABLE	e	-
+v	205	g	LOCAL_VARIABLE	e	-
+v	21	n	PARAMETER	-	-
+v	30	a	LOCAL_VARIABLE	-	-
+v	33	b	LOCAL_VARIABLE	e	-
+v	36	c	LOCAL_VARIABLE	-	-
+v	39	d	LOCAL_VARIABLE	-	-
+v	42	e	LOCAL_VARIABLE	e	-
+# assigned-in-a-switch-in-a-field
+n	111	c	LOCAL_VARIABLE	=103
+n	129	n	FIELD	=21
+n	136	d	LOCAL_VARIABLE	=121
+n	148	d	LOCAL_VARIABLE	=121
+n	161	c	LOCAL_VARIABLE	=103
+n	165	d	LOCAL_VARIABLE	=121
+n	45	n	FIELD	=21
+n	69	b	LOCAL_VARIABLE	=65
+n	82	b	LOCAL_VARIABLE	=65
+t	173	CLASS	A
+v	103	c	LOCAL_VARIABLE	-	-
+v	121	d	LOCAL_VARIABLE	e	-
+v	21	n	FIELD	s	-
+v	32	a	FIELD	-	-
+v	65	b	LOCAL_VARIABLE	e	-
+# assigned-in-both-branches
+m	15	f	METHOD
+n	103	d	LOCAL_VARIABLE	=40
+n	120	d	LOCAL_VARIABLE	=40
+n	131	b	PARAMETER	=25
+n	136	e	LOCAL_VARIABLE	=43
+n	149	b	PARAMETER	=25
+n	154	e	LOCAL_VARIABLE	=43
+n	170	Runnable	INTERFACE	~java.lang.Runnable
+n	192	a	LOCAL_VARIABLE	=34
+n	196	d	LOCAL_VARIABLE	=40
+n	51	b	PARAMETER	=25
+n	54	a	LOCAL_VARIABLE	=34
+n	66	a	LOCAL_VARIABLE	=34
+n	77	b	PARAMETER	=25
+n	80	c	LOCAL_VARIABLE	=37
+n	87	c	LOCAL_VARIABLE	=37
+n	98	b	PARAMETER	=25
+t	204	CLASS	A
+v	171	r	LOCAL_VARIABLE	e	-
+v	187	z	LOCAL_VARIABLE	e	-
+v	25	b	PARAMETER	e	-
+v	34	a	LOCAL_VARIABLE	e	-
+v	37	c	LOCAL_VARIABLE	-	-
+v	40	d	LOCAL_VARIABLE	e	-
+v	43	e	LOCAL_VARIABLE	-	-
+# assigned-in-conditions
+m	18	t	METHOD
+m	49	f	METHOD
+n	103	t	METHOD	=18
+n	105	a	LOCAL_VARIABLE	=68
+n	113	p	PARAMETER	=59
+n	118	t	METHOD	=18
+n	120	b	LOCAL_VARIABLE	=71
+n	128	p	PARAMETER	=59
+n	144	t	METHOD	=18
+n	146	b	LOCAL_VARIABLE	=71
+n	155	c	LOCAL_VARIABLE	=74
+n	169	p	PARAMETER	=59
+n	172	t	METHOD	=18
+n	174	c	LOCAL_VARIABLE	=74
+n	190	p	PARAMETER	=59
+n	194	t	METHOD	=18
+n	196	d	LOCAL_VARIABLE	=77
+n	205	t	METHOD	=18
+n	207	d	LOCAL_VARIABLE	=77
+n	219	p	PARAMETER	=59
+n	224	t	METHOD	=18
+n	226	e	LOCAL_VARIABLE	=80
+n	236	t	METHOD	=18
+n	238	e	LOCAL_VARIABLE	=80
+n	246	t	METHOD	=18
+n	248	e	LOCAL_VARIABLE	=80
+n	88	p	PARAMETER	=59
+n	93	t	METHOD	=18
+n	95	a	LOCAL_VARIABLE	=68
+t	254	CLASS	A
+v	185	q	LOCAL_VARIABLE	e	-
+v	24	x	PARAMETER	e	-
+v	59	p	PARAMETER	-	-
+v	68	a	LOCAL_VARIABLE	e	-
+v	71	b	LOCAL_VARIABLE	e	-
+v	74	c	LOCAL_VARIABLE	e	-
+v	77	d	LOCAL_VARIABLE	e	-
+v	80	e	LOCAL_VARIABLE	-	-
+# assigned-in-nested-expressions
+m	14	f	METHOD
+n	122	g	LOCAL_VARIABLE	=109
+n	132	g	LOCAL_VARIABLE	=109
+n	150	i	LOCAL_VARIABLE	=143
+n	154	j	LOCAL_VARIABLE	=146
+n	168	a	LOCAL_VARIABLE	=29
+n	172	b	LOCAL_VARIABLE	=32
+n	176	c	LOCAL_VARIABLE	=35
+n	64	e	LOCAL_VARIABLE	=47
+n	66	a	LOCAL_VARIABLE	=29
+n	75	b	LOCAL_VARIABLE	=32
+n	82	f	METHOD	=14
+n	84	c	LOCAL_VARIABLE	=35
+n	88	f	METHOD	=14
+n	90	d	LOCAL_VARIABLE	=38
+n	99	d	LOCAL_VARIABLE	=38
+t	181	CLASS	A
+v	109	g	LOCAL_VARIABLE	-	-
+v	116	h	LOCAL_VARIABLE	e	-
+v	143	i	LOCAL_VARIABLE	e	-
+v	146	j	LOCAL_VARIABLE	e	-
+v	20	x	PARAMETER	e	-
+v	29	a	LOCAL_VARIABLE	e	-
+v	32	b	LOCAL_VARIABLE	e	-
+v	35	c	LOCAL_VARIABLE	e	-
+v	38	d	LOCAL_VARIABLE	-	-
+v	47	e	LOCAL_VARIABLE	e	-
+# assigned-in-switches
+m	15	f	METHOD
+n	109	a	LOCAL_VARIABLE	=30
+n	126	n	PARAMETER	=21
+n	139	b	LOCAL_VARIABLE	=33
+n	155	b	LOCAL_VARIABLE	=33
+n	172	n	PARAMETER	=21
+n	187	c	LOCAL_VARIABLE	=36
+n	206	c	LOCAL_VARIABLE	=36
+n	256	n	PARAMETER	=21
+n	273	d	LOCAL_VARIABLE	=39
+n	304	d	LOCAL_VARIABLE	=39
+n	317	d	LOCAL_VARIABLE	=39
+n	340	n	PARAMETER	=21
+n	353	g	LOCAL_VARIABLE	=328
+n	362	g	LOCAL_VARIABLE	=328
+n	51	n	PARAMETER	=21
+n	64	a	LOCAL_VARIABLE	=30
+n	86	a	LOCAL_VARIABLE	=30
+t	371	CLASS	A
+v	21	n	PARAMETER	e	-
+v	243	e	LOCAL_VARIABLE	e	-
+v	30	a	LOCAL_VARIABLE	e	-
+v	328	g	LOCAL_VARIABLE	-	-
+v	33	b	LOCAL_VARIABLE	-	-
+v	36	c	LOCAL_VARIABLE	e	-
+v	39	d	LOCAL_VARIABLE	e	-
+# assigned-in-try
+m	14	g	METHOD
+m	37	f	METHOD
+n	102	RuntimeException	CLASS	~java.lang.RuntimeException
+n	109	a	LOCAL_VARIABLE	=47
+n	124	b	LOCAL_VARIABLE	=50
+n	128	g	METHOD	=14
+n	145	g	METHOD	=14
+n	158	g	METHOD	=14
+n	187	RuntimeException	CLASS	~java.lang.RuntimeException
+n	194	c	LOCAL_VARIABLE	=53
+n	209	d	LOCAL_VARIABLE	=56
+n	213	g	METHOD	=14
+n	230	d	LOCAL_VARIABLE	=56
+n	245	e	LOCAL_VARIABLE	=59
+n	249	g	METHOD	=14
+n	286	RuntimeException	CLASS	~java.lang.RuntimeException
+n	295	e	LOCAL_VARIABLE	=59
+n	69	a	LOCAL_VARIABLE	=47
+n	73	g	METHOD	=14
+t	304	CLASS	A
+v	103	x	EXCEPTION_PARAMETER	e	-
+v	188	x	EXCEPTION_PARAMETER	e	-
+v	287	x	EXCEPTION_PARAMETER	e	-
+v	47	a	LOCAL_VARIABLE	-	-
+v	50	b	LOCAL_VARIABLE	e	-
+v	53	c	LOCAL_VARIABLE	e	-
+v	56	d	LOCAL_VARIABLE	-	-
+v	59	e	LOCAL_VARIABLE	-	-
+# assigned-pattern-variable
+m	15	f	METHOD
+n	109	String	CLASS	~java.lang.String
+n	123	Runnable	INTERFACE	~java.lang.Runnable
+n	135	t	BINDING_VARIABLE	=110
+n	140	trim	METHOD	~java.lang.String.trim()
+n	23	Object	CLASS	~java.lang.Object
+n	34	o	PARAMETER	=24
+n	52	String	CLASS	~java.lang.String
+n	59	s	BINDING_VARIABLE	=53
+n	63	s	BINDING_VARIABLE	=53
+n	68	trim	METHOD	~java.lang.String.trim()
+n	73	s	BINDING_VARIABLE	=53
+n	80	length	METHOD	~java.lang.String.length()
+n	91	o	PARAMETER	=24
+t	149	CLASS	A
+v	110	t	BINDING_VARIABLE	e	-
+v	124	r	LOCAL_VARIABLE	e	-
+v	24	o	PARAMETER	e	-
+v	53	s	BINDING_VARIABLE	-	-
+# assigned-where-a-condition-is-cut
+m	18	t	METHOD
+m	49	f	METHOD
+n	101	t	METHOD	=18
+n	103	a	LOCAL_VARIABLE	=79
+n	121	a	LOCAL_VARIABLE	=79
+n	132	p	PARAMETER	=59
+n	138	q	PARAMETER	=70
+n	144	t	METHOD	=18
+n	146	b	LOCAL_VARIABLE	=82
+n	173	b	LOCAL_VARIABLE	=82
+n	90	p	PARAMETER	=59
+n	96	q	PARAMETER	=70
+t	182	CLASS	A
+v	24	x	PARAMETER	e	-
+v	59	p	PARAMETER	e	-
+v	70	q	PARAMETER	e	-
+v	79	a	LOCAL_VARIABLE	e	-
+v	82	b	LOCAL_VARIABLE	e	-
+# assigned-with-constant-conditions
+m	57	f	METHOD
+n	110	a	LOCAL_VARIABLE	=72
+n	126	Y	FIELD	=31
+n	131	b	LOCAL_VARIABLE	=75
+n	151	N	FIELD	=41
+n	156	n	PARAMETER	=63
+n	163	c	LOCAL_VARIABLE	=78
+n	175	c	LOCAL_VARIABLE	=78
+n	186	Y	FIELD	=31
+n	192	d	LOCAL_VARIABLE	=81
+n	204	d	LOCAL_VARIABLE	=81
+n	223	e	LOCAL_VARIABLE	=214
+n	239	N	FIELD	=41
+n	263	g	LOCAL_VARIABLE	=246
+n	272	g	LOCAL_VARIABLE	=246
+n	89	Y	FIELD	=31
+n	94	a	LOCAL_VARIABLE	=72
+t	281	CLASS	A
+v	214	e	LOCAL_VARIABLE	e	-
+v	246	g	LOCAL_VARIABLE	-	-
+v	31	Y	FIELD	sf	Boolean true
+v	41	N	FIELD	sf	Boolean false
+v	63	n	PARAMETER	e	-
+v	72	a	LOCAL_VARIABLE	e	-
+v	75	b	LOCAL_VARIABLE	e	-
+v	78	c	LOCAL_VARIABLE	e	-
+v	81	d	LOCAL_VARIABLE	-	-
+# block-ends-the-scope
+m	29	f	METHOD
+n	107	x	LOCAL_VARIABLE	=99
+n	134	x	LOCAL_VARIABLE	=126
+n	141	x	FIELD	=21
+n	49	x	LOCAL_VARIABLE	=41
+n	56	x	FIELD	=21
+n	75	x	LOCAL_VARIABLE	=67
+n	86	x	FIELD	=21
+t	148	CLASS	A
+v	126	x	LOCAL_VARIABLE	-	-
+v	21	x	FIELD	s	-
+v	41	x	LOCAL_VARIABLE	-	-
+v	67	x	LOCAL_VARIABLE	-	-
+v	99	x	LOCAL_VARIABLE	-	-
+# captured-variables
+m	14	f	METHOD
+n	120	d	LOCAL_VARIABLE	=43
+n	144	Object	CLASS	~java.lang.Object
+n	158	a	PARAMETER	=20
+n	163	i	FIELD	=153
+n	167	e	LOCAL_VARIABLE	=57
+n	41	a	PARAMETER	=20
+n	47	d	LOCAL_VARIABLE	=43
+n	51	b	PARAMETER	=27
+n	65	e	LOCAL_VARIABLE	=57
+n	77	Runnable	INTERFACE	~java.lang.Runnable
+n	99	c	LOCAL_VARIABLE	=36
+t	123	CLASS	A$1L
+t	161	CLASS	A$1
+t	172	CLASS	A
+v	115	h	FIELD	-	-
+v	153	i	FIELD	-	-
+v	20	a	PARAMETER	e	-
+v	27	b	PARAMETER	e	-
+v	36	c	LOCAL_VARIABLE	e	-
+v	43	d	LOCAL_VARIABLE	e	-
+v	57	e	LOCAL_VARIABLE	-	-
+v	78	r	LOCAL_VARIABLE	e	-
+v	94	g	LOCAL_VARIABLE	e	-
+# case-names-and-local-types
+m	33	f	METHOD
+n	111	b	LOCAL_VARIABLE	=69
+n	121	P	ENUM_CONSTANT	=63
+n	129	Q	ENUM_CONSTANT	=60
+n	142	e	FIELD	=25	=159
+n	152	P	ENUM_CONSTANT	=19
+n	24	E	ENUM	=22
+n	40	E	ENUM	=22
+n	68	E	ENUM	=66
+n	88	a	LOCAL_VARIABLE	=41
+n	98	P	ENUM_CONSTANT	=19
+t	159	CLASS	A
+t	22	ENUM	A$E
+t	66	ENUM	A$1E
+v	19	P	ENUM_CONSTANT	sf	-
+v	25	e	FIELD	-	-
+v	41	a	LOCAL_VARIABLE	e	-
+v	60	Q	ENUM_CONSTANT	sf	-
+v	63	P	ENUM_CONSTANT	sf	-
+v	69	b	LOCAL_VARIABLE	e	-
+# case-names-in-an-enum-body
+m	104	f	METHOD
+m	17	f	METHOD
+m	179	f	METHOD
+n	126	E	ENUM	=185
+n	128	P	ENUM_CONSTANT	=9
+n	138	P	ENUM_CONSTANT	=9
+n	151	Q	ENUM_CONSTANT	=96
+n	24	E	ENUM	=185
+n	44	e	LOCAL_VARIABLE	=25
+n	54	P	ENUM_CONSTANT	=9
+n	83	Q	ENUM_CONSTANT	=96
+n	85	f	METHOD	=179
+o	33	this	=94	=94
+t	164	ENUM	E$2
+t	185	ENUM	E
+t	94	ENUM	E$1
+v	25	e	LOCAL_VARIABLE	e	-
+v	9	P	ENUM_CONSTANT	sf	-
+v	96	Q	ENUM_CONSTANT	sf	-
+# case-names-of-an-enum
+m	147	f	METHOD
+m	318	g	METHOD
+m	32	f	METHOD
+m	404	i	METHOD
+n	150	E	ENUM	=104
+n	155	E	ENUM	=104
+n	173	e	PARAMETER	=151
+n	183	P	ENUM_CONSTANT	=19
+n	193	P	FIELD	=122
+n	201	Q	ENUM_CONSTANT	=22
+n	211	Q	FIELD	=140
+n	240	v	PARAMETER	=159
+n	253	P	ENUM_CONSTANT	=19
+n	256	R	ENUM_CONSTANT	=25
+n	261	P	FIELD	=122
+n	269	Q	ENUM_CONSTANT	=22
+n	276	E	ENUM	=104
+n	282	E	ENUM	=104
+n	284	P	ENUM_CONSTANT	=19
+n	293	Q	LOCAL_VARIABLE	=277
+n	301	ordinal	METHOD	~java.lang.Enum.ordinal()
+n	321	E	ENUM	=104
+n	344	E	ENUM	=104
+n	347	e	PARAMETER	=322
+n	357	P	ENUM_CONSTANT	=19
+n	370	Q	ENUM_CONSTANT	=22
+n	383	R	ENUM_CONSTANT	=25
+n	396	E	ENUM	=104
+n	419	h	FIELD	=397	=499
+n	429	Q	ENUM_CONSTANT	=22
+n	447	h	FIELD	=397
+n	457	Q	ENUM_CONSTANT	=22
+n	471	h	FIELD	=397	=499
+n	482	R	ENUM_CONSTANT	=25
+n	60	P	ENUM_CONSTANT	=19
+n	78	Q	ENUM_CONSTANT	=22
+o	445	this	=499	=499
+o	50	this	=104	=104
+t	104	ENUM	A$E
+t	499	CLASS	A
+v	122	P	FIELD	sf	Integer 1
+v	140	Q	FIELD	s	-
+v	151	e	PARAMETER	e	-
+v	159	v	PARAMETER	e	-
+v	19	P	ENUM_CONSTANT	sf	-
+v	22	Q	ENUM_CONSTANT	sf	-
+v	25	R	ENUM_CONSTANT	sf	-
+v	277	Q	LOCAL_VARIABLE	e	-
+v	322	e	PARAMETER	e	-
+v	397	h	FIELD	-	-
+# case-names-of-constants
+m	102	f	METHOD
+n	117	String	CLASS	~java.lang.String
+n	165	i	PARAMETER	=108
+n	175	P	FIELD	=27
+n	183	Q	FIELD	=34
+n	191	R	LOCAL_VARIABLE	=149
+n	199	A	CLASS	=357
+n	201	P	FIELD	=27
+n	214	Q	FIELD	=34
+n	233	s	PARAMETER	=118
+n	243	S	FIELD	=61
+n	266	c	PARAMETER	=126
+n	276	C	FIELD	=88
+n	289	b	PARAMETER	=134
+n	299	P	FIELD	=27
+n	302	Q	FIELD	=34
+n	336	i	PARAMETER	=108
+n	350	P	FIELD	=27
+n	60	String	CLASS	~java.lang.String
+t	357	CLASS	A
+v	108	i	PARAMETER	e	-
+v	118	s	PARAMETER	e	-
+v	126	c	PARAMETER	e	-
+v	134	b	PARAMETER	e	-
+v	149	R	LOCAL_VARIABLE	f	Integer 3
+v	27	P	FIELD	sf	Integer 1
+v	34	Q	FIELD	sf	Integer 2
+v	61	S	FIELD	sf	String s
+v	88	C	FIELD	sf	Character c
+# case-names-qualified
+m	105	f	METHOD
+n	108	I	INTERFACE	=45
+n	113	E	ENUM	=74
+n	128	e	PARAMETER	=114
+n	138	E	ENUM	=74
+n	140	P	ENUM_CONSTANT	=68
+n	148	Q	ENUM_CONSTANT	=71
+n	168	i	PARAMETER	=109
+n	178	E	ENUM	=74
+n	180	P	ENUM_CONSTANT	=68
+n	193	E	ENUM	=74
+n	195	Q	ENUM_CONSTANT	=71
+n	208	F	ENUM	=100
+n	210	P	ENUM_CONSTANT	=97
+n	38	E	ENUM	=74
+n	41	F	ENUM	=100
+n	65	I	INTERFACE	=45
+n	94	I	INTERFACE	=45
+t	100	ENUM	A$F
+t	223	CLASS	A
+t	45	INTERFACE	A$I
+t	74	ENUM	A$E
+v	109	i	PARAMETER	e	-
+v	114	e	PARAMETER	e	-
+v	68	P	ENUM_CONSTANT	sf	-
+v	71	Q	ENUM_CONSTANT	sf	-
+v	97	P	ENUM_CONSTANT	sf	-
+# case-names-that-need-the-type
+m	102	i	METHOD
+m	135	f	METHOD
+m	78	e	METHOD
+n	126	String	CLASS	~java.lang.String
+n	150	e	METHOD	=78
+n	162	P	ENUM_CONSTANT	=19
+n	175	i	METHOD	=102
+n	187	P	FIELD	=40
+n	200	s	FIELD	=127	=286
+n	210	S	FIELD	=67
+n	223	i	METHOD	=102
+n	235	P	FIELD	=40
+n	256	e	METHOD	=78
+n	269	v	LOCAL_VARIABLE	=251
+n	279	P	ENUM_CONSTANT	=19
+n	66	String	CLASS	~java.lang.String
+n	77	E	ENUM	=22
+n	92	E	ENUM	=22
+n	94	P	ENUM_CONSTANT	=19
+t	22	ENUM	A$E
+t	286	CLASS	A
+v	127	s	FIELD	-	-
+v	19	P	ENUM_CONSTANT	sf	-
+v	251	v	LOCAL_VARIABLE	e	-
+v	40	P	FIELD	sf	Integer 1
+v	67	S	FIELD	sf	String s
+# casts-and-instanceof
+m	62	f	METHOD
+n	100	A	CLASS	=222
+n	106	o	PARAMETER	=71
+n	113	o	PARAMETER	=71
+n	126	A	CLASS	=222
+n	136	o	PARAMETER	=71
+n	14	T	TYPE_PARAMETER	=8
+n	149	B	CLASS	=54
+n	161	B	CLASS	=54
+n	164	o	PARAMETER	=71
+n	182	Runnable	INTERFACE	~java.lang.Runnable
+n	189	java	PACKAGE	~java
+n	192	io	PACKAGE	~java.io
+n	205	Serializable	INTERFACE	~java.io.Serializable
+n	214	f	METHOD	=62
+n	216	t	FIELD	=15	=222
+n	42	A	CLASS	=222
+n	49	String	CLASS	~java.lang.String
+n	61	Object	CLASS	~java.lang.Object
+n	70	Object	CLASS	~java.lang.Object
+n	77	T	TYPE_PARAMETER	=8
+n	84	T	TYPE_PARAMETER	=8
+n	87	o	PARAMETER	=71
+n	90	A	CLASS	=222
+p	8	T
+t	222	CLASS	A
+t	54	CLASS	A$B
+v	15	t	FIELD	-	-
+v	71	o	PARAMETER	e	-
+v	78	u	LOCAL_VARIABLE	e	-
+v	94	a	LOCAL_VARIABLE	e	-
+# catch-parameter
+m	193	g	METHOD
+m	28	f	METHOD
+n	126	RuntimeException	CLASS	~java.lang.RuntimeException
+n	133	e	EXCEPTION_PARAMETER	=127
+n	142	toString	METHOD	~java.lang.Throwable.toString()
+n	159	e	FIELD	=20	=287
+n	168	toString	METHOD	~java.lang.Throwable.toString()
+n	175	e	FIELD	=20	=287
+n	19	Exception	CLASS	~java.lang.Exception
+n	206	g	METHOD	=193
+n	240	IllegalStateException	CLASS	~java.lang.IllegalStateException
+n	267	IllegalArgumentException	CLASS	~java.lang.IllegalArgumentException
+n	280	e	EXCEPTION_PARAMETER	=268
+n	41	f	METHOD	=28
+n	75	IllegalStateException	CLASS	~java.lang.IllegalStateException
+n	82	e	EXCEPTION_PARAMETER	=76
+n	91	toString	METHOD	~java.lang.Throwable.toString()
+t	287	CLASS	A
+v	127	e	EXCEPTION_PARAMETER	f	-
+v	20	e	FIELD	-	-
+v	268	e	EXCEPTION_PARAMETER	f	-
+v	76	e	EXCEPTION_PARAMETER	e	-
+# chain-of-classes
+n	106	C	CLASS	=88
+n	118	a	FIELD	=14	=174
+n	122	b	FIELD	=43	=174
+n	126	c	FIELD	=76	=174
+n	145	D	CLASS	=174
+n	157	a	FIELD	=14	=172
+n	161	b	FIELD	=43	=172
+n	165	c	FIELD	=76	=172
+n	169	d	FIELD	=113	=172
+n	36	A	CLASS	=18
+n	48	a	FIELD	=14	=51
+n	69	B	CLASS	=51
+n	81	a	FIELD	=14	=88
+n	85	b	FIELD	=43	=88
+t	172	CLASS	D$E
+t	174	CLASS	D
+t	18	CLASS	A
+t	51	CLASS	B
+t	88	CLASS	C
+v	113	d	FIELD	-	-
+v	14	a	FIELD	-	-
+v	152	e	FIELD	-	-
+v	43	b	FIELD	-	-
+v	76	c	FIELD	-	-
+# class-extends-its-own-member-type
+n	107	A	CLASS	=89
+n	109	B	CLASS	=54
+n	113	C	CLASS	=87
+n	126	x	FIELD	=66
+n	130	y	FIELD	=41	=133
+n	34	A	CLASS	=89
+n	46	x	FIELD	=66
+n	49	C	CLASS	=87
+t	133	CLASS	D
+t	54	CLASS	A$B
+t	87	CLASS	A$C
+t	89	CLASS	A
+v	114	c	FIELD	-	-
+v	121	z	FIELD	-	-
+v	41	y	FIELD	-	-
+v	50	c	FIELD	-	-
+v	66	x	FIELD	s	-
+# class-literals
+n	103	class	FIELD	~void.class
+n	106	B	CLASS	=28
+n	114	class	FIELD	~Array.class
+n	129	class	FIELD	~Array.class
+n	137	String	CLASS	~java.lang.String
+n	143	class	FIELD	~java.lang.String.class
+n	41	Class	CLASS	~java.lang.Class
+n	54	B	CLASS	=28
+n	60	class	FIELD	~A.B.class
+n	63	A	CLASS	=148
+n	65	B	CLASS	=28
+n	71	class	FIELD	~A.B.class
+n	74	A	CLASS	=148
+n	80	class	FIELD	~A.class
+n	91	class	FIELD	~int.class
+t	148	CLASS	A
+t	28	CLASS	A$B
+v	33	B	FIELD	-	-
+v	47	c	FIELD	-	-
+# columns-behind-astral-characters
+n	104	toCharArray	METHOD	~java.lang.String.toCharArray()
+n	16	String	CLASS	~java.lang.String
+n	58	x	FIELD	=37	=109
+n	75	𠮷𠮷	FIELD	=17	=109
+t	109	CLASS	A
+v	17	𠮷𠮷	FIELD	-	-
+v	37	x	FIELD	-	-
+v	53	y	FIELD	-	-
+v	67	z	FIELD	-	-
+# comments-between-parts
+m	47	f	METHOD
+n	61	A	CLASS	=89
+n	79	B	CLASS	=42
+n	84	c	FIELD	=38
+t	42	CLASS	A$B
+t	89	CLASS	A
+v	38	c	FIELD	s	-
+# compound-assignment
+m	15	f	METHOD
+n	106	e	LOCAL_VARIABLE	=94
+n	116	e	LOCAL_VARIABLE	=94
+n	129	String	CLASS	~java.lang.String
+n	139	s	LOCAL_VARIABLE	=130
+n	144	s	LOCAL_VARIABLE	=130
+n	148	a	LOCAL_VARIABLE	=25
+n	46	a	LOCAL_VARIABLE	=25
+n	54	b	LOCAL_VARIABLE	=32
+n	61	b	LOCAL_VARIABLE	=32
+n	66	c	LOCAL_VARIABLE	=35
+n	71	d	LOCAL_VARIABLE	=42
+n	78	d	LOCAL_VARIABLE	=42
+n	82	d	LOCAL_VARIABLE	=42
+t	158	CLASS	A
+v	130	s	LOCAL_VARIABLE	-	-
+v	25	a	LOCAL_VARIABLE	-	-
+v	32	b	LOCAL_VARIABLE	-	-
+v	35	c	LOCAL_VARIABLE	-	-
+v	42	d	LOCAL_VARIABLE	-	-
+v	94	e	LOCAL_VARIABLE	e	-
+# condition-assigns-and-tests
+m	37	n	METHOD
+m	60	f	METHOD
+n	110	String	CLASS	~java.lang.String
+n	118	s	BINDING_VARIABLE	=111
+n	126	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	133	s	BINDING_VARIABLE	=111
+n	138	trim	METHOD	~java.lang.String.trim()
+n	143	o	LOCAL_VARIABLE	=73
+n	147	s	BINDING_VARIABLE	=111
+n	159	o	LOCAL_VARIABLE	=73
+n	16	Object	CLASS	~java.lang.Object
+n	163	n	METHOD	=37
+n	184	String	CLASS	~java.lang.String
+n	198	s	BINDING_VARIABLE	=185
+n	205	concat	METHOD	~java.lang.String.concat(java.lang.String)
+n	207	o	LOCAL_VARIABLE	=73
+n	216	toString	METHOD	~java.lang.Object.toString()
+n	26	String	CLASS	~java.lang.String
+n	36	Object	CLASS	~java.lang.Object
+n	51	x	FIELD	=17	=224
+n	72	Object	CLASS	~java.lang.Object
+n	85	o	LOCAL_VARIABLE	=73
+n	89	n	METHOD	=37
+t	224	CLASS	A
+v	111	s	BINDING_VARIABLE	e	-
+v	17	x	FIELD	-	-
+v	185	s	BINDING_VARIABLE	e	-
+v	27	s	FIELD	-	-
+v	73	o	LOCAL_VARIABLE	-	-
+# conditional-expression
+m	100	g	METHOD
+m	185	h	METHOD
+m	24	f	METHOD
+n	108	Object	CLASS	~java.lang.Object
+n	124	o	PARAMETER	=109
+n	142	String	CLASS	~java.lang.String
+n	149	s	FIELD	=17	=337
+n	156	length	METHOD	~java.lang.String.length()
+n	16	String	CLASS	~java.lang.String
+n	162	s	BINDING_VARIABLE	=143
+n	169	length	METHOD	~java.lang.String.length()
+n	193	Object	CLASS	~java.lang.Object
+n	215	b	PARAMETER	=205
+n	219	o	PARAMETER	=194
+n	237	String	CLASS	~java.lang.String
+n	257	s	FIELD	=17	=337
+n	265	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	278	o	PARAMETER	=194
+n	296	String	CLASS	~java.lang.String
+n	302	s	BINDING_VARIABLE	=297
+n	310	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	316	b	PARAMETER	=205
+n	32	Object	CLASS	~java.lang.Object
+n	322	s	FIELD	=17	=337
+n	330	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	46	o	PARAMETER	=33
+n	64	String	CLASS	~java.lang.String
+n	70	s	BINDING_VARIABLE	=65
+n	77	length	METHOD	~java.lang.String.length()
+n	83	s	FIELD	=17	=337
+n	90	length	METHOD	~java.lang.String.length()
+t	337	CLASS	A
+v	109	o	PARAMETER	e	-
+v	143	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	194	o	PARAMETER	e	-
+v	205	b	PARAMETER	e	-
+v	238	s	BINDING_VARIABLE	e	-
+v	297	s	BINDING_VARIABLE	e	-
+v	33	o	PARAMETER	e	-
+v	65	s	BINDING_VARIABLE	e	-
+# constant-arithmetic
+t	603	CLASS	A
+v	115	f	FIELD	sf	Integer 2147483647
+v	131	g	FIELD	sf	Integer 69943
+v	175	h	FIELD	sf	Integer 195
+v	190	i	FIELD	sf	Integer 120
+v	205	j	FIELD	sf	Integer 0
+v	226	k	FIELD	sf	Integer -1
+v	242	m	FIELD	sf	Integer 35
+v	266	n	FIELD	sf	Integer -2147483648
+v	27	a	FIELD	sf	Integer -31
+v	283	o	FIELD	sf	Integer -3
+v	314	p	FIELD	sf	Long 15
+v	330	q	FIELD	sf	Long -9223372036854775808
+v	362	r	FIELD	sf	Long -2147483648
+v	375	s	FIELD	sf	Long 9223372036854775807
+v	392	t	FIELD	sf	Long -9223372036854775808
+v	419	u	FIELD	sf	Long 2
+v	452	v	FIELD	sf	Double Infinity
+v	465	w	FIELD	sf	Double NaN
+v	478	x	FIELD	sf	Double -0.0
+v	488	y	FIELD	sf	Double 1.5
+v	501	z	FIELD	sf	Double 3.0
+v	53	b	FIELD	sf	Integer 15
+v	533	aa	FIELD	sf	Float 0.33333334
+v	546	bb	FIELD	sf	Float 1.6777216E7
+v	561	cc	FIELD	sf	Float Infinity
+v	580	dd	FIELD	sf	Float 1.1754944E-38
+v	68	c	FIELD	sf	Integer -1
+v	82	d	FIELD	sf	Integer 2
+v	95	e	FIELD	sf	Integer -8
+# constant-casts-that-are-not
+n	130	Integer	CLASS	~java.lang.Integer
+n	218	String	CLASS	~java.lang.String
+n	29	Object	CLASS	~java.lang.Object
+n	318	Integer	CLASS	~java.lang.Integer
+n	326	valueOf	METHOD	~java.lang.Integer.valueOf(int)
+n	41	Object	CLASS	~java.lang.Object
+n	67	String	CLASS	~java.lang.String
+n	79	String	CLASS	~java.lang.String
+n	94	CharSequence	INTERFACE	~java.lang.CharSequence
+t	383	CLASS	A
+v	118	c	FIELD	sf	-
+v	153	d	FIELD	sf	Long 5
+v	190	e	FIELD	sf	Integer 1
+v	219	f	FIELD	sf	String ab
+v	259	g	FIELD	sf	Boolean true
+v	296	h	FIELD	sf	-
+v	30	a	FIELD	sf	-
+v	348	i	FIELD	sf	-
+v	68	b	FIELD	sf	-
+# constant-comparison-and-choice
+n	151	a	FIELD	=31
+n	157	b	FIELD	=42
+n	162	c	FIELD	=56
+n	231	a	FIELD	=31
+n	246	b	FIELD	=42
+n	277	String	CLASS	~java.lang.String
+n	373	a	FIELD	=31
+n	429	String	CLASS	~java.lang.String
+n	499	a	FIELD	=31
+t	515	CLASS	A
+v	103	f	FIELD	sf	Boolean true
+v	121	g	FIELD	sf	Boolean true
+v	146	h	FIELD	sf	Boolean true
+v	164	i	FIELD	sf	Boolean true
+v	181	j	FIELD	sf	Boolean true
+v	226	k	FIELD	sf	Integer 1
+v	241	l	FIELD	sf	Integer 99
+v	278	m	FIELD	sf	-
+v	31	a	FIELD	sf	Boolean true
+v	42	b	FIELD	sf	Boolean false
+v	430	n	FIELD	sf	String \u0001b2.0p
+v	56	c	FIELD	sf	Boolean true
+v	71	d	FIELD	sf	Boolean true
+v	87	e	FIELD	sf	Boolean true
+# constant-of-a-local-class
+m	39	f	METHOD
+n	144	X	LOCAL_VARIABLE	=112
+n	153	M	CLASS	=147
+n	173	X	LOCAL_VARIABLE	=112
+n	77	X	FIELD	=27
+n	94	X	FIELD	=27
+t	101	CLASS	A$1L
+t	147	CLASS	A$1M
+t	176	CLASS	A$1
+t	181	CLASS	A
+v	112	X	LOCAL_VARIABLE	f	Integer 5
+v	139	c	FIELD	f	Integer 5
+v	168	d	FIELD	f	Integer 5
+v	27	X	FIELD	sf	Integer 1
+v	72	a	FIELD	sf	Integer 1
+v	89	b	FIELD	f	Integer 2
+# constant-strings
+n	157	b	FIELD	=56
+n	170	String	CLASS	~java.lang.String
+n	29	String	CLASS	~java.lang.String
+n	295	length	METHOD	~java.lang.String.length()
+t	300	CLASS	A
+v	140	d	FIELD	sf	String abA\u00e9\ud842\udfb7\ud83d\ude00
+v	159	e	FIELD	sf	String z
+v	177	f	FIELD	sf	String 'BA
+v	230	g	FIELD	sf	Character \u005c
+v	240	h	FIELD	sf	Character \u000a
+v	250	i	FIELD	sf	Character \uffff
+v	281	j	FIELD	sf	-
+v	30	a	FIELD	sf	String \u0009\u000a"\u005cA\u0007\u0020\u0000
+v	56	b	FIELD	sf	String A\u00e9\ud842\udfb7\ud83d\ude00
+v	90	c	FIELD	sf	String a\u000a\u0020\u0020bc\u0020"d"\u0020"""\u0020\u0009\u000a
+# constant-text-of-numbers
+n	29	String	CLASS	~java.lang.String
+n	549	String	CLASS	~java.lang.String
+t	613	CLASS	A
+v	255	b	FIELD	sf	String 1.0E10\u00200.1\u00201.4E-45\u00203.4028235E38\u00201.0E7\u00201.6777216E7\u00200.001\u00201.1754944E-38\u00203.3554432E7\u00200.002\u00200.33333334\u00208.589935E9
+v	30	a	FIELD	sf	String 1.0E10\u00201.0E-5\u0020100.0\u00201.0E7\u00209999999.0\u00200.001\u00209.0E-4\u00204.9E-324\u00202.0E23\u00201.7976931348623157E308\u00201.23456789125E8\u00200.1\u0020-0.0\u00203.0
+v	462	c	FIELD	sf	String NaNInfinity-Infinity-9223372036854775808
+v	550	d	FIELD	sf	String b443x120
+# constant-through-a-variable
+n	107	A	CLASS	=289
+n	111	K	FIELD	=27
+n	122	a	FIELD	=43
+n	124	L	FIELD	=56
+n	146	L	FIELD	=56
+n	153	L	FIELD	=56	=289
+n	174	String	CLASS	~java.lang.String
+n	191	Object	CLASS	~java.lang.Object
+n	215	Integer	CLASS	~java.lang.Integer
+n	245	A	CLASS	=289
+n	271	c	FIELD	=246
+n	273	K	FIELD	=27
+n	280	c	FIELD	=246
+n	282	a	FIELD	=43
+n	284	K	FIELD	=27
+n	42	A	CLASS	=289
+n	85	a	FIELD	=43
+n	87	K	FIELD	=27
+n	94	A	CLASS	=289
+n	96	K	FIELD	=27
+o	144	this	=289	=289
+t	287	CLASS	A$B
+t	289	CLASS	A
+v	117	p	FIELD	-	-
+v	136	q	FIELD	f	-
+v	148	r	FIELD	f	Integer 2
+v	175	s	FIELD	sf	-
+v	198	t	FIELD	sf	-
+v	246	c	FIELD	s	-
+v	266	d	FIELD	sf	-
+v	27	K	FIELD	sf	Integer 1
+v	275	e	FIELD	sf	-
+v	43	a	FIELD	s	-
+v	56	L	FIELD	f	Integer 2
+v	80	m	FIELD	sf	-
+v	89	n	FIELD	sf	Integer 1
+v	98	o	FIELD	sf	-
+# constants-by-name
+m	277	f	METHOD
+n	124	L0	FIELD	=76
+n	152	A	CLASS	=398
+n	154	K	FIELD	=27
+n	237	w	FIELD	=208
+n	254	K	FIELD	=27
+n	271	v	FIELD	=190	=398
+n	315	K	LOCAL_VARIABLE	=293
+n	32	A	CLASS	=398
+n	331	y	FIELD	=249
+n	34	L	FIELD	=175
+n	342	A	CLASS	=398
+n	346	y	FIELD	=249
+n	362	s	LOCAL_VARIABLE	=358
+n	383	s	LOCAL_VARIABLE	=358
+n	393	p	LOCAL_VARIABLE	=310
+n	45	B	CLASS	=157
+n	47	N	FIELD	=118
+n	55	A	CLASS	=398
+n	57	K	FIELD	=27
+o	329	this	=398	=398
+t	157	CLASS	A$B
+t	398	CLASS	A
+v	118	N	FIELD	sf	Integer 4
+v	147	O	FIELD	sf	Integer 5
+v	175	L	FIELD	sf	Integer 4
+v	190	v	FIELD	-	-
+v	208	w	FIELD	s	-
+v	232	X	FIELD	sf	-
+v	249	y	FIELD	f	Integer 5
+v	266	z	FIELD	f	-
+v	27	K	FIELD	sf	Integer 5
+v	293	K	LOCAL_VARIABLE	f	Integer 7
+v	310	p	LOCAL_VARIABLE	f	Integer 8
+v	321	q	LOCAL_VARIABLE	f	-
+v	333	r	LOCAL_VARIABLE	f	-
+v	358	s	LOCAL_VARIABLE	f	-
+v	378	t	LOCAL_VARIABLE	f	-
+v	40	M	FIELD	sf	Integer 13
+v	76	L0	FIELD	sf	Integer 1
+# constants-inherited
+n	122	A	FIELD	=18
+n	126	B	FIELD	=67
+n	130	Q	CLASS	=206
+n	132	A	FIELD	=18
+n	136	P	CLASS	=79
+n	138	B	FIELD	=67
+n	180	C	FIELD	=117
+n	197	E	FIELD	=175
+n	201	B	FIELD	=67
+n	239	Q	CLASS	=206
+n	241	C	FIELD	=117
+n	245	Q	CLASS	=206
+n	247	B	FIELD	=67
+n	271	G	FIELD	=234
+n	275	Q	CLASS	=206
+n	278	E2	FIELD	=140
+n	47	I	INTERFACE	=26
+n	72	A	FIELD	=18
+n	97	P	CLASS	=79
+t	204	CLASS	Q$D
+t	206	CLASS	Q
+t	26	INTERFACE	I
+t	281	CLASS	R
+t	79	CLASS	P
+v	117	C	FIELD	sf	Integer 6
+v	140	E2	FIELD	sf	Integer 1
+v	175	E	FIELD	sf	Integer 6
+v	18	A	FIELD	sf	Integer 1
+v	192	f	FIELD	f	Integer 8
+v	234	G	FIELD	sf	Integer 8
+v	266	J	FIELD	sf	Integer 9
+v	67	B	FIELD	sf	Integer 2
+# constants-of-every-type
+n	283	String	CLASS	~java.lang.String
+n	386	Integer	CLASS	~java.lang.Integer
+n	417	Object	CLASS	~java.lang.Object
+n	452	CharSequence	INTERFACE	~java.lang.CharSequence
+n	523	Integer	CLASS	~java.lang.Integer
+n	532	parseInt	METHOD	~java.lang.Integer.parseInt(java.lang.String)
+n	558	String	CLASS	~java.lang.String
+t	602	CLASS	A
+v	126	c	FIELD	sf	Character A
+v	151	i	FIELD	sf	Integer -2147483648
+v	190	l	FIELD	sf	Long 1099511627776
+v	223	f	FIELD	sf	Float 0.1
+v	253	d	FIELD	sf	Double 0.0
+v	284	t	FIELD	sf	String a1c1.01.0true2
+v	31	z	FIELD	sf	Boolean true
+v	338	inst	FIELD	f	Integer 3
+v	352	notFinal	FIELD	-	-
+v	387	boxed	FIELD	sf	-
+v	418	o	FIELD	sf	-
+v	453	q	FIELD	sf	-
+v	481	a	FIELD	sf	-
+v	509	call	FIELD	sf	-
+v	559	nul	FIELD	sf	-
+v	588	div	FIELD	sf	-
+v	61	b	FIELD	sf	Byte 97
+v	89	s	FIELD	sf	Short 4464
+# constants-of-local-variables
+m	39	f	METHOD
+n	105	k	LOCAL_VARIABLE	=83
+n	112	p	PARAMETER	=51
+n	119	a	LOCAL_VARIABLE	=66
+n	123	b	LOCAL_VARIABLE	=100
+n	163	e	LOCAL_VARIABLE	=135
+n	211	i	LOCAL_VARIABLE	=189
+n	236	m	LOCAL_VARIABLE	=228
+n	240	p	PARAMETER	=51
+n	297	b	LOCAL_VARIABLE	=100
+n	301	n	FIELD	=275
+n	71	k	FIELD	=27
+t	304	CLASS	A$1L
+t	319	CLASS	A
+v	100	b	LOCAL_VARIABLE	f	Integer 2
+v	107	c	LOCAL_VARIABLE	f	-
+v	114	d	LOCAL_VARIABLE	f	Integer 3
+v	135	e	LOCAL_VARIABLE	f	Integer 5
+v	152	g	LOCAL_VARIABLE	f	String s5
+v	176	h	LOCAL_VARIABLE	f	Long 97
+v	189	i	LOCAL_VARIABLE	e	-
+v	206	j	LOCAL_VARIABLE	f	-
+v	228	m	LOCAL_VARIABLE	f	Integer 1
+v	27	k	FIELD	sf	Integer 1
+v	275	n	FIELD	sf	Integer 9
+v	292	o	FIELD	f	Integer 11
+v	311	x	FIELD	-	-
+v	51	p	PARAMETER	f	-
+v	66	a	LOCAL_VARIABLE	f	Integer 1
+v	83	k	LOCAL_VARIABLE	f	Integer 2
+# constructor-arguments
+m	24	<init>	CONSTRUCTOR
+m	37	<init>	CONSTRUCTOR
+m	81	<init>	CONSTRUCTOR
+n	103	s	FIELD	=21
+n	107	c	FIELD	=78	=116
+n	111	b	PARAMETER	=87
+n	47	this	CONSTRUCTOR	=24
+n	49	s	FIELD	=21
+n	71	A	CLASS	=118
+n	97	super	CONSTRUCTOR	=24
+n	99	b	PARAMETER	=87
+t	116	CLASS	A$B
+t	118	CLASS	A
+v	21	s	FIELD	s	-
+v	30	a	PARAMETER	e	-
+v	78	c	FIELD	-	-
+v	87	b	PARAMETER	e	-
+# contextual-words-are-names
+m	137	f	METHOD
+n	172	record	PARAMETER	=143
+n	181	permits	FIELD	=30	=334
+n	190	sealed	LOCAL_VARIABLE	=157
+n	196	when	FIELD	=39	=334
+n	203	with	FIELD	=45	=334
+n	208	to	FIELD	=51	=334
+n	217	module	FIELD	=55	=334
+n	224	open	FIELD	=63	=334
+n	251	yield	FIELD	=123
+n	259	yield	LOCAL_VARIABLE	=230
+n	266	yield	LOCAL_VARIABLE	=230
+n	277	opens	FIELD	=69	=334
+n	287	exports	FIELD	=76	=334
+n	298	requires	FIELD	=85	=334
+n	305	uses	FIELD	=95	=334
+n	316	provides	FIELD	=101	=334
+n	329	transitive	FIELD	=111	=334
+o	245	this	=334	=334
+t	334	CLASS	A
+v	101	provides	FIELD	-	-
+v	111	transitive	FIELD	-	-
+v	123	yield	FIELD	-	-
+v	14	record	FIELD	-	-
+v	143	record	PARAMETER	e	-
+v	157	sealed	LOCAL_VARIABLE	e	-
+v	22	sealed	FIELD	-	-
+v	230	yield	LOCAL_VARIABLE	-	-
+v	30	permits	FIELD	-	-
+v	39	when	FIELD	-	-
+v	45	with	FIELD	-	-
+v	51	to	FIELD	-	-
+v	55	module	FIELD	-	-
+v	63	open	FIELD	-	-
+v	69	opens	FIELD	-	-
+v	76	exports	FIELD	-	-
+v	85	requires	FIELD	-	-
+v	95	uses	FIELD	-	-
+# declarators-in-order
+m	33	f	METHOD
+n	48	b	FIELD	=21
+n	55	a	LOCAL_VARIABLE	=43
+n	62	b	LOCAL_VARIABLE	=50
+n	77	b	LOCAL_VARIABLE	=50
+n	80	c	LOCAL_VARIABLE	=57
+n	93	d	LOCAL_VARIABLE	=70
+t	100	CLASS	A
+v	21	b	FIELD	s	-
+v	43	a	LOCAL_VARIABLE	e	-
+v	50	b	LOCAL_VARIABLE	e	-
+v	57	c	LOCAL_VARIABLE	e	-
+v	70	d	LOCAL_VARIABLE	e	-
+v	84	e	LOCAL_VARIABLE	e	-
+# declared-in-a-loop
+m	15	f	METHOD
+n	100	h	LOCAL_VARIABLE	=60
+n	115	n	PARAMETER	=21
+n	135	n	PARAMETER	=21
+n	145	a	LOCAL_VARIABLE	=127
+n	164	a	LOCAL_VARIABLE	=127
+n	171	n	PARAMETER	=21
+n	175	a	LOCAL_VARIABLE	=127
+n	195	b	LOCAL_VARIABLE	=188
+n	220	d	LOCAL_VARIABLE	=216
+n	224	b	LOCAL_VARIABLE	=188
+n	231	d	LOCAL_VARIABLE	=216
+n	256	n	PARAMETER	=21
+n	43	i	LOCAL_VARIABLE	=35
+n	47	n	PARAMETER	=21
+n	50	i	LOCAL_VARIABLE	=35
+n	64	h	LOCAL_VARIABLE	=60
+n	68	i	LOCAL_VARIABLE	=35
+n	78	Runnable	INTERFACE	~java.lang.Runnable
+t	266	CLASS	A
+v	127	a	LOCAL_VARIABLE	e	-
+v	188	b	LOCAL_VARIABLE	e	-
+v	191	c	LOCAL_VARIABLE	e	-
+v	21	n	PARAMETER	-	-
+v	216	d	LOCAL_VARIABLE	e	-
+v	35	i	LOCAL_VARIABLE	-	-
+v	60	h	LOCAL_VARIABLE	e	-
+v	79	r	LOCAL_VARIABLE	e	-
+v	95	j	LOCAL_VARIABLE	e	-
+# declared-in-a-switch
+m	15	f	METHOD
+n	102	b	LOCAL_VARIABLE	=58
+n	109	c	LOCAL_VARIABLE	=72
+n	116	c	LOCAL_VARIABLE	=72
+n	139	a	LOCAL_VARIABLE	=51
+n	146	b	LOCAL_VARIABLE	=58
+n	162	n	PARAMETER	=21
+n	179	n	PARAMETER	=21
+n	201	d	LOCAL_VARIABLE	=197
+n	227	d	LOCAL_VARIABLE	=197
+n	35	n	PARAMETER	=21
+n	62	b	LOCAL_VARIABLE	=58
+n	95	a	LOCAL_VARIABLE	=51
+t	240	CLASS	A
+v	197	d	LOCAL_VARIABLE	e	-
+v	21	n	PARAMETER	-	-
+v	51	a	LOCAL_VARIABLE	e	-
+v	58	b	LOCAL_VARIABLE	e	-
+v	72	c	LOCAL_VARIABLE	-	-
+# deep-nesting
+m	139	run	METHOD
+m	77	f	METHOD
+n	114	Runnable	INTERFACE	~java.lang.Runnable
+n	155	Runnable	INTERFACE	~java.lang.Runnable
+n	179	v0	FIELD	=14	=223
+n	184	v1	FIELD	=32	=221
+n	189	v2	FIELD	=50	=219
+n	194	v3	FIELD	=68	=217
+n	199	v4	PARAMETER	=83
+n	204	v5	FIELD	=123	=212
+n	97	Runnable	INTERFACE	~java.lang.Runnable
+t	212	CLASS	A$B$C$D$1
+t	217	CLASS	A$B$C$D
+t	219	CLASS	A$B$C
+t	221	CLASS	A$B
+t	223	CLASS	A
+v	123	v5	FIELD	-	-
+v	14	v0	FIELD	-	-
+v	156	s	LOCAL_VARIABLE	e	-
+v	172	v6	LOCAL_VARIABLE	e	-
+v	32	v1	FIELD	-	-
+v	50	v2	FIELD	-	-
+v	68	v3	FIELD	-	-
+v	83	v4	PARAMETER	e	-
+v	98	r	LOCAL_VARIABLE	e	-
+# definite-assignment-in-blank-finals
+m	114	f	METHOD
+m	43	<init>	CONSTRUCTOR
+n	101	b	FIELD	=40
+n	134	c	LOCAL_VARIABLE	=130
+n	150	d	LOCAL_VARIABLE	=144
+n	167	d	LOCAL_VARIABLE	=144
+n	63	p	PARAMETER	=53
+n	71	a	FIELD	=20
+n	83	a	FIELD	=20	=172
+o	69	this	=172	=172
+t	172	CLASS	A
+v	130	c	LOCAL_VARIABLE	f	-
+v	144	d	LOCAL_VARIABLE	e	-
+v	162	e	LOCAL_VARIABLE	e	-
+v	20	a	FIELD	f	-
+v	40	b	FIELD	sf	-
+v	53	p	PARAMETER	e	-
+# do-loops
+m	115	g	METHOD
+m	211	h	METHOD
+m	25	f	METHOD
+m	302	i	METHOD
+n	104	trim	METHOD	~java.lang.String.trim()
+n	123	Object	CLASS	~java.lang.Object
+n	139	o	PARAMETER	=124
+n	16	String	CLASS	~java.lang.String
+n	168	o	PARAMETER	=124
+n	186	String	CLASS	~java.lang.String
+n	193	s	FIELD	=17	=380
+n	198	trim	METHOD	~java.lang.String.trim()
+n	219	Object	CLASS	~java.lang.Object
+n	231	o	PARAMETER	=220
+n	247	o	PARAMETER	=220
+n	265	String	CLASS	~java.lang.String
+n	272	s	BINDING_VARIABLE	=266
+n	280	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	286	s	FIELD	=17	=380
+n	291	trim	METHOD	~java.lang.String.trim()
+n	310	Object	CLASS	~java.lang.Object
+n	33	Object	CLASS	~java.lang.Object
+n	343	o	PARAMETER	=311
+n	361	String	CLASS	~java.lang.String
+n	368	s	BINDING_VARIABLE	=362
+n	373	trim	METHOD	~java.lang.String.trim()
+n	45	s	FIELD	=17	=380
+n	50	trim	METHOD	~java.lang.String.trim()
+n	55	o	PARAMETER	=34
+n	74	o	PARAMETER	=34
+n	92	String	CLASS	~java.lang.String
+n	99	s	BINDING_VARIABLE	=93
+t	380	CLASS	A
+v	124	o	PARAMETER	e	-
+v	17	s	FIELD	-	-
+v	187	s	BINDING_VARIABLE	e	-
+v	220	o	PARAMETER	-	-
+v	266	s	BINDING_VARIABLE	e	-
+v	311	o	PARAMETER	e	-
+v	34	o	PARAMETER	-	-
+v	362	s	BINDING_VARIABLE	e	-
+v	93	s	BINDING_VARIABLE	e	-
+# enum-body-sees-the-enum
+m	117	f	METHOD
+m	17	f	METHOD
+n	31	s	FIELD	=77
+n	37	pub	FIELD	=84	=56
+n	41	A	ENUM_CONSTANT	=9
+n	49	ordinal	METHOD	~java.lang.Enum.ordinal()
+t	123	ENUM	E
+t	56	ENUM	E$1
+v	100	A2	FIELD	s	-
+v	77	s	FIELD	s	-
+v	84	pub	FIELD	-	-
+v	9	A	ENUM_CONSTANT	sf	-
+# enum-constant-arguments-and-bodies
+m	159	<init>	CONSTRUCTOR
+m	192	f	METHOD
+m	208	r	METHOD
+m	33	f	METHOD
+m	75	f	METHOD
+n	103	X	ENUM_CONSTANT	=9
+n	111	ordinal	METHOD	~java.lang.Enum.ordinal()
+n	12	E	ENUM	=229
+n	14	K	FIELD	=137
+n	171	p	FIELD	=156	=229
+n	175	a	PARAMETER	=165
+n	222	X	ENUM_CONSTANT	=9
+n	224	p	FIELD	=156
+n	47	q	FIELD	=22	=62
+n	51	K	FIELD	=137
+n	55	r	METHOD	=208
+n	89	Y	ENUM_CONSTANT	=64
+n	97	ordinal	METHOD	~java.lang.Enum.ordinal()
+t	118	ENUM	E$2
+t	229	ENUM	E
+t	62	ENUM	E$1
+v	137	K	FIELD	sf	Integer 3
+v	156	p	FIELD	-	-
+v	165	a	PARAMETER	e	-
+v	22	q	FIELD	-	-
+v	64	Y	ENUM_CONSTANT	sf	-
+v	9	X	ENUM_CONSTANT	sf	-
+# enum-constant-by-name
+m	77	g	METHOD
+n	105	x	PARAMETER	=81
+n	110	P	LOCAL_VARIABLE	=88
+n	114	E	ENUM	=26
+n	116	P	ENUM_CONSTANT	=19
+n	124	ordinal	METHOD	~java.lang.Enum.ordinal()
+n	130	P	LOCAL_VARIABLE	=88
+n	138	ordinal	METHOD	~java.lang.Enum.ordinal()
+n	41	E	ENUM	=26
+n	47	E	ENUM	=26
+n	49	Q	ENUM_CONSTANT	=22
+n	52	E	ENUM	=26
+n	58	E	ENUM	=26
+n	60	P	ENUM_CONSTANT	=19
+n	67	A	CLASS	=145
+n	69	E	ENUM	=26
+n	71	Q	ENUM_CONSTANT	=22
+n	80	E	ENUM	=26
+n	87	E	ENUM	=26
+n	93	E	ENUM	=26
+n	95	P	ENUM_CONSTANT	=19
+t	145	CLASS	A
+t	26	ENUM	A$E
+v	19	P	ENUM_CONSTANT	sf	-
+v	22	Q	ENUM_CONSTANT	sf	-
+v	42	P	FIELD	sf	-
+v	53	e	FIELD	-	-
+v	62	f	FIELD	-	-
+v	81	x	PARAMETER	e	-
+v	88	P	LOCAL_VARIABLE	e	-
+# enum-constants-in-order
+m	40	next	METHOD
+n	100	first	FIELD	=27
+n	104	a	LOCAL_VARIABLE	=88
+n	26	E	ENUM	=109
+n	36	A	ENUM_CONSTANT	=9
+n	39	E	ENUM	=109
+n	65	A	ENUM_CONSTANT	=9
+n	69	B	ENUM_CONSTANT	=12
+n	73	C	ENUM_CONSTANT	=15
+n	87	E	ENUM	=109
+n	93	A	ENUM_CONSTANT	=9
+o	60	this	=109	=109
+t	109	ENUM	E
+v	12	B	ENUM_CONSTANT	sf	-
+v	15	C	ENUM_CONSTANT	sf	-
+v	27	first	FIELD	s	-
+v	88	a	LOCAL_VARIABLE	e	-
+v	9	A	ENUM_CONSTANT	sf	-
+# enum-desc
+n	105	EnumDesc	CLASS	=35
+n	54	Object	CLASS	~java.lang.Object
+n	69	Object	CLASS	~java.lang.Object
+n	88	EnumDesc	CLASS	~java.lang.Enum.EnumDesc
+n	90	E	ENUM	=96
+t	110	CLASS	A
+t	35	CLASS	A$EnumDesc
+t	96	ENUM	A$E
+v	106	e	FIELD	-	-
+v	45	P	ENUM_CONSTANT	sf	-
+v	55	o	FIELD	-	-
+v	92	d	FIELD	s	-
+# explicit-type-arguments
+m	191	<init>	CONSTRUCTOR
+m	23	m	METHOD
+m	230	<init>	CONSTRUCTOR
+m	60	<init>	CONSTRUCTOR
+m	72	f	METHOD
+n	100	A	CLASS	=257
+n	102	m	METHOD	=23
+n	107	a	FIELD	=53
+n	116	Integer	CLASS	~java.lang.Integer
+n	118	m	METHOD	=23
+n	133	String	CLASS	~java.lang.String
+n	135	A	CLASS	=257
+n	147	A	CLASS	=257
+n	156	Integer	CLASS	~java.lang.Integer
+n	158	m	METHOD	=23
+n	188	A	CLASS	=257
+n	204	String	CLASS	~java.lang.String
+n	210	super	CONSTRUCTOR	=60
+n	22	T	TYPE_PARAMETER	=18
+n	222	A	CLASS	=257
+n	224	m	METHOD	=23
+n	243	A	CLASS	=257
+n	248	this	CONSTRUCTOR	=191
+n	52	A	CLASS	=257
+n	79	A	CLASS	=257
+n	87	String	CLASS	~java.lang.String
+n	89	m	METHOD	=23
+o	219	super	=255	-
+o	97	this	=257	=257
+p	18	T
+p	57	T
+t	255	CLASS	A$B
+t	257	CLASS	A
+v	236	i	PARAMETER	e	-
+v	53	a	FIELD	s	-
+# field-and-type-in-another-type
+m	123	g	METHOD
+m	80	f	METHOD
+n	110	B	CLASS	=75
+n	112	X	FIELD	=38
+n	122	Object	CLASS	~java.lang.Object
+n	141	B	CLASS	=75
+n	143	X	CLASS	=73
+n	87	A	CLASS	=150
+n	89	B	CLASS	=75
+n	91	X	CLASS	=73
+t	150	CLASS	A
+t	73	CLASS	A$B$X
+t	75	CLASS	A$B
+v	38	X	FIELD	s	-
+v	69	y	FIELD	s	-
+v	92	x	LOCAL_VARIABLE	e	-
+# field-by-two-ways
+n	102	L	INTERFACE	=78
+n	114	K	FIELD	=18
+n	135	C	CLASS	=117
+n	148	I	INTERFACE	=26
+n	160	K	FIELD	=18
+n	48	I	INTERFACE	=26
+n	74	I	INTERFACE	=26
+n	99	J	INTERFACE	=52
+t	117	CLASS	C
+t	163	CLASS	D
+t	26	INTERFACE	I
+t	52	INTERFACE	J
+t	78	INTERFACE	L
+v	109	k	FIELD	-	-
+v	155	k	FIELD	-	-
+v	18	K	FIELD	sf	Integer 1
+# field-from-an-interface
+m	157	f	METHOD
+n	100	L	FIELD	=55
+n	121	K	FIELD	=18
+n	146	I	INTERFACE	=26
+n	171	K	FIELD	=18
+n	175	Z	FIELD	=199
+n	204	K	FIELD	=18
+n	48	I	INTERFACE	=26
+n	60	K	FIELD	=18
+n	84	J	INTERFACE	=63
+n	96	K	FIELD	=18
+t	124	CLASS	C$D
+t	126	CLASS	C
+t	180	ENUM	E$1
+t	207	ENUM	E
+t	26	INTERFACE	I
+t	63	INTERFACE	J
+v	116	n	FIELD	-	-
+v	149	X	ENUM_CONSTANT	sf	-
+v	18	K	FIELD	sf	Integer 1
+v	199	Z	FIELD	sf	Integer 1
+v	55	L	FIELD	sf	Integer 1
+v	91	m	FIELD	-	-
+# field-obscures-the-member-type
+m	97	f	METHOD
+n	104	B	CLASS	=92
+n	106	X	FIELD	=55
+n	108	y	FIELD	=14
+n	122	B	CLASS	=92
+n	124	X	FIELD	=55
+n	126	y	FIELD	=14
+n	130	A	CLASS	=141
+n	132	B	CLASS	=92
+n	134	X	FIELD	=55
+n	136	y	FIELD	=14
+n	54	D	CLASS	=18
+t	141	CLASS	A
+t	18	CLASS	D
+t	90	CLASS	A$B$X
+t	92	CLASS	A$B
+v	14	y	FIELD	-	-
+v	55	X	FIELD	s	-
+v	86	y	FIELD	s	-
+# final-and-annotated-patterns
+m	15	f	METHOD
+n	115	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	122	String	CLASS	~java.lang.String
+n	127	t	BINDING_VARIABLE	=123
+n	132	trim	METHOD	~java.lang.String.trim()
+n	141	o	PARAMETER	=24
+n	159	String	CLASS	~java.lang.String
+n	168	u	BINDING_VARIABLE	=162
+n	175	length	FIELD	~Array.length
+n	182	u	BINDING_VARIABLE	=162
+n	190	trim	METHOD	~java.lang.String.trim()
+n	199	o	PARAMETER	=24
+n	221	v	BINDING_VARIABLE	=217
+n	23	Object	CLASS	~java.lang.Object
+n	34	o	PARAMETER	=24
+n	58	String	CLASS	~java.lang.String
+n	65	s	BINDING_VARIABLE	=59
+n	73	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	78	s	BINDING_VARIABLE	=59
+n	83	trim	METHOD	~java.lang.String.trim()
+n	92	o	PARAMETER	=24
+t	231	CLASS	A
+v	123	t	BINDING_VARIABLE	e	-
+v	162	u	BINDING_VARIABLE	e	-
+v	217	v	BINDING_VARIABLE	e	-
+v	24	o	PARAMETER	e	-
+v	59	s	BINDING_VARIABLE	f	-
+# for-body-declares-a-class
+m	15	f	METHOD
+n	38	i	LOCAL_VARIABLE	=30
+n	45	i	LOCAL_VARIABLE	=30
+n	66	i	LOCAL_VARIABLE	=30
+n	87	j	LOCAL_VARIABLE	=61
+n	96	L	CLASS	=90
+t	116	CLASS	A
+t	90	CLASS	A$1L
+v	106	i	LOCAL_VARIABLE	e	-
+v	30	i	LOCAL_VARIABLE	-	-
+v	61	j	LOCAL_VARIABLE	f	-
+v	82	k	FIELD	-	-
+# for-each-expression-is-outside
+m	24	f	METHOD
+n	122	x	FIELD	=16	=156
+n	129	f	METHOD	=24
+n	142	x	LOCAL_VARIABLE	=103
+n	149	length	FIELD	~Array.length
+n	44	x	FIELD	=16	=156
+n	49	x	LOCAL_VARIABLE	=39
+n	69	x	FIELD	=16	=156
+n	82	y	LOCAL_VARIABLE	=64
+t	156	CLASS	A
+v	103	x	LOCAL_VARIABLE	f	-
+v	137	n	LOCAL_VARIABLE	e	-
+v	16	x	FIELD	-	-
+v	39	x	LOCAL_VARIABLE	-	-
+v	64	y	LOCAL_VARIABLE	e	-
+v	77	z	LOCAL_VARIABLE	e	-
+# for-loops
+m	113	g	METHOD
+m	234	h	METHOD
+m	25	f	METHOD
+m	326	i	METHOD
+n	102	trim	METHOD	~java.lang.String.trim()
+n	121	Object	CLASS	~java.lang.Object
+n	144	o	PARAMETER	=122
+n	16	String	CLASS	~java.lang.String
+n	162	String	CLASS	~java.lang.String
+n	169	i	LOCAL_VARIABLE	=136
+n	173	s	BINDING_VARIABLE	=163
+n	180	length	METHOD	~java.lang.String.length()
+n	185	i	LOCAL_VARIABLE	=136
+n	190	s	BINDING_VARIABLE	=163
+n	197	length	METHOD	~java.lang.String.length()
+n	204	s	BINDING_VARIABLE	=163
+n	209	trim	METHOD	~java.lang.String.trim()
+n	216	s	FIELD	=17	=413
+n	221	trim	METHOD	~java.lang.String.trim()
+n	242	Object	CLASS	~java.lang.Object
+n	258	o	PARAMETER	=243
+n	276	String	CLASS	~java.lang.String
+n	290	o	PARAMETER	=243
+n	310	s	FIELD	=17	=413
+n	315	trim	METHOD	~java.lang.String.trim()
+n	33	Object	CLASS	~java.lang.Object
+n	334	Object	CLASS	~java.lang.Object
+n	358	o	PARAMETER	=335
+n	376	String	CLASS	~java.lang.String
+n	383	s	BINDING_VARIABLE	=377
+n	391	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	396	b	LOCAL_VARIABLE	=353
+n	401	s	FIELD	=17	=413
+n	406	trim	METHOD	~java.lang.String.trim()
+n	49	o	PARAMETER	=34
+n	67	String	CLASS	~java.lang.String
+n	73	s	FIELD	=17	=413
+n	78	trim	METHOD	~java.lang.String.trim()
+n	85	s	FIELD	=17	=413
+n	90	trim	METHOD	~java.lang.String.trim()
+n	97	s	BINDING_VARIABLE	=68
+t	413	CLASS	A
+v	122	o	PARAMETER	e	-
+v	136	i	LOCAL_VARIABLE	-	-
+v	163	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	243	o	PARAMETER	e	-
+v	277	s	BINDING_VARIABLE	e	-
+v	335	o	PARAMETER	e	-
+v	34	o	PARAMETER	e	-
+v	353	b	LOCAL_VARIABLE	e	-
+v	377	s	BINDING_VARIABLE	e	-
+v	68	s	BINDING_VARIABLE	e	-
+# for-variables
+m	36	f	METHOD
+n	102	i	FIELD	=21
+n	112	i	FIELD	=21
+n	119	i	FIELD	=21
+n	123	n	FIELD	=24
+n	126	i	FIELD	=21
+n	131	n	FIELD	=24
+n	158	i	LOCAL_VARIABLE	=144
+n	197	i	FIELD	=21
+n	202	i	LOCAL_VARIABLE	=180
+n	63	i	LOCAL_VARIABLE	=51
+n	66	i	LOCAL_VARIABLE	=51
+n	70	n	FIELD	=24
+n	73	i	LOCAL_VARIABLE	=51
+n	78	k	LOCAL_VARIABLE	=58
+n	93	i	LOCAL_VARIABLE	=51
+n	97	k	LOCAL_VARIABLE	=58
+t	209	CLASS	A
+v	144	i	LOCAL_VARIABLE	-	-
+v	180	i	LOCAL_VARIABLE	-	-
+v	21	i	FIELD	s	-
+v	24	n	FIELD	s	-
+v	51	i	LOCAL_VARIABLE	-	-
+v	58	k	LOCAL_VARIABLE	-	-
+v	88	m	LOCAL_VARIABLE	e	-
+# for-without-braces
+m	22	f	METHOD
+n	45	j	LOCAL_VARIABLE	=37
+n	52	j	LOCAL_VARIABLE	=37
+n	70	j	LOCAL_VARIABLE	=37
+n	73	k	LOCAL_VARIABLE	=65
+n	80	k	LOCAL_VARIABLE	=65
+n	85	j	LOCAL_VARIABLE	=37
+n	90	k	LOCAL_VARIABLE	=65
+n	93	j	FIELD	=14	=102
+t	102	CLASS	A
+v	14	j	FIELD	-	-
+v	37	j	LOCAL_VARIABLE	-	-
+v	65	k	LOCAL_VARIABLE	-	-
+# forward-reference-to-members
+m	14	f	METHOD
+m	42	w	METHOD
+n	121	x2	FIELD	=127
+n	28	z	FIELD	=66	=136
+n	32	w	METHOD	=42
+n	56	B	CLASS	=105
+n	58	q	FIELD	=101
+o	118	this	=136	=136
+t	105	CLASS	A$B
+t	136	CLASS	A
+v	101	q	FIELD	s	-
+v	110	y	FIELD	-	-
+v	127	x2	FIELD	-	-
+v	66	z	FIELD	-	-
+# generic-local-class-uses-method-variable
+m	19	f	METHOD
+m	56	g	METHOD
+n	22	T	TYPE_PARAMETER	=11
+n	39	T	TYPE_PARAMETER	=11
+n	45	t	PARAMETER	=23
+n	59	T	TYPE_PARAMETER	=48
+n	66	T	TYPE_PARAMETER	=48
+n	72	t	PARAMETER	=60
+n	83	L	CLASS	=77
+n	87	u	FIELD	=40
+n	91	t	PARAMETER	=23
+p	11	T
+p	48	T
+t	77	CLASS	A$1L
+t	96	CLASS	A
+v	23	t	PARAMETER	e	-
+v	40	u	FIELD	-	-
+v	60	t	PARAMETER	e	-
+v	67	w	LOCAL_VARIABLE	e	-
+# generic-method-scope
+m	141	h	METHOD
+m	24	f	METHOD
+m	83	g	METHOD
+n	111	T	TYPE_PARAMETER	=105
+n	116	U	TYPE_PARAMETER	=55
+n	123	u	PARAMETER	=87
+n	135	v	PARAMETER	=92
+n	14	T	TYPE_PARAMETER	=8
+n	140	T	TYPE_PARAMETER	=8
+n	155	t	FIELD	=15	=160
+n	23	T	TYPE_PARAMETER	=19
+n	27	T	TYPE_PARAMETER	=19
+n	34	T	TYPE_PARAMETER	=19
+n	40	t	PARAMETER	=28
+n	50	u	LOCAL_VARIABLE	=35
+n	66	T	TYPE_PARAMETER	=8
+n	79	U	TYPE_PARAMETER	=55
+n	82	V	TYPE_PARAMETER	=68
+n	86	U	TYPE_PARAMETER	=55
+n	91	V	TYPE_PARAMETER	=68
+p	105	T
+p	19	T
+p	55	U
+p	68	V
+p	8	T
+t	126	CLASS	A$1L
+t	160	CLASS	A
+v	112	t	FIELD	-	-
+v	117	u2	FIELD	-	-
+v	15	t	FIELD	-	-
+v	28	t	PARAMETER	e	-
+v	35	u	LOCAL_VARIABLE	e	-
+v	87	u	PARAMETER	e	-
+v	92	v	PARAMETER	e	-
+# generic-this
+m	113	i	METHOD
+m	23	f	METHOD
+m	62	g	METHOD
+m	90	h	METHOD
+n	112	T	TYPE_PARAMETER	=8
+n	127	A	CLASS	=141
+n	134	t	FIELD	=15
+n	14	T	TYPE_PARAMETER	=8
+n	19	A	CLASS	=141
+n	21	T	TYPE_PARAMETER	=8
+n	58	A	CLASS	=141
+n	60	T	TYPE_PARAMETER	=8
+n	76	A	CLASS	=141
+n	86	B	CLASS	=139
+n	88	U	TYPE_PARAMETER	=52
+o	107	this	=139	=139
+o	132	this	=141	=141
+o	40	this	=141	=141
+o	81	this	=141	=141
+p	52	U
+p	8	T
+t	139	CLASS	A$B
+t	141	CLASS	A
+v	15	t	FIELD	-	-
+# guard-introduces
+m	25	f	METHOD
+n	100	String	CLASS	~java.lang.String
+n	107	t	BINDING_VARIABLE	=101
+n	114	concat	METHOD	~java.lang.String.concat(java.lang.String)
+n	116	s	BINDING_VARIABLE	=74
+n	130	String	CLASS	~java.lang.String
+n	141	p	PARAMETER	=44
+n	159	String	CLASS	~java.lang.String
+n	16	String	CLASS	~java.lang.String
+n	167	t	FIELD	=17	=205
+n	174	concat	METHOD	~java.lang.String.concat(java.lang.String)
+n	176	s	BINDING_VARIABLE	=131
+n	191	t	FIELD	=17	=205
+n	196	trim	METHOD	~java.lang.String.trim()
+n	33	Object	CLASS	~java.lang.Object
+n	43	Object	CLASS	~java.lang.Object
+n	58	o	PARAMETER	=34
+n	73	String	CLASS	~java.lang.String
+n	82	p	PARAMETER	=44
+t	205	CLASS	A
+v	101	t	BINDING_VARIABLE	e	-
+v	131	s	BINDING_VARIABLE	e	-
+v	160	t	BINDING_VARIABLE	e	-
+v	17	t	FIELD	-	-
+v	34	o	PARAMETER	e	-
+v	44	p	PARAMETER	e	-
+v	74	s	BINDING_VARIABLE	e	-
+# header-annotation-constants
+m	178	g	METHOD
+m	56	value	METHOD
+m	92	f	METHOD
+n	118	An	ANNOTATION_TYPE	=66
+n	120	k	LOCAL_VARIABLE	=108
+n	139	An	ANNOTATION_TYPE	=66
+n	141	k	FIELD	=27
+n	158	An	ANNOTATION_TYPE	=66
+n	160	k	LOCAL_VARIABLE	=108
+n	198	An	ANNOTATION_TYPE	=66
+n	200	k	FIELD	=27
+n	84	P	CLASS	=35
+t	133	CLASS	A$1N
+t	154	CLASS	A$1M
+t	213	CLASS	A$2N
+t	217	CLASS	A
+t	35	CLASS	P
+t	66	ANNOTATION_TYPE	An
+v	108	k	LOCAL_VARIABLE	f	Integer 2
+v	166	x	LOCAL_VARIABLE	e	-
+v	190	k	PARAMETER	f	-
+v	27	k	FIELD	sf	Integer 1
+# header-annotation-of-a-member
+m	150	f	METHOD
+m	20	value	METHOD
+n	125	An	ANNOTATION_TYPE	=30
+n	127	K	FIELD	=115
+n	141	An	ANNOTATION_TYPE	=30
+n	143	K	FIELD	=67
+n	34	An	ANNOTATION_TYPE	=30
+n	36	A	CLASS	=159
+n	38	K	FIELD	=67
+n	77	An	ANNOTATION_TYPE	=30
+n	79	K	FIELD	=67
+t	137	CLASS	A$B
+t	159	CLASS	A
+t	30	ANNOTATION_TYPE	An
+v	115	K	FIELD	sf	Integer 2
+v	133	x	FIELD	-	-
+v	67	K	FIELD	sf	Integer 1
+# header-does-not-see-the-body
+n	29	B	CLASS	=11
+n	45	B	CLASS	=43
+n	74	B2	CLASS	=111
+t	11	CLASS	B
+t	111	CLASS	A$B2
+t	113	CLASS	A
+t	43	CLASS	A$B
+t	89	CLASS	A$C$B2
+t	91	CLASS	A$C
+v	46	b	FIELD	-	-
+# header-inherited-type-and-method-variable
+m	75	f	METHOD
+n	101	Q	CLASS	=45
+n	103	T	CLASS	=28
+n	110	T	TYPE_PARAMETER	=67
+n	119	Q	CLASS	=45
+n	121	T	TYPE_PARAMETER	=67
+n	149	T	CLASS	=28
+n	63	P	CLASS	=30
+n	78	T	TYPE_PARAMETER	=67
+p	138	Z
+p	39	X
+p	67	T
+t	108	CLASS	A$1L
+t	128	CLASS	A$1
+t	154	CLASS	A$1M
+t	158	CLASS	A
+t	28	CLASS	P$T
+t	30	CLASS	P
+t	45	CLASS	Q
+v	111	y	LOCAL_VARIABLE	e	-
+v	79	x	PARAMETER	e	-
+# header-inherited-type-and-type-variable
+m	140	f	METHOD
+n	121	Q	CLASS	=45
+n	123	T	CLASS	=28
+n	131	T	TYPE_PARAMETER	=54
+n	163	Q	CLASS	=45
+n	165	T	CLASS	=28
+n	172	T	TYPE_PARAMETER	=54
+n	66	P	CLASS	=30
+n	87	Q	CLASS	=45
+n	89	T	CLASS	=28
+n	94	T	TYPE_PARAMETER	=54
+p	110	X
+p	39	X
+p	54	T
+t	129	CLASS	A$In2
+t	170	CLASS	A$1L
+t	179	CLASS	A
+t	28	CLASS	P$T
+t	30	CLASS	P
+t	45	CLASS	Q
+t	99	CLASS	A$In
+v	132	t	FIELD	-	-
+v	173	u	LOCAL_VARIABLE	e	-
+v	95	a	FIELD	-	-
+# header-local-class-of-an-outer-block
+m	34	f	METHOD
+n	117	L	CLASS	=51
+n	153	L	CLASS	=28
+n	71	L	CLASS	=28
+n	87	L	CLASS	=51
+n	94	L	CLASS	=51
+p	142	T
+t	121	CLASS	A$1O
+t	158	CLASS	A$1P
+t	164	CLASS	A
+t	28	CLASS	A$L
+t	51	CLASS	A$1L
+t	75	CLASS	A$1M
+t	92	CLASS	A$1N
+v	88	l	FIELD	-	-
+v	95	y	LOCAL_VARIABLE	e	-
+# header-local-class-of-the-same-block
+m	34	f	METHOD
+n	69	L	CLASS	=51
+n	93	L	CLASS	=51
+n	98	L	CLASS	=51
+p	82	T
+t	103	CLASS	A$1N
+t	107	CLASS	A
+t	28	CLASS	A$L
+t	51	CLASS	A$1L
+t	73	CLASS	A$1M
+v	99	l	FIELD	-	-
+# header-local-class-without-a-member-of-the-name
+m	15	f	METHOD
+n	52	L	CLASS	=32
+n	76	M	CLASS	=56
+n	80	L	CLASS	=32
+t	32	CLASS	A$1L
+t	56	CLASS	A$1M
+t	85	CLASS	A$1N
+t	93	CLASS	A
+v	81	l	FIELD	-	-
+# header-sees-type-variables-and-itself
+m	100	compareTo	METHOD
+n	111	B	CLASS	=133
+n	113	U	TYPE_PARAMETER	=46
+n	28	Comparable	INTERFACE	~java.lang.Comparable
+n	30	A	CLASS	=135
+n	32	T	TYPE_PARAMETER	=8
+n	57	T	TYPE_PARAMETER	=8
+n	80	Comparable	INTERFACE	~java.lang.Comparable
+n	82	B	CLASS	=133
+n	84	U	TYPE_PARAMETER	=46
+p	46	U
+p	8	T
+t	133	CLASS	A$B
+t	135	CLASS	A
+v	115	o	PARAMETER	e	-
+# header-type-variable-of-the-method
+m	131	g	METHOD
+m	60	f	METHOD
+n	104	Q	CLASS	=50
+n	106	T	TYPE_PARAMETER	=52
+n	113	T	TYPE_PARAMETER	=52
+n	154	Q	CLASS	=50
+n	156	U	TYPE_PARAMETER	=123
+n	63	T	TYPE_PARAMETER	=52
+n	86	Q	CLASS	=50
+n	88	T	CLASS	=28
+n	93	T	TYPE_PARAMETER	=52
+p	123	U
+p	44	X
+p	52	T
+t	118	CLASS	A$1
+t	161	CLASS	A$2L
+t	165	CLASS	A
+t	28	CLASS	A$T
+t	50	CLASS	A$Q
+t	98	CLASS	A$1L
+v	114	v	FIELD	-	-
+v	64	t	PARAMETER	e	-
+v	94	u	FIELD	-	-
+# hidden-by-a-field-from-outside
+m	124	f	METHOD
+m	170	f	METHOD
+m	249	size	METHOD
+m	291	get	METHOD
+n	109	AbstractList	CLASS	~java.util.AbstractList
+n	116	String	CLASS	~java.lang.String
+n	145	modCount	FIELD	~java.util.AbstractList.modCount	=164
+n	159	elementData	FIELD	=42
+n	194	Object	CLASS	~java.lang.Object
+n	207	java	PACKAGE	~java
+n	212	util	PACKAGE	~java.util
+n	225	AbstractList	CLASS	~java.util.AbstractList
+n	232	String	CLASS	~java.lang.String
+n	273	modCount	FIELD	~java.util.AbstractList.modCount	=320
+n	290	String	CLASS	~java.lang.String
+n	91	java	PACKAGE	~java
+n	96	util	PACKAGE	~java.util
+t	164	CLASS	A$B
+t	320	CLASS	A$1
+t	325	CLASS	A
+v	176	modCount	PARAMETER	e	-
+v	195	o	LOCAL_VARIABLE	e	-
+v	21	modCount	FIELD	s	-
+v	299	i	PARAMETER	e	-
+v	42	elementData	FIELD	s	-
+# hidden-by-a-type-from-outside
+m	212	h	METHOD
+m	384	<init>	CONSTRUCTOR
+n	104	java	PACKAGE	~java
+n	109	util	PACKAGE	~java.util
+n	121	AbstractMap	CLASS	~java.util.AbstractMap
+n	128	String	CLASS	~java.lang.String
+n	136	String	CLASS	~java.lang.String
+n	145	Entry	INTERFACE	~java.util.Map.Entry
+n	152	String	CLASS	~java.lang.String
+n	160	String	CLASS	~java.lang.String
+n	176	SimpleEntry	CLASS	~java.util.AbstractMap.SimpleEntry
+n	183	String	CLASS	~java.lang.String
+n	191	String	CLASS	~java.lang.String
+n	203	Entry	CLASS	=32
+n	269	java	PACKAGE	~java
+n	274	util	PACKAGE	~java.util
+n	286	AbstractMap	CLASS	~java.util.AbstractMap
+n	293	String	CLASS	~java.lang.String
+n	301	String	CLASS	~java.lang.String
+n	316	SimpleEntry	CLASS	~java.util.AbstractMap.SimpleEntry
+n	323	String	CLASS	~java.lang.String
+n	331	String	CLASS	~java.lang.String
+n	365	SimpleEntry	CLASS	~java.util.AbstractMap.SimpleEntry
+n	372	String	CLASS	~java.lang.String
+n	380	String	CLASS	~java.lang.String
+n	395	super	CONSTRUCTOR	~java.util.AbstractMap.SimpleEntry.SimpleEntry(K,V)
+p	58	K
+p	61	V
+t	197	CLASS	A$B
+t	239	CLASS	A$1SimpleEntry
+t	32	CLASS	A$Entry
+t	408	CLASS	A$1C$1D
+t	412	CLASS	A$1C
+t	416	CLASS	A
+t	67	CLASS	A$SimpleEntry
+v	162	e	FIELD	-	-
+v	193	f	FIELD	-	-
+v	204	g	FIELD	-	-
+v	333	k	FIELD	-	-
+# if-not-then-complete
+m	24	f	METHOD
+n	16	String	CLASS	~java.lang.String
+n	32	Object	CLASS	~java.lang.Object
+n	45	o	PARAMETER	=33
+n	63	String	CLASS	~java.lang.String
+n	71	o	PARAMETER	=33
+n	88	s	FIELD	=17	=102
+n	95	length	METHOD	~java.lang.String.length()
+t	102	CLASS	A
+v	17	s	FIELD	-	-
+v	33	o	PARAMETER	-	-
+v	64	s	BINDING_VARIABLE	e	-
+# if-not-then-return
+m	24	f	METHOD
+n	102	s	BINDING_VARIABLE	=64
+n	109	length	METHOD	~java.lang.String.length()
+n	120	s	FIELD	=17
+n	127	length	METHOD	~java.lang.String.length()
+n	16	String	CLASS	~java.lang.String
+n	32	Object	CLASS	~java.lang.Object
+n	45	o	PARAMETER	=33
+n	63	String	CLASS	~java.lang.String
+n	71	s	FIELD	=17	=134
+n	78	length	METHOD	~java.lang.String.length()
+o	118	this	=134	=134
+t	134	CLASS	A
+v	17	s	FIELD	-	-
+v	33	o	PARAMETER	e	-
+v	64	s	BINDING_VARIABLE	e	-
+# if-then-else-introduces
+m	126	g	METHOD
+m	207	h	METHOD
+m	25	f	METHOD
+n	108	s	BINDING_VARIABLE	=63
+n	113	trim	METHOD	~java.lang.String.trim()
+n	134	Object	CLASS	~java.lang.Object
+n	145	o	PARAMETER	=135
+n	16	String	CLASS	~java.lang.String
+n	163	String	CLASS	~java.lang.String
+n	181	s	FIELD	=17	=291
+n	186	trim	METHOD	~java.lang.String.trim()
+n	191	s	FIELD	=17	=291
+n	196	trim	METHOD	~java.lang.String.trim()
+n	215	Object	CLASS	~java.lang.Object
+n	228	o	PARAMETER	=216
+n	246	String	CLASS	~java.lang.String
+n	269	s	BINDING_VARIABLE	=247
+n	274	trim	METHOD	~java.lang.String.trim()
+n	279	s	BINDING_VARIABLE	=247
+n	284	trim	METHOD	~java.lang.String.trim()
+n	33	Object	CLASS	~java.lang.Object
+n	44	o	PARAMETER	=34
+n	62	String	CLASS	~java.lang.String
+n	69	s	BINDING_VARIABLE	=63
+n	74	trim	METHOD	~java.lang.String.trim()
+n	88	s	FIELD	=17	=291
+n	93	trim	METHOD	~java.lang.String.trim()
+t	291	CLASS	A
+v	135	o	PARAMETER	e	-
+v	164	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	216	o	PARAMETER	e	-
+v	247	s	BINDING_VARIABLE	e	-
+v	34	o	PARAMETER	e	-
+v	63	s	BINDING_VARIABLE	e	-
+# implicit-members-of-an-interface
+m	75	f	METHOD
+n	65	C	CLASS	=25
+n	74	C	CLASS	=25
+n	78	J	INTERFACE	=41
+n	83	E	ENUM	=54
+n	88	R	RECORD	=72
+t	25	CLASS	I$C
+t	41	INTERFACE	I$J
+t	54	ENUM	I$E
+t	72	RECORD	I$R
+t	94	INTERFACE	I
+v	51	X	ENUM_CONSTANT	sf	-
+v	66	c	FIELD	f	-
+v	79	j	PARAMETER	-	-
+v	84	e	PARAMETER	-	-
+v	89	r	PARAMETER	-	-
+# implicitly-final
+m	33	f	METHOD
+n	106	r	RESOURCE_VARIABLE	=70
+n	11	java	PACKAGE	~java
+n	111	read	METHOD	~java.io.Reader.read()
+n	124	f	METHOD	=33
+n	14	io	PACKAGE	~java.io
+n	149	EOFException	CLASS	~java.io.EOFException
+n	16	*	-	-
+n	173	FileNotFoundException	CLASS	~java.io.FileNotFoundException
+n	199	IOException	CLASS	~java.io.IOException
+n	55	IOException	CLASS	~java.io.IOException
+n	69	Reader	CLASS	~java.io.Reader
+n	92	Reader	CLASS	~java.io.Reader
+t	235	INTERFACE	A$I
+t	248	ENUM	A$E
+t	268	RECORD	A$R
+t	270	CLASS	A
+v	174	e	EXCEPTION_PARAMETER	f	-
+v	200	e	EXCEPTION_PARAMETER	e	-
+v	227	K	FIELD	sf	Integer 1
+v	245	P	ENUM_CONSTANT	sf	-
+v	262	a	FIELD	f	-
+v	70	r	RESOURCE_VARIABLE	f	-
+v	93	s	RESOURCE_VARIABLE	f	-
+# imported-names-are-open
+m	260	f	METHOD
+n	104	Math	CLASS	~java.lang.Math
+n	106	*	-	-
+n	11	java	PACKAGE	~java
+n	119	java	PACKAGE	~java
+n	124	util	PACKAGE	~java.util
+n	128	Map	INTERFACE	~java.util.Map
+n	134	Entry	INTERFACE	~java.util.Map.Entry
+n	150	List	INTERFACE	~java.util.List
+n	157	String	CLASS	~java.lang.String
+n	16	util	PACKAGE	~java.util
+n	165	Set	INTERFACE	~java.util.Set
+n	172	String	CLASS	~java.lang.String
+n	190	PI	FIELD	~java.lang.Math.PI
+n	194	E	FIELD	~java.lang.Math.E
+n	200	max	METHOD	~java.lang.Math.max(int,int)
+n	21	List	INTERFACE	~java.util.List
+n	213	Entry	INTERFACE	~java.util.Map.Entry
+n	220	String	CLASS	~java.lang.String
+n	228	String	CLASS	~java.lang.String
+n	248	Math	CLASS	~java.lang.Math
+n	251	PI	FIELD	~java.lang.Math.PI
+n	284	PI	PARAMETER	=269
+n	310	E2	CLASS	=307
+n	320	Object	CLASS	~java.lang.Object
+n	327	E2	CLASS	=307
+n	333	class	FIELD	~A.E2.class
+n	34	java	PACKAGE	~java
+n	39	util	PACKAGE	~java.util
+n	41	*	-	-
+n	61	java	PACKAGE	~java
+n	66	lang	PACKAGE	~java.lang
+n	71	Math	CLASS	~java.lang.Math
+n	74	PI	-	-
+n	94	java	PACKAGE	~java
+n	99	lang	PACKAGE	~java.lang
+t	307	CLASS	A$E2
+t	336	CLASS	A
+v	159	a	FIELD	-	-
+v	174	b	FIELD	-	-
+v	184	c	FIELD	-	-
+v	230	d	FIELD	-	-
+v	240	e	FIELD	-	-
+v	269	PI	PARAMETER	e	-
+v	311	g	FIELD	-	-
+v	321	h	FIELD	-	-
+# inherited-field-hides-a-local-variable
+m	122	h	METHOD
+m	41	f	METHOD
+m	73	g	METHOD
+n	115	P	CLASS	=35
+n	136	a	FIELD	=31	=141
+n	64	P	CLASS	=35
+n	87	a	FIELD	=31	=96
+n	91	b	PARAMETER	=54
+t	141	CLASS	A$1L
+t	145	CLASS	A
+t	35	CLASS	A$P
+t	96	CLASS	A$1
+v	31	a	FIELD	-	-
+v	47	a	PARAMETER	e	-
+v	54	b	PARAMETER	e	-
+# inherited-field-hides-the-outer-one
+m	95	h	METHOD
+n	109	x	FIELD	=52
+n	113	y	FIELD	=59	=118
+n	88	P	CLASS	=63
+t	118	CLASS	A$C
+t	120	CLASS	A
+t	63	CLASS	A$P
+v	21	x	FIELD	s	-
+v	52	x	FIELD	s	-
+v	59	y	FIELD	-	-
+v	68	y	FIELD	-	-
+# inherited-field-of-the-file
+m	124	k	METHOD
+m	81	h	METHOD
+n	106	f	FIELD	=17
+n	110	f	FIELD	=17	=168
+n	114	g	FIELD	=31
+n	138	f	FIELD	=17	=168
+n	147	f	FIELD	=17
+n	157	f	FIELD	=17
+n	161	D	CLASS	=168
+n	163	g	FIELD	=31
+n	56	Base	CLASS	=35
+n	95	x	FIELD	=63	=168
+n	99	D	CLASS	=168
+o	104	this	=168	=168
+o	145	this	=168	=168
+o	155	super	=168	-
+t	119	CLASS	D$In
+t	168	CLASS	D
+t	35	CLASS	Base
+v	17	f	FIELD	-	-
+v	31	g	FIELD	s	-
+v	63	x	FIELD	-	-
+# inherited-type
+n	136	P	CLASS	=82
+n	141	In	CLASS	=22
+n	147	Sn	CLASS	=42
+n	153	Pr	CLASS	=118
+n	159	Fn	INTERFACE	=80
+t	105	CLASS	A$In
+t	118	CLASS	A$Pr
+t	164	CLASS	A$C
+t	166	CLASS	A
+t	22	CLASS	P$In
+t	42	CLASS	P$Sn
+t	63	CLASS	P$Pr
+t	80	INTERFACE	P$Fn
+t	82	CLASS	P
+v	142	a	FIELD	-	-
+v	148	b	FIELD	-	-
+v	154	c	FIELD	-	-
+v	160	d	FIELD	-	-
+# inherited-type-from-outside-and-type-variable
+n	114	Q	CLASS	=14
+n	120	Entry	INTERFACE	~java.util.Map.Entry
+n	51	java	PACKAGE	~java
+n	56	util	PACKAGE	~java.util
+n	68	AbstractMap	CLASS	~java.util.AbstractMap
+n	75	String	CLASS	~java.lang.String
+n	83	String	CLASS	~java.lang.String
+n	92	Entry	TYPE_PARAMETER	=32
+p	32	Entry
+p	8	X
+t	125	CLASS	A$In
+t	127	CLASS	A
+t	14	CLASS	Q
+v	93	a	FIELD	-	-
+# inherited-type-of-a-generic-parent
+n	109	C	CLASS	=91
+n	116	String	CLASS	~java.lang.String
+n	122	In	CLASS	=30
+n	132	Object	CLASS	~java.lang.Object
+n	138	u	FIELD	=33	=141
+n	25	T	TYPE_PARAMETER	=8
+n	32	T	TYPE_PARAMETER	=8
+n	58	P	CLASS	=37
+n	60	U	TYPE_PARAMETER	=46
+n	66	In	CLASS	=30
+n	71	P	CLASS	=37
+n	73	U	TYPE_PARAMETER	=46
+n	77	In	CLASS	=30
+n	82	U	TYPE_PARAMETER	=46
+n	88	u	FIELD	=33	=91
+p	46	U
+p	8	T
+t	141	CLASS	D
+t	30	CLASS	P$In
+t	37	CLASS	P
+t	91	CLASS	C
+v	123	e	FIELD	-	-
+v	133	f	FIELD	-	-
+v	26	t	FIELD	-	-
+v	33	u	FIELD	-	-
+v	67	a	FIELD	-	-
+v	78	b	FIELD	-	-
+v	83	c	FIELD	-	-
+# initializer-blocks
+n	101	t	LOCAL_VARIABLE	=89
+n	126	s	FIELD	=21
+n	130	t	LOCAL_VARIABLE	=118
+n	143	i	FIELD	=32	=189
+n	148	j	FIELD	=138	=189
+n	161	j	FIELD	=138	=189
+n	182	k	LOCAL_VARIABLE	=156
+n	37	s	FIELD	=21
+n	57	s	FIELD	=21
+n	60	s	FIELD	=21
+n	64	t	LOCAL_VARIABLE	=52
+n	77	t	LOCAL_VARIABLE	=52
+n	94	i	FIELD	=32	=189
+n	97	i	FIELD	=32	=189
+t	185	CLASS	A$1L
+t	189	CLASS	A
+v	118	t	LOCAL_VARIABLE	e	-
+v	138	j	FIELD	-	-
+v	156	k	LOCAL_VARIABLE	e	-
+v	177	m	FIELD	-	-
+v	21	s	FIELD	s	-
+v	32	i	FIELD	-	-
+v	52	t	LOCAL_VARIABLE	e	-
+v	72	u	LOCAL_VARIABLE	e	-
+v	89	t	LOCAL_VARIABLE	e	-
+# inner-class-creation
+m	141	<init>	CONSTRUCTOR
+m	167	f	METHOD
+n	100	B	CLASS	=33
+n	108	C	CLASS	=31
+n	136	A	CLASS	=212
+n	138	B	CLASS	=33
+n	144	A	CLASS	=212
+n	151	a	PARAMETER	=145
+n	157	super	CONSTRUCTOR	=10
+n	166	B	CLASS	=33
+n	170	A	CLASS	=212
+n	184	a	PARAMETER	=171
+n	190	B	CLASS	=33
+n	35	B	CLASS	=33
+n	45	B	CLASS	=33
+n	63	B	CLASS	=33
+n	68	B	CLASS	=33
+n	70	C	CLASS	=31
+n	76	b	FIELD	=36	=212
+n	82	C	CLASS	=31
+o	57	this	=212	=212
+o	94	this	=212	=212
+t	164	CLASS	A$D
+t	207	CLASS	A$1
+t	212	CLASS	A
+t	31	CLASS	A$B$C
+t	33	CLASS	A$B
+v	145	a	PARAMETER	e	-
+v	171	a	PARAMETER	e	-
+v	199	g	FIELD	-	-
+v	36	b	FIELD	-	-
+v	49	c	FIELD	-	-
+v	71	d	FIELD	-	-
+v	86	e	FIELD	-	-
+# interface-constant-through-the-outer-class
+n	109	K	FIELD	=18
+n	47	I	INTERFACE	=26
+n	76	K	FIELD	=18
+t	112	CLASS	A$C$D
+t	114	CLASS	A$C
+t	116	CLASS	A
+t	26	INTERFACE	I
+t	79	CLASS	A$B
+v	104	k	FIELD	-	-
+v	18	K	FIELD	sf	Integer 1
+v	71	k	FIELD	-	-
+# interface-extends-an-undecided-one
+m	107	f	METHOD
+m	145	compareTo	METHOD
+n	121	K	FIELD	=45
+n	125	L	FIELD	=100
+n	130	T	CLASS	=63
+n	161	String	CLASS	~java.lang.String
+n	175	K	FIELD	=45
+n	30	Comparable	INTERFACE	~java.lang.Comparable
+n	37	String	CLASS	~java.lang.String
+n	86	I	INTERFACE	=65
+t	180	CLASS	A
+t	63	CLASS	I$T
+t	65	INTERFACE	I
+v	100	L	FIELD	s	-
+v	131	t	FIELD	-	-
+v	162	s	PARAMETER	e	-
+v	45	K	FIELD	sf	Integer 1
+# interface-fields-and-methods
+m	116	h	METHOD
+m	48	f	METHOD
+m	86	g	METHOD
+n	100	A	FIELD	=18
+n	130	B	FIELD	=25
+n	153	A	FIELD	=18
+n	30	A	FIELD	=18
+n	67	A	PARAMETER	=54
+n	71	B	FIELD	=25
+t	156	CLASS	I$C
+t	158	INTERFACE	I
+v	148	d	FIELD	-	-
+v	18	A	FIELD	sf	Integer 1
+v	25	B	FIELD	sf	Integer 2
+v	54	A	PARAMETER	e	-
+# interface-super-calls
+m	129	m	METHOD
+m	205	m	METHOD
+m	26	m	METHOD
+m	286	m	METHOD
+m	72	m	METHOD
+n	112	I	INTERFACE	=45
+n	115	J	INTERFACE	=91
+n	143	I	INTERFACE	=45
+n	151	m	METHOD	=26
+n	157	J	INTERFACE	=91
+n	165	m	METHOD	=72
+n	191	I	INTERFACE	=45
+n	219	I	INTERFACE	=45
+n	227	m	METHOD	=26
+n	233	A	CLASS	=249
+n	240	m	METHOD	=129
+n	271	I	INTERFACE	=45
+n	300	I	INTERFACE	=45
+n	308	m	METHOD	=26
+o	149	super	=249	-
+o	163	super	=249	-
+o	225	super	=247	-
+o	238	this	=249	=249
+o	306	super	=315	-
+t	247	CLASS	A$B
+t	249	CLASS	A
+t	315	INTERFACE	K
+t	45	INTERFACE	I
+t	91	INTERFACE	J
+# interface-super-in-a-lambda
+m	26	m	METHOD
+n	111	I	INTERFACE	=45
+n	119	m	METHOD	=26
+n	128	I	INTERFACE	=45
+n	137	m	METHOD	=26
+n	145	Object	CLASS	~java.lang.Object
+n	160	Object	CLASS	~java.lang.Object
+n	174	A	CLASS	=189
+n	181	m	METHOD	=26
+n	66	I	INTERFACE	=45
+n	73	java	PACKAGE	~java
+n	78	util	PACKAGE	~java.util
+n	87	function	PACKAGE	~java.util.function
+n	99	IntSupplier	INTERFACE	~java.util.function.IntSupplier
+o	117	super	=189	-
+o	134	super	=189	-
+o	179	this	=189	=189
+t	186	CLASS	A$1
+t	189	CLASS	A
+t	45	INTERFACE	I
+v	100	s	FIELD	-	-
+v	123	t	FIELD	-	-
+v	146	o	FIELD	-	-
+v	169	k	FIELD	-	-
+# interface-super-of-an-enclosing-interface
+m	26	m	METHOD
+m	78	m	METHOD
+n	100	m	METHOD	=26
+n	64	I	INTERFACE	=109
+n	92	I	INTERFACE	=109
+o	98	super	=107	-
+t	107	CLASS	I$C
+t	109	INTERFACE	I
+# intersection-bounds
+m	113	f	METHOD
+n	106	U	TYPE_PARAMETER	=75
+n	116	U	TYPE_PARAMETER	=75
+n	121	V	TYPE_PARAMETER	=95
+n	133	Object	CLASS	~java.lang.Object
+n	140	I	INTERFACE	=18
+n	142	T	TYPE_PARAMETER	=43
+n	147	J	INTERFACE	=34
+n	59	Object	CLASS	~java.lang.Object
+n	63	I	INTERFACE	=18
+n	65	T	TYPE_PARAMETER	=43
+n	70	J	INTERFACE	=34
+n	86	A	CLASS	=158
+n	88	T	TYPE_PARAMETER	=43
+n	93	J	INTERFACE	=34
+p	12	T
+p	43	T
+p	75	U
+p	95	V
+t	158	CLASS	A
+t	18	INTERFACE	I
+t	34	INTERFACE	J
+v	117	u	PARAMETER	e	-
+v	122	v	PARAMETER	e	-
+v	134	o	LOCAL_VARIABLE	e	-
+# introduced-in-a-switch-group
+m	25	f	METHOD
+n	106	s	BINDING_VARIABLE	=93
+n	111	trim	METHOD	~java.lang.String.trim()
+n	124	s	FIELD	=17	=167
+n	129	trim	METHOD	~java.lang.String.trim()
+n	143	s	FIELD	=17	=167
+n	148	trim	METHOD	~java.lang.String.trim()
+n	155	s	FIELD	=17	=167
+n	16	String	CLASS	~java.lang.String
+n	160	trim	METHOD	~java.lang.String.trim()
+n	33	Object	CLASS	~java.lang.Object
+n	55	i	PARAMETER	=41
+n	74	o	PARAMETER	=34
+n	92	String	CLASS	~java.lang.String
+t	167	CLASS	A
+v	17	s	FIELD	-	-
+v	34	o	PARAMETER	e	-
+v	41	i	PARAMETER	e	-
+v	93	s	BINDING_VARIABLE	e	-
+# introduced-only-in-its-block
+m	25	f	METHOD
+n	106	o	PARAMETER	=34
+n	125	o	PARAMETER	=34
+n	143	String	CLASS	~java.lang.String
+n	157	s	BINDING_VARIABLE	=144
+n	16	String	CLASS	~java.lang.String
+n	162	trim	METHOD	~java.lang.String.trim()
+n	169	s	FIELD	=17	=259
+n	174	trim	METHOD	~java.lang.String.trim()
+n	191	o	PARAMETER	=34
+n	209	String	CLASS	~java.lang.String
+n	223	s	BINDING_VARIABLE	=210
+n	228	trim	METHOD	~java.lang.String.trim()
+n	245	s	FIELD	=17	=259
+n	250	trim	METHOD	~java.lang.String.trim()
+n	33	Object	CLASS	~java.lang.Object
+n	48	o	PARAMETER	=34
+n	66	String	CLASS	~java.lang.String
+n	80	s	BINDING_VARIABLE	=67
+n	85	trim	METHOD	~java.lang.String.trim()
+n	92	s	FIELD	=17	=259
+n	97	trim	METHOD	~java.lang.String.trim()
+t	259	CLASS	A
+v	144	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	210	s	BINDING_VARIABLE	e	-
+v	34	o	PARAMETER	e	-
+v	67	s	BINDING_VARIABLE	e	-
+# labeled-statements
+j	146	111
+j	329	279
+m	176	h	METHOD
+m	25	f	METHOD
+m	262	i	METHOD
+m	97	g	METHOD
+n	105	Object	CLASS	~java.lang.Object
+n	121	o	PARAMETER	=106
+n	139	String	CLASS	~java.lang.String
+n	158	s	FIELD	=17	=361
+n	16	String	CLASS	~java.lang.String
+n	163	trim	METHOD	~java.lang.String.trim()
+n	184	Object	CLASS	~java.lang.Object
+n	202	o	PARAMETER	=185
+n	220	String	CLASS	~java.lang.String
+n	234	s	BINDING_VARIABLE	=221
+n	239	trim	METHOD	~java.lang.String.trim()
+n	246	s	FIELD	=17	=361
+n	251	trim	METHOD	~java.lang.String.trim()
+n	270	Object	CLASS	~java.lang.Object
+n	289	o	PARAMETER	=271
+n	307	String	CLASS	~java.lang.String
+n	319	o	PARAMETER	=271
+n	33	Object	CLASS	~java.lang.Object
+n	349	s	FIELD	=17	=361
+n	354	trim	METHOD	~java.lang.String.trim()
+n	49	o	PARAMETER	=34
+n	67	String	CLASS	~java.lang.String
+n	81	s	BINDING_VARIABLE	=68
+n	86	trim	METHOD	~java.lang.String.trim()
+t	361	CLASS	A
+v	106	o	PARAMETER	e	-
+v	140	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	185	o	PARAMETER	e	-
+v	221	s	BINDING_VARIABLE	e	-
+v	271	o	PARAMETER	e	-
+v	308	s	BINDING_VARIABLE	e	-
+v	34	o	PARAMETER	e	-
+v	68	s	BINDING_VARIABLE	e	-
+# labels
+j	116	33
+j	137	66
+j	158	66
+j	197	181
+j	246	213
+j	267	216
+j	279	216
+j	92	33
+m	22	f	METHOD
+n	109	i	LOCAL_VARIABLE	=45
+n	130	i	LOCAL_VARIABLE	=45
+n	151	i	LOCAL_VARIABLE	=45
+n	171	L	FIELD	=14	=293
+n	175	i	LOCAL_VARIABLE	=45
+n	191	n	PARAMETER	=28
+n	207	L	FIELD	=14	=293
+n	239	n	PARAMETER	=28
+n	260	n	PARAMETER	=28
+n	53	i	LOCAL_VARIABLE	=45
+n	57	n	PARAMETER	=28
+n	60	i	LOCAL_VARIABLE	=45
+n	85	i	LOCAL_VARIABLE	=45
+t	293	CLASS	A
+v	14	L	FIELD	-	-
+v	28	n	PARAMETER	e	-
+v	45	i	LOCAL_VARIABLE	-	-
+# labels-and-switch
+j	112	83
+j	132	26
+j	50	26
+m	15	f	METHOD
+n	100	n	PARAMETER	=21
+n	144	n	PARAMETER	=21
+n	158	n	PARAMETER	=21
+n	38	n	PARAMETER	=21
+t	170	CLASS	A
+v	21	n	PARAMETER	-	-
+# labels-in-lambdas-and-classes
+j	115	110
+j	171	165
+j	197	21
+j	70	56
+m	104	g	METHOD
+m	15	f	METHOD
+n	43	Runnable	INTERFACE	~java.lang.Runnable
+n	94	Object	CLASS	~java.lang.Object
+t	129	CLASS	A$1
+t	211	CLASS	A
+v	135	k	LOCAL_VARIABLE	e	-
+v	44	r	LOCAL_VARIABLE	e	-
+# lambda-in-lambda
+m	227	h	METHOD
+n	11	java	PACKAGE	~java
+n	112	IntFunction	INTERFACE	~java.util.function.IntFunction
+n	124	IntFunction	INTERFACE	~java.util.function.IntFunction
+n	136	IntSupplier	INTERFACE	~java.util.function.IntSupplier
+n	159	a	PARAMETER	=143
+n	16	util	PACKAGE	~java.util
+n	190	c	LOCAL_VARIABLE	=154
+n	200	a	PARAMETER	=143
+n	204	b	PARAMETER	=168
+n	208	c	LOCAL_VARIABLE	=154
+n	212	z	LOCAL_VARIABLE	=185
+n	247	p	PARAMETER	=233
+n	25	function	PACKAGE	~java.util.function
+n	257	Runnable	INTERFACE	~java.lang.Runnable
+n	27	*	-	-
+n	279	q	LOCAL_VARIABLE	=242
+n	289	Runnable	INTERFACE	~java.lang.Runnable
+n	311	s	LOCAL_VARIABLE	=274
+n	315	q	LOCAL_VARIABLE	=242
+n	319	p	PARAMETER	=233
+n	323	z	FIELD	=43	=334
+n	57	IntFunction	INTERFACE	~java.util.function.IntFunction
+n	74	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
+n	91	a	PARAMETER	=80
+n	95	b	PARAMETER	=85
+n	99	z	FIELD	=43	=334
+t	334	CLASS	A
+v	139	g	FIELD	-	-
+v	143	a	PARAMETER	e	-
+v	154	c	LOCAL_VARIABLE	e	-
+v	168	b	PARAMETER	e	-
+v	185	z	LOCAL_VARIABLE	e	-
+v	233	p	PARAMETER	e	-
+v	242	q	LOCAL_VARIABLE	e	-
+v	258	r	LOCAL_VARIABLE	e	-
+v	274	s	LOCAL_VARIABLE	e	-
+v	290	t	LOCAL_VARIABLE	e	-
+v	306	u	LOCAL_VARIABLE	e	-
+v	43	z	FIELD	-	-
+v	76	f	FIELD	-	-
+v	80	a	PARAMETER	e	-
+v	85	b	PARAMETER	e	-
+# lambda-parameter-does-not-leak
+m	50	f	METHOD
+n	109	x	FIELD	=43	=132
+n	11	java	PACKAGE	~java
+n	113	a	LOCAL_VARIABLE	=73
+n	124	applyAsInt	METHOD	~java.util.function.IntUnaryOperator.applyAsInt(int)
+n	126	x	FIELD	=43	=132
+n	16	util	PACKAGE	~java.util
+n	25	function	PACKAGE	~java.util.function
+n	27	*	-	-
+n	72	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
+n	83	x	PARAMETER	=77
+n	95	x	FIELD	=43	=132
+n	99	y	PARAMETER	=89
+t	132	CLASS	A
+v	43	x	FIELD	-	-
+v	73	a	LOCAL_VARIABLE	e	-
+v	77	x	PARAMETER	e	-
+v	85	b	LOCAL_VARIABLE	e	-
+v	89	y	PARAMETER	e	-
+# lambda-parameters
+n	11	java	PACKAGE	~java
+n	112	x	PARAMETER	=102
+n	116	y	PARAMETER	=105
+n	134	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
+n	153	x	PARAMETER	=144
+n	16	util	PACKAGE	~java.util
+n	165	x	PARAMETER	=144
+n	189	IntBinaryOperator	INTERFACE	~java.util.function.IntBinaryOperator
+n	219	x	PARAMETER	=199
+n	223	y	PARAMETER	=212
+n	234	x	FIELD	=43	=282
+n	249	ToIntFunction	INTERFACE	~java.util.function.ToIntFunction
+n	25	function	PACKAGE	~java.util.function
+n	27	*	-	-
+n	276	x	PARAMETER	=269
+n	62	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
+n	73	x	PARAMETER	=67
+n	96	IntBinaryOperator	INTERFACE	~java.util.function.IntBinaryOperator
+t	282	CLASS	A
+v	102	x	PARAMETER	e	-
+v	105	y	PARAMETER	e	-
+v	135	c	FIELD	-	-
+v	144	x	PARAMETER	-	-
+v	190	d	FIELD	-	-
+v	199	x	PARAMETER	e	-
+v	212	y	PARAMETER	f	-
+v	229	e	FIELD	-	-
+v	257	v	FIELD	-	-
+v	269	x	PARAMETER	e	-
+v	43	x	FIELD	-	-
+v	63	a	FIELD	-	-
+v	67	x	PARAMETER	e	-
+v	97	b	FIELD	-	-
+# lines-end-in-cr
+m	24	f	METHOD
+n	39	x	FIELD	=15	=44
+t	44	CLASS	A
+v	15	x	FIELD	-	-
+# local-class-captures
+m	149	h	METHOD
+m	22	f	METHOD
+m	82	g	METHOD
+n	108	p	PARAMETER	=28
+n	112	q	LOCAL_VARIABLE	=37
+n	116	r	LOCAL_VARIABLE	=54
+n	120	n	FIELD	=75	=174
+n	124	A	CLASS	=191
+n	131	n	FIELD	=14
+n	163	p	PARAMETER	=28
+n	167	n	FIELD	=75	=174
+n	180	L	CLASS	=174
+n	184	g	METHOD	=82
+n	98	q	LOCAL_VARIABLE	=37
+o	129	this	=191	=191
+t	172	CLASS	A$1L$I
+t	174	CLASS	A$1L
+t	191	CLASS	A
+v	14	n	FIELD	-	-
+v	28	p	PARAMETER	e	-
+v	37	q	LOCAL_VARIABLE	e	-
+v	54	r	LOCAL_VARIABLE	f	Integer 2
+v	75	n	FIELD	-	-
+v	92	q2	LOCAL_VARIABLE	e	-
+# local-class-extends-local-class
+m	22	m	METHOD
+n	121	f	LOCAL_VARIABLE	=32
+n	125	g	LOCAL_VARIABLE	=39
+n	82	P	CLASS	=64
+n	94	f	FIELD	=60	=101
+n	98	g	LOCAL_VARIABLE	=39
+t	101	CLASS	A$1Q
+t	128	CLASS	A$1R
+t	132	CLASS	A
+t	64	CLASS	A$1P
+v	116	h	FIELD	-	-
+v	14	f	FIELD	-	-
+v	32	f	LOCAL_VARIABLE	e	-
+v	39	g	LOCAL_VARIABLE	e	-
+v	60	f	FIELD	-	-
+v	89	h	FIELD	-	-
+# local-class-in-its-block
+m	158	g	METHOD
+m	34	f	METHOD
+m	71	<init>	CONSTRUCTOR
+n	103	L	CLASS	=91
+n	114	L	CLASS	=91
+n	135	L	CLASS	=28
+n	145	M	CLASS	=139
+n	169	L	CLASS	=28
+n	41	L	CLASS	=28
+n	51	L	CLASS	=28
+n	66	L	CLASS	=91
+n	79	me	FIELD	=67	=91
+n	93	L	CLASS	=91
+o	86	this	=91	=91
+t	139	CLASS	A$1M
+t	176	CLASS	A
+t	28	CLASS	A$L
+t	91	CLASS	A$1L
+v	42	a	LOCAL_VARIABLE	e	-
+v	67	me	FIELD	-	-
+v	94	b	LOCAL_VARIABLE	e	-
+# local-enum-record-interface
+m	120	<init>	CONSTRUCTOR
+m	141	t	METHOD
+m	198	k	METHOD
+m	29	f	METHOD
+m	65	v	METHOD
+n	114	E	ENUM	=96
+n	125	a	PARAMETER	=106
+n	129	a	PARAMETER	=106
+n	133	s	FIELD	=21
+n	155	a	FIELD	=110	=160
+n	184	s	FIELD	=21
+n	212	K	FIELD	=179
+n	219	E	ENUM	=96
+n	225	E	ENUM	=96
+n	227	X	ENUM_CONSTANT	=55
+n	230	R	RECORD	=160
+n	240	R	RECORD	=160
+n	242	a	LOCAL_VARIABLE	=39
+n	245	E	ENUM	=96
+n	247	Y	ENUM_CONSTANT	=58
+n	251	I	INTERFACE	=217
+n	261	I	INTERFACE	=217
+n	79	s	FIELD	=21
+n	89	ordinal	METHOD	~java.lang.Enum.ordinal()
+t	160	RECORD	A$1R
+t	217	INTERFACE	A$1I
+t	267	CLASS	A$1
+t	272	CLASS	A
+t	96	ENUM	A$1E
+v	106	a	PARAMETER	-	-
+v	110	a	FIELD	f	-
+v	113	e	PARAMETER	e	-
+v	115	e	FIELD	f	-
+v	179	K	FIELD	sf	-
+v	21	s	FIELD	s	-
+v	220	e	LOCAL_VARIABLE	e	-
+v	231	r	LOCAL_VARIABLE	e	-
+v	252	i	LOCAL_VARIABLE	e	-
+v	39	a	LOCAL_VARIABLE	e	-
+v	55	X	ENUM_CONSTANT	sf	-
+v	58	Y	ENUM_CONSTANT	sf	-
+# local-hides-field
+m	21	f	METHOD
+n	36	x	FIELD	=14	=84
+n	47	y	LOCAL_VARIABLE	=31
+n	56	x	LOCAL_VARIABLE	=42
+n	70	x	LOCAL_VARIABLE	=42
+n	79	x	FIELD	=14
+o	77	this	=84	=84
+t	84	CLASS	A
+v	14	x	FIELD	-	-
+v	31	y	LOCAL_VARIABLE	e	-
+v	42	x	LOCAL_VARIABLE	-	-
+# local-in-a-lambda-in-a-field
+n	11	java	PACKAGE	~java
+n	120	v	LOCAL_VARIABLE	=94
+n	136	L	CLASS	=123
+n	140	w	FIELD	=115
+n	156	IntSupplier	INTERFACE	~java.util.function.IntSupplier
+n	16	util	PACKAGE	~java.util
+n	168	v	FIELD	=50
+n	25	function	PACKAGE	~java.util.function
+n	27	*	-	-
+n	77	IntSupplier	INTERFACE	~java.util.function.IntSupplier
+t	123	CLASS	A$1L
+t	171	CLASS	A
+v	115	w	FIELD	-	-
+v	157	t	FIELD	-	-
+v	50	v	FIELD	s	-
+v	78	S	FIELD	sf	-
+v	94	v	LOCAL_VARIABLE	e	-
+# local-record-implicitly-static
+m	33	f	METHOD
+m	84	g	METHOD
+n	103	p	FIELD	=57	=116
+n	107	s	PARAMETER	=90
+n	111	q	FIELD	=73
+n	122	R	RECORD	=116
+n	124	p	PARAMETER	=39
+n	127	g	METHOD	=84
+n	78	s	FIELD	=21
+t	116	RECORD	A$1R
+t	135	CLASS	A
+v	21	s	FIELD	s	-
+v	39	p	PARAMETER	e	-
+v	57	p	FIELD	f	-
+v	73	q	FIELD	s	-
+v	90	s	PARAMETER	e	-
+# long-else-if-chain
+m	24	f	METHOD
+n	120	s	BINDING_VARIABLE	=64
+n	127	length	METHOD	~java.lang.String.length()
+n	16	String	CLASS	~java.lang.String
+n	163	s	BINDING_VARIABLE	=64
+n	170	length	METHOD	~java.lang.String.length()
+n	32	Object	CLASS	~java.lang.Object
+n	45	o	PARAMETER	=33
+n	63	String	CLASS	~java.lang.String
+n	88	s	BINDING_VARIABLE	=64
+n	96	isEmpty	METHOD	~java.lang.String.isEmpty()
+t	177	CLASS	A
+v	17	s	FIELD	-	-
+v	33	o	PARAMETER	e	-
+v	64	s	BINDING_VARIABLE	e	-
+# member-class-chain
+n	100	B	CLASS	=94
+n	47	A	CLASS	=35
+n	49	B	CLASS	=33
+n	51	C	CLASS	=31
+n	56	A	CLASS	=35
+n	58	B	CLASS	=33
+n	63	A	CLASS	=35
+n	65	B	CLASS	=33
+n	67	C	CLASS	=31
+n	98	E	CLASS	=96
+t	105	CLASS	D
+t	31	CLASS	A$B$C
+t	33	CLASS	A$B
+t	35	CLASS	A
+t	94	CLASS	D$E$B
+t	96	CLASS	D$E
+v	101	d	FIELD	-	-
+v	52	a	FIELD	-	-
+v	59	b	FIELD	-	-
+v	70	c	FIELD	-	-
+# method-and-field-names
+m	117	h	METHOD
+m	21	f	METHOD
+m	43	g	METHOD
+m	92	a	METHOD
+n	131	a	METHOD	=92
+n	135	f	FIELD	=14
+n	139	a	METHOD	=92
+n	143	f	METHOD	=21
+n	35	f	FIELD	=14	=150
+n	57	f	METHOD	=21
+n	68	f	METHOD	=21
+n	79	f	FIELD	=14
+n	91	A	CLASS	=150
+o	66	this	=150	=150
+o	77	this	=150	=150
+t	150	CLASS	A
+v	14	f	FIELD	-	-
+# method-parameters-of-anonymous-class
+m	119	a	METHOD
+m	24	f	METHOD
+m	61	g	METHOD
+m	92	h	METHOD
+n	111	a	PARAMETER	=98
+n	133	a	PARAMETER	=30
+n	23	Object	CLASS	~java.lang.Object
+n	52	Object	CLASS	~java.lang.Object
+n	80	a	PARAMETER	=30
+n	84	b	PARAMETER	=67
+t	138	CLASS	A$1
+t	143	CLASS	A
+v	14	a	FIELD	-	-
+v	30	a	PARAMETER	e	-
+v	67	b	PARAMETER	e	-
+v	98	a	PARAMETER	e	-
+# method-references
+m	115	n	METHOD
+m	415	f	METHOD
+m	56	<init>	CONSTRUCTOR
+m	64	<init>	CONSTRUCTOR
+m	88	m	METHOD
+n	107	a	PARAMETER	=94
+n	11	java	PACKAGE	~java
+n	136	B	CLASS	=134
+n	148	Supplier	INTERFACE	~java.util.function.Supplier
+n	150	B	CLASS	=134
+n	157	B	CLASS	=134
+n	16	util	PACKAGE	~java.util
+n	162	<init>	CONSTRUCTOR	=56
+n	175	IntFunction	INTERFACE	~java.util.function.IntFunction
+n	177	B	CLASS	=134
+n	184	A	CLASS	=449
+n	186	B	CLASS	=134
+n	191	<init>	CONSTRUCTOR	=64
+n	209	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
+n	215	B	CLASS	=134
+n	218	m	METHOD	=88
+n	233	ToIntFunction	INTERFACE	~java.util.function.ToIntFunction
+n	235	B	CLASS	=134
+n	242	B	CLASS	=134
+n	245	n	METHOD	=115
+n	25	function	PACKAGE	~java.util.function
+n	258	IntSupplier	INTERFACE	~java.util.function.IntSupplier
+n	264	b	FIELD	=137	=449
+n	267	n	METHOD	=115
+n	27	*	-	-
+n	279	b	FIELD	=137
+n	282	n	METHOD	=115
+n	297	IntFunction	INTERFACE	~java.util.function.IntFunction
+n	299	B	CLASS	=134
+n	308	B	CLASS	=134
+n	315	<init>	CONSTRUCTOR	~Array.Array(int)
+n	328	IntFunction	INTERFACE	~java.util.function.IntFunction
+n	350	<init>	CONSTRUCTOR	~Array.Array(int)
+n	360	Supplier	INTERFACE	~java.util.function.Supplier
+n	367	String	CLASS	~java.lang.String
+n	387	toString	METHOD	~java.lang.Object.toString()
+n	408	toString	METHOD	~java.lang.Object.toString()
+n	418	B	CLASS	=134
+n	435	IntSupplier	INTERFACE	~java.util.function.IntSupplier
+n	441	B	PARAMETER	=419
+n	444	n	METHOD	=115
+o	277	this	=449	=449
+o	377	this	=449	=449
+o	398	super	=449	-
+t	134	CLASS	A$B
+t	449	CLASS	A
+v	137	b	FIELD	-	-
+v	152	s	FIELD	-	-
+v	179	t	FIELD	-	-
+v	210	u	FIELD	-	-
+v	237	v	FIELD	-	-
+v	259	w	FIELD	-	-
+v	269	x	FIELD	-	-
+v	303	y	FIELD	-	-
+v	336	z	FIELD	-	-
+v	369	q	FIELD	-	-
+v	389	r	FIELD	-	-
+v	419	B	PARAMETER	e	-
+v	436	i	LOCAL_VARIABLE	e	-
+v	70	a	PARAMETER	e	-
+v	94	a	PARAMETER	e	-
+# nested-if-does-not-introduce
+m	25	f	METHOD
+n	101	s	BINDING_VARIABLE	=83
+n	106	trim	METHOD	~java.lang.String.trim()
+n	111	s	FIELD	=17	=181
+n	116	trim	METHOD	~java.lang.String.trim()
+n	128	b	PARAMETER	=45
+n	137	o	PARAMETER	=34
+n	155	String	CLASS	~java.lang.String
+n	16	String	CLASS	~java.lang.String
+n	169	s	FIELD	=17	=181
+n	174	trim	METHOD	~java.lang.String.trim()
+n	33	Object	CLASS	~java.lang.Object
+n	55	b	PARAMETER	=45
+n	64	o	PARAMETER	=34
+n	82	String	CLASS	~java.lang.String
+t	181	CLASS	A
+v	156	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	34	o	PARAMETER	e	-
+v	45	b	PARAMETER	e	-
+v	83	s	BINDING_VARIABLE	e	-
+# nested-loops-and-labels
+j	105	39
+j	150	125
+j	93	39
+m	15	f	METHOD
+n	135	n	PARAMETER	=21
+n	144	b	LOCAL_VARIABLE	=33
+n	162	b	LOCAL_VARIABLE	=33
+n	180	n	PARAMETER	=21
+n	189	c	LOCAL_VARIABLE	=36
+n	205	n	PARAMETER	=21
+n	219	n	PARAMETER	=21
+n	50	n	PARAMETER	=21
+n	66	n	PARAMETER	=21
+n	75	a	LOCAL_VARIABLE	=30
+n	86	n	PARAMETER	=21
+t	229	CLASS	A
+v	21	n	PARAMETER	-	-
+v	30	a	LOCAL_VARIABLE	-	-
+v	33	b	LOCAL_VARIABLE	e	-
+v	36	c	LOCAL_VARIABLE	e	-
+# nested-switches
+m	32	f	METHOD
+n	105	a	LOCAL_VARIABLE	=68
+n	117	b	LOCAL_VARIABLE	=100
+n	126	b	FIELD	=24
+n	130	a	LOCAL_VARIABLE	=68
+n	142	a	LOCAL_VARIABLE	=68
+n	151	a	FIELD	=21
+n	155	b	FIELD	=24
+n	52	x	PARAMETER	=38
+n	84	a	LOCAL_VARIABLE	=68
+t	160	CLASS	A
+v	100	b	LOCAL_VARIABLE	-	-
+v	21	a	FIELD	s	-
+v	24	b	FIELD	s	-
+v	38	x	PARAMETER	e	-
+v	68	a	LOCAL_VARIABLE	-	-
+# never-assigned-again
+m	15	f	METHOD
+n	104	i	LOCAL_VARIABLE	=82
+n	119	i	LOCAL_VARIABLE	=82
+n	180	n	LOCAL_VARIABLE	=161
+n	212	f	METHOD	=15
+n	245	RuntimeException	CLASS	~java.lang.RuntimeException
+n	265	Error	CLASS	~java.lang.Error
+n	272	y	EXCEPTION_PARAMETER	=266
+n	55	b	PARAMETER	=28
+n	62	d	LOCAL_VARIABLE	=44
+n	67	e	LOCAL_VARIABLE	=51
+n	97	i	LOCAL_VARIABLE	=82
+t	286	CLASS	A
+v	114	k	LOCAL_VARIABLE	e	-
+v	132	m	LOCAL_VARIABLE	e	-
+v	161	n	LOCAL_VARIABLE	-	-
+v	198	g	LOCAL_VARIABLE	f	Integer 1
+v	21	a	PARAMETER	e	-
+v	246	x	EXCEPTION_PARAMETER	e	-
+v	266	y	EXCEPTION_PARAMETER	-	-
+v	28	b	PARAMETER	-	-
+v	37	c	LOCAL_VARIABLE	e	-
+v	44	d	LOCAL_VARIABLE	-	-
+v	51	e	LOCAL_VARIABLE	e	-
+v	82	i	LOCAL_VARIABLE	-	-
+v	89	j	LOCAL_VARIABLE	e	-
+# open-constant-outside
+n	104	Long	CLASS	~java.lang.Long
+n	114	MIN_VALUE	FIELD	~java.lang.Long.MIN_VALUE
+n	135	String	CLASS	~java.lang.String
+n	150	java	PACKAGE	~java
+n	153	io	PACKAGE	~java.io
+n	158	File	CLASS	~java.io.File
+n	168	separator	FIELD	~java.io.File.separator
+n	202	Integer	CLASS	~java.lang.Integer
+n	212	MIN_VALUE	FIELD	~java.lang.Integer.MIN_VALUE
+n	237	Object	CLASS	~java.lang.Object
+n	249	Integer	CLASS	~java.lang.Integer
+n	259	MAX_VALUE	FIELD	~java.lang.Integer.MAX_VALUE
+n	38	Integer	CLASS	~java.lang.Integer
+n	48	MAX_VALUE	FIELD	~java.lang.Integer.MAX_VALUE
+n	72	a	FIELD	=27
+t	262	CLASS	A
+v	136	d	FIELD	sf	-
+v	191	e	FIELD	sf	Boolean true
+v	238	f	FIELD	sf	-
+v	27	a	FIELD	sf	Integer 2147483647
+v	67	b	FIELD	sf	Integer -2147483648
+v	96	c	FIELD	sf	Long -9223372036854775808
+# open-flow-of-a-constant-outside
+m	25	f	METHOD
+n	108	s	BINDING_VARIABLE	=65
+n	113	trim	METHOD	~java.lang.String.trim()
+n	16	String	CLASS	~java.lang.String
+n	33	Object	CLASS	~java.lang.Object
+n	46	o	PARAMETER	=34
+n	64	String	CLASS	~java.lang.String
+n	85	Integer	CLASS	~java.lang.Integer
+n	95	MAX_VALUE	FIELD	~java.lang.Integer.MAX_VALUE
+t	120	CLASS	A
+v	17	s	FIELD	-	-
+v	34	o	PARAMETER	e	-
+v	65	s	BINDING_VARIABLE	e	-
+# or-introduces-nothing-when-true
+m	25	f	METHOD
+n	117	String	CLASS	~java.lang.String
+n	125	b	PARAMETER	=45
+n	128	s	FIELD	=17	=225
+n	133	trim	METHOD	~java.lang.String.trim()
+n	143	s	FIELD	=17	=225
+n	148	trim	METHOD	~java.lang.String.trim()
+n	16	String	CLASS	~java.lang.String
+n	160	o	PARAMETER	=34
+n	178	String	CLASS	~java.lang.String
+n	185	b	PARAMETER	=45
+n	190	s	FIELD	=17	=225
+n	195	trim	METHOD	~java.lang.String.trim()
+n	200	b	PARAMETER	=45
+n	213	s	FIELD	=17	=225
+n	218	trim	METHOD	~java.lang.String.trim()
+n	33	Object	CLASS	~java.lang.Object
+n	55	o	PARAMETER	=34
+n	73	String	CLASS	~java.lang.String
+n	80	b	PARAMETER	=45
+n	83	s	FIELD	=17	=225
+n	88	trim	METHOD	~java.lang.String.trim()
+n	99	o	PARAMETER	=34
+t	225	CLASS	A
+v	118	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	179	s	BINDING_VARIABLE	e	-
+v	34	o	PARAMETER	e	-
+v	45	b	PARAMETER	-	-
+v	74	s	BINDING_VARIABLE	e	-
+# other-operators-introduce-nothing
+m	38	length	METHOD
+m	71	f	METHOD
+n	102	o	PARAMETER	=80
+n	120	String	CLASS	~java.lang.String
+n	134	s	CLASS	=62
+n	141	length	METHOD	=38
+n	151	o	PARAMETER	=80
+n	169	String	CLASS	~java.lang.String
+n	182	s	CLASS	=62
+n	189	length	METHOD	=38
+n	199	o	PARAMETER	=80
+n	217	String	CLASS	~java.lang.String
+n	230	s	CLASS	=62
+n	237	length	METHOD	=38
+n	248	b	LOCAL_VARIABLE	=93
+n	252	o	PARAMETER	=80
+n	270	String	CLASS	~java.lang.String
+n	275	s	CLASS	=62
+n	282	length	METHOD	=38
+n	315	o	PARAMETER	=80
+n	333	String	CLASS	~java.lang.String
+n	341	s	CLASS	=62
+n	348	length	METHOD	=38
+n	79	Object	CLASS	~java.lang.Object
+t	368	CLASS	A
+t	62	CLASS	A$s
+v	121	s	BINDING_VARIABLE	e	-
+v	170	s	BINDING_VARIABLE	e	-
+v	218	s	BINDING_VARIABLE	e	-
+v	271	s	BINDING_VARIABLE	e	-
+v	334	s	BINDING_VARIABLE	e	-
+v	80	o	PARAMETER	e	-
+v	93	b	LOCAL_VARIABLE	e	-
+# own-initializer-sees-the-variable
+m	32	f	METHOD
+m	75	g	METHOD
+n	107	x	LOCAL_VARIABLE	=92
+n	48	x	LOCAL_VARIABLE	=42
+n	67	x	LOCAL_VARIABLE	=42
+n	90	x	FIELD	=21
+n	97	a	LOCAL_VARIABLE	=85
+t	112	CLASS	A
+v	21	x	FIELD	s	-
+v	42	x	LOCAL_VARIABLE	-	-
+v	85	a	LOCAL_VARIABLE	e	-
+v	92	x	LOCAL_VARIABLE	e	-
+# own-package-name
+n	11	q	PACKAGE	~p.q
+n	24	p	PACKAGE	~p
+n	26	q	PACKAGE	~p.q
+n	28	A	CLASS	=94
+n	55	p	PACKAGE	~p
+n	57	q	PACKAGE	~p.q
+n	59	A	CLASS	=94
+n	61	s	FIELD	=43
+n	83	p	PACKAGE	~p
+n	85	q	PACKAGE	~p.q
+n	87	A	CLASS	=94
+n	89	B	CLASS	=81
+n	9	p	PACKAGE	~p
+t	81	CLASS	p.q.A$B
+t	94	CLASS	p.q.A
+v	29	a	FIELD	-	-
+v	43	s	FIELD	s	-
+v	50	f	FIELD	-	-
+v	90	b	FIELD	-	-
+# own-string-class
+n	158	String	CLASS	~java.lang.String
+n	51	java	PACKAGE	~java
+n	56	lang	PACKAGE	~java.lang
+n	63	String	CLASS	~java.lang.String
+n	92	String	CLASS	=33
+t	128	CLASS	A
+t	169	CLASS	B
+t	33	CLASS	A$String
+v	120	c	FIELD	sf	Integer 1
+v	159	d	FIELD	sf	String y
+v	64	a	FIELD	sf	String x
+v	93	b	FIELD	sf	-
+# package-and-class-of-one-name
+n	12	Case	PACKAGE	~Case
+n	38	Case	CLASS	=78
+n	49	Case	CLASS	=78
+n	58	Case	FIELD	=39
+n	63	Case	FIELD	=39
+n	73	Case	FIELD	=39
+n	75	f	FIELD	=50
+t	78	CLASS	Case.Case
+v	39	Case	FIELD	s	-
+v	50	f	FIELD	-	-
+v	65	g	FIELD	-	-
+# parameter-hides-field
+m	20	<init>	CONSTRUCTOR
+m	57	f	METHOD
+m	81	g	METHOD
+n	103	y	PARAMETER	=90
+n	110	length	FIELD	~Array.length
+n	114	x	FIELD	=14	=119
+n	37	x	FIELD	=14
+n	41	x	PARAMETER	=26
+n	44	y	FIELD	=17	=119
+n	48	x	PARAMETER	=26
+n	69	x	PARAMETER	=63
+n	73	y	FIELD	=17	=119
+o	35	this	=119	=119
+t	119	CLASS	A
+v	14	x	FIELD	-	-
+v	17	y	FIELD	-	-
+v	26	x	PARAMETER	e	-
+v	63	x	PARAMETER	-	-
+v	90	y	PARAMETER	e	-
+# parameters-of-lambdas
+m	226	m	METHOD
+m	247	n	METHOD
+m	261	o	METHOD
+m	304	p	METHOD
+m	327	q	METHOD
+n	107	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
+n	11	java	PACKAGE	~java
+n	127	c	LOCAL_VARIABLE	=123
+n	131	a	PARAMETER	=112
+n	145	a	PARAMETER	=112
+n	152	d	LOCAL_VARIABLE	=137
+n	16	util	PACKAGE	~java.util
+n	164	d	LOCAL_VARIABLE	=137
+n	178	c	LOCAL_VARIABLE	=123
+n	182	d	LOCAL_VARIABLE	=137
+n	25	function	PACKAGE	~java.util.function
+n	27	*	-	-
+n	280	c	PARAMETER	=267
+n	339	e	PARAMETER	=333
+n	56	IntBinaryOperator	INTERFACE	~java.util.function.IntBinaryOperator
+n	74	a	PARAMETER	=62
+n	86	b	PARAMETER	=65
+t	285	CLASS	A$B
+t	348	INTERFACE	A$I
+t	350	CLASS	A
+v	108	g	FIELD	-	-
+v	112	a	PARAMETER	e	-
+v	123	c	LOCAL_VARIABLE	e	-
+v	137	d	LOCAL_VARIABLE	e	-
+v	232	a	PARAMETER	-	-
+v	253	b	PARAMETER	-	-
+v	267	c	PARAMETER	e	-
+v	310	d	PARAMETER	-	-
+v	333	e	PARAMETER	-	-
+v	57	f	FIELD	-	-
+v	62	a	PARAMETER	-	-
+v	65	b	PARAMETER	e	-
+# parent-named-like-a-later-local-class
+m	122	g	METHOD
+m	170	g	METHOD
+m	51	f	METHOD
+n	115	L	CLASS	=78
+n	136	x	FIELD	=31	=145
+n	140	y	FIELD	=43	=197
+n	163	P	CLASS	=97
+n	184	x	FIELD	=40	=197
+n	188	y	FIELD	=93	=193
+n	74	P	CLASS	=35
+t	145	CLASS	A$1M
+t	193	CLASS	A$1N
+t	197	CLASS	A
+t	35	CLASS	A$P
+t	78	CLASS	A$1L
+t	97	CLASS	A$1P
+v	31	x	FIELD	-	-
+v	40	x	FIELD	-	-
+v	43	y	FIELD	-	-
+v	93	y	FIELD	-	-
+# parentheses-and-double-negation
+m	25	f	METHOD
+n	109	String	CLASS	~java.lang.String
+n	116	s	BINDING_VARIABLE	=110
+n	121	trim	METHOD	~java.lang.String.trim()
+n	131	s	FIELD	=17	=143
+n	136	trim	METHOD	~java.lang.String.trim()
+n	16	String	CLASS	~java.lang.String
+n	33	Object	CLASS	~java.lang.Object
+n	48	o	PARAMETER	=34
+n	66	String	CLASS	~java.lang.String
+n	73	s	BINDING_VARIABLE	=67
+n	78	trim	METHOD	~java.lang.String.trim()
+n	91	o	PARAMETER	=34
+t	143	CLASS	A
+v	110	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	34	o	PARAMETER	e	-
+v	67	s	BINDING_VARIABLE	e	-
+# pattern-as-an-argument
+m	28	g	METHOD
+m	70	f	METHOD
+n	109	String	CLASS	~java.lang.String
+n	116	s	BINDING_VARIABLE	=110
+n	124	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	129	s	FIELD	=17	=214
+n	133	s	FIELD	=17	=214
+n	138	trim	METHOD	~java.lang.String.trim()
+n	147	g	METHOD	=28
+n	151	o	PARAMETER	=79
+n	16	String	CLASS	~java.lang.String
+n	169	String	CLASS	~java.lang.String
+n	175	s	FIELD	=17	=214
+n	181	s	FIELD	=17	=214
+n	189	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	202	s	FIELD	=17	=214
+n	207	trim	METHOD	~java.lang.String.trim()
+n	47	Object	CLASS	~java.lang.Object
+n	61	a	PARAMETER	=38
+n	78	Object	CLASS	~java.lang.Object
+n	89	g	METHOD	=28
+n	91	o	PARAMETER	=79
+t	214	CLASS	A
+v	110	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	170	s	BINDING_VARIABLE	e	-
+v	38	a	PARAMETER	e	-
+v	48	b	PARAMETER	e	-
+v	79	o	PARAMETER	e	-
+# pattern-behind-an-unconditional-loop
+m	150	g	METHOD
+m	25	f	METHOD
+n	104	o	PARAMETER	=34
+n	134	s	BINDING_VARIABLE	=65
+n	139	trim	METHOD	~java.lang.String.trim()
+n	158	Object	CLASS	~java.lang.Object
+n	16	String	CLASS	~java.lang.String
+n	186	o	PARAMETER	=159
+n	204	String	CLASS	~java.lang.String
+n	212	o	PARAMETER	=159
+n	232	s	BINDING_VARIABLE	=205
+n	237	trim	METHOD	~java.lang.String.trim()
+n	251	s	FIELD	=17	=263
+n	256	trim	METHOD	~java.lang.String.trim()
+n	33	Object	CLASS	~java.lang.Object
+n	46	o	PARAMETER	=34
+n	64	String	CLASS	~java.lang.String
+n	91	o	PARAMETER	=34
+t	263	CLASS	A
+v	159	o	PARAMETER	-	-
+v	17	s	FIELD	-	-
+v	205	s	BINDING_VARIABLE	e	-
+v	34	o	PARAMETER	-	-
+v	65	s	BINDING_VARIABLE	e	-
+# pattern-in-a-condition-of-a-statement
+m	24	f	METHOD
+n	110	o	PARAMETER	=33
+n	128	String	CLASS	~java.lang.String
+n	134	s	BINDING_VARIABLE	=129
+n	141	length	METHOD	~java.lang.String.length()
+n	16	String	CLASS	~java.lang.String
+n	160	Object	CLASS	~java.lang.Object
+n	166	o	PARAMETER	=33
+n	184	String	CLASS	~java.lang.String
+n	190	s	BINDING_VARIABLE	=185
+n	200	x	LOCAL_VARIABLE	=161
+n	211	x	LOCAL_VARIABLE	=161
+n	215	o	PARAMETER	=33
+n	233	String	CLASS	~java.lang.String
+n	239	s	BINDING_VARIABLE	=234
+n	244	trim	METHOD	~java.lang.String.trim()
+n	274	o	PARAMETER	=33
+n	292	String	CLASS	~java.lang.String
+n	298	s	BINDING_VARIABLE	=293
+n	310	s	FIELD	=17	=343
+n	315	trim	METHOD	~java.lang.String.trim()
+n	32	Object	CLASS	~java.lang.Object
+n	329	s	FIELD	=17	=343
+n	336	length	METHOD	~java.lang.String.length()
+n	46	o	PARAMETER	=33
+n	64	String	CLASS	~java.lang.String
+n	71	s	BINDING_VARIABLE	=65
+n	79	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	85	s	FIELD	=17	=343
+n	92	o	PARAMETER	=33
+o	305	this	=343	=343
+t	343	CLASS	A
+v	129	s	BINDING_VARIABLE	e	-
+v	161	x	LOCAL_VARIABLE	-	-
+v	17	s	FIELD	-	-
+v	185	s	BINDING_VARIABLE	e	-
+v	234	s	BINDING_VARIABLE	e	-
+v	293	s	BINDING_VARIABLE	e	-
+v	33	o	PARAMETER	e	-
+v	65	s	BINDING_VARIABLE	e	-
+# pattern-in-a-field-initializer
+n	102	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	111	s	FIELD	=46
+n	130	o	FIELD	=24
+n	148	String	CLASS	~java.lang.String
+n	154	s	BINDING_VARIABLE	=149
+n	161	length	METHOD	~java.lang.String.length()
+n	167	s	FIELD	=46
+n	174	length	METHOD	~java.lang.String.length()
+n	187	o	FIELD	=24
+n	205	String	CLASS	~java.lang.String
+n	227	s	BINDING_VARIABLE	=206
+n	23	Object	CLASS	~java.lang.Object
+n	232	trim	METHOD	~java.lang.String.trim()
+n	244	String	CLASS	~java.lang.String
+n	250	s	FIELD	=46
+n	45	String	CLASS	~java.lang.String
+n	69	o	FIELD	=24
+n	87	String	CLASS	~java.lang.String
+n	94	s	BINDING_VARIABLE	=88
+t	253	CLASS	A
+v	106	c	FIELD	s	-
+v	125	n	FIELD	-	-
+v	149	s	BINDING_VARIABLE	e	-
+v	206	s	BINDING_VARIABLE	e	-
+v	24	o	FIELD	s	-
+v	245	t	FIELD	-	-
+v	46	s	FIELD	s	-
+v	64	b	FIELD	s	-
+v	88	s	BINDING_VARIABLE	e	-
+# pattern-in-lambda-and-class
+m	184	m	METHOD
+m	54	f	METHOD
+n	11	java	PACKAGE	~java
+n	114	Runnable	INTERFACE	~java.lang.Runnable
+n	126	s	BINDING_VARIABLE	=94
+n	131	trim	METHOD	~java.lang.String.trim()
+n	145	Object	CLASS	~java.lang.Object
+n	156	String	CLASS	~java.lang.String
+n	16	util	PACKAGE	~java.util
+n	169	s	FIELD	=157	=212
+n	176	length	METHOD	~java.lang.String.length()
+n	198	s	FIELD	=157	=212
+n	205	length	METHOD	~java.lang.String.length()
+n	224	Object	CLASS	~java.lang.Object
+n	238	s	BINDING_VARIABLE	=94
+n	245	length	METHOD	~java.lang.String.length()
+n	25	function	PACKAGE	~java.util.function
+n	261	Predicate	INTERFACE	~java.util.function.Predicate
+n	268	Object	CLASS	~java.lang.Object
+n	27	*	-	-
+n	280	q	PARAMETER	=274
+n	298	String	CLASS	~java.lang.String
+n	305	t	BINDING_VARIABLE	=299
+n	312	equals	METHOD	~java.lang.String.equals(java.lang.Object)
+n	314	s	BINDING_VARIABLE	=94
+n	320	s	BINDING_VARIABLE	=94
+n	328	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	45	String	CLASS	~java.lang.String
+n	62	Object	CLASS	~java.lang.Object
+n	75	o	PARAMETER	=63
+n	93	String	CLASS	~java.lang.String
+t	212	CLASS	A$1
+t	250	CLASS	A$2
+t	335	CLASS	A
+v	115	r	LOCAL_VARIABLE	e	-
+v	157	s	FIELD	-	-
+v	164	n	FIELD	-	-
+v	233	n	FIELD	-	-
+v	270	p	LOCAL_VARIABLE	e	-
+v	274	q	PARAMETER	e	-
+v	299	t	BINDING_VARIABLE	e	-
+v	46	s	FIELD	-	-
+v	63	o	PARAMETER	e	-
+v	94	s	BINDING_VARIABLE	e	-
+# permits-and-interfaces
+n	28	S	INTERFACE	=65
+n	30	X	RECORD	=63
+n	33	Y	CLASS	=103
+n	59	S	INTERFACE	=65
+n	92	S	INTERFACE	=65
+n	96	S	INTERFACE	=65
+n	98	X	RECORD	=63
+t	103	CLASS	Y
+t	63	RECORD	S$X
+t	65	INTERFACE	S
+v	99	x	FIELD	-	-
+# private-field-hides-the-one-behind-it
+m	139	h	METHOD
+m	190	h	METHOD
+n	132	P	CLASS	=107
+n	153	p	FIELD	=21
+n	183	O	CLASS	=56
+n	204	p	FIELD	=52
+n	81	O	CLASS	=56
+t	107	CLASS	A$P
+t	158	CLASS	A$C
+t	209	CLASS	A$D
+t	211	CLASS	A
+t	56	CLASS	A$O
+v	103	p	FIELD	s	-
+v	21	p	FIELD	s	-
+v	52	p	FIELD	s	-
+# private-field-is-not-inherited
+m	94	h	METHOD
+n	108	p	FIELD	=14	=135
+n	118	p	FIELD	=46
+n	128	q	FIELD	=61
+n	87	P	CLASS	=69
+o	116	super	=133	-
+o	126	super	=133	-
+t	133	CLASS	A$C
+t	135	CLASS	A
+t	69	CLASS	A$P
+v	14	p	FIELD	-	-
+v	46	p	FIELD	-	-
+v	61	q	FIELD	-	-
+# qualified-name-through-a-variable
+m	33	f	METHOD
+n	101	length	FIELD	~Array.length
+n	11	A	CLASS	=106
+n	23	A	CLASS	=106
+n	36	A	CLASS	=106
+n	50	n	FIELD	=12	=106
+n	52	v	FIELD	=19
+n	56	n	FIELD	=12	=106
+n	58	n	FIELD	=12
+n	60	v	FIELD	=19
+n	64	p	PARAMETER	=37
+n	66	n	FIELD	=12
+n	68	v	FIELD	=19
+n	72	m	FIELD	=26	=106
+n	77	v	FIELD	=19
+n	81	m	FIELD	=26	=106
+n	88	length	FIELD	~Array.length
+n	92	n	FIELD	=12	=106
+n	94	m	FIELD	=26
+t	106	CLASS	A
+v	12	n	FIELD	-	-
+v	19	v	FIELD	-	-
+v	26	m	FIELD	-	-
+v	37	p	PARAMETER	e	-
+# qualified-static-fields
+m	106	f	METHOD
+n	120	A	CLASS	=178
+n	122	s	FIELD	=21
+n	126	B	CLASS	=101
+n	128	s	FIELD	=52
+n	132	A	CLASS	=178
+n	134	B	CLASS	=101
+n	136	s	FIELD	=52
+n	140	B	CLASS	=101
+n	142	C	CLASS	=99
+n	144	s	FIELD	=95
+n	148	A	CLASS	=178
+n	150	B	CLASS	=101
+n	152	C	CLASS	=99
+n	154	s	FIELD	=95
+n	158	A	CLASS	=178
+n	160	B	CLASS	=101
+n	162	b	FIELD	=64
+n	171	hashCode	METHOD	~java.lang.Object.hashCode()
+n	63	B	CLASS	=101
+t	101	CLASS	A$B
+t	178	CLASS	A
+t	99	CLASS	A$B$C
+v	21	s	FIELD	s	-
+v	52	s	FIELD	s	-
+v	64	b	FIELD	s	-
+v	95	s	FIELD	s	-
+# receiver-parameters
+m	119	h	METHOD
+m	15	f	METHOD
+m	34	g	METHOD
+m	70	<init>	CONSTRUCTOR
+m	86	<init>	CONSTRUCTOR
+n	108	b	PARAMETER	=102
+n	122	A	CLASS	=138
+n	124	B	CLASS	=136
+n	18	A	CLASS	=138
+n	37	A	CLASS	=138
+n	54	a	PARAMETER	=48
+n	73	A	CLASS	=138
+n	75	A	CLASS	=138
+n	89	A	CLASS	=138
+n	91	A	CLASS	=138
+o	129	this	=136	=136
+o	23	this	=138	=138
+o	42	this	=138	=138
+o	80	this	=138	=138
+o	96	this	=138	=138
+t	136	CLASS	A$B
+t	138	CLASS	A
+v	102	b	PARAMETER	-	-
+v	125	this	PARAMETER	-	-
+v	19	this	PARAMETER	-	-
+v	38	this	PARAMETER	-	-
+v	48	a	PARAMETER	-	-
+v	74	this	PARAMETER	-	-
+v	90	this	PARAMETER	-	-
+# record-and-enum-parents-are-known
+m	105	f	METHOD
+m	149	z	METHOD
+m	65	f	METHOD
+n	119	x	FIELD	=21
+n	124	Y	CLASS	=42
+n	163	x2	FIELD	=184
+n	79	x	FIELD	=21
+n	83	a	FIELD	=56	=88
+t	129	ENUM	A$E
+t	166	ANNOTATION_TYPE	A$N
+t	193	CLASS	A
+t	42	CLASS	A$Y
+t	88	RECORD	A$R
+v	125	y	FIELD	-	-
+v	184	x2	FIELD	sf	Integer 1
+v	21	x	FIELD	s	-
+v	56	a	FIELD	f	-
+v	98	P	ENUM_CONSTANT	sf	-
+# record-canonical-constructor
+m	102	s	METHOD
+m	25	<init>	CONSTRUCTOR
+m	80	a	METHOD
+n	121	a	FIELD	=13	=139
+n	125	b	PARAMETER	=108
+n	134	b	FIELD	=20
+n	49	a	FIELD	=13
+n	53	b	PARAMETER	=38
+n	61	b	FIELD	=20
+n	65	a	PARAMETER	=31
+n	94	a	FIELD	=13	=139
+o	132	this	=139	=139
+o	47	this	=139	=139
+o	59	this	=139	=139
+t	139	RECORD	R
+v	108	b	PARAMETER	e	-
+v	13	a	FIELD	f	-
+v	20	b	FIELD	f	-
+v	31	a	PARAMETER	e	-
+v	38	b	PARAMETER	e	-
+# record-compact-constructor
+m	112	f	METHOD
+m	137	<init>	CONSTRUCTOR
+m	172	of	METHOD
+m	52	<init>	CONSTRUCTOR
+n	104	length	FIELD	~Array.length
+n	126	a	FIELD	=13	=204
+n	130	c	FIELD	=33	=204
+n	152	this	CONSTRUCTOR	=52
+n	154	a	PARAMETER	=143
+n	171	R	RECORD	=204
+n	196	R	RECORD	=204
+n	198	b	PARAMETER	=179
+n	22	String	CLASS	~java.lang.String
+n	61	a	PARAMETER	=9
+n	65	n	FIELD	=49
+n	68	a	PARAMETER	=9
+n	72	n	FIELD	=49
+n	75	b	PARAMETER	=16
+n	79	b	PARAMETER	=16
+n	84	trim	METHOD	~java.lang.String.trim()
+n	97	c	PARAMETER	=26
+t	204	RECORD	R
+v	13	a	FIELD	f	-
+v	143	a	PARAMETER	e	-
+v	16	b	PARAMETER	-	-
+v	179	b	PARAMETER	e	-
+v	23	b	FIELD	f	-
+v	26	c	PARAMETER	e	-
+v	33	c	FIELD	f	-
+v	49	n	FIELD	s	-
+v	9	a	PARAMETER	-	-
+v	92	d	LOCAL_VARIABLE	e	-
+# record-header-is-in-the-body
+m	110	value	METHOD
+n	11	In	CLASS	=50
+n	18	An	ANNOTATION_TYPE	=120
+n	20	K	FIELD	=68
+t	120	ANNOTATION_TYPE	An
+t	50	CLASS	R$In
+t	76	RECORD	R
+t	89	CLASS	In
+v	12	a	FIELD	f	-
+v	26	b	FIELD	f	-
+v	68	K	FIELD	sf	Integer 1
+# record-members
+m	69	g	METHOD
+n	101	T	TYPE_PARAMETER	=9
+n	107	a	FIELD	=14	=112
+n	13	T	TYPE_PARAMETER	=9
+n	18	R	RECORD	=112
+n	21	In	RECORD	=52
+n	23	T	TYPE_PARAMETER	=9
+n	45	U	TYPE_PARAMETER	=41
+n	68	T	TYPE_PARAMETER	=9
+n	84	in	FIELD	=25	=112
+n	86	a	FIELD	=46
+p	41	U
+p	9	T
+t	110	CLASS	R$C
+t	112	RECORD	R
+t	52	RECORD	R$In
+v	102	t	FIELD	-	-
+v	14	a	FIELD	f	-
+v	25	in	FIELD	f	-
+v	46	a	FIELD	f	-
+v	64	k	FIELD	s	-
+# record-patterns
+m	79	f	METHOD
+n	111	P	RECORD	=32
+n	119	Integer	CLASS	~java.lang.Integer
+n	124	P	RECORD	=32
+n	138	String	CLASS	~java.lang.String
+n	147	x	BINDING_VARIABLE	=120
+n	15	Object	CLASS	~java.lang.Object
+n	156	x	BINDING_VARIABLE	=120
+n	161	y	BINDING_VARIABLE	=129
+n	170	toString	METHOD	~java.lang.Object.toString()
+n	175	z	BINDING_VARIABLE	=139
+n	180	trim	METHOD	~java.lang.String.trim()
+n	194	x	FIELD	=68	=304
+n	199	y	FIELD	=71	=304
+n	212	o	PARAMETER	=88
+n	225	Q	RECORD	=53
+n	230	P	RECORD	=32
+n	25	Object	CLASS	~java.lang.Object
+n	257	x	BINDING_VARIABLE	=235
+n	266	toString	METHOD	~java.lang.Object.toString()
+n	271	y	BINDING_VARIABLE	=242
+n	280	toString	METHOD	~java.lang.Object.toString()
+n	290	x	FIELD	=68
+n	299	y	FIELD	=71
+n	46	T	TYPE_PARAMETER	=42
+n	87	Object	CLASS	~java.lang.Object
+n	98	o	PARAMETER	=88
+o	288	this	=304	=304
+o	297	this	=304	=304
+p	42	T
+t	304	CLASS	A
+t	32	RECORD	P
+t	53	RECORD	Q
+v	120	x	BINDING_VARIABLE	-	-
+v	129	y	BINDING_VARIABLE	e	-
+v	139	z	BINDING_VARIABLE	e	-
+v	16	x	FIELD	f	-
+v	235	x	BINDING_VARIABLE	e	-
+v	242	y	BINDING_VARIABLE	e	-
+v	26	y	FIELD	f	-
+v	47	t	FIELD	f	-
+v	68	x	FIELD	-	-
+v	71	y	FIELD	-	-
+v	88	o	PARAMETER	e	-
+# resource-is-a-variable
+m	63	f	METHOD
+n	11	java	PACKAGE	~java
+n	115	StringReader	CLASS	~java.io.StringReader
+n	128	q	LOCAL_VARIABLE	=95
+n	131	R	FIELD	=48
+n	133	A	CLASS	=154
+n	135	R	FIELD	=48
+n	14	io	PACKAGE	~java.io
+n	140	q	LOCAL_VARIABLE	=95
+n	145	read	METHOD	~java.io.Reader.read()
+n	16	*	-	-
+n	47	Reader	CLASS	~java.io.Reader
+n	85	IOException	CLASS	~java.io.IOException
+n	94	Reader	CLASS	~java.io.Reader
+t	154	CLASS	A
+v	48	R	FIELD	sf	-
+v	95	q	LOCAL_VARIABLE	e	-
+# resources
+m	66	f	METHOD
+n	102	IOException	CLASS	~java.io.IOException
+n	11	java	PACKAGE	~java
+n	116	Reader	CLASS	~java.io.Reader
+n	137	StringReader	CLASS	~java.io.StringReader
+n	14	io	PACKAGE	~java.io
+n	16	*	-	-
+n	169	BufferedReader	CLASS	~java.io.BufferedReader
+n	171	r	RESOURCE_VARIABLE	=117
+n	176	p	PARAMETER	=81
+n	183	q	FIELD	=51
+n	188	b	RESOURCE_VARIABLE	=147
+n	193	read	METHOD	~java.io.BufferedReader.read()
+n	198	r	RESOURCE_VARIABLE	=117
+n	203	read	METHOD	~java.io.Reader.read()
+n	227	IOException	CLASS	~java.io.IOException
+n	234	r	FIELD	=35	=282
+n	239	read	METHOD	~java.io.Reader.read()
+n	256	r	FIELD	=35	=282
+n	262	close	METHOD	~java.io.Reader.close()
+n	269	r	FIELD	=35	=282
+n	275	close	METHOD	~java.io.Reader.close()
+n	34	Reader	CLASS	~java.io.Reader
+n	50	Reader	CLASS	~java.io.Reader
+n	80	Reader	CLASS	~java.io.Reader
+o	181	this	=282	=282
+t	282	CLASS	A
+v	117	r	RESOURCE_VARIABLE	f	-
+v	147	b	RESOURCE_VARIABLE	f	-
+v	228	x	EXCEPTION_PARAMETER	e	-
+v	35	r	FIELD	-	-
+v	51	q	FIELD	f	-
+v	81	p	PARAMETER	f	-
+# same-name-in-every-space
+j	82	38
+j	91	38
+m	29	a	METHOD
+n	113	a	PARAMETER	=33
+n	115	a	FIELD	=19
+n	117	a	METHOD	=29
+n	119	a	PARAMETER	=33
+n	121	a	FIELD	=19
+n	18	a	CLASS	=127
+n	23	a	CLASS	=127
+n	28	a	CLASS	=127
+n	32	a	CLASS	=127
+n	53	a	PARAMETER	=33
+n	57	a	PARAMETER	=33
+n	59	a	METHOD	=29
+n	61	a	PARAMETER	=33
+n	63	a	FIELD	=19
+n	71	a	PARAMETER	=33
+n	73	a	FIELD	=19
+n	75	b	FIELD	=24
+n	80	a	PARAMETER	=33
+t	127	CLASS	a
+v	19	a	FIELD	s	-
+v	24	b	FIELD	-	-
+v	33	a	PARAMETER	-	-
+# same-name-in-sibling-lambdas
+m	44	f	METHOD
+n	11	java	PACKAGE	~java
+n	118	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
+n	139	x	PARAMETER	=123
+n	153	t	LOCAL_VARIABLE	=134
+n	16	util	PACKAGE	~java.util
+n	178	t	LOCAL_VARIABLE	=162
+n	25	function	PACKAGE	~java.util.function
+n	27	*	-	-
+n	66	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
+n	87	x	PARAMETER	=71
+n	97	t	LOCAL_VARIABLE	=82
+t	183	CLASS	A
+v	119	b	LOCAL_VARIABLE	e	-
+v	123	x	PARAMETER	e	-
+v	134	t	LOCAL_VARIABLE	e	-
+v	162	t	LOCAL_VARIABLE	e	-
+v	173	x	LOCAL_VARIABLE	e	-
+v	67	a	LOCAL_VARIABLE	e	-
+v	71	x	PARAMETER	e	-
+v	82	t	LOCAL_VARIABLE	e	-
+# same-name-twice
+m	18	f	METHOD
+m	97	g	METHOD
+n	105	Object	CLASS	~java.lang.Object
+n	116	o	PARAMETER	=106
+n	134	String	CLASS	~java.lang.String
+n	139	s	BINDING_VARIABLE	=135
+n	144	trim	METHOD	~java.lang.String.trim()
+n	158	o	PARAMETER	=106
+n	183	StringBuilder	CLASS	~java.lang.StringBuilder
+n	188	s	BINDING_VARIABLE	=184
+n	196	reverse	METHOD	~java.lang.StringBuilder.reverse()
+n	212	o	PARAMETER	=106
+n	231	Integer	CLASS	~java.lang.Integer
+n	250	s	BINDING_VARIABLE	=232
+n	259	intValue	METHOD	~java.lang.Integer.intValue()
+n	26	Object	CLASS	~java.lang.Object
+n	40	o	PARAMETER	=27
+n	58	String	CLASS	~java.lang.String
+n	65	s	BINDING_VARIABLE	=59
+n	73	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	80	o	PARAMETER	=27
+t	266	CLASS	A
+v	106	o	PARAMETER	e	-
+v	135	s	BINDING_VARIABLE	e	-
+v	184	s	BINDING_VARIABLE	e	-
+v	232	s	BINDING_VARIABLE	e	-
+v	27	o	PARAMETER	e	-
+v	59	s	BINDING_VARIABLE	e	-
+# scopes-of-both-branches
+m	29	f	METHOD
+n	105	b	PARAMETER	=39
+n	109	x	LOCAL_VARIABLE	=97
+n	143	x	FIELD	=21
+n	184	x	LOCAL_VARIABLE	=176
+n	49	b	PARAMETER	=39
+n	65	x	LOCAL_VARIABLE	=57
+n	77	x	FIELD	=21
+n	89	b	PARAMETER	=39
+o	168	this	=193	=193
+t	193	CLASS	A
+v	126	x	LOCAL_VARIABLE	e	-
+v	176	x	LOCAL_VARIABLE	-	-
+v	21	x	FIELD	s	-
+v	39	b	PARAMETER	-	-
+v	57	x	LOCAL_VARIABLE	-	-
+v	97	x	LOCAL_VARIABLE	e	-
+# single-static-import-obscures-a-type
+m	112	f	METHOD
+m	91	println	METHOD
+n	121	err	FIELD	~java.lang.System.err
+n	129	println	METHOD	~java.io.PrintStream.println()
+n	134	A	CLASS	=167
+n	138	err	CLASS	=106
+n	146	println	METHOD	=91
+n	153	err	CLASS	=106
+n	18	java	PACKAGE	~java
+n	23	lang	PACKAGE	~java.lang
+n	30	System	CLASS	~java.lang.System
+n	34	err	-	-
+t	106	CLASS	A$err
+t	167	CLASS	A
+v	154	e	LOCAL_VARIABLE	e	-
+v	76	x	FIELD	s	-
+# static-and-instance-initializers-in-lambdas
+n	103	Object	CLASS	~java.lang.Object
+n	109	s	FIELD	=66	=196
+n	11	java	PACKAGE	~java
+n	119	Object	CLASS	~java.lang.Object
+n	130	o	FIELD	=104
+n	133	o	LOCAL_VARIABLE	=120
+n	137	s	FIELD	=66	=196
+n	16	util	PACKAGE	~java.util
+n	161	Runnable	INTERFACE	~java.lang.Runnable
+n	186	i	LOCAL_VARIABLE	=178
+n	25	function	PACKAGE	~java.util.function
+n	27	*	-	-
+n	47	Supplier	INTERFACE	~java.util.function.Supplier
+n	56	Supplier	INTERFACE	~java.util.function.Supplier
+n	63	Object	CLASS	~java.lang.Object
+n	92	Object	CLASS	~java.lang.Object
+o	128	this	=142	=142
+t	142	CLASS	A$1
+t	196	CLASS	A
+v	104	o	FIELD	-	-
+v	120	o	LOCAL_VARIABLE	-	-
+v	162	r	LOCAL_VARIABLE	e	-
+v	178	i	LOCAL_VARIABLE	-	-
+v	66	s	FIELD	-	-
+# static-field-of-a-subclass
+m	107	g	METHOD
+m	76	f	METHOD
+n	114	Q	CLASS	=61
+n	116	s	FIELD	=21
+n	123	Q	CLASS	=61
+n	125	s	FIELD	=21
+n	130	Q	CLASS	=61
+n	132	t	FIELD	=57
+n	137	Q	CLASS	=61
+n	139	s	FIELD	=21
+n	43	P	CLASS	=25
+n	90	Q	CLASS	=61
+n	92	s	FIELD	=21
+n	96	Q	CLASS	=61
+n	98	t	FIELD	=57
+t	144	CLASS	A
+t	25	CLASS	P
+t	61	CLASS	Q
+v	21	s	FIELD	s	-
+v	57	t	FIELD	s	-
+# static-import-and-a-type
+n	134	PI2	CLASS	=122
+n	136	e	FIELD	=118
+n	139	B	CLASS	=74
+n	152	A	CLASS	=159
+n	154	B	CLASS	=74
+n	156	c	FIELD	=70
+n	18	java	PACKAGE	~java
+n	23	lang	PACKAGE	~java.lang
+n	28	Math	CLASS	~java.lang.Math
+n	30	*	-	-
+n	84	B	CLASS	=74
+n	86	c	FIELD	=70
+t	122	CLASS	A$PI2
+t	159	CLASS	A
+t	74	CLASS	A$B
+v	118	e	FIELD	s	-
+v	127	f	FIELD	-	-
+v	140	g	FIELD	-	-
+v	147	h	FIELD	-	-
+v	70	c	FIELD	s	-
+v	79	d	FIELD	-	-
+# static-import-obscures-a-type
+m	110	f	METHOD
+m	89	println	METHOD
+n	119	out	FIELD	~java.lang.System.out
+n	127	println	METHOD	~java.io.PrintStream.println()
+n	132	A	CLASS	=203
+n	136	out	CLASS	=104
+n	144	println	METHOD	=89
+n	18	java	PACKAGE	~java
+n	194	A	CLASS	=203
+n	198	in2	CLASS	=184
+n	200	x	FIELD	=180
+n	23	lang	PACKAGE	~java.lang
+n	30	System	CLASS	~java.lang.System
+n	32	*	-	-
+t	104	CLASS	A$out
+t	184	CLASS	A$in2
+t	203	CLASS	A
+v	180	x	FIELD	s	-
+v	189	z	FIELD	-	-
+v	74	x	FIELD	s	-
+# super-calls
+m	141	n	METHOD
+m	21	m	METHOD
+m	65	m	METHOD
+n	101	A	CLASS	=276
+n	109	m	METHOD	=21
+n	115	A	CLASS	=276
+n	123	x	FIELD	=14
+n	155	A	CLASS	=276
+n	163	m	METHOD	=21
+n	169	A	CLASS	=276
+n	176	m	METHOD	=65
+n	192	Runnable	INTERFACE	~java.lang.Runnable
+n	210	m	METHOD	=21
+n	218	java	PACKAGE	~java
+n	223	util	PACKAGE	~java.util
+n	232	function	PACKAGE	~java.util.function
+n	244	IntSupplier	INTERFACE	~java.util.function.IntSupplier
+n	257	m	METHOD	=21
+n	264	A	CLASS	=276
+n	273	m	METHOD	=21
+n	58	P	CLASS	=40
+n	85	m	METHOD	=21
+n	97	x	FIELD	=14
+o	107	super	=276	-
+o	121	super	=276	-
+o	161	super	=276	-
+o	174	this	=276	=276
+o	208	super	=276	-
+o	254	super	=276	-
+o	270	super	=276	-
+o	83	super	=276	-
+o	95	super	=276	-
+t	183	CLASS	A$B
+t	276	CLASS	A
+t	40	CLASS	P
+v	14	x	FIELD	-	-
+v	193	r	FIELD	-	-
+v	245	s	FIELD	-	-
+v	259	t	FIELD	-	-
+# super-field-access
+m	142	g	METHOD
+m	64	f	METHOD
+n	104	P	CLASS	=32
+n	113	x	FIELD	=14
+n	135	P	CLASS	=32
+n	156	Q	CLASS	=192
+n	164	x	FIELD	=14
+n	174	x	FIELD	=14
+n	178	Q	CLASS	=192
+n	185	x	FIELD	=57
+n	50	P	CLASS	=32
+n	84	x	FIELD	=14
+n	88	x	FIELD	=57	=192
+n	98	y	FIELD	=28
+o	110	this	=192	=192
+o	162	super	=192	-
+o	172	super	=190	-
+o	183	this	=192	=192
+o	82	super	=192	-
+o	96	super	=192	-
+t	190	CLASS	Q$In
+t	192	CLASS	Q
+t	32	CLASS	P
+v	14	x	FIELD	-	-
+v	28	y	FIELD	s	-
+v	57	x	FIELD	-	-
+# superclass-inside-another-class
+m	89	f	METHOD
+n	103	x	FIELD	=38
+n	126	A	CLASS	=62
+n	153	P	CLASS	=46
+n	165	x	FIELD	=38
+n	178	x	FIELD	=58
+n	80	A	CLASS	=62
+n	82	P	CLASS	=46
+t	108	CLASS	B
+t	168	CLASS	C$Q
+t	181	CLASS	C
+t	46	CLASS	A$P
+t	62	CLASS	A
+v	160	y	FIELD	-	-
+v	173	z	FIELD	-	-
+v	38	x	FIELD	s	-
+v	58	x	FIELD	s	-
+# switch-expression-scope
+m	28	f	METHOD
+n	105	y	FIELD	=21
+n	129	y	FIELD	=21
+n	136	q	LOCAL_VARIABLE	=124
+n	145	y	LOCAL_VARIABLE	=131
+n	149	x	PARAMETER	=34
+n	164	r	LOCAL_VARIABLE	=43
+n	176	r	LOCAL_VARIABLE	=43
+n	206	y	LOCAL_VARIABLE	=192
+n	218	y	LOCAL_VARIABLE	=192
+n	231	y	LOCAL_VARIABLE	=192
+n	56	x	PARAMETER	=34
+n	81	x	PARAMETER	=34
+n	90	y	LOCAL_VARIABLE	=76
+t	239	CLASS	A
+v	124	q	LOCAL_VARIABLE	e	-
+v	131	y	LOCAL_VARIABLE	e	-
+v	192	y	LOCAL_VARIABLE	e	-
+v	21	y	FIELD	s	-
+v	34	x	PARAMETER	e	-
+v	43	r	LOCAL_VARIABLE	e	-
+v	76	y	LOCAL_VARIABLE	e	-
+# switch-group-local-class
+m	34	f	METHOD
+n	109	L	CLASS	=28
+n	125	L	CLASS	=28
+n	158	L	CLASS	=28
+n	54	x	PARAMETER	=40
+n	71	L	CLASS	=28
+n	92	L	CLASS	=86
+t	130	CLASS	A$1L2
+t	162	CLASS	A$1L3
+t	168	CLASS	A
+t	28	CLASS	A$L
+t	86	CLASS	A$1L
+v	126	l	FIELD	-	-
+v	40	x	PARAMETER	e	-
+# switch-group-patterns
+m	25	f	METHOD
+n	106	s	BINDING_VARIABLE	=64
+n	113	length	METHOD	~java.lang.String.length()
+n	136	Integer	CLASS	~java.lang.Integer
+n	141	n	LOCAL_VARIABLE	=101
+n	145	i	BINDING_VARIABLE	=137
+n	148	s	FIELD	=17	=188
+n	153	trim	METHOD	~java.lang.String.trim()
+n	16	String	CLASS	~java.lang.String
+n	174	s	FIELD	=17	=188
+n	179	trim	METHOD	~java.lang.String.trim()
+n	33	Object	CLASS	~java.lang.Object
+n	48	o	PARAMETER	=34
+n	63	String	CLASS	~java.lang.String
+n	72	s	BINDING_VARIABLE	=64
+n	79	length	METHOD	~java.lang.String.length()
+n	88	s	BINDING_VARIABLE	=64
+n	93	trim	METHOD	~java.lang.String.trim()
+t	188	CLASS	A
+v	101	n	LOCAL_VARIABLE	e	-
+v	137	i	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	34	o	PARAMETER	e	-
+v	64	s	BINDING_VARIABLE	e	-
+# switch-group-scope
+m	32	f	METHOD
+n	118	y	LOCAL_VARIABLE	=68
+n	125	z	LOCAL_VARIABLE	=94
+n	129	y	LOCAL_VARIABLE	=68
+n	142	z	LOCAL_VARIABLE	=94
+n	156	y	FIELD	=21
+n	52	x	PARAMETER	=38
+n	84	y	LOCAL_VARIABLE	=68
+n	99	y	LOCAL_VARIABLE	=68
+t	161	CLASS	A
+v	137	w	LOCAL_VARIABLE	e	-
+v	21	y	FIELD	s	-
+v	38	x	PARAMETER	e	-
+v	68	y	LOCAL_VARIABLE	-	-
+v	94	z	LOCAL_VARIABLE	e	-
+# switch-record-patterns
+m	55	f	METHOD
+n	112	y	BINDING_VARIABLE	=103
+n	125	y	BINDING_VARIABLE	=103
+n	143	String	CLASS	~java.lang.String
+n	15	Object	CLASS	~java.lang.Object
+n	150	z	BINDING_VARIABLE	=144
+n	158	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	167	x	BINDING_VARIABLE	=96
+n	172	trim	METHOD	~java.lang.String.trim()
+n	177	y	BINDING_VARIABLE	=103
+n	186	toString	METHOD	~java.lang.Object.toString()
+n	191	z	BINDING_VARIABLE	=144
+n	196	trim	METHOD	~java.lang.String.trim()
+n	208	P	RECORD	=32
+n	223	Integer	CLASS	~java.lang.Integer
+n	231	y	BINDING_VARIABLE	=224
+n	241	P	RECORD	=32
+n	248	x	FIELD	=47	=286
+n	25	Object	CLASS	~java.lang.Object
+n	252	p	BINDING_VARIABLE	=242
+n	261	hashCode	METHOD	~P.hashCode()
+n	277	x	FIELD	=47	=286
+n	63	Object	CLASS	~java.lang.Object
+n	78	o	PARAMETER	=64
+n	88	P	RECORD	=32
+n	95	String	CLASS	~java.lang.String
+t	286	CLASS	A
+t	32	RECORD	P
+v	103	y	BINDING_VARIABLE	e	-
+v	144	z	BINDING_VARIABLE	e	-
+v	16	x	FIELD	f	-
+v	213	x	BINDING_VARIABLE	e	-
+v	224	y	BINDING_VARIABLE	-	-
+v	242	p	BINDING_VARIABLE	e	-
+v	26	y	FIELD	f	-
+v	47	x	FIELD	-	-
+v	64	o	PARAMETER	e	-
+v	96	x	BINDING_VARIABLE	e	-
+# switch-rule-scope
+m	32	f	METHOD
+n	129	y	LOCAL_VARIABLE	=121
+n	145	y	FIELD	=21
+n	52	x	PARAMETER	=38
+n	80	y	LOCAL_VARIABLE	=72
+n	97	y	FIELD	=21
+t	150	CLASS	A
+v	121	y	LOCAL_VARIABLE	-	-
+v	21	y	FIELD	s	-
+v	38	x	PARAMETER	e	-
+v	72	y	LOCAL_VARIABLE	-	-
+# switch-type-patterns
+m	31	f	METHOD
+n	103	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	110	i	BINDING_VARIABLE	=78
+n	124	Integer	CLASS	~java.lang.Integer
+n	132	i	BINDING_VARIABLE	=125
+n	145	String	CLASS	~java.lang.String
+n	156	s	BINDING_VARIABLE	=146
+n	164	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	180	s	BINDING_VARIABLE	=146
+n	187	length	METHOD	~java.lang.String.length()
+n	193	i	FIELD	=14	=259
+n	208	String	CLASS	~java.lang.String
+n	215	s	BINDING_VARIABLE	=209
+n	222	length	METHOD	~java.lang.String.length()
+n	23	String	CLASS	~java.lang.String
+n	238	i	FIELD	=14	=259
+n	242	s	FIELD	=24	=259
+n	249	length	METHOD	~java.lang.String.length()
+n	39	Object	CLASS	~java.lang.Object
+n	61	o	PARAMETER	=40
+n	77	Integer	CLASS	~java.lang.Integer
+n	86	i	BINDING_VARIABLE	=78
+n	95	s	FIELD	=24	=259
+t	259	CLASS	A
+v	125	i	BINDING_VARIABLE	e	-
+v	14	i	FIELD	-	-
+v	146	s	BINDING_VARIABLE	e	-
+v	209	s	BINDING_VARIABLE	e	-
+v	24	s	FIELD	-	-
+v	40	o	PARAMETER	e	-
+v	78	i	BINDING_VARIABLE	e	-
+# then-part-ends-in-every-way
+j	1270	1265
+j	1368	1348
+j	985	977
+m	1037	j	METHOD
+m	1122	k	METHOD
+m	1219	l	METHOD
+m	126	a	METHOD
+m	1302	m	METHOD
+m	206	b	METHOD
+m	297	c	METHOD
+m	414	d	METHOD
+m	541	e	METHOD
+m	637	f	METHOD
+m	732	g	METHOD
+m	833	h	METHOD
+m	931	i	METHOD
+n	1007	o	PARAMETER	=940
+n	1021	s	FIELD	=17	=1416
+n	1026	trim	METHOD	~java.lang.String.trim()
+n	1045	Object	CLASS	~java.lang.Object
+n	1058	o	PARAMETER	=1046
+n	1076	String	CLASS	~java.lang.String
+n	1104	s	FIELD	=17	=1416
+n	1109	trim	METHOD	~java.lang.String.trim()
+n	1130	Object	CLASS	~java.lang.Object
+n	1143	o	PARAMETER	=1131
+n	1161	String	CLASS	~java.lang.String
+n	1203	s	BINDING_VARIABLE	=1162
+n	1208	trim	METHOD	~java.lang.String.trim()
+n	1227	Object	CLASS	~java.lang.Object
+n	1240	o	PARAMETER	=1228
+n	1258	String	CLASS	~java.lang.String
+n	1284	s	FIELD	=17	=1416
+n	1289	trim	METHOD	~java.lang.String.trim()
+n	1310	Object	CLASS	~java.lang.Object
+n	1323	o	PARAMETER	=1311
+n	134	Object	CLASS	~java.lang.Object
+n	1341	String	CLASS	~java.lang.String
+n	1404	s	BINDING_VARIABLE	=1342
+n	1409	trim	METHOD	~java.lang.String.trim()
+n	147	o	PARAMETER	=135
+n	16	String	CLASS	~java.lang.String
+n	165	String	CLASS	~java.lang.String
+n	181	ON	FIELD	=41
+n	190	s	BINDING_VARIABLE	=166
+n	195	trim	METHOD	~java.lang.String.trim()
+n	214	Object	CLASS	~java.lang.Object
+n	227	o	PARAMETER	=215
+n	245	String	CLASS	~java.lang.String
+n	262	FAR	FIELD	=73
+n	279	s	BINDING_VARIABLE	=246
+n	284	trim	METHOD	~java.lang.String.trim()
+n	305	Object	CLASS	~java.lang.Object
+n	318	o	PARAMETER	=306
+n	336	String	CLASS	~java.lang.String
+n	398	s	BINDING_VARIABLE	=337
+n	403	trim	METHOD	~java.lang.String.trim()
+n	422	Object	CLASS	~java.lang.Object
+n	435	o	PARAMETER	=423
+n	453	String	CLASS	~java.lang.String
+n	523	s	BINDING_VARIABLE	=454
+n	528	trim	METHOD	~java.lang.String.trim()
+n	549	Object	CLASS	~java.lang.Object
+n	562	o	PARAMETER	=550
+n	580	String	CLASS	~java.lang.String
+n	621	s	FIELD	=17	=1416
+n	626	trim	METHOD	~java.lang.String.trim()
+n	645	Object	CLASS	~java.lang.Object
+n	658	o	PARAMETER	=646
+n	676	String	CLASS	~java.lang.String
+n	714	s	BINDING_VARIABLE	=677
+n	719	trim	METHOD	~java.lang.String.trim()
+n	740	Object	CLASS	~java.lang.Object
+n	753	o	PARAMETER	=741
+n	771	String	CLASS	~java.lang.String
+n	785	o	PARAMETER	=741
+n	80	B	INTERFACE	=118
+n	817	s	BINDING_VARIABLE	=772
+n	82	X	FIELD	=106
+n	822	trim	METHOD	~java.lang.String.trim()
+n	841	Object	CLASS	~java.lang.Object
+n	854	o	PARAMETER	=842
+n	872	String	CLASS	~java.lang.String
+n	913	s	BINDING_VARIABLE	=873
+n	918	trim	METHOD	~java.lang.String.trim()
+n	939	Object	CLASS	~java.lang.Object
+n	952	o	PARAMETER	=940
+n	970	String	CLASS	~java.lang.String
+o	1186	this	=1416	=1416
+t	118	INTERFACE	A$B
+t	1416	CLASS	A
+v	1046	o	PARAMETER	e	-
+v	106	X	FIELD	sf	Boolean true
+v	1077	s	BINDING_VARIABLE	e	-
+v	1131	o	PARAMETER	e	-
+v	1162	s	BINDING_VARIABLE	e	-
+v	1228	o	PARAMETER	e	-
+v	1259	s	BINDING_VARIABLE	e	-
+v	1311	o	PARAMETER	e	-
+v	1342	s	BINDING_VARIABLE	e	-
+v	135	o	PARAMETER	e	-
+v	166	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	215	o	PARAMETER	e	-
+v	246	s	BINDING_VARIABLE	e	-
+v	306	o	PARAMETER	e	-
+v	337	s	BINDING_VARIABLE	e	-
+v	41	ON	FIELD	sf	Boolean true
+v	423	o	PARAMETER	e	-
+v	454	s	BINDING_VARIABLE	e	-
+v	550	o	PARAMETER	e	-
+v	581	s	BINDING_VARIABLE	e	-
+v	646	o	PARAMETER	e	-
+v	677	s	BINDING_VARIABLE	e	-
+v	73	FAR	FIELD	sf	Boolean true
+v	741	o	PARAMETER	-	-
+v	772	s	BINDING_VARIABLE	e	-
+v	842	o	PARAMETER	e	-
+v	873	s	BINDING_VARIABLE	e	-
+v	940	o	PARAMETER	e	-
+v	971	s	BINDING_VARIABLE	e	-
+# then-part-with-loops
+j	640	594
+m	103	b	METHOD
+m	188	c	METHOD
+m	25	a	METHOD
+m	284	d	METHOD
+m	386	e	METHOD
+m	485	f	METHOD
+m	580	g	METHOD
+m	673	h	METHOD
+m	754	i	METHOD
+n	111	Object	CLASS	~java.lang.Object
+n	124	o	PARAMETER	=112
+n	142	String	CLASS	~java.lang.String
+n	16	String	CLASS	~java.lang.String
+n	172	s	FIELD	=17	=845
+n	177	trim	METHOD	~java.lang.String.trim()
+n	196	Object	CLASS	~java.lang.Object
+n	209	o	PARAMETER	=197
+n	227	String	CLASS	~java.lang.String
+n	266	s	BINDING_VARIABLE	=228
+n	271	trim	METHOD	~java.lang.String.trim()
+n	292	Object	CLASS	~java.lang.Object
+n	305	o	PARAMETER	=293
+n	323	String	CLASS	~java.lang.String
+n	33	Object	CLASS	~java.lang.Object
+n	370	s	FIELD	=17	=845
+n	375	trim	METHOD	~java.lang.String.trim()
+n	394	Object	CLASS	~java.lang.Object
+n	407	o	PARAMETER	=395
+n	425	String	CLASS	~java.lang.String
+n	455	o	PARAMETER	=395
+n	46	o	PARAMETER	=34
+n	469	s	BINDING_VARIABLE	=426
+n	474	trim	METHOD	~java.lang.String.trim()
+n	493	Object	CLASS	~java.lang.Object
+n	506	o	PARAMETER	=494
+n	524	String	CLASS	~java.lang.String
+n	562	s	FIELD	=17	=845
+n	567	trim	METHOD	~java.lang.String.trim()
+n	588	Object	CLASS	~java.lang.Object
+n	615	o	PARAMETER	=589
+n	633	String	CLASS	~java.lang.String
+n	64	String	CLASS	~java.lang.String
+n	655	s	BINDING_VARIABLE	=634
+n	660	trim	METHOD	~java.lang.String.trim()
+n	681	Object	CLASS	~java.lang.Object
+n	705	o	PARAMETER	=682
+n	723	String	CLASS	~java.lang.String
+n	736	s	BINDING_VARIABLE	=724
+n	741	trim	METHOD	~java.lang.String.trim()
+n	762	Object	CLASS	~java.lang.Object
+n	775	o	PARAMETER	=763
+n	793	String	CLASS	~java.lang.String
+n	808	o	PARAMETER	=763
+n	833	s	FIELD	=17	=845
+n	838	trim	METHOD	~java.lang.String.trim()
+n	87	s	BINDING_VARIABLE	=65
+n	92	trim	METHOD	~java.lang.String.trim()
+t	845	CLASS	A
+v	112	o	PARAMETER	e	-
+v	143	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	197	o	PARAMETER	e	-
+v	228	s	BINDING_VARIABLE	e	-
+v	293	o	PARAMETER	e	-
+v	324	s	BINDING_VARIABLE	e	-
+v	339	i	LOCAL_VARIABLE	e	-
+v	34	o	PARAMETER	e	-
+v	395	o	PARAMETER	e	-
+v	426	s	BINDING_VARIABLE	e	-
+v	494	o	PARAMETER	e	-
+v	525	s	BINDING_VARIABLE	e	-
+v	589	o	PARAMETER	e	-
+v	634	s	BINDING_VARIABLE	e	-
+v	65	s	BINDING_VARIABLE	e	-
+v	682	o	PARAMETER	e	-
+v	724	s	BINDING_VARIABLE	e	-
+v	763	o	PARAMETER	e	-
+v	794	s	BINDING_VARIABLE	e	-
+# then-part-with-switches
+m	1094	j	METHOD
+m	164	b	METHOD
+m	305	c	METHOD
+m	422	d	METHOD
+m	43	a	METHOD
+m	560	e	METHOD
+m	672	f	METHOD
+m	795	g	METHOD
+m	900	h	METHOD
+m	982	i	METHOD
+n	1003	o	PARAMETER	=991
+n	1021	String	CLASS	~java.lang.String
+n	1051	o	PARAMETER	=991
+n	1078	s	BINDING_VARIABLE	=1022
+n	1083	trim	METHOD	~java.lang.String.trim()
+n	1102	Object	CLASS	~java.lang.Object
+n	1115	o	PARAMETER	=1103
+n	1133	String	CLASS	~java.lang.String
+n	114	Integer	CLASS	~java.lang.Integer
+n	1170	o	PARAMETER	=1103
+n	1225	s	FIELD	=17	=1237
+n	1230	trim	METHOD	~java.lang.String.trim()
+n	148	s	BINDING_VARIABLE	=83
+n	153	trim	METHOD	~java.lang.String.trim()
+n	16	String	CLASS	~java.lang.String
+n	172	Object	CLASS	~java.lang.Object
+n	185	o	PARAMETER	=173
+n	203	String	CLASS	~java.lang.String
+n	219	o	PARAMETER	=173
+n	235	Integer	CLASS	~java.lang.Integer
+n	264	Object	CLASS	~java.lang.Object
+n	287	s	BINDING_VARIABLE	=204
+n	292	trim	METHOD	~java.lang.String.trim()
+n	313	Object	CLASS	~java.lang.Object
+n	318	E	ENUM	=35
+n	331	o	PARAMETER	=314
+n	349	String	CLASS	~java.lang.String
+n	365	e	PARAMETER	=319
+n	375	P	ENUM_CONSTANT	=29
+n	391	Q	ENUM_CONSTANT	=32
+n	406	s	FIELD	=17	=1237
+n	411	trim	METHOD	~java.lang.String.trim()
+n	430	Object	CLASS	~java.lang.Object
+n	435	E	ENUM	=35
+n	448	o	PARAMETER	=431
+n	466	String	CLASS	~java.lang.String
+n	482	e	PARAMETER	=436
+n	51	Object	CLASS	~java.lang.Object
+n	511	P	ENUM_CONSTANT	=29
+n	527	Q	ENUM_CONSTANT	=32
+n	542	s	BINDING_VARIABLE	=467
+n	547	trim	METHOD	~java.lang.String.trim()
+n	568	Object	CLASS	~java.lang.Object
+n	581	o	PARAMETER	=569
+n	599	String	CLASS	~java.lang.String
+n	64	o	PARAMETER	=52
+n	656	s	FIELD	=17	=1237
+n	661	trim	METHOD	~java.lang.String.trim()
+n	680	Object	CLASS	~java.lang.Object
+n	693	o	PARAMETER	=681
+n	711	String	CLASS	~java.lang.String
+n	742	o	PARAMETER	=681
+n	777	s	FIELD	=17	=1237
+n	782	trim	METHOD	~java.lang.String.trim()
+n	803	Object	CLASS	~java.lang.Object
+n	816	o	PARAMETER	=804
+n	82	String	CLASS	~java.lang.String
+n	834	String	CLASS	~java.lang.String
+n	884	s	FIELD	=17	=1237
+n	889	trim	METHOD	~java.lang.String.trim()
+n	908	Object	CLASS	~java.lang.Object
+n	921	o	PARAMETER	=909
+n	939	String	CLASS	~java.lang.String
+n	964	s	FIELD	=17	=1237
+n	969	trim	METHOD	~java.lang.String.trim()
+n	98	o	PARAMETER	=52
+n	990	Object	CLASS	~java.lang.Object
+t	1237	CLASS	A
+t	35	ENUM	A$E
+v	1022	s	BINDING_VARIABLE	e	-
+v	1103	o	PARAMETER	e	-
+v	1134	s	BINDING_VARIABLE	e	-
+v	115	i	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	173	o	PARAMETER	e	-
+v	204	s	BINDING_VARIABLE	e	-
+v	236	i	BINDING_VARIABLE	e	-
+v	265	x	BINDING_VARIABLE	e	-
+v	29	P	ENUM_CONSTANT	sf	-
+v	314	o	PARAMETER	e	-
+v	319	e	PARAMETER	e	-
+v	32	Q	ENUM_CONSTANT	sf	-
+v	350	s	BINDING_VARIABLE	e	-
+v	431	o	PARAMETER	e	-
+v	436	e	PARAMETER	e	-
+v	467	s	BINDING_VARIABLE	e	-
+v	52	o	PARAMETER	e	-
+v	569	o	PARAMETER	e	-
+v	600	s	BINDING_VARIABLE	e	-
+v	681	o	PARAMETER	-	-
+v	712	s	BINDING_VARIABLE	e	-
+v	804	o	PARAMETER	e	-
+v	83	s	BINDING_VARIABLE	e	-
+v	835	s	BINDING_VARIABLE	e	-
+v	909	o	PARAMETER	e	-
+v	940	s	BINDING_VARIABLE	e	-
+v	991	o	PARAMETER	-	-
+# then-part-with-try
+m	137	b	METHOD
+m	25	a	METHOD
+m	263	c	METHOD
+m	382	d	METHOD
+m	511	e	METHOD
+n	110	RuntimeException	CLASS	~java.lang.RuntimeException
+n	121	s	FIELD	=17	=632
+n	126	trim	METHOD	~java.lang.String.trim()
+n	145	Object	CLASS	~java.lang.Object
+n	158	o	PARAMETER	=146
+n	16	String	CLASS	~java.lang.String
+n	176	String	CLASS	~java.lang.String
+n	226	RuntimeException	CLASS	~java.lang.RuntimeException
+n	245	s	BINDING_VARIABLE	=177
+n	250	trim	METHOD	~java.lang.String.trim()
+n	271	Object	CLASS	~java.lang.Object
+n	284	o	PARAMETER	=272
+n	302	String	CLASS	~java.lang.String
+n	316	o	PARAMETER	=272
+n	33	Object	CLASS	~java.lang.Object
+n	347	RuntimeException	CLASS	~java.lang.RuntimeException
+n	366	s	FIELD	=17	=632
+n	371	trim	METHOD	~java.lang.String.trim()
+n	390	Object	CLASS	~java.lang.Object
+n	403	o	PARAMETER	=391
+n	421	String	CLASS	~java.lang.String
+n	450	o	PARAMETER	=391
+n	46	o	PARAMETER	=34
+n	480	o	PARAMETER	=391
+n	493	s	FIELD	=17	=632
+n	498	trim	METHOD	~java.lang.String.trim()
+n	519	Object	CLASS	~java.lang.Object
+n	535	o	PARAMETER	=520
+n	553	String	CLASS	~java.lang.String
+n	611	RuntimeException	CLASS	~java.lang.RuntimeException
+n	620	s	FIELD	=17	=632
+n	625	trim	METHOD	~java.lang.String.trim()
+n	64	String	CLASS	~java.lang.String
+t	632	CLASS	A
+v	111	e	EXCEPTION_PARAMETER	e	-
+v	146	o	PARAMETER	e	-
+v	17	s	FIELD	-	-
+v	177	s	BINDING_VARIABLE	e	-
+v	227	e	EXCEPTION_PARAMETER	e	-
+v	272	o	PARAMETER	-	-
+v	303	s	BINDING_VARIABLE	e	-
+v	34	o	PARAMETER	e	-
+v	348	e	EXCEPTION_PARAMETER	e	-
+v	391	o	PARAMETER	-	-
+v	422	s	BINDING_VARIABLE	e	-
+v	520	o	PARAMETER	e	-
+v	554	s	BINDING_VARIABLE	e	-
+v	65	s	BINDING_VARIABLE	e	-
+# this-in-an-enum-body
+m	52	f	METHOD
+m	83	f	METHOD
+n	19	Object	CLASS	~java.lang.Object
+n	41	f	METHOD	=83
+n	51	Object	CLASS	~java.lang.Object
+n	82	Object	CLASS	~java.lang.Object
+o	100	this	=105	=105
+o	28	this	=74	=74
+o	39	super	=74	-
+o	69	this	=74	=74
+t	105	ENUM	E
+t	74	ENUM	E$1
+v	20	a	FIELD	-	-
+v	30	b	FIELD	-	-
+v	9	P	ENUM_CONSTANT	sf	-
+# this-in-an-interface
+m	24	f	METHOD
+m	60	g	METHOD
+n	100	I	INTERFACE	=147
+n	133	C	CLASS	=145
+n	23	I	INTERFACE	=147
+n	59	Object	CLASS	~java.lang.Object
+n	83	Object	CLASS	~java.lang.Object
+n	94	Object	CLASS	~java.lang.Object
+o	105	this	=147	=147
+o	115	this	=118	=118
+o	142	this	=145	=145
+o	41	this	=147	=147
+t	118	CLASS	I$1
+t	145	CLASS	I$C
+t	147	INTERFACE	I
+v	107	i	FIELD	-	-
+v	134	j	FIELD	-	-
+v	95	h	FIELD	-	-
+# this-in-anonymous-class-arguments
+m	10	<init>	CONSTRUCTOR
+m	104	i	METHOD
+m	26	<init>	CONSTRUCTOR
+m	41	f	METHOD
+n	103	Object	CLASS	~java.lang.Object
+n	122	A	CLASS	=159
+n	137	Object	CLASS	~java.lang.Object
+n	18	Object	CLASS	~java.lang.Object
+n	40	Object	CLASS	~java.lang.Object
+n	59	A	CLASS	=159
+n	74	Object	CLASS	~java.lang.Object
+n	90	A	CLASS	=159
+o	127	this	=154	=154
+o	146	this	=149	=149
+o	64	this	=159	=159
+o	83	this	=154	=154
+o	95	this	=159	=159
+t	149	CLASS	A$1$1
+t	154	CLASS	A$1
+t	159	CLASS	A
+v	138	j	FIELD	-	-
+v	19	o	PARAMETER	e	-
+v	75	g	FIELD	-	-
+v	85	h	FIELD	-	-
+# this-in-initializers
+n	101	Object	CLASS	~java.lang.Object
+n	113	o	LOCAL_VARIABLE	=102
+n	117	B	CLASS	=132
+n	16	Object	CLASS	~java.lang.Object
+n	23	a	FIELD	=17	=134
+n	55	hashCode	METHOD	~java.lang.Object.hashCode()
+n	88	Object	CLASS	~java.lang.Object
+o	110	this	=127	=127
+o	122	this	=132	=132
+o	30	this	=134	=134
+o	46	this	=134	=134
+t	127	CLASS	A$B$1
+t	132	CLASS	A$B
+t	134	CLASS	A
+v	102	o	LOCAL_VARIABLE	-	-
+v	17	a	FIELD	-	-
+v	38	b	FIELD	-	-
+# this-in-lambdas
+m	174	f	METHOD
+m	203	g	METHOD
+n	11	java	PACKAGE	~java
+n	111	Object	CLASS	~java.lang.Object
+n	124	Supplier	INTERFACE	~java.util.function.Supplier
+n	131	Object	CLASS	~java.lang.Object
+n	16	util	PACKAGE	~java.util
+n	160	A	CLASS	=282
+n	173	Object	CLASS	~java.lang.Object
+n	217	Runnable	INTERFACE	~java.lang.Runnable
+n	236	Object	CLASS	~java.lang.Object
+n	25	function	PACKAGE	~java.util.function
+n	255	Runnable	INTERFACE	~java.lang.Runnable
+n	27	*	-	-
+n	272	g	METHOD	=203
+n	47	Supplier	INTERFACE	~java.util.function.Supplier
+n	54	Object	CLASS	~java.lang.Object
+n	83	A	CLASS	=282
+n	96	Object	CLASS	~java.lang.Object
+o	147	this	=196	=196
+o	165	this	=282	=282
+o	191	this	=196	=196
+o	245	this	=282	=282
+o	270	this	=282	=282
+o	70	this	=282	=282
+o	88	this	=282	=282
+t	196	CLASS	A$1
+t	282	CLASS	A
+v	133	d	FIELD	-	-
+v	149	e	FIELD	-	-
+v	218	r	LOCAL_VARIABLE	e	-
+v	237	o	LOCAL_VARIABLE	e	-
+v	256	s	LOCAL_VARIABLE	e	-
+v	56	a	FIELD	-	-
+v	72	b	FIELD	-	-
+v	97	c	FIELD	-	-
+# this-in-local-classes
+m	15	f	METHOD
+m	158	<init>	CONSTRUCTOR
+m	188	h	METHOD
+m	227	i	METHOD
+m	62	c	METHOD
+n	101	Object	CLASS	~java.lang.Object
+n	107	L	CLASS	=139
+n	129	A	CLASS	=253
+n	168	Object	CLASS	~java.lang.Object
+n	174	R	RECORD	=212
+n	180	class	FIELD	~R.class
+n	207	x	FIELD	=153
+n	226	E	ENUM	=249
+n	37	Object	CLASS	~java.lang.Object
+n	53	A	CLASS	=253
+n	61	L	CLASS	=139
+n	76	L	CLASS	=139
+o	112	this	=139	=139
+o	122	this	=137	=137
+o	134	this	=253	=253
+o	205	this	=212	=212
+o	244	this	=249	=249
+o	46	this	=139	=139
+o	58	this	=253	=253
+o	81	this	=139	=139
+t	137	CLASS	A$1L$M
+t	139	CLASS	A$1L
+t	212	RECORD	A$1R
+t	249	ENUM	A$1E
+t	253	CLASS	A
+v	102	d	FIELD	-	-
+v	114	e	FIELD	-	-
+v	124	g	FIELD	-	-
+v	149	x	PARAMETER	e	-
+v	153	x	FIELD	f	-
+v	169	o	LOCAL_VARIABLE	e	-
+v	222	P	ENUM_CONSTANT	sf	-
+v	38	a	FIELD	-	-
+v	48	b	FIELD	-	-
+# this-in-nested-classes
+n	102	A	CLASS	=157
+n	11	A	CLASS	=157
+n	114	C	CLASS	=122
+n	143	D	CLASS	=155
+n	33	B	CLASS	=124
+n	45	A	CLASS	=157
+n	51	A	CLASS	=157
+n	74	Object	CLASS	~java.lang.Object
+n	90	B	CLASS	=124
+o	107	this	=157	=157
+o	119	this	=122	=122
+o	152	this	=155	=155
+o	20	this	=157	=157
+o	42	this	=124	=124
+o	56	this	=157	=157
+o	83	this	=122	=122
+o	95	this	=124	=124
+t	122	CLASS	A$B$C
+t	124	CLASS	A$B
+t	155	CLASS	A$D
+t	157	CLASS	A
+v	109	g	FIELD	-	-
+v	12	a	FIELD	-	-
+v	144	h	FIELD	-	-
+v	34	b	FIELD	-	-
+v	46	c	FIELD	-	-
+v	75	d	FIELD	-	-
+v	85	e	FIELD	-	-
+v	97	f	FIELD	-	-
+# this-members
+m	26	f	METHOD
+n	105	n	FIELD	=19
+n	107	n	FIELD	=19
+n	109	x	FIELD	=14
+n	124	f	METHOD	=26
+n	131	x	FIELD	=14
+n	160	A	CLASS	=192
+n	177	x	FIELD	=14
+n	18	A	CLASS	=192
+n	187	x	FIELD	=14
+n	43	x	FIELD	=14
+n	47	x	PARAMETER	=32
+n	55	n	FIELD	=19
+n	57	x	FIELD	=14
+n	69	x	FIELD	=14
+n	81	x	FIELD	=14
+n	88	A	CLASS	=192
+n	95	x	FIELD	=14
+o	103	this	=192	=192
+o	122	this	=192	=192
+o	129	this	=192	=192
+o	175	this	=190	=190
+o	185	super	=190	-
+o	41	this	=192	=192
+o	53	this	=192	=192
+o	67	this	=192	=192
+o	78	this	=192	=192
+o	93	this	=192	=192
+t	190	CLASS	A$B
+t	192	CLASS	A
+v	14	x	FIELD	-	-
+v	167	y	FIELD	-	-
+v	19	n	FIELD	-	-
+v	32	x	PARAMETER	e	-
+# this-new-is-the-member
+m	27	f	METHOD
+n	108	B	CLASS	=21
+n	60	Object	CLASS	~java.lang.Object
+n	75	B	CLASS	=21
+n	88	B	CLASS	=53
+n	97	A	CLASS	=119
+o	102	this	=119	=119
+o	69	this	=119	=119
+t	114	CLASS	A$1
+t	119	CLASS	A
+t	21	CLASS	A$B
+t	53	CLASS	A$1B
+v	47	own	FIELD	-	-
+v	61	o	LOCAL_VARIABLE	e	-
+v	79	p	LOCAL_VARIABLE	e	-
+v	92	q	LOCAL_VARIABLE	e	-
+# this-with-a-hiding-inherited-type
+n	111	Object	CLASS	~java.lang.Object
+n	117	A	CLASS	=127
+n	72	X	CLASS	=44
+n	76	A	CLASS	=42
+n	89	A	CLASS	=42
+n	91	s	FIELD	=38
+o	122	this	=127	=127
+t	125	CLASS	A$C
+t	127	CLASS	A
+t	42	CLASS	X$A
+t	44	CLASS	X
+t	94	CLASS	A$B
+v	112	o	FIELD	-	-
+v	38	s	FIELD	s	-
+v	77	a	FIELD	-	-
+v	84	t	FIELD	-	-
+# throws-type-variable
+m	37	f	METHOD
+m	99	g	METHOD
+n	111	E	CLASS	=93
+n	114	A	CLASS	=122
+n	116	E	CLASS	=93
+n	30	Exception	CLASS	~java.lang.Exception
+n	44	Class	CLASS	~java.lang.Class
+n	46	X	TYPE_PARAMETER	=11
+n	59	X	TYPE_PARAMETER	=11
+n	89	Exception	CLASS	~java.lang.Exception
+p	11	X
+t	122	CLASS	A
+t	93	CLASS	A$E
+v	48	c	PARAMETER	e	-
+# two-patterns-one-after-the-other
+m	14	f	METHOD
+n	112	s	BINDING_VARIABLE	=54
+n	119	length	METHOD	~java.lang.String.length()
+n	128	s	BINDING_VARIABLE	=54
+n	136	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	145	o	PARAMETER	=23
+n	167	Comparable	INTERFACE	~java.lang.Comparable
+n	183	t	BINDING_VARIABLE	=100
+n	190	length	METHOD	~java.lang.CharSequence.length()
+n	202	c	BINDING_VARIABLE	=171
+n	211	hashCode	METHOD	~java.lang.Object.hashCode()
+n	217	s	BINDING_VARIABLE	=54
+n	22	Object	CLASS	~java.lang.Object
+n	224	length	METHOD	~java.lang.String.length()
+n	230	t	BINDING_VARIABLE	=100
+n	237	length	METHOD	~java.lang.CharSequence.length()
+n	35	o	PARAMETER	=23
+n	53	String	CLASS	~java.lang.String
+n	75	o	PARAMETER	=23
+n	99	CharSequence	INTERFACE	~java.lang.CharSequence
+t	244	CLASS	A
+v	100	t	BINDING_VARIABLE	e	-
+v	171	c	BINDING_VARIABLE	e	-
+v	23	o	PARAMETER	e	-
+v	54	s	BINDING_VARIABLE	e	-
+# two-top-level-types
+n	112	B	CLASS	=90
+n	114	I	INTERFACE	=88
+n	19	B	CLASS	=90
+n	21	x	FIELD	=51
+n	24	B	CLASS	=90
+n	59	A	CLASS	=29
+n	69	A	CLASS	=29
+t	118	INTERFACE	J
+t	29	CLASS	A
+t	88	INTERFACE	B$I
+t	90	CLASS	B
+v	14	x	FIELD	-	-
+v	25	b	FIELD	-	-
+v	51	x	FIELD	s	-
+v	60	a	FIELD	-	-
+# type-annotations
+m	112	value	METHOD
+m	326	g	METHOD
+m	580	h	METHOD
+n	11	java	PACKAGE	~java
+n	143	U	ANNOTATION_TYPE	=132
+n	156	U	ANNOTATION_TYPE	=132
+n	158	A	CLASS	=658
+n	16	lang	PACKAGE	~java.lang
+n	160	K	FIELD	=242
+n	168	Object	CLASS	~java.lang.Object
+n	180	U	ANNOTATION_TYPE	=132
+n	187	Object	CLASS	~java.lang.Object
+n	203	java	PACKAGE	~java
+n	206	io	PACKAGE	~java.io
+n	209	U	ANNOTATION_TYPE	=132
+n	222	Serializable	INTERFACE	~java.io.Serializable
+n	251	U	ANNOTATION_TYPE	=132
+n	258	String	CLASS	~java.lang.String
+n	266	java	PACKAGE	~java
+n	27	annotation	PACKAGE	~java.lang.annotation
+n	271	util	PACKAGE	~java.util
+n	274	U	ANNOTATION_TYPE	=132
+n	279	List	INTERFACE	~java.util.List
+n	282	U	ANNOTATION_TYPE	=132
+n	284	K	FIELD	=242
+n	29	*	-	-
+n	292	String	CLASS	~java.lang.String
+n	303	String	CLASS	~java.lang.String
+n	306	U	ANNOTATION_TYPE	=132
+n	312	U	ANNOTATION_TYPE	=132
+n	314	K	FIELD	=242
+n	330	U	ANNOTATION_TYPE	=132
+n	332	A	CLASS	=658
+n	334	T	TYPE_PARAMETER	=141
+n	348	U	ANNOTATION_TYPE	=132
+n	365	U	ANNOTATION_TYPE	=132
+n	38	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	382	RuntimeException	CLASS	~java.lang.RuntimeException
+n	395	U	ANNOTATION_TYPE	=132
+n	414	Object	CLASS	~java.lang.Object
+n	425	U	ANNOTATION_TYPE	=132
+n	427	A	CLASS	=658
+n	430	U	ANNOTATION_TYPE	=132
+n	437	String	CLASS	~java.lang.String
+n	456	U	ANNOTATION_TYPE	=132
+n	463	U	ANNOTATION_TYPE	=132
+n	465	K	FIELD	=242
+n	478	U	ANNOTATION_TYPE	=132
+n	485	Object	CLASS	~java.lang.Object
+n	492	java	PACKAGE	~java
+n	495	io	PACKAGE	~java.io
+n	508	Serializable	INTERFACE	~java.io.Serializable
+n	52	ElementType	ENUM	~java.lang.annotation.ElementType
+n	529	o	FIELD	=415	=658
+n	543	U	ANNOTATION_TYPE	=132
+n	550	String	CLASS	~java.lang.String
+n	555	U	ANNOTATION_TYPE	=132
+n	557	K	FIELD	=242
+n	571	U	ANNOTATION_TYPE	=132
+n	573	T	TYPE_PARAMETER	=141
+n	590	java	PACKAGE	~java
+n	595	util	PACKAGE	~java.util
+n	604	function	PACKAGE	~java.util.function
+n	61	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	613	Supplier	INTERFACE	~java.util.function.Supplier
+n	620	Object	CLASS	~java.lang.Object
+n	628	U	ANNOTATION_TYPE	=132
+n	635	Object	CLASS	~java.lang.Object
+n	640	<init>	CONSTRUCTOR	~java.lang.Object.Object()
+n	652	U	ANNOTATION_TYPE	=132
+n	74	ElementType	ENUM	~java.lang.annotation.ElementType
+n	89	TYPE_PARAMETER	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_PARAMETER
+o	340	this	=658	=658
+p	141	T
+p	553	X
+t	132	ANNOTATION_TYPE	U
+t	658	CLASS	A
+v	242	K	FIELD	sf	Integer 1
+v	259	s	FIELD	-	-
+v	294	l	FIELD	-	-
+v	319	a	FIELD	-	-
+v	336	this	PARAMETER	-	-
+v	353	b	PARAMETER	e	-
+v	415	o	FIELD	-	-
+v	442	p	FIELD	-	-
+v	471	q	FIELD	-	-
+v	524	r	FIELD	-	-
+v	622	c	LOCAL_VARIABLE	e	-
+v	648	b	FIELD	-	-
+# type-name-in-type-context
+m	38	f	METHOD
+n	107	B	CLASS	=28
+n	114	Class	CLASS	~java.lang.Class
+n	123	B	CLASS	=28
+n	129	class	FIELD	~A.B.class
+n	143	B	CLASS	=28
+n	37	B	CLASS	=28
+n	41	B	CLASS	=28
+n	48	B	CLASS	=28
+n	55	B	CLASS	=28
+n	58	b	PARAMETER	=42
+n	66	Object	CLASS	~java.lang.Object
+n	76	B	CLASS	=28
+n	78	B	FIELD	=33	=150
+n	94	c	LOCAL_VARIABLE	=49
+t	150	CLASS	A
+t	28	CLASS	A$B
+v	118	k	LOCAL_VARIABLE	e	-
+v	33	B	FIELD	-	-
+v	42	b	PARAMETER	e	-
+v	49	c	LOCAL_VARIABLE	e	-
+v	67	o	LOCAL_VARIABLE	e	-
+v	89	d	LOCAL_VARIABLE	e	-
+# type-variable-and-member-type
+m	36	f	METHOD
+n	103	T	TYPE_PARAMETER	=70
+n	26	T	CLASS	=24
+n	35	U	TYPE_PARAMETER	=31
+n	39	T	CLASS	=24
+n	96	T	TYPE_PARAMETER	=90
+p	31	U
+p	70	T
+p	8	T
+p	90	T
+t	101	CLASS	B$C
+t	108	CLASS	B
+t	24	CLASS	A$T
+t	61	CLASS	A
+v	104	t	FIELD	-	-
+v	27	t	FIELD	-	-
+v	40	a	PARAMETER	e	-
+v	97	t	FIELD	-	-
+# type-variable-in-a-static-nested-class
+n	45	T	TYPE_PARAMETER	=20
+n	60	T	TYPE_PARAMETER	=20
+n	79	T	CLASS	=11
+p	20	T
+t	11	CLASS	T
+t	43	CLASS	A$B
+t	65	CLASS	A$C
+t	67	CLASS	A
+t	84	CLASS	D
+v	46	t	FIELD	-	-
+v	61	t	FIELD	-	-
+v	80	t	FIELD	-	-
+# undecided-behind-a-hiding-field
+m	79	g	METHOD
+n	104	modCount	FIELD	~java.util.AbstractList.modCount	=109
+n	20	java	PACKAGE	~java
+n	25	util	PACKAGE	~java.util
+n	35	ArrayList	CLASS	~java.util.ArrayList
+n	42	String	CLASS	~java.lang.String
+n	72	P	CLASS	=54
+n	93	f	FIELD	=50	=109
+t	109	CLASS	C
+t	54	CLASS	P
+v	50	f	FIELD	-	-
+# undecided-class-hides-types
+n	106	String	CLASS	~java.lang.String
+n	126	T2	CLASS	=123
+n	133	T	CLASS	=28
+n	49	java	PACKAGE	~java
+n	54	util	PACKAGE	~java.util
+n	62	HashMap	CLASS	~java.util.HashMap
+n	69	String	CLASS	~java.lang.String
+n	77	String	CLASS	~java.lang.String
+n	82	T	CLASS	=28
+n	91	Entry	INTERFACE	~java.util.Map.Entry
+n	98	String	CLASS	~java.lang.String
+t	123	CLASS	A$B$T2
+t	131	CLASS	A$B
+t	138	CLASS	A
+t	28	CLASS	A$T
+v	108	e	FIELD	-	-
+v	127	u	FIELD	-	-
+v	134	v	FIELD	-	-
+v	83	t	FIELD	-	-
+# undecided-heads-in-an-open-class
+m	103	f	METHOD
+n	117	T	CLASS	=84
+n	119	x	FIELD	=80
+n	123	A	CLASS	=192
+n	125	y	FIELD	=96
+n	129	y	FIELD	=96
+n	138	y	FIELD	=96
+n	142	A	CLASS	=192
+n	144	T	CLASS	=84
+n	146	x	FIELD	=80
+n	151	T	CLASS	=84
+n	156	A	CLASS	=192
+n	158	T	CLASS	=84
+n	163	A	CLASS	=192
+n	174	java	PACKAGE	~java
+n	179	util	PACKAGE	~java.util
+n	184	List	INTERFACE	~java.util.List
+n	186	T	CLASS	=84
+n	20	java	PACKAGE	~java
+n	25	util	PACKAGE	~java.util
+n	33	HashMap	CLASS	~java.util.HashMap
+n	40	String	CLASS	~java.lang.String
+n	48	String	CLASS	~java.lang.String
+o	136	this	=192	=192
+t	192	CLASS	A
+t	84	CLASS	A$T
+v	152	t	FIELD	-	-
+v	159	u	FIELD	-	-
+v	164	self	FIELD	-	-
+v	188	v	FIELD	-	-
+v	80	x	FIELD	s	-
+v	96	y	FIELD	s	-
+# undecided-interface-beside-a-known-class
+m	96	g	METHOD
+n	110	f	FIELD	=14	=123
+n	114	s	FIELD	=28
+n	118	t	FIELD	=89	=123
+n	50	P	CLASS	=32
+n	66	java	PACKAGE	~java
+n	69	io	PACKAGE	~java.io
+n	82	Serializable	INTERFACE	~java.io.Serializable
+t	123	CLASS	C
+t	32	CLASS	P
+v	14	f	FIELD	-	-
+v	28	s	FIELD	s	-
+v	89	t	FIELD	-	-
+# undecided-superclass
+m	137	g	METHOD
+m	74	f	METHOD
+n	101	out	FIELD	=57
+n	105	p	PARAMETER	=80
+n	113	Object	CLASS	~java.lang.Object
+n	128	Object	CLASS	~java.lang.Object
+n	151	p	PARAMETER	=80
+n	156	in	FIELD	=66	=196
+n	171	l	LOCAL_VARIABLE	=89
+n	182	modCount	FIELD	~java.util.AbstractList.modCount	=196
+n	189	size	METHOD	~java.util.ArrayList.size()
+n	20	java	PACKAGE	~java
+n	25	util	PACKAGE	~java.util
+n	35	ArrayList	CLASS	~java.util.ArrayList
+n	42	String	CLASS	~java.lang.String
+n	95	in	FIELD	=66	=196
+t	161	CLASS	A$1
+t	196	CLASS	A
+v	114	o	LOCAL_VARIABLE	e	-
+v	57	out	FIELD	s	-
+v	66	in	FIELD	-	-
+v	80	p	PARAMETER	e	-
+v	89	l	LOCAL_VARIABLE	e	-
+# undecided-superclass-inside
+m	157	get	METHOD
+m	95	size	METHOD
+n	114	own	FIELD	=79	=207
+n	120	out	FIELD	=21
+n	124	A	CLASS	=209
+n	128	out	FIELD	=21
+n	139	modCount	FIELD	~java.util.AbstractList.modCount	=207
+n	156	String	CLASS	~java.lang.String
+n	196	i	PARAMETER	=165
+n	202	out	LOCAL_VARIABLE	=174
+n	46	java	PACKAGE	~java
+n	51	util	PACKAGE	~java.util
+n	64	AbstractList	CLASS	~java.util.AbstractList
+n	71	String	CLASS	~java.lang.String
+t	207	CLASS	A$B
+t	209	CLASS	A
+v	165	i	PARAMETER	e	-
+v	174	out	LOCAL_VARIABLE	e	-
+v	21	out	FIELD	s	-
+v	79	own	FIELD	-	-
+# unicode-names
+m	35	f	METHOD
+n	55	ab	FIELD	=14	=69
+n	60	𠮷	FIELD	=27	=69
+n	64	é	PARAMETER	=41
+t	69	CLASS	A
+v	14	ab	FIELD	-	-
+v	27	𠮷	FIELD	-	-
+v	41	é	PARAMETER	e	-
+# unknown-heads
+n	101	String	CLASS	~java.lang.String
+n	112	String	CLASS	~java.lang.String
+n	120	valueOf	METHOD	~java.lang.String.valueOf(int)
+n	128	Integer	CLASS	~java.lang.Integer
+n	138	MIN_VALUE	FIELD	~java.lang.Integer.MIN_VALUE
+n	14	java	PACKAGE	~java
+n	145	java	PACKAGE	~java
+n	150	util	PACKAGE	~java.util
+n	154	Map	INTERFACE	~java.util.Map
+n	160	Entry	INTERFACE	~java.util.Map.Entry
+n	162	A	CLASS	=186
+n	168	java	PACKAGE	~java
+n	173	lang	PACKAGE	~java.lang
+n	180	String	CLASS	~java.lang.String
+n	19	util	PACKAGE	~java.util
+n	24	List	INTERFACE	~java.util.List
+n	31	String	CLASS	~java.lang.String
+n	41	java	PACKAGE	~java
+n	46	util	PACKAGE	~java.util
+n	51	List	INTERFACE	~java.util.List
+n	54	of	METHOD	~java.util.List.<E>of()
+n	70	java	PACKAGE	~java
+n	75	lang	PACKAGE	~java.lang
+n	83	Integer	CLASS	~java.lang.Integer
+n	93	MAX_VALUE	FIELD	~java.lang.Integer.MAX_VALUE
+t	186	CLASS	A
+v	102	c	FIELD	-	-
+v	182	d	FIELD	-	-
+v	33	a	FIELD	-	-
+v	62	b	FIELD	-	-
+# var-is-a-name
+m	23	f	METHOD
+n	101	var2	LOCAL_VARIABLE	=71
+n	113	var	LOCAL_VARIABLE	=33
+n	117	x	LOCAL_VARIABLE	=53
+n	47	var	FIELD	=14
+n	60	var	LOCAL_VARIABLE	=33
+n	93	var	LOCAL_VARIABLE	=33
+o	43	this	=122	=122
+t	122	CLASS	A
+v	14	var	FIELD	-	-
+v	33	var	LOCAL_VARIABLE	-	-
+v	53	x	LOCAL_VARIABLE	e	-
+v	71	var2	LOCAL_VARIABLE	e	-
+# variable-obscures-package
+m	46	f	METHOD
+n	58	String	CLASS	~java.lang.String
+n	81	java	LOCAL_VARIABLE	=59
+n	88	length	METHOD	~java.lang.String.length()
+t	31	CLASS	java
+t	95	CLASS	A
+v	24	lang	FIELD	s	-
+v	59	java	LOCAL_VARIABLE	e	-
+# variable-obscures-type
+m	104	g	METHOD
+m	142	h	METHOD
+m	63	f	METHOD
+n	111	B	CLASS	=53
+n	130	B	LOCAL_VARIABLE	=112
+n	132	d	FIELD	=49
+n	145	C	CLASS	=137
+n	159	A	PARAMETER	=146
+n	161	g	METHOD	=104
+n	55	B	CLASS	=53
+n	77	B	FIELD	=56	=168
+n	79	d	FIELD	=49
+t	137	CLASS	A$C
+t	168	CLASS	A
+t	53	CLASS	A$B
+v	112	B	LOCAL_VARIABLE	e	-
+v	146	A	PARAMETER	e	-
+v	38	c	FIELD	s	-
+v	49	d	FIELD	-	-
+v	56	B	FIELD	-	-
+# variable-obscures-type-in-a-method
+m	58	f	METHOD
+n	104	n	LOCAL_VARIABLE	=68
+n	108	B	LOCAL_VARIABLE	=79
+n	110	c	FIELD	=38
+n	122	n	LOCAL_VARIABLE	=68
+n	73	B	CLASS	=53
+n	75	c	FIELD	=38
+n	78	B	CLASS	=53
+n	88	B	CLASS	=53
+n	93	n	LOCAL_VARIABLE	=68
+n	97	B	LOCAL_VARIABLE	=79
+n	99	e	FIELD	=49
+t	127	CLASS	A
+t	53	CLASS	A$B
+v	38	c	FIELD	s	-
+v	49	e	FIELD	-	-
+v	68	n	LOCAL_VARIABLE	-	-
+v	79	B	LOCAL_VARIABLE	e	-
+# while-loops
+m	111	g	METHOD
+m	195	h	METHOD
+m	25	f	METHOD
+m	285	i	METHOD
+n	100	trim	METHOD	~java.lang.String.trim()
+n	119	Object	CLASS	~java.lang.Object
+n	133	o	PARAMETER	=120
+n	151	String	CLASS	~java.lang.String
+n	158	s	BINDING_VARIABLE	=152
+n	16	String	CLASS	~java.lang.String
+n	163	trim	METHOD	~java.lang.String.trim()
+n	177	s	FIELD	=17	=373
+n	182	trim	METHOD	~java.lang.String.trim()
+n	203	Object	CLASS	~java.lang.Object
+n	219	o	PARAMETER	=204
+n	237	String	CLASS	~java.lang.String
+n	249	o	PARAMETER	=204
+n	269	s	FIELD	=17	=373
+n	274	trim	METHOD	~java.lang.String.trim()
+n	293	Object	CLASS	~java.lang.Object
+n	309	o	PARAMETER	=294
+n	327	String	CLASS	~java.lang.String
+n	33	Object	CLASS	~java.lang.Object
+n	361	s	BINDING_VARIABLE	=328
+n	366	trim	METHOD	~java.lang.String.trim()
+n	49	o	PARAMETER	=34
+n	67	String	CLASS	~java.lang.String
+n	75	s	FIELD	=17	=373
+n	80	trim	METHOD	~java.lang.String.trim()
+n	85	o	PARAMETER	=34
+n	95	s	BINDING_VARIABLE	=68
+t	373	CLASS	A
+v	120	o	PARAMETER	e	-
+v	152	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	204	o	PARAMETER	e	-
+v	238	s	BINDING_VARIABLE	e	-
+v	294	o	PARAMETER	e	-
+v	328	s	BINDING_VARIABLE	e	-
+v	34	o	PARAMETER	-	-
+v	68	s	BINDING_VARIABLE	e	-
+# while-with-labels
+j	157	119
+j	257	204
+j	342	301
+j	426	421
+j	77	39
+m	105	g	METHOD
+m	190	h	METHOD
+m	25	f	METHOD
+m	287	i	METHOD
+m	372	j	METHOD
+n	113	Object	CLASS	~java.lang.Object
+n	132	o	PARAMETER	=114
+n	150	String	CLASS	~java.lang.String
+n	16	String	CLASS	~java.lang.String
+n	172	s	BINDING_VARIABLE	=151
+n	177	trim	METHOD	~java.lang.String.trim()
+n	198	Object	CLASS	~java.lang.Object
+n	232	o	PARAMETER	=199
+n	250	String	CLASS	~java.lang.String
+n	269	s	BINDING_VARIABLE	=251
+n	274	trim	METHOD	~java.lang.String.trim()
+n	295	Object	CLASS	~java.lang.Object
+n	317	o	PARAMETER	=296
+n	33	Object	CLASS	~java.lang.Object
+n	335	String	CLASS	~java.lang.String
+n	354	s	FIELD	=17	=452
+n	359	trim	METHOD	~java.lang.String.trim()
+n	380	Object	CLASS	~java.lang.Object
+n	396	o	PARAMETER	=381
+n	414	String	CLASS	~java.lang.String
+n	440	s	BINDING_VARIABLE	=415
+n	445	trim	METHOD	~java.lang.String.trim()
+n	52	o	PARAMETER	=34
+n	70	String	CLASS	~java.lang.String
+n	89	s	FIELD	=17	=452
+n	94	trim	METHOD	~java.lang.String.trim()
+t	452	CLASS	A
+v	114	o	PARAMETER	e	-
+v	151	s	BINDING_VARIABLE	e	-
+v	17	s	FIELD	-	-
+v	199	o	PARAMETER	e	-
+v	251	s	BINDING_VARIABLE	e	-
+v	296	o	PARAMETER	e	-
+v	336	s	BINDING_VARIABLE	e	-
+v	34	o	PARAMETER	e	-
+v	381	o	PARAMETER	e	-
+v	415	s	BINDING_VARIABLE	e	-
+v	71	s	BINDING_VARIABLE	e	-
+# wildcards-and-arrays
+n	100	V	TYPE_PARAMETER	=31
+n	103	E	CLASS	=47
+n	11	java	PACKAGE	~java
+n	111	List	INTERFACE	~java.util.List
+n	113	E	CLASS	=47
+n	127	Class	CLASS	~java.lang.Class
+n	136	E	CLASS	=47
+n	144	class	FIELD	~Array.class
+n	151	A	CLASS	=179
+n	153	E	CLASS	=47
+n	159	class	FIELD	~A.E.class
+n	16	util	PACKAGE	~java.util
+n	176	class	FIELD	~Array.class
+n	18	*	-	-
+n	51	Map	INTERFACE	~java.util.Map
+n	63	K	TYPE_PARAMETER	=28
+n	69	List	INTERFACE	~java.util.List
+n	79	V	TYPE_PARAMETER	=31
+n	88	E	CLASS	=47
+n	95	A	CLASS	=179
+n	97	K	TYPE_PARAMETER	=28
+p	28	K
+p	31	V
+t	179	CLASS	A
+t	47	CLASS	A$E
+v	104	y	FIELD	-	-
+v	119	z	FIELD	-	-
+v	131	c	FIELD	-	-
+v	146	d	FIELD	-	-
+v	161	f	FIELD	-	-
+v	84	m	FIELD	-	-
+v	91	e	FIELD	-	-
+# yield-the-statement-and-the-name
+m	14	f	METHOD
+n	113	x	PARAMETER	=20
+n	127	yield	LOCAL_VARIABLE	=104
+n	41	x	PARAMETER	=20
+n	83	yield	LOCAL_VARIABLE	=61
+t	142	CLASS	A
+v	104	yield	LOCAL_VARIABLE	e	-
+v	20	x	PARAMETER	e	-
+v	61	yield	LOCAL_VARIABLE	e	-

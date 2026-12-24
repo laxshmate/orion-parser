@@ -74,3 +74,15 @@ class A { static <T> T m() { return null; } static A a; <T> A() { } int f() { A.
 class A { class B { class C { } } B b = new B(), c = this.new B(); B.C d = b.new C(), e = this.new B().new C(); static class D extends A.B { D(A a) { a.super(); } } B f(A a) { return a.new B() { int g = 1; }; } }
 //# package-and-class-of-one-name
 package Case; class Case { static Case Case; Case f = Case.Case, g = Case.f; }
+//# field-obscures-the-member-type
+class D { int y; } class A { static class B { static D X; static class X { static int y; } } int f() { B.X.y = 1; return B.X.y + A.B.X.y; } }
+//# static-import-obscures-a-type
+import static java.lang.System.*;
+class A { static class out { static int x; static void println() { } } void f() { out.println(); A.out.println(); } static class in2 { static int x; } int z = A.in2.x; }
+//# single-static-import-obscures-a-type
+import static java.lang.System.err;
+class A { static class err { static int x; static void println() { } } void f() { err.println(); A.err.println(); err e = null; } }
+//# this-new-is-the-member
+class A { class B { } void f() { class B { int own; } Object o = this.new B(), p = new B(), q = A.this.new B() { }; } }
+//# undecided-heads-in-an-open-class
+class A extends java.util.HashMap<String, String> { static class T { static int x; } static int y; int f() { return T.x + A.y + y + this.y + A.T.x; } T t; A.T u; A self; java.util.List<T> v; }

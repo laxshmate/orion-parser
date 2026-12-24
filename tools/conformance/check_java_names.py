@@ -98,9 +98,40 @@ def constant_text(data):
     return f"{_BOX.get(kind, kind.capitalize())} {java_text(text)}"
 
 
-def compare(source, tree, g, lines):
-    """(problems, counts) of one graph and the lines javac gave for the file."""
-    problems, counts = [], Counter()
+def places_of(source):
+    """[(line, column in characters)] per UTF-16 offset, counted character by character (JLS §3.4)."""
+    out, line, col, last = [], 1, 1, ""
+    for c in source:
+        if last == "\r" and c == "\n":
+            line, col = out[-1]                 # the second half of one line end
+            col += 1
+        out.append((line, col))
+        if c > "\uffff":
+            out.append((line, col))
+        col += 1
+        if c in "\r\n":
+            line, col = line + 1, 1
+        last = c
+    out.append((line, col))
+    return out
+
+
+def positions_wrong(source, g):
+    places = places_of(source)
+    for node, data in g.nodes(data=True):
+        start, end = data["range"]
+        first = places[start]
+        last = places[end - 1] if end > start else first
+        if (data["line"], data["col"], data["end_line"], data["end_col"]) != (*first, *last):
+            yield f"{node}: the position of {data['range']} is {first}-{last}"
+
+
+def compare(source, tree, g, lines, lenient=True):
+    """(problems, counts) of one graph and the lines javac gave for the file.
+
+    ``lenient``: a constant or the end of a statement may depend on something outside the file.  The cases say so in
+    their name (``open-``); elsewhere such an answer is a difference."""
+    problems, counts = list(positions_wrong(source, g)), Counter()
     uses, receivers, variables, types, params, methods, jumps = {}, {}, {}, {}, {}, {}, {}
     targets = {}
     data_of = g.nodes
@@ -187,6 +218,8 @@ def compare(source, tree, g, lines):
             if data["name"] != name and not (name == "<init>" and data["name"] == "new") and data["space"] != J.SP_MODULE:
                 problems.append(f"{end}: javac's name is {name!r}, the graph's {data['name']!r}")
             compare_use(data, data_of, targets.get(node), place, row, problems, counts)
+            if not lenient and node in targets and data_of[targets[node]].get("reason") == J.REASON_FLOW:
+                problems.append(f"{end}: {name!r} is left open for a constant outside the file")
         elif what == "o":
             end, name = int(row[1]), row[2]
             if end in receiver_ends:
@@ -227,6 +260,8 @@ def compare(source, tree, g, lines):
             counts["effectively final"] += "e" in flags
             if data.get("constant_undecided"):
                 counts[f"constant not decided\t{'constant' if row[5] != '-' else 'not constant'} for javac"] += 1
+                if not lenient:
+                    problems.append(f"{at}: whether {name} is constant is not decided")
             else:
                 counts["constant"] += row[5] != "-"
                 if constant_text(data) != row[5]:
@@ -328,6 +363,8 @@ def compare_use(data, data_of, target, place, row, problems, counts):
         if kind not in ("METHOD", "CONSTRUCTOR") and kind != "-":
             problems.append(f"{end}: {name!r} is {kind}, the graph says it is a method")
         return
+    if reason == J.REASON_OUTSIDE and kind in MEMBERS:
+        problems.append(f"{end}: {name!r} is a field {ref}: without a static import something here must inherit it")
     if kind in ("METHOD", "CONSTRUCTOR") and data["access"] != J.A_IMPORT:
         problems.append(f"{end}: {name!r} is a {kind}, the graph says {space}")
     if space == J.SP_VALUE and group not in ("local", "member", "-") or space == J.SP_TYPE and group not in ("type", "local"):
@@ -350,7 +387,7 @@ def same(a, b):
         and list(a) == list(b)
 
 
-def check_file(name, raw, lines, pipeline):
+def check_file(name, raw, lines, pipeline, lenient=True):
     """(problems, counts, times)"""
     source = raw.decode("utf-8")
     start = time.perf_counter()
@@ -362,7 +399,7 @@ def check_file(name, raw, lines, pipeline):
         return [f"{type(error).__name__}: {error}"], Counter(exceptions=1), (0, 0)
     built = time.perf_counter()
     invalid = J.validate_java_graph(g)
-    problems, counts = compare(source, tree, g, lines)
+    problems, counts = compare(source, tree, g, lines, lenient)
     counts.update(files=1, nodes=len(g), edges=g.number_of_edges(), validation_problems=len(invalid))
     if not same(g, build_java_graph(source, path=name, tree=tree)):
         problems.append("a second build gives another graph")
@@ -412,6 +449,23 @@ def lines_of(path, span):
         return [line.split("\t") for line in stream.read(span[1] - span[0]).decode().split("\n") if line]
 
 
+def write_answers(path, cases):
+    """javac's lines per case, for tests/graph_java: names and constants, not the files of the JDK."""
+    with open(path, "w", encoding="utf-8", newline="\n") as stream:
+        for name, lines in cases:
+            stream.write(f"# {name}\n" + "".join("\t".join(row) + "\n" for row in lines))
+
+
+def read_answers(path):
+    out = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.startswith("# "):
+            rows = out[line[2:]] = []
+        else:
+            rows.append(line.split("\t"))
+    return out
+
+
 # -- the JDK
 
 def fingerprint():
@@ -425,7 +479,7 @@ def fingerprint():
 
 def answers(args, classes, module, names):
     """The oracle's output for a module (kept in the work folder)."""
-    key = hashlib.sha256((HERE / "JavaAttrOracle.java").read_bytes() + "\n".join(names).encode()).hexdigest()
+    key = hashlib.sha256(args.oracle_source + "\n".join(names).encode()).hexdigest()
     output = args.work / "oracle" / f"{module}.txt"
     note = output.with_suffix(".json")
     if not note.exists() or json.loads(note.read_text())["key"] != key:
@@ -556,26 +610,21 @@ def check_cases(args, classes, folder):
         path.write_bytes(source.encode("utf-8"))
         paths[name] = path
     output = folder / "answers.txt"
-    kept = args.keep and args.keep / "answers.txt"
-    key = hashlib.sha256(repr(sorted(cases.items())).encode() + (HERE / "JavaAttrOracle.java").read_bytes()).hexdigest()
-    if kept and kept.exists() and (args.keep / "key").read_text() == key:
-        output = kept
-    else:
-        oracle(args.jdk, classes(), ["--release", "--separate", *(f"{name}/{path.name}" for name, path in paths.items())], output,
-               memory="1g", cwd=folder)
-        if kept:
-            args.keep.mkdir(exist_ok=True)
-            kept.write_bytes(output.read_bytes())
-            (args.keep / "key").write_text(key)
+    oracle(args.jdk, classes, ["--release", "--separate", *(f"{name}/{path.name}" for name, path in paths.items())], output,
+           memory="1g", cwd=folder)
     spans, errors = blocks(output)
     problems, counts = {}, Counter()
     pipeline = JavaPipeline()
     for error in errors:
         problems.setdefault(error[0].split("/")[0], []).append(f"javac rejects the case: line {error[1]}, {error[2]}")
+    if args.answers:
+        write_answers(args.answers, [(name, lines_of(output, spans[f"{name}/{path.name}"])) for name, path in sorted(paths.items())
+                                     if spans[f"{name}/{path.name}"]])
     for name, path in paths.items():
         span = spans[f"{name}/{path.name}"]
         if span is not None:
-            found, more, _ = check_file(path.name, path.read_bytes(), lines_of(output, span), pipeline)
+            found, more, _ = check_file(path.name, path.read_bytes(), lines_of(output, span), pipeline,
+                                        lenient=name.startswith("open-"))
             counts.update(more)
             if found:
                 problems[name] = found
@@ -595,24 +644,21 @@ def main():
     cli.add_argument("--sample", type=int, default=1, help="every Nth file of each module")
     cli.add_argument("--bundle", type=int, default=40)
     cli.add_argument("--jobs", type=int, default=1)
-    cli.add_argument("--keep", type=Path, help="keep javac's answers for the cases in this folder (for the mutations)")
+    cli.add_argument("--answers", type=Path, help="write javac's answers for the cases (tests/graph_java/answers.txt)")
     args = cli.parse_args()
     args.jdk = args.jdk.resolve()
     with tempfile.TemporaryDirectory() as directory:
         stage = Path(directory)
-
-        def classes():
-            compile_oracle(args.jdk, stage / "classes")
-            return stage / "classes"
-
+        source = (HERE / "JavaAttrOracle.java").read_bytes()
+        compile_oracle(args.jdk, stage / "classes")
         if args.all:
             if not args.work or not args.state:
                 cli.error("--all needs --work and --state")
-            args.work = args.work.resolve()
-            failed = check_jdk(args, classes())
+            args.work, args.oracle_source = args.work.resolve(), source
+            failed = check_jdk(args, stage / "classes")
         else:
             (stage / "cases").mkdir()
-            failed = check_cases(args, classes, stage / "cases")
+            failed = check_cases(args, stage / "classes", stage / "cases")
     return int(failed)
 
 

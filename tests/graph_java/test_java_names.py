@@ -1,0 +1,220 @@
+"""Java graph, stage JA1: declarations and the names one file decides (docs/specs/java-property-graph-spec.md §5, §6).
+
+What the names of the cases mean is javac's answer: tests/graph_java/answers.txt is written by
+``check_java_names.py --jdk … --answers tests/graph_java/answers.txt``.  The test marked ``javac`` asks javac again.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from orionparser.graph import java_model as J
+from orionparser.graph import model as M
+from orionparser.graph.java_builder import _Builder, build_java_graph
+from orionparser.graph.java_model import validate_java_graph
+from orionparser.languages.java.pipeline import JavaPipeline
+
+REPO = Path(__file__).resolve().parents[2]
+TOOLS = REPO / "tools" / "conformance"
+sys.path.insert(0, str(TOOLS))
+
+from check_java_names import compare, read_answers  # noqa: E402
+from java_scope_cases import read_cases  # noqa: E402
+
+CASES = read_cases()
+ANSWERS = read_answers(Path(__file__).parent / "answers.txt")
+JDK = Path(os.environ.get("ORION_JDK", REPO / ".venv/toolchains/jdk-21.0.2"))
+
+
+def graph(source, path="A.java"):
+    g = build_java_graph(source, path=path)
+    assert validate_java_graph(g) == []
+    return g
+
+
+def one(g, **attrs):
+    found = [n for n, d in g.nodes(data=True) if all(d.get(k) == v for k, v in attrs.items())]
+    assert len(found) == 1, (attrs, found)
+    return found[0]
+
+
+def target(g, use):
+    found = [(v, data) for _, v, data in g.out_edges(use, data=True) if data["layer"] == M.REF]
+    assert len(found) == 1
+    return found[0]
+
+
+def test_every_case_has_an_answer():
+    assert set(ANSWERS) == set(CASES)
+    assert len(CASES) >= 200
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_names(name):
+    file, source = CASES[name]
+    tree = JavaPipeline().parse(source)
+    g = build_java_graph(source, path=file, tree=tree)
+    assert validate_java_graph(g) == []
+    assert compare(source, tree, g, ANSWERS[name], name.startswith("open-"))[0] == []
+
+
+@pytest.mark.skipif(not (JDK / "bin/java").exists(), reason="needs OpenJDK 21.0.2 (ORION_JDK)")
+def test_javac_still_says_so(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k != "JAVA_TOOL_OPTIONS"}
+    done = subprocess.run([sys.executable, str(TOOLS / "check_java_names.py"), "--jdk", str(JDK), "--answers",
+                           str(tmp_path / "answers.txt")], capture_output=True, text=True, encoding="utf-8",
+                          env={**env, "PYTHONUTF8": "1"})
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-1000:]
+    assert (tmp_path / "answers.txt").read_bytes() == (Path(__file__).parent / "answers.txt").read_bytes()
+
+
+def test_ids_and_qualified_names():
+    g = graph("""package p; class A { class B { } int f = 1;
+        void m(String s, int[] a, java.util.List<String>... l) { Runnable r = () -> { }, q = () -> { }; new Object() { int h() { return 1; } }; class Loc { } }
+        void m(p.X x) { } void m(q.X x) { } A(int i) { } java.util.function.Supplier<A> s = () -> null; static int t = 1; }
+        enum E { K { void x() { } } }""", "src/A.java")
+    ids = set(g)
+    for name in ("A", "A.B", "A:f", "A.m(String,int[],List...)", "A.m(X)", "A.m(X)#2", "A.<init>(int)", "A.<instance-init>",
+                 "A.<static-init>", "A.<instance-init>.<lambda>", "A.m(String,int[],List...).<lambda>",
+                 "A.m(String,int[],List...).<lambda>#2", "A.m(String,int[],List...).<anonymous Object>",
+                 "A.m(String,int[],List...).<anonymous Object>.h()", "A.m(String,int[],List...).Loc", "E.K.<body>",
+                 "E.K.<body>.x()", "@file"):
+        assert f"src/A.java::{name}" in ids, name
+    b = g.nodes["src/A.java::A.B"]
+    assert (b["fqn"], b["binary_name"], b["nesting"]) == ("p.A.B", "p.A$B", "member")
+    assert g.nodes["src/A.java::@file"]["package"] == "p"
+    assert "binary_name" not in g.nodes["src/A.java::A.m(String,int[],List...).Loc"]
+
+
+def test_the_same_input_gives_the_same_graph():
+    source = CASES["annotations"][1]
+    a, b = build_java_graph(source, path="A.java"), build_java_graph(source, path="A.java")
+    assert list(a.nodes(data=True)) == list(b.nodes(data=True)) and list(a.edges(data=True)) == list(b.edges(data=True))
+
+
+def test_an_absolute_path_is_not_in_the_ids():
+    assert "home/x/A.java::A" in graph("class A { }", "/home/x/A.java")
+
+
+def test_captures_and_access():
+    g = graph("class A { int f; void m(int p) { int l = p; l++; f += 1; Runnable r = () -> { int k = p; }; } }")
+    use = [n for n, d in g.nodes(data=True) if d["kind"] == M.USE and d["name"] == "p"]
+    assert [target(g, n)[1].get("closure", False) for n in use] == [False, True]
+    assert g.nodes[one(g, kind=M.VAR, name="p")]["captured"] is True
+    assert g.nodes[one(g, kind=M.USE, name="l")]["access"] == J.A_READWRITE
+    write = one(g, kind=M.USE, name="f")
+    assert g.nodes[write]["access"] == J.A_READWRITE and g.nodes[write]["implicit_this"] == "A.java::A"
+
+
+def test_a_record_component_has_a_field_and_a_parameter():
+    g = graph("record R(int a, String... b) { R { a++; } }")
+    component = one(g, name="a", decl_kind=J.D_COMPONENT)
+    field = g.nodes[one(g, name="a", decl_kind=J.D_RECORD)]
+    assert field["component"] == component and field["implicit"]
+    found, _ = target(g, one(g, kind=M.USE, name="a"))
+    assert g.nodes[found]["decl_kind"] == J.D_PARAM and g.nodes[found]["implicit"]
+    assert g.nodes[one(g, name="b", decl_kind=J.D_COMPONENT)]["declared_type"] == "String[]"
+
+
+@pytest.mark.parametrize("source, name, reason", [
+    ("class A { Foo x; }", "Foo", J.REASON_OUTSIDE),
+    ("import a.Foo; class A { Foo x; }", None, J.REASON_IMPORT),
+    ("import static a.B.*; class A { int x = y; }", "y", J.REASON_STATIC_IMPORT),
+    ("class B { } class A extends Foo { B x; }", "B", J.REASON_INHERITED),
+    ("class A { int x; int f(A a) { return a.x; } }", "x", J.REASON_MEMBER),
+    ("class A { int x = java.lang.Integer.MAX_VALUE; }", "MAX_VALUE", J.REASON_HEAD),
+    ("class A { void f() { f(); } }", "f", J.REASON_METHOD),
+    ("class A { static final int K = 1; void f() { switch (g()) { case K: } } }", "K", J.REASON_CASE),
+    ("class A { int s; void f(Object o) { if (!(o instanceof String s)) { while (B.X) { } } s++; } }", "s", J.REASON_FLOW),
+])
+def test_reasons_for_names_left_open(source, name, reason):
+    g = graph(source)
+    uses = [n for n, d in g.nodes(data=True) if d["kind"] == M.USE and (name is None or d["name"] == name)]
+    assert uses
+    for use in uses:
+        found, data = target(g, use)
+        assert g.nodes[found]["reason"] == reason and data["certainty"] == M.UNRESOLVED_CALL
+
+
+def test_what_may_hide_a_name_is_named():
+    g = graph("class A { int x; class B extends Foo { int f() { return x; } } }")
+    data = g.nodes[one(g, kind=M.USE, name="x")]
+    assert data["blocked_by"] == ["A.java::A.B"] and data["lexical"] == "A.java::A:x"
+
+
+def test_labels():
+    g = graph("class A { void f() { a: for (;;) { b: for (;;) { break a; } } } }")
+    jump = g.nodes[one(g, kind=M.JUMP)]
+    assert jump["binds_to"] == one(g, kind=M.LABEL, name="a") and jump["type"] == "break"
+
+
+def test_package_and_module_files():
+    g = graph("/** d */ @Deprecated package a.b;", "a/b/package-info.java")
+    assert g.nodes[one(g, kind=M.FILE)]["unit_kind"] == J.U_PACKAGE
+    assert g.nodes[one(g, kind=M.USE, name="b")]["fqn"] == "a.b"
+    g = graph("import x.S; open module m.n { requires transitive a.b; exports p.q to r.s; uses S; provides x.S with x.T; }",
+              "module-info.java")
+    assert g.nodes[one(g, kind=M.FILE)]["unit_kind"] == J.U_MODULE
+    assert g.nodes[one(g, kind=M.TYPE)]["category"] == J.C_MODULE
+    assert {d["name"] for _, d in g.nodes(data=True) if d.get("space") == J.SP_MODULE} == {"m.n", "a.b", "r.s"}
+
+
+@pytest.mark.parametrize("source", [
+    "class A { String s = " + " + ".join(["\"a\""] * 20000) + "; }",
+    "class A { int x; boolean b = " + " && ".join(["x > 0"] * 3000) + "; }",
+    "class A { void f(Object o) { if (" + " && ".join(f"o instanceof String s{i}" for i in range(1500)) + ") s1499.trim(); } }",
+    "class A { void f(int x) { int y; " + "else ".join(f"if (x == {i}) y = {i}; " for i in range(3000)) + "} }",
+    "class A { void f() { " + "{ " * 1500 + "int x; x = 1; x = 2; " + "} " * 1500 + "} }",
+    "class A { static final int k0 = 1; " + " ".join(f"static final int k{i} = A.k{i + 1};" for i in range(1, 3000)) + " static final int k3000 = k0; }",
+    "class A { int x = " + "(" * 2000 + "1" + ")" * 2000 + "; }",
+    "class C0 { int x; } " + " ".join(f"class C{i} extends C{i - 1} {{ }}" for i in range(1, 2000)) + " class D extends C1999 { int y = x; }",
+], ids=["concat", "and", "patterns", "else-if", "blocks", "constants", "parentheses", "superclasses"])
+def test_long_chains(source):
+    graph(source)
+
+
+def test_no_node_of_the_tree_is_unknown():
+    """Every kind of node the grammar makes has a handler or is only read by one."""
+    import re
+    text = "".join((REPO / f"src/orionparser/languages/java/{n}.py").read_text(encoding="utf-8")
+                   for n in ("members", "declarations", "pipeline"))
+    kinds = set(re.findall(r'"type": "([A-Z]\w+)"', text))
+    read_by_the_parent = {"CompilationUnit", "PackageDeclaration", "ImportDeclaration", "ModuleDeclaration", "Requires", "Uses",
+                          "Provides", "TypeParameter", "ReceiverParameter", "Parameter", "InferredParameter", "RecordComponent",
+                          "CatchParameter", "VariableDeclarator", "EnumConstant", "SwitchBlock", "SwitchGroup", "SwitchRule",
+                          "DefaultLabel", "CaseConstants", "CasePattern"}
+    assert len(kinds) > 60
+    assert kinds - set(_Builder.handlers) == read_by_the_parent
+
+
+def test_a_syntax_error_is_the_parsers():
+    with pytest.raises(ValueError, match="line 1, column"):
+        build_java_graph("class A {")
+
+
+def test_validation_finds_broken_graphs():
+    source = "class A<T> { int x; void f(int p) { L: for (;;) { int y = x + p; break L; } this.x = 1; } }"
+
+    def broken(change):
+        g = build_java_graph(source, path="A.java")
+        change(g)
+        return validate_java_graph(g)
+
+    use = "A.java::A.f(int)#6"
+    assert broken(lambda g: None) == []
+    assert build_java_graph(source, path="A.java").nodes[use]["kind"] == M.USE
+    assert broken(lambda g: g.nodes[use].update(space="nothing"))
+    assert broken(lambda g: g.nodes[use].update(range=[0, 1]))
+    assert broken(lambda g: g.nodes[use].pop("line"))
+    assert broken(lambda g: g.remove_edges_from([e for e in g.out_edges(use, keys=True)]))
+    assert broken(lambda g: g.remove_edges_from([e for e in g.in_edges(use, keys=True)]))
+    assert broken(lambda g: g.add_edge(use, "A.java::A.<T>", layer=M.REF, access="read", certainty="direct"))
+    assert broken(lambda g: g.nodes["A.java::A:x"].update(scope="?"))
+    assert broken(lambda g: g.nodes["A.java::A:x"].update(role="local"))
+    assert broken(lambda g: g.add_node("A.java::A:x2", **{**g.nodes["A.java::A:x"]}))
+    assert broken(lambda g: [d.update(binds_to="?") for _, d in g.nodes(data=True) if d["kind"] == M.OPE])
+    assert broken(lambda g: [d.update(binds_to="A.java::A") for _, d in g.nodes(data=True) if d["kind"] == M.JUMP])

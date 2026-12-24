@@ -546,8 +546,6 @@ class _Builder:
             return None
         if name == "java.lang.String":
             name = "String"
-        elif name == "String" and self.find(name, var.scope, "types")[0] is _FOUND:
-            return None
         if name not in K.PRIMITIVE and name not in ("String", "var"):
             return None
         # ``String`` with a constant of type String behind it is java.lang.String: nothing else of that name takes one
@@ -935,7 +933,6 @@ class _Builder:
         var = self.local(variable["name"], kind, variable, node["variableType"], variable["dimensions"], ctx,
                          init=variable["initializer"], final=node["final"] or kind == J.D_RESOURCE)
         self.declare(var, variable, ctx, init=var.init is not None)
-        self.constant(var)                      # now: a later declaration must not be seen
 
     def on_parameter(self, node, ctx, kind=J.D_PARAM):
         self.push(*self.visits(node["modifiers"], ctx), self.visit(node["parameterType"], ctx),

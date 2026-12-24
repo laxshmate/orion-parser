@@ -48,3 +48,11 @@ class A { static class B extends A { int y = x; C c; } static int x; static clas
 class P { int x; static int y; } class Q extends P { int x; int f() { return super.x + x + super.y + ((P) this).x; } class In extends P { int g() { return Q.super.x + super.x + Q.this.x; } } }
 //# interface-extends-an-undecided-one
 interface I extends Comparable<String> { int K = 1; class T { } } class A implements I { static int L; int f() { return K + L; } T t; public int compareTo(String s) { return K; } }
+//# hidden-by-a-field-from-outside
+class A { static int modCount; static int elementData; abstract static class B extends java.util.AbstractList<String> { int f() { return modCount + elementData; } } void f(int modCount) { Object o = new java.util.AbstractList<String>() { public int size() { return modCount; } public String get(int i) { return null; } }; } }
+//# hidden-by-a-type-from-outside
+class A { static class Entry { } static class SimpleEntry<K, V> { } abstract static class B extends java.util.AbstractMap<String, String> { Entry<String, String> e; SimpleEntry<String, String> f; } Entry g; void h() { class SimpleEntry { } abstract class C extends java.util.AbstractMap<String, String> { SimpleEntry<String, String> k; { class D extends SimpleEntry<String, String> { D() { super("", ""); } } } } } }
+//# parent-named-like-a-later-local-class
+class A { static class P { int x; } int x, y; void f() { class L extends P { } class P { int y; } class M extends L { int g() { return x + y; } } class N extends P { int g() { return x + y; } } } }
+//# inherited-type-from-outside-and-type-variable
+class Q<X> { } abstract class A<Entry> extends java.util.AbstractMap<String, String> { Entry a; class In extends Q<Entry> { } }

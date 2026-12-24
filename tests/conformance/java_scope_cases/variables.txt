@@ -32,13 +32,13 @@ class A { void f() throws IOException { try (Reader r = null; final Reader s = n
 class A { static final boolean z = !false; static final byte b = 'a'; static final short s = (short) 70000; static final char c = 65; static final int i = 0x7fff_ffff + 1; static final long l = 1L << 40; static final float f = 0.1f; static final double d = 1 / 2; static final String t = "a" + 1 + 'c' + 1.0 + 1f + true + 2L;
   final int inst = 3; int notFinal = 4; static final Integer boxed = 5; static final Object o = "s"; static final CharSequence q = "q"; static final int[] a = { 1 }; static final int call = Integer.parseInt("1"); static final String nul = null; static final int div = 1 / 0; }
 //# constant-arithmetic
-class A { static final int a = -7 / 2 * 10 + -7 % 3, b = -1 >>> 28, c = -1 >> 28, d = 1 << 33, e = ~5 ^ 3 & 6 | 8, f = (int) 1e20, g = (byte) 200 + (short) 70000 + (char) -1, h = 'a' + 'b', i = (int) 'x', j = (int) Double.NaN, k = (int) -1.9, m = 017 + 0b1_01 + 0xF, n = -2147483648, o = +(-3);
+class A { static final int a = -7 / 2 * 10 + -7 % 3, b = -1 >>> 28, c = -1 >> 28, d = 1 << 33, e = ~5 ^ 3 & 6 | 8, f = (int) 1e20, g = (byte) 200 + (short) 70000 + (char) -1, h = 'a' + 'b', i = (int) 'x', j = (int) (0.0 / 0), k = (int) -1.9, m = 017 + 0b1_01 + 0xF, n = -2147483648, o = +(-3);
   static final long p = -1L >>> 60, q = 0x7fff_ffff_ffff_ffffL + 1, r = 1 << 31, s = (long) 1e30, t = -9223372036854775808L, u = 5L % -3; static final double v = 1.0 / 0, w = 0.0 / 0, x = -0.0, y = 5.5 % 2, z = 0x1.8p1; static final float aa = 1 / 3f, bb = 16777217, cc = (float) 1e40, dd = 1.17549435E-38f; }
 //# constant-comparison-and-choice
 class A { static final boolean a = 1 < 2, b = 1.5 >= 2, c = 'a' == 97, d = "x" == "x", e = "x" != "y", f = true ^ false, g = true & false | true, h = a && !b || c, i = 0.0 == -0.0, j = (0.0 / 0) != (0.0 / 0); static final int k = a ? 1 : 2, l = b ? 1 : 'c'; static final String m = "" + (true ? 1 : 'a') + (true ? 'b' : 0) + (false ? 1 : 2.0) + (true ? (byte) 1 : 'c') + (a ? "p" : "q") + (true ? null : "z"); static final String n = "" + (true ? 1 : 'a') + (true ? 'b' : 0) + (false ? 1 : 2.0) + (a ? "p" : "q"); }
 //# constant-text-of-numbers
 class A { static final String a = "" + 1e10 + ' ' + 1.0E-5 + ' ' + 100.0 + ' ' + 1e7 + ' ' + 9999999.0 + ' ' + 0.001 + ' ' + 0.0009 + ' ' + 4.9e-324 + ' ' + 2e23 + ' ' + 1.7976931348623157e308 + ' ' + 123456789.125 + ' ' + 0.1 + ' ' + -0.0 + ' ' + 3e0,
-  b = "" + 1e10f + ' ' + 0.1f + ' ' + 1.4e-45f + ' ' + 3.4028235e38f + ' ' + 1e7f + ' ' + 16777216f + ' ' + 0.001f + ' ' + 1.1754944E-38f + ' ' + 33554432f + ' ' + 2e-3f + ' ' + (1f / 3) + ' ' + 8.5899346e9f, c = "" + (0.0 / 0) + (1.0 / 0) + (-1f / 0) + Long.MIN_VALUE; static final String d = "" + (char) 98 + (byte) 300 + (long) 3 + 'x' + (int) 'x'; }
+  b = "" + 1e10f + ' ' + 0.1f + ' ' + 1.4e-45f + ' ' + 3.4028235e38f + ' ' + 1e7f + ' ' + 16777216f + ' ' + 0.001f + ' ' + 1.1754944E-38f + ' ' + 33554432f + ' ' + 2e-3f + ' ' + (1f / 3) + ' ' + 8.5899346e9f, c = "" + (0.0 / 0) + (1.0 / 0) + (-1f / 0) + -9223372036854775808L; static final String d = "" + (char) 98 + (byte) 300 + (long) 3 + 'x' + (int) 'x'; }
 //# constant-strings
 class A { static final String a = "\t\n\"\\\101\7\s\0", b = "\u0041\u00e9𠮷\ud83d\ude00", c = """
     a
@@ -48,7 +48,7 @@ class A { static final String a = "\t\n\"\\\101\7\s\0", b = "\u0041\u00e9𠮷\ud
 //# constants-by-name
 class A { static final int K = A.L + 1, M = B.N * 2 + A.K; static final int L0 = 1; static class B { static final int N = L0 + 3; static final int O = A.K; } static final int L = 4 + 0; int v = 1; static int w = 2; static final int X = w; final int y = K; final int z = v; int f() { final int K = 7; final int p = K + 1, q = this.y, r = new A().y; final int s; s = 1; final int t = s; return p; } }
 //# constants-inherited
-interface I { int A = 1; } class P implements I { static final int B = A + 1; } class Q extends P { static final int C = A + B + Q.A + P.B; class D { static final int E = C; final int f = E + B; } } class R { static final int G = Q.C + Q.B; static final int H = Integer.MAX_VALUE; static final int J = G + H; }
+interface I { int A = 1; } class P implements I { static final int B = A + 1; } class Q extends P { static final int C = A + B + Q.A + P.B, E2 = 1; class D { static final int E = C; final int f = E + B; } } class R { static final int G = Q.C + Q.B; static final int J = G + Q.E2; }
 //# constants-of-local-variables
 class A { static final int k = 1; void f(final int p) { final int a = k; final int k = 2; final int b = k, c = p, d = a + b; final var e = 5; final var g = "s" + e; final long h = 'a'; int i = 3; final int j = i; for (final int m = 1; m < p; ) { } class L { static final int n = 9; final int o = b + n; } } int x = 0; }
 //# constant-casts-that-are-not
@@ -67,3 +67,18 @@ class A { static int n = 1; int a = switch (n) { case 1 -> { int b; b = 1; yield
 class A { int f(int x) { int a, b, c, d; int[] e = new int[3]; e[a = 1] = b = 2; f(c = f(d = 1)); d = 2; int g; int h = (g = 1) + (g = 2); int i, j; i = j = 3; return a + b + c; } }
 //# assert-and-definite-assignment
 class A { boolean t(int x) { return true; } void f(boolean p) { int a, b; assert t(a = 1); a = 2; assert p : t(b = 1); b = 2; int c; synchronized (this) { c = 1; } int d; if (p) throw null; else d = 1; int e; try (java.io.StringReader r = new java.io.StringReader("" + (e = 1))) { } } }
+//# assigned-where-a-condition-is-cut
+class A { boolean t(int x) { return true; } void f(boolean p, boolean q) { int a, b; if (p && (q || t(a = 1) && false)) a = 2; if (p || (q && (t(b = 1) || true))) { } else b = 2; } }
+//# assigned-again-behind-finally
+class A { void f(boolean p) { int a, b; for (;;) { try { if (p) break; return; } finally { a = 1; } } a = 2; L: { try { break L; } finally { b = 1; } } b = 2; int c; for (;;) { try { if (p) break; } finally { c = 1; } return; } c = 2; } }
+//# declared-in-a-loop
+class A { void f(int n) { for (int i = 0; i < n; i++) { int h; h = i; Runnable r = () -> { int j = h; }; } while (n > 0) { int a; if (n == 1) { a = 1; continue; } a = 2; n = a; } do { int b, c; b = 1; for (;;) { int d; d = b; if (d > 1) break; } } while (n > 1); } }
+//# constant-through-a-variable
+class A { static final int K = 1; static A a; final int L = 2; static final int m = a.K, n = A.K, o = new A().K; int p = a.L; final int q = this.L, r = L; static final String s = "" + (Object) "s", t = "" + (Integer) 1; static class B { static A c; static final int d = c.K, e = c.a.K; } }
+//# constant-of-a-local-class
+class A { static final int X = 1; void f() { class L { static final int a = X; final int b = X + 1; } final int X = 5; class M { final int c = X; } new M() { final int d = X; }; } }
+//# open-constant-outside
+class A { static final int a = Integer.MAX_VALUE; static final int b = a + 1; static final long c = Long.MIN_VALUE; static final String d = "x" + java.io.File.separator; static final boolean e = Integer.MIN_VALUE < 0; static final Object f = Integer.MAX_VALUE; }
+//# columns-behind-astral-characters
+class A { String 𠮷𠮷 = "𠮷	𠮷"; int x; /* 𠮷 */ int y = x; char[] z = 𠮷𠮷 /* 😀😀
+ 𠮷 */ . toCharArray(); }
