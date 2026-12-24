@@ -947,9 +947,28 @@ ReferenceError(TDZ、宣言なし)と `const` への書き込みの TypeError �
 
 **差 0** = 正解役 1・2・3 のどれかが答えを持つ全ての名前の使用で、束縛が一致する。どの正解役も答えを持たない名前は 0 件であること。
 
-**結果**(@@COMMIT@@ の版):
+**結果**(`aa70299a` の版):
 
-@@RESULT@@
+| | Test262(`d2596e26`) | acorn 8.14.1 の配布物 | 事例集 | 参考: `tools/conformance/node_modules` の JS |
+|---|---|---|---|---|
+| ファイル(比べた / acorn が拒否) | 45,975 / 4,610 | 3 / 0 | 246 / 0 | 187 / 1 |
+| 名前の使用 | 650,761 | 9,057 | 475 | 44,102 |
+| V8 が一致(うち入れ子で決めたもの) | 646,844(11,451) | 9,035(0) | 446(43) | 43,855(168) |
+| V8 の答えなし | 3,917: `special-name` 2,447、`no-code` 1,416、`export-list` 50、`delete` 4 | 22: `export-list` | 29: `special-name` 25、`no-code` 2、`export-list` 1、`delete` 1 | 247: `export-list` |
+| eslint-scope が一致 | 638,313 | 9,057 | 439 | 42,160 |
+| eslint-scope の理由つきの差 | 12,448: `private` 12,138、`annexb` 147、`annexb+if-function` 80、`arguments-in-default` 43、`if-function` 40 | 0 | 36: `annexb` 16、`private` 7、`annexb+if-function` 5、`cjs-wrapper` 4、`arguments-in-default` 3、`param-shadow` 1 | 1,942: `cjs-wrapper` 1,149、`private` 793 |
+| 理由の無い差 / どちらも答えの無い名前 | **0 / 0** | **0 / 0** | **0 / 0** | **0 / 0** |
+
+- 一緒に比べたもの(Test262): eslint-scope の宣言 246,619 と初期化の書き込み 102,600、`maybe_tdz` の使用 20,180、`eval` / `with` に左右される使用 1,616、
+  関数の名前 144,427、`arguments` のオブジェクト 1,331。差は全部 0。V8 が拒否したファイルは 0。グラフの整合(`validate_js_graph`)と位置の誤りも 0。
+- 実行時のスコープ(正解役 2): 事例 246 のうち `debugger` で止まった 163 か所・スコープ 253 個が一致。TDZ の実行時エラー 22 件、`const` への書き込み 5 件、
+  `this` / `new.target` 43 か所、ループ 8 例も一致。
+- 変異 65 種を全部検出(`names` だけで分かるもの 52、`scopes` が要るもの 13)。
+- 乱択(`--count 60000 --seed 5 --depth 3`): acorn が受理した 15,504 本のうち 406 本は Orion の構文解析が拒否(うち 44 本は `(class arguments {})` の類で、
+  V8 も拒否する = acorn の側の誤り。残りは §16.2)、比べた 15,098 本・使用 261,323 で、理由の無い差 0、答えの無い名前 3
+  (最小例 `(function (arguments = x) { var arguments; { function f() {} } arguments })`。`arguments` は改名できず、引数に式がある関数に Annex B の
+  関数が同居すると書き下しも一致せず、eslint-scope は引数と `var` を分けない)。
+- 所要時間(4 コアに他の測定がある状態、`nice 19`、2 並列): Test262 の全件 57 分、変異 9〜19 分、事例集 1 分以内。
 
 **TypeScript**: `checker.getSymbolAtLocation` と `getAliasedSymbol`(値と型の両方)。JavaScript にも使えるが、Annex B の外の `g` と
 `with` の中の名前には答えを返さない [確認]。`.ts` の値の名前は、`tsc` が型を剥がした出力で正解役 1 も使う。
