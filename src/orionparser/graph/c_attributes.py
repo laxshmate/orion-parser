@@ -494,6 +494,12 @@ class AttributeChecks:
             self.attribute_operands(x)
             self.unevaluated_operand -= x is unevaluated and x is not None
         self.extension_depth -= operator == "__extension__"
+        if kind == "CastExpression":
+            tag = next((x for x in e["target"].get("specifiers") or () if isinstance(x, dict) and x.get("tag")
+                        and x.get("type") in ("StructSpecifier", "UnionSpecifier")), None)
+            if tag is not None and self.lookup_tag(tag["tag"]) is None and not self.chain(e["target"].get("declarator"))[1]:
+                self.about(e)
+                self.type_reject(self.start_of(e), f"cast to incomplete type '{self.nodes_keyword(tag)} {tag['tag']}'")
         if kind in _TYPE_CHECKS and not (kind == "UnaryExpression" and e.get("operator") in (
                 "sizeof", "_Alignof", "__alignof__", "__alignof", "__extension__")):
             getattr(self, _TYPE_CHECKS[kind])(e)

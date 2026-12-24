@@ -1152,6 +1152,20 @@ class DeclChecks:
                 elif isinstance(x, list):
                     pending.extend(x)
 
+    def unknown_tag(self, e):
+        """``e`` names a tag no declaration has: the type is known once the builder has made it (`(struct q)y`)."""
+        pending = [e]
+        while pending:
+            x = pending.pop()
+            if isinstance(x, list):
+                pending.extend(x)
+            elif isinstance(x, dict):
+                if x.get("type") in ("StructSpecifier", "UnionSpecifier", "EnumSpecifier") and x.get("tag") \
+                        and self.lookup_tag(x["tag"]) is None:
+                    return True
+                pending.extend(v for v in x.values() if isinstance(v, (dict, list)))
+        return False
+
     def attributes_read_before(self, spec, specs):
         """The errors of the attributes written before ``spec`` (an `_Alignas`) among the specifiers ``specs``: their
         arguments are read before its operand (`__attribute__((aligned(u))) _Alignas(y.z) int a;`)."""

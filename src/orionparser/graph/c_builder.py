@@ -2304,7 +2304,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         specifiers): check_alignas may run before the operands are built (audit9 Zg; spec 12.22.22)."""
         for operand in info["align"]:
             if has_statement_expression(operand) or self.names_unresolved(operand) or self.defines_tag(operand) \
-                    or _calls_builtin(operand):
+                    or _calls_builtin(operand) or self.unknown_tag(operand):
                 return False
         return True
 
