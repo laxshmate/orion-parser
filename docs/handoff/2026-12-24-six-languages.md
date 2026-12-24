@@ -116,6 +116,11 @@
     `views.py`(ファイルスコープの変数の初期化子、DFD の持ち主)、`variants.py`(`--all-variants` で図の文が欠けた)、**検査の道具 `check_c_graph._walk`(検査が同じ誤りを持っていた)**。
     ブロックの中の宣言がある事例(clang が受理する 16 本 + 新しい `bd1`〜`bd4` + `p14`)で、`list`・`analyze`・コールツリーの clang との差は 0。
     出力が変わったのは 238 対象・8,287 出力のうち 6 対象だけ(元の 218 本は 1 本も変わらない)。C と Python の CLI の出力の比較は 4,148 件で差 0。
+  - **司令塔の測り直し**(取り込み後の固定した木 `/home/user/wt/s7` = `6d5cbffc`、変更前 = 2 つの直しの前の `src`、`/opt/orion-env/log/lang7`、約 29 分): Maker の数値を再現した。
+    C と Python の CLI の出力の比較は 4,148 件。差が出た 47 件は、全部が `c_cases` の 44 本のフォルダ(変更前は `TypeError` で終了コード 1、変更後は終了コード 0 で結果が出る。
+    うち 24 件は、変更前は一覧が落ちて図の対象の名前が取れず、実行されなかった分)。ほかの 4,101 件は 1 バイトも変わっていない。
+    `check_c_project.py --cases` は 13 本とも一致。`check_c_calls.py` は 189 件を比べて 35 件に差(Maker の申告と同じ)。テストは 413 passed / 2 failed(既知の Windows 用)。
+    C の表の検査のうち 3 つ: `check_c_cases` は一致 176・clang が拒否 46(新しい事例 4 件を含む)、`check_c_graph` は 271 本・4,646 関数で不一致 0(検査の走査を直した後も 0)、`check_c_cache` は差 0。
   - **なぜ今まで見つからなかったか**: `check_c_lists.py` は宣言の列だけを比べ、callers / callees は何とも比べていなかった。`analyze` の呼び出し関係を clang と突き合わせる検査が無かった。
     `check_c_graph` / `check_c_cases` / `check_c_project` は走査が同じ誤りを持ち、事例の後ろの定義が何も呼ばないので通っていた。
   - **新しい検査 `tools/conformance/check_c_calls.py`**(`list`・`analyze`・コールツリーの呼び出し関係を clang と比べる): 189 件を比べて **35 件に差が残る**(直す前は 40 件。悪化 0)。
