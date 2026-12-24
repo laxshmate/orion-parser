@@ -16,8 +16,10 @@
 | ブランチ | 中身 |
 |---|---|
 | `cloud/six-langs` | 6 言語の作業の統合ブランチ(`cloud/audit9-stage2` から作成。C の統合が進んだら取り込む) |
-| `cloud/lang-env` | JavaScript / TypeScript の正解役と材料をクラウドにそろえる道具(作業中) |
-| `cloud/lang-js-spec` | JavaScript / TypeScript の統合グラフの仕様の案(作業中) |
+| `cloud/lang-env` | JavaScript / TypeScript の正解役と材料をクラウドにそろえる道具(取り込み済み) |
+| `cloud/lang-js-spec` | JavaScript / TypeScript の統合グラフの仕様の案(取り込み済み) |
+| `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(Maker J1、sonnet、worktree `/home/user/wt/j1`。作業中) |
+| `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(Maker、sonnet、worktree `/home/user/wt/tsfix`。作業中。`src/` は変えない) |
 
 `main` と `feat/c-property-graph` には、ユーザの了承なしにマージも push もしません。
 
@@ -27,12 +29,15 @@
 |---|---|---|---|
 | 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料はそろった(§3.1)。全件の再現: 司令塔が測定中 |
 | 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | C の統合の測定が終わってから |
-| 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)、`.jsx` | Node と同じ判定 | 未着手 |
+| 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | Maker J1 が作業中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
 | 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 未着手 |
 | 5 | TypeScript の追補(型、宣言ファイル、`tsconfig`) | 同上 | 未着手 |
 | 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 未着手 |
 | 7 | C++(位置、標準ヘッダ、起動の速さ → 仕様 → グラフ → 図) | 同上 | 未着手 |
+
+全件の再現(司令塔): 固定した木 `/home/user/wt/s1`(`36d6bc46`)で、`/opt/orion-env/log/lang1/run.sh` を 1 本ずつ・`nice 19`・再開できる形で流している
+(Annex B → acorn → Test262 の全ノード照合 → TS の conformance / compiler tests / lib / src/compiler → Test262 の受理と差の監査)。結果はここに書く。
 
 ### 3.1 JS / TS の材料と道具(Maker の報告。`cloud/lang-env` の `401fb359` を取り込み済み)
 
