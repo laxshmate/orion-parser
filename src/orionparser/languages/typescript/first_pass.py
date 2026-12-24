@@ -147,6 +147,11 @@ def open_lists(stack):
     return found[::-1]
 
 
+def closes_substitution(token):
+    """Whether the scanner has read a brace together with the rest of a template."""
+    return token.type.startswith(("TEMPLATE_", "UNTAGGED_")) and token.value[:1] == "}"
+
+
 def token_end(token):
     return getattr(token, "end_pos", token.lexpos + len(token.value))
 
@@ -214,7 +219,7 @@ class FirstPassRules:
             if supplied != [] and token.type == "TEMPLATE" and hasattr(token, "provisional_lexical_error"):
                 raise InexactFirstPass("an unterminated template that is scanned again")
             if supplied is None:
-                if token.type.startswith(("TEMPLATE_", "UNTAGGED_")):
+                if closes_substitution(token):
                     raise InexactFirstPass("a brace that the scanner has taken for the end of a substitution")
                 if not self.skipped_in_statement:
                     self.script_pass.skipped.append(token_end(token))
@@ -550,7 +555,7 @@ class FirstPassRules:
     def list_element(self, parser, token, unknown):
         """A token where an argument, an array element or a property is expected and none starts."""
         kind, value, stack = token.type, token.value, parser.symstack
-        if kind.startswith(("TEMPLATE_", "UNTAGGED_")):
+        if closes_substitution(token):
             raise InexactFirstPass("a brace that the scanner has taken for the end of a substitution")
         around = open_lists([symbol.type for symbol in stack])
         if not around or around[0] not in _LIST_ERRORS or stack[-1].type not in {"LPAREN", "LBRACKET", "COMMA", "OBJECT_OPEN"}:
