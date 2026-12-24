@@ -1019,6 +1019,11 @@ ODR 違反の 2 つ目以降の定義は `(種類, 名前, "odr", 番号)` の�
 定義された `static` 関数の中身など)`@<翻訳単位のパス>` を付けて別ノードにする。他の翻訳単位で定義された呼び先への
 `external` の Call は `direct` に直す。`implicit` の Unresolved 呼び先は、外部結合の定義があればそこへ付け替える(§6.1)。
 全体の `root`(全翻訳単位で同じなら)と `schema` も `g.graph` に入れる。
+辺の重複は (端点, 属性の中身) で除く。ブロック内の宣言の辺(§12.4)の `decl_place` / `param_places` / `decl_children` は
+dict / list なので、中身が同じなら(キーの順に依らず)同じとみなす。`decl_children`(ノードの ID の並び)は結合後の ID に
+付け替える。ブロック内の `extern`・関数の宣言の `decl` 辺の先は、結合後は定義のノード(他の翻訳単位の定義でも)になる。
+この辺は**宣言の参照であって関数の本体の包含ではない**: 関数の中の呼び出しを数える走査は `decl_place` のある `ast` 辺を
+辿らない(辿ると呼び先の本体の呼び出しが呼び出し元のものになる)。
 
 プロジェクトの検証(`tools/conformance/check_c_project.py`): zlib(15 ファイル)と Lua(34 ファイル)を `.c` から
 `build_project` で作る。前処理は oracle の `.i` と同じ設定(manifest の `-I`/`-D` と、fetch_c_corpus の `CPP_FLAGS` の
@@ -1034,8 +1039,8 @@ internal)・`inline_definition`・`weak`(`WeakAttr`)を記録する。`inline_de
 から決める(2026-12-11、監査 audit8 R23): `inline` の宣言のある外部結合の定義のうち、`clang -c` の結果に `llvm-nm
 --defined-only` で外部の記号が無いもの(GNU89 の `gnu_inline` も C99 の規則も clang のとおり)。
 期待する警告は「強い定義が 2 か所以上 → warn 1 件」「weak だけが 2 か所以上 → info 1 件」で、定義された関数の数とともに
-Orion の `warnings` と突き合わせる。`--cases` は `tests/conformance/c_projects/` の 12 プロジェクト(検証役の 11 個の写し +
-ファイルにあるインライン定義の `p12_inline_in_c`)を一時フォルダに写し(compile_commands.json の絶対パスは写し先に
+Orion の `warnings` と突き合わせる。`--cases` は `tests/conformance/c_projects/` の 13 プロジェクト(検証役の 11 個の写し +
+ファイルにあるインライン定義の `p12_inline_in_c` + ブロック内の `extern` 宣言の `p14_block_extern`)を一時フォルダに写し(compile_commands.json の絶対パスは写し先に
 書き換える)、翻訳単位ごとのフラグで前処理 → oracle(厳密→寛容)と `build_project` を比べる(pytest:
 `tests/conformance/test_c_projects.py`)。clang も Orion も失敗する翻訳単位は比較から外し、片方だけ失敗したら差に数える。
 

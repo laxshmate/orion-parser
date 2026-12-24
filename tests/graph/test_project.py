@@ -1,6 +1,7 @@
 """Project analysis: several translation units merged into one graph (spec §7, §12.7)."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -9,7 +10,8 @@ import pytest
 
 from orionparser.graph import model as M
 from orionparser.graph.c_builder import validate_graph
-from orionparser.graph.project import build_project, failed_units, parse_arguments, split_command
+from orionparser.graph.cache import load_or_build
+from orionparser.graph.project import build_project, failed_units, merge_graphs, parse_arguments, split_command
 from orionparser.languages.c.preprocess import PreprocessorNotFound, select_preprocessor
 
 
@@ -295,3 +297,87 @@ def test_graph_cli_symbol_choice_warnings_and_empty_folder(tmp_path):
     empty.mkdir()
     result = _graph_cli(empty, "--kind", "calltree")
     assert result.returncode == 1 and "C ファイル" in result.stderr
+
+
+# -- block-scope declarations: their ast edges carry dicts and lists (decl_place, param_places, decl_children) --------
+TESTS = Path(__file__).resolve().parents[1]
+BLOCK_EXTERN = TESTS / "conformance" / "c_projects" / "p14_block_extern"
+
+
+def declaration_edges(g):
+    return [(u, v, data) for u, v, data in g.edges(data=True) if "decl_place" in data]
+
+
+@needs_cpp
+@pytest.mark.parametrize("name", ["minimal", "b13_later_ok", "c05_asm_labels", "k05_composite_arrays"])
+def test_folders_with_block_scope_declarations_merge(tmp_path, name):
+    if name == "minimal":
+        write(tmp_path / "a.c", "void a(void) { extern int q(int); }\n")
+    else:
+        source = TESTS / "conformance" / "c_cases" / f"{name}.c"
+        (tmp_path / source.name).write_bytes(source.read_bytes())
+    g = build_project(tmp_path, use_cache=False, lenient=True)    # (b13 calls undeclared functions)
+    assert not failed_units(g)
+    assert validate_graph(g) == []
+    edges = declaration_edges(g)
+    assert edges
+    assert all(child in g for _, _, data in edges for child in data.get("decl_children", ()))
+
+
+@needs_cpp
+def test_equal_declaration_edges_are_one_whatever_the_key_order(tmp_path):
+    path = write(tmp_path / "a.c", "void a(void) { extern int q(int); }\n")
+    unit = load_or_build(path, use_cache=False)
+    (u, v, data), = declaration_edges(unit)
+    reordered = dict(reversed(data.items()))
+    reordered["decl_place"] = dict(reversed(data["decl_place"].items()))
+    unit.add_edge(u, v, **reordered)
+    assert len(declaration_edges(merge_graphs([unit]))) == 1
+    unit.add_edge(u, v, **{**data, "decl_place": {**data["decl_place"], "line": 99}})
+    assert len(declaration_edges(merge_graphs([unit]))) == 2
+
+
+def symbols_of_clang(folder, work):
+    """{(unit, name, defining unit)}: what each object file takes from another one (clang -c, llvm-nm)."""
+    defined, undefined = {}, {}
+    for source in sorted(folder.glob("*.c")):
+        obj = work / f"{source.stem}.o"
+        subprocess.run([shutil.which("clang"), "-std=c17", "-c", str(source), "-o", str(obj)], check=True)
+        listing = subprocess.run([shutil.which("llvm-nm"), "--format=posix", str(obj)], check=True,
+                                 capture_output=True, text=True).stdout
+        for line in listing.splitlines():
+            symbol, kind = line.split()[:2]
+            if kind == "U":
+                undefined.setdefault(source.name, set()).add(symbol)
+            elif kind.isupper():
+                defined[symbol] = source.name
+    return {(unit, name, defined[name]) for unit, names in undefined.items() for name in names if name in defined}
+
+
+@needs_cpp
+@pytest.mark.skipif(not (shutil.which("clang") and shutil.which("llvm-nm")), reason="needs clang and llvm-nm")
+def test_block_scope_extern_links_like_the_linker(tmp_path):
+    g = build_project(BLOCK_EXTERN, use_cache=False)
+    assert not failed_units(g)
+    assert validate_graph(g) == []
+    found = set()
+    for source, target, data in g.edges(data=True):
+        if data["layer"] not in (M.CALL_LAYER, M.REF):
+            continue
+        node, other = g.nodes[source], g.nodes[target]
+        if other["kind"] not in (M.FUNC, M.VAR) or not other["file"].endswith(".c"):
+            continue
+        unit = node["file"]
+        if unit.endswith(".h"):                      # the header function's copy in each unit (a.c, then d.c)
+            unit = "d.c" if source.endswith("@d.c") else "a.c"
+        if other["file"] != unit:
+            found.add((unit, other["name"], other["file"]))
+    assert found == symbols_of_clang(BLOCK_EXTERN, tmp_path)
+    # internal linkage: the block-scope externs of c.c are its own static q and g
+    own = {(g.nodes[v]["name"], g.nodes[v]["file"], g.nodes[v]["storage"])
+           for u, v, _ in declaration_edges(g) if g.nodes[u]["file"] == "c.c"}
+    assert own == {("q", "c.c", "static"), ("g", "c.c", "static")}
+    # the second unit's copy of the header function keeps its own array size nodes (renamed with @d.c)
+    children = [(u.endswith("@d.c"), child) for u, _, data in declaration_edges(g)
+                if g.nodes[u]["file"] == "shared.h" for child in data.get("decl_children", ())]
+    assert len(children) == 2 and all(child in g and child.endswith("@d.c") == copy for copy, child in children)

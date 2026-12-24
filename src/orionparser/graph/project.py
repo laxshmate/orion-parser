@@ -86,6 +86,19 @@ def _merge_decls(node, decls):
             have.append(dict(record))
 
 
+def _frozen(value):
+    """A hashable stand-in for an edge attribute value: equal contents (whatever the key order of the dicts)
+    give equal results.  The block-scope declaration edges carry dicts and lists (decl_place, param_places,
+    decl_children, spec §12.4)."""
+    if isinstance(value, dict):
+        return dict, frozenset((key, _frozen(item)) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return type(value), tuple(map(_frozen, value))
+    if isinstance(value, set):
+        return set, frozenset(map(_frozen, value))
+    return value
+
+
 def merge_graphs(graphs):
     """Merge unit graphs (from ``build_c_graph``) into one ``nx.MultiDiGraph``.
 
@@ -199,7 +212,10 @@ def merge_graphs(graphs):
                 continue
             if "var" in attrs and attrs["var"] in mapping:
                 attrs["var"] = mapping[attrs["var"]]
-            signature = (mapping[u], mapping[v], tuple(sorted(attrs.items())))
+            if "decl_children" in attrs:     # node IDs too; a new list: the unit graph keeps its own
+                attrs["decl_children"] = [mapping.get(child, child) for child in attrs["decl_children"]]
+            signature = (mapping[u], mapping[v],
+                         tuple((name, _frozen(value)) for name, value in sorted(attrs.items())))
             if signature in seen_edges:
                 continue
             seen_edges.add(signature)
