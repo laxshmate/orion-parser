@@ -813,7 +813,31 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
             raise self.token_error(token, "expected '(' after for", 1005)
         if stack[-1].type in {"DOT", "OPTIONAL"} and accepts_lookahead(self.parser, "IDENTIFIER"):
             raise self.missing_property_name(stack[-1], token)
+        if token is not None:
+            self.name_missing_separator(stack, token)
         super().p_error(token)
+
+    def name_missing_separator(self, stack, token):
+        """Raise the compiler's diagnostic for common places where a statement cannot go on."""
+        before = self.source[:token.lexpos].rstrip()
+        while before.endswith("*/") and "/*" in before:
+            before = before[:before.rindex("/*")].rstrip()
+        same_line = "\n" not in self.source[len(before):token.lexpos]
+        if token.value == "else" and before.endswith((";", "}")):
+            raise self.token_error(token, "declaration or statement expected", 1128)
+        if token.value == "else" and same_line and re.search(r"#[\w$]+$", before):
+            raise self.token_error(token, "expected ';'", 1005)
+        if len(stack) > 2 and stack[-2].type == "DO" and accepts_lookahead(self.parser, "WHILE"):
+            raise self.token_error(token, "expected 'while'", 1005)
+        if not same_line:
+            return
+        # An operand directly after a postfix operator: the statement should have ended.
+        if token.type in {"IDENTIFIER", "NUMBER", "STRING", "THIS"} and re.search(r"[\w$)\]](?:\s|/\*[^*]*\*/)*(?:\+\+|--|!)$", before):
+            raise self.token_error(token, "expected ';'", 1005)
+        if token.value == "~":
+            head = re.search(r"(?<![.\w$#])let$", before)
+            if head:
+                raise self.missing_semicolon_after_name("let", head.start(), head.end(), token)
 
     def missing_property_name(self, operator, token):
         if token is None:
@@ -2000,7 +2024,9 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
             # Once yacc expects a binding, its enclosing production determines the error.
             if accepts_lookahead(parser, "THIS"):
                 error = self.token_error(token, "private identifier used as a parameter", 18009)
-            elif previous and previous.type == "LET" and parser.symstack[-2].type in {"body", "module_items"}:
+            elif previous and previous.type == "LET" and parser.symstack[-2].type in {
+                    "body", "module_items", "RPAREN", "ELSE", "COLON", "DO"}:
+                # let starts a statement, directly in a list or as an embedded one.
                 if token.lineno > previous.lineno:
                     return  # ASI can leave let and the private name as separate expressions.
                 error = self.missing_semicolon_after_name("let", previous.lexpos, previous.lexpos + 3, token)
