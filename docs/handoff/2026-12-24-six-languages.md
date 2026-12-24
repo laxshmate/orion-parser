@@ -38,7 +38,8 @@
 | `cloud/c-merge-fix` | C のフォルダの `graph` / `list` が `merge_graphs` で落ちる不具合の直し(Maker、sonnet、worktree `/home/user/wt/cmf`。作業中) |
 | `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクト 10 本の固定版、`setup.sh jscorpus`、全ノード照合)(取り込み済み) |
 
-| `cloud/js-j2` | 段階 J2: JavaScript の名前解決(`ast`・`ref` 層、改名の検査・eslint-scope・実行時のスコープ・変異)(Maker J2、opus、worktree `/home/user/wt/j2`。作業中) |
+| `cloud/js-j2` | 段階 J2: JavaScript の名前解決(取り込み済み。司令塔の測り直しと Checker J2 の検証中) |
+| `cloud/js-j3` | 段階 J3: 残りのノード(式・文・呼び出し・import / export)、`list` と `analyze` の接続(Maker J3、opus、worktree `/home/user/wt/j3`。作業中) |
 | `cloud/java-env` | Java の固定版の材料(OpenJDK 21.0.2、`setup.sh java`)、javac の位置の正解役(取り込み済み) |
 
 | `cloud/java-spec` | Java の統合グラフの仕様の案(取り込み済み) |
@@ -54,7 +55,7 @@
 | 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | 取り込んだ(§3.0.1)。司令塔の測り直し中 |
 | 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | 実装を取り込んだ(§3.4)。**Checker J1 は FAIL**。差し戻し(J1b)中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
-| 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を Maker が作業中 |
+| 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を取り込んだ(§3.4.2。検証中)。J3 を Maker が作業中 |
 | 5 | TypeScript の追補(型、宣言ファイル、`tsconfig`) | 同上 | 未着手 |
 | 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 準備(§3.5)と仕様の案(§3.6)は済んだ。V0(位置の付与)を Maker が作業中 |
 | 7 | C++(位置、標準ヘッダ、起動の速さ → 仕様 → グラフ → 図) | 同上 | 未着手 |
@@ -242,6 +243,29 @@
 - 正解役の読み方(Maker が小さな例で確かめた事実): clang 18.1.8 と GCC 11.4 は UTF-8(UTF-8 でないバイトは文字列・コメントの中ならバイトを保つ。UTF-16 はエラー)、
   javac 21.0.2 は UTF-8(不正なバイトはコメントの中でもエラー。UTF-8 の BOM もエラー)、Node 24.20.0 は常に UTF-8(BOM は除く)、TypeScript 5.9.3 は BOM で UTF-8 / UTF-16 を選ぶ。
   Orion を正解役と同じ読み方にそろえる場合、今のテストで読み方が変わるのは C の 107 本(§6 の判断待ち)。
+
+### 3.4.2 段階 J2: JavaScript の名前解決(Maker J2 の報告。`cloud/js-j2` の `2f13cc21` を `d76e067a` で取り込み済み)
+
+- 実装(新しいファイルだけ。既存の `src/` は変えていない): `graph/js_builder.py`(1,097 行)、`js_model.py`(`validate_js_graph`)、`js_globals.py`。
+  API は `build_js_graph(source, *, path, goal, …)`。ノードは `File` `Func` `Type` `Var` `Use` `Block` と `Ope`(`This` / `Super` / `Meta`)、`Unresolved`。`ref` の辺の全部に確度がある。
+- Maker の測定(コードの最終版 `aa70299a` で測り直した値):
+  - **Test262 の 45,975 本(名前の使用 650,761)と acorn の配布物 3 本(9,057)で、理由の無い差 0、どの正解役も答えを持たない名前 0。**
+    V8(改名してコンパイルし、命令の列を比べる)が一致 646,844。V8 の答えなしは `special-name` 2,447、`no-code` 1,416、`export-list` 50、`delete` 4(eslint-scope で確かめた)。
+    eslint-scope が一致 638,313。理由つきの差は `private` 12,138(eslint-scope に答えが無い)、Annex B の関数 267、`arguments-in-default` 43。
+    あわせて差 0: 宣言 246,619、初期化の書き込み 102,600、`maybe_tdz` の使用 20,180、`eval` / `with` に左右される使用 1,616。
+  - 事例集 246 例が実行時のスコープ(Inspector)と一致、TDZ の実行時エラー 22 件が一致。変異 65 種を全部検出(最初は 4 種が未検出で、事例と照合を足した)。
+  - 乱択 60,000 本(acorn が受理 15,504 本、比べた 15,098 本・使用 261,323)で、理由の無い差 0、答えの無い名前 3
+    (`(function (arguments = x) { var arguments; { function f() {} } arguments })` の形)。
+  - 例外 0、時間切れ 0、`validate_js_graph` の問題 0。`tests/graph_js` 262 件、`tests/graph_py` 198 件、JavaScript 323 件、TypeScript 426 件が合格。
+- Maker が弱いと言っている所: (1) V8 だけでは 2 つの束縛のどちらかを決められない所が 11,451 件(主にクラス宣言の外側と内側の名前。使用を囲む一番内側のスコープで決めた)。
+  (2) private 名は V8 だけで確かめている。(3) `super` の `binds_to` など、正解役で確かめていない属性がある。(4) CommonJS は Script として読めるファイルでしか確かめていない。
+- V8 が言語仕様と違う所(グラフは言語仕様と Test262 に合わせた): ブロックの関数の入れ子 `{ function g(){return 1} { function g(){return 2} } } g()`(V8 は 2、仕様は 1)ほか 2 形。
+- **J2 の乱択で見つかった構文解析の誤り 3 形**(acorn と V8 は受理、Orion は拒否。Test262 に無い形): `if (a) function g(){ 'use strict' }`(乱択で 359 本)、
+  `{ function f(){} function f(){ 'use strict' } }`、`for (const a in f) { class b { static { var a } } }`。Maker J1b に追加で依頼した。
+- 足した依存: eslint-scope 9.1.2(`tools/conformance/package.json` と lock に固定)。
+- **司令塔の測り直し**: 取り込み後の固定した木 `/home/user/wt/s6`(`d76e067a`)で、順番待ち(`/opt/orion-env/log/lang6`)。結果: (未)
+- **独立検証(Checker J2、opus)**: 固定した worktree `/home/user/wt/ckj2`(`d76e067a`)、生成物は `/home/user/ckj2/`。判定: (検証中)
+- 次: 段階 J3(残りのノード、`list` と `analyze` の接続)を Maker J3 が作業中(`cloud/js-j3`)。Checker J2 の指摘は、同じ Maker が同じブランチで直す(`js_builder.py` を書く人を 1 人にするため)。
 
 ### 3.5 Java の準備(Maker の報告。`cloud/java-env` の `be832627` を `ab8d081f` で取り込み済み。`src/` は変えていない)
 
