@@ -33,7 +33,7 @@
 | `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクト 10 本の固定版、`setup.sh jscorpus`、全ノード照合)(取り込み済み) |
 
 | `cloud/js-j2` | 段階 J2: JavaScript の名前解決(`ast`・`ref` 層、改名の検査・eslint-scope・実行時のスコープ・変異)(Maker J2、opus、worktree `/home/user/wt/j2`。作業中) |
-| `cloud/java-env` | Java の固定版の材料(OpenJDK 21.0.2)、文書の数値の再現、位置の付与の下調べ(Maker、sonnet、worktree `/home/user/wt/java-env`。作業中。`src/` は変えない) |
+| `cloud/java-env` | Java の固定版の材料(OpenJDK 21.0.2、`setup.sh java`)、javac の位置の正解役(取り込み済み) |
 
 `main` と `feat/c-property-graph` には、ユーザの了承なしにマージも push もしません。
 
@@ -47,7 +47,7 @@
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
 | 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を Maker が作業中 |
 | 5 | TypeScript の追補(型、宣言ファイル、`tsconfig`) | 同上 | 未着手 |
-| 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 準備(材料、数値の再現、位置の下調べ)を Maker が作業中 |
+| 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 準備は済んだ(§3.5)。位置の付与の実装はマシンが空いてから |
 | 7 | C++(位置、標準ヘッダ、起動の速さ → 仕様 → グラフ → 図) | 同上 | 未着手 |
 
 ### 3.0 全件の再現(司令塔の測定。固定した木 `/home/user/wt/s1` = `36d6bc46`、`/opt/orion-env/log/lang1/run.sh`、1 本ずつ・`nice 19`、約 24 分)
@@ -143,6 +143,31 @@
 - **司令塔の測り直し**: 固定した木 `/home/user/wt/s3`(`744733c1`)で、J1 の検査と既存の照合(全ノード照合の全件を含む)を流している(`/opt/orion-env/log/lang3`)。結果: (測定中)
 - **独立検証(Checker J1、opus)**: 固定した worktree `/home/user/wt/ckj1`(`744733c1`)、生成物は `/home/user/ckj1/`。判定: (検証中)
 
+### 3.5 Java の準備(Maker の報告。`cloud/java-env` の `be832627` を `ab8d081f` で取り込み済み。`src/` は変えていない)
+
+- 材料: `tools/cloud/setup.sh java`(作り直し 17 秒)→ `/opt/orion-env/lang/java`(537 MB)。OpenJDK 21.0.2+13(公式の sha256 と一致)、同梱の `lib/src.zip`
+  (15,405 の `.java`、69 モジュール。sha256 は文書の値と一致)、langtools の入力 44 本、JLS の 17 ページ。`env.sh` が `ORION_JDK` `ORION_JAVAC_INPUTS` `ORION_JLS_DIR` を設定。
+  検査には `--jdk "$ORION_JDK"` を渡す(システムの java は変えていない)。
+- **文書の数値は全部再現**(Maker の測定): `tests/languages/java` 25 通過、`check_java_examples` 811 / 811(拒否 74 + Orion だけ受理 2)、`check_java_numbers` 54、
+  `check_java_lexical`(1,114,112 文字)、`check_java_operators` 631 木、`check_java_public` 44 本 = 受理 32・両者拒否 9・Orion だけ拒否 3、
+  `check_java_modules` 記述子 69 本・640 指令・通常ソース 127 本、**`check_java_corpus` 15,405 / 15,405**(約 55 分。再開の機能が無いのでモジュールごとに 69 回流した)、
+  `java_inventory` と TSV の差なし。司令塔はまだ測り直していない。
+- **位置の下調べ**:
+  - 今の AST(約 90 種類)は位置を持つノードが 0。トークンには位置がある。解析は `tracking=True` なので、C の `_positioned` 方式(全アクションを外から包む)を移せる。
+    終了位置を直す必要があるトークンが 3 系統(分けた `>>` / `>>>`、まとめた `[` `]`、`non-sealed`)。
+  - javac の位置の正解役 `tools/conformance/JavaPositionOracle.java` を追加(`Trees.getSourcePositions`)。全アーカイブ 15,405 本で 11,313,117 ノード・111 種類・約 28 分。
+    オフセットは UTF-16 単位。文字列の連結の畳み込みを切る `-XDallowStringFolding=false` が必須。開始が無いノード 466,867(空の `MODIFIERS`)、
+    終了だけ無い 17,515(enum 定数などの合成ノード)。JDK のソースに 1 つも出ない種類がある(`ANNOTATED_TYPE`、`DECONSTRUCTION_PATTERN` など。専用の例が要る)。
+  - javac と Orion の木は 1 対 1 でない所が多い(変数の宣言子、条件の括弧、名前 `a.b.c` が文字列 1 つ、修飾子、型引数、配列の次元、`var`、switch のラベル、enum 定数 ほか)。
+  - 試作(リポジトリの外、標本 386 本): Orion の 230,074 ノードのうち位置が付いた 99.4%、javac に同じ範囲がある 92.4%。
+  - 実装の見積もり: `java/pipeline.py` 80〜100 行、`java/members.py` 50〜80 行、新しい検査 `check_java_positions.py` 200〜300 行。
+    注意: 位置は解析中にノードの dict へ入れない(dict の比較をしているアクションがある)。走査は再帰にしない(長い連結式で `RecursionError`)。
+  - 受け入れ基準の案: (1) 全 Orion ノードに範囲と行・桁(欠け 0)、(2) 種類ごとに宣言した対応規則で javac の範囲と差 0(全 15,405 本 + fixtures + langtools + 専用の例)、
+    (3) javac の位置ありノードは、対応する Orion ノードがあるか、名前を付けた除外の分類に入る(分類不能 0)、(4) 位置を除いた AST が不変、(5) 変異の検査。
+- **構文エラーの位置はまだ合っていない**: 両者が解析で拒否するもののうち、拒否の台帳で一致 37・不一致 26、langtools で一致 6・不一致 3。典型は、javac の「`;` や `)` が必要」が
+  直前のトークンの終わりを指し、Orion は次のトークンを指す。台帳と検査は両者の位置を別々に固定しているので、不一致があっても検査は通る(検査の穴)。
+- 次: 位置の付与の実装(Maker。マシンが空いてから出す)。
+
 ## 4. JavaScript / TypeScript の仕様の案(2026-12-24)
 
 `docs/specs/javascript-property-graph-spec.md`(1,035 行。Maker が書いた**案**で、実装も測定もまだ。`cloud/lang-js-spec` の `abcd5b90` を取り込み済み)。
@@ -188,5 +213,7 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
 
 - **実コードのコーパスの 10 本**(§3.3)。司令塔の判断で、Maker の選んだ 10 本をそのまま固定した。別のプロジェクトを足す・替える希望があれば差し替える。
   展開後の大きさは 326 MB(目安の 300 MB を少し超える)。zustand のテスト 1 件が固定版の Node で落ちるが、そのまま使う(呼び出しの記録には、落ちるテストを除いて使う)。
+- **Java の位置の付け方**。javac の全ノードと 1 対 1 にするには、名前(`a.b.c`)を文字列 1 つで持つ今の AST の形を変える必要がある。
+  司令塔の判断: AST の形は変えず、Orion のノード単位で javac の範囲と一致させる(javac だけにあるノードは、名前を付けた除外の分類に入れる)。名前の位置がグラフで要る所には `nameRange` を足す。
 - **明示の Module で `class C { x = await 1 }` を受理する不具合**(J1 の前から。Node も acorn も拒否)。司令塔の判断: 直す(正解役と一致させる。結果が変わるのは不正な入力だけ)。
   Checker J1 の結果とあわせて、J1 の手直しとして Maker に出す。
