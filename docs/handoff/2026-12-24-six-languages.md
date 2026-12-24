@@ -38,7 +38,8 @@
 | `cloud/c-merge-fix` | C のフォルダの `graph` / `list` が `merge_graphs` で落ちる不具合の直し(Maker、sonnet、worktree `/home/user/wt/cmf`。作業中) |
 | `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクト 10 本の固定版、`setup.sh jscorpus`、全ノード照合)(取り込み済み) |
 
-| `cloud/js-j2` | 段階 J2: JavaScript の名前解決(取り込み済み。司令塔の測り直しと Checker J2 の検証中) |
+| `cloud/js-j2` | 段階 J2: JavaScript の名前解決(取り込み済み。**Checker J2 は FAIL**。直しは `cloud/js-j3` で) |
+| `cloud/material-ckj2` | Checker J2 の攻撃と道具(材料。`ckj2.tar.gz`) |
 | `cloud/js-j3` | 段階 J3: 残りのノード(式・文・呼び出し・import / export)、`list` と `analyze` の接続(Maker J3、opus、worktree `/home/user/wt/j3`。作業中) |
 | `cloud/java-env` | Java の固定版の材料(OpenJDK 21.0.2、`setup.sh java`)、javac の位置の正解役(取り込み済み) |
 
@@ -55,7 +56,7 @@
 | 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | 取り込んだ(§3.0.1)。司令塔が測り直し済み(独立検証はまだ) |
 | 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | 実装を取り込んだ(§3.4)。**Checker J1 は FAIL**。差し戻し(J1b)中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
-| 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を取り込んだ(§3.4.2。検証中)。J3 を Maker が作業中 |
+| 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を取り込んだ(§3.4.2。**Checker J2 は FAIL**: 結び先の誤りは無し、属性と辺の規則違反 4 つ)。J3 と J2 の直しを Maker が作業中 |
 | 5 | TypeScript の追補(型、宣言ファイル、`tsconfig`) | 同上 | 未着手 |
 | 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 準備(§3.5)と仕様の案(§3.6)は済んだ。V0(位置の付与)を Maker が作業中 |
 | 7 | C++(位置、標準ヘッダ、起動の速さ → 仕様 → グラフ → 図) | 同上 | 未着手 |
@@ -277,7 +278,25 @@
   `{ function f(){} function f(){ 'use strict' } }`、`for (const a in f) { class b { static { var a } } }`。Maker J1b に追加で依頼した。
 - 足した依存: eslint-scope 9.1.2(`tools/conformance/package.json` と lock に固定)。
 - **司令塔の測り直し**: 取り込み後の固定した木 `/home/user/wt/s6`(`d76e067a`)で、順番待ち(`/opt/orion-env/log/lang6`)。結果: (未)
-- **独立検証(Checker J2、opus)**: 固定した worktree `/home/user/wt/ckj2`(`d76e067a`)、生成物は `/home/user/ckj2/`。判定: (検証中)
+- **独立検証(Checker J2、opus)**: 判定は **FAIL**。報告の原文は `docs/handoff/2026-12-24-checker-j2-report.md`、生成物は別ブランチ `cloud/material-ckj2`。要点(数値は Checker の測定):
+  - **「名前の使用 → 束縛」の行き先そのものに誤りは見つからなかった。** 実行して観測した乱択 30,064 本(読み 88,468・書き 28,174。束縛ごとに違う値を入れて、どの束縛が読まれた / 書かれたかを見る)、
+    実コード 2,749 本(公開プロジェクト 726 本と `node_modules` 2,023 本、使用 約 35.5 万)で差 0。TDZ の付け漏れ 0(実行時エラー 16,482 件)。`this` / `new.target` / `super` の値で差 0。
+    `eval` で確度を落とす範囲は 3,584 例で落とし漏れ 0・落としすぎ 0。import / export は 600 モジュールで差 0。位置は 427 本・5,202 か所で差 0。同じ入力のグラフは同じ。
+  - 再実測は Maker の申告どおり(Test262 は無作為 6,500 件の抜き取りで差 0・答えなし 0、変異 65 / 65、事例集 246 例)。
+    Maker が弱いと言っていた「一番内側のスコープで決める」は、抜き取りの 1,535 件すべてを別の方法(使用を `(C = 0)` に置き換えて V8 が const への代入の誤りを出すかを見る)で判定して全部一致。
+  - **FAIL の理由 = 仕様 §6 が規則として書いている属性と辺が、規則どおりでない入力が 4 つ**(どれも実行で確かめた。Maker の検査にその入力を直接渡しても報告されない):
+    (1) CommonJS の包みの名前と同名のブロックの関数(`{ function require(){} }`)に、張ってはいけない `annexb` の辺を張る。
+    (2) `(0, eval)(…)` や `const e = eval` で `indirect-eval` の印が付かない(仕様が例に挙げている形)。
+    (3) 直接の `eval` のある関数の `arguments` に `written_by_eval` が付かない(確度は `direct` のまま、値は eval で変わる)。
+    (4) 分割代入の左辺の private 名(`[this.#p] = [5]`)が `write` でなく `read` になる。
+  - 判定に使われなかった差: `var arguments` があると引数の別名の印が付かない。大域オブジェクトが継承する名前(`hasOwnProperty` など 11)が「宣言が見つからない」になる(実コードに裸の `hasOwnProperty` が 55 か所)。重複した引数の `param_index`。
+  - 仕様に書いてあるもの: 最上位の `return` のある CommonJS はグラフが作れない(J3 で J1 の読み方につなぐ。実コードで 2 本が例外)。
+  - 検査の検査(わざと間違えたグラフ 47 種): 33 種を検出、14 種を見逃し(見逃しのうち実際のグラフにもあったのは上の差に当たるものだけ)。
+    検査の穴: `check_js_names.py` が、eslint-scope の返す読み書きの種別を比べていない。道具の誤報(グラフは正しいのに差になる形)が 4 種。
+  - 範囲外: 同じ修飾名(`<arrow>` など)が 1 つのスコープに多いと ID の割り当てが件数の 2 乗で遅くなる(16,000 行で 64.7 秒)。
+    大きいファイルは作れる(`typescript.js` 9 MB で解析 208 秒 + グラフ 54 秒、3.5 GB)。
+- **差し戻し**: 直しは Maker J3 に、いまの J3 の作業と同じブランチ(`cloud/js-j3`)で頼んだ(`js_builder.py` を書く人を 1 人にするため)。受け入れ基準に、Checker の手書き 146 例の一致、
+  値の乱択 10,000 本以上でグラフの誤り 0、読み書きの種別を比べる検査の追加、を足した。
 - 次: 段階 J3(残りのノード、`list` と `analyze` の接続)を Maker J3 が作業中(`cloud/js-j3`)。Checker J2 の指摘は、同じ Maker が同じブランチで直す(`js_builder.py` を書く人を 1 人にするため)。
 
 ### 3.5 Java の準備(Maker の報告。`cloud/java-env` の `be832627` を `ab8d081f` で取り込み済み。`src/` は変えていない)
