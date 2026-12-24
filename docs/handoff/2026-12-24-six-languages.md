@@ -119,7 +119,7 @@
 - テスト(固定版の Node 24.20.0。前の 6 本だけ実行): express 1,288、stylus 380、commander 1,365、d3-array 529、yaml 1,061 が通過。
   **zustand は 186 通過・1 失敗**(`tests/devtools.test.tsx` のスタックトレースからアクション名を推定する検査。Node 22.24.0 では通る。原因は未調査)。
 - 全ノード照合(Maker の測定): JS 713 本・TS 1,100 本を比べて不一致 0、Orion の例外 0。正解役が拒否 4(ES2024 の外の `assert {type:"json"}` 1、`"type":"commonjs"` の下の `import` 3。Orion も拒否)。
-  保留 134(`.jsx` 42、JSX 入りの `.js` 92。段階 J10)。除外 22(ドットのフォルダ、`build`)。司令塔の測り直し: (測定中。`/opt/orion-env/log/lang2`)
+  保留 134(`.jsx` 42、JSX 入りの `.js` 92。段階 J10)。除外 22(ドットのフォルダ、`build`)。**司令塔の測り直し**(固定した木 `/home/user/wt/s2` = `0b9207b3`、Maker の状態ファイルを使わずに全部流し直し、約 20 分): 同じ値。JS 713 本(ノード 290,141)・TS 1,100 本(ノード 991,962)を比べて、不一致 0、Orion の例外 0、正解役の異常 0、正解役が拒否 4、保留 134。
 - 弱い所: CommonJS の 492 本はどれも最上位の `return` / `new.target` を使わない(CommonJS ゴール特有の構文は、このコーパスでは試せない)。ソースは 1,951 本で「数千」に届かない。
   zod・vscode-languageserver-node・preact・hono のテストは実行していない(ビルドやブラウザが要る)。`api.github.com` は 403(作業は止まっていない)。
 
