@@ -291,7 +291,10 @@
 - **J2 の乱択で見つかった構文解析の誤り 3 形**(acorn と V8 は受理、Orion は拒否。Test262 に無い形): `if (a) function g(){ 'use strict' }`(乱択で 359 本)、
   `{ function f(){} function f(){ 'use strict' } }`、`for (const a in f) { class b { static { var a } } }`。Maker J1b に追加で依頼した。
 - 足した依存: eslint-scope 9.1.2(`tools/conformance/package.json` と lock に固定)。
-- **司令塔の測り直し**: 取り込み後の固定した木 `/home/user/wt/s6`(`d76e067a`)で、順番待ち(`/opt/orion-env/log/lang6`)。結果: (未)
+- **司令塔の測り直し**(取り込み後の固定した木 `/home/user/wt/s6` = `d76e067a`、`/opt/orion-env/log/lang6`): Maker の数値を全部再現した。
+  Test262 は 50,585 件のうち比べた 45,975 本・名前の使用 650,761 で、**理由の無い差 0、答えの無い名前 0、例外 0**(約 49 分)。V8 が一致 646,844(うち入れ子で決めたもの 11,451)、
+  V8 の答えなしは `special-name` 2,447・`no-code` 1,416・`export-list` 50・`delete` 4、eslint-scope が一致 638,313、理由つきの差は `private` 12,138・Annex B 267・`arguments-in-default` 43。
+  acorn の配布物 3 本(使用 9,057)も差 0。事例集 246 例は実行時のスコープと全部一致(停止 163、スコープ 253、TDZ 22)。`tests/graph_js` 262 件通過。変異の検査は測定中。
 - **独立検証(Checker J2、opus)**: 判定は **FAIL**。報告の原文は `docs/handoff/2026-12-24-checker-j2-report.md`、生成物は別ブランチ `cloud/material-ckj2`。要点(数値は Checker の測定):
   - **「名前の使用 → 束縛」の行き先そのものに誤りは見つからなかった。** 実行して観測した乱択 30,064 本(読み 88,468・書き 28,174。束縛ごとに違う値を入れて、どの束縛が読まれた / 書かれたかを見る)、
     実コード 2,749 本(公開プロジェクト 726 本と `node_modules` 2,023 本、使用 約 35.5 万)で差 0。TDZ の付け漏れ 0(実行時エラー 16,482 件)。`this` / `new.target` / `super` の値で差 0。
