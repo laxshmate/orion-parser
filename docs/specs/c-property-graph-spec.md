@@ -4051,4 +4051,5 @@ clang は GNU モードでも `"-W" "all"` を受けるが、Orion の GNU モ�
 Zc・Zd・Ze のどれかの最終版で位置が一致していて、統合で合わなくなったものは、3 ターゲット × 2 モードとも 0 本。Zc の宣言子の変種を制御文の本体・ラベルの後に入れたもの(1,500 本ずつ 3 組)で、ブロックの宣言としては合い、本体としては合わないものも 0 本。
 
 **残る差**(統合の後に分かったもの。どれも本体や `for` に限らず、ブロックの宣言でも同じ): `register x __asm__("");`(clang は空文字列の誤りが暗黙の int より先)、`__typeof__(1 = 2) q = <構文は正しい誤った初期化子>;`(`typeof` が先)、`_Alignas(16) int x(void)` の後の `;` が無いとき(`_Alignas` が先)、
-ブロックの `extern const x[u] = 1;` の厳密モード(`u` が先)、`for` の条件の `__builtin_choose_expr(y, u, 1)`(`requires a constant expression` が先)、`for` の最初の節の関数の宣言 `for (int x();;)`(`non-variable declaration` を出さない)。
+ブロックの `extern const x[u] = 1;` の厳密モード(`u` が先)、`for` の条件の `__builtin_choose_expr(y, u, 1)`(`requires a constant expression` が先)、`for` の最初の節の関数の宣言 `for (int x();;)`(`non-variable declaration` を出さない)、
+初期化子の型の誤りより後に出る `_Alignas(1) int a = vf();` の整列の誤り(`_Alignas` を初期化子の後に調べている: §12.22.16)、厳密モードの `int a[vf()][({ int t = y; t; })];`(文の式の拡張が、前の境界の型の誤りより先。Zd 単独では合っていた。§12.22.16 の境界の検査の時点による)。
