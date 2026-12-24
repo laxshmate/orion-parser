@@ -2308,8 +2308,17 @@ class CGrammar(DeclarationRules, LexicalRules):
                 if self.inside_declarator(parser) and self.open_bracket(
                         [getattr(sym, "type", None) for sym in parser.symstack]) in ("(", "["):
                     self.p_error(token)             # (nothing of the kind may stand there: `int (x __attribute__`)
+                kinds = [sym.type for sym in parser.symstack[-4:]]
+                if self.stack_prefix(parser, "INC") is not None and self.stack_prefix(parser, "NUMBER") is None:
+                    self.p_error(token)             # (after an expression)
                 self.typos_at_error(token)
-                if getattr(token, "asm_opening", False):
+                if kinds[-3:] == ["PARAM_OPEN", "identifiers", ","]:
+                    offset, message = token.lexpos, "expected identifier"       # (`f(a, __attribute__) int a;`)
+                elif kinds == ["PARAM_OPEN", "identifiers", ",", "DECL_NAME"]:
+                    offset, message = token.lexpos, "expected ')'"
+                elif self.stack_prefix(parser, "NUMBER") is not None and self.stack_prefix(parser, "TYPE") is None:
+                    offset, message = token.lexpos, "expected expression"
+                elif getattr(token, "asm_opening", False):
                     if self.stack_prefix(parser, "GNU_ASM") is None and not self.at_declarator_end(parser):
                         # (no asm may stand here at all: `enum asm`, `for (asm i;;)`)
                         offset, message = token.lexpos, "expected expression" if self.stack_prefix(
