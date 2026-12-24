@@ -89,10 +89,9 @@ def test_the_selected_profile_is_the_one_with_clangs_macros(nothing_set_up, monk
     expected = clang_answer(triple)
     monkeypatch.setenv("ORION_CLANG_TARGET", triple)
     if expected is None:
-        assert targets.builtin_name_for(triple) is None or triple in builtin_triples.KEPT
-        if triple not in builtin_triples.KEPT:
-            with pytest.raises(targets.TargetMismatch, match="no built-in profile has its macros"):
-                targets.find_target()
+        assert targets.builtin_name_for(triple) is None
+        with pytest.raises(targets.TargetMismatch, match="no built-in profile has its macros"):
+            targets.find_target()
         return
     assert targets.find_target()[0].name == expected
     name, changes = targets.triple_entry(triple)
@@ -105,13 +104,6 @@ def test_the_selected_profile_is_the_one_with_clangs_macros(nothing_set_up, monk
         for std, spelling in generator.STD_SPELLING.items():
             for strict in (False, True):
                 assert generator.effective_difference(profile, std, strict, macros(triple, spelling)) == []
-
-
-@needs_clang
-def test_the_kept_names_record_their_differences():
-    assert set(builtin_triples.KEPT) == {"arm", "aarch64", "x86_64"}
-    for triple, (name, recorded) in builtin_triples.KEPT.items():
-        assert differing(triple, name) == set(recorded) and "__linux__" in recorded
 
 
 @needs_clang

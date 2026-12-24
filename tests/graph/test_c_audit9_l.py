@@ -10,6 +10,8 @@ import pytest
 from orionparser.graph.c_builder import build_c_graph
 from orionparser.languages.c.source_map import analyze_c_unit
 
+_TRIPLES = {"arm": "arm-linux-musleabi", "aarch64": "aarch64-linux-gnu"}
+
 
 def first_error(tmp_path, text, gnu=True):
     """Orion's first error as ``line:col: message`` (None if it accepts), in GNU or strict mode."""
@@ -92,7 +94,7 @@ _PTR = [
 @pytest.mark.parametrize("condition, expected", _PTR)
 def test_pointer_cast_to_integer_in_static_assert(tmp_path, monkeypatch, target, condition, expected):
     if target != "x86_64":
-        monkeypatch.setenv("ORION_CLANG_TARGET", target)
+        monkeypatch.setenv("ORION_CLANG_TARGET", _TRIPLES[target])
     gnu, strict = expected[target]
     check(tmp_path, f'int g; _Static_assert({condition}, "y");\n', gnu, strict)
 
@@ -100,7 +102,7 @@ def test_pointer_cast_to_integer_in_static_assert(tmp_path, monkeypatch, target,
 @pytest.mark.parametrize("target", ["x86_64", "arm", "aarch64"])
 def test_pointer_cast_to_integer_is_no_constant_elsewhere(tmp_path, monkeypatch, target):
     if target != "x86_64":
-        monkeypatch.setenv("ORION_CLANG_TARGET", target)
+        monkeypatch.setenv("ORION_CLANG_TARGET", _TRIPLES[target])
     for text in ("int g; enum { E = (int)(long)&g };\n", "int g; enum { E = (long)&g };\n"):
         check(tmp_path, text, "1:19", "1:19")
 

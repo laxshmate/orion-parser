@@ -2300,13 +2300,13 @@ compile_commands の旗に足し、`standard` は無い単位にだけ。知ら�
 - **R3 組込み関数**(ce19〜ce23、cf18): §12.15 の一覧。整数定数式の判定は CheckEvalInICE(`__builtin_popcount(k)` は const の `k`
   でも ICE、`__builtin_abs(-3)` は定数でない)。値は列挙子・case(重複の検出)・ビット幅・`_Static_assert`・ファイルスコープの
   配列の要素数(負の要素数のエラー)・CFG の刈り込み(`if (__builtin_popcount(0))`)に効く。
-- **R5 `vector_size` / `mode`**(ly05): x86-64 と ARM(`ORION_CLANG_TARGET=arm` と `builtin:arm`)で clang と比べた。
+- **R5 `vector_size` / `mode`**(ly05): x86-64 と ARM(`ORION_CLANG_TARGET=arm-linux-musleabi` と `builtin:arm`)で clang と比べた。
 - **R6 暫定定義**(ty26)。
 - **前からの差で直したもの**: 波括弧の中の幅の広い文字列で初期化する配列の要素数(`int w[] = { L"ab" }` は 3。以前は 1)。
   プロトタイプの引数の配列の負の要素数(`void g(int (*p)[-1]);`、clang の位置)。
 - **浮動小数点・複素数**(監査役の追加の指示): §12.15 の「浮動小数点の畳み込み」「複素数」。生成した 660 個の列挙子
   (float / double / long double の混ざった四則・比較・分類、float だけの連鎖、複素数の四則と分類)を x86-64・ARM・AArch64
-  (`ORION_CLANG_TARGET=aarch64`、clang `--target=aarch64-linux-gnu`)の clang と比べて全部一致。
+  (`ORION_CLANG_TARGET=aarch64-linux-gnu`、clang `--target=aarch64-linux-gnu`)の clang と比べて全部一致。
 - **厳密モードのエラーの順序**(監査役の追加の指示): 構文解析が出す pedantic のエラー(`require_gnu` の GNU 拡張、字句の
   拡張 `$`・2 進数・虚数の定数、`[[...]]` 属性、プロトタイプの無い宣言)は clang では警告がエラーになっただけで、解析は
   続く。その前に終わった構文の Sema のエラーが先(`enum { A = sizeof((char[]){ { "x" } }), B = sizeof((int[]){ }) };` は
@@ -3818,12 +3818,14 @@ clang が受理して Orion が拒否するもの: GNU 110 → 0、厳密 10 →
 
 (「など」は LLVM が知っていて Linux では意味のない環境の名前。全部は表の `ROWS`。)
 
-**未決定**(規則どおりなら立たないが、既存のテストが使うので変えていない): 構成だけの `arm` `aarch64` `x86_64`(差は `-std=c17` で 13・13・15 個、gnu の版で 15・15・17 個: `__linux__` `__WINT_TYPE__` など)は以前どおり組込みをそのまま使う(`KEPT`。差分は当てない)。
-`aarch64-unknown-unknown` のように書けば `TargetMismatch`。
+**構成名だけの三つ組も例外にしない**(2026-12-24、ユーザの決定により例外を廃止)。`arm` `aarch64` `x86_64` は clang のマクロがどの組込みとも違う(一番近い組込みと `-std=c17` で 13・13・15 個、gnu の版で 15・15・17 個: `__linux__` `__WINT_TYPE__` など)ので、
+設定を指定しなければ、ほかの三つ組と同じく `TargetMismatch`(文言は組込みごとの三つ組と、`orion-parser target make` で作った設定を名前で指定する方法を示す)。以前は既存のテストが使うため、組込みをそのまま使っていた(生成器の `KEPT`。表と実行時の分岐ごと消した)。
+テストは `tests/graph/test_c_audit9_zf.py`。
 
 **名前で指定した設定**(`--target` / `ORION_C_TARGET`)の扱いは以前と同じ: 構成が三つ組と違えば `TargetMismatch`。ARM は、組込みなら三つ組に組込みが立たないとき、また版か浮動小数点 ABI が違うときも `TargetMismatch`
 (表が直ったので `arm-none-eabi` に `builtin:arm` を指定するとエラーになる。以前は通った)。x86-64 / AArch64 は構成だけを見る(`aarch64-none-elf` に `builtin:aarch64` を名前で指定すれば使う)。
 Orion が知らない構成の三つ組(`riscv64-linux-gnu` など)に組込みを名前で指定するのも `TargetMismatch`(§12.22.18。以前は通った)。
+構成名だけの三つ組も同じ規則に従う: `arm` には組込みが立たないので `builtin:arm` `builtin:arm-hf` を名前で指定しても `TargetMismatch`(以前は `builtin:arm` が通った)。`aarch64` `x86_64` は構成だけを見るので、同じ構成の組込みを名前で指定すれば使う(マクロは組込みのもの)。
 `orion-parser target make` で作った設定は、マクロを三つ組と比べない(GCC のマクロは clang のものと同じにならない)。そのため置き場所に x86-64 Linux の設定があると、`x86_64-apple-darwin` でもそれを使う(以前と同じ)。**別の構成の三つ組でも使う**: §12.22.18 の「残る差」。
 
 **`--target` のヘルプ**は同梱の組込みの一覧から作る(`targets.target_help`。`builtin:arm-hf` が抜けていた)。

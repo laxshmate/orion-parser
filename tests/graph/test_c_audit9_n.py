@@ -23,6 +23,8 @@ TOOLS = Path(__file__).resolve().parents[2] / "tools" / "conformance"
 sys.path.insert(0, str(TOOLS))
 import c_dfg_oracle as dfg_oracle  # noqa: E402
 
+_TRIPLES = {"arm": "arm-linux-musleabi", "aarch64": "aarch64-linux-gnu"}
+
 _DECLS = "int d1_x(void); int d2_x(void); int d3_x(void); int u1_x(int); int u2_x(int); int c(void);\n"
 
 
@@ -136,7 +138,7 @@ def test_generated_statement_expressions_agree_with_clangs_cfg(tmp_path):
 # -- D1: the names a statement expression declares ---------------------------------------------------------------
 def _enums(tmp_path, monkeypatch, target, text):
     if target != "x86_64":
-        monkeypatch.setenv("ORION_CLANG_TARGET", target)
+        monkeypatch.setenv("ORION_CLANG_TARGET", _TRIPLES[target])
     path = tmp_path / "e.c"
     path.write_text(textwrap.dedent(text), encoding="utf-8", newline="\n")
     g = build_c_graph(analyze_c_unit(path, root=tmp_path, gnu_extensions=True), root=tmp_path)

@@ -15,6 +15,8 @@ from orionparser.languages.c.source_map import analyze_c_unit
 from test_c_audit5 import calls_reached
 from test_c_builder import graph_of, one, var
 
+_TRIPLES = {"arm": "arm-linux-musleabi", "aarch64": "aarch64-linux-gnu"}
+
 
 def values(g):
     return {d["name"]: d.get("value") for _, d in g.nodes(data=True) if d.get("role") == "enumerator"}
@@ -297,7 +299,7 @@ def test_vector_and_mode_errors(tmp_path, text, error):
 
 
 def test_vector_and_mode_on_arm(tmp_path, monkeypatch):
-    monkeypatch.setenv("ORION_CLANG_TARGET", "arm")
+    monkeypatch.setenv("ORION_CLANG_TARGET", "arm-linux-musleabi")
     monkeypatch.setenv("ORION_C_TARGET", "builtin:arm")
     path = tmp_path / "arm.c"
     path.write_text("typedef int v4si __attribute__((vector_size(16)));\n"
@@ -353,7 +355,7 @@ _PRECISION = """\
 ])
 def test_long_double_and_float_folding_per_target(tmp_path, monkeypatch, target, expected):
     if target is not None:
-        monkeypatch.setenv("ORION_CLANG_TARGET", target)
+        monkeypatch.setenv("ORION_CLANG_TARGET", _TRIPLES[target])
     if target == "arm":
         monkeypatch.setenv("ORION_C_TARGET", "builtin:arm")
     path = tmp_path / "fp.c"

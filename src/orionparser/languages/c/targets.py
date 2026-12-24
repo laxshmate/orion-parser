@@ -230,15 +230,13 @@ def triple_entry(triple):
     """(built-in profile, changes) for a Clang target triple a built-in profile stands for, else (None, ()): Clang's
     predefined macros of the triple are the profile's with the changes made, ((name, body or None = not defined), ...)
     (builtin_triples.py, generated from clang; spec 12.22.15): () or ``__NO_MATH_ERRNO__``, in which glibc's and musl's
-    triples differ.  (A KEPT bare architecture name: () although its macros differ.)"""
-    from .builtin_triples import KEPT, SHAPES, VENDORS
+    triples differ."""
+    from .builtin_triples import SHAPES, VENDORS
     from .cpp.clang_predefined_rules import normalize_triple, triple_shape
     triple = str(triple)
     shape = triple_shape(triple)
     if (normalize_triple(triple) + [""])[1] in VENDORS.get(shape, ()):
         return None, ()
-    if triple in KEPT:
-        return KEPT[triple][0], ()
     return SHAPES.get(shape, (None, ()))
 
 
