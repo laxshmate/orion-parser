@@ -749,10 +749,10 @@ class DeclChecks:
         if self.void_t(t):
             self.type_reject(offset, f"variable has incomplete type {self.show(t)}")
             return
-        if t[0] == "s" and not self.nodes[t[1]].get("is_complete"):
+        if t[0] in ("s", "e") and not self.nodes[t[1]].get("is_complete"):
             if self.fn is None and init is None:
                 self.tentative.append((t, name, offset))
-            elif init is None or init.get("type") != "InitializerList":
+            elif init is None or init.get("type") != "InitializerList" or t[0] == "e":
                 self.reject_before_typos(offset, f"variable has incomplete type {self.show(t)}")
             return
         if t[0] == "a" and t[2] is None and init is None and self.fn is not None and not extern:
