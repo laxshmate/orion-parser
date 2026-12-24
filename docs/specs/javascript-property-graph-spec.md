@@ -942,7 +942,7 @@ TypeScript の未初期化の検査(TS2454)は一部にだけ答えるので、�
 | TypeScript `tests/cases/conformance` / `compiler` | 6,357 / 7,690 [文書] | 名前、型、解決 | 型の誤りを含むファイルが多い。構文の誤りが無いものだけ |
 | TypeScript 5.9.3 の `src/compiler` | 77 [文書] | 全層(TypeScript) | 大きい実コード |
 | `lib.*.d.ts` と API の宣言 | 101 [文書] | 型の空間、併合 | |
-| 公開プロジェクト(固定版) | 未定(§17 D5) | 呼び出し、データフロー、取り込み | テストを実行できるもの |
+| 公開プロジェクト(固定版。`tools/conformance/js_corpus.json`、`setup.sh jscorpus`) | 10 本・ソース 1,951 ファイル: express 4.21.2、stylus 0.59.0、commander 14.0.0、d3-array 3.2.4、yaml 2.8.1、zustand 5.0.6、zod 4.1.0、vscode-languageserver-node(jsonrpc 8.2.0)、preact 10.26.9、hono 4.9.0 | 全ノード照合、呼び出し、データフロー、取り込み | テストを Node で実行するのは前の 6 本。CommonJS 特有の構文(最上位の `return` など)を使うファイルは無い |
 | 自作の事例集 | 層ごとに作る | 実行の記録 | Python は 17 モジュール 235 関数 |
 
 文書にある node_modules の標本(2,995 本ほか)とアプリ(1,072 本、473 本)は出所の記録が無く、再現できない

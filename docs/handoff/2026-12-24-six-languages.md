@@ -108,6 +108,21 @@
 - ほかに流して差 0: `check_ts_alias_shapes.py` の 30 余りの選択、`check_ts_fixture_options.py` の `externalModules` 615・`jsx` 332・`types` 854・`es6` 1181 ほか。
   全体(8,965 件の行列)は未確認。
 
+### 3.3 実コードのコーパス(Maker の報告。`cloud/lang-corpus` の `ef3b5d92` を取り込み済み。`src/` は変えていない)
+
+- 使い方: `tools/cloud/setup.sh python jscorpus`(段の名前は `jscorpus`。`corpus` は C のコーパス)→ `python tools/conformance/js_corpus.py check | report | test`。
+  置き場所は `$ORION_JS_CORPUS`(`/opt/orion-env/lang/corpus`、展開後 326 MB)。一覧は `tools/conformance/js_corpus.json`(固定コミットと sha256、許諾、テストのコマンド)。
+  依存は lock から `npm ci --ignore-scripts`(install スクリプトは実行しない)。テストは通信を切って実行(`unshare -n`)。
+- 選んだ 10 本(どれも MIT か ISC): express 4.21.2(CommonJS)、stylus 0.59.0(CommonJS、プロトタイプの書き方 377 代入)、commander 14.0.0(CommonJS、クラス)、
+  d3-array 3.2.4(ES モジュール)、yaml 2.8.1(TypeScript、単純な tsconfig)、zustand 5.0.6(TypeScript、TSX、`paths`)、zod 4.1.0(TypeScript、pnpm workspaces)、
+  vscode-languageserver-node jsonrpc 8.2.0(TypeScript、project references)、preact 10.26.9(ES モジュール、JSX)、hono 4.9.0(TypeScript、TSX)。
+- テスト(固定版の Node 24.20.0。前の 6 本だけ実行): express 1,288、stylus 380、commander 1,365、d3-array 529、yaml 1,061 が通過。
+  **zustand は 186 通過・1 失敗**(`tests/devtools.test.tsx` のスタックトレースからアクション名を推定する検査。Node 22.24.0 では通る。原因は未調査)。
+- 全ノード照合(Maker の測定): JS 713 本・TS 1,100 本を比べて不一致 0、Orion の例外 0。正解役が拒否 4(ES2024 の外の `assert {type:"json"}` 1、`"type":"commonjs"` の下の `import` 3。Orion も拒否)。
+  保留 134(`.jsx` 42、JSX 入りの `.js` 92。段階 J10)。除外 22(ドットのフォルダ、`build`)。司令塔の測り直し: (測定中。`/opt/orion-env/log/lang2`)
+- 弱い所: CommonJS の 492 本はどれも最上位の `return` / `new.target` を使わない(CommonJS ゴール特有の構文は、このコーパスでは試せない)。ソースは 1,951 本で「数千」に届かない。
+  zod・vscode-languageserver-node・preact・hono のテストは実行していない(ビルドやブラウザが要る)。`api.github.com` は 403(作業は止まっていない)。
+
 ## 4. JavaScript / TypeScript の仕様の案(2026-12-24)
 
 `docs/specs/javascript-property-graph-spec.md`(1,035 行。Maker が書いた**案**で、実装も測定もまだ。`cloud/lang-js-spec` の `abcd5b90` を取り込み済み)。
@@ -151,4 +166,5 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
 
 ## 6. 判断待ち(司令塔が勧めの案で進めたもの。ユーザが後で見て直す)
 
-- (まだ無し)
+- **実コードのコーパスの 10 本**(§3.3)。司令塔の判断で、Maker の選んだ 10 本をそのまま固定した。別のプロジェクトを足す・替える希望があれば差し替える。
+  展開後の大きさは 326 MB(目安の 300 MB を少し超える)。zustand のテスト 1 件が固定版の Node で落ちるが、そのまま使う(呼び出しの記録には、落ちるテストを除いて使う)。
