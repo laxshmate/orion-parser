@@ -833,10 +833,19 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
             raise self.token_error(token, "expected ';'", 1005)
         if len(stack) > 2 and stack[-2].type == "DO" and accepts_lookahead(self.parser, "WHILE"):
             raise self.token_error(token, "expected 'while'", 1005)
+        if token.value == "while" and any(symbol.type == "DO" for symbol in stack):
+            raise self.token_error(token, "expected ';' before 'while'", 1005)
         if not same_line:
             return
         if len(stack) > 1 and stack[-1].type == "ELLIPSIS" and stack[-2].type in {"ARROW_PARAMS", "FN_PARAMS"}:
             raise self.token_error(token, "identifier expected after '...'", 1003)
+        opening = {"ARROW_PARAMS", "FN_PARAMS"}
+        if stack[-1].type in opening or (len(stack) > 3 and stack[-1].type == "COMMA"
+                                         and any(s.type in opening for s in stack[-4:-2])):
+            if token.value.startswith("`") or token.value == "!":
+                raise self.token_error(token, "identifier expected in parameter list", 1003)
+            if token.value in {"-", "+"} or token.value.startswith("/"):
+                raise self.token_error(token, "parameter declaration expected", 1138)
         # An operand directly after a postfix operator: the statement should have ended.
         if token.type in {"IDENTIFIER", "NUMBER", "STRING", "THIS"} and re.search(r"[\w$)\]](?:\s|/\*[^*]*\*/)*(?:\+\+|--|!)$", before):
             raise self.token_error(token, "expected ';'", 1005)
@@ -1775,7 +1784,7 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
             if stack[index].type not in {"LPAREN", "COMMA"} or accepts_lookahead(parser, "COLON"):
                 return None
             return self.token_error(token, "unexpected type annotation after a literal", 1005)
-        if stack[index].type not in {"LPAREN", "COMMA", "LBRACKET"}:
+        if stack[index].type not in {"LPAREN", "COMMA", "LBRACKET", "array_prefix"}:
             return None
         if token.type == "COLON":
             # A property name or a case label may be followed by a colon.
