@@ -1030,6 +1030,9 @@ def check_text(raw, tree, problems, counts):
         for field in ("static", "open", "variadic", "onDemand", "diamond"):
             if node.get(field) is True and field not in node.get("ranges", {}):
                 problems.append(f"missing: {node.get('type')} {span} has no range for {field}")
+        for field in POSITION_LISTS:
+            if field not in node.get("ranges", {}) and any(isinstance(item, str) for item in node.get(field) or ()):
+                problems.append(f"missing: {node.get('type')} {span} has no ranges for {field}")
         if "nameRange" in node and node.get("type") in ("ImportDeclaration", "PackageDeclaration", "ModuleDeclaration"):
             places = node.get("ranges", {}).get("name", [[None, None]])
             if node["nameRange"] != [places[0][0], places[-1][1]]:
