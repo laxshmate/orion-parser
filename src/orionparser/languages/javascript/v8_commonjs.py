@@ -1040,13 +1040,13 @@ class V8Parser(Scanner):
     def conditional(self):
         start = self.peek().start
         node = self.logical()
-        if self.peek().type != "?":
-            return node
-        self.next()
-        self.with_in(self.assignment)
-        self.expect(":")
-        self.assignment()
-        return Node("other", start)
+        while self.peek().type == "?":        # a loop as in V8, which so accepts `a ? b : () => {} ? c : d`
+            self.next()
+            self.with_in(self.assignment)
+            self.expect(":")
+            self.assignment()
+            node = Node("other", start)
+        return node
 
     def precedence(self, token):
         return 0 if token.type == "in" and not self.accept_in else _BINARY.get(token.type, 0)

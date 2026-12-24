@@ -228,6 +228,9 @@ def ask_formats(files, workdir: Path, chunk=1000):
                 orion = ask_orion(Path(json.loads(path)))
                 row["verdict"] = row["format"] if compiled else "config-error" if row.get("error") and row["format"] is None else "reject"
                 row["orion"] = orion["format"] if orion["verdict"] == "accept" else orion["verdict"]
+                if row["verdict"] == "config-error" and row["error"] == "SyntaxError" and orion["format"] == "commonjs":
+                    # `import` parses "exports" / "imports" for a CommonJS file too; `node FILE` does not
+                    row["verdict"] = "commonjs" if row["commonjs"] is None else "reject"
             answers += rows
         print(len(answers), "cases", flush=True)
     return answers
