@@ -135,6 +135,10 @@ def retained_context_offsets(statement, context_offsets):
     return offsets
 
 
+LITERAL_TOKENS = {"NUMBER", "STRING", "TRUE", "FALSE", "NULL", "TEMPLATE", "TEMPLATE_TAIL", "REGEXP",
+                  "UNTAGGED_TEMPLATE", "UNTAGGED_TEMPLATE_TAIL"}
+
+
 def has_possible_await(statement):
     """Whether the compiler would reparse this statement of a module in the await context."""
     pending = [statement]
@@ -831,6 +835,8 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
             raise self.token_error(token, "expected 'while'", 1005)
         if not same_line:
             return
+        if len(stack) > 1 and stack[-1].type == "ELLIPSIS" and stack[-2].type in {"ARROW_PARAMS", "FN_PARAMS"}:
+            raise self.token_error(token, "identifier expected after '...'", 1003)
         # An operand directly after a postfix operator: the statement should have ended.
         if token.type in {"IDENTIFIER", "NUMBER", "STRING", "THIS"} and re.search(r"[\w$)\]](?:\s|/\*[^*]*\*/)*(?:\+\+|--|!)$", before):
             raise self.token_error(token, "expected ';'", 1005)
@@ -1728,8 +1734,66 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
             return self.token_error(token, "declaration or statement expected", 1128)
         return self.token_error(token, "separator expected after expression", 1005)
 
+    def literal_parameter_error(self, parser, token, previous, peek):
+        """A literal cannot head a parameter: the compiler reads it as an ordinary operand.
+
+        So a type annotation after it is a missing separator, and ``?`` starts a
+        conditional whose first operand is missing.
+        """
+        if previous.type not in LITERAL_TOKENS or token.type not in {"COLON", "QUESTION"}:
+            return None
+        stack = parser.symstack
+        index = -2
+        while "template" in stack[index].type:
+            index -= 1
+        while stack[index].type in {"MINUS", "PLUS", "NOT", "TILDE", "TYPEOF", "VOID"}:
+            index -= 1
+        if stack[index].type == "ASSIGN":
+            # The same holds after the default value of a named parameter.
+            index -= 2
+            if stack[index].type == "ELLIPSIS":
+                index -= 1
+            if stack[index].type not in {"LPAREN", "COMMA", "ARROW_PARAMS", "FN_PARAMS"}:
+                return None
+            if token.type == "COLON":
+                if accepts_lookahead(parser, "COLON"):
+                    return None
+                return self.token_error(token, "unexpected type annotation after a default value", 1005)
+            following = peek()
+            if following is None or following.value not in {":", ")", ","}:
+                return None
+            return self.token_error(following, "expression expected", 1109)
+        if stack[index].type == "ELLIPSIS" and stack[index - 1].type in {"LPAREN", "COMMA"}:
+            # A rest parameter needs a name.
+            following = peek() if token.type == "QUESTION" else None
+            if ((token.type == "COLON" and accepts_lookahead(parser, "OPTIONAL_PARAM"))
+                    or (following is not None and following.value in {":", ")"})):
+                return self.token_error(previous, "identifier expected after '...'", 1003)
+            return None
+        if stack[index].type == "ASSIGN" and token.type == "COLON":
+            index -= 2
+            if stack[index].type not in {"LPAREN", "COMMA"} or accepts_lookahead(parser, "COLON"):
+                return None
+            return self.token_error(token, "unexpected type annotation after a literal", 1005)
+        if stack[index].type not in {"LPAREN", "COMMA", "LBRACKET"}:
+            return None
+        if token.type == "COLON":
+            # A property name or a case label may be followed by a colon.
+            if accepts_lookahead(parser, "COLON") and not accepts_lookahead(parser, "OPTIONAL_PARAM"):
+                return None
+            return self.token_error(token, "unexpected type annotation after a literal", 1005)
+        following = peek()
+        if (following is None or following.value not in {":", ")", ",", "=", "]"}
+                or not (accepts_lookahead(parser, "QUESTION") or accepts_lookahead(parser, "OPTIONAL_PARAM"))):
+            return None
+        return self.token_error(following, "expression expected", 1109)
+
     def dialect_token(self, parser, token, previous, peek, upcoming):
         self.source_lookahead = token
+        if previous:
+            error = self.literal_parameter_error(parser, token, previous, peek)
+            if error:
+                raise error
         if previous and (token.type in {"COMMA", "RPAREN"}
                          or (token.type == "PRIVATE_NAME" and previous.type in {"DOT", "OPTIONAL"})):
             token.previous_end = getattr(previous, "end_pos", previous.lexpos + len(previous.value))
