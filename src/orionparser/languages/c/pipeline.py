@@ -1798,7 +1798,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         kinds = [getattr(sym, "type", None) for sym in parser.symstack]
         start = max((i for i, k in enumerate(kinds) if k in ("specifiers", "declared_list")), default=0)
         rest = kinds[start + 1:]
-        if any(k in ("first_head", "next_head", "implicit_head", "=", "{", "FUNCTION_OPEN", "BLOCK_OPEN") for k in rest):
+        if any(k in ("first_head", "next_head", "implicit_head", "{", "FUNCTION_OPEN", "BLOCK_OPEN") for k in rest):
             return False
         return sum(1 if k in ("(", "[", "PARAM_OPEN") else -1 if k in (")", "]") else 0 for k in rest) > 0
 
@@ -2005,6 +2005,13 @@ class CGrammar(DeclarationRules, LexicalRules):
         error.completion = completion(parser, parser.statestack)
         return error
 
+    def before_declarator(self, error):
+        """``error``, reported before Sema acts on the declarator being read."""
+        name = self.declarator_read(self._parser)[1]
+        if name is not None:
+            error.unacted = getattr(error, "unacted", frozenset()) | {name}
+        return error
+
     def c23_extension(self, token):
         """The `[[` at ``token`` is reported as an extension (-Wc23-extensions)."""
         override = self.pragma_override(token.lexpos, "[[]] attributes are a C23 extension")
@@ -2025,7 +2032,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.not_a_parameter_declaration(token, parser)
         if [sym.type for sym in parser.symstack[-3:]] == ["PARAM_OPEN", "identifiers", ")"] and not self.tolerant:
             # (`f(a) [[x]] int a;`: a function declarator with an identifier list takes no attributes; audit9 Z)
-            raise self.attribute_error(parser, token, token.lexpos, "an attribute list cannot appear here")
+            raise self.before_declarator(self.attribute_error(parser, token, token.lexpos,
+                                                              "an attribute list cannot appear here"))
         group = [token]
         nxt = following if following is not None else next(tokens, None)
         while nxt is not None and nxt.type == "C23_ATTRIBUTE":
@@ -2259,6 +2267,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                     self.pedantic_error(*pedantic)    # a lexical GNU extension in the strict parse (lexer.py)
             if token.type == "BROKEN_GROUP":
                 offset, message = token.lex_error
+                if self.open_bracket([getattr(sym, "type", None) for sym in parser.symstack]) in ("(", "["):
+                    self.p_error(token)             # (nothing of the kind may stand there: `int (x __attribute__`)
+                self.typos_at_error(token)
                 if getattr(token, "asm_opening", False):
                     if self.stack_prefix(parser, "GNU_ASM") is None and not self.at_declarator_end(parser):
                         # (no asm may stand here at all: `enum asm`, `for (asm i;;)`)
@@ -2268,7 +2279,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                         message = "expected 'volatile', 'inline', 'goto', or '('"
                 error = self.error(offset, message)
                 error.cut, error.completion = token.lexpos, completion(parser, parser.statestack)
-                raise error
+                raise self.before_declarator(error)
             if getattr(token, "lex_error", None) is not None:
                 raise self.error(*token.lex_error)  # an error after a reported extension (lexer.py t_NUMBER)
             if token.type == "GNU_EXTENSION" and close_pending and braces and braces[-1] is None:
@@ -2576,7 +2587,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                     sym.type == "STORAGE" and sym.value == "typedef" or sym.type in ("specifiers", "modifiers")
                     and "typedef" in sym.value for sym in parser.symstack[:4]):
                 # (Parser::ParseDeclGroup: before the parameter declarations and Sema)
-                raise self.attribute_error(parser, token, token.lexpos, "function definition declared 'typedef'")
+                raise self.before_declarator(self.attribute_error(parser, token, token.lexpos,
+                                                                  "function definition declared 'typedef'"))
             if implicit is not None and token.type in ("=", ",", ";", "FUNCTION_OPEN") \
                     and (depth[0], depth[1]) == tuple(implicit[1:3]) \
                     and (token.type == "FUNCTION_OPEN"
@@ -2618,6 +2630,13 @@ class CGrammar(DeclarationRules, LexicalRules):
                 close_pending = True
                 if braces and braces[-1] is None:
                     previous_tag = tag_keywords.pop()
+            if not self.tolerant and token.lexpos in self.attribute_starts and token.type != ")" \
+                    and previous in ("DECL_NAME", "]", ")") \
+                    and [sym.type for sym in parser.symstack[-3:-1]] in (["specifiers", "("], [",", "("]) \
+                    and parser.symstack[-1].type in ("DECL_NAME", "direct", "declarator"):
+                # (`int (x __attribute__((unused)) = 1`: a parenthesized declarator wants its `)` there; audit9 Zg)
+                raise self.before_declarator(self.attribute_error(parser, token, self.attribute_starts[token.lexpos],
+                                                                  "expected ')'"))
             if previous in ("DECL_NAME", "]") and token.type in ("[", "(", "PARAM_OPEN", ")") \
                     and token.lexpos in (getattr(self, "attribute_starts", None) or {}):
                 self.attributes_end_declarator(token, parser)
@@ -2898,9 +2917,11 @@ class CGrammar(DeclarationRules, LexicalRules):
             self.expression_goes_on = False
             error.acts_first = self.acts_first and not getattr(error, "implicit_int", False) \
                 and not getattr(error, "pending_flush", False)
-            if not self.tolerant and self.knr_function is None and not self.acts_first:
+            if not self.tolerant and not self.acts_first:
                 function, name = self.declarator_read(self._parser)
-                if name is not None and self.inside_declarator(self._parser):
+                function = function and self.knr_function is None
+                if name is not None and (self.inside_declarator(self._parser) or token is not None and token.value == "{"
+                                         and self.nested_function_definition(self._parser.symstack)):
                     error.unacted = getattr(error, "unacted", frozenset()) | {name}
                 if function and self.stack_prefix(self._parser, "FUNCTION_OPEN") is not None:
                     # (a definition without its body: its declarator is not acted on)

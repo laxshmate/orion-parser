@@ -550,12 +550,15 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         else:
             first = None
         for at, until, message, early, start, acting in unit.collected_semantic:
-            if acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
+            specified = isinstance(acting, tuple) and acting[0] == "specifiers"
+            if specified and acted_from is not None:
+                pass                    # (the specified type is made before the declarator's chunks)
+            elif acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
                     and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from):
                 continue
             if begins is not None and at is not None and at >= begins:
                 continue
-            if later is not None and at is not None and later[0] <= at < later[1]:
+            if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
             name_at = acting[1] if isinstance(acting, tuple) else acting
             if isinstance(name_at, int) and name_at > typo_limit and start is None:
@@ -573,10 +576,11 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     continue            # (an error about the name `f` of `f(`: Sema acts on it after the declarator)
                 if implicit and "cannot have __fp16 type" in message and at >= error.offset:
                     continue
-                found.append((at, message, start, until))
+                found.append((at, message, start, until, specified))
         if not found and first is not None:
             return first[1]
-        if found or (complete and unacted and not extra.get("tolerant")):
+        if found or (complete and not extra.get("tolerant") and (
+                unacted or hasattr(extra.get("edit_preprocessed"), "unchanged_before"))):
             break               # (complete: the declarator was read as a whole, the tolerant analysis cuts it)
     return _first_found(found)
 
@@ -590,7 +594,7 @@ def _first_found(found):
     for item in found[1:]:
         # (two expressions: the one that ends before the other starts was acted on first, whatever the order the
         # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
-        if item[2] is not None and first[2] is not None and item[3] <= first[2]:
+        if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4]:
             first = item
     return first[1]
 

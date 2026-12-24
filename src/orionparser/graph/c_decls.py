@@ -400,8 +400,8 @@ class DeclChecks:
                 following = items[position + 1] if position + 1 < len(items) else None
                 name, chain = self.chain(item["declarator"])
                 groups = self.declarator_groups(declaration, item, following)
-                self.check_attribute_parse(groups)
                 self.check_parameter_shapes(chain, names=True)
+                self.check_attribute_parse(groups)
                 self.acting_on(self.name_offset(item["declarator"]), self.check_knr_parameter, declaration, item,
                                following, name, chain, groups, names)
 
@@ -628,8 +628,8 @@ class DeclChecks:
             if p.get("type") == "Parameter":
                 name, pchain = self.chain(p.get("declarator"))
                 groups = self.parameter_groups(d, p)
-                self.check_attribute_parse(groups)
                 self.check_parameter_shapes(pchain, depth=depth + 1)
+                self.check_attribute_parse(groups)
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
                 self.acting_on(at if at is not None else self.start_of(p), self.check_parameter_declarator, p, name,
                                pchain, groups, {self.chain(q.get("declarator"))[0] for q in d["parameters"]
@@ -735,7 +735,8 @@ class DeclChecks:
         """A variable of incomplete type (C17 6.7p7, 6.9.2p3): void; a struct / union not defined (a file-scope
         tentative definition: at the end of the unit, if it is still not defined); an array without length and
         without initializer in a block."""
-        self.about(init, written=True)          # (with an initializer: once it is read, audit9 Zg)
+        void = t is not None and self.void_t(t)
+        self.about(None if void else init, written=True)          # (with an initializer: once it is read, audit9 Zg)
         if not self.check_on or t is None or offset is None:
             return
         extern = storage == "extern"
@@ -751,7 +752,7 @@ class DeclChecks:
             if self.fn is None and init is None:
                 self.tentative.append((t, name, offset))
             elif init is None or init.get("type") != "InitializerList":
-                self.type_reject(offset, f"variable has incomplete type {self.show(t)}")
+                self.reject_before_typos(offset, f"variable has incomplete type {self.show(t)}")
             return
         if t[0] == "a" and t[2] is None and init is None and self.fn is not None and not extern:
             self.type_reject(offset, "definition of variable with array type needs an explicit size or an "
@@ -796,11 +797,34 @@ class DeclChecks:
     def check_initializer_allowed(self, name, offset, what, init=None):
         """An initializer on a function or a typedef (Clang: "illegal initializer"), on a block-scope `extern`:
         once ``init`` is read (AddInitializerToDecl; audit9 Zg)."""
+        if init is not None and what != "extern" and self.check_on:
+            self.build_dropped_initializer(init)
         self.about(init, written=True)
-        if what == "extern":
-            self.type_reject(offset, "declaration of block scope identifier with linkage cannot have an initializer")
-        else:
-            self.type_reject(offset, "illegal initializer (only variables can be initialized)")
+        self.reject_before_typos(offset, "declaration of block scope identifier with linkage cannot have an initializer"
+                                 if what == "extern" else "illegal initializer (only variables can be initialized)")
+
+    def reject_before_typos(self, offset, message):
+        """An error Clang makes with the initializer it is about read but its delayed typos not corrected yet
+        (AddInitializerToDecl: `int x(void) = u;`, `struct q x = u;`; audit9 Zg)."""
+        saved, self.before_typos = getattr(self, "before_typos", False), True
+        try:
+            self.type_reject(offset, message)
+        finally:
+            self.before_typos = saved
+
+    def build_dropped_initializer(self, init):
+        """The initializer of a function or a typedef is in no graph, but its own errors come before the one about it."""
+        pending = [init]
+        saved = self.owner
+        if self.owner is None:
+            self.owner = (self.placed(init)[0], "initializer")
+        while pending:
+            item = pending.pop(0)
+            if item.get("type") == "InitializerList":
+                pending[:0] = [e["value"] if e.get("type") == "DesignatedInitializer" else e for e in item["elements"]]
+            else:
+                self.acting_on(None, self.expr, item)
+        self.owner = saved
 
     # -- parameters --------------------------------------------------------------------------------------------
     def check_parameter_names(self, function):
@@ -823,6 +847,13 @@ class DeclChecks:
                 self.acting_on(at, self.type_reject, at, f"redefinition of parameter '{name}'")
                 return
             seen.add(name)
+
+    def check_void_variable(self, t, name_offset, storage, init):
+        """A variable of type void (CheckVariableDeclarationType: before its initializer, unlike the other incomplete
+        types; an `extern` one may be declared); audit9 Zg."""
+        if self.check_on and t is not None and self.void_t(t) and "extern" not in storage:
+            self.about(None)
+            self.type_reject(name_offset, f"variable has incomplete type {self.show(t)}")
 
     def check_thread_local_function(self, decl, name_offset):
         self.about(None)

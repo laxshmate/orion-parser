@@ -1013,7 +1013,7 @@ class SemanticChecks(AnalysisWarnings):
     def check_ice(self, e, what, about=None):
         """``what``: "case", "enumerator", "bit-field", "static-assert", "designator".  ``about``: the construct
         the check belongs to (its end bounds where the error may be reported: c_checks.reject), else ``e``."""
-        self.about(e if about is None else about)
+        self.about(e if about is None else about, written=about is None)
         if not self.check_on or e is None or self.names_unresolved(e):
             return                      # (an undeclared identifier: a dependent expression, not checked; audit9 Z)
         self.check_choose_conditions(e)
@@ -1027,7 +1027,7 @@ class SemanticChecks(AnalysisWarnings):
                 self.reject(self.written_start(e), f"integer constant expression must have integer type, not "
                                                    f"{self.show(t)}")
         problem = self.ice_problem(e, boolean=what == "static-assert")
-        self.about(e if about is None else about)       # (the evaluation checked designators of its own: audit9 O)
+        self.about(e if about is None else about, written=about is None)       # (the evaluation checked designators of its own: audit9 O)
         if problem == "error":
             self.reject(self.ice_error_at, "static assertion expression is not an integral constant expression"
                         if what == "static-assert" else "expression is not an integer constant expression")
@@ -1039,7 +1039,7 @@ class SemanticChecks(AnalysisWarnings):
         """Clang's VerifyBitField: a negative width, a named bit-field of width zero (at the member's name, or
         the start of the member declaration for an unnamed one).  (A width wider than the type is not checked:
         the widths of the types are the target's.)"""
-        self.about(width)
+        self.about(width, written=True)
         if not isinstance(value, int):
             return
         if value < 0:
@@ -1133,7 +1133,7 @@ class SemanticChecks(AnalysisWarnings):
 
     # -- array bounds ------------------------------------------------------------------------------------------
     def check_bound(self, size, value, name=None):
-        self.about(size)
+        self.about(size, written=True)
         if isinstance(value, int) and value < 0:
             self.reject(self.written_start(size), f"'{name}' declared as an array with a negative size" if name
                         else "array size is negative")

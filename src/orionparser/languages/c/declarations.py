@@ -296,6 +296,7 @@ class DeclarationRules:
             error.pedantic = True
             error.process_at = max(offset, self.lookahead_offset)
             error.unacted = getattr(error, "unacted", frozenset()) | unacted
+            error.cut, error.completion = self.lookahead_offset, self.completion_here()
         raise error
 
     def knr_specifiers(self, symbol, specifiers, stack):
@@ -457,7 +458,7 @@ class DeclarationRules:
             self.positions.setdefault(("type_keyword", id(p[0])), (value, p.lexpos(len(p) - 1)))
             self.alive.append(p[0])
 
-    def add_modifier(self, state, value, offset):
+    def add_modifier(self, state, value, offset, pending=False):
         """A storage class, qualifier, function specifier or alignment joins the specifiers read so far (``state``)."""
         if isinstance(value, str) and value in _STORAGE_CLASSES:
             # Clang's DeclSpec::SetStorageClassSpec(Thread): a second storage class is an error at it, the
@@ -466,7 +467,7 @@ class DeclarationRules:
             earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and v in kinds), None)
             if earlier == value:
                 self.require_gnu(offset, f"duplicate '{value}' declaration specifier")
-            elif earlier is None:
+            elif earlier is None and not pending:       # (DeclSpec::Finish, not as they are read)
                 # (`_Thread_local` goes with `extern` / `static` only: at the second one; audit9 Z)
                 apart = {"register", "auto", "typedef"}
                 earlier = next((v for v, _ in state["mods"] if isinstance(v, str) and (
@@ -483,7 +484,8 @@ class DeclarationRules:
         if top is None or top.type not in ("STORAGE", "STATIC", "modifier") or self.tolerant:
             return
         before = stack[-2] if len(stack) > 1 else None
-        self.add_modifier(_spec_state(getattr(before, "spec_state", None)), top.value, top.lexpos)
+        self.add_modifier(_spec_state(getattr(before, "spec_state", None)), top.value, top.lexpos,
+                          pending=True)
 
     def add_type_specifier(self, state, spec, offset):
         """One type specifier, as Clang's DeclSpec::SetTypeSpec* takes it: a second width / sign / complex / type
@@ -1065,7 +1067,7 @@ class DeclarationRules:
             opening = next((symbol for symbol in reversed(p.stack) if symbol.type == "PARAM_OPEN"), None)
             if opening is None:
                 # Clang (Sema::BuildArrayType): at the `[`
-                self.chunk_error(p.lexpos(1), "star modifier used outside of function prototype", p.lexpos(1))
+                self.chunk_error(p.lexpos(1), "star modifier used outside of function prototype", p.lexpos(1) + 1)
             else:
                 opening.star_offset = p.lexpos(3)
 
