@@ -1030,6 +1030,46 @@ Every file for which typescript-estree produces a tree now matches, including th
 
 The Node.js 24.20.0 requirement of `check_js_acorn.py` and `check_js_exponentiation.py` is unchanged: running them needs that binary, which `npm ci` installs under `tools/conformance/node_modules/node/bin`.
 
+### Pinned public projects (real code for JavaScript and TypeScript)
+
+`tools/conformance/js_corpus.json` pins ten public projects (javascript-property-graph-spec.md 15.9, D5): a commit, the SHA-256 of its GitHub source archive and its license. Only the list and the lock files are in the repository. They stand in for the application, Next.js and node_modules samples of the table above, whose sources were never recorded.
+
+| project | version | license | what it is there for | source files (JS incl. held JSX + TS) | tests run by `test` |
+|---|---|---|---|---|---|
+| expressjs/express | 4.21.2 | MIT | CommonJS, methods assigned to prototype objects | 152 + 0 | mocha: 1,288 passed |
+| stylus/stylus | 0.59.0 | MIT | CommonJS, `F.prototype.m = function` (377 assignments in lib/) | 142 + 0 | mocha: 380 passed |
+| tj/commander.js | 14.0.0 | MIT | CommonJS, classes, `exports` | 170 + 5 | jest: 1,365 passed |
+| d3/d3-array | 3.2.4 | ISC | ES modules, `exports` | 129 + 0 | mocha: 529 passed, 1 skipped |
+| eemeli/yaml | 2.8.1 | ISC | TypeScript with a simple tsconfig, classes, `exports` | 10 + 104 | jest: 1,061 passed (without the two suites that read git submodules) |
+| pmndrs/zustand | 5.0.6 | MIT | TypeScript, TSX and JSX, tsconfig `paths` | 16 + 33 | vitest: 186 passed, 1 failed, 2 skipped |
+| colinhacks/zod | 4.1.0 | MIT | TypeScript, pnpm workspaces, `exports` with a custom condition | 4 + 360 | not run |
+| microsoft/vscode-languageserver-node | release/jsonrpc/8.2.0 | MIT | TypeScript project references | 15 + 190 | not run (needs a build) |
+| preactjs/preact | 10.26.9 | MIT | ES modules, JSX, prototype methods, `exports` | 207 + 39 | not run (needs a browser) |
+| honojs/hono | 4.9.0 | MIT | TypeScript and TSX, `exports` | 6 + 369 | not run |
+
+The one zustand failure (`tests/devtools.test.tsx`, the action name inferred from a stack trace) is the Node.js version: that test file passes 57/57 under Node 22.24.0 and fails under the pinned 24.20.0.
+
+```sh
+tools/cloud/setup.sh python jscorpus          # fetch, npm ci --ignore-scripts, case lists -> $ORION_JS_CORPUS
+. tools/cloud/env.sh
+python tools/conformance/js_corpus.py check   # whole-tree comparison, one list at a time
+python tools/conformance/js_corpus.py report  # the table below
+python tools/conformance/js_corpus.py test    # the projects' tests under Node 24.20.0, without network
+```
+
+`js_corpus.py` takes project names to limit a run. `check` resumes from `$ORION_JS_CORPUS/state`; the state is keyed by the case list only, so delete that folder after changing `src/`. Installing runs no package script (`--ignore-scripts`). commander and yaml are installed from their own lock files; express, stylus, d3-array and zustand have no npm lock file, so `tools/conformance/js_corpus_locks/NAME` holds a package.json with only what the tests need and its lock (zustand's direct versions are those of its pnpm lock). The downloads are 14.5 MB of source archives plus the npm packages; the unpacked projects with their dependencies take 326 MB.
+
+The case lists skip `node_modules`, dot folders, `dist` / `build` / `out` / `coverage` (22 files: hono 9, vscode-languageserver-node 12, zod 1), minified files and `.js` files beside their `.ts` (no file is skipped for the last two reasons). A `.js` file is read as its nearest package.json `"type"` says, without one as a script if acorn accepts it (CommonJS) and else as a module; `.mjs` is a module, `.cjs` a script. A CommonJS file that needs a top-level `return` or `new.target` would be held back until the CommonJS goal exists; no file of these projects does (492 CommonJS files, all read as scripts). JSX is held back (stage J10): 42 `.jsx` files and 92 preact `.js` files with JSX.
+
+Whole-tree comparison, measured on 2026-12-24 (Linux, `src/` of commit `95904d35`):
+
+| corpus | listed | compared | nodes | tokens | rejected by the reference | files with a difference | Orion exceptions |
+|---|---|---|---|---|---|---|---|
+| public projects .js/.mjs/.cjs | 717 | 713 | 290,141 | 395,907 | 4 | 0 | 0 |
+| public projects .ts/.tsx/.d.ts and others | 1,100 | 1,100 | 991,962 | 1,223,415 | 0 | 0 | 0 |
+
+The four rejected files are `d3-array/rollup.config.js` (an `assert { type: "json" }` import, outside ES2024) and three preact tests with `import` in a `"type": "commonjs"` folder; Orion rejects all four too.
+
 ## Python verification
 
 The Python parser and property graph are checked against CPython 3.13 itself. The corpus is every file CPython accepts among the standard library of the interpreter running the checks, the real-code fixtures (fetched with `tests/fixtures/real_world_repos/download.py`), the sample set of the earlier repository when present, and this repository. Each check prints the number of files and a digest of the corpus it used. Files CPython rejects are out of scope and are listed one by one.

@@ -18,4 +18,5 @@ export ORION_ACORN_TGZ="$ORION_LANG/js/acorn-8.14.1.tgz"
 export ORION_TEST262_TGZ="$ORION_LANG/js/test262-d2596e265142410a6cb7a01d0ae4bc2fce84ce8b.tar.gz"
 export ORION_TS_TGZ="$ORION_LANG/ts/typescript-5.9.3.tgz"
 export ORION_TS_SRC_TGZ="$ORION_LANG/ts/TypeScript-5.9.3-source.tar.gz"
+export ORION_JS_CORPUS="${ORION_JS_CORPUS:-$ORION_LANG/corpus}"   # `setup.sh jscorpus`
 unset _orion_tree
