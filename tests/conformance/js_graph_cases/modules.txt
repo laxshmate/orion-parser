@@ -1,0 +1,76 @@
+//# imports module
+import "side"; import a from "a"; import * as b from "b"; import { c, d as e, default as f, "string name" as g } from "c"; import h, { i } from "d"; import j, * as k from "e"; import {} from "f";
+//# exports module
+export var a = 1, { b, c: [d, ...e] } = o; export let f; export const g = () => 1; export function h() {} export class I {} export async function* j() {} export { a as k, f as "str", g as default }; export {};
+//# reexports module
+export { a, b as c, default as d, "x y" as "z", default } from "m"; export * from "n"; export * as ns from "o"; export {} from "p"; export * as "q r" from "s";
+//# default-expression module
+export default a + f();
+//# default-arrow module
+export default () => 1;
+//# default-anonymous-function module
+export default function () { return 1 }
+//# default-named-function module
+/** The doc. */
+export default function own() {}
+//# default-class module
+export default class {}
+//# default-named-class module
+/** Of the class. */
+export default class Own { m() {} }
+//# default-class-expression module
+export default (class { });
+//# default-async-arrow module
+export default async x => await x;
+//# dynamic-imports module
+import("a"); import(b); const { c, d: e = 1, ...f } = await import("c"); const ns = await import("ns"); const { g } = (await import("g")).h; const i = (await import("i")).j; import("k").then(({ l }) => l); a && import("m"); const p = import("p"); const [q] = await import("q"); const { [r]: s, "t": { u } } = await import("t"); import(`v`); const w = (await import("w"))["x"]; const y = (await import("y"))[z]
+//# top-level-await module
+await a; for await (const x of y) ; const b = await c(); import.meta.url; import.meta.resolve("x")
+//# requires commonjs
+const a = require("a"); const { b, c: d, e = 1, ...f } = require("b"); const g = require("g").h; const i = require("i")["j"]; require("side"); require(k); require("l", 1); require(); const m = require("m")(); let n; n = require("n"); if (o) require("o"); function p() { return require("p") } require("q").r.s(); require?.("t"); new require("u"); require.resolve("v"); const [w] = require("w"); const { x: { y } } = require("x"); require(`z`)
+//# requires-shadowed commonjs
+function f(require) { require("a") } function g() { var require = h; require("b") } { let require = 1; require("c") } require("d"); with (o) { require("e") } function i() { eval("var require"); return () => require("f") } function j() { 'use strict'; eval("1"); require("g") }
+//# requires-rewritten commonjs
+require = other; require("a")
+//# requires-redeclared commonjs
+var require = other; require("a")
+//# requires-declared commonjs
+var require; require("a")
+//# requires-function commonjs
+require("a"); function require() {}
+//# requires-block-function commonjs
+{ function require() {} } require("a")
+//# requires-script script
+var a = require("a"); module.exports = a; exports.b = 1
+//# requires-module module
+var a = require("a"); module.exports = a; exports.b = 1; Object.defineProperty(exports, "c", {})
+//# cjs-exports commonjs
+exports.a = 1; exports.b = b; exports["c"] = c; exports[d] = 1; module.exports.e = function () {}; module["exports"].f = () => 1; exports.g.h = 1; module.exports.i = module.exports.j = k; exports.l += 1; exports.m ||= 1; module.x = 1; exports.n = exports.o = void 0; module.exports[p] = 1; a.exports.q = 1; delete exports.a; ({ r: exports.r } = o); this.s = 1; exports.t; exports.u()
+//# cjs-object commonjs
+module.exports = { a, b: c, "d": d.e, f() {}, get g() { return 1 }, ...h, [i]: 1, 2: j, __proto__: k, l: { m }, async n() {}, __proto__() {} };
+//# cjs-whole commonjs
+module.exports = A; class A {}
+//# cjs-class commonjs
+module.exports = class B {};
+//# cjs-alias commonjs
+exports = module.exports = createApplication; exports.a = 1; exports.b = b;
+//# cjs-alias-reversed commonjs
+module.exports = exports = { a }; exports.b = 1
+//# cjs-alias-variable commonjs
+var exports = module.exports = {}; exports.a = 1
+//# cjs-alias-member commonjs
+exports = module.exports; exports.a = 1
+//# cjs-alias-chain commonjs
+var x = exports = y = module.exports = z; exports.a = 1
+//# cjs-replaced commonjs
+exports = {}; exports.a = 1; module.exports.b = 1
+//# cjs-module-replaced commonjs
+module = {}; module.exports = 1; exports.a = 1
+//# cjs-shadowed commonjs
+(function (exports, module) { exports.a = 1; module.exports = 2 })(exports, module); (function (exports) { exports.b = 1 })(this); (() => { exports.c = 1 })()
+//# cjs-define commonjs
+Object.defineProperty(exports, "a", { value: 1 }); Object.defineProperty(module.exports, 'b', {}); Object.defineProperty(exports, c, {}); Object.defineProperty(other, "d", {}); Object.defineProperty(exports); Object?.defineProperty(exports, "e", {}); Object["defineProperty"](exports, "f", {}); function f(Object) { Object.defineProperty(exports, "g", {}) }
+//# cjs-return commonjs
+if (a) return; const b = new.target; return b
+//# cjs-names-in-functions commonjs
+const load = () => { const { a } = require("a"); return import("b") }; class C { static x = require("c"); m() { exports.late = 1 } }

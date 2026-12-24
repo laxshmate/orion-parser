@@ -1,0 +1,48 @@
+//# assignments script
+var a, b = 1; a = b; a += 1; a **= b; a >>>= 2; a &&= b; a ||= f(); a ??= { k: 1 }; (a) = b; a = (b, a);
+//# updates script
+a++; --a; o.p++; ++o[a++]; for (;; i--) break
+//# unary script
+typeof x; typeof (x); typeof o.x; void 0; -a; +a; ~a; !a; - -a; delete x; delete o.x; delete o[x]; delete o?.a.b; delete f().x
+//# binary script
+a + b * c - d; a ** b ** c; a in o; a instanceof B; a === b !== c; a << b >> c >>> d; a & b | c ^ d; a < b
+//# logical script
+a && f(); a || (b && g(c)); a ?? h(); (a && b) || new C; x = a && (b = 1); if (a && (b || f())) ;
+//# ternary script
+a ? f() : g(); a ? b ? 1 : 2 : c ? d() : 3; (a ? o : p).q()
+//# members script
+a.b; a.b.c; a[b]; a["b"]; a[0][1].c; f().b; "s".length; (1).x; `t`.y; this.z; a.if.new
+//# optional script
+a?.b; a?.b.c(d).e; a?.[k()]; f?.(x()); a.b?.(c)[d()]; (a?.b).c(e()); (a?.b)(); a?.b?.c(g()); a.b(c()).d?.e(h()); new (a?.b)(); a?.b(c => c())
+//# optional-in-conditional script
+z && a?.b(c()); a?.b ?? d(e()); a?.[b ? c() : d()]
+//# sequences script
+a, b, c(); (a, b).c; (0, f)(); for (a, b; c, d; e, g) ;
+//# spread script
+f(...a, b, ...g()); [...a, , ...b]; ({ ...a, b: 1, ...{ c: 2 } }); new C(...a)
+//# arrays script
+[]; [,]; [, a, , b, ,]; [[1], [2, [3]]]
+//# objects script
+({}); ({ a, b: 1, "c d": 2, 3: 3, [e()]: 4, 0x10: 5, 1e21: 6, .5: 7, 10n: 8, a: a }); x = { __proto__: null, "__proto__"() {}, y: { z: 1 } };
+//# object-functions script
+x = { m() {}, get g() { return 1 }, set s(v) {}, async am() {}, *gm() {}, async *agm() {}, [k()]() {}, get [k]() {}, f: function () {}, a: () => 1, c: class {}, n: function own() {}, "q r"() {}, 1() {}, get: 1, async() {} }
+//# templates script
+``; `a`; `${a}`; `a${b}c${d()}`; `${a}${b}`; `${`n${x}`}`; `\u{41}
+b`; a ? `${f()}` : 1
+//# tagged script
+t`a`; t`${x}b${y()}`; o.t`c`; o[k]`d`; f()`e`; t`\unicode and ${1}`; new t`x`; t`a``b`
+//# constants script
+1; 1.50; 0x1F; 0b11; 0o17; 1_000; 1e400; 10n; 0xFFn; .5; 5.; true; false; null; 'a\n'; "b\u0041"; ""; /re/gi; /[/]\/(?<n>a)/u; 017; 08.5; -0
+//# directives script
+'use strict'; "other\x41"; ('not one'); 'neither'; function f() { 'use strict'; 'use asm'; return 'x' }
+//# suspended script
+async function* f() { await a; yield; yield b; yield* c; a && await b; x ? yield 1 : yield* d; const r = await (yield 2) }
+async () => { await 1; for await (const x of y) await x }
+//# this-and-meta script
+function F() { this.a = new.target; return () => this } class A extends B { constructor() { super(1); super.m(); super[k] = 2 } static s = super.t }
+//# assignment-patterns script
+[a, b.c, ...d] = e; ({ f, g: h.i, j = k(), [l()]: m = n(), ...o.p } = q); [a = 1, [b], { c }] = d; [x, y] = [y, x]; [(a)] = [(o.b)] = c; [f().x, g?.h ? 1 : 2][0]
+//# deep-chains script
+a.b().c().d().e(f => f.g().h()).i[j](k).l
+//# unicode script
+var 𠮷 = "😀" + `𝒳${𠮷}𝒴`; \u0061bc.\u{64}; ({ \u0065: 1 }); x => 𠮷

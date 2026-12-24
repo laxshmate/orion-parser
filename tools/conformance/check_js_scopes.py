@@ -162,7 +162,7 @@ def watch(source, g):
     nodes = g.nodes
     edits, uses = [], {}
     binders = {}
-    for number, (node, data) in enumerate(n for n in nodes(data=True) if n[1]["kind"] == M.OPE):
+    for number, (node, data) in enumerate(n for n in nodes(data=True) if n[1].get("binds_to")):
         if data["type"] == J.OPE_SUPER or data.get("name") == "import.meta":
             continue
         what = "new.target" if data["type"] == J.OPE_META else "this"

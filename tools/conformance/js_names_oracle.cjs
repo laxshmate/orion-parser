@@ -13,10 +13,12 @@ const [mode, input, output] = process.argv.slice(2);
 const acorn = require('acorn');
 if (acorn.version !== '8.14.1' || process.version !== 'v24.20.0') throw new Error(acorn.version + ' ' + process.version);
 
+// (the body of a function: Node's wrapper)
+const NodeParser = acorn.Parser.extend(Base => class extends Base { get allowNewDotTarget() { return true; } });
 function parse(source, goal) {
   const options = {ecmaVersion: 2024, ranges: true, sourceType: goal === 'module' ? 'module' : 'script',
                    allowReturnOutsideFunction: goal === 'commonjs'};
-  return acorn.parse(source, options);
+  return (goal === 'commonjs' ? NodeParser : acorn.Parser).parse(source, options);
 }
 const SKIP = new Set(['type', 'start', 'end', 'range', 'value', 'raw', 'regex', 'bigint', 'directive']);
 function children(node) {
