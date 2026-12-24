@@ -524,7 +524,8 @@ class Evaluator:
         if ct is None or ct[1]:
             return None
         base = ct[0]
-        if not isinstance(base, str) or "_Complex" in base.split() \
+        # (`__builtin_va_list` is a structure or an array of one)
+        if not isinstance(base, str) or "_Complex" in base.split() or "va_list" in base \
                 or base in getattr(self.b, "vector_types", {}):
             return None
         layout = self.scalar_layout(base)
