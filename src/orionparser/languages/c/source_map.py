@@ -568,7 +568,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
             name_at = acting[1] if isinstance(acting, tuple) else acting
-            if isinstance(name_at, int) and name_at > typo_limit and start is None:
+            if isinstance(name_at, int) and name_at > typo_limit and (start is None or isinstance(acting, tuple)):
                 # (a declarator whose name is not read yet — not an expression in its specifiers: audit9 Zc)
                 continue
             if name_at is not None and name_at == getattr(error, "process_at", None) != error.offset and start is None:

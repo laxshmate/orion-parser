@@ -2053,8 +2053,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         ``name_at`` (a vector's size, `mode` …): Sema makes those written after the name with the declarator
         (``("later", name_at)``), those among the specifiers before it; spec 12.22.22."""
         for held in self.hold(check, *args, **kwargs):
-            self.acting_on(("later", name_at) if name_at is not None and held[0] > name_at else self.acting, self.release,
-                           [held[:3]])
+            if name_at is None:
+                acting = self.acting
+            elif held[0] > name_at or "mode" in held[1]:
+                acting = ("later", name_at)
+            else:
+                acting = ("specifiers", name_at) if "vector" in held[1] else self.acting
+            self.acting_on(acting, self.release, [held[:3]])
 
     def release_specified(self, info):
         """The errors of the specified type (specs, ``hold_type``), with the first declarator."""
