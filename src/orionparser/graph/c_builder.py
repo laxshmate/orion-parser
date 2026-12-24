@@ -210,7 +210,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.list_node_of = {}        # id(InitializerList ast) -> its Init(list) node
         self.vector_lists = set()     # id(InitializerList / CompoundLiteral ast) of a vector's braces
         self.scalar_lists = set()     # id(InitializerList ast) of the braces around a scalar's value (`int x = {1};`)
-        self.formats = {}             # function name -> (format argument, first formatted argument) of `format(printf)`
+        self.formats = {}             # function name -> [(family, format argument, first formatted one)] of `format`
+        self.format_args = {}         # function name -> [argument] of its `format_arg` attributes
+        self.object_formats = {}      # Var (a pointer to a function) -> the same as ``formats``
+        self.library_formats = {}     # printf, scanf …: declared with the type of Clang's builtin?
+        self.format_inits = {}        # constant array / pointer Var -> its initializer (a format string it may be)
         self.block_decls = {}         # Func -> [(place, parameter places)] of block-scope declarations
         self.scope_restores = {}      # id of a scope -> what to undo when it ends (restore_on_pop)
         self.hidden_ft = {}           # Var -> the type of a block-scope `extern` declaration no longer visible
@@ -1097,6 +1101,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 position = next(i for i, f in enumerate(member["members"]) if f is field)
                 following = member["members"][position + 1:]
                 self.member_layout_attrs(var, member, field, following[0] if following else None)
+                self.note_object_format(var, groups)
                 self.alignments(var, info["align"])
                 self.owner = saved
         for member in spec["members"]:
@@ -1680,6 +1685,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if previous is None:
             self.check_implicit_redeclaration(name, self.name_offset(outer.get("declarator")), new_ft,
                                               "static" in info["storage"] and self.fn is None, True)
+        self.note_library_format(name, new_ft, previous, "static" in info["storage"])
         self.check_function_redeclaration(name, new_ft, previous, self.name_offset(outer.get("declarator")),
                                           "static" in info["storage"] and self.fn is None, item is None,
                                           previous is not None and self.nodes[previous].get("is_definition"),
@@ -2077,6 +2083,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.about(None)
                 self.type_reject(self.name_offset(item["declarator"]), f"redefinition of '{name}'")
             self.declared_var_checks(node, name, info, chain, init, storage, new_ft, ct)
+            self.note_object_format(node, groups, init)
             return node
         node = self.add(M.VAR, None, self.num(), loc=self.where(self.declarator_loc(item, item["declarator"])),
                         role="local", scope=self.fn.name, **attrs)
@@ -2110,6 +2117,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                                               for d in chain):
             new_ft = self.refold_lengths(node, item, info, chain, new_ft)
         self.declared_var_checks(node, name, info, chain, init, storage, new_ft, ct)
+        self.note_object_format(node, groups, init)
         return node
 
     def refold_lengths(self, node, item, info, chain, new_ft):
@@ -4259,6 +4267,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.param_unused[var] = any(isinstance(a, dict) and str(a.get("name", "")).strip("_") in (
                     "unused", "maybe_unused") for a in from_text)
             self.param_layout_attrs(var, param)
+            if self.strict or self.diag_pragmas:
+                self.note_object_format(var, self.group_offsets(
+                    self.leading_attributes(self.start_of(src)), self.declarator_begin(parameters[position + 1])
+                    if position + 1 < len(parameters) else self.start_of(definition["body"])))
             self.type_edge(var, ct)
             self.unresolved_type_edge(var, ct)
             if _typeof_expression(pinfo.get("specifiers")):
