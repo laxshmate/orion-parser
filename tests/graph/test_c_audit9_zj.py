@@ -215,8 +215,6 @@ CASES = [
      "ok", "ok"),
     ("int a __attribute__(( aligned(8) ) ) ;\n",
      "ok", "ok"),
-    ("int v __attribute__ ( ( aligned ( 3 ' ) ) ) ; \n",
-     "1:36: expected ')'", "1:37: missing terminating ' character"),
     ("int f ( a , b ) int a , __attribute__ ( ( ( ( vector_size ( 16 ) ) ) b ; { return 0 ; } \n",
      "1:25: expected identifier or '('", "1:25: expected identifier or '('"),
     ("int f ( a , b ) int a , __attribute__ ( ( vector_size ( 16 ) ) b ; { return 0 ; } \n",

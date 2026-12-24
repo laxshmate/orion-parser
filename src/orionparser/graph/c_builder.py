@@ -2102,7 +2102,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                                info["storage"], init=item.get("initializer"), local=self.fn is not None,
                                declarator=item["declarator"], spec_start=self.start_of(self.cur_decl))
         attributes = self.by_place(attributes, modes)
-        early_align = self.plain_alignments(info)
+        # (with an initializer a VLA is folded to a constant array before: tryToFixVariablyModifiedVarType)
+        early_align = self.plain_alignments(info) and (item.get("initializer") is None or all(
+            d is None or isinstance(d, int) for d in self.array_dims(chain)))
         self.align_checked = item if early_align else None
         if early_align:
             attributes = self.attributes_as_written(attributes, self.hold(
