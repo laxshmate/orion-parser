@@ -2048,7 +2048,10 @@ class CGrammar(DeclarationRules, LexicalRules):
     def unclosed_attributes(self, first):
         """(offset, message) where Clang stops in the attribute list `[[` at ``first`` that is not closed
         (ParseCXX11AttributeSpecifier: names with a `,` between them, then `]]`; at the end of the previous token)."""
-        at = self.source.index("[", first + 1) + 1
+        at = first
+        for _ in range(2):                      # (the two `[`, or the digraphs `<:`)
+            at = _skip_layout(self.source, at)
+            at += 2 if self.source.startswith("<:", at) else 1
         while True:
             name = self._ATTRIBUTE_NAME.match(self.source, at)
             if name is not None:
