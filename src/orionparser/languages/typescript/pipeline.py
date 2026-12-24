@@ -735,6 +735,8 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
             if token.value == "=" and stack[-1].type == "RBRACE":
                 raise self.token_error(token, "assignment to a block", 2809)
             raise self.token_error(token, "expected 'while'", 1005)
+        if accepts_lookahead(self.parser, "FOR_SEMI") and not accepts_lookahead(self.parser, "REGEXP"):
+            raise self.token_error(token, "expected ';' in for statement", 1005)
         if stack[-1].type in {"IF", "WHILE", "SWITCH", "WITH"} and accepts_lookahead(self.parser, "LPAREN"):
             raise self.token_error(token, "expected '('", 1005)
         # The statement can only end here; the compiler asks for its semicolon.
@@ -1788,6 +1790,12 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
 
     def dialect_token(self, parser, token, previous, peek, upcoming):
         self.source_lookahead = token
+        if (self.in_await_context and previous and token.value == "await" and not getattr(token, "escaped", False)
+                and token.type != "STRING"):
+            refused = await_reparse.refused_name([symbol.type for symbol in parser.symstack], getattr(token, "enclosing_scope", None),
+                                                 previous, peek)
+            if refused:
+                raise self.token_error(refused[1] or token, "'await' as a name", refused[0])
         if previous:
             error = self.literal_parameter_error(parser, token, previous, peek)
             if error:

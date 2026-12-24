@@ -106,6 +106,21 @@ CASES = [
     ('x.mts', 'await /{a/; namespace N{const n=await;}', ['ExpressionStatement', 'TSModuleDeclaration']),
     ('x.mts', 'const r=await /[^\\d,;]+/g\ntype T=await;', ['VariableDeclaration', 'TSTypeAliasDeclaration']),
     ('x.mts', 'await /\\w+=\\w+/;\nclass C{m(){return 1}}', ['ExpressionStatement', 'ClassDeclaration', 'ClassDeclaration']),
+    ('x.mts', 'await /x/\nenum await{}', [1109, 10, 4]),
+    ('x.mts', 'await /1;2/;type T<A,await>=1;', [1139, 21, 5]),
+    ('x.mts', 'await /1;2/;namespace await{}', [2819, 22, 5]),
+    ('x.mts', 'await /1;2/;x=(await)=>1;', [1109, 20, 1]),
+    ('x.mts', "await /1;2/;import await from 'm';", [1005, 30, 3]),
+    ('x.mts', "await /1;2/;import {a as await} from 'm';", [1003, 25, 5]),
+    ('x.mts', "await /1;2/;import {await as a} from 'm';", ['ExpressionStatement', 'ImportDeclaration']),
+    ('x.mts', 'await /1;2/;class await{}', ['ExpressionStatement', 'ClassDeclaration']),
+    ('x.mts', 'await /1;2/;function f(){ (await)=>1; }', ['ExpressionStatement', 'FunctionDeclaration']),
+    ('x.mts', 'await /1;2/;@await class C{}', [1109, 13, 5]),
+    ('x.mts', 'await /x/;enum await{}', ['ExpressionStatement', 'TSEnumDeclaration']),
+    ('x.ts', 'for(await of y);', [1005, 13, 1]),
+    ('x.ts', 'for(let a b;;);', [1005, 10, 1]),
+    ('x.mts', '`${await /{/}`;\nf({a:1});', ['ExpressionStatement', 'ExpressionStatement']),
+    ('x.mts', 'f(`${`${await /{a/}`}`);\ntype T=await;', ['ExpressionStatement', 'TSTypeAliasDeclaration']),
 ]
 
 

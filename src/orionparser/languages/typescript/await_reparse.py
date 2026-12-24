@@ -36,6 +36,47 @@ class Statements(list):
             raise RegionEnd
 
 
+# --- names that the await context refuses -------------------------------------------------------------------------
+
+_REFUSED_AFTER = {"TS_ENUM": 1003, "PARAM_LT": 1139, "TYPE_PARAM_MODIFIER": 1003, "NS": 2819, "TS_MODULE": 2819,
+                  "DECL_AT": 1109, "AT": 1109, "DEFAULT_AT": 1109, "EXPR_AT": 1109}
+_OUTSIDE = frozenset("ARROW ASYNC_ARROW FN_OPEN GEN_OPEN FN_PARAMS GEN_PARAMS FIELD_ASSIGN ENUM_OPEN".split())
+
+
+def refused_name(stack, scope, previous, peek):
+    """The diagnostic for ``await`` where a statement parsed again declares or binds that name.
+
+    Returns the code and the token it is reported at (None for ``await`` itself), or None.
+    ``stack`` holds the kinds of the parser's symbols, ``scope`` the context of the token.
+    """
+    kind = previous.type
+    if kind in {"ARROW_PARAMS", "ASYNC_PARAMS"}:
+        # The parameter list is read as an expression that awaits nothing.
+        following = peek()
+        if following is None or following.value not in {")", ":", ",", "="} or _OUTSIDE.intersection(stack[:-1]):
+            return None
+        return 1109, following
+    if scope != "module":
+        return None
+    imported = "IMPORT" in stack[-6:]
+    if kind in _REFUSED_AFTER:
+        return None if "EXPORT" in stack[-3:] and kind in {"NS", "TS_MODULE"} else (_REFUSED_AFTER[kind], None)
+    if kind == "COMMA" and stack[-2] == "ts_param_list":
+        return 1139, None
+    if imported and (kind in {"AS", "SPEC_TYPE"} or (kind == "ASSIGN" and stack[-3] == "IMPORT")):
+        return 1003, None
+    if imported and kind == "LBRACE":
+        following = peek()
+        return None if following is None or following.value == "as" else (1003, None)
+    if kind == "IMPORT":
+        following = peek()
+        if following is not None and following.value in {"=", ","}:
+            return 1109, following
+        if following is not None and following.value == "from" and peek(2) is not None:
+            return 1005, peek(2)
+    return None
+
+
 # --- the flag of the statements to parse again -------------------------------------------------------------------
 
 _TYPE_FIELDS = frozenset({"typeAnnotation", "returnType", "typeParameters", "typeArguments", "superTypeArguments",

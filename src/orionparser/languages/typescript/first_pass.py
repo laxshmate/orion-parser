@@ -233,6 +233,10 @@ class FirstPassRules:
                     if upcoming or not self.template_braces:
                         raise InexactFirstPass("tokens read as a part of the template")
                     self.template_braces.pop()    # the scanner goes on outside the template
+                    if token.type == "LBRACE" and self.template_braces:
+                        self.template_braces[-1] += 1
+                if supplied[0] == "RBRACE" and self.template_braces and self.template_braces[-1]:
+                    self.template_braces[-1] -= 1    # the scanner counts the braces inside a substitution
                 self.guard_progress(token.lexpos)
                 again = copy(token)
                 again.__dict__.pop("provisional_lexical_error", None)    # already recorded
