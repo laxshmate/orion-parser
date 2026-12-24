@@ -1,1 +1,1 @@
-_Float16 const x;
+char *p[] = { __extension__ "x", _Generic(0, int: "y") };

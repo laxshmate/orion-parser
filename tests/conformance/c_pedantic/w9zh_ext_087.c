@@ -1,1 +1,1 @@
-void f(void *p) { return *p; }
+typedef _Float16 x, y;

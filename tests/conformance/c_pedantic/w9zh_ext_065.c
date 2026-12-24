@@ -1,1 +1,1 @@
-char *p = (char[]){ __extension__ "x" };
+struct s { int a; __extension__ int b[0]; int c; };

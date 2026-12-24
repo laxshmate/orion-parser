@@ -1,1 +1,1 @@
-_Alignas(sizeof(int) * 2) int a; int k[_Alignof(a) == 8 ? 1 : -1];
+int b __attribute__((aligned(_Generic(1L, long: 8, default: 3)))); int k[_Alignof(b) == 8 ? 1 : -1];

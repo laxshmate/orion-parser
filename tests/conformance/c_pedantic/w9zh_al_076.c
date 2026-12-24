@@ -1,1 +1,1 @@
-int b __attribute__((aligned(sizeof(int(void)))));
+int b __attribute__((aligned(4)  5));

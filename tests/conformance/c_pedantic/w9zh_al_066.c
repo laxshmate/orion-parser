@@ -1,1 +1,1 @@
-enum { N = 8, M = 4 }; typedef long long ll; typedef int T; struct w { char c; double d; }; const int kn = 8; int n; struct z { _Alignas(_Generic(0, int: 8, default: 4)) int a; }; _Static_assert(sizeof(struct z) == 24, "");
+enum { N = 8 }; struct z { int a; } __attribute__((aligned(N))); void f(struct z *p) { switch (1) { case sizeof(struct z): ; } }

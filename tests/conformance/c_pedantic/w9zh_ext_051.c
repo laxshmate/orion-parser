@@ -1,1 +1,1 @@
-typedef _Complex float;
+int a __attribute__((aligned(u) 5));

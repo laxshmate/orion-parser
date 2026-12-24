@@ -1,1 +1,1 @@
-__extension__ enum { A = (int)(1.0 + 1.0) };
+int a __attribute__((nosuch(1, 2) 5));

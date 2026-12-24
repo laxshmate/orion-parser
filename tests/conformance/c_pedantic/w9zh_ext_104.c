@@ -1,1 +1,1 @@
-extern _Float16;
+__extension__ int f(int a) { return a ?: 1; }

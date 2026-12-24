@@ -1,1 +1,1 @@
-void f(void *p) { sizeof(*p); }
+__extension__ int f(int a) { switch (a) { default: int x; } return 0; }

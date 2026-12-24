@@ -1,1 +1,1 @@
-int b __attribute__((aligned((int))));
+int a __attribute__((aligned(1 << 31)));

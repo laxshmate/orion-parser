@@ -1,1 +1,1 @@
-__extension__ __extension__ int f(int a) { return a ?: 1; } int g(int a) { return a ?: 1; }
+char s[][3] = { __extension__ "ab", { __extension__ "cd" }, [2] = __extension__ "ef" }; int k[sizeof s == 9 ? 1 : -1];

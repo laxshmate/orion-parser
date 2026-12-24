@@ -1,1 +1,1 @@
-__extension__ int f(void *p) { return *(int *)(p + 1); }
+__extension__ int f(int *a, int n) { return (char *)0 + n == 0; }

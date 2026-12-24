@@ -1,1 +1,1 @@
-struct z { int a; } __attribute__((aligned(sizeof(void *) == 8 ? 16 : 8))); int k[sizeof(struct z)];
+_Alignas(1 << 31) char a; int k[_Alignof(a) != 1 ? 1 : -1];

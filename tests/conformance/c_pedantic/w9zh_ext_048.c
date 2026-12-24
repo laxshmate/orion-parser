@@ -1,1 +1,1 @@
-int a __attribute__((unused)) __attribute__((used 5, aligned(u)));
+f(a) _Float16; { return 0; }

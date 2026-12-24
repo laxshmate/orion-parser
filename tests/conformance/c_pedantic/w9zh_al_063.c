@@ -1,1 +1,1 @@
-int b __attribute__((aligned(8u))); int c __attribute__((aligned(8ull))); int d __attribute__((aligned(010)));
+int a __attribute__((aligned((int)4.5 + (3.0 > 2))));

@@ -1,1 +1,1 @@
-struct s { int a; __extension__ struct { int b; }; };
+int a __attribute__((aligned(__extension__ 0b100)));

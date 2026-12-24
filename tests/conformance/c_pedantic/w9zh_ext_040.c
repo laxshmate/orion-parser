@@ -1,1 +1,1 @@
-char s[] = _Generic(0, int: 1);
+__extension__ int f(a) int a; { return a; }

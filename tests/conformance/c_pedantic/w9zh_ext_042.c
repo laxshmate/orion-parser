@@ -1,1 +1,1 @@
-void f(void *p) { (void)*p; }
+__extension__ void f(void) { return (void)0; }

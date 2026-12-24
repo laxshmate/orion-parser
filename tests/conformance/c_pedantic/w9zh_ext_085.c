@@ -1,1 +1,1 @@
-struct s { int a; } __attribute__((packed 5));
+__extension__ int f(void) { return __builtin_offsetof(struct { int m; }, m); }

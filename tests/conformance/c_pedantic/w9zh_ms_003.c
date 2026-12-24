@@ -1,5 +1,5 @@
 enum e { E0 }; struct in { char a; short b; }; typedef double D4 __attribute__((aligned(4))); typedef long long L2 __attribute__((aligned(2))); 
-#pragma pack(4)
-struct __attribute__((ms_struct)) r { long double m0; int m1 : 15 __attribute__((aligned(16))); struct in m2; double m3; };
+#pragma pack(2)
+struct __attribute__((ms_struct)) r { unsigned char m0 : 8; short m1 : 16; _Bool m2 : 1; L2 m3; enum e m4 : 25 __attribute__((aligned(16))); };
 #pragma pack()
-  _Static_assert(sizeof(struct r) == 32, ""); _Static_assert(_Alignof(struct r) == 4, ""); _Static_assert(__builtin_offsetof(struct r, m0) == 0, ""); _Static_assert(__builtin_offsetof(struct r, m2) == 20, ""); _Static_assert(__builtin_offsetof(struct r, m3) == 24, "");
+  _Static_assert(sizeof(struct r) == 18, ""); _Static_assert(_Alignof(struct r) == 2, ""); _Static_assert(__builtin_offsetof(struct r, m3) == 6, "");

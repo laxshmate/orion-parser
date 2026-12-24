@@ -1,1 +1,1 @@
-int n; int a __attribute__((aligned(1 + n)));
+void f(void) { int n = 16; typedef float V __attribute__((vector_size(n))); }

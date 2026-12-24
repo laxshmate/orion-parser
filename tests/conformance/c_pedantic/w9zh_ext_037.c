@@ -1,1 +1,1 @@
-int a __attribute__((const const));
+__extension__ int f(int a) { __typeof__(int) x; return 0; }

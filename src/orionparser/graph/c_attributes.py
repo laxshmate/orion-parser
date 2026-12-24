@@ -531,7 +531,8 @@ class AttributeChecks:
             if isinstance(x, dict):
                 callee = x.get("callee")
                 if x.get("type") == "CallExpression" and isinstance(callee, dict) and callee.get("type") == "Identifier" \
-                        and self.lookup(callee["name"]) is None and not callee["name"].startswith("__builtin_"):
+                        and self.lookup(callee["name"]) is None and not callee["name"].startswith("__builtin_") \
+                        and not self.wrapped(callee):
                     self.about(x)
                     self.type_reject(self.start_of(callee), f"call to undeclared function '{callee['name']}'; ISO C99 "
                                                             f"and later do not support implicit function declarations")

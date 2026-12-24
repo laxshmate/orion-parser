@@ -1,1 +1,1 @@
-enum { N = 8, M = 4 }; typedef long long ll; typedef int T; struct w { char c; double d; }; const int kn = 8; int n; struct z { int a; char b; } __attribute__((aligned(N | 0))); int k[sizeof(struct z)];
+int b __attribute__((aligned(_Generic(1, long: 8, default: 3))));

@@ -1,1 +1,1 @@
-__extension__ int f(a) int a; { return a; }
+char s[] = __extension__ "x";

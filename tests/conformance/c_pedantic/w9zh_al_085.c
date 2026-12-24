@@ -1,1 +1,1 @@
-int b __attribute__((aligned(__alignof__ 5)));
+struct z { int a; } __attribute__((aligned(sizeof(void *) == 8 ? 16 : 8))); int k[sizeof(struct z)];

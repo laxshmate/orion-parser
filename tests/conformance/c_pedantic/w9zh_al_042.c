@@ -1,1 +1,1 @@
-struct z { int a __attribute__((aligned(1 << 28))); }; int k[sizeof(struct z) == 1 << 28 ? 1 : -1];
+typedef int T; struct k { int m; int n[4]; } ks, *kp; int x, arr[4]; double d; int g(int, int); void vf(void); struct q; struct q *qp; enum { N = 8 }; const int kn = 8; typedef float V4 __attribute__((ext_vector_type(4))); V4 v4; __attribute__((aligned(16))) int a = vf(), b;

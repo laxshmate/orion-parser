@@ -1,1 +1,1 @@
-enum { N = 8, M = 4 }; typedef long long ll; typedef int T; struct w { char c; double d; }; const int kn = 8; int n; union z { int a; char b; } __attribute__((aligned(N * 2))); int k[_Alignof(union z) == 16 ? 1 : -1];
+typedef int T; struct k { int m; int n[4]; } ks, *kp; int x, arr[4]; double d; int g(int, int); void vf(void); struct q; struct q *qp; enum { N = 8 }; const int kn = 8; typedef float V4 __attribute__((ext_vector_type(4))); V4 v4; struct z { int a __attribute__((aligned(sizeof(int)), unused)); int c; }; int b[sizeof(struct z)];

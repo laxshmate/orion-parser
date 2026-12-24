@@ -1,1 +1,1 @@
-void f(void) { __extension__ int x = sizeof(void); }
+__attribute__((unused)) typedef _Float16;

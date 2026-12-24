@@ -1,1 +1,1 @@
-void f(void) { char *s = __extension__ "x"; }
+void f(int n) { __extension__ ({ n; }); n ?: 1; }

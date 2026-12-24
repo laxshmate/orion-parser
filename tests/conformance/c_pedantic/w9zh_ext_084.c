@@ -1,1 +1,1 @@
-__extension__ int f() { return 1; }
+__extension__ enum { A = (int)(1.0 + 1.0) };

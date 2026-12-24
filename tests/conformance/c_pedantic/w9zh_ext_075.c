@@ -1,1 +1,1 @@
-__extension__ _Static_assert(1 ? 1.0 : 2, "");
+void f(void *p) { (void)_Generic(0, int: *p, default: 0); }

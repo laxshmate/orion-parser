@@ -1,1 +1,1 @@
-__extension__ inline int main(void) { return 0; }
+__extension__ int f(void) { union u { int a; } x = (union u)1; return 0; }

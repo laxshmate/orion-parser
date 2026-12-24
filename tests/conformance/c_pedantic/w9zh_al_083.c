@@ -1,1 +1,1 @@
-int b __attribute__((aligned(u  4)));
+typedef int T; struct k { int m; int n[4]; } ks, *kp; int x, arr[4]; double d; int g(int, int); void vf(void); struct q; struct q *qp; enum { N = 8 }; const int kn = 8; typedef float V4 __attribute__((ext_vector_type(4))); V4 v4; int a __attribute__((unused, aligned(({ (sizeof(int) sizeof(int[x])); })))) = &1;

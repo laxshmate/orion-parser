@@ -1,1 +1,1 @@
-int b __attribute__((aligned(_Generic(1, long: 8))));
+int b __attribute__((aligned((int){8})));

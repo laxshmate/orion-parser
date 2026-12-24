@@ -1,1 +1,1 @@
-typedef float V __attribute__((vector_size(sizeof(float) * 4))); int k[sizeof(V)];
+void vf(void); int a __attribute__((aligned(vf() + 1)));

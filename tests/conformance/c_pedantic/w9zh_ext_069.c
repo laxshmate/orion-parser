@@ -1,1 +1,1 @@
-typedef _Float16 _Float16;
+struct s { int a; __extension__ struct { int b; }; };

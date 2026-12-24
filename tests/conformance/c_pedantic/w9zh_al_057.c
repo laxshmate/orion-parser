@@ -1,1 +1,1 @@
-typedef int T; int b __attribute__((aligned(sizeof(T[u]))));
+struct z { int a; } __attribute__((aligned(_Alignof(double)))); int k[sizeof(struct z)];

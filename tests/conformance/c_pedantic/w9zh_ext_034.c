@@ -1,1 +1,1 @@
-void f(void *p) { &*p; }
+const _Float16;

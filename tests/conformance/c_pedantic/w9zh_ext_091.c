@@ -1,1 +1,1 @@
-char s[] = _Generic(0, int: "x", default: u);
+typedef const _Float16;

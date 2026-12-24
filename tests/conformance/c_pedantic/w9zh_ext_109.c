@@ -1,1 +1,1 @@
-void f(void *p) { __asm__("" : : "m"(*p)); }
+void f(void *p, int a[(*p, 1)]);

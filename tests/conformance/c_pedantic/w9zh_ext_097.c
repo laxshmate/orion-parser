@@ -1,1 +1,1 @@
-char s[] = __extension__ "x";
+void f(void) { __extension__ _Static_assert(1.0, ""); }

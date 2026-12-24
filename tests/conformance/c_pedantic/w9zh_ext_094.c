@@ -1,1 +1,1 @@
-__extension__ int x = (void *)0 + 1 == 0;
+__extension__ int f(int a) { return ({ a; }); }

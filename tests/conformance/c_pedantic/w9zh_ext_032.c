@@ -1,1 +1,1 @@
-char s[] = *&"x";
+typedef _Float16[3];

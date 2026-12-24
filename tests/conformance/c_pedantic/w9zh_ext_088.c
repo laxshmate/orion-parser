@@ -1,1 +1,1 @@
-__attribute__((unused)) typedef _Float16;
+__extension__ void *f(char *p) { return p; }

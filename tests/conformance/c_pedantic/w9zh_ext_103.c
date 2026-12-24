@@ -1,1 +1,1 @@
-typedef _Atomic _Float16;
+void f(void *p) { __extension__ *p; }

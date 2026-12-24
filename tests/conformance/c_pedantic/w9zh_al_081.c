@@ -1,1 +1,1 @@
-struct w { char q[4]; }; struct z { int a; } __attribute__((aligned(__builtin_offsetof(struct w, q[2]) + 6))); int k[sizeof(struct z) == 8 ? 1 : -1];
+int a __attribute__((aligned(1 << 28))); int k[__alignof__(a) == 1 << 28 ? 1 : -1];

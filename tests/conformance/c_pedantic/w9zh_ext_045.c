@@ -1,1 +1,1 @@
-static int q; __extension__ inline int f(void) { return q; }
+__extension__ _Static_assert(1 ? 1.0 : 2, "");

@@ -1,1 +1,1 @@
-typedef _Float32;
+int a __attribute__((aligned(4) 5));

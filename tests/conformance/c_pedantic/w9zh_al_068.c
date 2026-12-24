@@ -1,1 +1,1 @@
-typedef float V __attribute__((vector_size(1.0)));
+int a __attribute__((aligned(1 << 28)));

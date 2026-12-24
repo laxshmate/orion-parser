@@ -1,1 +1,1 @@
-__extension__ static int main(void) { return 0; }
+__extension__ int f(int a) { int b[] = { }; return 0; }

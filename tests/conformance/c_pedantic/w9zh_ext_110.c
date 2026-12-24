@@ -1,1 +1,1 @@
-__extension__ int f(void) { return __builtin_offsetof(struct { int m; }, m); }
+void f(void *p) { __builtin_constant_p(*p); }

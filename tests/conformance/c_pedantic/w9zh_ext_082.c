@@ -1,1 +1,1 @@
-char s[] = __builtin_choose_expr(1, "x", 0);
+void f(int n) { char s[] = _Generic(n, struct q { int a; } *: 0, int: "x"); struct q v; }

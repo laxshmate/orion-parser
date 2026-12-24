@@ -1,1 +1,1 @@
-__extension__ int f(int *a, int n) { return (char *)0 + n == 0; }
+typedef _Atomic _Float16;

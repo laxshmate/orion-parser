@@ -1,1 +1,1 @@
-int a __attribute__((aligned(u) 5));
+__extension__ int f(int a) { return '\\e'; }
