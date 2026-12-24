@@ -38,10 +38,16 @@ def get_language(path: Path) -> str | None:
     return None
 
 
-def get_pipeline(path: Path, *, typescript_options=None, c_includes=(), c_defines=(), ast_shape="estree") -> BasePipeline:
-    """Return the appropriate pipeline for a file."""
+def get_pipeline(path: Path, *, typescript_options=None, c_includes=(), c_defines=(), ast_shape="estree",
+                 source_type="auto") -> BasePipeline:
+    """Return the appropriate pipeline for a file.
+
+    source_type: how a JavaScript file is read — "auto" (as Node decides), "script", "commonjs" or "module".
+    """
     import importlib
 
+    if source_type not in ("auto", "script", "commonjs", "module"):
+        raise ValueError(f"unknown source type: {source_type!r}")
     ext = get_language(path)
     if ext is None:
         supported = ", ".join(sorted(_REGISTRY.keys()))
@@ -51,6 +57,8 @@ def get_pipeline(path: Path, *, typescript_options=None, c_includes=(), c_define
     module = importlib.import_module(module_path)
     pipeline_class = getattr(module, class_name)
     pipeline = pipeline_class.from_path(path)
+    if source_type != "auto" and pipeline.__module__ == "orionparser.languages.javascript.pipeline":
+        pipeline.source_type = source_type
     if hasattr(pipeline, "ast_shape"):
         pipeline.ast_shape = ast_shape
     if typescript_options is not None and hasattr(pipeline, "syntax_options"):

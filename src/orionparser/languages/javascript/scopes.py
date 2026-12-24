@@ -1,5 +1,6 @@
 """Lexical and var declaration early errors for ECMAScript statement lists."""
 from .bindings import bound_names
+from .node_format import WRAPPER_NAMES
 
 
 def declarations(stmt):
@@ -24,7 +25,7 @@ def declarations(stmt):
             yield spec["local"]["name"], "import", stmt
 
 
-def lexical_scope(grammar, statements, *, block, catch_names=()):
+def lexical_scope(grammar, statements, *, block, catch_names=(), parameter_names=()):
     lexical = {}
     var_functions = set()
     for stmt in statements:
@@ -41,6 +42,8 @@ def lexical_scope(grammar, statements, *, block, catch_names=()):
                 continue
             if name in var_functions and kind != "ambient class":
                 raise grammar.error(offset, "lexical binding conflicts with function " + name)
+            if name in parameter_names:
+                raise grammar.error(offset, "lexical declaration shadows parameter " + name)
             if name in catch_names:
                 raise grammar.error(offset, "lexical declaration shadows catch binding " + name)
             if name in lexical:
@@ -60,7 +63,8 @@ def lexical_scope(grammar, statements, *, block, catch_names=()):
 def validate_scopes(grammar, body):
     # var declarations reach every containing statement-list scope until the
     # nearest function, class static block, or program boundary.
-    root = lexical_scope(grammar, body, block=grammar.source_type == "module")
+    root = lexical_scope(grammar, body, block=grammar.source_type == "module",
+                         parameter_names=WRAPPER_NAMES if grammar.source_type == "commonjs" else ())
     pending = [(body, root)]
     while pending:
         node, lexical = pending.pop()

@@ -1,12 +1,12 @@
 """Validate new.target and super in their lexical function and class contexts."""
 
 
-def validate_meta(body, locations, error):
+def validate_meta(body, locations, error, *, function=False):
     # State records availability of new.target, super properties and super().
-    root = (False, False, False)
+    top = (True, False, False) if function else (False, False, False)   # CommonJS: a function body
     function = (True, False, False)
     method = (True, True, False)
-    pending = [(body, root)]
+    pending = [(body, top)]
     while pending:
         node, state = pending.pop()
         if isinstance(node, list):

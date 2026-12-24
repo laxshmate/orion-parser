@@ -272,5 +272,5 @@ class FunctionAndObjectRules:
         else:
             key = p[1]
             token = getattr(p.slice[1], "identifier_token", None)
-            allowed = token is not None and (token.type == "IDENTIFIER" or (token.type == "LET" and self.source_type == "script"))
+            allowed = token is not None and (token.type == "IDENTIFIER" or (token.type == "LET" and self.source_type != "module"))
             p[0] = (key, False, allowed, p.lexpos(1))
