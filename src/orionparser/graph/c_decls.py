@@ -1007,8 +1007,9 @@ class DeclChecks:
         elif self.incomplete(t):
             self.type_reject(at, f"_Atomic cannot be applied to incomplete type {self.show(t)}")
 
-    def check_alignas(self, info, ct, dims, t):
-        """`_Alignas(n)`: a power of 2, not less than the type's own alignment (C17 6.7.5p4-5)."""
+    def check_alignas(self, info, ct, dims, t, groups=()):
+        """`_Alignas(n)`: a power of 2, not less than the type's own alignment (C17 6.7.5p4-5) — the strictest of
+        them and of the ``aligned`` in the attribute ``groups`` (CheckAlignasUnderalignment)."""
         self.about(None)
         if not self.check_on:
             return
@@ -1046,7 +1047,10 @@ class DeclChecks:
                 self.type_reject(self.start_of(spec), "requested alignment is not a power of 2")
                 return
             values.append(self.kept_alignment(value))
-        if not values or not max(values) or t is None:
+        if not values or t is None:
+            return
+        values += self.declared_alignments(groups)
+        if not max(values):
             return
         found = self.evaluator.size_align(ct, dims)
         if found is None or not isinstance(found[1], int):

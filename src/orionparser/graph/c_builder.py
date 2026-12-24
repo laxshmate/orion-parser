@@ -1049,7 +1049,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 # with its folded value, after the width's own diagnostics - audit9 U B1/B2)
                 self.acting_on(own, self.check_member, node, name, field_ft, field_at, chain, width, None,
                                self.start_of(member), seen)
-                self.acting_on(own, self.check_alignas, info, ct, self.array_dims(chain), field_ft)
+                self.acting_on(own, self.check_alignas, info, ct, self.array_dims(chain), field_ft, groups)
                 seen.add(name)
                 flexible.append((name, field_ft, field_at))
                 bit_width = self.folded(width) if width is not None else None   # None when not solved
@@ -2086,7 +2086,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             if redefined:           # (Clang's AddInitializerToDecl: after the initializer)
                 self.about(None)
                 self.type_reject(self.name_offset(item["declarator"]), f"redefinition of '{name}'")
-            self.declared_var_checks(node, name, info, chain, init, storage, new_ft, ct)
+            self.declared_var_checks(node, name, info, chain, init, storage, new_ft, ct, groups)
             self.note_object_format(node, groups, init)
             return node
         node = self.add(M.VAR, None, self.num(), loc=self.where(self.declarator_loc(item, item["declarator"])),
@@ -2120,7 +2120,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if "?" in self.var_dims[node] and any(d["type"] == "ArrayDeclarator" and has_statement_expression(d.get("size"))
                                               for d in chain):
             new_ft = self.refold_lengths(node, item, info, chain, new_ft)
-        self.declared_var_checks(node, name, info, chain, init, storage, new_ft, ct)
+        self.declared_var_checks(node, name, info, chain, init, storage, new_ft, ct, groups)
         self.note_object_format(node, groups, init)
         return node
 
@@ -2140,7 +2140,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.fn.protected[:] = [p for p in self.fn.protected if p != ("variable length array", node)]
         return new_ft
 
-    def declared_var_checks(self, node, name, info, chain, init, storage, new_ft, ct):
+    def declared_var_checks(self, node, name, info, chain, init, storage, new_ft, ct, groups=()):
         """The checks of a variable declaration once its initializer is read (c_decls.py)."""
         offset = self.name_offset(self.declarator_of_var)
         if new_ft is not None and new_ft[0] in ("b", "e") and "const" in new_ft[2] and init is not None \
@@ -2148,7 +2148,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.const_init[node] = init
         if not self.check_on:
             return
-        self.check_alignas(info, ct, self.array_dims(chain), new_ft)
+        self.check_alignas(info, ct, self.array_dims(chain), new_ft, groups)
         if init is not None and self.fn is not None and storage == "extern":
             self.acting_on(offset, self.check_initializer_allowed, name, offset, "extern")
         if init is not None and self.fn is not None and storage not in ("static", "extern"):

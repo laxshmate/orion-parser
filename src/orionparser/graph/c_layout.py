@@ -324,6 +324,17 @@ class LayoutAttributes:
             out.append(self.kept_alignment(value))
         return out
 
+    def declared_alignments(self, groups):
+        """The alignments of the ``aligned`` in the attribute groups at ``groups`` that are known."""
+        out = []
+        for offset in groups:
+            for item in self.attribute_group(offset):
+                if item["name"] == "aligned":
+                    value = self.layout_argument(item) if item["args"] else self.default_aligned()
+                    if isinstance(value, int):
+                        out.append(self.kept_alignment(value))
+        return out
+
     @staticmethod
     def kept_alignment(value):
         """The alignment Clang's layout keeps of a requested one: its bits are an `unsigned`, so 2^29 bytes and more
@@ -371,7 +382,8 @@ class LayoutAttributes:
         packed = any(name == "packed" for _, name, _ in found)
         aligns = self.aligned_values(found)
         aligned = None if None in aligns else max(aligns, default=None)
-        attrs = {"packed": packed, "aligned": aligned, "aligned_unknown": None in aligns,
+        attrs = {"ms_struct": self.ms_struct_at(brace if brace >= 0 else start) or any(
+                     name == "ms_struct" for _, name, _ in found), "packed": packed, "aligned": aligned, "aligned_unknown": None in aligns,
                  "pack": self.pack_at(brace if brace >= 0 else start)}
         self.record_attrs[node] = attrs
 
@@ -769,6 +781,17 @@ class LayoutAttributes:
                 continue                # (show, an identifier alone: no change)
             states.append((match.start(), current))
         return states
+
+    def ms_struct_at(self, offset):
+        """`#pragma ms_struct on` (`off`, `reset`) is in force at ``offset``."""
+        if "ms_struct" not in self.source:
+            return False
+        state = False
+        for match in re.finditer(r"^[ \t]*#[ \t]*pragma[ \t]+ms_struct[ \t]+(on|off|reset)\b", self.source, re.M):
+            if match.start() >= (offset or 0):
+                break
+            state = match[1] == "on"
+        return state
 
     def pack_at(self, offset):
         if not self.pack_states or offset is None:

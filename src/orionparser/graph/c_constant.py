@@ -416,6 +416,8 @@ class Evaluator:
         align = 8               # (bits)
         if attrs.get("aligned"):
             align = max(align, attrs["aligned"] * 8)
+        ms = bool(attrs.get("ms_struct"))   # (Microsoft's bit-fields: a storage unit of the type for each run)
+        ms_unit = ms_left = 0               # (of the last bit-field: its storage unit, the bits left in it)
         for var in b.layout_items.get(node, ()):
             field_ct = b.ctype.get(var)
             sa = self.size_align(field_ct, b.var_dims.get(var, []), depth + 1)
@@ -434,6 +436,34 @@ class Evaluator:
                 if width is None:
                     return None
                 unit = size * 8
+                if ms:
+                    # (ItaniumRecordLayoutBuilder::LayoutBitField with IsMsStruct; spec 12.22.21)
+                    field_align = unit
+                    if ms_unit != unit or ms_left < width:
+                        if not ms_unit and not width:
+                            field_align = 1
+                        ms_unit = ms_left = 0
+                    field_align = max(field_align, explicit)
+                    if max_field and width:
+                        field_align = min(field_align, max_field)
+                    if union:
+                        offsets[var] = (0, 0)
+                        bit = max(bit, unit if width else 8)
+                        continue
+                    at = bit - ms_left
+                    if width == 0 or width > ms_left:
+                        at = -(-at // field_align) * field_align
+                        ms_left = 0
+                    offsets[var] = (at // 8, at % 8)
+                    if width:
+                        if not ms_left:
+                            bit, ms_left = at + unit, unit
+                        ms_left -= width
+                        ms_unit = unit
+                    else:
+                        bit, ms_unit, ms_left = -(-at // 8) * 8, 0, 0
+                    align = max(align, field_align)
+                    continue
                 field_align = falign * 8
                 unpacked = field_align
                 if is_packed and width:
@@ -458,6 +488,11 @@ class Evaluator:
                     # does — TargetInfo::useZeroLengthBitfieldAlignment, AAPCS: audit8 R22)
                     align = max(align, field_align)
                 continue
+            if ms:
+                ms_unit = ms_left = 0
+                scalar = self.scalar_base(field_ct)
+                if scalar is not None and scalar > falign and scalar & (scalar - 1) == 0:
+                    falign = scalar         # (a builtin type is aligned to its size)
             field_align = 8 if is_packed else falign * 8
             field_align = max(field_align, explicit)
             if max_field:
@@ -477,6 +512,23 @@ class Evaluator:
         found = (size, align, offsets)
         self._structs[node] = found
         return found
+
+    def scalar_base(self, ct):
+        """The size of the builtin type ``ct`` is, or is an array of; None for another type."""
+        for _ in range(32):
+            while ct is not None and ct[1][:1] == (ARR,):
+                ct = (ct[0], tuple(ct[1][1:]))
+            if ct is None or ct[1] or not isinstance(ct[0], int) or ct[0] not in self.b.typedef_ct:
+                break
+            ct = self.b.typedef_ct[ct[0]]
+        if ct is None or ct[1]:
+            return None
+        base = ct[0]
+        if not isinstance(base, str) or "_Complex" in base.split() \
+                or base in getattr(self.b, "vector_types", {}):
+            return None
+        layout = self.scalar_layout(base)
+        return layout[0] if layout is not None else None
 
     def object_alignment(self, e, align):
         """GNU `__alignof__(expression)`: Clang's ASTContext::getDeclAlign of the object an identifier or a member
@@ -3219,7 +3271,8 @@ class Evaluator:
             return chosen
         if kind == "BinaryExpression":
             op = e["operator"]
-            left = self.evaluate(e["left"], depth + 1)
+            # (a chain of binary operators, `a + b + …`, is no nesting: the limit is not for it)
+            left = self.evaluate(e["left"], depth + (e["left"].get("type") != "BinaryExpression"))
             if op in ("&&", "||") and self.folding and isinstance(left, list):
                 right = self.evaluate(e["right"], depth + 1)
                 return None if right is None else self.vector_binary(e, op, left, right)
