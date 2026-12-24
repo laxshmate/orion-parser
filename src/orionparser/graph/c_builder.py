@@ -4336,6 +4336,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.param_scope = None
 
     def function_body(self, definition, index):
+        if definition.get("parameterDeclarations"):     # (the attributes after its identifier list are read first)
+            self.acting_on(None, self.check_attribute_parse, self.definition_attribute_groups(definition))
         self.check_knr_declarations(definition)          # (old-style: acted on before the function's declarator)
         info = self.specs(definition["specifiers"], declarator=definition["declarator"], hold_type=True)
         name, chain = self.chain(definition["declarator"])

@@ -325,6 +325,11 @@ class DeclarationRules:
                     for at in self.parameter_arrays.values() if at > self.knr_first_declaration]
         if pending:
             self.knr_error(*min(pending), {("later", offset)})      # (its type: before its attributes)
+        chunks = [item for item in self.pending_chunks if item[0] > self.knr_first_declaration]
+        if chunks and self.knr_function is not None:
+            # (its chunks' errors, `int f(a) char x(void a, int b);`: before the name is looked up; spec 12.22.22)
+            chunk, at, message = max(chunks)
+            self.knr_error(at, message, {offset, ("later", offset)})
         if name is None:
             return
         if name not in self.knr_names:

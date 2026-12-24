@@ -2192,7 +2192,11 @@ class CGrammar(DeclarationRules, LexicalRules):
         after_extension = getattr(token, "after_extension", False) and self.at_external_start(parser)
         if after_extension and nxt is not None and nxt.type == ";":
             self.extension_warning(token.lexpos, "declaration does not declare anything")
-        if after_extension and nxt is not None and (nxt.type in (
+        # (in a block, a member list, a parameter list the GNU attributes before the `[[` begin the specifiers; after a
+        # label they are the label's: spec 12.22.22)
+        among = token.lexpos in self.attribute_starts and not self.at_external_start(parser) and previous in (
+            "{", "}", ";", "FUNCTION_OPEN", "BLOCK_OPEN", "PARAM_OPEN", "(", ")", ",", "ELSE", "DO")
+        if (after_extension or among) and not self.tolerant and nxt is not None and (nxt.type in (
                 "TYPE", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC", "_ALIGNAS", "_STATIC_ASSERT") or nxt.type ==
                 "_ATOMIC" and not self.source.startswith("(", _skip_layout(self.source, nxt.lexpos + len("_Atomic")))):
             # (ParseDeclarationSpecifiers: attributes among the specifiers are those of the type specifier after them)
