@@ -34,7 +34,8 @@
 | `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(取り込み済み。**Checker TS-D は FAIL**) |
 | `cloud/ts-diag2` | TS-D の差し戻し(Maker TS-D2、opus、worktree `/home/user/wt/tsd2`。作業中) |
 | `cloud/material-cktsd` | Checker TS-D の攻撃と道具(材料。`cktsd.tar.gz`) |
-| `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(1 回目の報告は済み。J1 との競合の解消と、混在フォルダの挙動の直しを Maker が作業中) |
+| `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(取り込み済み。司令塔の測り直し中) |
+| `cloud/c-merge-fix` | C のフォルダの `graph` / `list` が `merge_graphs` で落ちる不具合の直し(Maker、sonnet、worktree `/home/user/wt/cmf`。作業中) |
 | `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクト 10 本の固定版、`setup.sh jscorpus`、全ノード照合)(取り込み済み) |
 
 | `cloud/js-j2` | 段階 J2: JavaScript の名前解決(`ast`・`ref` 層、改名の検査・eslint-scope・実行時のスコープ・変異)(Maker J2、opus、worktree `/home/user/wt/j2`。作業中) |
@@ -50,7 +51,7 @@
 | 順 | 単位 | 受け入れ基準 | 状況 |
 |---|---|---|---|
 | 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料はそろった(§3.1)。全ノード照合と Test262 の受理は再現した(§3.0)。`check_typescript.py` と設定つきの比較はまだ |
-| 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | Maker が作業中(`cloud/lang-lc`。測定は `nice 19`) |
+| 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | 取り込んだ(§3.0.1)。司令塔の測り直し中 |
 | 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | 実装を取り込んだ(§3.4)。**Checker J1 は FAIL**。差し戻し(J1b)中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
 | 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を Maker が作業中 |
@@ -79,18 +80,25 @@
   `Cannot set properties of null (setting 'typeAnnotation')`)。Orion の側の不一致ではない。
 - 再現していないもの: `check_typescript.py`(受理と診断の比較。再開の機能が無い)、設定つきの `check_ts_fixture_options.py`、出所の無い材料(アプリ、Next.js、node_modules の標本)。
 
-### 3.0.1 共通の土台(Maker の報告。`cloud/lang-lc` の `4236e387`。**まだ取り込んでいない**: J1 と `cli.py`・`registry.py` で競合するので、Maker が統合ブランチを取り込んで解消中)
+### 3.0.1 共通の土台(Maker の報告。`cloud/lang-lc` の `7415ace9` を `2509103c` で取り込み済み。司令塔の測り直しは `lang5`)
 
 - 形: `registry.py` に `Language(name, label, pipelines, backend, capabilities, …)` を `register()` する。グラフ側は新しい `src/orionparser/backends/`(`c.py`、`python.py`、`legacy.py`)の
   `Backend`(CLI の `graph_command` / `list_command` / `analysis`、エンジンの `engine_graph` / `engine_view` / `engine_list` ほか、`bridge_file` / `bridge_folder`)。
-  `languages/` と `graph/` は 1 行も触っていない。JavaScript を足すときは `backends/javascript.py` を作って登録する。
-- 4 言語(18 拡張子)× 5 コマンド(parse / tokens / analyze / graph / list)= 90 件が、すべて終了コード 1 と明示のメッセージになった(変更前は `analyze` が空の結果で 0、
-  Java・C++・JS の一部の `tokens` が構文エラーでも 0)。`langs --json` を追加(言語ごとの「できること」)。エンジンは 4 言語のファイルに `unsupported` を返す(変更前は C の解析器で読んでいた)。
-- C / Python の出力の比較(新しい道具 `tools/conformance/check_cli_outputs.py`。変更前の木と、CLI・エンジン・vscode_bridge の出力を突き合わせる): 5,460 件で想定外の差 0、意図した差 2
-  (`.cpp` の混ざった C のフォルダの `analyze`)。テストは変更前 1,297 passed → 変更後 1,309 passed(新しいテスト 14 件。落ちるのは前後とも Windows 用の 2 件)。
+  `languages/` と `graph/` は触っていない。JavaScript を足すときは `backends/javascript.py` を作って登録する。
+- J1 との競合(`cli.py`、`registry.py`)は、Maker が統合ブランチを取り込んで両方を残す形で解消した(`get_pipeline(…, source_type="auto")` と `--source-type` を登録表の形の中に入れた)。
+  解消後に両側の検査を流し直した(Maker の測定): J1 の側 = `tests/languages/javascript` 329、`kinds` 597 例で差 0、`forms` 198 例で差 0。共通の土台の側 = 関係するテスト 810 passed・失敗 0、
+  `tests/graph_py` と `tests/graph` の 9 ファイルで 432 passed・2 failed(前後とも落ちる Windows 用)。
+- 4 言語の終了コード(parse / tokens / analyze / graph / list): 正しいファイルは 0 0 **1** 1 1(変更前は analyze が空の結果で 0)。構文エラーのファイルは全部 1
+  (変更前は Java・C++・JavaScript の `tokens` と、4 言語の `analyze` が 0 だった)。`langs --json` を追加。エンジンは 4 言語のファイルに `unsupported` を返す。
+- **混在フォルダ**(司令塔の決定どおり。`analyze` / `graph` / `list` で同じ規則): 終了コードは対応言語の結果で決まる。未対応のファイルは出力の項目にせず、標準エラーに言語ごとに 1 行
+  (`[WARN] JavaScript のファイル 3 個は解析していない(まだ対応していない言語)`)。対応言語のファイルが 1 つも無い・未対応のファイルを直接渡したときは終了コード 1。
+- C / Python の出力の比較(`tools/conformance/check_cli_outputs.py`。変更前の `src` と、CLI・エンジン・vscode_bridge の出力を突き合わせる): 5,460 件で想定外の差 0、
+  終了コードは全部変更前と同じ。意図した差 47 件は全部 `.cpp` の混ざったフォルダ `p6_cc`(`analyze` の 2 件は空の項目が消えて標準エラーに 1 行、`graph` / `list` の 45 件は標準エラーに 1 行増えただけ)。
 - 残っているもの: `vscode_bridge` は 4 言語でまだ空の成功を返す(既存のテストがその形を固定している。JavaScript のグラフをつなぐ段階で直す)。
-  エンジンは `.py` を C の解析器で読む(以前からの挙動で、おそらく誤り。エンジンに Python のグラフがつながっていない)。
-  **以前からの不具合**: `tests/conformance/c_cases` の 44 本を入れたフォルダの `analyze` が、`graph/project.py` の `merge_graphs` で `TypeError: unhashable type: 'dict'` で落ちる。
+  エンジンは `.py` を C の解析器で読む(以前からの挙動で、おそらく誤り)。`tests/engine` の 21 件は vscode-triview のサンプルがここに無いのでスキップ。
+- **以前からの C の不具合**(司令塔が段階 1 の基準 202a865 でも再現を確認): `void a(void) { extern int q(int); }`(ブロックの中の `extern` 宣言)を含むフォルダの `graph` / `list` が、
+  `graph/project.py` の `merge_graphs` で `TypeError: unhashable type: 'dict'` で落ちる(`ast` 辺の属性 `decl_place` が dict)。ファイルが 2 つ以上あれば `analyze` も落ちる。
+  `tests/conformance/c_cases` では `b13_later_ok.c`、`c05_asm_labels.c`、`k05_composite_arrays.c` が単独で落ちる。直す担当: Maker(`cloud/c-merge-fix`。作業中)。
 
 ### 3.1 JS / TS の材料と道具(Maker の報告。`cloud/lang-env` の `401fb359` を取り込み済み)
 
@@ -196,7 +204,8 @@
 - **司令塔の測り直し**(固定した木 `/home/user/wt/s3` = `744733c1`、`/opt/orion-env/log/lang3`。途中で 2 時間の上限で止められ、続きから再開): ここまで全部 Maker の申告どおり。
   JavaScript・TypeScript・vscode_bridge のテスト 764 件通過。`kinds` 597 例で差 0、`forms` 受理 130 本の木の差 0、`pairs` 種 1 と種 3(Maker が使っていない種)で各 2,863 例の差 0。
   Annex B 888 件・acorn の配布物 3 本で不一致 0。**全ノード照合**: Test262 50,585 件(比べる 45,975)、TS conformance(6,357)、TS compiler tests(7,690)、TS lib(101)で不一致 0・例外 0。
-  残り(TS `src/compiler`、Test262 の受理、CommonJS として読む Test262)は測定中。
+  TS `src/compiler` 77 本も不一致 0。Test262 の受理は 43,654 件で差 503(既知の分類に全部入る。J1 の前と同じ)。CommonJS として読む Test262 は否定でない 88,192 件で差 576、
+  否定 8,075 件で差 4(どちらも Maker の申告と同じ)。**測り直しは全部終わり、Maker の数値はすべて再現した。**
 - **独立検証(Checker J1、opus)**: 判定は **FAIL**。報告の原文は `docs/handoff/2026-12-24-checker-j1-report.md`、生成物は別ブランチ `cloud/material-ckj1`。要点(数値は Checker の測定):
   - 再実測は全部 Maker の申告どおり(`kinds` 597 例で差 0、`forms` 木 130 本で差 0、`pairs` は Maker が使っていない種 2 つでも差 0、Test262 88,192 件で差 576 = 全部 ES2024 の外)。
     明示の Script / Module は、Test262 3,326 本 + 自作 1,613 本で変更前と差 0。実コード(公開プロジェクト 822 本、`node_modules` の抜き取り 2,500 本)は差 0。乱数で壊した 2,600 本で例外 0・時間切れ 0。
@@ -334,7 +343,8 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
 - **フォルダに未対応の言語のファイルが混ざっているときの `analyze`**(§3.0.1)。司令塔の判断: 対応しているファイルの解析が成功していれば終了コードは 0。未対応のファイルは出力の項目にせず、
   標準エラーに言語ごとに 1 行でまとめる。未対応の言語のファイルだけを渡したとき、フォルダに対応しているファイルが 1 つも無いときは終了コード 1。
   (Maker の最初の実装は、混ざっているだけで終了コード 1・ファイルごとに 1 行だった。`node_modules` を含む Python のプロジェクトが失敗扱いになるので変えた。)
-- **C のフォルダの `analyze` が `merge_graphs` で落ちる不具合**(以前から)と、**エンジンが `.py` を C の解析器で読む件**。どちらも今回は直さず記録だけ。C の差し戻しの区切りで Maker に出す。
+- **エンジンが `.py` を C の解析器で読む件**(以前から)。今回は記録だけ。図とエンジンをつなぐ段階(J8)で、Python も含めて直す。
+- **C のフォルダの解析が `merge_graphs` で落ちる不具合**(以前から。実際の C のプロジェクトで普通に現れる書き方)。司令塔の判断: すぐ直す(Maker に出した)。
 - **大文字の拡張子(`x.JS`、`x.MJS`)**。Node は読み込めない(`ERR_UNKNOWN_FILE_EXTENSION`)が、Orion は `.js` と同じに読む。司令塔の判断: 今の挙動のまま(解析器としては読めた方がよい)。
   Node との差として仕様の「残っている差」に書く。
 - **`f() = 1` などを Node は受理し、acorn と Test262 は拒否する**(Web 互換の挙動)。司令塔の判断: 構文の正解役は acorn と Test262(ES2024)のままにして、Orion は拒否する。仕様の「残っている差」に書く。
