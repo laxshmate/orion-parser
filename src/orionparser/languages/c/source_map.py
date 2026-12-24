@@ -428,6 +428,10 @@ class CUnit:
 _ORDERING = threading.local()
 
 
+# (the errors of `vector_size` among the declaration specifiers: of the specified type, not of the attributes)
+_VECTOR_TYPE_ERROR = re.compile(r":\d+:\d+: (?:error: )?(?:vector size|zero vector size|invalid vector element type)")
+
+
 def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensions, options):
     """The message of the first constraint error the graph builder finds that Clang reports before the syntax
     error ``error`` (a CParseError on the preprocessed text), or None.
@@ -551,7 +555,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             first = None
         for at, until, message, early, start, acting in unit.collected_semantic:
             specified = isinstance(acting, tuple) and acting[0] == "specifiers"
-            if specified and acted_from is not None:
+            if specified and acted_from is not None or isinstance(acting, tuple) and acting[0] == "later" \
+                    and acting[1] not in unacted and at is not None and acting[1] is not None and at < acting[1] \
+                    and _VECTOR_TYPE_ERROR.search(message):
                 pass                    # (the specified type is made before the declarator's chunks)
             elif acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
                     and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from):
