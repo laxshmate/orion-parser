@@ -9,6 +9,7 @@ from orionparser.core.pipeline import BasePipeline, ParseResult
 from .lexer import CONTEXTUAL, JavaSource
 from .members import MemberRules
 from .numbers import requires_unary_minus
+from .positions import Placer, positioned_actions
 from .declarations import DeclarationRules
 
 
@@ -321,7 +322,31 @@ _state = local()
 _build = Lock()
 
 
+def parser_state(positions):
+    """The parser of this thread, with the bare production actions or the ones that record positions."""
+    if not hasattr(_state, "parser"):
+        grammar = JavaGrammar()
+        with _build:
+            _state.parser = yacc.yacc(module=grammar, write_tables=False, debug=False)
+        _state.grammar, _state.placer = grammar, Placer()
+        productions = _state.parser.productions
+        _state.actions = {False: [production.callable for production in productions],
+                          True: positioned_actions(productions, _state.placer)}
+        _state.positions = False
+    if _state.positions != positions:
+        for production, action in zip(_state.parser.productions, _state.actions[positions]):
+            production.callable = action
+        _state.positions = positions
+    return _state.grammar, _state.parser, _state.placer
+
+
 class JavaPipeline(BasePipeline):
+    """With ``positions`` (the default) the nodes carry `range`, `loc`, `nameRange`, `ranges` and `docRange`
+    (positions.py); without, the tree has the grammar's fields only."""
+
+    def __init__(self, positions=True):
+        self.positions = positions
+
     def preprocess(self, source):
         return source
 
@@ -340,12 +365,7 @@ class JavaPipeline(BasePipeline):
 
     def _parse(self, raw, collected):
         source = JavaSource(raw)
-        if not hasattr(_state, "parser"):
-            grammar = JavaGrammar()
-            with _build:
-                _state.parser = yacc.yacc(module=grammar, write_tables=False, debug=False)
-            _state.grammar = grammar
-        grammar, parser = _state.grammar, _state.parser
+        grammar, parser, placer = parser_state(self.positions)
         grammar.source = source
         tokens = source.tokens()
         pending = deque()
@@ -564,6 +584,12 @@ class JavaPipeline(BasePipeline):
             return False
 
         def next_token():
+            token = shifted_token()
+            if token is not None:
+                token.span = token.lexpos, token.endlexpos
+            return token
+
+        def shifted_token():
             nonlocal depth
             token = pending.popleft() if pending else next(tokens, None)
             if token is None:
@@ -575,6 +601,7 @@ class JavaPipeline(BasePipeline):
                 if starts_constructor_invocation():
                     marker = copy(token)
                     marker.type = "CTOR_HEAD"
+                    marker.endlexpos = marker.lexpos
                     return marker
                 pending.popleft()
             if collected is not None and not getattr(token, "split_part", False):
@@ -610,6 +637,7 @@ class JavaPipeline(BasePipeline):
                     rest.value = token.value[1:]
                     rest.split_part = True
                     pending.appendleft(rest)
+                    token.endlexpos = rest.lexpos
                 token.type, token.value = "TYPE_CLOSE", ">"
                 depth -= 1
             elif token.type in {"THIS", "SUPER"} and can_shift(parser, "CTOR_CALL"):
@@ -632,6 +660,7 @@ class JavaPipeline(BasePipeline):
                 following = peek()
                 if following is not None and following.type == "]":
                     pending.popleft()
+                    token.endlexpos = following.endlexpos
                     if collected is not None:
                         collected.append(self.token_record(following))
                     token.type, token.value = "DIM", "[]"
@@ -643,6 +672,7 @@ class JavaPipeline(BasePipeline):
                         and minus.logical_pos == token.logical_pos + 3 and sealed.logical_pos == minus.logical_pos + 1):
                     pending.popleft()
                     pending.popleft()
+                    token.endlexpos = sealed.endlexpos
                     if collected is not None:
                         collected.extend(map(self.token_record, (minus, sealed)))
                     token.type, token.value = "NON_SEALED", "non-sealed"
@@ -661,7 +691,13 @@ class JavaPipeline(BasePipeline):
                     token.type = token.value.upper()
             return token
 
-        return parser.parse(lexer=source, tokenfunc=next_token, tracking=True)
+        try:
+            tree = parser.parse(lexer=source, tokenfunc=next_token, tracking=True)
+            if self.positions:
+                placer.attach(tree, source)
+        finally:
+            placer.clear()
+        return tree
 
     def analyze_file(self, path):
         tokens = []

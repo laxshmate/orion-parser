@@ -14,6 +14,7 @@ throws transient try void volatile while _ true false null
 """.split())
 CONTEXTUAL = frozenset("open module requires transitive exports opens to uses provides with record sealed permits when yield".split())
 _HEX = re.compile(r"[0-9a-fA-F]{4}")
+_SURROGATE = re.compile("[\ud800-\udfff]")
 _NEWLINE = re.compile(r"\r\n|[\r\n]")
 
 
@@ -75,6 +76,8 @@ class JavaSource:
         self.raw = source
         self.line_starts = [0, *(m.end() for m in _NEWLINE.finditer(source))]
         self.text, self.offsets = self.translate()
+        self.docs = {}                 # offset of a token -> span of the /** */ comment that belongs to it
+        self.first = self.last = None  # start of the first token, end of the last one read
 
     def error(self, offset, message):
         line = bisect_right(self.line_starts, offset)
@@ -85,6 +88,8 @@ class JavaSource:
         return ValueError(f"line {line}, column {column+1}: {message}")
 
     def translate(self):
+        if "\\u" not in self.raw and (self.raw.isascii() or _SURROGATE.search(self.raw) is None):
+            return self.raw, range(len(self.raw) + 1)      # nothing to translate
         chars, offsets = [], []
         i = slashes = 0
         escaped = False
@@ -231,6 +236,7 @@ class JavaSource:
     def tokens(self):
         s = self.text
         i = 0
+        doc = None
         while i < len(s):
             start = i
             c = s[i]
@@ -248,6 +254,9 @@ class JavaSource:
                 if end < 0:
                     raise self.error(self.offsets[i], "unclosed comment")
                 i = end + 2
+                # The last one counts. javac also takes the empty /**/ for a documentation comment.
+                if s.startswith("*", start + 2):
+                    doc = self.offsets[start], self.offsets[i]
                 continue
             if identifier_start(c):
                 i += 1
@@ -285,4 +294,12 @@ class JavaSource:
             token.lexpos = self.offsets[start]
             token.endlexpos = self.offsets[i]
             token.lineno = bisect_right(self.line_starts, token.lexpos)
+            if doc is not None:
+                self.docs[token.lexpos] = doc
+                doc = None
+            if self.first is None:
+                self.first = token.lexpos
+            self.last = token.endlexpos
             yield token
+        if doc is not None:
+            self.docs[len(self.raw)] = doc

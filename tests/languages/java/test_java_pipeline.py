@@ -5,10 +5,17 @@ import sys
 
 import pytest
 
+from orionparser.languages.java.positions import without_positions
+
 
 def cli(path, command="parse"):
     return subprocess.run([sys.executable, "-m", "orionparser", command, str(path), "--json"],
                           capture_output=True, text=True)
+
+
+def tree(result):
+    """The grammar's fields of the printed AST; its positions have their own tests (test_java_positions.py)."""
+    return without_positions(json.loads(result.stdout))
 
 
 def test_module_cli(tmp_path):
@@ -20,7 +27,7 @@ def test_module_cli(tmp_path):
     )
     result = cli(path)
     assert result.returncode == 0, result.stderr
-    unit = json.loads(result.stdout)
+    unit = tree(result)
     assert unit["imports"] == [{"type": "ImportDeclaration", "static": True, "name": "a.B", "onDemand": True}]
     module = unit["module"]
     assert module["name"] == "module.example" and module["open"]
@@ -38,7 +45,7 @@ def test_unicode_source_translation(tmp_path):
     path.write_bytes(br"// comment\u000a pack\uuuu0061ge p; public class \uD801\uDC00 {}" + b"\r\n")
     result = cli(path)
     assert result.returncode == 0, result.stderr
-    unit = json.loads(result.stdout)
+    unit = tree(result)
     assert unit["package"]["name"] == "p"
     assert unit["declarations"][0]["name"] == "\U00010400"
     tokens = json.loads(cli(path, "tokens").stdout)
@@ -62,7 +69,7 @@ def test_rejects_invalid_unit(tmp_path, source, position):
 def test_class_members_and_expression_tree():
     result = cli(Path(__file__).parent / "fixtures/Totals.java")
     assert result.returncode == 0, result.stderr
-    decl, = json.loads(result.stdout)["declarations"]
+    decl, = tree(result)["declarations"]
     field, constructor, sum_method, run = decl["members"]
     assert field["modifiers"] == ["private", "final"]
     assignment = constructor["body"]["statements"][0]["expression"]
@@ -84,7 +91,7 @@ def test_class_members_and_expression_tree():
 def test_type_arguments_and_shift_operators():
     result = cli(Path(__file__).parent / "fixtures/GenericBox.java")
     assert result.returncode == 0, result.stderr
-    cls = json.loads(result.stdout)["declarations"][0]
+    cls = tree(result)["declarations"][0]
     parameter, = cls["typeParameters"]
     assert parameter["name"] == "T" and parameter["bounds"][0] == "Number"
     field = cls["members"][1]["fieldType"]
@@ -102,7 +109,7 @@ def test_type_arguments_and_shift_operators():
 def test_lambdas_method_references_and_intersection_cast():
     result = cli(Path(__file__).parent / "fixtures/Functional.java")
     assert result.returncode == 0, result.stderr
-    members = json.loads(result.stdout)["declarations"][0]["members"]
+    members = tree(result)["declarations"][0]["members"]
     fields = {var["name"]: var["initializer"] for m in members if m["type"] == "FieldDeclaration"
               for var in m["variables"]}
     assert [p["name"] for p in fields["choose"]["parameters"]] == ["a", "b"]
@@ -124,7 +131,7 @@ def test_relations_and_shifts_in_lambda_body(tmp_path):
     path.write_text("class A { F f = x -> x < n >> 1 ? x+1 : x; boolean g(){return a < b > c;} }")
     result = cli(path)
     assert result.returncode == 0, result.stderr
-    field, method = json.loads(result.stdout)["declarations"][0]["members"]
+    field, method = tree(result)["declarations"][0]["members"]
     body = field["variables"][0]["initializer"]["body"]
     assert body["condition"]["operator"] == "<"
     assert body["condition"]["right"]["operator"] == ">>" and body["then"]["operator"] == "+"
@@ -134,7 +141,7 @@ def test_relations_and_shifts_in_lambda_body(tmp_path):
 def test_sealed_records_and_recursive_patterns():
     result = cli(Path(__file__).parent / "fixtures/Shapes.java")
     assert result.returncode == 0, result.stderr
-    shape, shapes, more, point, _, queries = json.loads(result.stdout)["declarations"]
+    shape, shapes, more, point, _, queries = tree(result)["declarations"]
     assert shape["permits"] == ["Shapes", "Point"] and shapes["permits"] == ["MoreShapes"]
     assert more["modifiers"] == ["non-sealed"]
     value, samples = point["components"]
@@ -154,7 +161,7 @@ def test_sealed_records_and_recursive_patterns():
 def test_guarded_rules_yield_and_colon_groups():
     result = cli(Path(__file__).parent / "fixtures/Dispatch.java")
     assert result.returncode == 0, result.stderr
-    _, score, legacy = json.loads(result.stdout)["declarations"][0]["members"]
+    _, score, legacy = tree(result)["declarations"][0]["members"]
     switch = score["body"]["statements"][0]["expression"]
     assert switch["type"] == "SwitchExpression"
     first, second, third, last = switch["body"]["entries"]
@@ -180,7 +187,7 @@ def test_switch_context_of_arrows_calls_and_yield(tmp_path):
     )
     result = cli(path)
     assert result.returncode == 0, result.stderr
-    update, statement, returned = json.loads(result.stdout)["declarations"][0]["members"][0]["body"]["statements"]
+    update, statement, returned = tree(result)["declarations"][0]["members"][0]["body"]["statements"]
     assert update["expression"]["operand"]["name"] == "yield"
     assert statement["body"]["entries"][0]["body"]["statements"][0]["expression"]["left"]["name"] == "yield"
     call, nested, guarded, fallback = returned["expression"]["body"]["entries"]
@@ -194,7 +201,7 @@ def test_switch_context_of_arrows_calls_and_yield(tmp_path):
 def test_enum_bodies_and_annotation_defaults():
     result = cli(Path(__file__).parent / "fixtures/Palette.java")
     assert result.returncode == 0, result.stderr
-    options, palette = json.loads(result.stdout)["declarations"]
+    options, palette = tree(result)["declarations"]
     assert options["type"] == "AnnotationInterfaceDeclaration"
     assert options["members"][1]["default"]["values"][0]["raw"] == '"a"'
     assert options["members"][3]["dimensions"] == 1
@@ -211,7 +218,7 @@ def test_text_block_line_endings_escapes_and_closing_delimiters(tmp_path):
     path.write_bytes(source.replace(b"\n", b"\r\n"))
     result = cli(path)
     assert result.returncode == 0, result.stderr
-    fields = json.loads(result.stdout)["declarations"][0]["members"]
+    fields = tree(result)["declarations"][0]["members"]
     values = [f["variables"][0]["initializer"]["value"] for f in fields]
     assert values == ["\b\t\n\f\r\"'\\\xff\n", 'raw "" and """ keep going', "", " \n  indented \n"]
 
@@ -219,7 +226,7 @@ def test_text_block_line_endings_escapes_and_closing_delimiters(tmp_path):
 def test_try_resources_and_union_catches():
     result = cli(Path(__file__).parent / "fixtures/Resources.java")
     assert result.returncode == 0, result.stderr
-    members = json.loads(result.stdout)["declarations"][0]["members"]
+    members = tree(result)["declarations"][0]["members"]
     attempt, = members[2]["body"]["statements"]
     declared, field, name = attempt["resources"]
     assert declared["final"] and declared["variables"][0]["initializer"]["name"] == "src"
@@ -232,7 +239,7 @@ def test_try_resources_and_union_catches():
 def test_arrays_and_qualified_anonymous_creation():
     result = cli(Path(__file__).parent / "fixtures/Arrays.java")
     assert result.returncode == 0, result.stderr
-    members = json.loads(result.stdout)["declarations"][0]["members"]
+    members = tree(result)["declarations"][0]["members"]
     rows = members[0]["variables"][0]["initializer"]["values"]
     assert [len(row["values"]) for row in rows] == [1, 0, 2]
     new_array = members[1]["body"]["statements"][0]["expression"]
@@ -247,7 +254,7 @@ def test_arrays_and_qualified_anonymous_creation():
 def test_type_annotations_preserve_positions_and_dimension_order():
     result = cli(Path(__file__).parent / "fixtures/Annotated.java")
     assert result.returncode == 0, result.stderr
-    decl = json.loads(result.stdout)["declarations"][2]
+    decl = tree(result)["declarations"][2]
     assert decl["typeParameters"][0]["annotations"][0]["name"] == "A"
     field, wildcard, method, variadic = decl["members"][:4]
     segment = field["fieldType"]["segments"][-1]
@@ -263,7 +270,7 @@ def test_type_annotations_preserve_positions_and_dimension_order():
 def test_local_class_interface_enum_and_record():
     result = cli(Path(__file__).parent / "fixtures/LocalTypes.java")
     assert result.returncode == 0, result.stderr
-    body = json.loads(result.stdout)["declarations"][0]["members"][0]["body"]["statements"]
+    body = tree(result)["declarations"][0]["members"][0]["body"]["statements"]
     assert [d["type"] for d in body[1:6]] == [
         "ClassDeclaration", "ClassDeclaration", "InterfaceDeclaration", "EnumDeclaration", "RecordDeclaration"
     ]
@@ -285,7 +292,7 @@ def test_java21_identifier_version_and_malformed_numeric_tokens(tmp_path):
 def test_receivers_and_qualified_invocations():
     result = cli(Path(__file__).parent / "fixtures/Invocation.java")
     assert result.returncode == 0, result.stderr
-    members = json.loads(result.stdout)["declarations"][0]["members"]
+    members = tree(result)["declarations"][0]["members"]
     child = members[5]["members"]
     constructor, method, nested, own_flag = child
     assert own_flag["body"]["statements"][0]["expression"]["receiver"]["type"] == "SuperExpression"
@@ -306,7 +313,7 @@ def test_cast_before_switch_and_primary_selection(tmp_path):
                     "int g(int x){return (switch(x){default->\"ab\";}).length();} }")
     result = cli(path)
     assert result.returncode == 0, result.stderr
-    f, g = json.loads(result.stdout)["declarations"][0]["members"]
+    f, g = tree(result)["declarations"][0]["members"]
     assert f["body"]["statements"][0]["expression"]["operand"]["type"] == "SwitchExpression"
     assert g["body"]["statements"][0]["expression"]["receiver"]["expression"]["type"] == "SwitchExpression"
 
@@ -316,7 +323,7 @@ def test_jls_qualified_annotated_method_reference(tmp_path):
     path.write_text("class R { F factory = java.lang.@A String::new; F trim = java.lang.@A String::trim; }")
     result = cli(path)
     assert result.returncode == 0, result.stderr
-    fields = json.loads(result.stdout)["declarations"][0]["members"]
+    fields = tree(result)["declarations"][0]["members"]
     for field, name in zip(fields, ["new", "trim"], strict=True):
         ref = field["variables"][0]["initializer"]
         assert ref["name"] == name and ref["qualifier"]["name"] == "java.lang.String"
@@ -328,7 +335,7 @@ def test_java_numeric_limits(tmp_path):
     path.write_text("class Bounds { long a=-9223372036854775808L; int b=0xffffffff; float c=0x1p-149f; }")
     result = cli(path)
     assert result.returncode == 0, result.stderr
-    field = json.loads(result.stdout)["declarations"][0]["members"][0]
+    field = tree(result)["declarations"][0]["members"][0]
     unary = field["variables"][0]["initializer"]
     assert unary["operator"] == "-" and unary["operand"]["raw"] == "9223372036854775808L"
     for bad in ["9223372036854775808L", "-(2147483648)", "0x1p-150f", "0x1.ffffffp127f"]:
