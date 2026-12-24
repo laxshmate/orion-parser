@@ -2539,7 +2539,8 @@ class TypeChecks:
                 return
             if not self.is_pointer(t):
                 self.type_reject(at, f"indirection requires pointer operand ({self.show(t)} invalid)")
-            elif self.void_t(t[1]) and id(e) not in self.after_amp:
+            elif self.void_t(t[1]) and id(e) not in self.after_amp and not self.unevaluated_operand:
+                # (not in the operand of `sizeof`, `__typeof__` …: isUnevaluatedContext)
                 self.type_reject(at, f"ISO C does not allow indirection on operand of type {self.show(t)}", "ext")
         elif op == "&":
             kind = self.lvalue_kind(operand)

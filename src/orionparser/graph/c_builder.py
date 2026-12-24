@@ -186,6 +186,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         # inside an unevaluated operand (sizeof / _Alignof of an expression, typeof, the controlling expression of
         # _Generic): the nodes are made (what is written), but no read, write or statement reaches the cfg / dfg
         self.unevaluated = 0
+        self.unevaluated_operand = 0        # (of these, the operands of sizeof, _Alignof, typeof, _Generic: spec 12.22.21)
         self.direct_calls = []
         self.unresolved = {}
         self.builtins = {}
@@ -1531,9 +1532,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 if self.fn is None and self.owner is None:
                     self.owner = (self.nodes[node]["file"], self.nodes[node].get("name") or "typeof")
                 self.unevaluated += 1
+                self.unevaluated_operand += 1
                 index = self.bounds(node, self.chain(spec["operand"]["declarator"])[1], start=index, named="")
                 self.attach_typeof(node, spec["operand"]["specifiers"], start=index)
                 self.unevaluated -= 1
+                self.unevaluated_operand -= 1
                 self.owner = saved
                 continue
             if isinstance(spec, dict) and spec.get("type") == "GNUTypeof" and spec["operand"].get("type") != "TypeName":
@@ -1541,9 +1544,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 if self.fn is None and self.owner is None:
                     self.owner = (self.nodes[node]["file"], self.nodes[node].get("name") or "typeof")
                 self.unevaluated += 1
+                self.unevaluated_operand += 1
                 self.no_decay.add(id(spec["operand"]))
                 self.ast(node, self.expr(spec["operand"]), "typeof", index)
                 self.unevaluated -= 1
+                self.unevaluated_operand -= 1
                 self.owner = saved
                 index += 1
 
@@ -2675,10 +2680,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.check_sizeof_complete(e, op, operand, operand_ct)
             else:
                 self.unevaluated += 1
+                self.unevaluated_operand += 1
                 self.no_decay.add(id(operand))          # (the operand of sizeof: an array stays an array)
                 child = self.expr(operand)
                 self.ast(node, child, "operand", 0)
                 self.unevaluated -= 1
+                self.unevaluated_operand -= 1
                 self.check_sizeof(e, op, self.ctype.get(child), False)
                 self.check_sizeof_complete(e, op, operand)
             self.ctype[node] = (self.evaluator.size_type(), ())
@@ -3124,8 +3131,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
     def e_GenericSelection(self, e, access, partial):
         node = self.ope(e, "Generic", "_Generic")
         self.unevaluated += 1
+        self.unevaluated_operand += 1
         self.ast(node, self.expr(e["expression"]), "operand", 0)
         self.unevaluated -= 1
+        self.unevaluated_operand -= 1
         selected = self.generic_selected(e)
         for index, association in enumerate(e["associations"], 1):
             target = association["target"]

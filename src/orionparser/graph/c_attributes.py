@@ -165,6 +165,11 @@ class AttributeChecks:
                 item["args"] = self.split_arguments(at + 1, close)
                 item["close"] = close
                 at = close + 1
+            following = at
+            while following < inner_end and source[following].isspace():
+                following += 1
+            if following < inner_end and source[following] != ",":
+                item["junk"] = at if item["args"] is not None else name.end()     # (`aligned(4) unused`)
             out.append(item)
         cache[offset] = out
         return out
@@ -384,8 +389,12 @@ class AttributeChecks:
         """Clang's parse-time errors of the attributes in ``groups`` (in the order written)."""
         if not self.check_on:
             return
+        previous = None
         for item in self.attributes_of(groups):
             self.about(None)
+            if previous is not None:
+                break
+            previous = item.get("junk")         # (reported after this one's own errors)
             args = item["args"]
             if not args:
                 continue
@@ -426,6 +435,8 @@ class AttributeChecks:
                     return
                 self.attribute_undeclared(e)
                 self.attribute_operands(e)
+        if previous is not None:
+            self.type_reject(previous, "expected ')'")
 
     def attribute_operands(self, e):
         """The errors Clang makes as it reads the operators of an attribute's argument that take a type:
