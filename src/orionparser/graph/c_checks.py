@@ -31,6 +31,8 @@ Checks (Clang's diagnostic in parentheses):
 """
 from __future__ import annotations
 
+import re
+
 from .c_analysis_warnings import AnalysisWarnings
 from .c_diag_pragmas import DiagPragmas
 
@@ -81,6 +83,9 @@ class SemanticError(ValueError):
     def __init__(self, message, offset):
         super().__init__(message)
         self.offset = offset
+
+
+_CONDITION_BEFORE = re.compile(r"\b(?:if|while|switch)\s*\Z")
 
 
 class SemanticChecks(AnalysisWarnings):
@@ -134,7 +139,7 @@ class SemanticChecks(AnalysisWarnings):
                 return
         self.rejects_made += 1
         if self.held_rejects is not None:
-            self.held_rejects.append((offset, message, self.check_node, self.acting))
+            self.held_rejects.append((offset, message, self.check_node, self.acting, self.check_written))
             return
         collected = getattr(self.unit, "collected_semantic", None)
         if collected is not None:
@@ -144,8 +149,7 @@ class SemanticChecks(AnalysisWarnings):
             until = self.end_of(node) if isinstance(node, dict) and self.end_of(node) is not None else offset
             if self.check_written is node and isinstance(node, dict):
                 # (a check of the construct ``node`` is in: once its parentheses are read, `switch ((2.5 w))`)
-                begin = self.written_start(node)
-                until = max(until, self.written_end(node))
+                begin, until = self.written_extent(node)
             else:
                 begin = None
             # (``before_typos``: a check Clang makes before the typos of the enclosing expression are corrected —
@@ -173,10 +177,10 @@ class SemanticChecks(AnalysisWarnings):
         checks ran before, so the errors before a syntax error, kept in Clang's order, have them after)."""
         saved = self.check_node, self.check_written, self.acting
         try:
-            for offset, message, node, *acting in held or ():
+            for offset, message, node, *kept in held or ():
                 self.check_node, self.check_written = node, None
-                if acting:
-                    self.acting = acting[0]
+                if kept:
+                    self.acting, self.check_written = kept
                 self.reject(offset, message, forced=True)
         finally:
             self.check_node, self.check_written, self.acting = saved
@@ -220,8 +224,9 @@ class SemanticChecks(AnalysisWarnings):
             else:
                 return start
 
-    def written_end(self, e):
-        """Where expression ``e`` ends as written, its enclosing parentheses included."""
+    def written_extent(self, e):
+        """(start, end) of expression ``e`` as written, its enclosing parentheses included, but for those of an `if`,
+        `while` or `switch`: its condition is acted on before their `)` is read."""
         start, end = self.start_of(e), self.end_of(e)
         source = self.source
         while start is not None and end is not None:
@@ -231,10 +236,11 @@ class SemanticChecks(AnalysisWarnings):
             after = end
             while after < len(source) and source[after].isspace():
                 after += 1
-            if before < 0 or source[before] != "(" or source[after:after + 1] != ")":
+            if before < 0 or source[before] != "(" or source[after:after + 1] != ")" \
+                    or _CONDITION_BEFORE.search(source, max(before - 40, 0), before):
                 break
             start, end = before, after + 1
-        return end if end is not None else -1
+        return start, end
 
     def operand_start(self, e):
         """Where the operand of `sizeof x` / `sizeof(x)` starts (after the keyword): Clang points there."""

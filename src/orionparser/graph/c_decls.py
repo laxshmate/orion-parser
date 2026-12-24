@@ -78,6 +78,7 @@ class DeclChecks:
             if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f", "s"):
                 self.about(size)
                 self.size_expression_pedantic(size)
+                self.about(size, written=True)
                 self.type_reject(self.written_start(size), f"size of array has non-integer type {self.show(t)}")
         if found is None:
             saved = getattr(self, "ice_error_at", None)
