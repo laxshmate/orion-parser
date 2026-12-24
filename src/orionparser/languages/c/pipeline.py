@@ -1104,11 +1104,19 @@ class CGrammar(DeclarationRules, LexicalRules):
         if self.knr_function is not None:
             if self.knr_between_declarations(parser):
                 self.knr_undeclared(parser, token.lexpos)
-                raise self.attribute_error(parser, token, token.lexpos, "expected function body after function "
-                                                                        "declarator")
+                raise self.no_function_body(parser, token, self.knr_function)
         elif token.type == "GNU_EXTENSION" and self.stack_prefix(parser, "FUNCTION_OPEN") is not None \
                 and self.reading_function_declarator(parser):
-            raise self.attribute_error(parser, token, token.lexpos, "expected function body after function declarator")
+            raise self.no_function_body(parser, token, self.declarator_read(parser)[1])
+
+    def no_function_body(self, parser, token, name_at):
+        """The error at ``token`` after the declarator of the function whose name is at ``name_at``: Sema has not acted
+        on it, its attributes are not looked at (`int f(a) __attribute__((aligned(3))) __extension__ int a;`; spec
+        12.22.22)."""
+        error = self.attribute_error(parser, token, token.lexpos, "expected function body after function declarator")
+        if not getattr(error, "pending_flush", False):
+            error.unacted = getattr(error, "unacted", frozenset()) | {name_at}
+        return error
 
     def gnu_extension_run(self, token, tokens, parser):
         """A run of ``__extension__`` (GNU mode only; the header adapter drops them in strict C17).

@@ -1041,8 +1041,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 position = next(i for i, f in enumerate(member["members"]) if f is field)
                 self.cur_member = (member, field, member["members"][position + 1]
                                    if position + 1 < len(member["members"]) else None)
+                typed = []
                 try:
-                    field_ft = self.declaration_ft(info, chain, marks=marks)
+                    self.type_attributes(own, lambda: typed.append(self.declaration_ft(info, chain, marks=marks)))
+                    field_ft = typed[0]
                 finally:
                     self.cur_member = saved_member
                 field_at = self.name_offset(field["declarator"])
@@ -1125,7 +1127,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     self.field_aligns[var] = max((a for a in explicit if a), default=0) or None
                 position = next(i for i, f in enumerate(member["members"]) if f is field)
                 following = member["members"][position + 1:]
-                self.member_layout_attrs(var, member, field, following[0] if following else None)
+                self.type_attributes(own, self.member_layout_attrs, var, member, field, following[0] if following else None)
                 self.note_object_format(var, groups)
                 self.acting_on(None, self.alignments, var, info["align"])
                 self.owner = saved
@@ -2025,6 +2027,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.release(bounds)
         self.release(later)
 
+    def type_attributes(self, name_at, check, *args):
+        """Run ``check``, which reports the errors of the attributes that make the type of the member whose name is at
+        ``name_at`` (a vector's size, `mode`): Sema makes those written after the name with the declarator
+        (``("later", name_at)``), those among the specifiers before it; spec 12.22.22."""
+        for held in self.hold(check, *args):
+            self.acting_on(("later", name_at) if name_at is not None and held[0] > name_at else self.acting, self.release,
+                           [held[:3]])
+
     def release_specified(self, info):
         """The errors of the specified type (specs, ``hold_type``), with the first declarator."""
         held, info["held"] = info.get("held") or (), ()
@@ -2061,8 +2071,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         attributes = self.hold(self.check_attribute_sema, groups, "var", self.declaration_ft(info, chain), name,
                                info["storage"], init=item.get("initializer"), local=self.fn is not None,
                                declarator=item["declarator"], spec_start=self.start_of(self.cur_decl))
-        early_align = self.plain_alignments(info) and all(
-            d is None or isinstance(d, int) for d in self.array_dims(chain))
+        early_align = self.plain_alignments(info)
         self.align_checked = item if early_align else None
         if early_align:
             attributes = self.attributes_as_written(attributes, self.hold(

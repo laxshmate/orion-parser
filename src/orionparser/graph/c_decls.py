@@ -1088,8 +1088,9 @@ class DeclChecks:
                 self.type_reject(self.start_of(spec), "requested alignment is not a power of 2")
                 return
             values.append(self.kept_alignment(value))
-        if not values or t is None:
-            return
+        if not values or t is None or self.incomplete(t) or dims and dims[0] is None:
+            return                          # (nor of an incomplete type: `_Alignas(1) int a[] = { 1 };`)
+        dims = [d if d is None or isinstance(d, int) else 1 for d in dims or ()]       # (a VLA: its element's)
         values += self.declared_alignments(groups)
         if not max(values):
             return
