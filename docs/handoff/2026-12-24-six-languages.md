@@ -25,8 +25,18 @@
 | `cloud/six-langs` | 6 言語の作業の統合ブランチ(`cloud/audit9-stage2` から作成。C の統合が進んだら取り込む) |
 | `cloud/lang-env` | JavaScript / TypeScript の正解役と材料をクラウドにそろえる道具(取り込み済み) |
 | `cloud/lang-js-spec` | JavaScript / TypeScript の統合グラフの仕様の案(取り込み済み) |
-| `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(Maker J1、sonnet、worktree `/home/user/wt/j1`。作業中) |
-| `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(Maker、sonnet、worktree `/home/user/wt/tsfix`。作業中。`src/` は変えない) |
+| `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(取り込み済み。検証中) |
+| `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(取り込み済み) |
+
+| `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(取り込み済み。検証中) |
+| `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(Maker、sonnet、worktree `/home/user/wt/lc`。作業中) |
+| `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクト 10 本の固定版、`setup.sh jscorpus`、全ノード照合)(取り込み済み) |
+
+| `cloud/js-j2` | 段階 J2: JavaScript の名前解決(`ast`・`ref` 層、改名の検査・eslint-scope・実行時のスコープ・変異)(Maker J2、opus、worktree `/home/user/wt/j2`。作業中) |
+| `cloud/java-env` | Java の固定版の材料(OpenJDK 21.0.2、`setup.sh java`)、javac の位置の正解役(取り込み済み) |
+
+| `cloud/java-spec` | Java の統合グラフの仕様の案(取り込み済み) |
+| `cloud/java-v0` | Java の段階 V0: 全ノードの位置の付与と `(x) = 4` の受理(Maker、opus、worktree `/home/user/wt/jv0`。作業中) |
 
 `main` と `feat/c-property-graph` には、ユーザの了承なしにマージも push もしません。
 
@@ -35,12 +45,12 @@
 | 順 | 単位 | 受け入れ基準 | 状況 |
 |---|---|---|---|
 | 0 | JS / TS の材料(固定版の Node・TypeScript・typescript-estree・acorn、Test262、TypeScript のソース)と、照合を再現する道具 | 文書の数値(Test262 の受理、全ノード照合の差 0)をクラウドで再現 | 材料はそろった(§3.1)。全ノード照合と Test262 の受理は再現した(§3.0)。`check_typescript.py` と設定つきの比較はまだ |
-| 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | C の統合の測定が終わってから |
-| 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | Maker J1 が作業中 |
+| 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | Maker が作業中(`cloud/lang-lc`。測定は `nice 19`) |
+| 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | 実装を取り込んだ(§3.4)。司令塔の測り直しと Checker J1 の検証中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
-| 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 未着手 |
+| 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を Maker が作業中 |
 | 5 | TypeScript の追補(型、宣言ファイル、`tsconfig`) | 同上 | 未着手 |
-| 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 未着手 |
+| 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 準備(§3.5)と仕様の案(§3.6)は済んだ。V0(位置の付与)を Maker が作業中 |
 | 7 | C++(位置、標準ヘッダ、起動の速さ → 仕様 → グラフ → 図) | 同上 | 未着手 |
 
 ### 3.0 全件の再現(司令塔の測定。固定した木 `/home/user/wt/s1` = `36d6bc46`、`/opt/orion-env/log/lang1/run.sh`、1 本ずつ・`nice 19`、約 24 分)
@@ -81,7 +91,8 @@
   `check_ts_evidence`(台帳が参照する規則 2 つが実装に無い)、
   `check_ts_access_trivia`(差 1: `obj?. #x in obj;`)、`check_ts_namespace_await`(差 3)、`check_ts_statement_starts`(差 4: `let #x` の系統)、
   `check_ts_type_list_starts`(差 4: `(true:T)=>0` の系統)。後ろの 4 つは解析器と正解役の差の可能性があり、切り分けが要る。
-- `tools/conformance/check_tables.py` が終了コード 1: C17 の表に shift/reduce 衝突が 6 件(JS / TS の表には無い)。C 側の確認が要る。
+- `tools/conformance/check_tables.py` が終了コード 1: C17 の表に shift/reduce 衝突が 6 件(JS / TS の表には無い)。
+  司令塔が確かめた: 段階 1 の基準(202a865 + 道具だけ)でも同じ 6 件(290 規則・577 状態)。以前からのもので、段階 2 の変更で入ったものではない。
 - 受理の照合(`check_js_exponentiation.py`、`check_typescript.py`)は途中から再開できない。
 
 ### 3.2 失敗した TS の検査 7 件の切り分け(Maker の報告。`cloud/js-tsfix` の `69e612bf` を取り込み済み。`src/` は変えていない)
@@ -99,6 +110,103 @@
   (typescript-estree 8.75.0 と同じ。tsc は `module`)。
 - ほかに流して差 0: `check_ts_alias_shapes.py` の 30 余りの選択、`check_ts_fixture_options.py` の `externalModules` 615・`jsx` 332・`types` 854・`es6` 1181 ほか。
   全体(8,965 件の行列)は未確認。
+
+### 3.2.1 TS の診断の差 4 形の直し(Maker TS-D の報告。`cloud/ts-diag` の `a8d25e8a` を取り込み済み)
+
+- 4 つの検査は差 0 になった(Maker の測定。一致 / 両者拒否): `access_trivia` 61 / 43、`namespace_await` 294 / 194、`statement_starts` 1,614 / 1,004、
+  `type_list_starts` 木の一致 1,465・最初の診断の一致 842・ほかの両者拒否 426。
+- 直し方: A = TS18030 の開始を直前の `?.` / `.` の終わりに。B = 新しい `languages/typescript/await_reparse.py`(523 行)で、TypeScript の 1 回目の読み
+  (`await /re/` を割り算として読む)のトークンの消費とエラー回復をたどり、`reparseTopLevelAwait` を同じ規則で回す。C = 埋め込み文の先頭の `let` を TS1440 に、
+  改行では文を切る。D = 引数の先頭のリテラルを普通の式として読み、`:` は TS1005、`?:` は TS1109 など。
+- 周辺の変種(新しい道具 `check_ts_diag_variants.py`。受理 / 拒否、最初の診断の番号・位置・長さ、木・トークン・コメントを TypeScript 5.9.3 と比べる):
+  A 504・B 296・C 3,612・D 2,772 例で差 0。
+- **満たせなかったもの(B の一部)**: 正規表現の中身を乱数で作った 1,000 例のうち **37 件**が食い違う(出発点は 296 件)。
+  最小例(`.mts`): `await /@,/g;\ninterface I extends await{}` は TypeScript が受理、Orion は TS1109 で拒否。割り算として読まれた任意の文字列に対する
+  TypeScript のエラー回復を、よく出るトークンの分しか再現していないため。全部合わせるには TypeScript のパーサの回復をほぼ丸ごと移す必要がある、という見立て。
+  ほかに、正規表現を含まない区切りのずれ(`await {}; type T=await; const z=1;` の系統。24 例中 14 件。出発点と同じ)と、
+  一般の構文エラーに診断の番号と長さが無い(`(x+1:T)=>0;`、`let x y;`。以前からの性質)が残る。
+- 既存の照合(Maker の測定): 全ノード照合 4 本とも不一致 0(conformance 6,357、compiler tests 7,690、lib 101、src/compiler 77)。
+  TypeScript のテスト 426 → 460(追加 34)、JavaScript 323 → 323。小さい検査 10 種は前後で同じ。
+- 司令塔の測り直し: J1 の測り直し(`lang3`)が終わってから、取り込み後の固定した木 `/home/user/wt/s4`(`329504b8`)で流す(`/opt/orion-env/log/lang4/run.sh`)。結果: (未)
+- 独立検証: Checker TS-D(opus、固定した worktree `/home/user/wt/cktsd` = `329504b8`、生成物は `/home/user/cktsd/`)。判定: (検証中)
+
+### 3.3 実コードのコーパス(Maker の報告。`cloud/lang-corpus` の `ef3b5d92` を取り込み済み。`src/` は変えていない)
+
+- 使い方: `tools/cloud/setup.sh python jscorpus`(段の名前は `jscorpus`。`corpus` は C のコーパス)→ `python tools/conformance/js_corpus.py check | report | test`。
+  置き場所は `$ORION_JS_CORPUS`(`/opt/orion-env/lang/corpus`、展開後 326 MB)。一覧は `tools/conformance/js_corpus.json`(固定コミットと sha256、許諾、テストのコマンド)。
+  依存は lock から `npm ci --ignore-scripts`(install スクリプトは実行しない)。テストは通信を切って実行(`unshare -n`)。
+- 選んだ 10 本(どれも MIT か ISC): express 4.21.2(CommonJS)、stylus 0.59.0(CommonJS、プロトタイプの書き方 377 代入)、commander 14.0.0(CommonJS、クラス)、
+  d3-array 3.2.4(ES モジュール)、yaml 2.8.1(TypeScript、単純な tsconfig)、zustand 5.0.6(TypeScript、TSX、`paths`)、zod 4.1.0(TypeScript、pnpm workspaces)、
+  vscode-languageserver-node jsonrpc 8.2.0(TypeScript、project references)、preact 10.26.9(ES モジュール、JSX)、hono 4.9.0(TypeScript、TSX)。
+- テスト(固定版の Node 24.20.0。前の 6 本だけ実行): express 1,288、stylus 380、commander 1,365、d3-array 529、yaml 1,061 が通過。
+  **zustand は 186 通過・1 失敗**(`tests/devtools.test.tsx` のスタックトレースからアクション名を推定する検査。Node 22.24.0 では通る。原因は未調査)。
+- 全ノード照合(Maker の測定): JS 713 本・TS 1,100 本を比べて不一致 0、Orion の例外 0。正解役が拒否 4(ES2024 の外の `assert {type:"json"}` 1、`"type":"commonjs"` の下の `import` 3。Orion も拒否)。
+  保留 134(`.jsx` 42、JSX 入りの `.js` 92。段階 J10)。除外 22(ドットのフォルダ、`build`)。**司令塔の測り直し**(固定した木 `/home/user/wt/s2` = `0b9207b3`、Maker の状態ファイルを使わずに全部流し直し、約 20 分): 同じ値。JS 713 本(ノード 290,141)・TS 1,100 本(ノード 991,962)を比べて、不一致 0、Orion の例外 0、正解役の異常 0、正解役が拒否 4、保留 134。
+- 弱い所: CommonJS の 492 本はどれも最上位の `return` / `new.target` を使わない(CommonJS ゴール特有の構文は、このコーパスでは試せない)。ソースは 1,951 本で「数千」に届かない。
+  zod・vscode-languageserver-node・preact・hono のテストは実行していない(ビルドやブラウザが要る)。`api.github.com` は 403(作業は止まっていない)。
+
+### 3.4 段階 J1: `.js` のモジュール判定と CommonJS の読み方(Maker J1 の報告。`cloud/js-j1` の `6a6fe979` を `744733c1` で取り込み済み)
+
+- 実装: `languages/javascript/node_format.py`(`package.json` の読み方、判定、V8 の誤りの文面の再現)、`pipeline.py`(`source_type` = `auto` / `script` / `commonjs` / `module`)。
+  CLI は `parse` / `tokens` の `--source-type`。`registry.get_pipeline(path)` で作る `.js` / `.cjs` / `.mjs` は `auto`(GUI と vscode_bridge もこれを通る)。
+  ファイルを渡さない `JavaScriptPipeline().parse()` は今までどおり Script。
+- Node 24.20.0 で確かめた規則(仕様 §2.2・§2.3 に反映): シンボリックリンクは解決した先で決める。`.mjs` / `.cjs` は `package.json` を読まない。
+  `.js` の探索は `node_modules` という名前のディレクトリでやめる。`"type"` の未知の文字列は「無い」と同じ、数・`null`・配列はエラー。
+  構文の検出は V8 の誤りの文面で決まる(`import` 文・`export`・`import.meta` が最初の誤りなら Module。包みの 5 つの名前の再宣言や最上位の `await` は、Module として読めるとき Module)。
+- Maker の測定: `kinds` 597 例で差 0、`pairs` 2,863 例で差 0(seed 1・2。最初の実行では差 40 件が出て、直してから 0)、`forms` 198 例で受理 / 拒否の差 0・受理 130 件の木の差 0。
+  Test262 の否定でない Script 用 88,192 件を CommonJS として読んで差 576(全部が ES2024 の外の構文。Script として読んでも同じ)、否定 8,075 件で差 4。
+  明示の Script / Module は抜き取り 1,500 本 × 2 で変更前と完全に同じ。`tests/languages/javascript` 329 件・`tests/languages/typescript` 426 件が通過。
+- **テストの期待を 1 行変えた**: `tests/languages/typescript/test_pipeline.py` の 1 件は、`.js` の最上位の `return x;` の拒否を期待していた。Node は CommonJS として受理するので、
+  そのテストは `source_type="script"` を明示する形にした。
+- Maker が申告した残り: (1) **明示の Module で `class C { x = await 1 }` を受理する**(Node も acorn も拒否。J1 の前からの不具合。`auto` では拒否)。
+  (2) 明示の Module は `<!--` を acorn と同じく受理(Node は拒否。仕様 §2.5 の「acorn が主」のまま)。(3) 両方が拒否するファイルで、どちらの読み方の誤りとして報告するかの違い
+  (`pairs` で 16〜17 件。受理 / 拒否は同じ。J11 の範囲)。(4) 構文の検出の文面の再現は近似(テンプレートの中の `await`、正規表現を割り算と読む字句の誤り)。
+  (5) 未確認: ルート直下の `/package.json`、`--preserve-symlinks`、UTF-8 でないソース、大文字の拡張子。
+- **司令塔の測り直し**: 固定した木 `/home/user/wt/s3`(`744733c1`)で、J1 の検査と既存の照合(全ノード照合の全件を含む)を流している(`/opt/orion-env/log/lang3`)。結果: (測定中)
+- **独立検証(Checker J1、opus)**: 固定した worktree `/home/user/wt/ckj1`(`744733c1`)、生成物は `/home/user/ckj1/`。判定: (検証中)
+
+### 3.5 Java の準備(Maker の報告。`cloud/java-env` の `be832627` を `ab8d081f` で取り込み済み。`src/` は変えていない)
+
+- 材料: `tools/cloud/setup.sh java`(作り直し 17 秒)→ `/opt/orion-env/lang/java`(537 MB)。OpenJDK 21.0.2+13(公式の sha256 と一致)、同梱の `lib/src.zip`
+  (15,405 の `.java`、69 モジュール。sha256 は文書の値と一致)、langtools の入力 44 本、JLS の 17 ページ。`env.sh` が `ORION_JDK` `ORION_JAVAC_INPUTS` `ORION_JLS_DIR` を設定。
+  検査には `--jdk "$ORION_JDK"` を渡す(システムの java は変えていない)。
+- **文書の数値は全部再現**(Maker の測定): `tests/languages/java` 25 通過、`check_java_examples` 811 / 811(拒否 74 + Orion だけ受理 2)、`check_java_numbers` 54、
+  `check_java_lexical`(1,114,112 文字)、`check_java_operators` 631 木、`check_java_public` 44 本 = 受理 32・両者拒否 9・Orion だけ拒否 3、
+  `check_java_modules` 記述子 69 本・640 指令・通常ソース 127 本、**`check_java_corpus` 15,405 / 15,405**(約 55 分。再開の機能が無いのでモジュールごとに 69 回流した)、
+  `java_inventory` と TSV の差なし。司令塔はまだ測り直していない。
+- **位置の下調べ**:
+  - 今の AST(約 90 種類)は位置を持つノードが 0。トークンには位置がある。解析は `tracking=True` なので、C の `_positioned` 方式(全アクションを外から包む)を移せる。
+    終了位置を直す必要があるトークンが 3 系統(分けた `>>` / `>>>`、まとめた `[` `]`、`non-sealed`)。
+  - javac の位置の正解役 `tools/conformance/JavaPositionOracle.java` を追加(`Trees.getSourcePositions`)。全アーカイブ 15,405 本で 11,313,117 ノード・111 種類・約 28 分。
+    オフセットは UTF-16 単位。文字列の連結の畳み込みを切る `-XDallowStringFolding=false` が必須。開始が無いノード 466,867(空の `MODIFIERS`)、
+    終了だけ無い 17,515(enum 定数などの合成ノード)。JDK のソースに 1 つも出ない種類がある(`ANNOTATED_TYPE`、`DECONSTRUCTION_PATTERN` など。専用の例が要る)。
+  - javac と Orion の木は 1 対 1 でない所が多い(変数の宣言子、条件の括弧、名前 `a.b.c` が文字列 1 つ、修飾子、型引数、配列の次元、`var`、switch のラベル、enum 定数 ほか)。
+  - 試作(リポジトリの外、標本 386 本): Orion の 230,074 ノードのうち位置が付いた 99.4%、javac に同じ範囲がある 92.4%。
+  - 実装の見積もり: `java/pipeline.py` 80〜100 行、`java/members.py` 50〜80 行、新しい検査 `check_java_positions.py` 200〜300 行。
+    注意: 位置は解析中にノードの dict へ入れない(dict の比較をしているアクションがある)。走査は再帰にしない(長い連結式で `RecursionError`)。
+  - 受け入れ基準の案: (1) 全 Orion ノードに範囲と行・桁(欠け 0)、(2) 種類ごとに宣言した対応規則で javac の範囲と差 0(全 15,405 本 + fixtures + langtools + 専用の例)、
+    (3) javac の位置ありノードは、対応する Orion ノードがあるか、名前を付けた除外の分類に入る(分類不能 0)、(4) 位置を除いた AST が不変、(5) 変異の検査。
+- **構文エラーの位置はまだ合っていない**: 両者が解析で拒否するもののうち、拒否の台帳で一致 37・不一致 26、langtools で一致 6・不一致 3。典型は、javac の「`;` や `)` が必要」が
+  直前のトークンの終わりを指し、Orion は次のトークンを指す。台帳と検査は両者の位置を別々に固定しているので、不一致があっても検査は通る(検査の穴)。
+- 次: 位置の付与の実装(Maker。マシンが空いてから出す)。
+
+### 3.6 Java の仕様の案(`docs/specs/java-property-graph-spec.md`、1,078 行。Maker が書いた**案**。`cloud/java-spec` の `33dbb77f` を `bf0d3d55` で取り込み済み)
+
+- [確認] は固定版の javac / javap 21.0.2 で動かしたもの。JLS の節番号は手元のページと照合済み。
+- 層ごとの方針: 名前解決は JLS §6 の順(違う宣言に結ぶこと 0、決められないものは未解決で件数を出す)。制御フローは文が単位、`finally` と `close` は出口ごとに写す、
+  到達性は「javac が命令を出すか」に合わせる。呼び出しは「コンパイル時に選ばれた宣言」を `ref(access=call)`、「実行時に走る本体」を `call` 層に分け、
+  static・private・final・コンストラクタ・`super.m()` は `direct`、ほかの仮想呼び出しは上書きの全部へ `candidate`。
+- 検証: 名前・型・選ばれた宣言は javac の `Trees.getElement`(属性づけの後の木。JDK のソースは `--patch-module` で通る。`java/util` ほか 306 本で呼び出し 22,410 件の無答 0)。
+  制御フローはバイトコード(行を分けるために「1 トークン 1 行に書き直した写し」をコンパイルする)。
+  **データフローにも静的な正解役がある**: JDK に入っている ASM でバイトコードの到達定義を求める(306 本・9,128 メソッド・局所の読み 68,574 件で、定義の無い読み 0)。
+- **パーサの穴が 1 つ見つかった**: `(x) = 4;` と `(a[0]) += 1;` を javac は受理し、Orion は拒否する(JLS §15.8.5 でも正しい書き方)。V0 で一緒に直す。
+- `ct.sym` は使えない(21.0.2 の `ct.sym` には 21 の宣言が無い)。
+- 段階: V0(位置の付与)→ JA1(宣言と、型の要らない名前)→ JA2(JDK の宣言、階層、複数ファイル、import)→ JA3(式の型、選ばれた宣言、`list`、`analyze`)→
+  JA4(制御フロー)→ JA5(データフロー)→ JA6(走る本体)→ JA7(キャッシュ)→ JA8(図)→ JA9(公開プロジェクト)→ JA10(総称メソッドの推論。D1 しだい)→ JA11(構文エラーの位置、寛容モード)。
+- 司令塔が決めたこと(仕様 §17 の勧めどおり): D2 仮想呼び出しは「選ばれた宣言は `ref`、走る本体は `call`」/ D4 暗黙の例外は命令の表のとおり(図では既定で隠す)/
+  D5 暗黙の呼び出しは言語の規則が呼び先を決めるものだけ / D6 注釈処理は対応せず理由を書く + 生成されたソースがあれば読む / D7 プレビューは拒否のまま /
+  D9 到達性は javac の命令 / D10 初期化子はクラスに 1 つずつ / D11 クラス初期化の引き金は型から 1 本 / D12 ビルドの設定は読まない。
+- ユーザの判断が要るもの(§6 に記載): D1 式の型、D3 JDK と jar の型、D8 実コードのコーパス。
 
 ## 4. JavaScript / TypeScript の仕様の案(2026-12-24)
 
@@ -143,4 +251,16 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
 
 ## 6. 判断待ち(司令塔が勧めの案で進めたもの。ユーザが後で見て直す)
 
-- (まだ無し)
+- **実コードのコーパスの 10 本**(§3.3)。司令塔の判断で、Maker の選んだ 10 本をそのまま固定した。別のプロジェクトを足す・替える希望があれば差し替える。
+  展開後の大きさは 326 MB(目安の 300 MB を少し超える)。zustand のテスト 1 件が固定版の Node で落ちるが、そのまま使う(呼び出しの記録には、落ちるテストを除いて使う)。
+- **Java の位置の付け方**。javac の全ノードと 1 対 1 にするには、名前(`a.b.c`)を文字列 1 つで持つ今の AST の形を変える必要がある。
+  司令塔の判断: AST の形は変えず、Orion のノード単位で javac の範囲と一致させる(javac だけにあるノードは、名前を付けた除外の分類に入れる)。名前の位置がグラフで要る所には `nameRange` を足す。
+- **TypeScript の `await /正規表現/` の後の文の区切り**(§3.2.1)。乱数の 1,000 例で 37 件が残る。全部合わせるには TypeScript のパーサのエラー回復を広く移す必要がある。
+  司令塔の判断: 諦めずに残る差として件数つきで記録し、TypeScript の構文エラーの段階(T の診断)で opus の Maker に差し戻す。JavaScript のグラフの実装は止めない。
+- **Java の仕様の D1・D3・D8**(§3.6。JA2 / JA3 の前までに決めればよい。それまでは勧めの案を前提に進める):
+  - D1 式の型をどこまで計算するか。勧め: 書かれた型・単純な式・クラスの型引数の置き換えまで。総称メソッドの推論(JLS を全部)は、未解決の割合を公開プロジェクトで測ってから別の段階で。
+  - D3 JDK と jar の型。勧め: JDK の宣言の表を使い、jar は指定時だけクラスファイルを読む。**表をリポジトリに同梱するなら許諾(OpenJDK は GPLv2 + Classpath Exception)の確認が要る**。
+    確認が取れるまでは同梱せず、`setup.sh java` で固定版の JDK から手元で作る形にする。
+  - D8 実コードのコーパス。勧め: JDK と自作の例に、公開プロジェクトを数本固定して足す(候補は未確認)。
+- **明示の Module で `class C { x = await 1 }` を受理する不具合**(J1 の前から。Node も acorn も拒否)。司令塔の判断: 直す(正解役と一致させる。結果が変わるのは不正な入力だけ)。
+  Checker J1 の結果とあわせて、J1 の手直しとして Maker に出す。

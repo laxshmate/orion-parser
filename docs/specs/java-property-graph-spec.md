@@ -1,0 +1,1078 @@
+# Java 属性つき統合グラフ 仕様書(案)
+
+状態: **案**(2026-12-24)。実装はまだ無い。司令塔とユーザの確認で確定する(決めていない点は §17)。
+対象: `src/orionparser/languages/java` の自作パーサが出す AST。
+C の仕様 [c-property-graph-spec.md](c-property-graph-spec.md)、Python の仕様
+[python-property-graph-spec.md](python-property-graph-spec.md)、JavaScript / TypeScript の仕様の案
+[javascript-property-graph-spec.md](javascript-property-graph-spec.md) と同じ枠組み(ノード種別・辺の層・図の共通形・描画)を使う。
+ここには Java で違う点を書く。
+
+文中の印:
+
+- **[確認]** この案を書くときに自分で動かしたか、コードを読んだこと。Java の道具はすべて固定版(OpenJDK 21.0.2+13 の `javac` / `javap` / `java`)。
+  条件と、何本で試したかは §16.1。**ほとんどが数行の自作の例**で、コーパス全体では流していない。
+- **[文書]** リポジトリの文書の記載。再実行していない。
+- **[案]** これから決めること・推測。印の無い規則も案であり、実装と検査で確かめるまで正しいとは言わない。
+- `JLS §x` は Java Language Specification, Java SE 21 Edition の節番号(節番号と題は固定版のページで照合した [確認])。
+  `JVMS §x` は Java Virtual Machine Specification の節番号(手元に無く、照合していない)。
+
+## 1. 目的と原則
+
+C / Python / JavaScript と同じ。ソースを 1 つの属性つきグラフ(`networkx.MultiDiGraph`)にし、コールツリー・フローチャート・DFD・
+クラスの関連図をそのグラフのビューとして出す。
+
+1. 関係は辺、固有の値は属性。式は演算子 1 つを 1 ノード。
+2. 全ノードが元ソースの `file` と `line` と `col` を持つ。ソースに書かれていない宣言(既定のコンストラクタなど)は、
+   `implicit=True` を付けて、それを生んだ宣言の位置を持つ。
+3. 解けないものは解けたと言わない。辺は確定(`direct`)・候補(`candidate`)・未解決(`unresolved`)に分ける(§5.3)。
+4. **コンパイル時に決まること**(名前・型・選ばれたメソッドの宣言)と、**実行時に決まること**(実際に走るメソッド)を混ぜない。
+   前者は `ref` 層と `type` 層、後者は `call` 層に置く(§9.1)。前者は `javac` が全部の答えを持つので、差 0 を求められる。
+5. パーサの AST の形は変えない。追加情報は AST の外に持つ。
+6. C・Python・JavaScript のグラフ・図・キャッシュ・CLI の出力は変えない。
+7. 「完成」の基準: 正解役が受理するコードを正しくグラフと図にし、構文エラーの位置を正解役と合わせるまで。意味の誤り
+   (型の不一致、未初期化、到達しない文など)の拒否の一致は範囲に入れない(後から足す)。
+
+## 2. 範囲
+
+### 2.1 対象の版
+
+| 対象 | 版 | 正解役 |
+|---|---|---|
+| 言語 | Java SE 21。プレビュー機能は対象外(§17 D7) | OpenJDK 21.0.2+13 の `javac` |
+| 標準ライブラリの宣言 | Java SE 21 の JDK(扱いは §17 D3) | 同じ JDK |
+
+プレビュー機能の無名変数 `_`、無名クラス(最上位の `void main()`)、文字列テンプレートは、`javac` も Orion も拒否する [確認: 4 例]。
+
+### 2.2 入力の種類
+
+| 入力 | JLS | グラフ |
+|---|---|---|
+| 通常の単位(`*.java`) | §7.3 | `File` と、最上位の型ごとの `Type` |
+| `package-info.java` | §7.4.1 | `File(unit_kind=package-info)`。`package` の注釈と文書コメントだけ |
+| `module-info.java` | §7.7 | `File(unit_kind=module-info)` と `Type(category=module)`(§10.5) |
+| 1 つのファイルに複数の最上位の型 | §7.6 | `Type` を並べる。ファイル名と違う名前の型は `auxiliary=True` |
+
+拡張子は `.java` だけ。`.class` と `.jar` は入力にしない(参照する宣言の出どころとしての扱いは §17 D3)。文字コードは UTF-8
+(今のパーサと同じ。`javac` の `-encoding` に当たる指定は持たない)。
+
+### 2.3 出力
+
+- グラフ(メモリ上の `MultiDiGraph` とキャッシュ)、図(`calltree` / `flowchart` / `dfd` / `classgraph` を
+  `json` / `mermaid` / `dot` / `svg`)、一覧(`json` / `csv` / `tsv` / `markdown`)。
+- CLI は `graph` / `list` / `analyze` を同じ引数で使う。`--lang` に `java` を足す。
+- 今は、`graph` が「対応していない言語」で終了コード 1、`analyze` は中身が空の結果を終了コード 0 で返す [確認]。後者は共通の土台の
+  作業で明示のエラーにする(この仕様の前提)。
+
+### 2.4 構文エラー
+
+- 正解役は `javac` の**構文解析の段**(`JavacTask.parse`)の最初の診断。比べるのは受理 / 拒否と、最初の誤りの位置(元のファイルの
+  UTF-16 のオフセット)。文言は比べない。
+- 今は位置が合っていない: 両者が拒否するもののうち、拒否の台帳で一致 37・不一致 26、langtools で一致 6・不一致 3 [文書]。
+  典型は、`javac` の「`;` が必要」が直前のトークンの終わりを指し、Orion は次のトークンを指すもの。
+- **構文の穴が 1 つある** [確認]: `(x) = 4;`、`(a[0]) += 1;` を `javac` は受理し、Orion は
+  「expected a variable before assignment」で拒否する。JLS §15.8.5 は「括弧の中が変数を表すなら、括弧つきの式もその変数を表す」と
+  書くので、受理が正しい。§15.26 の文法の `LeftHandSide` には括弧の形が無いため、文法の選択肢の照合(811)では見つからなかった。
+  JDK のソースにもこの形は無い(15,405 本とも受理される [文書] ので)。V0 の前か同時に直す。
+- 寛容モード(壊れた所を飛ばす)は Java に無い。それまで、構文エラーのあるファイルはグラフを作らず、位置つきで失敗する。
+
+## 3. 構成
+
+```
+src/orionparser/graph/
+  java_model.py    語彙(model.py と py_model.py に無いものだけ)
+  java_builder.py  AST → 統合グラフ(スコープ、ノード、ref、type)
+  java_types.py    型の表現、部分型、メンバの探索、式の型、メソッドの選択
+  java_library.py  ソースの無い型の宣言(§17 D3)
+  java_flow.py     cfg と dfg
+  java_project.py  複数ファイルの結合
+  java_views.py / java_lists.py / java_cache.py
+tools/conformance/
+  JavaAttrOracle.java、JavaFlowOracle.java、JavaStepOracle.java(§15)
+  check_java_positions.py、check_java_graph.py ほか
+tests/conformance/
+  java_flow_cases/ java_call_cases/ java_projects/
+```
+
+ファイルの分け方は目安で、受け入れ基準ではない。
+
+## 4. 入力の AST について確かめたこと
+
+グラフの作り方に影響する、今の AST の性質。すべて [確認](`parse --json` で見たか、`members.py` / `pipeline.py` / `declarations.py` を読んだ)。
+
+| AST の形 | 影響 |
+|---|---|
+| 位置を持つノードが 1 つも無い | 先頭の段階 V0 で付ける(§18) |
+| **名前や型が、ノードではなく文字列のまま入る欄が多い**: `implements: ["I"]`、`throws: ["E"]`、`catch` の `types`、`permits`、`NewClass.name`、型引数の無い `bounds`、注釈の `name`、`ThisExpression.qualifier`、`ClassLiteral.name`、`returnType: "void"` | 辞書でないので、ノードごとの位置では表せない。V0 で「(持ち主, 欄, 番号)→ 範囲」の表を AST の外に持つ(Python の `extra` と同じ方式) |
+| 同じ欄が文字列と辞書の両方になる: `implements` は `["I", {"type": "Type", "name": "J", …}]` | 型の参照を読む入口を 1 つにして、そこで吸収する |
+| 点つきの名前は文字列 1 つ: `NameExpression("a.b.f")`、`MethodInvocation(name="a.b.c.d", receiver=null)` | 分類(§6.5)が済むまで、どこまでが変数・型・パッケージか分からない。グラフでは部分ごとに `Use` / `Ope(Member)` に開く。部分ごとの範囲が要る(間に空白とコメントを書ける: `a . /*c*/ b`) |
+| 同じ呼び出しでも、明示の型引数があると受け手が分かれる: `A.<U>s(u)` は `receiver=NameExpression("A"), name="s"` | 上と同じ所で吸収する |
+| `a.b` は `NameExpression`、`this.a` と `f().a` は `MemberAccess` | 同上 |
+| 匿名クラスは `NewClass` に `members` の**欄があるか**で決まる(空の本体 `new X() {}` は `members: []`) | 値の真偽で判定しない |
+| 匿名クラスと enum 定数の本体は、辞書でなくメンバの並び | クラス本体の範囲を持つノードが無い。上の表に足す |
+| `case A: case B: 文` の 2 つのラベルは 1 つの `SwitchGroup` の `labels` にまとまる | 名札ごとに `Sel(case)` を作る |
+| `SwitchRule` の `body` は、式・`Block`・`ThrowStatement` のどれか(式文で包まない) | 文か式かは、外側が `SwitchStatement` か `SwitchExpression` かで決まる |
+| ラムダの `body` は式か `Block` | `type == "Block"` で分ける |
+| `ForStatement.init` は、宣言(辞書)か式の並び | 両方を読む |
+| パターン変数・拡張 `for` の変数・ラムダの引数が、どれも `Parameter`(型を書かないラムダの引数は `InferredParameter`) | `Var.decl_kind` は親で決める |
+| 可変長引数は `variadic: true`(`parameterType` は要素の型)。`int f()[]` や `int a[]` の次元は `dimensions` に分かれる | 型は両方を足して作る |
+| コンパクトコンストラクタは引数を持たない | 引数は record の成分から作る(JLS §8.10.4) |
+| 修飾子は書かれたものだけ | 暗黙の修飾子(インターフェースの `public` / `abstract` / `static`、record の `final` など)は規則で足す |
+| `ParenthesizedExpression` が残る | 範囲と複雑度に影響しない。cfg・dfg では透過 |
+| 注釈は書かれた形のまま(`MarkerAnnotation` など) | 値は式として扱う |
+| コメントは AST にもトークンにも残らない | `doc`(文書コメントの 1 文目)は、V0 で宣言の直前のコメントの範囲を別に持つ |
+
+## 5. ノード
+
+共通属性は JavaScript と同じ(`kind`, `file`, `line`, `col`, `end_line`, `end_col`, `text`, `range`)に、名前を持つ宣言と使用は
+`name_range` を足す。`variants`・`from_macro`・`in_system_header` は持たない。
+
+| kind | Java での意味 | 固有の属性 |
+|---|---|---|
+| `File` | ソース 1 つ | `path`, `package`, `unit_kind`(`ordinary`/`package-info`/`module-info`), `module`(属するモジュール名。分かるとき) |
+| `Func` | メソッド、コンストラクタ、ラムダ、初期化子。§5.1 | `name`, `qualname`, `signature`, `func_kind`, `is_definition`, `implicit`, `modifiers`(書かれたもの), `flags`(暗黙を足したもの), `is_static`, `is_abstract`, `is_default`, `is_varargs`, `ret_type`, `throws`, `annotations`, `doc`, `complexity` |
+| `Type` | クラス、インターフェース、enum、record、注釈型、型変数、モジュール | `name`, `qualname`, `binary_name`, `category`(`class`/`interface`/`enum`/`record`/`annotation`/`type-param`/`module`), `nesting`(`top`/`member`/`local`/`anonymous`), `is_static`, `flags`, `sealed`(`sealed`/`non-sealed`/`final`/空), `annotations`, `doc` |
+| `Var` | 変数。§5.4 | `name`, `role`, `decl_kind`, `type`, `declared_type`(書かれた綴り。`var` なら `var`), `is_final`, `effectively_final`, `constant`(定数変数の値), `param_index`, `is_varargs` |
+| `Block` | 本体・ブロック。スコープを作るものは `scope_kind` | `depth`, `scope_kind` |
+| `Sel` | 選択 | `type`(`if`/`switch`/`case`/`default`/`try`/`catch`/`finally`), `form`(`arrow`/`colon`), `is_expression`(switch 式), `has_guard`, `exhaustive` |
+| `Loop` | 反復 | `type`(`for`/`for-each`/`while`/`do`) |
+| `Jump` | 飛び越し | `type`(`return`/`break`/`continue`/`throw`/`yield`), `label` |
+| `Label` | ラベル(C と共用) | `name` |
+| `With` | try-with-resources の資源 1 つの入口と出口(Python と共用) | `part`(`entry`/`exit`), `how` |
+| `Stmt` | ほかの種類でない文 | `type`(`assert`/`synchronized`/`empty`) |
+| `Ope` | 演算子 1 つ | §5.5 |
+| `Call` | 呼び出し | `callee_name`, `call_kind`(`method`/`new`/`this`/`super`/`implicit`), `resolved`, `dispatch`(§9.2), `phase`(§9.4), `conditional`, `reason` |
+| `Use` | 名前の使用 | `name`, `access`, `space`(`value`/`type`/`package`/`module`), `conditional`, `constant` |
+| `Num` / `Str` | 定数。数・文字・真偽・`null` は `Num`、文字列・テキストブロックは `Str` | `raw`, `value`, `type` |
+| `Import` | `import` 宣言 | `form`(`single`/`on-demand`/`static`/`static-on-demand`), `name`, `unused` |
+| `Unresolved` | ソースの中に無い相手、または解けなかった対象 | `name`, `what`(`callee`/`type`/`symbol`/`module`), `reason`, `external`, `fqn`, `origin`(`jdk`/`classpath`/`unknown`) |
+| `Entry` / `Exit` | 本体の入口・出口。例外の出口は `Exit(how=raise)` | — |
+
+新しい種類は足さない(`Import`・`Stmt`・`With` は Python の追加分)。JDK の `String.length` のような外の相手は、位置を持てないので
+`Func` にせず、`Unresolved(external=True, fqn="java.lang.String#length()")` をプロジェクトに 1 つずつ作る。「未解決」ではなく
+「ソースが無い」ことを `reason` で区別する。
+
+### 5.1 `Func` の種類(`func_kind`)
+
+| `func_kind` | 例 | 補足 |
+|---|---|---|
+| `method` | `void m() {}`、`abstract void m();`、`native void m();` | 本体が無ければ `is_definition=False`、cfg は無い |
+| `constructor` | `C(int a) {}` | |
+| `compact-constructor` | `record R(int a) { R { … } }` | 引数は成分から。本体の終わりで、全部の成分をフィールドへ書く(JLS §8.10.4.2)→ `Exit` の前に透過でない節点を 1 つ(`implicit=True`) |
+| `lambda` | `x -> x + 1` | どの関数型インターフェースになるかは `type(relation=function-type)`(§11) |
+| `static-init` | `static int a = f(); static { … }` | **1 クラスに 1 つ**。`static` のフィールドの初期化子と `static { }` を、書かれた順につないだもの(JLS §12.4.2 の手順 9) |
+| `instance-init` | `int x = f(); { … }` | **1 クラスに 1 つ**。同じく書かれた順(JLS §12.5 の手順 4) |
+| `annotation-element` | `int value() default 1;` | `is_definition=False` |
+
+初期化子を 1 つにまとめるのは、書かれた順に続けて実行され、途中の例外が残りを飛ばすため。`javac` もこの形にする: `static` は
+`<clinit>` 1 つ、インスタンスの分は `super(…)` を呼ぶ各コンストラクタの `super(…)` の直後に写しが入り、`this(…)` を呼ぶ
+コンストラクタには入らない [確認: フィールド、`{ }`、フィールドの順で写っていた]。定数変数(JLS §4.12.4)の `static final` の初期化子は
+`<clinit>` に命令が出ないので `no_code=True`。
+
+**書かれていない宣言**(`implicit=True`)も `Func` にする。呼び先・上書きの相手になるため。cfg は作らない。
+
+| 作るもの | 根拠 |
+|---|---|
+| 既定のコンストラクタ | JLS §8.8.9。匿名クラスは §15.9.5.1 |
+| record の正規コンストラクタ(書かれていないとき)、成分ごとの読み出しメソッド、`equals` / `hashCode` / `toString` | JLS §8.10.3、§8.10.4 |
+| enum の `values()` / `valueOf(String)` | JLS §8.9.3 |
+
+`javac` の木は、既定のコンストラクタ・正規コンストラクタ・その中の `super()` を実際のノードとして足す(位置はクラスのもの)[確認]。
+
+### 5.2 位置
+
+- `line` は 1 始まり、`col` は 1 始まりの文字数(コードポイント)、`end_col` は最後の文字の位置(ほかの言語と同じ)。
+- `range` は元のファイルの UTF-16 のオフセット(終わりを含まない)。`javac` の `SourcePositions` と同じ単位 [文書]。ユニコード
+  エスケープ(`\u0041`)は展開前の位置。
+- `javac` の桁はタブを 8 桁に広げる [文書] ので、突き合わせはオフセットで行う。
+
+### 5.3 確度
+
+定義は JavaScript の仕様(§5.3)と同じ。
+
+| 値 | 定義 |
+|---|---|
+| `direct`(確定) | **言語仕様が保証する**。`ref` 層では「その名前・その呼び出しが指す宣言」、`call` 層では「その場所が実行されて本体に入るなら、必ずその本体」 |
+| `candidate`(候補) | なりうる相手として根拠を示せる。`basis`(根拠)と `complete`(候補の集合が閉じているか)を付ける |
+| `unresolved`(未解決) | 相手がソースに無いか、決められない。`Unresolved` へ結び、`reason` を書く |
+
+`basis` の値: `override`(上書き)、`functional`(ラムダ・メソッド参照が関数型インターフェースの実装になる)、`overload`
+(多重定義を絞れなかった)、`argument`(引数として渡した)、`implicit`(式の無い呼び出し)。
+
+保証は「コンパイルした全部のクラスを、同じ組で実行する」ことを前提にする。リフレクション、バイトコードの書き換え、別の版の
+クラスとの差し替え(JLS §13)は考えない。この前提は利用者に見える所(README)に書く。
+
+### 5.4 `Var`
+
+| 属性 | 値 |
+|---|---|
+| `role` | `local` / `param` / `field` / `enumerator`(enum 定数)/ `component`(record の成分) |
+| `decl_kind` | `local` `param` `lambda-param` `catch` `resource` `for` `for-each` `pattern` `field` `static-field` `enum-constant` `record-field` |
+| `effectively_final` | JLS §4.12.4。書き込みが宣言の 1 回だけ |
+| `constant` | 定数変数(`final` で、初期化子が定数式)の値(JLS §4.12.4、§15.29) |
+| `captured` | ラムダか内側のクラスから使われる |
+
+record の成分 `int a` は、`Var(component)`・`Var(record-field)`・読み出しの `Func(implicit)`・正規コンストラクタの引数の 4 つに
+なる(JLS §8.10.3)。`component` を代表にし、ほかは `type(relation=derived-from)` で結ぶ。
+
+### 5.5 `Ope.type`
+
+`Assign`(`=`、宣言の初期化は `declared=True`)、`AugAssign`、`Update`(`++` `--`)、`Declare`(初期化子の無い宣言)、`Binary`、`Unary`、
+`Logical`(`&&` `||`)、`Ternary`、`Cast`、`InstanceOf`、`Pattern`(`name` = `type` / `record`)、`Member`(`a.b`)、`Index`、`NewArray`、
+`ArrayInit`、`ClassLiteral`、`MethodRef`(メソッド参照。実行しても呼び出しは起きない)、`This`、`Super`、`Concat`(文字列の `+`。
+JLS §15.18.1)、`SwitchValue`(switch 式の値)。
+
+### 5.6 qualname と ID
+
+ID は `model.py` の `IdAllocator` の形をそのまま使う(`パス::qualname`、`パス::qualname#連番`、`#entry` / `#exit` / `#raise`、
+`パス::@file`)。絶対パスは入れない。
+
+| 入力 | qualname |
+|---|---|
+| `package p; class A { class B { } }` | `A`、`A.B`。パッケージは `package` に、完全な名前は `fqn`(`p.A.B`)に別に持つ |
+| `void m(String s, int[] a, List<T>... l)` | `A.m(String,int[],List...)` |
+| コンストラクタ | `A.<init>(int)` |
+| 初期化子 | `A.<static-init>`、`A.<instance-init>` |
+| ラムダ(`m` の中) | `A.m(int).<lambda>` |
+| 匿名クラス `new Object(){ int h(){} }` | `A.m(int).<anonymous Object>`、そのメソッドは `A.m(int).<anonymous Object>.h()` |
+| 局所クラス | `A.m(int).Loc` |
+| enum 定数の本体 | `E.A.<body>` |
+| フィールドの初期化子の中のラムダ | `A.<instance-init>.<lambda>` |
+
+- 引数の型は**書かれた綴りから型引数・注釈・修飾を落としたもの**。多重定義が無くても必ず付ける(後から多重定義が増えても ID が
+  変わらない)。消去後の型が同じ多重定義は書けない(JLS §8.4.2)が、`m(a.X)` と `m(b.X)` は綴りが重なるので `#2` を付ける。
+- 図や一覧の指定(`--symbol`)は、`A.m` だけでもよい。候補が 1 つならそれ、複数なら Python と同じく最初のものと警告。
+- 同じ qualname(ラムダ、匿名クラス)は `scope_key` の `#n` で分ける。`n` は**ソースに出てくる順**。
+- `binary_name`(`A$1`、`A$1Loc`)は、番号を言語仕様が決めていない(JLS §13.1)ので、最上位と入れ子の型だけに付ける。匿名・局所の型は
+  位置で突き合わせる。`javac` のラムダの番号(`lambda$n$3`)は書かれた順ではない [確認: 入れ子のラムダで内側が先]。
+
+## 6. 名前解決(`ref` 層)
+
+### 6.1 辺にするもの・しないもの
+
+| 辺 | 属性 |
+|---|---|
+| `Use(space=value)` → `Var` | `access` = `read` / `write` / `readwrite`。ラムダや内側のクラスをまたげば `closure=True` |
+| `Use(space=type)` → `Type` / `Unresolved` | `access=type`。型の名前、`static` のメンバの受け手、`new C`、`catch`、注釈、`C.class`、`C::m` |
+| `Use(space=package)` | 辺は張らない(パッケージの宣言は 1 か所に決まらない)。`name` に完全な名前 |
+| `Call` / `Ope(MethodRef)` → `Func` / `Unresolved` | `access=call` / `method-ref`。**コンパイル時に選ばれた宣言**(JLS §15.12.3)。§9.1 |
+| 宣言の節点(`Ope(Assign)` / `Ope(Declare)` / `Func` / `Type`)→ `Var` | `access=bind` |
+| `Ope(This)` / `Ope(Super)` | 辺は張らず、`binds_to`(どのクラスのインスタンスか)を持つ |
+| `Jump(break lab)` → `Label` | 張らない。cfg の辺で表す(`javac` もラベルには要素を返さない) |
+
+Java のフィールドの読み書きは、受け手の**宣言された型**だけで決まり、上書きされない(JLS §8.3、§15.11)。`Ope(Member)` から `Var(field)` への
+`ref` は、受け手の型が分かれば `direct`。Python や JavaScript の `maybe-write` に当たるものは無い。
+
+### 6.2 スコープ
+
+| スコープ | 節点 | 入る宣言 | 根拠(JLS) |
+|---|---|---|---|
+| パッケージ | (プロジェクト) | 最上位の型。同じパッケージの全ファイル | §6.3、§7.3 |
+| ファイル | `File` | import した型と `static` メンバ | §7.5 |
+| 型 | `Type` | 宣言したメンバと**継承したメンバ**(フィールド・メソッド・型)、型変数 | §6.3、§8.2、§9.2 |
+| メソッド・コンストラクタ | `Func` | 引数、型変数 | §6.3 |
+| ラムダ | `Func(lambda)` | 引数 | §15.27.2 |
+| ブロック | `Block(scope_kind=block)` | 局所変数・局所の型。宣言の位置より後だけ(自分の初期化子の中を含む) | §6.3 |
+| 基本 `for` / 拡張 `for` | `Block(scope_kind=for)` | 先頭の変数 | §6.3 |
+| `try` の資源 | `Block(scope_kind=resources)` | 後ろの資源と本体。`catch` / `finally` からは見えない | §6.3、§14.20.3 |
+| `catch` | `Block(scope_kind=catch)` | 引数 | §6.3 |
+| `switch` のまとまり | `Block(scope_kind=switch)` | 旧来の形は全 `case` で 1 つ。`->` の形は本体ごと | §6.3、§14.11 |
+| パターン変数 | (節点なし) | 流れで決まる。§6.4 | §6.3.1、§6.3.2 |
+| ラベル | `Label` | ラベルつきの文の中 | §14.7 |
+
+- 変数・メソッド・型・パッケージ・ラベル・モジュールの名前空間は別。`a.a.a()` の 3 つの `a` は別のものを指せる。どの空間で引くかは
+  §6.5 の分類で決まる。
+- 局所変数は、同じメソッドの外側の局所変数・引数を隠せない(JLS §6.4。`javac` が拒否する)。ラムダの引数も同じ。隠せるのは
+  フィールドと、内側のクラスの本体から見た外側の変数。
+
+### 6.3 継承と入れ子
+
+内側から外側へ、型ごとに「自分のメンバ → 継承したメンバ」を見てから、1 つ外の型へ進む(JLS §6.4.1)。
+
+| 入力 | 結果 [確認: `Trees.getElement`] |
+|---|---|
+| `class Base { int f; } class D extends Base { int x; class In { int g(){ return x + D.this.f + sx; } } }`(外側に `static int sx`) | `x` → `D.x`、`D.this.f` → `Base.f`、`sx` → 外側のクラスの `sx` |
+| 匿名クラスの中の `hid + x`(`hid` は自分のフィールド、`x` は外側) | それぞれ別のクラスの `Var(field)` |
+| `arr.length` | 配列の `length`(ソースに宣言が無い)→ `Unresolved(external=True, fqn="<array>#length")` |
+
+- **メソッドは、その名前のメソッドを持つ最も内側の型で探索が止まる**(JLS §15.12.1)。引数が合わなくても外へは進まない。
+- 継承した同名のフィールドが 2 つ(親と、インターフェース)ありうるとき、使えば誤り(JLS §8.3)。`javac` が受理した入力では起きない。
+- `private` や、別のパッケージのパッケージ限定のメンバは継承されない(JLS §8.2)。アクセスの制限(JLS §6.6)は、探索の候補を絞る所でだけ使い、
+  違反の検査はしない。
+- `static` の文脈(JLS §8.1.3)からの外側のインスタンスの使用は `javac` が拒否するので、検査しない。
+
+### 6.4 パターン変数
+
+`instanceof` のパターンの変数の範囲は、式が真 / 偽のときの流れで決まる(JLS §6.3.1、§6.3.2)。
+
+| 入力(外側にフィールド `s` がある) | 結果 [確認] |
+|---|---|
+| `if (!(o instanceof String s)) { s.length(); return; } s.trim();` | ブロックの中の `s` → **フィールド**、`if` の後の `s` → **パターン変数** |
+| `while (!(o instanceof Integer i)) { … } i.intValue();` | ループの後の `i` → パターン変数 |
+| `if (o instanceof String t && t.isEmpty() \|\| s.isEmpty())` | `t` は `&&` の右だけ |
+| `!(o instanceof String u) \|\| u.isEmpty()` | `u` は `\|\|` の右 |
+| `case Integer k when k > 0:` | `k` はガードとその本体(JLS §6.3.3) |
+
+「真のとき / 偽のときに導入される変数」を式ごとに求め、`if` の `then` が正常に終わらないときは後ろの文へも広げる。「正常に終わるか」は
+JLS §14.22 の規則(cfg の枝刈りとは別。§7.6)。ループは `break` の有無も見る。
+
+### 6.5 名前の分類
+
+JLS §6.5 の 3 段をそのまま行う: 文脈による分類(§6.5.1)、あいまいな名前の組み直し(§6.5.2)、意味の決定(§6.5.3〜§6.5.7)。
+
+- `a.b.c` の `a` は、**変数 → 型 → パッケージ**の順に決める(§6.4.2 の「覆い隠し」もこの順)。
+- 型の探し方: 型変数・局所の型・入れ子の型(継承を含む)→ 単一の import → 同じパッケージ → オンデマンドの import と `java.lang`(JLS §6.4.1、§7.5)。
+  同じファイルの最上位の型は、同じパッケージの型だが、オンデマンドの import に勝つ。
+- パッケージに分類された先が、プロジェクトにも JDK にも無ければ `Unresolved(what=type, reason=…)`。`a.b.c.D` のどこまでがパッケージかは
+  書き方では決まらないので、大文字小文字の慣習で推測しない。
+
+### 6.6 `this`・`super`・捕捉
+
+- `this` は最も内側のクラスのインスタンス(ラムダは外側と同じ。JLS §15.27.2)。`D.this` は JLS §15.8.4。
+- 修飾の無いフィールド `x` とメソッド `m()` は、宣言した(または継承した)型のインスタンスが受け手。`Ope(Member)` は作らず、`Use` / `Call` に
+  `implicit_this`(そのクラスの ID)を付ける。
+- ラムダと内側のクラスが使う外側の局所変数は実質的 final(JLS §8.1.3、§15.27.2)。値は宣言の 1 回の書き込みに決まるので、
+  `ref(closure=True)` は `direct`。JavaScript の `written_in_closure` に当たる問題は起きない。
+
+### 6.7 型が要る名前
+
+`e.name` と `e.m(…)` は、`e` の型が決まらないと解けない。どこまで決めるかは §12 と §17 D1。決まらなければ
+`Unresolved(reason=受け手の型を求めていない)`。**違う宣言に結ぶことは無いようにする**(検査で 0 を求める)。
+
+## 7. 制御フロー(`cfg` 層)
+
+メソッド・コンストラクタ・ラムダ・2 種類の初期化子ごとに、`Entry` から `Exit`(正常)と `Exit(how=raise)`(例外)までをつなぐ。
+`branch` の語彙は `py_model.py` のものを使う(`catch` は `except`、`throw` は `raise`。図では「catch」「throw」と表示する)。
+
+### 7.1 単位
+
+文を節点とする。次は文より細かく分ける。
+
+- `int a = f(), b = g();` は宣言子ごとに 1 節点。
+- `for (init; test; update)` は 3 つの部分。拡張 `for` は、対象の評価(1 回)と、次の要素の取り出し(反復ごと)。
+- `switch` は、判断の値と、各 `case` のガード。
+- `try` の資源は、資源ごとに入口(初期化)と出口(`close`)。
+
+**式の中の分岐は、文の節点の中に閉じる**(ほかの言語と同じ)。`a && f()`、`a ? f() : g()` の片側だけで評価される `Call` / `Use` に
+`conditional=True`。**例外が 1 つある**: switch 式の本体と、その中の文(`{ … yield v; }`)は文の節点を持つ。switch 式を含む文は、
+「式の前半(判断の値まで)」と「値を受け取った後(`Ope(SwitchValue)`)」の 2 節点に分け、`yield` と `-> 式` から後者へ `branch=yield`。
+
+### 7.2 文ごとの形
+
+| 文 | 辺 | JLS |
+|---|---|---|
+| `if` | 条件から `true` / `false` | §14.9 |
+| `while` / `do` / `for` | 条件から `true` / `false`、本体の終わりから `loop-back`。`continue` は更新式か条件へ | §14.12〜§14.14 |
+| 拡張 `for` | 取り出しから `true`(要素あり)/ `false`(尽きた)。`false` は代入の前の状態を運ぶ | §14.14.2 |
+| ラベル | `break lab` はラベルの文の後へ、`continue lab` はそのループの次の反復へ | §14.15、§14.16 |
+| `switch`(`:`) | 判断 → 各 `case` へ `case`、`default` へ `default`。`break` が無ければ次の本体へ `fallthrough` | §14.11 |
+| `switch`(`->`) | 同じ。本体の終わりは文の後へ(落下しない) | §14.11.1 |
+| パターンの `case … when g` | ガードの `false` → それより後ろの各 `case` と `default` へ `false`(前の名札は試し直さない) | §14.11.3 |
+| 網羅的で `default` の無い switch | `default` は作らない。判断 → `Exit(how=raise)` か処理先へ `raise, implicit=True, exc_types=[MatchException]` | §14.11.3、§15.28.2 |
+| 網羅的でない旧来の switch | どれにも合わないとき、判断から文の後へ `false` | §14.11.3 |
+| `yield` | switch 式の値を受け取る節点へ | §14.21 |
+| `return` / `throw` | `Exit` へ `return`、処理先か `Exit(how=raise)` へ `raise` | §14.17、§14.18 |
+| `assert c : d` | 次へ `flow`(無効のとき、または `c` が真)、処理先へ `raise`(`AssertionError`)。`c` と `d` の中の `Call` / `Use` は `conditional=True` | §14.10 |
+| `synchronized` | 入口の節点 1 つ。出口の解放は節点にしない(どの出口でも必ず起き、利用者のコードを呼ばない) | §14.19 |
+| 空文、局所クラスの宣言、初期化子の無い宣言 | 次へ `flow`、`no_code=True` | |
+
+`javac` は、パターンの switch を「`typeSwitch` に番号を渡して選び、ガードが偽なら番号を進めて選び直す」形にする [確認]。
+
+### 7.3 例外の辺
+
+例外を起こしうる節点から、受け取りうる処理先へ、無ければ `Exit(how=raise)` へ。`exc=True`、`throw` 文以外は `implicit=True`。文の束縛の前の
+状態を運ぶ。辺は `exc_types`(流れうる例外の型)を持つ。
+
+**何が起こすか**(JLS §15.6、§11.1.2)。どこまで辺にするかは §17 D4。勧めの案の表:
+
+| 起こす | 型 |
+|---|---|
+| メソッド・コンストラクタの呼び出し | 宣言された `throws` と、`RuntimeException` / `Error` |
+| `a.f`、`a.m()`、`a[i]`、`a.length`、`throw a`、`synchronized (a)`、アンボクシング、`switch (参照)`、拡張 `for` の対象、`a::m`、`a.new C()` | `NullPointerException` |
+| `a[i]` | `ArrayIndexOutOfBoundsException`。参照の配列への代入は `ArrayStoreException` も |
+| 整数の `/` `%`(複合代入も) | `ArithmeticException` |
+| 参照の `(T) e` | `ClassCastException` |
+| `new T[n]` | `NegativeArraySizeException` |
+| record パターン | `MatchException`(読み出しメソッドが投げたとき。JLS §14.30.2)[確認: `javac` は読み出しを `Throwable` の処理で包む] |
+
+**起こさない**: 局所変数の読み書き、`this.x` の読み書き(`this` は `null` にならない)、定数、整数の `/` `%` 以外の数の演算、比較、`instanceof`、
+ラムダの生成、`static` のフィールドの読み書き。**数えない例外**: メモリ不足・スタックあふれ・`Thread.stop`(JLS §11.1.3)、クラスの
+初期化とリンクの失敗(`ExceptionInInitializerError`、`LinkageError`)。
+
+**どの `catch` へ行くか**は、型で決まる(JLS §11.2.3、§14.20.1)。
+
+- 書かれた順に見て、投げられる型が `catch` の型の子なら必ずそこへ行き、後ろは見ない。`catch` の型が投げられる型の子なら、そこへ行くかも
+  しれないので、後ろも見る。どちらの向きでもなければ、辺は無い。
+- `catch (IOException e)` へ、`1 / n` からの辺は無い。`throws IOException` のメソッドの呼び出しからは有る。
+- 検査例外を投げられる文が 1 つも無い `catch` は誤り(`javac` が拒否する [確認: `except.never.thrown.in.try`])。
+- 型の無い処理先が答えられないのは、例外の型の親が分からない(ソースにも JDK にも無い)とき。そのときは辺を張り、`certainty=candidate`。
+- 総称の `throws T` を使って、宣言に無い検査例外を投げる書き方がある(`throw (T) e`)。言語の規則では見えないので、辺を作らない。
+
+### 7.4 `try` / `finally` / try-with-resources
+
+- `finally` は Python と同じく、横切る出口の種類ごとに写し(`copy_of`、`copy_reason` = return / break / continue / yield / raise)を敷く。
+  `javac` も出口ごとに命令を写す [確認: `continue`・`break`・`return`・正常・例外の 5 つ]。
+- `return e;` は、`e` を評価してから `finally` を通り、評価済みの値を返す(JLS §14.17、§14.20.2)[確認: `iload 2; istore 4; iinc 2; iload 4; ireturn`]。
+- `finally` の中の `return` / `break` / `throw` は元の出口を上書きする。その写しから本来の行き先への辺は無い。
+- 資源 `r`: `With(part=entry)`(初期化)と `With(part=exit)`(`close`)。`exit` は抜け方ごとの写し(`how`)。
+  - 資源は逆の順に閉じる。`catch` と `finally` は、全部を閉じた後に走る(JLS §14.20.3.2)。
+  - 本体の例外で抜けるとき、`close` が投げても元の例外が残り、`close` の例外は抑制される(JLS §14.20.3.1)[確認: `addSuppressed`]。
+    だから `exit(how=exception)` から外へ出る例外は、本体の例外だけ。正常に抜けるときは、`close` の例外が外へ出る。
+  - 資源が `null` なら `close` は呼ばれない → `close` の呼び出しは `conditional=True`。`new` で作った資源は必ず呼ばれる [確認: `javac` は
+    `null` の検査を出さない]。
+  - `close` が投げる検査例外は、宣言された型の `close` の `throws` で決まる(`AutoCloseable` なら `Exception`)。
+
+### 7.5 初期化の順
+
+| 何 | 表し方 | JLS |
+|---|---|---|
+| `this(…)` を書いたコンストラクタ | 最初の節点が `Call(call_kind=this)` | §8.8.7.1 |
+| 書いた・書かない `super(…)` | `Call(call_kind=super)`(書かなければ `implicit=True`)の次に、`instance-init` の呼び出しの節点 `Call(call_kind=implicit, via=instance-init)` | §12.5 |
+| クラスの初期化 | `Type` から `Func(static-init)` への `call(direct, via=class-init)`。**どの文が引き金になるかは辺にしない**(実行の履歴で決まる) | §12.4.1 |
+| enum 定数 | `static-init` の先頭で、書かれた順に作る | §8.9.2、§12.4.2 |
+
+### 7.6 定数の条件と、到達しない文
+
+3 つの別の判定がある。混ぜない。
+
+| 判定 | 使う所 |
+|---|---|
+| **A. JLS §14.22 の「到達できる」** | 誤りの検査(範囲外)と、パターン変数の範囲(§6.4)。`if (false) { … }` の中は、わざと到達できることになっている |
+| **B. `javac` が命令を出すか** | cfg の辺と `reachable`(勧め) |
+| C. 値の範囲などの解析 | しない |
+
+B の例 [確認: `javap -c`]:
+
+| 入力 | 命令 |
+|---|---|
+| `if (false) s`、`static final boolean DBG = false; if (DBG) s`、`final boolean K = false; if (K) s` | `s` は消える |
+| `if (1 < 2) a else b` | `a` だけ |
+| `if (b && false) s` | `b` を読んで分岐するが、`s` は無い → 条件から `false` だけ |
+| `if (b \|\| true) s` | 条件から `true` だけ |
+| `while (true)`、`for (; true; )` | `false` の辺なし |
+| `do { … } while (false)` | 戻りの辺なし |
+| `true ? x : y` | `x` だけ |
+| `switch (3) { case 3: … case 4: … }` | **畳まない**(両方の `case` がある) |
+
+定数式は JLS §15.29(定数変数を含む)。`&&` `||` `!` `?:` と括弧を通した伝わり方は、`javac` に合わせて全部の形を段階 JA4 で一覧にする。
+到達しない文は辺を持たず `reachable=False`。
+
+### 7.7 循環的複雑度
+
+`complexity` = 1 + `if`・`for`・拡張 `for`・`while`・`do`・`case`(名札 1 つにつき 1。`default` を除く)・`catch`・`?:`・`&&`・`||`・`when`・
+`assert`。C / Python の数え方に合わせた(`assert` は Python が数える)。`case 1, 2 ->` は 1 と数える。ラムダと匿名クラスの中は、それぞれの
+`Func` の分。固定した外部の正解役は無い。`javac` の木から正解側の道具で数え直す(弱い。§15.10)。
+
+## 8. データフロー(`dfg` 層)
+
+### 8.1 定義と使用
+
+`Func` ごとに cfg の上で到達定義を解く。`Entry` から到達できる文だけが加わる。定義は: 初期化つきの宣言、代入・複合代入・`++` / `--`、引数、
+`catch` の引数、資源、拡張 `for` の変数、パターンの変数。
+
+- 初期化子の無い `int x;` は定義ではない。確実な代入(JLS §16)があるので、**`javac` が受理するソースの局所変数の読みには、必ず 1 つ以上の
+  定義が届き、「未定義のまま」届く経路は無い**。これは全ファイルに使える検査になる(§15.5)。Python の `maybe_unbound` は要らない。
+- 例外の辺・拡張 `for` の尽きた辺は、束縛の前の状態を運ぶ。
+- 条件つきで評価される代入(`b && (x = f()) > 0`)は前の定義を消さない。同じ文の中の読みは評価の順(JLS §15.7: 左から右)に従う。
+- 複合代入 `x += e` と `x++` は、`x` の読みと書き。`a[i] += e` は `a` と `i` を 1 回だけ評価する(JLS §15.26.2)。
+- 定数変数の読みは `Use(constant=True)`。定義は宣言の初期化 1 つ。
+
+### 8.2 パターンと record
+
+- `o instanceof String s`: `o` → `s`。`s` は合ったときだけ定義される。`Ope(Pattern)` の辺に `path`。
+- `o instanceof P(int a, var b)`: `a` は `o` の `P.a()` の値 → `path=".a"`。読み出しメソッドを実際に呼ぶ(JLS §14.30.2)[確認: `invokevirtual P.a`]ので、
+  暗黙の呼び出し(§9.6)も作る。
+- `case` のパターンも同じ。判断の値から各変数へ。
+
+### 8.3 フィールド・配列・捕捉
+
+| 形 | 扱い |
+|---|---|
+| フィールド | `dfg` に入れず `ref` 層で表す(Python と同じ)。書き込み箇所は `Var(field)` への `ref` の `write` / `readwrite` / `bind`。**どのフィールドか**は `direct`、**どのオブジェクトか**は言わない |
+| `final` のフィールド | 書き込みは初期化子とコンストラクタだけ(JLS §8.3.1.2) |
+| `a[i] = e` | `a` の部分的な書き込み(`Use(partial=True)`)。定義を消さない。要素は追わない |
+| ラムダ・内側のクラスの中の、外側の局所変数 | 中では定義が無いので `dfg` を付けない。`ref(closure=True)` の先の `Var` の書き込みは 1 つ |
+| 引数と戻り値 | 呼び出しをまたぐ `dfg` は張らない |
+
+ヒープの解析(別名解析)は範囲に入れない。
+
+## 9. 呼び出し(`call` 層)
+
+### 9.1 選ばれた宣言と、実際に走る本体
+
+Java の呼び出しには答えが 2 つある。
+
+| | 決まる時 | 置く所 | 正解役 |
+|---|---|---|---|
+| **選ばれた宣言**(compile-time declaration) | コンパイル時。JLS §15.12.1〜§15.12.3 | `Call` → `Func` / `Unresolved` の `ref(access=call)` | `javac` の `Trees.getElement`(全ファイル) |
+| **走る本体** | 実行時。JLS §15.12.4.4 | `call` 層 | 実行の記録、上書きの集合 |
+
+```java
+class Base { void m() {} }
+class D extends Base { void m() {} }
+void t(Base b) { b.m(); }
+```
+
+→ `ref(access=call)`: `Base.m()` へ `direct`。`call`: `Base.m()` と `D.m()` へ `candidate, basis=override, complete=False`。
+
+「宣言された型のメソッドへ `call` の `direct`」とする案は採らない(勧め。§17 D2)。`b.m()` で `Base.m` の本体が走る保証は無く、
+`direct` の意味が言語ごとに変わってしまう。
+
+### 9.2 `direct` にする条件(`Call.dispatch`)
+
+| `dispatch` | 条件 | JLS |
+|---|---|---|
+| `static` | `static` メソッド | §15.12.4.4 |
+| `constructor` | `new C(…)`、`this(…)`、`super(…)`、enum 定数 | §15.9.3、§8.8.7.1 |
+| `private` | `private` メソッド | §15.12.4.4 |
+| `super` | `super.m()`、`T.super.m()` | §15.12.4.4 |
+| `final` | 選ばれたメソッドが `final`、または宣言した型が `final`(enum の一部、record、`final class`) | §8.4.3.3 |
+| `exact` | 受け手が、`new C(…)` そのもの、`final` / 実質的 final の変数でその初期化子が `new C(…)`、`final` な型 → 走る本体は `C` から上へ最初の実装 | §15.9.4、§4.12.4 |
+| `lambda` | 受け手が、ラムダかメソッド参照で初期化された実質的 final の変数(キャストを含む)で、選ばれたのがその関数型のメソッド | §15.27.4、§15.13.3 |
+| `sealed` | 上書きの集合が閉じていて(§9.3)、残りが 1 つ | §8.1.6 |
+| `virtual` | それ以外 → `candidate` | §15.12.4.4 |
+
+バイトコードの命令の種類だけでは区別できない: `private` メソッドも `final` メソッドも `invokevirtual` になる [確認。同じ入れ子の型の `private`
+メソッドは `invokevirtual`、インターフェースの `private` は `invokeinterface`]。
+
+### 9.3 候補の集め方と `complete`
+
+選ばれた宣言が `virtual` のとき:
+
+1. 受け手の宣言された型 `T` から上へ、最初に見つかる実装(インターフェースの `default` は JLS §8.4.8、§9.4.1 の規則)。
+2. プロジェクトの中の `T` の子クラスで、そのメソッドを上書きするもの(JLS §8.4.8.1。引数の型は型変数を置き換えて比べる)。抽象クラスは子の
+   ために見るが、抽象メソッドには `call` の辺を張らない(本体が無い)。
+3. `T` が関数型インターフェース(JLS §9.8)で、選ばれたのがその 1 つの抽象メソッドなら、**プロジェクトの中で `T` か `T` の子を目標の型とする
+   ラムダとメソッド参照**(`basis=functional`)。型引数は見ない(見ると絞れるが、最初の実装ではしない)。
+
+`complete=True` と言えるのは、`T` の子が全部見えていると言語が保証するときだけ:
+
+- `T` が `sealed` で、許された子がどれも `final` / `sealed` / record / enum(再帰的に)で、全部がプロジェクトにある(JLS §8.1.6)
+- `T` が局所・匿名・`private` の入れ子の型で、同じ最上位の型の中に子の宣言がそろっている(ほかから継承できない)
+- `T` が enum(定数の本体だけが子)
+
+ほかは `complete=False`。パッケージ限定の型は、別のファイルが同じパッケージに足せるので閉じていない。インターフェースは、`sealed` でなければ
+ラムダもありうる。
+
+実装が 1 つも見つからないとき(`List<String> l` の `l.get(0)`): `Unresolved(external=True, fqn="java.util.List#get(int)")` へ `unresolved`。
+プロジェクトに `List` を実装したクラスがあれば、それも `candidate` に足す。
+
+### 9.4 メソッドの選択(オーバーロード)
+
+JLS §15.12.2 の手順。
+
+1. **探す型**(§15.12.1): 修飾が無ければ、その名前のメソッドを持つ最も内側の型。あれば受け手の型か、書かれた型。
+2. **適用できるもの**(§15.12.2.1〜4): 名前と引数の数で絞り、3 段階で試す。前の段で 1 つでも見つかれば、後の段は見ない。
+   `Call.phase` に、どの段で決まったかを持つ(`strict` / `loose` / `varargs`)。
+3. **最も特定的なもの**(§15.12.2.5)。
+4. 選んだものが使えるか(§15.12.3)は検査しない。
+
+例 [確認: `Trees.getElement`]。`void m(Object)`、`void m(String)`、`void v(int...)`、`Math.max` があるとき:
+
+| 入力 | 選ばれる宣言 | 段 |
+|---|---|---|
+| `d.m("a")`、`d.m(null)` | `m(String)` | strict、最も特定的 |
+| `this.m((Object) s)` | `m(Object)` | strict |
+| `d.v()`、`d.v(1, 2)` | `v(int...)` | varargs |
+| `d.v(new int[0])` | `v(int...)` | strict(配列をそのまま渡す) |
+| `max(1, 2L)` | `max(long,long)` | strict(拡大変換) |
+
+どこまで計算するかは §12、§17 D1。1 つに絞れなかったときは、残った全部へ `ref(access=call)` を `candidate, basis=overload` で張り、
+`Call.reason` に理由(`ラムダの引数がある` など)を書く。`call` 層は、残った宣言それぞれの §9.2〜§9.3 の和で、`direct` にはしない。
+
+### 9.5 ラムダ・メソッド参照
+
+- ラムダを作る式は呼び出しではない。`Func(lambda)` を作り、`type(relation=function-type)` で関数型インターフェースへ結ぶ。
+- 引数に渡したとき(`l.forEach(s -> d.m(s))`): 渡した先が実際に呼ぶかは分からないので、`Call` から `Func(lambda)` へ
+  `candidate, basis=argument, via=argument`(Python・JavaScript と同じ。図には既定で描かない)。
+- メソッド参照 `C::m`、`this::m`、`super::m`、`C::new`、`int[]::new`: `Ope(MethodRef)` → 選ばれた宣言へ `ref(access=method-ref)`
+  (JLS §15.13.1)。`form` = `static` / `bound` / `unbound` / `super` / `constructor` / `array`。後で呼ばれたとき走る本体は §9.2 と同じ規則で決まる。
+  `expr::m` の `expr` は、参照を作るときに 1 回だけ評価され、`null` ならそこで例外(JLS §15.13.3)[確認: `Objects.requireNonNull`]。
+
+### 9.6 式の無い呼び出し
+
+`Call(call_kind=implicit)` を、それを起こす節点の子に作る。`via` に種類。どこまで作るかは §17 D5。勧めの案:
+
+| 形 | 呼び先 | 扱い |
+|---|---|---|
+| 拡張 `for`(配列以外)[確認] | `iterator()`、`hasNext()`、`next()` | 作る(選ばれた宣言は言語仕様が決める。JLS §14.14.2) |
+| try-with-resources [確認] | `close()` | 作る |
+| 書かれていない `super()`、`instance-init` [確認] | 親のコンストラクタ、`instance-init` | 作る。`direct` |
+| record パターン [確認] | 成分の読み出し | 作る。`direct`(record は `final`) |
+| 文字列連結 `"a" + o`、`s += o` | `toString()`(`String.valueOf` を通る。JLS §5.1.11) | `o` の型がプロジェクトの型のときだけ作る。`candidate, basis=implicit` |
+| enum の `switch`、文字列の `switch` | `ordinal()`、`hashCode()` / `equals()` | 作らない(実現の方法で、言語の意味ではない) |
+| 自動ボクシング / アンボクシング [確認: `Integer.valueOf` / `intValue`] | JDK のメソッド | `Call` は作らず、式の節点に `conversion=boxing` / `unboxing`(アンボクシングは `null` で例外) |
+| `assert`、ラムダの生成、`synchronized` の実現 | JDK の内部 | 作らない |
+
+どれも `file` / `line` / `col` は、起こした式や文のもの。`calltree` の既定では、プロジェクトの中へ行くものだけを描く。
+
+### 9.7 `Call.resolved` と、未解決の理由
+
+`resolved`: `direct`、`candidate`、`external`(選ばれた宣言が JDK か jar で、プロジェクトに上書きが無い)、`unknown`。
+
+理由の決まった文言: 受け手の型を求めていない / 型の宣言が見つからない(ソースにも JDK にも無い)/ 多重定義を絞れない(引数の型が分からない)/
+実装がプロジェクトに無い / 注釈処理が作るメンバの可能性。
+
+リフレクション(`Method.invoke`、`ServiceLoader`、依存の注入)で呼ばれる先は追わない。`module-info` の `provides … with …` だけは
+`type(relation=provides)` で見せる。
+
+## 10. 取り込み(`include` 層)
+
+`File` → `File` / `Unresolved`。Java の import は**名前を短くするだけ**で、何も読み込まない。だから `include` は「その import で名前が届く型の
+ファイル」への辺とし、実際の依存は `ref` / `type` から取る。属性は `line`、`form`、`names`(実際に使った名前)、`certainty`。
+
+### 10.1 import
+
+| 入力 | グラフ | JLS |
+|---|---|---|
+| `import p.A;` | `Import(form=single)` → `A` のファイル。`direct` | §7.5.1 |
+| `import p.*;` | 使った名前ごとに、その型のファイルへ。1 つも使わなければ辺なし、`Import.unused=True` | §7.5.2 |
+| `import p.A.B;`、`import p.A.*;` | 入れ子の型。どこまでがパッケージかは宣言を見て決める | §7.5.1、§7.5.2 |
+| `import static p.A.f;` | `f` という名前の**全部の** `static` メンバ(フィールド・メソッド・型)。多重定義も全部入る | §7.5.3 |
+| `import static p.A.*;` | 使った名前だけ | §7.5.4 |
+| import していない同じパッケージの型 | `form=same-package`(`Import` ノードは無い) | §7.3、§6.3 |
+| `java.lang` | 辺なし。名前の解決にだけ使う | §7.3 |
+| 完全な名前 `p.A.f()` | `form=qualified` | §6.5 |
+
+`javac` の `getElement` は、`import p.*;` の `p.*` と、`import static p.A.f;` の `f` には答えを返さない [確認]。前者は `p` の要素、
+後者は `A` のメンバの一覧から決める(§15.8)。
+
+### 10.2 ソースの無い型
+
+JDK と jar の型は §17 D3。どの案でも、プロジェクトのグラフに JDK の中身は入れない。`Unresolved(what=type, external=True, fqn=…, origin=…)` を
+1 つだけ置く。
+
+### 10.3 パッケージとファイル
+
+- 型がどのパッケージのものかは `package` 宣言だけで決まる(フォルダの名前は使わない。JLS §7.2 は対応を求めていない)。フォルダと合わないときは
+  `units` に印だけを残す。
+- 同じ完全な名前の型が 2 つあるとき(`src/main` と `src/test`、版ごとのソース): §13.2。
+
+### 10.4 循環
+
+型どうしの循環は普通に書ける。解決は「全ファイルの宣言を集める → 階層を決める → 本体を解く」の順なので、循環で止まらない。継承の循環は誤り
+(JLS §8.1.4)で、見つけたら辺を張ってたどるのをやめる。
+
+### 10.5 モジュール
+
+`module-info.java` の `Type(category=module, name="m1", open=…)` に、指令ごとの辺を付ける(JLS §7.7)。
+
+| 指令 | 辺 |
+|---|---|
+| `requires [transitive] [static] m;` | `include(form=requires, transitive, static)` → 相手の `module-info` のファイルか `Unresolved(what=module)` |
+| `exports p [to …]`、`opens p [to …]` | `Type(module)` の属性 `exports` / `opens` |
+| `uses T;`、`provides T with A, B;` | `type(relation=uses / provides)` |
+
+読めるか・公開されているかの検査(JLS §7.4.3)はしない。ただし、同じ完全な名前の型が複数のモジュールにあるときは、`requires` で選ぶ。
+
+## 11. 型(`type` 層)
+
+| `relation` | 例 | JLS |
+|---|---|---|
+| `inherits` | `class A extends B`、`interface I extends J, K` | §8.1.4、§9.1.3 |
+| `implements` | `class A implements I`、`enum` / `record` も | §8.1.5 |
+| `permits` | `sealed interface S permits P, Q`。`permits` が無ければ同じファイルの直接の子(`inferred=True`) | §8.1.6、§9.1.4 |
+| `annotation` / `returns` / `throws` | フィールド・引数・局所変数・成分の型、戻り値、`throws`。型の式の中の名前ごとに 1 本(`List<Foo>` は `List` と `Foo`)。`path` に場所(`[]`、`<0>`、`? extends`) | §4 |
+| `constraint` | `T extends A & B` | §4.4 |
+| `decorated-by` | 注釈 → 注釈型 | §9.7 |
+| `function-type` | ラムダ・メソッド参照 → 関数型インターフェース | §9.8、§15.27.3 |
+| `overrides` | `Func` → 上書きする `Func`(直接のものだけ)。`@Override` の有無によらない | §8.4.8.1、§9.4.1 |
+| `hides` | `static` メソッド・フィールドの隠蔽 | §8.4.8.2、§8.3 |
+| `derived-from` | record の成分から出来るもの | §8.10.3 |
+| `uses` / `provides` | モジュール | §7.7 |
+
+- 書かれていない親は `Type.implicit_super` に持つ(`java.lang.Object`、`java.lang.Enum`、`java.lang.Record`)。全クラスから `Object` への辺は張らない。
+- 入れ子は `ast(role=member)` で表す。内側の(`static` でない)クラスは `Type.outer_instance` に外側の型。
+- `var` は `declared_type="var"`。型への辺は、初期化子の型が求まったときだけ `inferred=True` で張る。
+- `inherits` / `implements` の辺は、相手が 1 つの宣言に決まれば `direct`。
+
+## 12. 式の型
+
+`e.m()` と多重定義に要る。どこまで計算するかの 3 案は §17 D1。**勧めの段階 (2) の範囲**:
+
+| 計算する | 例 | JLS |
+|---|---|---|
+| 書かれた型 | 変数・フィールド・引数・戻り値・キャスト・`new C`・`C.class`・`instanceof` | |
+| 定数 | `1` → `int`、`"a"` → `String`、`null` | §15.8.1 |
+| 演算 | 数の昇格、比較、文字列連結、代入、`++` | §5.6、§15.15〜§15.26 |
+| `var` | 初期化子の型 | §14.4.1 |
+| 拡張 `for` の `var` | 配列の要素、`Iterable<T>` の `T` | §14.14.2 |
+| クラスの型引数の置き換え | `List<String> l` の `l.get(0)` → `String`。`? extends X` は `X`、生の型は消去 | §4.5、§4.8、§5.1.10(捕捉変換は上界で近似) |
+| 条件式・switch 式 | 数と真偽、同じ型のとき | §15.25、§15.28.1 |
+| 部分型 | クラスの階層、配列、箱と中身 | §4.10、§5.1.7、§5.1.8 |
+
+| 計算しない((3) で足す) | 例 |
+|---|---|
+| 総称メソッドの型引数の推論 | `Collections.max(xs).foo()`、`List.of(1, "a")`、`stream.map(…)` |
+| 菱形 `new ArrayList<>()` を引数や受け手に使うとき | `new ArrayList<>(xs).get(0)`(変数の宣言が型を持てば要らない) |
+| 目標の型で決まる式 | ラムダの引数の型、メソッド参照、条件式の参照の型の合成 |
+
+計算しない式は「型が分からない」とし、**近い型で埋めない**。分からない型が引数にあるとき、多重定義の絞り込みは、残りの引数だけで 1 つに決まる
+ときだけ決める。このとき「3 段階のうち前の段で決まる」ことも、分からない引数を「合うかもしれない」として両側で同じ答えになる場合に限る。
+
+(2) でも、ラムダの引数の型は、選ばれた宣言が総称でない関数型インターフェースなら分かる(`Runnable`、自作の `Handler`)。それは計算する。
+
+## 13. プロジェクト結合
+
+`build_java_project(target, root=None, jobs=1, use_cache=True, cache_dir=None, source_path=None, classpath=None)`。
+
+流れ: ファイルを集める → 1 つずつ解析し、**宣言だけの要約**(型・メンバ・署名・import)を作る → 要約を集めて型の階層を決める → 1 つずつ本体を解く →
+結合する。C・Python と違い、1 ファイルの本体の解決がほかのファイルの宣言に依存する(受け手の型、継承したメンバ、多重定義)。単体のファイルを
+指定したときは、そのファイルだけで作り、見つからない型は `Unresolved` にする。
+
+### 13.1 ファイルの集め方
+
+- フォルダを再帰で走査し、`.java` を取る。ビルドの設定(`pom.xml`、`build.gradle`)は読まない [案]。`source_path` を渡せばそれに従う。
+- 飛ばす: `.` で始まるフォルダ、`build` / `target` / `out` / `bin`(中に `.java` があり、`package` 宣言がフォルダと合うものは飛ばさない:
+  `com/acme/build/X.java` は普通のソース)。飛ばしたものは `units` に理由つきで残す。生成されたソース(`target/generated-sources`)は
+  `--include-generated` で足す。
+- 一部のファイルが失敗しても残りで結合し、`units` に `error`(位置つき)を残す。
+
+### 13.2 ソースの組とモジュール
+
+- ソースの根は、`package` 宣言とフォルダから逆に求める(`src/main/java/p/A.java` で `package p;` なら `src/main/java`)。
+- 根が複数あり、同じ完全な名前の型が 2 つあるとき: 同じ根の中を先に見る。残れば `candidate` にし、`warnings` に出す。
+- `module-info.java` のある根は、そのモジュールに属する。無ければ無名モジュール。
+
+### 13.3 キャッシュ
+
+- 1 ファイルの要約: 絶対パス、内容の SHA-256、根、`JAVA_GRAPH_SCHEMA_VERSION`。
+- 1 ファイルのグラフ(本体つき): 上に加えて、**解決に使った宣言の要約のハッシュ**と、**「無かった」ことを確かめた名前**(後から同じパッケージに
+  `A` が増えると、`import q.*` の `A` より勝つ)。JavaScript の §13.4 と同じ考え。
+- プロジェクト: ファイルの集合と各ハッシュ、JDK の宣言の表の版、`classpath` の各ファイルのハッシュ、`JAVA_PROJECT_VERSION`。
+- 置き場所は `java/`。保存・読み込みは `cache.py` の補助関数を使う。
+
+## 14. 図と一覧
+
+共通形(`schemaVersion` 1.0、`nodes` / `edges` / `warnings`、`language: "java"`)と `render.py` をそのまま使う。対象の指定、20 ノードの警告、
+`cut`、差分は Python(§14.1)と同じ。
+
+| kind | Java での形 |
+|---|---|
+| `calltree` | `call` 層。`direct` 実線、`candidate` 破線、`unresolved` 点線。箱は 2 段(文書コメントの 1 文目 / `C.m(int)`)。候補が多いとき(既定 5 を超える)は、選ばれた宣言の箱 1 つに「実装 n 個」と書いて `cut: "stop"`(`--expand-overrides` で全部)。JDK への呼び出しは `ghost`、既定ではまとめて数だけ警告に出す。`new C()` は、書かれたコンストラクタがあればその箱、無ければ `C` の箱。ラムダは `<lambda> 行番号` |
+| `flowchart` | 1 つの `Func` の cfg。`if` / `switch` / `case` は判断、ループは `loop-start`、`System.out` などは `io`、`throw` は `return` の形で文字「throw」。例外の辺は種類 `exception`、暗黙の例外は `catch` に入るものだけ(`show_implicit` で全部)。`finally` と `close` の写しは `detail` に経路。到達しない文は `ghost`。switch 式は、`case` ごとの箱から値を受け取る箱へ合流する |
+| `dfd` | 局所変数(`dfg`)、フィールド `C.x`(`ref`。全ファイルの読み書き)。フィールドの図には「どのオブジェクトかは区別しない」と警告(info)を 1 つ出す |
+| `classgraph` | 記号なし = 全部の型。記号あり = その型、親を 3 段まで、直接の子。辺: `inherits` 実線、`implements` 破線、入れ子(`nested`)、フィールドの型(`uses-type`。既定で出し、`--no-fields` で消す。プロジェクトの型だけ)。箱の見出しに `interface` / `enum` / `record` / `sealed` など。メンバはフィールドとメソッド(`method_kind`: static / abstract / default)。`permits` は `inherits` / `implements` の辺の `detail` |
+
+`render.py` に足すのは、辺の種類 `implements`・`nested`・`uses-type` の見た目だけの見込み [案](`implements` は JavaScript の段階と共用)。
+C の `structgraph` は使わず、指定されたら理由を出して終了コード 1。
+
+`list` の種類: `functions`(`kind` は `method` / `constructor`。`class params returns throws modifiers annotations overrides`)、`classes`
+(`category extends implements permits nested_in`)、`fields`(新。C の大域変数に当たるもの)、`imports`、`calls`(`declared`(選ばれた宣言)、
+`dispatch`、`certainty`、`targets`)、`modules`(新)。共通の列は C / Python と同じ名前。
+
+## 15. 検証
+
+### 15.1 考え方
+
+- 正解役は `javac`(コンパイル時に決まること)、`javac` が作ったバイトコード(制御とデータの流れ)、JVM の実行(走った本体)。3 つとも固定版の
+  JDK に入っていて、外部の道具は要らない [確認]。
+- 「全ファイル」は「正解役が受理する全ファイル」。除外は 1 件ずつ理由を出す。
+- **差 0** の定義は層ごとに決める。正解役が答えを持たないものは件数と理由の一覧を出し、別の正解役で確かめる。「比較不能」とだけ書いて終わらせない。
+- 比較はグラフのノードと辺から取る(AST を数え直さない)。正解側の変換は Orion のコードを使わない。
+- 各層の検査に変異の検査を付ける(実装をわざと壊し、検査が気づくことを確かめる)。
+- Python・JavaScript と違い、**名前・型・選ばれた宣言の全部に、静的で全ファイルの正解がある**。データフローにも静的な全ファイルの正解がある
+  (§15.5。Python・JavaScript には無かった)。
+
+### 15.2 属性づけの正解役(名前・型・選ばれた宣言)
+
+`JavacTask.parse()` → `analyze()` の後の木を `TreePathScanner` でたどり、ノードごとに `Trees.getElement`・`getTypeMirror` と、開始・終了の
+オフセットを出す(`JavaPositionOracle` を広げた形)。
+
+**何が取れるか** [確認: 20 行の例、251 ノード]:
+
+- 全部の識別子・メンバ・メソッド呼び出し・`new`・メソッド参照に要素が付いた。答えの無いものは 4 つだけ: `import p.*` の `p.*`、`import static` の
+  メンバ、ラムダ式。ラムダは、式の型(関数型インターフェース)から分かる。
+- 多重定義の選択、可変長引数で渡したか、総称メソッドの推論の後の型、`var` の型、パターン変数とフィールドの区別、外側のクラスのメンバ、
+  メソッド参照の種類が、どれも取れた。可変長か・メソッド参照の種類・実質的 final は公開の API に無く、`--add-exports` で内部のクラスを読む。
+- 上書きは `Elements.overrides`、書かれていないコンストラクタの区別は `Elements.getOrigin`、許された子は `getPermittedSubclasses` で取れた。
+- 複数のモジュールは `--module-source-path` で通り、`module-info` の `requires` / `uses` / `provides` の相手にも要素が付いた。自分のモジュール名と、
+  点つきのモジュール名の先頭には付かない。`-d` を渡さないと 1 件の誤りになり、何も返らない。
+
+**`javac` の木をそのまま使えない所** [確認]:
+
+| `javac` の木 | 扱い |
+|---|---|
+| 書かれていないコンストラクタと `super()`、enum 定数の `new`、record のフィールドを足す | 位置(クラスと同じ)と `Flags` で見分け、`implicit` のノードと比べる |
+| `var` と、型を書かないラムダの引数に、推論した型の木を入れる(位置なし) | 開始位置の無い木は飛ばし、型だけを `Var.type` と比べる |
+| コンパクトコンストラクタに引数と `super()` を足す。本体の `a` は**引数**になる | グラフも引数へ結ぶ(フィールドではない) |
+| `this` / `super` が `FIELD` という種類の要素を返す | `Ope(This)` の `binds_to` と比べる |
+| 配列の `length`・`clone`・`int[]::new` の持ち主が `Array` | `<array>` の相手と比べる |
+
+**JDK のソースをかけるときの条件** [確認: `java.base` の `java/util` と `java/util/concurrent` の 306 本、`java.sql`]:
+
+| 渡し方 | 結果 |
+|---|---|
+| `--release 21` | 誤り(`package exists in another module: java.base`、公開されていないパッケージが見えない) |
+| 何も付けない / `--patch-module java.base=<空のフォルダ>` | 誤り。`super()` などが無答になる |
+| `--patch-module java.base=<そのファイルの根>`(ファイルがその下にある) | **誤り 0、無答 0**(`HashMap.java` 1 本: 4,731 ノード・308 呼び出し) |
+| 同じ形で 306 本を一度に(`package-info` を除く) | 誤り無しで 194,366 ノード・22,410 呼び出し。無答 131。うち呼び出しは 0。末尾の数件は `import p.*` だった(131 件全部の分類はしていない)。実時間 40 秒(ほかの処理と同居、`nice 19`) |
+| `java.sql` を `--patch-module java.sql=…` で | 9,382 ノード・597 呼び出し、無答 20、呼び出しの無答 0 |
+
+- 根のフォルダにほかのソースもあると、`javac` はそれも読む(1 本だけ渡しても、306 本あるフォルダを根にすると 32 秒かかった。1 本だけのフォルダなら 5 秒)。
+  **モジュールごとに 1 回、全ファイルを一度に渡す**のがよい。
+- `--module-source-path src --module m` の形は、`-d` が無いと誤りになる所までしか試していない。
+- 69 モジュール全部がこの形で誤り 0 になるかは確かめていない。`javac` が誤りを出すファイルは除外し、1 件ずつ出す。
+
+### 15.3 名前解決
+
+| 比べるもの | 正解 |
+|---|---|
+| 値の名前(`Use(value)`、`Ope(Member)`)→ `Var` | `getElement` の要素の宣言の位置(ソースにあるもの)か、完全な名前(外のもの) |
+| 型の名前(`Use(type)`)→ `Type` | 同じ |
+| 点つきの名前の部分ごとの分類 | 要素の種類(`PACKAGE` / `CLASS` … / 変数) |
+| `effectively_final`、`constant` | `Flags.EFFECTIVELY_FINAL`、`VariableElement.getConstantValue` |
+| `this` / 修飾つき `this` | 式の型 |
+| ラベル | 答えなし → 木の `break` / `continue` と、囲むラベルを正解側で数える。cfg の検査でも確かめる |
+
+差 0 = `javac` が受理する全ファイルの、位置を持つ全部の識別子で一致。`Unresolved` は、(a) 相手が外にある(完全な名前が一致すれば差なし)、
+(b) 型を求めていない(§12 の範囲の外)に分け、**(b) は差に数えずに件数と割合を出す**。違う宣言に結んだものは 1 件でも差。
+
+### 15.4 制御フロー
+
+**正解役 1: バイトコード**(静的・全ファイル)。Python の `check_py_cfg_bytecode.py` と同じく、文をラベルにした `(A, B, 例外か)` の三つ組の集合を
+両側で作り、一致を求める。命令の後続は、次の命令・ジャンプ先・`switch` の表・例外表。命令の読み取りと後続の計算は、JDK 21.0.2 に入っている
+ASM(`jdk.internal.org.objectweb.asm`。`--add-exports` が要る)でできる [確認]。
+
+**位置の問題と解決** [確認]: `LineNumberTable` は行しか持たない。1 行に書いた switch 式は、全部の `case` が同じ行になる。
+
+- `-Xjcov` の `CharacterRangeTable` は、文と条件の開始・終了の行と桁を持つ(`flow-controller` / `branch-false` の印もある)。しかし 21.0.2 の
+  `javac` は、**record パターンのあるファイルで異常終了する**(試した 2 例とも。`AssertionError: CRT: tree source positions are undefined`)。`HashMap.java` を
+  JDK のソースとしてかけたときも(同じ根のほかのファイルも読まれる形)、別の `AssertionError` で落ちた。全ファイルには使えない。
+- 代わりに、**1 トークンを 1 行に書き直した写し**を `javac -g` にかける。トークンの間の改行は意味を変えないので、`LineNumberTable` の行番号が
+  トークンの番号になる。4 つの入れ子の型を持つクラスの例(535 トークン、外側のクラスの 11 メソッドを比較)で、できた命令の列は元のファイルと**同じ**(`javap -c -p` の差 0 行)、行の表は
+  `case` の本体ごと・条件ごと・呼び出しごとに細かくなった。
+- 注意: 行番号は 65,535 まで(JVMS §4.7.12)。大きなファイルは、文と `case` の先頭だけで改行する。テキストブロックは中に改行を含むので、番号の
+  表を別に持つ。書き直しには Orion の字句解析でなく `javac` の字句解析を使う。元のファイルとの命令の列の一致を毎回確かめる。
+
+**`javac` が変える所**と、比べ方 [確認: 試した例の `javap -c`]:
+
+| `javac` がすること | 比べ方 |
+|---|---|
+| `finally` を出口ごとに写す | 行が同じなので、ラベルの集合では自然に重なる。写しごとの行き先は、写しの入口から行き先までをたどって比べる |
+| try-with-resources の `close`、`null` の検査、`addSuppressed` | 資源の行のラベルにまとまる。`exit` の写しと比べる |
+| 文字列の switch を `hashCode` / `equals` と番号の 2 段にする | 1 段目は判断の行の中に閉じる。2 段目の表の行き先を使う |
+| enum の switch(`ordinal`。別の最上位の enum は `$SwitchMap$`) | 表の行き先を使う |
+| パターンの switch(`typeSwitch`、番号を進めて選び直す) | 選び直しの番号(定数)より前の `case` への辺を除く |
+| 網羅的な switch に `MatchException` を足す | §7.2 の暗黙の辺と比べる |
+| 定数の条件を畳む | §7.6 の B |
+| `assert` を `$assertionsDisabled` の検査にする | 合成のフィールドの読みとして、`assert` の行の中に閉じる |
+| ラムダの本体を `lambda$m$0` にする | 番号でなく、最初の行(トークンの番号)で対応させる |
+| `instance-init` を各コンストラクタに写す | `super(…)` の後の写しを切り出し、`Func(instance-init)` と比べる。残りをコンストラクタと比べる |
+| 空の `try`・空文・宣言だけの文に命令を出さない | `no_code=True` は透過。`no_code` の付け方も比べる |
+| `synchronized` の解放と、その例外表 | ラベルの中に閉じる |
+
+**例外の辺**: 命令が投げうる例外は、JVMS §6.5 の命令ごとの記述に書かれている(V8 と違い、公開の表がある)。正解側は「投げうる命令 × 例外表」を、
+型で絞る: 命令の例外の型、`invoke*` は呼び先の `Exceptions` 属性 + 非検査例外、`athrow` は積まれた値の型。例外表の型だけで絞ると、
+`catch (IOException)` に `1 / n` からの辺が残る。この絞り込みは正解側で独立に書く(まだ試していない [案])。
+
+**正解役 2: 1 命令ずつの実行**(小さな事例集、辺の被覆 100%)。JDK の JDI(`com.sun.jdi`)で、`StepRequest.STEP_MIN` を使って 1 命令ずつ進め、
+メソッド・命令の番号・行の並びを取る。例外は `ExceptionEvent` で、投げた命令と受け取る命令の番号が取れる。`continue` / `break` / `finally` を含む
+関数と、例外、ラムダで、期待どおりの並びが取れた [確認: 67 命令、実時間 1.5 秒]。
+
+**到達しない文・確実な代入**: `javac` が受理すること自体が、JLS §14.22 と §16 の検査になる(`return; int x;`、`while (false) { … }`、未初期化の読みを
+拒否し、`if (false) { … }` を受理する [確認])。
+
+差 0 = 全メソッドで正解役 1 の三つ組の集合と一致。事例集では、観測した遷移が全部グラフにあり、グラフの全部の辺がどれかの実行で起きる。
+
+### 15.5 データフロー
+
+**正解役 1: バイトコードの到達定義**(静的・全ファイル)。ASM の `Analyzer` と `SourceInterpreter` は、命令ごとに「その局所の枠に最後に書いた命令の
+集合」を求める。`LocalVariableTable`(`-g`)で枠を名前に、1 トークン 1 行の写しで命令をソースの位置に戻せば、`dfg` の辺(定義 → 使用)と
+そのまま比べられる。
+
+- `for` / `try` / `finally` / `continue` / `break` を含む関数で、手で求めた到達定義と一致した [確認]。
+- `java/util` と `java/util/concurrent` の 846 クラス・9,128 メソッド・局所の読み 68,574 件で、解析の失敗 0、**定義の無い読み 0**、7 秒 [確認]。
+  グラフとの比較はまだ(グラフが無い)。
+- **例外の辺は、投げうる命令からだけ出すように上書きする**。ASM の既定は `try` の範囲の全部の命令から出すので、届かない定義が混ざる
+  [確認: 上の関数で、`r += f(i)` の後の `r` が例外用の `finally` に届くことになった。投げうる命令に絞ると消えた]。
+
+答えを持たない範囲:
+
+| 範囲 | 扱い |
+|---|---|
+| 定数変数の読み(命令に値が埋め込まれる [確認]) | 定義は宣言 1 つ。`getConstantValue` のある変数の読みとして数え、宣言へ結ばれていることを確かめる |
+| 到達しない文の中 | `dfg` を持たないことを確かめる |
+| `javac` の一時の枠(`finally` の値の退避、パターン、反復子) | `LocalVariableTable` に名前が無い。写した元までたどる |
+| `dup` した値(`x = y = f()`、`i++` の値)、同じ文の中の読み書きの順 | 命令の順で決まる。式の中の `Use` は、`iload` / `iinc` の並びと評価の順で対応させる |
+| フィールド、配列の要素 | `getfield` / `putfield` の(持ち主、名前)で、どのフィールドかだけを比べる。オブジェクトの区別は範囲外 |
+| 値がラムダへ捕まえられる所 | `invokedynamic` の引数の読み。ソースでは、ラムダの中の使用。外側の枠の定義と `ref(closure)` の先が同じことを確かめる |
+
+**正解役 2**: 確実な代入。`javac` が受理した全ファイルで、`dfg` の入り辺の無い局所の読みが 0(定義の漏れの検査。バイトコードを使わない)。
+
+**正解役 3: 変異の検査**: 定義を 1 つ落とす、例外の辺に束縛の後の状態を載せる、条件つきの書き込みで前の定義を消す、`finally` の写しを 1 つにする、など。
+
+### 15.6 呼び出し
+
+**選ばれた宣言**(`ref(access=call)`、`access=method-ref`): §15.2 の `getElement` と、全部の呼び出しで一致。`Call.phase` は
+`varargsElement` の有無で「可変長か」だけを比べる(strict と loose の区別は `javac` の外に出ない)。向きを決めて比べる:
+
+- グラフが 1 つに決めた: `javac` と同じ宣言であること(**差 0**)
+- グラフが多重定義の候補を残した: `javac` の答えが候補に入っていること(**差 0**)。残した件数と割合を報告する
+- グラフが `Unresolved`(受け手の型が分からない): 差に数えない。**件数と割合を報告する**(D1 の段階を上げる判断の材料)
+
+**第二の答え: バイトコードの `invoke*`**(持ち主、名前、記述子)。`javac` の内部の木と独立ではない(同じ `javac` の後の段)が、書かれた式の無い呼び出し
+(反復、`close`、ボクシング、`super()`)が見える。持ち主は宣言した型ではなく**受け手の型**(JLS §13.1)なので、上へたどって比べる
+[確認: `i.toString()` は `I0.toString`、`v.fi()` は `V.fi`。`getElement` は `Object.toString` と `Ba.fi`]。
+
+**走る本体**(`call` 層):
+
+| 何を | 正解役 |
+|---|---|
+| 上書きの集合(`type(overrides)`、候補) | `Elements.overrides` を全部の組に(静的・全ファイル)[確認: 小さな例] |
+| `dispatch=direct` の理由 | 修飾子と `getPermittedSubclasses` から正解側で計算 |
+| 観測した呼び先が、グラフの辺か理由の合う `Unresolved` で説明できる | JDI の `MethodEntryEvent` と、呼び元のフレームの命令の番号 [確認: ラムダは、間に JVM が作ったクラスのフレームが入る] |
+| `direct` の辺が実行と食い違わない。`complete=True` の候補の外が呼ばれない | 同じ記録 |
+
+JDI は 1 命令ずつ止めるので遅い。公開プロジェクトのテストには、JDK の ASM で記録の命令を埋め込む Java エージェントを使う [案。試していない]。
+
+### 15.7 型
+
+| 何を | 正解役 |
+|---|---|
+| 親・インターフェース・`permits` | `TypeElement.getSuperclass` / `getInterfaces` / `getPermittedSubclasses` [確認] |
+| 宣言された型、`throws`、型変数の境界 | `asType()` と `getBounds()` の綴りを正規化したもの |
+| 式の型 | `getTypeMirror`。求めたものだけ比べ、求めなかった件数を出す。捕捉した型は消去して比べる |
+| 関数型インターフェース | ラムダ・メソッド参照の式の型 |
+| 暗黙の修飾子 | `Element.getModifiers` |
+
+### 15.8 取り込み・プロジェクト
+
+| 何を | 正解役 |
+|---|---|
+| import の行き先 | `getElement`。オンデマンドと `static` は、使った名前の要素の持ち主が、その import の型(かその親)であること |
+| パッケージ・モジュールの所属 | `Elements.getPackageOf` / `getModuleOf` |
+| `module-info` の指令 | `ModuleElement.getDirectives`(今の `check_java_modules.py` は 640 指令を照合済み [文書]) |
+| 結合 | 1 本ずつ作って結合した結果と、全部を一度に作った結果が同じ。1 ファイルの変更・追加・削除の後も、最初から作った結果と同じ |
+
+### 15.9 コーパス
+
+| コーパス | 数 | 使う層 | 備考 |
+|---|---|---|---|
+| JDK 21.0.2 の `src.zip` | 15,405 本・69 モジュール [文書。数は確認] | 全部の静的な層 | モジュールごとに `--patch-module`。`java.base` 3,462、`java.desktop` 2,760、`jdk.localedata` 1,878(データの表が多い)、`java.xml` 1,778 |
+| langtools の入力 | 44 本(両者が受理するのは 32)[文書] | 名前、型 | 属性づけまで通る本数は未確認 |
+| `tests/languages/java` の例 | 21 本 | 全層 | 新しい構文(record パターンなど)がある |
+| 専用の例 | 層ごとに作る | 全層、実行 | JDK のソースに出ない種類(分解パターン、型への注釈など [文書])を埋める |
+| 公開プロジェクト(固定版) | §17 D8 | 結合、呼び出し、実行 | JDK には JDK 以外への依存と、普通の業務コードの書き方が無い |
+
+JDK の配布物に入っている `.class` は正解に使わない。JDK 自身は別の設定で作られていて、文字列の連結が `invokedynamic` でなく `StringBuilder` になる
+など、命令が違う [確認: `Optional`]。同じ `javac` で作り直す(306 本で 846 クラス、実時間 47 秒 [確認])。
+
+### 15.10 まとめ
+
+| 層 | 主の正解役 | 比べるもの | コーパス | 正解役が答えを持たない範囲と扱い |
+|---|---|---|---|---|
+| 位置 | `SourcePositions` | 全ノードの範囲 | 全部 | `javac` にだけある・Orion にだけあるノード → 名前つきの分類(V0) |
+| 名前解決 | `Trees.getElement` | 識別子 → 宣言 | 全部 | ラベル → 木から数える + cfg。`import` の `*` と `static` → 使った名前で |
+| 型・階層 | `Elements` / `Types` | 親、上書き、式の型 | 全部 | 求めなかった式の型 → 件数を報告 |
+| 選ばれた宣言 | `Trees.getElement` | 呼び出し・メソッド参照 → 宣言 | 全部 | なし(試した範囲では、呼び出しの無答 0) |
+| 走る本体 | `Elements.overrides`、JDI の記録 | 候補の集合、観測した呼び先 | 全部 / 事例集・公開プロジェクト | プロジェクトの外の子 → `complete=False` と言う。リフレクション → 追わない |
+| 制御フロー | バイトコード(1 トークン 1 行の写し) | 三つ組の集合 | 全部 | 命令の出ない文 → `no_code` の一致。式の中の分岐 → 比べない |
+| データフロー | バイトコードの到達定義(ASM) | 定義 → 使用 | 全部 | 定数変数、到達しない文 → §15.5。オブジェクトの区別 → 範囲外 |
+| 取り込み | `getElement`、`ModuleElement` | 行き先 | 全部 | — |
+| 複雑度 | `javac` の木から数え直す | 値 | 全部 | 独立した第二の答えが無い(弱い) |
+| 構文エラーの位置 | `JavacTask.parse` の最初の診断 | 受理 / 拒否、位置 | 拒否の台帳、変異 | — |
+
+## 16. 確かめたことと、確かめていないこと
+
+### 16.1 この案を書くときに動かした条件
+
+- OpenJDK 21.0.2+13(`$ORION_JDK`)の `javac`・`javap`・`java`、`jdk.compiler` の API、`java.base` の中の ASM、`jdk.jdi`。Orion は
+  `bc34f65e` の `parse --json` / `graph` / `analyze`。
+- 自作の例: 名前と型 2 本(20 行と 6 行)、制御フロー 5 本、呼び出し 1 本、継承と上書き 2 本、モジュール 2 つ(6 本)、誤りの例 12 個、JDI の例 1 本、
+  `CharacterRangeTable` の 1 行の例 20 個あまり。
+- JDK のソース: `java.base` の `java/util` と `java/util/concurrent`(306 本)の属性づけ・コンパイル・到達定義、`java.sql` の属性づけ。
+- ほかの処理と同居した機械で流したので、時間は参考。
+
+### 16.2 呼び出しの標本(D1 の材料)
+
+上の 306 本の、書かれた呼び出しと `new`(匿名クラスを除く)21,620 件を `javac` の API で数えた [確認]。
+
+| 項目 | 件数 | 割合 |
+|---|---|---|
+| 受け手の型の中で、名前と引数の数だけで 1 つに決まる | 19,254 | 89.1% |
+| 多重定義が残る: 引数が全部、変数・定数・キャスト・`new`・その演算 | 1,922 | 8.9% |
+| 多重定義が残る: 引数に呼び出しや条件式がある | 442 | 2.0% |
+| 多重定義が残る: 引数にラムダ・メソッド参照がある | 2 | 0.0% |
+| 受け手が別の呼び出しの結果(`a.b().c()`)。うち総称メソッドの推論が要る | 535 のうち 28 | — |
+| 走る本体が静的に 1 つ(コンストラクタ 3,396、`static` 4,486、`private` 1,883、`super` 123、`final` 4,775) | 14,663 | 67.8% |
+| 仮想呼び出し | 6,957 | 32.2% |
+
+**この標本は偏っている**: `java.util` は、ラムダ(94)とメソッド参照(26)がほとんど無い古い書き方で、`final` が多い。`stream` を使う普通の
+業務コードでは、推論の要る割合がずっと高いはず。D1 の判断には、公開プロジェクトで同じ数を取る。「受け手の型が分かっている」ことを前提にした
+数であることにも注意。
+
+### 16.3 確かめていないこと
+
+- 69 モジュール全部の属性づけとコンパイルが誤り 0 で通るか。所要時間とメモリ。
+- 1 トークン 1 行の写しを、大きなファイル・テキストブロック・ユニコードエスケープのあるファイルで作れるか。`java/util` では試していない。
+- 例外の型で絞った三つ組の作り方(§15.4)。`invoke*` の `Exceptions` 属性を使う部分。
+- 定数の条件の畳み込みの全部の形(§7.6)。
+- Java エージェントでの記録(§15.6)。公開プロジェクトのテスト。
+- 式の型の計算(§12)の作業量。§17 の見積もりは相対の目安で、測っていない。
+- JVMS の節番号と、命令ごとの例外の一覧(文書が手元に無い)。
+- 注釈処理(`-proc:none` で全部流した)。
+
+### 16.4 共通スキーマで足りない所
+
+| 足りないもの | 影響 |
+|---|---|
+| `ref` / `include` の辺に確度の属性が無い | JavaScript の段階で足すものを使う |
+| `ref` の `access` に `type` / `method-ref` が無い。今の `access=call` は `Use` → `Var` にだけ使う | `java_model.py` に足す。`Call` → `Func` の `ref` は新しい使い方 |
+| `type` の `relation` に `implements`・`constraint`・`permits`・`overrides`・`hides`・`throws`・`function-type`・`derived-from`・`uses`・`provides` が無い | 前の 2 つは JavaScript と共用。残りを足す |
+| cfg の `branch` に `yield` が無い | 足す |
+| cfg の辺に例外の型が無い | `exc_types` を足す |
+| 書かれていない宣言の印が無い | `implicit=True` |
+| `Var.role` の `field` は C にあり、Python は `attr` | C の `field` を使う |
+| `Import` は Python、`With` は Python の語彙 | そのまま使う |
+| `list` に `fields` / `modules` が無い | 一覧の追加 |
+| CLI とエンジンの分岐が「C か Python」 | 共通の土台の作業(先に終わっていること) |
+
+## 17. 決めていないこと
+
+作業量は相対の目安(小・中・大)で、測ったものではない。
+
+| # | 決めること | 選択肢 | 作業量と効果 | 勧め |
+|---|---|---|---|---|
+| D1 | **式の型をどこまで計算するか** | (1) しない(名前と引数の数だけで候補)/ (2) 書かれた型と単純な式の型、クラスの型引数の置き換えまで(§12)/ (3) JLS §15.12 と §18 を全部(総称メソッドの推論、ラムダの型) | (1) 小。受け手の型が要る `a.b().c()` やフィールドの多くが解けず、`javac` という全問の正解役がいる利点を使えない / (2) 中〜大。§16.2 の標本では、多重定義の残り 10.9% のうち 8 割が単純な引数 / (3) 大。JLS §18 の実装。差 0 を全部の呼び出しで言える | **(2) を先に、(3) を別の段階で**。(2) は「決めた答えの差 0、決めなかった件数を報告」で受け入れ、公開プロジェクトで未解決の割合を見てから (3) に進むか決める。(2) の型の表現は、(3) で作り直さずに済む形(型変数と型引数を持つ)にする |
+| D2 | **仮想呼び出しの表し方** | (1) 選ばれた宣言を `ref`、走る本体を `call` に分ける(§9.1)/ (2) `call` で、宣言された型のメソッドへ `direct`、上書きへ `candidate` | (1) 小。`direct` の意味が全言語でそろう。図は破線が増える / (2) 小。見やすいが、上書きが走るときに `direct` が誤りになる | **(1)**。見やすさは図の側で補う(選ばれた宣言の箱を 1 つ描き、「実装 n 個」と書く。§14) |
+| D3 | **JDK と jar の型** | (1) 名前だけ / (2) JDK の公開 API の宣言の表を作って同梱 / (3) 利用者の JDK のクラスファイルを読む / (4) JDK のソースを解析 | (1) 小。`String s` の `s.trim().isEmpty()` も解けず、JDK の多重定義・例外の型の親・関数型インターフェースが分からない / (2) 中。JDK が無い環境でも同じ結果。大きさと、JDK から作った表の許諾の確認が要る / (3) 中。jar も同じ部品で読める。結果が利用者の JDK の版で変わる。`lib/modules` は独自の形式なので、`jmods/*.jmod`(配布物による)か別の手段が要る / (4) 大。遅く、利用者にソースが要る | **(2) を既定、jar は (3) の読み取り部品を `classpath` の指定があるときだけ**。(2) の表は固定版の JDK から道具で作り、`javac` の `Elements` と突き合わせる。**`ct.sym` は使えない**: 21.0.2 の `ct.sym` に入っているのは 8〜20 の分で、21 の宣言は無い [確認]。許諾はユーザの確認が要る |
+| D4 | **暗黙の例外の辺** | (1) `throw` 文と呼び出しの `throws` だけ / (2) JVMS の命令の表のとおり全部。`null` にならないと言語が保証するもの(`this`、`new`)だけ除く(§7.3)/ (3) (2) + 値の解析で減らす | (1) 小。`catch (NullPointerException e)` や `finally` へ行く道が欠け、バイトコードと合わない / (2) 中。正解役と全部比べられる。辺が多い / (3) 大。正解役が無い | **(2)**。図では既定で隠す(`catch` に入るものだけ描く) |
+| D5 | **暗黙の呼び出し** | (1) 作らない / (2) §9.6 の表(言語の規則が呼び先を決めるもの)/ (3) (2) + ボクシング・文字列の switch など実現の方法も | (1) 0。自作の `Iterator`・`close`・`toString` への呼び出しが見えない / (2) 小〜中 / (3) 中。雑音が増える | **(2)** |
+| D6 | **注釈処理**(Lombok など、ソースに無いメンバ) | (1) 対応しない。見つからないメンバの理由に「注釈処理が作る可能性」と書く / (2) Lombok の主な注釈(`@Getter`、`@Data` など)を真似る / (3) 生成されたソースがあれば読む | (1) 小 / (2) 中。正解役は Lombok 自身になり、版の追随が要る / (3) 小 | **(1) + (3)**。(2) は使う人が出てから |
+| D7 | **プレビュー機能** | (1) 拒否のまま / (2) `--enable-preview` に当たる指定で受理 | (1) 0 / (2) 中。文法の台帳を作り直す | **(1)**。版を上げる(Java 25 など)のは別の決定にする |
+| D8 | **実コードのコーパス** | (A) JDK と langtools と自作の例だけ / (B) + 公開プロジェクトを数本固定 | (A) 小。静的な層は 15,405 本で足りるが、結合・`classpath`・ラムダの多い書き方・テストの実行が弱い / (B) 中 | **(B)**。条件: 許諾が明確、依存が少ない、ソースの生成が要らない、テストが JUnit だけで動く、ラムダと `stream`・record・`sealed`・モジュールをそれぞれ 1 本以上。候補(名前だけ。版・中身・許諾は未確認): Apache Commons Lang、Gson、JUnit 5、jsoup、Guava、Jackson core、Spring PetClinic |
+| D9 | 到達しない文の基準 | (1) `javac` が命令を出すか(§7.6 の B)/ (2) JLS §14.22 | どちらも小 | **(1)**。C・Python と同じ考え(コンパイラが刈る枝を刈る)で、比べられる |
+| D10 | 初期化子の単位 | (1) クラスに 1 つずつの `static-init` / `instance-init`(§5.1)/ (2) フィールドごと・ブロックごとに `Func`(JavaScript の案と同じ) | (1) 小。順番と例外の流れが正しい / (2) 小。図は細かいが、順番を別に表す必要がある | **(1)** |
+| D11 | `static-init` の引き金 | (1) `Type` からの 1 本だけ / (2) 引き金になりうる全部の文から `candidate` | (1) 小 / (2) 中。辺が非常に多い | **(1)** |
+| D12 | ビルドの設定 | (1) 読まない(`source_path` / `classpath` の指定だけ)/ (2) Maven・Gradle の標準の形を読む | (1) 0 / (2) 大。Gradle は実行しないと分からない | **(1)** |
+
+D1・D3・D8 はユーザの判断、ほかは司令塔の判断でよいと見る。
+
+## 18. 段階の切り方
+
+段階の名前は、JavaScript の J1〜J11 と紛れないように JA1〜JA11 とする。1 つの段階 = 仕様の確定(この文書の該当する節を直す)+ 実装 + 検査 + 独立した検証役の監査。前の段階の検査を流し直してから次へ進む。
+「全ファイル」は `src.zip`・langtools・リポジトリの例・専用の例のうち、`javac` が(属性づけまで)受理するもの。
+
+| 段階 | 中身 | 受け入れ基準 |
+|---|---|---|
+| **V0** | 位置の付与。全ノードの範囲、文字列の欄の範囲(§4)、`nameRange`、文書コメント。`(x) = 4` の受理(§2.4) | 引き継ぎ書 §3.5 の案: (1) 全 Orion ノードに範囲と行・桁(欠け 0)、(2) 種類ごとに宣言した対応規則で `javac` の範囲と差 0、(3) `javac` の位置ありノードは、対応するノードか名前つきの除外に入る(分類不能 0)、(4) 位置を除いた AST が不変、(5) 変異の検査。加えて、文字列の欄(型・名前)の範囲も `javac` の `IDENTIFIER` / `MEMBER_SELECT` と差 0 |
+| **JA1** | 宣言のノードと 1 ファイルの名前解決のうち、型の計算が要らないもの(§5、§6)。`File` / `Type` / `Func` / `Var` / `Use` / `Block`、`ast`・`ref` 層。属性づけの正解役 `JavaAttrOracle` | 局所変数・引数・型変数・パターン変数・修飾の無いフィールド(同じファイルの中で宣言されたもの)が、全ファイルで `getElement` と差 0。決めなかったものは理由ごとの件数(使う所と宣言の間に、親をまだ解けない型が挟まる名前は、継承したメンバに隠されうるので決めない)。§6.3・§6.4 の表が全部一致。変異を全部検出 |
+| **JA2** | ソースの無い型の宣言(D3)、型の階層、複数ファイルの宣言の結合、import とモジュール(§10、§11、§13) | 型の名前・親・`permits`・上書き・暗黙のメンバ・暗黙の修飾子が、全ファイルで差 0(未解決 0)。同梱の表が `Elements` と差 0 |
+| **JA3** | 式の型(§12)と、選ばれた宣言(§9.4)。残りのノード(式・呼び出し)、`list`、`analyze` の接続 | 決めた答え(フィールド・メソッド・式の型)が差 0、残した候補に `javac` の答えが必ず入る、未解決と候補の割合を報告。呼び出し・文・import の一覧が `javac` の木と差 0。`analyze` が空の成功を返さない |
+| **JA4** | 制御フロー(§7)。1 トークン 1 行の写しと、JDI の記録 | 三つ組がバイトコードと全メソッドで差 0。事例集で説明できない遷移 0・辺の被覆 100%。`reachable` / `no_code` が一致 |
+| **JA5** | データフロー(§8) | 定義 → 使用の組が、バイトコードの到達定義と全メソッドで差 0。定義の無い局所の読み 0(全ファイル)。変異を全部検出 |
+| **JA6** | 走る本体(§9.2、§9.3、§9.5、§9.6) | 候補の集合が `Elements.overrides` から計算したものと差 0。事例集の実行で、説明できない呼び先 0・`direct` の食い違い 0・`complete=True` の反証 0 |
+| **JA7** | キャッシュ、並列、`classpath`(§13) | 1 ファイルの変更・追加・削除で、作り直した結果と、最初から作った結果が同じ |
+| **JA8** | 図(§14)、エンジンの接続 | 4 種類 × 4 形式が事例の全部で作れ、実務規約(C §8.1)の検査を通る。ほかの言語の図が不変 |
+| **JA9** | 実コード: 公開プロジェクト(D8)で全層の検査とテストの実行の記録 | 静的な層の差 0、説明できない呼び出し 0、`direct` の食い違い 0。時間とメモリの実測。未解決の割合から D1 の (3) を判断 |
+| **JA10** | (D1 で決めたら)総称メソッドの推論、ラムダの型(JLS §15.12.2.6、§18) | 全ファイルの全部の呼び出しで、選ばれた宣言が差 0・未解決 0 |
+| **JA11** | 構文エラーの位置(§2.4)、寛容モード | 拒否の台帳・langtools・変異(固定の種)で、最初の誤りの位置が `javac` と差 0。台帳は両者の位置を別々に固定するのをやめ、差があれば失敗にする。寛容モードは、壊れていない部分のグラフが、その部分だけのファイルと同じ |
+
+順番の理由:
+
+- V0 が全部の前提(正解役との突き合わせは位置で行う)。
+- JA1 → JA2 → JA3: 継承したメンバと受け手の型には階層が要り、階層には複数ファイルの型の名前が要る。だから Java では、**結合の中心(宣言の収集と import)が
+  呼び出しより前に来る**(Python・JavaScript とは逆)。
+- 制御フロー(JA4)は、例外の型と `throws`(JA2・JA3)、定数変数(JA1)を使う。例外の辺以外は JA1 の後に始められる。
+- データフロー(JA5)は JA1 と JA4 を使う。走る本体(JA6)は JA3 だけを使うので、JA4・JA5 と並行できる。
+- JA11 の「位置」は V0 の後ならいつでも始められる(完成の基準に入っているので、最後に残さないほうがよい)。

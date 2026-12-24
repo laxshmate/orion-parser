@@ -380,6 +380,11 @@ def main() -> None:
                            help="Python: the property graph (default) or the legacy analysis ($ORION_PY_ENGINE)")
     p_analyze.set_defaults(func=cmd_analyze)
 
+    for command in (p_parse, p_tokens):
+        command.add_argument("--source-type", choices=("auto", "script", "commonjs", "module"), default="auto",
+                             help="JavaScript: how to read the file (default auto: as Node decides from the "
+                                  "extension, package.json \"type\" and the syntax)")
+
     from orionparser.languages.typescript.options import project_argument
     for command in (p_parse, p_tokens, p_analyze):
         command.add_argument("-I", dest="include_dirs", action="append", default=[], metavar="DIR",

@@ -1338,7 +1338,7 @@ def test_let_binding_and_return_statement_boundaries(tmp_path):
     nested = parser.parse("label: var\nreturn x;")["body"]
     assert nested[0]["body"]["declarations"] == [] and nested[1]["argument"]["name"] == "x"
     with pytest.raises(ValueError):
-        get_pipeline(tmp_path / "lists.js").parse("return x;")
+        get_pipeline(tmp_path / "lists.js", source_type="script").parse("return x;")
 
 
 def test_colliding_declarations_cli(tmp_path):

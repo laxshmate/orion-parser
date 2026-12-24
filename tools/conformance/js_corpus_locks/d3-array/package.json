@@ -1,0 +1,14 @@
+{
+  "name": "d3-array-corpus-test-deps",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "internmap": "1 - 2"
+  },
+  "devDependencies": {
+    "d3-dsv": "3",
+    "d3-random": "2 - 3",
+    "jsdom": "21",
+    "mocha": "10"
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "note": "Public projects the JavaScript / TypeScript checks run on (spec 15.9, D5). Only this list, the checksums and the lock files are in the repository; tools/conformance/js_corpus.py fetches the sources outside it.",
+  "projects": [
+    {
+      "name": "express",
+      "version": "4.21.2",
+      "repository": "expressjs/express",
+      "commit": "1faf228935aa0a13111f92c28ee795be64ce3f0f",
+      "sha256": "c9999a37b51e814ea0c0180b0075a7b8a25cda34e24b37641a6acffcf049d453",
+      "license": "MIT",
+      "kinds": ["commonjs", "prototype-object"],
+      "install": "test-deps",
+      "test": ["node_modules/mocha/bin/mocha.js", "--require", "test/support/env", "--reporter", "dot", "--check-leaks", "test/", "test/acceptance/"]
+    },
+    {
+      "name": "stylus",
+      "version": "0.59.0",
+      "repository": "stylus/stylus",
+      "commit": "8e29ff39fb563f91ef4eaff9b2c9f29e2a1910ec",
+      "sha256": "c3c59eac177c29f4b2925d67190f897b871f3ebcd529323cf87ffb661369eeb1",
+      "license": "MIT",
+      "kinds": ["commonjs", "prototype"],
+      "install": "test-deps",
+      "test": ["node_modules/mocha/bin/mocha", "test/", "test/middleware/", "--require", "chai", "--check-leaks", "--reporter", "dot"]
+    },
+    {
+      "name": "commander",
+      "version": "14.0.0",
+      "repository": "tj/commander.js",
+      "commit": "395cf7145fe28122f5a69026b310e02df114f907",
+      "sha256": "64a7e81391419a7aeb8f55f3097891c5d9d24c457551421d9fb7d574ca996fc6",
+      "license": "MIT",
+      "kinds": ["commonjs", "class", "exports"],
+      "install": "own-lock",
+      "test": ["node_modules/jest/bin/jest.js", "--maxWorkers=2", "--coverage=false"],
+      "test_note": "The tests call program.parse() with the process arguments, so jest runs in worker processes (not --runInBand)."
+    },
+    {
+      "name": "d3-array",
+      "version": "3.2.4",
+      "repository": "d3/d3-array",
+      "commit": "94d4541626ae3ac6c847e3d4c6e31aca1a8879b4",
+      "sha256": "1a39839a36d46ea620b2a7b6347eaf67b69d6994b8331a051596f5d13bf48945",
+      "license": "ISC",
+      "kinds": ["esm", "exports"],
+      "install": "test-deps",
+      "test": ["node_modules/mocha/bin/mocha.js", "--reporter", "dot", "test/**/*-test.js"]
+    },
+    {
+      "name": "yaml",
+      "version": "2.8.1",
+      "repository": "eemeli/yaml",
+      "commit": "1dc3c3ba06971613d0bcb772da4711ca25343dac",
+      "sha256": "2d9dbc3e67ebc28a648ae76dce03046c8e6eee262970393e53a797076ca55b91",
+      "license": "ISC",
+      "kinds": ["typescript", "class", "exports"],
+      "install": "own-lock",
+      "test": ["node_modules/jest/bin/jest.js", "--config", "config/jest.config.js", "--runInBand", "--testPathIgnorePatterns", "tests/_utils", "tests/json-test-suite", "tests/yaml-test-suite"],
+      "test_note": "tests/yaml-test-suite.ts and tests/json-test-suite.ts read git submodules that a source archive does not contain: both are left out."
+    },
+    {
+      "name": "zustand",
+      "version": "5.0.6",
+      "repository": "pmndrs/zustand",
+      "commit": "b5845a9daa2d413f925715587f8bf1867b1f7ea6",
+      "sha256": "7e10000aa8cd20b54a7645e03023cfa5832b925914a329e0bcba1015b5fcefe9",
+      "license": "MIT",
+      "kinds": ["typescript", "tsx", "jsx", "tsconfig-paths", "exports"],
+      "install": "test-deps",
+      "test": ["node_modules/vitest/vitest.mjs", "run", "--no-file-parallelism"]
+    },
+    {
+      "name": "zod",
+      "version": "4.1.0",
+      "repository": "colinhacks/zod",
+      "commit": "2ca716d6313dcfab425d3555ac8bf85929bc57a4",
+      "sha256": "92dc0147d990f281c6e8b0aba11aeb05ab69e1c8d18a53138244e9a739f2fc9f",
+      "license": "MIT",
+      "kinds": ["typescript", "class", "workspaces", "exports", "tsconfig-custom-conditions"]
+    },
+    {
+      "name": "vscode-languageserver-node",
+      "version": "release/jsonrpc/8.2.0",
+      "repository": "microsoft/vscode-languageserver-node",
+      "commit": "a705ba5e4d32b1583ac7f2daa8c71652d8bf1f93",
+      "sha256": "54085dd118f69f645cf9cfb1136dcb75d70503011678653f49409355c7fd4854",
+      "license": "MIT",
+      "kinds": ["typescript", "class", "tsconfig-references"]
+    },
+    {
+      "name": "preact",
+      "version": "10.26.9",
+      "repository": "preactjs/preact",
+      "commit": "ee12c201d673fa577922ce9d2e745a4f210e3a25",
+      "sha256": "edff580d5f5bef8ff8d9833af7d5bf305d753e97b41ace4ce816bc6767d7290e",
+      "license": "MIT",
+      "kinds": ["esm", "jsx", "prototype", "exports"]
+    },
+    {
+      "name": "hono",
+      "version": "4.9.0",
+      "repository": "honojs/hono",
+      "commit": "82bdc4dff0bfd0b425860db8e25c14d25ca6534d",
+      "sha256": "bb7fc2eace8400951b37ec3472a6d0ab193178227dc8306ffa686d562250b538",
+      "license": "MIT",
+      "kinds": ["typescript", "tsx", "esm", "class", "exports"]
+    }
+  ]
+}

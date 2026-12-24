@@ -16,7 +16,8 @@ def pipeline_for(path, args):
     """The parser of a file, set up from the command line."""
     return get_pipeline(path, typescript_options=getattr(args, "tsconfig", None),
                         c_includes=getattr(args, "include_dirs", ()), c_defines=getattr(args, "defines", ()),
-                        ast_shape=getattr(args, "ast_shape", "estree"))
+                        ast_shape=getattr(args, "ast_shape", "estree"),
+                        source_type=getattr(args, "source_type", "auto"))
 
 
 @dataclass
