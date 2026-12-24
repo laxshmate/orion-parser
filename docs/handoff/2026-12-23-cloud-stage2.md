@@ -9,7 +9,7 @@ Maker Z の残りの項目は実装が終わり、統合ブランチ `cloud/audi
 **表の検査 9 項目・再測定・Checker 3 の攻撃がすべて基準どおりか、それ以上**です。
 テスト全体は 5466 passed、153 skipped、56 failed、59 errors です(130 ファイル)。落ちているのは段階 1 と同じもの(PC にしか無いファイルを使う 49 failed・59 errors と、Windows 専用の 7 件)だけで、段階 2 の変更で落ちるようになったテストは 0 件です。
 独立検証(Checker 4)の判定は **FAIL** です(§5)。再実測の退行は 0 件、段階 2 が新しく作った誤拒否も 0 件ですが、新しい攻撃で
-「以前は一致し今は位置や文言が違う」退行 65 本と、仕様が実装済みと書く規則の中の不一致が見つかりました。Maker 3 人(Zc / Zd / Ze)に差し戻し、3 人とも完了して、統合担当(Zi)が 1 本にまとめているところです(§5 の「差し戻し」)。
+「以前は一致し今は位置や文言が違う」退行 65 本と、仕様が実装済みと書く規則の中の不一致が見つかりました。Maker 3 人(Zc / Zd / Ze)に差し戻し、統合担当(Zi)が 1 本にまとめました(`095d7c22`)。司令塔の測定では表の検査・再測定・攻撃とも基準どおりで、Checker 4 の 7 集合の一致も増えています(§3)。さらにユーザの決定(構成名だけの三つ組は TargetMismatch)を入れた `62290dfb` を、**Checker 5 が検証中**です。
 **`feat/c-property-graph` への統合はしていません**(ユーザの了承が要ります)。
 
 ## 2. ブランチ
@@ -19,8 +19,13 @@ Maker Z の残りの項目は実装が終わり、統合ブランチ `cloud/audi
 | `cloud/env-setup` | 段階 1 の成果(環境の道具、`gnu_env.py`、POSIX のパスの 1 行) |
 | `cloud/audit9-stage2` | **段階 2 の統合ブランチ。** `cloud/env-setup` + `tools/cloud/remeasure.py` + Maker Za + Maker Zb。検証の対象は `0492e31a` |
 | `cloud/maker-za` / `cloud/maker-zb` | 各 Maker の作業ブランチ(すべて統合済み) |
+| `cloud/maker-zc` / `-zd` / `-ze` | Checker 4 の差し戻しを受けた Maker の作業ブランチ(`cloud/maker-zi` で統合済み) |
+| `cloud/maker-zi` | 上の 3 本の統合(競合の解消と、統合で見つけた順の規則。仕様 §12.22.19)。`cloud/audit9-stage2` に統合済み(`095d7c22`) |
+| `cloud/maker-zf` | 構成名だけの三つ組を TargetMismatch にする(ユーザの決定)。統合済み(`62290dfb`) |
+| `cloud/material-ck4` | Checker 4 の攻撃と道具(材料。コードではない) |
 
-`main` と `feat/c-property-graph` には触れていません。`GRAPH_SCHEMA_VERSION` は 20 → 21 です。
+`main` と `feat/c-property-graph` には触れていません。`GRAPH_SCHEMA_VERSION` は 20 → 23 です(Za + Zb で 21、差し戻しの統合で 23)。
+**いまの検証の対象は `62290dfb`**(Checker 5 が検証中)。
 
 ## 3. 司令塔の測定(固定した detached worktree で、1 つずつ)
 
@@ -30,6 +35,8 @@ Maker Z の残りの項目は実装が終わり、統合ブランチ `cloud/audi
 | 統合前(前回の Z の修正 18577fe + 1 行。`41c898d5`) | 同じ値 | 退行 0・改善 0 | — | 5211 passed, 147 skipped, 58 failed, 59 errors |
 | 途中の統合(Za 2 回目 + Zb。`e845c842`) | 同じ値(pedantic は 5,306 本で差 0) | 退行 0・改善 0 | xk 25、vf 31、ty 36、ty2 30、xa 24、pw 27 | 5421 passed, 153 skipped, 59 failed, 59 errors |
 | **最終の統合(`0492e31a`)** | **同じ値**(cases 172 / 46、pedantic 5,739 本・11,478 回で差 0、graph 0、dataflow 0 / 0、cache 0、target_builtins 0、159 本は 158 / 1、tgt は px02 / px08 / px23 / px24 だけ) | **退行 0・改善 0** | **xk 25 / 25、vf 31 / 31、ty 36 / 36、ty2 30 / 30、xa 24 / 24、pw 27 / 28**(3 ターゲット × 2 モードとも。残りは `pw22.c`) | 5466 passed、153 skipped、56 failed、59 errors(既知の 115 件だけ) |
+| **差し戻しの統合(`095d7c22`)** | **同じ値**(cases 172 / 46、pedantic 7,587 本・15,174 回で差 0、graph 0、dataflow 0 / 0、cache 0、target_builtins 0、159 本は 158 / 1、tgt は px02 / px08 / px23 / px24 だけ) | **退行 0・改善 12**(一致 62,607 → 62,619) | 同じ(xk 25、vf 31、ty 36、ty2 30、xa 24、pw 27 / 28) | (測っていない。下の `62290dfb` で測る) |
+| **Zf を入れた最終(`62290dfb`)** | (測定中) | (測っていない。`095d7c22` との `src` の差は `targets.py` と `builtin_triples.py` の例外の削除だけ) | (同左) | (測定中) |
 
 - 再測定は `tools/cloud/remeasure.py`。比べる相手は材料に入っている Checker 3 の結果(`ck9h/re/*.jsonl`、202a865 時点)です。
   **Windows 版と Linux 版の clang 18.1.8 の判定は、62,876 判定すべてで同じでした。** 156 組のうち 3 組(`ck2vr__CK_*`、1,512 本)は、
@@ -47,6 +54,25 @@ Maker Z の残りの項目は実装が終わり、統合ブランチ `cloud/audi
 
 司令塔の切り分けの誤りが 1 つありました: 2 件目を「Za と Zb の統合で生じた」と判断しましたが、Za が作業中の worktree(未コミットの修正入り)を
 測ったための誤りで、実際は Za 単独の退行でした。**測定は固定したコミットの worktree だけで行う**こと。
+
+### Checker 4 の 7 集合(司令塔の測定。`tools/cloud/attacks.sh`、判定は `ck9i/scr/jd.py`、`095d7c22`)
+
+位置が clang と一致した本数(GNU / 厳密)。x86-64 の値で、ARM と AArch64 は tg 以外同じです(tg は ARM 1191 / 1197、AArch64 1193 / 1199)。
+Maker Zi の申告と全部同じ値でした。60 秒を超えたファイルは 0 本です。
+
+| 集合 | 本数 | `0492e31a`(Checker 4) | `095d7c22` | 位置は同じで文言が違う | 誤拒否 | 誤受理 |
+|---|---|---|---|---|---|---|
+| kd(K&R の宣言の並び) | 1,096 | 1007 / 1010 | 1096 / 1094 | 141 / 183 | 0 / 0 | 0 / 0 |
+| kr(再宣言) | 1,375 | 1374 / 1374 | 1375 / 1375 | 0 / 21 | 0 / 0 | 0 / 0 |
+| kc(呼び出し) | 936 | 916 / 923 | 931 / 932 | 62 / 63 | 0 / 0 | 5 / 4 |
+| ii(暗黙の int) | 2,215 | 1809 / 1854 | 2201 / 2208 | 309 / 334 | 0 / 0 | 11 / 4 |
+| tp(typo) | 2,515 | 2282 / 2196 | 2412 / 2357 | 176 / 718 | 0 / 0 | 7 / 7 |
+| ve(ベクトル) | 1,240 | 1049 / 1048 | 1136 / 1127 | 354 / 358 | 0 / 0 | 37 / 40 |
+| tg(ターゲット) | 1,208 | 1060 / 1065 | 1189 / 1194 | 613 / 604 | 9 / 3 | 8 / 8 |
+
+- 「文言が違う」は生の文字列の比較で、言い換え(`GNU extension (…) outside GNU mode` など)を含みます。
+- tg の誤拒否(x86-64 で GNU 9・厳密 3)は残っています(Maker Zd の申告では `_BitInt` など)。
+- 再測定の改善 12 判定は、`a02.c`・`a12.c`・`a16.c` の 3 ターゲット分です。
 
 ## 4. Maker がしたこと(数値は Maker の測定。上の表が司令塔の測り直し)
 
@@ -125,6 +151,19 @@ Maker Z の残りの項目は実装が終わり、統合ブランチ `cloud/audi
 
 Maker の作業で分かった道具の注意: Zd と Ze が自分の測定を `pkill -f`(名前の一致)で止めています。エージェントには PID で止めさせること。
 
+### 統合(Maker Zi)と Zf の結果(Maker の自己申告。司令塔の測り直しは §3)
+
+- **Zi**(`cloud/maker-zi`、`28fdb7cc`。仕様 §12.22.19): 競合 6 ファイル・15 か所を、両方の規則を残す形で解消。7 集合 × 3 ターゲット × 2 モードで
+  「3 人のどれかの最終版で一致していて統合後に外れたもの」は 0 本。統合で見つけて直した順の規則が 6 種類(`for` の宣言の誤りは文を読み終えてから、
+  `do` の本体の宣言の順、条件の未宣言の名前が本体の宣言子より先、など)。Zc の回避策 `implicit_body` は不要になり削除。
+  集合の外の自作の変種で「1 人の版では合い、統合後は合わない」形が 6 つ残り、§12.22.19 の「残る差」に記載
+  (例: `_Alignas(1) int a = vf();`、`for (_Alignas(16) int x(int, int)->y;;)`)。テスト `tests/graph/test_c_audit9_zi.py`(439 例 × 3 ターゲット)。
+- **Zf**(`cloud/maker-zf`、`a9121e6d`): 生成器の `KEPT` の表と `targets.triple_entry` の分岐を削除。1,574 個の三つ組の表で、変更前後に違うのは
+  `arm` / `aarch64` / `x86_64` の 3 行だけ(どれも TargetMismatch)。既存のテスト 5 ファイルの構成名だけの三つ組を正式な三つ組に書き換え(期待値は変更なし)、
+  例外そのものを確かめていた `test_c_audit9_zb.py` の 1 テストを削除、1 テストの期待を「拒否」に変更。
+  **副作用**: `ORION_C_TARGET=builtin:arm` + `ORION_CLANG_TARGET=arm` も TargetMismatch になりました(以前は通った)。ARM の名前指定は三つ組のマクロまで
+  見る規則のためで、`builtin:aarch64` + `aarch64`、`builtin:x86_64` + `x86_64` は以前どおり通ります(§6 の 3 と同じ非対称)。
+
 ## 6. ユーザの判断が要ること
 
 1. **`feat/c-property-graph` への統合。** Checker の合格が出てから、了承をお願いします(今は FAIL で、差し戻し中です)。
@@ -143,7 +182,7 @@ Maker の作業で分かった道具の注意: Zd と Ze が自分の測定を `
 
 ## 7. 次にやること
 
-1. Maker Zi(統合担当)の完了 → `cloud/maker-zi` を `cloud/audit9-stage2` へ → 司令塔の全体確認(表の検査、再測定、攻撃 = Checker 3 の 6 組 + Checker 4 の 7 組、テスト全体)→ **Checker 5**(新しい検証役。Checker 4 の攻撃の流し直しと新しい攻撃)。
+1. **Checker 5**(opus、固定した worktree `/home/user/wt/ck5` = `62290dfb`、材料 `/home/user/a9ck5`、生成物は `ck9j/`)の判定を待つ。FAIL なら差し戻し、PASS なら次へ。司令塔は `62290dfb` で表の検査とテスト全体を測る(ログは `/opt/orion-env/log/z5`)。
 2. ユーザの了承を得て `cloud/audit9-stage2` を `feat/c-property-graph` へ統合。
 3. 監査10回目(新しい独立監査役。対象は統合後のコミット)。
 
