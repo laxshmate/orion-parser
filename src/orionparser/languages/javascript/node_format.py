@@ -2,7 +2,7 @@
 
 正解役は Node 自身(tools/conformance/check_js_module_kind.py)。規則の出どころは Node 24.20.0 の
 lib/internal/modules/{cjs/loader.js, esm/get_format.js}、src/node_modules.cc(package.json の読み方)、
-src/node_contextify.cc(ShouldRetryAsESM: 構文の検出)。
+src/node_contextify.cc(ShouldRetryAsESM: 構文の検出)。V8 の誤りの文面は v8_commonjs.py で求める。
 """
 from __future__ import annotations
 
@@ -10,85 +10,157 @@ import json
 import os
 import re
 
-from .bindings import bound_names
-
 SOURCE_TYPES = ("auto", "script", "commonjs", "module")
 # Node が CommonJS のファイルを包む関数の引数。
 WRAPPER_NAMES = ("exports", "require", "module", "__filename", "__dirname")
 
 
-# Orion の字句の誤りのうち、V8 の文面が "Unexpected …" でないもの。
-_ILLEGAL_TOKEN_REASONS = ("invalid identifier escape", "unterminated string", "line break in string",
-                          "unterminated RegExp", "invalid character")
+# Node の src/node_contextify.cc が CommonJS の誤りの文面と比べる 3 つの一覧。
+_ESM_ONLY = ("Cannot use import statement outside a module", "Unexpected token 'export'", "Cannot use 'import.meta' outside a module")
+_ONLY_IN_COMMONJS = (*(f"Identifier '{name}' has already been declared" for name in WRAPPER_NAMES),
+                     "await is only valid in async functions and the top level bodies of modules")
+_MAYBE_AWAIT = ("missing ) after argument list", "Unexpected ")
 
 
 class InvalidPackageConfig(ValueError):
     """Node の ERR_INVALID_PACKAGE_CONFIG。"""
 
 
-_TOKEN = re.compile(r'[ \t\n\r]+|([{}\[\]:,])|("(?:[^"\\\x00-\x1f]|\\[^\x00-\x1f])*")|([^ \t\n\r{}\[\]:,"]+)|(")')
+# One match per token as simdjson indexes them: an operator, a string, or a run of other characters (a quote that
+# directly follows such a run belongs to it: `0"1.0"` is one token; a backslash escapes a quote anywhere).
+# Group 4 is a string that does not end.
+_STRING = r'"(?:[^"\\\x00-\x1f]|\\[^\x00-\x1f])*"'
+_TOKEN = re.compile(rf'[ \t\n\r]+|([{{}}\[\]:,])|({_STRING})|((?:\\["\\]|[^ \t\n\r{{}}\[\]:,"])+(?:{_STRING})?)|(")')
+
+
+class _PackageReader:
+    """The part of simdjson's on-demand reader that Node uses: tokens, a position and a depth.
+
+    Skipping a value only counts brackets, so most errors inside a value are not seen.
+    """
+
+    def __init__(self, text):
+        self.text = text
+        self.tokens = []
+        for match in _TOKEN.finditer(text):
+            if match.group(4):
+                raise ValueError("unterminated string or control character")
+            if match.lastindex:
+                self.tokens.append((match.start(), match.group()))
+        self.position = 0
+        self.depth = 1
+
+    def peek(self):
+        return self.tokens[self.position][1] if self.position < len(self.tokens) else ""
+
+    def take(self):
+        token = self.peek()
+        self.position += 1
+        return token
+
+    def key(self):
+        """A key and its colon; the depth becomes that of the value."""
+        key = self.take()
+        if not key.startswith('"'):
+            raise ValueError("key expected")
+        if self.take() != ":":
+            raise ValueError("colon expected")
+        self.depth += 1
+        return key[1:-1]      # compared as written: escapes are not decoded
+
+    def string(self):
+        token = self.peek()
+        if not token.startswith('"'):
+            raise ValueError("string expected")
+        self.position += 1
+        self.depth -= 1
+        value = json.loads(token)
+        value.encode("utf-8")          # a lone surrogate is an error
+        return value
+
+    def skip_to(self, depth):
+        """simdjson's skip_child: leave everything deeper than `depth`."""
+        if self.depth <= depth:
+            return
+        token = self.take()
+        if token in {"]", "}"} or token not in {"[", "{", ":", ","} and not (token.startswith('"') and self.peek() == ":"):
+            self.depth -= 1
+            if self.depth <= depth:
+                return
+        elif token.startswith('"'):
+            self.position += 1         # the colon after a key
+        while self.position < len(self.tokens):
+            token = self.take()
+            if token in {"[", "{"}:
+                self.depth += 1
+            elif token in {"]", "}"}:
+                self.depth -= 1
+                if self.depth <= depth:
+                    return
+        raise ValueError("not enough closing braces")
+
+    def raw(self):
+        """The text of an object or array. Only the first key of an object is checked."""
+        start = self.tokens[self.position][0]
+        depth = self.depth - 1
+        opening = self.take()
+        if self.peek() == {"{": "}", "[": "]"}[opening]:
+            self.position += 1
+            self.depth = depth
+        elif opening == "[":
+            self.depth += 1            # inside an array the depth is that of the elements
+        elif self.peek().startswith('"'):
+            self.key()
+        self.skip_to(depth)
+        return self.text[start:self.tokens[self.position][0] if self.position < len(self.tokens) else len(self.text)]
+
+
+def _reject_constant(name):
+    raise ValueError(f"{name} is not JSON")
 
 
 def package_type(raw: bytes):
     """package.json の中身から "module" / "commonjs" / None を返す。壊れていれば ValueError。
 
-    Node は simdjson で最上位の項目だけをたどるので、入れ子の中の誤りや、根のオブジェクトを閉じた後の
-    余分な文字(文書の最後が `}` なら)は見逃す。その甘さも同じにする。
+    Node は simdjson で最上位の項目だけをたどり(_PackageReader)、`exports` と `imports` は、値の文字が
+    `{` か `[` で始まれば JSON.parse でも読む。甘い所も厳しい所も同じにする。
     """
     if raw.startswith(b"\xef\xbb\xbf"):
         raw = raw[3:]
-    tokens = []
-    for match in _TOKEN.finditer(raw.decode("utf-8")):
-        if match.group(4):
-            raise ValueError("unterminated string or control character")
-        if match.lastindex:
-            tokens.append(match.group(match.lastindex))
-    if not tokens or tokens[0] != "{" or tokens[-1] != "}":
+    reader = _PackageReader(raw.decode("utf-8"))
+    tokens = reader.tokens
+    if not tokens or reader.take() != "{" or tokens[-1][1] != "}":
         raise ValueError("not an object")
-
-    def string(token):
-        if not token.startswith('"'):
-            raise ValueError("string expected")
-        value = json.loads(token)
-        value.encode("utf-8")          # a lone surrogate is an error
-        return value
-
     result = None
-    tokens = iter(tokens[1:])
-
-    def take():
-        token = next(tokens, None)
-        if token is None:
-            raise ValueError("unexpected end")
-        return token
-
-    token = take()
-    while token != "}":
-        if not token.startswith('"') or take() != ":":
-            raise ValueError("key and colon expected")
-        key, value = token[1:-1], take()      # keys are compared as written (escapes are not decoded)
-        if value in {",", ":"}:
-            raise ValueError("value expected")
-        if value in {"{", "["}:
-            depth = 1
-            while depth:
-                inner = take()
-                depth += 1 if inner in {"{", "["} else -1 if inner in {"}", "]"} else 0
+    json_texts = {}
+    more = reader.peek() != "}"
+    while more:
+        key = reader.key()
+        first = reader.peek()[:1]
         if key == "name":
-            string(value)
+            reader.string()
+        elif key == "main" and first == '"':
+            try:
+                reader.string()
+            except ValueError:          # the value of "main" is optional
+                pass
         elif key == "type":
-            text = string(value)
-            if text in {"module", "commonjs"}:
-                result = text
-        elif key == "exports" and value.startswith('"'):
-            string(value)
-        token = take()
-        if token == ",":
-            token = take()
-            if token == "}":
-                raise ValueError("trailing comma")
-        elif token != "}":
+            value = reader.string()
+            if value in {"module", "commonjs"}:
+                result = value
+        elif key in {"exports", "imports", "scripts"}:
+            if first == "{" or first == "[" and key != "scripts":
+                json_texts[key] = reader.raw()
+            elif first == '"' and key != "scripts":
+                json_texts[key] = reader.string()
+        reader.skip_to(1)
+        separator = reader.take()
+        if separator not in {",", "}"}:
             raise ValueError("comma expected")
+        more = separator == ","
+    for key in ("imports", "exports"):
+        if json_texts.get(key, "").startswith(("{", "[")):
+            json.loads(json_texts[key], parse_constant=_reject_constant, parse_int=str)
     return result
 
 
@@ -125,118 +197,20 @@ def file_goal(path):
     return None, None
 
 
-def has_esm_statement(source, tokens, offset):
-    """CommonJS としての最初の誤りが import 文・export 文・import.meta か(Node はそれだけで Module とする)。"""
-    for index, token in enumerate(tokens):
-        if token["offset"] > offset:
-            break
-        if token["value"] not in {"import", "export"}:
-            continue
-        before = tokens[index - 1]["value"] if index else ""
-        # the tokens can stop at the error, so what follows the word is read from the source
-        after = source[token["offset"] + len(token["value"]):].lstrip()[:1]
-        if before not in {".", "?."} and after not in {":", "("}:
-            return True
-    return False
+def has_esm_syntax(message):
+    """CommonJS としての最初の誤りが import 文・export・import.meta か(Node はそれだけで Module とする)。"""
+    return message.startswith(_ESM_ONLY)
 
 
-def _first_esm_only_offset(tree):
-    """Module の木で、CommonJS では書けない宣言・式のうち最初のものの位置(無ければ None)。"""
-    found = []
-    for statement in tree["body"]:
-        kind = statement["type"]
-        if kind.startswith(("Import", "Export")) and kind != "ImportExpression":
-            found.append(statement["range"][0])
-        elif kind == "ClassDeclaration" or kind == "VariableDeclaration" and statement["kind"] != "var":
-            if kind == "ClassDeclaration":
-                names = [statement["id"]["name"]]
-            else:
-                names = [name for item in statement["declarations"] for name in bound_names(item["id"])]
-            if any(name in WRAPPER_NAMES for name in names):
-                found.append(statement["range"][0])
-    pending = [tree]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, list):
-            pending.extend(node)
-        elif isinstance(node, dict):
-            if node.get("type") == "MetaProperty" and node["meta"]["name"] == "import":
-                found.append(node["range"][0])
-            pending.extend(value for value in node.values() if isinstance(value, (dict, list)))
-    return min(found, default=None)
+def may_be_module(message):
+    """CommonJS としての最初の誤りの文面(V8)が、Module としても読んでみるものか。ほかの文面なら Node はその誤りで拒否する。"""
+    return message.startswith((*_ESM_ONLY, *_ONLY_IN_COMMONJS, *_MAYBE_AWAIT))
 
 
-def _directly_in_substitution(tokens, offset):
-    """offset が、テンプレートの ${…} の直下(括弧にも条件演算子にも包まれていない)の await の次か。
+def html_comment(source, tokens):
+    """Module の中の `<!--` の位置(無ければ None)。
 
-    V8 はここで `}` を求めるので文面が変わる。`${await /a/}` のように、await の次でない位置の誤りは "Unexpected token"。
+    acorn は `a <!--b` を `a < !(--b)` と読むが、V8 は拒否する。Node と同じに判定するとき(source_type="auto")だけ
+    使い、明示した Module の読み方は acorn を正解役にしたまま変えない。
     """
-    stack = [[None, 0]]
-    previous = before = None
-    for token in tokens:
-        if token["offset"] >= offset:
-            break
-        kind, value = token["type"], token["value"]
-        before, previous = previous, value
-        if kind.endswith("TEMPLATE_HEAD"):
-            stack.append(["template", 0])
-        elif kind.endswith("TEMPLATE_TAIL"):
-            stack.pop()
-        elif kind.endswith("TEMPLATE_MIDDLE"):
-            stack[-1][1] = 0
-        elif value in {"(", "[", "{"} and not kind.endswith(("STRING", "REGEXP")):
-            stack.append([value, 0])
-        elif value in {")", "]", "}"} and not kind.endswith(("STRING", "REGEXP")) and len(stack) > 1:
-            stack.pop()
-        elif value == "?":
-            stack[-1][1] += 1
-        elif value == ":" and stack[-1][1]:
-            stack[-1][1] -= 1
-    # `await ++x` reads as `(await++) x` in CommonJS: the expression before the error is complete there too.
-    complete = previous == "await" or previous in {"++", "--"} and before == "await"
-    return complete and stack[-1] == ["template", 0]
-
-
-def node_keeps_commonjs(source, module_tree, module_tokens, error):
-    """Module としては読めるファイルを、Node が Module に読み直さず CommonJS の誤りのまま拒否するか。
-
-    Node は V8 の誤りの文面で読み直すかを決める。最上位の await が原因でも、テンプレートの ${…} の直下
-    ("Missing } in template expression")と、/…/ を割り算と読んで字句の誤りになる場合("Invalid or
-    unexpected token")は、文面が一覧に無いので読み直さない。
-    """
-    first = _first_esm_only_offset(module_tree)
-    if first is not None and first <= error.offset:
-        return False
-    for token in module_tokens:
-        if token["offset"] < error.offset <= token["end"] and token["type"] == "REGEXP":
-            char = source[error.offset:error.offset + 1]
-            return (any(reason in str(error) for reason in _ILLEGAL_TOKEN_REASONS)
-                    or char == "@" or not (char.isascii() and char.isprintable()) or source[error.offset - 1] == "#")
-    return _directly_in_substitution(module_tokens, error.offset)
-
-
-def v8_module_error(source, tree, tokens):
-    """Module の文法(acorn と同じ)では通るが、Node(V8)が拒否する最初の形の (位置, 理由)。無ければ None。
-
-    `.mjs` や "type": "module" のファイルを Node と同じに判定するときだけ使う(source_type="auto")。
-    明示した Module の読み方は、acorn を正解役にしたまま変えない。
-    """
-    found = [(token["offset"], "HTML comment in a module") for token in tokens
-             if token["value"] == "<" and source.startswith("<!--", token["offset"])]
-    # await in a class field initializer: V8 (and acorn) reject it even where top-level await is allowed.
-    pending = [(tree, False)]
-    while pending:
-        node, in_field = pending.pop()
-        if isinstance(node, list):
-            pending.extend((child, in_field) for child in node)
-        elif isinstance(node, dict):
-            kind = node.get("type")
-            if kind == "AwaitExpression" and in_field:
-                found.append((node["range"][0], "await in a class field initializer"))
-            if kind in {"FunctionExpression", "FunctionDeclaration", "ArrowFunctionExpression"}:
-                in_field = False
-            if kind == "PropertyDefinition":
-                pending.extend(((node["key"], in_field), (node["value"], True)))
-            else:
-                pending.extend((child, in_field) for child in node.values() if isinstance(child, (dict, list)))
-    return min(found, default=None)
+    return next((token["offset"] for token in tokens if token["value"] == "<" and source.startswith("<!--", token["offset"])), None)
