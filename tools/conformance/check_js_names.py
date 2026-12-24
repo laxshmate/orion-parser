@@ -549,6 +549,8 @@ class Case:
                  if not self.g.nodes[node].get("export") and self.g.nodes[node]["name"] != "__proto__"]
         rename = self.renaming(self.label)
         job = {"source": self.case["source"], "goal": self.scan["goal"], "rename": rename, "probe": probe,
+               "writes": [(start, f"u$_{start}_") for start, (_, data) in names.writes.items()
+                          if data.get("basis") == J.BASIS_DYNAMIC],
                "dynamic": rename, "wrapper": self.wrapper(self.label)}
         self.spelled = None
         if self.links or self.twins:
@@ -649,7 +651,7 @@ class Case:
         self.arguments_objects(answer["arguments"])
         self.tdz(result, live)
         if "lookups" in answer:
-            self.dynamic(answer["lookups"], live)
+            self.dynamic(answer["lookups"], live, set(answer["unmarked"]))
         elif any(d["certainty"] == M.CANDIDATE for d in names.edge.values()):
             self.problem("dynamic", "candidates in a file without eval / with")
 
@@ -733,16 +735,19 @@ class Case:
                 elif expected[name] != found[name]:
                     self.problem("tdz", f"{name}: V8 checks {found[name]} graph {expected[name]}")
 
-    def dynamic(self, lookups, live):
+    def dynamic(self, lookups, live, unmarked):
         expected = collections.Counter()
         for start, node in self.names.uses.items():
             data = self.g.nodes[node]
             name = mark(self.label(self.names.target[node]))
+            if name is not None and start in live and data["access"] == J.A_DEL and self.names.is_global(
+                    self.names.target[node]) and not self.names.edge[node].get("basis"):
+                expected[name] += 1         # V8 deletes a global by its name, whatever surrounds it
             if name is not None and start in live and self.names.edge[node].get("basis") == J.BASIS_DYNAMIC:
                 expected[name] += 2 if data["access"] == J.A_READWRITE else 1
                 self.note["dynamic-uses"] += 1
         for start, (var, data) in self.names.writes.items():
-            if data.get("basis") == J.BASIS_DYNAMIC and self.label(var):
+            if data.get("basis") == J.BASIS_DYNAMIC and self.label(var) and (start in live or start in unmarked):
                 expected[mark(self.label(var))] += 1
         found = {mark(k): v for k, v in lookups.items() if k not in KEEP}
         spare = collections.Counter()       # see below

@@ -199,7 +199,6 @@ class _Builder:
         self.annexb = []            # (name, block scope, function's binding)
         self.evals = []             # (scope, strict)
         self.unresolved = {}
-        self.this_users = {}
         self.goal_reason = goal_reason
         self.indirect_eval = False
         self._token_index = None

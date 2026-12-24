@@ -55,6 +55,7 @@ function identifiers(tree) {
           how = parent.exported.start === parent.local.start ? 'export' : 'exported';
         }
         if (p === 'UnaryExpression' && parent.operator === 'delete') how = 'delete';
+        if (p === 'RestElement' || p === 'VariableDeclarator' && parent.$head) how = 'bare';     // no `= value` here
       }
       out.push([node, how]);
       continue;
@@ -69,6 +70,8 @@ function identifiers(tree) {
       continue;
     }
     if (type === 'Property' && node.shorthand && node.value.type === 'AssignmentPattern') node.value.$short = true;
+    if (/^For(In|Of)Statement$/.test(type) && node.left.type === 'VariableDeclaration' && !node.left.declarations[0].init)
+      node.left.declarations[0].$head = true;
     if (type === 'ExportNamedDeclaration' && node.source) for (const s of node.specifiers) s.$source = true;
     if (type === 'ExportNamedDeclaration' && node.declaration) exports.push(node);
     if (type === 'ExportDefaultDeclaration' && !(/Declaration$/.test(node.declaration.type) && node.declaration.id))
@@ -140,13 +143,17 @@ function boundNames(node, out) {
   }
 }
 const tree0 = source => /^#!.*/.exec(source)?.[0].length || 0;
-function rewrite(source, found, rename, {neutral, extra = [], probe = false, copies = new Map()}) {
+function rewrite(source, found, rename, {neutral, extra = [], probe = false, copies = new Map(), writes = new Map()}) {
   const edits = [];
   let tail = '';
   const evals = new Set(neutral ? found.evals : []);
   for (const [node, how] of found.names) {
     let name = rename.get(node.start);
     if (evals.has(node.start) && name === undefined) name = 'eval_';
+    if (probe && writes.has(node.start)) {              // var x = 1 -> var x = u$_12_ = 1
+      if (how !== 'bare') edits.push([node.end, node.end, ' = ' + writes.get(node.start)]);
+      continue;
+    }
     if (name === undefined) continue;
     if (probe && node.type === 'Identifier') name = source.slice(node.start, node.end) + '.' + name;   // x -> x.u$_12_
     let text = name;
@@ -165,7 +172,11 @@ function rewrite(source, found, rename, {neutral, extra = [], probe = false, cop
   // the mark of a function (its end; 0: the file), to know in whose code V8 makes an `arguments` object
   if (probe) for (const [at, end] of [[tree0(source), 0], ...found.bodies]) edits.push([at, at, `;F$_${end}_;`]);
   edits.push(...extra);           // behind the functions' copies: the end of a body can be the end of a function
-  if (neutral) for (const w of found.withs) edits.push([w.start, w.start + 4, 'while']);
+  // with (o) -> while (eval_, o): not `while (o)`, whose body V8 drops when `o` is a constant
+  if (neutral) for (const w of found.withs) {
+    const open = source.indexOf('(', w.start) + 1;
+    edits.push([w.start, w.start + 4, 'while'], [open, open, 'eval_, ']);
+  }
   for (const node of found.exports) {
     const names = [], d = node.declaration;
     if (d.type === 'VariableDeclaration') d.declarations.forEach(x => boundNames(x.id, names));
@@ -346,7 +357,7 @@ function summary(blocks, renumber) {
       if (NAMED.test(op)) bump(globals, name === null ? '?' : name);     // null: a name V8 prints with a line break
       else if (/^(LdaLookup|StaLookup)/.test(op)) bump(lookups, name);
       else if (op === 'ThrowReferenceErrorIfHole') bump(holes, name);
-      else if (op === 'LdaConstant' && name !== null && f.ops.slice(i + 1, i + 5).some(o => o[0] === 'CallRuntime' || o[0] === 'CallRuntimeForPair'
+      else if (op === 'LdaConstant' && /\$_\d+_$/.test(name || '') && f.ops.slice(i + 1, i + 5).some(o => o[0] === 'CallRuntime' || o[0] === 'CallRuntimeForPair'
                ? /LoadLookupSlotForCall|DeleteLookupSlot/.test(o[1]) : false)) bump(lookups, name);
       if (renumber && /ModuleVariable$/.test(op)) args = args.replace(/^\[(-?)\d+\]/, (c, s) => {
         if (!cells.has(c)) cells.set(c, `[${s}cell${cells.size}]`);
@@ -370,7 +381,7 @@ function bytecode(cases) {
     const push = (kind, source, wrapper = WRAPPER) => list.push([`${i}:${kind}`, c.goal, source, wrapper]);
     push('original', rewrite(c.source, found, new Map(), {neutral: true}));
     push('renamed', rewrite(c.source, found, rename, {neutral: true}), c.wrapper);
-    push('probe', rewrite(c.source, found, new Map(c.probe), {neutral: true, probe: true}));
+    push('probe', rewrite(c.source, found, new Map(c.probe), {neutral: true, probe: true, writes: new Map(c.writes)}));
     if (neutral) push('dynamic', rewrite(c.source, found, new Map(c.dynamic), {neutral: false}), c.wrapper);
     const lets = {};
     for (const [kind, r, links, wrapper] of c.forms || []) {
@@ -432,6 +443,7 @@ function bytecode(cases) {
       }
       return {diff, renumbered, globals: s.globals, holes: s.holes};
     };
+    out.unmarked = identifiers(parse(c.source, c.goal)).names.filter(([, how]) => how === 'bare').map(([n]) => n.start);
     out.renamed = against('renamed');
     out.forms = {};
     for (const [kind] of c.forms || []) out.forms[kind] = against(kind, true);
