@@ -1806,11 +1806,15 @@ class CGrammar(DeclarationRules, LexicalRules):
         """(whether the declarator being read declares a function, the offset of its name or None)."""
         stack = parser.symstack
         kinds = [getattr(sym, "type", None) for sym in stack]
-        # (the declarator starts after the specifiers or a `,` that no parameter list holds)
+        # (the declarator starts after the specifiers or a `,` that no parameter list holds; what stands in the
+        # brackets of its arrays, `x[static 2]`, `x[sizeof(int)]`, is not its start: audit9 Zg)
+        first = max((i for i, k in enumerate(kinds) if k in ("$end", "translation_unit", "items", "members", "{")),
+                    default=0)
+        opened = next((i for i in range(first, len(kinds)) if kinds[i] == "["), len(kinds))
         start = max((i for i, k in enumerate(kinds) if k in (
             "specifiers", "builtin_specs", "named_specs", "modifiers", "$end", "translation_unit", "items", "declared_list",
             "old_head", "implicit_old_head", "old_declarations", "TYPE", "TYPEDEF_NAME", "TAG_NAME", "STORAGE", "STATIC",
-            "FUNCTION_SPEC") and "PARAM_OPEN" not in kinds[:i]), default=0)
+            "FUNCTION_SPEC") and "PARAM_OPEN" not in kinds[:i] and i < opened), default=0)
         for at in range(start + 1, len(stack)):
             if kinds[at] not in ("DECL_NAME", "direct", "declarator", "first_head", "next_head", "implicit_head"):
                 continue

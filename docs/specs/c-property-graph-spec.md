@@ -3864,6 +3864,7 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 
 **R1 暗黙の int か、知らない型名か**(`Parser::ParseImplicitInt`)。宣言指定子を読んでいて、型指定子がまだ無く、型名でない識別子 `x` が来たら、**次のトークンだけ**で決める:
 - 次が `[` `(` `)` `;` `,` `=` `{` `:` か asm(GNU モードの `asm` を含む)なら `x` は宣言する名前(暗黙の int)。それ以外(識別子、数、`->`、`]`、宣言指定子、GNU の属性、ファイルの終わり …)なら **`unknown type name 'x'` をその場で**(後ろの何よりも先に)出す。`[[` は `[`。
+  ただし **`x` より前に読んだ指定子どうしの衝突が先**(`static extern x y;` は `extern` で `cannot combine with previous 'static'`、厳密モードの `static static x y;` は 2 つ目の `static`)。例外は `_Thread_local` と `register` `auto` `typedef` の組で、指定子を全部読んでから調べるので `x` が先(2026-12-24 に直した。以前は指定子の衝突より `x` を先に出していた: §12.22.20)。
 - 同じ名前のタグが見えていれば文言は `must use 'struct' tag to refer to type 'k'`(文の先頭の識別子も同じ)。
 - 型名だけの所(`_Generic` の関連、`_Atomic( )`、`_Alignas( )`、`__builtin_offsetof` などの引数、enum の基底型)に暗黙の int は無い: 識別子は必ず知らない型名、`const` だけなら `expected a type`。`sizeof(const x)` は `x` で `expected ')'`。
 - 引数の並びの `f(x, y)` は識別子の並び、`f(x y)` `f(x[3])` `f(int a, x)` `f(*x)` は指定子の無い引数。文の先頭の `x y;` は式(`use of undeclared identifier`)。
@@ -3879,8 +3880,11 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 - `goto *u;` の拡張は `*` を読んだ所(`u` より先)。`goto *e;` の `e` は `const void *` に変換できなければ誤り。
 - 式の後の GNU の属性は構文の誤り(`y + 1 __attribute__((unused));`。以前は字句の段階で捨てて受理していた)。ビットフィールドの幅の後だけ書ける。
 
-**R3 宣言子の Sema の順**(`Sema::ActOnDeclarator`)。1 つの宣言子を読み終えると: 暗黙の int → 指定子の `restrict` → 宣言子の型(外側の部分から。関数の部分では戻り値の型、識別子の並び `a parameter list without types …`)→ `-Wstrict-prototypes` →
-`_Noreturn` → 記憶域クラス → `inline` → `_Thread_local` → 属性(`_Alignas` は関数・typedef・`register` の変数に付けられない)→ 再宣言(別の種類の記号)。引数は 記憶域クラス・`inline` → 型 → 名前の重なり → 属性。メンバはビットフィールドの幅を読んでから。
+**R3 宣言子の Sema の順**(`Sema::ActOnDeclarator`)。1 つの宣言子を読み終えると: 暗黙の int → 指定子の `restrict` → 宣言子の型(外側の部分から。関数の部分では戻り値の型、`void` の引数、識別子の並び `a parameter list without types …`)→ `-Wstrict-prototypes` →
+`_Noreturn` → 記憶域クラス → `inline` → `_Thread_local` → 属性(`_Alignas` は関数・typedef・`register` の変数に付けられない。値の検査 `requested alignment …` もここ)→ 再宣言(別の種類の記号、同じ有効範囲の再定義)→ 初期化子。
+配列の大きさの**検査**(負、整数でない)は型の一部なので、属性・再宣言より先(`int x; int x[-1];` は大きさ、`int x; _Alignas(3) char x;` は整列)。大きさの**式**、引数の宣言、属性の引数の中の誤りは宣言子を読む間に出るので、上のどれよりも先。
+(2026-12-24 に実装を合わせた: §12.22.20。以前は再宣言を大きさより先に、`_Alignas` の値を初期化子の後に調べていた。)
+引数は 記憶域クラス・`inline` → 型 → 名前の重なり → 属性。メンバはビットフィールドの幅を読んでから。
 - 次のトークンが宣言子の続きでも `;` でもない誤り(`static x : 3;` `int x(a) y;` `x __asm__("l") y;`)では、**宣言子の Sema が先、`;` の誤りが後**。ただしファイル有効範囲の関数の宣言子の後が本体でも `;` `,` `=` 指定子でもなければ
   `expected function body after function declarator` だけで、宣言子は処理されない。ブロックの中の `int x(a) {` は `function definition is not allowed here` が先。
 - `typedef` の付いた関数定義は、K&R の宣言や Sema より先に `function definition declared 'typedef'`(宣言子の次のトークン)。`f(void) _Noreturn` は `'_Noreturn' keyword must precede function declarator`。
@@ -4033,7 +4037,8 @@ clang は GNU モードでも `"-W" "all"` を受けるが、Orion の GNU モ�
 - **先の誤りを探す解析の補い方**(`completion`)に `while (0)` を足した: `do int x[-1] 5; while (1);` は切った所から `do` を閉じて調べる。
 - 条件の中の未宣言の識別子は、本体の宣言子の誤りより先(`while (u) int x(a) __asm__("l") y;`、厳密モードの `case u: int x[-1];`)。
 - **プロトタイプの引数の境界**: 前の引数の型を尋ねる前に覚えた「型不明」を使い回さない(`int f(int a[3][4], int b[sizeof(a[0]) - 15]);` の誤拒否。Zc の「大きすぎる配列」の検査と重なって現れた)。
-- **宣言子の無い宣言**: `typedef requires a name` は `typedef` の位置、`declaration does not declare anything` は宣言の最初の指定子の位置で、文言は clang のもの。ラベルの後の宣言の拡張の文言も clang のもの(`label followed by a declaration is a C23 extension`)。
+- **宣言子の無い宣言**: `typedef requires a name` も `declaration does not declare anything` も宣言の**最初の指定子**の位置(`DS.getBeginLoc()`。`int typedef;` は 1:1)で、指定子の中の誤り(`typedef struct s { int x[-1]; };`)より後。文言は clang のもの。
+  (2026-12-24 に訂正: 以前はここに「`typedef` の位置」と書き、実装もそうしていた。§12.22.20。)ラベルの後の宣言の拡張の文言も clang のもの(`label followed by a declaration is a C23 extension`)。
 - **asm の制約**の「版の無い 32 ビット ARM か」は、三つ組の文字列でなく `targets.arm_without_version`(正規化した三つ組)で決める。
 
 テストは `tests/graph/test_c_audit9_zi.py`(439 例 × 3 ターゲット。clang の位置と文言)。
