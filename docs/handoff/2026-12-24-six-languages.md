@@ -35,6 +35,8 @@
 | `cloud/js-j2` | 段階 J2: JavaScript の名前解決(`ast`・`ref` 層、改名の検査・eslint-scope・実行時のスコープ・変異)(Maker J2、opus、worktree `/home/user/wt/j2`。作業中) |
 | `cloud/java-env` | Java の固定版の材料(OpenJDK 21.0.2、`setup.sh java`)、javac の位置の正解役(取り込み済み) |
 
+| `cloud/java-spec` | Java の統合グラフの仕様の案(Maker、opus、worktree `/home/user/wt/java-spec`。作業中。実装はしない) |
+
 `main` と `feat/c-property-graph` には、ユーザの了承なしにマージも push もしません。
 
 ## 3. 作業の単位と状況
