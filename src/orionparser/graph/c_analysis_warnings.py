@@ -336,11 +336,12 @@ class AnalysisWarnings:
             return self.format_literals(init, offset, check, depth + 1)
         return False
 
-    _MODIFIER = r"(?:hh|h|ll|l|j|z|t|L|q|w|I64|I32|I)?"
+    _INTEGERS = {**dict.fromkeys("di", "int"), **dict.fromkeys("uoxX", "unsigned int")}
+    _MODIFIER = r"(?P<length>hh|h|ll|l|j|z|t|L|q|w|I64|I32|I)?"
     _PRINTF = re.compile(r"%(?:(?P<position>\d+)\$)?(?P<note>\{(?:[^}]*\})?)?[-+ #0']*"
                          r"(?P<width>\*(?P<width_at>\d+\$)?|\d+)?(?:\.(?P<precision>\*(?P<precision_at>\d+\$)?|\d+)?)?"
                          + _MODIFIER + r"(?P<conversion>.)", re.S)
-    _SCANF = re.compile(r"%(?:(?P<position>\d+)\$)?(?P<skip>\*)?\d*" + _MODIFIER.replace("(?:", r"(?:m|a(?=[sS\[])|")
+    _SCANF = re.compile(r"%(?:(?P<position>\d+)\$)?(?P<skip>\*)?\d*" + _MODIFIER.replace("(?P<length>", r"(?P<length>m|a(?=[sS\[])|")
                         + r"(?P<conversion>\[\^?\]?[^\]]*\]|.)", re.S)
     _CONSUMING = {"printf": frozenset("abcdefginopsuxABCEFGPSX@"), "scanf": frozenset("abcdefginopsuxACEFGSX[")}
 
@@ -407,11 +408,17 @@ class AnalysisWarnings:
                 following += 1
             if not 0 <= index < count:
                 return
-            if conversion != "p":
-                continue
             argument = arguments[first + index]
             t = self.value_ft(argument)
             if t is None or t[0] != "p" or t[1] is None:
+                continue
+            if family == "printf" and conversion in self._INTEGERS and not m["length"]:
+                # (-Wformat, a warning: only a diagnostic pragma makes it an error)
+                self.about(argument)
+                self.type_reject(self.argument_start(argument, self.op_after(e["callee"], "(")),
+                                 f"format specifies type '{self._INTEGERS[conversion]}' but the argument has type "
+                                 f"{self.show(t)}", "warning", flag="format")
+            if conversion != "p":
                 continue
             wanted = "void *"
             if family == "scanf":

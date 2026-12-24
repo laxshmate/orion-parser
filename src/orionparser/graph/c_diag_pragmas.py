@@ -38,6 +38,7 @@ GROUPS = {
     "gnu-variable-sized-type-not-at-end": ("gnu",),
     "gnu-union-cast": _GNU,
     "format-pedantic": ("pedantic",),              # (not a member of -Wformat)
+    "format": ("most", "all"),
     "gnu-complex-integer": _GNU,
     "flexible-array-extensions": ("pedantic",),
     "incompatible-pointer-types-discards-qualifiers": ("incompatible-pointer-types",),
