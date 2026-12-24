@@ -31,6 +31,8 @@ Checks (Clang's diagnostic in parentheses):
 """
 from __future__ import annotations
 
+import re
+
 from .c_analysis_warnings import AnalysisWarnings
 from .c_diag_pragmas import DiagPragmas
 
@@ -75,6 +77,11 @@ def _canonical_words(words):
     return ("unsigned " if sign == "unsigned" else "") + size
 
 
+# the pedantic messages that are Clang's ExtWarn, not Extension: `__extension__` does not silence them
+_EXTENSION_WARNING = re.compile(r"variable length array folded to constant array|field '.*' with variable sized type|"
+                                r"'main' is not allowed to be declared|'_Alignof' applied to an expression")
+
+
 class SemanticError(ValueError):
     """A constraint the builder found violated; ``offset`` is its place in the preprocessed text."""
 
@@ -95,6 +102,8 @@ class SemanticChecks(AnalysisWarnings):
         self.extension_depth = 0
         self.switch_cases = []
         self.check_node = None
+        # [(start, end)] of the declarations and function definitions that `__extension__` starts (spec 12.22.21)
+        self.extension_spans = (getattr(unit, "positions", None) or {}).get(("extension_spans",), ())
         self.held_rejects = None        # (while not None: the errors of the checks run later in Clang, see hold)
 
     # -- reporting ---------------------------------------------------------------------------------------------
@@ -127,7 +136,10 @@ class SemanticChecks(AnalysisWarnings):
         if override == "drop":
             return
         if pedantic:
-            if self.extension_depth or (not self.strict and override != "error"):
+            if not self.strict and override != "error":
+                return
+            if (self.extension_depth or any(start <= offset < end for start, end in self.extension_spans)) \
+                    and _EXTENSION_WARNING.match(message) is None:
                 return
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):

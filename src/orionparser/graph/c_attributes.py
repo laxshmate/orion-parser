@@ -443,8 +443,11 @@ class AttributeChecks:
             if e.get("name") == "__builtin_offsetof":
                 self.check_offsetof(e)
             return
+        silent = kind == "UnaryExpression" and e.get("operator") == "__extension__"
+        self.extension_depth += silent
         for x in e.values():
             self.attribute_operands(x)
+        self.extension_depth -= silent
         if kind == "GenericSelection":
             self.check_generic(e)
         elif kind == "ArrayDeclarator" and isinstance(e.get("size"), dict):
@@ -1160,6 +1163,13 @@ class _ExpressionParser:
     def __init__(self, builder, tokens, end):
         self.b, self.tokens, self.at, self.end = builder, tokens, 0, end
 
+    silent = 0          # (inside `__extension__`)
+
+    def extension(self, offset, message):
+        """Is the extension ``message`` (as the parser words it) at ``offset`` an error?"""
+        override = self.b.diag_override(offset, message)
+        return not self.silent and override != "drop" and (self.b.strict or override == "error")
+
     def peek(self, value=None):
         if self.at >= len(self.tokens):
             return None
@@ -1209,7 +1219,7 @@ class _ExpressionParser:
         if self.peek("?"):
             self.take()
             if self.peek(":"):
-                if self.b.strict:
+                if self.extension(self.peek()[2], "GNU extension (conditional with omitted operand) outside GNU mode"):
                     raise _Syntax(self.peek()[2], "use of GNU ?: conditional expression extension, omitting middle "
                                                   "operand")
                 self.take()
@@ -1257,7 +1267,11 @@ class _ExpressionParser:
                              token[2], self.span(operand)[1])
         if token[0] == "name" and token[1] == "__extension__":
             self.take()
-            operand = self.unary()
+            self.silent += 1
+            try:
+                operand = self.unary()
+            finally:
+                self.silent -= 1
             return self.node({"type": "UnaryExpression", "operator": "__extension__", "operand": operand,
                               "prefix": True}, token[2], self.span(operand)[1])
         if token[0] == "punct" and token[1] == "(" and self.type_follows(self.at + 1):
@@ -1356,7 +1370,7 @@ class _ExpressionParser:
             self.take()
             if self.peek("{"):
                 # (Parser::ParseParenExpression: the extension at the `{`, then no function to be in; audit9 Zc)
-                if self.b.strict:
+                if self.extension(self.peek()[2], "GNU extension (statement expression) outside GNU mode"):
                     raise _Syntax(self.peek()[2], "use of GNU statement expression extension")
                 if self.b.fn is None:
                     raise _Syntax(start, "statement expression not allowed at file scope")

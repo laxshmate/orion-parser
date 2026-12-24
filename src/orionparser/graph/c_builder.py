@@ -214,6 +214,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.format_args = {}         # function name -> [argument] of its `format_arg` attributes
         self.object_formats = {}      # Var (a pointer to a function) -> the same as ``formats``
         self.library_formats = {}     # printf, scanf …: declared with the type of Clang's builtin?
+        self.written_inits = {}       # id(initializer read as its string literal) -> the expression as written
+        self.plain_lists = set()      # ids of the initializer lists plain_initializer has gone through
         self.format_inits = {}        # constant array / pointer Var -> its initializer (a format string it may be)
         self.block_decls = {}         # Func -> [(place, parameter places)] of block-scope declarations
         self.scope_restores = {}      # id of a scope -> what to undo when it ends (restore_on_pop)
@@ -1964,6 +1966,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         ct = (base[0], derivs + base[1])
         storage = next((s for s in info["storage"] if s in ("static", "extern", "register", "auto", "_Thread_local")), "")
         init = item["initializer"]
+        if init is not None:
+            self.plain_initializer(init)
         attrs = dict(name=name, type=self.render(info["words"], chain), storage=storage, qualifiers=info["quals"],
                      pointer_depth=derivs.count(PTR), array_dims=self.dims(chain), bit_width=None)
         local = self.fn is not None and "extern" not in info["storage"]
@@ -2183,7 +2187,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             if dims and dims[0] is None:
                 # C17 6.7.9p22: an array of unknown size gets its length from the initializer
                 length = self.completed if init["type"] == "InitializerList" else (
-                    _string_length(init["parts"]) if init["type"] == "StringLiteral" else None)
+                    _string_length(init["parts"]) if init["type"] == "StringLiteral" else
+                    self.literal_length(self.without_parens(init)))
                 if length is not None:
                     dims = [length] + list(dims[1:])
                     self.var_dims[node] = dims
@@ -2447,6 +2452,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
 
     # -- expressions ----------------------------------------------------------
     def expr(self, e, access="read", partial=False):
+        if self.written_inits:
+            e = self.written_inits.get(id(e), e)
         kind = e["type"]
         method = getattr(self, "e_" + kind, None)
         if method is None:
@@ -2906,6 +2913,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         return found
 
     def e_CompoundLiteral(self, e, access, partial):
+        self.plain_initializer(e)
         node = self.ope(e, "CompoundLiteral", f"({self.type_text(e['target'])})")
         ct = self.type_name_of(node, e["target"], start=-50, record=False)
         dims = self.array_dims(self.chain(e["target"]["declarator"])[1])

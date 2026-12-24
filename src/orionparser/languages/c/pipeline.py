@@ -487,7 +487,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         message = f"GNU extension ({what}) outside GNU mode"
         override = self.pragma_override(offset, message)       # (`#pragma GCC|clang diagnostic`: spec 12.22.5)
         if override == "drop" or (override is None and getattr(self, "gnu_extensions", False)) \
-                or self.pedantic_silenced(offset):
+                or self.pedantic_silenced(offset, what):
             return
         self.pedantic_error(offset, message)
 
@@ -558,20 +558,33 @@ class CGrammar(DeclarationRules, LexicalRules):
         at = bisect.bisect_right(flags, (offset, 2)) - 1 if flags else -1
         return at >= 0 and bool(flags[at][1])
 
-    def pedantic_silenced(self, offset):
+    def pedantic_silenced(self, offset, what=None):
         if self.in_system_text(offset):
             return True
-        if getattr(self, "extension_marks", None):
+        if what in _EXTENSION_WARNINGS:
+            return False
+        if any(mark[1] < offset for mark in getattr(self, "extension_marks", None) or ()):
             return True
         parser = getattr(self, "_parser", None)
         return parser is not None and any(symbol.type == "GNU_EXTENSION" for symbol in parser.symstack)
 
     def end_extension(self, p):
         """A declaration (external, block item, member, parameter) is reduced: the ``__extension__`` dropped
-        before it no longer silences pedantic checks."""
+        before it no longer silences pedantic checks.  (A mark after it, the lookahead's, is the next one's.)  What it
+        covered is kept for the graph builder's checks (``extension_silences``; spec 12.22.21)."""
         marks = getattr(self, "extension_marks", None)
-        while marks and marks[-1] >= len(p.stack):
-            marks.pop()
+        if not marks:
+            return
+        last = p.slice[-1]
+        end = last.lexpos + 1 if isinstance(last, LexToken) else (getattr(last, "span", None) or (0, None))[1]
+        kept = []
+        while marks and marks[-1][0] >= len(p.stack):
+            mark = marks.pop()
+            if end is not None and mark[1] >= end:
+                kept.append(mark)
+            elif end is not None:
+                self.positions.setdefault(("extension_spans",), []).append((mark[1], end))
+        marks.extend(reversed(kept))
 
     def p_gnu_case_range(self, p):
         """statement : CASE conditional ELLIPSIS conditional ':' statement
@@ -1100,7 +1113,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             # checks of that declaration (Clang -pedantic-errors), until the declaration is reduced
             start = _stack_height(parser, "TYPE")
             if start is not None:
-                self.extension_marks.append(start)
+                self.extension_marks.append((start, token.lexpos))
         rest = keep + ([following] if following is not None else [])
         tokens = itertools.chain(rest, tokens)
         return next(tokens, None), tokens
@@ -2231,7 +2244,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                 override = self.pragma_override(token.lexpos, message)
                 self.empty_declaration_seen = True      # (Clang's EmptyDecl: the unit is not empty)
                 if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
-                    if not self.pedantic_silenced(token.lexpos):
+                    # (an `__extension__` that starts the definition before it has ended)
+                    if not self.in_system_text(token.lexpos) and not any(
+                            mark[1] >= (previous_token.lexpos if previous_token is not None else 0)
+                            for mark in self.extension_marks):
                         self.pedantic_error(token.lexpos, message)
                 token = following if following is not None else next(tokens, None)
                 following = None
@@ -2345,7 +2361,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                     if following is None:
                         following = next(tokens, None)
                     # `typedef float _Float32;` declares it (right after specifiers); `f(_Float32, int)` uses it
-                    declared = (following is not None and following.type in {";", ","}
+                    # (a keyword of Clang's outside a system header is the type: `typedef _Float16;`)
+                    declared = ((getattr(token, "in_system", False) or token.value not in _FLOAT_KEYWORDS)
+                                and following is not None and following.type in {";", ","}
                                 and previous in {"TYPE", "TYPEDEF_NAME", "QUALIFIER", "STORAGE"}
                                 and self.stack_prefix(parser, "DECL_NAME") is not None)
                     token.type = "DECL_NAME" if declared else "TYPE"
@@ -3675,6 +3693,11 @@ def _stack_height(parser, kind):
             del states[-rule.len:]
         states.append(parser.goto[states[-1]][rule.name])
 
+
+# the extensions of ``require_gnu`` that are Clang's ExtWarn: `__extension__` does not silence them
+_EXTENSION_WARNINGS = frozenset({
+    "'_Alignof' applied to an expression", "label at end of compound statement", "'_Static_assert' with no message",
+    "old-style field designator", "missing '=' in designator", "plain '_Complex' requires a type specifier"})
 
 _state = local()
 _build_lock = Lock()

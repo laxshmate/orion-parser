@@ -255,11 +255,11 @@ class AnalysisWarnings:
                 self.format_literals(arguments[form], 0, lambda parts, offset, size: self.check_format_pointer(
                     e, family, parts, offset, size, arguments, first))
 
-    def stripped_format(self, e):
+    def stripped_format(self, e, casts=True):
         """Expr::IgnoreParenCasts, `__extension__`, a `_Generic` and a `__builtin_choose_expr` included."""
         for _ in range(100):
             kind = e.get("type")
-            if kind == "CastExpression" or kind == "UnaryExpression" and e.get("operator") == "__extension__":
+            if kind == "CastExpression" and casts or kind == "UnaryExpression" and e.get("operator") == "__extension__":
                 e = e["operand"]
             elif kind == "GenericSelection":
                 selected = self.generic_selected(e)

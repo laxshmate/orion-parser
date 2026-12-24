@@ -3161,6 +3161,62 @@ class TypeChecks:
             return "none"
         return "wide_into_char" if is_char else "incompatible_wide" if wide_compatible else "other"
 
+    def without_parens(self, e):
+        """Expr::IgnoreParens: also `__extension__`, the selected arm of a `_Generic` and of a
+        `__builtin_choose_expr`."""
+        return self.stripped_format(e, casts=False)
+
+    def plain_initializer(self, e):
+        """An initializer (each element of a list) that is a string literal inside `__extension__`, a `_Generic` or a
+        `__builtin_choose_expr` initializes an array as the literal does (IsStringInit looks through them; spec
+        12.22.21): its AST node becomes the string literal for the checks, the expression as written is kept for
+        the graph (``written_inits``)."""
+        kind = e.get("type")
+        if kind in ("InitializerList", "CompoundLiteral"):
+            if id(e) not in self.plain_lists:
+                self.plain_lists.add(id(e))
+                for x in e.get("elements") or ():
+                    if x["type"] not in ("NumericLiteral", "StringLiteral", "Identifier", "BinaryExpression"):
+                        self.plain_initializer(x)
+        elif kind == "DesignatedInitializer":
+            self.plain_initializer(e["value"])
+        elif kind == "UnaryExpression" and e.get("operator") == "__extension__" or kind == "GenericSelection" \
+                or kind == "CallExpression" and isinstance(e.get("callee"), dict) \
+                and e["callee"].get("name") == "__builtin_choose_expr":
+            if not self.may_be_string(e):
+                return
+            literal = self.without_parens(e)
+            span = self.positions.get(id(e))
+            if literal.get("type") != "StringLiteral" or span is None:
+                return
+            written = self.keep(dict(e), *span)
+            self.written_inits[id(e)] = written
+            e.clear()
+            e.update(literal)
+
+    def may_be_string(self, e, depth=0):
+        """A string literal is one of the operands `without_parens` may choose (no type is looked at)."""
+        kind = e.get("type")
+        if kind == "StringLiteral":
+            return True
+        if depth > 20:
+            return False
+        if kind == "UnaryExpression" and e.get("operator") == "__extension__":
+            return self.may_be_string(e["operand"], depth + 1)
+        if kind == "GenericSelection":
+            return any(self.may_be_string(a["expression"], depth + 1) for a in e["associations"])
+        if kind == "CallExpression" and isinstance(e.get("callee"), dict) \
+                and e["callee"].get("name") == "__builtin_choose_expr":
+            return any(self.may_be_string(a, depth + 1) for a in (e.get("arguments") or ())[1:])
+        return False
+
+    def literal_length(self, e):
+        """The number of elements of a compound literal of an array type (GNU: it initializes an array), or None."""
+        if e.get("type") != "CompoundLiteral":
+            return None
+        found = self.evaluator.literal_type(e)
+        return found[1][0] if found is not None and found[1] and isinstance(found[1][0], int) else None
+
     def check_array_init(self, var, init, offset):
         """`T a[] = "…"` and other initializers of an array that are not a brace-enclosed list (Clang's
         InitializationSequence for an array: IsStringInit, FK_ArrayNeedsInitList), at the declared name."""
@@ -3188,8 +3244,22 @@ class TypeChecks:
                                      "ext")
             if kind != "other":
                 return
-        elif init.get("type") == "CompoundLiteral":
-            return              # (GNU: an array from a compound literal of the same type)
+        elif self.without_parens(init).get("type") == "CompoundLiteral":
+            # (GNU: an array from a compound literal of the same type)
+            source = self.expr_ft(self.without_parens(init))
+            if source is None or source[0] != "a":
+                return
+            if source[1] is None or target[1] is None or self.vecish(element):
+                return
+            if self.compatible(source[1], target[1]) is False or isinstance(target[2], int) \
+                    and isinstance(source[2], int) and source[2] != target[2]:
+                self.type_reject(offset, f"cannot initialize array of type {self.show(target)} with array of type "
+                                         f"{self.show(source)}")
+                return
+            if self.compatible(source[1], target[1]):
+                self.type_reject(offset, f"initialization of an array of type {self.show(target)} from a compound "
+                                         f"literal of type {self.show(source)} is a GNU extension", "ext")
+                return
         is_char = element[0] == "b" and element[1] in ("char", "signed char", "unsigned char")
         wide_compatible = any(self.compatible(w, element) for w in self.wide_types().values())
         self.type_reject(offset, "array initializer must be an initializer list" + (

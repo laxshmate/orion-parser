@@ -992,6 +992,8 @@ class Evaluator:
         """(ctype, dims) of a compound literal: an array of unknown size gets its length from the initializer
         (C17 6.7.9p22, as for a declared array: `(char[]){"abc"}` is char[4], `(int[]){[9] = 1}` int[10])."""
         b = self.b
+        if hasattr(b, "plain_initializer"):
+            b.plain_initializer(e)
         ct = b.type_name(e["target"])
         dims = list(b.array_dims(b.chain(e["target"]["declarator"])[1]))
         if ct is None:
