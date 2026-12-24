@@ -131,6 +131,7 @@ Maker の作業で分かった道具の注意: Zd と Ze が自分の測定を `
 2. **構成名だけの三つ組**(`ORION_CLANG_TARGET=arm` / `aarch64` / `x86_64`)。clang のマクロは組込みの設定と 13〜15 個違いますが、既存のテスト
    (`test_c_audit9_l`、`test_c_audit8_h`、`test_c_audit7_constants`)が使っているので、今は例外として以前どおり組込みで受けています。
    規則どおり TargetMismatch にする(テストは正式な三つ組に書き換える)か、例外のまま残すか。
+   → **決定(ユーザ、2026-12-24): 規則どおり TargetMismatch にする。** Maker Zf(worktree `/home/user/wt/zf`、ブランチ `cloud/maker-zf`)が実装中。
 3. **名前で指定した組込みの意味が、構成で違う**(以前から)。ARM は三つ組のマクロまで見る、x86-64 / AArch64 は構成しか見ない。
 4. **置き場所にある利用者の設定は、三つ組の OS と libc を見ない**(以前から)。x86-64 Linux の GCC の設定があると、`x86_64-apple-darwin` でも
    `x86_64-linux-musl` でも黙ってそれを使います。
