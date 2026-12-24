@@ -577,6 +577,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             # Clang checks it first: ``early``)
             if literal is not None and whole is not None and until is not None and whole <= literal < until:
                 continue                        # (it holds the literal: `if ((I4)5.xx)`)
+            if literal is not None and at is not None and not hasattr(extra.get("edit_preprocessed"), "literal") \
+                    and _attribute_begin(error.source_text, literal) <= at < literal:
+                continue                        # (the text of the attribute's argument with the literal in it: not read)
             if literal is not None and isinstance(name_at, int) and name_at < literal \
                     and _in_declarator_attribute(error.source_text, name_at, literal):
                 continue                        # (`int a[-1] __attribute__((aligned(08)))`: read with the declarator)
@@ -630,14 +633,19 @@ def _zero_literal_edit(error):
     return as_zero
 
 
+def _attribute_begin(source, offset):
+    """The offset of the `__attribute__` whose parentheses hold ``offset``, or ``offset``."""
+    begin = source.rfind("__attribute", 0, offset)
+    if begin < 0 or source.count("(", begin, offset) <= source.count(")", begin, offset):
+        return offset
+    return begin
+
+
 def _in_declarator_attribute(source, name_at, offset):
     """Is ``offset`` in the arguments of a GNU attribute written after the declarator whose name is at ``name_at``
     (before its initializer, the next declarator, a body)?  Clang reads them before Sema acts on the declarator."""
-    begin = source.rfind("__attribute", name_at, offset)
-    if begin < 0:
-        return False
-    inside = source[begin:offset]
-    if inside.count("(") <= inside.count(")"):
+    begin = _attribute_begin(source, offset)
+    if not name_at <= begin < offset:
         return False
     depth = 0
     for c in source[name_at:begin]:

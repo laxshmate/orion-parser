@@ -490,6 +490,10 @@ class AttributeChecks:
         if kind in _TYPE_CHECKS and not (kind == "UnaryExpression" and e.get("operator") in (
                 "sizeof", "_Alignof", "__alignof__", "__alignof", "__extension__")):
             getattr(self, _TYPE_CHECKS[kind])(e)
+            if kind == "CallExpression" and e["callee"].get("name") == "__builtin_choose_expr" \
+                    and self.lookup("__builtin_choose_expr") is None:
+                self.about(e)
+                self.check_choose_conditions(e)
         elif kind == "AssignmentExpression":
             if self.lvalue_kind(e["left"]) == "rvalue":
                 self.about(e)

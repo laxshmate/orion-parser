@@ -2270,7 +2270,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         """The errors of the operands of the declaration's `_Alignas` have been reported (operand_errors, with the
         specifiers): check_alignas may run before the operands are built (audit9 Zg; spec 12.22.22)."""
         for operand in info["align"]:
-            if has_statement_expression(operand) or self.names_unresolved(operand) or self.defines_tag(operand):
+            if has_statement_expression(operand) or self.names_unresolved(operand) or self.defines_tag(operand) \
+                    or _calls_builtin(operand):
                 return False
         return True
 
@@ -5724,6 +5725,21 @@ def _macro_record(macro, col):
 _TYPE_QUALS = {"const", "volatile", "restrict", "_Atomic"}
 _TYPE_WORDS = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
                "_Complex", "__int128"} | _TYPE_QUALS
+
+
+def _calls_builtin(e):
+    """A call of a builtin whose arguments only the builder checks is in ``e`` (`__builtin_clz()`)."""
+    pending = [e]
+    while pending:
+        x = pending.pop()
+        if isinstance(x, list):
+            pending.extend(x)
+        elif isinstance(x, dict):
+            if x.get("type") == "CallExpression" and _BUILTIN.fullmatch(x["callee"].get("name") or "") \
+                    and x["callee"]["name"] != "__builtin_choose_expr":
+                return True
+            pending.extend(v for v in x.values() if isinstance(v, (dict, list)))
+    return False
 
 
 def _written_storage(storage):
