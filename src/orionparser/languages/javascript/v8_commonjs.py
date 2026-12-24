@@ -7,11 +7,12 @@ expression-scope.h、scanner-inl.h)と同じ形の再帰下降で、木を作ら
 
 対象は「Module としては正しい」ファイルだけなので、Module でも誤りになる形のうち、読み違えた後の文字列にしか
 出てこないもの(同じスコープの二重宣言、strict の関数の引数など)は一部しか見ない。
-正解役との突き合わせ: tools/conformance/check_js_module_kind.py messages。
+正解役との突き合わせ: tools/conformance/check_js_module_kind.py detect。
 """
 from __future__ import annotations
 
 import sys
+import threading
 
 from .identifiers import IDENTIFIER_ESCAPE, identifier_char
 from .node_format import WRAPPER_NAMES
@@ -412,6 +413,7 @@ class V8Parser(Scanner):
         self.accept_in = True
         self.blocks = 0                  # nesting of block scopes inside the current function
         self.nesting = 0                 # nesting of functions and classes
+        self.arrow_is_async = False      # of the arrow head just read
         self.classes = []                # (declared private names, references) of the enclosing classes
 
     # ---- tokens and errors ----
@@ -971,9 +973,7 @@ class V8Parser(Scanner):
     def classify_arrow_parameter(self, node, start):
         scope = self.scope
         if node.grouped or node.kind not in {"identifier", "pattern", "assignment"}:
-            scope_error = scope.parameter_error if scope.kind != "expression" else None
-            if scope_error:
-                scope_error("Invalid destructuring assignment target", start, self.current.end)
+            scope.parameter_error(BAD_TARGET, start, self.current.end)
         elif self.is_strict_target(node) and scope.kind == "arrow head":
             scope.parameter_error("Unexpected eval or arguments in strict mode", start, self.current.end)
 
@@ -1687,13 +1687,17 @@ class V8Parser(Scanner):
                 "template span": template_literal, "template tail": template_literal}
 
 
+_limit_lock = threading.Lock()
+
+
 def first_error(source):
     """The first error V8 reports for `source` as a CommonJS file (V8SyntaxError), or None if it accepts it."""
-    limit = sys.getrecursionlimit()
-    sys.setrecursionlimit(max(limit, 40_000))      # calls between Python functions do not use the C stack (CPython 3.11+)
-    try:
-        return V8Parser(source).first_error()
-    except RecursionError:                          # V8 has a limit of its own, at a smaller depth
-        return V8SyntaxError("Maximum call stack size exceeded", 0, 0)
-    finally:
-        sys.setrecursionlimit(limit)
+    with _limit_lock:
+        limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(limit, 50_000))   # calls between Python functions do not use the C stack (CPython 3.11+)
+        try:
+            return V8Parser(source).first_error()
+        except RecursionError:                      # V8 has a limit of its own, at a similar depth
+            return V8SyntaxError("Maximum call stack size exceeded", 0, 0)
+        finally:
+            sys.setrecursionlimit(limit)

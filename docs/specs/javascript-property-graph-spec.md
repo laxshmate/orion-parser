@@ -74,8 +74,11 @@ ES2024 の外の構文は今のパーサが拒否する。`import … with {…}
 
 - `JavaScriptPipeline`(Script)、`JavaScriptModulePipeline`、`JavaScriptCommonJSPipeline`。`JavaScriptPipeline("auto"|"script"|"commonjs"|"module")`
   でも指定できる。ファイルから作ったもの(`from_path`、`registry.get_pipeline`)の既定は `auto`。`get_pipeline(path, source_type=…)` で指定する。
+- `auto` は、`analyze_file(path)` に渡したファイルごとに決める(`JavaScriptPipeline("auto").analyze_file("a.mjs")` も、`a.mjs` から
+  作ったものに `b.cjs` を渡したときも、渡したファイルの規則で読む)。文字列だけを読む `parse(source)` は、作ったときのパスの規則で読む
+  (パスが無ければ Script)。
 - CLI は `parse` と `tokens` に `--source-type {auto,script,commonjs,module}`(既定 `auto`)。Test262 と、HTML の `<script>` で読む
-  ファイルは `script` を使う(`auto` が `script` を選ぶことは無い)。
+  ファイルは `script` を使う(ファイルに対して `auto` が `script` を選ぶことは無い)。
 - ファイルを渡さない使い方(`JavaScriptPipeline().parse(source)`)は、前と同じ Script。
 - 結果は `ParseResult.stats` の `goal`(`script` / `commonjs` / `module`)と `goal_reason`(`extension` / `package-type` /
   `syntax-detection` / `default` / `option`)。グラフを作る段階で `File` ノードに移す。
@@ -95,13 +98,23 @@ Node と同じ規則にする。以下はすべて固定版の Node 24.20.0 に�
    ディレクトリに着いたら、その中の `package.json` も見ずにやめる。`package.json` という名前のディレクトリは無いものとする。
 4. `"type"` が `"module"` なら Module、`"commonjs"` なら CommonJS(中に `import` があれば構文エラー。判定し直さない)。
    ほかの文字列(`"Module"`、`""`、`"esm"`)は「無い」と同じ。
-5. 使う `package.json` が壊れていれば、そのファイルは読めない(`ERR_INVALID_PACKAGE_CONFIG`。Orion は `Invalid package config …` で失敗する)。
-   「壊れている」の範囲は Node の読み方(simdjson で最上位の項目だけをたどる)に合わせる:
-   - 壊れている: 空、根がオブジェクトでない、コメント、末尾のカンマ、閉じていない文字列・括弧、文字列の中の制御文字、不正な UTF-8、
-     文書の最後の文字が `}` でない、最上位の項目の区切りの誤り、`name` が文字列でない、`type` が文字列でない(数、`null`、配列)、
-     `name` / `type` / 文字列の `exports` の不正なエスケープ。
-   - 壊れていないことになる: 入れ子の値の中の誤り(`{"a":[1,,],…}`)、最上位の不正な数や単語(`"a": tru`)、根を閉じた後の余分な文字
-     (最後が `}` のとき)、ほかの項目の不正なエスケープ。
+5. 使う `package.json` が壊れていれば、そのファイルは読めない(Node は `ERR_INVALID_PACKAGE_CONFIG`。Orion は `Invalid package config …` で失敗する)。
+   「壊れている」の範囲は Node の読み方に合わせる(`node_format._PackageReader`)。Node は simdjson の on-demand で**最上位の項目だけ**を
+   たどり、値は括弧の深さを数えて飛ばすので、中の誤りの多くを見ない:
+
+   | 場所 | 検証されること |
+   |---|---|
+   | 文書の全体 | 正しい UTF-8、閉じた文字列、文字列の中に制御文字が無い、最初の文字が `{`、最後の文字が `}`(根を閉じた後の余分な文字は見ない) |
+   | 最上位の項目 | `"キー"` `:` 値 `,` の並び、末尾のカンマが無い、括弧の数(`[1}` のような種類の食い違いは見ない) |
+   | `name`、`type` | 値が文字列で、エスケープが正しい |
+   | `main` | 何も(文字列でも不正なエスケープでもよい) |
+   | `scripts` | オブジェクトなら、**最初の項目がキー(`"…"`)で始まるとき、その後に `:` がある**(`{"a" 1}` は誤り、`{"a":1,"b" 2}`・`{,}`・配列は誤りでない) |
+   | `exports`、`imports` | 文字列ならエスケープ。オブジェクトなら `scripts` と同じ最初の項目 |
+   | ほかの項目 | 何も(`{"a":[1,,],…}`、`"a": tru`、`"a":"\q"`、`"version":0"1.0"` は誤りでない) |
+
+   - **ES モジュールとして読むときだけ**、`exports` と `imports` の中身を `JSON.parse` でも読む(値の文字が `{` か `[` で始まるとき。
+     文字列の `"exports":"[1,"` も含む。同じキーが 2 回あれば後のほうだけ)。壊れていれば読めない(Node は JSON の `SyntaxError`)。
+     `{"exports":[1,]}` の隣の `return` だけの `.js` は CommonJS として読め、`export {}` は読めない。`{"exports":[1,],"type":"module"}` はどちらも読めない。
    - キーはエスケープを解かずに比べる(`"t\u0079pe"` は `type` でない)。値は解く。`type` が 2 回あれば、後の `module` / `commonjs` が勝つ。
      BOM は 1 つだけ読み飛ばす。
 
@@ -129,27 +142,55 @@ Node と同じ規則にする。以下はすべて固定版の Node 24.20.0 に�
 ほかの例: `const module = 1;` だけでも Module(`typeof require` が `undefined`)。`import('fs')` だけ、`return …` は CommonJS。
 `var await = 1; import.meta;` は Module として読まれて拒否。`node_modules` の下の `.js` でも検出は働く。
 
+**V8 の最初の誤りの求め方**(`languages/javascript/v8_commonjs.py`)。文面は「どの文法に反したか」だけでなく「V8 のどの関数が気づいたか」で
+決まる。`await` を識別子として読むと、後ろの `/…/` は割り算になり、正規表現の中身が式として読まれるので、起きうる誤りは式の文法の全部になる
+(`await /a=1/` は `Invalid left-hand side in assignment`、`await /a=>a/` は `Malformed arrow function parameter list`、
+`await /super/` は `'super' keyword unexpected here`。どれも表の「ほかの文面」で、拒否)。形ごとの表では足りないので、CommonJS として読めなかった
+ファイルだけを、V8 の構文解析器(parser-base.h、expression-scope.h、scanner)と同じ形の再帰下降で最初の誤りまで読み直す。木は作らない。合わせた点:
+
+- 誤りの順番: 変数の再宣言はその名前まで読んだとき、クラスはその本体を読み終えてから。V8 は最初に報告した誤りを残すが、後から報告した誤りが
+  それより前で終わっていれば置き換える(`({a = await 1} = x)` は `1` の誤りでなく `Invalid shorthand property initializer`)。
+- `await` の直後で文が終わらないときだけ `await is only valid…`、引数の中は `missing ) after argument list`、`${…}` の直下は `Missing } in template expression`。
+- 近似: `using` の for 文、strict の関数の重複した引数など、Module としても誤りになる形の一部は見ない(対象は Module として読めるファイルだけなので、
+  読み違えた後の文字列に出てこない限り影響しない)。入れ子が約 3,000 段を超えると「拒否」にする(V8 もスタックの上限で拒否する。境目の深さは同じでない)。
+- 突き合わせ: `check_js_module_kind.py detect`(乱数の種と数を指定できる)。
+
 **ファイルの先頭**
 
 `#!` の行はどのゴールでも使える(先頭の 1 文字目から)。BOM の後の `#!` は、`.mjs` と `"type":"module"` では使えるが、
 CommonJS と構文の検出では拒否される(CommonJS の読み込みは BOM を残す)。
 
 **Node の読み込み方で違う所**(正解役は `node ファイル`): BOM + `#!` のとき、`require` は ES モジュールを拒否し、`import` は
-CommonJS のファイルを受理する。大文字の拡張子(`.JS`、`.CJS`)は `import` が `ERR_UNKNOWN_FILE_EXTENSION` にする。
+CommonJS のファイルを受理する。壊れた `exports` / `imports` は、CommonJS のファイルでも `import` は拒否する。
 
 **Module の読み方で、V8(Node)と acorn が違う所**
 
-Node として読む(`auto`)ときだけ、次の 2 つを拒否する。`--source-type module` で明示した読み方と `JavaScriptModulePipeline` は
-変えていない(§2.5 の通り acorn を正解役にする)。
+Node として読む(`auto`)ときだけ、Module の中の `<!--`(例 `a <!--b`)を拒否する(V8 は「HTML コメントは使えない」。acorn 8.14.1 は `a < !(--b)`
+と読んで受理する)。`--source-type module` で明示した読み方と `JavaScriptModulePipeline` は、§2.5 の通り acorn に合わせて受理する。
 
-| 形 | V8 | acorn 8.14.1 | 明示した Module の Orion |
+**行の終わりと `await` / `yield`**(どの読み方でも同じ)。改行の後の `await`・`yield`・`let`・`static`・`get`・`set`・`async` は、前の文がそこで終わる
+(その語が続きになれず、セミコロンなら続けられる。ES §12.10.1)なら、**先にセミコロンを補ってから**分類する。そうしないと、式が本体のアロー関数
+(`const g = () => 1⏎await g()`)やクラスのフィールドの初期値の中の語として分類してしまう。クラスのフィールドの初期値の中では、外側が async 関数でも
+ジェネレータでも `await` / `yield` は式にならない(`async () => { class C { x = await } }` は識別子、Module の `class C { x = await 1 }` は誤り)。
+計算されたキー(`[await 1] = 1`)と `extends` は外側の文脈のまま。
+
+**残っている差**(どれも今のままにする。件数は事例の中の数で、実コードでの頻度ではない)
+
+| 形 | Node 24.20.0 | Orion | 件数 |
 |---|---|---|---|
-| Module の中の `<!--`(例 `a <!--b`) | 拒否(HTML コメントは使えない) | 受理(`a < !--b`) | 受理 |
-| クラスのフィールドの初期値の `await`(`class C { x = await 1 }`) | 拒否 | 拒否 | **受理(不具合。未修正)** |
+| 大文字の拡張子(`x.JS`、`x.MJS`、`x.CJS`) | `node x.JS` も `import` も `ERR_UNKNOWN_FILE_EXTENSION` | 小文字と同じに読む | 検証役の 2,669 例で 50 |
+| 呼び出しへの代入: `f() = 1`、`f()++`、`await ++x⏎(1)`、`for (f() of [])` | 受理(実行時の誤りにする) | 拒否(acorn、Test262 も拒否) | @F@ |
+| ES2024 の外の構文: import attributes、`import(a, b)`、`import(a,)`、`import.source`、正規表現の修飾子・同名グループ、`using` | 受理 | 拒否(Script でも CommonJS でも) | Test262 の 88,192 件で 576 |
+| CommonJS のクラスの静的フィールドの初期値の `await`(`class C { static x = await }`) | 拒否 | 受理(acorn も受理) | 自作 @S@ |
+| Unicode 16 / 17 で増えた識別子の文字 | 受理 | 拒否(文字の表が Unicode 15.1 まで) | 検証役の 930 例で 9 |
+| UTF-8 でないソース(UTF-16、Shift_JIS、Latin-1) | 常に UTF-8 として読む | 文字コードを推定して読む(共通の読み込み `core/encoding.py`) | 検証役の 930 例で 122 |
+| 極端に深い・長い入力(括弧 3,000 重、`.b` が 20,000 個) | スタックの上限で拒否 | 受理(上限は深い) | 数えていない |
+| `\` を含むディレクトリ名の下の ES モジュール | `ERR_INVALID_MODULE_SPECIFIER` | 読む | 検証役の 2,669 例で 8 |
 
-**残っている差**: 両方の読み方で拒否されるファイルは、Node と Orion で「どちらの読み方の誤りとして報告するか」が違うことがある
-(包みの名前の再宣言や `with` と、後ろの `import` が同じファイルにある場合)。受理 / 拒否は同じ。誤りの位置をそろえる段階(J11)で扱う。
-ES2024 の外の構文(正規表現の修飾子、import attributes など)は、Node は受理し Orion は拒否する(Script でも CommonJS でも同じ)。
+- 両方の読み方で拒否されるファイルは、Node と Orion で「どちらの読み方の誤りとして報告するか」が違うことがある。受理 / 拒否は同じ。
+  誤りの位置をそろえる段階(J11)で扱う。
+- acorn 8.14.1 だけが違う形(V8 と Orion は同じ): `await /=a/`(`/=` で始まる正規表現を `await` の後で読めない)、`yield /a/` と `of function () {} / a`
+  の一部(正規表現と割り算の取り違え)、`() => {}⏎? 1 : 2` の受理、`let⏎default` の拒否。木を acorn と比べる検査では、受理が食い違ったら V8 の答えを使う。
 
 ### 2.4 出力
 
@@ -1020,6 +1061,9 @@ TypeScript の未初期化の検査(TS2454)は一部にだけ答えるので、�
 - Orion 側は `105930b9` の `parse --json` / `graph` / `list` / `analyze`。
 
 §2.2 と §2.3 は、段階 J1 で固定版の Node 24.20.0 に聞き直して書き直した(`tools/conformance/check_js_module_kind.py`)。
+独立した検証(`docs/handoff/2026-12-24-checker-j1-report.md`)の後の手直し(J1b)で確かめた範囲:
+
+@RESULTS@
 
 ### 16.2 確かめていないこと
 

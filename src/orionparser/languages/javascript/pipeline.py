@@ -1418,7 +1418,7 @@ class JavaScriptPipeline(BasePipeline):
         with open(path, "rb") as stream:
             if not stream.read(3) == b"\xef\xbb\xbf":
                 return
-        goal, reason = file_goal(path) if self.source_type == "auto" else ("commonjs", "option")
+        goal, reason, _ = file_goal(path) if self.source_type == "auto" else ("commonjs", "option", None)
         if goal != "module":
             self.goal, self.goal_reason = goal or "commonjs", reason or "default"
             raise SourceSyntaxError(0, "invalid character: byte order mark before #!")
@@ -1450,9 +1450,12 @@ class JavaScriptPipeline(BasePipeline):
         if self.source_type != "auto":
             self.goal, self.goal_reason = self.source_type, "option"
             return self._parse_goal(source, collected, self.source_type)
-        goal, reason = file_goal(self.path) if self.path is not None else ("script", "default")
+        goal, reason, module_error = file_goal(self.path) if self.path is not None else ("script", "default", None)
         if goal is None:
-            return self._detect_goal(source, collected)
+            tree = self._detect_goal(source, collected)
+            if self.goal == "module" and module_error:
+                raise module_error
+            return tree
         self.goal, self.goal_reason = goal, reason
         if goal == "module":
             return self._parse_node_module(source, collected)

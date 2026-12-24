@@ -23,7 +23,7 @@ _MAYBE_AWAIT = ("missing ) after argument list", "Unexpected ")
 
 
 class InvalidPackageConfig(ValueError):
-    """Node の ERR_INVALID_PACKAGE_CONFIG。"""
+    """package.json が原因で Node がファイルを読めない(ERR_INVALID_PACKAGE_CONFIG か、JSON.parse の SyntaxError)。"""
 
 
 # One match per token as simdjson indexes them: an operator, a string, or a run of other characters (a quote that
@@ -120,10 +120,10 @@ def _reject_constant(name):
 
 
 def package_type(raw: bytes):
-    """package.json の中身から "module" / "commonjs" / None を返す。壊れていれば ValueError。
+    """package.json の ("module" / "commonjs" / None, ES モジュールとして読むときだけの誤り)。壊れていれば ValueError。
 
-    Node は simdjson で最上位の項目だけをたどり(_PackageReader)、`exports` と `imports` は、値の文字が
-    `{` か `[` で始まれば JSON.parse でも読む。甘い所も厳しい所も同じにする。
+    Node は simdjson で最上位の項目だけをたどる(_PackageReader)。`exports` と `imports` は、値の文字が `{` か `[` で
+    始まれば JSON.parse でも読むが、`node ファイル` がそうするのは ES モジュールとして読むときだけ。甘い所も厳しい所も同じにする。
     """
     if raw.startswith(b"\xef\xbb\xbf"):
         raw = raw[3:]
@@ -160,12 +160,15 @@ def package_type(raw: bytes):
         more = separator == ","
     for key in ("imports", "exports"):
         if json_texts.get(key, "").startswith(("{", "[")):
-            json.loads(json_texts[key], parse_constant=_reject_constant, parse_int=str)
-    return result
+            try:
+                json.loads(json_texts[key], parse_constant=_reject_constant, parse_int=str)
+            except ValueError as error:
+                return result, f'"{key}" is not valid JSON: {error}'
+    return result, None
 
 
 def nearest_package_type(path: str):
-    """最も近い package.json の "type"。node_modules という名前のディレクトリは越えない。"""
+    """最も近い package.json の package_type。node_modules という名前のディレクトリは越えない。"""
     current = os.path.dirname(path)
     while os.path.dirname(current) != current and os.path.basename(current) != "node_modules":
         candidate = os.path.join(current, "package.json")
@@ -176,25 +179,27 @@ def nearest_package_type(path: str):
             current = os.path.dirname(current)
             continue
         try:
-            return package_type(raw)
+            kind, module_error = package_type(raw)
         except ValueError as error:
             raise InvalidPackageConfig(f"Invalid package config {candidate}: {error}") from None
-    return None
+        return kind, module_error and InvalidPackageConfig(f"{candidate}: {module_error}")
+    return None, None
 
 
 def file_goal(path):
-    """(goal, reason)。goal が None なら、中身で決める(構文の検出)。"""
+    """(goal, reason, 構文の検出で Module になったときの誤り)。goal が None なら、中身で決める(構文の検出)。"""
     real = os.path.realpath(path)          # Node resolves symbolic links before it looks at the name
     name = os.path.basename(real)
     if name.endswith(".mjs"):
-        return "module", "extension"
+        return "module", "extension", None
     if name.endswith(".cjs"):
-        return "commonjs", "extension"
+        return "commonjs", "extension", None
     if name.endswith(".js"):
-        kind = nearest_package_type(real)
-        if kind:
-            return kind, "package-type"
-    return None, None
+        kind, module_error = nearest_package_type(real)
+        if kind == "module" and module_error:
+            raise module_error
+        return (kind, "package-type", None) if kind else (None, None, module_error)
+    return None, None, None
 
 
 def has_esm_syntax(message):
