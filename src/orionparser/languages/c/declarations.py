@@ -830,7 +830,8 @@ class DeclarationRules:
             ):
                 # (Clang's ParsedFreeStandingDeclSpec in a struct: `struct T;`, `enum E { A };`, `enum E : int;`,
                 # `int;` declare no member — ext_no_declarators, an ExtWarn, at the specifiers)
-                self.require_gnu(p.lexpos(1), "declaration does not declare anything")
+                self.require_gnu(self.attribute_starts.get(p.lexpos(1), p.lexpos(1)),
+                                 "declaration does not declare anything")
             p[0] = {"type": "MemberDeclaration", "specifiers": p[1], "members": p[2] if len(p) == 4 else []}
 
     def p_field(self, p):
@@ -1324,10 +1325,15 @@ class DeclarationRules:
     def no_name_extension(self, p, message):
         """An ExtWarn of ParsedFreeStandingDeclSpec, at the first specifier of the declaration (DS.getBeginLoc: `int
         typedef;`): what is wrong in the specifiers (`typedef struct s { int x[-1]; };`) comes first; audit9 Zg."""
-        override = self.pragma_override(p.lexpos(1), message)
+        # (outside a block the attributes before them are among the specifiers: `__attribute__((unused)) T;` — for the
+        # missing name of a typedef only after `__extension__`; spec 12.22.22)
+        begin, marks = p.lexpos(1), getattr(self, "extension_marks", None)
+        if marks and marks[-1][1] < begin or "typedef" not in message and self.specifiers_place(p.stack) == "file":
+            begin = self.attribute_starts.get(begin, self.c23_starts.get(begin, begin))
+        override = self.pragma_override(begin, message)
         if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
             try:
-                self.pedantic_error(p.lexpos(1), message)
+                self.pedantic_error(begin, message)
             except ValueError as error:
                 if not getattr(error, "pending_flush", False):
                     error.process_at, error.cut, error.completion = p.lexpos(2), p.lexpos(2) + 1, completion_of(p)

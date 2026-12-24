@@ -601,10 +601,24 @@ class CGrammar(DeclarationRules, LexicalRules):
             return True
         if what in _EXTENSION_WARNINGS:
             return False
-        if any(mark[1] < offset for mark in getattr(self, "extension_marks", None) or ()):
-            return True
         parser = getattr(self, "_parser", None)
+        if any(mark[1] < offset and not self.declaration_ended(parser, mark, offset)
+               for mark in getattr(self, "extension_marks", None) or ()):
+            return True
         return parser is not None and any(symbol.type == "GNU_EXTENSION" for symbol in parser.symstack)
+
+    @staticmethod
+    def declaration_ended(parser, mark, offset):
+        """The declaration of the extension mark ``mark`` (the height of its first symbol on the parser's stack, its
+        offset) is read to its end, the token at ``offset`` is the next one's (it is not reduced yet:
+        `__extension__ typedef int T; [[]] int x;`; spec 12.22.22)."""
+        stack = parser.symstack[mark[0]:] if parser is not None else ()
+        if not stack or stack[-1].type not in (";", "}") or not mark[1] < getattr(stack[-1], "lexpos", -1) < offset:
+            return False
+        opened = [sym.type for sym in stack if sym.type in ("{", "FUNCTION_OPEN", "}")]
+        if stack[-1].type == ";":
+            return opened.count("}") == len(opened) - opened.count("}")
+        return opened[:-1] == ["FUNCTION_OPEN"]
 
     def end_extension(self, p):
         """A declaration (external, block item, member, parameter) is reduced: the ``__extension__`` dropped
@@ -1992,6 +2006,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.void_parameters = make_set()
         self.void_declarations = make_set()
         self.implicit_start = None       # the name's offset of a file-scope declaration with implicit int
+        self.c23_starts = make_dict()    # the offset of a token -> that of the `[[ ]]` before it
         self.acts_first = self.implicit_pending = False
         self.pending_unacted, self.pending_knr, self.typo_bound = frozenset(), False, None
         self.knr_function = None         # the name's offset of the K&R definition whose declarations are read
@@ -2412,10 +2427,12 @@ class CGrammar(DeclarationRules, LexicalRules):
                     break
                 continue
             if token.type == "C23_ATTRIBUTE":
+                begin = token.lexpos
                 token, tokens = self.c23_attributes(token, following, tokens, parser, previous)
                 following = None
                 if token is None:
                     break
+                self.c23_starts[token.lexpos] = begin
                 continue
             if (token.type == ";" and self.stack_prefix(parser, ";") is None
                     and (self.stack_prefix(parser, "TYPE") or 99) <= 2):
@@ -3948,7 +3965,7 @@ def _stack_height(parser, kind):
 # the extensions of ``require_gnu`` that are Clang's ExtWarn: `__extension__` does not silence them
 _EXTENSION_WARNINGS = frozenset({
     "'_Alignof' applied to an expression", "label at end of compound statement", "'_Static_assert' with no message",
-    "old-style field designator", "missing '=' in designator", "plain '_Complex' requires a type specifier"})
+    "declaration does not declare anything", "old-style field designator", "missing '=' in designator", "plain '_Complex' requires a type specifier"})
 
 _state = local()
 _build_lock = Lock()
