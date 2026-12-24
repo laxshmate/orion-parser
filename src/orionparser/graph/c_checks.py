@@ -77,6 +77,11 @@ def _canonical_words(words):
     return ("unsigned " if sign == "unsigned" else "") + size
 
 
+# the pedantic messages that are Clang's ExtWarn, not Extension: `__extension__` does not silence them
+_EXTENSION_WARNING = re.compile(r"variable length array folded to constant array|field '.*' with variable sized type|"
+                                r"'main' is not allowed to be declared|'_Alignof' applied to an expression")
+
+
 class SemanticError(ValueError):
     """A constraint the builder found violated; ``offset`` is its place in the preprocessed text."""
 
@@ -100,6 +105,8 @@ class SemanticChecks(AnalysisWarnings):
         self.extension_depth = 0
         self.switch_cases = []
         self.check_node = None
+        # [(start, end)] of the declarations and function definitions that `__extension__` starts (spec 12.22.21)
+        self.extension_spans = (getattr(unit, "positions", None) or {}).get(("extension_spans",), ())
         self.held_rejects = None        # (while not None: the errors of the checks run later in Clang, see hold)
 
     # -- reporting ---------------------------------------------------------------------------------------------
@@ -123,6 +130,8 @@ class SemanticChecks(AnalysisWarnings):
         finally:
             self.acting = saved
 
+    attribute_errors = False        # (the errors reported now are of an attribute's argument, as it is parsed)
+
     rejects_made = 0        # (errors reported or held so far: a check that only dropped a warning made none)
 
     def reject(self, offset, message, pedantic=False, forced=False):
@@ -132,14 +141,18 @@ class SemanticChecks(AnalysisWarnings):
         if override == "drop":
             return
         if pedantic:
-            if self.extension_depth or (not self.strict and override != "error"):
+            if not self.strict and override != "error":
+                return
+            if (self.extension_depth or any(start <= offset < end for start, end in self.extension_spans)) \
+                    and _EXTENSION_WARNING.match(message) is None:
                 return
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):
                 return
         self.rejects_made += 1
         if self.held_rejects is not None:
-            self.held_rejects.append((offset, message, self.check_node, self.acting, self.check_written))
+            self.held_rejects.append((offset, message, self.check_node, self.acting, self.check_written,
+                                      self.attribute_errors))
             return
         collected = getattr(self.unit, "collected_semantic", None)
         if collected is not None:
@@ -154,7 +167,12 @@ class SemanticChecks(AnalysisWarnings):
                 begin = None
             # (``before_typos``: a check Clang makes before the typos of the enclosing expression are corrected —
             # a designated initializer's designators: an undeclared identifier in its value comes after it)
-            start = begin if begin is not None else self.start_of(node) if isinstance(node, dict) else None
+            # (an error of an attribute's argument has no start: it keeps the builder's order, the attributes being read
+            # with the declarator, before Sema acts on it; spec 12.22.21)
+            if self.attribute_errors or isinstance(node, dict) and node.get("type") == "AttributeArgument":
+                start = None
+            else:
+                start = begin if begin is not None else self.start_of(node) if isinstance(node, dict) else None
             collected.append((offset, until, self.unit.diagnostic(offset, message),
                               bool(getattr(self, "before_typos", False)), start, self.acting))
             return
@@ -175,15 +193,15 @@ class SemanticChecks(AnalysisWarnings):
     def release(self, held, expression=None):
         """Report the errors ``hold`` kept, in order, after those of ``expression`` (the one they are about: its own
         checks ran before, so the errors before a syntax error, kept in Clang's order, have them after)."""
-        saved = self.check_node, self.check_written, self.acting
+        saved = self.check_node, self.check_written, self.acting, self.attribute_errors
         try:
             for offset, message, node, *kept in held or ():
                 self.check_node, self.check_written = node, None
                 if kept:
-                    self.acting, self.check_written = kept
+                    self.acting, self.check_written, self.attribute_errors = kept
                 self.reject(offset, message, forced=True)
         finally:
-            self.check_node, self.check_written, self.acting = saved
+            self.check_node, self.check_written, self.acting, self.attribute_errors = saved
 
     check_written = None    # (the node ``about(…, written=True)`` was called with)
 

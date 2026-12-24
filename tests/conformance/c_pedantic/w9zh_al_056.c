@@ -1,0 +1,1 @@
+enum { N = 8, M = 4 }; typedef long long ll; typedef int T; struct w { char c; double d; }; const int kn = 8; int n; union z { int a; } __attribute__((aligned(1 ?: 8), aligned(3))); void g(int a) { switch (a) { case sizeof(union z): ; } }

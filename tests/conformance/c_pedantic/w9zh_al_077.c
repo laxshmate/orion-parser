@@ -1,0 +1,1 @@
+struct s { int m; char c; double d; } sv; int y, *p, ar[3]; double fl; int vf(void); void vv(void); typedef int T; enum e { E0, E1 }; int f1(int); int f2(int, int); int fn(); int fv(int, ...); int h(void) { int k __attribute__((aligned(_Generic(1 = 2, int: vv(), default: ar[1])))) = sizeof((int[]){ p + p, sv }); goto **p && fl; return 0; }

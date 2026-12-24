@@ -497,7 +497,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         message = f"GNU extension ({what}) outside GNU mode"
         override = self.pragma_override(offset, message)       # (`#pragma GCC|clang diagnostic`: spec 12.22.5)
         if override == "drop" or (override is None and getattr(self, "gnu_extensions", False)) \
-                or self.pedantic_silenced(offset):
+                or self.pedantic_silenced(offset, what):
             return
         self.pedantic_error(offset, message)
 
@@ -596,20 +596,33 @@ class CGrammar(DeclarationRules, LexicalRules):
         at = bisect.bisect_right(flags, (offset, 2)) - 1 if flags else -1
         return at >= 0 and bool(flags[at][1])
 
-    def pedantic_silenced(self, offset):
+    def pedantic_silenced(self, offset, what=None):
         if self.in_system_text(offset):
             return True
-        if getattr(self, "extension_marks", None):
+        if what in _EXTENSION_WARNINGS:
+            return False
+        if any(mark[1] < offset for mark in getattr(self, "extension_marks", None) or ()):
             return True
         parser = getattr(self, "_parser", None)
         return parser is not None and any(symbol.type == "GNU_EXTENSION" for symbol in parser.symstack)
 
     def end_extension(self, p):
         """A declaration (external, block item, member, parameter) is reduced: the ``__extension__`` dropped
-        before it no longer silences pedantic checks."""
+        before it no longer silences pedantic checks.  (A mark after it, the lookahead's, is the next one's.)  What it
+        covered is kept for the graph builder's checks (``extension_silences``; spec 12.22.21)."""
         marks = getattr(self, "extension_marks", None)
-        while marks and marks[-1] >= len(p.stack):
-            marks.pop()
+        if not marks:
+            return
+        last = p.slice[-1]
+        end = last.lexpos + 1 if isinstance(last, LexToken) else (getattr(last, "span", None) or (0, None))[1]
+        kept = []
+        while marks and marks[-1][0] >= len(p.stack):
+            mark = marks.pop()
+            if end is not None and mark[1] >= end:
+                kept.append(mark)
+            elif end is not None:
+                self.positions.setdefault(("extension_spans",), []).append((mark[1], end))
+        marks.extend(reversed(kept))
 
     def p_gnu_case_range(self, p):
         """statement : CASE conditional ELLIPSIS conditional ':' statement
@@ -662,11 +675,28 @@ class CGrammar(DeclarationRules, LexicalRules):
         "statement : GNU_ASM asm_qualifiers '(' asm_body ')' ';'"
         qualifiers = p[2]
         body = p[4]
-        if body["labels"] is not None and "goto" not in qualifiers:
-            raise self.error(p.lexpos(5), "asm goto labels without the goto qualifier")
-        # (`asm goto("…")` without a label list: Clang 18 accepts it, so it is accepted here too)
-        self.check_asm(body)
+        # the parser's checks: ordinary string literals, in the order written
+        self.check_plain_literal(body["template"])
+        for operand in body["outputs"] + body["inputs"]:
+            self.check_plain_literal(operand["constraint"])
+        for clobber in body["clobbers"]:
+            self.check_plain_literal(clobber)
         p[0] = {"type": "GNUAsmStatement", "keyword": p[1], "qualifiers": qualifiers, **body}
+        if self.defer_asm:
+            # (Sema::ActOnGCCAsmStmt, one operand after the other: the graph builder's check_asm, which knows the
+            # types; spec 12.22.21)
+            self.positions[("asm", id(p[0]))] = {
+                "end": p.lexpos(5) + 1, "template": self.literal_spot(body["template"])[0],
+                "operands": [self.asm_spots.get(id(o), (0, 0)) for o in body["outputs"] + body["inputs"]],
+                "clobbers": [self.literal_spot(c)[0][0] for c in body["clobbers"]],
+                # (an `asm goto` with a `:` and no labels: where the fourth `:` is expected)
+                "missing": p.lexpos(5) if "goto" in qualifiers and not body["basic"] and body["labels"] is None
+                else None,
+                "labels": self.asm_spots.get(id(body["labels"]), ())}
+            if body["labels"]:
+                self.deferred_asm.append(body)
+        else:
+            self.check_asm(body)
         keys = [self.label_key(name) for name in body["labels"] or ()]
         if keys != list(body["labels"] or ()):
             p[0]["label_keys"] = keys
@@ -695,15 +725,13 @@ class CGrammar(DeclarationRules, LexicalRules):
             if part[:part.index('"')]:
                 self.plain_string(part, self.literal_spot(literal)[1])
 
+    defer_asm = False           # (the parse of a unit whose graph is built with the checks on)
+
     def check_asm(self, body):
+        """The checks of an asm statement that need no types, for a parse without the graph builder's checks (the
+        tolerant analysis, a plain parse)."""
         spots = self.asm_spots
         outputs, inputs = body["outputs"], body["inputs"]
-        # the parser's checks: ordinary string literals, in the order written
-        self.check_plain_literal(body["template"])
-        for operand in outputs + inputs:
-            self.check_plain_literal(operand["constraint"])
-        for clobber in body["clobbers"]:
-            self.check_plain_literal(clobber)
         infos = []
         for operand in outputs:
             at, expression_at = spots.get(id(operand), (0, 0))
@@ -785,6 +813,11 @@ class CGrammar(DeclarationRules, LexicalRules):
                     | string_literal ':' asm_operands ':' asm_operands ':' asm_clobbers ':' asm_labels"""
         n = len(p)
         self.asm_strings[id(p[1])] = p.slice[1].part_offsets
+        # (Parser::ParseAsmStatement: with `goto` and a `:`, the labels must be there (check_asm) — `asm goto("…")` is taken —,
+        # without it a fourth `:` is not the `)` expected)
+        goto = len(p.stack) > 1 and isinstance(p.stack[-2].value, list) and "goto" in p.stack[-2].value
+        if n > 8 and not goto:
+            raise self.error(p.lexpos(8), "expected ')'")
         p[0] = {"template": p[1], "basic": n == 2,
                 "outputs": p[3] if n > 2 else [], "inputs": p[5] if n > 4 else [],
                 "clobbers": p[7] if n > 6 else [], "labels": p[9] if n > 8 else None}
@@ -808,6 +841,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         else:
             p[0] = {"type": "GNUAsmOperand", "name": p[2], "constraint": p[4], "expression": p[6]}
         opening = p.lexpos(len(p) - 3)          # the `(` before the expression
+        self.typos_corrected(self.start_of(p, len(p) - 2))      # (CorrectDelayedTyposInExpr of each operand)
         match = re.compile(r"\s*").match(self.source, opening + 1)
         self.asm_spots[id(p[0])] = (p.lexpos(len(p) - 4), match.end())
         self.asm_strings[id(p[len(p) - 4])] = p.slice[len(p) - 4].part_offsets
@@ -1138,7 +1172,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             # checks of that declaration (Clang -pedantic-errors), until the declaration is reduced
             start = _stack_height(parser, "TYPE")
             if start is not None:
-                self.extension_marks.append(start)
+                self.extension_marks.append((start, token.lexpos))
         rest = keep + listed + ([following] if following is not None else [])
         tokens = itertools.chain(rest, tokens)
         return next(tokens, None), tokens
@@ -1606,6 +1640,11 @@ class CGrammar(DeclarationRules, LexicalRules):
     def error(self, pos, message):
         """A CParseError — or the pending "use of undeclared identifier" (undeclared()) when its full expression
         is complete: Clang has reported it by then, before anything found later."""
+        if message.startswith("undefined label") and getattr(self, "deferred_asm", None):
+            # (a label an asm goto names, reported at the end of the function: the statement's own errors come first)
+            bodies, self.deferred_asm = self.deferred_asm, []
+            for body in bodies:
+                self.check_asm(body)
         pending = getattr(self, "pending_undeclared", None)
         if pending is not None and (pending[2] or not self.pending_in_progress(pending[0]) or
                                     (self.expression_complete() and not getattr(self, "expression_goes_on",
@@ -2294,6 +2333,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.after_asm_label, self.register_error = False, None
         self.asm_spots = {}
         self.asm_strings = {}
+        self.deferred_asm = []           # the bodies of the asm goto statements left to the graph builder's checks
         self.label_scopes = []           # per open block: {name: key} of its `__label__` declarations
         self.local_labels = {}           # key -> offset of the declaration (must be defined in the function)
         self.local_label_offsets = {}
@@ -2385,7 +2425,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                 override = self.pragma_override(token.lexpos, message)
                 self.empty_declaration_seen = True      # (Clang's EmptyDecl: the unit is not empty)
                 if override == "error" or (override is None and not getattr(self, "gnu_extensions", False)):
-                    if not self.pedantic_silenced(token.lexpos):
+                    # (an `__extension__` that starts the definition before it has ended)
+                    if not self.in_system_text(token.lexpos) and not any(
+                            mark[1] >= (previous_token.lexpos if previous_token is not None else 0)
+                            for mark in self.extension_marks):
                         self.pedantic_error(token.lexpos, message)
                 token = following if following is not None else next(tokens, None)
                 following = None
@@ -2499,7 +2542,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                     if following is None:
                         following = next(tokens, None)
                     # `typedef float _Float32;` declares it (right after specifiers); `f(_Float32, int)` uses it
-                    declared = (following is not None and following.type in {";", ","}
+                    # (a keyword of Clang's outside a system header is the type: `typedef _Float16;`)
+                    declared = ((getattr(token, "in_system", False) or token.value not in _FLOAT_KEYWORDS)
+                                and following is not None and following.type in {";", ","}
                                 and previous in {"TYPE", "TYPEDEF_NAME", "QUALIFIER", "STORAGE"}
                                 and self.stack_prefix(parser, "DECL_NAME") is not None)
                     token.type = "DECL_NAME" if declared else "TYPE"
@@ -3824,7 +3869,7 @@ def _asm_template_problem(template, count, names):
             return escape, i - 1
         c = template[i]
         i += 1
-        if c in "%=":
+        if c in "%={}":
             continue
         if c.isalpha() and c.isascii():
             if i >= n:
@@ -3835,7 +3880,7 @@ def _asm_template_problem(template, count, names):
             j = i - 1
             while i < n and template[i].isdigit():
                 i += 1
-            if int(template[j:i]) >= count:
+            if int(template[j:i]) & 0xFFFFFFFF >= count:
                 return "invalid operand number in inline asm string", i - 1
             continue
         if c == "[":
@@ -3898,6 +3943,11 @@ def _stack_height(parser, kind):
             del states[-rule.len:]
         states.append(parser.goto[states[-1]][rule.name])
 
+
+# the extensions of ``require_gnu`` that are Clang's ExtWarn: `__extension__` does not silence them
+_EXTENSION_WARNINGS = frozenset({
+    "'_Alignof' applied to an expression", "label at end of compound statement", "'_Static_assert' with no message",
+    "old-style field designator", "missing '=' in designator", "plain '_Complex' requires a type specifier"})
 
 _state = local()
 _build_lock = Lock()
@@ -4101,7 +4151,7 @@ class CPipeline(CFamilyPipeline):
 
     def parse_with_positions(self, source, collected=None, gnu_extensions=False, keep_undeclared=False,
                              lenient=False, strict_prototypes=False, collect_pedantic=None,
-                             raw_ucn=frozenset()):
+                             raw_ucn=frozenset(), defer_asm=False):
         """Parse and return (tree, positions, alive).
 
         ``positions[id(node)] = (start, end)`` are offsets into ``source`` for every
@@ -4109,7 +4159,8 @@ class CPipeline(CFamilyPipeline):
         for as long as the caller keeps it. The tree itself is not modified.
         ``gnu_extensions`` accepts GNU spellings (``__attribute__``, statement
         expressions, a stray file-scope ``;``) outside system headers too.  ``raw_ucn``: offsets of identifiers
-        whose UCNs stay unexpanded (the preprocessor's RAW_UCN tokens, audit7 R10).
+        whose UCNs stay unexpanded (the preprocessor's RAW_UCN tokens, audit7 R10).  ``defer_asm``: the operands of
+        asm statements are left to the graph builder's checks (``positions[("asm", id)]``).
         """
         state = parser_state(source, positioned=True, gnu_extensions=gnu_extensions)
         state.grammar.keep_undeclared = keep_undeclared
@@ -4118,16 +4169,18 @@ class CPipeline(CFamilyPipeline):
         state.grammar.collect_pedantic = collect_pedantic
         state.grammar.collected_checks = self.collected_checks = [] if collect_pedantic is not None else None
         state.grammar.raw_ucn_offsets = raw_ucn
+        state.grammar.defer_asm = defer_asm
         try:
             return self._parse_tree(state, source, collected), state.grammar.positions, state.grammar.alive
         finally:
             state.grammar.positions = {}
             state.grammar.alive = []
             state.grammar.collect_pedantic = state.grammar.collected_checks = None
+            state.grammar.defer_asm = False
             state.grammar.raw_ucn_offsets = frozenset()
 
     def parse_tolerant(self, source, collected=None, gnu_extensions=True, lenient=False, strict_prototypes=False,
-                       raw_ucn=frozenset()):
+                       raw_ucn=frozenset(), defer_asm=False):
         """Like :meth:`parse_with_positions`, but errors are cut out instead of raised.
 
         Returns (tree, positions, alive, errors, assumed_types): ``errors`` is a list of
@@ -4137,6 +4190,7 @@ class CPipeline(CFamilyPipeline):
         state.grammar.lenient = lenient
         state.grammar.strict_prototypes = strict_prototypes and not gnu_extensions
         state.grammar.raw_ucn_offsets = raw_ucn
+        state.grammar.defer_asm = defer_asm
         try:
             run = TolerantParse(state, source, collected, self.token_record)
             tree = run.run()
@@ -4144,7 +4198,7 @@ class CPipeline(CFamilyPipeline):
         finally:
             state.grammar.positions = {}
             state.grammar.alive = []
-            state.grammar.tolerant = False
+            state.grammar.tolerant = state.grammar.defer_asm = False
             state.grammar.raw_ucn_offsets = frozenset()
             state.grammar.checkpoint_hook = None
             state.grammar.assumed_types = frozenset()

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 
+from .c_attributes import power_of_two
 from .c_constant import Int, has_statement_expression
 from .c_layout import _SIZE_ATTRIBUTES, _VECTOR_KINDS
 from .c_types import B, quals_of, strip_cvr, unqual, with_quals, vector_shape, _INT_RANK, _QUALS
@@ -1041,17 +1042,9 @@ class DeclChecks:
         elif self.incomplete(t):
             self.type_reject(at, f"_Atomic cannot be applied to incomplete type {self.show(t)}")
 
-    def attribute_alignment(self, groups):
-        """The greatest alignment the `aligned` attributes of ``groups`` give with a literal (16 without an argument)."""
-        values = [0]
-        for item in self.attributes_of(groups):
-            if item["name"] == "aligned":
-                text = self.source[item["args"][0][0]:item["args"][0][1]].strip() if item["args"] else "16"
-                values.append(int(text) if text.isdigit() else 0)
-        return max(values)
-
-    def check_alignas(self, info, ct, dims, t, least=0):
-        """`_Alignas(n)`: a power of 2, not less than the type's own alignment (C17 6.7.5p4-5)."""
+    def check_alignas(self, info, ct, dims, t, groups=()):
+        """`_Alignas(n)`: a power of 2, not less than the type's own alignment (C17 6.7.5p4-5) — the strictest of
+        them and of the ``aligned`` in the attribute ``groups`` (CheckAlignasUnderalignment)."""
         self.about(None)
         if not self.check_on:
             return
@@ -1085,16 +1078,19 @@ class DeclChecks:
             value = self.alignment_value(operand)
             if not isinstance(value, int):
                 return
-            if value and value & (value - 1):
+            if value and not power_of_two(value):
                 self.type_reject(self.start_of(spec), "requested alignment is not a power of 2")
                 return
-            values.append(value)
-        if not values or not max(values) or t is None:
+            values.append(self.kept_alignment(value))
+        if not values or t is None:
+            return
+        values += self.declared_alignments(groups)
+        if not max(values):
             return
         found = self.evaluator.size_align(ct, dims)
         if found is None or not isinstance(found[1], int):
             return
-        if max(values + [least]) < found[1]:        # (``least``: of the `aligned` attributes)
+        if max(values) < found[1]:
             self.type_reject(self.start_of(specs[0]), f"requested alignment is less than minimum alignment of "
                                                       f"{found[1]} for type {self.show(t)}")
 

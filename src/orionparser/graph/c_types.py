@@ -26,6 +26,7 @@ pointers …) and an Extension are errors only under -pedantic-errors (the stric
 """
 from __future__ import annotations
 
+import re
 from bisect import bisect_left
 
 from .c_checks import _canonical_words
@@ -1804,72 +1805,213 @@ class TypeChecks:
                 break
         return levels[-2] if len(levels) > 1 else levels[-1]
 
-    def check_asm_operands(self, s):
-        """Clang's ActOnGCCAsmStmt on the operands (after all of them are read): an output is a modifiable lvalue
-        ("invalid lvalue in asm output"), not a bit-field with a memory constraint ("reference to a bit-field in
-        asm input with a memory constraint"); an input with a memory-only constraint is an lvalue ("invalid
-        lvalue in asm input for constraint"); at the operand, when the statement ends."""
-        self.about(s)
-        if not self.check_on:
+    def check_asm(self, s):
+        """Sema::ActOnGCCAsmStmt, when the `)` is read, in its order (spec 12.22.21): the outputs one by one (the
+        constraint, then the expression), the inputs one by one, the clobbers, the template (GCCAsmStmt::
+        AnalyzeAsmString), the number of alternatives and the tied operands, the names used twice.  The first error
+        ends it."""
+        spots = self.positions.get(("asm", id(s)))
+        if not self.check_on or spots is None:
             return
-        from orionparser.languages.c.pipeline import _constraint_text
-        for operand in s.get("outputs") or ():
-            e = operand["expression"]
+        from orionparser.languages.c.pipeline import (_asm_template_problem, _constraint_text, _input_constraint,
+                                                      _literal_chars, _output_constraint)
+        place = {"type": "GNUAsmStatement"}         # (the statement without its `;`; its labels are used, not checked)
+        self.keep(place, self.start_of(s), min(spots["labels"], default=spots["end"]))
+        self.about(place)
+        if spots["missing"] is not None:
+            self.type_reject(spots["missing"], "expected ':'")
+            return
+        outputs, inputs, labels = s.get("outputs") or [], s.get("inputs") or [], s.get("labels") or []
+        operands = outputs + inputs
+        infos = []
+        for operand, (at, _) in zip(outputs, spots["operands"]):
             constraint = _constraint_text(operand["constraint"])
-            if e.get("type") == "CastExpression":
-                # (Clang's CheckAsmLValue: a cast that changes nothing of an lvalue — the same size, integers or
-                # pointers — is reported at the lvalue, any other at the cast)
-                operand_e = e["operand"]
-                at = self.asm_operand_start(e)
-                if self.noop_cast(e) and self.lvalue_kind(operand_e) not in (None, "rvalue"):
-                    at = self.start_of(operand_e)
-                self.type_reject(at, "invalid use of a cast in an inline asm context requiring an lvalue")
+            info = _output_constraint(constraint)
+            if info is None:
+                self.type_reject(at, f"invalid output constraint '{constraint}' in asm")
                 return
-            kind, inner = self.asm_lvalue(e)
-            if kind is None:
-                continue
-            at = self.asm_operand_start(e)
-            if kind == "rvalue":
-                self.type_reject(at, "invalid lvalue in asm output")
+            infos.append(info)
+            if self.check_asm_output(operand["expression"], constraint):
                 return
-            if self.memory_constraint(constraint) and self.is_bitfield(inner):
-                self.type_reject(at, f"reference to a bit-field in asm input with a memory constraint '{constraint}'")
-                return
-            t = self.expr_ft(inner)
-            if t is None:
-                continue
-            if t[0] == "f" or "const" in quals_of(t) or (t[0] != "a" and self.const_member(t) is not None):
-                self.type_reject(at, "invalid lvalue in asm output")
-                return
-        for operand in s.get("inputs") or ():
-            e = operand["expression"]
+        names = [o["name"] for o in outputs]
+        ties = []
+        for operand, (at, _) in zip(inputs, spots["operands"][len(outputs):]):
             constraint = _constraint_text(operand["constraint"])
-            if self.check_asm_immediate(constraint, e):
+            tied = _input_constraint(constraint, infos, names)
+            if tied is False:
+                self.type_reject(at, f"invalid input constraint '{constraint}' in asm")
                 return
-            if not self.memory_constraint(constraint):
-                continue
+            ties.append(tied)
+            if self.check_asm_input(operand["expression"], constraint, infos[tied] if tied is not None else None):
+                return
+        for clobber, at in zip(s.get("clobbers") or (), spots["clobbers"]):
+            # (isValidClobber: _valid_clobber, for x86-64, ARM and AArch64)
+            name = _constraint_text(clobber)
+            if not name or not _valid_clobber(name):
+                self.type_reject(at, f"unknown register name '{name}' in asm")
+                return
+        mentioned = ()
+        if not s.get("basic", True):
+            count = len(operands) + len(labels) + sum(1 for info in infos if info["readwrite"])
+            chars, offsets = _literal_chars(s["template"], spots["template"])
+            known = {o["name"] for o in operands if o["name"] is not None} | set(labels)
+            problem = _asm_template_problem(chars, count, known)
+            if problem is not None:
+                self.type_reject(offsets[min(problem[1], len(offsets) - 1)] if offsets else self.start_of(s),
+                                 problem[0])
+                return
+            mentioned = self.asm_mentioned(chars, [o["name"] for o in operands], infos)
+        if self.check_asm_ties(outputs, inputs, infos, ties, mentioned):
+            return
+        found = [(o["name"], self.asm_operand_start(o["expression"])) for o in operands if o["name"] is not None]
+        found += list(zip(labels, spots["labels"]))
+        found.sort(key=lambda pair: pair[0])
+        for (earlier, _), (name, at) in zip(found, found[1:]):
+            if earlier == name:
+                self.type_reject(at, f'duplicate use of asm operand name "{name}"')
+                return
+
+    @staticmethod
+    def asm_mentioned(template, names, infos):
+        """The operands (outputs, then inputs) the template refers to; `+` outputs count once more after them."""
+        out = set()
+        for m in re.finditer(r"%(?:[%={}]|[A-Za-z]?(?:(\d+)|\[([^\]]*)\]))", template):
+            if m[1]:
+                index = int(m[1])
+                # (the inputs follow the outputs; the read half of a `+` output is numbered after the inputs)
+                out.add(index)
+            elif m[2] and m[2] in names:
+                out.add(names.index(m[2]))
+        return out
+
+    def check_asm_output(self, e, constraint):
+        """An output expression: no bit-field with a memory constraint, a modifiable lvalue; True if reported."""
+        at = self.asm_operand_start(e)
+        inside = e
+        while inside.get("type") == "UnaryExpression" and inside.get("operator") == "__extension__":
+            inside = inside["operand"]
+        if inside.get("type") == "CastExpression" and self.lvalue_kind(inside["operand"]) not in (None, "rvalue") \
+                and not self.void_t(self.type_name_ft(inside["target"]) or ("?",)):
+            # (MLV_LValueCast, at IgnoreParenNoopCasts: past a cast that changes nothing of the lvalue — the same
+            # type, or integers or pointers of one size)
+            operand = inside["operand"]
+            same = self.type_name_ft(inside["target"]), self.expr_ft(operand)
+            noop = self.noop_cast(inside) or None not in same and unqual(same[0]) == unqual(same[1])
+            at = self.start_of(operand if noop else inside)
+            self.type_reject(at, "invalid use of a cast in a inline asm context requiring an lvalue: remove the cast or "
+                                 "build with -fheinous-gnu-extensions")
+            return True
+        from orionparser.languages.c.pipeline import _lvalue_shape
+        kind, inner = self.asm_lvalue(e)
+        if kind == "rvalue" or kind is None and not _lvalue_shape(e):
+            self.type_reject(at, "invalid lvalue in asm output")
+            return True
+        if kind is None:
+            return False
+        if self.memory_constraint(constraint) and self.is_bitfield(inner):
+            self.type_reject(at, f"reference to a bit-field in asm input with a memory constraint '{constraint}'")
+            return True
+        t = self.expr_ft(inner)
+        if t is None:
+            return False
+        if t[0] == "f" or "const" in quals_of(t) or (t[0] != "a" and self.const_member(t) is not None):
+            self.type_reject(at, "invalid lvalue in asm output")
+            return True
+        if self.void_t(t) or t[0] in ("s", "e") and self.incomplete(t):
+            self.type_reject(at, f"dereference of pointer to incomplete type {self.show(unqual(t))}")
+            return True
+        return False
+
+    def check_asm_input(self, e, constraint, tied):
+        """An input expression: an lvalue for a memory-only constraint, an immediate in the constraint's range, not
+        void in a register, a complete type; ``tied``: the output it is tied to.  True if reported."""
+        memory = self.memory_constraint(constraint) or bool(tied and tied["memory"])
+        register = self.register_constraint(constraint)
+        at = self.asm_operand_start(e)
+        kind = inner = None
+        if self.memory_constraint(constraint):
             kind, inner = self.asm_lvalue(e)
-            at = self.asm_operand_start(e)
-            if kind == "rvalue" and not self.register_constraint(constraint):
-                self.type_reject(at, f"invalid lvalue in asm input for constraint '{constraint}'")
-                return
-            if kind is not None and self.is_bitfield(inner):
+            if kind not in (None, "rvalue") and self.is_bitfield(inner):
                 # (Clang's err_asm_non_addr_value_in_memory_constraint says "output" for an input, "input" for an
                 # output)
                 self.type_reject(at, f"reference to a bit-field in asm output with a memory constraint "
                                      f"'{constraint}'")
-                return
+                return True
+            t = self.expr_ft(e)
+            if t is not None and self.void_t(t) and not quals_of(t):
+                kind = "rvalue"         # (C: an expression of type void is no lvalue, `*vp`)
+            if kind == "rvalue" and not register:
+                if e.get("type") == "CastExpression" and self.noop_cast(e) \
+                        and self.lvalue_kind(e["operand"]) not in (None, "rvalue"):
+                    self.type_reject(self.start_of(e["operand"]),
+                                     "invalid use of a cast in a inline asm context requiring an lvalue: remove the "
+                                     "cast or build with -fheinous-gnu-extensions")
+                else:
+                    self.type_reject(at, f"invalid lvalue in asm input for constraint '{constraint}'")
+                return True
+        if self.check_asm_immediate(constraint, e):
+            return True
+        t = self.value_ft(e)
+        if t is None:
+            return False
+        if self.void_t(t):
+            from orionparser.languages.c.pipeline import _constraint_kinds
+            if "register" in _constraint_kinds(constraint)[0]:
+                self.type_reject(at, f"invalid type {self.show(unqual(t))} in asm input for constraint "
+                                     f"'{constraint}'")
+                return True
+            if memory:
+                return False
+            self.type_reject(at, f"dereference of pointer to incomplete type {self.show(unqual(t))}")
+            return True
+        if t[0] in ("s", "e") and self.incomplete(t):
+            self.type_reject(at, f"dereference of pointer to incomplete type {self.show(unqual(t))}")
+            return True
+        return False
 
-    def check_asm_clobbers(self, s):
-        """Clang's isValidClobber (after the operands; _valid_clobber, for x86-64, ARM and AArch64): else
-        "unknown register name 'x' in asm", at the clobber's string."""
+    def check_asm_ties(self, outputs, inputs, infos, ties, mentioned):
+        """The number of alternatives of every operand, one input for each tied output, and the types of a tied
+        pair: the same, or of one domain (integers and pointers, real floating types) and one size, or the
+        smaller one not named in the template of a register output.  True if reported."""
         from orionparser.languages.c.pipeline import _constraint_text
-        self.about(s)
-        for clobber in s.get("clobbers") or ():
-            name = _constraint_text(clobber)
-            if not _valid_clobber(name):
-                self.type_reject(self.start_of(clobber), f"unknown register name '{name}' in asm")
-                return
+        alternatives, matched = None, set()
+        for index, operand in enumerate(outputs + inputs):
+            count = _constraint_text(operand["constraint"]).count(",") + 1
+            at = self.asm_operand_start(operand["expression"])
+            if alternatives is None:
+                alternatives = count
+            elif count != alternatives:
+                self.type_reject(at, f"asm constraint has an unexpected number of alternatives: {alternatives} vs "
+                                     f"{count}")
+                return True
+            tied = ties[index - len(outputs)] if index >= len(outputs) else None
+            if tied is None:
+                continue
+            if tied in matched:
+                self.type_reject(at, f"more than one input constraint matches the same output '{tied}'")
+                return True
+            matched.add(tied)
+            given, wanted = self.value_ft(operand["expression"]), self.expr_ft(outputs[tied]["expression"])
+            if given is None or wanted is None or self.compatible(unqual(given), unqual(wanted)) is not False:
+                continue
+            sizes = [self.ft_layout(t) for t in (given, wanted)]
+            if None in sizes:
+                continue
+            sizes = [size[0] for size in sizes]
+            domains = ["int" if self.is_integer(t) or t[0] == "p" else "float" if self.is_real_floating(t) else "other"
+                       for t in (given, wanted)]
+            if sizes[0] == sizes[1] and domains[0] == domains[1] != "other":
+                continue
+            smaller = index in mentioned and sizes[0] < sizes[1] or tied in mentioned and sizes[1] < sizes[0]
+            if not smaller and domains[0] != "other" and infos[tied]["register"]:
+                continue
+            if domains == ["int", "int"] and index not in mentioned \
+                    and self.evaluator.fold(operand["expression"])[0] is not None:
+                continue
+            self.type_reject(at, f"unsupported inline asm: input with type {self.show(given)} matching output with "
+                                 f"type {self.show(wanted)}")
+            return True
+        return False
 
     def noop_cast(self, e):
         """Clang's IgnoreParenNoopCasts step: the cast keeps the bits — integers or pointers of one size, or
@@ -2402,7 +2544,8 @@ class TypeChecks:
                 return
             if not self.is_pointer(t):
                 self.type_reject(at, f"indirection requires pointer operand ({self.show(t)} invalid)")
-            elif self.void_t(t[1]) and id(e) not in self.after_amp:
+            elif self.void_t(t[1]) and id(e) not in self.after_amp and not self.unevaluated_operand:
+                # (not in the operand of `sizeof`, `__typeof__` …: isUnevaluatedContext)
                 self.type_reject(at, f"ISO C does not allow indirection on operand of type {self.show(t)}", "ext")
         elif op == "&":
             kind = self.lvalue_kind(operand)
@@ -3052,6 +3195,62 @@ class TypeChecks:
             return "none"
         return "wide_into_char" if is_char else "incompatible_wide" if wide_compatible else "other"
 
+    def without_parens(self, e):
+        """Expr::IgnoreParens: also `__extension__`, the selected arm of a `_Generic` and of a
+        `__builtin_choose_expr`."""
+        return self.stripped_format(e, casts=False)
+
+    def plain_initializer(self, e):
+        """An initializer (each element of a list) that is a string literal inside `__extension__`, a `_Generic` or a
+        `__builtin_choose_expr` initializes an array as the literal does (IsStringInit looks through them; spec
+        12.22.21): its AST node becomes the string literal for the checks, the expression as written is kept for
+        the graph (``written_inits``)."""
+        kind = e.get("type")
+        if kind in ("InitializerList", "CompoundLiteral"):
+            if id(e) not in self.plain_lists:
+                self.plain_lists.add(id(e))
+                for x in e.get("elements") or ():
+                    if x["type"] not in ("NumericLiteral", "StringLiteral", "Identifier", "BinaryExpression"):
+                        self.plain_initializer(x)
+        elif kind == "DesignatedInitializer":
+            self.plain_initializer(e["value"])
+        elif kind == "UnaryExpression" and e.get("operator") == "__extension__" or kind == "GenericSelection" \
+                or kind == "CallExpression" and isinstance(e.get("callee"), dict) \
+                and e["callee"].get("name") == "__builtin_choose_expr":
+            if not self.may_be_string(e):
+                return
+            literal = self.without_parens(e)
+            span = self.positions.get(id(e))
+            if literal.get("type") != "StringLiteral" or span is None:
+                return
+            written = self.keep(dict(e), *span)
+            self.written_inits[id(e)] = written
+            e.clear()
+            e.update(literal)
+
+    def may_be_string(self, e, depth=0):
+        """A string literal is one of the operands `without_parens` may choose (no type is looked at)."""
+        kind = e.get("type")
+        if kind == "StringLiteral":
+            return True
+        if depth > 20:
+            return False
+        if kind == "UnaryExpression" and e.get("operator") == "__extension__":
+            return self.may_be_string(e["operand"], depth + 1)
+        if kind == "GenericSelection":
+            return any(self.may_be_string(a["expression"], depth + 1) for a in e["associations"])
+        if kind == "CallExpression" and isinstance(e.get("callee"), dict) \
+                and e["callee"].get("name") == "__builtin_choose_expr":
+            return any(self.may_be_string(a, depth + 1) for a in (e.get("arguments") or ())[1:])
+        return False
+
+    def literal_length(self, e):
+        """The number of elements of a compound literal of an array type (GNU: it initializes an array), or None."""
+        if e.get("type") != "CompoundLiteral":
+            return None
+        found = self.evaluator.literal_type(e)
+        return found[1][0] if found is not None and found[1] and isinstance(found[1][0], int) else None
+
     def check_array_init(self, var, init, offset):
         """`T a[] = "…"` and other initializers of an array that are not a brace-enclosed list (Clang's
         InitializationSequence for an array: IsStringInit, FK_ArrayNeedsInitList), at the declared name."""
@@ -3079,8 +3278,22 @@ class TypeChecks:
                                      "ext")
             if kind != "other":
                 return
-        elif init.get("type") == "CompoundLiteral":
-            return              # (GNU: an array from a compound literal of the same type)
+        elif self.without_parens(init).get("type") == "CompoundLiteral":
+            # (GNU: an array from a compound literal of the same type)
+            source = self.expr_ft(self.without_parens(init))
+            if source is None or source[0] != "a":
+                return
+            if source[1] is None or target[1] is None or self.vecish(element):
+                return
+            if self.compatible(source[1], target[1]) is False or isinstance(target[2], int) \
+                    and isinstance(source[2], int) and source[2] != target[2]:
+                self.type_reject(offset, f"cannot initialize array of type {self.show(target)} with array of type "
+                                         f"{self.show(source)}")
+                return
+            if self.compatible(source[1], target[1]):
+                self.type_reject(offset, f"initialization of an array of type {self.show(target)} from a compound "
+                                         f"literal of type {self.show(source)} is a GNU extension", "ext")
+                return
         is_char = element[0] == "b" and element[1] in ("char", "signed char", "unsigned char")
         wide_compatible = any(self.compatible(w, element) for w in self.wide_types().values())
         self.type_reject(offset, "array initializer must be an initializer list" + (
