@@ -1,0 +1,42 @@
+//# variable-and-assignment script
+var a1 = function () {}, a2 = () => 1, a3 = class {}; let a4; a4 = async function () {}; a4 = (function* () {});
+//# parenthesized-target-gives-no-name script
+var b1; (b1) = function () {}; ((b1)) = () => 1;
+//# comma-and-conditional-give-no-name script
+var c1 = (0, function () {}), c2 = 1 ? function () {} : 0;
+//# logical-assignment script
+var d1, d2, d3; d1 ||= function () {}; d2 &&= () => 1; d3 ??= function () {}; var d4 = 1; d4 += function () {};
+//# defaults script
+(function (e1 = function () {}, { e2 = () => 1, k: e3 = function () {} }, [e4 = () => 1]) { var { e5 = () => 2 } = {}, [e6 = function () {}] = []; })(undefined, {}, []);
+//# assignment-pattern script
+var f1, f2, f3; ({ f1 = function () {}, x: f2 = () => 1, y: (f3) = () => 2 } = {}); [f1 = () => 3, (f2) = function () {}] = [];
+//# object-members script
+var o = { g1: function () {}, g2() {}, get g3() { return 1 }, set g3(v) {}, 'g 4': () => 1, 5: function () {}, ['g' + 6]: () => 1, __proto__: function () {}, '__proto__x': () => 1, g7: (() => 2), async g8() {}, *g9() {} };
+//# member-target-gives-no-name script
+var p = {}; p.h1 = function () {}; p['h2'] = () => 1;
+//# class-members script
+class C { i1() {} static i2() {} get i3() { return 1 } #i4() {} i5 = () => 1; static i6 = function () {}; ['i' + 7]() {} 'i 8'() {} 9() {} #i10 = () => 1 } new C()
+//# named-function-keeps-its-name script
+var j1 = function j2() {}, j3 = class j4 {}, j5 = { j6: function j7() {} };
+//# argument-and-return script
+(function (f) { return function () { return f } })(function () {})(); [1].map(x => x);
+//# for-head script
+for (var k1 = () => 1, k2 = 0; k2 < 1; k2++) ; for (let k3 = function () {}; ;) break
+//# export-default-function module
+export default function () {}
+//# export-default-arrow module
+export default () => 1
+//# export-default-parenthesized module
+export default (function () {})
+//# export-default-class module
+export default class { m() {} }
+//# annexb-and-astral script
+{ function l1() {} } var 𠮷 = () => 1, l2 = () => '𠮷';
+//# numeric-and-empty-keys script
+var n1 = { get 1e-7() { return 1 }, set ''(v) {}, get ''() { return 1 }, 0x10: function () {}, 1.50: () => 1, 1n() {}, 1e21: () => 1 };
+//# proto-shorthand script
+(function (__proto__) { return { __proto__, a: __proto__ } })({});
+//# arguments-in-defaults script
+(function (a) { ({ m(x = arguments[1], y = () => arguments) { debugger; return y() } }).m() })(1)
+//# strict-function-of-an-if script
+(function (a) { if (a) { function l() { 'use strict' } } debugger; return l })(1)

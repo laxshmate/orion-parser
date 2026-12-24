@@ -1,0 +1,154 @@
+//# default-sees-outer script
+var x = 1; (function (a = () => x) { var x = 2; debugger; return a() })()
+//# default-param-and-body-var script
+(function (x, a = () => x) { var x; x = 5; debugger; return a() })(1)
+//# fn-name-write-ignored script
+(function g() { g = 1; debugger; return typeof g })()
+//# fn-name-write-strict script
+(function g() { 'use strict'; try { g = 1 } catch (e) { debugger; return e.name + typeof g } })()
+//# class-name-inside-and-outside script
+class C { static m() { debugger; return C } } const D = C; try { C = null } catch (e) {} D.m()
+//# for-let-per-iteration script
+{ let fs = []; for (let i = 0; i < 2; i++) fs.push(() => { debugger; return i }); fs.map(f => f()) }
+//# simple-param-and-body-var script
+(function (x, y) { var x; let z = x; debugger; return z })(1, 2)
+//# body-let-with-simple-params script
+(function (p) { let q = p; const r = q; class K {} debugger })(1)
+//# destructured-param-is-no-expression script
+(function ({ a, b: [c] }, ...rest) { var a; var d = c; debugger })({ a: 1, b: [2] }, 3)
+//# computed-key-in-param script
+(function ({ ['k']: a }) { var a; var b = 1; debugger })({ k: 1 })
+//# default-in-pattern script
+(function ({ a = 1 }) { var a = 2; debugger })({})
+//# arrow-with-default script
+((a, b = () => a) => { var a = 9; let c; debugger; return b() })(1)
+//# arrow-expression-body script
+(a => (b => { debugger; return a + b })(2))(1)
+//# default-refers-to-earlier script
+(function (a, b = a, c = () => b) { debugger; return c() })(1)
+//# body-function-hides-param script
+(function (f) { function f() {} debugger; return typeof f })(1)
+//# body-function-hides-param-with-default script
+(function (f, g = () => f) { function f() {} debugger; return typeof g() })(1)
+//# block-scope script
+(function () { var v = 1; { let l = 2; const c = 3; class K {} function f() {} debugger } })()
+//# nested-blocks-same-name script
+(function () { let x = 1; { let x = 2; { let x = 3; debugger } } })()
+//# empty-block-makes-no-scope script
+(function (a) { { { debugger } } })(1)
+//# switch-one-scope script
+(function (v) { switch (v) { case 0: let a = 1; case 1: let b = 2; function f() {} debugger } })(1)
+//# switch-discriminant-is-outside script
+(function (x) { switch (x) { case x: let y = x; debugger } })(1)
+//# for-head-and-body script
+(function () { for (let i = 0, n = 1; i < n; i++) { let i = 'in'; debugger } })()
+//# for-const script
+(function () { for (const i = 0; ;) { debugger; break } })()
+//# for-var-has-no-scope script
+(function () { for (var i = 0; i < 1; i++) { debugger } return i })()
+//# for-in-let script
+(function (o) { for (let k in o) { let v = o[k]; debugger } })({ a: 1 })
+//# for-of-const-pattern script
+(function (o) { for (const [a, { b = a }] of o) { debugger } })([[1, {}]])
+//# for-of-existing-names script
+(function (o) { var a, b; for ([a, b] of o) { debugger } })([[1, 2]])
+//# for-of-closure-in-head script
+(function () { var fs = []; for (let i = 0, f = () => i; i < 1; i++) { fs.push(f); debugger } return fs[0]() })()
+//# catch-param-and-body script
+(function () { try { throw 1 } catch (e) { let f = e; debugger } })()
+//# catch-pattern script
+(function () { try { throw { a: 1, b: [2] } } catch ({ a, b: [c] }) { let d; debugger } })()
+//# catch-without-param script
+(function () { try { throw 1 } catch { let f; debugger } })()
+//# catch-closure script
+(function () { try { throw 1 } catch (e) { (() => { debugger; return e })() } })()
+//# finally-block script
+(function () { try { let t } finally { let f; debugger } })()
+//# named-class-expression script
+(function () { var K = class Inner { static m() { debugger; return Inner } }; return K.m() })()
+//# class-in-heritage script
+(function () { class A {} class B extends A { m() { debugger; return [A, B] } } new B().m() })()
+//# class-private-names script
+(function () { class C { #a = 1; #m() { return this.#a } get #g() { return 1 } t() { debugger; return this.#m() + this.#g } } new C().t() })()
+//# private-shadowing script
+(function () { class A { #p = 1; m() { return class { #p = 2; n(o) { debugger; return o.#p } } } } var B = new A().m(); return new B().n(new B()) })()
+//# private-in script
+(function () { class A { #p; static has(o) { debugger; return #p in o } } return A.has(new A()) })()
+//# private-in-heritage-is-outer script
+(function () { class A { #p = Object; m(o) { return class extends (o.#p) { #p = 2; n() { debugger; return this.#p } } } } var a = new A(); new (a.m(a))().n() })()
+//# static-block script
+(function () { var o = 1; class C { static { let sb = o; var sv = 2; debugger } } })()
+//# two-static-blocks script
+(function () { class C { static { var v = 1 } static { var v = 2; let w; debugger } } })()
+//# field-initializer script
+(function () { let o = 1; class C { x = (() => { debugger; return o })() } new C() })()
+//# computed-member-key script
+(function () { let k = 'k'; class C { [(() => { debugger; return k })()]() {} static [k + 1] = k } })()
+//# method-in-object script
+(function () { let o = { m(a) { debugger; return o }, get g() { return o }, set g(v) { o = v } }; o.m(1) })()
+//# named-function-expression-param-hides-name script
+(function f(f) { debugger; return f })(1)
+//# named-function-expression-var-hides-name script
+(function f() { var f; debugger; return f })()
+//# named-function-expression-captured script
+(function f(n) { return (() => { debugger; return f })() })(1)
+//# script-top-level script
+var tv = 1; let tl = 2; const tc = 3; class TK {} function tf() {} { let b; debugger }
+//# script-top-level-from-function script
+let sa = 1; var sb = 2; (function () { debugger; return sa + sb })()
+//# generator script
+(function () { function* g(a) { let b = a; debugger; yield b } return g(1).next() })()
+//# async-function script
+(function () { async function g(a) { let b = a; debugger; await b } g(1) })()
+//# async-arrow script
+(async (a) => { let b = a; debugger; await b })(1)
+//# label-is-no-name script
+(function () { a: { let a = 1; b: { debugger; break a } } })()
+//# object-shorthand script
+(function (a) { let o = { a, b: a }; let { a: c, b } = o; debugger; return o })(1)
+//# destructuring-assignment script
+(function () { var a, b, o = {}; [a, o.x, ...b] = [1, 2, 3]; ({ a, y: b = a } = { a: 1 }); debugger })()
+//# default-value-closure-over-later-param script
+(function (a = () => b, b = 1) { debugger; return a() })()
+//# module-top-level module
+import { sep as s } from 'node:path'; import * as ns from 'node:path'; import d from 'node:path'; var v = 1; let l = 2; function f() { debugger; return [v, l, s, ns, d] } f()
+//# module-exports module
+export let a = 1; export const b = 2; export function f() { debugger; return [a, b, c] } let c = 3; export { c as z }; export default class K {} f()
+//# module-default-anonymous module
+export default (function () { let q = 1; debugger; return q })()
+//# module-block module
+{ let u = 1; function f() {} debugger }
+//# commonjs-top-level commonjs
+var v = 1; let l = 2; (function () { debugger; return [v, l, require, module, exports, __filename] })()
+//# commonjs-var-module commonjs
+var module; { let k = module; debugger }
+//# commonjs-arguments commonjs
+let n = arguments.length; { let k; debugger }
+//# sloppy-reserved-names script
+(function () { var let_, yield = 1, async = 2, of = 3, get = 4, static = 5, await = 6; debugger; return yield + async + of + get + static + await })()
+//# param-named-arguments script
+(function (arguments) { debugger; return arguments })(1)
+//# var-named-arguments script
+(function (a) { var arguments; debugger; return arguments })(1)
+//# let-named-arguments script
+(function (a) { let arguments = 1; debugger; return arguments })(1)
+//# function-named-arguments script
+(function (a) { function arguments() {} debugger; return arguments })(1)
+//# default-and-body-arguments script
+(function (a = () => arguments) { var arguments = 1; debugger; return a() })()
+//# arrow-uses-outer-arguments script
+(function (a) { return (() => { debugger; return arguments })() })(1)
+//# escaped-identifier script
+(function () { var \u0061b = 1; { let \u{61}c = \u0061b; } debugger; return ab })()
+//# astral-identifier script
+(function () { var s = '😀', 𠮷 = 1; { let c = 𠮷; debugger } })()
+//# undefined-as-local script
+(function (undefined) { var NaN = undefined; debugger; return NaN })(1)
+//# switch-discriminant-of-a-name-inside script
+(function (x) { switch (x) { case 1: let x = 2; debugger; return x } })(1)
+//# loop-heads-and-bodies script
+(function (x) { for (let x of [x => 1]) { debugger } while (x) { let x = 0; debugger; break } })(1)
+//# for-of-right-side-hides script
+(function (x) { try { for (let x of [x]) ; } catch (e) { debugger; return e.name } })(1)
+//# line-separators script
+(function () { var a = ' '; /*   */ let b = a;  debugger; return b })()
