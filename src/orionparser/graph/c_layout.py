@@ -222,6 +222,22 @@ class LayoutAttributes:
             depth += 1
         return spans
 
+    def after_label(self, decl):
+        """The attributes written before ``decl`` follow the `:` of a label (Parser::ParseLabeledStatement: they are the
+        label's, not the declaration's; not those after `case 1:` or `default:`): the offset where they end, else 0;
+        spec 12.22.22."""
+        begin = self.leading_attributes(self.start_of(decl))
+        if begin is None or not self.source.startswith("__attribute", begin):
+            return 0
+        found = re.search(r"(?:[;{}:)]|\belse|\bdo)\s*([A-Za-z_]\w*)\s*:\s*\Z", self.source[max(0, begin - 200):begin])
+        if found is None or found[1] == "default":
+            return 0
+        while self.source.startswith("__attribute", begin):
+            begin = max(self.attribute_end(begin), begin + 1)
+            while self.source[begin:begin + 1].isspace():
+                begin += 1
+        return begin
+
     def declarator_attribute_split(self, holder, item, following=None):
         """(specifiers', own) attributes [(offset, name, argument)] of declarator ``item`` of ``holder`` — a
         Declaration (``item`` one of its init-declarators), a MemberDeclaration (one of its fields), a Parameter or
@@ -257,6 +273,9 @@ class LayoutAttributes:
             return [], []
         spec = self.outside_types(self.attributes_in(self.declaration_begin(holder), first_at),
                                   holder.get("specifiers"))
+        if spec:                    # (the label's; `mode` is an error there, kept)
+            labelled = self.after_label(holder)
+            spec = [f for f in spec if f[0] >= labelled or f[1] == "mode"]
         if item is None:
             return spec, []
 
@@ -483,7 +502,8 @@ class LayoutAttributes:
         if not self.check_on or decl is None:
             return [], [], []
         specifiers, own = self.declarator_attribute_split(decl, item, following)
-        if not any(name in _SIZE_ATTRIBUTES for _, name, _ in specifiers + own):
+        if not any(name in _SIZE_ATTRIBUTES for _, name, _ in specifiers + own) or specifiers and any(
+                offset < self.after_label(decl) for offset, _, _ in specifiers):
             return [], [], []
         derivs, base = self.derivs(chain), info["base"]
         self.decl_chain = chain
