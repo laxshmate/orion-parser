@@ -91,6 +91,7 @@ CASES = {
     "escapes": r"\u0063lass \u0041 { i\u006et a\u0062 = \u0031; String s = \"\"; \uuuu0061.b c; int d\u005b\u005d; List<A\u003e e; /\u002a* doc *\u002f int f; int g\u003b }".replace(r"\"\"", '""'),
     "escaped line ends": r"class A { // comment\u000aint a;\u000d\u000aint b;/** x\u000d */int c; }",
     "escaped surrogates": r"class \uD801\uDC00 { int \ud801\udc01b; String s = " + '"' + r"\ud83d\ude00" + '"; int c; }',
+    "lone surrogates": r"class A { char a = '\ud800', b = '\uDC00'; String c = " + '"' + r"\udc00\ud800" + '"; }',
     "surrogate pairs": "class \U00010400 { int \U00010401b, c; String s = \"\U0001f600\U0001f600\"; /* \U0001f600 */ int d; /** \U0001f600 */ void e(\U00010400 f) { f.\U00010402.g = 1; } }",
     "surrogates on the line": "/* \U0001f600 */ class A { }\n/* \U0001f600 */ class B { int a; }",
     "ignorable characters": "class A\u0000B { int a\u00adb = c\u200bd; }",

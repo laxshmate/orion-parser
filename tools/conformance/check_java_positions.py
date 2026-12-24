@@ -969,7 +969,7 @@ class Text:
         text = self.raw[self.at(span[0]):self.at(span[1])]
         if "\\" in text:
             text = re.sub(r"\\u+([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), text)
-            text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+            text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
         if not text.isalnum():
             text = "".join(c for c in text if not ignorable(c))
         return text
@@ -1050,8 +1050,14 @@ PackageDeclaration ImportDeclaration ModuleDeclaration""".split())
 
 
 def _opens(text, span, pair):
-    found = text.name(span)
-    return found[:1] == pair[0] and found[-1:] == pair[1]
+    """Do the first and the last character of a range make this pair of brackets?"""
+    raw = text.raw[text.at(span[0]):text.at(span[1])]
+    first, last = re.match(ESCAPED, raw), re.search(ESCAPED + r"\Z", raw[-20:])
+    return first is not None and last is not None and [
+        chr(int(m[1], 16)) if m[1] else m[0] for m in (first, last)] == list(pair)
+
+
+ESCAPED = r"(?s:\\u+([0-9a-fA-F]{4})|.)"
 
 
 # -- comparison
@@ -1120,7 +1126,8 @@ def compare(raw, tree, reference):
 
 def oracle(jdk, classes, paths):
     """{path: None if rejected, else rows}"""
-    command = [jdk / "bin/java", *EXPORTS, "-cp", classes, "JavaPositionOracle", "--names", *paths]
+    # (javac walks long chains of `+` recursively)
+    command = [jdk / "bin/java", "-Xss512m", *EXPORTS, "-cp", classes, "JavaPositionOracle", "--names", *paths]
     output = subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode("utf-8")
     result, rows = {}, None
     for line in output.split("\n"):
