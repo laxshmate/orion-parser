@@ -870,6 +870,7 @@ JSDoc の型(`@param {Foo} x`)は使わない(§17 D1 の範囲の外)。
 道具: `tools/conformance/check_js_names.py`(正解役 1 と 3。全ファイル)、`check_js_scopes.py`(正解役 2。事例集)、
 `check_js_mutations.py`(変異)。どれも固定版の Node 24.20.0・acorn 8.14.1・eslint-scope 9.1.2 で動く。事例集は
 `tests/conformance/js_scope_cases/`(期待値は書かない。正解役が答える)、正解役が確かめた答えの写しが `tests/graph_js/answers.json`。
+乱択の入力は `js_scope_fuzz.py`(6 つの名前を、スコープを作る構文に入れ子に置く。acorn が拒否するものは落ちる)。
 
 **正解役 1: V8 のバイトコードと改名**(静的・全ファイル)。Python の `py_bytecode_names.py` に当たる。V8 のバイトコードは局所をレジスタ番号で
 持ち、名前が出ない。そこで名前を付け替えて比べる。1 ファイルにつき次の形をコンパイルする(識別子の場所は acorn の木から取り、Orion の木は使わない)。
@@ -878,7 +879,7 @@ JSDoc の型(`@param {Foo} x`)は使わない(§17 D1 の範囲の外)。
 |---|---|---|
 | 元 | そのまま。`eval` / `with` があれば、直接の `eval` の呼び先を別の名前に、`with (o)` を `while (eval_, o)` に替える | 静的な答え(名前の行き先)だけを見る |
 | 改名 | グラフの `ref` に従い、束縛ごとに一意な名前(`x` → `x$_5_`)へ、宣言と全使用を書き換える。省略形 `{a}` は `{a: a$_3_}`、`import {a}` は `{a as a$_3_}`、`export let a` は `let a$_3_` + `export {a$_3_ as a}`、`#p` は `#p$_4_` | 命令の列(名前の印を消したもの)が元と同じ = 使用が全部同じ束縛に結ばれている |
-| 目印 | 使用 1 つずつに `x` → `x.u$_12_`(12 は位置)、`o.#p` → `o.w$_30_` | 目印が定数として出た使用 = V8 がコードを作った使用。出ない使用には V8 の答えが無い |
+| 目印 | 使用 1 つずつに `x` → `x.u$_12_`(12 は位置)、`o.#p` → `o.w$_30_`。関数の本体の先頭に `F$_終わりの位置_;` | 目印が定数として出た使用 = V8 がコードを作った使用。出ない使用には V8 の答えが無い。`arguments` のオブジェクトを作る関数がどれか |
 | 書き下し | 1 つの識別子が 2 つの束縛に関わる所(下の表)を、言語仕様の手順どおりに文で書く | 2 つの束縛を別の名前にして比べられる |
 | 動的 | 改名した形で `eval` / `with` を残す | 実行時に名前で探す使用(`LdaLookup*Slot` など)が `certainty=candidate` の使用と、束縛ごとの個数まで同じ |
 
@@ -894,24 +895,29 @@ JSDoc の型(`@param {Foo} x`)は使わない(§17 D1 の範囲の外)。
 V8 の指定: `--print-bytecode` を実行中に入れ(`v8.setFlagsFromString`)、`vm.Script` / `vm.SourceTextModule` / `vm.compileFunction`(CommonJS)で
 **実行せずに**コンパイルする。`--no-lazy`(遅延コンパイルの抑止)、`--no-flush-bytecode`、`--no-compilation-cache`、
 `--no-ignition-elide-noneffectful-bytecodes`(既定では値を使わない局所の読み `a;` が消える。これを切ると答えが出る)、
-`--no-ignition-elide-redundant-tdz-checks`(§6.4)、`--no-ignition-reo`。使われない内側の関数宣言は、これでもコンパイルされない。
+`--no-ignition-elide-redundant-tdz-checks`(§6.4)、`--no-ignition-reo`。使われない内側の関数宣言はこれでもコンパイルされないので、
+どの形でも宣言の直後に `f;` を足す。
 
 V8 が答えを持たない範囲(道具が理由ごとに数える):
 
 | 理由 | 中身 | 答える正解役 |
 |---|---|---|
-| `no-code` | 到達しない文、使われない関数の中 | eslint-scope |
-| `special-name` | `arguments`、`eval`(名前を替えると意味が変わる)。引数に式がある関数の `var arguments` は書き下しで答えが出る | eslint-scope |
-| `two-bindings` | 1 つの識別子が 2 つの束縛に関わり、書き下せないもの: クラス宣言の名前(外と中)、`catch(e){ var e }`、衝突で写らないブロックの関数(改名すると衝突が消えて写ってしまう) | eslint-scope |
+| `no-code` | 到達しない文 | eslint-scope |
+| `special-name` | `eval`、`__proto__`(名前を替えると意味が変わる)、`arguments` のオブジェクトと同じ束縛になる `var arguments`。オブジェクトそのものへの使用は、V8 がその関数で作ったかどうかで答えが出る | eslint-scope |
+| `two-bindings` | 1 つの識別子が 2 つの束縛に関わり、書き下しても入れ子でも決まらないもの | eslint-scope |
 | `delete` | 局所の `delete x` はどの局所でも同じ命令 | eslint-scope |
-| `export-list` | `export { x }` は命令にならない | eslint-scope |
+| `export-list` | `export { x }` は命令にならない(改名した形がコンパイルできることだけ分かる) | eslint-scope |
 | `rejected` | V8 が受理しないファイル | eslint-scope |
+
+1 つの識別子が 2 つの束縛に関わる形(クラス宣言の名前の外と中、`catch(e){ var e }`、Annex B の関数、衝突で写らないブロックの関数、引数と同名の本体の
+`var`)は、改名した形では同じ名前にする。V8 が決めるのは「そのどれか」までで、どちらかは次で決める: (1) 書き下した形で命令の列が同じ、
+(2) だめなら**入れ子**(`v8-agrees-by-nesting`): 使用を囲む一番内側のスコープの束縛。スコープの範囲は acorn の木のノードの範囲と照合する。
 
 書き下すもの: Annex B の関数(ブロックの関数の直後に `g_外 = g_中;`。中の名前が別に写らないよう、同名の引数か、Script の終わりの `let` で妨げ、
 その分は比べる前に除く)と、引数と同名の本体の `var`(本体の先頭に `x_本体 = x_引数;`)。
 
-**正解役 3: `eslint-scope` 9.1.2**(静的・全ファイル、独立した第二の答え)。全部の使用・宣言・初期化の書き込みと、暗黙の大域の集合を比べる。
-`optimistic: true`(大域の `var` と `with` の中も静的に結ぶ)、`ignoreEval: true` を付ける。既知の違いは、**その違いだけがあるときの
+**正解役 3: `eslint-scope` 9.1.2**(静的・全ファイル、独立した第二の答え)。全部の使用・宣言・初期化の書き込みを比べる。
+`optimistic: true`(大域の `var` と `with` の中も静的に結ぶ)、`ignoreEval: true` を付ける。暗黙の大域の集合も比べる(`q += 1` は読みが先に失敗するので作らない)。既知の違いは、**その違いだけがあるときの
 eslint-scope の答えをグラフのスコープから計算し、それと一致したものだけ**を理由つきに数える:
 
 | 理由 | eslint-scope の答え | 言語仕様 |
@@ -919,11 +925,20 @@ eslint-scope の答えをグラフのスコープから計算し、それと一�
 | `annexb` | ブロックの関数の `var` を作らない | ES §B.3.2 で作る(V8 も) |
 | `if-function` | `if (a) function f(){}` の `f` を外側のスコープに置く | ES §B.3.3 でブロックを補う(V8 も) |
 | `param-shadow` | 引数と本体の `var` を 1 つにする | 引数に式があれば別(ES §10.2.11。V8 も) |
-| `arguments-with-body-var` | 本体に `var arguments` があると、既定値の中の `arguments` を大域にする | `arguments` オブジェクト(V8 も) |
+| `arguments-in-default` | 引数の既定値の中の `arguments` を、その関数ではなく外側(外の関数か大域)に結ぶ | その関数の `arguments`(ES §10.2.11 の手順 22。V8 も) |
 | `cjs-wrapper` | `require` などを大域にする | Node の包みの引数(V8 も) |
 | `private` | private 名を扱わない | ES §9.2 |
 
-この 6 つは、どれも V8 と言語仕様が一致し、eslint-scope が違う。V8 が言語仕様と違うのは §6.3 の表の最後の行だけだった。
+この 6 つは、どれも V8 と言語仕様が一致し、eslint-scope が違う。
+
+V8 が言語仕様(= グラフ)と違う所。道具は、この違いだけのときに理由つきに数える:
+
+| 記録の名前 | V8 | 言語仕様 |
+|---|---|---|
+| `v8-hoists-nested-function` | 外側のブロックに同名の関数があっても、ブロックの関数を `var` に写す(§6.3) | 写さない(ES §B.3.2.1)。Test262 も |
+| `v8-looks-up-parameters` | 引数が単純でなければ本体を別スコープにするので、本体の `eval` が引数を隠しうるとみなす | 引数に式が無ければ同じ環境で、隠せない(ES §10.2.11、§19.2.1.3)。動かして区別はできない |
+| `v8-unchecked-const-writes` | export した `const` への書き込みは、初期化の前でも TypeError | 先に初期化を見て ReferenceError(ES §9.1.1.1.5)。グラフは `maybe_tdz` を付ける |
+| (数えない) | 単純でない引数の関数は、引数や本体に `arguments` という名前があっても、使われないオブジェクトを作る | 作らない(ES §10.2.11 の手順 17・18)。観測できない |
 
 **正解役 2: V8 の実行時のスコープ**(Inspector の `Debugger.paused` の `scopeChain`)。事例集を実行し、`debugger` で止まった所ごとに、
 スコープの種類・順・名前を比べる。走っている関数の中は全部の名前、外側の関数は「内側の関数が使う名前と `eval` が見うる名前」だけが見えるので、

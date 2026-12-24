@@ -142,8 +142,7 @@ function boundNames(node, out) {
     case 'ObjectPattern': node.properties.forEach(p => boundNames(p.type === 'Property' ? p.value : p, out)); break;
   }
 }
-const tree0 = source => /^#!.*/.exec(source)?.[0].length || 0;
-function rewrite(source, found, rename, {neutral, extra = [], probe = false, copies = new Map(), writes = new Map()}) {
+function rewrite(source, found, rename, {neutral, extra = [], probe = false, copies = new Map(), writes = new Map(), file = false}) {
   const edits = [];
   let tail = '';
   const evals = new Set(neutral ? found.evals : []);
@@ -170,7 +169,8 @@ function rewrite(source, found, rename, {neutral, extra = [], probe = false, cop
     edits.push([node.end, node.end, `${copies.get(node.id.start) || ''} ${probe ? source.slice(node.id.start, node.id.end) : name};${bare ? '}' : ''}`]);
   }
   // the mark of a function (its end; 0: the file), to know in whose code V8 makes an `arguments` object
-  if (probe) for (const [at, end] of [[tree0(source), 0], ...found.bodies]) edits.push([at, at, `;F$_${end}_;`]);
+  // (a script has none, and `-->` must stay at the start of its line)
+  if (probe) for (const [at, end] of [...(file ? [[0, 0]] : []), ...found.bodies]) edits.push([at, at, `;F$_${end}_;`]);
   edits.push(...extra);           // behind the functions' copies: the end of a body can be the end of a function
   // with (o) -> while (eval_, o): not `while (o)`, whose body V8 drops when `o` is a constant
   if (neutral) for (const w of found.withs) {
@@ -381,7 +381,7 @@ function bytecode(cases) {
     const push = (kind, source, wrapper = WRAPPER) => list.push([`${i}:${kind}`, c.goal, source, wrapper]);
     push('original', rewrite(c.source, found, new Map(), {neutral: true}));
     push('renamed', rewrite(c.source, found, rename, {neutral: true}), c.wrapper);
-    push('probe', rewrite(c.source, found, new Map(c.probe), {neutral: true, probe: true, writes: new Map(c.writes)}));
+    push('probe', rewrite(c.source, found, new Map(c.probe), {neutral: true, probe: true, writes: new Map(c.writes), file: c.goal === 'commonjs' && !/^#!/.test(c.source)}));
     if (neutral) push('dynamic', rewrite(c.source, found, new Map(c.dynamic), {neutral: false}), c.wrapper);
     const lets = {};
     for (const [kind, r, links, wrapper] of c.forms || []) {
