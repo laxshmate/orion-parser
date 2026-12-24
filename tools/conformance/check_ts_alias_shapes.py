@@ -568,9 +568,9 @@ def project_trees(root, label):
             if isinstance(node, dict):
                 for diagnostic in node.get("diagnostics", []):
                     code = diagnostic.get("code")
-                    parameter = code in {1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1025, 1047, 1048, 1096}
+                    parameter_code = code in {1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1025, 1047, 1048, 1096}
                     generic = node.get("type") != "ImportExpression" and code in {1009, 1097, 1098, 1099, 1172, 1173, 1174, 1175, 1176, 1326}
-                    if ((parameter and label != "generic diagnostics") or (generic and label != "parameter diagnostics")
+                    if ((parameter_code and label != "generic diagnostics") or (generic and label != "parameter diagnostics")
                             or (label == "function grammar" and code in {1200, 1346, 1347, 7060})):
                         row = [code, diagnostic["offset"]]
                         if code not in {1346, 1347, 7060}:

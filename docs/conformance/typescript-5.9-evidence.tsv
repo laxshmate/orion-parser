@@ -188,7 +188,7 @@ parser.ts	parseComputedPropertyName	2733:5	p_property_key	tests/languages/typesc
 parser.ts	parseTypeParameter	3955:5	type_parameter_modifier	tests/languages/typescript/test_pipeline.py::test_modifier_order_on_type_parameters_cli
 parser.ts	parseTypeParameter	3955:5	expression_constraint_follows	tests/languages/typescript/test_pipeline.py::test_type_parameter_constraint_branch
 parser.ts	parseThrowStatement	7053:5	p_line_break_after_throw	tests/languages/typescript/test_pipeline.py::test_throw_line_break_and_super_constructor_cli
-parser.ts	parseNewExpressionOrNewDotTarget	6801:5	p_new_super	tests/languages/typescript/test_pipeline.py::test_throw_line_break_and_super_constructor_cli
+parser.ts	parseNewExpressionOrNewDotTarget	6801:5	p_super_value	tests/languages/typescript/test_pipeline.py::test_throw_line_break_and_super_constructor_cli
 parser.ts	parseUnionOrIntersectionType	4819:5	p_ts_type	tests/languages/typescript/test_pipeline.py::test_leading_union_intersection_nodes
 parser.ts	parseTryStatement	7078:5	p_try_statement	tests/languages/typescript/test_pipeline.py::test_nested_try_switch_cli
 parser.ts	parseSwitchStatement	7042:5	p_switch	tests/languages/typescript/test_pipeline.py::test_nested_try_switch_cli
@@ -209,7 +209,7 @@ parser.ts	parseCallExpressionRest	6520:5	p_optional_call	tests/languages/typescr
 parser.ts	parsePropertyAccessExpressionRest	6415:5	p_optional_member	tests/languages/typescript/test_pipeline.py::test_non_null_chain_boundaries_cli
 parser.ts	parseTaggedTemplateRest	6505:5	p_optional_template	tests/languages/typescript/test_pipeline.py::test_non_null_chain_boundaries_cli
 parser.ts	parseJsxSpreadAttribute	6331:5	p_jsx_attribute	tests/languages/typescript/test_pipeline.py::test_jsx_spread_attribute_expression_cli
-parser.ts	parseJsxElementOrSelfClosingElementOrFragment	6048:5	p_jsx_less_than	tests/languages/typescript/test_pipeline.py::test_jsx_expression_continuation_cli
+parser.ts	parseJsxElementOrSelfClosingElementOrFragment	6048:5	p_jsx_adjacent	tests/languages/typescript/test_pipeline.py::test_jsx_expression_continuation_cli
 parser.ts	parseUpdateExpression	5875:5	p_jsx_primary	tests/languages/typescript/test_pipeline.py::test_jsx_expression_continuation_cli
 parser.ts	parseSimpleUnaryExpression	5796:5	p_comparison_after_jsx	tests/languages/typescript/test_pipeline.py::test_jsx_expression_continuation_cli
 parser.ts	getTemplateLiteralRawText	3754:5	template_part	tests/languages/typescript/test_pipeline.py::test_template_source_spelling_cli

@@ -255,7 +255,9 @@ def main():
             project = root / "tsconfig.json"
             project.write_text(json.dumps({"compilerOptions": options}))
             cases.append({"name": str(path), "options": options, "codes": _DIAGNOSTIC_CODES})
-            result = get_pipeline(path, typescript_options=SyntaxOptions.from_project(project)).analyze_file(path)
+            # Checker diagnostics live on the internal tree; the ESTree shape (the default) has no place for them.
+            pipeline = get_pipeline(path, typescript_options=SyntaxOptions.from_project(project), ast_shape="legacy")
+            result = pipeline.analyze_file(path)
             located, missing = [], []
             pending = [result.ast]
             while pending:
