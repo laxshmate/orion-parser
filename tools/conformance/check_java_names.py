@@ -72,7 +72,7 @@ NOT_NAMES = {
     "class": "the class of a class literal",
     "part of a module name": "the graph has one use for a dotted module name",
 }
-_BEFORE_SEMICOLON = re.compile(r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n]*[\r\n])*;\Z")
+_RANGE_IS_LONGER = re.compile(r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n]*[\r\n])*(?:;\Z|@)")
 
 
 def java_text(value):
@@ -200,15 +200,20 @@ def compare(source, tree, g, lines, lenient=True):
         elif item.__class__ is list:
             pending.extend(value for value in item if value.__class__ in (dict, list))
 
+    by_name = {}
+    for end, node in uses.items():
+        by_name.setdefault(data_of[node]["name"], []).append(end)
     seen_uses, seen = set(), set()
     for row in lines:
         what = row[0]
         if what == "n":
             end, name, kind, ref = int(row[1]), row[2], row[3], row[4]
             node = uses.get(end)
-            if node is None and read(source, end - 1, end) == ";":      # javac's range of a resource has the ``;``
-                gap = _BEFORE_SEMICOLON.search(read(source, 0, end))
-                node = uses.get(gap.start() if source.isascii() else len(read(source, 0, end)[:gap.start()].encode("utf-16-le")) // 2)
+            if (node is None or data_of[node]["name"] != name) and name in by_name:
+                # javac's range of a resource has the ``;``, that of a type before ``@A ...`` the annotations
+                before = max((e for e in by_name[name] if e < end), default=None)
+                if before is not None and _RANGE_IS_LONGER.match(read(source, before, end)):
+                    node = uses[before]
             if node is None:
                 if name in ("*", "class") or end in module_name_ends:
                     counts[f"skip\t{name if name in NOT_NAMES else 'part of a module name'}"] += 1

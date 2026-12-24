@@ -70,6 +70,36 @@ v	50	p	PARAMETER	e	-
 v	520	s	BINDING_VARIABLE	e	-
 v	563	t	BINDING_VARIABLE	e	-
 v	82	s	BINDING_VARIABLE	e	-
+# annotated-ellipsis
+m	159	f	METHOD
+m	187	g	METHOD
+m	215	h	METHOD
+m	80	value	METHOD
+n	11	java	PACKAGE	~java
+n	16	lang	PACKAGE	~java.lang
+n	170	String	CLASS	~java.lang.String
+n	170	U	ANNOTATION_TYPE	=100
+n	190	A	CLASS	=245
+n	195	U	ANNOTATION_TYPE	=100
+n	197	K	FIELD	=128
+n	198	B	CLASS	=153
+n	218	B	CLASS	=153
+n	221	U	ANNOTATION_TYPE	=100
+n	223	A	CLASS	=245
+n	225	K	FIELD	=128
+n	232	U	ANNOTATION_TYPE	=100
+n	27	annotation	PACKAGE	~java.lang.annotation
+n	29	*	-	-
+n	38	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	50	ElementType	ENUM	~java.lang.annotation.ElementType
+n	59	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+t	100	ANNOTATION_TYPE	U
+t	153	CLASS	A$B
+t	245	CLASS	A
+v	128	K	FIELD	sf	Integer 1
+v	175	a	PARAMETER	e	-
+v	203	a	PARAMETER	e	-
+v	237	a	PARAMETER	e	-
 # annotated-enum-constant
 m	19	value	METHOD
 n	107	E	ENUM	=123
@@ -430,36 +460,38 @@ m	46	f	METHOD
 n	107	a	PARAMETER	=52
 n	114	b	PARAMETER	=59
 n	149	c	LOCAL_VARIABLE	=130
-n	162	o	PARAMETER	=69
-n	180	String	CLASS	~java.lang.String
-n	187	s	BINDING_VARIABLE	=181
-n	205	a	PARAMETER	=52
-n	236	RuntimeException	CLASS	~java.lang.RuntimeException
-n	243	x	EXCEPTION_PARAMETER	=237
-n	266	d	LOCAL_VARIABLE	=258
-n	276	java	PACKAGE	~java
-n	281	util	PACKAGE	~java.util
-n	290	function	PACKAGE	~java.util.function
-n	307	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
-n	325	Y	FIELD	=31
-n	328	e	PARAMETER	=312
-n	335	e	PARAMETER	=312
-n	349	e	PARAMETER	=312
-n	363	o	PARAMETER	=69
-n	378	String	CLASS	~java.lang.String
-n	385	t	BINDING_VARIABLE	=379
+n	185	h	LOCAL_VARIABLE	=166
+n	205	o	PARAMETER	=69
+n	223	String	CLASS	~java.lang.String
+n	230	s	BINDING_VARIABLE	=224
+n	248	a	PARAMETER	=52
+n	279	RuntimeException	CLASS	~java.lang.RuntimeException
+n	286	x	EXCEPTION_PARAMETER	=280
+n	309	d	LOCAL_VARIABLE	=301
+n	319	java	PACKAGE	~java
+n	324	util	PACKAGE	~java.util
+n	333	function	PACKAGE	~java.util.function
+n	350	IntUnaryOperator	INTERFACE	~java.util.function.IntUnaryOperator
+n	368	Y	FIELD	=31
+n	371	e	PARAMETER	=355
+n	378	e	PARAMETER	=355
+n	392	e	PARAMETER	=355
+n	406	o	PARAMETER	=69
+n	421	String	CLASS	~java.lang.String
+n	428	t	BINDING_VARIABLE	=422
 n	68	Object	CLASS	~java.lang.Object
 n	82	Y	FIELD	=31
 n	91	a	PARAMETER	=52
-t	414	CLASS	A
+t	457	CLASS	A
 v	130	c	LOCAL_VARIABLE	-	-
-v	181	s	BINDING_VARIABLE	-	-
-v	237	x	EXCEPTION_PARAMETER	-	-
-v	258	d	LOCAL_VARIABLE	-	-
-v	308	g	LOCAL_VARIABLE	e	-
+v	166	h	LOCAL_VARIABLE	-	-
+v	224	s	BINDING_VARIABLE	-	-
+v	280	x	EXCEPTION_PARAMETER	-	-
+v	301	d	LOCAL_VARIABLE	-	-
 v	31	Y	FIELD	sf	Boolean true
-v	312	e	PARAMETER	-	-
-v	379	t	BINDING_VARIABLE	-	-
+v	351	g	LOCAL_VARIABLE	e	-
+v	355	e	PARAMETER	-	-
+v	422	t	BINDING_VARIABLE	-	-
 v	52	a	PARAMETER	-	-
 v	59	b	PARAMETER	-	-
 v	69	o	PARAMETER	e	-

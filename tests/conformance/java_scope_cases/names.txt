@@ -86,3 +86,6 @@ class A { static class err { static int x; static void println() { } } void f() 
 class A { class B { } void f() { class B { int own; } Object o = this.new B(), p = new B(), q = A.this.new B() { }; } }
 //# undecided-heads-in-an-open-class
 class A extends java.util.HashMap<String, String> { static class T { static int x; } static int y; int f() { return T.x + A.y + y + this.y + A.T.x; } T t; A.T u; A self; java.util.List<T> v; }
+//# annotated-ellipsis
+import java.lang.annotation.*;
+@Target(ElementType.TYPE_USE) @interface U { int value() default 0; } class A { static final int K = 1; static class B { } void f(String @U ... a) { } void g(A.B @U(K) ... a) { } void h(B @U(A.K) [] @U ... a) { } }

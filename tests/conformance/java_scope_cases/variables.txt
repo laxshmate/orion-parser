@@ -88,7 +88,7 @@ class A { static final long a = 8L >>> 1, b = 8L >>> 1L, c = 8L >> 1L, d = 8L <<
 class A { static final boolean Y = true; int f(int a, int b, boolean p) { if (Y) return b; a = 2; b++; int c = 1; c = 3; return a; } void g(int a, Object o) { int c = 1; if (Y) { a = 1; return; } c++; a++; for (int e : new int[1]) { e = 1; } if (o instanceof String s) s = ""; try { } catch (RuntimeException x) { x = null; } switch (o) { case String t -> t = ""; default -> { } } }
   void h(int a, int d) { boolean q = Y || (a = 1) > 0; int c = 2; q = !Y && c++ > 0; int e = Y ? 1 : (d = 2); int k = 3; assert Y : k = 4; } }
 //# assigned-from-the-declaration-on
-class A { static final boolean Y = true; void f(int a, int b, Object o) { while (Y) { if (a > 0) break; } a = 1; b += 1; for (int c : new int[1]) { c = 2; } if (o instanceof String s) { s = null; } try { a = 2; } catch (RuntimeException x) { x = null; } int d = 1; d = 2; java.util.function.IntUnaryOperator g = e -> { if (!Y) e = 1; e = 2; return e; }; switch (o) { case String t -> t = null; default -> { } } } }
+class A { static final boolean Y = true; void f(int a, int b, Object o) { while (Y) { if (a > 0) break; } a = 1; b += 1; for (int c : new int[1]) { c = 2; } for (int h : new int[1]) { h = 2; break; } if (o instanceof String s) { s = null; } try { a = 2; } catch (RuntimeException x) { x = null; } int d = 1; d = 2; java.util.function.IntUnaryOperator g = e -> { if (!Y) e = 1; e = 2; return e; }; switch (o) { case String t -> t = null; default -> { } } } }
 //# annotated-enum-constant
 @interface N { int value(); } enum E { @N(E.K) @Deprecated P, @N(2) Q { }; static final int K = 1; static E e = P, f = Q; }
 //# assigned-behind-a-partly-constant-condition
