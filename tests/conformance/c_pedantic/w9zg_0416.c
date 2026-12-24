@@ -1,1 +1,1 @@
-void h(void) { asm ; }
+void h(void) { __asm__ const (""); }

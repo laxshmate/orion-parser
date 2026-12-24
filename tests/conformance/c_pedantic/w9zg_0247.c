@@ -1,1 +1,1 @@
-int h(int a, ...) { int x(void, ...); }
+__typeof__(int(void a)) x;

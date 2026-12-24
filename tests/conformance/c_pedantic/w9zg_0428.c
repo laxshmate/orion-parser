@@ -1,1 +1,1 @@
-typedef int T; T typedef int x;
+typedef int T; T int x;

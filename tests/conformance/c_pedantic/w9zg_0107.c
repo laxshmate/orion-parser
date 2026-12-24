@@ -1,1 +1,1 @@
-typedef int T; [[]] _Atomic(int);
+typedef int T; [[]] _Atomic(int) T;

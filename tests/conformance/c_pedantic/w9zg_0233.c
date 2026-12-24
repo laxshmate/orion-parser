@@ -1,1 +1,1 @@
-typedef int T[*];
+struct s { int x[*]; };

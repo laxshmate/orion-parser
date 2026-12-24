@@ -1,1 +1,1 @@
-__extension__ [[]] _Atomic(int) x;
+int g(__extension__ [[deprecated]] int x) { return x; }

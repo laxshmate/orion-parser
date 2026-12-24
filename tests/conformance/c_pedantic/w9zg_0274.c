@@ -1,1 +1,1 @@
-struct q x = { u };
+struct q x = u;

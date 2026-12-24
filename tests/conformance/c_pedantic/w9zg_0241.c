@@ -1,1 +1,1 @@
-int y[-1], x(void a);
+int *x(void a), y[-1];

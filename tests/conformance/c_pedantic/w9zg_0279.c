@@ -1,1 +1,1 @@
-int y; void x[2] = y.m;
+int y; void h(void) { extern int x = y.m; }

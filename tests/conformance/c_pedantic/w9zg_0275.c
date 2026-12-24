@@ -1,1 +1,1 @@
-int y; struct q x = y.m;
+struct q x = { u };

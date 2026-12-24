@@ -1,1 +1,1 @@
-enum z t = {1};
+struct z t = {1};

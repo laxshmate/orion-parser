@@ -1,1 +1,1 @@
-typedef int T; __extension__ [[]] T x;
+__extension__ [[deprecated]] x;

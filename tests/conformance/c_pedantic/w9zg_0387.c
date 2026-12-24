@@ -1,1 +1,1 @@
-struct s { int a ); };
+void f(void) { while (1) break ); }

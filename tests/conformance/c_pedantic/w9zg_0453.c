@@ -1,1 +1,1 @@
-struct s { int m; } sv; int a[2] = { [0] = (sv 1) };
+struct s { int m; } sv; int a[2] = { (sv 1) };

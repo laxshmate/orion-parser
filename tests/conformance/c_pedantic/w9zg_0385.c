@@ -1,1 +1,1 @@
-void f(void) { do ; while (1) ); }
+void f(void) { goto L ); L: ; }

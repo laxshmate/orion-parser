@@ -1,1 +1,1 @@
-int f(void, int) { return 0; }
+int f(const void);int g(void a) { return 0; }

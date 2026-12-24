@@ -1,1 +1,1 @@
-typedef int T; [[]] _Alignas(4) T;
+typedef int T; void f(void) { [[]] extern T T; }

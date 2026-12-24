@@ -1,1 +1,1 @@
-struct s { int m; } sv; int h(int n) { switch (n) { case (sv 1): ; } }
+struct s { int m; } sv; int h(int n) { int x[(sv 1)]; }

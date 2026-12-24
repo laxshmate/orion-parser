@@ -1,1 +1,1 @@
-int f(a) int a ]; { return 0; }
+int f(a) int a ); { return 0; }

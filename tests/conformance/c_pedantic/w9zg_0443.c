@@ -1,1 +1,1 @@
-struct s { int m; } sv; int h(int n) { return (sv 1); }
+struct s { int m; } sv; int h(int n) { sizeof(int[(sv 1)]); return 0; }

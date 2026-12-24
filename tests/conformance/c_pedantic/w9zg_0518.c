@@ -1,1 +1,1 @@
-int f(enum z t) { return 0; }
+int f(enum z t);

@@ -1,1 +1,1 @@
-typedef int T; void f(void) { __extension__ [[]] T x; }
+void f(void) { if (1) __extension__ [[]] int x; }

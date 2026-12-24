@@ -1,1 +1,1 @@
-typedef int T; T long x;
+typedef int T; T unsigned x;

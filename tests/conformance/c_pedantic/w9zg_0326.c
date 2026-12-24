@@ -1,1 +1,1 @@
-void h(void) { goto L; L: L: ; }
+void h(void) { L: L: ; goto M; }

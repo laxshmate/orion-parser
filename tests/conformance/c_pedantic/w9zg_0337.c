@@ -1,1 +1,1 @@
-void f(struct *a);
+struct _Float16 . z;

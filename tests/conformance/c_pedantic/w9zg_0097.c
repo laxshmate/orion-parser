@@ -1,1 +1,1 @@
-typedef int T; void f([[]] int T);
+typedef int T; struct s { [[]] T; };

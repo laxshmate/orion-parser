@@ -1,1 +1,1 @@
-_Static_assert(1, "") );
+struct s { int a ]; };

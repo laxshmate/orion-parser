@@ -1,1 +1,1 @@
-struct w { int *x(void) __attribute__((common)); __typeof__(u) y; };
+void h(void) { extern int *x __attribute__(()) = { u }, *b = u; }

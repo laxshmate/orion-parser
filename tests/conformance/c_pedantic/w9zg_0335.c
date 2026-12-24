@@ -1,1 +1,1 @@
-struct int x;
+union;

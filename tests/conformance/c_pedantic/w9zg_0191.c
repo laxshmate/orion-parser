@@ -1,1 +1,1 @@
-void f(void) { if (1) __extension__ [[]] int x; }
+void f(void) { __extension__ __extension__ [[]] int x; }

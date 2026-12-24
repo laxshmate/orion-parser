@@ -1,1 +1,1 @@
-__extension__ [[deprecated]] struct s { int a; } x;
+__extension__ __attribute__((unused)) int x;

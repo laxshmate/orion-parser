@@ -1,1 +1,1 @@
-void h(void) { restrict int x[*] __attribute__((aligned(3))) = {}, *b = u; }
+struct w { int *x(void) __attribute__((common)); __typeof__(u) y; };

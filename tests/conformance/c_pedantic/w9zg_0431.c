@@ -1,1 +1,1 @@
-typedef int T; T struct s x;
+typedef int T; T long x;

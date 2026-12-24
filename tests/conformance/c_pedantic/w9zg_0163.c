@@ -1,1 +1,1 @@
-[[deprecated]] const enum e { A };
+[[deprecated]] const struct s;

@@ -1,1 +1,1 @@
-int f(void) __asm__(1);
+int f(void) __asm__("");

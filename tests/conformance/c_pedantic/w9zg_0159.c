@@ -1,1 +1,1 @@
-[[]] _Alignas(8) int x;
+[[]] _Alignas(8) int;

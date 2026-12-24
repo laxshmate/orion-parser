@@ -1,1 +1,1 @@
-enum z t[2];
+static enum z t;

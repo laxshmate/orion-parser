@@ -1,1 +1,1 @@
-int x[-1] ];
+void f(void) { L: char x(int) __attribute__((unused)) ]; }

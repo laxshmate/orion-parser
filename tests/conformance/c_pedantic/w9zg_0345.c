@@ -1,1 +1,1 @@
-void f(int (*x)[static 2]);
+void f(int x[2][static 2]);

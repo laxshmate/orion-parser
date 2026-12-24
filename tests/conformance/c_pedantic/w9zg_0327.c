@@ -1,1 +1,1 @@
-void h(int n) { L: __attribute__((aligned(3))) int x[-1]; }
+void h(void) { goto L; L: L: ; }

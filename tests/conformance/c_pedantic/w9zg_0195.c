@@ -1,1 +1,1 @@
-__extension__ [[]] int x[-1];
+void f(__extension__ [[]] int x);

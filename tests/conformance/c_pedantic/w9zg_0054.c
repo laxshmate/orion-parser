@@ -1,1 +1,1 @@
-[[deprecated]] extern int x; [[deprecated]] extern int x;
+[[deprecated]] int f(void); [[deprecated]] int f(void);

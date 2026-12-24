@@ -1,1 +1,1 @@
-void f(void) { __extension__ [[]] struct s { int a; }; }
+void f(void) { __extension__ [[]] _Static_assert(1, ""); }

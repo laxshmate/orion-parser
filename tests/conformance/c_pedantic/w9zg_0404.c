@@ -1,1 +1,1 @@
-static x ];
+void f(void) { x ]; }

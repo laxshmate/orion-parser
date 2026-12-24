@@ -1,1 +1,1 @@
-int a; __extension__ [[]] static int x, y;
+__extension__ __extension__ [[]] int x;

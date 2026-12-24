@@ -1,1 +1,1 @@
-[[deprecated]] struct s;
+[[]] enum e { A };

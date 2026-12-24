@@ -1,1 +1,1 @@
-struct s { enum z t; };
+void f(void) { enum z t = u; }

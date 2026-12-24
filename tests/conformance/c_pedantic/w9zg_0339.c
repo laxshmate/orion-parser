@@ -1,1 +1,1 @@
-struct s { struct; };
+int x = sizeof(struct);

@@ -1,1 +1,1 @@
-void h(void) { goto L; goto M; }
+void h(void) { __label__ L; goto L; int x[-1]; }

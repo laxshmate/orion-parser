@@ -1,1 +1,1 @@
-int y; void x = y.m;
+void x = y;

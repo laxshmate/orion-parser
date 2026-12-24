@@ -1,1 +1,1 @@
-typedef int T; __attribute__((deprecated)) typedef int T;
+typedef int T; [[gnu::aligned(8)]] typedef int T;

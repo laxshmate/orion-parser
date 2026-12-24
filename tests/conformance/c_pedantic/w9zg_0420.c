@@ -1,1 +1,1 @@
-int x asm ;
+asm ;

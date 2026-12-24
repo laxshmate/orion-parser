@@ -1,1 +1,1 @@
-void f(int a) { __extension__ [[]] a = 1; __extension__ [[]] [[]] a++; }
+void f(void) { __extension__ [[]] typedef int T; T x; }

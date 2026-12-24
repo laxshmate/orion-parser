@@ -1,1 +1,1 @@
-asm
+void h(void) { asm

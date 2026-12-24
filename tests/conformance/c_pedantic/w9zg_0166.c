@@ -1,1 +1,1 @@
-__extension__ [[]] struct s { int a; } x;
+int a; __extension__ [[]] static int x, y;

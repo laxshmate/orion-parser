@@ -1,1 +1,1 @@
-void f(void) { __extension__ __extension__ [[]] int x; }
+void f(void) { __extension__ [[]] struct s { int a; }; }

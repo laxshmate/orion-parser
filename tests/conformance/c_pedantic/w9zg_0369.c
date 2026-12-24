@@ -1,1 +1,1 @@
-void f(void) { goto L; break; }
+void f(void) { break; int x[-1]; }

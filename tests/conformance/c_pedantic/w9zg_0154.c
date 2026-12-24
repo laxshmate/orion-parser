@@ -1,1 +1,1 @@
-typedef int T; void f(void) { [[]] _Atomic(int); }
+void f(void) { if (1) [[]] struct s; }

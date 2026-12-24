@@ -1,1 +1,1 @@
-typedef int T; [[]] typedef T T;
+typedef int T; typedef int T; [[]] typedef int T;

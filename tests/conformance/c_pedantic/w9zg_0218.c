@@ -1,1 +1,1 @@
-static f(void a);
+struct s { int (*f)(void a); int x[-1]; };

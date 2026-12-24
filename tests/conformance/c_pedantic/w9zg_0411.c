@@ -1,1 +1,1 @@
-typedef int T );
+int a, b ];

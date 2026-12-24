@@ -1,1 +1,1 @@
-register int x __asm__("");
+void f(void) { int x __asm__(""); }

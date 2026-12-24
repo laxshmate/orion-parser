@@ -1,1 +1,1 @@
-struct q x[2] );
+void f(void) { u + 1 ]; }

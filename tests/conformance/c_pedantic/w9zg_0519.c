@@ -1,1 +1,1 @@
-void f(void) { for (enum z t;;) ; }
+int f(enum z t) { return 0; }

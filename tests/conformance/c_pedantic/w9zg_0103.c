@@ -1,1 +1,1 @@
-typedef int T; void f(void) { [[]] extern T T; }
+typedef int T; void f(void) { [[]] const T T; }

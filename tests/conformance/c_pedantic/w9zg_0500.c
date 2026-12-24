@@ -1,1 +1,1 @@
-extern enum z t;
+enum z t; enum z { A };

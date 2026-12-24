@@ -1,1 +1,1 @@
-int *p; int k = (p 1);
+void h(void) { int x; _Alignas(3) char x; }

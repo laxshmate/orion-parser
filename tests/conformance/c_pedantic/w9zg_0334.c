@@ -1,1 +1,1 @@
-union;
+struct ;

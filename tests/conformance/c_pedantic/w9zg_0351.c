@@ -1,1 +1,1 @@
-int (*f(int a[static 2]))[static 3];
+int f(a) int a[2][static 2]; { return 0; }

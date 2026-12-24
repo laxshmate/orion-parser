@@ -1,1 +1,1 @@
-void f(void) { x ]; }
+int x = y ];

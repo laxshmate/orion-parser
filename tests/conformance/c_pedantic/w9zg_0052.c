@@ -1,1 +1,1 @@
-typedef int T; [[maybe_unused]] static int x;
+typedef int T; [[deprecated]] T x;

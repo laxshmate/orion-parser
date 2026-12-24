@@ -1,1 +1,1 @@
-__extension__ [[]];
+__extension__ [[]] x;

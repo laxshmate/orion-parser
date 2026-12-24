@@ -1,1 +1,1 @@
-typedef enum e { A } E; void f(void) { [[]] enum e E; }
+typedef struct s { int a; } T; [[]] typedef struct s T; [[]] typedef T T;

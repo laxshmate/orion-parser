@@ -1,1 +1,1 @@
-void h(void) { extern int *x __attribute__(()) = { u }, *b = u; }
+void f([[[[int a);

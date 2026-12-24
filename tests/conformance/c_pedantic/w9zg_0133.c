@@ -1,1 +1,1 @@
-typedef int T; typedef const T T;
+typedef int *T; typedef int *const T;

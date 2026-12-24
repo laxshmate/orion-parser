@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y, *p, ar[3]; void vv(void); int f1(int); void g1(struct z *); void g2(struct z a); void g3(enum z2 { ZZ } a, int b); typedef int T; __attribute__((aligned(u))) int x(int a[-1]) __asm__("l") = (sv)
+int x(...);

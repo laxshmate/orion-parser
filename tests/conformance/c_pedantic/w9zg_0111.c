@@ -1,1 +1,1 @@
-[[]] enum e { A };
+[[]] struct s;

@@ -1,1 +1,1 @@
-void g(struct z *); void h(void) { g((void)0); }
+struct s { __int128 5; };

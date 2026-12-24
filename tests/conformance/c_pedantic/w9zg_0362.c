@@ -1,1 +1,1 @@
-int f(a) long a (int a) { } { return 0; }
+int f(a) long x (int a) { } { return 0; }

@@ -1,1 +1,1 @@
-int x; _Alignas(3) char x;
+int x; int x[-1];

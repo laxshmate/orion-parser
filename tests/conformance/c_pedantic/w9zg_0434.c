@@ -1,1 +1,1 @@
-int f(a) struct s { int s { int a; } b; }; { return 0; }
+typedef int T; struct s { T int x; };

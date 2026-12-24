@@ -1,1 +1,1 @@
-void f(void) { u + 1 ]; }
+static x ];

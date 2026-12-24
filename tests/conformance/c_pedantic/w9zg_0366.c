@@ -1,1 +1,1 @@
-void f(void) { L: ; int *x = 1.5; L: ; }
+void f(void) { { int *x = 1.5; } continue; }

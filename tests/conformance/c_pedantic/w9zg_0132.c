@@ -1,1 +1,1 @@
-typedef int *T; typedef int *const T;
+typedef int T; [[]] typedef volatile int T;

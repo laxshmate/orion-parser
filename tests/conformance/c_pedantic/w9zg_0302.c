@@ -1,1 +1,1 @@
-void h(void) { __int128 5; }
+typedef __int128;

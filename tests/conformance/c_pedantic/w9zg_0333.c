@@ -1,1 +1,1 @@
-struct ;
+struct 5;

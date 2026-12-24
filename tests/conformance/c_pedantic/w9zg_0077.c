@@ -1,3 +1,1 @@
-typedef int T;
-[[]]
-typedef int T;
+typedef int T; [[]] struct { T a; } z;

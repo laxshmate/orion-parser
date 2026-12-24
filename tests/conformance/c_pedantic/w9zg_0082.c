@@ -1,1 +1,1 @@
-typedef int T; void f(void) { [[]] T a; [[]] int T; }
+typedef int T; [[]] T T2;

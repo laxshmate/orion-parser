@@ -1,1 +1,1 @@
-int x __attribute__((section))
+int x __attribute__((unused))

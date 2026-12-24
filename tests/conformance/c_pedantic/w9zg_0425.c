@@ -1,1 +1,1 @@
-void h(void) { __asm__ volatile const ("") ; }
+void h(void) { __asm__ volatile ; }

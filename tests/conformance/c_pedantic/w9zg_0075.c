@@ -1,1 +1,1 @@
-enum e { A }; [[]] enum e y;
+struct s; [[]] struct s *y;

@@ -1,1 +1,1 @@
-typedef __int128;
+__int128 *;

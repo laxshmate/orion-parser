@@ -1,1 +1,1 @@
-const struct s { int x[-1]; } ;
+struct { int x[-1]; };

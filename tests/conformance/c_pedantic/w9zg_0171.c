@@ -1,1 +1,1 @@
-__extension__ __attribute__((unused)) int x;
+__extension__ [[]] _Static_assert(1, "");

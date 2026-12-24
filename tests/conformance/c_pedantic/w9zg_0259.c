@@ -1,1 +1,1 @@
-void h(void) { extern void x; }
+extern void x;

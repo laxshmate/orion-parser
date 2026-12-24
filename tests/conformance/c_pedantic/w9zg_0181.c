@@ -1,1 +1,1 @@
-__extension__ [[]] __typeof__(int) x;
+__extension__ [[]] _Alignas(8) int x;

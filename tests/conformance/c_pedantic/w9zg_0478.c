@@ -1,1 +1,1 @@
-struct s { int m; } sv; int h(int n) { __asm__("" : "=r"((sv 1))); }
+struct s { int m; } sv; int h(int n) { (sv 1)->m; }

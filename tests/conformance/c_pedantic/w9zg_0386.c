@@ -1,1 +1,1 @@
-void f(void) { while (1) break ); }
+void f(void) { do ; while (1) ); }

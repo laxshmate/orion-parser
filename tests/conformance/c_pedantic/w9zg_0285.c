@@ -1,1 +1,1 @@
-_Alignas(3) void x;
+int x; void x = 1;

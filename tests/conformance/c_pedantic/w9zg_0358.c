@@ -1,1 +1,1 @@
-int x __asm__(L"x");
+int x[-1] __asm__(1);

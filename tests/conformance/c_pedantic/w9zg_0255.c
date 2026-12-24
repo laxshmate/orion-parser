@@ -1,1 +1,1 @@
-int y; void h(void) { static void x = y.m; }
+int y; void h(void) { void x = y.m; }

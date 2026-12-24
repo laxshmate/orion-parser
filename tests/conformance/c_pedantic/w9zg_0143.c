@@ -1,1 +1,1 @@
-void f(void) { [[]] struct s; }
+struct s { __extension__ [[deprecated]] int x; };

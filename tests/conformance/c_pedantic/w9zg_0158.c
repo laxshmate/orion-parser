@@ -1,1 +1,1 @@
-[[]] _Alignas(8) int;
+typedef int T; [[]] _Atomic(int) T, U;

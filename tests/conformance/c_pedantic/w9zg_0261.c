@@ -1,1 +1,1 @@
-void h(void) { register void x = u; }
+int y; extern void x = y.m;

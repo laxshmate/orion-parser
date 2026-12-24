@@ -1,1 +1,1 @@
-void h(void) { int *p; int k = (p 1); }
+int *p; int k = (p 1);

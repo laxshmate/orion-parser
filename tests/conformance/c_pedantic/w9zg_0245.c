@@ -1,1 +1,1 @@
-__typeof__(int[*]) x;
+_Noreturn int x[*];

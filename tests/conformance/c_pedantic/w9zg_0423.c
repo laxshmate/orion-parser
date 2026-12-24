@@ -1,1 +1,1 @@
-void h(void) { __attribute__ ; }
+int x __attribute__

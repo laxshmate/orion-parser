@@ -1,1 +1,1 @@
-[[]] typedef __builtin_va_list V; [[]] V V2;
+typedef __builtin_va_list V; [[]] typedef __builtin_va_list V;

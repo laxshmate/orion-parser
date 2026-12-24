@@ -1,1 +1,1 @@
-[[]] unsigned;
+[[]] static;

@@ -1,1 +1,1 @@
-int x[-1] __asm__("l") );
+void f(void) { __asm__("") ); }

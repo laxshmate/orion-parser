@@ -1,1 +1,1 @@
-[[]] __extension__ int x;
+__extension__ [[]];

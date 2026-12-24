@@ -1,1 +1,1 @@
-struct s { int m; } sv; struct t { int a : (sv 1); };
+struct s { int m; } sv; enum { A = (sv 1) };

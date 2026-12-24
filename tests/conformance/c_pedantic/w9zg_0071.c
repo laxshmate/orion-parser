@@ -1,1 +1,1 @@
-typedef int T; [[]] void f(T a);
+typedef int T; __extension__ [[]] typedef int T;

@@ -1,1 +1,1 @@
-typedef int T; void f([[]] T);
+typedef int T; void f([[]] T T);

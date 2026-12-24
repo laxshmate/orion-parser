@@ -1,1 +1,1 @@
-typedef int T; [[deprecated]] T const;
+typedef int T; [[]] const T;

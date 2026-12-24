@@ -1,1 +1,1 @@
-__extension__ [[]] int;
+__extension__ [[]] _Atomic int x;

@@ -1,1 +1,1 @@
-enum z *t;
+void f(void) { extern enum z t; }

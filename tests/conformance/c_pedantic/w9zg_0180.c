@@ -1,1 +1,1 @@
-__extension__ [[]] _Alignas(8) int x;
+__extension__ [[]] const x;

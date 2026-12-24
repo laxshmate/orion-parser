@@ -1,1 +1,1 @@
-typedef int T; [[]] signed T;
+[[]] signed long;

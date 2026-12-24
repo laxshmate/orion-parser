@@ -1,1 +1,1 @@
-int x __attribute__((unused))
+int g() );

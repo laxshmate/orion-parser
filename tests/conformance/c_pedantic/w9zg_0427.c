@@ -1,1 +1,1 @@
-typedef int T; T int x;
+int f(void) { int x asm ; }

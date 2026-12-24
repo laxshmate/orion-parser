@@ -1,1 +1,1 @@
-struct s { int m; } sv; int h(int n) { for (; (sv 1); ) ; }
+struct s { int m; } sv; int h(int n) { do ; while ((sv 1)); }

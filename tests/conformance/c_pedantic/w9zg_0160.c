@@ -1,1 +1,1 @@
-[[]] const struct s;
+[[]] _Alignas(8) int x;

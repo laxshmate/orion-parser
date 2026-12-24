@@ -1,1 +1,1 @@
-struct q x[static 2];
+int (*f(int a[static 2]))[static 3];

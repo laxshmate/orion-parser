@@ -1,0 +1,1 @@
+struct s { int m; char c; double d; } sv; int y, *p, ar[3]; double fl; int vf(void); void vv(void); typedef int T; enum e { E0, E1 }; int f1(int); int f2(int, int); int fv(int, ...); int h(void) { __typeof__(y = w ? y = vf : ('ab).m) k = ar[(int[]){ 0, p }]; return 0; }

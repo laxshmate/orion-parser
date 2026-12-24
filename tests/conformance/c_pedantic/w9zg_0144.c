@@ -1,1 +1,1 @@
-void f(void) { [[]] enum e { A }; }
+void f(void) { [[]] struct s; }

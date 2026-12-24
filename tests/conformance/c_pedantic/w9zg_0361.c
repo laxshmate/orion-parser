@@ -1,1 +1,1 @@
-int f(a) long x (int a) { } { return 0; }
+register int x __asm__("");

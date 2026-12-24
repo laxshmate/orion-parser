@@ -1,1 +1,1 @@
-void f(void) { __extension__ [[deprecated]] int x; }
+void f(void) { __extension__ [[]] {} }

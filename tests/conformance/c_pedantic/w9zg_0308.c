@@ -1,1 +1,1 @@
-void g(enum z *); void h(void) { g((void)0); }
+void g(struct z { int a; } *); void h(void) { g((void)0); }

@@ -1,1 +1,1 @@
-struct s { int m; } sv; int h(int n) { (sv 1)->m; }
+struct s { int m; } sv; int h(int n) { (sv 1).q; }

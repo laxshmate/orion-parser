@@ -1,1 +1,1 @@
-int x; void x = 1;
+int x; void x;

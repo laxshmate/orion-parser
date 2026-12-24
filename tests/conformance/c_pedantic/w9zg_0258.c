@@ -1,1 +1,1 @@
-extern void x;
+extern void x = 1;

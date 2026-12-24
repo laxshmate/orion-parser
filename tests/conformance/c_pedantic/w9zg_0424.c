@@ -1,1 +1,1 @@
-void h(void) { __asm__ volatile ; }
+void h(void) { __attribute__ ; }

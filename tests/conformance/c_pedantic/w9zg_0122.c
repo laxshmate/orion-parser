@@ -1,1 +1,1 @@
-[[]] __int128_t;
+[[]] __builtin_va_list;

@@ -1,1 +1,1 @@
-typedef int T; [[gnu::aligned(8)]] typedef int T;
+int f(void); [[]] int f(void) { return 0; }

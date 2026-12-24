@@ -1,1 +1,1 @@
-void g(union z *, int); void h(void) { g((void)0, (void)1); }
+void g(enum z *); void h(void) { g((void)0); }

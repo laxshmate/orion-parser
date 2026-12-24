@@ -1,1 +1,1 @@
-_Noreturn int x[*];
+int g(int x(void a)[2]);

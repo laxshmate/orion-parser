@@ -1,1 +1,1 @@
-int x = sizeof(int[*]);
+typedef int T[*] = u;

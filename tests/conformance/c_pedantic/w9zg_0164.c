@@ -1,1 +1,1 @@
-__extension__ __extension__ [[]] int x;
+[[deprecated]] const enum e { A };

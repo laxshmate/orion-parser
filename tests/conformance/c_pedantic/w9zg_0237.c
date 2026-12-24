@@ -1,1 +1,1 @@
-restrict int x[*];
+int x = (int(*)[*])0;

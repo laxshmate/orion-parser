@@ -1,1 +1,1 @@
-void f(void) { [[deprecated]] struct s { int a; }; }
+void f(void) { [[]] enum e { A }; }

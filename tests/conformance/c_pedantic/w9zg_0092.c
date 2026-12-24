@@ -1,1 +1,1 @@
-typedef int T; void f(void) { for ([[]] int T; ;) ; }
+typedef int T; void f(void) { L: [[deprecated]] int T; T = 1; }

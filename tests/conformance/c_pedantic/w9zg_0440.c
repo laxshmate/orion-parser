@@ -1,1 +1,1 @@
-struct s { int a; } x y;
+void h(void) { int; x y; }

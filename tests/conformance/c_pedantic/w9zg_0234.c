@@ -1,1 +1,1 @@
-typedef int T[*] = u;
+typedef int T[*];

@@ -1,1 +1,1 @@
-int a[2]; struct s { int m; } sv; int h(int n) { a[(sv 1)]; }
+struct s { int m; } sv; int h(int n) { n[(sv 1)]; }

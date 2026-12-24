@@ -1,1 +1,1 @@
-__typeof__(int(void a)) x;
+__typeof__(int[*]) x;

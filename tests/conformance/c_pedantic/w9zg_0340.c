@@ -1,1 +1,1 @@
-int x[static 2];
+struct s { struct; };

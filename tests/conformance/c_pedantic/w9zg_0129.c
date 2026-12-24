@@ -1,1 +1,1 @@
-typedef int T; void f(void) { [[]] int T = 1, b; T++; }
+typedef enum e { A } E; void f(void) { [[]] enum e E; }

@@ -1,1 +1,1 @@
-struct _Float16 . z;
+struct int x;

@@ -1,1 +1,1 @@
-__extension__ [[]] *x;
+typedef int T; __extension__ [[]] T x;

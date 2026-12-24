@@ -1,1 +1,1 @@
-typedef int T; void f(void) { L: [[]] int T; }
+typedef int T; void f(int n) { switch (n) { case 1: [[]] int T; } }

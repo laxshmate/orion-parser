@@ -1,1 +1,1 @@
-enum z t, u; enum z { A } v;
+const enum z t;

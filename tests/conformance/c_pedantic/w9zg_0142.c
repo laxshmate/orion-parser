@@ -1,1 +1,1 @@
-struct s { __extension__ [[deprecated]] int x; };
+struct s { __extension__ [[]] int x; };

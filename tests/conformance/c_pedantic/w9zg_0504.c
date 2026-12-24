@@ -1,1 +1,1 @@
-void f(void) { static enum z t; }
+enum z t = 1;

@@ -1,1 +1,1 @@
-int f(int (*g)(void a), void b);
+int f(void a)(void b);

@@ -1,1 +1,1 @@
-int x = (int(*)[*])0;
+int x = sizeof(int[*]);

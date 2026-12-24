@@ -1,1 +1,1 @@
-[[deprecated]] const struct s;
+[[]] static struct s { int a; };

@@ -1,1 +1,1 @@
-void h(int y) { __builtin_choose_expr(y, *y, 2); }
+void h(void) { int *p; int k = (p 1); }

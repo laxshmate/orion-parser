@@ -1,1 +1,1 @@
-struct s { int f(void a); };
+int f(void a) = u;

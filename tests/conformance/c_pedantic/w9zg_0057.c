@@ -1,1 +1,1 @@
-void f(void) { typedef int T; [[]] typedef int T; }
+struct [[deprecated]] s { int a; }; typedef struct s s; [[deprecated]] typedef struct s s;

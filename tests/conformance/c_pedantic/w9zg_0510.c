@@ -1,1 +1,1 @@
-static enum z t;
+void f(void) { enum z *t; }

@@ -1,1 +1,1 @@
-int x = sizeof(int (*)(const void) 5);
+int x = sizeof(int (*)(const void));

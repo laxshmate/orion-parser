@@ -1,1 +1,1 @@
-struct s { int m; } sv; _Alignas((sv 1)) int x;
+struct s { int m; } sv; int a[2] = { [0] = (sv 1) };

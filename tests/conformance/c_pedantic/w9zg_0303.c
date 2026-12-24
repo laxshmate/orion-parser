@@ -1,1 +1,1 @@
-void h(void) { __int128; }
+void h(void) { __int128 5; }

@@ -1,1 +1,1 @@
-void f(void) { static int x[*] = u; }
+void f(void) { int x[*] 5; }

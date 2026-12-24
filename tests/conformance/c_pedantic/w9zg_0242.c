@@ -1,1 +1,1 @@
-int x(void a) __asm__("foo") 5;
+int y[-1], x(void a);

@@ -1,1 +1,1 @@
-void *x = (u), y = (u);
+void x = (u);

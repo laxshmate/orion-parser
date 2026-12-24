@@ -1,1 +1,1 @@
-int f(void a) __attribute__((aligned(3)));
+int f(void a, 5);

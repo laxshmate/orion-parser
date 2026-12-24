@@ -1,1 +1,1 @@
-int f(enum z t);
+struct s { enum z t; };

@@ -1,1 +1,1 @@
-enum z t; enum z { A };
+enum z t;

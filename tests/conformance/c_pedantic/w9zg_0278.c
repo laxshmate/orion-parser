@@ -1,1 +1,1 @@
-int y; void h(void) { extern int x = y.m; }
+int y; typedef int x = y.m;

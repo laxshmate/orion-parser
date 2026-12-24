@@ -1,1 +1,1 @@
-void h(void) { extern int x = u; }
+typedef int x = (u);

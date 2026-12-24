@@ -1,1 +1,1 @@
-enum __attribute__((packed)) z t; enum z { A };
+enum z t, u; enum z { A } v;

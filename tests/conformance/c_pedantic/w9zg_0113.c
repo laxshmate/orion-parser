@@ -1,1 +1,1 @@
-[[]] int;
+[[deprecated]] struct s;

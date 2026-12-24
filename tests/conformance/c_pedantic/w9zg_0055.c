@@ -1,1 +1,1 @@
-[[deprecated]] struct s { int a; } x;
+[[deprecated]] extern int x; [[deprecated]] extern int x;

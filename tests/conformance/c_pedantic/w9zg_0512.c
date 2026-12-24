@@ -1,1 +1,1 @@
-enum z : int; enum z t;
+enum z t[2];

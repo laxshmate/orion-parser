@@ -1,1 +1,1 @@
-struct s { int m; char c; double d; } sv; int y, *p, ar[3]; double fl; int vf(void); void vv(void); typedef int T; enum e { E0, E1 }; char f(const int, struct s, const int); int f(a, b, d) [[]] int a; { int a; } __typeof__(f) f;
+int f(int a, __attribute__);

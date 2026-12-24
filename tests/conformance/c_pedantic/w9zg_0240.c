@@ -1,1 +1,1 @@
-int *x(void a), y[-1];
+struct q x(void a) { return 0; }

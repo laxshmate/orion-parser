@@ -1,1 +1,1 @@
-void h(int n) { while (n) volatile volatile vf (int a) { } }
+int y; void f(void) { return __asm__; }

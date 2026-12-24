@@ -1,1 +1,1 @@
-void h(void) { goto L; int x[-1]; }
+void h(void) { void g(struct z *); g((void)0); }

@@ -1,1 +1,1 @@
-void f(void) { for ([[]] struct s;;) ; }
+struct t { [[deprecated]] struct { int a; }; };

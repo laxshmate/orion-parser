@@ -1,1 +1,1 @@
-void h(void) { for (void x = u;;) ; }
+_Alignas(3) void x;

@@ -1,1 +1,1 @@
-void x = (u);
+void h(void) { register void x = u; }

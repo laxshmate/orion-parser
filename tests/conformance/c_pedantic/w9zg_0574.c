@@ -1,1 +1,1 @@
-void h(int n) { for (_Thread_local auto T struct s; n;) ; }
+void f(void) { int g(...); g(1); }

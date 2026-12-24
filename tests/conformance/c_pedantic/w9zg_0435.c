@@ -1,1 +1,1 @@
-typeof(*pa *fp)(void);
+int f(a) struct s { int s { int a; } b; }; { return 0; }

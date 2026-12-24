@@ -1,1 +1,1 @@
-int ; f int f(void);
+extern ; w __attribute__((weak));

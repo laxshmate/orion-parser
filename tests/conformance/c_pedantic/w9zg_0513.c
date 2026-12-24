@@ -1,1 +1,1 @@
-typedef enum z T; T t;
+enum z : int; enum z t;

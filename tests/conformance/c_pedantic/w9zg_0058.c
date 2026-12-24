@@ -1,1 +1,1 @@
-void f(void) { [[]] typedef int T; [[]] T x; }
+void f(void) { typedef int T; [[]] typedef int T; }

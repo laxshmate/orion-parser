@@ -1,1 +1,1 @@
-struct t { int a[]; } x(const void);
+restrict int x[*];

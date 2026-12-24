@@ -1,1 +1,1 @@
-struct s { int m; } sv; int h(int n) { return; 1 2; }
+struct s { int m; } sv; int h(int n) { return sv 1; }

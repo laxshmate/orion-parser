@@ -1,1 +1,1 @@
-void f(void) { return ); }
+void f(void) { 1 ]; }

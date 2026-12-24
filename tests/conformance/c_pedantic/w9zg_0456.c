@@ -1,1 +1,1 @@
-struct s { int m; } sv; int h(int n) { n = (sv 1); }
+struct s { int m; } sv; _Static_assert((sv 1), "");

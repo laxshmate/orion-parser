@@ -1,1 +1,1 @@
-[[]] static struct s { int a; };
+[[]] const struct s;

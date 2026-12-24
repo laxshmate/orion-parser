@@ -1,1 +1,1 @@
-int x; [[]] extern int x;
+int x; [[]] int x;

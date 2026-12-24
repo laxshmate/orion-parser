@@ -1,1 +1,1 @@
-struct q x(void a) { return 0; }
+struct t { int a[]; } x(const void);

@@ -1,1 +1,1 @@
-void f(void) { enum z t = u; }
+typedef enum z T; T t; enum z { A };

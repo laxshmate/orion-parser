@@ -1,1 +1,1 @@
-struct t { [[]] struct { int a; }; };
+struct t { [[]] struct s { int a; }; };

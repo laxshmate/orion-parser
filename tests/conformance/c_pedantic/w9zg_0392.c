@@ -1,1 +1,1 @@
-void f(void) { int f(void) ); }
+void f(void) { int x __attribute__((unused)) ]; }

@@ -1,1 +1,1 @@
-int f(a, b) char a[u]; int b; { } int f(int);
+void f(void) { int x = u; break; }

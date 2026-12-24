@@ -1,1 +1,1 @@
-static f(void a) { }
+static f(void a);

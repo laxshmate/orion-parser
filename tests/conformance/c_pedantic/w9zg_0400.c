@@ -1,1 +1,1 @@
-void f(void) { L: char x(int) __attribute__((unused)) ]; }
+void f(void) { int x __asm__("l") ); }

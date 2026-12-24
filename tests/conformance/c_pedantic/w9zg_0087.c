@@ -1,1 +1,1 @@
-typedef int T; [[]] long T;
+typedef int T; [[]] unsigned T;

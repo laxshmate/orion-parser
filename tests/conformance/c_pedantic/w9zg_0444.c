@@ -1,1 +1,1 @@
-struct s { int m; } sv; int x[(sv 1)];
+struct s { int m; } sv; int h(int n) { return (sv 1); }

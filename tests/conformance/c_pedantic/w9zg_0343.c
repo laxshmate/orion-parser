@@ -1,1 +1,1 @@
-void f(int x[static 2]);
+int x[const 2] 5;

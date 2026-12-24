@@ -1,1 +1,1 @@
-typedef int T; [[deprecated("a")]] typedef int T;
+typedef int T; __attribute__((deprecated)) typedef int T;

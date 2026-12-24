@@ -1,1 +1,1 @@
-void f(void) { __extension__ [[]] int x; }
+__extension__ [[]] int f(void) { return 0; }

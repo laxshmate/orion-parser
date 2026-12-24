@@ -1,1 +1,1 @@
-int f(a) int a[static 2]; { return 0; }
+int x = sizeof(int[static 2]);

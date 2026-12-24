@@ -1,1 +1,1 @@
-__extension__ [[]] inline int f(void) { return 0; }
+__extension__ [[]] __typeof__(int) x;

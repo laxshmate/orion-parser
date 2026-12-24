@@ -1,1 +1,1 @@
-int x(void) = (u);
+struct q x = (u);

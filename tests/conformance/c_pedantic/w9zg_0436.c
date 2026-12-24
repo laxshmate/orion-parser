@@ -1,1 +1,1 @@
-extern ; w __attribute__((weak));
+typeof(*pa *fp)(void);

@@ -1,1 +1,1 @@
-int g() );
+typedef int T );

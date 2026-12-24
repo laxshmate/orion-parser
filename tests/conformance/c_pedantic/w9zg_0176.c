@@ -1,1 +1,1 @@
-__extension__ [[deprecated]] x;
+__extension__ [[]] struct s y;

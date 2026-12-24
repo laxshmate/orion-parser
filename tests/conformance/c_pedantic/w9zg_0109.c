@@ -1,1 +1,1 @@
-typedef int T; void f(void) { [[]] __typeof__(int) T; }
+typedef int T; [[]] __typeof__(int);

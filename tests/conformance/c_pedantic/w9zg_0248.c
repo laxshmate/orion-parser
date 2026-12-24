@@ -1,1 +1,1 @@
-int f() , g(void a);
+int h(int a, ...) { int x(void, ...); }

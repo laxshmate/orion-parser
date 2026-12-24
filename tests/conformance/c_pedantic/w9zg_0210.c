@@ -1,1 +1,1 @@
-int f(void a)(void b);
+int f(void a)[3];

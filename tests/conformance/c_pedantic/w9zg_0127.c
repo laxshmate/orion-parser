@@ -1,1 +1,1 @@
-typedef struct s { int a; } T; [[]] typedef struct s T; [[]] typedef T T;
+typedef struct s T; [[]] typedef struct s T;

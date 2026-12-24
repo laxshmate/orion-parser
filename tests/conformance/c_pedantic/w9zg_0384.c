@@ -1,1 +1,1 @@
-void f(void) { goto L ); L: ; }
+void f(void) { return 1 ); }

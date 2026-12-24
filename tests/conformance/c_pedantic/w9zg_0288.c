@@ -1,1 +1,1 @@
-int x; int x[-1];
+void h(void) { int x; int x[-1]; }

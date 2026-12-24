@@ -1,1 +1,1 @@
-int x(void) = { u };
+int x(void) = u + 1;

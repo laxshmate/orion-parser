@@ -1,1 +1,1 @@
-__extension__ [[]] const x;
+__extension__ [[]] *x;

@@ -1,1 +1,1 @@
-__int128 5;
+const struct s { int x[-1]; } ;

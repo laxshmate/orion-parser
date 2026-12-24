@@ -1,1 +1,1 @@
-typedef int x = (u);
+typedef int x = u;

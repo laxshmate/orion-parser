@@ -1,1 +1,1 @@
-struct s { int m; } sv; _Static_assert((sv 1), "");
+struct s { int m; } sv; _Alignas((sv 1)) int x;

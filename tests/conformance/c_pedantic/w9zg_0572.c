@@ -1,1 +1,1 @@
-void h(int n) { _Atomic(struct q) x(struct q a[2]) ; }
+void f(void) { __attribute__((mode(XX))) int x[0] = { [5] = 1 }; }

@@ -1,1 +1,1 @@
-__extension__ [[]] enum e { A } x;
+__extension__ [[]] struct s { int a; };

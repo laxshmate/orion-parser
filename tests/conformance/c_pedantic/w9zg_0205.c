@@ -1,1 +1,1 @@
-int f(const void) 5;
+int f(const void);

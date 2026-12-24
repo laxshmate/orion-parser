@@ -1,1 +1,1 @@
-struct { int x[-1]; };
+typedef enum { A = 1.5 };

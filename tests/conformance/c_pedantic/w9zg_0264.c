@@ -1,1 +1,1 @@
-struct q x = (u);
+void *x = (u), y = (u);

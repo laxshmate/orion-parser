@@ -1,1 +1,1 @@
-struct s { __int128 5; };
+struct s { __int128; int a; };

@@ -1,1 +1,1 @@
-int f(void) __asm__("");
+struct q x __asm__("") 5;

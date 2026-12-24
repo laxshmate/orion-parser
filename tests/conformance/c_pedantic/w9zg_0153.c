@@ -1,1 +1,1 @@
-void f(void) { if (1) [[]] struct s; }
+void f(void) { for ([[]] struct s;;) ; }

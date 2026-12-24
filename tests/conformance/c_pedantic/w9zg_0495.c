@@ -1,1 +1,1 @@
-int h(int n) { int n2[n] = { 1 2 }; }
+struct s { int m; } sv; int h(int n) { return; 1 2; }

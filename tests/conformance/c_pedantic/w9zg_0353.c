@@ -1,1 +1,1 @@
-int x __asm__("");
+struct q x[static 2];

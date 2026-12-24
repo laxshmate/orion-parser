@@ -1,1 +1,1 @@
-void h(void) { goto L; y; }
+void h(void) { goto L; int x[-1] }

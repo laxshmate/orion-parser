@@ -1,1 +1,1 @@
-int x = sizeof(int[static 2]);
+void f(void) { int x[static 2] = u; }

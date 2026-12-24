@@ -1,1 +1,1 @@
-int h(int n) { struct q z = (1 2); }
+int h(int n) { int n2[n] = { 1 2 }; }

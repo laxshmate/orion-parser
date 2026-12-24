@@ -1,1 +1,1 @@
-enum z { A } t; void f(void) { enum z t; }
+void f(void) { enum z { A }; enum z t; }

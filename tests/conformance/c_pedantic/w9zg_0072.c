@@ -1,1 +1,1 @@
-typedef int T; [[]] static T a, b;
+typedef int T; [[]] void f(T a);

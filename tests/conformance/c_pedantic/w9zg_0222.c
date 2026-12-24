@@ -1,1 +1,1 @@
-int x = sizeof(int (*)(const void));
+int f(a, b) int a(void b), b[-1]; { return 0; }

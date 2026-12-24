@@ -1,1 +1,1 @@
-struct s; [[]] struct s { int a; } y;
+typedef int T; [[]] static T a, b;

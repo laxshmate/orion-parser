@@ -1,1 +1,1 @@
-struct s { int x[*]; };
+void f(void) { static int x[*] = u; }

@@ -1,1 +1,1 @@
-int h(int n) { __typeof__((n 1)) z; }
+int h(int n) { struct q z = (1 2); }

@@ -1,1 +1,1 @@
-int y; typedef int x = y.m;
+int y; int x(void) = y.m;

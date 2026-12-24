@@ -1,1 +1,1 @@
-typedef int T; [[]] struct { T a; } z;
+enum e { A }; [[]] enum e y;

@@ -1,1 +1,1 @@
-struct s { __int128; int a; };
+void h(void) { __int128; }

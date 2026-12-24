@@ -1,1 +1,1 @@
-int f(void a)[3];
+int (*f)(void a)[3];

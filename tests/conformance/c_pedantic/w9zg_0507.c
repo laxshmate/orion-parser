@@ -1,1 +1,1 @@
-void f(void) { extern enum z t; }
+enum z { A } t; void f(void) { enum z t; }

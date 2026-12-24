@@ -1,1 +1,1 @@
-int x[const 2] 5;
+int x[static 2] { return 0; }

@@ -1,1 +1,1 @@
-int f(a) int a[2][static 2]; { return 0; }
+int f(a) int a[static 2]; { return 0; }

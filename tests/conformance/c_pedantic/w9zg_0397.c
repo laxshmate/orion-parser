@@ -1,1 +1,1 @@
-void f(void) { for (int x ]; ;) ; }
+int f(a) int a ]; { return 0; }

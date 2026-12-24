@@ -3922,7 +3922,6 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 
 **残る差**:
 - 不完全な型の検査: `(enum x)1`、`_Generic` の関連、`_Alignas(struct x)`、`va_arg`、`_Atomic(struct x)`(仮の定義の誤りになる)。
-- 配列の境界の式の中の誤りより `variable length array declaration not allowed at file scope` や境界の型の誤りを先に出す(`int a[y.m];` `int a[1 = 2];`)。
 - 属性の引数の式は型を検査しない(`aligned(y.m)`)、`_Generic` と複合リテラルを読まない。asm の被演算子の誤りの順。
 - 指示子の中の代入 `[x = 1]`、`enum e` で終わるファイルの拡張、asm ラベルの括弧の誤りの位置、プロトタイプの中で初めて現れたタグの型(§12.22.14 の残る差のとおり)。
 - 拡張のうち `__extension__` で黙らないもの(ExtWarn)の区別は `declaration does not declare anything` だけ。
@@ -4057,6 +4056,43 @@ clang は GNU モードでも `"-W" "all"` を受けるが、Orion の GNU モ�
 
 Zc・Zd・Ze のどれかの最終版で位置が一致していて、統合で合わなくなったものは、3 ターゲット × 2 モードとも 0 本。Zc の宣言子の変種を制御文の本体・ラベルの後に入れたもの(1,500 本ずつ 3 組)で、ブロックの宣言としては合い、本体としては合わないものも 0 本。
 
-**残る差**(統合の後に分かったもの。どれも本体や `for` に限らず、ブロックの宣言でも同じ): `register x __asm__("");`(clang は空文字列の誤りが暗黙の int より先)、`__typeof__(1 = 2) q = <構文は正しい誤った初期化子>;`(`typeof` が先)、`_Alignas(16) int x(void)` の後の `;` が無いとき(`_Alignas` が先)、
-ブロックの `extern const x[u] = 1;` の厳密モード(`u` が先)、`for` の条件の `__builtin_choose_expr(y, u, 1)`(`requires a constant expression` が先)、`for` の最初の節の関数の宣言 `for (int x();;)`(`non-variable declaration` を出さない)、
-初期化子の型の誤りより後に出る `_Alignas(1) int a = vf();` の整列の誤り(`_Alignas` を初期化子の後に調べている: §12.22.16)、厳密モードの `int a[vf()][({ int t = y; t; })];`(文の式の拡張が、前の境界の型の誤りより先。Zd 単独では合っていた。§12.22.16 の境界の検査の時点による)。
+**残る差**(統合の後に分かったもの。どれも本体や `for` に限らず、ブロックの宣言でも同じ。2026-12-24 に §12.22.20 で直したものは除いた): `__typeof__(1 = 2) q = <構文は正しい誤った初期化子>;`(`typeof` が先)、`for` の条件の `__builtin_choose_expr(y, u, 1)`(`requires a constant expression` が先)、`for` の最初の節の関数の宣言 `for (int x();;)`(`non-variable declaration` を出さない)、
+厳密モードの `int a[vf()][({ int t = y; t; })];`(文の式の拡張が、前の境界の型の誤りより先。Zd 単独では合っていた。§12.22.16 の境界の検査の時点による)。
+
+#### 12.22.20 担当 Zg の項目(宣言の誤りの順・`[[ ]]` の後の宣言・足りないトークンと外側の構文の検査・宣言や関数の終わりの誤り)
+
+Checker 5 の指摘(`62290dfb` の退行と、§12.22.16・§12.22.19 で実装済みとした規則の漏れ)への対応。正解役と組は §12.22.14 と同じ。テストは `tests/graph/test_c_audit9_zg.py`(clang の位置と文言)と `tests/conformance/c_pedantic/w9zg_*.c`。`GRAPH_SCHEMA_VERSION` は 24。
+
+**G1 `[[ ]]` の後の宣言**
+- 宣言の始まりの `[[ ]]` が誤りになるのは、**名前を 1 つも宣言しないとき**だけ(`[[]] T;` `[[]] const T;` `[[]] _Atomic(int);`)。型指定子が来た後の typedef 名は宣言する名前なので、`typedef int T; [[]] typedef int T;`・`[[]] int T;`(隠す・再定義)は宣言(以前は GNU モードで誤拒否)。
+- 名前の無い宣言の誤りは指定子を読み終えた所で出る(`[[]] struct s { int x[-1]; };` は大きさが先)。ファイル有効範囲で `struct` `union` `enum` があれば、そのキーワードの直後で `misplaced attributes; expected attributes here`(属性が空の `[[]]` でも)、それ以外と、ブロック・メンバ・`for` では `[[` で `an attribute list cannot appear here`。
+- `__extension__ [[]]`: ファイル有効範囲では `[[ ]]` は指定子の途中のもの(次が `int` `static` `const` `_Alignas` などなら `an attribute list cannot appear here`、typedef 名・タグ・`typeof` なら型の属性)。ブロックでは `__extension__` の後に書けて、続きは宣言でも式でもよい(厳密モードの C23 の拡張は `__extension__` で黙らない)。
+- typedef の再宣言は修飾子も同じでなければ `typedef redefinition with different types`(`typedef int T; typedef const int T;`。以前は見逃し)。
+
+**G2 1 つの宣言子の誤りの順**(§12.22.16 の R3 の中身)。
+1. 宣言子を**読む間**に出るもの(書かれた順): 指定子の衝突、最初の宣言子より前の属性の引数、配列の大きさの式の中の誤り(`int a[y.m];`)、引数の宣言の Sema、宣言子の後の属性の引数(`section(1)` `aligned(u)`)、asm ラベルの文字列の誤り(空文字列は `register` でなくても誤り)。
+2. 型: 暗黙の int・`_Atomic( )`・`restrict` → 外側の部分から、配列の要素・関数の戻り値・`void` の引数・`[*]`・`[static n]`・大きさの型と値。
+3. 記憶域クラス・関数指定子 → 属性(`_Alignas` の値も)→ 可変長配列の置き場所 → 再宣言。変数の `void` もここ(初期化子より先。`extern` は除く)。
+4. 初期化子を読んだ後: `illegal initializer`・`extern` の初期化・不完全型の変数(typo の訂正より先: `int x(void) = u;` は `illegal initializer`)→ typo → 変換・定数の検査。
+- メンバは 2 → `ActOnField`(型、名前の重なり)→ 属性。**関数のメンバ**(`field 'x' declared as a function`)と柔軟配列は `ActOnFields`、つまり `}` を読んだ後。
+- 配列の大きさ・引数の後の構文の誤り(`int x[u] 5;` `void (x 5` `int x[2 3]`)では、**宣言子が閉じていなければ** 2 以後は行われない。閉じていれば `;` の誤りより先。ブロックの中の関数定義と `typedef` の付いた定義は 2 以後より先。
+- 未宣言の識別子が訂正された時点で、それを引数の並びに含む関数の宣言子や K&R の定義はまだ処理されていない(`int f(); int *f(a) char a[u]; {}` は `u`)。訂正の範囲は後ろの GNU の属性を含まない(`int x[u] __attribute__((aligned(u)));` は 1 つ目の `u`)。
+- **後ろの誤りをきっかけに見つかった未宣言の識別子**の位置は、その式の終わりまで(`int b = u; int c[-1]; int g();` の厳密モードは `u`)。以前は、きっかけになった宣言の終わりまでの Sema の誤りを先にしていた。
+
+**G3 足りないトークンと外側の構文の検査**(§12.22.16 の R2 の続き)。式を囲む構文の検査(条件の型、初期化・`return` の変換、配列の大きさ・`case`・列挙子・ビットフィールドの値、`goto *`)は、式を囲む `( )` を全部読んだ後: `switch ((2.5 w)) ;`・`int k = (p 1);` は `expected ')'`。`if` `while` `switch` 自身の `( )` は別で、条件の検査はその `)` より先(`if (sv 1) ;` は `sv` の型)。`__builtin_choose_expr` の条件の検査は 3 つの引数を読んだ後。
+
+**G4 宣言・文・関数の終わりの誤り**
+- `typedef requires a name` と `declaration does not declare anything` は宣言の最初の指定子の位置で、指定子の中の誤りより後。型は作られないので、名前の無い `__int128;` は ARM でも誤りでない。
+- 未定義のラベル(`use of undeclared label`)は関数の本体を読み終えてから。`break` `continue` の置き場所、ラベルの重なりは、それより前の文の誤りより後。名前のラベルの後の宣言の前の GNU 属性はラベルのものなので、`label followed by a declaration …` より後。
+- `;` の前の余分な `)` `]` は `extraneous ')' before ';'`(その括弧の位置)。宣言・式文・`_Static_assert`・K&R の引数の宣言だけ(`return` `break` `goto` `do … while ( )`、メンバの宣言は `;` が無い誤りのまま)。
+- `struct` `union` の後に名前も `{` も無ければ、キーワードの位置で `declaration of anonymous struct must be a definition`。
+- `(` の無い・閉じない `__attribute__` `__asm__` は、その語まで読んだ所で(前のトークンの誤りが先)。属性は語の直後、asm は次のトークンの位置。属性や asm を書けない所(式の始まり、括弧の宣言子の中、識別子の並び)ではその語の位置。
+- `(...)` だけの引数の並びは宣言子の型の誤り(`ISO C requires a named parameter before '...'`。以前は構文の誤り)。閉じない `[[` は、厳密モードでは `[[` の拡張、GNU モードでは属性の並びの途中(`expected ','` / `expected ']'`)。
+- 未完成の列挙型の変数は未完成の構造体と同じ(ブロックでは `variable has incomplete type`、ファイル有効範囲では仮の定義の誤り)。
+- `void` の実引数は、仮引数の型がプロトタイプの中で初めて現れたタグでも誤り(`void g(struct z *); g((void)0)`)。
+
+**実装**: 構文の側は `declarations.py` の `chunk_error`・`report_prototypes`(宣言子の部分の誤りを、宣言子を処理する所まで残す)・`attributes_without_name`・`no_name_extension`・`function_end_error`、`pipeline.py` の `inside_declarator`・`before_declarator`・`extraneous_bracket`・`placed_error`、`system_headers.py` の `_broken_group`。
+グラフの側は `c_builder.declarator_held`(型の誤りと後の段の誤りを 2 つの組に残し、`bounds` が大きさの式を作った後に `release_declarator` で出す)・`func_held`(定義は引数を作った後)・`specs(hold_type=…)`・`plain_alignments`、`c_checks.about(…, written=True)`(式を囲む構文の検査)・`written_extent`、`c_decls.reject_before_typos`・`check_void_variable`。
+`collected_semantic` の印に `("specifiers", 名前)`(指定された型。宣言子の部分より先)、`CParseError` に `later`(この範囲の Sema の誤りは後)が加わった。
+
+@@ZG@@

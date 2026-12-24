@@ -1,1 +1,1 @@
-struct t { [[deprecated]] struct { int a; }; };
+struct t { [[]] struct { int a; }; };

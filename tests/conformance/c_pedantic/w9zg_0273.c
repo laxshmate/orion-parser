@@ -1,1 +1,1 @@
-struct q x = u;
+void h(void) { extern int x = (u); }

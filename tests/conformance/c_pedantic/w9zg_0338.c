@@ -1,1 +1,1 @@
-int x = sizeof(struct);
+void f(struct *a);

@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y, *p, ar[3]; void vv(void); int f1(int); void g1(struct z *); void g2(struct z a); void g3(enum z2 { ZZ } a, int b); void h(int n) { ({ _Alignas(y.m) int (x) __attribute__ ; }); }
+int x(...) { return 0; }

@@ -1,1 +1,1 @@
-[[deprecated]] int f(void); [[deprecated]] int f(void);
+typedef int T; [[maybe_unused]] static int x;

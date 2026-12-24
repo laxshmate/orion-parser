@@ -1,1 +1,1 @@
-void x = y;
+int (*f())(void a);

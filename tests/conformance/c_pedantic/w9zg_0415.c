@@ -1,1 +1,1 @@
-void h(void) { __asm__ const (""); }
+int x __attribute__((section))

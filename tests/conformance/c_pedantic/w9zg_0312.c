@@ -1,1 +1,1 @@
-void h(void) { void g(struct z *); g((void)0); }
+void g(struct z a); void h(void) { g((void)0); }
