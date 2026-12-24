@@ -6,6 +6,8 @@
 #     tools/cloud/setup.sh [step ...]      steps: llvm gnu python target material corpus   (default: all of these)
 #                                          js ts   (JavaScript / TypeScript checks; only when named; need `python`
 #                                          once, for the .venv)
+#                                          jscorpus (public JavaScript / TypeScript projects; only when named;
+#                                          needs `python` once for the .venv; installs the same Node.js)
 #
 #   llvm      clang 18.1.8, llvm-nm and libclang.so from the LLVM release on GitHub -> $ORION_ENV/llvm
 #   gnu       Docker image "orion-jammy:11.4" (Ubuntu 22.04.4, gcc-11 11.4.0-1ubuntu1~22.04, libc6-dev 2.35-0ubuntu3.8,
@@ -22,10 +24,12 @@
 #             acorn 8.14.1 and Test262 d2596e26 -> $ORION_LANG/js, their case lists -> $ORION_LANG/cases
 #   ts        the same Node and `npm ci`, the TypeScript 5.9.3 npm package and source archive -> $ORION_LANG/ts,
 #             case lists of the whole-tree comparison -> $ORION_LANG/cases
+#   jscorpus  the projects of tools/conformance/js_corpus.json (pinned commit and SHA-256) -> $ORION_JS_CORPUS,
+#             test dependencies from lock files (npm ci --ignore-scripts), their case lists
 #
 # Network: github.com (LLVM release, corpora), snapshot.ubuntu.com and archive.ubuntu.com (packages, Lua's
 # tarball), registry-1.docker.io (ubuntu:jammy-20240808), pypi.org; www.sqlite.org for the corpus step only;
-# nodejs.org, registry.npmjs.org and codeload.github.com for the js / ts steps.
+# nodejs.org, registry.npmjs.org and codeload.github.com for the js / ts / jscorpus steps.
 # The machine's tar keeps links that point outside the unpacked folder as plain files, so a root file system
 # cannot be unpacked with it (debootstrap fails): that is why the 22.04 system is a Docker container.
 set -euo pipefail
@@ -236,6 +240,15 @@ step_ts() {
         cases "$ORION_LANG/cases/ts-$group.json" env PYTHONPATH="$REPO/src" "$REPO/.venv/bin/python" \
             "$REPO/tools/conformance/ts_ast_cases.py" "$group" "$package" "$source"
     done
+}
+
+step_jscorpus() {   # (`corpus` is the C corpora)
+    say "public JavaScript / TypeScript projects -> ${ORION_JS_CORPUS:-$ORION_LANG/corpus}"
+    node_ready
+    local tool=(env "ORION_LANG=$ORION_LANG" "$REPO/.venv/bin/python" "$REPO/tools/conformance/js_corpus.py")
+    "${tool[@]}" fetch
+    "${tool[@]}" install
+    "${tool[@]}" cases
 }
 
 steps=("$@")
