@@ -32,6 +32,9 @@
 | `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(Maker、sonnet、worktree `/home/user/wt/lc`。作業中) |
 | `cloud/lang-corpus` | JS / TS の実コードのコーパス(公開プロジェクトの固定版、`setup.sh corpus`、全ノード照合)(Maker、sonnet、worktree `/home/user/wt/corpus`。作業中) |
 
+| `cloud/js-j2` | 段階 J2: JavaScript の名前解決(`ast`・`ref` 層、改名の検査・eslint-scope・実行時のスコープ・変異)(Maker J2、opus、worktree `/home/user/wt/j2`。作業中) |
+| `cloud/java-env` | Java の固定版の材料(OpenJDK 21.0.2)、文書の数値の再現、位置の付与の下調べ(Maker、sonnet、worktree `/home/user/wt/java-env`。作業中。`src/` は変えない) |
+
 `main` と `feat/c-property-graph` には、ユーザの了承なしにマージも push もしません。
 
 ## 3. 作業の単位と状況
@@ -42,9 +45,9 @@
 | 1 | 共通の土台: CLI とエンジンの言語の分岐を登録表にする。未対応の言語の `analyze` を明示のエラーにする | C と Python の出力が不変。4 言語で空の成功を返さない | Maker が作業中(`cloud/lang-lc`。測定は `nice 19`) |
 | 2 | JavaScript: `.js` のモジュール判定(`package.json` の `"type"`、`.mjs` / `.cjs`)と CommonJS の読み方(段階 J1) | Node 24.20.0 と同じ判定 | Maker J1 が作業中 |
 | 3 | JavaScript / TypeScript の統合グラフの仕様 | 司令塔とユーザの確認 | 案ができた(§4)。D1・D2・D5 はユーザの判断待ち |
-| 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 未着手 |
+| 4 | JavaScript のグラフ(名前解決 → 制御フロー → データフロー → 呼び出し → 取り込み)、図、プロジェクト結合 | 層ごとに正解役と差 0、独立検証 | 名前解決(J2)を Maker が作業中 |
 | 5 | TypeScript の追補(型、宣言ファイル、`tsconfig`) | 同上 | 未着手 |
-| 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 未着手 |
+| 6 | Java(位置の付与 → 仕様 → グラフ → 図) | 同上 | 準備(材料、数値の再現、位置の下調べ)を Maker が作業中 |
 | 7 | C++(位置、標準ヘッダ、起動の速さ → 仕様 → グラフ → 図) | 同上 | 未着手 |
 
 ### 3.0 全件の再現(司令塔の測定。固定した木 `/home/user/wt/s1` = `36d6bc46`、`/opt/orion-env/log/lang1/run.sh`、1 本ずつ・`nice 19`、約 24 分)
