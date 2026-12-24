@@ -1055,6 +1055,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.check_parameter_shapes(chain)
                 shape = self.hold(self.check_attribute_parse, trailing)
                 shape += self.hold(self.release_specified, info)
+                first, last, modes = self.made_type_errors(
+                    member, field, member["members"][position + 1] if position + 1 < len(member["members"]) else None,
+                    info, chain, own)
+                shape += first
                 shape += self.hold(self.acting_on, own, self.check_declarator_shape, self.declaration_ft(info, []), chain,
                                   name, info.get("specifiers"))
                 prebuilt = None
@@ -1067,11 +1071,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 # (the range of a width is checked with the other checks of VerifyBitField (check_bitfield, held),
                 # with its folded value, after the width's own diagnostics - audit9 U B1/B2)
                 # (Sema::ActOnField: CheckFieldDecl, then the attributes; audit9 Zg)
-                later = variably + self.hold(self.acting_on, ("later", own), self.check_member, node, name, field_ft, field_at, chain,
+                later = last + variably + self.hold(self.acting_on, ("later", own), self.check_member, node, name, field_ft, field_at, chain,
                                   width, None, self.start_of(member), seen)
                 later += self.attributes_as_written(
-                    self.hold(self.acting_on, ("later", own), self.check_attribute_sema, groups, "field", field_ft,
-                              name, declarator=field["declarator"], spec_start=self.start_of(member)),
+                    self.by_place(self.hold(
+                        self.acting_on, ("later", own), self.check_attribute_sema, groups, "field", field_ft, name,
+                        declarator=field["declarator"], spec_start=self.start_of(member)), modes),
                     self.hold(self.acting_on, ("later", own), self.check_alignas, info, ct, self.array_dims(chain),
                               field_ft, groups))
                 seen.add(name)
@@ -1616,12 +1621,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.release_specified(info)
         self.held_rejects = later
         at = self.name_offset(item["declarator"])
+        first, last, modes = self.made_type_errors(self.cur_decl, item, self.item_after(item), info, chain, at)
+        shape += first
         shape += self.hold(self.acting_on, at, self.check_declarator_shape, self.declaration_ft(info, []), chain, name,
                            info.get("specifiers"))
+        later[:0] = last                    # (after the bounds of its arrays)
         self.acting_on(("later", at), self.check_alignas_subject, info.get("specifiers"))
-        self.acting_on(("later", at), self.check_attribute_sema, groups, "typedef", self.declaration_ft(info, chain), name,
-                       info["storage"], local=self.fn is not None, declarator=item["declarator"],
-                       spec_start=self.start_of(self.cur_decl))
+        self.release(self.by_place(self.hold(
+            self.acting_on, ("later", at), self.check_attribute_sema, groups, "typedef", self.declaration_ft(info, chain),
+            name, info["storage"], local=self.fn is not None, declarator=item["declarator"],
+            spec_start=self.start_of(self.cur_decl)), modes))
         marks, declared_at = self.item_noreturn(item)
         self.check_noreturn_appertains(declared_at)
         self.typedef_ft[node] = self.declaration_ft(info, chain, marks=marks)
@@ -2030,6 +2039,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.release(bounds)
         self.release(later)
 
+    def item_after(self, item):
+        """The declarator after ``item`` in the declaration being read, or None."""
+        declarators = (self.cur_decl or {}).get("declarators") or []
+        position = next((i for i, d in enumerate(declarators) if d is item), None)
+        return declarators[position + 1] if position is not None and position + 1 < len(declarators) else None
+
     def type_attributes(self, name_at, check, *args, **kwargs):
         """Run ``check``, which reports the errors of the attributes of the member or parameter whose name is at
         ``name_at`` (a vector's size, `mode` …): Sema makes those written after the name with the declarator
@@ -2065,8 +2080,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         # (the attributes are parsed with the declarator, after its bounds: audit8 R17, audit9 Zg)
         shape += self.hold(self.acting_on, None, self.check_attribute_parse, trailing)
         shape += self.hold(self.release_specified, info)
+        first, last, modes = self.made_type_errors(self.cur_decl, item, self.item_after(item), info, chain,
+                                                   self.declaring_offset)
+        shape += first
         shape += self.hold(self.check_declarator_shape, self.declaration_ft(info, []), chain, name,
                            info.get("specifiers"))
+        self.held_rejects.extend(last)          # (after the bounds of its arrays)
         # (then ProcessDeclAttributes, before the redeclaration checks: audit8 R16 / R17)
         self.acting = ("later", self.acting)            # (an error the parser finds may come between: audit9 Zc)
         if "register" in info["storage"]:
@@ -2074,6 +2093,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         attributes = self.hold(self.check_attribute_sema, groups, "var", self.declaration_ft(info, chain), name,
                                info["storage"], init=item.get("initializer"), local=self.fn is not None,
                                declarator=item["declarator"], spec_start=self.start_of(self.cur_decl))
+        attributes = self.by_place(attributes, modes)
         early_align = self.plain_alignments(info)
         self.align_checked = item if early_align else None
         if early_align:

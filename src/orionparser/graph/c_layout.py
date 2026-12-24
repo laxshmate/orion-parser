@@ -475,6 +475,35 @@ class LayoutAttributes:
         if aligns:
             self.var_aligns[var] = None if None in aligns else max(aligns)
 
+    def made_type_errors(self, decl, item, following, info, chain, name_at):
+        """The errors typed_by_attributes makes of declarator ``item`` of ``decl``, held where Clang makes them: (those
+        of the vector sizes among the specifiers — with the specified type, before the declarator's chunks —, those
+        of the vector sizes after the declarator — after its chunks —, those of `mode` — a declaration attribute,
+        ProcessDeclAttributes); spec 12.22.22."""
+        if not self.check_on or decl is None:
+            return [], [], []
+        specifiers, own = self.declarator_attribute_split(decl, item, following)
+        if not any(name in _SIZE_ATTRIBUTES for _, name, _ in specifiers + own):
+            return [], [], []
+        derivs, base = self.derivs(chain), info["base"]
+        self.decl_chain = chain
+        held = self.hold(self.typed_by_attributes, (base[0], derivs + base[1]), specifiers, own, len(derivs),
+                         info.get("words", ""))
+        self.decl_chain = None
+        first, last, modes = [], [], []
+        for offset, message, node, _, *kept in held:
+            place = modes if " mode" in message or "mode " in message else first if name_at is None or offset < name_at else last
+            place.append((offset, message, node, ("specifiers" if place is first else "later", name_at), *kept))
+        return first, last, modes
+
+    @staticmethod
+    def by_place(attributes, modes):
+        """The held errors of the attributes of one declaration, those of `mode` where it is written."""
+        for held in modes:
+            at = next((i for i, other in enumerate(attributes) if other[0] > held[0]), len(attributes))
+            attributes = attributes[:at] + [held] + attributes[at:]
+        return attributes
+
     # -- mode / vector_size: the type a declaration gets (Clang's handleModeAttr, HandleVectorSizeAttr) ----------
     def typed_by_attributes(self, ct, specifiers, own, declarator_derivs, words):
         """The ctype ``vector_size(N)`` and ``mode(M)`` make of the declared type ``ct``, or ``ct``.  A
