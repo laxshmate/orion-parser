@@ -196,6 +196,26 @@ Maker の作業で分かった道具の注意: Zd と Ze が自分の測定を `
 - どちらも出発点は `cloud/audit9-stage2` の先頭。受け入れ基準は「`62290dfb` で一致していて後で不一致になるファイルが、Checker 4 の 7 集合と
   Checker 5 の 14 集合で 0 本」「Checker 5 の退行の最小例(`gen/reg5.txt` `p_att.txt` `p_fmt.txt`)が一致」「表の検査とテストが基準どおり」。
 
+### 2 回目の差し戻しの結果(Maker の自己申告。司令塔はまだ測り直していない)
+
+- **Zh**(`cloud/maker-zh`、`e59884ba`、17 コミット。仕様 §12.22.21。`GRAPH_SCHEMA_VERSION` 25): 基準 A〜F を満たしたという申告。
+  - `%p`: `-Wformat-pedantic` を `-Wpedantic` のグループに入れた。対象は、最初の宣言の型が組込みと両立する `printf` / `scanf` の仲間だけ。
+    `gnu_printf` の属性は clang と同じく捨てる。書式の文字列は `const char *const`、`&"…"[n]`、`format_arg`、定数条件の `?:` をたどる。
+  - asm: 検査をパーサからグラフの段へ移し、clang の順(出力 → 入力 → 破壊リスト → テンプレート → 結ばれた組 → 名前)にした。`%{` `%}` を受理。
+  - 以前からの誤拒否: `aligned` / `vector_size` の引数を整数定数式として評価、`__extension__`・`_Generic`・`__builtin_choose_expr` の中の文字列での初期化、
+    `__extension__` を付けた宣言・関数定義の中の拡張、`typedef _Float16;`、`ms_struct` の配置、600 項のベクトルの和。
+  - 21 集合 × 3 ターゲット × 2 モードで、`62290dfb` からの位置の退行 0、文言だけの退行 0、新しい誤拒否 0、時間切れ 0。
+    一致が増えた集合(x86-64、GNU / 厳密): as 1365→1441 / 1362→1438、ty 1806→1846、tys 1788→1824 / 1801→1834、tp 2412→2434 / 2357→2377、
+    ve 1136→1165 / 1127→1156、pg 797→798 / 765→773、im +2 / +2。型の配置は 4 つの三つ組とも全部一致(x86-64 598→608 / 608)。
+  - `check_c_cases` 172 / 46、`check_c_pedantic` 7,992 本・15,984 回で差 0、`check_c_target_builtins` 差 0、Checker 3 の攻撃は同じ、再測定は退行 0・改善 12、
+    コーパス 297 本で誤拒否 0。テスト `tests/graph/test_c_audit9_zh.py`(1,118 例 + ターゲット別 84 例)、`w9zh_*.c` 405 本。
+  - 直せなかった例: 属性の引数の中のタグ定義(`aligned(sizeof(struct q { int a; }))`。誤拒否 2 形、以前から)、破壊リストとの衝突(8 形)、
+    x86-64 の被演算子の大きさ(5 形)、閉じない asm の順、`#pragma` で上げた `-Wformat` の一部、`struct s { __extension__ _Static_assert(…); };` の受理。
+  - 注意: 集合の測定は最終より前のコード(`c474ba28` 以後)を含む。その後の `src` の変更 3 つ(`ms_struct` の `va_list`、ラベル付きの `asm goto`、
+    `#pragma … error` の `-Wformat`)に当たる集合(配置と pg)は測り直したという申告。
+  - Zg との重なり: `pipeline.py`、`c_builder.py`、`c_checks.py`、`c_decls.py`、`model.py`、仕様の 6 ファイルで競合する(Zh が Zg の途中の版 `e3c1a7e9` と試した結果)。
+- **Zg**: 作業中。
+
 ## 6. ユーザの判断が要ること
 
 1. **`feat/c-property-graph` への統合。** Checker の合格が出てから、了承をお願いします(今は 2 回目の FAIL で、差し戻し中です)。
