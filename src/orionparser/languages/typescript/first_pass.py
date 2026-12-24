@@ -344,6 +344,9 @@ class FirstPassRules:
                 and self.first_pass_accepts("REGEXP") and self.operand_is_mandatory(parser, previous, kind, value, unknown)):
             if kind == "ARROW" and previous.type not in _OPERATORS:
                 raise InexactFirstPass("an arrow function without its parameter")
+            if kind == "RBRACKET" and previous.type == "LBRACKET":
+                self.script_pass.report(diagnostic(token_end(previous), "element access requires an argument", code=1011, length=0))
+                return ["IDENTIFIER"]
             if kind == "END":
                 # The end of the file is reported before its trivia.
                 at = token_end(previous)

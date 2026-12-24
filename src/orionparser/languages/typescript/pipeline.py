@@ -732,6 +732,8 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
             before = before[:before.rindex("/*")].rstrip()
         same_line = not await_reparse.LINE_BREAK.search(self.source, len(before), token.lexpos)
         if stack_before_shift(self.parser, "WHILE")[-2:] == ["DO", "statement"]:
+            if token.value == "=" and stack[-1].type == "RBRACE":
+                raise self.token_error(token, "assignment to a block", 2809)
             raise self.token_error(token, "expected 'while'", 1005)
         if stack[-1].type in {"IF", "WHILE", "SWITCH", "WITH"} and accepts_lookahead(self.parser, "LPAREN"):
             raise self.token_error(token, "expected '('", 1005)
