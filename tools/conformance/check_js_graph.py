@@ -262,7 +262,7 @@ def doc_reason(g, node, mine, theirs, source):
         before = source.encode("utf-16-le", "surrogatepass")[:2 * g.nodes[node]["range"][0]].decode(
             "utf-16-le", "surrogatepass").rpartition(mine)[0].rpartition("/**")[0]
         return "behind a token of the line" if re.split("[\n\r\u2028\u2029]", before)[-1].strip() else None
-    if theirs and not mine and re.search(r"/\*\*\*[^/][^\n]*" + re.escape(theirs), source):
+    if theirs and not mine and (theirs.startswith("*") or re.search(r"/\*\*\*[^/][^\n]*" + re.escape(theirs), source)):
         return "more than two stars"       # a banner, which JSDoc's documentation leaves out
     while node is not None and theirs and not mine:
         # ``/** text */ var a = …, b = …``: typescript gives the text to every variable, the graph to the first
