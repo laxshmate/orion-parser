@@ -83,6 +83,7 @@ class CGrammar(DeclarationRules, LexicalRules):
     start = "translation_unit"
     tolerant = False                  # journaled scopes + checkpoints for languages/c/recovery.py
     checkpoint_hook = None            # called with the first token of every external declaration
+    lookahead_offset, lookahead_type = 0, None        # (the token read last; before the first one: none)
     assumed_types = frozenset()       # identifiers taken for typedef names (an unknown type)
 
     def p_block(self, p):
@@ -2427,6 +2428,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                     elif self.stack_prefix(parser, "RETURN") is not None:
                         message = "expected 'volatile', 'inline', 'goto', or '('"
                 missing = getattr(token, "missing_close", None) if message.startswith("unclosed") else None
+                if missing is not None and kinds[-2:] == ["declared_list", ","] \
+                        and self.in_knr_declarations(parser.symstack[:-2]):
+                    # (`int f(a, b) int a, __attribute__((x)…`: no attributes there)
+                    missing, offset, message = None, token.lexpos, "expected identifier or '('"
                 if missing is not None:
                     offset, message = missing[0], "expected ')'"
                 elif message.startswith("unclosed") and getattr(token, "asm_group", None) and not token.asm_qualifiers \

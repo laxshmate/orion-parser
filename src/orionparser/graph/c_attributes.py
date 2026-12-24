@@ -250,6 +250,10 @@ class AttributeChecks:
             e = parser.expression()
             if parser.at < len(tokens):
                 # (ExpectAndConsume of the `)` of the arguments: at the end of the token before)
+                following = tokens[parser.at]
+                if self.strict and self.source[following[2]:following[2] + 1] in ("'", '"') and following[0] == "bad":
+                    # (a literal that is not closed: the preprocessor's error, an extension, comes first)
+                    raise _Syntax(following[2], "expected ')'")
                 raise _Syntax(tokens[parser.at - 1][3], "expected ')'")
         except _Syntax as error:
             # (what this small parser does not know — a compound literal — is read by the C parser)
