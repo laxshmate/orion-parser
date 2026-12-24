@@ -4069,11 +4069,20 @@ class TypeScriptPipeline(JavaScriptPipeline):
             except (SourceSyntaxError, InexactFirstPass):
                 return None
         errors = getattr(first, "errors", [])
+        breaks = [match.end() for match in await_reparse.LINE_BREAK.finditer(source)]
+
+        def fail(error):
+            line = bisect_right(breaks, error.offset)
+            column = error.offset - (breaks[line - 1] if line else 0) + 1
+            reason = str(error).rpartition(": unexpected ")[2]
+            raise SourceSyntaxError(error.offset, f"line {line + 1}, column {column}: unexpected {reason}",
+                                    code=error.code, length=error.length)
+
         forced = self.syntax_options.forces_module(self.path, self.declaration_file)
         module = (forced or (first.has_jsx and self.jsx_implies_module()) or self.is_external_module(result, source))
         if not module:
             if errors:
-                raise errors[0]
+                fail(errors[0])
             self._replace_tokens(collected, tokens)
             return result
         awaits = [not self.declaration_file and await_reparse.holds_await(statement) for statement in result["body"]]
@@ -4085,13 +4094,12 @@ class TypeScriptPipeline(JavaScriptPipeline):
         body = result["body"]
         if not any(awaits):
             if errors:
-                raise errors[0]
+                fail(errors[0])
             self._replace_tokens(collected, tokens)
             return dict(result, sourceType="module")
         comments = self.last_comments
-        breaks = [match.end() for match in await_reparse.LINE_BREAK.finditer(source)]
         segments = await_reparse.assemble(await_reparse.rows_of(body, awaits, getattr(first, "skipped", ())), errors,
-                                          lambda *region: self._parse_again(source, breaks, *region))
+                                          lambda *region: self._parse_again(source, breaks, *region), fail)
         body, tokens, self.last_comments, self.repeated_comments = await_reparse.join(source, segments, body, tokens, comments)
         self._replace_tokens(collected, tokens)
         return {"type": "Program", "sourceType": "module" if forced or self.is_external_module({"body": body}, source) else "script",

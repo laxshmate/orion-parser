@@ -9,8 +9,9 @@ an error in the way the compiler does, for these situations only:
   reports it at the current token and consumes nothing.
 * a statement ends without its semicolon.
 * a token at the start of a statement cannot start one.  The compiler skips it.
+* the type or the ``>`` of an angle assertion, the ``}`` of a template or the value of a property is missing.
 * a character that no token starts with, in a list of statements, declarators, arguments or array elements.
-* an unterminated regular expression (see ``unterminated_regexp``).
+* a regular expression, a string or a template is not terminated (see ``unterminated_regexp`` and ``unterminated_string``).
 
 Every other error raises ``InexactFirstPass`` or is raised by the grammar.  The attempt is given
 up then: the boundaries of the statements are not known, and the caller must not guess them.
@@ -38,16 +39,21 @@ _OPERATORS = NEEDS_OPERAND - {"ASSIGN", "COMPOUND_ASSIGN", "TEMPLATE_HEAD", "TEM
                               "UNTAGGED_TEMPLATE_MIDDLE"}
 # A complete expression cannot go on with these on the same line.
 _ENDS_EXPRESSION = frozenset(
-    "PRIVATE_NAME RPAREN RBRACKET COLON ASSIGN COMPOUND_ASSIGN ARROW ELLIPSIS COMMA BIT_NOT NUMBER STRING LBRACE FUNCTION CLASS THIS SUPER NULL TRUE FALSE TYPEOF VOID DELETE NEW "
-    "IF ELSE FOR WHILE DO RETURN BREAK CONTINUE THROW TRY SWITCH CASE DEFAULT WITH DEBUGGER VAR CONST EXPORT IMPORT".split())
+    "PRIVATE_NAME RPAREN RBRACKET COLON ASSIGN COMPOUND_ASSIGN ARROW ELLIPSIS COMMA BIT_NOT NUMBER STRING LBRACE "
+    "FUNCTION CLASS THIS SUPER NULL TRUE FALSE TYPEOF VOID DELETE NEW IF ELSE FOR WHILE DO RETURN "
+    "BREAK CONTINUE THROW TRY SWITCH CASE DEFAULT WITH DEBUGGER VAR CONST EXPORT IMPORT".split())
+# No type starts or goes on with these.
+_ENDS_TYPE = frozenset("DIVIDE RPAREN RBRACKET RBRACE SEMICOLON COLON COMMA BIT_XOR REMAINDER ASSIGN".split())
 _NO_STATEMENT = frozenset("DOT OPTIONAL RPAREN RBRACKET COMMA COLON QUESTION ASSIGN ARROW ELLIPSIS ELSE CASE DEFAULT EXTENDS".split())
 _BINDING_START = frozenset("IDENTIFIER LET LBRACE LBRACKET PRIVATE_NAME".split())
 _CALLEES = frozenset("member call optional_base optional_chain SUPER".split())
 _DECLARATORS = frozenset("CONST VAR LET FOR_LET USING".split())
 _LIST_ERRORS = {"arguments": 1135, "array": 1137, "object": 1136}
 _LIST_ENDS = {"arguments": "RPAREN", "array": "RBRACKET", "object": "RBRACE"}
-# Numbers go on after these as the grammar's own recovery does.
+# The recovery of the grammar's own scanner is exact after these.
 _EXACT_CODES = frozenset({1161, 1002, 1160, 1351, 1125, 1124})
+# Each step looks at the whole stack of the parser, so the time grows with the square of the depth.
+_DEPTH = 1500
 _CONTEXTUAL_NAMES = frozenset({"const", "let", "var", "declare", "interface", "is", "module", "namespace", "type"})
 
 
@@ -77,6 +83,11 @@ class FirstPass:
         # The compiler reports nothing at the position of its last diagnostic.
         if not self.errors or self.errors[-1].offset != error.offset:
             self.errors.append(error)
+
+
+def diagnostic(offset, reason, *, code, length):
+    """An error without its line, which is counted only for the one diagnostic that is finally raised."""
+    return SourceSyntaxError(offset, reason, code=code, length=length)
 
 
 def ends_operand(kind, value, source, end):
@@ -156,7 +167,8 @@ class FirstPassRules:
         self.missing_arm = None              # the offset of the token before which a conditional lacks its last arm
 
     def raw_tokens(self):
-        return self.marked_tokens(super().raw_tokens) if self.exact_first_pass else super().raw_tokens()
+        scan = super().raw_tokens
+        return self.marked_tokens(scan) if self.exact_first_pass else scan()
 
     def marked_tokens(self, scan):
         """The raw tokens, each marked so that follow_first_pass is asked about it."""
@@ -196,6 +208,8 @@ class FirstPassRules:
             if error is not None and not getattr(token, "reported", False):
                 self.script_pass.report(error)
                 token.reported = True
+            if len(parser.symstack) > _DEPTH:
+                raise InexactFirstPass("too deep")
             supplied = self.first_pass_step(parser, token, peek)
             if supplied != [] and token.type == "TEMPLATE" and hasattr(token, "provisional_lexical_error"):
                 raise InexactFirstPass("an unterminated template that is scanned again")
@@ -210,6 +224,10 @@ class FirstPassRules:
                 self.first_pass_previous.end_pos = token_end(token)
                 return False
             if supplied:
+                if supplied[0].endswith("TEMPLATE_TAIL"):
+                    if upcoming or not self.template_braces:
+                        raise InexactFirstPass("tokens read as a part of the template")
+                    self.template_braces.pop()    # the scanner goes on outside the template
                 self.guard_progress(token.lexpos)
                 again = copy(token)
                 again.__dict__.pop("provisional_lexical_error", None)    # already recorded
@@ -219,7 +237,7 @@ class FirstPassRules:
                 empty = self.empty_token(supplied[0])
                 token.type, token.value, token.lexpos = empty.type, empty.value, empty.lexpos
                 token.end_pos, token.lineno, token.missing_identifier = empty.end_pos, empty.lineno, True
-                token.escaped = False
+                token.escaped, token.quasi = False, empty.quasi
             elif error is not None:
                 raise InexactFirstPass("invalid character after " + " ".join(s.type for s in parser.symstack[-3:]))
             elif token.type == "QUESTION":
@@ -262,6 +280,7 @@ class FirstPassRules:
         token.lexpos = token.end_pos = token_end(previous)
         token.lineno = getattr(previous, "end_line", previous.lineno)
         token.escaped, token.missing_identifier, token.invalid_character = False, True, None
+        token.quasi = {"type": "TemplateElement", "value": {"raw": "", "cooked": ""}, "tail": True}
         return token
 
     def end_of_first_pass(self):
@@ -310,7 +329,7 @@ class FirstPassRules:
 
     def report_token(self, token, code, reason):
         length = 1 if token.value[:1] in {"}", ">"} else token_end(token) - token.lexpos
-        self.script_pass.report(self.error(token.lexpos, reason, code=code, length=length))
+        self.script_pass.report(diagnostic(token.lexpos, reason, code=code, length=length))
 
     def missing_part(self, parser, token):
         """The kinds of the empty tokens for a part of an expression that is missing before this token."""
@@ -323,11 +342,18 @@ class FirstPassRules:
             if kind == "END":
                 # The end of the file is reported before its trivia.
                 at = token_end(previous)
-                self.script_pass.report(self.error(at, "expression expected", code=1109, length=0))
+                self.script_pass.report(diagnostic(at, "expression expected", code=1109, length=0))
             else:
                 self.report_token(token, 1109, "expression expected")
             # The grammar must not take "(name ?" for a parameter.
             return ["NULL" if kind == "QUESTION" else "IDENTIFIER"]
+        if unknown or kind in _ENDS_TYPE:
+            if parser.symstack[-1].type == "ASSERT_LT":
+                self.report_token(token, 1110, "type expected")
+                return ["IDENTIFIER"]
+            if self.stack_before(parser, "TYPE_GT")[-2:] == ["ASSERT_LT", "ts_type"] and (unknown or not self.first_pass_accepts(kind)):
+                self.report_token(token, 1005, "expected '>'")
+                return ["TYPE_GT"]
         if not (unknown or kind in {"END", "SEMICOLON", "COMMA", "RBRACE"} or ends_expression(kind, value, previous)):
             return []
         if not unknown and kind != "END" and self.first_pass_continues(kind, token.lexpos):
@@ -344,6 +370,10 @@ class FirstPassRules:
         if stack[-2:] == ["LBRACKET", "expression"] and stack[-3] in {"member", "call", "optional_base", "optional_chain"}:
             self.report_token(token, 1005, "expected ']'")
             return ["RBRACKET"]
+        for tail in ("TEMPLATE_TAIL", "UNTAGGED_TEMPLATE_TAIL"):
+            if self.stack_before(parser, tail)[-1:] in (["template_span"], ["untagged_template_span"]):
+                self.report_token(token, 1005, "expected '}'")
+                return [tail]
         return []
 
     def operand_is_mandatory(self, parser, previous, kind, value, unknown):
@@ -351,6 +381,10 @@ class FirstPassRules:
         if previous is None:
             return False
         binary = not unknown and is_binary_operator(kind, value)
+        if self.first_pass_accepts("EMPTY_SEMI"):
+            # The body of an if, a loop or a label is an expression statement without its expression.
+            return not self.at_statement(parser) and (
+                unknown or binary or (kind != "RBRACE" and kind != "END" and not starts_statement(kind, value)))
         if previous.type in NEEDS_OPERAND:
             return True
         if stack[-1].type == "LPAREN":
@@ -402,7 +436,8 @@ class FirstPassRules:
             self.first_pass_head = token    # the body of an if, a loop or a label
         if previous is None:
             return []
-        supplied = self.missing_part(parser, token) or self.missing_name(parser, token, unknown, peek) or self.missing_value(parser, token, unknown)
+        supplied = (self.missing_part(parser, token) or self.missing_name(parser, token, unknown, peek)
+                    or self.missing_value(parser, token, unknown))
         if supplied:
             return supplied
         if (self.first_pass_accepts("REGEXP") or parser.symstack[-1].type == "OBJECT_OPEN"
@@ -419,7 +454,9 @@ class FirstPassRules:
         if not unknown:
             if self.first_pass_continues(kind, token.lexpos):
                 return []
+            name_only = kind != "NOT" and self.stack_before(parser, "COLON")[-1:] == ["object_key"]
             if not (kind in {"SEMICOLON", "RBRACE"} or ends_expression(kind, value, previous)
+                    or (name_only and (is_binary_operator(kind, value) or kind in {"DIVIDE", "PLUS", "MINUS", "DOT"}))
                     or (declaration and bare and kind not in {"NOT", "OPTIONAL"})):
                 return []
         if kind == "LPAREN" and self.stack_before(parser, "COLON")[-1:] == ["object_key"]:
@@ -485,7 +522,8 @@ class FirstPassRules:
                 re.match(r"[a-z]", self.first_pass_previous.value) and self.first_pass_previous.type not in {"IDENTIFIER", "LET"})):
             if kind in {"NOT", "QUESTION"} and self.stack_before(parser, "COLON")[-1:] == ["object_key"]:
                 raise InexactFirstPass("a mark after a property name")
-            if kind != "COLON" and self.stack_before(parser, "COLON")[-1:] in (["object_key"], ["property_key"]) and kind != "LPAREN" and token.value != "<":
+            if (kind not in {"COLON", "LPAREN"} and token.value != "<"
+                    and self.stack_before(parser, "COLON")[-1:] in (["object_key"], ["property_key"])):
                 self.report_token(token, 1005, "expected ':'")
                 return ["COLON"]
         return []
@@ -503,7 +541,7 @@ class FirstPassRules:
                 if following and following.lineno == token.lineno and re.match(r"[\w$\\]", following.value) and following.type != "NUMBER":
                     # The word starts the next statement.
                     at = token_end(self.first_pass_previous)
-                    self.script_pass.report(self.error(at, "identifier expected", code=1003, length=0))
+                    self.script_pass.report(diagnostic(at, "identifier expected", code=1003, length=0))
                     return ["IDENTIFIER"]
             return []
         self.report_token(token, 1003, "identifier expected")
@@ -512,6 +550,8 @@ class FirstPassRules:
     def list_element(self, parser, token, unknown):
         """A token where an argument, an array element or a property is expected and none starts."""
         kind, value, stack = token.type, token.value, parser.symstack
+        if kind.startswith(("TEMPLATE_", "UNTAGGED_")):
+            raise InexactFirstPass("a brace that the scanner has taken for the end of a substitution")
         around = open_lists([symbol.type for symbol in stack])
         if not around or around[0] not in _LIST_ERRORS or stack[-1].type not in {"LPAREN", "LBRACKET", "COMMA", "OBJECT_OPEN"}:
             if unknown:
@@ -585,7 +625,7 @@ class FirstPassRules:
             raise InexactFirstPass("a keyword before the missing semicolon")
         suggestion = keyword_suggestion(previous.value)
         if suggestion or not unknown:
-            self.script_pass.report(self.error(previous.lexpos, "keyword or identifier", code=1435 if suggestion else 1434,
+            self.script_pass.report(diagnostic(previous.lexpos, "keyword or identifier", code=1435 if suggestion else 1434,
                                                length=token_end(previous) - previous.lexpos))
 
     def new_line(self, token):

@@ -190,8 +190,8 @@ def rows_of(statements, awaits, skipped=()):
     return rows
 
 
-def assemble(rows, errors, parse_again):
-    """The segments of the final file, or the first diagnostic that survives.
+def assemble(rows, errors, parse_again, fail):
+    """The segments of the final file.  ``fail`` is called for the first diagnostic that survives, and raises.
 
     ``parse_again(start, ended, boundary)`` parses statements in the await context from an offset.
     It calls ``ended(end)`` after each statement and stops when that returns true, or at the end of
@@ -217,7 +217,7 @@ def assemble(rows, errors, parse_again):
         if last is not None:
             high = max(low, bisect_left(reached, rows[last].start))
         if low < high:
-            raise errors[low]
+            fail(errors[low])
 
     segments = []
     position, start = 0, following(0, True)
