@@ -863,13 +863,15 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
                                                                                gnu_extensions=gnu_extensions,
                                                                                lenient=lenient,
                                                                                strict_prototypes=True,
-                                                                               raw_ucn=raw_ucn)
+                                                                               raw_ucn=raw_ucn,
+                                                                               defer_asm=getattr(_ORDERING, "active",
+                                                                                                 False))
         else:
             tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions,
                                                                    keep_undeclared=keep_undeclared,
                                                                    lenient=lenient, strict_prototypes=True,
                                                                    collect_pedantic=[] if _collect_pedantic else None,
-                                                                   raw_ucn=raw_ucn)
+                                                                   raw_ucn=raw_ucn, defer_asm=True)
     except CParseError as error:
         # A .i is reported at the original file:line:col of its line markers, like a .c
         message = source_diagnostic(source, path, error) if preprocessed or _MARKER_ANYWHERE.search(source) \

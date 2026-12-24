@@ -4066,8 +4066,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         for operand in s["inputs"]:
             self.ast(node, self.expr(operand["expression"]), "input", index)
             index += 1
-        self.check_asm_operands(s)
-        self.check_asm_clobbers(s)
+        self.check_asm(s)
         self.pop_ctx(node)
         if s.get("labels"):
             # (no branch point of `complexity`: §6.2 counts if / case / for / while / do / ?: / && / ||, the
