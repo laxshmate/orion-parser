@@ -106,7 +106,9 @@ def main():
             else:
                 try:
                     config = SyntaxOptions.from_compiler_options(case["options"])
-                    pipeline = get_pipeline(Path(case["matrixPath"]), typescript_options=config)
+                    # The reference is the compiler's own tree and module indicator. The default ESTree shape follows
+                    # typescript-estree instead (qualified namespace names, "script" for a .cts without import/export).
+                    pipeline = get_pipeline(Path(case["matrixPath"]), typescript_options=config, ast_shape="legacy")
                     ast = pipeline.parse(case["source"])
                 except ValueError as error:
                     ast = None
