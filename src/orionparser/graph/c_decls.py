@@ -78,6 +78,7 @@ class DeclChecks:
             if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f", "s"):
                 self.about(size)
                 self.size_expression_pedantic(size)
+                self.about(size, written=True)
                 self.type_reject(self.written_start(size), f"size of array has non-integer type {self.show(t)}")
         if found is None:
             saved = getattr(self, "ice_error_at", None)
@@ -400,8 +401,8 @@ class DeclChecks:
                 following = items[position + 1] if position + 1 < len(items) else None
                 name, chain = self.chain(item["declarator"])
                 groups = self.declarator_groups(declaration, item, following)
-                self.check_attribute_parse(groups)
                 self.check_parameter_shapes(chain, names=True)
+                self.check_attribute_parse(groups)
                 self.acting_on(self.name_offset(item["declarator"]), self.check_knr_parameter, declaration, item,
                                following, name, chain, groups, names)
 
@@ -430,7 +431,7 @@ class DeclChecks:
         """What the specifiers of a parameter (``declaration``: a Parameter or an old-style Declaration) and its
         type attributes (``spec`` the specifiers', ``own`` the declarator's) allow: the element type and the
         size of a vector, a machine mode; no `_Alignas`.  (Also the specifiers of a function's declaration.)"""
-        self.about(None)
+        self.about(declaration if declaration is not None and declaration.get("type") == "Parameter" else None)
         spec, own = list(spec), list(own)
         if any(f[1] in _SIZE_ATTRIBUTES for f in spec + own):
             tagged = next((s for s in specifiers if isinstance(s, dict) and s.get("type") in (
@@ -628,8 +629,8 @@ class DeclChecks:
             if p.get("type") == "Parameter":
                 name, pchain = self.chain(p.get("declarator"))
                 groups = self.parameter_groups(d, p)
-                self.check_attribute_parse(groups)
                 self.check_parameter_shapes(pchain, depth=depth + 1)
+                self.check_attribute_parse(groups)
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
                 self.acting_on(at if at is not None else self.start_of(p), self.check_parameter_declarator, p, name,
                                pchain, groups, {self.chain(q.get("declarator"))[0] for q in d["parameters"]
@@ -735,7 +736,8 @@ class DeclChecks:
         """A variable of incomplete type (C17 6.7p7, 6.9.2p3): void; a struct / union not defined (a file-scope
         tentative definition: at the end of the unit, if it is still not defined); an array without length and
         without initializer in a block."""
-        self.about(None)
+        void = t is not None and self.void_t(t)
+        self.about(None if void else init, written=True)          # (with an initializer: once it is read, audit9 Zg)
         if not self.check_on or t is None or offset is None:
             return
         extern = storage == "extern"
@@ -747,11 +749,11 @@ class DeclChecks:
         if self.void_t(t):
             self.type_reject(offset, f"variable has incomplete type {self.show(t)}")
             return
-        if t[0] == "s" and not self.nodes[t[1]].get("is_complete"):
+        if t[0] in ("s", "e") and not self.nodes[t[1]].get("is_complete"):
             if self.fn is None and init is None:
                 self.tentative.append((t, name, offset))
-            elif init is None or init.get("type") != "InitializerList":
-                self.type_reject(offset, f"variable has incomplete type {self.show(t)}")
+            elif init is None or init.get("type") != "InitializerList" or t[0] == "e":
+                self.reject_before_typos(offset, f"variable has incomplete type {self.show(t)}")
             return
         if t[0] == "a" and t[2] is None and init is None and self.fn is not None and not extern:
             self.type_reject(offset, "definition of variable with array type needs an explicit size or an "
@@ -793,13 +795,37 @@ class DeclChecks:
                 self.type_reject(self.start_of(e), "variable-sized object may not be initialized")
                 return
 
-    def check_initializer_allowed(self, name, offset, what):
-        """An initializer on a function or a typedef (Clang: "illegal initializer"), on a block-scope `extern`."""
-        self.about(None)
-        if what == "extern":
-            self.type_reject(offset, "declaration of block scope identifier with linkage cannot have an initializer")
-        else:
-            self.type_reject(offset, "illegal initializer (only variables can be initialized)")
+    def check_initializer_allowed(self, name, offset, what, init=None):
+        """An initializer on a function or a typedef (Clang: "illegal initializer"), on a block-scope `extern`:
+        once ``init`` is read (AddInitializerToDecl; audit9 Zg)."""
+        if init is not None and what != "extern" and self.check_on:
+            self.build_dropped_initializer(init)
+        self.about(init, written=True)
+        self.reject_before_typos(offset, "declaration of block scope identifier with linkage cannot have an initializer"
+                                 if what == "extern" else "illegal initializer (only variables can be initialized)")
+
+    def reject_before_typos(self, offset, message):
+        """An error Clang makes with the initializer it is about read but its delayed typos not corrected yet
+        (AddInitializerToDecl: `int x(void) = u;`, `struct q x = u;`; audit9 Zg)."""
+        saved, self.before_typos = getattr(self, "before_typos", False), True
+        try:
+            self.type_reject(offset, message)
+        finally:
+            self.before_typos = saved
+
+    def build_dropped_initializer(self, init):
+        """The initializer of a function or a typedef is in no graph, but its own errors come before the one about it."""
+        pending = [init]
+        saved = self.owner
+        if self.owner is None:
+            self.owner = (self.placed(init)[0], "initializer")
+        while pending:
+            item = pending.pop(0)
+            if item.get("type") == "InitializerList":
+                pending[:0] = [e["value"] if e.get("type") == "DesignatedInitializer" else e for e in item["elements"]]
+            else:
+                self.acting_on(None, self.expr, item)
+        self.owner = saved
 
     # -- parameters --------------------------------------------------------------------------------------------
     def check_parameter_names(self, function):
@@ -823,6 +849,13 @@ class DeclChecks:
                 return
             seen.add(name)
 
+    def check_void_variable(self, t, name_offset, storage, init):
+        """A variable of type void (CheckVariableDeclarationType: before its initializer, unlike the other incomplete
+        types; an `extern` one may be declared); audit9 Zg."""
+        if self.check_on and t is not None and self.void_t(t) and "extern" not in storage:
+            self.about(None)
+            self.type_reject(name_offset, f"variable has incomplete type {self.show(t)}")
+
     def check_thread_local_function(self, decl, name_offset):
         self.about(None)
         at = self.keyword_in(decl, ("_Thread_local", "__thread"), name_offset)
@@ -843,8 +876,7 @@ class DeclChecks:
         if t is None:
             return
         if t[0] == "f":
-            self.type_reject(offset, f"field '{name}' declared as a function")
-            return
+            return                      # (ActOnFields, at the end of the struct: check_flexible_members)
         if self.sizeless_t(t):
             self.type_reject(offset, f"field has sizeless type {self.show(t)}")
             return
@@ -880,10 +912,13 @@ class DeclChecks:
     def check_flexible_members(self, owner, keyword, members):
         """At the end of a struct / union (Clang's ActOnFields): an array without length is allowed as the last
         member of a struct that has another named member."""
-        self.about(None)
+        self.about(self.member_spec)            # (once the `}` is read)
         if not self.check_on:
             return
         for index, (name, t, offset) in enumerate(members):
+            if t is not None and t[0] == "f":
+                self.type_reject(offset, f"field '{name}' declared as a function")
+                return
             if t is not None and t[0] == "s" and t[1] in self.flexible_records:
                 # (a member whose type has a flexible array member makes one of the record too: Clang's ActOnFields)
                 self.flexible_records.add(owner)
@@ -1006,7 +1041,16 @@ class DeclChecks:
         elif self.incomplete(t):
             self.type_reject(at, f"_Atomic cannot be applied to incomplete type {self.show(t)}")
 
-    def check_alignas(self, info, ct, dims, t):
+    def attribute_alignment(self, groups):
+        """The greatest alignment the `aligned` attributes of ``groups`` give with a literal (16 without an argument)."""
+        values = [0]
+        for item in self.attributes_of(groups):
+            if item["name"] == "aligned":
+                text = self.source[item["args"][0][0]:item["args"][0][1]].strip() if item["args"] else "16"
+                values.append(int(text) if text.isdigit() else 0)
+        return max(values)
+
+    def check_alignas(self, info, ct, dims, t, least=0):
         """`_Alignas(n)`: a power of 2, not less than the type's own alignment (C17 6.7.5p4-5)."""
         self.about(None)
         if not self.check_on:
@@ -1050,7 +1094,7 @@ class DeclChecks:
         found = self.evaluator.size_align(ct, dims)
         if found is None or not isinstance(found[1], int):
             return
-        if max(values) < found[1]:
+        if max(values + [least]) < found[1]:        # (``least``: of the `aligned` attributes)
             self.type_reject(self.start_of(specs[0]), f"requested alignment is less than minimum alignment of "
                                                       f"{found[1]} for type {self.show(t)}")
 
@@ -1675,7 +1719,7 @@ class DeclChecks:
     def check_constant_initializer(self, init, target=None):
         """An object of static storage duration is initialized with constant expressions (C17 6.7.9p4): Clang's
         "initializer element is not a compile-time constant", at the part that is not."""
-        self.about(init)
+        self.about(init, written=isinstance(init, dict) and init.get("type") != "CompoundLiteral")
         if not self.check_on or init is None:
             return
         culprit = self.constant_culprit(init, target=target)

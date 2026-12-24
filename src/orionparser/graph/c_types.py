@@ -233,6 +233,7 @@ class TypeChecks:
         self.cur_item = None        # its declarator being built, and the one after it (audit9 T: per-declarator attributes)
         self.cur_following = None
         self.cur_param = None       # the parameter being built (its own attributes)
+        self.declared_parameters = {}   # Func -> the parameters of its last prototype as written
         self.cur_member = None      # (member declaration, field, the field after it)
         self.linkage_static = {}    # Func / global Var node → its first file-scope declaration had `static`
         self.initialized = set()    # global Vars with an initializer
@@ -1927,6 +1928,10 @@ class TypeChecks:
         """C17 6.5.16p2 / 6.5.2.4p1: the left operand of an assignment (``increment``: of ++ / --) is a modifiable
         lvalue (Clang's CheckForModifiableLvalue, at the operator).  True if an error was reported."""
         kind = self.lvalue_kind(target)
+        if target.get("type") == "Identifier" and target["name"] in ("__func__", "__FUNCTION__", "__PRETTY_FUNCTION__") \
+                and self.lookup(target["name"]) is None:
+            self.type_reject(offset, "read-only variable is not assignable")       # (a PredefinedExpr; audit9 Zg)
+            return True
         if kind is None:
             return False
         if self.vector_duplicates(target):
@@ -2631,9 +2636,34 @@ class TypeChecks:
             self.type_reject(self.argument_start(arguments[len(params)], open_at),
                              f"too many arguments to function call, expected {len(params)}, have {len(arguments)}")
             return
-        for param, argument in zip(params, arguments):
-            self.check_conversion(param, argument, self.argument_start(argument, open_at), "pass")
+        for index, (param, argument) in enumerate(zip(params, arguments)):
+            at = self.argument_start(argument, open_at)
+            if param is None and self.void_t(self.value_ft(argument)):
+                self.reject_void_argument(e["callee"], index, at)
+            self.check_conversion(param, argument, at, "pass")
         self.check_promoted_arguments(arguments[len(params):], open_at)
+
+    def reject_void_argument(self, callee, index, at):
+        """A `void` argument for a parameter whose type has a tag of the prototype's own scope (`void g(struct z *);
+        g((void)0)`: the type is not known outside, but it is not void; audit9 Zg)."""
+        declared = self.declared_parameters.get(self.called_function(callee)) or ()
+        p = declared[index] if index < len(declared) else None
+        if p is None or p.get("type") != "Parameter":
+            return
+        tag = next((s for s in p["specifiers"] if isinstance(s, dict) and s.get("type") in (
+            "StructSpecifier", "UnionSpecifier", "EnumSpecifier")), None)
+        if tag is None or not tag.get("tag"):
+            return
+        _, chain = self.chain(p.get("declarator"))
+        shown = self.render(f"{self.nodes_keyword(tag)} {tag['tag']}", chain)
+        if not chain and not tag.get("members") and not tag.get("enumerators"):
+            self.type_reject(at, f"argument type '{shown}' is incomplete")
+        else:
+            self.type_reject(at, f"passing 'void' to parameter of incompatible type '{shown}'")
+
+    @staticmethod
+    def nodes_keyword(spec):
+        return {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[spec["type"]]
 
     def check_promoted_arguments(self, arguments, open_at):
         """The arguments no parameter type converts (`...`, a call without a prototype): of complete types."""
@@ -2760,7 +2790,7 @@ class TypeChecks:
     def check_condition_types(self, s, expression, switch=False):
         """The controlling expression of if / while / do / for (scalar) and switch (integer), at the keyword (once it
         is read, before the body)."""
-        self.about(expression if expression is not None else s)
+        self.about(expression if expression is not None else s, written=expression is not None)
         if not self.check_on or expression is None:
             return
         t = self.value_ft(expression)
@@ -2825,7 +2855,7 @@ class TypeChecks:
         expression = s.get("expression")
         if expression is None or returned is None or self.void_t(returned):
             return
-        self.about(expression)
+        self.about(expression, written=True)
         self.check_conversion(returned, expression, self.written_start(expression), "return")
 
     # -- initializers ------------------------------------------------------------------------------------------
@@ -2833,7 +2863,7 @@ class TypeChecks:
         """`T x = expr;`: the conversion, at the declared name."""
         if not self.check_on:
             return
-        self.about(init)
+        self.about(init, written=True)
         target = self.var_ft.get(var)
         if target is None or target[0] in ("a", "f"):
             return
@@ -3027,7 +3057,7 @@ class TypeChecks:
         InitializationSequence for an array: IsStringInit, FK_ArrayNeedsInitList), at the declared name."""
         if not self.check_on or init is None or init.get("type") == "InitializerList":
             return
-        self.about(init)
+        self.about(init, written=True)
         target = self.var_ft.get(var)
         if target is None or target[0] != "a":
             return

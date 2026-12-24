@@ -428,6 +428,10 @@ class CUnit:
 _ORDERING = threading.local()
 
 
+# (the errors of `vector_size` among the declaration specifiers: of the specified type, not of the attributes)
+_VECTOR_TYPE_ERROR = re.compile(r":\d+:\d+: (?:error: )?(?:vector size|zero vector size|invalid vector element type)")
+
+
 def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensions, options):
     """The message of the first constraint error the graph builder finds that Clang reports before the syntax
     error ``error`` (a CParseError on the preprocessed text), or None.
@@ -527,7 +531,10 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         # an undeclared identifier inside an expression is a delayed typo, reported when its full expression — an
         # initializer's element — is complete: the Sema of the constructs that end before then comes first, such
         # as a designated initializer's designators — audit8 R18)
-        limit = max(error.offset, getattr(error, "process_at", error.offset))
+        # (an undeclared identifier is reported at the end of its own full expression, wherever the error stands that
+        # made the parser notice it — `int b = u; int c[-1]; int g();`: `u`; audit9 Zg)
+        limit = error.offset if getattr(error, "pending_flush", False) else \
+            max(error.offset, getattr(error, "process_at", error.offset))
         typo_limit = limit
         if getattr(error, "pending_flush", False) and getattr(error, "source_text", None) is not None:
             typo_limit = max(limit, getattr(error, "typo_end", None)
@@ -536,7 +543,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         # the declarator's specifiers, a K&R function's declarator waits for its parameter declarations: the errors
         # of that declarator's own Sema come later, though they stand before; audit9 Z)
         unacted, begins = getattr(error, "unacted", ()), getattr(error, "begins", None)
-        acted_from = getattr(error, "acted_from", None)
+        acted_from, later = getattr(error, "acted_from", None), getattr(error, "later", None)
         # (what stands before the syntax error is complete, and the parser finds an error of its Sema: `static int
         # x(void) 5` in a block; audit9 Zc)
         first = next(iter(getattr(unit, "collected_checks", ())), None) if getattr(error, "acts_first", False) \
@@ -547,10 +554,17 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         else:
             first = None
         for at, until, message, early, start, acting in unit.collected_semantic:
-            if acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
+            specified = isinstance(acting, tuple) and acting[0] == "specifiers"
+            if specified and acted_from is not None or isinstance(acting, tuple) and acting[0] == "later" \
+                    and acting[1] not in unacted and at is not None and acting[1] is not None and at < acting[1] \
+                    and _VECTOR_TYPE_ERROR.search(message):
+                pass                    # (the specified type is made before the declarator's chunks)
+            elif acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
                     and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from):
                 continue
             if begins is not None and at is not None and at >= begins:
+                continue
+            if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
             name_at = acting[1] if isinstance(acting, tuple) else acting
             if isinstance(name_at, int) and name_at > typo_limit and start is None:
@@ -566,9 +580,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if at is not None and at < bound and until is not None and until <= bound:
                 if proto and re.fullmatch(r"[A-Za-z_$][\w$]*\s*", unit.source[at:error.offset]):
                     continue            # (an error about the name `f` of `f(`: Sema acts on it after the declarator)
-                if implicit and "cannot have __fp16 type" in message:
+                if implicit and "cannot have __fp16 type" in message and at >= error.offset:
                     continue
-                found.append((at, message, start, until))
+                found.append((at, message, start, until, specified))
         if not found and first is not None:
             return first[1]
         if found or (complete and unacted and not extra.get("tolerant")):
@@ -585,7 +599,7 @@ def _first_found(found):
     for item in found[1:]:
         # (two expressions: the one that ends before the other starts was acted on first, whatever the order the
         # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
-        if item[2] is not None and first[2] is not None and item[3] <= first[2]:
+        if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4]:
             first = item
     return first[1]
 
