@@ -27,7 +27,7 @@
 | `cloud/lang-js-spec` | JavaScript / TypeScript の統合グラフの仕様の案(取り込み済み) |
 | `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(取り込み済み。Checker J1 は FAIL) |
 | `cloud/js-j1b` | J1 の差し戻し(Maker J1b、opus、worktree `/home/user/wt/j1b`。作業中) |
-| `cloud/enc-fix` | 共通の読み込みが UTF-7 と誤推定して中身を変える不具合の直し(Maker、sonnet、worktree `/home/user/wt/enc`。作業中) |
+| `cloud/enc-fix` | 共通の読み込みが UTF-7 などと誤推定して中身を変える不具合の直し(取り込み済み。司令塔が測り直し済み) |
 | `cloud/material-ckj1` | Checker J1 の攻撃と道具(材料。`ckj1.tar.gz`) |
 | `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(取り込み済み) |
 
@@ -193,7 +193,10 @@
   (2) 明示の Module は `<!--` を acorn と同じく受理(Node は拒否。仕様 §2.5 の「acorn が主」のまま)。(3) 両方が拒否するファイルで、どちらの読み方の誤りとして報告するかの違い
   (`pairs` で 16〜17 件。受理 / 拒否は同じ。J11 の範囲)。(4) 構文の検出の文面の再現は近似(テンプレートの中の `await`、正規表現を割り算と読む字句の誤り)。
   (5) 未確認: ルート直下の `/package.json`、`--preserve-symlinks`、UTF-8 でないソース、大文字の拡張子。
-- **司令塔の測り直し**: 固定した木 `/home/user/wt/s3`(`744733c1`)で、J1 の検査と既存の照合(全ノード照合の全件を含む)を流している(`/opt/orion-env/log/lang3`)。結果: (測定中)
+- **司令塔の測り直し**(固定した木 `/home/user/wt/s3` = `744733c1`、`/opt/orion-env/log/lang3`。途中で 2 時間の上限で止められ、続きから再開): ここまで全部 Maker の申告どおり。
+  JavaScript・TypeScript・vscode_bridge のテスト 764 件通過。`kinds` 597 例で差 0、`forms` 受理 130 本の木の差 0、`pairs` 種 1 と種 3(Maker が使っていない種)で各 2,863 例の差 0。
+  Annex B 888 件・acorn の配布物 3 本で不一致 0。**全ノード照合**: Test262 50,585 件(比べる 45,975)、TS conformance(6,357)、TS compiler tests(7,690)、TS lib(101)で不一致 0・例外 0。
+  残り(TS `src/compiler`、Test262 の受理、CommonJS として読む Test262)は測定中。
 - **独立検証(Checker J1、opus)**: 判定は **FAIL**。報告の原文は `docs/handoff/2026-12-24-checker-j1-report.md`、生成物は別ブランチ `cloud/material-ckj1`。要点(数値は Checker の測定):
   - 再実測は全部 Maker の申告どおり(`kinds` 597 例で差 0、`forms` 木 130 本で差 0、`pairs` は Maker が使っていない種 2 つでも差 0、Test262 88,192 件で差 576 = 全部 ES2024 の外)。
     明示の Script / Module は、Test262 3,326 本 + 自作 1,613 本で変更前と差 0。実コード(公開プロジェクト 822 本、`node_modules` の抜き取り 2,500 本)は差 0。乱数で壊した 2,600 本で例外 0・時間切れ 0。
@@ -214,6 +217,22 @@
 - **差し戻し**: Maker J1b(opus、worktree `/home/user/wt/j1b`、ブランチ `cloud/js-j1b`)が (A)〜(C) と、申告済みの不具合 2 つ(明示の Module の `class C { x = await 1 }` の受理、
   アロー関数の中のクラスのフィールドの `await`)、API の食い違いを直す。(D) は司令塔の判断で「Orion は大文字の拡張子も読む。Node との差として仕様に書く」(§6)。
   `core/encoding.py` の件は別の Maker(`cloud/enc-fix`)に出す。
+
+### 3.4.1 共通の読み込みの文字コードの誤推定(Maker の報告。`cloud/enc-fix` の `34e0b7b5` を `e57f0cd5` で取り込み済み)
+
+- 不具合: `core/encoding.py` の `read_file` が chardet の推定を最初に使っていて、ASCII だけ・正しい UTF-8 のソースでも、UTF-7、HZ-GB-2312、ISO-2022、
+  本文中の charset 宣言(JS の文字列に `<meta charset="cp037">` があるだけで全体が化ける)と推定され、中身が黙って変わっていた。
+  例: `x = 1+AOk;` → `x = 1é;`。`read_file` は C、JavaScript、Java、C++ ほかが使う(Python は PEP 263 の読み方で別)。
+- 実在のファイル 99,422 本のうち **71 本が化けていた**(全部 UTF-7 の誤推定): Test262 の `.js` 62 本(`+Infinity` を含むものなど)、TypeScript のテストとソース 5 本、JDK のソース 4 本
+  (`ImageFilter.java` の `((String) o)+toString()` が別の文字になっていた)。C のコーパス 2,234 本と公開プロジェクト 1,973 本は 0 本。
+  (JDK の 4 本は、化けた状態でも「受理」と「トップレベルの構造の一致」を通っていた = その検査は本体の中身を見ていない。)
+- 直し: 先に UTF-8(BOM つきを含む)の厳密な読みを試し、読めないときだけ推定に進む。推定が ASCII のバイトを別の文字にする文字コード(UTF-7、HZ、ISO-2022、EBCDIC 系など)なら採らない。
+  呼び出し側と戻り値の形は変えていない。
+- **司令塔の測り直し**(取り込み後の `e57f0cd5`、`check_source_decoding.py --before ad45e643`、約 1 分 18 秒): 同じ値。読み方が変わったのは上の 71 本だけ(Test262 62、TypeScript 5、JDK 4)。
+  UTF-8 として読めていたファイルと、UTF-8 でないファイル(リポジトリの `tests/` の `.c` 107 本、TypeScript の 9 本)の変化は 0 本。`tests/core` 39 件通過。
+- 正解役の読み方(Maker が小さな例で確かめた事実): clang 18.1.8 と GCC 11.4 は UTF-8(UTF-8 でないバイトは文字列・コメントの中ならバイトを保つ。UTF-16 はエラー)、
+  javac 21.0.2 は UTF-8(不正なバイトはコメントの中でもエラー。UTF-8 の BOM もエラー)、Node 24.20.0 は常に UTF-8(BOM は除く)、TypeScript 5.9.3 は BOM で UTF-8 / UTF-16 を選ぶ。
+  Orion を正解役と同じ読み方にそろえる場合、今のテストで読み方が変わるのは C の 107 本(§6 の判断待ち)。
 
 ### 3.5 Java の準備(Maker の報告。`cloud/java-env` の `be832627` を `ab8d081f` で取り込み済み。`src/` は変えていない)
 
