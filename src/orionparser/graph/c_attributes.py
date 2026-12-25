@@ -493,6 +493,13 @@ class AttributeChecks:
         return tuple(sorted({f[0] for f in found if f[0] not in self.owned_attributes})
                      for found in self.declarator_attribute_split(type_name, type_name))
 
+    def type_name_beginning(self, type_name):
+        """The arguments of the attributes among the specifiers of a type name, but where an operand among those comes
+        first (`__typeof__(int[-1]) __attribute__((section(1)))`: check_type_name)."""
+        begin = next((self.start_of(s) for s in type_name["specifiers"] if isinstance(s, dict)
+                      and s.get("type") in ("GNUTypeof", "AtomicType")), None)
+        self.check_attribute_parse([g for g in self.type_name_groups(type_name)[0] if begin is None or g < begin])
+
     def attribute_operands(self, e):
         """The errors Clang makes as it reads the operators of an attribute's argument that take a type:
         `sizeof` / `_Alignof` of an incomplete type (void and function types: extensions), an array bound that is
@@ -516,7 +523,7 @@ class AttributeChecks:
         unevaluated = e.get("operand") if operator in ("sizeof", "_Alignof", "__alignof__", "__alignof") \
             or kind == "GNUTypeof" else e.get("expression") if kind == "GenericSelection" else None
         if kind == "TypeName":
-            self.check_attribute_parse(self.type_name_groups(e)[0])
+            self.type_name_beginning(e)
         self.extension_depth += operator == "__extension__"
         for x in e.values():
             self.unevaluated_operand += x is unevaluated and x is not None

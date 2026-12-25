@@ -3589,9 +3589,14 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.typos_at_error(None)
         error = self.error(at, "expected ')'")
         error.cut, error.completion = at, completion(parser, parser.statestack)
-        first = next((sym for sym in reversed(parser.symstack) if sym.type in ("specifiers", "builtin_specs", "named_specs",
-                                                                              "TYPE", "TYPEDEF_NAME")), None)
-        if first is not None and isinstance(getattr(first, "lexpos", None), int):
+        found = next((i for i in range(len(parser.symstack) - 1, 1, -1) if parser.symstack[i].type in (
+            "specifiers", "builtin_specs", "named_specs", "TYPE", "TYPEDEF_NAME")), None)
+        first = parser.symstack[found] if found is not None else None
+        # (Parser::ParseTypeName makes the type at once: `_Atomic( )`, `_Alignas( )`, an association, `va_arg`; the operand
+        # of `sizeof`, `_Alignof`, `__typeof__` and a cast wait for the `)`)
+        at_once = found is not None and (parser.symstack[found - 1].type != "(" or parser.symstack[found - 2].type in (
+            "_ATOMIC", "_ALIGNAS"))
+        if first is not None and not at_once and isinstance(getattr(first, "lexpos", None), int):
             error.type_name = self.attribute_starts.get(first.lexpos, first.lexpos), first.lexpos
         return error
 

@@ -3310,7 +3310,28 @@ Checker 6 の報告(`docs/handoff/2026-12-25-checker6-report.md`)の差し戻し
   グラフの側の文言の群: `zero size arrays` は `-Wzero-length-array`、2 進数は `-Wgnu-binary-literal`、`'_Alignof' applied to an expression` は `-Wgnu-alignof-expression`(`-Wgnu` に入り `-Wpedantic` には入らない)、`?:` の省略と文の式もそれぞれの群。
   配列を複合リテラルで初期化する拡張は `-Wgnu-compound-literal-initializer`(`-Wgnu` `-Wpedantic`)の Extension で、`__extension__` でも黙る。
 - **K2 整列**: `_Alignof` は配列の要素の型を見る(`_Alignof(int[])`、`__alignof__(g)`、柔軟配列。`_Alignof(struct q[])` は誤り)。関数型の整列は 3 ターゲットとも 4(`sizeof` は 1)。`_Alignas(型)` の型の誤りは、その型の位置で `_Alignof` と同じ(`_Alignas(struct q)`、厳密モードの `_Alignas(int(void))` `_Alignas(void)`)。
-- **K3 `__typeof__` の式**: 指定子を読む所で調べる(`operand_errors`、評価しない被演算子として)。初期化子の並び・後ろの宣言子より先。型が決まらない `__typeof__` の変数の `{ … }` で落ちない。
+- **K3 `__typeof__` の式**: 指定子を読む所で調べる(`operand_errors`、評価しない被演算子として)。初期化子の並び・後ろの宣言子より先。型が決まらない `__typeof__` の変数の `{ … }` で落ちない(以前は `TypeError`)。
+- **K4 1 つの宣言の中の順**(§12.22.20 G2 の表に足す。属性は「型の属性」と「宣言の属性」に分かれる):
+  1. 指定子を**書かれた順に読む**: 属性の引数の式(`aligned(u)` `section(1)`)、`_Alignas( )` と `__typeof__( )` の式、タグの本体・タグの種類の不一致、指定子の衝突。だから `__attribute__((aligned(u))) static extern int x;` は `u`、`_Alignas(y.m) static extern int x;` は `y.m`、`static extern __attribute__((aligned(u))) int x;` は `extern`(以前は衝突が先)。
+  2. 指定された型: 指定子の中の `vector_size` `ext_vector_type` の誤り(**引数の数の誤りも**)、`_Atomic( )` の型。`regparm` の誤り(数・範囲・定数でない)は**宣言子の後に書いても**ここ(`int x[-1] __attribute__((regparm(9)));`)。ただし名前に一番近いのが引数の並び(関数)のときは、その関数の型を作った後。
+  3. 宣言子の部分(配列の大きさ・要素の型、関数の戻り値、`void` の引数)。`mode` や誤った `vector_size` が付いていても、書かれた型で調べる(`int x[2][] __attribute__((vector_size(3)));`)。
+  4. 宣言子の後の `vector_size` など(数の誤りも。`_Alignas(3) int x __attribute__((vector_size()));` は数が先)。
+  5. 宣言の属性の列(`aligned` の値・`mode`・`_Alignas` の値。書かれた順)→ 弱すぎる整列 → 再宣言 → 初期化子。
+  変数・typedef・メンバ・仮引数・K&R の宣言で同じ。名前のラベルの後の `regparm` はラベルのもので、調べない。
+- **K5 型名の属性**: 型名(`sizeof` `_Alignof` `__typeof__` `_Atomic` `_Alignas` キャスト)の中の属性は、その型名のもの(以前は外側の宣言の属性として扱うことがあった)。順は K4 と同じ。`mode` `aligned` の値は調べない。
+  配列か引数の並びで終わる型名の後に属性は書けず、属性の始まりで `expected ')'`。このとき `sizeof` `_Alignof` `__typeof__` とキャストでは型名の型の誤りは出ない(型は `)` の後で作る)。`_Atomic( )` `_Alignas( )` `_Generic` の関連・`__builtin_va_arg` では型を先に作るので、型の誤りが先。`__builtin_va_arg(u, int __attribute__((vector_size(3))))` は型の側が先。
+- **K6 仮引数・K&R の宣言**: 読み終えた仮引数は、後ろの構文の誤り(`= 1` `: 2` `{ }` `5`)より先に処理する(`int f(int x(int, void) = 1);` は `void`)。読みかけの仮引数(`int f(int x[2 3])`)は処理しない。仮引数の先頭の属性の引数 → 大きさの式 → 後の属性の引数。
+  括弧で終わる宣言子の後の属性の後に `[` `(` は書けない(`int f(int (*x) __attribute__((unused)) [2]);` は `expected ')'`、ファイル有効範囲の関数は `expected function body after function declarator`。以前は受理するか、宣言子の続きとして読んだ)。
+  K&R の頭の属性の後の `_Noreturn` は構文の誤りで、関数の属性の検査より先。K&R の宣言の `_Atomic( )` は本体が無くても調べる。
+- **K7 メンバ**: 幅の式の誤り → 宣言子の型 → `ActOnField`(型・ビットフィールドの型・幅の値)→ 属性。**属性はビットフィールドの幅の後にだけ書ける**(`struct { int x __attribute__((aligned(4))) : 2; }` は `:` の位置で `expected ';' at end of declaration list`。以前は受理)。メンバに asm ラベルは無い(`int x[-1] __asm__;` は大きさが先)。
+  メンバの宣言子の仮引数の既定値(`struct { int (*f)(int x = 5); }`)は、clang がクラスの終わりまで取っておき、C では調べないので、受理する(以前は誤拒否)。
+- **K8 閉じない `[[`**: 属性の並びが許されない所(宣言子の `,` の後、宣言子や式の `(` の後、添字)で、閉じる `]]` が無ければ、最初の `[` で `C++11 only allows consecutive left square brackets when introducing an attribute`。`[[fallthrough]] T;` のように名前を宣言しないときは、属性の種類でなく名前の無い宣言の誤り(G1)。その後の `__declspec` の誤りより先。
+- **K9 位置**: 属性の引数の余分な語(`expected ')'`、前のトークンの終わり)は、マクロの引数の中では今のトークンの位置(ほかの `ExpectAndConsume` と同じ `after_previous`)。字句解析が拒否する数値(J3)より先なのは、**その前の引数**の誤り(`aligned(*x), aligned(08)` は `*x`)。以前は同じ `__attribute__` の中なら全部後にしていた。
+- **K10 そのほか**: `switch` の `default` の重なりは本体を読み終えてから(本体の中の誤りが先)。asm のメモリの入力に大きさの無い配列(`"m"(*(char (*)[])p)`)は不完全型。`__extension__` の宣言の後の余分な `;` の誤りの前に、範囲の中の拡張を報告しない。
+
+**実装**: `c_attributes.py` の `type_attribute_errors`・`type_name_groups`・`outside_type_names`・`parsed_operand`、`c_decls.py` の `check_type_name`・`typeof_errors`・`wrong_tags`、`c_builder.py` の `specified_ft`・`in_place`・`unlabelled`、`declarations.py` の `specifier_error`、`pipeline.py` の `act_on_open_parameter`・`type_name_unclosed`・`member_parameter`・`open_declarators`、`source_map.py` の `_argument_begin`・`_TYPE_NAME_ERROR`。
+
+@@MEASURE@@
 
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
@@ -4082,7 +4103,7 @@ Checker 5 の指摘(`62290dfb` の退行と、§12.22.16・§12.22.19 で実装�
 - typedef の再宣言は修飾子も同じでなければ `typedef redefinition with different types`(`typedef int T; typedef const int T;`。以前は見逃し)。
 
 **G2 1 つの宣言子の誤りの順**(§12.22.16 の R3 の中身)。
-1. 宣言子を**読む間**に出るもの(書かれた順): 指定子の衝突、最初の宣言子より前の属性の引数、配列の大きさの式の中の誤り(`int a[y.m];`)、引数の宣言の Sema、宣言子の後の属性の引数(`section(1)` `aligned(u)`)、asm ラベルの文字列の誤り(空文字列は `register` でなくても誤り)。
+1. 宣言子を**読む間**に出るもの(書かれた順。2026-12-25 までは、指定子の衝突を前の属性の引数より先に出していた。型の属性の段は §12.22.23 K4): 指定子の衝突、最初の宣言子より前の属性の引数、配列の大きさの式の中の誤り(`int a[y.m];`)、引数の宣言の Sema、宣言子の後の属性の引数(`section(1)` `aligned(u)`)、asm ラベルの文字列の誤り(空文字列は `register` でなくても誤り)。
 2. 型: 暗黙の int・`_Atomic( )`・`restrict` → 外側の部分から、配列の要素・関数の戻り値・`void` の引数・`[*]`・`[static n]`・大きさの型と値。
 3. 記憶域クラス・関数指定子 → 属性(`_Alignas` の値も)→ 可変長配列の置き場所 → 再宣言。変数の `void` もここ(初期化子より先。`extern` は除く)。
 4. 初期化子を読んだ後: `illegal initializer`・`extern` の初期化・不完全型の変数(typo の訂正より先: `int x(void) = u;` は `illegal initializer`)→ typo → 変換・定数の検査。
@@ -4296,4 +4317,4 @@ Zh の版は、閉じ括弧の間に空白のある属性の誤拒否のため�
 - 厳密モードの長さ 0 の配列・`?:` の省略と、属性の引数の未宣言の名前の順(計 約 30)。
 - `_Alignas(__builtin_clz()) int a[-1];`(組込みの引数の数は、宣言子を処理した後)、`_Alignas(struct { int x[-1]; }) int a[-2];`、`aligned(sizeof bb.m)`(ビットフィールド)、`_Alignas(1) extern int x[]; int x[3];`(`_Alignas` が定義に無い誤りを報告しない)。
 - GNU 属性と `[[ ]]` の後の式・`return`・ラベル(`__attribute__((unused)) [[]] k = 1;`。clang は宣言として読む)。
-- 以前からの誤拒否(この変種と手書きで見つけたもの): `*qp;` を値として使わない文の式(`__extension__ ({ *qp; });`)、厳密モードのファイル有効範囲の `int x __attribute__((vector_size(16))) = { 1, 2 };`(`excess elements`)。
+- 以前からの誤拒否(この変種と手書きで見つけたもの): `*qp;` を値として使わない文の式(`__extension__ ({ *qp; });`)、厳密モードの `int x __attribute__((vector_size(16))) = { 1, 2 };`(`excess elements`。ファイル有効範囲だけでなく、ブロックの中でも起きる)。

@@ -574,6 +574,10 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     and acting is None and not _TYPE_NAME_ERROR.search(message) \
                     and start <= error.offset < until:
                 continue                # (what holds the declarator is acted on after it: `_Alignas(int (void, int))`)
+            if acting is None and start is not None and until is not None and start <= error.offset < until \
+                    and _TYPE_NAME_ERROR.search(message) and re.match(
+                        r"GNU extension \((?:complex integer|plain '_Complex|duplicate)", getattr(error, "message", "")):
+                continue                # (the specifiers of a type name are finished before its type is made)
             if type_name is not None and at is not None and at >= type_name[0] \
                     and _TYPE_NAME_ERROR.search(message) and (at < type_name[1] or not _opened(
                         error.source_text or "", type_name[1], at)):
@@ -581,7 +585,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
             name_at = acting[1] if isinstance(acting, tuple) else acting
-            if isinstance(name_at, int) and name_at > typo_limit and (start is None or isinstance(acting, tuple)):
+            if isinstance(name_at, int) and name_at > typo_limit - bool(getattr(error, "pending_flush", False)) and (start is None or isinstance(acting, tuple)):
                 # (a declarator whose name is not read yet — not an expression in its specifiers: audit9 Zc)
                 continue
             if name_at is not None and name_at == getattr(error, "process_at", None) != error.offset and start is None:

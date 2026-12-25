@@ -870,7 +870,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         """A type name used by an operator: ``operand_type``, type edges and its array bounds as nodes."""
         if self.attribute_offsets and self.type_name_groups(type_name) != ([], []) and not self.defines_tag(type_name):
             # (the bounds are read before the type is made: `sizeof(__attribute__((regparm(9))) int[y.m])`)
-            self.check_attribute_parse(self.type_name_groups(type_name)[0])
+            self.type_name_beginning(type_name)
             self.bound_errors(self.chain(type_name["declarator"])[1], ())
         ct = self.type_name(type_name)         # (declares a tag it names first: `sizeof(struct X[1])`)
         self.check_type_name(type_name)
@@ -2964,7 +2964,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
     def e_CastExpression(self, e, access, partial):
         node = self.ope(e, "Cast", f"({self.type_text(e['target'])})")
         if self.attribute_offsets:
-            self.check_attribute_parse(self.type_name_groups(e["target"])[0])       # (read before the operand)
+            self.type_name_beginning(e["target"])       # (read before the operand)
         child = self.expr(e["operand"])
         self.ast(node, child, "operand", 0)
         # the array bounds of the type name come first, as written (and as libclang's TypeLoc walk)
