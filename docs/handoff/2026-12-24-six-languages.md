@@ -623,7 +623,7 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
 ### 動いていた Maker と測定
 | 名前 | 状態 | 場所 |
 |---|---|---|
-| Maker TS-D3(TypeScript の 2 回目の差し戻し) | 報告はまだ。コミット済みの `eaf3b59c` まで push 済み(`cloud/ts-diag3`)。**取り込んでいない** | `/home/user/wt/tsd3`、道具 `/home/user/cktsd2-tsd3` |
+| Maker TS-D3(TypeScript の 2 回目の差し戻し) | **報告あり(期限の後の 08:20 UTC)**。`cloud/ts-diag3` の `eaf3b59c` を push 済み。**取り込んでいない**。Maker の申告: Checker TS-D2 の 49,237 例と前の 55,004 例で例外 0・退行 0・新しい誤拒否 0。一致は 39,078 → 39,454 と 43,998 → 44,001。自分の新しい 6,900 例でも退行 0。未実行: 全ノード照合の全件、TypeScript と JavaScript のテスト全体。`await /x/;` 10,000 回は 20.9 → 11.6 秒(直す前の 2.4 秒より遅いまま) | `/home/user/wt/tsd3`、道具 `/home/user/cktsd2-tsd3` |
 | Maker J3(JavaScript の残りのノードと CLI の接続、Checker J2 の指摘の直し) | 報告はまだ。最終版の検査中。先頭のコミットは `47e62f1a` のままで、コミットしていない変更が 4 ファイルある。**未 push** | `/home/user/wt/j3`(`cloud/js-j3`)、ログ `/opt/orion-env/log/j3` |
 | Python のコールツリーの再帰の二重計上の直し | 報告あり。`cloud/c-merge-fix` の `23f169c1` を push 済み。**取り込んでいない**(測り直す時間が無かった) | `/home/user/wt/cmf` |
 | 司令塔の測り直し(J1b + TS-D2、`676c585a`) | **未測定**。最初の段(テスト)の約 3 割で、2 時間の上限で止められた。再開は `bash /opt/orion-env/log/lang12/run.sh` | `/opt/orion-env/log/lang12`、木 `/home/user/wt/s12` |
