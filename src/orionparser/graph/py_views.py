@@ -314,9 +314,13 @@ def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
     warnings = []
     levels, edges, order = {}, {}, []
     warned = set()
+    counted = set()          # (call, target): the walk to the callees and the one to the callers meet on a cycle
     rank = {M.CERTAIN: 0, "builtin": 0, M.CANDIDATE: 1, UNRESOLVED_CERTAINTY: 2}
 
     def add_edge(source, target, certainty, via, call):
+        if (call, target) in counted:
+            return
+        counted.add((call, target))
         key = (source, target)
         if not isinstance(target, str) or not target.startswith("builtin:"):
             if g.nodes[target]["kind"] == M.UNRESOLVED:

@@ -1041,6 +1041,14 @@
   ],
   "result": "match"
  },
+ "bd6_recursion.c": {
+  "tier": "strict",
+  "functions": 8,
+  "constants": 0,
+  "dropped": 0,
+  "syntactic_differs": [],
+  "result": "match"
+ },
  "c01_asm_statements.c": {
   "tier": "strict",
   "functions": 7,

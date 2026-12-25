@@ -21,7 +21,7 @@ NAMES = ["a04_blockextern.c", "a7_decl_an_block_proto.c", "a7_decl_an_return_bou
          "c05_asm_labels.c", "k04_block_extern.c", "k05_composite_arrays.c", "r03_implicit_call.c", "r10_shadow.c",
          "bd1_block_decl_later_def.c", "bd2_block_decl_many.c", "bd3_block_decl_knr_pointer.c",
          "bd4_block_extern_var_init.c", "bd5_calls_as_written.c", "a9u_builtin_types.c", "b10_align.c",
-         "r08_vla.c", "r09_callshapes.c", "r24_mix.c", "a15_misc.c",
+         "r08_vla.c", "r09_callshapes.c", "r24_mix.c", "a15_misc.c", "bd6_recursion.c",
          "p2_inline", "p10_weak", "p12_inline_in_c", "p13_gnu_inline", "p14_block_extern"]
 pytestmark = pytest.mark.skipif(not (shutil.which("clang") and shutil.which("llvm-nm") and calls.TARGET.is_dir()),
                                 reason="needs clang, llvm-nm and the target profile")

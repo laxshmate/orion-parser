@@ -14,7 +14,7 @@ they say with libclang's cursors of the same .c files (clang preprocesses them i
             clang (``(*f)()``, ``_Generic``, ``__builtin_choose_expr``, a comma) it must be among the candidates
   analyze   the call_tree of one file (``_c_summary``) or of a project (``_project_calls``): (caller, callee, line)
   calltree  ``graph --kind calltree --symbol F`` for every definition F: the callees of F with the number of calls
-            (the edge's weight) and the callers of F
+            (the edge's weight) and the callers of F; at depth 2 / 2 the weight of every direct edge
 
 The calls are those **as written** (spec §6.1, §12.8: the syntactic form, not the semantic one of the JSON AST):
 excess and overridden initializers, typeof and sizeof operands, array sizes of declarators and parameters count,
@@ -228,7 +228,7 @@ def orion_facts(paths, folder, options):
     else:
         g = build_project(folder, use_cache=False, tolerant=True, **options)
         summary = backend._project_calls(g)
-    facts = {"list-functions": [], "list-calls": [], "list-indirect": [], "analyze": [], "calltree": []}
+    facts = {"list-functions": [], "list-calls": [], "list-indirect": [], "analyze": [], "calltree": [], "calltree-weights": []}
     for row in lists.build_rows(g, "functions"):
         if row["definition"] == "definition" and row["callers"] is not None:
             facts["list-functions"].append((row["name"], Path(row["file"]).name, row["callers"], row["callees"]))
@@ -264,6 +264,13 @@ def orion_facts(paths, folder, options):
         down = tuple(sorted((boxes[e["to"]]["label"], e["weight"]) for e in named if e["from"] == func))
         up = tuple(sorted({boxes[e["from"]]["label"] for e in named if e["to"] == func}))
         facts["calltree"].append(((data["name"], Path(data["file"]).name), down, up))
+        # at the default depth 2 / 2, the weight of every direct edge (a call on a cycle of two or three functions
+        # is met by both walks only there)
+        deep = build_view(g, "calltree", data["name"], file=data["file"])
+        boxes = {n["id"]: n for n in deep["nodes"]}
+        facts["calltree-weights"].extend(
+            ((boxes[e["from"]]["label"], Path(nodes[e["from"]]["file"]).name), boxes[e["to"]]["label"], e["weight"])
+            for e in deep["edges"] if e["type"] == "call" and e["certainty"] == M.CERTAIN)
     return facts, candidates
 
 
@@ -322,6 +329,15 @@ def compare(units, paths, folder, options, rejected=()):
         if (down, up) not in expected:
             wrong.append((key, down, up, "clang: " + str(sorted(trees[key]))))
     differ("calltree", [], wrong)
+    written = {}
+    for f in defined.values():
+        key = (f["name"], Path(f["file"]).name)
+        counts = Counter(name for _, _, name, _ in f["calls"] if name is not None)
+        for name, count in counts.items():
+            written.setdefault((key, name), set()).add(count + pointed[(key[1], key[0], name)])
+    differ("calltree-weights", [], {(key, callee, weight, "clang: " + str(sorted(written.get((key, callee), ()))))
+                                   for key, callee, weight in ours["calltree-weights"]
+                                   if weight not in written.get((key, callee), ())})
     return differences
 
 
