@@ -1,4 +1,10 @@
 """Class members, executable blocks and expression grammar for Java."""
+# The field an expression starts with, unless it starts with a token of its own.
+_FIRST = {"BinaryExpression": ("left",), "AssignmentExpression": ("left",), "ConditionalExpression": ("condition",),
+          "InstanceOfExpression": ("operand",), "MethodReference": ("qualifier",), "MemberAccess": ("receiver",),
+          "MethodInvocation": ("receiver",), "ArrayAccess": ("array",)}
+
+
 class MemberRules:
     # A cast may introduce a lambda inside another expression. Keep the longest
     # expression in its body using the same precedence as the binary productions.
@@ -622,6 +628,22 @@ class MemberRules:
             self.check_named_type(qualifier["name"], p.lexpos(1))
         p[0] = self.method_reference(qualifier, p[len(p)-2], p[len(p)-1], p.lexpos(len(p)-1))
 
+    @staticmethod
+    def starts_with_annotation(node):
+        """`@A B::c`, also as the first operand of an expression."""
+        while node is not None:
+            if node["type"] == "MethodReference" and node["qualifier"].get("annotations"):
+                return True
+            node = next((node[field] for field in _FIRST.get(node["type"], ()) if node.get(field)), None)
+        return False
+
+    def check_not_annotated(self, node, offset):
+        """javac reads an annotation behind `case` and in an annotation as what it is there (a modifier of a pattern, an
+        annotation), and nothing but `::` after an annotated method reference.  None of these programs has a meaning:
+        a method reference is not a constant and has no members."""
+        if self.starts_with_annotation(node):
+            raise self.source.error(offset, "annotated method reference is not permitted here")
+
     def check_explicit_arguments(self, arguments, offset):
         """Type arguments of a call, a constructor or a method reference (JLS 8.8.7.1, 15.9, 15.12, 15.13)."""
         if any(argument["type"] == "Wildcard" for argument in arguments or ()):
@@ -830,6 +852,7 @@ class MemberRules:
     def p_case_constants(self, p):
         """constants : conditional
                      | constants ',' conditional"""
+        self.check_not_annotated(p[len(p)-1], p.lexpos(len(p)-1))
         if len(p) == 2:
             p[0] = [p[1]]
         else:
@@ -973,6 +996,8 @@ class MemberRules:
                    | new_class
                    | new_class '{' members '}'"""
         kind = p.slice[1].type
+        if kind == "primary":
+            self.check_not_annotated(p[1], p.lexpos(2))
         if kind == "new_class":
             p[0] = p[1]
             if len(p) == 5:
@@ -1046,6 +1071,7 @@ class MemberRules:
         elif p.slice[1].type == "name":
             p[0] = {"type": "NameExpression", "name": p[1]}
         else:
+            self.check_not_annotated(p[1], p.lexpos(2))
             p[0] = p[1]
 
     def p_new_array(self, p):
@@ -1101,6 +1127,8 @@ class MemberRules:
         """primary : name '.' type_arguments IDENT '(' arguments_opt ')'
                    | primary '.' type_arguments IDENT '(' arguments_opt ')'"""
         self.check_explicit_arguments(p[3], p.lexpos(3))
+        if p.slice[1].type == "primary":
+            self.check_not_annotated(p[1], p.lexpos(2))
         receiver = {"type": "NameExpression", "name": p[1]} if p.slice[1].type == "name" else p[1]
         p[0] = {"type": "MethodInvocation", "name": p[4], "receiver": receiver, "arguments": p[6], "typeArguments": p[3]}
 

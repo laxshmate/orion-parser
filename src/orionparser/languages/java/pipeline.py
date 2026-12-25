@@ -213,6 +213,7 @@ class JavaGrammar(MemberRules, DeclarationRules):
                             | '{' annotation_values '}'
                             | '{' annotation_values ',' '}'"""
         if len(p) == 2:
+            self.check_not_annotated(p[1], p.lexpos(1))
             p[0] = p[1]
         else:
             p[0] = {"type": "ElementValueArrayInitializer", "values": p[2] if p.slice[2].type == "annotation_values" else []}

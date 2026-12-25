@@ -365,6 +365,14 @@ def test_cast_before_an_annotated_method_reference_or_a_sign():
     assert member("int i = (a[0]) + 1;")["variables"][0]["initializer"]["type"] == "BinaryExpression"
 
 
+def test_annotated_method_references_where_they_mean_nothing():
+    for wrong in ("Object o = @X B::c.x;", "Object o = @X B::c.<T>x();", "Object o = @X B::c[0];", "@Z(@X B::c) int o;", "@Z(a = @X B::c == 1) int o;",
+                  "void m() { switch (a) { case @X B::c: } }", "void m() { switch (a) { case 1, @X B::c -> { } } }"):
+        assert refused("class A { " + wrong + " }"), wrong
+    for right in ("Object o = @X B::c::d;", "Object o = (@X B::c).x;", "@Z((@X B::c)) int o;", "Object o = f(@X B::c == 1);"):
+        assert refused("class A { " + right + " }") is None, right
+
+
 def test_final_before_a_record_pattern():
     pattern = member("boolean b = o instanceof final B(final C(int a));")["variables"][0]["initializer"]["test"]
     assert pattern["modifiers"] == ["final"] and pattern["components"][0]["modifiers"] == ["final"]
