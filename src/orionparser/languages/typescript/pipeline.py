@@ -4195,12 +4195,10 @@ class TypeScriptPipeline(JavaScriptPipeline):
     def _ordinary_decides(doubtful, error):
         """Whether the reading without the first pass (its error or None) replaces a diagnostic of the first pass."""
         ordinary = doubtful.ordinary
-        if error is not None and error.code is None:
-            return False    # it names no diagnostic of the compiler
-        if ordinary is ACCEPTED or ordinary.offset > doubtful.offset:
-            # Neither finds anything wrong at the place of the diagnostic.
-            return error is None or error.offset > doubtful.offset
-        return (error is not None and error.offset < doubtful.offset
+        if ordinary is ACCEPTED:
+            # An error without a code names no diagnostic of the compiler.
+            return error is None or error.code is not None and error.offset > doubtful.offset
+        return (error is not None and error.code is not None and ordinary.offset != doubtful.offset
                 and (error.code, error.offset) == (ordinary.code, ordinary.offset))
 
     def _read_once(self, source, collected, script, result, first_pass_contexts, forced, stopped_at):

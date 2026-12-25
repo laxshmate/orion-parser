@@ -1012,18 +1012,18 @@ This path is not limited to `await /.../`. It is taken by every file that has an
 The list of recoveries does not protect against a wrong decision that one of them applies. The first version took a decorator call without arguments, `a?.<T>()`, a generator method at the start of a line, and `await` as a parameter of an `async` function for missing operands, and rejected such files; an earlier claim here that all 18,675 reproduced first passes were equal to the compiler's only held for inputs without these forms. Two things follow:
 
 * The forms are in the `replay` group of `check_ts_diag_variants.py`, on both sides of an awaited regular expression.
-* A diagnostic of the first pass inside a kept statement is checked before it is reported. The grammar without the recoveries reads the kept statements around it, and the file is also read without the first pass. The second reading decides when the ordinary grammar finds nothing up to the place of the diagnostic and the second reading does not either, or when both name the same earlier diagnostic. A diagnostic in an awaiting statement or at the first token after it is not checked: that is where the missing part of the statement is reported, and the ordinary grammar cannot see it. An error without a compiler number never replaces a diagnostic.
+* A diagnostic of the first pass inside a kept statement is checked before it is reported. The grammar without the recoveries reads the kept statements around it, and the file is also read without the first pass. The second reading decides when the ordinary grammar accepts those statements and the second reading finds nothing up to the place of the diagnostic either, or when both name the same diagnostic at another place. A diagnostic in an awaiting statement or at the first token after it is not checked: that is where the missing part of the statement is reported, and the ordinary grammar cannot see it. An error without a compiler number never replaces a diagnostic.
 
 The condition was chosen from recorded readings of the first version: all 238 inputs of the independent check TS-D2 that the first version had made worse, and 3,000 of the 6,624 inputs that it had repaired. The table holds those with a diagnostic of the first pass in a kept statement.
 
 | What the ordinary grammar says about the kept statements | Reading that is used | Two passes right, other reading wrong | Two passes wrong, other reading right |
 |---|---|---|---|
-| nothing up to the diagnostic; the other reading accepts or has a later diagnostic | without the first pass | 0 | 147 |
-| nothing up to the diagnostic; the other reading has only an error without a number | two passes | 11 | 0 |
-| nothing up to the diagnostic; the other reading has an error at or before it | two passes | 31 | 0 |
+| nothing; the other reading accepts or has a later diagnostic | without the first pass | 0 | 144 |
+| nothing; the other reading has only an error without a number | two passes | 7 | 0 |
+| nothing; the other reading has an error at or before the diagnostic | two passes | 31 | 0 |
 | an error at the same place | two passes | 283 | 1 |
-| an earlier diagnostic; the other reading has the same one | without the first pass | 0 | 29 |
-| an earlier diagnostic; the other reading differs | two passes | 326 | 0 |
+| a diagnostic elsewhere; the other reading has the same one | without the first pass | 0 | 32 |
+| an error elsewhere; the other reading differs | two passes | 330 | 0 |
 | not asked: the end of an awaiting statement | two passes | 555 | 2 |
 
 With this check alone, and none of the corrections of the single forms, 49 of the 238 inputs still differed and 1 of 450 repaired ones was lost (corrected since). Of the 49, 42 were `await` as a parameter of an `async` function, which the second pass refused; the check covers only the diagnostics of the first pass.
