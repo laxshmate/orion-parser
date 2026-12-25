@@ -223,6 +223,7 @@ class TypeChecks:
     """Mixin of CGraphBuilder (after SemanticChecks): full types of declarations and expressions, and the checks."""
 
     def types_init(self, unit):
+        self.typeof_checked = set()     # ids of the operands of `__typeof__` / `_Atomic( )` typeof_errors went through
         self.knr_merged = {}        # Func node last declared by an old-style definition → its merged prototype
         self.declared_quals = {}    # Func node → parameter_use of the parameters of its last declaration
         self.inherited_prototypes = set()   # Funcs whose last declaration `int f();` took an earlier prototype
@@ -1951,6 +1952,11 @@ class TypeChecks:
                 return True
         if self.check_asm_immediate(constraint, e):
             return True
+        if self.memory_constraint(constraint) and not register:
+            whole = self.expr_ft(self.without_parens(e))        # (in memory: an array does not decay)
+            if whole is not None and whole[0] == "a" and whole[2] is None:
+                self.type_reject(at, f"dereference of pointer to incomplete type {self.show(unqual(whole))}")
+                return True
         t = self.value_ft(e)
         if t is None:
             return False
@@ -3292,7 +3298,7 @@ class TypeChecks:
                 return
             if self.compatible(source[1], target[1]):
                 self.type_reject(offset, f"initialization of an array of type {self.show(target)} from a compound "
-                                         f"literal of type {self.show(source)} is a GNU extension", "ext")
+                                         f"literal of type {self.show(source)} is a GNU extension", "pedantic")
                 return
         is_char = element[0] == "b" and element[1] in ("char", "signed char", "unsigned char")
         wide_compatible = any(self.compatible(w, element) for w in self.wide_types().values())

@@ -615,6 +615,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 return found
         return None
 
+    def nodes_category(self, node):
+        return self.nodes[node].get("category") if node is not None else None
+
     def at_file_scope(self):
         return len(self.scopes) == 1
 
@@ -761,11 +764,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 base = (found, ()) if found is not None and self.nodes[found]["kind"] == M.TYPE else (
                     (spec["name"], M.REASON_TYPE_NAME, spec), ())
             elif kind in ("StructSpecifier", "UnionSpecifier", "EnumSpecifier"):
+                if spec.get("members") is not None or spec.get("enumerators") is not None:
+                    self.attributes_read_before(spec, specs)
                 node, defined = self.tag(spec, standalone)
                 base = (node, ())
                 if defined:
                     created.append(node)
             elif kind == "AtomicType":
+                self.attributes_read_before(spec, specs)
+                self.typeof_errors(spec["target"])
                 # (ConvertDeclSpecToType, with the declarator; audit9 Zg)
                 base = self.type_name(spec["target"])
                 if standalone or nameless:
@@ -775,6 +782,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 if not hold_type:
                     self.release(held)
             elif kind == "GNUTypeof":
+                self.attributes_read_before(spec, specs)
+                self.typeof_errors(spec["operand"])
                 base = self.typeof_type(spec)
                 typeof_dims = self.typeof_dims.get(id(spec), [])
             elif kind == "AlignmentSpecifier":
@@ -852,12 +861,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if found:
             # (`(__attribute__((vector_size(16))) int)`: a type attribute of the type name makes the vector of
             # the specifier type — audit9 T)
-            typed = self.typed_by_attributes(base, found, [], 0, info.get("words", "")) if found else base
+            self.about(type_name)                   # (made once its `)` is read)
+            typed = self.typed_by_attributes(base, found, [], 0, info.get("words", ""))
             base = typed if typed is not None else base
         return (base[0], self.derivs(chain) + base[1])
 
     def type_name_of(self, node, type_name, start=50, record=True, evaluated=False):
         """A type name used by an operator: ``operand_type``, type edges and its array bounds as nodes."""
+        if self.attribute_offsets and self.type_name_groups(type_name) != ([], []) and not self.defines_tag(type_name):
+            # (the bounds are read before the type is made: `sizeof(__attribute__((regparm(9))) int[y.m])`)
+            self.type_name_beginning(type_name)
+            self.bound_errors(self.chain(type_name["declarator"])[1], ())
         ct = self.type_name(type_name)         # (declares a tag it names first: `sizeof(struct X[1])`)
         self.check_type_name(type_name)
         if record:
@@ -1018,7 +1032,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 if field["declarator"] is None:
                     if field.get("width") is not None:
                         self.check_member(node, None, self.declaration_ft(info, []), None, [], field["width"],
-                                          None, self.start_of(member), seen)
+                                          None, self.leading_attributes(self.start_of(member)), seen)
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
                         # (its `aligned` / `packed` / `mode` place it as a named one's do — audit8 R22)
                         position = next(i for i, f in enumerate(member["members"]) if f is field)
@@ -1042,24 +1056,33 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 position = next(i for i, f in enumerate(member["members"]) if f is field)
                 self.cur_member = (member, field, member["members"][position + 1]
                                    if position + 1 < len(member["members"]) else None)
-                typed = []
-                try:
-                    self.type_attributes(own, lambda: typed.append(self.declaration_ft(info, chain, marks=marks)))
-                    field_ft = typed[0]
-                finally:
-                    self.cur_member = saved_member
-                field_at = self.name_offset(field["declarator"])
                 groups = self.member_attribute_groups(member, field)
                 leading, trailing = self.attributes_beside(groups, field["declarator"])
                 self.check_attribute_parse(leading)
                 self.check_parameter_shapes(chain)
+                # (the width is read before the declarator is acted on; its value is one of ActOnField's checks, before
+                # the attributes: spec 12.22.23 K7)
+                early = width is not None and not has_statement_expression(width) and not self.names_unresolved(width) \
+                    and self.read_at_once(width)
+                if early:
+                    self.operand_errors(width)
+                typed = []
+                try:
+                    self.type_attributes(own, lambda: typed.append(self.declaration_ft(info, chain, marks=marks)))
+                    field_ft = typed[0]
+                    # (one that `mode` changes: as it is written, for the checks before the attributes)
+                    member_ft = field_ft if field_ft is not None else self.derive_ft(self.info_ft(info), chain)
+                finally:
+                    self.cur_member = saved_member
+                field_at = self.name_offset(field["declarator"])
                 shape = self.hold(self.check_attribute_parse, trailing)
                 shape += self.hold(self.release_specified, info)
                 first, last, modes = self.made_type_errors(
                     member, field, member["members"][position + 1] if position + 1 < len(member["members"]) else None,
                     info, chain, own)
-                shape += first
-                shape += self.hold(self.acting_on, own, self.check_declarator_shape, self.declaration_ft(info, []), chain,
+                counts = self.type_attribute_errors(groups, chain, own)
+                shape += self.in_place(counts[0], first)
+                shape += self.hold(self.acting_on, own, self.check_declarator_shape, self.specified_ft(info), chain,
                                   name, info.get("specifiers"))
                 prebuilt = None
                 if width is not None and self.fn is not None and _has_statement_expression(width):
@@ -1071,8 +1094,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 # (the range of a width is checked with the other checks of VerifyBitField (check_bitfield, held),
                 # with its folded value, after the width's own diagnostics - audit9 U B1/B2)
                 # (Sema::ActOnField: CheckFieldDecl, then the attributes; audit9 Zg)
-                later = last + variably + self.hold(self.acting_on, ("later", own), self.check_member, node, name, field_ft, field_at, chain,
+                later = self.in_place(counts[1], last) + variably + self.hold(self.acting_on, ("later", own), self.check_member, node, name, member_ft, field_at, chain,
                                   width, None, self.start_of(member), seen)
+                bit_width = self.folded(width) if width is not None else None   # None when not solved
+                held = None
+                if width is not None:
+                    held = self.hold(self.acting_on, own, self.check_bitfield, width, bit_width, name,
+                                     self.name_offset(field["declarator"]), member_ft, self.start_of(member))
+                if early:
+                    later, held = later + held, None
                 later += self.attributes_as_written(
                     self.by_place(self.hold(
                         self.acting_on, ("later", own), self.check_attribute_sema, groups, "field", field_ft, name,
@@ -1081,11 +1111,6 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                               field_ft, groups))
                 seen.add(name)
                 flexible.append((name, field_ft, field_at))
-                bit_width = self.folded(width) if width is not None else None   # None when not solved
-                held = None
-                if width is not None:
-                    held = self.hold(self.acting_on, own, self.check_bitfield, width, bit_width, name,
-                                     self.name_offset(field["declarator"]), field_ft, self.start_of(member))
                 idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.{name}")
                 var = self.add(M.VAR, None, idspec, loc=self.where(self.declarator_loc(field, field["declarator"])),
                                name=name, type=self.render(info["words"], chain),
@@ -1622,10 +1647,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.held_rejects = later
         at = self.name_offset(item["declarator"])
         first, last, modes = self.made_type_errors(self.cur_decl, item, self.item_after(item), info, chain, at)
-        shape += first
-        shape += self.hold(self.acting_on, at, self.check_declarator_shape, self.declaration_ft(info, []), chain, name,
+        counts = self.type_attribute_errors(self.unlabelled(groups), chain, at)
+        shape += self.in_place(counts[0], first)
+        shape += self.hold(self.acting_on, at, self.check_declarator_shape, self.specified_ft(info), chain, name,
                            info.get("specifiers"))
-        later[:0] = last                    # (after the bounds of its arrays)
+        later[:0] = self.in_place(counts[1], last)      # (after the bounds of its arrays)
         self.acting_on(("later", at), self.check_alignas_subject, info.get("specifiers"))
         self.release(self.by_place(self.hold(
             self.acting_on, ("later", at), self.check_attribute_sema, groups, "typedef", self.declaration_ft(info, chain),
@@ -1721,13 +1747,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.decl_held[0].extend(self.hold(self.release_specified, info))
         saved_acting, self.acting = self.acting, self.name_offset(outer.get("declarator"))
         outer_held, self.held_rejects = self.held_rejects, self.decl_held[1]
+        counts = self.type_attribute_errors(self.unlabelled(groups), chain, self.acting)
+        self.decl_held[0].extend(counts[0])
         if not via_typedef:
-            self.check_declarator_shape(self.declaration_ft(info, []), chain, name, info.get("specifiers"))
             if self.check_on and self.cur_decl is not None and self.attribute_around(self.cur_decl):
                 found = self.vector_attribute_scope()       # (a vector of the return type: audit9 Z)
                 if found is not None and found[0]:
-                    self.check_parameter_specifiers(None, info.get("specifiers") or (), chain, [
-                        f for f in found[0] if f[1] != "mode"], ())
+                    self.decl_held[0].extend((*kept[:3], ("specifiers", self.acting), *kept[4:]) for kept in self.hold(
+                        self.check_parameter_specifiers, None, info.get("specifiers") or (), chain, [
+                            f for f in found[0] if f[1] != "mode"], ()))
+            self.check_declarator_shape(self.specified_ft(info), chain, name, info.get("specifiers"))
             if item is None:
                 self.check_knr_types(decl)
             if self.check_on and any(self.vla_bound(b) for b in self.vm_bounds(chain[1:] + self.typedef_chain(info))):
@@ -1735,6 +1764,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.about(None)
                 self.type_reject(self.name_offset(outer.get("declarator")),
                                  "function declaration cannot have variably modified type")
+        self.held_rejects.extend(counts[1])
         self.acting = ("later", self.acting)
         if "_Thread_local" in info["storage"]:
             self.check_thread_local_function(decl, self.name_offset(outer.get("declarator")))
@@ -2062,6 +2092,22 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 acting = ("specifiers", name_at) if "vector" in held[1] else self.acting
             self.acting_on(acting, self.release, [held[:3]])
 
+    def specified_ft(self, info):
+        """The type the declarator's chunks are made from; one that an attribute changes in a way not known here (`mode`;
+        a vector of a wrong size) as it is written: complete all the same (spec 12.22.23 K4)."""
+        t = self.declaration_ft(info, [])
+        return t if t is not None else self.info_ft(info)
+
+    def unlabelled(self, groups):
+        """``groups`` of the declaration being read without those of a label before it (`L: __attribute__((…)) int x;`)."""
+        after = self.after_label(self.cur_decl) if groups and isinstance(self.cur_decl, dict) and self.fn is not None else 0
+        return [g for g in groups if g >= after] if after else groups
+
+    @staticmethod
+    def in_place(counts, made):
+        """Two lists of held errors of type attributes (type_attribute_errors, made_type_errors), as written."""
+        return sorted(counts + made, key=lambda kept: kept[0]) if counts else made
+
     def release_specified(self, info):
         """The errors of the specified type (specs, ``hold_type``), with the first declarator."""
         held, info["held"] = info.get("held") or (), ()
@@ -2091,10 +2137,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         shape += self.hold(self.release_specified, info)
         first, last, modes = self.made_type_errors(self.cur_decl, item, self.item_after(item), info, chain,
                                                    self.declaring_offset)
-        shape += first
-        shape += self.hold(self.check_declarator_shape, self.declaration_ft(info, []), chain, name,
+        counts = self.type_attribute_errors(self.unlabelled(groups), chain, self.declaring_offset)
+        shape += self.in_place(counts[0], first)
+        shape += self.hold(self.check_declarator_shape, self.specified_ft(info), chain, name,
                            info.get("specifiers"))
-        self.held_rejects.extend(last)          # (after the bounds of its arrays)
+        self.held_rejects.extend(self.in_place(counts[1], last))    # (after the bounds of its arrays)
         # (then ProcessDeclAttributes, before the redeclaration checks: audit8 R16 / R17)
         self.acting = ("later", self.acting)            # (an error the parser finds may come between: audit9 Zc)
         if "register" in info["storage"]:
@@ -2444,6 +2491,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if innermost_first:
             found.reverse()
         index = start
+        known = []                  # (the bounds whose value must be known)
         checks = []                 # (the bounds' own checks: once the expressions of all of them are built)
         held = None
         if declared and self.decl_held is not None:         # (of the declarator that is acted on: declarator_held)
@@ -2471,7 +2519,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 # (audit9 N: once built - the names its statement expressions declare are known then)
                 checks += self.hold(self.acting_on, own, self.check_bound, size, self.constant(size), named)
             if self.check_on:
-                self.check_value_known(size, self.constant(size), "array bound")
+                known.append(size)
             self.edges.append((node, child, {"layer": M.AST, "role": "size", "index": index,
                                              "derivation": path}))
             index += 1
@@ -2479,6 +2527,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.release_declarator(held, checks)
         else:
             self.release(checks)
+        for size in known:          # (after the errors kept: an attribute of a member of `sizeof(struct { … })`)
+            self.check_value_known(size, self.constant(size), "array bound")
         return index
 
     def bound_owner(self, node):
@@ -2914,6 +2964,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
 
     def e_CastExpression(self, e, access, partial):
         node = self.ope(e, "Cast", f"({self.type_text(e['target'])})")
+        if self.attribute_offsets:
+            self.type_name_beginning(e["target"])       # (read before the operand)
         child = self.expr(e["operand"])
         self.ast(node, child, "operand", 0)
         # the array bounds of the type name come first, as written (and as libclang's TypeLoc walk)
@@ -3456,7 +3508,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         node = self.add(M.INIT, src, self.num(), loc=loc, type="list", name="")
         dims = list(dims or [])
         resolved = self.resolve(ct)
-        if resolved is not None and not resolved[1] and resolved[0] in self.vector_types:
+        if resolved is not None and not resolved[1] and not isinstance(resolved[0], tuple) \
+                and resolved[0] in self.vector_types:       # (a typeof Orion has no type for: not a key)
             self.vector_lists.add(id(src))      # (a vector's braces: evaluated whole - audit9 U QO)
         struct = self.struct_of(resolved)
         element = (resolved[0], resolved[1][1:]) if resolved is not None and resolved[1][:1] == (ARR,) else None

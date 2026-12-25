@@ -263,6 +263,9 @@ class CUnit:
         """``file:line:col: message`` of a place in the preprocessed text, placed as a parse error is (the
         recorded original position, Clang's rule for tokens from macro expansions; spec §12.1.3)."""
         error = CParseError(self.source, offset, message)
+        following = getattr(self, "following", {}).get((offset, message))
+        if following is not None:           # (at the end of the token before the one at ``following``)
+            error.after_previous = following
         text = source_diagnostic(self.source, self.path, error)
         result = getattr(self, "preprocess_result", None)
         if result is not None:
@@ -545,6 +548,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         # of that declarator's own Sema come later, though they stand before; audit9 Z)
         unacted, begins = getattr(error, "unacted", ()), getattr(error, "begins", None)
         acted_from, later = getattr(error, "acted_from", None), getattr(error, "later", None)
+        type_name = getattr(error, "type_name", None)
         # (what stands before the syntax error is complete, and the parser finds an error of its Sema: `static int
         # x(void) 5` in a block; audit9 Zc)
         first = next(iter(getattr(unit, "collected_checks", ())), None) if getattr(error, "acts_first", False) \
@@ -563,12 +567,27 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             elif acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
                     and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from):
                 continue
-            if begins is not None and at is not None and at >= begins:
-                continue
+            if begins is not None and at is not None and at >= begins and not (
+                    acting is None and start is not None and until is not None and until <= error.offset):
+                continue                # (but for an expression that is complete: `_Alignas(sizeof(struct q)) u x;`)
+            if (acted_from is not None or ("later", None) in unacted) and start is not None and until is not None \
+                    and acting is None and not _TYPE_NAME_ERROR.search(message) \
+                    and start <= error.offset < until:
+                continue                # (what holds the declarator is acted on after it: `_Alignas(int (void, int))`)
+            if acting is None and start is not None and until is not None and start <= error.offset < until \
+                    and _TYPE_NAME_ERROR.search(message) and re.match(
+                        r"GNU extension \((?:complex integer|plain '_Complex|duplicate)", getattr(error, "message", "")):
+                continue                # (the specifiers of a type name are finished before its type is made)
+            if type_name is not None and at is not None and at >= type_name[0] \
+                    and _TYPE_NAME_ERROR.search(message) and (at < type_name[1] or not _opened(
+                        error.source_text or "", type_name[1], at)):
+                continue                # (the type of a type name whose `)` is missing; spec 12.22.23 K5)
             if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
+            if "duplicate case value" in message and getattr(error, "message", "").startswith("multiple default labels"):
+                continue                # (ActOnFinishSwitchStmt: the labels are walked first, then the values sorted)
             name_at = acting[1] if isinstance(acting, tuple) else acting
-            if isinstance(name_at, int) and name_at > typo_limit and (start is None or isinstance(acting, tuple)):
+            if isinstance(name_at, int) and name_at > typo_limit - bool(getattr(error, "pending_flush", False)) and (start is None or isinstance(acting, tuple)):
                 # (a declarator whose name is not read yet — not an expression in its specifiers: audit9 Zc)
                 continue
             if name_at is not None and name_at == getattr(error, "process_at", None) != error.offset and start is None:
@@ -581,7 +600,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 continue                        # (it holds the literal: `if ((I4)5.xx)`)
             if literal is not None and at is not None and not at_once \
                     and not hasattr(extra.get("edit_preprocessed"), "literal") \
-                    and _attribute_begin(error.source_text, literal) <= at < literal:
+                    and _argument_begin(error.source_text, literal) <= at < literal:
                 continue                        # (the text of the attribute's argument with the literal in it: not read)
             if literal is not None and isinstance(name_at, int) and name_at < literal \
                     and _in_declarator_attribute(error.source_text, name_at, literal):
@@ -596,9 +615,22 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 found.append((at, message, start, until, specified))
         if not found and first is not None:
             return first[1]
-        if found or (complete and unacted and not extra.get("tolerant")):
+        if found or (complete and (unacted or getattr(error, "pedantic", False)) and not extra.get("tolerant")):
             break               # (complete: the declarator was read as a whole, the tolerant analysis cuts it)
     return _first_found(found)
+
+
+# (the errors of GetFullTypeForDeclarator, for a type name)
+_TYPE_NAME_ERROR = re.compile(r": (?:array size|size of array|zero size|array is too large|array has|function cannot return|"
+                              r"_Atomic cannot|__\w+ is not supported on this target|invalid vector|vector.size|'\w*vector\w*' attribute|'regparm'|zero vector)")
+
+
+def _opened(source, start, end):
+    """A `(` or `{` opened in [start, end) is open at ``end`` (a parameter list, the body of a tag)."""
+    depth = 0
+    for c in source[start:end]:
+        depth = depth + 1 if c in "({" else max(depth - 1, 0) if c in ")}" else depth
+    return depth > 0
 
 
 def _first_found(found):
@@ -643,6 +675,8 @@ def _attribute_after(source, offset, end):
     at = source.find("__attribute", offset, end)
     while at >= 0:
         between = source[offset:at]
+        if between.count("(") == between.count(")") and "," in between:
+            return end                      # (of another argument: `__builtin_va_arg(u, int __attribute__((…)))`)
         if between.count("(") <= between.count(")") and between.count("[") <= between.count("]") \
                 and between.count("{") <= between.count("}"):
             return at
@@ -664,6 +698,25 @@ def _attribute_begin(source, offset):
             if not depth:
                 return offset               # (it is closed before)
     return begin if opened and depth > 0 else offset
+
+
+def _argument_begin(source, offset):
+    """Where the argument of a GNU attribute that holds ``offset`` begins (`aligned(*x), aligned(08)`: the ones before
+    it are read), or ``offset`` outside an attribute; spec 12.22.23 K9."""
+    begin = at = _attribute_begin(source, offset)
+    if begin == offset:
+        return offset
+    depth = 0
+    for i in range(begin, offset):
+        c = source[i]
+        if c in "([{":
+            depth += 1
+            at = i + 1 if depth <= 3 else at
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth <= 3:
+            at = i + 1
+    return at
 
 
 def _in_declarator_attribute(source, name_at, offset):

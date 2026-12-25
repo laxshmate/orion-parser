@@ -483,8 +483,28 @@ class DeclarationRules:
                     v in apart if value == "_Thread_local" else
                     v == "_Thread_local" and value in apart)), None)
             if earlier not in (None, value):
-                raise self.error(offset, f"cannot combine with previous '{earlier}' declaration specifier")
+                raise self.specifier_error(offset, f"cannot combine with previous '{earlier}' declaration specifier",
+                                           state)
         state["mods"].append((value, offset))
+
+    def specifier_error(self, offset, message, state):
+        """An error at a declaration specifier: the arguments of the attributes and of the `_Alignas` written before it
+        are read (the text cut there, made a declaration, is looked at first); spec 12.22.23 K4."""
+        error = self.error(offset, message)
+        closing = self.completion_here()
+        if not self.tolerant and closing is not None and not getattr(error, "pending_flush", False):
+            typed = any(state[slot] for slot in ("width", "sign", "complex", "type"))
+            error.cut = offset
+            kinds = [sym.type for sym in self._parser.symstack]
+            parameter = self.open_bracket(kinds) == "PARAM_OPEN"
+            named = not closing.startswith(")") or parameter
+            error.completion = ("" if typed else "int ") + ("orion_declared " if named else "") + closing
+            if not named:               # (the type of the type name is not made)
+                begin = min([offset, *(state[slot][1] for slot in ("width", "sign", "complex", "type") if state[slot]),
+                             *(at for _, at in state["mods"])])
+                error.type_name = self.attribute_starts.get(begin, begin), offset
+            error.unacted = getattr(error, "unacted", frozenset()) | {-1}      # (complete: no other analysis)
+        return error
 
     def check_pending_modifier(self, stack):
         """The storage class on top of the parser's stack, shifted but not reduced: Clang takes each specifier as it
@@ -517,7 +537,8 @@ class DeclarationRules:
             if previous[0] == value and slot != "type":
                 self.require_gnu(offset, f"duplicate '{value}' declaration specifier")
                 return
-            raise self.error(offset, f"cannot combine with previous '{_shown(previous[0])}' declaration specifier")
+            raise self.specifier_error(offset, f"cannot combine with previous '{_shown(previous[0])}' declaration "
+                                               f"specifier", state)
         state[slot] = (value, offset)
 
     def finish_type_specifiers(self, state):
@@ -527,21 +548,21 @@ class DeclarationRules:
         width, sign, complex_, type_ = state["width"], state["sign"], state["complex"], state["type"]
         tname = type_[0] if type_ else None
         if sign is not None and tname is not None and tname not in _SIGNABLE:
-            raise self.error(sign[1], f"'{_shown(tname)}' cannot be signed or unsigned")
+            raise self.specifier_error(sign[1], f"'{_shown(tname)}' cannot be signed or unsigned", state)
         if sign is not None and tname is None:
             tname = "int"
         if width is not None:
             if tname is None:
                 tname = "int"
             elif not (tname == "int" or (width[0] == "long" and tname == "double")):
-                raise self.error(width[1], f"'{width[0]} {_shown(tname)}' is invalid")
+                raise self.specifier_error(width[1], f"'{width[0]} {_shown(tname)}' is invalid", state)
         if complex_ is not None and complex_[0] == "_Complex":
             if tname is None:
                 self.require_gnu(complex_[1], "plain '_Complex' requires a type specifier")
             elif tname in ("int", "char", "__int128"):
                 self.require_gnu(type_[1] if type_ else complex_[1], "complex integer types")
             elif tname not in _COMPLEXABLE:
-                raise self.error(complex_[1], f"'_Complex {_shown(tname)}' is invalid")
+                raise self.specifier_error(complex_[1], f"'_Complex {_shown(tname)}' is invalid", state)
         if complex_ is not None and complex_[0] == "_Imaginary":
             raise self.error(complex_[1], "imaginary types are not supported")
 
@@ -877,16 +898,18 @@ class DeclarationRules:
         p.set_lexpos(0, p.lexpos(1))
         tagged = p.slice[2].type == "TAG_NAME"
         if tagged:
+            other = len(p) == 3 and self.visible_tag(p[2], p.stack) not in (None, "enum")
             self.declare_tag(p, "enum", p[2])
             # enum tags in the scopes (key ("enum", tag)): `enum E` before any `enum E { … }` is a forward
             # reference, an extension Clang reports under -pedantic ("ISO C forbids forward references to 'enum'
             # types", at the tag); it declares the tag
             key = ("enum", p[2])
-            known = key in self.file_scope or any(hasattr(sym, "scope") and key in sym.scope for sym in p.stack)
+            # (a structure of that name: a tag of the wrong kind, Sema's error — no forward reference)
+            known = other or key in self.file_scope or any(hasattr(sym, "scope") and key in sym.scope for sym in p.stack)
             if not known and len(p) == 3:
                 self.require_gnu(p.lexpos(2), "forward reference to an 'enum' type")
             scope = next((sym.scope for sym in reversed(p.stack) if hasattr(sym, "scope")), self.file_scope)
-            if len(p) > 3 or not known:
+            if (len(p) > 3 or not known) and not other:
                 scope[key] = None
         p[0] = {"type": "EnumSpecifier", "tag": p[2] if tagged else None,
                 "enumerators": p[4 if tagged else 3] if len(p) > 3 else None}
