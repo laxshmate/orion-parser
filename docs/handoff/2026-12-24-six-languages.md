@@ -615,3 +615,39 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
   これまでの方針は「構文の正解役は acorn と Test262」(`f() = 1` で決めた)なので、方針と逆向きの変更になる。Checker J1b に、ES2024 の該当の節・acorn・V8・Test262 の事実を報告させている。
   勧めの案: 仕様(ES2024)が明確に誤りとする形は仕様に合わせ、仕様が受理する形は acorn に合わせる。事実が出たら、この案で直すか戻すかを決める。
 - **JavaScript: Checker J1b の PASS の受け入れ**: 「残る差」に無い差が 3 形あった(上の §3.4)。以前からの挙動で、実在のコードに 0 件なので、検証役の PASS を受け入れた。厳しく読むなら FAIL。3 形は次の直しに入れる。
+
+## 7. 期限(2026-12-25 08:00 UTC)の時点の状態
+
+期限が来たので、新しい作業は始めていない。次の作業者は、ここから読む。
+
+### 動いていた Maker と測定
+| 名前 | 状態 | 場所 |
+|---|---|---|
+| Maker TS-D3(TypeScript の 2 回目の差し戻し) | 報告はまだ。コミット済みの `eaf3b59c` まで push 済み(`cloud/ts-diag3`)。**取り込んでいない** | `/home/user/wt/tsd3`、道具 `/home/user/cktsd2-tsd3` |
+| Maker J3(JavaScript の残りのノードと CLI の接続、Checker J2 の指摘の直し) | 報告はまだ。最終版の検査中。先頭のコミットは `47e62f1a` のままで、コミットしていない変更が 4 ファイルある。**未 push** | `/home/user/wt/j3`(`cloud/js-j3`)、ログ `/opt/orion-env/log/j3` |
+| Python のコールツリーの再帰の二重計上の直し | 報告あり。`cloud/c-merge-fix` の `23f169c1` を push 済み。**取り込んでいない**(測り直す時間が無かった) | `/home/user/wt/cmf` |
+| 司令塔の測り直し(J1b + TS-D2、`676c585a`) | **未測定**。最初の段(テスト)の約 3 割で、2 時間の上限で止められた。再開は `bash /opt/orion-env/log/lang12/run.sh` | `/opt/orion-env/log/lang12`、木 `/home/user/wt/s12` |
+| 司令塔の測り直し(Java の JA1、`5c0d094a`) | **未測定**(順番が来なかった)。`bash /opt/orion-env/log/lang10/run.sh`。JA1b を取り込んだ `bcba0b8e` で測るほうがよい | `/opt/orion-env/log/lang10` |
+
+- Python の直しの Maker の報告: `py_views.py` が循環の上の同じ呼び出しを 2 回数えていた。新しい `check_py_calls.py`(CPython の `ast` と比較)で、682 本・呼び出し 52,596 件が差 0(直す前は 69 ファイル・256 件が、重みがちょうど 2 倍)。
+  `check_c_calls.py` に深さ 2 の辺の重みの比較を足した(相互再帰の二重計上を見逃す穴があった)。237 件で差 0。直していない点: `def f(self, /)` の中の `self.m()` が未解決(4 件)。
+
+### 統合ブランチ `cloud/six-langs` に入っているものと、検証の状態
+| 段階 | 検証役の判定 | 司令塔の測り直し |
+|---|---|---|
+| 共通の土台(言語の登録表、黙った失敗の明示) | まだ無い | 済み |
+| JavaScript J1 + J1b(モジュール判定) | **PASS**(Checker J1b) | J1 は済み。J1b は未測定 |
+| JavaScript J2(名前解決) | FAIL(直しは J3 の中。未取り込み) | 済み |
+| TypeScript TS-D + TS-D2(診断) | **FAIL**(Checker TS-D2。退行 238・例外 120。TS-D3 は未取り込み) | TS-D は済み。TS-D2 は未測定 |
+| Java V0(位置) | **PASS** | 済み |
+| Java JA1 + JA1b(名前解決) | JA1 は FAIL。JA1b の再検証はまだ | 未測定 |
+| C の結合の不具合・呼び出し関係の直し | まだ無い | 済み |
+
+**`cloud/six-langs` は、TypeScript の既知の退行(TS-D2)を含んでいる。**
+
+### 次にやること(順)
+1. TS-D3 と J3 の報告を受け取り(push されていなければ worktree から push)、取り込んで、固定したコミットで測り直す。それぞれ新しい検証役に渡す。
+2. `cloud/c-merge-fix` の `23f169c1` を取り込んで測り直す。
+3. JA1b の測り直しと再検証(Checker JA1b)。
+4. Checker J1b が挙げた 3 形と、TypeScript の T1(`continue` の次の行の `await (x)`)を直す。
+5. その後に、J4(制御フロー)以降、TypeScript のグラフ、Java の JA2、C++。
