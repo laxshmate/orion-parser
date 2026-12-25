@@ -7238,6 +7238,41 @@ t	203	CLASS	A	top	A
 v	180	x	FIELD	s	-	field	int	false
 v	189	z	FIELD	-	-	field	int	false
 v	74	x	FIELD	s	-	field	int	false
+# static-import-of-the-same-file
+a	103	read	-	open
+a	116	-	-	closed
+a	131	read	-	open
+a	150	-	-	closed
+a	152	-	-	closed
+a	158	read	-	closed
+a	28	-	-	closed
+a	30	-	-	closed
+a	97	-	-	closed
+m	117	f	METHOD	false	true	false	-	E	-
+n	103	X	ENUM_CONSTANT	=89
+n	116	E	ENUM	=95
+n	131	X	ENUM_CONSTANT	=89
+n	150	A	CLASS	=138
+n	152	E	ENUM	=95
+n	158	X	ENUM_CONSTANT	=89
+n	26	p	PACKAGE	~p
+n	28	A	CLASS	=138
+n	30	E	ENUM	=95
+n	32	X	-	-
+n	54	java	PACKAGE	~java
+n	59	util	PACKAGE	~java.util
+n	69	ArrayList	CLASS	~java.util.ArrayList
+n	76	String	CLASS	~java.lang.String
+n	9	p	PACKAGE	~p
+n	97	E	ENUM	=95
+t	136	CLASS	p.A$B	member	p.A.B
+t	138	CLASS	p.A	top	p.A
+t	161	CLASS	p.C	top	p.C
+t	95	ENUM	p.A$E	member	p.A.E
+v	153	e	FIELD	-	-	field	A.E	false
+v	89	X	ENUM_CONSTANT	sf	-	field	E	false
+v	92	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	98	e	FIELD	-	-	field	E	false
 # super-behind-an-open-class
 a	175	-	-	open
 a	183	read	-	open
@@ -9618,14 +9653,14 @@ v	134	v	FIELD	-	-	field	T	false
 v	83	t	FIELD	-	-	field	T	false
 # undecided-heads-in-an-open-class
 a	117	-	-	closed
-a	119	read	-	closed
+a	119	read	-	open
 a	123	-	-	open
 a	125	read	-	closed
 a	129	read	-	closed
 a	138	read	-	closed
 a	142	-	-	open
 a	144	-	-	closed
-a	146	read	-	closed
+a	146	read	-	open
 a	151	-	-	closed
 a	156	-	-	open
 a	158	-	-	closed

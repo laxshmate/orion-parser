@@ -265,13 +265,17 @@ class JavaAttrOracle {
             Set<Tree> around = Collections.newSetFromMap(new IdentityHashMap<>());
             boolean member = symbol.owner.kind == Kinds.Kind.TYP && !(symbol instanceof Symbol.TypeVariableSymbol);
             for (var p = paths.get(symbol).getParentPath(); p != null; p = p.getParentPath()) around.add(p.getLeaf());
+            boolean imported = member;          // by a static import of this file: found behind every class
+            for (var p = path; p != null; p = p.getParentPath()) {
+                if (p.getLeaf() instanceof JCTree.JCClassDecl type && symbol.isMemberOf(type.sym, types)) imported = false;
+            }
             Tree from = path.getLeaf();
             for (path = path.getParentPath(); path != null; from = path.getLeaf(), path = path.getParentPath()) {
                 if (!(path.getLeaf() instanceof JCTree.JCClassDecl type)) continue;
                 if (symbol.owner == type.sym) return false;
                 boolean body = type.defs.contains(from);
                 boolean last = member && body && symbol.isMemberOf(type.sym, types);
-                if (!last && around.contains(type)) return false;
+                if (!last && !imported && around.contains(type)) return false;
                 if (body && open(type.sym, new HashSet<>())) return true;
                 if (last) return false;
             }

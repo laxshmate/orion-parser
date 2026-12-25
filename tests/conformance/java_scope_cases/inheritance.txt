@@ -56,3 +56,5 @@ class A { static class Entry { } static class SimpleEntry<K, V> { } abstract sta
 class A { static class P { int x; } int x, y; void f() { class L extends P { } class P { int y; } class M extends L { int g() { return x + y; } } class N extends P { int g() { return x + y; } } } }
 //# inherited-type-from-outside-and-type-variable
 class Q<X> { } abstract class A<Entry> extends java.util.AbstractMap<String, String> { Entry a; class In extends Q<Entry> { } }
+//# static-import-of-the-same-file
+package p; import static p.A.E.X; class A extends java.util.ArrayList<String> { enum E { X, Y } E e = X; class B { E f() { return X; } } } class C { A.E e = X; }
