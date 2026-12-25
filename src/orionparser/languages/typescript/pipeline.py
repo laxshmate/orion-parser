@@ -1,5 +1,5 @@
 """TypeScript source-file grammar built on the ECMAScript PLY productions."""
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from copy import copy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -379,6 +379,21 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
             else:
                 error = self.error(offset, "identifier immediately after numeric literal", code=1351, length=length)
         self.record_numeric_error(token, error, consume_to)
+
+    line_breaks = None, ()
+
+    def error(self, offset, found, *, code=None, length=None):
+        """The error of the base class.  A module can hold thousands of provisional ones, so the lines are counted once."""
+        if self.line_breaks[0] is not self.source:
+            self.line_breaks = self.source, [match.span() for match in await_reparse.LINE_BREAK.finditer(self.source)]
+        breaks = self.line_breaks[1]
+        end = min(offset, len(self.source))
+        line = bisect_left(breaks, (end, 0))
+        start = min(breaks[line - 1][1], end) if line else 0
+        message = f"line {line + 1}, column {end - start + 1}: unexpected {found}"
+        if code is not None:
+            message += f" (TS{code})"
+        return SourceSyntaxError(offset, message, code=code, length=length)
 
     def record_numeric_error(self, token, error, consume_to):
         if self.script_pass is None:
