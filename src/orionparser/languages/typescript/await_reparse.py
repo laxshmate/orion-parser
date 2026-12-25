@@ -232,6 +232,19 @@ def rows_of(statements, awaits, skipped=()):
     return rows
 
 
+def kept_region(rows, offset):
+    """Where the kept statements around an offset start and end; None at the first token after an awaiting statement."""
+    index = bisect_right(rows, offset, key=lambda row: row.start) - 1
+    while index >= 0 and rows[index].awaits:
+        index -= 1
+    if index < 0 or index and rows[index - 1].awaits and offset <= rows[index].first:
+        return None
+    first = index
+    while first and not rows[first - 1].awaits:
+        first -= 1
+    return rows[first].start, rows[index].end
+
+
 def assemble(rows, errors, parse_again, fail):
     """The segments of the final file.  ``fail`` is called for the first diagnostic that survives, and raises.
 

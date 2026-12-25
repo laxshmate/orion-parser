@@ -171,6 +171,9 @@ def accepts_lookahead_before(parser, index, kind):
     return accepts_lookahead(earlier, kind)
 
 
+ACCEPTED = object()
+
+
 def conditional_separator(parser, *, after_identifier=False):
     prefix = ("IDENTIFIER",) if after_identifier else ()
     return stack_before_shift(parser, "COLON", prefix=prefix)[-2:] == ["QUESTION", "assignment"]
@@ -4109,6 +4112,22 @@ class TypeScriptPipeline(JavaScriptPipeline):
             self.repeated_comments = ()
             return None
 
+    def _ordinary_reading(self, source, breaks, rows, offset):
+        """What the grammar without the recoveries of the first pass says about the kept statements up to an offset.
+
+        ``ACCEPTED``, its error, or None when the offset is where an awaiting statement ends: its part that is
+        missing there is reported at the first token of the statement after it.
+        """
+        region = await_reparse.kept_region(rows, offset)
+        if region is None:
+            return None
+        start, end = region
+        try:
+            self._parse_statements(source[:end], [], "script", start=(start, bisect_right(breaks, start) + 1))
+        except SourceSyntaxError as error:
+            return error
+        return ACCEPTED
+
     def _parse_two_passes(self, source, collected, script, result):
         """The file as the compiler's two passes read it, or None when the first pass is not reproduced exactly.
 
@@ -4131,11 +4150,16 @@ class TypeScriptPipeline(JavaScriptPipeline):
             line = bisect_right(breaks, error.offset)
             column = error.offset - (breaks[line - 1] if line else 0) + 1
             reason = str(error).rpartition(": unexpected ")[2]
-            raise SourceSyntaxError(error.offset, f"line {line + 1}, column {column}: unexpected {reason}",
-                                    code=error.code, length=error.length)
+            final = SourceSyntaxError(error.offset, f"line {line + 1}, column {column}: unexpected {reason}",
+                                      code=error.code, length=error.length)
+            if first is not script:
+                final.ordinary = self._ordinary_reading(source, breaks, rows, error.offset)
+            raise final
 
         forced = self.syntax_options.forces_module(self.path, self.declaration_file)
         module = (forced or (first.has_jsx and self.jsx_implies_module()) or self.is_external_module(result, source))
+        body = result["body"]
+        rows = await_reparse.rows_of(body, [False] * len(body), getattr(first, "skipped", ()))
         if not module:
             if errors:
                 fail(errors[0])
@@ -4154,7 +4178,8 @@ class TypeScriptPipeline(JavaScriptPipeline):
             self._replace_tokens(collected, tokens)
             return dict(result, sourceType="module")
         comments = self.last_comments
-        segments = await_reparse.assemble(await_reparse.rows_of(body, awaits, getattr(first, "skipped", ())), errors,
+        rows = await_reparse.rows_of(body, awaits, getattr(first, "skipped", ()))
+        segments = await_reparse.assemble(rows, errors,
                                           lambda *region: self._parse_again(source, breaks, *region), fail)
         body, tokens, self.last_comments, self.repeated_comments = await_reparse.join(source, segments, body, tokens, comments)
         self._replace_tokens(collected, tokens)
@@ -4165,6 +4190,41 @@ class TypeScriptPipeline(JavaScriptPipeline):
     def _replace_tokens(collected, tokens):
         if collected is not None:
             collected[:] = tokens
+
+    @staticmethod
+    def _ordinary_decides(doubtful, error):
+        """Whether the reading without the first pass (its error or None) replaces a diagnostic of the first pass."""
+        ordinary = doubtful.ordinary
+        if error is not None and error.code is None:
+            return False    # it names no diagnostic of the compiler
+        if ordinary is ACCEPTED or ordinary.offset > doubtful.offset:
+            # Neither finds anything wrong at the place of the diagnostic.
+            return error is None or error.offset > doubtful.offset
+        return (error is not None and error.offset < doubtful.offset
+                and (error.code, error.offset) == (ordinary.code, ordinary.offset))
+
+    def _read_once(self, source, collected, script, result, first_pass_contexts, forced, stopped_at):
+        """The reading of a file whose first pass is not reproduced: a module is parsed again as a whole."""
+        known_module = (forced or script.incomplete_module_indicator or (script.has_jsx and self.jsx_implies_module())
+                        or self.is_external_module({"body": script.statements}, source))
+        if known_module or result is None:
+            if collected is not None:
+                collected.clear()
+            offsets = set()
+            if first_pass_contexts:
+                for statement in script.statements:
+                    offsets.update(retained_context_offsets(statement, first_pass_contexts))
+            try:
+                result = self._parse_goal(source, collected, "module", script_context_offsets=offsets)
+            except SourceSyntaxError as module_error:
+                if known_module or module_error.offset > stopped_at:
+                    raise
+                raise script.first_error from None
+            if script.first_error and not forced and not self.is_external_module(result, source):
+                raise script.first_error
+        elif script.first_error:
+            raise script.first_error
+        return result
 
     def _parse(self, source, collected, *, two_passes=True):
         self.repeated_comments = ()
@@ -4192,29 +4252,28 @@ class TypeScriptPipeline(JavaScriptPipeline):
                 stopped_at = len(source) if error.code == 1490 else error.offset
                 script.record(error)
 
-            exact = self._try_two_passes(source, collected, script, result) if reread and two_passes else None
+            # A diagnostic of the first pass that the ordinary grammar contradicts can come from a recovery that is not
+            # known here.  The reading without the first pass decides then, when it says the same as that grammar.
+            exact = doubtful = None
+            if reread and two_passes:
+                try:
+                    exact = self._try_two_passes(source, collected, script, result)
+                except SourceSyntaxError as error:
+                    if getattr(error, "ordinary", None) is None:
+                        raise
+                    doubtful = error
             self.read_twice = exact is not None
-            known_module = (forced or script.incomplete_module_indicator or (script.has_jsx and self.jsx_implies_module())
-                            or self.is_external_module({"body": script.statements}, source))
             if exact is not None:
                 result = exact
-            elif known_module or result is None:
-                if collected is not None:
-                    collected.clear()
-                offsets = set()
-                if first_pass_contexts:
-                    for statement in script.statements:
-                        offsets.update(retained_context_offsets(statement, first_pass_contexts))
+            else:
                 try:
-                    result = self._parse_goal(source, collected, "module", script_context_offsets=offsets)
-                except SourceSyntaxError as module_error:
-                    if known_module or module_error.offset > stopped_at:
+                    result = self._read_once(source, collected, script, result, first_pass_contexts, forced, stopped_at)
+                except SourceSyntaxError as error:
+                    if doubtful is None or self._ordinary_decides(doubtful, error):
                         raise
-                    raise script.first_error from None
-                if script.first_error and not forced and not self.is_external_module(result, source):
-                    raise script.first_error
-            elif script.first_error:
-                raise script.first_error
+                    raise doubtful from None
+                if doubtful is not None and not self._ordinary_decides(doubtful, None):
+                    raise doubtful
         result.update(scriptKind=self.script_kind, declarationFile=self.declaration_file)
         directives = references(source)
         if directives:
