@@ -286,6 +286,8 @@ def compare(source, tree, g, lines, lenient=True):
                 + ("e" if data.get("effectively_final") else "")
             if data.get("effectively_final_undecided"):
                 counts["effectively final not decided"] += 1
+                if not lenient:
+                    problems.append(f"{at}: whether {name} is effectively final is not decided")
                 mine = flags
             if (mine or "-") != flags:
                 problems.append(f"{at}: {name} has the flags {flags}, the graph says {mine or '-'}")
@@ -374,8 +376,7 @@ def erased(types):
 
 
 def compare_variable(data, row, captured, counts):
-    """The attributes of a variable besides its flags.  A type with an annotation is not compared: javac prints it in
-    another order."""
+    """The attributes of a variable besides its flags.  A type with an annotation is not compared."""
     kind = {J.D_STATIC: J.D_FIELD, J.D_ENUM: J.D_FIELD, J.D_RECORD: J.D_FIELD}.get(data["decl_kind"], data["decl_kind"])
     if kind != row[6]:
         yield f"declared as {row[6]}, the graph says {kind}"
@@ -602,7 +603,8 @@ def answers(args, classes, module, names):
         listing = output.with_suffix(".lst")
         listing.write_text("\n".join(names))
         start = time.time()
-        oracle(args.jdk, classes, ["--patch", f"{module}={module}", f"@{listing}"], output, cwd=args.work / "src")
+        oracle(args.jdk, classes, ["--patch", f"{module}={module}", f"@{listing}"], output, memory=args.memory,
+               cwd=args.work / "src")
         note.write_text(json.dumps({"key": key, "seconds": round(time.time() - start, 1), "files": len(names)}))
     return output, json.loads(note.read_text())
 
@@ -760,6 +762,7 @@ def main():
     cli.add_argument("--sample", type=int, default=1, help="every Nth file of each module")
     cli.add_argument("--bundle", type=int, default=40)
     cli.add_argument("--jobs", type=int, default=1)
+    cli.add_argument("--memory", default="4g", help="the heap of javac for a module (--all)")
     cli.add_argument("--answers", type=Path, help="write javac's answers for the cases (tests/graph_java/answers.txt)")
     args = cli.parse_args()
     args.jdk = args.jdk.resolve()

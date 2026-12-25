@@ -1026,7 +1026,7 @@ import の `*`、`C.class` の `class`、点つきのモジュール名の途中
   `is_varargs` / `throws` / `ret_type` / `signature`(引数の型)、型の `nesting` / `fqn` / 名前、ラムダの範囲。**余計に慎重な未解決**: 答えがこのファイルにあり、使う所と
   宣言の間の型の親が全部たどれるのに「継承したメンバかもしれない」で開いたものは差(正解側が `javac` の木から計算する。`T.x` の `T` のように、手前にフィールドが
   ありうる型の名前は除く)。未決定の `captured` は、決まった捕捉があるなら差。
-- **比べていない属性** [JA1b]: 注釈つきの型の綴り(`javac` は並べ替えて書く)、`qualname`・ID・`text`・`depth`・`scope_kind`・`modifiers`・`bounds`・`package`、record の成分の
+- **比べていない属性** [JA1b]: 注釈つきの型の綴り(`@` を含むものは検査から除いている)、`qualname`・ID・`text`・`depth`・`scope_kind`・`modifiers`・`bounds`・`package`、record の成分の
   `Var(component)` と `component`、`blocked_by` と `lexical` の中身(件数だけ出す)、ast 層の親、未解決の理由の細かい区別(import / ファイルに無い / 受け手の型 / 先頭が決まらない)、
   `Ope.qualified`、`Jump.type`、初期化子の `Func` とブロックの過不足。`javac` に対応する答えが無いか、`validate_java_graph` か単体テストだけが見る。
 - `check_java_mutations.py`: 生成器の写しの 1 か所を書き換える 164 種。全部を事例集が検出する。
