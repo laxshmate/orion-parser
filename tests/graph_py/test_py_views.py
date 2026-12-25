@@ -446,3 +446,14 @@ def test_flowchart_draws_unreachable_statements_faded(py_graph):
     never = node(view, 'print("never")')
     assert never["type"] == "ghost" and "到達しない" in never.get("detail", "")
     assert any("到達しない文" in w["message"] for w in view["warnings"])
+
+
+def test_calltree_counts_each_call_of_a_recursion_once(tmp_path):
+    """The walk to the callees and the one to the callers both meet a call on a cycle (it was counted twice)."""
+    path = tmp_path / "r.py"
+    path.write_text("def a(n):\n    return a(n - 1) + b(n) if n else 0\n\n\ndef b(n):\n    return a(n) + a(n)\n",
+                    encoding="utf-8")
+    view = build_py_view(build_py_graph(path), "calltree", "a")
+    name = {node["id"]: node["label"] for node in view["nodes"]}
+    assert {(name[e["from"]], name[e["to"]]): e["weight"] for e in view["edges"]} == \
+        {("a", "a"): 1, ("a", "b"): 1, ("b", "a"): 2}

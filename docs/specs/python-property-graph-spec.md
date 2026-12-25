@@ -388,8 +388,12 @@ Python の実装は新しいファイルに置き、共有ファイル(`cli.py`�
 - `calltree`: 呼び先・呼び元とも既定 2 段。辺の `certainty` で線種(direct 実線 / candidate 破線 `call-indirect` /
   unresolved 点線)。組込み関数・プロジェクト外の import・動的な呼び出しは `ghost`(`reason` つき、外部は
   モジュール名、標準ライブラリなら `stdlib: true`)。箱は 2 段(docstring の 1 行目 / 名前)。20 ノード超の警告、
-  深さで切った箱は `cut: "stop"` と警告、同じ組の呼び出しは `×N`、呼び出し順は `order`。関数を引数として渡すだけの辺
+  深さで切った箱は `cut: "stop"` と警告、同じ組の呼び出しは `×N`(`weight`。N はその組の書かれた呼び出しの
+  数。再帰・循環で呼び先側と呼び元側の両方の探索が同じ呼び出しに当たっても 1 回)、呼び出し順は `order`。関数を引数として渡すだけの辺
   (`via="argument"`)は描かない。
+  `list` の callers / callees、`analyze` の呼び出し、コールツリーの辺と重みは `tools/conformance/check_py_calls.py` で
+  CPython の `ast` と比べる(暗黙の特殊メソッドの辺は呼び元側の探索にだけ出る。`def f(self, /)` の中の `self.m()` が
+  未解決なのは既知の差)。
 - `flowchart`: 1 スコープの cfg。文の箱の文字はソースの綴り。`if`/`elif`/`match`/`case`/`except` は判断、ループは
   `loop-start`、`return`/`raise` は `return`、`print` などは `io`、呼び出しを含む文は `function`。`break`/`continue` の箱は
   消して辺の文字にする(C と同じ)。例外の経路(`except`・`raise` の分岐)は辺の種類 `exception`・文字「例外」・点線。
