@@ -486,6 +486,8 @@ class JavaPipeline(BasePipeline):
                     typed = True
                 elif kind == "&" and typed:
                     bounded = True
+                elif kind == "[" and (peek(index + 1) is None or peek(index + 1).type != "]"):
+                    valid_type_head = False    # `(a[i])` is an element
                 if kind == "(":
                     level += 1
                 elif kind == ")":

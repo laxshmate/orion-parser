@@ -362,7 +362,8 @@ def test_cast_before_an_annotated_method_reference_or_a_sign():
     assert cast["type"] == "CastExpression" and cast["operand"]["type"] == "MethodReference"
     assert member("Object o = (Comparable<Integer>) +1;")["variables"][0]["initializer"]["operand"]["type"] == "UnaryExpression"
     assert refused("class A { Object o = (T) @X String::new; }")            # so does javac
-    assert member("int i = (a[0]) + 1;")["variables"][0]["initializer"]["type"] == "BinaryExpression"
+    for element in ("a[0]", "a[i]", "a[b.c][i]"):
+        assert member(f"int i = ({element}) + 1;")["variables"][0]["initializer"]["type"] == "BinaryExpression"
 
 
 def test_annotated_method_references_where_they_mean_nothing():

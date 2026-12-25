@@ -38,7 +38,8 @@ PLACES = ["Object o = {};", "Object o = ({});", "Object o = (T<U>) {};", "Object
           "void m() {{ switch (a) {{ case ({}): }} }}", "void m() {{ switch (a) {{ case 1 == {} -> {{ }} default -> {{ }} }} }}", "@Z({} == 1) int o;", "@Z(({})) int o;",
           "@Z({{ {}, 1 }}) int o;", "@Z(p ? {} : q) int o;", "A() {{ this({}); }}", "A() {{ super({}); }}"]
 TYPES = ["T", "a.T", "T<U>", "T<U>.V", "T<U>.V<W>", "T<?>[]", "T[]", "int", "int[]", "T & U", "T<U> & V", "T & U<V>", "@Y T", "@Y T<U>", "@Y int",
-         "a.@Y T", "T @Y []", "T<U[]>", "T<a.U, V>", "T<T<U>>"]
+         "a.@Y T", "T @Y []", "T<U[]>", "T<a.U, V>", "T<T<U>>",
+         "a[i]", "a[i][j]", "a.b[c.d]", "a[i].b", "a < b", "a > b", "a >> b", "a & b", "a[i] & b[j]", "f(a)", "a == b", "a, b"]
 OPERANDS = ["x", "1", "+1", "-1", "-x", "++x", "--x", "!x", "~x", "(x)", "(x) + 1", "this", "super.x", "new T()", "null", "\"s\"", "x -> x", "(x) -> x",
             "() -> x", "switch (x) { default -> 1; }", "int.class", "x.y", "@X B::c", "*x", ".x", "[0]", "", "? 1 : 2", "&& x", "instanceof T"]
 MODIFIERS = ["", "final", "@X", "@X final", "final @X", "final final", "@X @Y(1)", "static", "abstract"]
