@@ -12,7 +12,8 @@ import os
 import sys
 
 _COUNT = [0]
-MODULES = ("orionparser.graph.js_model", "orionparser.graph.js_builder")
+MODULES = ("orionparser.graph.js_model", "orionparser.graph.js_builder", "orionparser.graph.js_lists",
+           "orionparser.graph.js_analyze")
 
 
 def _record(text):

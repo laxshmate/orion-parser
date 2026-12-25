@@ -13,7 +13,9 @@ For every case:
 * ``Assignment to constant variable``: at a write to a binding with ``mutable=False``;
 * the closures the iterations of a loop make see values of their own exactly when the variable has ``per_iteration``;
 * ``this`` / ``new.target``: the value at every use is one its ``binds_to`` had, and the uses with other values are
-  bound elsewhere.
+  bound elsewhere;
+* the marks of §6.5 to §6.7 (the cases ``marks/…``): the program says whether the effect happened, the graph has the
+  mark exactly then (``mark_of``).
 
 Exit code 1 when anything differs.
 """
@@ -162,7 +164,7 @@ def watch(source, g):
     nodes = g.nodes
     edits, uses = [], {}
     binders = {}
-    for number, (node, data) in enumerate(n for n in nodes(data=True) if n[1]["kind"] == M.OPE):
+    for number, (node, data) in enumerate(n for n in nodes(data=True) if n[1].get("binds_to")):
         if data["type"] == J.OPE_SUPER or data.get("name") == "import.meta":
             continue
         what = "new.target" if data["type"] == J.OPE_META else "this"
@@ -199,6 +201,28 @@ def watch(source, g):
         last = end
     index_of = {node: str(i) for i, node in enumerate(nodes)}
     return out + units[2 * last:].decode("utf-16-le"), uses, index_of
+
+
+def mark_of(name, g):
+    """(what a case ``marks/…`` is about, what the graph says of it): to be compared with the program's own answer."""
+    what = name.split("/")[1].split("-")[0]
+    data = [d for _, d in g.nodes(data=True)]
+    params = [d for d in data if d["kind"] == M.VAR and d["decl_kind"] in (J.D_PARAM, J.D_WRAPPER)]
+    if what == "indirect":              # code ran in the global scope that is not in the file
+        found = "indirect-eval" in next(d for d in data if d["kind"] == M.FILE).get("dynamic_scope", ())
+    elif what == "alias":               # a write to arguments[0] changed the parameter
+        found = any(d.get("aliased_by_arguments") for d in params)
+    elif what == "written":             # an eval gave a variable another value: the one the last use reads
+        last = max((g.nodes[u]["range"][0], v) for u, v, d in g.edges(data=True)
+                   if d["layer"] == M.REF and g.nodes[u]["kind"] == M.USE)
+        found = bool(g.nodes[last[1]].get("written_by_eval"))
+    elif what == "copied":              # the function of a block is the value of the name outside it too
+        found = any(d.get("access") == J.A_ANNEXB for _, _, d in g.edges(data=True))
+    elif what == "known":               # the names can be read
+        found = not any(d["kind"] == M.UNRESOLVED for d in data)
+    else:                               # which argument the parameter ``a`` has
+        found = next(d["param_index"] for d in params if d["name"] == "a")
+    return what, found
 
 
 def check(case, row, g, uses, index_of):
@@ -243,6 +267,11 @@ def check(case, row, g, uses, index_of):
             if data["kind"] == M.VAR and nodes[data["scope"]].get("scope_kind") == J.S_FOR and data["captured"]:
                 if bool(data.get("per_iteration")) != fresh:
                     problems.append(f"{var}: closures of the iterations saw {row['result']}")
+    if case["name"].startswith("marks/"):
+        counts["marks"] += 1
+        what, found = mark_of(case["name"], g)
+        if error or found != row["result"]:
+            problems.append(f"{what}: the graph says {found}, V8 {error or row['result']}")
     if uses:
         if row.get("watchedError"):
             problems.append(f"the watched form failed: {row['watchedError']}")

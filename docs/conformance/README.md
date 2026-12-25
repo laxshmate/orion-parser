@@ -1205,3 +1205,19 @@ python tools/conformance/check_js_module_kind.py test262 $ORION_TEST262_TGZ --st
 `forms` の受理 130 ファイルの木の差 0。Test262 の Script 用を CommonJS として読むと、否定でない 88,192 件中の差 576 件、否定の
 8,075 件中の差 4 件で、どれも Script として読んでも同じ(ES2024 の外の構文など。CommonJS だけの差は 0)。
 
+
+## JavaScript の統合グラフ(名前解決 = 段階 J2、ノード・一覧 = 段階 J3)
+
+正解役は acorn 8.14.1、eslint-scope 9.1.2、V8(Node 24.20.0)、typescript 5.9.3(JSDoc)。仕様は `docs/specs/javascript-property-graph-spec.md` §15.2・§15.5.1。
+
+```bash
+. tools/cloud/env.sh
+python tools/conformance/check_js_names.py CASES.json --state names.jsonl     # 名前の使用 → 束縛(V8 のバイトコードと eslint-scope)
+python tools/conformance/check_js_graph.py CASES.json --state graph.jsonl     # 全ノード(種類・範囲・属性・親・役)と acorn の木
+python tools/conformance/check_js_lists.py CASES.json --state lists.jsonl --step 20    # CLI の list / analyze の出力と acorn の木
+python tools/conformance/check_js_scopes.py                                   # 事例集を実行して、スコープ・TDZ・this
+python tools/conformance/check_js_mutations.py --jobs 2 --state mutations.jsonl       # 生成器をわざと壊して、検査が気づくこと
+```
+
+`CASES.json` は `js_ast_cases.py`(Test262、acorn の配布物)、`check_js_graph.py --corpus OUT.json`(公開プロジェクト)、`js_scope_cases.py OUT.json [js_graph_cases]`
+(事例集)、`js_scope_fuzz.py` / `js_graph_fuzz.py`(乱択)が作る。どれも `--state` のファイルから続きを再開する。

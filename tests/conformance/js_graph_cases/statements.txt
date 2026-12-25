@@ -1,0 +1,35 @@
+//# if script
+if (a) b(); else if (c) { d() } else if (e) ; else f(); if (a) { } else { if (b) c }
+//# if-functions script
+if (a) function f() {} else function g() {}
+//# loops script
+for (;;) break; for (var i = 0, j = f(); i < j; i++, j--) { continue } for (let k = 0; k < 1; k++) ; for (x = 1; ; ) break; while (a) b(); do c(); while (d()) for (const q = 0; q; ) ;
+//# loops-in script
+for (a in b) ; for (var c in d) { } for (let e in f) ; for (var g = 0 in {}) ; for (o.p in q) ; for ([r] in s) ; for (let [t, u = 1] in v) ;
+//# loops-of script
+for (a of b) ; for (var c of d()) { } for (const { e, f: g = h() } of i) ; for (o.p of q) ; for ([r, ...s] of t) ; for (let u of [1, 2]) for (let w of u) ;
+//# switch script
+switch (a()) { case 1: case b: c(); break; default: d(); { e } case f(): let g = 1; function h() {} } switch (x) {}
+//# try script
+try { a() } catch { b() } try { a } catch (e) { b(e) } finally { c() } try { } finally { } try { } catch ({ message, code = 1 }) { }
+//# labels script
+out: for (;;) { in_: while (a) { if (b) continue out; break in_ } } x: { break x } y: z: ; w: function f() {}
+//# jumps script
+function f(a) { if (a) return; if (!a) return a, 1; throw new Error("x") }
+//# others script
+; ; debugger; { } { ; { a } } with (o) x(y); with (o) { var z = 1 }
+//# declarations script
+var a, b = 1, [c, , d = 2] = e, { f, g: { h } } = i; let j; const k = 1, l = () => 1; var a; let m = function () {}, n = class {}, p = function q() {};
+//# parenthesized-statements script
+(a); (a()); ((a, b)); (function () {})(); (() => {})(); !function () {}(); (function f() {}); (class {}); ({}).x; [1].y; (a) ? b : c
+//# no-semicolons script
+a
+b()
+var c = 1
+var d
+++e
+//# separators script
+a; b; /* c
+d */ e;	f
+//# globals script
+for (var a = 1, b; ; ) { var b, a, c = 1 } if (d) var d; else { var e } function f() { var g } { let h; var i } var f, j; try { var k } catch (l) { var l } switch (m) { case 1: var m; let n } label: var o; let p; const { q, r: [s] } = t; class u {}

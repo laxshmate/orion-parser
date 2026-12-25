@@ -1,0 +1,56 @@
+//# kinds script
+function a() {} async function b() {} function* c() {} async function* d() {} (function () {}); (function e() {}); () => 1; async x => x; async () => {}
+//# parameters script
+function f(a, b = g(), { c, d: [e] = h() }, [i, , j], ...k) {} (l, m = l) => m; (...n) => n; ({ o }) => { }; (p = function () { return 1 }) => p; function q(r, r) {} (...[s, t]) => s; (u, { v }) => ({ v })
+//# names script
+var a = function () {}, b = () => {}, c = class {}; a = function () {}; (a) = function () {}; o.x = function () {}; let { d = () => {} } = o; [e = function () {}] = []; a ||= () => {}; a += function () {}; var g = (() => {}); f = b = () => {};
+//# names-in-parameters script
+function f(a = () => {}, { b = function () {} }, [c = class {}]) {}
+//# arrows script
+x => y => z => x; x => ({}); x => x ? () => 1 : async () => 2; x => { return () => { } }; (a, b = 1) => a; () => function n() {}; () => { 'use strict' }
+//# nested script
+function f() { function g() { return function () { return () => 1 } } class C { m() { function h() {} } } var o = { p() { return { q: () => 1 } } } }
+//# iife script
+(function () { a() })(); (function () { a() }()); (() => { b() })(); new function () { this.c = 1 }; void function () {}()
+//# conditional-functions script
+a && (() => f()); a ? function () { g() } : class { m() { h() } }; a?.b(() => c()); a ?? (async () => { await d() })
+//# docs script
+/** Adds. */
+function add(a, b) { return a + b }
+/**
+ * On the second line.
+ * @param {number} a
+ */
+var sub = function (a) {}, other = function () {};
+/**
+ * The first of two lines,
+ * the second.
+ */
+function lines() {}
+/** @returns {number} */
+const none = () => 1;
+/* plain */ function p1() {}
+/** first */ /** second */ function two() {}
+/** far */
+
+// between
+function far() {}
+/** A class. */
+class C { /** A method. */ m() {} /** static one */ static async s() {} m2() {} /** a field */ f = () => 1; /** getter */ get g() { return 1 } }
+var o = { /** in an object */ k() {}, /** a value */ v: function () {}, w: 1 };
+/** assigned */
+o.f = function () {};
+/** defaulted */
+o.g = o.g || function () {};
+function r() { /** returned */ return function () {} }
+/** before a parenthesis */
+(o.h = function () {}).x = 1;
+f(/** argument */ function () {});
+/** not for the function */ var z = 1, y = () => 1;
+/** for the call */ f(function () {});
+/***  three stars */ function s3() {}
+/** * starred */ function star() {}
+/**/ function empty() {}
+var late = /** right before */ function () {};
+//# this-and-arguments commonjs
+this; function f() { () => [this, arguments, new.target]; ({ m() { super.x; () => super.y } }) } () => this; class C extends f { a = () => super.z; static { this; () => this } [this]() {} } function g(a) { eval(a); () => eval("1") } (0, g)(eval); var a, a = 1, b; for (var b of a) ; function h() { let x; return () => x }

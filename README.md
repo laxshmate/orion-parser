@@ -18,7 +18,7 @@
 | 言語 | Lexer | Parser | 解析 | 実コードテスト | 状態 |
 |------|-------|--------|------|--------------|------|
 | Python 3.13（3.10 以降の構文を含む） | CPython とトークン列が一致 | CPython と構文木・全ノードの位置が一致 | AST 出力・[統合グラフと図](#python-の統合グラフと図) | CPython が受理する 3,800 余りのファイル（標準ライブラリ全体ほか） | [検証した範囲](#python-の検証) |
-| JavaScript (ECMAScript 2024) | 一部対応 | 一部対応 | AST 出力 | Test262 で検証中 | [実装・検証状況](docs/conformance/README.md) |
+| JavaScript (ECMAScript 2024) | 一部対応 | 一部対応 | AST 出力・[一覧とシンボル解析](#javascript-の一覧とシンボル解析)（図はまだ） | Test262 で検証中 | [実装・検証状況](docs/conformance/README.md) |
 | TypeScript 5.9（TSX・宣言ファイルを含む） | 一部対応 | 一部対応 | AST 出力 | TypeScript 5.9.3 と比較中 | [実装・検証状況](docs/conformance/README.md) |
 | C17（.c と前処理済みの .i） | 検証済み | 標準文法581選択肢を検証 | AST 出力・[統合グラフと図](#c-の統合グラフと図) | zlib 1.3.1 の 15 ファイル・152 関数（ホスト環境） | [実装・検証状況](docs/conformance/README.md#c17-checkpoint) |
 | Java SE 21（.java） | 検証済み | 標準文法811選択肢を検証 | AST 出力 | OpenJDK 全15,405ファイルの受理・トップレベル構造を照合 | [実装・検証状況](docs/conformance/README.md#java-se-21-checkpoint) |
@@ -94,7 +94,23 @@ python -m orionparser langs
 python -m orionparser langs --json
 ```
 
-`analyze` / `graph` / `list` が使えるのは、統合グラフのある言語（C と Python）です。JavaScript・TypeScript・Java・C++ はまだ `parse`（と `tokens`）だけで、`analyze` / `graph` / `list` は「この言語の解析はまだ対応していない」と標準エラーに出して終了コード 1 になります（空の結果は返しません）。C / Python と混ざったフォルダでは、C / Python の分を出し（終了コードはその結果で決まります）、解析していないファイルは言語ごとに 1 行で標準エラーに数を出します。この 4 言語では、構文エラーのあるファイルに対する `tokens` も終了コード 1 です。エンジンは、この 4 言語の `graph/build` に `{unsupported: true}` を、ほかの問い合わせに `-32001`（`kind: "unsupported-language"`）を返します。
+`analyze` / `graph` / `list` が使えるのは、統合グラフのある言語（C と Python）です。JavaScript は `analyze` と `list` まで使えます（`graph` はまだ）。TypeScript・Java・C++ はまだ `parse`（と `tokens`）だけです。使えないものは「まだ対応していない」と標準エラーに出して終了コード 1 になります（空の結果は返しません）。C / Python と混ざったフォルダでは、C / Python の分を出し（終了コードはその結果で決まります）、解析していないファイルは言語ごとに 1 行で標準エラーに数を出します。JavaScript とこの 3 言語では、構文エラーのあるファイルに対する `tokens` も終了コード 1 です。エンジンは、この 4 言語の `graph/build` に `{unsupported: true}` を、ほかの問い合わせに `-32001`（`kind: "unsupported-language"`）を返します（JavaScript の `document/symbols`・`workspace/list`・`workspace/analyze` には答えます）。
+
+### JavaScript の一覧とシンボル解析
+
+```bash
+# 関数・クラス・最上位の変数・import / require・export・呼び出しの一覧（json / csv / tsv / markdown）
+orion-parser list app.js --kind all --format csv
+orion-parser list src/ --kind exports
+
+# 関数・呼び出し・変数・シンボル
+orion-parser analyze app.js
+```
+
+- `.js` / `.mjs` / `.cjs` を、Node と同じ規則で CommonJS か ES モジュールとして読みます。`--source-type script|commonjs|module` で指定もできます。
+- 呼び先の解決、データの流れ、ファイルをまたぐ結合はまだありません。`analyze` の出力では `unavailable` に、一覧では空の列（`callers`・`callees`・`resolved`・`resolved_file`）になります。`.jsx` と TypeScript は対象外です。
+- フォルダでは `node_modules`・`dist` などのビルドの出力・`*.min.js` を飛ばし、数を標準エラーに出します。
+- 仕様は [docs/specs/javascript-property-graph-spec.md](docs/specs/javascript-property-graph-spec.md)（§14.1、§14.2）。
 
 ## C の統合グラフと図
 

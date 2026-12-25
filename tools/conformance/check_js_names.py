@@ -11,13 +11,16 @@ For every file (docs/specs/javascript-property-graph-spec.md §15.2):
 
 * the graph is built and ``validate_js_graph`` and the positions are checked;
 * the identifiers acorn's tree has are the ones the graph has a ``Use`` or a declaration for;
-* **eslint-scope 9.1.2**: the binding of every name, and every declaration;
+* **eslint-scope 9.1.2**: the binding of every name, whether it is read, written or both there (``access``; of the
+  private names, which it leaves out, check_js_graph.py compares it), and every declaration;
 * **V8**: the file is rewritten so that every binding of the graph has a name of its own, both are compiled, the
   instructions must be the same, and the names of the global loads / stores must be names the graph has in the global
   scope.  A third form with a name of its own for every *use* tells which uses V8 generates code for (the others have
   no answer from V8);
 * the uses ``eval`` / ``with`` can redirect (``certainty=candidate``) are the ones V8 looks up by name at run time;
-* ``maybe_tdz`` is where V8 checks for the hole (``ThrowReferenceErrorIfHole``, redundant checks not removed).
+* ``maybe_tdz`` is where V8 checks for the hole (``ThrowReferenceErrorIfHole``, redundant checks not removed);
+* the uses in code that cannot be reached, when eslint-scope is known to be wrong about them, are asked of V8 again in a
+  form of the file in which every statement can be reached (mode ``alive`` of js_names_oracle.cjs).
 
 ``--answers FILE`` keeps the confirmed bindings (tests/graph_js/answers.json is made with it from the case files).
 
@@ -228,7 +231,8 @@ class Names:
             var = self.vars.get((scope, name))
             if var is not None and nodes[var].get("annexb"):
                 reasons.add("annexb")
-            if var is not None and nodes[var]["decl_kind"] == J.D_WRAPPER and not self.var_sites[var]:
+            if var is not None and nodes[var]["decl_kind"] == J.D_WRAPPER and not self.var_sites[var] and \
+                    (scope, name, False) not in self._eslint:
                 reasons.add("cjs-wrapper")
                 continue
             if data["kind"] == M.BLOCK and self.eslint_scope(scope)[1]:
@@ -283,6 +287,8 @@ def positions_wrong(g, source):
     return bad
 
 
+READS, WRITES = 1, 2
+ACCESS = {J.A_READ: READS, J.A_CALL: READS, J.A_DEL: READS, J.A_WRITE: WRITES, J.A_READWRITE: READS | WRITES}
 LIMIT_SECONDS = 120     # for parsing and building one file
 ANSWERS = False         # --answers: keep the confirmed binding of every use in the state (before the workers fork)
 
@@ -373,12 +379,24 @@ class Case:
         # …and eslint-scope knows no ``var`` made for a function in a block: its assignment looks like a global's
         annexb = {d["name"] for _, d in self.g.nodes(data=True) if d.get("annexb")}
         others = {name for name in scan["implicit"] if name not in mine and name not in annexb and name != "arguments"}
+        if self.scan["goal"] == J.COMMONJS:         # ``exports = module.exports = …``: eslint-scope knows no wrapper
+            self.note["eslint-implicit:cjs-wrapper"] += len(others & set(J.WRAPPER_NAMES))
+            others -= set(J.WRAPPER_NAMES)
         self.note["eslint-implicit-globals"] += len(scan["implicit"])
         if mine - set(scan["implicit"]) or any(builtin_of(name) is None for name in others):
             self.problem("eslint-implicit", f"eslint {scan['implicit']} graph {sorted(mine)}")
         theirs = collections.defaultdict(set)
+        how = collections.Counter()
         for start, index, access, init in scan["refs"]:
             theirs[start].add(keys[index] if index >= 0 else None)
+            how[start] |= access
+        for start, access in how.items():
+            if start in names.uses:
+                self.note["eslint-accesses"] += 1
+                mine = self.g.nodes[names.uses[start]]["access"]
+                if ACCESS[mine] != access:
+                    self.problem("eslint-access", f"@{start}: the graph has {mine}, eslint "
+                                 + " and ".join(w for bit, w in ((READS, "reads"), (WRITES, "writes")) if access & bit))
         self.eslint_reason = {}
         for start, node in names.uses.items():
             data = self.g.nodes[node]
@@ -681,6 +699,7 @@ class Case:
         """V8 links ``arguments`` to the parameters (a mapped object, ES §10.4.4) where the graph says so."""
         mine = [0, 0]
         evals = False
+        used = set(self.names.target.values())
         for node, data in self.g.nodes(data=True):
             if data["kind"] == M.VAR and data["name"] == "arguments" and not self.names.undeclared(node):
                 scope = self.g.nodes[data["scope"]]
@@ -688,7 +707,13 @@ class Case:
                     mine[0 if not scope["strict"] and scope.get("simple_params", True) else 1] += 1
                 params = [d for (s, _), v in self.names.vars.items() if s == data["scope"]
                           for d in (self.g.nodes[v],) if d["decl_kind"] == J.D_PARAM]
-                mapped = data["decl_kind"] == J.D_ARGUMENTS and not scope["strict"] and scope.get("simple_params", True)
+                # (``var arguments`` starts with the object, ES §10.2.11 step 28)
+                mapped = not scope.get("strict", True) and scope.get("simple_params", True) and (
+                    data["decl_kind"] in (J.D_ARGUMENTS, J.D_VAR)) and node in used and scope.get(
+                        "func_kind") != J.F_ARROW
+                if data["scope"] == self.names.root:
+                    params = [self.g.nodes[self.names.vars[self.names.root, name]] for name in J.WRAPPER_NAMES
+                              if (self.names.root, name) in self.names.vars]
                 if any(bool(d.get("aliased_by_arguments")) != mapped for d in params):
                     self.problem("arguments", f"{node}: aliased_by_arguments")
             elif data["kind"] == M.FUNC and not data["simple_params"] and data["func_kind"] != J.F_ARROW:
@@ -749,7 +774,9 @@ class Case:
         for start, (var, data) in self.names.writes.items():
             if data.get("basis") == J.BASIS_DYNAMIC and self.label(var) and (start in live or start in unmarked):
                 expected[mark(self.label(var))] += 1
-        found = {mark(k): v for k, v in lookups.items() if k not in KEEP}
+        # (V8 finds new.target and this by names of its own, which start with a dot)
+        self.note["v8-looks-up-its-own-names"] += sum(v for k, v in lookups.items() if k.startswith("."))
+        found = {mark(k): v for k, v in lookups.items() if k not in KEEP and not k.startswith(".")}
         spare = collections.Counter()       # see below
         for start, node in self.names.uses.items():
             var = self.names.target[node]
@@ -767,6 +794,24 @@ class Case:
             elif extra:
                 self.problem("dynamic", f"{name}: V8 looks it up {found.get(name, 0)} times, graph {expected.get(name, 0)}")
 
+    # -- code that cannot be reached -----------------------------------------------------------
+    def unanswered(self):
+        return [start for start in self.names.uses if start not in self.by_v8 and start not in self.by_eslint
+                and self.v8_reason[start] == "no-code"]
+
+    def answered_when_reached(self, other, moved):
+        """``other``: this file with all of it reachable; ``moved``: where its names are there."""
+        for start in self.unanswered():
+            there = moved.get(start)
+            if there not in other.by_v8:
+                self.v8_reason[start] = other.v8_reason.get(there, "no-code")
+                continue
+            mine = self.names.key(self.names.target[self.names.uses[start]])
+            theirs = other.names.key(other.names.target[other.names.uses[there]])
+            if (mine[0], moved.get(mine[1], mine[1]), *mine[2:]) == theirs:
+                self.by_v8.add(start)
+                self.note["v8-agrees-when-reached"] += 1
+
     # -- the verdict ----------------------------------------------------------------------------
     def finish(self):
         names = self.names
@@ -777,7 +822,10 @@ class Case:
             by_v8, by_eslint = start in self.by_v8, start in self.by_eslint
             note["v8:" + ("agrees" if by_v8 else self.v8_reason[start])] += 1
             note["eslint:" + ("agrees" if by_eslint else str(self.eslint_reason.get(start, "different")))] += 1
-            if not by_v8 and not by_eslint:
+            if not by_v8 and not by_eslint and self.v8_reason[start] == "special-name" and self.eslint_reason.get(start):
+                # ``arguments`` cannot be renamed; eslint-scope says what it says when it is wrong in the known way only
+                note["known-difference-only:" + self.eslint_reason[start]] += 1
+            elif not by_v8 and not by_eslint:
                 data = self.g.nodes[node]
                 self.problem("no-answer", f"{data['name']}@{start} v8: {self.v8_reason[start]} "
                                           f"eslint: {self.eslint_reason.get(start)}")
@@ -793,6 +841,27 @@ class Case:
         self.row["note"] = dict(note)
         self.row["problems"] = self.problems
         return self.row
+
+
+def reach(items, work):
+    """Ask V8 again about the uses nobody has an answer for because V8 drops the code they are in."""
+    items = [item for item in items if item.unanswered()]
+    if not items:
+        return
+    forms = node_json("alive", [{"source": item.case["source"], "goal": item.scan["goal"]} for item in items], work)
+    again = [{"name": item.case["name"], "source": form["source"], "goal": item.scan["goal"]}
+             for item, form in zip(items, forms)]
+    others = []
+    for case, scan in zip(again, node_json("scan", again, work)):
+        other = Case(case, scan)
+        other.build()
+        other.coverage()
+        other.eslint()
+        others.append((other, other.rename_job()))
+    for item, form, (other, _), answer in zip(items, forms, others, node_json(
+            "bytecode", [job for _, job in others], work)):
+        other.v8(answer)
+        item.answered_when_reached(other, dict(map(tuple, form["moved"])))
 
 
 def check_chunk(job):
@@ -821,6 +890,8 @@ def check_chunk(job):
         answers = node_json("bytecode", [job for _, job in todo], work)
         for (item, _), answer in zip(todo, answers):
             item.v8(answer)
+        reach([item for item, _ in todo], work)
+        for item, _ in todo:
             rows[item.row["i"]] = item.finish()
     return [rows[n] for n in numbers]
 
@@ -908,7 +979,7 @@ def main():
         return 0 if all(ok) else 1
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
     selected = args.only or [i for i in range(args.start, min(args.end, len(cases)), args.step)]
-    state = Path(args.state)
+    state = Path(args.state).resolve()
     state.parent.mkdir(parents=True, exist_ok=True)
     done = load(state)
     todo = [i for i in selected if i not in done]

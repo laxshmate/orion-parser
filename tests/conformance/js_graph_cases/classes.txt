@@ -1,0 +1,12 @@
+//# members script
+class A { constructor() {} m() {} static s() {} get g() { return 1 } set g(v) {} async am() {} *gm() {} static async *sm() {} "str"() {} 1() {} [k()]() {} static get [k]() { return 1 } #p() {} static #q() {} get #r() { return 1 } set #r(v) {} }
+//# fields script
+class A { a; b = 1; static c; static d = f(); #e; #f = this.#e; static #g = 2; [h()] = 3; static [i]; "j k" = () => this; l = class {}; m = function () {}; 5 = x; 'constructor2'; n = o ? p() : q }
+//# static-blocks script
+class A { static {} static { var x = 1; { let y } this.z = x; f() } static { class B { static { } } } }
+//# heritage script
+class A extends B {} class C extends (D, E) {} class F extends f(G).H {} class I extends class {} {} class J extends null {} class K extends (a ? L() : M) {}
+//# expressions script
+(class {}); (class A {}); x = class {}; x = class B extends x {}; f(class { m() {} }); ({ y: class {}, z: class Z {} }); a && class { [k()]() {} ; [l()] = 1 }
+//# private script
+class A { #x = 1; #m() {} t(o) { o.#x; o.#x = 1; o.#x++; o.#m(); #x in o; o?.#x; o?.a.#m(b()); o.#x.y; [o.#x] = []; ({ a: o.#x } = o); (o?.#m)(); o.#m`t`; delete o.#x.z } }

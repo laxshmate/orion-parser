@@ -72,3 +72,5 @@
 { function g() {} debugger } (function () { debugger; return typeof g })()
 //# for-in-with-initializer script
 (function () { for (var i = 0 in {}) {} debugger; return i })()
+//# wrapper-parameter-prevents commonjs
+{ function require() {} require; debugger } debugger; require

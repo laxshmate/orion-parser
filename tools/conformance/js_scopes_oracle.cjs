@@ -1,7 +1,7 @@
 // V8 running a file: node js_scopes_oracle.cjs IN.json OUT.json   (check_js_scopes.py)
 // IN: [{source, goal, watched}].  OUT, per case: `pauses` — the scope chain (Inspector `Debugger.paused`) at every
 // `debugger` statement: [offset, [[type, names], …]]; `error` — the exception that ended it: {name, message, offset};
-// `result` — a script's completion value;
+// `result` — a script's completion value, what a CommonJS file returns;
 // `values` — with `watched` (the source with calls of $enter / $use put in): what `this` / `new.target` was.
 'use strict';
 const fs = require('node:fs'), vm = require('node:vm'), inspector = require('node:inspector');
@@ -27,7 +27,7 @@ async function run(source, goal, extra) {
   } else if (goal === 'commonjs') {
     const module = {exports: {}};
     const f = vm.compileFunction(source, WRAPPER, {filename: 'case.js', parsingContext: context});
-    f.call(module.exports, module.exports, require, module, '/case.js', '/');
+    return f.call(module.exports, module.exports, require, module, '/case.js', '/');
   } else return new vm.Script(source, {filename: 'case.js'}).runInContext(context);
 }
 const plainValue = v => { try { const t = JSON.stringify(v); return t === undefined || t.length > 200 ? null : JSON.parse(t); } catch { return null; } };

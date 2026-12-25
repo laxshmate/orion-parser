@@ -37,7 +37,7 @@ from typing import Any
 
 from orionparser import __version__
 from orionparser.graph import model as M
-from orionparser.registry import backend_named, backends, default_backend, language_of, unsupported_message
+from orionparser.registry import VIEWS, backend_named, backends, default_backend, language_of, unsupported_message
 
 ENGINE_NAME = "orionparser"
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -64,7 +64,8 @@ PARAMS = {
     "workspace/analyze": {"files": (list, "string[]", False)},
     "workspace/invalidate": {"file": (str, "string", False)},
     "workspace/list": {"kind": (str, "string(C: functions/globals/macros/typedefs/structs/enums/includes/calls/errors, "
-                                      "Python: functions/classes/globals/imports/calls; all)", True),
+                                      "Python: functions/classes/globals/imports/calls, "
+                                      "JavaScript: functions/classes/globals/imports/exports/calls; all)", True),
                        "files": (list, "string[](既定: workspace/analyze 済みのファイル)", False),
                        "includeSystem": (bool, "boolean", False)},
     "symbol/details": {},
@@ -362,6 +363,14 @@ class Server:
         backend = backend_named(language.name)
         return backend_named(backend.engine) if backend.engine else backend
 
+    def _positions(self, file: str) -> None:
+        """The questions about a place in ``file`` are only answered for the languages whose graph can (else -32001)."""
+        backend = self.backend_of(file)
+        if not backend.engine_positions:
+            rel = self.rel(file)
+            raise RpcError(ANALYSIS_FAILED, unsupported_message(rel, backend.language),
+                           {"file": rel, "kind": "unsupported-language", "language": backend.language.name})
+
     def graph_of(self, file: str, defines: tuple[str, ...] | None = None):
         """The graph of one file (cached by path, defines and mtime); analysis failures raise -32001."""
         backend = self.backend_of(file)
@@ -494,6 +503,9 @@ class Server:
         if g.graph.get("errors"):
             self._envelope["errors"] = list(g.graph["errors"])    # the result stays a list; errors ride beside it
         rel = self.rel(file)
+        own = self.backend_of(file).engine_symbols(self, g, rel)
+        if own is not None:
+            return own
         out = []
         for node, data in g.nodes(data=True):
             if data.get("in_system_header") or M.id_path(data["file"], self.root) != rel:
@@ -513,6 +525,7 @@ class Server:
 
     def resolve_symbol(self, file: str, line: int, column: int) -> dict[str, Any] | None:
         """The identifier at (line, 0-based column), resolved through the graph (Use → ref target first)."""
+        self._positions(file)
         rel = self.rel(file)
         g = self.graph_of(file)
         path = self.root / rel
@@ -587,6 +600,7 @@ class Server:
 
     def block_range(self, file: str, line: int) -> dict[str, int] | None:
         """The innermost block (function, compound statement, if/switch/loop) containing ``line``."""
+        self._positions(file)
         g = self.graph_of(file)
         rel = self.rel(file)
         best = None
@@ -620,7 +634,7 @@ class Server:
         started = time.perf_counter()
         rel = self.rel(request["file"])
         language = language_of(Path(rel))
-        if language is not None and language.backend is None:
+        if language is not None and (language.backend is None or VIEWS not in language.capabilities):
             # said, not drawn empty: the client's own figure (if any) is used instead
             return {"unsupported": True, "kind": kind, "language": language.name,
                     "message": unsupported_message(rel, language)}

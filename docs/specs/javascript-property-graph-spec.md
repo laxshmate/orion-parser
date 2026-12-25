@@ -1,7 +1,7 @@
 # JavaScript / TypeScript 属性つき統合グラフ 仕様書(案)
 
-状態: **案**(2026-12-24)。段階 J2(名前解決: §5・§6 のうち `File` / `Func` / `Type` / `Var` / `Use` / `Block` と `ast`・`ref` 層)は
-実装済みで、§5・§6・§15.2 はその結果で直した。ほかの節は案のまま(決めていない点は §17)。
+状態: **案**(2026-12-24)。段階 J2(名前解決: `ref` 層)と J3(残りの全ノードと `ast` 層、`list`、`analyze`)は実装済みで、
+§5・§6・§9.1・§10・§14.1・§14.2・§15.2・§15.5.1 はその結果で直した。ほかの節は案のまま(決めていない点は §17)。
 対象: `src/orionparser/languages/javascript` と `languages/typescript` の自作パーサが出す AST(ESTree の形)。
 C の仕様 [c-property-graph-spec.md](c-property-graph-spec.md) と Python の仕様
 [python-property-graph-spec.md](python-property-graph-spec.md) と同じ枠組み(ノード種別・辺の層・図の共通形・描画)を使う。
@@ -83,7 +83,9 @@ ES2024 の外の構文は今のパーサが拒否する。`import … with {…}
   ファイルは `script` を使う(ファイルに対して `auto` が `script` を選ぶことは無い)。
 - ファイルを渡さない使い方(`JavaScriptPipeline().parse(source)`)は、前と同じ Script。
 - 結果は `ParseResult.stats` の `goal`(`script` / `commonjs` / `module`)と `goal_reason`(`extension` / `package-type` /
-  `syntax-detection` / `default` / `option`)。グラフを作る段階で `File` ノードに移す。
+  `syntax-detection` / `default` / `option`)。グラフの `File` ノードの `goal` と `goal_reason` はこの値。
+- グラフ(段階 J3): `build_js_file(パス)` は `auto` で読み、`build_js_graph(ソース, goal=…)` は指定したゴールで読む(ディスクを見ない)。
+  CLI の `list` と `analyze` にも `--source-type` がある。
 - ESTree の `Program.sourceType` は、CommonJS では `script`(acorn 8.15 以降の `sourceType: "commonjs"` と同じ)。
 
 ### 2.3 `.js` のモジュール判定
@@ -233,11 +235,13 @@ Node として読む(`auto`)ときだけ、Module の中の `<!--`(例 `a <!--b`
 ```
 src/orionparser/graph/
   js_model.py      語彙(model.py と py_model.py に無いものだけ)
-  js_builder.py    ESTree → 統合グラフ(スコープ、ノード、ref、type)。J2 で `build_js_graph(source, *, path, goal)`
+  js_builder.py    ESTree → 統合グラフ(スコープ、ノード、ref、type)。`build_js_graph(source, *, path, goal)` と `build_js_file(path)`
   js_globals.py    大域の名前の表(ES2024 / Node 24.20.0 / lib.dom.d.ts)。`tools/conformance/gen_js_globals.cjs` が作る
   js_flow.py       cfg と dfg
   js_project.py    モジュール解決、複数ファイルの結合、呼び先の解決
-  js_views.py / js_lists.py / js_cache.py
+  js_lists.py      `list`(§14.1)
+  js_analyze.py    `analyze` と、エンジン・VS Code の橋渡しの記号の一覧(§14.2)
+  js_views.py / js_cache.py
   ts_types.py      TypeScript の追補(型の空間、宣言の併合、注釈から分かる受け手の型)
 tools/conformance/
   check_js_graph.py ほか(§15)
@@ -274,31 +278,30 @@ tests/conformance/
 ## 5. ノード
 
 共通属性は Python と同じ(`kind`, `file`, `line`, `col`, `end_line`, `end_col`, `text`)に `range` を足す。
-`variants`・`from_macro`・`in_system_header` は持たない。
+`variants`・`from_macro`・`in_system_header` は持たない。式文・変数の宣言の先頭の式は `stmt_range`(文の範囲)も持つ(§5.7)。
 
 | kind | JavaScript での意味 | 固有の属性 |
 |---|---|---|
 | `File` | ソース 1 つ | `path`, `module`(プロジェクトでの識別子 = 根からの相対パス), `goal`, `goal_reason`, `strict`, `dynamic_scope`(§6.7) |
-| `Func` | 関数。§5.1 の種類 | `name`, `qualname`, `func_kind`, `name_source`(`declared`/`inferred`/`none`), `is_async`, `is_generator`, `is_static`, `is_private`, `computed`, `strict`, `simple_params`, `uses_this`, `uses_arguments`, `has_direct_eval`, `doc`, `complexity` |
+| `Func` | 関数。§5.1 の種類 | `name`, `qualname`, `func_kind`, `name_source`(`declared`/`inferred`/`none`), `is_async`, `is_generator`, `is_static`, `is_private`, `computed`, `strict`, `simple_params`, `params`(書かれたままの引数の列), `uses_this`, `uses_arguments`, `has_direct_eval`, `doc`, `complexity`(J4) |
 | `Type` | `class`(式も) | `name`, `qualname`, `category`(`class`。TypeScript は §12), `extends`(書かれたままの式), `doc` |
 | `Var` | 束縛 1 つ、またはプロパティ | §5.4 |
-| `Block` | 本体・ブロック。スコープを作るものは `scope_kind` を持つ | `depth`, `scope_kind` |
-| `Sel` | 選択 | `type`(`if`/`switch`/`case`/`default`/`try`/`catch`/`finally`) |
+| `Block` | 本体・ブロック。スコープを作るものは `scope_kind` を持つ | `depth`(同じ関数かファイルの中で、囲む `Block` の数 + 1。関数の境目で数え直す), `scope_kind` |
+| `Sel` | 選択 | `type`(`if`/`switch`/`case`/`default`/`try`/`catch`/`finally`)、`if` は `is_elif` |
 | `Loop` | 反復 | `type`(`for`/`for-in`/`for-of`/`for-await-of`/`while`/`do`) |
-| `Jump` | 飛び越し・中断 | `type`(`return`/`break`/`continue`/`throw`/`yield`/`yield*`/`await`), `label` |
+| `Jump` | 飛び越し・中断 | `type`(`return`/`break`/`continue`/`throw`/`yield`/`yield*`/`await`), `label`(`break`・`continue`。無ければ `None`), `conditional`(`yield`・`await`) |
 | `Label` | ラベル(C と共用) | `name` |
-| `Stmt` | ほかの種類でない文 | `type`(`with`/`debugger`/`empty`/`directive`) |
+| `Stmt` | ほかの種類でない文 | `type`(`with`/`debugger`/`empty`/`directive`。`directive` は `name` に中身) |
 | `Ope` | 演算子 1 つ | §5.5 |
 | `Call` | 呼び出し | `callee_name`, `callee`(式なら `<expr>`), `call_kind`(`call`/`new`/`super`/`tagged`/`import`), `optional`, `conditional`, `resolved`, `reason` |
 | `Use` | 名前の使用 | `name`, `access`, `maybe_tdz`, `typeof`, `partial`, `conditional` |
-| `Num` / `Str` | 定数。数・BigInt・真偽・`null` は `Num`、文字列・正規表現は `Str`(`regex` を持つ) | `raw`, `value` |
-| `Import` | `import` 宣言、`require("…")`、`import("…")` | `form`(`static`/`require`/`dynamic`), `module`, `names`, `type_only` |
-| `Export` | `export` 宣言、`module.exports = …`、`exports.x = …` | `form`(`named`/`default`/`all`/`cjs`), `module`(再 export のとき), `names` |
+| `Num` / `Str` | 定数。数・BigInt・真偽・`null` は `Num`、文字列・正規表現・テンプレートの文字の部分は `Str` | `raw`, `value`。`Num` は `literal`(`number`/`bigint`/`boolean`/`null`)、`Str` は `regex`(`pattern`・`flags`)か `template=True` |
+| `Import` | `import` 宣言、`require("…")`、`import(…)` | `form`(`static`/`require`/`dynamic`), `module`(文字列リテラルでなければ `None`), `names`(§5.8), `type_only` |
+| `Export` | `export` 宣言、`module.exports = …`、`exports.x = …`、`Object.defineProperty(exports, …)` | `form`(`named`/`default`/`all`/`cjs`), `module`(再 export のとき), `names`(§5.8) |
 | `Unresolved` | 解決できなかった対象 | `name`, `what`(`callee`/`type`/`symbol`/`module`), `reason` |
-| `Entry` / `Exit` | スコープの入口・出口。例外の出口は `Exit(how=raise)` | — |
+| `Entry` / `Exit` | `File` と `Func` の入口・出口。例外の出口は `Exit(how=raise)`。範囲は先頭・末尾の空の範囲 | — |
 
-段階 J2 で作るのは `File` `Func` `Type` `Var` `Use` `Block` と、名前と同じ仕方で解決する `Ope`(`This` / `Super` / `Meta`。§6.5)、
-宣言の無い名前の `Unresolved`。ほかは J3 から。J2 の間は、間の式や文のノードが無いので、`ast` の親は一番近い上の 6 種類のノードになる。
+グラフに `complexity`(J4)と `call`・`cfg`・`dfg`・`type`・`include` 層はまだ無い。
 
 **新しい種類は `Export` だけ**(Python の追加分 `Import`・`Stmt` は使う)。Python の `With` は文脈管理の意味なので、JavaScript の
 `with` 文には使わない(`Stmt(type=with)` と `Block(scope_kind=with)`)。
@@ -324,8 +327,13 @@ tests/conformance/
 位置と名前(J2 で決めた細部):
 
 - メソッド・ゲッタ・セッタ・コンストラクタの `Func` の範囲は `MethodDefinition` / `Property`(キーを含む)。計算されるキーの式は
-  その範囲の中にあるが、`ast` の親は外側(クラスか外の関数)で、中の `this` も名前も外側に属する。
+  その範囲の中にあるが、`ast` の親は外側(クラスかオブジェクトリテラル。役は `key`)で、中の `this` も名前も外側に属する。
 - `static` ブロックの `Func` は、文を直接の子に持つ(本体の `Block` は作らない)。フィールドの初期化子は右辺の式の範囲。
+- `doc` は、関数・クラスの直前の JSDoc(`/** … */`)の説明の 1 行目(タグで始まれば空文字列)。直前 = 間に空白とコメントだけ。関数の
+  始まりのほか、それを入れる宣言・`export`・代入の文・`return`・オブジェクトのプロパティ・フィールドの直前も見る(`/** … */ const f = () => …`)。
+  `f = g || function(){}` の関数にも付ける。正解役は typescript 5.9.3 の `getJSDocCommentsAndTags`。わざと変えた所が 3 つ:
+  `{ /** … */ m(){} }` のように同じ行の前に字句があるコメントも取る、`/** … */ var a = …, b = …` は最初の変数だけに付ける、
+  星が 3 つ以上のコメント(`/*** … */`)は JSDoc としない。
 - 名前の付いた関数式は `Block(scope_kind=fn-name)` → `Func` の 2 段で、範囲は同じ。
 
 ### 5.2 位置
@@ -365,7 +373,7 @@ tests/conformance/
 | `imported` / `module` | `import` のとき。相手での名前(`default`、`*`)と指定子 |
 | `member` / `is_static` | private 名のとき。`field` / `method` / `accessor`(get と set の組は 1 つの `Var`) |
 | `captured` | 内側の関数から使われる |
-| `default` / `annotation` / `param_index` | 引数のとき |
+| `default` / `annotation` / `param_index` | 引数のとき。同名の引数が 2 つあれば(strict でないとき)束縛は 1 つで、`param_index` は**最後のもの**(ES §10.2.11 の手順 25〜26。`(function(a,a){return a})(1,2)` は 2 [固定版])。`bind` の辺は両方から出す |
 | `annexb` | §6.3 でできた関数スコープの束縛 |
 
 Python は CPython の symtable に合わせて使う側のスコープにも `free` の `Var` を作るが、JavaScript には対応する正解の表が無いので
@@ -382,7 +390,34 @@ Python は CPython の symtable に合わせて使う側のスコープにも `f
 `TypeAssert`(TypeScript)、`JSX`(§17 D4)。
 
 テンプレート文字列 `` `a${x}b` `` は `Ope(Template)` の子に `Str` と式を順に置く。タグつき `` tag`c${1}` `` は
-`Call(call_kind=tagged)` で、呼び先は `tag`、引数は文字列の並びと式(ES §13.3.11)。
+`Call(call_kind=tagged)` で、呼び先は `tag`、引数は文字列の並びと式(ES §13.3.11)。`Ope(Template)` は作らず、`Str`(役 `item`)と
+式(役 `arg`)が `Call` の直接の子になる。`${…}` の間の空の文字列はノードにしない。
+
+`name` は書かれた演算子(`=` `+=` `&&` `?:` `...` `[]` `{}` など)。`Member` は `.b` の `b`・`#p`・計算されるときは `[]`、`Property` はキー
+(計算されるときは `[computed]`)、`Declare` は `var` / `let` / `const`。ほかの属性:
+
+| `type` | 属性 |
+|---|---|
+| `Assign`(宣言の初期化)・`Declare` | `declared` = `var` / `let` / `const`。宣言子 1 つに 1 ノード。`for-in` / `for-of` の先頭の宣言は `Declare` |
+| `Member` | `access` = `read` / `write` / `readwrite` / `call` / `del`、`computed`、`optional`(その所に `?.`)、`private` |
+| `Update` | `prefix` |
+| `Property` | `computed`、`shorthand`。クラスのフィールドは `declared=field` と `is_static`(初期化子が無くてもノードがある) |
+| `Array`、`Pattern(array)` | `holes`(空きの番号。あるときだけ) |
+
+オブジェクトリテラルのメソッド・ゲッタ・セッタは `Ope(Property)` を作らず、`Func` が `Object` の子になる(役 `member`)。
+計算されないキー(`{1: x}`、`{"a": x}`)と、`import` / `export` の中の文字列は値ではないので、`Num` / `Str` を作らない。
+
+### 5.5.1 `conditional`(文が走っても評価されないことがある)
+
+`Call` は必ず持ち、`Use` と `Jump(yield / await)` は真のときだけ持つ。真になるのは、同じ文の中で次のどれかの内側にあるとき。関数・クラスの
+初期化子の境目で偽に戻る。
+
+- `&&` `||` `??` の右、`&&=` `||=` `??=` の右、`?:` の 2 つの枝、分割代入と引数の既定値。
+- `a?.b.c(d)` の、最初の `?.` から後ろの全部(`.c(d)` の呼び出しと、計算されるキー・引数を含む)。`a` は入らない。`(a?.b).c(d)` の
+  `.c(d)` は鎖(`ChainExpression`)の外なので入らない(ES §13.3.9)。
+- `a ??= b` の `a` は偽(読みは必ず起きる)。書き込みが条件つきであることは `LogicalAssign` が表す。
+
+`if` や `case` の枝は `conditional` にしない(制御フローの辺が表す)。
 
 ### 5.6 qualname と ID
 
@@ -408,6 +443,41 @@ JavaScript に公式の修飾名は無いので、次で決める(J2 で実装)�
 [固定版]、右辺が括弧つき(`y = (function(){})`)なら付く [固定版: `y`]。括弧は AST に無いので代入先の前後の `tokens` で見る。
 `{ __proto__: function(){} }` は付かず、`export default` は `default`。V8 が関数に付けた名前(バイトコードの見出し)と全ファイルで照合する(§15.2)。
 
+### 5.7 `ast` 層
+
+親子は ESTree の構造どおり。1 つの構文に 1 つのノードで、例外は次の通り。
+
+| ESTree | グラフ |
+|---|---|
+| `ExpressionStatement` | ノードを作らない。式の一番上のノードが文を兼ね、`stmt_range` に文の範囲を持つ(括弧と `;` を含む)。ディレクティブは `Stmt(directive)` と子の `Str` |
+| `VariableDeclaration` | ノードを作らない。宣言子ごとの `Ope(Assign / Declare)` が `stmt_range` に宣言全体の範囲を持つ(`for` の先頭の宣言は文ではないので持たない) |
+| 宣言される名前(変数・引数・関数名・import) | ノードを作らない。`Var` と `bind` の辺が表す |
+| `ClassBody`、`TemplateLiteral`(タグつき)、`ImportSpecifier` など | ノードを作らない |
+| `for (let …)`、`catch (e)`、`switch`、`with`、名前つきの関数式、`if (a) function f(){}` | スコープの `Block` が 1 つ増える(§6.2): `Block(for)` → `Loop`、`Sel(catch)` → `Block(catch)` → 本体の `Block`、`Sel(switch)` → `Block(switch)` → `Sel(case)`、`Stmt(with)` → `Block(with)` → 本体 |
+| `finally` | `Sel(finally)` → `Block`。範囲は `finally` の本体(ESTree に `finally` のキーワードの位置が無い) |
+| `import(…)`、`require("…")`、CommonJS の export | 式の `Call` / `Ope(Assign)` の子に `Import` / `Export` が付く(役 `module`、範囲は親と同じ) |
+
+役(`role`)は共通の語彙に `key`(計算されるキー)、`heritage`(`extends`)、`target` / `iter`(`for-in` / `for-of`)、`handler` / `finally`、
+`case`、`object`(`with`)、`module`、`entry` / `exit` を足す。文の並びは `body`、式の並びは `item`、アローの式の本体は `value`。
+子の `index` は親の中で一意で、同じ役の子は書かれた順に並ぶ。
+
+### 5.8 `Import` / `Export` の `names`
+
+`[相手での名前, こちらでの名前]`(`Import`)、`[こちらでの名前, 外から見える名前]`(`Export`)の列。書かれた順。
+
+| 入力 | `names` |
+|---|---|
+| `import d, {a as b} from "m"` / `import * as ns from "m"` / `import "m"` | `[default, d], [a, b]` / `[*, ns]` / 空 |
+| `const {a, b: c, ...r} = require("m")`(`await import("m")` も同じ) | `[a, a], [b, c], [*, r]`。`*` は残り全部。入れ子の分割代入の先は `None`、計算されるキーは `[computed]` |
+| `const m = require("m")` / `const x = require("m").y` / 宣言の初期化でない `require("m")` | `[*, m]` / `[y, x]` / 空 |
+| `export {x as y}` / `export {x as y} from "m"` / `export const {a} = o` | `[x, y]` / `[x, y]`(1 つ目は相手での名前)/ `[a, a]` |
+| `export default 式` / `export default function f(){}` | `[*default*, default]` / `[f, default]` |
+| `export * from "m"` / `export * as ns from "m"` | `[*, *]` / `[*, ns]` |
+| `exports.a = b` / `exports.a = 1` / `exports[k] = 1` | `[b, a]` / `[None, a]` / `[None, *]` |
+| `module.exports = {a, b: c, m(){}, ...r}` | `[a, a], [c, b], [None, m], [None, *]` |
+| `module.exports = f`(オブジェクトリテラル以外) | `[f, module.exports]` |
+| `Object.defineProperty(exports, "c", …)` | `[None, c]` |
+
 ## 6. 名前解決(`ref` 層)
 
 ### 6.1 辺にするもの・しないもの
@@ -415,10 +485,10 @@ JavaScript に公式の修飾名は無いので、次で決める(J2 で実装)�
 | 辺 | 属性 |
 |---|---|
 | `Use` → `Var` | `access` = `read` / `write` / `readwrite` / `call` / `del`、関数をまたげば `closure=True` |
-| 宣言の節点(`Func`・`Type`・`Import`・`Ope(Assign)`)→ `Var` | `access=bind`、`range`(宣言の識別子の範囲)、`init`(そこで値が入るか)、`hoisted`(入口でできる)。**J2 の間は `Ope(Assign)` と `Import` が無いので、変数・引数・import の辺は、宣言を囲む `Block` / `Func` / `File` から出す**。J3 で出どころを替える |
+| 宣言の節点 → `Var` | `access=bind`、`range`(宣言の識別子の範囲)、`line`(その行)、`init`(そこで値が入るか)、`hoisted`(入口でできる)。変数は宣言子の `Ope(Assign / Declare)`(分割代入の中の名前も)、import は `Import`、`export default 式` は `Export`、private のフィールドは `Ope(Property)`、引数は `Func`、`catch` の引数は `Block(catch)` から出す |
 | `Var(import)` → 相手のモジュールの `Var` | `access=alias`(プロジェクト結合の後。§10) |
 | `Var`(ブロックの関数)→ `Var`(関数スコープ、`annexb`) | `access=annexb`(§6.3) |
-| 宣言を囲む節点 → `Var` | `access=write`、`range`。`var x = 1` の書き込みが宣言した `var` と別の束縛へ行くときだけ(§6.3 の `catch`、`with`) |
+| 宣言子の `Ope` → `Var` | `access=write`、`range`、`line`。`var x = 1` の書き込みが宣言した `var` と別の束縛へ行くときだけ(§6.3 の `catch`、`with`) |
 | `Use(#p)` → `Var(attr)`(private 名) | ES §9.2。クラスの字句の入れ子で決まるので `direct`。メソッドの `Func` からはその `Var` へ `bind` |
 | `Use` → `Unresolved` | 宣言が無い(§6.6)。`with` の中では、束縛への `candidate` に加えて張る(§6.7) |
 | `Use(ラベル)` は作らない | `break lab` は cfg の辺で表す |
@@ -455,7 +525,8 @@ JavaScript に公式の修飾名は無いので、次で決める(J2 で実装)�
 - `switch` の判断の式、`with` の対象の式、`for-in` / `for-of` の `var` の先頭は外側のスコープ。`for (let x of x)` の右の `x` は内側(TDZ)。
 - `extends` の式はクラスのスコープの中(自分の名前は TDZ)だが、private 名は外側のクラスのもの(ES §15.7.14)。
 - `export default` の束縛は `*default*`。名前のある関数・クラスなら、その名前の束縛だけを作る。
-- CommonJS は、包みの引数 5 つを常に `File` の `Var` にする。最上位の `arguments` は包みの関数のもの。
+- CommonJS は、包みの引数 5 つを常に `File` の `Var` にする。最上位の `arguments` は包みの関数のもの。包みの引数は引数なので、同名の
+  ブロックの関数(`{ function require(){} }`)は `var` に写らない(ES §B.3.2.1)[固定版: `vm.compileFunction` で確かめた。J3 で直した]。
 
 例と結果(すべて V8 で動かして確かめた [固定版]):
 
@@ -475,6 +546,8 @@ JavaScript に公式の修飾名は無いので、次で決める(J2 で実装)�
   `let`/`const` や引数名と衝突しないときだけ、関数スコープにも `var` の束縛ができる。宣言の文を実行した時点で、ブロックの束縛の値が
   関数スコープの束縛へ写る。`Var` を 2 つ作り、`ref(access=annexb)` と `dfg` で結ぶ。関数スコープに `var` か関数の束縛が既にあれば、
   新しく作らずにそれへ結ぶ(`annexb` の印は、この規則だけでできた `Var` に付ける)。
+- CommonJS の最上位では、包みの 5 つの名前(`require` など)が関数の引数に当たるので、同名のブロックの関数は写らない。`var require;` を
+  足しても、`if (1) function exports(){}` でも同じ [固定版]。
 - 衝突として見るもの: 間にあるブロック・`for`・`switch` の `let` / `const` / `class` / **ブロックの関数**、分割代入の `catch` の引数、関数の引数、
   関数の最上位の `let` など。単純な `catch (f)` の引数は妨げない(ES §B.3.4)。同じブロックの中の同名の関数 2 つは、両方とも写す(V8 と同じ)。
 - `arguments` という名前のブロックの関数は、新しい束縛を作らず `arguments` の束縛へ写る。
@@ -531,15 +604,22 @@ V8 は既定では、**先に通った検査に支配される 2 回目以降の
 - 受け手の型が分かるのは、クラスのメソッド・ゲッタ・コンストラクタ・フィールドの `this`(そのクラスかサブクラスのインスタンス。
   `static` ならクラス自身)。普通の関数の `this` は呼び方で決まるので型を言わない。メソッドも `const m = c.m; m()` のように
   取り出せるので、`this` から作る呼び先は `candidate` までにする(private を除く。§9.2)。
-- `arguments` は `Var(decl_kind=arguments)`。使う関数にだけ作る。strict でなく引数が単純なとき、`arguments[0]` と引数は同じ値を指す
-  (ES §10.4.4)[固定版: `(function(a){ arguments[0]=9; return a })(1)` は 9]。その引数の `Var` に `aliased_by_arguments=True`
-  を付け、dfg が不完全であることを示す(C の `address_taken` と同じ考え)。
+- `arguments` は `Var(decl_kind=arguments)`。使う関数にだけ作る。`arguments` という名前の束縛に最初に入るのが関数の引数オブジェクトであれば、
+  その関数の `uses_arguments=True`: 宣言が無いときと、`var arguments`(初期化子があってもなくても)だけのとき。同名の引数・関数宣言・
+  最上位の `let` / `const` / `class` があれば、オブジェクトは作られない(ES §10.2.11 の手順 15〜22)。
+- **引数とのつながり**: `uses_arguments` の関数が strict でなく引数が単純なとき、`arguments[0]` と引数は同じ値を指す(ES §10.4.4)
+  [固定版: `(function(a){ arguments[0]=9; return a })(1)` は 9]。その関数の**全部の引数**の `Var` に `aliased_by_arguments=True` を付け、
+  dfg が不完全であることを示す(C の `address_taken` と同じ考え)。アローの中から外側の `arguments` を使うときも同じ。
+  `var arguments; arguments[0]=9` も 9 [固定版]。CommonJS の最上位も strict でなければ同じで、`arguments[0]=5; exports` は 5 [固定版]。
+  このとき包みの引数 5 つに付ける。
 
 ### 6.6 宣言の無い名前
 
 どのスコープにも束縛が無い名前は、大域オブジェクトの名前として扱う。
 
 - 既知の名前(ES の組込み、Node の大域、`lib.dom.d.ts` の名前): `Var(role=global, decl_kind=undeclared, builtin=es|node|dom)`。
+- 大域オブジェクトが `Object.prototype` から継承する 12 の名前(`hasOwnProperty` `valueOf` `constructor` `toString` `__proto__` など)も、裸で書いて
+  例外にならない [固定版]ので既知の名前(`builtin=es`)にする。表は固定版の Node の大域オブジェクトのプロトタイプの鎖から作る。
 - strict でない所での `q = 1`: `Var(decl_kind=implicit-global)` を作る(J2 では 1 ファイルに 1 つ。プロジェクト結合で全体に 1 つ)。
   そのファイルの `q` の使用は全部(strict の所も)これに結ぶ。strict なら例外の辺。
 - 読みだけで既知でもない: `Unresolved(what=symbol, reason=宣言が見つからない)`。その文に暗黙の例外の辺。`typeof q` は例外にならない
@@ -553,8 +633,8 @@ V8 は既定では、**先に通った検査に支配される 2 回目以降の
 | 引数の既定値の中の直接の `eval` | 引数の外側に専用の環境ができる(ES §10.2.11)。引数の名前は落とさず、関数の外へ出る名前だけ落とす |
 | Script の最上位の直接の `eval` | できるのは大域の束縛なので、名前の行き先は変わらない。落とさない(V8 も実行時の探索にしない)。`File` に `dynamic_scope=["eval"]` |
 | 直接の `eval(…)`、strict | 新しい束縛は外へ漏れない [固定版]。落とさない。節点に `dynamic_scope=["strict-eval"]` |
-| 直接の `eval` 全部 | 外側の変数への書き込みがありうるので、見えている全束縛に `written_by_eval=True` を付け、dfg を不完全とする |
-| 間接の `eval`(`(0,eval)(…)`、`eval?.(…)`)、`Function(…)` | 大域のスコープだけに影響する(ES §19.2.1.1、§20.2.1.1.1)。同じ名前の大域ができても行き先は同じなので落とさず、`eval` を直接の呼び出し以外に使ったときと `Function` を呼んだときに `File` の `dynamic_scope` に `indirect-eval` を入れる |
+| 直接の `eval` 全部 | 外側の変数への書き込みがありうるので、その場所から見えている全束縛に `written_by_eval=True` を付け、dfg を不完全とする。内側の同名の束縛に隠れているものには付けない。`arguments` にも付ける(`eval('arguments = 5')` [固定版])が、strict の `eval` からは付けない(strict のコードは `arguments` に代入できない。ES §13.15.1)。private 名には付けない |
+| 間接の `eval`(`(0,eval)(…)`、`eval?.(…)`)、`Function(…)` | 大域のスコープだけに影響する(ES §19.2.1.1、§20.2.1.1.1)。同じ名前の大域ができても行き先は同じなので落とさず、`File` の `dynamic_scope` に `indirect-eval` を入れる。**印にするもの**: 大域の `eval` を直接の呼び出し以外で**読んだ**とき(`(0,eval)`、`const e = eval`、`[eval]`、引数に渡す、`eval?.()`。その後に呼ばれるかは見ない)、`globalThis` / `window` / `self` / `global` の `.eval`、`Function(…)` と `new Function(…)`。**印にしないもの**: `typeof eval`、`eval` への代入、局所の束縛の `eval` / `Function`。`Function` の別名(`const F = Function`)、`f.constructor("…")`、`setTimeout("…")`、CommonJS の `require("vm")` は見つけない |
 | `with (o) { x }` | 本体の中の名前は `o` のプロパティかもしれない(ES §14.11)。字句の束縛へ `candidate`(`dynamic=["with"]`)、加えて `Unresolved(what=symbol, reason=with の対象のプロパティかもしれない)` へ。`with` の中で宣言された束縛は落とさない。`with (o) { var x = 1 }` は、宣言は関数、書き込みは `o.x` かもしれないので `write` の辺を別に張る |
 
 直接かどうかは、呼び先が識別子 `eval` で `?.` でないこと。`(eval)(…)` も直接(V8 も同じ [固定版])。`eval` が局所の束縛でも直接とみなす
@@ -698,9 +778,19 @@ BigInt と数の混在、Symbol)、`in`、`instanceof`、クラスの `extends`�
 
 ## 9. 呼び出し(`call` 層)
 
-### 9.1 `Call.resolved`
+### 9.1 `Call`
 
-Python の語彙を使う(`direct` / `class` / `method` / `imported` / `builtin` / `dynamic` / `unknown` / `candidate`)。
+1 つの `CallExpression` / `NewExpression` / `TaggedTemplateExpression` / `ImportExpression` に 1 ノード。
+
+- `callee` は書かれた呼び先。名前か、名前・`this`・`super`・`new.target`・`import.meta` から始まるプロパティの並びなら、その綴り(`a.b`、
+  `this.#p`、`a?.b`、`super`)。間の空白とコメントは入れず、`(a?.b)()` の括弧も入れない。計算されるキーやほかの式を含めば `<expr>`。
+  `import(…)` は `import`。`callee_name` は同じ値で、`<expr>` のときだけ空文字列(Python と同じ)。
+- `call_kind` = `call` / `new` / `super`(`super(…)` だけ。`super.m()` は `call`)/ `tagged` / `import`。
+- `optional` は `f?.()`(その所に `?.`)。`a?.b()` は `Member` の側が `optional`。`conditional` は §5.5.1。
+- 子の役は `callee`、`arg`(書かれた順)。
+
+`resolved` は Python の語彙を使う(`direct` / `class` / `method` / `imported` / `builtin` / `dynamic` / `unknown` / `candidate`)。
+**J6 までは `None`**(`reason` は空文字列)で、`call` 層の辺も無い。
 
 ### 9.2 確定(`direct`)にする条件
 
@@ -788,11 +878,23 @@ Python の語彙を使う(`direct` / `class` / `method` / `imported` / `builtin`
 
 | 入力 | グラフ |
 |---|---|
-| `const m = require("./m")` | `include(form=require)`。`require` が包みの引数のまま(書き換えも別名も無い)で、引数が文字列リテラルのときだけ。関数や `if` の中は `candidate` |
+| `const m = require("./m")` | `Import(form=require)` と `include(form=require)`(J7)。`require` が包みの引数のままで、最初の引数が文字列リテラルのときだけ。関数や `if` の中は `candidate` |
 | `const {a} = require("./m")` | `a` → 相手の `exports.a` の値へ `candidate`(束縛の共有ではなく、その時点の値の写し) |
 | `exports.a = …`、`module.exports.a = …`、`module.exports = {a, b}` | `Export(form=cjs)`、`names=[a, b]` |
 | `module.exports = class {…}` | 相手の `require(…)` の結果がそのクラス。`candidate` |
 | `Object.defineProperty(exports, "c", …)`、`exports[k] = …` | 前者は名前つき、後者は `names=["*"]`(静的に分からない) |
+
+**`Import(form=require)` と `Export(form=cjs)` を作る条件**(1 ファイルで分かる分。J3 で実装): ゴールが CommonJS で、`require` / `module` /
+`exports` がその場所で包みの引数に結ばれ(同名の引数や変数で隠れていない。`with` の中と、途中の関数に strict でない直接の `eval` が
+あるときも作らない)、そのファイルのどこにもその名前への代入が無い。
+
+- 代入のうち `exports = module.exports = …`、`module.exports = exports = …`、`var exports = module.exports` は、`exports` が同じ
+  オブジェクトのままなので数えない。`exports = {}` があれば、そのファイルの `exports.x = …` は外へ出ないとみなす(前後の順は見ない)。
+- 対象の形: `exports.a = …`、`module.exports.a = …`、`module.exports = …`(どれも `=` だけ。`module["exports"]`、`exports["a"]` も同じ)、
+  `Object.defineProperty(exports / module.exports, …)`。
+- 数えない形: `exports.a ||= …`、分割代入の先(`[exports.a] = …`)、最上位の `this.a = …`、`Object.assign(exports, …)`、`new require("m")`、
+  `const r = require; r("m")`、`createRequire`、`require(`…`)`(テンプレート)。
+- Script と Module のゴールの `require` / `exports` は大域の名前で、ノードを作らない。
 
 `exports` は普通のオブジェクトで、後から書き換えられる。CommonJS を通る呼び先は、相手の `module.exports` への書き込みが
 1 つだけで、関数・クラスそのものでも `candidate, complete=False` にする [案]。
@@ -946,8 +1048,44 @@ JSDoc の型(`@param {Foo} x`)は使わない(§17 D1 の範囲の外)。
 
 `render.py` に足すのは `implements` の線種だけの見込み [案]。C の `structgraph` は使わず、指定されたら理由を出して終了コード 1。
 
-`list` の種類: `functions`、`classes`、`globals`(最上位の束縛)、`imports`、`exports`(新)、`calls`、TypeScript は `types`(インターフェース・
-エイリアス・列挙・名前空間)。共通の列は C / Python と同じ名前。
+### 14.1 `list`(段階 J3)
+
+`orion-parser list ファイルかフォルダ --kind 種類 [--format json|csv|tsv|markdown] [--source-type …]`。種類は `functions`、`classes`、`globals`、
+`imports`、`exports`(新)、`calls`、`all`。TypeScript は `types`(インターフェース・エイリアス・列挙・名前空間)を足す(T3)。
+共通の列(`name` `kind` `file` `line` `col` `type` `storage` `definition` `refs` `callers` `callees`)は C / Python と同じで、`type` と
+`storage` は空。行はファイルごとに書かれた順。
+
+| 種類 | 行 | 固有の列 |
+|---|---|---|
+| `functions` | 書かれた関数の全部(アロー・無名・メソッドも。フィールドの初期化子と `static` ブロックは除く)。無名は `(anonymous)`。`kind` は `method`(メソッド・ゲッタ・セッタ・コンストラクタ)か `function` | `qualname` `func_kind` `scope` `class` `params`(書かれたまま)`async` `generator` `static` `doc` |
+| `classes` | クラスの宣言と式 | `qualname` `scope` `bases`(`extends` の式)`methods`(数)`fields` `doc` |
+| `globals` | 最上位のスコープの `var` / `let` / `const`(ブロックの中の `var` も)。関数宣言と同名の `var`、関数・クラス・import、宣言の無い名前は除く | `decl_kind` `mutable` |
+| `imports` | 取り込む名前ごとに 1 行。名前を取らない `import "m"`・`require("m")` も 1 行(`name` は空) | `statement`(= `form`)`module` `imported` `alias` `scope` `origin` `resolved_file`(J7 まで空) |
+| `exports` | 外から見える名前ごとに 1 行 | `local` `statement` `module` |
+| `calls` | `Call` の全部 | `caller`(囲む関数。最上位とクラスの本体は `<module>` か外の関数)`callee` `call_kind` `optional` `conditional` `resolved` `certainty`(J6 まで空) |
+
+- `refs` は、そのファイルの中で名前が読まれる・呼ばれる回数。関数とクラスは、宣言した名前か `const f = () => …` の `f` のもので、名前の
+  束縛が無いもの(メソッドなど)は空。`callers` / `callees` は呼び先の解決(J6)まで空。
+- `origin` は綴りから: `relative`(`./` `../` `/`)、`builtin`(`node:` か Node 24.20.0 の組込みの名前)、`package-imports`(`#…`)、`external`。
+  `module` が文字列リテラルでなければ空。
+- フォルダは §13.1 のファイルを読む(`node_modules`、`.` で始まるフォルダ、`dist` / `build` / `out` / `coverage`、`*.min.js`、`.ts` の隣の `.js` を
+  飛ばし、数を標準エラーに出す)。読めないファイルは `[FAIL] パス: 位置と理由` を出し、残りを一覧にして終了コード 1。
+- `--lang auto` のフォルダは、C のファイルがあれば C、`.py` があれば Python、それ以外で JavaScript。C か Python に決まったときは、
+  JavaScript を一覧に入れていないことを標準エラーに出す(`--lang javascript` で出せる)。
+
+### 14.2 `analyze`、エンジン、VS Code の橋渡し(段階 J3)
+
+`analyze` の形は Python と同じキー: `call_tree`(`functions` `calls` `function_details` `call_details`)、`data_flow`(`variables` `flows`)、`symbols`
+(`functions` `classes` `variables` `imports`、新しく `exports`)。加えて `goal` と `goal_reason`。まだ無いものは空にして黙らず、`unavailable` に理由を書く:
+
+- `call_targets`(J6): `calls` の 2 番目は書かれたままの呼び先(`<expr>` は入れない)。`call_details` の `resolved` と `certainty` は `null`。
+- `flows`(J5): `flows` は空の列。`variables` は変数ごとの定義と使用の行(同じ関数に同名の変数が複数あれば `f.x#2` …)。
+- フォルダは、ファイルごとの結果の後に、ほかの言語と同じ「(cross-file merged)」の項目が付く。JavaScript はファイルをまたいで結合していない(J7)
+  ので、その項目の `cross_file.unavailable.javascript` に書く。
+
+`graph`(図。J8)は「まだ対応していない」のメッセージと終了コード 1。エンジンは `document/symbols`・`workspace/list`・`workspace/analyze` に答え、`graph/build` は
+`{unsupported: true}`、`resolve/*` は `unsupported-language`。橋渡しは `symbols` と `calltree` がグラフから、`flowchart` / `dfd` / `classdiagram` は
+`success: false` と `unsupported: true`。
 
 ## 15. 検証
 
@@ -1011,7 +1149,12 @@ V8 が答えを持たない範囲(道具が理由ごとに数える):
 書き下すもの: Annex B の関数(ブロックの関数の直後に `g_外 = g_中;`。中の名前が別に写らないよう、同名の引数か、Script の終わりの `let` で妨げ、
 その分は比べる前に除く)と、引数と同名の本体の `var`(本体の先頭に `x_本体 = x_引数;`)。
 
-**正解役 3: `eslint-scope` 9.1.2**(静的・全ファイル、独立した第二の答え)。全部の使用・宣言・初期化の書き込みを比べる。
+届かないコード: V8 は `return` の後や `if (0)` の中の命令を作らないので、そこの使用には答えが無い。eslint-scope も既知の理由で違うときは、
+同じファイルを**全部の文に届く形**(`return x` → `{if (reach_) return x}`、条件 `c` → `(reach_, c)`)に書き換えてグラフを作り直し、もう一度 V8 に聞いて、
+元の使用と同じ束縛であることを確かめる(`v8-agrees-when-reached`)。
+
+**正解役 3: `eslint-scope` 9.1.2**(静的・全ファイル、独立した第二の答え)。全部の使用・宣言・初期化の書き込みと、使用の読み書きの種別
+(`isRead` / `isWrite` と `access`。`call` と `del` は読み)を比べる。private 名の `access` は acorn の木と比べる(§15.5.1)。
 `optimistic: true`(大域の `var` と `with` の中も静的に結ぶ)、`ignoreEval: true` を付ける。暗黙の大域の集合も比べる(`q += 1` は読みが先に失敗するので作らない)。既知の違いは、**その違いだけがあるときの
 eslint-scope の答えをグラフのスコープから計算し、それと一致したものだけ**を理由つきに数える:
 
@@ -1024,7 +1167,9 @@ eslint-scope の答えをグラフのスコープから計算し、それと一�
 | `cjs-wrapper` | `require` などを大域にする | Node の包みの引数(V8 も) |
 | `private` | private 名を扱わない | ES §9.2 |
 
-この 6 つは、どれも V8 と言語仕様が一致し、eslint-scope が違う。
+この 6 つは、どれも V8 と言語仕様が一致し、eslint-scope が違う。`cjs-wrapper` には、`exports = module.exports = …` の `exports` を暗黙の大域に
+数えること(`eslint-implicit:cjs-wrapper`)も入る。`arguments` は改名できない(V8 の `special-name`)ので、`if (a) function arguments(){}` のように
+eslint-scope も既知の理由で違う使用は、「その理由だけがあるときの答えと一致」までしか言えない。`known-difference-only` に別に数える。
 
 V8 が言語仕様(= グラフ)と違う所。道具は、この違いだけのときに理由つきに数える:
 
@@ -1033,11 +1178,13 @@ V8 が言語仕様(= グラフ)と違う所。道具は、この違いだけの�
 | `v8-hoists-nested-function` | 外側のブロックに同名の関数があっても、ブロックの関数を `var` に写す(§6.3) | 写さない(ES §B.3.2.1)。Test262 も |
 | `v8-looks-up-parameters` | 引数が単純でなければ本体を別スコープにするので、本体の `eval` が引数を隠しうるとみなす | 引数に式が無ければ同じ環境で、隠せない(ES §10.2.11、§19.2.1.3)。動かして区別はできない |
 | `v8-unchecked-const-writes` | export した `const` への書き込みは、初期化の前でも TypeError | 先に初期化を見て ReferenceError(ES §9.1.1.1.5)。グラフは `maybe_tdz` を付ける |
+| `v8-looks-up-its-own-names` | `eval` / `with` のそばの `new.target` などを、`.new.target` という内部の名前で実行時に探す | 名前ではない |
 | (数えない) | 単純でない引数の関数は、引数や本体に `arguments` という名前があっても、使われないオブジェクトを作る | 作らない(ES §10.2.11 の手順 17・18)。観測できない |
 
 **正解役 2: V8 の実行時のスコープ**(Inspector の `Debugger.paused` の `scopeChain`)。事例集を実行し、`debugger` で止まった所ごとに、
 スコープの種類・順・名前を比べる。走っている関数の中は全部の名前、外側の関数は「内側の関数が使う名前と `eval` が見うる名前」だけが見えるので、
-`captured` / `written_by_eval` と比べる。V8 は使われない `var`・関数と、名前が残らないスコープを落とす。同じ道具で次も見る: 実行時の
+`captured` / `written_by_eval` と比べる。印(§6.3・§6.5〜§6.7)は事例集の `marks/` で見る: プログラムが「起きたか」を値で答え、グラフの印(`indirect-eval`、
+`aliased_by_arguments`、`written_by_eval`、`annexb` の辺、既知の名前、`param_index`)がちょうどそのときだけ付いていること。V8 は使われない `var`・関数と、名前が残らないスコープを落とす。同じ道具で次も見る: 実行時の
 ReferenceError(TDZ、宣言なし)と `const` への書き込みの TypeError の位置、反復ごとの束縛(`per_iteration`)、`this` / `new.target` の値と `binds_to`。
 
 **差 0** = 正解役 1・2・3 のどれかが答えを持つ全ての名前の使用で、束縛が一致する。どの正解役も答えを持たない名前は 0 件であること。
@@ -1059,6 +1206,11 @@ ReferenceError(TDZ、宣言なし)と `const` への書き込みの TypeError �
 - 実行時のスコープ(正解役 2): 事例 246 のうち `debugger` で止まった 163 か所・スコープ 253 個が一致。TDZ の実行時エラー 22 件、`const` への書き込み 5 件、
   `this` / `new.target` 43 か所、ループ 8 例も一致。
 - 変異 65 種を全部検出(`names` だけで分かるもの 52、`scopes` が要るもの 13)。
+- 段階 J3 と検証役の指摘の直しの後(`47e62f1a`。`access` の比較、届かないコードの聞き直しを足した道具)に取り直した: Test262 45,975 本は上の表と
+  全部の数が同じ(使用 650,761、V8 646,844、eslint-scope 638,313)で、`access` 638,623 件の差 0。acorn の配布物(使用 9,057)、公開プロジェクトの
+  726 本(50,494)、`node_modules` の抜き取り 2,023 本(305,064)も、理由の無い差 0・答えの無い名前 0。
+- 独立した検証役の値の乱択(束縛ごとに違う値を入れて実行し、読まれた・書かれた束縛をグラフの上で再生する)を新しい種(101〜103)で 15,000 本流した: 実行できて比べた 14,305 本・読み 42,104 で、グラフの誤り 0。
+  分類した差は、V8 が言語仕様と違う入れ子の関数(§6.3)3 本と、`eval` / `with` の先の TDZ を V8 が「not defined」と書く 14 件。
 - 乱択(`--count 60000 --seed 5 --depth 3`): acorn が受理した 15,504 本のうち 406 本は Orion の構文解析が拒否(うち 44 本は `(class arguments {})` の類で、
   V8 も拒否する = acorn の側の誤り。残りは §16.2)、比べた 15,098 本・使用 261,323 で、理由の無い差 0、答えの無い名前 3
   (最小例 `(function (arguments = x) { var arguments; { function f() {} } arguments })`。`arguments` は改名できず、引数に式がある関数に Annex B の
@@ -1130,7 +1282,50 @@ TypeScript の未初期化の検査(TS2454)は一部にだけ答えるので、�
 - グラフが `unresolved`: 差には数えない。**tsc が答えた件数と割合を報告する**(型の段階を上げる判断の材料。§17 D1)
 
 **呼び出しの一覧**: `Call` の位置と種類が、acorn / typescript-estree の木の `CallExpression` / `NewExpression` / `ImportExpression` /
-`TaggedTemplateExpression` と一致。
+`TaggedTemplateExpression` と一致(§15.5.1 で確かめた)。
+
+### 15.5.1 ノードの一覧(段階 J3)
+
+道具: `check_js_graph.py`(グラフのノード)、`check_js_lists.py`(CLI の `list` と `analyze` の出力)、正解の側は `js_graph_oracle.cjs`、変異は
+`check_js_mutations.py --stage j3`。事例集は `tests/conformance/js_graph_cases/`(93 例。期待値は書かない)、その答えの写しが
+`tests/graph_js/graph_answers.json`(`check_js_graph.py --answers`)。乱択の入力は `js_graph_fuzz.py`(§5 の構文を互いの中に入れ子に置く。
+acorn が拒否するものは落ちる)。
+
+- 正解役は acorn 8.14.1 の木。`js_graph_oracle.cjs` は Orion のコードを使わずに、ノードを持つべき構文を §5 の規則で数え上げる: 種類、範囲、
+  属性(`type` `name` `callee` `call_kind` `conditional` `names` など)、文の範囲、囲む構文とその中での役。グラフのノード(`Var` / `Unresolved` は
+  §15.2、`Entry` / `Exit` は整合の検査)と **1 対 1 で、親と役まで**比べる。
+- 関数の属性(`is_async` `is_generator` `strict` `simple_params` `uses_this` `uses_arguments` `has_direct_eval`)、`this` / `super` / `new.target` / `import.meta` の
+  `binds_to`、`Block.depth`、全部の宣言の `bind` の辺(出どころ・`init`・`hoisted`)と `Var` の `param_index` `default` `imported` `module` `member` `is_static` `mutable` も、
+  acorn の木から数え直したものと比べる。`closure` と `captured` は、確かめた `ast` 層の上で数え直す。`arguments` を宣言するファイルの
+  `uses_arguments` だけは V8 に任せる(§15.2)。
+- CommonJS の `require` / `exports` が包みの引数のままかは eslint-scope 9.1.2 の結び付きで決める。`doc` は typescript 5.9.3。
+- `list` は、独立に数えた一覧とコマンドの出力(json)を比べ、10 本に 1 本は全種類 × 全形式を読み戻して同じ行があることを見る。`refs` は比べていない。
+- 規則そのものの誤り(仕様の読み違い)は、同じ仕様から書いた 2 つの実装の一致では分からない。`conditional` の範囲は、実行の記録(§15.4、§15.5)で
+  もう一度確かめる。
+
+**結果**(`47e62f1a` の版。Node 24.20.0。差は全部 0):
+
+| 数えたもの | Test262 | acorn の配布物 | 公開プロジェクト | `node_modules` の抜き取り |
+|---|---|---|---|---|
+| ファイル(比べた / acorn が拒否) | 45,975 / 4,610 | 3 / 0 | 713 / 4 | 2,023 / 0 |
+| 構文(ノード)の合計 | 3,130,846 | 48,028 | 212,530 | 1,156,550 |
+| `Call` | 347,074 | 3,534 | 33,594 | 80,761 |
+| 式文・宣言子(`stmt_range`) | 413,982 | 4,459 | 26,173 | 74,944 |
+| `Sel` / `Loop` / `Jump` / `Label` / `Stmt` | 27,690 / 6,554 / 62,864 / 161 / 4,596 | 1,878 / 170 / 1,209 / 2 / 4 | 2,938 / 376 / 2,599 / 4 / 174 | 27,915 / 3,441 / 27,274 / 25 / 1,192 |
+| `Import` / `Export` | 693 / 315 | 0 / 1 | 1,460 / 757 | 4,656 / 5,842 |
+| `Func` / `Type` | 94,397 / 9,628 | 706 / 0 | 7,809 / 22 | 21,816 / 454 |
+| `Num` / `Str` | 418,798 / 261,390 | 4,861 / 1,472 | 13,808 / 22,527 | 86,238 / 90,274 |
+| `Ope` / `Block` / `Use` | 1,075,008 / 124,942 / 650,761 | 22,442 / 2,689 / 9,057 | 65,794 / 9,871 / 50,084 | 453,465 / 46,110 / 305,064 |
+| 宣言(`bind` の辺) | 341,491 | 2,380 | 15,496 | 77,261 |
+| ノード / 辺(`Var` などを含む) | 4,026,164 / 4,975,158 | 52,571 / 64,005 | 257,433 / 322,306 | 1,318,653 / 1,698,955 |
+
+- 公開プロジェクトは Node の読み方(CommonJS 489 本、Module 224 本)で読む。acorn が拒否する 4 本は、import の属性(`assert {type: "json"}`。ES2024 の外)を使う 1 本と、
+  `"type": "commonjs"` の下で `import` を使う(ほかの道具で変換して動かす)3 本。
+- `doc` が typescript と違うのは §5.1 に書いた 3 つの形だけ。
+- 一覧(`check_js_lists.py`): Test262 の 20 本に 1 本(2,530 本中、acorn が受理する 2,301 本・25,927 行)、公開プロジェクト 713 本・45,572 行、acorn の配布物 3 本・
+  4,379 行、事例集で差 0。acorn が拒否するファイルは `list` も `analyze` も終了コード 1。
+- 変異: J2 の 76 種と J3 の 99 種を全部検出(`names` 56、`scopes` 20、`graph` 89、`lists` 10)。
+- 乱択(`js_graph_fuzz.py --count 12000 --seed 1 --depth 3`): 比べた 3,314 本で差 0。ほかに 25 本は、今の構文解析が拒否する既知の形(§16.2)。
 
 ### 15.6 取り込み・プロジェクト
 
@@ -1216,9 +1411,13 @@ TypeScript の未初期化の検査(TS2454)は一部にだけ答えるので、�
 - 記録の埋め込み(§15.4)。Inspector で全位置に止める方法の、実コードでの速さ。
 - 固定版の Node が受理する、ES2024 の外の構文の一覧。
 - ESLint は固定版が決まっていない(`eslint-scope` は 9.1.2 に固定した)。`tools/conformance/package.json` に足して固定する必要がある。
+- `indirect-eval` の印は綴りで決めている(§6.7)。見つけない形の一覧は §6.7 に書いた。
+- 関数が深く入れ子になると、修飾名が段数に比例して長くなり、ID の文字数の合計は段数の 2 乗になる(`function f(){` を 1,000 段で 6,004 ノード・3,300 万文字、2,000 段で 12,004 ノード・1 億 3,200 万文字)。
+  ID の形を変える案は決めていない。
+- `list` の `refs` の数(束縛は §15.2 で確かめたが、数え方を別の正解役と比べていない)。
 - 正解役が受理するのに今の構文解析が拒否する形(J2 の乱択で見つけた。Test262 には無い): `if (a) function g(){ 'use strict' }`、
   `{ function f(){} function f(){ 'use strict' } }`、`for (const a in f) { class b { static { var a } } }`。`languages/javascript/` で直す。
-- CommonJS の最上位の `return` / `new.target` があるファイルの名前解決(構文解析が段階 J1 の取り込みを待つ)。
+- CommonJS の最上位の `return` / `new.target` があるファイルは、自作の事例でだけ確かめた(固定した公開プロジェクトに 1 本も無い)。
 
 ### 16.3 共通スキーマで足りない所
 

@@ -34,6 +34,8 @@ class Unit:
 class Analysis:
     """One ``analyze`` run over the files of one language."""
 
+    not_joined: str | None = None       # why the merged summary of a folder joins nothing across the files
+
     def __init__(self) -> None:
         self.failures = 0       # files that could not be analyzed (exit code 1)
 
@@ -55,6 +57,8 @@ class Backend:
     list_kinds: tuple[str, ...] = ()        # ``list --kind`` (``all`` is added by the CLI)
     engine_kinds: tuple[str, ...] = ()      # ``graph/build`` kinds
     engine = None                           # the language whose engine graph serves these files (None: this one)
+    engine_positions = True                 # ``resolve/symbol`` / ``resolve/blockRange`` can read the engine graph
+    says_left_out = False                   # ``list`` of a folder says when it lists another language's files only
 
     def __init__(self, language) -> None:
         self.language = language
@@ -95,6 +99,10 @@ class Backend:
         return None
 
     # ---------------------------------------------------------------- engine
+    def engine_symbols(self, server, graph, rel: str) -> list[dict[str, Any]] | None:
+        """``document/symbols`` read from this language's graph, or None (the server reads the shared shape)."""
+        return None
+
     def engine_initialize(self, server) -> None:
         """``initialize`` of the engine (e.g. choose a preprocessor; add to ``server.warnings``)."""
 

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 # what a language can do (``orion-parser langs --json``)
 PARSE, GRAPH, VIEWS, LIST, PROJECT = "parse", "graph", "views", "list", "project"
+ANALYZE = "analyze"         # said of a language whose graph is not finished (the others' ``graph`` includes it)
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class Language:
     backend: str | None = None                  # "module:Class" of the graph backend; None = parse only
     capabilities: tuple[str, ...] = (PARSE,)
     include_suffixes: tuple[str, ...] = ()      # extensions whose pipeline takes -I / -D
+    lenient_lexer: bool = False                 # ``tokens`` asks the parser too: its lexer accepts syntax errors
 
 
 # the language a file of no registered extension is read as (``graph`` / ``list`` / the engine: headers, …)
@@ -96,11 +98,15 @@ register(Language("python", "Python", {".py": ("orionparser.languages.python.pip
                   "orionparser.backends.python:PythonBackend", (PARSE, GRAPH, VIEWS, LIST, PROJECT)))
 register(Language("javascript", "JavaScript",
                   {".js": _JS, ".cjs": _JS,
-                   ".mjs": ("orionparser.languages.javascript.pipeline", "JavaScriptModulePipeline")}))
-register(Language("typescript", "TypeScript", dict.fromkeys((".ts", ".tsx", ".mts", ".cts"), _TS)))
-register(Language("java", "Java", {".java": ("orionparser.languages.java.pipeline", "JavaPipeline")}))
+                   ".mjs": ("orionparser.languages.javascript.pipeline", "JavaScriptModulePipeline")},
+                  "orionparser.backends.javascript:JavaScriptBackend", (PARSE, LIST, ANALYZE),
+                  lenient_lexer=True))
+register(Language("typescript", "TypeScript", dict.fromkeys((".ts", ".tsx", ".mts", ".cts"), _TS),
+                  lenient_lexer=True))
+register(Language("java", "Java", {".java": ("orionparser.languages.java.pipeline", "JavaPipeline")},
+                  lenient_lexer=True))
 register(Language("cpp", "C++", dict.fromkeys(_CPP_SUFFIXES, ("orionparser.languages.cpp.pipeline", "CppPipeline")),
-                  include_suffixes=_CPP_SUFFIXES))
+                  include_suffixes=_CPP_SUFFIXES, lenient_lexer=True))
 
 
 def get_language(path: Path) -> str | None:
@@ -122,7 +128,11 @@ def language_of(path: Path) -> Language | None:
 
 
 def unsupported_message(path, language: Language) -> str:
-    """What ``analyze`` / ``graph`` / ``list`` say about a file of a language without a property graph."""
+    """What ``analyze`` / ``graph`` / ``list`` say about a file of a language without a property graph, and ``graph``
+    about one of a language that has no figures yet."""
+    if language.backend is not None:
+        return (f"{path}: {language.label} の図 (graph) はまだ対応していない。"
+                f"{language.label} でできること: {', '.join(language.capabilities)}")
     return (f"{path} は対応していない言語のファイル ({Path(path).suffix}): {language.label} の解析はまだ対応していない。"
             f"{language.label} でできること: {', '.join(language.capabilities)}")
 

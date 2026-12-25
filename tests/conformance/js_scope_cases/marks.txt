@@ -1,0 +1,92 @@
+//# indirect-comma script
+(0, eval)('var iv = 1'); typeof iv === 'number'
+//# indirect-alias script
+const e = eval; e('var iv = 1'); typeof iv === 'number'
+//# indirect-element script
+[eval][0]('var iv = 1'); typeof iv === 'number'
+//# indirect-optional script
+eval?.('var iv = 1'); typeof iv === 'number'
+//# indirect-argument script
+(function (f) { f('var iv = 1') })(eval); typeof iv === 'number'
+//# indirect-member script
+globalThis.eval('var iv = 1'); typeof iv === 'number'
+//# indirect-element-of-global script
+globalThis['eval']('var iv = 1'); typeof iv === 'number'
+//# indirect-function script
+Function('iv = 1')(); typeof iv === 'number'
+//# indirect-new-function script
+new Function('iv = 1')(); typeof iv === 'number'
+//# indirect-in-commonjs commonjs
+(0, eval)('var iv = 1'); return typeof iv === 'number'
+//# indirect-not-direct script
+(function () { eval('var iv = 1') })(); typeof iv === 'number'
+//# indirect-not-typeof script
+typeof eval; typeof iv === 'number'
+//# indirect-not-shadowed script
+(function (eval, globalThis) { (0, eval)('var iv = 1'); globalThis.eval('var iv = 1') })(() => 1, { eval() {} }); typeof iv === 'number'
+//# alias-plain script
+(function (a) { arguments[0] = 9; return a === 9 })(1)
+//# alias-var script
+(function (a) { var arguments; arguments[0] = 9; return a === 9 })(1)
+//# alias-var-of-itself script
+(function (a) { var arguments = arguments; arguments[0] = 9; return a === 9 })(1)
+//# alias-arrow script
+(function (a) { (() => { arguments[0] = 9 })(); return a === 9 })(1)
+//# alias-strict script
+(function (a) { 'use strict'; arguments[0] = 9; return a === 9 })(1)
+//# alias-default script
+(function (a, b = 1) { arguments[0] = 9; return a === 9 })(1)
+//# alias-function-of-the-name script
+(function (a) { arguments[0] = 9; return a === 9; function arguments() {} })(1)
+//# alias-let-of-the-name script
+(function (a) { let arguments = []; arguments[0] = 9; return a === 9 })(1)
+//# alias-parameter-of-the-name script
+(function (a, arguments) { arguments[0] = 9; return a === 9 })(1, [])
+//# alias-commonjs commonjs
+arguments[0] = 5; return exports === 5
+//# alias-commonjs-var commonjs
+var arguments; arguments[0] = 5; return exports === 5
+//# alias-commonjs-strict commonjs
+'use strict'; arguments[0] = 5; return exports === 5
+//# written-arguments script
+(function () { eval('arguments = 5'); return arguments === 5 })()
+//# written-arguments-in-arrow script
+(function () { (() => eval('arguments = 5'))(); return arguments === 5 })()
+//# written-arguments-strict script
+(function () { 'use strict'; try { eval('arguments = 5') } catch {} return arguments === 5 })()
+//# written-arguments-strict-arrow script
+(function () { (() => { 'use strict'; try { eval('arguments = 5') } catch {} })(); return arguments === 5 })()
+//# written-arguments-commonjs commonjs
+eval('arguments = 5'); return arguments === 5
+//# written-arguments-other-function script
+(function () { (function () { eval('arguments = 5') })(); return arguments === 5 })()
+//# known-inherited script
+try { constructor, hasOwnProperty, isPrototypeOf, propertyIsEnumerable, toLocaleString, toString, valueOf, __proto__, __defineGetter__, __defineSetter__, __lookupGetter__, __lookupSetter__; true } catch { false }
+//# known-not script
+try { nowhere; true } catch { false }
+//# last-of-two script
+(function (a, a) { return a })(0, 1)
+//# last-of-three script
+(function (a, b, a) { return a })(0, 1, 2)
+//# only-one script
+(function (b, a) { return a })(0, 1)
+//# written-hidden script
+(function () { let x = 1; (function () { let x = 2; eval('x = 3') })(); return x === 3 })()
+//# copied-plain script
+(function () { { function g() { return 'inner' } } return typeof g === 'function' })()
+//# copied-over-var script
+(function () { var g = 1; { function g() { return 'inner' } } return typeof g === 'function' })()
+//# copied-not-parameter script
+(function (g) { { function g() { return 'inner' } } return typeof g === 'function' })(1)
+//# copied-not-over-let script
+(function () { let g = 1; { function g() { return 'inner' } } return typeof g === 'function' })()
+//# copied-not-async script
+(function () { { async function g() { return 'inner' } } try { return typeof g === 'function' } catch { return false } })()
+//# copied-commonjs commonjs
+{ function g() { return 'inner' } } return typeof g === 'function'
+//# copied-not-wrapper commonjs
+{ function require() { return 'inner' } } return String(require).includes('inner')
+//# copied-not-wrapper-with-var commonjs
+var module; { function module() { return 'inner' } } return String(module).includes('inner')
+//# copied-not-wrapper-if commonjs
+if (1) function exports() { return 'inner' } return String(exports).includes('inner')

@@ -13,6 +13,12 @@ ES_NAMES = frozenset("""
     parseFloat parseInt undefined unescape
 """.split())
 
+# found on the prototype chain of the global object
+INHERITED_NAMES = frozenset("""
+    __defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ __proto__ constructor hasOwnProperty
+    isPrototypeOf propertyIsEnumerable toLocaleString toString valueOf
+""".split())
+
 NODE_NAMES = frozenset("""
     AbortController AbortSignal AsyncDisposableStack Blob BroadcastChannel Buffer ByteLengthQueuingStrategy
     CloseEvent CompressionStream CountQueuingStrategy Crypto CryptoKey CustomEvent DOMException DecompressionStream
@@ -159,7 +165,7 @@ DOM_NAMES = frozenset("""
 
 def builtin_of(name):
     """"es", "node", "dom" or None (not a name the global object is known to have)."""
-    if name in ES_NAMES:
+    if name in ES_NAMES or name in INHERITED_NAMES:
         return "es"
     if name in NODE_NAMES:
         return "node"
