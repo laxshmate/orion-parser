@@ -1820,9 +1820,9 @@ parser.ts	isReusableParsingContext	3186:5	3197:13	ParsingContext.Parameters	p_cl
 parser.ts	canReuseNode	3203:5	3212:13	ParsingContext.BlockStatements	p_class	class members	"""export {}; class C{[await+v](){}; m(){switch(x){case 1:return y;}}}"""			case.ts	ESNext
 parser.ts	canReuseNode	3203:5	3226:13	ParsingContext.Parameters	p_class	class members	"""export {}; class C{[await+v](){}; constructor(){}; [key:string]:T; get x(){}; set x(v){}; f(a:T,b=1){};}"""			case.ts	ESNext
 parser.ts	parseClassDeclarationOrExpression	8149:5	8156:9	true	await_context_boundaries	computed await	"""export declare class C{[await x]:T}"""			member.ts	ESNext
-parser.ts	parseClassDeclarationOrExpression	8149:5	8156:9	false	retained_context_offsets	computed await	"""export {}; class C{[await]():T;}"""			member.ts	ESNext
+parser.ts	parseClassDeclarationOrExpression	8149:5	8156:9	false	holds_await	computed await	"""export {}; class C{[await]():T;}"""			member.ts	ESNext
 parser.ts	parseExportAssignment	8731:5	8735:9	true	await_context_boundaries	namespace statements	"""export namespace N{export = await load();}"""			namespaces.ts	ESNext
-parser.ts	parseModuleBlock	8285:5	8288:9	true	retained_context_offsets	namespace statements	"""export {}; namespace N{const x=await;}"""			namespaces.ts	ESNext
+parser.ts	parseModuleBlock	8285:5	8288:9	true	holds_await	namespace statements	"""export {}; namespace N{const x=await;}"""			namespaces.ts	ESNext
 parser.ts	parseModuleOrNamespaceDeclaration	8298:5	8303:22	true	p_ts_namespace	namespace statements	"""export namespace N.M{export const x={await};}"""			namespaces.ts	ESNext
 scanner.ts	reScanSlashToken	2467:5	2488:17	false	read_regexp	regexp	"""/x/;"""			case.ts	ESNext
 scanner.ts	reScanSlashToken	2467:5	2488:17	true	unterminated_regexp	file context	"""/x"""	[[1161,0,2]]	0	case.ts	ESNext
@@ -2593,7 +2593,7 @@ parser.ts	tagNamesAreEquivalent	10796:1	10805:5	true	p_jsx_close_name	JSX	"""<th
 parser.ts	tagNamesAreEquivalent	10796:1	10805:5	false	p_jsx_close_name	JSX	"""<ns:A><B/></ns:A>;"""			tags.tsx	ESNext
 parser.ts	tagNamesAreEquivalent	10796:1	10809:5	true	p_jsx_close_name	JSX	"""<ns:A><ns:B/></ns:A>;"""			tags.tsx	ESNext
 parser.ts	tagNamesAreEquivalent	10796:1	10809:5	false	p_jsx_close_name	JSX	"""<this.A.B><this.C/></this.A.B>;"""			tags.tsx	ESNext
-parser.ts	parseObjectLiteralElement	6699:5	6735:9	true	retained_context_offsets	file context	"""export {}; ({await});"""			property.ts	ESNext
+parser.ts	parseObjectLiteralElement	6699:5	6735:9	true	holds_await	file context	"""export {}; ({await});"""			property.ts	ESNext
 parser.ts	parseObjectLiteralElement	6699:5	6735:9	false	p_object_key	file context	"""export {}; await ({await});"""	[[1005,24,1]]	24	property.ts	ESNext
 parser.ts	parseObjectLiteralElement	6699:5	6735:9	true	p_property_key	file context	"""export {}; ({yield});"""			property.ts	ESNext
 parser.ts	parseObjectLiteralElement	6699:5	6735:9	false	p_object_key	file context	"""function* f(){({yield});}"""	[[1005,21,1]]	21	property.ts	ESNext

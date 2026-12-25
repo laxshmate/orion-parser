@@ -791,8 +791,8 @@ class DeclarationRules:
     def p_module_items(self, p):
         """module_items :
                         | module_items list_item"""
-        if len(p) == 1 and p.stack[-1].type == "TS_GOAL" and self.script_pass is not None:
-            p[0] = self.script_pass.statements
+        if len(p) == 1 and p.stack[-1].type == "TS_GOAL" and self.statement_sink is not None:
+            p[0] = self.statement_sink
         else:
             super().p_module_items(p)
 

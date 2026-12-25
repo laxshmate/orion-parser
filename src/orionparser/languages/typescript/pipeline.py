@@ -20,6 +20,7 @@ from .declarations import DeclarationRules
 from .estree import Shaper
 from .decorators import DecoratorRules
 from . import es5_identifiers
+from .first_pass import NEEDS_OPERAND, FirstPass, FirstPassRules, InexactFirstPass
 from .imports import ImportAttributeRules
 from .jsx import CONFLICT_MARKER, JsxRules
 from .jsdoc import JSDocTypeRules
@@ -30,6 +31,7 @@ from .strict import check_strict_diagnostics
 from .types import KEYWORD_TYPES, TypeRules
 
 
+_LET_BEFORE_BRACE = re.compile(r"(?<![.\w$#])l(?:e|\\u0065|\\u\{0*65\})t(?:\s|/\*.*?\*/|//[^\r\n\u2028\u2029]*)*\Z", re.S)
 _HEX_DIGITS = re.compile(r"[0-9a-fA-F]*")
 
 # Used only to find the end of a malformed literal in the preliminary script.
@@ -139,123 +141,6 @@ LITERAL_TOKENS = {"NUMBER", "STRING", "TRUE", "FALSE", "NULL", "TEMPLATE", "TEMP
                   "UNTAGGED_TEMPLATE", "UNTAGGED_TEMPLATE_TAIL"}
 
 
-def has_possible_await(statement):
-    """Whether the compiler would reparse this statement of a module in the await context."""
-    pending = [statement]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, list):
-            pending.extend(item)
-        elif isinstance(item, dict):
-            # An await expression of the first pass does not set the flag, only the identifier does.
-            if item.get("type") == "Identifier" and item["name"] == "await":
-                return True
-            # The compiler drops the flag on these declarations and at function bodies.
-            if item.get("type") not in {"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression",
-                                        "TSInterfaceDeclaration", "TSTypeAliasDeclaration", "TSEnumDeclaration",
-                                        "TSModuleDeclaration"}:
-                pending.extend(item.values())
-    return False
-
-
-def name_first_pass_error(source, regexps, error):
-    """Give a generic grammar error at an awaited regular expression the compiler's code and span."""
-    if error.code is not None:
-        return
-    for offset, _, _ in regexps:
-        start = max(source.rfind(boundary, 0, offset) for boundary in ";{}\n") + 1
-        first_pass = await_reparse.FirstPass(source, start)
-        first_pass.statement()
-        if first_pass.at("}"):
-            # Nothing is open here, so the brace is a diagnostic of its own.
-            first_pass.report(1128)
-        for code, position, length in first_pass.diagnostics:
-            if position == error.offset:
-                error.code, error.length = code, length
-                return
-
-
-def first_pass_statements(source, statements, regexps):
-    """The first pass as (full start, end, awaits, index in statements) rows and its diagnostics.
-
-    ``statements`` were parsed with every awaited regular expression read as one
-    operand.  Where the first pass reads such a statement as a division, its own
-    boundaries are followed until they meet one of those statements again.
-    """
-    ends = {statement["range"][1]: index for index, statement in enumerate(statements)}
-    rows, diagnostics, previous, index = [], [], 0, 0
-    while index < len(statements):
-        statement = statements[index]
-        start, end = statement["range"]
-        # Inside an async function both passes read a regular expression, so only a
-        # statement holding the identifier await can be read differently.
-        if (statement["type"] not in {"ExpressionStatement", "VariableDeclaration", "ExportNamedDeclaration"}
-                or not any(start <= offset < end for offset, _, _ in regexps) or not has_possible_await(statement)):
-            rows.append((previous, end, has_possible_await(statement), index))
-            previous, index = end, index + 1
-            continue
-        first_pass, met = await_reparse.FirstPass(source, start), None
-        while met is None and first_pass.token.kind != "end":
-            first_pass.awaits = False
-            stop = first_pass.statement()
-            if stop is None:
-                previous = first_pass.previous_end
-                continue
-            found = ends.get(stop)
-            met = found if found is not None and found >= index else None
-            same = met == index and previous <= start and (not rows or rows[-1][3] is not None)
-            rows.append((previous, stop, first_pass.awaits, index if same else None))
-            previous = stop
-        diagnostics.extend(first_pass.diagnostics)
-        index = len(statements) if met is None else met + 1
-    return rows, diagnostics
-
-
-def reparse_top_level_await(statements, rows):
-    """Follow reparseTopLevelAwait over the first-pass rows.
-
-    Returns the indexes of the statements kept from the first pass, those parsed
-    again and the source ranges whose first-pass diagnostics survive.
-    """
-    def following(start, awaiting):
-        return next((i for i in range(start, len(rows)) if rows[i][2] == awaiting), -1)
-
-    kept, reparsed, ranges = [], set(), []
-    position, start = 0, following(0, True)
-    while start != -1:
-        kept.extend(rows[position:start])
-        ranges.append((rows[position][0], rows[start][0]))
-        position = following(start, False)
-        for index, statement in enumerate(statements):
-            end = statement["range"][1]
-            if end <= rows[start][0]:
-                continue
-            reparsed.add(index)
-            if position >= 0:
-                if end == rows[position][0]:
-                    break
-                if end > rows[position][0]:
-                    position = following(position + 1, False)
-        start = following(position, True) if position >= 0 else -1
-    if position >= 0:
-        kept.extend(rows[position:])
-        ranges.append((rows[position][0], float("inf")))
-    return [row[3] for row in kept if row[3] is not None], reparsed, ranges
-
-
-def awaited_heritage_offset(statement):
-    """The offset of an interface heritage named await, which the await context rejects."""
-    if statement["type"] == "ExportNamedDeclaration":
-        statement = statement.get("declaration") or statement
-    if statement["type"] != "TSInterfaceDeclaration":
-        return None
-    for heritage in statement.get("extends") or ():
-        expression = heritage.get("expression") or heritage.get("typeName") or {}
-        if expression.get("type") == "Identifier" and expression.get("name") == "await":
-            return expression["range"][0]
-    return None
-
-
 def stack_before_shift(parser, terminal, *, prefix=()):
     """Simulate the prefix and the final lookahead reductions without running grammar actions."""
     states = parser.statestack.copy()
@@ -277,6 +162,13 @@ def stack_before_shift(parser, terminal, *, prefix=()):
                 del symbols[-rule.len:]
             symbols.append(rule.name)
             states.append(parser.goto[states[-1]][rule.name])
+
+
+def accepts_lookahead_before(parser, index, kind):
+    """accepts_lookahead in the state before the symbols from stack[index] on were shifted."""
+    earlier = copy(parser)
+    earlier.statestack = parser.statestack[:index]
+    return accepts_lookahead(earlier, kind)
 
 
 def conditional_separator(parser, *, after_identifier=False):
@@ -309,7 +201,7 @@ _IDENTIFIER_EXCLUDED_SCOPES = {
 }
 
 
-class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, JSDocTypeRules, TypeRules, Grammar):
+class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, DeclarationRules, JSDocTypeRules, TypeRules, Grammar):
     widen_left = frozenset({"CLASS_MODIFIER", "CLASS_STATIC", "DECL_MODIFIER", "DECLARE", "ABSTRACT", "TYPE_MEMBER_MODIFIER",
                             "declaration_decorator", "element_decorator", "expression_decorator", "COVER_MODIFIER",
                             "cover_modifiers", "TYPE_OR", "TYPE_AND", "type_member_modifiers", "PARAM_MODIFIER", "OBJECT_MODIFIER",
@@ -328,6 +220,7 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
     allow_parameter_operators = True
     allow_line_break_before_arrow = True
     contextual_shorthand_bindings = STRICT_IDENTIFIERS | {"await"}
+    stack_before = staticmethod(stack_before_shift)
     check_control_flow_early_errors = False
     check_private_name_early_errors = False
     check_duplicate_parameters = False
@@ -550,6 +443,8 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
         return token
 
     def recover_invalid_character(self, parser, token, peek, upcoming):
+        if self.exact_first_pass:
+            return self.follow_first_pass(parser, token, peek, upcoming)
         self.script_pass.record(token.invalid_character)
         if token.type == "JSX_NAME":
             following = peek()
@@ -672,6 +567,8 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
 
     def token_error(self, token, message, code):
         length = getattr(token, "end_pos", token.lexpos + len(token.value)) - token.lexpos
+        if token.type.endswith(("TEMPLATE_MIDDLE", "TEMPLATE_TAIL")):
+            length = 1    # the compiler has read a brace, and the rest of the template only after an expression
         return self.error(token.lexpos, message, code=code, length=length)
 
     def substitution_delimiter(self):
@@ -762,6 +659,10 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
         return self.token_error(token, "expected separator after type parameter", 1005)
 
     def p_error(self, token):
+        if token is None and self.exact_first_pass:
+            supplied = self.end_of_first_pass()
+            if supplied is not None:
+                return supplied
         if self.missing_arrow_kind(self.parser):
             if token is None:
                 raise self.error(len(self.source), "expected '=>' after arrow parameters", code=1005, length=0)
@@ -829,14 +730,25 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
         before = self.source[:token.lexpos].rstrip()
         while before.endswith("*/") and "/*" in before:
             before = before[:before.rindex("/*")].rstrip()
-        same_line = "\n" not in self.source[len(before):token.lexpos]
-        if token.value == "else" and before.endswith((";", "}")):
-            raise self.token_error(token, "declaration or statement expected", 1128)
-        if token.value == "else" and same_line and re.search(r"[#\w$)\]]$", before):
-            raise self.token_error(token, "expected ';'", 1005)
-        if len(stack) > 2 and stack[-2].type == "DO" and accepts_lookahead(self.parser, "WHILE"):
+        same_line = not await_reparse.LINE_BREAK.search(self.source, len(before), token.lexpos)
+        if stack_before_shift(self.parser, "WHILE")[-2:] == ["DO", "statement"]:
+            if token.value == "=" and stack[-1].type == "RBRACE":
+                raise self.token_error(token, "assignment to a block", 2809)
             raise self.token_error(token, "expected 'while'", 1005)
-        if token.value == "while" and any(symbol.type == "DO" for symbol in stack):
+        if (accepts_lookahead(self.parser, "FOR_SEMI") and not accepts_lookahead(self.parser, "REGEXP")
+                and stack[-1].type not in {"VAR", "CONST", "LET", "FOR_LET", "USING"}):
+            raise self.token_error(token, "expected ';' in for statement", 1005)
+        if stack[-1].type in {"IF", "WHILE", "SWITCH", "WITH"} and accepts_lookahead(self.parser, "LPAREN"):
+            raise self.token_error(token, "expected '('", 1005)
+        # The statement can only end here; the compiler asks for its semicolon.
+        ending = stack_before_shift(self.parser, "SEMICOLON")[-1:]
+        unfinished = same_line and ending and "THROW" not in {symbol.type for symbol in stack[-3:]} and ending[0] in {"expression", "optional_expression", "variable_declaration",
+                                                            "lexical_declaration", "assignment"}
+        if token.value == "else":
+            self.name_misplaced_else(stack, token, before, same_line, unfinished)
+        if (token.value == "while" and any(symbol.type == "DO" for symbol in stack)
+                and not accepts_lookahead(self.parser, "REGEXP") and ending != ["formals"]
+                and not any(symbol.type.endswith("_AT") for symbol in stack[-3:])):
             raise self.token_error(token, "expected ';' before 'while'", 1005)
         if token.value == "return" and re.search(r"(?<![.\w$#])do\s+let$", before):
             raise self.token_error(token, "expected 'while'", 1005)
@@ -849,7 +761,7 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
                                          and any(s.type in opening for s in stack[-4:-2])):
             if token.value.startswith("`") or token.value == "!":
                 raise self.token_error(token, "identifier expected in parameter list", 1003)
-            if token.value in {"-", "+"} or token.value.startswith("/"):
+            if token.value in {"-", "+", "~"} or token.value.startswith("/"):
                 raise self.token_error(token, "parameter declaration expected", 1138)
         # An operand directly after a postfix operator: the statement should have ended.
         if token.type in {"IDENTIFIER", "NUMBER", "STRING", "THIS"} and re.search(r"[\w$)\]](?:\s|/\*[^*]*\*/)*(?:\+\+|--|!)$", before):
@@ -858,6 +770,37 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
             head = re.search(r"(?<![.\w$#])let$", before)
             if head:
                 raise self.missing_semicolon_after_name("let", head.start(), head.end(), token)
+
+    def name_misplaced_else(self, stack, token, before, same_line, unfinished):
+        """Raise the compiler's diagnostic for an else that belongs to no if statement."""
+        top = stack[-1]
+        if accepts_lookahead(self.parser, "EMPTY_SEMI"):
+            clause_colon = top.type == "COLON" and (stack[-2].type == "DEFAULT" or stack[-3].type == "CASE")
+            if top.type in {"RPAREN", "ELSE", "DO", "COLON"} and not clause_colon:
+                # The embedded statement is missing.
+                raise self.token_error(token, "expression expected", 1109)
+            # Skip the braces of a complete last block to find the list that this token interrupts.
+            last = len(stack) - 1
+            if top.type == "RBRACE":
+                last = next((i for i in range(last, 0, -1) if stack[i].type == "LBRACE"), last) - 1
+            innermost = next((symbol.type for symbol in stack[last::-1]
+                              if symbol.type in {"LBRACE", "FN_OPEN", "CASE", "DEFAULT"}), None)
+            if innermost in {"CASE", "DEFAULT"}:
+                raise self.token_error(token, "statement expected", 1129)
+            if top.type == "RBRACE":
+                opening = next((symbol for symbol in reversed(stack) if symbol.type == "LBRACE"), None)
+                if opening and _LET_BEFORE_BRACE.search(self.source, max(0, opening.lexpos - 200), opening.lexpos):
+                    # "let {" starts a declaration for the compiler, even across a line break.
+                    raise self.token_error(token, "expected ';'", 1005)
+            raise self.token_error(token, "declaration or statement expected", 1128)
+        if accepts_lookahead(self.parser, "REGEXP"):
+            if top.type in NEEDS_OPERAND or top.type in {"RETURN_STMT", "THROW"}:
+                raise self.token_error(token, "expression expected", 1109)
+            return
+        if unfinished or (same_line and re.search(r"[#\w$)\]]$", before)
+                          and not any(symbol.type in {"THROW", "BREAK_STMT", "CONTINUE_STMT"} or symbol.type.endswith("_AT")
+                                       for symbol in stack[-3:])):
+            raise self.token_error(token, "expected ';'", 1005)
 
     def missing_property_name(self, operator, token):
         if token is None:
@@ -917,6 +860,9 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
         self.script_pass = None
         self.first_pass_contexts = None
         self.script_context_offsets = ()
+        self.strict_module = source_type == "module"
+        self.statement_sink = None
+        self.in_await_context = False
         self.parameter_starts = {}
         self.pending_parameter_lists = {}
         self.pending_generic_lists = {}
@@ -1204,6 +1150,8 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
 
     def await_context_boundaries(self, parser, token, previous, scope):
         stack = parser.symstack
+        if stack[-1].type == "SEMICOLON":
+            return False  # The statement is complete, but yacc reduces it only with this token.
         computed = False
         for i in range(len(stack) - 1, 1, -1):
             kind = stack[i].type
@@ -1243,6 +1191,10 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
             while stack[j].type in {"ts_params", "identifier"}:
                 j -= 1
             if stack[j].type not in {"CLASS", "DECL_CLASS", "DEFAULT_CLASS"}:
+                if (stack[j].type in {"INTERFACE", "DEFAULT_INTERFACE"} and not self.declaration_file
+                        and (scope in {"async", "async generator", "static block"} or (scope == "module" and self.in_await_context))
+                        and (previous.type == "EXTENDS" or (previous.type == "COMMA" and stack[-2].type == "heritage_list"))):
+                    raise self.token_error(token, "expression expected in heritage clause", 1109)
                 return False
             exported = self.exported_head(stack, j)
             bare = (i == len(stack) - 2 and previous.type in {"EXTENDS", "IMPLEMENTS"}) or (
@@ -1754,13 +1706,14 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
         So a type annotation after it is a missing separator, and ``?`` starts a
         conditional whose first operand is missing.
         """
-        if previous.type not in LITERAL_TOKENS or token.type not in {"COLON", "QUESTION"}:
+        if (previous.type not in LITERAL_TOKENS or token.type not in {"COLON", "QUESTION"}
+                or getattr(previous, "missing_identifier", False)):
             return None
         stack = parser.symstack
         index = -2
         while "template" in stack[index].type:
             index -= 1
-        while stack[index].type in {"MINUS", "PLUS", "NOT", "TILDE", "TYPEOF", "VOID"}:
+        while stack[index].type in {"MINUS", "PLUS", "NOT", "BIT_NOT", "TYPEOF", "VOID", "DELETE", "INCREMENT", "DECREMENT"}:
             index -= 1
         if stack[index].type == "ASSIGN":
             # The same holds after the default value of a named parameter.
@@ -1777,9 +1730,23 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
             if following is None or following.value not in {":", ")", ","}:
                 return None
             return self.token_error(following, "expression expected", 1109)
+        rest = self.earlier_rest_element(stack, index)
         if stack[index].type == "ELLIPSIS" and stack[index - 1].type in {"LPAREN", "COMMA"}:
-            # A rest parameter needs a name.
             following = peek() if token.type == "QUESTION" else None
+            if stack[index - 1].type == "COMMA":
+                called = stack[index - 2].type == "arguments"
+            else:
+                called = accepts_lookahead_before(parser, index, "RPAREN")
+            if called:
+                # A spread argument: its operand is an ordinary expression.
+                if token.type == "COLON":
+                    return self.token_error(token, "unexpected type annotation after a literal", 1005)
+                if following is not None and following.value in {":", ")"}:
+                    return self.token_error(following, "expression expected", 1109)
+                return None
+            if rest is not None and (token.type == "COLON" or following is not None and following.value in {":", ")"}):
+                return rest
+            # A rest parameter needs a name.
             if ((token.type == "COLON" and accepts_lookahead(parser, "OPTIONAL_PARAM"))
                     or (following is not None and following.value in {":", ")"})):
                 return self.token_error(previous, "identifier expected after '...'", 1003)
@@ -1795,15 +1762,43 @@ class TypeScriptGrammar(ImportAttributeRules, DecoratorRules, DeclarationRules, 
             # A property name or a case label may be followed by a colon.
             if accepts_lookahead(parser, "COLON") and not accepts_lookahead(parser, "OPTIONAL_PARAM"):
                 return None
+            if rest is not None:
+                return rest
             return self.token_error(token, "unexpected type annotation after a literal", 1005)
         following = peek()
         if (following is None or following.value not in {":", ")", ",", "=", "]"}
                 or not (accepts_lookahead(parser, "QUESTION") or accepts_lookahead(parser, "OPTIONAL_PARAM"))):
             return None
-        return self.token_error(following, "expression expected", 1109)
+        return rest or self.token_error(following, "expression expected", 1109)
+
+    def earlier_rest_element(self, stack, index):
+        """The error at the first ... of a parenthesized list, before the element at stack[index].
+
+        A list that cannot be the parameters of an arrow function is an expression, where ...
+        already lacks its operand.
+        """
+        if stack[index].type == "ELLIPSIS":
+            if stack[index - 1].type != "COMMA":
+                return None
+            own, index = stack[index].lexpos, index - 1
+        else:
+            own = None
+        if stack[index].type != "COMMA" or stack[index - 1].type != "cover_items" or stack[index - 2].type != "LPAREN":
+            return None
+        starts = self.cover_starts[stack[index - 2].lexpos]
+        offset = next((start for start, item in zip(starts, stack[index - 1].value) if item["type"] == "RestElement"), own)
+        return None if offset is None else self.error(offset, "expression expected in parentheses", code=1109, length=3)
 
     def dialect_token(self, parser, token, previous, peek, upcoming):
         self.source_lookahead = token
+        if token.type == "ASYNC_SINGLE" and previous and previous.type == "LET" and getattr(previous, "starts_statement", False):
+            token.type = "IDENTIFIER"    # the binding of a declaration, even on the next line
+        if (self.in_await_context and previous and token.value == "await" and not getattr(token, "escaped", False)
+                and token.type != "STRING"):
+            refused = await_reparse.refused_name([symbol.type for symbol in parser.symstack], getattr(token, "enclosing_scope", None),
+                                                 previous, peek)
+            if refused:
+                raise self.token_error(refused[1] or token, "'await' as a name", refused[0])
         if previous:
             error = self.literal_parameter_error(parser, token, previous, peek)
             if error:
@@ -3784,6 +3779,10 @@ class ArrowHeadProbe(TypeScriptGrammar):
 
 
 class TsxGrammar(JsxRules, TypeScriptGrammar):
+    def raw_tokens(self):
+        # The scanner of JSX replaces the one that FirstPassRules wraps.
+        return self.marked_tokens(super().raw_tokens) if self.exact_first_pass else super().raw_tokens()
+
     allow_angle_assertions = False
 
 
@@ -3942,13 +3941,21 @@ class TypeScriptPipeline(JavaScriptPipeline):
     def from_path(cls, path: Path):
         return cls(path)
 
-    def configure_grammar(self, grammar, *, first_pass_contexts=None, script_context_offsets=(), script_pass=None):
+    def configure_grammar(self, grammar, *, first_pass_contexts=None, script_context_offsets=(), script_pass=None,
+                          strict_module=False, statement_sink=None, start=(0, 1)):
         super().configure_grammar(grammar)
+        self.grammar = grammar
+        grammar.lexer.lexpos, grammar.lexer.lineno = start
+        # Statements that the compiler parses again, all of them in the await context.
+        grammar.in_await_context = statement_sink is not None
+        grammar.strict_module = grammar.strict_module or strict_module
+        grammar.statement_sink = statement_sink if script_pass is None else script_pass.statements
+        grammar.exact_first_pass = isinstance(script_pass, FirstPass)
         grammar.import_module = self.syntax_options.effective_module()
         if self.syntax_options.verbatim_module_syntax and grammar.import_module == "commonjs":
             grammar.verbatim_import_error = 1286 if self.path.name.endswith(".cts") else 1295
         grammar.script_pass = script_pass
-        grammar.recover_regexp = first_pass_contexts is not None and script_pass is not None and "/" in grammar.source
+        grammar.recover_regexp = (first_pass_contexts is not None and script_pass is not None and "/" in grammar.source)
         grammar.first_pass_contexts = first_pass_contexts
         grammar.script_context_offsets = script_context_offsets
         grammar.last_possible_arrow = grammar.source.rfind("=>")
@@ -4004,52 +4011,131 @@ class TypeScriptPipeline(JavaScriptPipeline):
         # a CommonJS file (.cts) is parsed with the module goal but only counts as a module for the reference
         # (sourceType "module") when it has an import or export of its own
         script = self.path.name.endswith(".cts") and not self.is_external_module(tree, source)
-        duplicated, self.duplicated_statements = self.duplicated_statements, ()
-        if duplicated:
-            tree["body"] = tree["body"] + duplicated
         tree = super().finish(tree, source, collected)
-        if duplicated and tree.get("tokens"):
-            # The reference token list follows the tree, so it repeats with the statements.
-            start = duplicated[0]["range"][0]
-            tree["tokens"] += [dict(token) for token in tree["tokens"] if token["range"][0] >= start]
+        if self.repeated_comments and tree.get("comments"):
+            # The reference walks the tree for its comments, so they repeat with the statements.
+            comments = dict(zip(sorted(self.last_comments), tree["comments"]))
+            tree["comments"] = [dict(comments[start]) for start in self.repeated_comments if start in comments]
         if script and self.ast_shape == "estree":
             tree["sourceType"] = "script"
         return tree
 
-    duplicated_statements = ()
+    grammar = None
+    repeated_comments = ()
 
-    def _first_pass_statements(self, source, regexps, contexts):
-        """Statements parsed with the script goal and each awaited regular expression as an operand.
-
-        The compiler reads such a literal as a division there, so the text between
-        its slashes is replaced by a plain name before this pass parses it.
-        """
-        neutral = list(source)
-        for _, slash, end in regexps:
-            neutral[slash + 1:end - 1] = "x" * (end - slash - 2)
-        shape, self.ast_shape = self.ast_shape, "internal"
-        script = ScriptPass()
+    def _parse_statements(self, source, collected, goal, **options):
+        """_parse_goal with positions on the nodes; finish() drops them again for the legacy tree."""
+        shape, self.ast_shape = self.ast_shape, "internal" if self.ast_shape == "legacy" else self.ast_shape
         try:
-            self._parse_goal("".join(neutral), None, "script", first_pass_contexts=contexts, script_pass=script)
-        except SourceSyntaxError:
-            pass
+            return self._parse_goal(source, collected, goal, **options)
         finally:
             self.ast_shape = shape
-        return script.statements
+
+    def _parse_again(self, source, breaks, offset, ended, boundary):
+        """Statements from an offset in the await context, until ``ended`` accepts the end of one."""
+        start = offset, bisect_right(breaks, offset) + 1
+        body, collected = await_reparse.Statements(ended), []
+        try:
+            self._parse_statements(source, collected, "module", statement_sink=body, start=start)
+            comments = self.last_comments
+        except await_reparse.RegionEnd:
+            # The rest of the file was only read as lookahead. These are the checks of a complete parse.
+            grammar, end = self.grammar, body[-1]["range"][1]
+            if grammar.pending_parameter_lists or grammar.pending_generic_lists:
+                grammar.finish_signature_lists(body)
+            grammar.check_strict_regions(body)
+            for position, reason in grammar.cover_errors.values():
+                if position < end:
+                    raise grammar.error(position, reason) from None
+            comments = grammar.comments
+            collected = [token for token in collected if token["offset"] < end]
+        except SourceSyntaxError as error:
+            # The first token of the next statement can be rejected before yacc has completed the last one.
+            # The section ends there all the same when the text up to the boundary parses.
+            limit, seen = boundary(), len(body)
+            read = getattr(self.grammar.parser.symstack[-1], "span_end", None)
+            if limit is None or error.offset < limit or read is None or read > limit or body and body[-1]["range"][1] >= limit:
+                raise
+            body, collected = await_reparse.Statements(lambda end: False), []
+            try:
+                self._parse_statements(source[:limit], collected, "module", statement_sink=body, start=start)
+            except SourceSyntaxError:
+                raise error from None
+            if len(body) <= seen or body[-1]["range"][1] != limit:
+                raise error from None
+            comments = self.last_comments
+        return (list(body), collected, comments), body[-1]["range"][1] if body else len(source)
+
+    def _parse_two_passes(self, source, collected, script, result):
+        """The file as the compiler's two passes read it, or None when the first pass is not reproduced exactly.
+
+        ``script`` and ``result`` are the preliminary parse and its tree.
+        """
+        tokens = list(collected or ())
+        first = script
+        if result is None or script.first_error is not None:
+            if "/" not in source:
+                return None
+            first, tokens = FirstPass(), []
+            try:
+                result = self._parse_statements(source, tokens, "script", script_pass=first)
+            except (SourceSyntaxError, InexactFirstPass):
+                return None
+        errors = getattr(first, "errors", [])
+        breaks = [match.end() for match in await_reparse.LINE_BREAK.finditer(source)]
+
+        def fail(error):
+            line = bisect_right(breaks, error.offset)
+            column = error.offset - (breaks[line - 1] if line else 0) + 1
+            reason = str(error).rpartition(": unexpected ")[2]
+            raise SourceSyntaxError(error.offset, f"line {line + 1}, column {column}: unexpected {reason}",
+                                    code=error.code, length=error.length)
+
+        forced = self.syntax_options.forces_module(self.path, self.declaration_file)
+        module = (forced or (first.has_jsx and self.jsx_implies_module()) or self.is_external_module(result, source))
+        if not module:
+            if errors:
+                fail(errors[0])
+            self._replace_tokens(collected, tokens)
+            return result
+        awaits = [not self.declaration_file and await_reparse.holds_await(statement) for statement in result["body"]]
+        positioned = first is not script or self.ast_shape != "legacy" or not any(awaits)
+        if self.grammar.has_strict_diagnostics or not positioned:
+            # The strict diagnostics of a module have their own code.
+            again, tokens = FirstPass(), []
+            result = self._parse_statements(source, tokens, "script", script_pass=again, strict_module=True)
+        body = result["body"]
+        if not any(awaits):
+            if errors:
+                fail(errors[0])
+            self._replace_tokens(collected, tokens)
+            return dict(result, sourceType="module")
+        comments = self.last_comments
+        segments = await_reparse.assemble(await_reparse.rows_of(body, awaits, getattr(first, "skipped", ())), errors,
+                                          lambda *region: self._parse_again(source, breaks, *region), fail)
+        body, tokens, self.last_comments, self.repeated_comments = await_reparse.join(source, segments, body, tokens, comments)
+        self._replace_tokens(collected, tokens)
+        return {"type": "Program", "sourceType": "module" if forced or self.is_external_module({"body": body}, source) else "script",
+                "body": body}
+
+    @staticmethod
+    def _replace_tokens(collected, tokens):
+        if collected is not None:
+            collected[:] = tokens
 
     def _parse(self, source, collected):
-        self.duplicated_statements = ()
+        self.repeated_comments = ()
         # An import/export makes a .ts or .tsx file an external module. Replay
         # with Module's Await and strict contexts when the first tree proves it.
         forced = self.syntax_options.forces_module(self.path, self.declaration_file)
         track_contexts = ("await" in source or "\\u" in source) and (
             "{" in source or "type" in source or ("[" in source and "class" in source)
             or any(word in source for word in ("module", "namespace", "global")))
-        if forced and not track_contexts:
+        two_passes = track_contexts or "await" in source
+        if forced and not two_passes:
             result = self._parse_goal(source, collected, "module")
         else:
             script = ScriptPass()
-            regexps = ()
             first_pass_contexts = {} if track_contexts else None
             stopped_at = len(source)
             try:
@@ -4062,37 +4148,17 @@ class TypeScriptPipeline(JavaScriptPipeline):
                 stopped_at = len(source) if error.code == 1490 else error.offset
                 script.record(error)
 
+            exact = self._parse_two_passes(source, collected, script, result) if two_passes else None
             known_module = (forced or script.incomplete_module_indicator or (script.has_jsx and self.jsx_implies_module())
                             or self.is_external_module({"body": script.statements}, source))
-            regexps = await_reparse.awaited_regexps(source) if first_pass_contexts is not None else []
-            statements = script.statements
-            if regexps:
-                first_pass_contexts = {}
-                statements = self._first_pass_statements(source, regexps, first_pass_contexts)
-                known_module = known_module or self.is_external_module({"body": statements}, source)
-                if (not known_module and result is None and "import" not in source and "export" not in source
-                        and not self.jsx_implies_module()):
-                    name_first_pass_error(source, regexps, script.first_error)
-                    raise script.first_error from None
-            if known_module or result is None:
+            if exact is not None:
+                result = exact
+            elif known_module or result is None:
                 if collected is not None:
                     collected.clear()
                 offsets = set()
-                survivor = None
-                if regexps:
-                    rows, diagnostics = first_pass_statements(source, statements, regexps)
-                    kept, reparsed, ranges = reparse_top_level_await(statements, rows)
-                    for index in set(range(len(statements))) - reparsed:
-                        offsets.update(retained_context_offsets(statements[index], first_pass_contexts))
-                    survivor = next((d for d in diagnostics if any(a <= d[1] < b for a, b in ranges)), None)
-                    for index in sorted(reparsed):
-                        heritage = awaited_heritage_offset(statements[index])
-                        if heritage is not None and survivor is None:
-                            survivor = (1109, heritage, 5)
-                    # A first-pass statement can follow its own reparse; the tree then holds both.
-                    self.duplicated_statements = [statements[index] for index in kept if index in reparsed]
-                elif first_pass_contexts:
-                    for statement in statements:
+                if first_pass_contexts:
+                    for statement in script.statements:
                         offsets.update(retained_context_offsets(statement, first_pass_contexts))
                 try:
                     result = self._parse_goal(source, collected, "module", script_context_offsets=offsets)
@@ -4100,16 +4166,9 @@ class TypeScriptPipeline(JavaScriptPipeline):
                     if known_module or module_error.offset > stopped_at:
                         raise
                     raise script.first_error from None
-                if survivor:
-                    code, offset, length = survivor
-                    line = source.count("\n", 0, offset) + 1
-                    column = offset - source.rfind("\n", 0, offset)
-                    raise SourceSyntaxError(offset, f"line {line}, column {column}: first-pass syntax error (TS{code})",
-                                            code=code, length=length)
                 if script.first_error and not forced and not self.is_external_module(result, source):
                     raise script.first_error
             elif script.first_error:
-                name_first_pass_error(source, regexps, script.first_error)
                 raise script.first_error
         result.update(scriptKind=self.script_kind, declarationFile=self.declaration_file)
         directives = references(source)

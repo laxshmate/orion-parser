@@ -281,8 +281,8 @@ parser.ts	parseFunctionDeclaration	7729:5	p_generic_async_function	tests/languag
 parser.ts	parseClassDeclarationOrExpression	8149:5	await_context_boundaries	tests/languages/typescript/test_pipeline.py::test_exported_class_heritage_await_cli
 parser.ts	reparseTopLevelAwait	1862:5	p_missing_class_body	tests/languages/typescript/test_pipeline.py::test_exported_class_heritage_await_cli
 parser.ts	parseComputedPropertyName	2733:5	await_context_boundaries	tests/languages/typescript/test_pipeline.py::test_exported_computed_await_cli
-parser.ts	reparseTopLevelAwait	1862:5	retained_context_offsets	tests/languages/typescript/test_pipeline.py::test_module_class_signature_keeps_script_await
-parser.ts	parseModuleBlock	8285:5	retained_context_offsets	tests/languages/typescript/test_pipeline.py::test_namespace_await_context_cli
+parser.ts	reparseTopLevelAwait	1862:5	assemble	tests/languages/typescript/test_pipeline.py::test_module_class_signature_keeps_script_await
+parser.ts	parseModuleBlock	8285:5	holds_await	tests/languages/typescript/test_pipeline.py::test_namespace_await_context_cli
 parser.ts	parseExportAssignment	8731:5	await_context_boundaries	tests/languages/typescript/test_pipeline.py::test_namespace_await_context_cli
 scanner.ts	reScanSlashToken	2467:5	read_regexp	tests/languages/typescript/test_pipeline.py::test_awaited_regexp_before_namespace_cli
 scanner.ts	scanClassRanges	3023:9	character_class	tests/languages/typescript/test_pipeline.py::test_regexp_character_range_diagnostics_cli
