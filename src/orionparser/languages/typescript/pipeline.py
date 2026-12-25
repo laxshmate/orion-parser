@@ -735,7 +735,8 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
             if token.value == "=" and stack[-1].type == "RBRACE":
                 raise self.token_error(token, "assignment to a block", 2809)
             raise self.token_error(token, "expected 'while'", 1005)
-        if accepts_lookahead(self.parser, "FOR_SEMI") and not accepts_lookahead(self.parser, "REGEXP"):
+        if (accepts_lookahead(self.parser, "FOR_SEMI") and not accepts_lookahead(self.parser, "REGEXP")
+                and stack[-1].type not in {"VAR", "CONST", "LET", "FOR_LET", "USING"}):
             raise self.token_error(token, "expected ';' in for statement", 1005)
         if stack[-1].type in {"IF", "WHILE", "SWITCH", "WITH"} and accepts_lookahead(self.parser, "LPAREN"):
             raise self.token_error(token, "expected '('", 1005)
@@ -1790,6 +1791,8 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
 
     def dialect_token(self, parser, token, previous, peek, upcoming):
         self.source_lookahead = token
+        if token.type == "ASYNC_SINGLE" and previous and previous.type == "LET" and getattr(previous, "starts_statement", False):
+            token.type = "IDENTIFIER"    # the binding of a declaration, even on the next line
         if (self.in_await_context and previous and token.value == "await" and not getattr(token, "escaped", False)
                 and token.type != "STRING"):
             refused = await_reparse.refused_name([symbol.type for symbol in parser.symstack], getattr(token, "enclosing_scope", None),
