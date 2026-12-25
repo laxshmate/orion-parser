@@ -101,3 +101,8 @@ class A { String s; int f(Object o) { if (!(o instanceof String s)) return 1; el
 class A { String s; void f(Object o, boolean b) { if (o instanceof String s || b) s.trim(); if (!(o instanceof String s) && b) s.trim(); else s.trim(); while (o instanceof String s || b) { s.trim(); b = false; } s.trim(); } }
 //# open-flow-of-a-constant-outside
 class A { String s; void f(Object o) { if (!(o instanceof String s)) { while (Integer.MAX_VALUE > 0) { } } s.trim(); } }
+//# final-record-patterns
+record P(Object x, Object y) { } class A { int x, y; void f(Object o) { switch (o) { case final P(String x, final P(var y, Integer z)) when y != null -> z++; case P(var z, final P(final int[] x, var y)) -> y.toString(); default -> x = y; } if (o instanceof final P(final Integer x, var y) && x > 0) y.hashCode(); } }
+//# annotated-reference-behind-a-cast
+import java.lang.annotation.*; import java.util.function.*;
+@Target(ElementType.TYPE_USE) @interface X { } class A { static class B { static int m(int a) { return a; } } int B; Object o = (Supplier<String>) @X String::new, p = (IntFunction<int[]>) @X int[]::new; Comparable<Integer> c = (Comparable<Integer>) +1; }

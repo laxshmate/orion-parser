@@ -118,6 +118,41 @@ v	115	f	FIELD	s	-
 v	39	P	ENUM_CONSTANT	sf	-
 v	62	Q	ENUM_CONSTANT	sf	-
 v	92	K	FIELD	sf	Integer 1
+# annotated-reference-behind-a-cast
+m	145	m	METHOD
+n	11	java	PACKAGE	~java
+n	16	lang	PACKAGE	~java.lang
+n	164	a	PARAMETER	=151
+n	183	Object	CLASS	~java.lang.Object
+n	197	Supplier	INTERFACE	~java.util.function.Supplier
+n	204	String	CLASS	~java.lang.String
+n	209	X	ANNOTATION_TYPE	=106
+n	216	String	CLASS	~java.lang.String
+n	221	<init>	CONSTRUCTOR	~java.lang.String.String()
+n	239	IntFunction	INTERFACE	~java.util.function.IntFunction
+n	250	X	ANNOTATION_TYPE	=106
+n	261	<init>	CONSTRUCTOR	~Array.Array(int)
+n	27	annotation	PACKAGE	~java.lang.annotation
+n	273	Comparable	INTERFACE	~java.lang.Comparable
+n	281	Integer	CLASS	~java.lang.Integer
+n	29	*	-	-
+n	298	Comparable	INTERFACE	~java.lang.Comparable
+n	306	Integer	CLASS	~java.lang.Integer
+n	42	java	PACKAGE	~java
+n	47	util	PACKAGE	~java.util
+n	56	function	PACKAGE	~java.util.function
+n	58	*	-	-
+n	67	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	79	ElementType	ENUM	~java.lang.annotation.ElementType
+n	88	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+t	106	ANNOTATION_TYPE	X
+t	169	CLASS	A$B
+t	314	CLASS	A
+v	151	a	PARAMETER	e	-
+v	174	B	FIELD	-	-
+v	184	o	FIELD	-	-
+v	223	p	FIELD	-	-
+v	283	c	FIELD	-	-
 # annotation-type
 m	107	c	METHOD
 m	19	a	METHOD
@@ -2003,6 +2038,45 @@ v	162	u	BINDING_VARIABLE	e	-
 v	217	v	BINDING_VARIABLE	e	-
 v	24	o	PARAMETER	e	-
 v	59	s	BINDING_VARIABLE	f	-
+# final-record-patterns
+m	58	f	METHOD
+n	104	String	CLASS	~java.lang.String
+n	115	P	RECORD	=32
+n	130	Integer	CLASS	~java.lang.Integer
+n	141	y	BINDING_VARIABLE	=120
+n	15	Object	CLASS	~java.lang.Object
+n	154	z	BINDING_VARIABLE	=131
+n	164	P	RECORD	=32
+n	179	P	RECORD	=32
+n	207	y	BINDING_VARIABLE	=199
+n	216	toString	METHOD	~java.lang.Object.toString()
+n	232	x	FIELD	=47	=316
+n	236	y	FIELD	=50	=316
+n	245	o	PARAMETER	=67
+n	25	Object	CLASS	~java.lang.Object
+n	264	P	RECORD	=32
+n	278	Integer	CLASS	~java.lang.Integer
+n	293	x	BINDING_VARIABLE	=279
+n	300	y	BINDING_VARIABLE	=286
+n	309	hashCode	METHOD	~java.lang.Object.hashCode()
+n	66	Object	CLASS	~java.lang.Object
+n	81	o	PARAMETER	=67
+n	97	P	RECORD	=32
+t	316	CLASS	A
+t	32	RECORD	P
+v	105	x	BINDING_VARIABLE	e	-
+v	120	y	BINDING_VARIABLE	e	-
+v	131	z	BINDING_VARIABLE	-	-
+v	16	x	FIELD	f	-
+v	169	z	BINDING_VARIABLE	e	-
+v	192	x	BINDING_VARIABLE	f	-
+v	199	y	BINDING_VARIABLE	e	-
+v	26	y	FIELD	f	-
+v	279	x	BINDING_VARIABLE	f	-
+v	286	y	BINDING_VARIABLE	e	-
+v	47	x	FIELD	-	-
+v	50	y	FIELD	-	-
+v	67	o	PARAMETER	e	-
 # for-body-declares-a-class
 m	15	f	METHOD
 n	38	i	LOCAL_VARIABLE	=30
