@@ -1005,7 +1005,28 @@ Strict with statements and bare-identifier deletes retain their statement or exp
 
 The compiler parses a file with `await` as an identifier first. In a module it then parses the statements that hold this identifier again in the await context (`reparseTopLevelAwait`) and keeps the others with their diagnostics. In the first pass `await /a\.b/;` is a division, an invalid character and another statement, so the boundaries of the two passes can differ, and a statement can even appear twice in the tree (`await /\bfoo\b/; await y;` has three statements).
 
-`languages/typescript/await_reparse.py` runs the same loop over the statement boundaries and takes each statement from the pass that the compiler takes it from. This needs an exact first pass. `first_pass.py` reads it with the ordinary grammar, and goes on after an error only for the recoveries listed in its docstring: missing operands, closing brackets, separators and semicolons, tokens that cannot start a statement, characters that start no token, and unterminated regular expressions, strings and templates. When any other recovery is needed, the attempt is dropped and the file is read as before: every statement keeps the boundaries of the module parse. The reproduced boundaries, flags and first-pass diagnostics were compared with the compiler's own first pass. Of 25,000 generated inputs 18,675 first passes were reproduced, and all of them were equal. Of the inputs of the independent check that contain `await`, 15,444 were reproduced and 37 of these differ: 36 use `await` as a name inside an async function or a static block, which Orion reads differently without a regular expression too, and one lacks a TS1003 in a statement that holds several bracket errors.
+`languages/typescript/await_reparse.py` runs the same loop over the statement boundaries and takes each statement from the pass that the compiler takes it from. This needs an exact first pass. `first_pass.py` reads it with the ordinary grammar, and goes on after an error only for the recoveries listed in its docstring: missing operands, closing brackets, separators and semicolons, tokens that cannot start a statement, characters that start no token, and unterminated regular expressions, strings and templates. When any other recovery is needed, the attempt is dropped and the file is read as before: every statement keeps the boundaries of the module parse. An unexpected exception in the first pass, in the second one or while the tree gets its final form has the same effect.
+
+This path is not limited to `await /.../`. It is taken by every file that has an `await` which can stand at the top level, an error in the first reading and a `/` anywhere, a comment included: a typing error in an ordinary module is enough (`import 'm' // c⏎conts x = 1⏎await f()`).
+
+The list of recoveries does not protect against a wrong decision that one of them applies. The first version took a decorator call without arguments, `a?.<T>()`, a generator method at the start of a line, and `await` as a parameter of an `async` function for missing operands, and rejected such files; an earlier claim here that all 18,675 reproduced first passes were equal to the compiler's only held for inputs without these forms. Two things follow:
+
+* The forms are in the `replay` group of `check_ts_diag_variants.py`, on both sides of an awaited regular expression.
+* A diagnostic of the first pass inside a kept statement is checked before it is reported. The grammar without the recoveries reads the kept statements around it, and the file is also read without the first pass. The second reading decides when the ordinary grammar finds nothing up to the place of the diagnostic and the second reading does not either, or when both name the same earlier diagnostic. A diagnostic in an awaiting statement or at the first token after it is not checked: that is where the missing part of the statement is reported, and the ordinary grammar cannot see it. An error without a compiler number never replaces a diagnostic.
+
+The condition was chosen from recorded readings of the first version: all 238 inputs of the independent check TS-D2 that the first version had made worse, and 3,000 of the 6,624 inputs that it had repaired. The table holds those with a diagnostic of the first pass in a kept statement.
+
+| What the ordinary grammar says about the kept statements | Reading that is used | Two passes right, other reading wrong | Two passes wrong, other reading right |
+|---|---|---|---|
+| nothing up to the diagnostic; the other reading accepts or has a later diagnostic | without the first pass | 0 | 147 |
+| nothing up to the diagnostic; the other reading has only an error without a number | two passes | 11 | 0 |
+| nothing up to the diagnostic; the other reading has an error at or before it | two passes | 31 | 0 |
+| an error at the same place | two passes | 283 | 1 |
+| an earlier diagnostic; the other reading has the same one | without the first pass | 0 | 29 |
+| an earlier diagnostic; the other reading differs | two passes | 326 | 0 |
+| not asked: the end of an awaiting statement | two passes | 555 | 2 |
+
+With this check alone, and none of the corrections of the single forms, 49 of the 238 inputs still differed and 1 of 450 repaired ones was lost (corrected since). Of the 49, 42 were `await` as a parameter of an `async` function, which the second pass refused; the check covers only the diagnostics of the first pass.
 
 What remains, counted over the 24,209 inputs of the independent check of 2026-12-24 (groups B and G; 23,050 agree, 18,595 before this work, none of which was lost):
 
@@ -1017,7 +1038,7 @@ What remains, counted over the 24,209 inputs of the independent check of 2026-12
 | other diagnostics of the module parse, and awaited object literals | 217 | `.mts` `await {};class await{}` | accepts, with a repeated statement | accepts, without it |
 | a following statement that the first pass cannot read | 81 | `.mts` `const r=await /@/⏎const o={a:1}` | TS1109 at 17 | accepts |
 
-All of these inputs differed before this work too. The families were counted with a script that is not in the repository; the inputs are on the branch `cloud/material-cktsd`. A regular expression that follows `await` directly is rare in real code.
+All of these inputs differed before this work too. The families were counted with a script that is not in the repository; the inputs are on the branch `cloud/material-cktsd`.
 
 ### Whole-tree comparison of the JavaScript and TypeScript trees
 

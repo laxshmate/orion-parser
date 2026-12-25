@@ -15,6 +15,9 @@ an error in the way the compiler does, for these situations only:
 
 Every other error raises ``InexactFirstPass`` or is raised by the grammar.  The attempt is given
 up then: the boundaries of the statements are not known, and the caller must not guess them.
+
+A situation that is taken for one of these by mistake gives a diagnostic that does not exist.  The caller therefore
+reads the statement around a diagnostic once more with the grammar alone (``_ordinary_reading`` in ``pipeline.py``).
 """
 from copy import copy
 import re
