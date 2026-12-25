@@ -62,11 +62,12 @@ class _Map:
 
 
 class _Scope:
-    """``kind``: file, header (the type variables a class header sees), class, func, block, group (the statements of
-    one ``case A:``) or flow (pattern variables)."""
-    __slots__ = ("kind", "parent", "vars", "types", "cls", "certain", "around")
+    """``kind``: file, header (the type variables a class header sees), class, func (also an initializer block), field
+    (the type and the initializer of a field), block, group (the statements of one ``case A:``) or flow (pattern
+    variables)."""
+    __slots__ = ("kind", "parent", "vars", "types", "cls", "certain", "around", "static", "clause")
 
-    def __init__(self, kind, parent, cls=None, certain=True, around=None):
+    def __init__(self, kind, parent, cls=None, certain=True, around=None, static=False):
         self.kind = kind
         self.parent = parent
         self.vars = {}
@@ -74,6 +75,8 @@ class _Scope:
         self.cls = cls
         self.certain = certain
         self.around = around            # header: the _Type around the class
+        self.static = static            # func, field: static; header: the class is
+        self.clause = kind == "header"  # not in a part of a condition (``branch``)
 
 
 class _Owner:
@@ -98,7 +101,8 @@ class _TypeParam:
 class _Type:
     """A class, interface, enum, record or annotation interface, with the members it declares."""
     __slots__ = ("name", "category", "nesting", "ast", "members", "outer", "scope", "header", "fields", "types",
-                 "parents", "supers", "node", "owner", "inits", "inherited", "private", "params")
+                 "parents", "supers", "node", "owner", "inits", "inherited", "private", "params", "static", "local",
+                 "places")
 
     def __init__(self, name, category, nesting, ast, members, outer, parents, params):
         self.name = name
@@ -116,11 +120,16 @@ class _Type:
         self.inits = {}                 # static? -> _Owner of the initializer Func
         self.inherited = {}
         self.private = "private" in ast.get("modifiers", ())
+        self.places = {}                # static? -> the scope of its fields' types and initializers
+        # JLS §8.1.3, §8.5.1, §8.9, §8.10, §9.1.1.3 (a class in an interface is static too, but so is the interface)
+        self.static = nesting in (J.N_MEMBER, J.N_LOCAL) and (
+            category != J.C_CLASS or "static" in ast.get("modifiers", ()))
+        self.local = nesting in (J.N_LOCAL, J.N_ANONYMOUS) or outer is not None and outer.local
 
 
 class _Var:
     __slots__ = ("name", "kind", "node", "owner", "scope", "written", "dims", "init", "final", "private", "static",
-                 "constant", "captured", "writes", "ast", "bit")
+                 "constant", "captured", "maybe_captured", "writes", "maybe_written", "ast")
 
     def __init__(self, name, kind, ast, written, dims, *, init=None, final=False, private=False, static=False,
                  owner=None, scope=None):
@@ -138,7 +147,9 @@ class _Var:
         self.node = None
         self.constant = _UNSET
         self.captured = False
+        self.maybe_captured = False     # used from inside, if the name is not something else
         self.writes = []                # the NameExpressions that are assigned
+        self.maybe_written = False
 
 
 class _Ctx:
@@ -322,10 +333,11 @@ class _Builder:
         return cls
 
     def enter_scopes(self, cls, scope):
-        cls.header = _Scope("header", scope, around=cls.outer)
+        cls.header = _Scope("header", scope, around=cls.outer, static=cls.static)
         cls.header.types = cls.params
         cls.scope = _Scope("class", scope, cls)
         cls.scope.vars, cls.scope.types = cls.fields, cls.types
+        cls.places = {static: _Scope("field", cls.scope, static=static) for static in (True, False)}
 
     def enter_members(self, cls):
         """Enter the fields; the member types as work for ``make_type``."""
@@ -345,7 +357,7 @@ class _Builder:
                     self.enter_field(cls, _Var(
                         variable["name"], J.D_STATIC if static else J.D_FIELD, variable, member["fieldType"],
                         variable["dimensions"], init=variable["initializer"], final=implicit or "final" in modifiers,
-                        private="private" in modifiers, static=static, scope=cls.scope))
+                        private="private" in modifiers, static=static, scope=cls.places[static]))
             elif kind in _CATEGORY:
                 types.append((member, cls, cls.scope, J.N_MEMBER))
         return types
@@ -407,22 +419,30 @@ class _Builder:
     def find(self, name, scope, what):
         """(state, declaration, detail) of a simple name: ``detail`` is the class a field is a member of, or the
         types with an open supertype (then the declaration is what stands further out, if nothing is inherited).
+        "uncertain": the declaration is in scope or not."""
+        return self.find_field(name, scope) if what == "fields" else self.find_type(name, scope)
 
-        In the header of a class javac asks the members of the class around it, also the inherited ones, before the
-        type variables of that class and before the scopes between the two except the innermost block."""
-        fields = what == "fields"
+    @staticmethod
+    def beside(header):
+        """The innermost scope around a class, without the ones of pattern variables."""
+        scope = header.parent
+        while scope.kind == "flow":
+            scope = scope.parent
+        return scope
+
+    def find_field(self, name, scope):
+        """In the header of a class javac asks the innermost block and then the members of the class around it, also
+        the inherited ones, before the scopes between the two."""
         blocked = None
         while scope is not None:
-            found = (scope.vars if fields else scope.types).get(name)
+            found = scope.vars.get(name)
             cls = scope.cls
             if scope.around is not None and found is None:
-                near = scope.parent
-                while near.kind == "flow":
-                    near = near.parent
+                near = self.beside(scope)
                 if near.kind in ("block", "group"):
-                    found = (near.vars if fields else near.types).get(name)
+                    found = near.vars.get(name)
                 if found is None:
-                    state, found, opened = self.member(scope.around, name, what)
+                    state, found, opened = self.member(scope.around, name, "fields")
                     if state is _FOUND:
                         return (_FOUND, found, scope.around) if blocked is None else (_BLOCKED, found, blocked)
                     if state is _BLOCKED and blocked is None:
@@ -431,18 +451,77 @@ class _Builder:
                 if blocked is not None:
                     return _BLOCKED, found, blocked
                 if not scope.certain:
-                    return _UNCERTAIN, None, ()
+                    return _UNCERTAIN, found, ()
                 return _FOUND, found, cls
             if cls is not None:
-                if not fields and name in cls.params:
-                    return (_FOUND, cls.params[name], None) if blocked is None else (_BLOCKED, cls.params[name], blocked)
-                found, opened = self.inherited(cls, name, what)
+                found, opened = self.inherited(cls, name, "fields")
                 if found is not None:
                     return (_FOUND, found, cls) if blocked is None else (_BLOCKED, found, blocked)
                 if opened and blocked is None:
                     blocked = opened
             scope = scope.parent
         return (_NOWHERE, None, ()) if blocked is None else (_BLOCKED, None, blocked)
+
+    def find_type(self, name, scope):
+        """A type as javac looks for it (``Resolve.findType``; spec §6.2): one class body after the other, from the
+        inside.  In each, first the type variables and local types of its code (then the type variables of the class),
+        next the member types it declares, then the inherited ones.  A type variable gives way to a member type that
+        the class declares when it is one of the class itself, or when something static stands between it and the use;
+        in the header of a class it never does.  A header has a body of its own: the type variables of the class, the
+        local types of the innermost block, the type variables of a local class around it, the members of the class
+        around it."""
+        header = scope.clause
+        blocked = None
+        static = False                          # is there something static between the use and the scope?
+        while scope.parent is not None:
+            if scope.kind == "header":
+                around, near = scope.around, self.beside(scope)
+                found = scope.types.get(name)
+                if found is None and near.kind in ("block", "group"):
+                    found = near.types.get(name)
+                if found is None and near.kind == "class" and around.local:
+                    found = around.params.get(name)
+                state, opened = _FOUND, ()
+                if found is None and around is not None:
+                    state, found, opened = self.member(around, name, "types")
+                if found is not None:
+                    return (_FOUND, found, ()) if blocked is None else (_BLOCKED, found, blocked)
+                if opened and blocked is None:
+                    blocked = opened
+                static = static or scope.static
+                scope = scope.parent
+                continue
+            variable, of_code, here = None, False, False
+            while scope.cls is None:
+                if variable is None:
+                    variable = scope.types.get(name)
+                if scope.kind == "func" and variable is not None:
+                    of_code = True              # not so in the initializer of a field outside of a lambda
+                here = here or scope.static
+                scope = scope.parent
+            cls = scope.cls
+            hidden = static
+            if variable is None:
+                variable, hidden = cls.params.get(name), static or here
+            hidden = hidden and variable.__class__ is _TypeParam
+            found = cls.types.get(name)
+            if variable is not None and (header or found is None or of_code and not hidden):
+                if blocked is None:
+                    return _FOUND, variable, ()
+                # an error for javac: if it accepts the program, one of the open types has the name
+                return _BLOCKED, None if hidden else variable, blocked
+            if found is None:
+                found, opened = self.inherited(cls, name, "types")
+                if opened and blocked is None:
+                    blocked = opened
+            if found is not None:
+                return (_FOUND, found, ()) if blocked is None else (_BLOCKED, found, blocked)
+            static = static or here or cls.static
+            scope = scope.parent
+        found = scope.types.get(name)
+        if blocked is not None:
+            return _BLOCKED, found, blocked
+        return (_FOUND, found, ()) if found is not None else (_NOWHERE, None, ())
 
     def member(self, cls, name, what):
         """(state, declaration, open types) of a member of a type of the file."""
@@ -585,6 +664,7 @@ class _Builder:
             attrs["blocked_by"] = blocked
             if lexical is not None:
                 attrs["lexical"] = lexical
+        self.maybe_capture(lexical, ctx)
         if this is not None:
             attrs["implicit_this"] = this
         node = self.add(M.USE, self.numbered(ctx), span, name=name, access=access, space=space, **attrs)
@@ -597,6 +677,12 @@ class _Builder:
         elif reason is not None:
             self.unresolved_edge(node, name, space, access, reason)
         return node
+
+    @staticmethod
+    def maybe_capture(var, ctx):
+        """A name that is not decided can be this variable."""
+        if var.__class__ is _Var and var.owner is not None and var.owner is not ctx.owner:
+            var.maybe_captured = True
 
     def unresolved_edge(self, node, name, space, access, reason):
         what = {J.SP_TYPE: M.WHAT_TYPE, J.SP_METHOD: M.WHAT_CALLEE}.get(space, M.WHAT_SYMBOL)
@@ -889,7 +975,7 @@ class _Builder:
     def on_enum_constant(self, node, ctx):
         var = self.declared[id(node)]
         init = ctx.cls.inits[True]
-        inner = ctx.but(parent=init.node, owner=init)
+        inner = ctx.but(parent=init.node, owner=init, scope=ctx.cls.places[True])
         items = [*self.visits(node["annotations"], ctx), (_Builder.on_field_name, node, ctx),
                  *(self.code(argument, inner) for argument in node["arguments"] or ())]
         if node["body"] is not None:
@@ -901,6 +987,7 @@ class _Builder:
         self.on_type_body(cls, ctx)
 
     def on_field(self, node, ctx):
+        ctx = ctx.but(scope=ctx.cls.places[self.declared[id(node["variables"][0])].static])
         items = [*self.visits(node["modifiers"], ctx), self.visit(node["fieldType"], ctx)]
         for variable in node["variables"]:
             items += [(_Builder.on_field_name, variable, ctx), *self.extras(variable, ctx)]
@@ -915,7 +1002,8 @@ class _Builder:
 
     def on_initializer(self, node, ctx):
         init = ctx.cls.inits[node["static"]]
-        self.push(self.code(node["body"], ctx.but(parent=init.node, owner=init)))
+        scope = _Scope("func", ctx.scope, static=node["static"])
+        self.push(self.code(node["body"], ctx.but(parent=init.node, owner=init, scope=scope)))
 
     def on_local_variables(self, node, ctx, kind=J.D_LOCAL):
         items = [*self.visits(node["modifiers"], ctx), self.visit(node["variableType"], ctx)]
@@ -980,11 +1068,11 @@ class _Builder:
         owner = self.function(ctx, kind, name, f"{ctx.owner.qualname}.{name}({types})", node["range"],
                               name_range=node["nameRange"], **attrs)
         head = ctx.but(parent=owner.node, owner=owner)
-        scope = _Scope("func", ctx.scope)
+        scope = _Scope("func", ctx.scope, static="static" in modifiers)
         params = {p["name"]: _TypeParam(p) for p in node.get("typeParameters", ())}
         scope.types = params
         inner = head.but(scope=scope)
-        items = [*self.visits(node["modifiers"], head),
+        items = [*self.visits(node["modifiers"], inner),    # (an annotation sees what the head of the method sees)
                  *((_Builder.on_type_parameter, p, inner) for p in params.values()),
                  *self.visits(node.get("resultAnnotations", ()), inner),
                  *self.type_items(node, "returnType", inner), *self.type_items(node, "elementType", inner)]
@@ -1104,10 +1192,10 @@ class _Builder:
         labels = ctx.labels
         while labels is not None and labels[0] != node["label"]:
             labels = labels[2]
-        if labels is None:
-            raise ValueError(f"no label {node['label']} around the jump at line {node['loc']['line']}")
+        # without the label javac rejects the program, but only after parsing it
+        target = {"reason": J.REASON_LABEL} if labels is None else {"binds_to": self.ids[labels[1]]}
         jump = self.add(M.JUMP, self.numbered(ctx), node["range"], type="break" if node["type"][0] == "B" else "continue",
-                        label=node["label"], binds_to=self.ids[labels[1]])
+                        label=node["label"], **target)
         self.child(ctx.parent, jump, "body")
 
     def on_try(self, node, ctx):
@@ -1251,6 +1339,7 @@ class _Builder:
             self.use(name, place, ctx, J.SP_VALUE, J.A_READ, constant)
         elif kind is None:
             self.targets[id(node)] = K.UNKNOWN
+            self.maybe_capture(self.find(name, ctx.scope, "fields")[1], ctx)
             self.use(name, place, ctx, J.SP_VALUE, J.A_READ, None, reason=J.REASON_CASE)
         else:
             self.on_name(node, ctx)
@@ -1263,6 +1352,8 @@ class _Builder:
         target = self.targets[id(node)] = self.constant_target(parts)
         if access != J.A_READ and target.__class__ is _Var and target.owner is not None:
             target.writes.append(node)
+        elif access != J.A_READ and parts[-1][1] is _UNCERTAIN:
+            parts[-1][2].maybe_written = True
 
     def on_head(self, node, ctx):
         """What stands before ``.m()`` or ``::``: a variable or a type."""
@@ -1284,7 +1375,9 @@ class _Builder:
         state, found, opened = _NOWHERE, None, ()
         if receiver["type"] in ("ThisExpression", "SuperExpression") and ctx.cls is not None:
             cls = self.instance(receiver, ctx)
-            if receiver["type"] == "ThisExpression":
+            if cls is None:
+                pass
+            elif receiver["type"] == "ThisExpression":
                 state, found, opened = self.member(cls, name, "fields")
             else:
                 state, found, opened = self.super_field(cls, name)
@@ -1391,22 +1484,32 @@ class _Builder:
 
     def qualified_instance(self, node, ctx):
         """The class whose instance ``this`` / ``super`` is (JLS §15.8.4, §15.11.2, §15.12.1), and whether the
-        qualifier names that class (not an interface of it)."""
+        qualifier names that class (not an interface of it).  None: the file does not decide it."""
         qualifier = node.get("qualifier")
         if qualifier is None:
             return ctx.cls, False
-        name = qualifier.rsplit(".", 1)[-1]
+        names = qualifier.split(".")
+        cls = self.enclosing(names[-1], ctx.cls)
         if node["type"] == "SuperExpression":
-            # ``I.super``: an interface that the innermost class names as a direct supertype
-            ast = ctx.cls.ast
-            if ctx.cls.nesting == J.N_ANONYMOUS:
-                interfaces = [cls.name for cls in self.supers(ctx.cls) if cls is not None and cls.category == J.C_INTERFACE]
-            else:
-                interfaces = ast["extends"] if ctx.cls.category == J.C_INTERFACE else ast["implements"]
-            if any(_names(i).rsplit(".", 1)[-1] == name for i in interfaces):
+            # ``I.super``: a class around, or an interface that the innermost class has as a direct supertype.  What
+            # counts is the type that the name means: both can have the same simple name.
+            if cls is None or cls.category in (J.C_INTERFACE, J.C_ANNOTATION):
                 return ctx.cls, False
-        cls = self.enclosing(name, ctx.cls)
+            if self.names_interface(ctx.cls, names[-1]):
+                _, state, found, _ = self.resolve(names, ctx.scope, "type")[-1]
+                if state is not _FOUND:
+                    return None, False
+                if found is not cls:
+                    return ctx.cls, False
         return cls or ctx.cls, cls is not None
+
+    def names_interface(self, cls, name):
+        """Is a direct supertype of the class written with this simple name, and can it be an interface?"""
+        if cls.nesting == J.N_ANONYMOUS:
+            parent = self.supers(cls)[0]
+            return cls.name == name and cls.ast["type"] == "NewClass" and (parent is None or parent.category == J.C_INTERFACE)
+        written = cls.ast.get("extends" if cls.category in (J.C_INTERFACE, J.C_ANNOTATION) else "implements", ())
+        return any(_names(item).rsplit(".", 1)[-1] == name for item in written)
 
     def on_this(self, node, ctx):
         self.receiver(node, ctx, J.OPE_THIS)
@@ -1416,8 +1519,8 @@ class _Builder:
 
     def receiver(self, node, ctx, kind):
         cls, named = self.qualified_instance(node, ctx)
-        index = self.add(M.OPE, self.numbered(ctx), node["range"], type=kind, binds_to=cls,
-                         qualified="qualifier" in node)
+        meaning = {"binds_to_undecided": True} if cls is None else {"binds_to": cls}
+        index = self.add(M.OPE, self.numbered(ctx), node["range"], type=kind, qualified="qualifier" in node, **meaning)
         self.child(ctx.parent, index, "operand")
         if "qualifier" in node:
             inner = ctx.but(parent=index)
@@ -1455,16 +1558,27 @@ class _Builder:
         else:
             self.push(self.visit(node["operand"], ctx))
 
+    @staticmethod
+    def branch(ctx):
+        """The context for a part of a condition.  In an annotation on a class it is no longer the header for javac."""
+        scope = ctx.scope
+        if not scope.clause:
+            return ctx
+        inner = _Scope("header", scope.parent, around=scope.around, static=scope.around is not None and scope.around.static)
+        inner.types, inner.clause = scope.types, False
+        return ctx.but(scope=inner)
+
     def on_binary(self, node, ctx):
         right = ctx
         if node["operator"] in ("&&", "||"):
-            right = self.flow(ctx, self.reach.bindings(node["left"])[node["operator"] == "||"])
+            right = self.flow(self.branch(ctx), self.reach.bindings(node["left"])[node["operator"] == "||"])
         self.push(self.visit(node["left"], ctx), self.visit(node["right"], right))
 
     def on_conditional(self, node, ctx):
         when_true, when_false = self.reach.bindings(node["condition"])
-        self.push(self.visit(node["condition"], ctx), self.visit(node["then"], self.flow(ctx, when_true)),
-                  self.visit(node["else"], self.flow(ctx, when_false)))
+        inner = self.branch(ctx)
+        self.push(self.visit(node["condition"], ctx), self.visit(node["then"], self.flow(inner, when_true)),
+                  self.visit(node["else"], self.flow(inner, when_false)))
 
     def on_annotation(self, node, ctx):
         self.type_name(node["name"], node["ranges"]["name"], ctx)
@@ -1514,15 +1628,19 @@ class _Builder:
                 data["constant"] = K.attribute(value)
                 data["constant_type"] = value[0]
         for var in self.locals:
-            self.nodes[var.node]["captured"] = var.captured
+            if var.maybe_captured and not var.captured:
+                self.nodes[var.node]["captured_undecided"] = True
+            else:
+                self.nodes[var.node]["captured"] = var.captured
 
     def effectively_final(self):
         """JLS §4.12.4 for the variables without ``final``: never assigned again, or only where they are definitely
         unassigned.
 
-        The specification says the latter only of variables without an initializer.  javac says it of every variable,
-        which makes a difference in two places: a variable initialized in one ``case`` and assigned in a later one,
-        and code no way leads to (``has_cut``), where every variable is definitely unassigned (§16)."""
+        The specification says the latter only of variables without an initializer.  javac says it of every variable
+        and counts the initializer as an assignment, which makes a difference in three places (spec §5.4): a variable
+        initialized in one ``case`` and assigned in a later one, one that its own initializer assigns, and code no way
+        leads to (``has_cut``), where every variable is definitely unassigned (§16)."""
         written = {}
         for var in self.locals:
             data = self.nodes[var.node]
@@ -1556,6 +1674,11 @@ class _Builder:
                     data["effectively_final_undecided"] = True
                 elif not again >> index & 1:
                     data["effectively_final"] = True
+        for var in self.locals:
+            data = self.nodes[var.node]
+            if var.maybe_written and data.get("effectively_final"):
+                del data["effectively_final"]
+                data["effectively_final_undecided"] = True
 
     def has_cut(self, body):
         """Is there code that is allowed though no way leads to it: behind a condition that is constant, or the update
@@ -1566,6 +1689,8 @@ class _Builder:
             kind = node["type"]
             if kind in _CLASSES or kind == "LambdaExpression":
                 continue
+            if kind == "SwitchExpression":      # as a condition: a way for true, a way for false
+                return True
             if kind in _CONDITIONS and node["condition"] is not None:
                 if self.reach.truth(node["condition"]) is not None:
                     return True

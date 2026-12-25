@@ -50,7 +50,7 @@ def target(g, use):
 
 def test_every_case_has_an_answer():
     assert set(ANSWERS) == set(CASES)
-    assert len(CASES) >= 200
+    assert len(CASES) >= 300
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
@@ -150,6 +150,53 @@ def test_labels():
     g = graph("class A { void f() { a: for (;;) { b: for (;;) { break a; } } } }")
     jump = g.nodes[one(g, kind=M.JUMP)]
     assert jump["binds_to"] == one(g, kind=M.LABEL, name="a") and jump["type"] == "break"
+
+
+@pytest.mark.parametrize("source", [
+    "class A { void f() { break a; } }",
+    "class A { void f() { for (;;) { continue a; } } }",
+    "class A { void f() { a: { Runnable r = () -> { break a; }; } } }",
+])
+def test_a_jump_without_its_label(source):
+    """javac parses it and rejects it later: no exception, no target."""
+    data = [d for _, d in graph(source).nodes(data=True) if d["kind"] == M.JUMP]
+    assert [(d["label"], d["reason"], "binds_to" in d) for d in data] == [("a", J.REASON_LABEL, False)]
+
+
+def test_a_program_javac_rejects_later_has_a_graph():
+    g = build_java_graph("class A { void f() { int x; int x; } }")
+    assert validate_java_graph(g) == ["<input>::A.f()#1:x#2: two variables 'x' in one scope"]
+    graph("class A extends B { } class B extends A { int f() { return x; } }")
+
+
+def test_a_super_that_the_file_does_not_decide():
+    g = graph("class J { int q; class In implements p.J { int f() { return J.super.q; } } }")
+    ope = g.nodes[one(g, kind=M.OPE)]
+    assert ope["binds_to_undecided"] is True and "binds_to" not in ope
+    uses = [n for n, d in g.nodes(data=True) if d["kind"] == M.USE and d["name"] in ("J", "q") and d["line"] == 1 and d["col"] > 50]
+    assert {g.nodes[target(g, n)[0]]["reason"] for n in uses} == {J.REASON_INHERITED, J.REASON_MEMBER}
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("Runnable r = () -> { int k = p; };", (True, None)),
+    ("new Thread() { public void run() { int k = p; } };", (None, True)),
+    ("new Thread() { public void run() { int k = p; } }; Runnable r = () -> { int k = p; };", (True, None)),
+    ("switch (g()) { case p: }", (False, None)),
+    ("Runnable r = () -> { switch (g()) { case p: } };", (None, True)),
+    ("int k = p;", (False, None)),
+])
+def test_captured_is_said_only_when_it_is_known(body, expected):
+    data = (lambda g: g.nodes[one(g, kind=M.VAR, name="p")])(graph(f"class A {{ void f(final int p) {{ {body} }} }}"))
+    assert (data.get("captured"), data.get("captured_undecided")) == expected
+
+
+@pytest.mark.parametrize("other", ["", "int y; y = 2;", "final int c; c = 1;", "if (true) { }", "switch (1) { case 1: int z; case 2: z = 3; }",
+                                   "while (false) { }", "int w = (w = 2);"])
+@pytest.mark.parametrize("own, expected", [("int x = (x = 1) + 1;", False), ("int x = 1;", True), ("int x; x = 1;", True), ("int x = 1; x = 2;", False)])
+def test_effectively_final_does_not_depend_on_other_statements(own, expected, other):
+    for body in (f"{own} {other}", f"{other} {own}"):
+        g = graph(f"class A {{ void f() {{ {body} }} }}")
+        assert g.nodes[one(g, kind=M.VAR, name="x")]["effectively_final"] is expected
 
 
 def test_package_and_module_files():

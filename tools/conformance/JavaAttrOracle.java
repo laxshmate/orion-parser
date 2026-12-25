@@ -1,14 +1,24 @@
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.BreakTree;
+import com.sun.source.tree.CatchTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ContinueTree;
+import com.sun.source.tree.EnhancedForLoopTree;
+import com.sun.source.tree.ForLoopTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LabeledStatementTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TryTree;
 import com.sun.source.tree.TypeParameterTree;
+import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.SourcePositions;
@@ -17,6 +27,7 @@ import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.api.BasicJavacTask;
 import com.sun.tools.javac.code.Flags;
+import com.sun.tools.javac.code.Kinds;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.tree.JCTree;
@@ -25,9 +36,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -54,11 +68,19 @@ import javax.tools.ToolProvider;
  * <pre>
  * n END NAME KIND REF [CLASS]   a use: IDENTIFIER, the last name of a MEMBER_SELECT or MEMBER_REFERENCE; END: where it ends;
  *                         CLASS: for the simple name of an instance field, the class whose instance has it
+ * a END ACCESS OWNER BETWEEN   the same use, when it is a variable or something this file declares; ACCESS: read, write or
+ *                         readwrite, `-` for a type; OWNER: `closure` for a local variable of another method, lambda or
+ *                         class body, else `own`, `-` for a member or a type; BETWEEN: `open` when a type between the use
+ *                         and its declaration has a supertype from elsewhere (it may have a member of the name), else `closed`; `-`: not in this file
  * o END this|super REF    `this` / `super` (not the constructor call): the class of the symbol; for `this` + its type
- * v POS NAME KIND FLAGS CONSTANT   a declared variable; FLAGS of s (static) f (final) e (effectively final)
- * t END KIND NAME         a declared type
+ * v POS NAME KIND FLAGS CONSTANT DECLARED TYPE VARARGS   a declared variable; FLAGS of s (static) f (final) e (effectively
+ *                         final); DECLARED: local, for, ... ; TYPE: as written, `var`, or `-` when nothing is written
+ * c POS KIND              a declared variable that is used from another method, lambda or class body
+ * t END KIND NAME NESTING QUALIFIED   a declared type: binary name, top / member / local / anonymous, name with dots
  * p POS NAME              a type variable
- * m POS NAME KIND         a method or constructor that is written
+ * m POS NAME KIND STATIC BODY VARARGS THROWS RETURNS PARAMETERS   a method or constructor that is written (types as
+ *                         written; VARARGS, STATIC, BODY: true or false)
+ * l START END             a lambda
  * j START TARGET          a labelled break / continue: the position of the labelled statement
  * </pre>
  *
@@ -131,10 +153,11 @@ class JavaAttrOracle {
                 return;
             }
             Map<Element, Place> places = new IdentityHashMap<>();
-            for (var unit : units) new Declarations(trees, unit, places).scan(new TreePath(unit), null);
+            Map<Element, TreePath> paths = new IdentityHashMap<>();
+            for (var unit : units) new Declarations(trees, unit, places, paths).scan(new TreePath(unit), null);
             for (var unit : units) {
                 out.println("file\t" + unit.getSourceFile().getName() + "\taccepted");
-                var uses = new Uses(trees, unit, places, types);
+                var uses = new Uses(trees, unit, places, paths, types);
                 uses.scan(new TreePath(unit), null);
                 uses.lines.forEach(out::println);
             }
@@ -164,8 +187,11 @@ class JavaAttrOracle {
     }
 
     private static final class Declarations extends Base {
-        Declarations(Trees trees, CompilationUnitTree unit, Map<Element, Place> places) {
+        final Map<Element, TreePath> paths;
+
+        Declarations(Trees trees, CompilationUnitTree unit, Map<Element, Place> places, Map<Element, TreePath> paths) {
             super(trees, unit, places);
+            this.paths = paths;
         }
 
         @Override
@@ -173,25 +199,142 @@ class JavaAttrOracle {
             if (tree == null) return null;
             var path = getCurrentPath() == null || getCurrentPath().getLeaf() == tree ? getCurrentPath() : new TreePath(getCurrentPath(), tree);
             if (tree instanceof ClassTree) {
-                put(trees.getElement(path), end(tree));
+                put(trees.getElement(path), end(tree), path);
             } else if (tree instanceof VariableTree || tree instanceof MethodTree || tree instanceof TypeParameterTree) {
-                put(trees.getElement(path), pos(tree));
+                put(trees.getElement(path), pos(tree), path);
             }
             return super.scan(tree, unused);
         }
 
-        private void put(Element element, long position) {
-            if (element != null) places.putIfAbsent(element, new Place(unit, position));
+        private void put(Element element, long position, TreePath path) {
+            if (element != null && places.putIfAbsent(element, new Place(unit, position)) == null) paths.put(element, path);
         }
     }
 
     private static final class Uses extends Base {
         final TreeSet<String> lines = new TreeSet<>();
         final Types types;
+        final Map<Element, TreePath> paths;
+        private final Set<Tree> asking = Collections.newSetFromMap(new IdentityHashMap<>());
 
-        Uses(Trees trees, CompilationUnitTree unit, Map<Element, Place> places, Types types) {
+        Uses(Trees trees, CompilationUnitTree unit, Map<Element, Place> places, Map<Element, TreePath> paths, Types types) {
             super(trees, unit, places);
+            this.paths = paths;
             this.types = types;
+        }
+
+        private boolean here(Element element) {
+            var place = places.get(element);
+            return place != null && place.unit == unit;
+        }
+
+        /** Has the class a supertype, however far up, that this file does not declare or whose own name is not certain? */
+        private boolean open(Symbol.ClassSymbol type, Set<Element> seen) {
+            if (!here(type)) return true;
+            if (!seen.add(type)) return false;
+            var path = paths.get(type);
+            var tree = (JCTree.JCClassDecl) path.getLeaf();
+            var written = new ArrayList<JCTree>(tree.implementing);
+            if (tree.extending != null) written.add(tree.extending);
+            for (var parent : written) {
+                if (!(parent.type.tsym instanceof Symbol.ClassSymbol c) || open(c, seen)) return true;
+                JCTree head = parent;
+                var at = new TreePath(path, parent);
+                while (!(head instanceof JCTree.JCIdent)) {
+                    head = switch (head) {
+                        case JCTree.JCTypeApply t -> t.clazz;
+                        case JCTree.JCFieldAccess t -> t.selected;
+                        case JCTree.JCAnnotatedType t -> t.underlyingType;
+                        default -> null;
+                    };
+                    if (head == null) return true;
+                    at = new TreePath(at, head);
+                }
+                if (asking.add(head)) {
+                    boolean hidden = here(((JCTree.JCIdent) head).sym) && between(((JCTree.JCIdent) head).sym, at);
+                    asking.remove(head);
+                    if (hidden) return true;
+                }
+            }
+            return false;
+        }
+
+        /** Is there a type with an open supertype between a use and its declaration in this file (the last included when
+            the member is inherited)?  Not asked of the class whose header the use is in: it does not see its members. */
+        private boolean between(Symbol symbol, TreePath path) {
+            Set<Tree> around = Collections.newSetFromMap(new IdentityHashMap<>());
+            boolean member = symbol.owner.kind == Kinds.Kind.TYP && !(symbol instanceof Symbol.TypeVariableSymbol);
+            for (var p = paths.get(symbol).getParentPath(); p != null; p = p.getParentPath()) around.add(p.getLeaf());
+            boolean imported = member;          // by a static import of this file: found behind every class
+            for (var p = path; p != null; p = p.getParentPath()) {
+                if (p.getLeaf() instanceof JCTree.JCClassDecl type && symbol.isMemberOf(type.sym, types)) imported = false;
+            }
+            Tree from = path.getLeaf();
+            for (path = path.getParentPath(); path != null; from = path.getLeaf(), path = path.getParentPath()) {
+                if (!(path.getLeaf() instanceof JCTree.JCClassDecl type)) continue;
+                if (symbol.owner == type.sym) return false;
+                boolean body = type.defs.contains(from);
+                boolean last = member && body && symbol.isMemberOf(type.sym, types);
+                if (!last && !imported && around.contains(type)) return false;
+                if (body && open(type.sym, new HashSet<>())) return true;
+                if (last) return false;
+            }
+            return false;
+        }
+
+        private static Tree body(TreePath path) {
+            for (path = path.getParentPath(); path != null; path = path.getParentPath()) {
+                var tree = path.getLeaf();
+                if (tree instanceof MethodTree || tree instanceof LambdaExpressionTree || tree instanceof ClassTree) return tree;
+            }
+            return null;
+        }
+
+        private String access() {
+            var path = getCurrentPath();
+            while (path.getParentPath().getLeaf() instanceof ParenthesizedTree) path = path.getParentPath();
+            Tree tree = path.getLeaf();
+            return switch (path.getParentPath().getLeaf()) {
+                case AssignmentTree a when a.getVariable() == tree -> "write";
+                case CompoundAssignmentTree a when a.getVariable() == tree -> "readwrite";
+                case UnaryTree u when switch (u.getKind()) {
+                    case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT -> true;
+                    default -> false;
+                } -> "readwrite";
+                default -> "read";
+            };
+        }
+
+        private void more(long end, Element element) {
+            if (!(element instanceof Symbol symbol)) return;
+            boolean variable = symbol.kind == Kinds.Kind.VAR;
+            if (!variable && (symbol.kind != Kinds.Kind.TYP || !here(symbol))) return;
+            String owner = "-";
+            if (variable && here(symbol) && symbol.owner.kind != Kinds.Kind.TYP) {
+                boolean other = body(paths.get(symbol)) != body(getCurrentPath());
+                owner = other ? "closure" : "own";
+                if (other) lines.add("c\t" + places.get(symbol).position + "\t" + symbol.getKind());
+            }
+            lines.add("a\t" + end + "\t" + (variable ? access() : "-") + "\t" + owner + "\t"
+                    + (!here(symbol) ? "-" : between(symbol, getCurrentPath()) ? "open" : "closed"));
+        }
+
+        private static String written(Tree tree) {
+            return tree == null ? "-" : tree.toString().replaceAll("\\s+", "");
+        }
+
+        private String declared(VariableTree tree) {
+            return switch (getCurrentPath().getParentPath().getLeaf()) {
+                case ForLoopTree f when f.getInitializer().contains(tree) -> "for";
+                case EnhancedForLoopTree f when f.getVariable() == tree -> "for-each";
+                case LambdaExpressionTree f when f.getParameters().contains(tree) -> "lambda-param";
+                case MethodTree f when f.getParameters().contains(tree) -> "param";
+                case TryTree f when f.getResources().contains(tree) -> "resource";
+                case CatchTree f -> "catch";
+                case BindingPatternTree f -> "pattern";
+                case ClassTree f -> "field";
+                default -> "local";
+            };
         }
 
         /** The innermost class around the use that has the field as a member. */
@@ -232,6 +375,7 @@ class JavaAttrOracle {
                         + (name.toString().equals("this") ? "\t" + type(trees.getTypeMirror(getCurrentPath()), this) : "\t-"));
             } else {
                 lines.add("n\t" + end + "\t" + name + "\t" + kind + "\t" + ref(element) + receiver(tree, element));
+                more(end, element);
             }
         }
 
@@ -297,7 +441,10 @@ class JavaAttrOracle {
                 String flags = (v.isStatic() ? "s" : "") + ((v.flags() & Flags.FINAL) != 0 ? "f" : "")
                         + ((v.flags() & Flags.EFFECTIVELY_FINAL) != 0 ? "e" : "");
                 lines.add("v\t" + pos(tree) + "\t" + tree.getName() + "\t" + v.getKind() + "\t" + (flags.isEmpty() ? "-" : flags) + "\t"
-                        + constant(v.getConstantValue()));
+                        + constant(v.getConstantValue()) + "\t" + declared(tree) + "\t"
+                        + (((JCTree.JCVariableDecl) tree).declaredUsingVar() ? "var"
+                                : tree.getType() == null || positions.getStartPosition(unit, tree.getType()) < 0 ? "-" : written(tree.getType()))
+                        + "\t" + ((v.flags() & Flags.VARARGS) != 0));
             }
             return super.visitVariable(tree, unused);
         }
@@ -305,8 +452,14 @@ class JavaAttrOracle {
         @Override
         public Void visitClass(ClassTree tree, Void unused) {
             var element = trees.getElement(getCurrentPath());
-            if (element != null) {
-                lines.add("t\t" + end(tree) + "\t" + element.getKind() + "\t" + ((Symbol.ClassSymbol) element).flatName());
+            if (element instanceof Symbol.ClassSymbol c) {
+                String nesting = c.isAnonymous() ? "anonymous" : switch (c.owner.kind) {
+                    case PCK -> "top";
+                    case TYP -> "member";
+                    default -> "local";
+                };
+                lines.add("t\t" + end(tree) + "\t" + c.getKind() + "\t" + c.flatName() + "\t" + nesting + "\t"
+                        + (c.getQualifiedName().isEmpty() ? "-" : c.getQualifiedName()));
             }
             return super.visitClass(tree, unused);
         }
@@ -317,14 +470,27 @@ class JavaAttrOracle {
             return super.visitTypeParameter(tree, unused);
         }
 
+        private static String list(List<? extends Tree> types) {
+            return types.isEmpty() ? "-" : String.join(",", types.stream().map(Uses::written).toList());
+        }
+
+        @Override
+        public Void visitLambdaExpression(LambdaExpressionTree tree, Void unused) {
+            lines.add("l\t" + positions.getStartPosition(unit, tree) + "\t" + end(tree));
+            return super.visitLambdaExpression(tree, unused);
+        }
+
         @Override
         public Void visitMethod(MethodTree tree, Void unused) {
             var element = trees.getElement(getCurrentPath());
             // constructors and record members nobody wrote; their trees have the positions of what they come from
             if (end(tree) < 0 || element instanceof Symbol.MethodSymbol m
                     && (m.flags() & (Flags.GENERATEDCONSTR | Flags.ANONCONSTR | Flags.GENERATED_MEMBER)) != 0) return null;
-            if (element != null) lines.add("m\t" + pos(tree) + "\t" + element.getSimpleName() + "\t" + element.getKind());
-            return super.visitMethod(tree, unused);
+            if (element instanceof Symbol.MethodSymbol m) {
+                lines.add("m\t" + pos(tree) + "\t" + element.getSimpleName() + "\t" + element.getKind() + "\t" + m.isStatic() + "\t"
+                        + (tree.getBody() != null) + "\t" + m.isVarArgs() + "\t" + list(tree.getThrows()) + "\t" + written(tree.getReturnType())
+                        + "\t" + list(tree.getParameters().stream().map(VariableTree::getType).toList()));
+            }            return super.visitMethod(tree, unused);
         }
     }
 }

@@ -62,7 +62,7 @@ MEMBERS = frozenset(("FIELD", "ENUM_CONSTANT"))
 TYPES = frozenset(TYPE_KIND.values())
 # reasons for which a name may be open although its declaration is in the file
 MAY_HIDE = {
-    "local": {J.REASON_INHERITED, J.REASON_FLOW},
+    "local": {J.REASON_INHERITED, J.REASON_FLOW, J.REASON_CASE},
     "member": {J.REASON_INHERITED, J.REASON_FLOW, J.REASON_MEMBER, J.REASON_HEAD, J.REASON_CASE, J.REASON_IMPORT,
                J.REASON_STATIC_IMPORT},
     "type": {J.REASON_INHERITED, J.REASON_FLOW, J.REASON_MEMBER, J.REASON_HEAD, J.REASON_IMPORT, J.REASON_STATIC_IMPORT},
@@ -204,6 +204,11 @@ def compare(source, tree, g, lines, lenient=True):
     for end, node in uses.items():
         by_name.setdefault(data_of[node]["name"], []).append(end)
     seen_uses, seen = set(), set()
+    lambdas = {tuple(data["range"]): node for node, data in g.nodes(data=True) if data.get("func_kind") == J.F_LAMBDA}
+    closures = {u for u, _, data in g.edges(data=True) if data.get("closure")}
+    used_inside = {v for _, v, data in g.edges(data=True) if data.get("closure")}
+    captured = {(int(row[1]), row[2]) for row in lines if row[0] == "c"}
+    at_end = {}                                 # where a use ends for javac -> the use
     for row in lines:
         what = row[0]
         if what == "n":
@@ -223,12 +228,22 @@ def compare(source, tree, g, lines, lenient=True):
             if node in seen_uses:
                 problems.append(f"{end}: javac has two answers for {name!r}")
             seen_uses.add(node)
+            at_end[end] = node
             data = data_of[node]
             if data["name"] != name and not (name == "<init>" and data["name"] == "new") and data["space"] != J.SP_MODULE:
                 problems.append(f"{end}: javac's name is {name!r}, the graph's {data['name']!r}")
             compare_use(data, data_of, targets.get(node), place, row, problems, counts)
-            if not lenient and node in targets and data_of[targets[node]].get("reason") == J.REASON_FLOW:
+            reason = data_of[targets[node]].get("reason") if node in targets else None
+            if not lenient and reason == J.REASON_FLOW:
                 problems.append(f"{end}: {name!r} is left open for a constant outside the file")
+            if not lenient and reason == J.REASON_CASE and kind in LOCALS:
+                problems.append(f"{end}: {name!r} is left open for the type of the selector")
+        elif what == "l":
+            node = lambdas.get((int(row[1]), int(row[2])))
+            seen.add(node)
+            counts["lambdas"] += 1
+            if node is None:
+                problems.append(f"{row[1]}: javac has a lambda up to {row[2]}, the graph does not")
         elif what == "o":
             end, name = int(row[1]), row[2]
             if end in receiver_ends:
@@ -241,6 +256,11 @@ def compare(source, tree, g, lines, lenient=True):
                 continue
             data = data_of[node]
             counts[f"receiver\t{data['type']}"] += 1
+            if data.get("binds_to_undecided"):
+                counts["receiver\tthe type of X.super is not decided"] += 1
+                if data["type"].lower() != name or not lenient:
+                    problems.append(f"{end}: {name} is of {row[3]}, the graph leaves it open")
+                continue
             if data["type"].lower() != name or f"={data_of[data['binds_to']]['range'][1]}" != row[3]:
                 problems.append(f"{end}: {name} is of {row[3]}, the graph says {data['binds_to']}")
             if name == "this" and row[4] != row[3]:
@@ -257,12 +277,17 @@ def compare(source, tree, g, lines, lenient=True):
             seen.add(node)
             data = data_of[node]
             counts[f"declared\t{kind}"] += 1
+            problems += [f"{at}: {name}: {p}" for p in compare_variable(data, row, (at, kind) in captured, counts)]
+            if data.get("captured_undecided") and node in used_inside:
+                problems.append(f"{at}: {name} is captured, the graph does not decide it")
             if data["name"] != name:
                 problems.append(f"{at}: variable {name!r}, the graph's {data['name']!r}")
             mine = ("s" if data.get("is_static") else "") + ("f" if data["is_final"] else "") \
                 + ("e" if data.get("effectively_final") else "")
             if data.get("effectively_final_undecided"):
                 counts["effectively final not decided"] += 1
+                if not lenient:
+                    problems.append(f"{at}: whether {name} is effectively final is not decided")
                 mine = flags
             if (mine or "-") != flags:
                 problems.append(f"{at}: {name} has the flags {flags}, the graph says {mine or '-'}")
@@ -285,6 +310,11 @@ def compare(source, tree, g, lines, lenient=True):
             counts[f"declared\t{row[2]}"] += 1
             if TYPE_KIND[data["category"]] != row[2] and not (data["nesting"] == J.N_ANONYMOUS and row[2] in ("CLASS", "ENUM")):
                 problems.append(f"{row[1]}: {row[3]} is a {row[2]}, the graph says {data['category']}")
+            if data["nesting"] != row[4] or data["nesting"] != J.N_ANONYMOUS and data["name"] != row[3].rsplit(".", 1)[-1].rsplit("$", 1)[-1] \
+                    .lstrip("0123456789" if row[4] == J.N_LOCAL else "") and "$" not in data["name"]:
+                problems.append(f"{row[1]}: {row[3]} is a {row[4]} type, the graph says {data['nesting']} {data['name']}")
+            if data.get("fqn", row[5]) != row[5]:
+                problems.append(f"{row[1]}: the name with dots is {row[5]}, the graph says {data['fqn']}")
             if data.get("binary_name", row[3]) != row[3]:
                 problems.append(f"{row[1]}: binary name {row[3]}, the graph says {data['binary_name']}")
         elif what == "p":
@@ -302,6 +332,7 @@ def compare(source, tree, g, lines, lenient=True):
             counts[f"declared\t{row[3]}"] += 1
             if data_of[node]["name"] != row[2]:
                 problems.append(f"{row[1]}: method {row[2]}, the graph's {data_of[node]['name']}")
+            problems += [f"{row[1]}: {row[2]}: {p}" for p in compare_method(data_of[node], row)]
         elif what == "j":
             node = jumps.get(int(row[1]))
             seen.add(node)
@@ -309,6 +340,11 @@ def compare(source, tree, g, lines, lenient=True):
             if node is None or str(data_of[data_of[node]["binds_to"]]["range"][0]) != row[2]:
                 problems.append(f"{row[1]}: the jump leads to the label at {row[2]}, the graph says "
                                 f"{node and data_of[node]['binds_to']}")
+    for row in lines:
+        if row[0] == "a" and int(row[1]) in at_end:
+            node = at_end[int(row[1])]
+            problems += [f"{row[1]}: {data_of[node]['name']!r}: {p}"
+                         for p in compare_access(data_of[node], data_of[targets[node]] if node in targets else None, node in closures, row)]
     for node in uses.values():
         if node not in seen_uses:
             data = data_of[node]
@@ -316,11 +352,83 @@ def compare(source, tree, g, lines, lenient=True):
                 counts["skip\tmodule name without an element"] += 1
             else:
                 problems.append(f"{data['range'][1]}: the graph has a use of {data['name']!r}, javac has no name there")
-    for table in (receivers, variables, types, params, methods, jumps):
+    for table in (receivers, variables, types, params, methods, jumps, lambdas):
         for node in table.values():
             if node not in seen:
                 problems.append(f"{node}: javac has nothing there")
     return problems, counts
+
+
+_ARGUMENTS = re.compile(r"<[^<>]*>")
+
+
+def compact(text):
+    """A type without spaces, ``T...`` as ``T[]``."""
+    return re.sub(r"\s+", "", text).replace("...", "[]")
+
+
+def erased(types):
+    """The parameter types of ``m(...)`` as the graph spells them: no arguments, no qualifier."""
+    text = compact(types)
+    while _ARGUMENTS.search(text):
+        text = _ARGUMENTS.sub("", text)
+    return re.sub(r"\w+\.(?=\w)", "", text)
+
+
+def compare_variable(data, row, captured, counts):
+    """The attributes of a variable besides its flags.  A type with an annotation is not compared."""
+    kind = {J.D_STATIC: J.D_FIELD, J.D_ENUM: J.D_FIELD, J.D_RECORD: J.D_FIELD}.get(data["decl_kind"], data["decl_kind"])
+    if kind != row[6]:
+        yield f"declared as {row[6]}, the graph says {kind}"
+    written = data.get("declared_type")
+    if row[7] == "-" and data["decl_kind"] == J.D_PATTERN and written == "var":
+        pass                                    # javac does not keep the ``var`` of a component pattern
+    elif row[3] != "ENUM_CONSTANT" and "@" not in row[7] and "@" not in (written or "") and not data.get("implicit") \
+            and compact(written or "-") != compact(row[7]):
+        yield f"the type is {row[7]}, the graph says {written}"
+    if data["decl_kind"] in (J.D_PARAM, J.D_LAMBDA) and (row[8] == "true") != bool(data.get("is_varargs")):
+        yield f"variable arity is {row[8]}, the graph says {data.get('is_varargs')}"
+    if data["role"] in (J.R_FIELD, J.R_ENUMERATOR):
+        return
+    if data.get("captured_undecided"):
+        counts[f"captured not decided\t{'captured' if captured else 'not captured'} for javac"] += 1
+        if "captured" in data:
+            yield "captured is there though it is not decided"
+    elif data["captured"] != captured:
+        yield f"{'captured' if captured else 'not captured'}, the graph says {data['captured']}"
+
+
+def compare_method(data, row):
+    for name, value in (("is_static", row[4]), ("is_definition", row[5]), ("is_varargs", row[6])):
+        if str(bool(data[name])).lower() != value:
+            yield f"{name} is {value}, the graph says {data[name]}"
+    if "@" in "".join(row[7:]):
+        return
+    if compact(",".join(data["throws"]) or "-") != compact(row[7]):
+        yield f"throws {row[7]}, the graph says {data['throws']}"
+    if compact(data.get("ret_type", "-")) != compact(row[8]):
+        yield f"returns {row[8]}, the graph says {data.get('ret_type')}"
+    types = "" if row[9] == "-" else erased(row[9])
+    if row[6] == "true":
+        types = types.removesuffix("[]") + "..."
+    if data["signature"] != f"{data['name']}({types})":
+        yield f"the parameters are ({types}), the graph says {data['signature']}"
+
+
+def compare_access(data, found, closure, row):
+    _, _, access, owner, between = row
+    if data["access"] == J.A_IMPORT:
+        return
+    if access != "-" and data["access"] != access and data["space"] == J.SP_VALUE:
+        yield f"javac has a {access}, the graph a {data['access']}"
+    if found is None:
+        return
+    if found["kind"] != M.UNRESOLVED:
+        if owner != "-" and closure != (owner == "closure"):
+            yield f"{owner} for javac, the graph says closure={closure}"
+    elif found["reason"] == J.REASON_INHERITED and between == "closed" and data["name"] != "EnumDesc" \
+            and (access != "-" or data["space"] == J.SP_TYPE):      # (``T.x``: a field T can be inherited in front of it)
+        yield "open for a type that may inherit it, but every type between the use and its declaration is known"
 
 
 def read(source, start, end):
@@ -382,7 +490,7 @@ def compare_use(data, data_of, target, place, row, problems, counts):
     if ref[0] == "=":
         if group not in MAY_HIDE or reason not in MAY_HIDE[group]:
             problems.append(f"{end}: {name!r} is {kind} {ref} of this file, the graph leaves it open: {reason}")
-        if kind in LOCALS and "blocked_by" not in data and reason != J.REASON_FLOW:
+        if kind in LOCALS and "blocked_by" not in data and reason not in (J.REASON_FLOW, J.REASON_CASE):
             problems.append(f"{end}: {name!r} is open without a type that hides it")
         if "blocked_by" in data:
             agrees = "lexical" in data and place(data["lexical"])[0] == ref
@@ -423,7 +531,7 @@ def compile_oracle(jdk, into):
 
 
 def oracle(jdk, classes, options, output, memory="4g", cwd=None):
-    command = ["nice", "-n", "19", jdk / "bin/java", "-Xss512m", f"-Xmx{memory}", "-XX:+UseSerialGC", *EXPORTS, "-cp", classes,
+    command = ["nice", "-n", "10", jdk / "bin/java", "-Xss512m", f"-Xmx{memory}", "-XX:+UseSerialGC", *EXPORTS, "-cp", classes,
                "JavaAttrOracle", *options]
     with open(output, "wb") as stream:
         done = subprocess.run(command, stdout=stream, stderr=subprocess.PIPE, cwd=cwd)
@@ -495,7 +603,8 @@ def answers(args, classes, module, names):
         listing = output.with_suffix(".lst")
         listing.write_text("\n".join(names))
         start = time.time()
-        oracle(args.jdk, classes, ["--patch", f"{module}={module}", f"@{listing}"], output, cwd=args.work / "src")
+        oracle(args.jdk, classes, ["--patch", f"{module}={module}", f"@{listing}"], output, memory=args.memory,
+               cwd=args.work / "src")
         note.write_text(json.dumps({"key": key, "seconds": round(time.time() - start, 1), "files": len(names)}))
     return output, json.loads(note.read_text())
 
@@ -653,6 +762,7 @@ def main():
     cli.add_argument("--sample", type=int, default=1, help="every Nth file of each module")
     cli.add_argument("--bundle", type=int, default=40)
     cli.add_argument("--jobs", type=int, default=1)
+    cli.add_argument("--memory", default="4g", help="the heap of javac for a module (--all)")
     cli.add_argument("--answers", type=Path, help="write javac's answers for the cases (tests/graph_java/answers.txt)")
     args = cli.parse_args()
     args.jdk = args.jdk.resolve()

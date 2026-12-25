@@ -56,7 +56,7 @@ A_READ, A_WRITE, A_READWRITE, A_TYPE, A_CALL, A_METHOD_REF, A_ELEMENT, A_IMPORT,
     "read", "write", "readwrite", "type", "call", "method-ref", "element", "import", "bind")
 ACCESSES = (A_READ, A_WRITE, A_READWRITE, A_TYPE, A_CALL, A_METHOD_REF, A_ELEMENT, A_IMPORT, A_BIND)
 
-# Ope.type of this stage; ``binds_to``: the class whose instance it is (§6.6)
+# Ope.type of this stage; ``binds_to``: the class whose instance it is (§6.6), or ``binds_to_undecided``
 OPE_THIS, OPE_SUPER = "This", "Super"
 
 # ast roles in addition to model.AST_ROLES
@@ -73,6 +73,7 @@ REASON_HEAD = "点つきの名前の先頭が決まらない"
 REASON_METHOD = "メソッドの選択をしていない"
 REASON_CASE = "switch の対象の型を求めていない"
 REASON_FLOW = "文が正常に終わるかがファイルの外の定数で決まる"
+REASON_LABEL = "その名前のラベルが囲んでいない"         # on a Jump: an error for javac
 REASONS = (REASON_OUTSIDE, REASON_IMPORT, REASON_STATIC_IMPORT, REASON_INHERITED, REASON_MEMBER, REASON_HEAD,
            REASON_METHOD, REASON_CASE, REASON_FLOW)
 
@@ -173,10 +174,15 @@ def validate_java_graph(g):
             if data["category"] not in (C_TYPE_PARAM, C_MODULE) and data.get("nesting") not in NESTINGS:
                 problems.append(f"{node}: nesting {data.get('nesting')!r}")
         elif kind == M.OPE:
-            if data.get("binds_to") not in g or nodes[data["binds_to"]].get("category") in (None, C_TYPE_PARAM, C_MODULE):
+            if data.get("binds_to_undecided"):
+                if "binds_to" in data or data["type"] != OPE_SUPER:
+                    problems.append(f"{node}: binds_to {data.get('binds_to')!r} is there but not decided")
+            elif data.get("binds_to") not in g or nodes[data["binds_to"]].get("category") in (None, C_TYPE_PARAM, C_MODULE):
                 problems.append(f"{node}: binds_to {data.get('binds_to')!r}")
         elif kind == M.JUMP:
-            if data.get("binds_to") not in g or nodes[data["binds_to"]]["kind"] != M.LABEL:
+            if data.get("reason") == REASON_LABEL and "binds_to" not in data:
+                pass
+            elif data.get("binds_to") not in g or nodes[data["binds_to"]]["kind"] != M.LABEL:
                 problems.append(f"{node}: binds_to {data.get('binds_to')!r}")
         if kind == M.FILE:
             continue

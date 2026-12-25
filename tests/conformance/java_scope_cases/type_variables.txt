@@ -1,0 +1,68 @@
+//# tv-local-record
+class A { static class T { } <T> void m(T a) { record R(T t, java.util.List<T> l) { T u() { T v = t; return v; } } T w = a; } }
+//# tv-local-record-head
+class A { static class T { } <T> void m() { record R(T t) implements java.util.function.Supplier<T> { public T get() { return null; } } } }
+//# tv-local-interface
+class A { static class T { } <T> void m() { interface I extends java.util.List<T> { T f(); static T h(T t) { T u = null; return u; } default T d() { return null; } T g = null; } } }
+//# tv-local-enum
+class A { static class T { } <T> void m() { enum E { X { T t; }, Y; T t; void g() { T u; new Object() { T v; }; } } } }
+//# tv-static-field-of-a-local-class
+class A { static class T { } <T> void m() { class B { static T t; static Object o = (T) null; Object p = (T) null; T u; } } }
+//# tv-static-method-and-initializer-of-a-local-class
+class A { static class T { } <T> void m() { class B { static T f(T t) { return t; } T g() { return null; } static { T t = null; } { T t = null; } } } }
+//# tv-annotations-of-static-members
+class A { static class T { static final int K = 1; } @interface An { int value(); } <T> void m() { class B { @An(T.K) static int f; @An(T.K) static void g() { } } @An(T.K) class Q { } } }
+//# tv-member-types-of-a-local-class
+class A { static class T { } <T> void m() { class B { class C { T t; } static class D { T t; class E { T t; } } interface E { T f(); } enum F { X; T t; } record G(T t) { T h() { return null; } } } } }
+//# tv-anonymous-class
+class A { static class T { } <T> void m() { new Object() { T t; static T u; void g() { T w; } class C { T v; } }; } static <T> void n() { new Object() { T t; static T u; class C { T v; } }; } }
+//# tv-lambda
+class A { static class T { } <T> void m() { Runnable r = () -> { T t; class B { T t; static T u; } record R(T t) { } }; } }
+//# tv-constructor
+class A { static class T { } A() { } <T> A(T a) { record R(T t) { } class B { static T t; T u; } } <T> A(T a, int b) { this(new Object() { T t; static T u; }); } }
+//# tv-throws-new-cast-literal
+class A { static class E extends Exception { static int k; } <E extends Exception> void m() throws E { class B { static void f() throws E { Object o = new E(); o = (E) o; o = E.class; E.k = 1; throw new E(); } void g() throws E { E e = null; throw e; } } } }
+//# tv-two-classes-out
+class O { static class T { } class A { static class T { } <T> void m() { record R(T t) { } } } T t; }
+//# tv-nearer-member
+class A { static class T { } <T> void m() { class B { static class T { } record R(T t) { } T u; } } }
+//# tv-local-type-is-not-hidden
+class A { static class T { } void m() { class T { } record R(T t) { } class B { static T t; T u; } } void n() { interface T { } enum E { X; T t; } } }
+//# tv-class-variable-and-static-members
+class A<T> { static class T { } static T f; T g; static void m(T t) { } class B { T t; static T u; } static class C { T t; } record R(T t) { } { T v; } static { T v; } }
+//# tv-interface-variable
+interface I<T> { class T { } T f = null; T g(); static T h() { return null; } }
+//# tv-class-variable-and-inherited-type
+class P { static class T { } } class A<T> extends P { class B { class C extends java.util.ArrayList<T> { } T t; } T u; class D extends java.util.ArrayList<T> { } }
+//# tv-local-type-in-a-switch-of-a-field
+class A { static class T { } int x = switch (1) { default -> { class T { } T t; record R(T t) { } yield 1; } }; Runnable y = () -> { class T { } T t; }; }
+//# header-tv-of-a-local-class
+class A { void m() { class B<C> { class D extends java.util.ArrayList<C> { C d; } class C { } C e; interface I { } } } }
+//# header-tv-of-a-local-class-bound-and-implements
+abstract class A { void m() { class B<C> { abstract class D<E extends java.util.List<C>> implements java.util.function.Supplier<C> { E e; C c; } class C { } } } }
+//# header-tv-in-a-lambda
+class A { Runnable r = () -> { class B<C> { class D extends java.util.ArrayList<C> { } class C { } } }; }
+//# header-tv-in-an-anonymous-class
+class A { Object o = new Object() { void m() { class B<C> { class D extends java.util.ArrayList<C> { } class C { } } } class E<C> { class D extends java.util.ArrayList<C> { } class C { } } }; }
+//# header-tv-of-a-member-of-a-local-class
+class A { void m() { class L { class B<C> { class D extends java.util.ArrayList<C> { class F extends java.util.ArrayList<C> { C g; } } class C { } } } } }
+//# header-tv-of-a-member-class
+class A<T> { static class T { } class B<C> { class D extends java.util.ArrayList<C> { } class C { } } class E extends java.util.ArrayList<T> { T t; } }
+//# header-tv-two-classes-out
+class A<T> { static class T { } class B { class C extends java.util.ArrayList<T> { } T t; class D { class E extends java.util.ArrayList<T> { T u; } } } }
+//# header-of-a-local-class-in-a-generic-class
+class A<T> { static class T { } void m() { class C extends java.util.ArrayList<T> { T t; } T u; record D(T u) implements java.util.function.Supplier<T> { public T get() { return null; } } } }
+//# header-of-a-local-class-in-a-generic-method
+class A { static class T { } <T> void m() { class I extends java.util.ArrayList<T> { T f() { return null; } } class J<U extends T> { U u; T t; } record R<U extends T>(U u) { } } }
+//# header-tv-of-a-local-record
+class A { void m() { record B<C>(C a) { class D extends java.util.ArrayList<C> { } static class C { } } } }
+//# header-local-types
+class A { static class T { } { class T { } T t; class M extends java.util.ArrayList<T> { } { class N extends java.util.ArrayList<T> { } } } }
+//# header-annotation-with-a-condition
+class A<T> { static class T { static final int K = 1; } @interface An { int value(); } class E { @An(true ? T.K : 0) class F { } } }
+//# tv-behind-an-open-class
+class A { static class T { } <T> void m() { new Thread() { T t; static T u; class C { T v; static T w; } }; } }
+//# tv-of-a-static-method
+class A { static class T { } static <T> T m(T a) { T b = a; Runnable r = () -> { T c = b; }; class B { T d; static T e; } return b; } }
+//# method-dimensions-behind-the-parameters
+class A { int f(int a[], int... b)[] { return a; } String[] g()[] { return null; } }

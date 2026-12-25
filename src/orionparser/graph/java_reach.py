@@ -3,7 +3,7 @@
 - ``Reach.bindings``: the pattern variables an expression introduces when true / when false
 - ``Reach.introduced``: the ones a statement introduces for the statements behind it
 - ``Reach.ends``: whether a statement can complete normally, and the jumps out of it
-- ``assigned_twice``: the variables that an assignment finds not definitely unassigned
+- ``assigned_twice``: the variables that an assignment finds not definitely unassigned, the way javac does it
 
 Nothing is recursive in Python (generators run by ``java_constant.run``).  A condition can be a constant from outside
 the file; what depends on it is ``None`` (not known) beside ``True`` and ``False``.
@@ -225,27 +225,58 @@ class Reach:
         return None if entries and qualified else True
 
 
-# -- definite unassignment (§16)
+# -- definite (un)assignment (§16) as javac computes it
 
 class _Assigned:
-    """A state is the set of the variables that are not definitely unassigned, as bits.  Where no way leads every
-    variable is definitely unassigned (§16): the state is 0, and an assignment counts from there on again."""
+    """javac's ``Flow.AssignAnalyzer`` for the variables of one body: which assignment takes "effectively final" from a
+    variable.  The rules of §16 with javac's own shortcuts, which show only where no way leads (spec §5.4).
+
+    A state is (assigned, unassigned): the variables that are definitely assigned / definitely unassigned, as bits.
+    Where no way leads, every variable in scope is both."""
 
     def __init__(self, reach, targets, bits):
         self.reach = reach
         self.targets = targets          # id of the assigned NameExpression -> bit
         self.bits = bits                # id of the declarator -> bit
-        self.twice = 0
-        self.tried = 0                  # assigned somewhere in the innermost try
-        self.pending = []               # (what, target node, state)
+        self.live = 0                   # the variables in scope
+        self.lost = 0                   # not effectively final
+        self.tried = 0                  # unassigned all through the innermost try, as javac keeps it
+        self.pending = []               # (what, target node, state when true, state when false)
         self.jump_targets = []          # (statement, its labels, kind)
         self.uncertain = False
 
-    def assign(self, target, state):
-        bit = self.targets.get(id(target), 0)
-        self.twice |= state & bit
-        self.tried |= bit
-        return state | bit
+    def assign(self, bit, state):
+        """An assignment (javac: ``letInit``)."""
+        assigned, unassigned = state
+        if bit & self.lost:
+            return assigned | bit, unassigned
+        if not bit & unassigned:
+            self.lost |= bit
+        else:
+            unassigned &= ~bit
+            if not bit & assigned:              # javac leaves it where no way leads
+                self.tried &= ~bit
+        return assigned | bit, unassigned
+
+    def declare(self, node, state):
+        """A new variable; a second pass over a loop asks again whether it is effectively final."""
+        bit = self.bits.get(id(node), 0)
+        self.live |= bit
+        self.lost &= ~bit
+        return state[0] & ~bit, state[1] | bit
+
+    def set(self, node, state):
+        """A variable that has a value where it is declared: a parameter, a pattern variable."""
+        bit = self.bits.get(id(node), 0)
+        assigned, unassigned = self.declare(node, state)
+        return assigned | bit, unassigned & ~bit
+
+    def nowhere(self, state):
+        return state[0] | self.live, state[1] | self.live
+
+    @staticmethod
+    def join(a, b):
+        return a[0] & b[0], a[1] & b[1]
 
     # expressions: the state behind them; ``condition``: behind it when true, when false
 
@@ -267,17 +298,19 @@ class _Assigned:
             left = yield self.decide(node["left"], state)
             if operator == "&&":
                 right = yield self.decide(node["right"], left[0])
-                states = right[0], left[1] | right[1]
+                states = right[0], self.join(left[1], right[1])
             else:
                 right = yield self.decide(node["right"], left[1])
-                states = left[0] | right[0], right[1]
+                states = self.join(left[0], right[0]), right[1]
             values = left[2], right[2]
         elif kind == "ConditionalExpression":
             test = yield self.decide(node["condition"], state)
             then = yield self.decide(node["then"], test[0])
             other = yield self.decide(node["else"], test[1])
-            states = then[0] | other[0], then[1] | other[1]
+            states = self.join(then[0], other[0]), self.join(then[1], other[1])
             values = test[2], then[2], other[2]
+        elif kind == "SwitchExpression":
+            return *(yield self.switch(node, state)), None
         else:
             truth = self.reach.truth(node)
             after = yield self.expression(node, state)
@@ -291,7 +324,8 @@ class _Assigned:
             truth = values[1] if values[0] else values[2]
         elif len(values) == 2:
             truth = values[0] and values[1] if operator == "&&" else values[0] or values[1]
-        return (state, 0, True) if truth else (0, state, False)
+        never = self.nowhere(state)
+        return (state, never, True) if truth else (never, state, False)
 
     def expression(self, node, state):
         if node is None or id(node) not in self.inside:
@@ -306,15 +340,13 @@ class _Assigned:
                 state = yield self.expression(target, state)
             if assignment:
                 state = yield self.expression(node["right"], state)
-            return self.assign(target, state)
+            bit = self.targets.get(id(target), 0)
+            return self.assign(bit, state) if bit else state
         if kind == "Parameter":                 # a pattern variable: assigned where it is declared
-            return state | self.bits[id(node)]
+            return self.set(node, state)
         if kind == "BinaryExpression" and node["operator"] in ("&&", "||") or kind == "ConditionalExpression" \
-                or kind == "UnaryExpression" and node["operator"] == "!":
-            when_true, when_false = yield self.condition(node, state)
-            return when_true | when_false
-        if kind == "SwitchExpression":
-            return (yield self.switch(node, state))
+                or kind == "UnaryExpression" and node["operator"] == "!" or kind == "SwitchExpression":
+            return self.join(*(yield self.condition(node, state)))
         for child in self.inside[id(node)]:
             state = yield self.expression(child, state)
         return state
@@ -326,18 +358,20 @@ class _Assigned:
             state = yield self.statement(node, state)
         return state
 
-    def leave(self, target, what):
-        """Join the states of the jumps to a statement."""
-        state, rest = 0, []
+    def leave(self, target, what, when_true, when_false=None):
+        """The states when true and when false, joined with the ones of the jumps to a statement."""
+        when_false = when_true if when_false is None else when_false
+        rest = []
         for jump in self.pending:
             if jump[0] == what and jump[1] is target:
-                state = state | jump[2]
+                when_true, when_false = self.join(when_true, jump[2]), self.join(when_false, jump[3])
             else:
                 rest.append(jump)
         self.pending = rest
-        return state
+        return when_true, when_false
 
-    def jump(self, what, label, state):
+    def jump(self, what, label, when_true, when_false=None):
+        target = None
         for target, labels, kind in reversed(self.jump_targets):
             if label is not None:
                 if label in labels:
@@ -351,152 +385,171 @@ class _Assigned:
                     break
             elif kind in _LOOPS or what == "break" and kind == "SwitchStatement":
                 break
-        self.pending.append((what, target, state))
+        self.pending.append((what, target, when_true, when_true if when_false is None else when_false))
+        return self.nowhere(when_true)
 
     def loop(self, node, state, labels):
+        """The body once, and once more when it assigns a variable that was unassigned before.  Like javac, the state
+        behind a loop is that of the first time (so an assignment that is never reached in the body is not seen
+        there); only the enhanced ``for`` has the end of the last one."""
         kind = node["type"]
         body = node["body"]
         self.jump_targets.append((node, labels, kind))
-        saved = self.pending
-        each = self.bits.get(id(node["variable"]), 0) if kind == "EnhancedForStatement" else 0
+        saved, self.pending = self.pending, []
+        live = self.live
+        after, start = None, state
+        if kind == "EnhancedForStatement":
+            state = self.assign(self.bits.get(id(node["variable"]), 0), state)
         while True:
-            self.pending = []
+            entry = state[1]
+            self.live = live
             if kind == "DoWhileStatement":
-                end = yield self.statement(body, state)
-                end = end | self.leave(node, "continue")
-                back, after = yield self.condition(node["condition"], end)
+                end = self.leave(node, "continue", (yield self.statement(body, state)))[0]
+                back, skip = yield self.condition(node["condition"], end)
             else:
                 if kind == "EnhancedForStatement":
-                    inner, after = state | each, state
+                    inner, skip = state, state
                 elif node["condition"] is None:
-                    inner, after = state, 0
+                    inner, skip = state, self.nowhere(state)
                 else:
-                    inner, after = yield self.condition(node["condition"], state)
-                back = yield self.statement(body, inner)
-                back = back | self.leave(node, "continue")
+                    inner, skip = yield self.condition(node["condition"], state)
+                back = self.leave(node, "continue", (yield self.statement(body, inner)))[0]
                 for update in node.get("update", ()):
                     back = yield self.expression(update, back)
-            again = state | back
-            if again == state:
-                break
-            state = again
+            if after is None:
+                after = skip
+                again = entry & live & ~back[1] != 0
+                state = back[0], entry & back[1]
+                if again:
+                    continue
+            break
+        if kind == "EnhancedForStatement":
+            after = start[0], start[1] & back[1]
+        self.live = live
         self.jump_targets.pop()
-        after = after | self.leave(node, "break")
+        after = self.leave(node, "break", after)[0]
         self.pending = saved + self.pending
         return after
 
     def switch(self, node, state):
+        """The states when true and when false (the same ones for a statement)."""
         kind = node["type"]
-        state = yield self.expression(node["selector"], state)
+        saved, self.pending = self.pending, []
+        live = self.live
+        start = yield self.expression(node["selector"], state)
         self.jump_targets.append((node, (), kind))
-        entries = node["body"]["entries"]
-        for entry in entries:                   # a variable declared in a group is new at every later label
-            for statement in entry.get("statements", ()):
-                if statement["type"] == "LocalVariableDeclaration":
-                    for variable in statement["variables"]:
-                        state &= ~self.bits.get(id(variable), 0)
-        fall, after = 0, 0
-        for entry in entries:
-            now = fall | state
+        now = start
+        for entry in node["body"]["entries"]:
+            now = start[0], now[1] & start[1]
             for label in case_labels(entry):
                 if label["type"] == "CasePattern":
                     now = yield self.expression(label["pattern"], now)
                 if label.get("guard") is not None:
                     now = (yield self.condition(label["guard"], now))[0]
             if entry["type"] == "SwitchGroup":
-                fall = yield self.statements(entry["statements"], now)
+                now = yield self.statements(entry["statements"], now)
+                for statement in entry["statements"]:       # its variables are new at every later label
+                    if statement["type"] == "LocalVariableDeclaration":
+                        for variable in statement["variables"]:
+                            bit = self.bits.get(id(variable), 0)
+                            start = start[0] & ~bit, start[1] | bit
                 continue
             body = entry["body"]
             if body["type"] in ("Block", "ThrowStatement"):
                 now = yield self.statement(body, now)
+                if kind == "SwitchStatement":
+                    now = self.jump("break", None, now)
+            elif kind == "SwitchStatement":
+                now = self.jump("break", None, (yield self.expression(body, now)))
             else:
-                now = yield self.expression(body, now)
-            after, fall = after | now, 0
-        after = after | fall
-        if kind == "SwitchStatement":
-            if self.reach._falls_past(node) is not False:
-                after = after | state
-            after = after | self.leave(node, "break")
-        else:
-            after = after | self.leave(node, "yield")
+                now = self.jump("yield", None, *(yield self.condition(body, now)))
+        if kind == "SwitchStatement" and self.reach._falls_past(node) is not False:
+            now = start[0], now[1] & start[1]
         self.jump_targets.pop()
+        after = self.leave(node, "break" if kind == "SwitchStatement" else "yield", now)
+        self.pending = saved + self.pending
+        self.live = live
         return after
 
     def attempt(self, node, state):
-        outer, before = self.pending, self.tried
-        self.pending, self.tried = [], state
+        saved, self.pending = self.pending, []
+        live, before = self.live, self.tried
+        start, self.tried = state, state[1]
         for resource in node["resources"]:
             if resource["type"] == "LocalVariableDeclaration":
                 state = yield self.statement(resource, state)
             else:
                 state = yield self.expression(resource, state)
         end = yield self.statement(node["body"], state)
-        thrown = self.tried
+        self.tried &= end[1]
+        thrown = start[0], self.tried
         for clause in node["catches"]:
-            end = end | (yield self.statement(clause["body"], thrown | self.bits.get(id(clause["parameter"]), 0)))
-        if node["finally"] is not None:
-            jumps, self.pending = self.pending, []
-            done = yield self.statement(node["finally"], self.tried)
+            end = self.join(end, (yield self.statement(clause["body"], self.set(clause["parameter"], thrown))))
+        if node["finally"] is None:
+            state, self.pending = end, saved + self.pending
+        else:
+            jumps, self.pending = self.pending, saved
+            state = yield self.statement(node["finally"], (start[0], self.tried))
             completes = self.reach.ends(node["finally"])[0]
             self.uncertain |= completes is None
-            if completes is False:              # nothing leaves the try but through here
-                end, jumps = 0, []
-            else:
-                end |= done
-                jumps = [(what, target, s | done) for what, target, s in jumps]
-            self.pending = jumps + self.pending
-        self.pending = outer + self.pending
-        self.tried |= before
-        return end
+            if completes is not False:          # otherwise nothing leaves the try but through here
+                done = state
+                state = done[0] | end[0], done[1] & end[1]
+                self.pending += [(what, target, *((s[0] | state[0], s[1] & state[1]) for s in states))
+                                 for what, target, *states in jumps]
+        self.tried &= before & state[1]
+        self.live = live
+        return state
 
     def statement(self, node, state):
         kind = node["type"]
         if kind == "Block":
-            return (yield self.statements(node["statements"], state))
+            live = self.live
+            state = yield self.statements(node["statements"], state)
+            self.live = live
+            return state
         if kind == "ExpressionStatement":
             return (yield self.expression(node["expression"], state))
         if kind == "LocalVariableDeclaration":
             for variable in node["variables"]:
-                bit = self.bits.get(id(variable), 0)
-                state &= ~bit
-                state = yield self.expression(variable["initializer"], state)
-                if variable["initializer"] is not None:
-                    state |= bit
+                state = self.declare(variable, state)
+                if variable["initializer"] is not None:     # it can assign the variable itself
+                    state = yield self.expression(variable["initializer"], state)
+                    bit = self.bits.get(id(variable), 0)
+                    state = self.assign(bit, state) if bit else state
             return state
         if kind == "IfStatement":
-            after = 0
+            after = None
             while True:                         # an ``else if`` chain is one loop
                 when_true, when_false = yield self.condition(node["condition"], state)
-                after = after | (yield self.statement(node["then"], when_true))
+                then = yield self.statement(node["then"], when_true)
+                after = then if after is None else self.join(after, then)
                 node, state = node["else"], when_false
                 if node is None:
-                    return after | state
+                    return self.join(after, state)
                 if node["type"] != "IfStatement":
-                    return after | (yield self.statement(node, state))
+                    return self.join(after, (yield self.statement(node, state)))
         if kind == "LabeledStatement":
             labels, body = {node["label"]}, node["body"]
             while body["type"] == "LabeledStatement":
                 labels.add(body["label"])
                 body = body["body"]
+            live = self.live
             self.jump_targets.append((node, labels, "label"))
             if body["type"] in _LOOPS:
-                if body["type"] == "ForStatement":
-                    state = yield self.start(body, state)
-                elif body["type"] == "EnhancedForStatement":
-                    state = yield self.expression(body["iterable"], state)
-                state = yield self.loop(body, state, labels)
+                state = yield self.loop(body, (yield self.start(body, state)), labels)
             else:
                 state = yield self.statement(body, state)
             self.jump_targets.pop()
-            return state | self.leave(node, "break")
+            self.live = live
+            return self.leave(node, "break", state)[0]
         if kind in _LOOPS:
-            if kind == "ForStatement":
-                state = yield self.start(node, state)
-            elif kind == "EnhancedForStatement":
-                state = yield self.expression(node["iterable"], state)
-            return (yield self.loop(node, state, ()))
+            live = self.live
+            state = yield self.loop(node, (yield self.start(node, state)), ())
+            self.live = live
+            return state
         if kind == "SwitchStatement":
-            return (yield self.switch(node, state))
+            return (yield self.switch(node, state))[0]
         if kind == "TryStatement":
             return (yield self.attempt(node, state))
         if kind == "SynchronizedStatement":
@@ -506,15 +559,13 @@ class _Assigned:
             when_true, when_false = yield self.condition(node["condition"], state)
             if node["detail"] is not None:
                 yield self.expression(node["detail"], when_false)
-            return state | when_true
-        if kind in ("ReturnStatement", "ThrowStatement", "YieldStatement"):
-            state = yield self.expression(node["expression"], state)
-            if kind == "YieldStatement":
-                self.jump("yield", None, state)
-            return 0
+            return state[0], state[1] & when_true[1]
+        if kind == "YieldStatement":
+            return self.jump("yield", None, *(yield self.condition(node["expression"], state)))
+        if kind in ("ReturnStatement", "ThrowStatement"):
+            return self.nowhere((yield self.expression(node["expression"], state)))
         if kind in ("BreakStatement", "ContinueStatement"):
-            self.jump("break" if kind[0] == "B" else "continue", node["label"], state)
-            return 0
+            return self.jump("break" if kind[0] == "B" else "continue", node["label"], state)
         if kind == "ConstructorInvocation":
             state = yield self.expression(node.get("qualifier"), state)
             for argument in node["arguments"]:
@@ -522,7 +573,10 @@ class _Assigned:
         return state                            # a local class, an empty statement
 
     def start(self, node, state):
-        init = node["init"]
+        """What a loop does once, before it."""
+        if node["type"] == "EnhancedForStatement":
+            return (yield self.expression(node["iterable"], self.declare(node["variable"], state)))
+        init = node.get("init", ())
         if init.__class__ is dict:
             return (yield self.statement(init, state))
         for expression in init:
@@ -531,8 +585,8 @@ class _Assigned:
 
 
 def assigned_twice(reach, body, first, targets, bits, children):
-    """The bits of the variables that an assignment in ``body`` finds possibly assigned already, and whether a
-    condition that is constant outside the file may change the answer.
+    """The bits of the variables that are not effectively final for an assignment in ``body``, and whether a condition
+    that is constant outside the file may change the answer.
 
     ``body``: a statement or an expression; ``first``: the bits of the parameters; ``targets``: id of an assigned name
     -> bit; ``bits``: id of a declaration -> bit; ``children(node)``: the child nodes in source order.
@@ -556,5 +610,7 @@ def assigned_twice(reach, body, first, targets, bits, children):
                 inside.setdefault(id(parent), []).append(node)
     for found in inside.values():
         found.sort(key=lambda child: child["range"][0])
-    run(flow.statement(body, first) if body["type"] == "Block" else flow.expression(body, first))
-    return flow.twice, flow.uncertain
+    flow.live = first
+    state = first, 0
+    run(flow.statement(body, state) if body["type"] == "Block" else flow.expression(body, state))
+    return flow.lost, flow.uncertain

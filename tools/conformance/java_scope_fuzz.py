@@ -1,9 +1,10 @@
 """Random Java files for check_java_names.py: few names, used in many places and name spaces.
 
-    python tools/conformance/java_scope_fuzz.py --jdk "$ORION_JDK" [--seed 1] [--count 500] [--kind names|assign|constants]
+    python tools/conformance/java_scope_fuzz.py --jdk "$ORION_JDK" [--seed 1] [--count 500] [--kind names|types|supers|assign|constants]
 
-Three kinds: ``names`` (scopes, inheritance, pattern variables, types), ``assign`` (effectively final) and ``constants``
-(constant expressions).  Files javac rejects are counted and left out; for the others the graph must agree with javac.
+Five kinds: ``names`` (scopes, inheritance, pattern variables, types), ``types`` (type variables, member types and local
+types of one name, in static and other places, in headers), ``supers`` (``X.super`` beside other types called X),
+``assign`` (effectively final) and ``constants`` (constant expressions).  Files javac rejects are counted and left out; for the others the graph must agree with javac.
 """
 from __future__ import annotations
 
@@ -237,8 +238,10 @@ class Assign:
 
     def statement(self, depth, jumps):
         rng = self.rng
-        what = rng.randrange(18)
-        if depth > 3 or what < 5:
+        what = rng.randrange(22)
+        if what >= 18 and depth <= 3:
+            return self.special(what, depth, jumps)
+        if depth > 3 or what < 5 or what >= 18:
             return f"{self.assign()};"
         body = lambda *more, end=0.0: f"{{ {self.statements(depth + 1, (*jumps, *more), end)} }}"  # noqa: E731
         both = ("break;", "continue;")
@@ -275,6 +278,179 @@ class Assign:
                     f"case 2 -> {rng.choice(['3', '(' + self.assign() + ')'])}; "
                     f"default -> {{ while ({self.loop()}) {{ {self.assign()}; if (p) yield 5; else break; }} yield 2; }} }};")
         return f"assert {self.condition()};" if rng.random() < 0.5 else f"synchronized (this) {body()}"
+
+
+    def special(self, what, depth, jumps):
+        """Variables that their own initializer assigns, and assignments no way leads to."""
+        rng = self.rng
+        self.labels += 1
+        v = f"v{self.labels}"
+        if what == 18:
+            first = rng.choice([f"({v} = 1) + 1", f"({v} = 1)", f"{rng.choice(['p', 'N', 'Y'])} ? ({v} = 1) : 2", f"t({v} = 3) ? {v} : k",
+                                f"({rng.choice(['p', 'N', 'Y'])} && t({v} = 1)) ? 1 : 2", "1"])
+            return f"int {v} = {first}{rng.choice(['', '', f', {v}b = ({v}b = 1)'])};" + rng.choice(["", "", f" {v} = 2;", f" if (N) {v} = 2;"])
+        body = lambda: f"{{ {self.statements(depth + 1, jumps)} }}"  # noqa: E731
+        never = rng.choice([f"if (N) {{ {self.assign()}; }}", f"if (N) {body()}", f"if (!Y) {self.assign()};",
+                            f"if (N) {{ try {body()} catch (RuntimeException {v}) {body()} finally {body()} }}",
+                            f"if (N) {{ try {{ }} catch (RuntimeException {v}) {{ {self.assign()}; }} finally {{ {self.assign()}; }} }}",
+                            f"if (switch (k) {{ case 1 -> N; default -> {rng.choice(['N', 'false', 'p'])}; }}) {{ {self.assign()}; }}"])
+        if what == 19:
+            return never
+        after = rng.choice(["", f" {self.assign()};"])
+        inner = f"{{ {never} {rng.choice(['', '', 'if (p) break;', 'if (p) continue;'])} }}"
+        return rng.choice([f"while (t(k)) {inner}", f"for (; t(k); ) {inner}", f"do {inner} while (t(k));", f"for (int {v} : new int[k]) {inner}",
+                           f"while (t(k)) {{ while (p) {inner} }}", f"{{ int {v}; while (p) {{ if (N) {v} = 1; }} {v} = 2; }}"]) + after
+
+
+class TypeNames:
+    """``T`` and ``U`` as type variables, member types and local types; used only where all of them can stand."""
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.number = 0
+        self.fuel = 40
+
+    def fresh(self):
+        self.number += 1
+        return f"n{self.number}"
+
+    def type(self):
+        return self.rng.choice("TTU")
+
+    def variables(self, owned):
+        """Type variables; nearly always only of names that the class declares as member types too, because javac rejects
+        a static use of the others."""
+        found = self.rng.choice(["", "", "<T>", "<U>", "<T, U>", "<T extends U, U>", f"<V{self.fresh()} extends T>"])
+        return found if self.rng.random() < 0.04 or all(name in owned for name in "TU" if name in found) else ""
+
+    def header(self, kind):
+        """What follows the name: the uses in it are of the header."""
+        of = self.rng.choice([f"{self.type()}", f"java.util.List<{self.type()}>", f"{self.type()}[]"])
+        if self.rng.random() < 0.4:
+            return ""
+        if kind == "class":
+            return self.rng.choice([f" extends java.util.ArrayList<{of}>", " extends P", f" extends G<{of}>", f" implements I<{of}>"])
+        return f" extends I<{of}>" if kind == "interface" else f" implements I<{of}>"
+
+    def file(self):
+        own = self.own(0.95)
+        return ("class P { static class T { } } class G<X> { } interface I<X> { }\n"
+                f"class A{self.variables(own)} {{ {own} {self.members(0, True, own)} }}\n"
+                + self.rng.choice(["", "class T { } class U { }\n", "class U { }\n"]))
+
+    def own(self, chance):
+        """The member types that a class declares itself."""
+        return " ".join(f"{self.rng.choice(['static ', 'static ', 'static ', ''])}class {name} {{ }}" for name in "TU" if self.rng.random() < chance)
+
+    def members(self, depth, instance, owned):
+        return " ".join(self.member(depth, instance, owned) for _ in range(self.rng.randrange(1, 5)))
+
+    def member(self, depth, instance, owned):
+        rng = self.rng
+        self.fuel -= 1
+        static = rng.choice(["", "", "static "]) if instance else "static "
+        what = rng.randrange(9) if self.fuel > 0 and depth < 4 else rng.randrange(2)
+        if what == 0:
+            return f"{static}{self.type()} {self.fresh()};"
+        if what == 1:
+            return f"{static}Object {self.fresh()} = ({self.type()}) null;"
+        if what in (2, 3):
+            return f"{static}{self.variables(owned)} {self.type()} {self.fresh()}({self.type()} a) {{ {self.code(depth + 1)} return null; }}"
+        if what == 4:
+            return f"{static}{{ {self.code(depth + 1)} }}"
+        if what == 5:
+            return f"Object {self.fresh()} = {self.expression(depth + 1)};"
+        return self.declaration(depth, rng.choice(["static ", ""]) if instance else "")
+
+    def declaration(self, depth, static=""):
+        rng = self.rng
+        kind = rng.choice(["class", "class", "class", "class", "interface", "record", "enum"])
+        name = f"C{self.fresh()}"
+        own = self.own(rng.choice([0, 0.5, 0.9, 1]))
+        if kind == "class":
+            return f"{static}class {name}{self.variables(own)}{self.header(kind)} {{ {own} {self.members(depth + 1, True, own)} }}"
+        if kind == "interface":
+            return f"interface {name}{self.variables(own)}{self.header(kind)} {{ {own} {self.type()} {self.fresh()}(); }}"
+        if kind == "record":
+            return f"record {name}{self.variables(own)}({self.type()} a){self.header(kind)} {{ {own} {self.members(depth + 1, False, own)} }}"
+        return f"enum {name}{self.header(kind)} {{ X; {own} {self.members(depth + 1, True, own)} }}"
+
+    def code(self, depth):
+        return " ".join(self.statement(depth) for _ in range(self.rng.randrange(1, 4)))
+
+    def statement(self, depth):
+        rng = self.rng
+        self.fuel -= 1
+        what = rng.randrange(8) if self.fuel > 0 and depth < 5 else 0
+        if what < 2:
+            return f"{self.type()} {self.fresh()} = null;"
+        if what < 5:
+            return self.declaration(depth)
+        if what == 5:
+            return f"class {rng.choice('TU')} {{ }}" if rng.random() < 0.3 else f"{{ {self.code(depth + 1)} }}"
+        return f"Object {self.fresh()} = {self.expression(depth + 1)};"
+
+    def expression(self, depth):
+        what = self.rng.randrange(4) if self.fuel > 0 and depth < 5 else 3
+        if what == 0:
+            return f"new {self.rng.choice(['Object', 'P', f'G<{self.type()}>', f'I<{self.type()}>'])}() {{ {self.members(depth + 1, True, "")} }}"
+        if what == 1:
+            return f"(Runnable) () -> {{ {self.code(depth + 1)} }}"
+        if what == 2:
+            return f"switch (1) {{ default -> {{ {self.code(depth + 1)} yield 1; }} }}"
+        return f"({self.type()}) null"
+
+
+class Supers:
+    """``X.super`` in a class inside of X, with other types of the same simple name around."""
+
+    NAMES = {"J": ("K.J", "L.J", "M.J"), "Runnable": ("java.lang.Runnable", "K.Runnable"), "Cloneable": ("java.lang.Cloneable", "K.Cloneable")}
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.number = 0
+
+    def file(self):
+        rng = self.rng
+        name = self.name = rng.choice(["J", "J", "J", "Runnable", "Cloneable"])
+        default = "default void m() { }"
+        run = " default void run() { }" if name == "Runnable" else ""
+        holder = rng.choice(["class", "interface"])
+        one = (f"{holder} K {{ interface {name} {{ int q = 1; {default}{run} }} }} interface L extends K_ {{ }} class M extends N {{ }} "
+               f"interface K_ {{ interface {name} {{ {default}{run} }} }} class N {{ interface {name} {{ {default}{run} }} interface Other {{ {default} }} }}\n")
+        base = "class Base { int q; void m() { } public void run() { } }\n"
+        head = rng.choice(["", " implements N.Other"])
+        top = f"class {name} extends Base{head} {{ {rng.choice(['int q;', ''])} public void m() {{ }} {self.members(0, "")} }}\n"
+        if rng.random() < 0.3:
+            top = f"class Out {{ static {top} }}"
+        return one + base + top
+
+    def fresh(self):
+        self.number += 1
+        return f"n{self.number}"
+
+    def members(self, depth, interface):
+        return " ".join(self.member(depth, interface) for _ in range(self.rng.randrange(1, 4)))
+
+    def member(self, depth, own):
+        """``own``: the interface of the class."""
+        rng = self.rng
+        if depth < 3 and rng.random() < 0.75:
+            parent = rng.choice(["", "", "", "", " extends Base", " extends Base", " extends N", " extends java.util.ArrayList<Object>", " extends M"])
+            interface = rng.choice(["", " implements N.Other", " implements java.io.Serializable", *(f" implements {i}" for i in self.NAMES[self.name])])
+            if rng.random() < 0.3 and interface:
+                return f"Object {self.fresh()} = new {interface.split()[1]}() {{ public void run() {{ }} {self.members(depth + 1, interface.split()[1])} }};"
+            return f"class {self.fresh()}{parent}{interface} {{ public void run() {{ }} public void m() {{ }} {self.members(depth + 1, interface[12:])} }}"
+        return f"void {self.fresh()}() {{ {' '.join(self.use(own) for _ in range(rng.randrange(1, 3)))} }}"
+
+    def use(self, own):
+        rng = self.rng
+        if own in self.NAMES[self.name] and rng.random() < 0.3:
+            return f"{own}.super.{'toString' if own.startswith('java') else 'm'}();"
+        name = self.name
+        use = rng.choice([f"int {self.fresh()} = {name}.super.q;", f"{name}.super.m();", f"{name}.super.q = 3;", f"Runnable_ {self.fresh()} = {name}.super::m;",
+                          f"int {self.fresh()} = {name}.this.q;", f"{name}.super.toString();", f"Runnable_ {self.fresh()} = () -> {name}.super.m();"])
+        return use.replace("Runnable_", "java.lang.Runnable")
 
 
 class Constants:
@@ -331,7 +507,7 @@ class Constants:
         return f"({self.rng.choice(['int', 'long', 'char', 'byte'])}) ({self.make(self.rng.choice(self.NUMBERS), depth + 1)})"
 
 
-KINDS = {"names": Names, "assign": Assign, "constants": Constants}
+KINDS = {"names": Names, "types": TypeNames, "supers": Supers, "assign": Assign, "constants": Constants}
 
 
 def main():

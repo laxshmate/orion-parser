@@ -1,0 +1,48 @@
+//# final-assigned-in-its-initializer
+class C { void f() { int x = (x = 1) + 1; } }
+//# final-assigned-in-its-initializer-and-others
+class C { static void u(int i) { } void f() { int x = (x = 1) + 1; int y; y = 2; u(x + y); } void g() { int x = (x = 1) + 1; if (true) { } int y; } void h(int k) { int x = (x = 1) + 1; switch (k) { case 1: int z; case 2: z = 3; } } }
+//# final-declarators-after-each-other
+class C { void f() { int y; y = 1; int a = 1, b = (b = 2) + a; int w = (w = 1); { int v = (v = 1); } } }
+//# final-initializer-with-a-condition
+class C { boolean c() { return true; } void f() { int x = false ? (x = 1) : 2; int y = c() ? (y = 1) : 2; int z = true || (z = 1) > 0 ? 1 : 2; int w = c() && (w = 1) > 0 ? 1 : 2; } }
+//# final-for-variables
+class C { boolean c() { return true; } void f() { for (int i = (i = 1) + 1; c(); ) { } for (int j = 0, k = (j = 2); c(); ) { } int y; y = 1; } }
+//# final-case-variables
+class C { void f(int p) { switch (p) { case 1: int a = (a = 1) + 1; case 2: a = 3; } switch (p) { case 1: int b = 2; case 2: b = 3; break; default: b = 4; } } }
+//# final-unreachable-in-while
+class C { boolean c() { return true; } void f() { int q; while (c()) { if (false) { q = 1; } } q = 2; } }
+//# final-unreachable-in-for-and-nested
+class C { boolean c() { return true; } void f() { int q; for (; c(); ) { if (false) q = 1; } q = 2; int r; while (c()) { while (c()) { if (false) r = 1; } } r = 2; while (c()) { int s; while (c()) { if (false) s = 1; } s = 2; } } }
+//# final-unreachable-in-do-and-for-each
+class C { boolean c() { return true; } void f(int[] a) { int q; do { if (false) q = 1; } while (c()); q = 2; int r; for (int i : a) { if (false) r = 1; } r = 2; } }
+//# final-unreachable-and-break
+class C { boolean c() { return true; } void f() { int q; for (;;) { if (false) q = 1; if (c()) break; } q = 2; int r; a: while (c()) { if (false) r = 1; if (c()) break a; if (c()) continue a; } r = 2; } }
+//# final-reached-in-a-loop
+class C { boolean c() { return true; } void f() { int q; while (c()) { q = 1; } int r; while (c()) { r = 1; break; } int s; while (c()) { if (c()) { s = 1; break; } } int t; do { t = 1; } while (c()); } }
+//# final-unreachable-try-catch-finally
+class C { void f(int p) { if (false) { try { } catch (RuntimeException e) { p = 3; } finally { p = 3; } } } }
+//# final-unreachable-try
+class C { void f(int p, int q) { if (false) { try { p = 1; } finally { p = 2; } } if (false) { try { q = 1; } catch (RuntimeException e) { q = 2; } finally { q = 3; } } } }
+//# final-try-around-unreachable
+class C { boolean c() { return true; } void f() { int x; try { if (false) x = 1; } finally { x = 3; } int y; try { if (false) y = 1; } catch (RuntimeException e) { y = 3; } int z; a: { try { if (c()) break a; z = 1; } finally { if (false) z = 3; } } z = 4; } }
+//# final-behind-a-constant-return
+class C { void f(int p) { int x; if (true) return; x = 1; x = 2; p = 1; int q = 1; q = 2; int w; w = 1; } }
+//# final-switch-as-a-condition
+class C { void f(int k, int p, int q) { if (switch (k) { default -> false; }) { p = 2; } if (switch (k) { case 1 -> k == 2; default -> { yield false; } }) { q = 2; } int x; boolean b = switch (k) { default -> { try { yield k == 3; } finally { x = 1; } } }; x = 2; } }
+//# final-update-that-is-never-reached
+class C { boolean c() { return true; } void f(int p) { for (int i = 0; ; i++) { if (c()) return; else break; } for (int i = 0; c(); i++, p = 1) { return; } } }
+//# final-assert
+class C { boolean c() { return true; } void f(int p) { assert false : (p = 1); int x; assert c() : (x = 1); x = 2; assert true : p = 3; } }
+//# captured-behind-an-open-class
+class C { void f(int p, int q) { new Thread() { public void run() { int k = p; } }; Runnable r = () -> { int k = q; }; int z = 1; } }
+//# captured-open-and-known
+class C { void f(int p) { new Thread() { public void run() { int k = p; } }; Runnable r = () -> { int k = p; }; } }
+//# captured-not-the-variable
+class C { void f(int p) { new Thread() { int p; public void run() { int k = p; } }; int k = p; } }
+//# captured-as-a-receiver
+class C { void f(StringBuilder p, Object o) { new Thread() { public void run() { p.append("a"); synchronized (o) { } } }; } }
+//# captured-in-a-local-class
+class C { void f(int p, int q) { class L extends Thread { public void run() { int k = p; } } class M { int k = q; } } }
+//# open-captured-constant-in-a-case
+class C { void f(Integer p) { final int K = 1; Runnable r = () -> { switch (p) { case K: } }; } }
