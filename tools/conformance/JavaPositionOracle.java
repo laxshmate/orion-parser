@@ -35,8 +35,8 @@ import javax.tools.ToolProvider;
  * <p>{@code --names} as the first argument (run with {@code --add-exports jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED
  * --add-exports jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED}) adds three columns per node: the preferred
  * position {@code JCTree.pos} (the name of a variable, method or type parameter, the keyword of a class), the name of
- * a class, method, variable, type parameter or label, and the documentation comment: "-" for none, else the offset of
- * its first character of text, or "empty".
+ * a class, method, variable, type parameter or label, and the documentation comment: "-" for none, else its range
+ * {@code start:end} (this needs {@code --add-opens jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED}).
  */
 class JavaPositionOracle {
     public static void main(String[] args) throws Exception {
@@ -96,6 +96,13 @@ class JavaPositionOracle {
             return offset < 0 ? "-" : Long.toString(offset);
         }
 
+        /** A private field of the reader every comment is. */
+        private static int field(Object comment, String name) throws ReflectiveOperationException {
+            var field = Class.forName("com.sun.tools.javac.parser.UnicodeReader").getDeclaredField(name);
+            field.setAccessible(true);
+            return field.getInt(comment);
+        }
+
         /** The compiler's own classes, by reflection so that the file compiles without --add-exports. */
         private String extra(Tree tree) {
             try {
@@ -116,9 +123,7 @@ class JavaPositionOracle {
                     Object comment = type.getMethod("getComment", node).invoke(table, tree);
                     if (comment != null) {
                         var kind = Class.forName("com.sun.tools.javac.parser.Tokens$Comment");
-                        String text = (String) kind.getMethod("getText").invoke(comment);
-                        doc = text == null || text.isEmpty() ? "empty"
-                                : kind.getMethod("getSourcePos", int.class).invoke(comment, 0).toString();
+                        doc = field(comment, "offset") + ":" + (field(comment, "offset") + field(comment, "length"));
                     }
                 }
                 return "\t" + pos + "\t" + name + "\t" + doc;

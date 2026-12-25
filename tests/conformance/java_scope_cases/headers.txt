@@ -1,0 +1,40 @@
+//# header-sees-type-variables-and-itself
+class A<T extends Comparable<A<T>>> { class B<U extends T> implements Comparable<B<U>> { public int compareTo(B<U> o) { return 0; } } }
+//# header-does-not-see-the-body
+class B { } class A extends B { class B { } B b; static class C extends B2 { class B2 { } } static class B2 { } }
+//# header-local-class-of-the-same-block
+class A { static class L { } void f() { class L { } class M extends L { } class N<T extends L> { L l; } } }
+//# header-local-class-of-an-outer-block
+class A { static class L { } void f() { class L { } { class M extends L { } class N { L l; } L y; } class O extends L { } if (true) { class P<T extends L> { } } } }
+//# header-local-class-without-a-member-of-the-name
+class A { void f() { class L { } { class M extends L { } { class N extends M { L l; } } } } }
+//# header-type-variable-of-the-method
+class A { static class T { } static class Q<X> { } <T> void f(T t) { class L extends Q<T> { T u; } new Q<T>() { T v; }; } <U> void g() { class L extends Q<U> { } } }
+//# header-inherited-type-and-type-variable
+class P { static class T { } } class Q<X> { } class A<T> extends P { class In extends Q<T> { T a; } class In2<X extends Q<T>> { } T t; void f() { class L extends Q<T> { } T u; } }
+//# header-inherited-type-and-method-variable
+class P { static class T { } } class Q<X> { } class A extends P { <T> void f(T x) { class L extends Q<T> { } T y; new Q<T>() { }; class M<Z extends T> { } } }
+//# header-annotation-constants
+class P { static final int k = 1; } @interface An { int value(); }
+class A extends P { void f() { final int k = 2; @An(k) class N { } { @An(k) class M { } @An(k) int x; } } void g(final int k) { @An(k) class N { } } }
+//# header-annotation-of-a-member
+@interface An { int value(); } @An(A.K) class A { static final int K = 1; @An(K) static class B { static final int K = 2; @An(K) int x; } @An(K) void f() { } }
+//# record-header-is-in-the-body
+record R(In a, @An(K) int b) { static class In { } static final int K = 1; } class In { } @interface An { int value(); }
+//# permits-and-interfaces
+sealed interface S permits S.X, Y { record X() implements S { } } final class Y implements S { S.X x; }
+//# type-variable-and-member-type
+class A<T> { class T { } T t; <U> U f(T a) { return null; } } class B<T> { static class C<T> { T t; } T t; }
+//# intersection-bounds
+interface I<T> { } interface J { } class A<T extends Object & I<T> & J> { <U extends A<T> & J, V extends U> void f(U u, V v) { Object o = (I<T> & J) null; } }
+//# type-variable-in-a-static-nested-class
+class T { } class A<T> { static class B { } T t; class C { T t; } } class D { T t; }
+//# throws-type-variable
+class A { <X extends Exception> void f(Class<X> c) throws X { } class E extends Exception { } void g() throws E, A.E { } }
+//# wildcards-and-arrays
+import java.util.*;
+class A<K, V> { class E { } Map<? extends K, List<? super V[]>> m; E[] e; A<K, V>.E y; List<E[]>[] z; Class<?> c = E[].class, d = A.E.class, f = int[].class; }
+//# member-class-chain
+class A { class B { class C { } } } class D { A.B.C a; A.B b; A.B.C[] c; class E { class B { } } E.B d; }
+//# implicit-members-of-an-interface
+interface I { class C { } interface J { } enum E { X } record R(C c) { } C f(J j, E e, R r); }

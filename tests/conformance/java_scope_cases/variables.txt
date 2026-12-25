@@ -1,0 +1,98 @@
+//# never-assigned-again
+class A { void f(int a, int b) { int c = 1, d = 2, e; b = 3; d++; e = 1; for (int i = 0, j = 0; i < 3; i++) { int k = i; } for (int m : new int[1]) { } for (int n : new int[1]) { n = 1; } final int g = 1; try { f(1, 2); } catch (RuntimeException x) { } catch (Error y) { y = null; } } }
+//# assigned-in-both-branches
+class A { void f(boolean b) { int a, c, d, e; if (b) a = 1; else a = 2; if (b) c = 1; c = 2; if (b) { d = 1; return; } d = 2; if (b) { e = 1; } if (b) { e = 2; } Runnable r = () -> { int z = a + d; }; } }
+//# assigned-in-a-loop
+class A { void f(int n) { int a, b, c, d, e; while (n > 0) { a = 1; n--; } while (n > 0) { b = 1; break; } for (;;) { c = 1; if (n > 0) break; } do { d = 1; } while (n > 9); for (int i : new int[1]) { int g; g = i; e = g; return; } } }
+//# assigned-behind-continue
+class A { void f(int n) { int a; for (; n > 0; n--) { if (n == 3) continue; a = 1; break; } int b; for (;;) { if (n > 1) { b = 1; continue; } return; } } void g(int n) { int c; L: for (;;) { for (;;) { if (n > 1) break L; c = 2; if (n > 2) continue L; return; } } } }
+//# assigned-in-conditions
+class A { boolean t(int x) { return true; } void f(boolean p) { int a, b, c, d, e; if (p && t(a = 1)) t(a); if (p || t(b = 1)) p = false; else t(b); if ((c = 1) > 0 && p) t(c); boolean q = p ? t(d = 1) : t(d = 2); if (p && t(e = 1) || t(e = 2)) t(e); } }
+//# assigned-with-constant-conditions
+class A { static final boolean Y = true, N = false; void f(int n) { int a, b, c, d; if (Y) { a = 1; } else { a = 2; } while (Y) { b = 1; break; } if (N && n > 0) c = 1; else c = 2; if (Y || (d = 1) > 0) d = 2; int e; do { e = 1; } while (N); int g; if (false) { g = 1; } g = 2; } }
+//# assigned-in-switches
+class A { void f(int n) { int a, b, c, d; switch (n) { case 1: a = 1; break; case 2: a = 2; break; default: a = 3; } switch (n) { case 1: b = 1; default: b = 2; } switch (n) { case 1 -> c = 1; case 2 -> { c = 2; } default -> throw null; } int e = switch (n) { case 1 -> { d = 1; yield 1; } default -> { d = 2; yield d; } }; int g; switch (n) { case 1: g = 1; } g = 2; } }
+//# declared-in-a-switch
+class A { void f(int n) { switch (n) { case 1: int a = 1, b; b = 1; int c = 2; break; case 2: a = 2; b = 2; c = 3; c = 4; break; default: a = 3; b = 3; } while (n > 0) { switch (n--) { case 1: int d; d = 1; continue; default: d = 2; } } } }
+//# assigned-in-try
+class A { int g() { return 1; } void f() { int a, b, c, d, e; try { a = g(); } catch (RuntimeException x) { a = 2; } try { b = g(); } finally { g(); } try { g(); } catch (RuntimeException x) { c = 1; } try { d = g(); } finally { d = 2; } try { e = g(); return; } catch (RuntimeException x) { } e = 2; } }
+//# assigned-behind-finally
+class A { int g() { return 1; } void f(boolean p) { int a, b, c; for (;;) { try { if (p) break; a = 1; } finally { b = 1; } break; } a = 2; L: { try { break L; } finally { c = 1; } } c = 2; int d; for (;;) { try { d = 1; } finally { return; } } } }
+//# compound-assignment
+class A { void f() { int a = 1, b, c = 1, d; a += 1; b = 1; b++; c--; d = 1; d = d + 1; int[] e = { 1 }; e[0] = 2; e[0]++; String s = ""; s += s; (a) = 1; } }
+//# captured-variables
+class A { int f(int a, int b) { int c = a, d; d = b; int e = 1; e++; Runnable r = () -> { int g = c; class L { int h = d; } }; return new Object() { int i = a; }.i + e; } }
+//# parameters-of-lambdas
+import java.util.function.*;
+class A { IntBinaryOperator f = (a, b) -> { a++; return b; }; IntUnaryOperator g = a -> { int c; c = a; int d; if (a > 0) d = 1; else d = 2; return c + d; }; abstract static class B { abstract int m(int a); native int n(int b); int o(int c) { return c; } } interface I { int p(int d); default void q(int e) { e = 1; } } }
+//# implicitly-final
+import java.io.*;
+class A { void f() throws IOException { try (Reader r = null; final Reader s = null) { r.read(); } try { f(); } catch (EOFException | FileNotFoundException e) { } catch (IOException e) { } } interface I { int K = 1; } enum E { P } record R(int a) { } }
+//# constants-of-every-type
+class A { static final boolean z = !false; static final byte b = 'a'; static final short s = (short) 70000; static final char c = 65; static final int i = 0x7fff_ffff + 1; static final long l = 1L << 40; static final float f = 0.1f; static final double d = 1 / 2; static final String t = "a" + 1 + 'c' + 1.0 + 1f + true + 2L;
+  final int inst = 3; int notFinal = 4; static final Integer boxed = 5; static final Object o = "s"; static final CharSequence q = "q"; static final int[] a = { 1 }; static final int call = Integer.parseInt("1"); static final String nul = null; static final int div = 1 / 0; }
+//# constant-arithmetic
+class A { static final int a = -7 / 2 * 10 + -7 % 3, b = -1 >>> 28, c = -1 >> 28, d = 1 << 33, e = ~5 ^ 3 & 6 | 8, f = (int) 1e20, g = (byte) 200 + (short) 70000 + (char) -1, h = 'a' + 'b', i = (int) 'x', j = (int) (0.0 / 0), k = (int) -1.9, m = 017 + 0b1_01 + 0xF, n = -2147483648, o = +(-3);
+  static final long p = -1L >>> 60, q = 0x7fff_ffff_ffff_ffffL + 1, r = 1 << 31, s = (long) 1e30, t = -9223372036854775808L, u = 5L % -3; static final double v = 1.0 / 0, w = 0.0 / 0, x = -0.0, y = 5.5 % 2, z = 0x1.8p1; static final float aa = 1 / 3f, bb = 16777217, cc = (float) 1e40, dd = 1.17549435E-38f; }
+//# constant-comparison-and-choice
+class A { static final boolean a = 1 < 2, b = 1.5 >= 2, c = 'a' == 97, d = "x" == "x", e = "x" != "y", f = true ^ false, g = true & false | true, h = a && !b || c, i = 0.0 == -0.0, j = (0.0 / 0) != (0.0 / 0); static final int k = a ? 1 : 2, l = b ? 1 : 'c'; static final String m = "" + (true ? 1 : 'a') + (true ? 'b' : 0) + (false ? 1 : 2.0) + (true ? (byte) 1 : 'c') + (a ? "p" : "q") + (true ? null : "z"); static final String n = "" + (true ? 1 : 'a') + (true ? 'b' : 0) + (false ? 1 : 2.0) + (a ? "p" : "q"); }
+//# constant-text-of-numbers
+class A { static final String a = "" + 1e10 + ' ' + 1.0E-5 + ' ' + 100.0 + ' ' + 1e7 + ' ' + 9999999.0 + ' ' + 0.001 + ' ' + 0.0009 + ' ' + 4.9e-324 + ' ' + 2e23 + ' ' + 1.7976931348623157e308 + ' ' + 123456789.125 + ' ' + 0.1 + ' ' + -0.0 + ' ' + 3e0,
+  b = "" + 1e10f + ' ' + 0.1f + ' ' + 1.4e-45f + ' ' + 3.4028235e38f + ' ' + 1e7f + ' ' + 16777216f + ' ' + 0.001f + ' ' + 1.1754944E-38f + ' ' + 33554432f + ' ' + 2e-3f + ' ' + (1f / 3) + ' ' + 8.5899346e9f, c = "" + (0.0 / 0) + (1.0 / 0) + (-1f / 0) + -9223372036854775808L; static final String d = "" + (char) 98 + (byte) 300 + (long) 3 + 'x' + (int) 'x'; }
+//# constant-strings
+class A { static final String a = "\t\n\"\\\101\7\s\0", b = "\u0041\u00e9𠮷\ud83d\ude00", c = """
+    a
+      b\
+    c "d" \""" \t
+    """, d = "a" + "b" + b, e = (String) "z", f = "" + '\'' + '\u0042' + '\101'; static final char g = '\\', h = '\n', i = '\uffff'; static final int j = "x".length(); }
+//# constants-by-name
+class A { static final int K = A.L + 1, M = B.N * 2 + A.K; static final int L0 = 1; static class B { static final int N = L0 + 3; static final int O = A.K; } static final int L = 4 + 0; int v = 1; static int w = 2; static final int X = w; final int y = K; final int z = v; int f() { final int K = 7; final int p = K + 1, q = this.y, r = new A().y; final int s; s = 1; final int t = s; return p; } }
+//# constants-inherited
+interface I { int A = 1; } class P implements I { static final int B = A + 1; } class Q extends P { static final int C = A + B + Q.A + P.B, E2 = 1; class D { static final int E = C; final int f = E + B; } } class R { static final int G = Q.C + Q.B; static final int J = G + Q.E2; }
+//# constants-of-local-variables
+class A { static final int k = 1; void f(final int p) { final int a = k; final int k = 2; final int b = k, c = p, d = a + b; final var e = 5; final var g = "s" + e; final long h = 'a'; int i = 3; final int j = i; for (final int m = 1; m < p; ) { } class L { static final int n = 9; final int o = b + n; } } int x = 0; }
+//# constant-casts-that-are-not
+class A { static final Object a = (Object) "s"; static final String b = (String) (CharSequence) "s"; static final int c = (Integer) 1; static final long d = (long) (int) 5; static final int e = (1); static final String f = ("a") + ("b"); static final boolean g = (boolean) true; static final int h = true ? 1 : Integer.valueOf(2); static final int i = switch (1) { default -> 2; }; }
+//# own-string-class
+class A { static class String { } static final java.lang.String a = "x"; static final String b = null; static final int c = 1; } class B { static final String d = "y"; }
+//# definite-assignment-in-blank-finals
+class A { final int a; static final int b; A(boolean p) { if (p) this.a = 1; else a = 2; } static { b = 3; } void f() { final int c; c = 4; int d; { d = 5; } int e = d; } }
+//# nested-loops-and-labels
+class A { void f(int n) { int a, b, c; L: while (n > 0) { while (n > 1) { a = 1; if (n == 2) continue L; break L; } break; } M: { if (n > 0) { b = 1; break M; } b = 2; } do { if (n > 3) { c = 1; break; } n++; } while (n < 9); } }
+//# anonymous-class-and-lambda-bodies
+class A { int g; void f() { int a; a = 1; Object o = new Object() { int b; void h() { int c; c = a; b = c; g = b; int d = 1; d = 2; } }; Runnable r = () -> { int e; e = a; g = e; int i = 1; i++; }; } }
+//# assigned-in-a-switch-in-a-field
+class A { static int n = 1; int a = switch (n) { case 1 -> { int b; b = 1; yield b; } default -> { int c = 1; c = 2; int d; if (n > 1) d = 1; else d = 2; yield c + d; } }; }
+//# assigned-in-nested-expressions
+class A { int f(int x) { int a, b, c, d; int[] e = new int[3]; e[a = 1] = b = 2; f(c = f(d = 1)); d = 2; int g; int h = (g = 1) + (g = 2); int i, j; i = j = 3; return a + b + c; } }
+//# assert-and-definite-assignment
+class A { boolean t(int x) { return true; } void f(boolean p) { int a, b; assert t(a = 1); a = 2; assert p : t(b = 1); b = 2; int c; synchronized (this) { c = 1; } int d; if (p) throw null; else d = 1; int e; try (java.io.StringReader r = new java.io.StringReader("" + (e = 1))) { } } }
+//# assigned-where-a-condition-is-cut
+class A { boolean t(int x) { return true; } void f(boolean p, boolean q) { int a, b; if (p && (q || t(a = 1) && false)) a = 2; if (p || (q && (t(b = 1) || true))) { } else b = 2; } }
+//# assigned-again-behind-finally
+class A { void f(boolean p) { int a, b; for (;;) { try { if (p) break; return; } finally { a = 1; } } a = 2; L: { try { break L; } finally { b = 1; } } b = 2; int c; for (;;) { try { if (p) break; } finally { c = 1; } return; } c = 2; } }
+//# declared-in-a-loop
+class A { void f(int n) { for (int i = 0; i < n; i++) { int h; h = i; Runnable r = () -> { int j = h; }; } while (n > 0) { int a; if (n == 1) { a = 1; continue; } a = 2; n = a; } do { int b, c; b = 1; for (;;) { int d; d = b; if (d > 1) break; } } while (n > 1); } }
+//# constant-through-a-variable
+class A { static final int K = 1; static A a; final int L = 2; static final int m = a.K, n = A.K, o = new A().K; int p = a.L; final int q = this.L, r = L; static final String s = "" + (Object) "s", t = "" + (Integer) 1; static class B { static A c; static final int d = c.K, e = c.a.K; } }
+//# constant-of-a-local-class
+class A { static final int X = 1; void f() { class L { static final int a = X; final int b = X + 1; } final int X = 5; class M { final int c = X; } new M() { final int d = X; }; } }
+//# open-constant-outside
+class A { static final int a = Integer.MAX_VALUE; static final int b = a + 1; static final long c = Long.MIN_VALUE; static final String d = "x" + java.io.File.separator; static final boolean e = Integer.MIN_VALUE < 0; static final Object f = Integer.MAX_VALUE; }
+//# columns-behind-astral-characters
+class A { String 𠮷𠮷 = "𠮷	𠮷"; int x; /* 𠮷 */ int y = x; char[] z = 𠮷𠮷 /* 😀😀
+ 𠮷 */ . toCharArray(); }
+//# constant-shift-of-long-by-long
+class A { static final long a = 8L >>> 1, b = 8L >>> 1L, c = 8L >> 1L, d = 8L << 1L, e = -1L >>> 'a'; static final int f = 8 >>> 1L, g = -1 >>> 28L; static final String h = "" + (8L >>> 1L); }
+//# assigned-in-code-that-is-cut-off
+class A { static final boolean Y = true; int f(int a, int b, boolean p) { if (Y) return b; a = 2; b++; int c = 1; c = 3; return a; } void g(int a, Object o) { int c = 1; if (Y) { a = 1; return; } c++; a++; for (int e : new int[1]) { e = 1; } if (o instanceof String s) s = ""; try { } catch (RuntimeException x) { x = null; } switch (o) { case String t -> t = ""; default -> { } } }
+  void h(int a, int d) { boolean q = Y || (a = 1) > 0; int c = 2; q = !Y && c++ > 0; int e = Y ? 1 : (d = 2); int k = 3; assert Y : k = 4; } }
+//# assigned-from-the-declaration-on
+class A { static final boolean Y = true; void f(int a, int b, Object o) { while (Y) { if (a > 0) break; } a = 1; b += 1; for (int c : new int[1]) { c = 2; } for (int h : new int[1]) { h = 2; break; } if (o instanceof String s) { s = null; } try { a = 2; } catch (RuntimeException x) { x = null; } int d = 1; d = 2; java.util.function.IntUnaryOperator g = e -> { if (!Y) e = 1; e = 2; return e; }; switch (o) { case String t -> t = null; default -> { } } } }
+//# annotated-enum-constant
+@interface N { int value(); } enum E { @N(E.K) @Deprecated P, @N(2) Q { }; static final int K = 1; static E e = P, f = Q; }
+//# assigned-behind-a-partly-constant-condition
+class A { static final boolean N = false; boolean t(int x) { return true; } void f(boolean p) { int a, b, c, d; do { a = 1; } while (!(t(1) || !N)); do { b = 1; } while (t(1) && N); if (p ? N : N && p) c = 1; c = 2; for (; p || true; ) { d = 1; if (p) break; } } }
+//# assigned-in-an-update-that-is-never-reached
+class A { void f(int[] a) { for (int i = 0; i < a.length; i++) { a[i] = 1; break; } for (int j = 0; j < 3; j++) { if (a.length > j) continue; break; } L: for (int k = 0; k < 3; k++) { for (int m = 0; m < 3; m++) { continue L; } break; } } void g(int p, int q) { do { break; } while (p++ < 3); do { if (q > 1) continue; return; } while (q++ < 3); }
+  void h(int r) { for (; ; r = 1) { return; } } void k(int s, int t) { for (int n : new int[1]) { s = n; break; } while (t > 0) { t = 0; break; } } }

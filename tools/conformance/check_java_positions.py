@@ -43,6 +43,7 @@ sys.setrecursionlimit(200_000)
 FIXTURES = ROOT / "tests/languages/java/fixtures"
 EXPORTS = [flag for package in ("tree", "parser")
            for flag in ("--add-exports", f"jdk.compiler/com.sun.tools.javac.{package}=ALL-UNNAMED")]
+EXPORTS += ["--add-opens", "jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED"]
 PRIMITIVES = frozenset("boolean byte char double float int long short void".split())
 
 # javac nodes that stand for no Orion node and no range of a string field.
@@ -58,11 +59,14 @@ QUIRKS = {
     "enum constant body": "ENUM (the class body of a constant) starts at the constant's name",
     "stray semicolon": "EMPTY_STATEMENT before the first type declaration ends where the token before it ends",
     "unit end": "COMPILATION_UNIT ends with the last declaration; stray semicolons alone are dropped",
-    "module": "MODULE starts at `module` when there is no annotation, not at `open`, and ends with the file",
+    "module": "MODULE starts at `module` when there is no annotation, not at `open`, and ends with the file or "
+              "at the Ctrl-Z that ends its input",
     "lambda var": "VARIABLE of a lambda parameter with modifiers and `var` starts at `var`",
     "separator": "a VARIABLE (or resource) takes the `,` or `;` that follows it",
     "intersection": "INTERSECTION_TYPE starts at the `(` of the cast",
     "annotated reference": "MEMBER_REFERENCE after annotations starts behind them",
+    "after an annotated reference": "an expression whose first operand is such a reference starts where that starts",
+    "escaped brackets": "in `>>` or `>>>` written with Unicode escapes the brackets count as one character each, but the last",
     "annotated qualifier": "ANNOTATED_TYPE of such a reference ends with the whole reference",
     "type arguments first": "IDENTIFIER of `<T>this(...)` starts at the `<`",
     "pushed back": "a type before annotations of an ellipsis ends with the annotations",
@@ -89,19 +93,27 @@ RULES = {
 }
 
 
+# Kinds that start with their first operand.
+LEFT_FIRST = frozenset("""CONDITIONAL_EXPRESSION INSTANCE_OF MULTIPLY DIVIDE REMAINDER PLUS MINUS LEFT_SHIFT RIGHT_SHIFT
+UNSIGNED_RIGHT_SHIFT LESS_THAN GREATER_THAN LESS_THAN_EQUAL GREATER_THAN_EQUAL EQUAL_TO NOT_EQUAL_TO AND XOR OR CONDITIONAL_AND
+CONDITIONAL_OR""".split())
+
+
 class Node:
-    __slots__ = ("kind", "start", "end", "children", "rule", "name", "pos", "doc")
+    """``text_end``: where the text of the type ends, when javac's end is another (escaped brackets)."""
+    __slots__ = ("kind", "start", "end", "children", "rule", "name", "pos", "doc", "text_end")
 
     def __init__(self, kind, start, end, children=(), rule="", name="", pos=None, doc=None):
         self.kind, self.start, self.end, self.children = kind, start, end, list(children)
         self.rule, self.name, self.pos, self.doc = rule, name, pos, doc
+        self.text_end = None
 
 
 class Projection:
     """The javac tree the Orion tree stands for.  Offsets are UTF-16."""
 
     def __init__(self, raw, tree):
-        self.raw, self.tree = raw, tree
+        self.raw, self.tree, self.text = raw, tree, Text(raw)
         self.units = units = [0]
         for c in raw:
             units.append(units[-1] + 1 + (c > "\uffff"))
@@ -145,8 +157,8 @@ class Projection:
     def use(self, node, rule):
         if id(node) in self.used:
             self.problem("rule", node, "used twice")
-        self.used[id(node)] = rule
-        self.rules[node.get("type") or ("Segment" if "arguments" in node else "ElementPair"), rule] += 1
+        self.used[id(node)] = key = node.get("type") or ("Segment" if "arguments" in node else "ElementPair"), rule
+        self.rules[key] += 1
 
     def own(self, node, start, end, rule):
         """An Orion node with no javac node of the same range: its range has to be what the rule derives."""
@@ -157,7 +169,14 @@ class Projection:
     def same(self, node, kind, children=(), rule="same", name="", pos=None, doc=False):
         self.use(node, f"{kind}: {rule}")
         doc = node.get("docRange") if doc else None
-        return Node(kind, *node["range"], children, "node", name, pos, doc)
+        tree = Node(kind, *node["range"], children, "node", name, pos, doc)
+        first = tree.children[0] if tree.children else None
+        if first is not None and first.rule in ("annotated reference", "after an annotated reference") and kind in LEFT_FIRST:
+            tree.start, tree.rule = first.start, "after an annotated reference"
+        last = tree.children[-1] if tree.children else None
+        if last is not None and last.text_end == tree.end:      # it ends with the type in its last child
+            tree.text_end, tree.end, tree.rule = tree.end, last.end, "escaped brackets"
+        return tree
 
     def places(self, node, field):
         return node.get("ranges", {}).get(field)
@@ -201,7 +220,10 @@ class Projection:
         if not annotations:
             return tree
         start = tree.start if tree.kind in ("ARRAY_TYPE", "MEMBER_SELECT") else annotations[0].start
-        return Node("ANNOTATED_TYPE", start, tree.end, [*annotations, tree], "derived")
+        whole = Node("ANNOTATED_TYPE", start, tree.end, [*annotations, tree], "derived")
+        if tree.text_end is not None:
+            whole.text_end, whole.rule = tree.text_end, "escaped brackets"
+        return whole
 
     def brackets(self, tree, places, annotations):
         """One run of `[]`: the first bracket is the outermost array."""
@@ -246,31 +268,40 @@ class Projection:
                 if segment["nameRange"] != place:
                     self.problem("range", segment, f"nameRange is not the range in the name {place}")
                 start, end = own[0].start if own else place[0], place[1]
+                text_end = None
                 tree = self.annotated(tree, own)
                 if segment["arguments"]:
                     arguments = [self.type(argument) for argument in segment["arguments"]]
-                    end = self.closing(arguments[-1].end)
+                    end, text_end = self.closing(arguments[-1].end)
                     tree = Node("PARAMETERIZED_TYPE", tree.start, end, [tree, *arguments], "segment")
+                    if text_end != end:
+                        tree.text_end, tree.rule = text_end, "escaped brackets"
                 if diamond and segment is segments[-1]:
                     end = diamond[1]
-                self.own(segment, start, end, "from its annotations or name to its type arguments")
+                self.own(segment, start, end if text_end is None else text_end, "from its annotations or name to its type arguments")
         tree = self.dimensions(tree, value)
         start = min(tree.start, annotations[0].start) if annotations else tree.start
         if diamond:
             self.own(value, start, diamond[1], f"{tree.kind} with `<>`")
         else:
-            self.own(value, start, tree.end, f"{tree.kind}: same")
+            self.own(value, start, tree.end if tree.text_end is None else tree.text_end, f"{tree.kind}: same")
         return tree
 
     def closing(self, offset):
-        """End of the `>` that follows an offset: a token, or one character of a `>>` or `>>>`."""
+        """End of the `>` that follows an offset: a token, or one character of a `>>` or `>>>`.  Twice: for javac, which
+        counts one per character, and in the text, where the character may be an escape."""
         i = bisect_right(self.starts, offset) - 1
         if i < 0 or self.ends[i] <= offset:
             i += 1
         if i == len(self.starts) or set(self.values[i]) != {">"}:
             self.problems.append(f"token: expected '>' after {offset}")
-            return offset
-        return self.ends[i] if self.values[i] == ">" else max(offset, self.starts[i]) + 1
+            return offset, offset
+        end = max(offset, self.starts[i]) + 1
+        number = end - self.starts[i]
+        if number == len(self.values[i]):
+            return self.ends[i], self.ends[i]
+        spelled = [m.end() for m in re.finditer(ESCAPED, self.text.raw[self.text.at(self.starts[i]):self.text.at(self.ends[i])])]
+        return end, self.starts[i] + spelled[number - 1]
 
     def wildcard(self, node):
         annotations = self.annotations(node.get("annotations"), "TYPE_ANNOTATION")
@@ -278,9 +309,10 @@ class Projection:
         bound = [self.type(node["bound"])] if node["bound"] else []
         if not annotations:
             return self.same(node, kind, bound)
-        start = self.starts[self.next(annotations[-1].end)]
-        tree = Node(kind, start, node["range"][1], bound, "derived")
-        return self.same(node, "ANNOTATED_TYPE", [*annotations, tree])
+        whole = self.same(node, "ANNOTATED_TYPE", [*annotations, *bound])
+        inner = Node(kind, self.starts[self.next(annotations[-1].end)], whole.end, bound, "derived")
+        whole.children = [*annotations, inner]
+        return whole
 
     def types(self, node, field):
         values = node.get(field) or []
@@ -330,15 +362,19 @@ class Projection:
                 rules, self.rules = self.rules, Counter()
             modifiers = self.modifiers(node)
             types = self.declared_type(node, field, declarator)
-            if i:
-                self.used, self.rules = saved, rules
+            if i:                       # but the brackets behind a name, and their annotations, are its own
+                again, self.used, self.rules = self.used, saved, rules
+                for key, what in again.items():
+                    if key not in saved:
+                        saved[key] = what
+                        rules[what] += 1
             value = [] if declarator["initializer"] is None else [self.expression(declarator["initializer"])]
             start, end = declarator["range"]
             if i + 1 < len(node["variables"]):
                 stop = self.after(end, ",")
             else:
                 stop = end if last is None else last
-            own_end = value[0].end if value else self.dimension_end(declarator)
+            own_end = value[0].text_end or value[0].end if value else self.dimension_end(declarator)
             self.own(declarator, declarator["nameRange"][0], own_end, "VARIABLE from the name, without separator")
             result.append(Node("VARIABLE", head, stop, [modifiers, *types, *value], "declarator", declarator["name"],
                                declarator["nameRange"][0], node.get("docRange") if field == "fieldType" else None))
@@ -459,8 +495,8 @@ class Projection:
                          pos=start)]
             value = opening
         if arguments:
-            value = self.before(arguments[0].start, "(")
-            end = end or self.after(arguments[-1].end, ")")
+            value = self.before(node["arguments"][0]["range"][0], "(")
+            end = end or self.after(node["arguments"][-1]["range"][1], ")")
         elif body and node["arguments"] is not None:
             value = self.starts[self.next(name_end)]
         create = Node("NEW_CLASS", value, end, [named(), *arguments, *body], "enum constant value")
@@ -551,7 +587,7 @@ class Projection:
     def condition(self, node):
         """The PARENTHESIZED javac makes of the condition in the header of a statement."""
         tree = self.expression(node)
-        return Node("PARENTHESIZED", self.before(tree.start if tree.start >= node["range"][0] else node["range"][0], "("),
+        return Node("PARENTHESIZED", self.before(node["range"][0], "("),
                     self.after(node["range"][1], ")"), [tree], "parentheses of the header")
 
     def statement(self, node):
@@ -894,9 +930,10 @@ class Projection:
                     self.problem("range", module, "does not start at `open`")
                 start = self.starts[self.next(start) + 1]
             self.use(module, "MODULE: without `open`, to the end of the file")
-            children.append(Node("MODULE", start, self.units[-1], [*self.annotations(module["annotations"]), self.name_of(module),
+            last = self.end_of_input()
+            children.append(Node("MODULE", start, last, [*self.annotations(module["annotations"]), self.name_of(module),
                                                         *map(self.directive, module["directives"])],
-                                 "node" if module["range"] == [start, self.units[-1]] else "module",
+                                 "node" if module["range"] == [start, last] else "module",
                                  doc=module.get("docRange")))
         self.use(tree, "COMPILATION_UNIT: first to last token")
         if self.starts:
@@ -908,6 +945,12 @@ class Projection:
         if tree["range"] != [self.units[-1]] * 2:
             self.problem("range", tree, "is not the end of a file without tokens")
         return Node("COMPILATION_UNIT", tree["range"][0], 0, [], "unit end", doc=tree.get("docRange"))
+
+    def end_of_input(self):
+        """The end of the file, or the Ctrl-Z javac takes for it (JLS 3.5)."""
+        at = self.text.at(self.ends[-1])
+        rest = re.match(r"(?:[ \t\f\r\n]|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n]*(?:[\r\n]|\Z))*(\x1a|\\u+001[aA])?", self.raw[at:])
+        return self.units[-1] if rest[1] is None else self.units[at + rest.start(1)]
 
     def directive(self, node):
         kind = node["type"]
@@ -1118,7 +1161,7 @@ def compare(raw, tree, reference):
         if node.pos is not None and node.pos != int(row[6]):
             problems.append(f"pos: {node.kind} {[start, end]}: expected {node.pos}, javac {row[6]}")
         doc = row[8]
-        if (node.doc is None) != (doc == "-") or doc not in ("-", "empty") and not node.doc[0] <= int(doc) < node.doc[1]:
+        if doc != ("-" if node.doc is None else f"{node.doc[0]}:{node.doc[1]}"):
             problems.append(f"doc: {node.kind} {[start, end]}: expected {node.doc}, javac {doc}")
         if plain and start is not None and start < len(raw):
             line, col = text.place(start)

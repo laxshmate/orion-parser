@@ -9,7 +9,8 @@ import javax.tools.ToolProvider;
 
 /**
  * Which stage of javac (Java SE 21) rejects a file: per argument {@code file PATH parse|attribute|- CODE}, the stage of
- * the first error (JavacTask.parse, then JavacTask.analyze) and its diagnostic code, "-" when javac accepts the file.
+ * the first error (JavacTask.parse, then JavacTask.analyze) and its diagnostic code, "-" when javac accepts the file,
+ * "crash" when it fails itself.
  */
 class JavaStageOracle {
     public static void main(String[] args) throws Exception {
@@ -26,9 +27,13 @@ class JavaStageOracle {
                 task.parse();
                 String stage = "parse", code = first(diagnostics);
                 if (code == null) {
-                    task.analyze();
                     stage = "attribute";
-                    code = first(diagnostics);
+                    try {
+                        task.analyze();
+                        code = first(diagnostics);
+                    } catch (RuntimeException | AssertionError crash) {      // of javac itself
+                        code = "crash";
+                    }
                 }
                 System.out.println("file\t" + name + "\t" + (code == null ? "-\t-" : stage + "\t" + code));
             }

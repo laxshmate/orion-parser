@@ -1,0 +1,58 @@
+//# inherited-field-of-the-file
+class Base { int f; static int g; } class D extends Base { int x; class In { int h() { return x + D.this.f + f + g; } } int k() { return f + this.f + super.f + D.g; } }
+//# inherited-field-hides-the-outer-one
+class A { static int x; static class P { static int x; int y; } int y; class C extends P { int h() { return x + y; } } }
+//# inherited-field-hides-a-local-variable
+class A { static class P { int a; } void f(int a, int b) { new P() { int g() { return a + b; } }; class L extends P { int h() { return a; } } } }
+//# private-field-is-not-inherited
+class A { int p; static class P { private int p; private int q = 1; } class C extends P { int h() { return p + super.p + super.q; } } }
+//# private-field-hides-the-one-behind-it
+class A { static int p; static class O { static int p; } static class P extends O { private static int p; } static class C extends P { int h() { return p; } } static class D extends O { int h() { return p; } } }
+//# field-from-an-interface
+interface I { int K = 1; } interface J extends I { int L = K; } class C implements J { int m = K + L; class D { int n = K; } } enum E implements I { X { int f() { return K + Z; } }; static final int Z = K; }
+//# field-by-two-ways
+interface I { int K = 1; } interface J extends I { } interface L extends I { } class C implements J, L { int k = K; } class D extends C implements I { int k = K; }
+//# undecided-superclass
+class A extends java.util.ArrayList<String> { static int out; int in; int f(int p) { int l = in + out + p; Object o = new Object() { int g() { return p + in; } }; return l + modCount + size(); } }
+//# undecided-superclass-inside
+class A { static int out; class B extends java.util.AbstractList<String> { int own; public int size() { return own + out + A.out + modCount; } public String get(int i) { int out = 1; return "" + i + out; } } }
+//# undecided-interface-beside-a-known-class
+class P { int f; static int s; } class C extends P implements java.io.Serializable { int t; int g() { return f + s + t; } }
+//# undecided-behind-a-hiding-field
+class P extends java.util.ArrayList<String> { int f; } class C extends P { int g() { return f + modCount; } }
+//# undecided-class-hides-types
+class A { static class T { } class B extends java.util.HashMap<String, String> { T t; Entry<String, String> e; class T2 { } T2 u; } T v; }
+//# record-and-enum-parents-are-known
+class A { static int x; static class Y { } record R(int a) { int f() { return x + a; } } enum E { P; int f() { return x; } Y y; } @interface N { int z() default x2; } static final int x2 = 1; }
+//# enum-desc
+class A { static class EnumDesc { } enum E { P; Object o = new Object(); static EnumDesc<E> d; } EnumDesc e; }
+//# inherited-type
+class P { class In { } static class Sn { } private class Pr { } interface Fn { } } class A { class In { } class Pr { } class C extends P { In a; Sn b; Pr c; Fn d; } }
+//# inherited-type-of-a-generic-parent
+class P<T> { class In { T t; } T u; } class C<U> extends P<U> { In a; P<U>.In b; U c = u; } class D extends C<String> { In e; Object f = u; }
+//# chain-of-classes
+class A { int a; } class B extends A { int b = a; } class C extends B { int c = a + b; } class D extends C { int d = a + b + c; class E extends D { int e = a + b + c + d; } }
+//# superclass-inside-another-class
+class A { static class P { static int x = 1; } static int x; } class B extends A.P { int f() { return x; } } class C extends A { static class Q extends P { int y = x; } int z = x; }
+//# anonymous-class-of-a-file-class
+class P { int f; int g; } class A { int f; static int h; P p = new P() { int g; int k() { return f + g + h; } }; Runnable r = new Runnable() { public void run() { int z = f; } }; }
+//# enum-body-sees-the-enum
+enum E { A { int f() { return s + pub + A.ordinal(); } }; private static int s; int pub; static int A2; abstract int f(); }
+//# local-class-extends-local-class
+class A { int f; void m() { int f = 1, g = 2; class P { int f; } class Q extends P { int h = f + g; } class R { int h = f + g; } } }
+//# interface-constant-through-the-outer-class
+interface I { int K = 1; } class A implements I { static class B { int k = K; } class C { class D { int k = K; } } }
+//# class-extends-its-own-member-type
+class A { static class B extends A { int y = x; C c; } static int x; static class C { } } class D extends A.B { C c; int z = x + y; }
+//# super-field-access
+class P { int x; static int y; } class Q extends P { int x; int f() { return super.x + x + super.y + ((P) this).x; } class In extends P { int g() { return Q.super.x + super.x + Q.this.x; } } }
+//# interface-extends-an-undecided-one
+interface I extends Comparable<String> { int K = 1; class T { } } class A implements I { static int L; int f() { return K + L; } T t; public int compareTo(String s) { return K; } }
+//# hidden-by-a-field-from-outside
+class A { static int modCount; static int elementData; abstract static class B extends java.util.AbstractList<String> { int f() { return modCount + elementData; } } void f(int modCount) { Object o = new java.util.AbstractList<String>() { public int size() { return modCount; } public String get(int i) { return null; } }; } }
+//# hidden-by-a-type-from-outside
+class A { static class Entry { } static class SimpleEntry<K, V> { } abstract static class B extends java.util.AbstractMap<String, String> { Entry<String, String> e; SimpleEntry<String, String> f; } Entry g; void h() { class SimpleEntry { } abstract class C extends java.util.AbstractMap<String, String> { SimpleEntry<String, String> k; { class D extends SimpleEntry<String, String> { D() { super("", ""); } } } } } }
+//# parent-named-like-a-later-local-class
+class A { static class P { int x; } int x, y; void f() { class L extends P { } class P { int y; } class M extends L { int g() { return x + y; } } class N extends P { int g() { return x + y; } } } }
+//# inherited-type-from-outside-and-type-variable
+class Q<X> { } abstract class A<Entry> extends java.util.AbstractMap<String, String> { Entry a; class In extends Q<Entry> { } }

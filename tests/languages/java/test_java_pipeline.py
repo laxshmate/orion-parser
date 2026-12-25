@@ -5,6 +5,7 @@ import sys
 
 import pytest
 
+from orionparser.languages.java.pipeline import JavaPipeline
 from orionparser.languages.java.positions import without_positions
 
 
@@ -342,3 +343,59 @@ def test_java_numeric_limits(tmp_path):
         path.write_text("class Bounds { Object x=" + bad + "; }")
         result = cli(path)
         assert result.returncode and json.loads(result.stdout) is None
+
+
+def member(source):
+    return JavaPipeline(positions=False).parse("class A { " + source + " }")["declarations"][0]["members"][0]
+
+
+def refused(source):
+    try:
+        JavaPipeline().parse(source)
+    except ValueError as error:
+        return str(error)
+
+
+def test_cast_before_an_annotated_method_reference_or_a_sign():
+    # tools/conformance/check_java_shapes.py asks javac about every combination
+    cast = member("Object o = (T<U>) @X String::new;")["variables"][0]["initializer"]
+    assert cast["type"] == "CastExpression" and cast["operand"]["type"] == "MethodReference"
+    assert member("Object o = (Comparable<Integer>) +1;")["variables"][0]["initializer"]["operand"]["type"] == "UnaryExpression"
+    assert refused("class A { Object o = (T) @X String::new; }")            # so does javac
+    for element in ("a[0]", "a[i]", "a[b.c][i]"):
+        assert member(f"int i = ({element}) + 1;")["variables"][0]["initializer"]["type"] == "BinaryExpression"
+
+
+def test_annotated_method_references_where_they_mean_nothing():
+    for wrong in ("Object o = @X B::c.x;", "Object o = @X B::c.<T>x();", "Object o = @X B::c[0];", "@Z(@X B::c) int o;", "@Z(a = @X B::c == 1) int o;",
+                  "void m() { switch (a) { case @X B::c: } }", "void m() { switch (a) { case 1, @X B::c -> { } } }"):
+        assert refused("class A { " + wrong + " }"), wrong
+    for right in ("Object o = @X B::c::d;", "Object o = (@X B::c).x;", "@Z((@X B::c)) int o;", "Object o = f(@X B::c == 1);"):
+        assert refused("class A { " + right + " }") is None, right
+
+
+def test_final_before_a_record_pattern():
+    pattern = member("boolean b = o instanceof final B(final C(int a));")["variables"][0]["initializer"]["test"]
+    assert pattern["modifiers"] == ["final"] and pattern["components"][0]["modifiers"] == ["final"]
+    source = "class A {{ void f(Object o) {{ switch (o) {{ case {} -> {{ }} default -> {{ }} }} }} }}"
+    for accepted in ("final B(int a)", "B(int z, final C(int a))", "B(final int a)", "B<C>.D(int a)"):
+        assert refused(source.format(accepted)) is None
+    for wrong in ("final final B(int a)", "@X B(int a)", "final @X B(int a)", "B(final C(int a))"):
+        assert refused(source.format(wrong))
+
+
+def test_type_arguments_that_are_refused():
+    for call in ("this.<?>m()", "B.<? extends C>m()", "super.<?>m()", "new <?> B()", "B::<?>m", "B::<?>new"):
+        assert "wildcard in explicit type arguments" in refused("class A { Object o = " + call + "; }")
+    assert "wildcard" in refused("class A { A() { <?>this(1); } }")
+    assert refused("class A { Object o = this.<B<?>>m(); }") is None
+    assert "throws" in refused("class A { void m() throws B, C<D> { } }")
+    assert refused("class A { void m() throws @X B, a.@X C { } }") is None
+
+
+def test_a_file_that_is_not_utf_8(tmp_path):
+    path = tmp_path / "A.java"
+    path.write_bytes(b'class A {\r\n String s = "\xe9\xa9";\n}')
+    result = JavaPipeline().analyze_file(path)
+    assert not result.success
+    assert result.errors == ["line 2, column 14: unmappable character (0xE9A9) for encoding UTF-8"]

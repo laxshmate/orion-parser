@@ -151,6 +151,10 @@ class JavaGrammar(MemberRules, DeclarationRules):
            throws_opt : empty
                       | THROWS references"""
         p[0] = [] if len(p) == 2 else p[2]
+        if p.slice[0].type == "throws_opt":     # a generic class cannot extend Throwable (JLS 8.1.2)
+            for thrown in p[0]:
+                if isinstance(thrown, dict) and any(segment["arguments"] for segment in thrown.get("segments", ())):
+                    raise self.source.error(p.lexpos(2), "type arguments in a throws clause")
 
     def p_prefix(self, p):
         """prefix : empty
@@ -209,6 +213,7 @@ class JavaGrammar(MemberRules, DeclarationRules):
                             | '{' annotation_values '}'
                             | '{' annotation_values ',' '}'"""
         if len(p) == 2:
+            self.check_not_annotated(p[1], p.lexpos(1))
             p[0] = p[1]
         else:
             p[0] = {"type": "ElementValueArrayInitializer", "values": p[2] if p.slice[2].type == "annotation_values" else []}
@@ -351,7 +356,15 @@ class JavaPipeline(BasePipeline):
         return source
 
     def preprocess_file(self, path):
-        return path.read_bytes().decode("utf-8")
+        data = path.read_bytes()
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError as error:
+            before = data[:error.start].decode("utf-8")
+            line = 1 + before.count("\n") + before.replace("\r\n", "\n").count("\r")
+            column = len(before) - max(before.rfind("\n"), before.rfind("\r"))
+            raise ValueError(f"line {line}, column {column}: "
+                             f"unmappable character (0x{data[error.start:error.end].hex().upper()}) for encoding UTF-8") from error
 
     @staticmethod
     def token_record(token):
@@ -457,13 +470,24 @@ class JavaPipeline(BasePipeline):
         def opening_kind():
             level, index = 1, 0
             valid_type_head = True
+            # As in javac's lookahead: what is in the parentheses can only be a type.  Then they are a cast, whatever
+            # follows (`(A<B>) +1`, `(A<B>) @C D::e`); otherwise only before what cannot continue an expression.
+            typed = bounded = False
             while (following := peek(index)) is not None:
                 kind = following.type
                 if kind == "@":
                     end = after_annotations(index)
                     if end is not None:
-                        index = end
+                        index, typed = end, True
                         continue
+                if kind == "IDENT":
+                    typed = False
+                elif kind in {"PRIMITIVE", ">", "SHIFT", "]", ","}:
+                    typed = True
+                elif kind == "&" and typed:
+                    bounded = True
+                elif kind == "[" and (peek(index + 1) is None or peek(index + 1).type != "]"):
+                    valid_type_head = False    # `(a[i])` is an element
                 if kind == "(":
                     level += 1
                 elif kind == ")":
@@ -483,7 +507,7 @@ class JavaPipeline(BasePipeline):
             first = after_annotations(0)
             if first is not None and index == first+1 and peek(first).type == "PRIMITIVE":
                 starts_operand |= after.type in {"+", "-", "INC", "DEC"}
-            if index and valid_type_head and starts_operand:
+            if index and valid_type_head and (starts_operand or typed or bounded):
                 return "CAST_OPEN"
             return "("
 
