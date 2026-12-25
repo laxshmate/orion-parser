@@ -56,7 +56,7 @@ A_READ, A_WRITE, A_READWRITE, A_TYPE, A_CALL, A_METHOD_REF, A_ELEMENT, A_IMPORT,
     "read", "write", "readwrite", "type", "call", "method-ref", "element", "import", "bind")
 ACCESSES = (A_READ, A_WRITE, A_READWRITE, A_TYPE, A_CALL, A_METHOD_REF, A_ELEMENT, A_IMPORT, A_BIND)
 
-# Ope.type of this stage; ``binds_to``: the class whose instance it is (§6.6)
+# Ope.type of this stage; ``binds_to``: the class whose instance it is (§6.6), or ``binds_to_undecided``
 OPE_THIS, OPE_SUPER = "This", "Super"
 
 # ast roles in addition to model.AST_ROLES
@@ -173,7 +173,10 @@ def validate_java_graph(g):
             if data["category"] not in (C_TYPE_PARAM, C_MODULE) and data.get("nesting") not in NESTINGS:
                 problems.append(f"{node}: nesting {data.get('nesting')!r}")
         elif kind == M.OPE:
-            if data.get("binds_to") not in g or nodes[data["binds_to"]].get("category") in (None, C_TYPE_PARAM, C_MODULE):
+            if data.get("binds_to_undecided"):
+                if "binds_to" in data or data["type"] != OPE_SUPER:
+                    problems.append(f"{node}: binds_to {data.get('binds_to')!r} is there but not decided")
+            elif data.get("binds_to") not in g or nodes[data["binds_to"]].get("category") in (None, C_TYPE_PARAM, C_MODULE):
                 problems.append(f"{node}: binds_to {data.get('binds_to')!r}")
         elif kind == M.JUMP:
             if data.get("binds_to") not in g or nodes[data["binds_to"]]["kind"] != M.LABEL:

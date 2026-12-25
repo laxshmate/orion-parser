@@ -1363,7 +1363,9 @@ class _Builder:
         state, found, opened = _NOWHERE, None, ()
         if receiver["type"] in ("ThisExpression", "SuperExpression") and ctx.cls is not None:
             cls = self.instance(receiver, ctx)
-            if receiver["type"] == "ThisExpression":
+            if cls is None:
+                pass
+            elif receiver["type"] == "ThisExpression":
                 state, found, opened = self.member(cls, name, "fields")
             else:
                 state, found, opened = self.super_field(cls, name)
@@ -1470,22 +1472,32 @@ class _Builder:
 
     def qualified_instance(self, node, ctx):
         """The class whose instance ``this`` / ``super`` is (JLS §15.8.4, §15.11.2, §15.12.1), and whether the
-        qualifier names that class (not an interface of it)."""
+        qualifier names that class (not an interface of it).  None: the file does not decide it."""
         qualifier = node.get("qualifier")
         if qualifier is None:
             return ctx.cls, False
-        name = qualifier.rsplit(".", 1)[-1]
+        names = qualifier.split(".")
+        cls = self.enclosing(names[-1], ctx.cls)
         if node["type"] == "SuperExpression":
-            # ``I.super``: an interface that the innermost class names as a direct supertype
-            ast = ctx.cls.ast
-            if ctx.cls.nesting == J.N_ANONYMOUS:
-                interfaces = [cls.name for cls in self.supers(ctx.cls) if cls is not None and cls.category == J.C_INTERFACE]
-            else:
-                interfaces = ast["extends"] if ctx.cls.category == J.C_INTERFACE else ast["implements"]
-            if any(_names(i).rsplit(".", 1)[-1] == name for i in interfaces):
+            # ``I.super``: a class around, or an interface that the innermost class has as a direct supertype.  What
+            # counts is the type that the name means: both can have the same simple name.
+            if cls is None or cls.category in (J.C_INTERFACE, J.C_ANNOTATION):
                 return ctx.cls, False
-        cls = self.enclosing(name, ctx.cls)
+            if self.names_interface(ctx.cls, names[-1]):
+                _, state, found, _ = self.resolve(names, ctx.scope, "type")[-1]
+                if state is not _FOUND:
+                    return None, False
+                if found is not cls:
+                    return ctx.cls, False
         return cls or ctx.cls, cls is not None
+
+    def names_interface(self, cls, name):
+        """Is a direct supertype of the class written with this simple name, and can it be an interface?"""
+        if cls.nesting == J.N_ANONYMOUS:
+            parent = self.supers(cls)[0]
+            return cls.name == name and cls.ast["type"] == "NewClass" and (parent is None or parent.category == J.C_INTERFACE)
+        written = cls.ast.get("extends" if cls.category in (J.C_INTERFACE, J.C_ANNOTATION) else "implements", ())
+        return any(_names(item).rsplit(".", 1)[-1] == name for item in written)
 
     def on_this(self, node, ctx):
         self.receiver(node, ctx, J.OPE_THIS)
@@ -1495,8 +1507,8 @@ class _Builder:
 
     def receiver(self, node, ctx, kind):
         cls, named = self.qualified_instance(node, ctx)
-        index = self.add(M.OPE, self.numbered(ctx), node["range"], type=kind, binds_to=cls,
-                         qualified="qualifier" in node)
+        meaning = {"binds_to_undecided": True} if cls is None else {"binds_to": cls}
+        index = self.add(M.OPE, self.numbered(ctx), node["range"], type=kind, qualified="qualifier" in node, **meaning)
         self.child(ctx.parent, index, "operand")
         if "qualifier" in node:
             inner = ctx.but(parent=index)

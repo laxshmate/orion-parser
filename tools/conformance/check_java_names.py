@@ -241,6 +241,11 @@ def compare(source, tree, g, lines, lenient=True):
                 continue
             data = data_of[node]
             counts[f"receiver\t{data['type']}"] += 1
+            if data.get("binds_to_undecided"):
+                counts["receiver\tthe type of X.super is not decided"] += 1
+                if data["type"].lower() != name or not lenient:
+                    problems.append(f"{end}: {name} is of {row[3]}, the graph leaves it open")
+                continue
             if data["type"].lower() != name or f"={data_of[data['binds_to']]['range'][1]}" != row[3]:
                 problems.append(f"{end}: {name} is of {row[3]}, the graph says {data['binds_to']}")
             if name == "this" and row[4] != row[3]:
