@@ -4159,13 +4159,13 @@ class TypeScriptPipeline(JavaScriptPipeline):
         forced = self.syntax_options.forces_module(self.path, self.declaration_file)
         module = (forced or (first.has_jsx and self.jsx_implies_module()) or self.is_external_module(result, source))
         body = result["body"]
-        rows = await_reparse.rows_of(body, [False] * len(body), getattr(first, "skipped", ()))
+        awaits = [not self.declaration_file and await_reparse.holds_await(statement) for statement in body]
+        rows = await_reparse.rows_of(body, awaits, getattr(first, "skipped", ()))
         if not module:
             if errors:
                 fail(errors[0])
             self._replace_tokens(collected, tokens)
             return result
-        awaits = [not self.declaration_file and await_reparse.holds_await(statement) for statement in result["body"]]
         positioned = first is not script or self.ast_shape != "legacy" or not any(awaits)
         if self.grammar.has_strict_diagnostics or not positioned:
             # The strict diagnostics of a module have their own code.

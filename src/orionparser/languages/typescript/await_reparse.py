@@ -233,11 +233,9 @@ def rows_of(statements, awaits, skipped=()):
 
 
 def kept_region(rows, offset):
-    """Where the kept statements around an offset start and end; None at the first token after an awaiting statement."""
+    """Where the kept statements around an offset start and end; None in an awaiting statement or at the first token after it."""
     index = bisect_right(rows, offset, key=lambda row: row.start) - 1
-    while index >= 0 and rows[index].awaits:
-        index -= 1
-    if index < 0 or index and rows[index - 1].awaits and offset <= rows[index].first:
+    if index < 0 or rows[index].awaits or index and rows[index - 1].awaits and offset <= rows[index].first:
         return None
     first = index
     while first and not rows[first - 1].awaits:
