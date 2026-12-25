@@ -263,7 +263,11 @@ Maker の作業で分かった道具の注意: Zd と Ze が自分の測定を `
 
 ### 司令塔の測り直しと独立検証 3 回目(`eb8f8583`)
 
-- 司令塔: 固定した worktree `/home/user/wt/z6`(`eb8f8583`)で、表の検査 → 再測定 → Checker 3・4 の攻撃 → テスト全体を、通常の優先度で 1 本ずつ流している(`/opt/orion-env/log/z6`)。結果: (測定中)
+- 司令塔: 固定した worktree `/home/user/wt/z6`(`eb8f8583`)で、表の検査 → 再測定 → Checker 3・4 の攻撃 → テスト全体を、通常の優先度で 1 本ずつ流している(`/opt/orion-env/log/z6`)。
+  - **表の検査は全項目が基準どおり**(約 39 分): `check_c_cases` 一致 172・clang が拒否 46、`check_c_pedantic` 9,300 本・18,600 回で差 0、データフロー GNU 0 / 厳密 0(900 関数)、
+    `check_c_target_builtins` 71 本・142 回で差 0、グラフ 271 本・4,646 関数で不一致 0、キャッシュ 差 0、159 本の監査は一致 158・不一致 1(`df06`)、
+    構成別(ARM / ARM hard-float / AArch64)は 3 構成とも 155 本 OK で残りは px02 / px08 / px23 / px24。
+  - 再測定、Checker 3・4 の攻撃、テスト全体: (測定中)
 - **Checker 6**(opus、固定した worktree `/home/user/wt/ck6` = `eb8f8583`、材料 `/home/user/a9ck6`、生成物は `ck9k/`): 再実測、Checker 5 の指摘の 1 件ずつの確認、新しい攻撃 5,000 本以上。
   合格の条件は Checker 4・5 と同じ(変えない)。判定: (検証中)
 
