@@ -73,6 +73,7 @@ REASON_HEAD = "点つきの名前の先頭が決まらない"
 REASON_METHOD = "メソッドの選択をしていない"
 REASON_CASE = "switch の対象の型を求めていない"
 REASON_FLOW = "文が正常に終わるかがファイルの外の定数で決まる"
+REASON_LABEL = "その名前のラベルが囲んでいない"         # on a Jump: an error for javac
 REASONS = (REASON_OUTSIDE, REASON_IMPORT, REASON_STATIC_IMPORT, REASON_INHERITED, REASON_MEMBER, REASON_HEAD,
            REASON_METHOD, REASON_CASE, REASON_FLOW)
 
@@ -179,7 +180,9 @@ def validate_java_graph(g):
             elif data.get("binds_to") not in g or nodes[data["binds_to"]].get("category") in (None, C_TYPE_PARAM, C_MODULE):
                 problems.append(f"{node}: binds_to {data.get('binds_to')!r}")
         elif kind == M.JUMP:
-            if data.get("binds_to") not in g or nodes[data["binds_to"]]["kind"] != M.LABEL:
+            if data.get("reason") == REASON_LABEL and "binds_to" not in data:
+                pass
+            elif data.get("binds_to") not in g or nodes[data["binds_to"]]["kind"] != M.LABEL:
                 problems.append(f"{node}: binds_to {data.get('binds_to')!r}")
         if kind == M.FILE:
             continue

@@ -130,7 +130,7 @@ class _Type:
 
 class _Var:
     __slots__ = ("name", "kind", "node", "owner", "scope", "written", "dims", "init", "final", "private", "static",
-                 "constant", "captured", "writes", "ast", "bit")
+                 "constant", "captured", "maybe_captured", "writes", "maybe_written", "ast")
 
     def __init__(self, name, kind, ast, written, dims, *, init=None, final=False, private=False, static=False,
                  owner=None, scope=None):
@@ -148,7 +148,9 @@ class _Var:
         self.node = None
         self.constant = _UNSET
         self.captured = False
+        self.maybe_captured = False     # used from inside, if the name is not something else
         self.writes = []                # the NameExpressions that are assigned
+        self.maybe_written = False
 
 
 class _Ctx:
@@ -417,7 +419,8 @@ class _Builder:
     # -- lookup ----------------------------------------------------------------------------------
     def find(self, name, scope, what):
         """(state, declaration, detail) of a simple name: ``detail`` is the class a field is a member of, or the
-        types with an open supertype (then the declaration is what stands further out, if nothing is inherited)."""
+        types with an open supertype (then the declaration is what stands further out, if nothing is inherited).
+        "uncertain": the declaration is in scope or not."""
         return self.find_field(name, scope) if what == "fields" else self.find_type(name, scope)
 
     @staticmethod
@@ -449,7 +452,7 @@ class _Builder:
                 if blocked is not None:
                     return _BLOCKED, found, blocked
                 if not scope.certain:
-                    return _UNCERTAIN, None, ()
+                    return _UNCERTAIN, found, ()
                 return _FOUND, found, cls
             if cls is not None:
                 found, opened = self.inherited(cls, name, "fields")
@@ -662,6 +665,7 @@ class _Builder:
             attrs["blocked_by"] = blocked
             if lexical is not None:
                 attrs["lexical"] = lexical
+        self.maybe_capture(lexical, ctx)
         if this is not None:
             attrs["implicit_this"] = this
         node = self.add(M.USE, self.numbered(ctx), span, name=name, access=access, space=space, **attrs)
@@ -674,6 +678,12 @@ class _Builder:
         elif reason is not None:
             self.unresolved_edge(node, name, space, access, reason)
         return node
+
+    @staticmethod
+    def maybe_capture(var, ctx):
+        """A name that is not decided can be this variable."""
+        if var.__class__ is _Var and var.owner is not None and var.owner is not ctx.owner:
+            var.maybe_captured = True
 
     def unresolved_edge(self, node, name, space, access, reason):
         what = {J.SP_TYPE: M.WHAT_TYPE, J.SP_METHOD: M.WHAT_CALLEE}.get(space, M.WHAT_SYMBOL)
@@ -1183,10 +1193,10 @@ class _Builder:
         labels = ctx.labels
         while labels is not None and labels[0] != node["label"]:
             labels = labels[2]
-        if labels is None:
-            raise ValueError(f"no label {node['label']} around the jump at line {node['loc']['line']}")
+        # without the label javac rejects the program, but only after parsing it
+        target = {"reason": J.REASON_LABEL} if labels is None else {"binds_to": self.ids[labels[1]]}
         jump = self.add(M.JUMP, self.numbered(ctx), node["range"], type="break" if node["type"][0] == "B" else "continue",
-                        label=node["label"], binds_to=self.ids[labels[1]])
+                        label=node["label"], **target)
         self.child(ctx.parent, jump, "body")
 
     def on_try(self, node, ctx):
@@ -1330,6 +1340,7 @@ class _Builder:
             self.use(name, place, ctx, J.SP_VALUE, J.A_READ, constant)
         elif kind is None:
             self.targets[id(node)] = K.UNKNOWN
+            self.maybe_capture(self.find(name, ctx.scope, "fields")[1], ctx)
             self.use(name, place, ctx, J.SP_VALUE, J.A_READ, None, reason=J.REASON_CASE)
         else:
             self.on_name(node, ctx)
@@ -1342,6 +1353,8 @@ class _Builder:
         target = self.targets[id(node)] = self.constant_target(parts)
         if access != J.A_READ and target.__class__ is _Var and target.owner is not None:
             target.writes.append(node)
+        elif access != J.A_READ and parts[-1][1] is _UNCERTAIN:
+            parts[-1][2].maybe_written = True
 
     def on_head(self, node, ctx):
         """What stands before ``.m()`` or ``::``: a variable or a type."""
@@ -1616,15 +1629,19 @@ class _Builder:
                 data["constant"] = K.attribute(value)
                 data["constant_type"] = value[0]
         for var in self.locals:
-            self.nodes[var.node]["captured"] = var.captured
+            if var.maybe_captured and not var.captured:
+                self.nodes[var.node]["captured_undecided"] = True
+            else:
+                self.nodes[var.node]["captured"] = var.captured
 
     def effectively_final(self):
         """JLS §4.12.4 for the variables without ``final``: never assigned again, or only where they are definitely
         unassigned.
 
-        The specification says the latter only of variables without an initializer.  javac says it of every variable,
-        which makes a difference in two places: a variable initialized in one ``case`` and assigned in a later one,
-        and code no way leads to (``has_cut``), where every variable is definitely unassigned (§16)."""
+        The specification says the latter only of variables without an initializer.  javac says it of every variable
+        and counts the initializer as an assignment, which makes a difference in three places (spec §5.4): a variable
+        initialized in one ``case`` and assigned in a later one, one that its own initializer assigns, and code no way
+        leads to (``has_cut``), where every variable is definitely unassigned (§16)."""
         written = {}
         for var in self.locals:
             data = self.nodes[var.node]
@@ -1658,6 +1675,11 @@ class _Builder:
                     data["effectively_final_undecided"] = True
                 elif not again >> index & 1:
                     data["effectively_final"] = True
+        for var in self.locals:
+            data = self.nodes[var.node]
+            if var.maybe_written and data.get("effectively_final"):
+                del data["effectively_final"]
+                data["effectively_final_undecided"] = True
 
     def has_cut(self, body):
         """Is there code that is allowed though no way leads to it: behind a condition that is constant, or the update
@@ -1668,6 +1690,8 @@ class _Builder:
             kind = node["type"]
             if kind in _CLASSES or kind == "LambdaExpression":
                 continue
+            if kind == "SwitchExpression":      # as a condition: a way for true, a way for false
+                return True
             if kind in _CONDITIONS and node["condition"] is not None:
                 if self.reach.truth(node["condition"]) is not None:
                     return True
