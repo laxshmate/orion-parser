@@ -2036,7 +2036,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 return
         shape, later, self.held_rejects = held
         # (the type of a size is the array's, whichever check asked for it first; spec 12.22.22)
-        sizes = [kept for kept in later if kept[1].startswith("size of array has non-integer type")]
+        sizes = [kept for kept in later if kept[1].startswith((
+            "size of array has non-integer type", "C99 forbids conditional expressions", "arithmetic on a pointer to"))]
         self.release(shape)
         self.release([(*kept[:3], kept[3][1] if isinstance(kept[3], tuple) else kept[3], *kept[4:]) for kept in sizes])
         self.release(bounds)

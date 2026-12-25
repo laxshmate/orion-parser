@@ -513,7 +513,7 @@ class LayoutAttributes:
         self.decl_chain = None
         first, last, modes = [], [], []
         for offset, message, node, acting, *kept in held:
-            if message.startswith("size of array"):         # (asked for here first: of the chunk)
+            if "vector" not in message and "mode" not in message:       # (of a size, asked for here first: the chunk's)
                 first.append((offset, message, node, name_at, *kept))
                 continue
             place = modes if " mode" in message or "mode " in message else first if name_at is None or offset < name_at else last
