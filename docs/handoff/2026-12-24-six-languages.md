@@ -42,7 +42,7 @@
 | `cloud/lang-env` | JavaScript / TypeScript の正解役と材料をクラウドにそろえる道具(取り込み済み) |
 | `cloud/lang-js-spec` | JavaScript / TypeScript の統合グラフの仕様の案(取り込み済み) |
 | `cloud/js-j1` | 段階 J1: `.js` のモジュール判定と CommonJS の読み方(取り込み済み。Checker J1 は FAIL) |
-| `cloud/js-j1b` | J1 の差し戻し(Maker J1b、opus、worktree `/home/user/wt/j1b`。作業中) |
+| `cloud/js-j1b` | J1 の差し戻し(取り込み済み。司令塔の測り直しと Checker J1b の検証中) |
 | `cloud/enc-fix` | 共通の読み込みが UTF-7 などと誤推定して中身を変える不具合の直し(取り込み済み。司令塔が測り直し済み) |
 | `cloud/material-ckj1` | Checker J1 の攻撃と道具(材料。`ckj1.tar.gz`) |
 | `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(取り込み済み) |
@@ -147,7 +147,7 @@
     **呼び出し関係はこれまで一度も clang と突き合わせていなかった所。** 同じ Maker が 35 件を 1 件ずつ切り分け中(読む側の誤りは直す、グラフを作る側の誤りは最小例つきで報告、
     検査の規則が単純なための見かけの差は検査を直す。zlib・lua・c-testsuite にも広げる)。
   - **司令塔の測り直し(3 回目の分)**(取り込み後の固定した木 `/home/user/wt/s9` = `593bab12`、`/opt/orion-env/log/lang9`): `check_c_calls.py` は 236 件のうち 190 件を比べて差 0(既知の差 2 件 = `bd5`、`r24`)。
-    コーパスも差 0(zlib 16、lua 35、c-testsuite 220)。`check_c_project.py --cases` は差 0。Maker の申告と同じ。CLI の出力の比較とテストは測定中(2 時間の上限で 1 度止められ、続きから再開)。
+    コーパスも差 0(zlib 16、lua 35、c-testsuite 220)。`check_c_project.py --cases` は差 0。Maker の申告と同じ。CLI の出力の比較(C と Python の 4,118 通り)は、変わったのが 20 通りで、全部が `bd5_calls_as_written.c`(12)と `a15_misc.c`(8)のコールツリー(3 回目の直しが意図した変更)。テストは測定中(2 時間の上限で 1 度止められ、続きから再開)。
   - **3 回目の報告**(Maker。`fcf819e1`。`593bab12` で取り込み済み): 残りの差 35 件を全部分類した。
     読む側の誤り 2 件(関数の中の `enum` や配列の要素数の中の呼び出しがコールツリーに無い。`views.py` を直した)、グラフ側の誤り 1 件(下)、
     検査の規則が単純なための見かけの差 24 件(検査を直した: 仕様 §12.8 のとおり「書かれた呼び出し」= clang の構文上の形と比べる。weak / inline の呼び先は `llvm-nm` で判定)、
@@ -308,6 +308,25 @@
 - **差し戻し**: Maker J1b(opus、worktree `/home/user/wt/j1b`、ブランチ `cloud/js-j1b`)が (A)〜(C) と、申告済みの不具合 2 つ(明示の Module の `class C { x = await 1 }` の受理、
   アロー関数の中のクラスのフィールドの `await`)、API の食い違いを直す。(D) は司令塔の判断で「Orion は大文字の拡張子も読む。Node との差として仕様に書く」(§6)。
   `core/encoding.py` の件は別の Maker(`cloud/enc-fix`)に出す。
+
+- **J1b の結果**(Maker の報告。`cloud/js-j1b` の `667e7c3d` を `676c585a` で取り込み済み。取り込みは競合なし。取り込みの直前に、両側のテスト(TypeScript の `test_reference_shapes`、JavaScript の `test_node_module_kind`・`test_scopes`、`tests/graph_js`)が通ることを確かめた):
+  - (A) アロー関数 + 改行 + `await` / `yield`: 省略されたセミコロンを補う**前に**語を分類していたのが原因。前の文が改行で終わり、語が続きになれないときは、先にセミコロンを補う(対象は `await` `yield` `let` `static` `get` `set` `async`)。
+    TypeScript も同じ処理を使うので一緒に直った(自作 3,000 本で、木の不一致 25 → 0、例外 19 → 0)。
+  - (B) 構文の検出: 近似の表をやめ、CommonJS として読めなかったファイルだけを、V8 の構文解析器と同じ形の再帰下降で最初の誤りまで読み直す(新しい `v8_commonjs.py`、1,703 行)。
+  - (C) `package.json`: Node の読み飛ばし方(simdjson で最上位だけ)をそのまま移した。仕様 §2.3 を項目ごとの表に書き直した。
+  - (E) クラスのフィールドの初期値の中の `await` / `yield` を外側の関数の文脈から切り離した(明示の Module の `class C { x = await 1 }` は拒否)。
+  - (G) J2 の無作為な検査で見つかった誤拒否 3 形を直した(宣言を**囲む**文脈の strict だけで判定する。`for` の先頭と `var` の衝突は関数とクラスを境界にする)。
+  - Checker J1 の事例の差(前 → 後): `min` 53 例で 32 → 4、`detect` 6,449 例で 215 → 46、`asi` 1,999 例で 147 → 0、`kinds` 2,669 例で 89 → 58、`cjs` 2,049 例で 15 → 14。
+    残りは全部、仕様の「残る差」(呼び出しへの代入 `f()=1`、大文字の拡張子、ES2024 の外の構文、`\` を含むパス、BOM + `#!` の見かけの差)。
+  - 自分の新しい事例: `lines` 10,000 例で差 1、`detect` 10,000 例で差 0、最初の誤りの種類 112,910 例で差 0、`packages` 3,929 + 実行 1,500 例で差 0。
+  - 明示の Script / Module は、Test262 の全 50,649 ファイル × 2 読み方で J1 の前と変化 0。既存の照合は全部基準どおり(ただし TS-D2 が入る前の版での測定)。
+  - **Maker が acorn と違う側に決めた点(判断待ちに記載)**: クラスのフィールドと `static` ブロックの中のラベル `arguments:` を拒否にした。`static { () => { arguments: ; } }` は acorn が受理、V8 が拒否で、Orion は受理から拒否に変わった。
+  - 残る差: CommonJS の `class C { static x = await }`(Node は拒否、acorn と Orion は受理)、`a ? b : () => {}⏎? 1 : 2`(Node も acorn も受理、ES §13.14 では誤りで Orion は拒否)、
+    `v8_commonjs.py` の入れ子の限界(約 3,000 段)、TypeScript の `async function k() { new await }`(以前から)。
+- **司令塔の測り直し(J1b + TS-D2)**: 両方を取り込んだ後の固定した木 `/home/user/wt/s12`(`676c585a`)で、両側の検査を 1 本の流れで測る(`/opt/orion-env/log/lang12`。速いものを先に、全件の照合を後に置いた)。
+  TS-D2 だけの版(`ea6c63fc`)での測り直しは、時間の都合でやめて、この測定にまとめた(TS-D2 だけの版は Checker TS-D2 が再実測している)。結果: (未)
+- **独立検証(Checker J1b、opus)**: 固定した worktree `/home/user/wt/ckj1b`(`676c585a`)、道具の写し `/home/user/ckj1-ckj1b/`、生成物は `/home/user/ckj1b-new/`。
+  J1b の変更が TypeScript の解析に与える影響も範囲に入れた(「以前」は `ea6c63fc`)。時間の目安は 07:25 UTC まで。判定: (検証中)
 
 ### 3.4.1 共通の読み込みの文字コードの誤推定(Maker の報告。`cloud/enc-fix` の `34e0b7b5` を `e57f0cd5` で取り込み済み)
 
@@ -569,3 +588,6 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
 - **Java: javac が属性づけで拒否する入力での整合の検査**(Checker JA1 の D2): `int x; int x;` のように、構文は正しく意味が誤りの入力では、グラフは作るが `validate_java_graph` が問題を出す。
   司令塔の判断で FAIL の理由にしなかった(6 言語の最初の基準は「正解役が受理するコードを正しくグラフにする」で、意味の誤りの検出は後の段階)。仕様に扱いを書かせている。**違う扱い(拒否する)がよければ指示してください。**
 - **Java: 実質的 final の到達しない所での代入**(Checker JA1 の F5): JLS と javac が食い違う。仕様の方針どおり javac に合わせる。
+- **JavaScript: acorn と V8 が食い違う形の扱い**(J1b): `static { () => { arguments: ; } }`(ラベルの `arguments`)は acorn が受理、V8 が拒否。Maker は「acorn 側の抜け」と見て V8 に合わせ、拒否にした。
+  これまでの方針は「構文の正解役は acorn と Test262」(`f() = 1` で決めた)なので、方針と逆向きの変更になる。Checker J1b に、ES2024 の該当の節・acorn・V8・Test262 の事実を報告させている。
+  勧めの案: 仕様(ES2024)が明確に誤りとする形は仕様に合わせ、仕様が受理する形は acorn に合わせる。事実が出たら、この案で直すか戻すかを決める。
