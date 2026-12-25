@@ -48,7 +48,9 @@
 | `cloud/js-tsfix` | クラウドで失敗した TS の小さい検査 7 件の切り分け(取り込み済み) |
 
 | `cloud/ts-diag` | TS の解析器と TypeScript 5.9.3 の診断の差 4 形(取り込み済み。**Checker TS-D は FAIL**) |
-| `cloud/ts-diag2` | TS-D の差し戻し(取り込み済み。司令塔の測り直しと Checker TS-D2 の検証中) |
+| `cloud/ts-diag2` | TS-D の差し戻し(取り込み済み。**Checker TS-D2 は FAIL**) |
+| `cloud/ts-diag3` | TS-D の 2 回目の差し戻し(Maker TS-D3、opus、worktree `/home/user/wt/tsd3`。作業中。未 push) |
+| `cloud/material-cktsd2` | Checker TS-D2 の材料(コードではない。1 コミット) |
 | `cloud/material-cktsd` | Checker TS-D の攻撃と道具(材料。`cktsd.tar.gz`) |
 | `cloud/lang-lc` | 共通の土台: 言語の登録表、4 言語の黙った失敗を明示のエラーに(取り込み済み。司令塔が測り直し済み) |
 | `cloud/c-merge-fix` | C のフォルダの結合が落ちる不具合と、ブロックの中の宣言による呼び出し関係の誤りの直し(`9b26bdb5` まで取り込み済み。`fcf819e1` まで取り込み済み。呼び出し関係は clang と差 0。Python の同じ誤りを Maker が作業中) |
@@ -249,7 +251,18 @@
   - 注意: 負荷の高いマシンで、構文表を最初に作る処理(CPU 3〜8 秒)が 60 秒の上限で打ち切られ、38 件が時間切れになった(測り直して解消)。
     作業の途中、補助スクリプトが環境の `NODE_PATH` のせいで TypeScript 6.0.2 を読んでいたのに気づき、5.9.3 に固定して聞き直した(25,000 例中 2 行だけ違った)。
 - **司令塔の測り直し**: 取り込み後の固定した木 `/home/user/wt/s11`(`ea6c63fc`)で、順番待ち(`/opt/orion-env/log/lang11`。Checker TS-D の群のうち 9 群の再実測を含む)。結果: (未)
-- **独立検証(Checker TS-D2、opus)**: 固定した worktree `/home/user/wt/cktsd2`(`ea6c63fc`)、生成物は `/home/user/cktsd2-new/`。基準は「例外 0、`744733c1` に対する退行 0」。判定: (検証中)
+- **独立検証(Checker TS-D2、opus)**: **判定は FAIL**(TS-D の 2 回目の FAIL)。報告の原文は [2026-12-25-checker-tsd2-report.md](2026-12-25-checker-tsd2-report.md)、材料は `cloud/material-cktsd2`(`4e1133c6`。第三者のファイルを含む群は除いた)。
+  - 再実測は Maker の数値どおり(Checker TS-D の 55,004 例で退行 0・例外 0・時間切れ 0・新しい誤拒否 0。4 つの検査は差 0)。
+    Maker の申告「`const m = await /(?<year>…)/u;` は TypeScript 5.9.3 も拒否する」は正しかった(4 通りの聞き方で TS1127。Checker TS-D の報告の誤り)。
+  - **FAIL の理由**(新しい攻撃 49,237 例。一致は 30,406 → 39,078 に増えたが):
+    - **退行 238 例**(うち受理 → 拒否 180)。普通のコードで起きる: 最上位に `await /正規表現/` があり、同じファイルに引数なしのデコレータ `@Component()`(109 例)、`o.m?.<T>()`(15)、行頭のジェネレータメソッド `*[Symbol.iterator]() {}`(3)、
+      `async` 関数の引数 `await`(42)・`{await}`(23)があると、TypeScript と `744733c1` は受理するのに TS1109 で拒否する。打ち間違いのあるコードで診断の番号が変わる(38)。
+      「範囲の外は以前の読み方に戻す」が守られていない(237 例は `first_pass.py` が打ち切らずに進んで、間違った診断を出した)。`await /正規表現/` が無くても起きる(最上位の `await`、1 回目の読みの誤り、どこかに `/`)。
+    - **例外 120 例**(`744733c1` は 0): ファイルの先頭が二項演算子(112)、`(` で終わる書きかけのモジュール `const t = await f(); // c⏎const v = (`、`1e+`、閉じていないテンプレート。
+  - 公開プロジェクトのモジュールに 1 行足した 1,219 例では退行 0。長い入力は遅くなった(`await /x/;` 10,000 回が 2.4 秒 → 20.9 秒)。
+  - **統合ブランチ `cloud/six-langs` は、この退行を含んでいる**(`ea6c63fc` 以降)。TS-D(1 回目)よりは大幅に良いが、TS-D の前(`744733c1`)と比べると、上の形で悪い。TS-D3 を取り込むまで続く。
+- **2 回目の差し戻し(Maker TS-D3、opus)**: worktree `/home/user/wt/tsd3`、ブランチ `cloud/ts-diag3`(`c9f419f1` から。J1b も入っている)。道具の写しは `/home/user/cktsd2-tsd3/`(新しい例)と `/home/user/cktsd-tsd3/`(前の 55,004 例)。
+  順番は、安全網(例外が出たら以前の読み方に戻す)→ 普通のコードの誤拒否 R1〜R5 → 「範囲の外」を守る仕組み(データで条件を決める)→ 打ち間違いの形。基準は、新旧の全例で例外 0・退行 0・新しい誤拒否 0。時間の目安は 07:15 UTC まで。状態: (作業中)
 
 ### 3.3 実コードのコーパス(Maker の報告。`cloud/lang-corpus` の `ef3b5d92` を取り込み済み。`src/` は変えていない)
 
