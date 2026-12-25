@@ -57,6 +57,17 @@ CONTENTS = {
     # strictness
     "use-strict-with": "'use strict'; with (Math) PI", "use-strict-return": "'use strict'; return", "delete-name": "var x; delete x",
     "duplicate-parameter": "function f(a, a) {}", "yield-identifier": "var yield = 1", "let-identifier": "var let = 1",
+    # the end of an arrow function at a line break
+    "arrow-line-await": "var g = () => 1\nawait g()", "async-arrow-line-await": "var g = async () => 1\nawait g()",
+    "arrow-import-line-await": "var g = () => import('node:fs')\nawait g()", "function-arrow-line-await": "async function f() {\n var g = () => 1\n await g()\n}",
+    "generator-arrow-line-yield": "function* f() {\n var g = () => 1\n yield g()\n}", "arrow-end": "var g = () => 1", "async-arrow-end": "var g = async () => 1",
+    "async-field-await-name": "async () => { class C { x = await } }",
+    # the first of two errors
+    "regexp-assignment": "await /key=value/.test('')", "regexp-arrow": "await /a=>a/", "regexp-super": "await /super/", "regexp-private": "await /#a/",
+    "regexp-quotes": "await /\"/.test('\"')", "template-regexp-space": "`${1 + await /a b/}`", "template-await-meta": "`${await import.meta.url}`",
+    "let-regexp-module": "let a = await /'/, module = 1", "let-template-module": "let a = `${await 1}`, module",
+    "class-module-regexp": "class module extends (await /'/) {}", "class-module-template": "class module { [`${await 1}`]() {} }",
+    "pattern-await-default": "var a; ({ a = await 1 } = {})",
     # both readings fail
     "broken": "var a = ;", "unclosed": "function f( {", "super": "super.x", "break": "break", "static-return": "class C { static { return } }",
     "static-await": "class C { static { await 1 } }",
@@ -102,6 +113,14 @@ PACKAGE_JSON = {
     "bad-escape-type": '{"type":"mod\\qle"}', "lone-surrogate-type": '{"type":"\\ud800"}', "unquoted-key": '{type:"module"}',
     "single-quotes": "{'type':'module'}", "control-in-string": '{"a":"\x01","type":"module"}', "form-feed": '\x0c{"type":"module"}',
     "invalid-utf8": '{"a":"\udcff","type":"module"}', "nul-after": '{"type":"module"}\x00', "leading-comma": '{,"type":"module"}',
+    "scripts-no-colon": '{"scripts":{"a" 1},"type":"module"}', "scripts-later-no-colon": '{"scripts":{"a":1,"b" 2},"type":"module"}',
+    "scripts-array": '{"scripts":["a" 1],"type":"module"}', "scripts-comma": '{"scripts":{,},"type":"module"}',
+    "scripts-two-colons": '{"scripts":"t":"echo"}', "imports-bad-escape": '{"imports":"\\q","type":"module"}',
+    "imports-comma": '{"imports":{,},"type":"module"}', "exports-trailing-comma": '{"exports":[1,],"type":"module"}',
+    "exports-text": '{"exports":"[1,","type":"module"}', "exports-word": '{"exports":tru,"type":"module"}',
+    "exports-last-wins": '{"exports":[1,],"exports":"./a","type":"module"}', "main-bad-escape": '{"main":"\\q","type":"module"}',
+    "main-no-colon": '{"main":{"a" 1},"type":"module"}', "number-and-string": '{"version":0"1.0","type":"module"}',
+    "escaped-quote-outside": '{"a":\\"b","type":"module"}',
     "other-keys": '{"name":"a","version":"1.0.0","scripts":{"a":"b"},"imports":{},"type":"module","main":"x.js"}',
 }
 
@@ -222,6 +241,11 @@ AWAIT_EXPRESSIONS = [
     "await /a/g", "await /\\d/", "await /'/", "await /(/", "await `t`", "await !x", "await -x", "await [1]", "await (1)",
     "await ++x", "await class {}", "await null", "await @", "await 1n", "await yield", "await await 1",
     "await import('node:fs')", "await\n1", "await.x", "await\\u0041", "await a b",
+    # operands that CommonJS reads as a division
+    "await /a=1/", "await /key=value/.test('')", "await /a=>a/", "await /(a)=>a/", "await /{a=1}/", "await /[a]=1/", "await /super/",
+    "await /#a/", "await /a.#b/", "await /\"/.test('\"')", "await /'/.test(\"'\")", "await /`/", "await /a b/", "await /a/ / b",
+    "await /[/]/", "await /=/", "await /1a/", "await /01/", "await /a++b/", "await /\\s/", "await /import/", "await /export/",
+    "await /a//2", "await /x:y=2/.test('')", "await /new a()/", "await /a?b/", "await /,/", "await /<!--/",
 ]
 
 
@@ -234,6 +258,8 @@ def pairs_cases(count=1500, seed=1):
     for index in range(count):
         first, second = random.choice(names), random.choice(names)
         cases.append(_case(f"pair/{first}+{second}/{index}", {}, "x.js", CONTENTS[first] + "\n;" + CONTENTS[second]))
+        # without the semicolon the end of the first content is left to automatic semicolon insertion
+        cases.append(_case(f"lines/{first}+{second}/{index}", {}, "x.js", CONTENTS[first] + "\n" + CONTENTS[second]))
     for i, place in enumerate(AWAIT_PLACES):
         for j, expression in enumerate(AWAIT_EXPRESSIONS):
             # no loop may run for ever: every loop above has a false condition or an empty body that is not entered

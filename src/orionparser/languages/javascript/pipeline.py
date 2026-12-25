@@ -10,7 +10,7 @@ from ply import lex, yacc
 
 from orionparser.core.encoding import read_file
 from orionparser.core.pipeline import BasePipeline, ParseResult
-from .node_format import SOURCE_TYPES, file_goal, has_esm_statement, node_keeps_commonjs, v8_module_error
+from .node_format import SOURCE_TYPES, file_goal, has_esm_syntax, html_comment, may_be_module
 from .scopes import validate_scopes
 from .modules import ModuleRules, check_exports
 from .meta import validate_meta
@@ -25,6 +25,7 @@ from .strict import STRICT_IDENTIFIERS, StrictRules
 from .identifiers import identifier_char, scan_identifier
 from .strings import read_string
 from .estree_shape import Shaper
+from .v8_commonjs import first_error
 
 
 _LINE_BREAK = re.compile(r"\r\n|[\n\r\u2028\u2029]")
@@ -328,7 +329,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
 
     def p_annex_function(self, p):
         "annex_function : ANNEX_FUNCTION identifier formals function_body"
-        self.strict_violation(p.lexpos(1), "legacy function declaration in strict code")
+        self.strict_declaration_violation(p.lexpos(1), "legacy function declaration in strict code")
         p[0] = self.function_node("FunctionDeclaration", p[2], p[3], p[4], p.lexpos(1))
 
     def p_if_arm(self, p):
@@ -902,6 +903,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         self.meta_locations = {}
         self.template_braces = []
         self.strict_errors = []
+        self.strict_declarations = []
         self.strict_regions = []
         self.function_ends = {}
         self.class_ends = {}
@@ -944,6 +946,16 @@ _FUNCTION_SCOPES = {
     "ASYNC_GEN_OPEN": "async generator", "ASYNC_GEN_PARAMS": "async generator parameters",
     "STATIC_OPEN": "static block",
 }
+
+# Words that are classified by the function or class around them. On a new line after a complete statement the
+# semicolon is inserted first, so that an arrow function or field that ends there does not classify them.
+_WORDS_AFTER_LINE_BREAK = frozenset("await yield let static get set async".split())
+_WORD_KINDS = ("IDENTIFIER", "RESERVED", "LET", "AWAIT", "YIELD", "BARE_YIELD", "CLASS_STATIC", "CLASS_ACCESSOR", "ASYNC_METHOD")
+
+
+def ends_statement(parser):
+    """Whether a word cannot continue what was read, but a semicolon can end it (ECMA-262 §12.10.1, first rule)."""
+    return accepts_lookahead(parser, "SEMICOLON") and not any(accepts_lookahead(parser, kind) for kind in _WORD_KINDS)
 
 
 def contextual_kind(parser, kind):
@@ -989,6 +1001,14 @@ def contextual_kind(parser, kind):
     return kind
 
 
+def names_function_expression(parser):
+    """The name of a function or generator expression is outside the surrounding async or static-block context."""
+    head = [symbol.type for symbol in parser.symstack[-3:]]
+    if head[-1] == "MULTIPLY":
+        head.pop()
+    return head[-1] == "FUNCTION" and head[-2:-1] not in (["DECL_ASYNC"], ["EXPR_ASYNC"], ["DEFAULT_ASYNC"])
+
+
 def statement_tokens(grammar, parser, collected):
     previous = None
     for_paren = None
@@ -1029,6 +1049,9 @@ def statement_tokens(grammar, parser, collected):
             yield from provisional_tokens(parser, previous, token)
         original_kind = token.type
         buffered = None
+        if (token.value in _WORDS_AFTER_LINE_BREAK and token.type in {"IDENTIFIER", "RESERVED", "LET"} and previous
+                and token.lineno > getattr(previous, "end_line", previous.lineno) and ends_statement(parser)):
+            yield inserted_semicolon(previous)
         if token.type == "ARROW" and dialect_token:
             dialect_token(parser, token, previous, peek, upcoming)
         if (token.type == "ARROW" and not grammar.allow_line_break_before_arrow and previous
@@ -1044,14 +1067,14 @@ def statement_tokens(grammar, parser, collected):
                                              "private", "protected", "readonly", "abstract", "accessor", "static",
                                          }))
         if (contextual_word and token.value in {"yield", "await"}) or needs_scope:
-            for symbol in reversed(parser.symstack):
+            for depth, symbol in enumerate(reversed(parser.symstack), 1):
                 if symbol.type in {"ARROW", "ASYNC_ARROW"}:
                     yield_scope = "async" if symbol.type == "ASYNC_ARROW" else "ordinary"
                     break
                 if symbol.type in {"PARAM_AT", "AT", "DECL_AT", "DEFAULT_AT", "EXPR_AT"}:
                     yield_scope = symbol.decorator_scope
                     break
-                if symbol.type == "FIELD_ASSIGN":
+                if symbol.type == "FIELD_ASSIGN" or (symbol.type == "ASSIGN" and parser.symstack[-depth - 1].type == "class_element_key"):
                     yield_scope = "ordinary"
                     break
                 if symbol.type in _FUNCTION_SCOPES:
@@ -1073,12 +1096,13 @@ def statement_tokens(grammar, parser, collected):
                                                       "async parameters", "async generator parameters"}:
             token.await_expression = getattr(token, "await_expression", False) or yield_scope != "module"
             token.type = "RESERVED"
-            if (yield_scope in {"module", "async", "async generator"} or grammar.allow_parameter_operators) and not getattr(token, "escaped", False):
+            if grammar.source_type != "module" and not dialect_token and names_function_expression(parser):
+                token.type = "IDENTIFIER"
+            elif (yield_scope in {"module", "async", "async generator"} or grammar.allow_parameter_operators) and not getattr(token, "escaped", False):
                 if not accepts_lookahead(parser, "RESERVED"):
                     token.type = "AWAIT"
         if contextual_word and token.value == "await" and yield_scope == "static block":
-            head = [sym.type for sym in parser.symstack[-2:]]
-            if previous.type != "FUNCTION" and head != ["FUNCTION", "MULTIPLY"]:
+            if not names_function_expression(parser):
                 token.type = "AWAIT" if grammar.allow_parameter_operators and accepts_lookahead(parser, "AWAIT") else "RESERVED"
         if contextual_word and token.value == "yield" and yield_scope in {"generator", "generator parameters", "async generator", "async generator parameters"}:
             token.in_yield_context = True
@@ -1372,6 +1396,7 @@ class JavaScriptPipeline(BasePipeline):
 
     def analyze_file(self, path):
         tokens = []
+        given, self.path = self.path, Path(path) if self.source_type == "auto" else self.path   # every file has its own goal
         try:
             text = self.preprocess(read_file(path))
             self.check_marked_hashbang(path, text)
@@ -1380,6 +1405,8 @@ class JavaScriptPipeline(BasePipeline):
         except (ValueError, OSError) as error:
             return ParseResult(file_path=str(path), success=False, errors=[str(error)], tokens=tokens,
                                stats=self.goal_stats())
+        finally:
+            self.path = given
 
     def goal_stats(self):
         return {"goal": self.goal, "goal_reason": self.goal_reason} if self.goal else {}
@@ -1392,7 +1419,7 @@ class JavaScriptPipeline(BasePipeline):
         with open(path, "rb") as stream:
             if not stream.read(3) == b"\xef\xbb\xbf":
                 return
-        goal, reason = file_goal(path) if self.source_type == "auto" else ("commonjs", "option")
+        goal, reason, _ = file_goal(path) if self.source_type == "auto" else ("commonjs", "option", None)
         if goal != "module":
             self.goal, self.goal_reason = goal or "commonjs", reason or "default"
             raise SourceSyntaxError(0, "invalid character: byte order mark before #!")
@@ -1424,56 +1451,50 @@ class JavaScriptPipeline(BasePipeline):
         if self.source_type != "auto":
             self.goal, self.goal_reason = self.source_type, "option"
             return self._parse_goal(source, collected, self.source_type)
-        goal, reason = file_goal(self.path) if self.path is not None else ("script", "default")
+        goal, reason, module_error = file_goal(self.path) if self.path is not None else ("script", "default", None)
         if goal is None:
-            return self._detect_goal(source, collected)
+            tree = self._detect_goal(source, collected)
+            if self.goal == "module" and module_error:
+                raise module_error
+            return tree
         self.goal, self.goal_reason = goal, reason
         if goal == "module":
             return self._parse_node_module(source, collected)
         return self._parse_goal(source, collected, goal)
 
     def _parse_node_module(self, source, collected):
-        """A module Node loads: the Module goal, and the few things V8 refuses beyond it."""
+        """A module Node loads: the Module goal, without the one form that only V8 refuses."""
         start = len(collected)
         tree = self._parse_goal(source, collected, "module")
-        if "<!--" in source or "await" in source:
-            error = v8_module_error(source, self._positioned(source, tree), collected[start:])
-            if error:
-                lines = _LINE_BREAK.split(source[:error[0]])
-                raise SourceSyntaxError(error[0], f"line {len(lines)}, column {len(lines[-1]) + 1}: {error[1]}")
+        offset = html_comment(source, collected[start:]) if "<!--" in source else None
+        if offset is not None:
+            lines = _LINE_BREAK.split(source[:offset])
+            raise SourceSyntaxError(offset, f"line {len(lines)}, column {len(lines[-1]) + 1}: HTML comment in a module")
         return tree
 
     def _detect_goal(self, source, collected):
-        """A .js file without "type": CommonJS, or Module when the syntax of ES modules is what fails as CommonJS."""
+        """A .js file without "type": CommonJS, or Module when the first error as CommonJS is one that Node retries."""
         start = len(collected)
         self.goal, self.goal_reason = "commonjs", "default"
         try:
             return self._parse_goal(source, collected, "commonjs")
         except SourceSyntaxError as error:
             commonjs_error = error
+        v8_error = first_error(source)
+        message = v8_error.message if v8_error else ""
+        if not may_be_module(message):
+            raise commonjs_error
         tokens = []
         try:
             tree = self._parse_node_module(source, tokens)
         except SourceSyntaxError as module_error:
-            if has_esm_statement(source, collected[start:], commonjs_error.offset):
+            if has_esm_syntax(message):
                 self.goal, self.goal_reason = "module", "syntax-detection"
                 raise module_error
-            raise commonjs_error
-        if node_keeps_commonjs(source, self._positioned(source, tree), tokens, commonjs_error):
             raise commonjs_error
         self.goal, self.goal_reason = "module", "syntax-detection"
         collected[start:] = tokens
         return tree
-
-    def _positioned(self, source, tree):
-        """The tree with `range` on its nodes (the legacy shape is parsed without positions)."""
-        if self.ast_shape != "legacy":
-            return tree
-        shape, self.ast_shape = self.ast_shape, "internal"
-        try:
-            return self._parse_goal(source, [], "module")
-        finally:
-            self.ast_shape = shape
 
     def configure_grammar(self, grammar):
         grammar.declaration_file = self.declaration_file

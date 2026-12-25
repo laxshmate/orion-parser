@@ -26,6 +26,32 @@ def test_separate_scopes(source):
     assert JavaScriptPipeline().parse(source)["body"]
 
 
+@pytest.mark.parametrize("source", [      # acorn 8.14.1 and Node 24.20.0 accept these
+    "if (a) function g() { 'use strict' }", "if (a) ; else function g() { 'use strict' }", "l: k: function g() { 'use strict' }",
+    "(() => { if (a) function g() { 'use strict' } })", "{ function f() {} function f() { 'use strict' } }",
+    "{ function f() { 'use strict' } function f() {} }", "switch (a) { case 1: function f() {} default: function f() { 'use strict' } }",
+    "for (const a in f) { class b { static { var a } } }", "for (const a of f) { class b { static { { var a } } } }",
+    "for (let a of f) for (() => { var a }; ; ) break", "for (let a of f) for (class { static { var a } }.x; ; ) break",
+    "{ let a; class b { static { var a } } }", "try {} catch ({ a }) { class b { static { var a } } }",
+    "class C { m() { arguments: ; } }",
+])
+def test_inner_directives_and_var_boundaries(source):
+    assert JavaScriptPipeline().parse(source)["body"]
+
+
+@pytest.mark.parametrize("source", [
+    "'use strict'; if (a) function g() { 'use strict' }", "(() => { 'use strict'; if (a) function g() {} })",
+    "function h() { 'use strict'; { function f() {} function f() { 'use strict' } } }", "class C { m() { if (a) function g() {} } }",
+    "if (a) function g(b = 1) { 'use strict' }", "if (a) function g(b, b) { 'use strict' }", "if (a) function eval() { 'use strict' }",
+    "{ function f() {} function* f() { 'use strict' } }", "{ l: function f() {} async function f() {} }",
+    "for (const a in f) { class b { static { let a; var a } } }", "for (const a of f) { { var a } }",
+    "class b { static { let a; { var a } } }", "class C { static { arguments: ; } }", "class C { x = () => { arguments: ; } }",
+])
+def test_outer_strictness_and_var_conflicts(source):
+    with pytest.raises(ValueError, match=r"line \d+, column \d+"):
+        JavaScriptPipeline().parse(source)
+
+
 def test_html_comments():
     script = "x <!-- trailing\n /* preceding */ --> ignored\ny"
     body = JavaScriptPipeline().parse(script)["body"]

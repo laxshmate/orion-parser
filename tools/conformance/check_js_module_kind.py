@@ -3,6 +3,7 @@
     python tools/conformance/check_js_module_kind.py kinds [--write-expected OUT.json]
     python tools/conformance/check_js_module_kind.py forms [--write-expected OUT.json]
     python tools/conformance/check_js_module_kind.py pairs [--state OUT.jsonl] [--seed N]
+    python tools/conformance/check_js_module_kind.py lines|detect|packages [--count N] [--seed N] [--write-expected OUT.json]
     python tools/conformance/check_js_module_kind.py test262 TEST262.tgz --state OUT.jsonl [--negative]
 
 kinds / forms: every case is a small tree of files.  Node is asked by loading the file (`node FILE`, `require`,
@@ -11,6 +12,13 @@ says whether Node read it as CommonJS or as a module, and whether it compiled.  
 forms also compares the whole tree of every accepted file with acorn 8.14.1 (CommonJS: allowReturnOutsideFunction
 and new.target at the top level; set ORION_ACORN_LATEST to a directory of acorn >= 8.15 to use its
 sourceType "commonjs" instead).
+lines / detect / packages: random cases (js_random_cases.py), compiled but never executed.
+  lines: a statement that ends at a line break and a line that starts with await, yield, let, static, (, / …; the three
+    explicit readings against acorn 8.14.1, whole trees.  Where acorn and V8 disagree on accepting, V8 decides.
+  detect: `.js` files with top-level await before regular expressions and templates.  V8's first message as CommonJS
+    against v8_commonjs.first_error (the files that compile as modules), and the goal against Node's loader.
+  packages: broken package.json files; the goal of `export {}` next to them.
+  A difference is "outside" when Node accepts a file that Orion and acorn refuse (syntax after ES2024, f()++).
 test262: every Script test of the pinned archive that is not a parse/early negative test (--negative: only those),
 read as CommonJS, against vm.compileFunction with the five parameters Node gives a CommonJS file.  Resumable.
 """
@@ -34,6 +42,10 @@ sys.path.insert(0, str(HERE))
 from orionparser.languages.javascript.pipeline import JavaScriptCommonJSPipeline  # noqa: E402
 from orionparser.registry import get_pipeline  # noqa: E402
 from js_module_cases import forms_cases, kinds_cases, pairs_cases  # noqa: E402
+from js_random_cases import await_cases, line_cases, package_cases  # noqa: E402
+from orionparser.languages.javascript.node_format import has_esm_syntax, may_be_module  # noqa: E402
+from orionparser.languages.javascript.pipeline import JavaScriptPipeline  # noqa: E402
+from orionparser.languages.javascript.v8_commonjs import first_error  # noqa: E402
 
 NODE_VERSION = "v24.20.0"
 PROBE = str(HERE / "js_module_probe.cjs")
@@ -69,7 +81,7 @@ def ask_node(path: Path, how):
         if line.startswith("PROBE "):
             records = json.loads(line[6:])
     if not records:
-        if "ERR_INVALID_PACKAGE_CONFIG" in done.stderr:
+        if "ERR_INVALID_PACKAGE_CONFIG" in done.stderr or ("SyntaxError: " in done.stderr and "JSON" in done.stderr):
             return {"verdict": "config-error", "format": None}
         # A lexical error of a CommonJS file can stop Node before the inspector hears of it.
         if "SyntaxError" in done.stderr:
@@ -96,7 +108,7 @@ def commonjs_message(path: Path):
 
 def ask_orion(path: Path):
     result = get_pipeline(path).analyze_file(path)
-    if not result.success and "Invalid package config" in result.errors[0]:
+    if not result.success and "package.json: " in result.errors[0]:
         return {"verdict": "config-error", "format": None}
     return {"verdict": "accept" if result.success else "reject", "format": result.stats.get("goal"),
             "reason": result.stats.get("goal_reason")}
@@ -193,6 +205,132 @@ def compare_trees(rows, workdir: Path):
     return len(differing)
 
 
+# ---------------------------------------------------------------- random cases
+def ask_formats(files, workdir: Path, chunk=1000):
+    """Node's loader and V8's messages for many small trees of files ([{name: bytes}]; the target is x.js)."""
+    answers = []
+    for start in range(0, len(files), chunk):
+        with tempfile.TemporaryDirectory(dir=workdir) as folder:
+            paths = []
+            for index, tree in enumerate(files[start:start + chunk]):
+                root = Path(folder) / str(index)
+                root.mkdir()
+                for name, data in tree.items():
+                    (root / name).write_bytes(data)
+                paths.append(json.dumps(str(root / "x.js")))
+            done = subprocess.run(["node", "--no-warnings", "--experimental-vm-modules", str(HERE / "js_module_format.cjs")],
+                                  input="\n".join(paths), capture_output=True, text=True)
+            rows = [json.loads(line) for line in done.stdout.splitlines()]
+            if len(rows) != len(paths):
+                raise SystemExit("Node stopped: " + done.stderr[-2000:])
+            for path, row in zip(paths, rows):
+                compiled = row["format"] in {"commonjs", "module"} and row[row["format"]] is None
+                orion = ask_orion(Path(json.loads(path)))
+                row["verdict"] = row["format"] if compiled else "config-error" if row.get("error") and row["format"] is None else "reject"
+                row["orion"] = orion["format"] if orion["verdict"] == "accept" else orion["verdict"]
+                if row["verdict"] == "config-error" and row["error"] == "SyntaxError" and orion["format"] == "commonjs":
+                    # `import` parses "exports" / "imports" for a CommonJS file too; `node FILE` does not
+                    row["verdict"] = "commonjs" if row["commonjs"] is None else "reject"
+            answers += rows
+        print(len(answers), "cases", flush=True)
+    return answers
+
+
+def acorn_trees(cases, workdir: Path):
+    """[source, goal] cases against acorn: (what acorn refuses, the indexes whose trees differ, those only acorn accepts)."""
+    refused, differing, orion_refuses = set(), [], set()
+    for goal in ("script", "module", "commonjs"):
+        indexes = [i for i, case in enumerate(cases) if case[1] == goal]
+        listing, state = workdir / f"{goal}.json", workdir / f"{goal}.jsonl"
+        listing.write_text(json.dumps([{"name": str(i), "path": "x.js", "source": cases[i][0]} for i in indexes]), encoding="utf-8")
+        done = subprocess.run([sys.executable, str(HERE / "check_js_ast.py"), str(listing), "--state", str(state), "--goal", goal],
+                              capture_output=True, text=True, env={**os.environ, "ESTREE_MIN_FREE_GB": "1"})
+        rows = [json.loads(line) for line in state.read_text(encoding="utf-8").splitlines()] if state.exists() else []
+        if len(rows) != len(indexes):
+            raise SystemExit("tree comparison failed: " + done.stderr[-2000:])
+        for row in rows:
+            index = int(row["name"])
+            if row["status"] == "reference-rejects":
+                refused.add(index)
+            elif row["status"] == "orion-exception":
+                orion_refuses.add(index)
+            elif row["status"] != "compared" or row["tree"] or row["token"] or row["comment"] or row.get("locBad"):
+                differing.append(index)
+    return refused, differing, orion_refuses
+
+
+def run_lines(cases, workdir: Path):
+    refused, differing, orion_refuses = acorn_trees(cases, workdir)
+    suspects = set(orion_refuses)
+    for index in refused:
+        try:
+            JavaScriptPipeline(cases[index][1]).parse(cases[index][0])
+            suspects.add(index)
+        except ValueError:
+            pass
+    suspects = sorted(suspects)
+    answers = ask_formats([{"x.js": cases[i][0].encode()} for i in suspects], workdir)
+    acorn_only = [i for i, row in zip(suspects, answers)
+                  if (row["module" if cases[i][1] == "module" else "commonjs"] is None) == (i not in orion_refuses)]
+    bad = differing + [i for i in suspects if i not in acorn_only]
+    for index in bad[:40]:
+        print("DIFF", cases[index])
+    for index in acorn_only[:5]:
+        print("acorn differs from V8 and Orion:", cases[index])
+    print(f"lines: {len(cases)} cases, acorn accepts {len(cases) - len(refused)}; differences {len(bad)} "
+          f"(trees {len(differing)}); acorn alone differs in {len(acorn_only)}")
+    acorn_only = set(acorn_only)
+    return len(bad), [{"source": source, "goal": goal, "accept": index not in refused}
+                      for index, (source, goal) in enumerate(cases) if index not in acorn_only]
+
+
+def message_class(message):
+    return "accept" if message is None else "module" if has_esm_syntax(message) else "retry" if may_be_module(message) else "keep"
+
+
+def run_detect(cases, workdir: Path):
+    answers = ask_formats([{"x.js": source.encode()} for source in cases], workdir)
+    messages, texts, bad, valid = [], 0, [], 0
+    for source, row in zip(cases, answers):
+        if row["module"] is None:
+            valid += 1
+            found = first_error(source)
+            found = found and found.message
+            texts += found != row["commonjs"]
+            if message_class(found) != message_class(row["commonjs"]):
+                messages.append((source, row["commonjs"], found))
+        if row["verdict"] != row["orion"]:
+            bad.append((source, row["verdict"]))
+    refused, _, _ = acorn_trees([[source, verdict] for source, verdict in bad if verdict != "reject"], workdir)
+    outside = [item for index, item in enumerate(item for item in bad if item[1] != "reject") if index in refused]
+    bad = [item for item in bad if item not in outside]
+    accepted = [[source, row["verdict"]] for source, row in zip(cases, answers) if row["verdict"] == row["orion"] != "reject"]
+    refused, differing, _ = acorn_trees(accepted, workdir)
+    for item in messages[:20]:
+        print("MESSAGE", item)
+    for item in bad[:20]:
+        print("DIFF", item)
+    for index in differing[:20]:
+        print("TREE", accepted[index])
+    print("Node:", dict(collections.Counter(row["verdict"] for row in answers)))
+    print(f"detect: {len(cases)} cases; first message as CommonJS ({valid} that compile as modules): class differs {len(messages)}, "
+          f"wording differs {texts}")
+    print(f"goal and accept / reject: differences {len(bad)}, outside {len(outside)}; trees of {len(accepted)} accepted files: "
+          f"{len(differing)} differ, {len(refused)} refused by acorn alone")
+    return len(messages) + len(bad) + len(differing), [
+        {"source": source, "message": row["commonjs"] if row["module"] is None else "", "verdict": row["verdict"]}
+        for source, row in zip(cases, answers) if source not in {item[0] for item in outside}]
+
+
+def run_packages(cases, workdir: Path):
+    answers = ask_formats([{"x.js": b"export {}", "package.json": text.encode("utf-8", "surrogateescape")} for text in cases], workdir)
+    bad = [(text, row["verdict"], row["orion"]) for text, row in zip(cases, answers) if row["verdict"] != row["orion"]]
+    for item in bad[:40]:
+        print("DIFF", item)
+    print(f"packages: {len(cases)} cases; Node: {dict(collections.Counter(row['verdict'] for row in answers))}; differences {len(bad)}")
+    return len(bad), [{"text": text, "verdict": row["verdict"]} for text, row in zip(cases, answers)]
+
+
 # ---------------------------------------------------------------- Test262 as CommonJS
 _COMPILE = """
 const vm = require("node:vm");
@@ -279,19 +417,32 @@ def test262(archive, state: Path, negative: bool):
     return len(bad)
 
 
+def save(path: Path, rows):
+    path.write_text("[\n" + ",\n".join(json.dumps(row, ensure_ascii=True) for row in rows) + "\n]\n", encoding="ascii")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    cli.add_argument("command", choices=("kinds", "forms", "pairs", "test262"))
+    cli.add_argument("command", choices=("kinds", "forms", "pairs", "lines", "detect", "packages", "test262"))
     cli.add_argument("archive", nargs="?")
     cli.add_argument("--state", type=Path)
     cli.add_argument("--negative", action="store_true")
-    cli.add_argument("--seed", type=int, default=1, help="pairs: which random pairs of contents")
+    cli.add_argument("--seed", type=int, default=1, help="pairs, lines, detect, packages: which random cases")
+    cli.add_argument("--count", type=int, default=3000, help="lines, detect, packages: how many cases")
     cli.add_argument("--write-expected", type=Path, metavar="FILE", help="save the cases with Node's answers")
     args = cli.parse_args()
     if subprocess.check_output(["node", "--version"], text=True).strip() != NODE_VERSION:
         raise SystemExit("Expected Node.js 24.20.0")
     if args.command == "test262":
         return int(bool(test262(args.archive, args.state, args.negative)))
+    random_checks = {"lines": (line_cases, run_lines), "detect": (await_cases, run_detect), "packages": (package_cases, run_packages)}
+    if args.command in random_checks:
+        generate, run = random_checks[args.command]
+        with tempfile.TemporaryDirectory() as folder:
+            differences, rows = run(generate(args.count, args.seed), Path(os.path.realpath(folder)))
+        if args.write_expected:
+            save(args.write_expected, rows)
+        return int(bool(differences))
     cases = {"kinds": kinds_cases, "forms": forms_cases, "pairs": lambda: pairs_cases(seed=args.seed)}[args.command]()
     with tempfile.TemporaryDirectory() as folder:
         workdir = Path(os.path.realpath(folder))
@@ -306,9 +457,7 @@ def main():
         if args.command == "forms":
             differences += compare_trees(rows, workdir)
     if args.write_expected:
-        saved = [{**r["case"], "node": r["node"]} for r in rows]
-        args.write_expected.write_text("[\n" + ",\n".join(json.dumps(s, ensure_ascii=True) for s in saved) + "\n]\n",
-                                       encoding="ascii")
+        save(args.write_expected, [{**r["case"], "node": r["node"]} for r in rows])
     return int(bool(differences))
 
 
