@@ -1030,6 +1030,17 @@
   "syntactic_differs": [],
   "result": "match"
  },
+ "bd5_calls_as_written.c": {
+  "tier": "strict",
+  "functions": 8,
+  "constants": 3,
+  "dropped": 1,
+  "syntactic_differs": [
+   "local_types",
+   "dropped"
+  ],
+  "result": "match"
+ },
  "c01_asm_statements.c": {
   "tier": "strict",
   "functions": 7,

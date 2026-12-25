@@ -60,8 +60,10 @@ def rel_of(root, file):
 
 
 # -- (a) clang ------------------------------------------------------------------------
-def edges_from_oracle(functions):
-    """``functions``: {unit file (relative): [oracle function records]} → edges and expected warnings."""
+def linker(functions):
+    """``functions``: {unit: [records with name, linkage / storage, inline_definition, weak]} → (resolve(unit,
+    callee) → the unit whose definition a call reaches, or None for one outside the project; internal, strong,
+    weak): the linker's rule of spec §7, the one project.merge_graphs follows (check_c_calls uses it too)."""
     internal = {(rel, f["name"]) for rel, fs in functions.items() for f in fs if f.get("linkage") == "internal"
                 or (f.get("linkage") is None and f.get("storage") == "static")}
     inline = {(rel, f["name"]) for rel, fs in functions.items() for f in fs if f.get("inline_definition")}
@@ -71,19 +73,30 @@ def edges_from_oracle(functions):
             if (rel, f["name"]) in internal or (rel, f["name"]) in inline:
                 continue
             (weak if f.get("weak") else strong)[f["name"]].append(rel)
+
+    def resolve(rel, callee):
+        if (rel, callee) in internal:
+            return rel
+        if (rel, callee) in inline and not strong.get(callee) and not weak.get(callee):
+            return rel
+        if strong.get(callee):
+            return rel if rel in strong[callee] else strong[callee][0]
+        if weak.get(callee):
+            return weak[callee][0]
+        return None
+
+    return resolve, internal, strong, weak
+
+
+def edges_from_oracle(functions):
+    """``functions``: {unit file (relative): [oracle function records]} → edges and expected warnings."""
+    resolve, internal, strong, weak = linker(functions)
     cross, same, outside = Counter(), Counter(), Counter()
     for rel, fs in functions.items():
         for f in fs:
             for callee in f["calls"]:
-                if (rel, callee) in internal:
-                    target = rel
-                elif (rel, callee) in inline and not strong.get(callee) and not weak.get(callee):
-                    target = rel
-                elif strong.get(callee):
-                    target = rel if rel in strong[callee] else strong[callee][0]
-                elif weak.get(callee):
-                    target = weak[callee][0]
-                else:
+                target = resolve(rel, callee)
+                if target is None:
                     outside[callee] += 1
                     continue
                 if target == rel:

@@ -1025,8 +1025,21 @@ dict / list なので、中身が同じなら(キーの順に依らず)同じと
 この辺は**宣言の参照であって包含ではない**(先は他の関数の定義や、ファイルスコープの Var のことがある): 関数が持つノードを
 集める走査(`list` の callers / callees、`analyze` の call_tree、図の本体)と「このノードを持つ親」を引く所(図の持ち主、
 `--all-variants` の親の比較)は `orionparser.graph.walk`(`contains` / `is_reference` / `ast_parents`)を使い、`decl_place` の
-ある `ast` 辺を辿らない。ブロック内の宣言だけが指すノードの親は最初の Block。報告される呼び出し関係は
-`tools/conformance/check_c_calls.py` で clang と比べる。
+ある `ast` 辺を辿らない。ブロック内の宣言だけが指すノードの親は最初の Block。
+
+**報告する呼び出し関係**(`list` の callers / callees と `calls`、`analyze` の call_tree、コールツリー)は**書かれた呼び出し**
+(§6.1 の Call、§12.8 の構文上の形)を数える: 余分な・上書きされた初期化子、`typeof` / `sizeof` の被演算子、宣言子と引数の
+配列の要素数、`_Alignas(式)`、関数の中で宣言した型の中(`enum { N = sizeof(f()) };`)の呼び出しを含み、GNU の範囲指示子の値は
+1 回。コールツリーの辺の `weight`(`×n`)は呼び出しの数で、再帰・循環で呼び先側と呼び元側の両方の探索が同じ呼び出しに
+当たっても 1 回。式を通した呼び出し(`(*f)()`、`_Generic(…)()`、`getf()()`)は直接呼び出しに数えず、候補か `Unresolved`(§6.4)。
+
+`tools/conformance/check_c_calls.py`(事例と c_projects、`--corpus zlib / lua / c-testsuite` は 1 ファイルずつと zlib・lua の
+プロジェクト全体)は読む側の出力を clang と比べる。正解は libclang の構文上の形(`_Alignas` の中だけ JSON の `AlignedAttr`)、
+呼び先は §7 のリンクの規則(`check_c_project.linker`。inline 定義と weak は各単位の `clang -c` の `llvm-nm` の記号で決める。
+ヘッダで定義された関数も)。式を通した呼び出しは位置が一致し、clang の `getReferencedDeclOfCallee` が 1 つの関数に定まる
+ものはその関数が候補にあること。Orion の誤りで未修正のものは道具の `KNOWN` に事例と行で登録し、ほかの差と、登録した差が
+消えたとき(known but gone)は失敗にする。今の登録は `__builtin_choose_expr(…)()` に候補が付かないこと(§6.4 の解析が
+選ばれた側を辿らない)の 2 件。
 
 プロジェクトの検証(`tools/conformance/check_c_project.py`): zlib(15 ファイル)と Lua(34 ファイル)を `.c` から
 `build_project` で作る。前処理は oracle の `.i` と同じ設定(manifest の `-I`/`-D` と、fetch_c_corpus の `CPP_FLAGS` の
