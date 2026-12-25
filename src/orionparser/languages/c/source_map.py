@@ -622,7 +622,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
 
 # (the errors of GetFullTypeForDeclarator, for a type name)
 _TYPE_NAME_ERROR = re.compile(r": (?:array size|size of array|zero size|array is too large|array has|function cannot return|"
-                              r"_Atomic cannot|invalid vector|vector.size|'\w*vector\w*' attribute|'regparm'|zero vector)")
+                              r"_Atomic cannot|__\w+ is not supported on this target|invalid vector|vector.size|'\w*vector\w*' attribute|'regparm'|zero vector)")
 
 
 def _opened(source, start, end):

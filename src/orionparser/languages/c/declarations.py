@@ -500,7 +500,9 @@ class DeclarationRules:
             named = not closing.startswith(")") or parameter
             error.completion = ("" if typed else "int ") + ("orion_declared " if named else "") + closing
             if not named:               # (the type of the type name is not made)
-                error.type_name = 0, offset
+                begin = min([offset, *(state[slot][1] for slot in ("width", "sign", "complex", "type") if state[slot]),
+                             *(at for _, at in state["mods"])])
+                error.type_name = self.attribute_starts.get(begin, begin), offset
             error.unacted = getattr(error, "unacted", frozenset()) | {-1}      # (complete: no other analysis)
         return error
 

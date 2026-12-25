@@ -370,3 +370,21 @@ def test_declarator_of_an_unknown_type_does_not_crash(tmp_path):
     source = "int y; __typeof__(y.m) x = { [0] = 1 };\n"
     assert alike("1:20: member reference base type 'int' is not a structure or union",
                  verdicts(tmp_path, [source], "gnu", TARGETS[0])[0])
+
+
+def test_type_name_with_a_specifier_conflict_is_not_made(tmp_path):
+    """`sizeof(__int128 int)`: the specifiers' error, not that of a type the target does not have; the type names before
+    it keep their errors."""
+    sources = ["int k = sizeof(__int128 int);\n", "int j = sizeof(int[-1]); int k = sizeof(int char);\n"]
+    for target in TARGETS:
+        found = verdicts(tmp_path, sources, "gnu", target)
+        assert alike("1:25: cannot combine with previous '__int128' declaration specifier", found[0]), (target, found)
+        assert alike("1:20: array size is negative", found[1]), (target, found)
+
+
+def test_attributes_of_a_label(tmp_path):
+    """They are looked at once the declaration is read, and those that no label can have are ignored."""
+    sources = ["void h(int n) { L: __attribute__((weak(1))) char x; }\n",
+               "void h(int n) { L: __attribute__((aligned(3))) char x }\n"]
+    found = verdicts(tmp_path, sources, "gnu", TARGETS[0])
+    assert alike("ok", found[0]) and alike("1:54: expected ';' at end of declaration", found[1]), found
