@@ -68,7 +68,7 @@ def refused_name(stack, scope, previous, peek):
     if imported and kind == "LBRACE":
         following = peek()
         return None if following is None or following.value == "as" else (1003, None)
-    if kind == "IMPORT":
+    if kind == "IMPORT" and stack[-2] in {"module_items", "body", "EXPORT"}:
         following = peek()
         if following is not None and following.value in {"=", ","}:
             return 1109, following
@@ -202,10 +202,11 @@ def holds_await(statement):
 
 @dataclass
 class Row:
-    """A statement of the first pass: where its leading trivia starts, its end, and the flag."""
+    """A statement of the first pass: where its leading trivia starts, its end, the flag, and its first token."""
     start: int
     end: int
     awaits: bool
+    first: int = -1
 
 
 @dataclass
@@ -226,7 +227,7 @@ def rows_of(statements, awaits, skipped=()):
         index = bisect_right(skipped, first)
         if index:
             start = max(start, skipped[index - 1])
-        rows.append(Row(start, end, flag))
+        rows.append(Row(start, end, flag, first))
         start = end
     return rows
 
@@ -283,6 +284,11 @@ def assemble(rows, errors, parse_again, fail):
 
         parsed, end = parse_again(rows[start].start, ended, boundary)
         segments.append(Segment(rows[start].start, end, None, parsed=parsed))
+        if position >= 0 and end == rows[position].start:
+            # The compiler has scanned the first token of the statement that follows, with its lexical error.
+            for error in errors:
+                if getattr(error, "token_start", None) == rows[position].first:
+                    fail(error)
         start = following(position, True) if position >= 0 else -1
     if position >= 0 and rows:
         keep(position, len(rows))

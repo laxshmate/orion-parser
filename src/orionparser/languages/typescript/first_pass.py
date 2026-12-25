@@ -48,8 +48,7 @@ _NO_STATEMENT = frozenset("DOT OPTIONAL RPAREN RBRACKET COMMA COLON QUESTION ASS
 _BINDING_START = frozenset("IDENTIFIER LET LBRACE LBRACKET PRIVATE_NAME".split())
 _CALLEES = frozenset("member call optional_base optional_chain ts_arguments SUPER IMPORT DEFER_CALL decorator_member decorator_call "
                      "decorator_optional decorator_optional_base".split())
-_STATEMENT_LISTS = frozenset("module_items body RPAREN ELSE DO COLON".split())
-_DECLARATORS = frozenset("CONST VAR LET FOR_LET USING".split())
+_DECLARATORS = frozenset("CONST VAR LET FOR_LET USING using_keyword".split())
 _LIST_ERRORS = {"arguments": 1135, "array": 1137, "object": 1136}
 _LIST_ENDS = {"arguments": "RPAREN", "array": "RBRACKET", "object": "RBRACE"}
 # The recovery of the grammar's own scanner is exact after these.
@@ -205,6 +204,7 @@ class FirstPassRules:
         token.escaped, token.provisional_lexical_error = False, error
         token.quasi = {"type": "TemplateElement", "value": {"raw": "", "cooked": ""}, "tail": True, "range": [start, error.offset]}
         self.lexer.lexpos = error.offset
+        error.token_start = start
         return token
 
     def follow_first_pass(self, parser, token, peek, upcoming):
@@ -508,7 +508,7 @@ class FirstPassRules:
         if ending[0] == "THROW" and previous.type == "IDENTIFIER" and parser.symstack[-2].type == "THROW":
             raise InexactFirstPass("a name after throw")
         if not self.new_line(token):
-            self.report_missing_semicolon(parser, token, previous, unknown)
+            self.report_missing_semicolon(token, previous, unknown, ending[0])
         return ["SEMICOLON"]
 
     def statement_start(self, parser, token, unknown):
@@ -569,6 +569,8 @@ class FirstPassRules:
                     self.script_pass.report(diagnostic(at, "identifier expected", code=1003, length=0))
                     return ["IDENTIFIER"]
             return []
+        if parser.symstack[-1].type == "OPTIONAL" and token.type in {"DOT", "OPTIONAL", "NOT"}:
+            raise InexactFirstPass("an access after an optional access without its name")    # it ends the expression
         self.report_token(token, 1003, "identifier expected")
         return ["IDENTIFIER"]
 
@@ -639,11 +641,12 @@ class FirstPassRules:
             return None
         return ["SEMICOLON"]
 
-    def report_missing_semicolon(self, parser, token, previous, unknown):
+    def report_missing_semicolon(self, token, previous, unknown, before):
         if previous.type in {"TEMPLATE", "TEMPLATE_TAIL"}:
             raise InexactFirstPass("a tagged template before the missing semicolon")
         # The statement so far is one name: it is still on the stack, behind the statements before it.
-        name_only = parser.symstack[-1] is previous and parser.symstack[-2].type in _STATEMENT_LISTS
+        stack = self.parser.symstack
+        name_only = stack[-1] is previous and stack[-2].type == before
         if not name_only or previous.type != "IDENTIFIER" or not previous.value:
             self.report_token(token, 1005, "expected ';'")
             return
