@@ -121,6 +121,27 @@ CASES = [
     ('x.ts', 'for(let a b;;);', [1005, 10, 1]),
     ('x.mts', '`${await /{/}`;\nf({a:1});', ['ExpressionStatement', 'ExpressionStatement']),
     ('x.mts', 'f(`${`${await /{a/}`}`);\ntype T=await;', ['ExpressionStatement', 'TSTypeAliasDeclaration']),
+    # What the first pass took for an error or a boundary by mistake: ordinary code around an awaited regular expression.
+    ('x.mts', '@d() class C{}\nawait /a+/;', ['ClassDeclaration', 'ExpressionStatement']),
+    ('x.mts', 'class C{@d() x}\nawait /a/;', ['ClassDeclaration', 'ExpressionStatement']),
+    ('x.ts', '{class{@g<>()m}}await/x/;export{}', ['BlockStatement', 'ExpressionStatement', 'ExportNamedDeclaration']),
+    ('x.mts', 'a?.<T>();\nawait /a+/;', ['ExpressionStatement', 'ExpressionStatement']),
+    ('x.mts', 'class C{\n  *b(){}\n}\nawait /x/;', ['ClassDeclaration', 'ExpressionStatement']),
+    ('x.mts', 'await /^a/\nasync function g(await){}', ['ExpressionStatement', 'FunctionDeclaration']),
+    ('x.mts', 'async function g({await}){}\nawait /x/;', ['FunctionDeclaration', 'ExpressionStatement']),
+    ('x.mts', 'class C{async m({await}){}}\nawait /a+/;', ['ClassDeclaration', 'ExpressionStatement']),
+    ('x.mts', 'f()\nfoo bar\nawait /x/', [1434, 4, 3]),
+    ('x.mts', "import 'm' // c\nconts x = 1\nawait f()", [1435, 16, 5]),
+    ('x.cts', 'a++\nb await/}/?(b):d', [1434, 4, 1]),
+    ('x.mts', 'a?await /a./:b declare function z():void;', [1005, 15, 7]),
+    ('x.ts', 'using r=await/[/]/;export{}', ['VariableDeclaration', 'ExportNamedDeclaration']),
+    ('x.cts', 'await/?..r"/;(a)\nx', ['ExpressionStatement', 'ExpressionStatement', 'ExpressionStatement']),
+    ('x.tsx', "await/+/`${{//c\nimport await=require('')", [1005, 23, 5]),
+    ('x.mts', "await/a/a'\nawait", [1002, 10, 0]),
+    ('x.ts', 'export{}\nawait/()/;"\nawait', [1002, 20, 0]),
+    ('x.mts', '1e+\nawait /x/;', ['ExpressionStatement', 'ExpressionStatement']),
+    ('x.ts', 'await /a/;\nconst v = (', [1109, 9, 1]),
+    ('x.mts', '@d() class C{}\nawait !x;//', ['ClassDeclaration', 'ExpressionStatement']),
 ]
 
 

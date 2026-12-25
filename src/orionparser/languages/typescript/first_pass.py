@@ -15,6 +15,9 @@ an error in the way the compiler does, for these situations only:
 
 Every other error raises ``InexactFirstPass`` or is raised by the grammar.  The attempt is given
 up then: the boundaries of the statements are not known, and the caller must not guess them.
+
+A situation that is taken for one of these by mistake gives a diagnostic that does not exist.  The caller therefore
+reads the statement around a diagnostic once more with the grammar alone (``_ordinary_reading`` in ``pipeline.py``).
 """
 from copy import copy
 import re
@@ -46,8 +49,9 @@ _ENDS_EXPRESSION = frozenset(
 _ENDS_TYPE = frozenset("DIVIDE RPAREN RBRACKET RBRACE SEMICOLON COLON COMMA BIT_XOR REMAINDER ASSIGN".split())
 _NO_STATEMENT = frozenset("DOT OPTIONAL RPAREN RBRACKET COMMA COLON QUESTION ASSIGN ARROW ELLIPSIS ELSE CASE DEFAULT EXTENDS".split())
 _BINDING_START = frozenset("IDENTIFIER LET LBRACE LBRACKET PRIVATE_NAME".split())
-_CALLEES = frozenset("member call optional_base optional_chain SUPER".split())
-_DECLARATORS = frozenset("CONST VAR LET FOR_LET USING".split())
+_CALLEES = frozenset("member call optional_base optional_chain ts_arguments SUPER IMPORT DEFER_CALL decorator_member decorator_call "
+                     "decorator_optional decorator_optional_base".split())
+_DECLARATORS = frozenset("CONST VAR LET FOR_LET USING using_keyword".split())
 _LIST_ERRORS = {"arguments": 1135, "array": 1137, "object": 1136}
 _LIST_ENDS = {"arguments": "RPAREN", "array": "RBRACKET", "object": "RBRACE"}
 # The recovery of the grammar's own scanner is exact after these.
@@ -163,7 +167,6 @@ class FirstPassRules:
         super().reset(source, source_type)
         self.exact_first_pass = False
         self.first_pass_previous = None      # the last token given to yacc
-        self.first_pass_head = None          # the first token of the current statement
         self.broken_declarators = False      # a declarator list whose comma is missing
         self.first_pass_ended = False
         self.first_pass_queue = []
@@ -202,8 +205,9 @@ class FirstPassRules:
         token.type, token.value, token.cooked = kind, self.source[start:error.offset], ""
         token.lexer, token.lexpos, token.end_pos, token.lineno = self.lexer, start, error.offset, self.lexer.lineno
         token.escaped, token.provisional_lexical_error = False, error
-        token.quasi = {"type": "TemplateElement", "value": {"raw": "", "cooked": ""}, "tail": True}
+        token.quasi = {"type": "TemplateElement", "value": {"raw": "", "cooked": ""}, "tail": True, "range": [start, error.offset]}
         self.lexer.lexpos = error.offset
+        error.token_start = start
         return token
 
     def follow_first_pass(self, parser, token, peek, upcoming):
@@ -286,10 +290,11 @@ class FirstPassRules:
         previous = self.first_pass_previous
         token = LexToken()
         token.type, token.value, token.lexer = kind, {"SEMICOLON": ";", "NULL": "null"}.get(kind, ""), self.lexer
-        token.lexpos = token.end_pos = token_end(previous)
-        token.lineno = getattr(previous, "end_line", previous.lineno)
+        token.lexpos = token.end_pos = token_end(previous) if previous else 0
+        token.lineno = getattr(previous, "end_line", previous.lineno) if previous else 1
         token.escaped, token.missing_identifier, token.invalid_character = False, True, None
-        token.quasi = {"type": "TemplateElement", "value": {"raw": "", "cooked": ""}, "tail": True}
+        token.quasi = {"type": "TemplateElement", "value": {"raw": "", "cooked": ""}, "tail": True,
+                       "range": [token.lexpos, token.lexpos]}
         return token
 
     def end_of_first_pass(self):
@@ -321,6 +326,8 @@ class FirstPassRules:
         else:
             return None
         self.guard_progress(end.lexpos)
+        if previous.value in {"(", ",", "["} and not hasattr(previous, "item_start"):
+            previous.item_start = previous.item_end = end.lexpos    # what adjust_token records before a real token
         token = self.first_pass_previous = self.empty_token(supplied[0])
         token.span_start = token.span_end = token.lexpos
         self.parser.errok()
@@ -401,14 +408,15 @@ class FirstPassRules:
             # The body of an if, a loop or a label is an expression statement without its expression.
             return not self.at_statement(parser) and (
                 unknown or binary or (kind != "RBRACE" and kind != "END" and not starts_statement(kind, value)))
-        if previous.type in NEEDS_OPERAND:
+        # The word before can also be the name of a parameter ("async function f(await) {}").
+        if previous.type in NEEDS_OPERAND and (previous.type != "AWAIT" or stack[-1].type == "AWAIT"):
             return True
         if stack[-1].type == "LPAREN":
             if stack[-2].type in _CALLEES:
                 # An argument list skips other tokens, but takes a binary operator as an element.
                 return binary
             # "(..." starts an arrow function whatever follows.
-            return kind != "ELLIPSIS" and not ("FOR" in {stack[-2].type, stack[-3].type} or stack[-2].type.startswith("IMPORT"))
+            return kind != "ELLIPSIS" and "FOR" not in {stack[-2].type, stack[-3].type}
         if stack[-1].type in {"LBRACKET", "COMMA"}:
             if stack[-1].type == "LBRACKET" and not self.first_pass_accepts("RBRACKET"):
                 return True
@@ -444,12 +452,13 @@ class FirstPassRules:
             return None
         if self.broken_declarators:
             return self.next_declarator(token, unknown)
+        if self.stack_before(parser, "EMPTY_SEMI")[-1:] == ["class_elements"]:
+            if unknown:
+                raise InexactFirstPass("invalid character in a class body")
+            return []    # the grammar accepts the start of a member or gives up
         if self.at_statement(parser):
-            self.first_pass_head = token
             self.skipped_in_statement = False
             return self.statement_start(parser, token, unknown)
-        if self.first_pass_accepts("EMPTY_SEMI"):
-            self.first_pass_head = token    # the body of an if, a loop or a label
         if previous is None:
             return []
         supplied = (self.missing_part(parser, token) or self.missing_name(parser, token, unknown, peek)
@@ -502,7 +511,7 @@ class FirstPassRules:
         if ending[0] == "THROW" and previous.type == "IDENTIFIER" and parser.symstack[-2].type == "THROW":
             raise InexactFirstPass("a name after throw")
         if not self.new_line(token):
-            self.report_missing_semicolon(token, previous, unknown)
+            self.report_missing_semicolon(token, previous, unknown, ending[0])
         return ["SEMICOLON"]
 
     def statement_start(self, parser, token, unknown):
@@ -538,6 +547,9 @@ class FirstPassRules:
                 re.match(r"[a-z]", self.first_pass_previous.value) and self.first_pass_previous.type not in {"IDENTIFIER", "LET"})):
             if kind in {"NOT", "QUESTION"} and self.stack_before(parser, "COLON")[-1:] == ["object_key"]:
                 raise InexactFirstPass("a mark after a property name")
+            if (self.first_pass_previous.value in {"await", "yield"}
+                    and self.stack_before(parser, "COLON")[-1:] == ["property_key"]):
+                return []    # the name of a binding whatever the context is
             if (kind not in {"COLON", "LPAREN"} and token.value != "<"
                     and self.stack_before(parser, "COLON")[-1:] in (["object_key"], ["property_key"])):
                 self.report_token(token, 1005, "expected ':'")
@@ -560,6 +572,8 @@ class FirstPassRules:
                     self.script_pass.report(diagnostic(at, "identifier expected", code=1003, length=0))
                     return ["IDENTIFIER"]
             return []
+        if parser.symstack[-1].type == "OPTIONAL" and token.type in {"DOT", "OPTIONAL", "NOT"}:
+            raise InexactFirstPass("an access after an optional access without its name")    # it ends the expression
         self.report_token(token, 1003, "identifier expected")
         return ["IDENTIFIER"]
 
@@ -630,11 +644,13 @@ class FirstPassRules:
             return None
         return ["SEMICOLON"]
 
-    def report_missing_semicolon(self, token, previous, unknown):
+    def report_missing_semicolon(self, token, previous, unknown, before):
         if previous.type in {"TEMPLATE", "TEMPLATE_TAIL"}:
             raise InexactFirstPass("a tagged template before the missing semicolon")
-        head = self.first_pass_head
-        if head is None or head.lexpos != previous.lexpos or previous.type != "IDENTIFIER" or not previous.value:
+        # The statement so far is one name: it is still on the stack, behind the statements before it.
+        stack = self.parser.symstack
+        name_only = stack[-1] is previous and stack[-2].type == before
+        if not name_only or previous.type != "IDENTIFIER" or not previous.value:
             self.report_token(token, 1005, "expected ';'")
             return
         if previous.value in _CONTEXTUAL_NAMES:

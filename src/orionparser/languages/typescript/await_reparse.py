@@ -50,7 +50,7 @@ def refused_name(stack, scope, previous, peek):
     ``stack`` holds the kinds of the parser's symbols, ``scope`` the context of the token.
     """
     kind = previous.type
-    if kind in {"ARROW_PARAMS", "ASYNC_PARAMS"}:
+    if kind == "ARROW_PARAMS" or (kind == "ASYNC_PARAMS" and "ASYNC_ARROW_HEAD" in stack[-3:-1]):
         # The parameter list is read as an expression that awaits nothing.
         following = peek()
         if following is None or following.value not in {")", ":", ",", "="} or _OUTSIDE.intersection(stack[:-1]):
@@ -68,7 +68,7 @@ def refused_name(stack, scope, previous, peek):
     if imported and kind == "LBRACE":
         following = peek()
         return None if following is None or following.value == "as" else (1003, None)
-    if kind == "IMPORT":
+    if kind == "IMPORT" and stack[-2] in {"module_items", "body", "EXPORT"}:
         following = peek()
         if following is not None and following.value in {"=", ","}:
             return 1109, following
@@ -202,10 +202,11 @@ def holds_await(statement):
 
 @dataclass
 class Row:
-    """A statement of the first pass: where its leading trivia starts, its end, and the flag."""
+    """A statement of the first pass: where its leading trivia starts, its end, the flag, and its first token."""
     start: int
     end: int
     awaits: bool
+    first: int = -1
 
 
 @dataclass
@@ -226,9 +227,20 @@ def rows_of(statements, awaits, skipped=()):
         index = bisect_right(skipped, first)
         if index:
             start = max(start, skipped[index - 1])
-        rows.append(Row(start, end, flag))
+        rows.append(Row(start, end, flag, first))
         start = end
     return rows
+
+
+def kept_region(rows, offset):
+    """Where the kept statements around an offset start and end; None in an awaiting statement or at the first token after it."""
+    index = bisect_right(rows, offset, key=lambda row: row.start) - 1
+    if index < 0 or rows[index].awaits or index and rows[index - 1].awaits and offset <= rows[index].first:
+        return None
+    first = index
+    while first and not rows[first - 1].awaits:
+        first -= 1
+    return rows[first].start, rows[index].end
 
 
 def assemble(rows, errors, parse_again, fail):
@@ -283,6 +295,11 @@ def assemble(rows, errors, parse_again, fail):
 
         parsed, end = parse_again(rows[start].start, ended, boundary)
         segments.append(Segment(rows[start].start, end, None, parsed=parsed))
+        if position >= 0 and end == rows[position].start:
+            # The compiler has scanned the first token of the statement that follows, with its lexical error.
+            for error in errors:
+                if getattr(error, "token_start", None) == rows[position].first:
+                    fail(error)
         start = following(position, True) if position >= 0 else -1
     if position >= 0 and rows:
         keep(position, len(rows))

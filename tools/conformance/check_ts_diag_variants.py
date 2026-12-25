@@ -41,6 +41,13 @@ PLACES = ["await @", "const r = await @", "{ await @ }", "f(await @)", "`${await
 ENDS = [";\n", "\n", "; // c\n", " /*c*/\n", ";"]
 FOLLOWING = ["f({a:1});", "const o={a:1};", "interface I{a:1}", "type T=await;", "const x={await};", "enum E{await}", "await y;",
              "namespace N{const n=await;}", "class C{m(){return 1}}", "f(await);", "export default 1;", "const x=await=>1;", "`t`;"]
+# Ordinary code around an awaited regular expression that an earlier version of the first pass took for something else.
+NEIGHBOURS = ["@d() class C{}", "@d.e()\nexport class C{}", "@g<T>() class C{}", "class C{@d() x; @d() m(){}}", "class C{constructor(@d() a){}}",
+              "class C{\n  *b(){}\n}", "class C{\n  a(){}\n  *[Symbol.iterator](){}\n}", "class C{\n  static *b(){}\n  async *c(){}\n}", "class C{\n  x = 1\n  *b(){}\n}",
+              "a?.<T>();", "a?.b<T>();", "a?.();", "new A();", "import.meta.a();", "async function g(await){}", "async function g({await}){}",
+              "async function g([await], ...b){}", "class C{async m(await){}}", "x = {async m({await}){}}", "function* g({yield}){}", "using r = a;",
+              # typing errors behind a line without a semicolon, or with a lexical error
+              "f()\nfoo bar", "a.b\nconts x = 1", "import 'm'\nexprot const a = 1", "a++\nb c", "'abc", "a?.\n.b", "1e+", "const v = (", "f(", "* a", "% a"]
 
 
 def access():
@@ -72,6 +79,12 @@ def replay():
                 following = FOLLOWING[(i + 5 * j + k) % len(FOLLOWING)]
                 name, prefix = (("x.mts", ""), ("x.cts", ""), ("x.ts", "export {};\n"), ("x.tsx", "import a from 'b';\n"))[(i + j + k) % 4]
                 yield name, prefix + place.replace("@", body) + end + following
+    for i, neighbour in enumerate(NEIGHBOURS):
+        for j, body in enumerate(("/x/", "/a+/", "/^a$/", "/[/]/", r"/a\.b/", "/(a)/")):
+            name, prefix = (("x.mts", ""), ("x.ts", "export {};\n"), ("x.tsx", "import a from 'b';\n"))[(i + j) % 3]
+            yield name, f"{prefix}{neighbour}\nawait {body};"
+            yield name, f"{prefix}const r = await {body};\n{neighbour}"
+        yield "x.mts", neighbour + "\nawait f(); // c"
 
 
 def let():
