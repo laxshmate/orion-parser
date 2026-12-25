@@ -3301,6 +3301,17 @@ bf16 の定数の厳密な丸め。⑤ メッセージ中の型名: clang は ty
 | 検査役の nn(273、x86 GNU) | 143 | 273 |
 | 全組込み関数の探査(x86 2,814 / arm 2,026 / aarch64 10,398) | 170 / 337 / 418 | 2,803 / 2,015 / 10,391 |
 
+#### 12.22.23 担当 Zk の項目(属性の引数の式を通常の式と同じに・型属性の段・型名の属性・仮引数の後の構文の誤り)
+
+Checker 6 の報告(`docs/handoff/2026-12-25-checker6-report.md`)の差し戻し。正解役は clang 18.1.8(`-std=c17`。GNU モードは `-fgnu-keywords`、厳密モードは `-pedantic-errors`、x86-64・ARM・AArch64)。`GRAPH_SCHEMA_VERSION` は 26 のまま(判定だけの変更)。
+
+- **K1 属性の引数の中の拡張**: 通常の式と同じ抑止を受ける。引数の型名・`_Generic` などを C の構文解析器で読むとき、その位置の `#pragma GCC|clang diagnostic` と `__extension__` を元のファイルの答えで判定する(`parse_with_positions(override=…)`。以前は警告の群を切っても誤り)。
+  定義済みの列挙型(まだ定義の途中のものも)の名前は前方参照ではない(`enum e { A = 8 }; int x __attribute__((aligned(sizeof(enum e))));`)。同じ名前の構造体があれば、タグの種類の不一致(`use of 's' with tag type …`)で、前方参照の拡張ではない(普通の宣言 `struct s { int m; }; enum s *x;` でも)。
+  グラフの側の文言の群: `zero size arrays` は `-Wzero-length-array`、2 進数は `-Wgnu-binary-literal`、`'_Alignof' applied to an expression` は `-Wgnu-alignof-expression`(`-Wgnu` に入り `-Wpedantic` には入らない)、`?:` の省略と文の式もそれぞれの群。
+  配列を複合リテラルで初期化する拡張は `-Wgnu-compound-literal-initializer`(`-Wgnu` `-Wpedantic`)の Extension で、`__extension__` でも黙る。
+- **K2 整列**: `_Alignof` は配列の要素の型を見る(`_Alignof(int[])`、`__alignof__(g)`、柔軟配列。`_Alignof(struct q[])` は誤り)。関数型の整列は 3 ターゲットとも 4(`sizeof` は 1)。`_Alignas(型)` の型の誤りは、その型の位置で `_Alignof` と同じ(`_Alignas(struct q)`、厳密モードの `_Alignas(int(void))` `_Alignas(void)`)。
+- **K3 `__typeof__` の式**: 指定子を読む所で調べる(`operand_errors`、評価しない被演算子として)。初期化子の並び・後ろの宣言子より先。型が決まらない `__typeof__` の変数の `{ … }` で落ちない。
+
 ## 13. 寛容モード(構文エラーのあるファイル)(2026-12-08 追記)
 
 エディタで開いているファイルは書きかけが普通なので、構文エラーが 1 つあるだけでファイル全体が失敗する(従来の `[FAIL] x.c:2:28: unexpected ';'`)のでは使えない。

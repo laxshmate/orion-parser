@@ -263,6 +263,9 @@ class CUnit:
         """``file:line:col: message`` of a place in the preprocessed text, placed as a parse error is (the
         recorded original position, Clang's rule for tokens from macro expansions; spec §12.1.3)."""
         error = CParseError(self.source, offset, message)
+        following = getattr(self, "following", {}).get((offset, message))
+        if following is not None:           # (at the end of the token before the one at ``following``)
+            error.after_previous = following
         text = source_diagnostic(self.source, self.path, error)
         result = getattr(self, "preprocess_result", None)
         if result is not None:
@@ -643,6 +646,8 @@ def _attribute_after(source, offset, end):
     at = source.find("__attribute", offset, end)
     while at >= 0:
         between = source[offset:at]
+        if between.count("(") == between.count(")") and "," in between:
+            return end                      # (of another argument: `__builtin_va_arg(u, int __attribute__((…)))`)
         if between.count("(") <= between.count(")") and between.count("[") <= between.count("]") \
                 and between.count("{") <= between.count("}"):
             return at

@@ -877,16 +877,18 @@ class DeclarationRules:
         p.set_lexpos(0, p.lexpos(1))
         tagged = p.slice[2].type == "TAG_NAME"
         if tagged:
+            other = len(p) == 3 and self.visible_tag(p[2], p.stack) not in (None, "enum")
             self.declare_tag(p, "enum", p[2])
             # enum tags in the scopes (key ("enum", tag)): `enum E` before any `enum E { … }` is a forward
             # reference, an extension Clang reports under -pedantic ("ISO C forbids forward references to 'enum'
             # types", at the tag); it declares the tag
             key = ("enum", p[2])
-            known = key in self.file_scope or any(hasattr(sym, "scope") and key in sym.scope for sym in p.stack)
+            # (a structure of that name: a tag of the wrong kind, Sema's error — no forward reference)
+            known = other or key in self.file_scope or any(hasattr(sym, "scope") and key in sym.scope for sym in p.stack)
             if not known and len(p) == 3:
                 self.require_gnu(p.lexpos(2), "forward reference to an 'enum' type")
             scope = next((sym.scope for sym in reversed(p.stack) if hasattr(sym, "scope")), self.file_scope)
-            if len(p) > 3 or not known:
+            if (len(p) > 3 or not known) and not other:
                 scope[key] = None
         p[0] = {"type": "EnumSpecifier", "tag": p[2] if tagged else None,
                 "enumerators": p[4 if tagged else 3] if len(p) > 3 else None}

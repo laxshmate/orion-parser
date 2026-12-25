@@ -35,6 +35,7 @@ GROUPS = {
     "gnu-folding-constant": _GNU,                  # (the ICE one: `expression is not an integer constant expression; folding it …`)
     "gnu-folding-constant:vla": ("gnu",),          # (the VLA one: clang puts only this message of the group outside -Wpedantic)
     "gnu-flexible-array-initializer": _GNU,
+    "gnu-compound-literal-initializer": _GNU,
     "gnu-variable-sized-type-not-at-end": ("gnu",),
     "gnu-union-cast": _GNU,
     "format-pedantic": ("pedantic",),              # (not a member of -Wformat)
@@ -170,6 +171,13 @@ DIAGNOSTICS = [(re.compile(p), f, d) for p, f, d in (
     (r".*folding it to a constant is a GNU extension", "gnu-folding-constant", False),
     (r"variable length array folded to constant array", "gnu-folding-constant:vla", False),
     (r"GNU extension \((.*)\) outside GNU mode", None, False),     # (the parser's: see PARSER_FLAGS)
+    # (the graph's words for the parser's extensions, in an attribute's argument: spec 12.22.23 K1)
+    (r"zero size arrays are an extension", "zero-length-array", False),
+    (r"binary integer literals are a GNU extension", "gnu-binary-literal", False),
+    (r"'_Alignof' applied to an expression is a GNU extension", "gnu-alignof-expression", False),
+    (r"use of GNU \?: conditional expression extension", "gnu-conditional-omitted-operand", False),
+    (r"use of GNU statement expression extension", "gnu-statement-expression", False),
+    (r"initialization of an array of type .* from a compound literal", "gnu-compound-literal-initializer", False),
     (r"flexible array initialization", "gnu-flexible-array-initializer", False),
     (r"field '.*' with variable sized type .* not at the end", "gnu-variable-sized-type-not-at-end", False),
     (r".*may not be (?:used as an array element|nested in a struct) due to flexible array member",

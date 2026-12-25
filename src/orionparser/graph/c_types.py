@@ -3292,7 +3292,7 @@ class TypeChecks:
                 return
             if self.compatible(source[1], target[1]):
                 self.type_reject(offset, f"initialization of an array of type {self.show(target)} from a compound "
-                                         f"literal of type {self.show(source)} is a GNU extension", "ext")
+                                         f"literal of type {self.show(source)} is a GNU extension", "pedantic")
                 return
         is_char = element[0] == "b" and element[1] in ("char", "signed char", "unsigned char")
         wide_compatible = any(self.compatible(w, element) for w in self.wide_types().values())

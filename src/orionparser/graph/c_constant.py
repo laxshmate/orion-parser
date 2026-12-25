@@ -30,7 +30,7 @@ _STRUCTS = ("struct", "union")
 DEFAULT_LAYOUT = {
     "char": (1, 1), "short": (2, 2), "int": (4, 4), "long": (8, 8), "long long": (8, 8),
     "pointer": (8, 8), "float": (4, 4), "double": (8, 8), "long double": (16, 16), "_Bool": (1, 1),
-    "__int128": (16, 16), "_Float128": (16, 16), "__builtin_va_list": (24, 8), "void": (1, 1), "function": (1, 1),
+    "__int128": (16, 16), "_Float128": (16, 16), "__builtin_va_list": (24, 8), "void": (1, 1),
     "enum": (4, 4), "wchar_t": (4, 4),
 }
 
@@ -295,7 +295,7 @@ class Evaluator:
             if first == PTR:
                 return self.layout["pointer"]
             if first == FUN:
-                return self.layout["function"]
+                return 1, 4         # (ASTContext::getTypeInfo of a FunctionType: 4 on every target)
             length = dims[0] if dims else None
             element = self.size_align((base, derivs[1:]), dims[1:], depth + 1)
             if element is None or not isinstance(length, int) and length is not None:

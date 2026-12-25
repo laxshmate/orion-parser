@@ -403,10 +403,12 @@ class DeclChecks:
                 following = items[position + 1] if position + 1 < len(items) else None
                 name, chain = self.chain(item["declarator"])
                 groups = self.declarator_groups(declaration, item, following)
+                leading, trailing = self.attributes_beside(groups, item["declarator"])
+                self.check_attribute_parse(leading)
                 self.check_parameter_shapes(chain, names=True)
                 if groups:
                     self.bound_errors(chain, names)
-                self.check_attribute_parse(groups)
+                self.check_attribute_parse(trailing)
                 self.acting_on(self.name_offset(item["declarator"]), self.check_knr_parameter, declaration, item,
                                following, name, chain, groups, names)
 
@@ -414,6 +416,12 @@ class DeclChecks:
         """ActOnParamDeclarator for one declarator of an old-style parameter declaration."""
         specifiers = declaration["specifiers"]
         base = self.spec_ft(specifiers)
+        for spec in specifiers:             # (ConvertDeclSpecToType)
+            if isinstance(spec, dict) and spec.get("type") == "AtomicType":
+                self.acting_on(("specifiers", self.acting), self.check_atomic_specifier, spec)
+        self.about(None)
+        first, last = self.type_attribute_errors(groups, chain, self.name_offset(item["declarator"]))
+        self.release(first)
         if chain:
             if base is None:
                 self.check_new_tag_element(specifiers, chain)
@@ -424,6 +432,7 @@ class DeclChecks:
                     continue            # (a bound with a parameter in it: it names no node yet)
                 self.vla_bound(size)
                 self.check_bound(size, self.constant(size), name)
+        self.release(last)
         spec, own = self.declarator_attribute_split(declaration, item, following)
         self.acting_on(("later", self.acting), self.check_parameter_specifiers, declaration, specifiers, chain, spec,
                        own)
@@ -633,12 +642,14 @@ class DeclChecks:
             if p.get("type") == "Parameter":
                 name, pchain = self.chain(p.get("declarator"))
                 groups = self.parameter_groups(d, p)
+                leading, trailing = self.attributes_beside(groups, p.get("declarator"))
                 self.alignas_errors(p["specifiers"])
+                self.check_attribute_parse(leading)
                 self.check_parameter_shapes(pchain, depth=depth + 1)
                 if groups:
                     self.bound_errors(pchain, {self.chain(q.get("declarator"))[0] for q in d["parameters"]
                                                if q.get("type") == "Parameter"})
-                self.check_attribute_parse(groups)
+                self.check_attribute_parse(trailing)
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
                 self.acting_on(at if at is not None else self.start_of(p), self.check_parameter_declarator, p, name,
                                pchain, groups, {self.chain(q.get("declarator"))[0] for q in d["parameters"]
@@ -657,6 +668,15 @@ class DeclChecks:
 
     def check_parameter_declarator(self, p, name, pchain, groups, names):
         """ActOnParamDeclarator for one parameter of a parameter type list: its type, specifiers, attributes."""
+        first, last = self.type_attribute_errors(groups, pchain, self.name_offset(p["declarator"])
+                                                 if p.get("declarator") is not None else None)
+        # (the specifiers' own: a vector of a wrong size is with the specified type, before the chunks)
+        name_at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
+        made = self.hold(self.check_parameter_specifiers, p, p["specifiers"], pchain, *(
+            self.declarator_attribute_split(p, p) if groups else ((), ())))
+        specified = [kept for kept in made if name_at is not None and kept[0] < name_at and "vector" in kept[1]]
+        for kept in self.in_place(first, specified):
+            self.acting_on(("specifiers", name_at) if name_at is not None else self.acting, self.release, [kept[:3]])
         if pchain:
             base = self.spec_ft(p["specifiers"])
             if base is None:
@@ -666,11 +686,10 @@ class DeclChecks:
                 size = d.get("size") if d["type"] == "ArrayDeclarator" else None
                 if size is not None and not has_statement_expression(size) and not self.names_any(size, names):
                     self.check_bound(size, self.constant(size), name)    # (before the function's own Sema: audit9 Zc)
+        self.release(last)
         # (the attributes after the name: once the declarator's type is made, `int f(int x(void a, int b)
         # __attribute__((aligned(3))));`; spec 12.22.22)
-        name_at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
-        self.type_attributes(name_at, self.check_parameter_specifiers, p, p["specifiers"], pchain, *(
-            self.declarator_attribute_split(p, p) if groups else ((), ())))
+        self.type_attributes(name_at, self.release, [kept for kept in made if kept not in specified])
         if groups:
             self.type_attributes(name_at, self.check_attribute_sema, groups, "param",
                                  self.derive_ft(self.spec_ft(p["specifiers"]), pchain), name or "",
@@ -720,12 +739,22 @@ class DeclChecks:
     def check_type_name(self, type_name):
         if not self.check_on or not isinstance(type_name, dict):
             return
-        if self.attribute_around(type_name):
+        _, chain = self.chain(type_name.get("declarator"))
+        leading, trailing = self.type_name_groups(type_name)
+        self.check_attribute_parse(leading)
+        self.check_parameter_shapes(chain)
+        self.check_attribute_parse(trailing)
+        end = self.end_of(type_name)
+        begin = self.declarator_begin(type_name["declarator"]) if type_name.get("declarator") is not None else end
+        first, last = self.type_attribute_errors(leading + trailing, chain, end if begin is None else begin) \
+            if leading or trailing else ((), ())
+        self.release([kept[:3] for kept in first])
+        self.check_declarator_shape(self.spec_ft(type_name["specifiers"]), chain, specifiers=type_name["specifiers"])
+        self.release([kept[:3] for kept in last])
+        if trailing and chain:
             _, own = self.type_name_attribute_split(type_name)
-            own = [f for f in own if f[1] in ("vector_size", "ext_vector_type", "neon_vector_type",
-                                               "neon_polyvector_type")]
-            _, chain = self.chain(type_name.get("declarator"))
-            if own and chain:
+            own = [f for f in own if f[1] in _VECTOR_KINDS]
+            if own:
                 # (a vector attribute in a declarator chunk of the type name: a vector of the type there — Clang's
                 # BuildVectorType, "invalid vector element type", at the attribute's name; audit9 X R-C)
                 at = own[0][0]
@@ -738,10 +767,6 @@ class DeclChecks:
                 if t is not None and t[0] in ("p", "a", "f"):
                     self.type_reject(self.attribute_name_at(at, own[0][1]), f"invalid vector element type "
                                                                              f"{self.show(t)}")
-            return
-        _, chain = self.chain(type_name.get("declarator"))
-        self.check_parameter_shapes(chain)
-        self.check_declarator_shape(self.spec_ft(type_name["specifiers"]), chain, specifiers=type_name["specifiers"])
 
     # -- objects -----------------------------------------------------------------------------------------------
     def check_object_type(self, node, name, offset, t, storage, init, chain):
@@ -1015,12 +1040,12 @@ class DeclChecks:
             self.type_reject(self.tag_name_offset(spec), f"redefinition of '{tag}'")
 
     # -- sizeof ------------------------------------------------------------------------------------------------
-    def check_sizeof_complete(self, e, op, operand, operand_ct=None):
+    def check_sizeof_complete(self, e, op, operand, operand_ct=None, at=None):
         self.about(e)
         if not self.check_on:
             return
         if operand.get("type") == "TypeName":
-            t, at = self.type_name_ft(operand), self.start_of(e)
+            t, at = self.type_name_ft(operand), self.start_of(e) if at is None else at
             sizeless = self.sve_type_name(operand_ct)        # (not type_name again: it would define a tag twice)
         else:
             t, at = self.expr_ft(operand), self.operand_start(e)
@@ -1029,6 +1054,10 @@ class DeclChecks:
             what = "sizeof" if op == "sizeof" else "alignof"
             self.type_reject(at, f"invalid application of '{what}' to sizeless type '{sizeless}'")
             return
+        if op != "sizeof":
+            # (the alignment of an array is that of its elements: `_Alignof(int[])`; spec 12.22.23 K2)
+            while t is not None and t[0] == "a":
+                t = t[1]
         if t is None or self.void_t(t) or t[0] == "f":
             return
         if self.incomplete(t):
@@ -1115,6 +1144,20 @@ class DeclChecks:
         if not self.check_on or has_statement_expression(e) or self.names_unresolved(e) or self.defines_tag(e):
             return
         self.acting_on(None, self.attribute_operands, e)
+        if e.get("type") == "TypeName":         # (`_Alignas(type)`)
+            self.acting_on(None, self.type_operand_errors, e, "_Alignof", e, self.start_of(e))
+
+    def typeof_errors(self, e):
+        """operand_errors of the operand of a `__typeof__` among the specifiers (it is not evaluated)."""
+        if e.get("type") == "TypeName":
+            if self.check_on and not has_statement_expression(e) and not self.names_unresolved(e) and not self.defines_tag(e):
+                self.acting_on(None, self.attribute_operands, e)
+            return
+        self.unevaluated_operand += 1
+        try:
+            self.operand_errors(e)
+        finally:
+            self.unevaluated_operand -= 1
 
     def bound_errors(self, chain, names):
         """operand_errors of the array bounds in ``chain`` (a parameter's, read before the attributes after them) that
