@@ -3,6 +3,24 @@ places where offsets are easy to get wrong.  javac has to accept each one in its
 of javac, not written down here."""
 
 CASES = {
+    "escaped brackets of type arguments": r"class A { B<C<D\u003e\u003e a; B<C<D<E\u003e>\u003e b; B<C<D>\u003e c; B<C<D\u003e> d; "
+        r"Object o = new B<C<D\uu003e\u003e(); B<C<D>[]\u003e e; B<? extends C<? super D<E\u003e\u003e\u003e f; B<@X ? extends @Y C<D\u003e\u003e g; "
+        r"B<@X C<D\u003e\u003e.F h; <T extends B<C<D\u003e\u003e\u003e void m() { } <T extends B<C\u003e, U extends @X B<C<D\u003e>\u003e void n() { } "
+        r"boolean i = x instanceof B<C<D\u003e\u003e && y instanceof B<C<?\u003e\u003e, j = z instanceof B<C<?>\u003e; }",
+    "annotated references as operands": "class A { boolean a = @X B::c == d, b = @X B::c == d == e && f; Object g = @X B::c != null ? d : e, "
+        "h = @X B::c + 1 instanceof I, i = @X B::c instanceof I, j = x + @X B::c, k = c ? @X B::c : @X B::d; void f() { if (@X B::c) ; "
+        "while (@X B::c == 1) ; f(@X B::c == d); return @X B::c; } int s = switch (@X B::c) { case 1 -> @X B::c == 1; case 2 -> @X B::c; }; "
+        "Object l = () -> @X B::c == 1; int[] m = { @X B::c, @X B::d == 1 }; }",
+    "annotated references behind casts": "class A { Object a = (B<C>) @X D::e, b = (B[]) @X int[]::new, c = (B<C> & D) @X E::f, d = (int) @X G::h, "
+        "e = (B<C>) (D<E>) @X F::g, f = (B<C>) +1, g = (B<C>) - x, h = (B[]) ++y; }",
+    "final before record patterns": "class A { boolean p = o instanceof final B(final C(var x), int y); void f(Object o) { switch (o) { "
+        "case final B(int a) -> { } case B(int a, final C(int b)) -> { } case final D<E>(final int c) when c > 1 -> { } default -> { } } } }",
+    "annotated references as arguments": "enum A { P(@X String::new), Q(@X B::c, @X B::d) { }, R(@X B::c == 1), S(1, @X B::c); }",
+    "Ctrl-Z behind a module": "module m { }\n/* c */ // d\n\x1a",
+    "escaped Ctrl-Z behind a module": "open module m { requires a; } \\u001a",
+    "Ctrl-Z behind a class": "class A { }\n\x1a",
+    "annotations on the brackets of every variable": "class A { int a, b @X [], c @Y [] @Z(1) [] = d, e[] @X []; void f() { int g[], h @X []; for (int i, j @X []; ; ) ; } }",
+    "empty documentation comments": "/**/ class A { /***/ int a; /** */ void f() { } /** * */ int b, c; /** x */ /**/ int d; /*\\u002a/ int e; /** */ // x\n int g; }\n/**\n *\n */ class B { }",
     "empty file": "",
     "only comments": "// one\n/* two */\n",
     "only a doc comment": "/** nothing */\n",
