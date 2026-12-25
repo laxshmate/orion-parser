@@ -2132,7 +2132,10 @@ class CGrammar(DeclarationRules, LexicalRules):
         """The missing `;` after the `}` at ``end`` of a tag's body: what Sema found in the body comes first (`struct z {
         int a __attribute__((aligned(n))); } 5;`; spec 12.22.22)."""
         error = self.error(end, f"expected ';' after {tag}")
-        if not self.tolerant and not hasattr(error, "cut"):
+        kinds = [getattr(sym, "type", None) for sym in parser.symstack]
+        start = max((i for i, k in enumerate(kinds) if k in ("ENUM", "STRUCT", "UNION", "aggregate_keyword")), default=0)
+        based = start > 1 and kinds[start - 1] == "ENUM_COLON"      # (`enum E : enum F { X } {`: E is not made)
+        if not self.tolerant and not hasattr(error, "cut") and not based:
             text = completion(parser, parser.statestack)
             if text is not None:
                 error.cut, error.completion = end, text

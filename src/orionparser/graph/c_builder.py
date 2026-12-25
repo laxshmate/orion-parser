@@ -5779,7 +5779,8 @@ def _calls_builtin(e):
             pending.extend(x)
         elif isinstance(x, dict):
             if x.get("type") == "CallExpression" and _BUILTIN.fullmatch(x["callee"].get("name") or "") \
-                    and x["callee"]["name"] != "__builtin_choose_expr":
+                    and x["callee"]["name"] != "__builtin_choose_expr" \
+                    or x.get("type") == "BuiltinExpression" and x.get("name") != "__builtin_offsetof":
                 return True
             if x.get("type") == "CompoundLiteral" and not (
                     all(isinstance(item, dict) and item.get("type") == "NumericLiteral" for item in x.get("elements") or ())
