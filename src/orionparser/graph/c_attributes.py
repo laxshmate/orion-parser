@@ -774,7 +774,11 @@ class AttributeChecks:
             if known is None:
                 continue
             low, high, wanted, error = known
-            self.about(None)
+            # (those of a label before the declaration: ProcessDeclAttributes of the label, once its statement is read)
+            labelled = kind in ("var", "function", "typedef") and self.unlabelled([item["at"]]) == []
+            if labelled and wanted is not None and not error:
+                continue                    # (a label is no subject of it: ignored)
+            self.about(self.cur_decl if labelled else None)
             if wanted is not None and not (wanted & subjects):
                 if error:
                     at = getattr(self, "attr_declarator_at", None)
@@ -799,12 +803,12 @@ class AttributeChecks:
                     self.type_reject(other["at"], f"'{item['written']}' and '{other['written']}' attributes are not "
                                                   f"compatible")
             count = len(item["args"] or ())
-            if count:
+            if count and not labelled:
                 self.about(self.argument_place(item["args"][0][0], item["args"][-1][1]))
             if item["at"] in self.__dict__.get("type_attributes_done", ()):
                 if name == "regparm" or count != 1:
                     continue            # (reported with the declarator's type: type_attribute_errors)
-            elif name == "regparm" and kind == "var" and self.unlabelled([item["at"]]) == []:
+            elif name == "regparm" and labelled:
                 continue                    # (a label's: no type)
             elif self.check_attribute_count(item, count, low, high):
                 continue
