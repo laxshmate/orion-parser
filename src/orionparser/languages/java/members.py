@@ -354,6 +354,7 @@ class MemberRules:
             return
         call = len(p)-5
         target = p[call]
+        self.check_explicit_arguments(p[call-1], p.lexpos(call-1))
         p[0] = {"type": "ConstructorInvocation", "target": target, "arguments": p[call+2]}
         if p[call-1]:
             p[0]["typeArguments"] = p[call-1]
@@ -621,7 +622,13 @@ class MemberRules:
             self.check_named_type(qualifier["name"], p.lexpos(1))
         p[0] = self.method_reference(qualifier, p[len(p)-2], p[len(p)-1], p.lexpos(len(p)-1))
 
+    def check_explicit_arguments(self, arguments, offset):
+        """Type arguments of a call, a constructor or a method reference (JLS 8.8.7.1, 15.9, 15.12, 15.13)."""
+        if any(argument["type"] == "Wildcard" for argument in arguments or ()):
+            raise self.source.error(offset, "wildcard in explicit type arguments")
+
     def method_reference(self, qualifier, arguments, name, offset):
+        self.check_explicit_arguments(arguments, offset)
         if qualifier.get("dimensions") and name == "new" and arguments:
             raise self.source.error(offset, "array constructor reference cannot take type arguments")
         return {"type": "MethodReference", "qualifier": qualifier, "typeArguments": arguments, "name": name}
@@ -778,7 +785,47 @@ class MemberRules:
             p[0] = {"type": "CaseConstants", "values": p[2], "includesDefault": combined}
         else:
             self.check_top_pattern(p[2], p.lexpos(2))
+            if not self.is_seen_as_pattern(p[2]) and self.has_final_record(p[2]):
+                raise self.source.error(p.lexpos(2), "record pattern type cannot have modifiers")
             p[0] = {"type": "CasePattern", "pattern": p[2], "guard": p[4] if len(p) == 5 else None}
+
+    @staticmethod
+    def has_final_record(pattern):
+        pending = [pattern]
+        while pending:
+            node = pending.pop()
+            if "components" in node:
+                if "modifiers" in node:
+                    return True
+                pending.extend(node["components"])
+        return False
+
+    @staticmethod
+    def is_seen_as_pattern(pattern):
+        """Does javac's lookahead (JavacParser.analyzePattern) take what follows `case` for a pattern?  It gives up at
+        `final`, `A<B>.C` and `A<B>[]`.  The grammar allows these, so they are read all the same; but a `final` before
+        a record pattern is there only because javac takes it, and is refused where javac does not."""
+        if "components" in pattern and "modifiers" in pattern or \
+                "variable" in pattern and pattern["variable"]["modifiers"]:
+            return True
+        seen, pending = False, [pattern]
+        while pending:
+            node = pending.pop()
+            record = "components" in node
+            modifiers = node.get("modifiers", ()) if record else node["variable"]["modifiers"]
+            kind = node["recordType"] if record else node["variable"]["parameterType"]
+            if "final" in modifiers:
+                return seen
+            segments = kind.get("segments", ())
+            if any(segment["arguments"] for segment in segments):
+                return bool(not any(segment["arguments"] for segment in segments[:-1]) and not kind.get("dimensions"))
+            if kind.get("dimensions") or record and not node["components"]:
+                return True
+            if record:
+                pending.extend(reversed(node["components"]))
+            else:
+                seen = True
+        return seen
 
     def p_case_constants(self, p):
         """constants : conditional
@@ -822,8 +869,8 @@ class MemberRules:
             p[0] = {"type": "TypePattern", "variable": p[1]}
         else:
             target = p[len(p)-4]
-            if len(p) == 6:
-                raise self.source.error(p.lexpos(1), "record pattern type cannot have modifiers or annotations")
+            if len(p) == 6 and any(isinstance(modifier, dict) for modifier in p[1]):
+                raise self.source.error(p.lexpos(1), "record pattern type cannot have annotations")
             pending = [target]
             while pending:
                 value = pending.pop()
@@ -834,6 +881,8 @@ class MemberRules:
                 elif isinstance(value, list):
                     pending.extend(value)
             p[0] = {"type": "RecordPattern", "recordType": target, "components": p[len(p)-2]}
+            if len(p) == 6:                     # javac takes `final` here, the grammar of JLS 14.30.1 does not
+                p[0]["modifiers"] = p[1]
 
     def p_pattern_list(self, p):
         """pattern_list_opt : empty
@@ -956,6 +1005,7 @@ class MemberRules:
         if p[1] is not None:
             p[0]["qualifier"] = p[1]
         if len(p) == 7:
+            self.check_explicit_arguments(p[2], p.lexpos(2))
             p[0]["constructorTypeArguments"] = p[2]
 
     def p_new_type(self, p):
@@ -1050,6 +1100,7 @@ class MemberRules:
     def p_explicit_invocation(self, p):
         """primary : name '.' type_arguments IDENT '(' arguments_opt ')'
                    | primary '.' type_arguments IDENT '(' arguments_opt ')'"""
+        self.check_explicit_arguments(p[3], p.lexpos(3))
         receiver = {"type": "NameExpression", "name": p[1]} if p.slice[1].type == "name" else p[1]
         p[0] = {"type": "MethodInvocation", "name": p[4], "receiver": receiver, "arguments": p[6], "typeArguments": p[3]}
 
@@ -1076,6 +1127,7 @@ class MemberRules:
         else:
             p[0] = {"type": "MethodInvocation", "name": p[ident], "receiver": base, "arguments": p[ident+2]}
             if explicit:
+                self.check_explicit_arguments(p[i], p.lexpos(i))
                 p[0]["typeArguments"] = p[i]
 
     def p_arguments_opt(self, p):

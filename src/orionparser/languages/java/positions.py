@@ -495,6 +495,10 @@ class Placer:
             self.node(value["test"], _join(s[3], s[4]))
             self.carry(value["test"], s[4].value)
 
+    def p_pattern(self, p, value):
+        if len(p.slice) == 6:
+            self.put(value, "modifiers", p.slice[1].at)
+
     def p_unary(self, p, value):
         s = p.slice
         if s[-1].type == "LIMIT_NUMBER":
