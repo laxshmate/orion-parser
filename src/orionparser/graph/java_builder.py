@@ -1522,7 +1522,7 @@ class _Builder:
 
         The specification says the latter only of variables without an initializer.  javac says it of every variable,
         which makes a difference in two places: a variable initialized in one ``case`` and assigned in a later one,
-        and code a constant condition cuts off, where every variable is definitely unassigned (§16)."""
+        and code no way leads to (``has_cut``), where every variable is definitely unassigned (§16)."""
         written = {}
         for var in self.locals:
             data = self.nodes[var.node]
@@ -1558,7 +1558,8 @@ class _Builder:
                     data["effectively_final"] = True
 
     def has_cut(self, body):
-        """Is there a condition in the code that is constant, so that one of its ways is never taken?"""
+        """Is there code that is allowed though no way leads to it: behind a condition that is constant, or the update
+        of a ``for`` / the condition of a ``do`` whose body never gets to its end?"""
         pending = [body]
         while pending:
             node = pending.pop()
@@ -1571,6 +1572,8 @@ class _Builder:
             elif kind == "BinaryExpression" and node["operator"] in ("&&", "||"):
                 if self.reach.truth(node["left"]) is not None or self.reach.truth(node["right"]) is not None:
                     return True
+            if kind in ("ForStatement", "DoWhileStatement") and self.reach.ends(node["body"])[0] is not True:
+                return True
             pending.extend(children(node))
         return False
 

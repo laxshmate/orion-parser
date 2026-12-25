@@ -201,9 +201,11 @@ class Assign:
 
     def file(self):
         return ("class A { static final boolean Y = true, N = false; boolean p, q; boolean t(int x) { return p; }\n" +
-                "\n".join(f"void m{i}(int k) {{ int a, b, c; {self.statements(0, ())} }}" for i in range(3)) + "\n}\n")
+                "\n".join(f"void m{i}(int k) {{ int a, b, c, d = 0, e = 0; {self.statements(0, ())} }}" for i in range(3)) + "\n}\n")
 
     def assign(self):
+        if self.rng.random() < 0.25:
+            return self.rng.choice(["d++", "e--", "d += 1", "e = d", "d = e = 1", "k++", "k = 2"])
         return f"{self.rng.choice('abc')} = {self.rng.choice(['1', 'k', '(' + self.rng.choice('abc') + ' = 2)'])}"
 
     def condition(self, level=0):

@@ -93,3 +93,6 @@ class A { static final boolean Y = true; void f(int a, int b, Object o) { while 
 @interface N { int value(); } enum E { @N(E.K) @Deprecated P, @N(2) Q { }; static final int K = 1; static E e = P, f = Q; }
 //# assigned-behind-a-partly-constant-condition
 class A { static final boolean N = false; boolean t(int x) { return true; } void f(boolean p) { int a, b, c, d; do { a = 1; } while (!(t(1) || !N)); do { b = 1; } while (t(1) && N); if (p ? N : N && p) c = 1; c = 2; for (; p || true; ) { d = 1; if (p) break; } } }
+//# assigned-in-an-update-that-is-never-reached
+class A { void f(int[] a) { for (int i = 0; i < a.length; i++) { a[i] = 1; break; } for (int j = 0; j < 3; j++) { if (a.length > j) continue; break; } L: for (int k = 0; k < 3; k++) { for (int m = 0; m < 3; m++) { continue L; } break; } } void g(int p, int q) { do { break; } while (p++ < 3); do { if (q > 1) continue; return; } while (q++ < 3); }
+  void h(int r) { for (; ; r = 1) { return; } } void k(int s, int t) { for (int n : new int[1]) { s = n; break; } while (t > 0) { t = 0; break; } } }

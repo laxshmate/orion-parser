@@ -222,6 +222,7 @@ MUTATIONS = [
     ("a catch parameter starts unassigned", "java_reach", 'thrown | self.bits.get(id(clause["parameter"]), 0)', 'thrown'),
     ("a pattern variable starts unassigned", "java_reach", 'return state | self.bits[id(node)]', 'return state'),
     ("constants that cut the flow are not looked for", "java_builder", '                    and not any(self.has_cut(body) for body in bodies):', '                    or False:'),
+    ("the update of a loop that never repeats is not looked for", "java_builder", 'if kind in ("ForStatement", "DoWhileStatement") and', 'if False and'),
     ("a multi-catch parameter is not final", "java_builder", 'or len(types) > 1      #', 'or False      #'),
     ("resources are not final", "java_builder", 'final=node["final"] or kind == J.D_RESOURCE)', 'final=node["final"])'),
     ("interface fields are not final", "java_builder", 'final=implicit or "final" in modifiers', 'final="final" in modifiers'),
