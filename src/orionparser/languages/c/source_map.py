@@ -548,6 +548,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         # of that declarator's own Sema come later, though they stand before; audit9 Z)
         unacted, begins = getattr(error, "unacted", ()), getattr(error, "begins", None)
         acted_from, later = getattr(error, "acted_from", None), getattr(error, "later", None)
+        type_name = getattr(error, "type_name", None)
         # (what stands before the syntax error is complete, and the parser finds an error of its Sema: `static int
         # x(void) 5` in a block; audit9 Zc)
         first = next(iter(getattr(unit, "collected_checks", ())), None) if getattr(error, "acts_first", False) \
@@ -568,6 +569,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 continue
             if begins is not None and at is not None and at >= begins:
                 continue
+            if type_name is not None and at is not None and at >= type_name and (
+                    start is None or _ARRAY_SIZE_ERROR.search(message)):
+                continue                # (the type of a type name whose `)` is missing; spec 12.22.23 K5)
             if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
             name_at = acting[1] if isinstance(acting, tuple) else acting
@@ -584,7 +588,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 continue                        # (it holds the literal: `if ((I4)5.xx)`)
             if literal is not None and at is not None and not at_once \
                     and not hasattr(extra.get("edit_preprocessed"), "literal") \
-                    and _attribute_begin(error.source_text, literal) <= at < literal:
+                    and _argument_begin(error.source_text, literal) <= at < literal:
                 continue                        # (the text of the attribute's argument with the literal in it: not read)
             if literal is not None and isinstance(name_at, int) and name_at < literal \
                     and _in_declarator_attribute(error.source_text, name_at, literal):
@@ -602,6 +606,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         if found or (complete and unacted and not extra.get("tolerant")):
             break               # (complete: the declarator was read as a whole, the tolerant analysis cuts it)
     return _first_found(found)
+
+
+_ARRAY_SIZE_ERROR = re.compile(r": (?:array size|size of array|zero size|array is too large)")
 
 
 def _first_found(found):
@@ -669,6 +676,25 @@ def _attribute_begin(source, offset):
             if not depth:
                 return offset               # (it is closed before)
     return begin if opened and depth > 0 else offset
+
+
+def _argument_begin(source, offset):
+    """Where the argument of a GNU attribute that holds ``offset`` begins (`aligned(*x), aligned(08)`: the ones before
+    it are read), or ``offset`` outside an attribute; spec 12.22.23 K9."""
+    begin = at = _attribute_begin(source, offset)
+    if begin == offset:
+        return offset
+    depth = 0
+    for i in range(begin, offset):
+        c = source[i]
+        if c in "([{":
+            depth += 1
+            at = i + 1 if depth <= 3 else at
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth <= 3:
+            at = i + 1
+    return at
 
 
 def _in_declarator_attribute(source, name_at, offset):

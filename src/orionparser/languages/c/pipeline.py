@@ -2060,7 +2060,10 @@ class CGrammar(DeclarationRules, LexicalRules):
             while end > 0 and self.source[end - 1].isspace():
                 end -= 1
             self.previous_end = end         # (the end of the GNU attributes: Clang's previous token)
-            if opener in ("PARAM_OPEN", "("):
+            if opener is None and not c23 and self.reading_function_declarator(parser):
+                error = self.before_declarator(self.error(token.lexpos, "expected function body after function "
+                                                                        "declarator"))
+            elif opener in ("PARAM_OPEN", "("):
                 error = self.error(token.lexpos, "expected ')'")
             elif opener == "tag":
                 error = self.after_previous_error(token.lexpos, "expected ';' at end of declaration list")
@@ -2070,6 +2073,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 error = self.after_previous_error(token.lexpos, "expected ';' after top level declarator")
         error.cut = token.lexpos
         error.completion = completion(parser, parser.statestack)
+        # (the text cut there is complete: no other analysis, which would read the `[` with the declarator)
+        error.unacted = getattr(error, "unacted", frozenset()) | {-1}
         raise error
 
     @staticmethod
@@ -2434,6 +2439,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 kinds = [sym.type for sym in parser.symstack[-4:]]
                 if self.stack_prefix(parser, "INC") is not None and self.stack_prefix(parser, "NUMBER") is None:
                     self.p_error(token)             # (after an expression)
+                if not getattr(token, "asm_group", None) and not self.tolerant and self.type_name_chunk_read(parser):
+                    raise self.type_name_unclosed(parser, token.lexpos)
                 self.typos_at_error(token)
                 if kinds[-3:] == ["PARAM_OPEN", "identifiers", ","]:
                     offset, message = token.lexpos, "expected identifier"       # (`f(a, __attribute__) int a;`)
@@ -2860,9 +2867,19 @@ class CGrammar(DeclarationRules, LexicalRules):
                     and previous in ("DECL_NAME", "]", ")") and braces and braces[-1] is None:
                 # (`struct { int x __attribute__((aligned(4))) : 2; }`: the attributes of a bit-field follow its width)
                 raise self.attribute_error(parser, token, token.lexpos, "expected ';' at end of declaration list")
-            if previous in ("DECL_NAME", "]") and token.type in ("[", "(", "PARAM_OPEN", ")") \
+            if (previous in ("DECL_NAME", "]") and token.type in ("[", "(", "PARAM_OPEN", ")")
+                or previous == ")" and token.type in ("[", "(", "PARAM_OPEN") and not self.tolerant
+                    and self.stack_prefix(parser, "INC") is None and self.declarator_read(parser)[1] is not None) \
                     and token.lexpos in (getattr(self, "attribute_starts", None) or {}):
-                self.attributes_end_declarator(token, parser)
+                try:
+                    self.attributes_end_declarator(token, parser)
+                except CParseError:
+                    if previous == ")" and self.open_bracket([sym.type for sym in parser.symstack]) == "PARAM_OPEN":
+                        # (the parameter is acted on before its `)` is wanted)
+                        self.lookahead_offset, self.lookahead_type = token.lexpos, ")"
+                        token.type = ")"
+                        yield token
+                    raise
             yield token
             if self.modifier_implicit is not None:
                 # `static f(a)`, `const *p`: the token opened the declarator (p_gnu_implicit_specifiers)
@@ -3539,6 +3556,21 @@ class CGrammar(DeclarationRules, LexicalRules):
     _STATEMENT_STARTS = frozenset({"{", ";", "IF", "WHILE", "DO", "FOR", "SWITCH", "RETURN", "BREAK", "CONTINUE",
                                    "GOTO", "CASE", "DEFAULT"})
 
+    def type_name_unclosed(self, parser, at):
+        """`expected ')'` at ``at``, where a type name ends: Sema has not made its type (source_map)."""
+        self.typos_at_error(None)
+        error = self.error(at, "expected ')'")
+        error.cut, error.completion = at, completion(parser, parser.statestack)
+        first = next((sym for sym in reversed(parser.symstack) if sym.type in ("specifiers", "builtin_specs", "named_specs",
+                                                                              "TYPE", "TYPEDEF_NAME")), None)
+        error.type_name = getattr(first, "lexpos", None)
+        return error
+
+    @staticmethod
+    def type_name_chunk_read(parser):
+        """The parser has read a type name that ends with an array or a parameter list: no attributes go after it."""
+        return parser.symstack[-1].type in ("]", ")") and _symbols_before(parser, ")")[-1:] == ["type_name"]
+
     def after_attributes(self, token, parser, previous, previous_token):
         """``token`` stands right after GNU attributes: an expression cannot follow those that begin a declaration, a
         parameter needs more than attributes, and an attribute of declarations does not appertain to a statement
@@ -3552,6 +3584,9 @@ class CGrammar(DeclarationRules, LexicalRules):
             attribute.type = attribute.value = "__attribute__"
             attribute.lineno, attribute.lexpos = token.lineno, start
             self.p_error(attribute)
+        if (token.type == ")" and previous == ")" or token.type not in (")", ",")) and self.type_name_chunk_read(parser):
+            # (`sizeof(int(void)(void) __attribute__((unused)))`: as after a `]`)
+            raise self.type_name_unclosed(parser, start)
         if token.type in (")", ",") and parser.symstack[-1].type in ("PARAM_OPEN", ",") \
                 and _symbols_before(parser, "TYPE")[-1:] in (["PARAM_OPEN"], [","]):
             raise self.error(start, "expected parameter declarator")

@@ -769,6 +769,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 if defined:
                     created.append(node)
             elif kind == "AtomicType":
+                self.attributes_read_before(spec, specs)
+                self.typeof_errors(spec["target"])
                 # (ConvertDeclSpecToType, with the declarator; audit9 Zg)
                 base = self.type_name(spec["target"])
                 if standalone or nameless:
@@ -1047,18 +1049,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 position = next(i for i, f in enumerate(member["members"]) if f is field)
                 self.cur_member = (member, field, member["members"][position + 1]
                                    if position + 1 < len(member["members"]) else None)
-                typed = []
-                try:
-                    self.type_attributes(own, lambda: typed.append(self.declaration_ft(info, chain, marks=marks)),
-                                         lists=self.parameter_list_spans(field["declarator"]))
-                    field_ft = typed[0]
-                finally:
-                    self.cur_member = saved_member
-                field_at = self.name_offset(field["declarator"])
                 groups = self.member_attribute_groups(member, field)
                 leading, trailing = self.attributes_beside(groups, field["declarator"])
                 self.check_attribute_parse(leading)
                 self.check_parameter_shapes(chain)
+                typed = []
+                try:
+                    self.type_attributes(own, lambda: typed.append(self.declaration_ft(info, chain, marks=marks)))
+                    field_ft = typed[0]
+                finally:
+                    self.cur_member = saved_member
+                field_at = self.name_offset(field["declarator"])
                 shape = self.hold(self.check_attribute_parse, trailing)
                 shape += self.hold(self.release_specified, info)
                 first, last, modes = self.made_type_errors(
@@ -2061,14 +2062,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         position = next((i for i, d in enumerate(declarators) if d is item), None)
         return declarators[position + 1] if position is not None and position + 1 < len(declarators) else None
 
-    def type_attributes(self, name_at, check, *args, lists=(), **kwargs):
+    def type_attributes(self, name_at, check, *args, **kwargs):
         """Run ``check``, which reports the errors of the attributes of the member or parameter whose name is at
         ``name_at`` (a vector's size, `mode` …): Sema makes those written after the name with the declarator
         (``("later", name_at)``), those among the specifiers before it; spec 12.22.22."""
         for held in self.hold(check, *args, **kwargs):
-            if name_at is None or "vector" not in held[1] and "mode" not in held[1] and any(
-                    a <= held[0] < b for a, b in lists):
-                acting = self.acting    # (of a parameter, in the parameter lists ``lists``: acted on before)
+            if name_at is None:
+                acting = self.acting
             elif held[0] > name_at or "mode" in held[1]:
                 acting = ("later", name_at)
             else:

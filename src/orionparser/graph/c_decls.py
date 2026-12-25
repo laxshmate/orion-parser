@@ -748,9 +748,12 @@ class DeclChecks:
         begin = self.declarator_begin(type_name["declarator"]) if type_name.get("declarator") is not None else end
         first, last = self.type_attribute_errors(leading + trailing, chain, end if begin is None else begin) \
             if leading or trailing else ((), ())
-        self.release([kept[:3] for kept in first])
+        for spec in type_name["specifiers"]:            # (ConvertDeclSpecToType)
+            if isinstance(spec, dict) and spec.get("type") == "AtomicType":
+                self.check_atomic_specifier(spec)
+        self.release([(*kept[:2], type_name) for kept in first])        # (once its `)` is read)
         self.check_declarator_shape(self.spec_ft(type_name["specifiers"]), chain, specifiers=type_name["specifiers"])
-        self.release([kept[:3] for kept in last])
+        self.release([(*kept[:2], type_name) for kept in last])
         if trailing and chain:
             _, own = self.type_name_attribute_split(type_name)
             own = [f for f in own if f[1] in _VECTOR_KINDS]
@@ -1029,8 +1032,9 @@ class DeclChecks:
             return
         data = self.nodes[found]
         if data.get("category") != keyword:
-            self.type_reject(self.start_of(spec), f"use of '{tag}' with tag type that does not match previous "
-                                                  f"declaration")
+            # (as the specifiers are read, before the declarator: `int f(enum s x[*u]);`)
+            self.acting_on(None, self.type_reject, self.start_of(spec), f"use of '{tag}' with tag type that does not "
+                                                                        f"match previous declaration")
             return
         defined = found in self.enum_defined if keyword == "enum" else data.get("is_complete")
         if body is not None and defined and not (self.param_scope is not None

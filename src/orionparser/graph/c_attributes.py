@@ -575,7 +575,7 @@ class AttributeChecks:
         what = "sizeof" if op == "sizeof" else "alignof"
         t = self.type_name_ft(operand)
         if t is not None and (self.void_t(t) or t[0] == "f"):
-            self.about(None)
+            self.about(e)
             self.type_reject(at, f"invalid application of '{what}' to a {'function' if t[0] == 'f' else 'void'} type",
                              "pedantic")
         elif t is not None:
@@ -585,7 +585,7 @@ class AttributeChecks:
                         and s.get("type") in ("StructSpecifier", "UnionSpecifier", "AggregateSpecifier", "EnumSpecifier")), None)
             if tag is not None and self.lookup_tag(tag["tag"]) is None and not self.chain(operand.get("declarator"))[1]:
                 words = self.source[self.start_of(tag):self.end_of(tag)].split()
-                self.about(None)
+                self.about(e)
                 self.type_reject(at, f"invalid application of '{what}' to an incomplete type '{' '.join(words)}'")
 
     def unevaluated_escape(self, text, at):
