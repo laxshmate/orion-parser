@@ -516,3 +516,35 @@ def test_block_scope_extern_does_not_own_the_file_scope_initializer(c_graph):
     assert [n["label"] for n in view["nodes"]] == ["a"] and view["edges"] == []
     process = [n for n in build_view(g, "dfd", "w")["nodes"] if n["type"] == "process"]
     assert [n["detail"] for n in process] == ["初期化"]
+
+
+def test_calltree_has_the_calls_written_in_types_declared_inside_a_function(c_graph):
+    """`enum { N = sizeof(f()) };` is a call written in the function, as `list` and `analyze` count it (§12.7)."""
+    g = c_graph("""\
+        int f(void) { return 0; }
+        void a(void) { enum { N = sizeof(f()) }; }
+        """)
+    assert [(e["to"].split("::")[-1], e["weight"]) for e in build_view(g, "calltree", "a")["edges"]] == [("f", 1)]
+    assert [n["label"] for n in build_view(g, "calltree", "f")["nodes"]] == ["f", "a"]
+
+
+def test_dfd_names_functions_on_the_same_line_in_the_order_of_their_files(tmp_path):
+    (tmp_path / "a.c").write_text("extern int v; void zz(void) { v = 1; }\n", encoding="utf-8", newline="\n")
+    (tmp_path / "b.c").write_text("extern int v; void mm(void) { v = 2; }\n", encoding="utf-8", newline="\n")
+    (tmp_path / "c.c").write_text("extern int v; void aa(void) { v = 3; }\nint v;\n", encoding="utf-8",
+                                  newline="\n")
+    from orionparser.graph.project import build_project
+    view = build_view(build_project(tmp_path, use_cache=False), "dfd", "v")
+    assert "読み書きする関数: zz, mm, aa" in [w["message"] for w in view["warnings"]]
+
+
+def test_calltree_counts_each_call_of_a_recursion_once(c_graph):
+    """The walk to the callees and the one to the callers both meet a call on a cycle (it was counted twice)."""
+    g = c_graph("""\
+        int b(int);
+        int a(int n) { return n ? a(n - 1) + b(n) : 0; }
+        int b(int n) { return a(n); }
+        """)
+    weights = {(e["from"].split("::")[-1], e["to"].split("::")[-1]): e["weight"]
+               for e in build_view(g, "calltree", "a")["edges"]}
+    assert weights == {("a", "a"): 1, ("a", "b"): 1, ("b", "a"): 1}

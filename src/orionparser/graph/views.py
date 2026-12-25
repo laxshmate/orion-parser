@@ -72,6 +72,7 @@ class _Shared:
         self._out, self._in = {}, {}
         self._children, self._parent, self._cfg = {}, {}, {}
         self._body, self._body_set, self._position, self._owner = {}, {}, {}, {}
+        self._calls, self._call_set = {}, {}
         self._funcs = self._vars = self._types = self._files = None
 
     # -- adjacency, per node and layer ---------------------------------------------------------
@@ -162,8 +163,36 @@ class _Shared:
         return self._position.get(node, 0) if owner is not None else 0
 
     def calls_in(self, func):
-        nodes = self.g.nodes
-        return [n for n in self.body(func) if nodes[n]["kind"] == M.CALL]
+        """The Calls the definition holds, in preorder.  Unlike ``body`` (the boxes of a figure) this goes into the
+        types declared inside it: ``enum { N = sizeof(f()) };`` is a call written in the function (spec §12.7)."""
+        cached = self._calls.get(func)
+        if cached is None:
+            nodes = self.g.nodes
+            cached, seen, stack = [], set(), [func]
+            while stack:
+                node = stack.pop()
+                if node in seen:
+                    continue
+                seen.add(node)
+                if nodes[node]["kind"] == M.CALL:
+                    cached.append(node)
+                stack.extend(child for _, _, child, _ in reversed(self.ast_children(node))
+                             if child not in seen and nodes[child]["kind"] != M.FUNC)
+            self._calls[func] = cached
+            self._call_set[func] = {call: position for position, call in enumerate(cached)}
+        return cached
+
+    def caller(self, call):
+        """(the function definition whose ``calls_in`` has ``call``, the call's position there), or None."""
+        nodes, current = self.g.nodes, call
+        while (current := self.parent(current)) is not None:
+            if nodes[current]["kind"] == M.FUNC:
+                if nodes[current].get("is_definition"):
+                    self.calls_in(current)
+                    position = self._call_set[current].get(call)
+                    return None if position is None else (current, position)
+                return None
+        return None
 
     # -- by-name tables (one node scan each) ---------------------------------------------------
     def _scan(self):
@@ -342,6 +371,9 @@ class _Index:
     def calls_in(self, func):
         """Call nodes of one function body, in source (preorder) order."""
         return self.s.calls_in(func)
+
+    def caller(self, call):
+        return self.s.caller(call)
 
 
 def _first_line(text):
@@ -846,11 +878,11 @@ def _callers(ix, func):
     """[(caller function, certainty, via, call node)] in caller source order."""
     out = []
     for call, data in ix.calls_to_of(func):
-        owner = ix.owner(call)
-        if owner is not None:
-            out.append((owner, data.get("certainty", M.CERTAIN), data.get("via", ""), call))
-    return sorted(out, key=lambda item: (ix.g.nodes[item[0]]["file"], ix.g.nodes[item[0]]["line"],
-                                         ix.position(item[3])))
+        found = ix.caller(call)
+        if found is not None:
+            out.append((found[1], (found[0], data.get("certainty", M.CERTAIN), data.get("via", ""), call)))
+    out.sort(key=lambda item: (ix.g.nodes[item[1][0]]["file"], ix.g.nodes[item[1][0]]["line"], item[0]))
+    return [item for _, item in out]
 
 
 def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
@@ -861,10 +893,14 @@ def _calltree(ix, symbol, line=None, depth=2, caller_depth=2, **_):
     boxes, levels, edges = {}, {}, {}
     warned_calls = set()
     open_calls = set()
+    counted = set()          # (call, target): the walk to the callees and the one to the callers meet on a cycle
 
     rank = {M.CERTAIN: 0, M.CANDIDATE: 1, UNRESOLVED_CERTAINTY: 2}
 
     def add_edge(source, target, certainty, via, call):
+        if (call, target) in counted:
+            return
+        counted.add((call, target))
         key = (source, target)
         current = edges.get(key)
         if certainty not in rank:
@@ -1108,7 +1144,8 @@ def _dfd(ix, symbol, scope=None, line=None, **_):
         warnings.append(_warn(f"{tdata['name']} はアドレスを取られているため、ポインタ経由の読み書きは図に無い(§6.3)",
                               "warn", ix.location(target)))
     if role == "global":
-        funcs = sorted({ix.owner(u) for u, _ in uses if ix.owner(u) is not None}, key=lambda f: nodes[f]["line"])
+        funcs = sorted({ix.owner(u) for u, _ in uses if ix.owner(u) is not None},
+                       key=lambda f: (nodes[f]["line"], nodes[f]["file"], f))
         if funcs:
             warnings.append(_warn("読み書きする関数: " + ", ".join(nodes[f]["name"] for f in funcs), "info"))
     origin = {"file": ix._rel(tdata["file"]), "line": tdata["line"], "symbol": tdata["name"], "trigger": "command"}
