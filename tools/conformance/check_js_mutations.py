@@ -1153,7 +1153,7 @@ def main():
     every = {**{name: "j2" for name in MUTATIONS}, **{name: "j3" for name in MUTATIONS_J3}}
     if args.list:
         for name, what in {**MUTATIONS, **MUTATIONS_J3}.items():
-            print(f"{every[name]} {name:26s}{what}")
+            print(f"{every[name]} {name:28s}{what}")
         return 0
     chosen = args.mutation or [name for name, stage in every.items() if args.stage in (None, stage)]
     unknown = [name for name in chosen if name not in every]
@@ -1186,7 +1186,7 @@ def main():
             return name, found, last
 
         def say(name, found, last):
-            print(f"{'detected' if found else 'MISSED  '} {name:26s}{','.join(found):14s}{last[:110]}", flush=True)
+            print(f"{'detected' if found else 'MISSED  '} {name:28s}{','.join(found):14s}{last[:110]}", flush=True)
         with ThreadPoolExecutor(args.jobs) as pool:
             for name, found, last in pool.map(look, [n for n in chosen if n not in done]):
                 say(name, found, last)

@@ -369,7 +369,7 @@ def only_the_skipped_files(a: dict | None, b: dict | None) -> bool:
 
 
 # the texts that name what a language added (stage J3: --source-type, --lang javascript, the kinds of ``list``)
-HELP = ("cli: analyze --help", "cli: graph --help", "cli: list --help", "cli: --help")
+HELP = ("cli: ", "cli: analyze --help", "cli: graph --help", "cli: list --help", "cli: --help")
 
 
 def main() -> None:

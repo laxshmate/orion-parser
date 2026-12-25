@@ -106,11 +106,14 @@ def signature(kind, start, end, attrs):
 
 def expected(rows):
     """Counter of (signature, signature of the parent, role)."""
-    for row in rows:
-        if "binds" in row[3]:               # the function (or file) ``this`` … belongs to, by its range and kind
-            to = rows[row[3]["binds"]]
-            row[3]["binds_to"] = [to[0], to[1], to[2], to[3].get("func_kind")]
-    rows = [[*row[:3], {k: v for k, v in row[3].items() if k != "binds"}, *row[4:]] for row in rows]
+    read = []
+    for kind, start, end, attrs, parent, role in rows:
+        attrs = dict(attrs)
+        if "binds" in attrs:                # the function (or file) ``this`` … belongs to, by its range and kind
+            to = rows[attrs.pop("binds")]
+            attrs["binds_to"] = [*to[:3], to[3].get("func_kind")]
+        read.append((kind, start, end, attrs, parent, role))
+    rows = read
     marks = [signature(kind, start, end, attrs) for kind, start, end, attrs, _, _ in rows]
     return collections.Counter((mark, marks[row[4]] if row[4] is not None else None, row[5])
                                for mark, row in zip(marks, rows))
