@@ -91,8 +91,12 @@ C / Python / JavaScript と同じ。ソースを 1 つの属性つきグラフ(`
 | `; record A() { }`(余分な `;` の後ろの、最初の宣言の record。修飾子が付いても同じ) | §7.6 の `;` は宣言の 1 つ | `extraneous.semicolon`。最初の宣言が識別子で始まるとモジュールの宣言かを調べ、その枝で `;` を誤りにする | `; class A { }` と `class Z { } ; record A() { }` は受理する |
 | `case B(final int a) ->`、`case B<C>.D(int a) ->`、`case B<C>.D d ->`、`case B<C>[] d ->` | §14.30.1 | `illegal.start.of.expr` など。`case` の後ろがパターンかを決める先読み(`analyzePattern`)が、`final`・`>` の後ろの `.` と `[` であきらめて式と見る | 同じパターンを `instanceof` の後ろに書くと受理する。`case B(int z, final int a)` のように、先に束縛が 1 つ見えれば受理する |
 | `a.@X B::c`、`a.@X B<C>::c`(名前の途中に注釈がある型のメソッド参照) | §15.13、§4.3 | `expected` | 同じ型を変数の型やキャストに書くと受理する |
+| `yield @X A::i;`、`yield @X A<B>::i;`(注釈つきメソッド参照で始まる `yield` 文。switch 式の中)[JA1b] | §14.21、§15.13 | `illegal.start.of.expr`。`yield` の後ろが `@` だと `yield` 文と見ないため [推測] | `yield (@X A::i);` のように括弧に入れるか、`return @X A::i;` と書くと受理する |
 
 - `(int) x -> x`(§15.16)と `f.<int>m()`(§4.5.1)は、文法に合わず `javac` も属性づけで必ず拒否するので、解析で拒否する(`javac` の構文解析は通す)。
+- **`javac` が属性づけで拒否する入力** [JA1b]: 構文解析を通れば(`int x; int x;`、存在しないラベルへの `break a;`、循環する継承など)、Orion もグラフを作り、例外に
+  しない。意味の誤りは検出しない(後の段階)。このとき `validate_java_graph` は問題を返しうる(`int x; int x;` なら「two variables 'x' in one scope」)し、名前の
+  行き先に正解は無い。「問題 0」「違う宣言 0」は、`javac` が属性づけまで受理する入力について求める。
 - UTF-8 でないバイトは、`javac` と同じく誤り。`analyze_file` は「何行何桁: unmappable character」の失敗を返す。
 - 寛容モード(壊れた所を飛ばす)は Java に無い。それまで、構文エラーのあるファイルはグラフを作らず、位置つきで失敗する。
 
@@ -1014,12 +1018,20 @@ import の `*`、`C.class` の `class`、点つきのモジュール名の途中
 
 **段階 JA1 の検査** [JA1]。鍵は使用の**終わり**の位置(1 つの位置で終わる名前は 1 つだけ)。宣言は、変数は名前の位置、型は閉じ波括弧の位置で同一とする。
 
-- `check_java_names.py`: 事例集(`tests/conformance/java_scope_cases/`、239 例)と、`--all` で JDK の全モジュール(`--state` で再開)。決めた名前の宣言と種類、
+- `check_java_names.py`: 事例集(`tests/conformance/java_scope_cases/`、312 例)と、`--all` で JDK の全モジュール(`--state` で再開)。決めた名前の宣言と種類、
   決めなかった名前の理由(局所変数・引数・パターン変数・型変数・ファイルの中の宣言は、§6.8 の許される理由のときだけ開いてよい)、両側の名前の過不足、宣言の
   種類・`static`・`final`・`effectively_final`・`constant`、`this` / `super` / 暗黙の受け手のクラス、ラベルの行き先(`javac` の `JCBreak.target` とも照合)、
   全ノードの行と桁、`validate_java_graph`、2 回作ったグラフの一致。
-- `check_java_mutations.py`: 生成器の写しの 1 か所を書き換える 129 種。全部を事例集が検出する。
-- `java_scope_fuzz.py`: 少ない名前をあちこちに置いた無作為なプログラム・代入の順・定数式を作り、`javac` が受理したものを比べる。
+  [JA1b] で足したもの: 使用の `access` と `closure`、変数の `captured` / `decl_kind` / `declared_type` / `is_varargs`、メソッドの `is_static` / `is_definition` /
+  `is_varargs` / `throws` / `ret_type` / `signature`(引数の型)、型の `nesting` / `fqn` / 名前、ラムダの範囲。**余計に慎重な未解決**: 答えがこのファイルにあり、使う所と
+  宣言の間の型の親が全部たどれるのに「継承したメンバかもしれない」で開いたものは差(正解側が `javac` の木から計算する。`T.x` の `T` のように、手前にフィールドが
+  ありうる型の名前は除く)。未決定の `captured` は、決まった捕捉があるなら差。
+- **比べていない属性** [JA1b]: 注釈つきの型の綴り(`javac` は並べ替えて書く)、`qualname`・ID・`text`・`depth`・`scope_kind`・`modifiers`・`bounds`・`package`、record の成分の
+  `Var(component)` と `component`、`blocked_by` と `lexical` の中身(件数だけ出す)、ast 層の親、未解決の理由の細かい区別(import / ファイルに無い / 受け手の型 / 先頭が決まらない)、
+  `Ope.qualified`、`Jump.type`、初期化子の `Func` とブロックの過不足。`javac` に対応する答えが無いか、`validate_java_graph` か単体テストだけが見る。
+- `check_java_mutations.py`: 生成器の写しの 1 か所を書き換える 164 種。全部を事例集が検出する。
+- `java_scope_fuzz.py`: 少ない名前をあちこちに置いた無作為なプログラム・同じ名前の型変数とメンバの型と局所の型・同じ単純名の型のある `X.super`・代入の順(自分の
+  初期化子の中と、到達しない所を含む)・定数式を作り、`javac` が受理したものを比べる。
 
 JDK のソース 15,399 本の結果(使用 3,830,481 個):
 

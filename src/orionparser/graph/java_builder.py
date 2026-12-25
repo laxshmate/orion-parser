@@ -121,10 +121,9 @@ class _Type:
         self.inherited = {}
         self.private = "private" in ast.get("modifiers", ())
         self.places = {}                # static? -> the scope of its fields' types and initializers
-        # JLS §8.1.3, §8.5.1, §8.9, §8.10, §9.1.1.3
+        # JLS §8.1.3, §8.5.1, §8.9, §8.10, §9.1.1.3 (a class in an interface is static too, but so is the interface)
         self.static = nesting in (J.N_MEMBER, J.N_LOCAL) and (
-            category != J.C_CLASS or "static" in ast.get("modifiers", ())
-            or nesting == J.N_MEMBER and outer.category in (J.C_INTERFACE, J.C_ANNOTATION))
+            category != J.C_CLASS or "static" in ast.get("modifiers", ()))
         self.local = nesting in (J.N_LOCAL, J.N_ANONYMOUS) or outer is not None and outer.local
 
 

@@ -1,0 +1,30 @@
+//# super-of-the-class-around-field
+class A { interface J { int q = 1; } } class Base { int q = 5; } class Z { int q = 7; } class J extends Base { int q = 9; class In extends Z implements A.J { int g() { J.super.q = 3; J.super.q++; return J.super.q; } } }
+//# super-of-the-class-around-method
+class A { interface J { default void m() { } } } class Base { void m() { } } class J extends Base { class In implements A.J { void g() { J.super.m(); A.J.super.m(); J.this.m(); } } }
+//# super-of-the-class-around-method-reference
+class A { interface J { default int m() { return 1; } } } class Base { int m() { return 2; } } class J extends Base { class In implements A.J { java.util.function.IntSupplier g() { return J.super::m; } } }
+//# super-from-an-anonymous-class
+class A { interface J { int q = 1; } } class Base { int q = 5; } class J extends Base { int q = 9; Object o = new A.J() { int f() { return J.super.q + J.this.q; } }; }
+//# super-names-an-inherited-interface
+class P { interface J { default void m() { } } } class Base { void m() { } } class J extends Base { class In extends P implements P.J { void g() { J.super.m(); P.J.super.m(); } } }
+//# super-interface-around
+interface J { default void m() { } class C extends Object implements J { class D implements J { void h() { J.super.m(); C.super.toString(); } } } default void g() { new J() { void h() { J.super.m(); } }; } }
+//# super-interface-of-an-interface
+interface I { default void m() { } } class B { interface I extends B2.I { } } class B2 { interface I { default void m() { } } } interface K extends I { default void m() { I.super.m(); } }
+//# super-same-name-in-another-class
+class Base { int q; } class O { static class J extends Base { int q; class In implements K.J { int f() { return J.super.q; } } } } class K { interface J { int q = 2; } }
+//# super-in-a-lambda-and-an-anonymous-class
+class A { interface J { int q = 1; } } class Base { int q = 5; } class J extends Base { int q = 9; class In implements A.J { java.util.function.IntSupplier g = () -> J.super.q; Object h = new Object() { int f() { return J.super.q; } }; } }
+//# super-with-type-arguments
+class A { interface J<T> { int q = 1; default T m() { return null; } } } class Base { int q = 5; } class J extends Base { int q; class In implements A.J<String> { int f() { A.J.super.m(); return J.super.q + J.this.q; } } }
+//# super-behind-an-open-class
+class Base { int q; } class J extends Base { int q; class In extends java.util.AbstractMap<String, String> { public java.util.Set<Entry<String, String>> entrySet() { int k = J.super.q + J.this.q; return null; } } }
+//# super-with-the-package
+package p; class Base { int q; } class J extends Base { class In { int f() { return p.J.super.q + J.super.q; } } }
+//# super-in-the-body-of-an-enum-constant
+class A { interface J { default void m() { } } } class Base { } class J extends Base { enum E implements A.J { X { public void m() { } }; public void m() { A.J.super.m(); } } }
+//# open-super-same-name-outside
+class Base { int q; } class Runnable extends Base { class In implements java.lang.Runnable { public void run() { Runnable.super.toString(); Runnable.super.q = 1; } } }
+//# open-super-same-name-outside-anonymous
+class Base { int q; } class Iterable extends Base { Object o = new java.lang.Iterable<Object>() { public java.util.Iterator<Object> iterator() { int k = Iterable.super.q; java.lang.Iterable.super.spliterator(); return null; } }; }
