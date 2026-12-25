@@ -50,7 +50,7 @@ def refused_name(stack, scope, previous, peek):
     ``stack`` holds the kinds of the parser's symbols, ``scope`` the context of the token.
     """
     kind = previous.type
-    if kind in {"ARROW_PARAMS", "ASYNC_PARAMS"}:
+    if kind == "ARROW_PARAMS" or (kind == "ASYNC_PARAMS" and "ASYNC_ARROW_HEAD" in stack[-3:-1]):
         # The parameter list is read as an expression that awaits nothing.
         following = peek()
         if following is None or following.value not in {")", ":", ",", "="} or _OUTSIDE.intersection(stack[:-1]):

@@ -4011,7 +4011,18 @@ class TypeScriptPipeline(JavaScriptPipeline):
         # a CommonJS file (.cts) is parsed with the module goal but only counts as a module for the reference
         # (sourceType "module") when it has an import or export of its own
         script = self.path.name.endswith(".cts") and not self.is_external_module(tree, source)
-        tree = super().finish(tree, source, collected)
+        try:
+            tree = super().finish(tree, source, collected)
+        except SourceSyntaxError:
+            raise
+        except Exception:
+            if not self.read_twice:
+                raise
+            # A node of the first pass that no accepted program holds: read the file as if that pass were unknown.
+            tokens = []
+            tree = self._parse(source, tokens, two_passes=False)
+            collected[:] = tokens
+            return self.finish(tree, source, collected)
         if self.repeated_comments and tree.get("comments"):
             # The reference walks the tree for its comments, so they repeat with the statements.
             comments = dict(zip(sorted(self.last_comments), tree["comments"]))
@@ -4022,6 +4033,7 @@ class TypeScriptPipeline(JavaScriptPipeline):
 
     grammar = None
     repeated_comments = ()
+    read_twice = False    # whether the last tree comes from _parse_two_passes
 
     def _parse_statements(self, source, collected, goal, **options):
         """_parse_goal with positions on the nodes; finish() drops them again for the legacy tree."""
@@ -4065,6 +4077,22 @@ class TypeScriptPipeline(JavaScriptPipeline):
                 raise error from None
             comments = self.last_comments
         return (list(body), collected, comments), body[-1]["range"][1] if body else len(source)
+
+    def _try_two_passes(self, source, collected, script, result):
+        """_parse_two_passes, or None when it meets anything it was not made for.
+
+        The first pass goes on after errors with tokens and nodes that no accepted program holds.  An unexpected
+        exception says nothing about the source, so the file is then read as if the first pass were not reproduced.
+        """
+        kept = self.grammar, self.last_comments
+        try:
+            return self._parse_two_passes(source, collected, script, result)
+        except SourceSyntaxError:
+            raise
+        except Exception:
+            self.grammar, self.last_comments = kept
+            self.repeated_comments = ()
+            return None
 
     def _parse_two_passes(self, source, collected, script, result):
         """The file as the compiler's two passes read it, or None when the first pass is not reproduced exactly.
@@ -4123,16 +4151,17 @@ class TypeScriptPipeline(JavaScriptPipeline):
         if collected is not None:
             collected[:] = tokens
 
-    def _parse(self, source, collected):
+    def _parse(self, source, collected, *, two_passes=True):
         self.repeated_comments = ()
         # An import/export makes a .ts or .tsx file an external module. Replay
         # with Module's Await and strict contexts when the first tree proves it.
+        self.read_twice = False
         forced = self.syntax_options.forces_module(self.path, self.declaration_file)
         track_contexts = ("await" in source or "\\u" in source) and (
             "{" in source or "type" in source or ("[" in source and "class" in source)
             or any(word in source for word in ("module", "namespace", "global")))
-        two_passes = track_contexts or "await" in source
-        if forced and not two_passes:
+        reread = track_contexts or "await" in source
+        if forced and not reread:
             result = self._parse_goal(source, collected, "module")
         else:
             script = ScriptPass()
@@ -4148,7 +4177,8 @@ class TypeScriptPipeline(JavaScriptPipeline):
                 stopped_at = len(source) if error.code == 1490 else error.offset
                 script.record(error)
 
-            exact = self._parse_two_passes(source, collected, script, result) if two_passes else None
+            exact = self._try_two_passes(source, collected, script, result) if reread and two_passes else None
+            self.read_twice = exact is not None
             known_module = (forced or script.incomplete_module_indicator or (script.has_jsx and self.jsx_implies_module())
                             or self.is_external_module({"body": script.statements}, source))
             if exact is not None:

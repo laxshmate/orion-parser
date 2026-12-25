@@ -8,7 +8,7 @@ and nests nodes as the reference does.  A handler works on one node before its c
 from bisect import bisect_right
 import re
 
-from ..javascript.estree_shape import Shaper as JavaScriptShaper, method_value
+from ..javascript.estree_shape import Shaper as JavaScriptShaper, method_value, number_value
 from .estree_table import ALWAYS, DEFAULTS, KEYS
 from .jsx_entities import ENTITIES
 
@@ -259,10 +259,24 @@ def class_member(self, node):
         method_value(self, node, value)
 
 
+_BARE_EXPONENT = re.compile(r"(?<=[\d.])[eE][+-]?$")
+
+
+@handler("NumericLiteral")
+def numeric_literal(self, node):
+    """An exponent without digits is reported, but a later parse of the module can drop the diagnostic: 1e+ is 1."""
+    raw = node["raw"]
+    node["type"] = "Literal"
+    decimal = raw[:2].lower() not in {"0x", "0o", "0b"}
+    node["value"] = number_value(_BARE_EXPONENT.sub("", raw) if decimal else raw if len(raw.strip("_")) > 2 else "0")
+
+
 @handler("TemplateElement")
 def template_element(self, node):
     """typescript-estree keeps the delimiters in the element's range and the raw text exactly as written."""
     start, end = node["range"]
+    if start == end:
+        return    # the end of a template that the first pass has supplied
     node["value"]["raw"] = self.source[start + 1:end - (1 if node["tail"] else 2)]
 
 
