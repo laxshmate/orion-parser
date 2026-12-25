@@ -922,10 +922,10 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def p_switch(self, p):
         "statement : SWITCH '(' expression ')' controlled"
-        defaults = sorted(getattr(p.slice[5], "default_offsets", None) or ())
+        defaults = list(getattr(p.slice[5], "default_offsets", None) or ())     # (as they are read to their end)
         if len(defaults) > 1:
             # Clang walks the labels last to first and reports the first default it meets after another one:
-            # the last default but one (ActOnFinishSwitchStmt)
+            # the last default but one, each added once its statement is read (ActOnFinishSwitchStmt)
             self.placed_error(defaults[-2], "multiple default labels in one switch")     # (ActOnFinishSwitchStmt)
         p[0] = {"type": "SwitchStatement", "test": p[3], "body": p[5]}
 
@@ -1688,7 +1688,8 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def open_declarators(self):
         """The places of the names of the declarators with an open bracket (`int f(int x[2 3])`: `f` and `x`)."""
-        stack, found, opened = self._parser.symstack, set(), []
+        parser = getattr(self, "_parser", None)
+        stack, found, opened = parser.symstack if parser is not None else [], set(), []
         for at, symbol in enumerate(stack):
             if symbol.type in ("[", "PARAM_OPEN", "("):
                 opened.append((symbol.type, at))
@@ -1791,7 +1792,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             if attributes > pending[0]:
                 closing = attributes
         # (the declarators whose parameter list, or K&R parameter declarations, it stands in are not acted on yet)
-        self.pending_unacted |= self.unacted_declarators()
+        self.pending_unacted |= self.unacted_declarators() | self.open_declarators()
         if pending[0] >= start:
             self.pending_undeclared = (pending[0], pending[1], True)
             self.typo_bound = closing

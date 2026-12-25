@@ -584,6 +584,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 continue                # (the type of a type name whose `)` is missing; spec 12.22.23 K5)
             if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
+            if "duplicate case value" in message and getattr(error, "message", "").startswith("multiple default labels"):
+                continue                # (ActOnFinishSwitchStmt: the labels are walked first, then the values sorted)
             name_at = acting[1] if isinstance(acting, tuple) else acting
             if isinstance(name_at, int) and name_at > typo_limit - bool(getattr(error, "pending_flush", False)) and (start is None or isinstance(acting, tuple)):
                 # (a declarator whose name is not read yet — not an expression in its specifiers: audit9 Zc)

@@ -1062,7 +1062,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.check_parameter_shapes(chain)
                 # (the width is read before the declarator is acted on; its value is one of ActOnField's checks, before
                 # the attributes: spec 12.22.23 K7)
-                early = width is not None and not has_statement_expression(width) and not self.names_unresolved(width)
+                early = width is not None and not has_statement_expression(width) and not self.names_unresolved(width) \
+                    and self.read_at_once(width)
                 if early:
                     self.operand_errors(width)
                 typed = []

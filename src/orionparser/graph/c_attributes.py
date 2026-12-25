@@ -512,9 +512,14 @@ class AttributeChecks:
         if not isinstance(e, dict):
             return
         kind = e.get("type")
+        if kind in ("GNUTypeof", "AtomicType") and isinstance(e.get("operand") or e.get("target"), dict):
+            self.typeof_checked.add(id(e.get("operand") or e.get("target")))
         if kind == "BuiltinExpression":
             if e.get("name") == "__builtin_offsetof":
                 self.check_offsetof(e)
+            else:
+                self.attribute_operands([x for x in e.get("arguments") or () if isinstance(x, dict)
+                                         and x.get("type") == "TypeName"])
             return
         operator = e.get("operator") if kind == "UnaryExpression" else None
         if operator == "&" and isinstance(e.get("operand"), dict) and e["operand"].get("operator") == "*":

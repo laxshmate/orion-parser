@@ -223,6 +223,7 @@ class TypeChecks:
     """Mixin of CGraphBuilder (after SemanticChecks): full types of declarations and expressions, and the checks."""
 
     def types_init(self, unit):
+        self.typeof_checked = set()     # ids of the operands of `__typeof__` / `_Atomic( )` typeof_errors went through
         self.knr_merged = {}        # Func node last declared by an old-style definition → its merged prototype
         self.declared_quals = {}    # Func node → parameter_use of the parameters of its last declaration
         self.inherited_prototypes = set()   # Funcs whose last declaration `int f();` took an earlier prototype

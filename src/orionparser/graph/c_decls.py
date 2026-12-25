@@ -750,7 +750,10 @@ class DeclChecks:
         begin = self.declarator_begin(type_name["declarator"]) if type_name.get("declarator") is not None else end
         first, last = self.type_attribute_errors(leading + trailing, chain, end if begin is None else begin) \
             if leading or trailing else ((), ())
-        if any(f[1] in _VECTOR_KINDS for f in self.type_name_attributes(type_name)) and not self.defines_tag(type_name):
+        made = self.__dict__.setdefault("vector_type_names", set())
+        if any(f[1] in _VECTOR_KINDS for f in self.type_name_attributes(type_name)) and id(type_name) not in made \
+                and not self.defines_tag(type_name):
+            made.add(id(type_name))                     # (once: type names nest)
             self.type_name(type_name)                   # (the specified type: a vector of a wrong size)
         for spec in type_name["specifiers"]:            # (ConvertDeclSpecToType)
             if isinstance(spec, dict) and spec.get("type") == "AtomicType":
@@ -1155,8 +1158,21 @@ class DeclChecks:
         if e.get("type") == "TypeName":         # (`_Alignas(type)`)
             self.acting_on(None, self.type_operand_errors, e, "_Alignof", e, self.start_of(e))
 
+    def read_at_once(self, e):
+        """operand_errors knows all the checks of the expression ``e``: no assignment and no braces (a compound
+        literal's initializers) in it, which are checked as the graph is built."""
+        return re.search(r"[{]|\+\+|--|(?<![=!<>])=(?!=)|<<=|>>=", self.source[self.start_of(e) or 0:self.end_of(e) or 0]) is None
+
+    typeof_checked = frozenset()
+
     def typeof_errors(self, e):
-        """operand_errors of the operand of a `__typeof__` among the specifiers (it is not evaluated)."""
+        """operand_errors of the operand of a `__typeof__` among the specifiers (it is not evaluated).  Once: they
+        nest, and the walk of the outer one goes through the inner."""
+        if not self.check_on or id(e) in self.typeof_checked:
+            return
+        self.typeof_checked.add(id(e))
+        if not self.read_at_once(e):
+            return
         if e.get("type") == "TypeName":
             if self.check_on and not has_statement_expression(e) and not self.names_unresolved(e) and not self.defines_tag(e):
                 self.acting_on(None, self.attribute_operands, e)
