@@ -62,7 +62,9 @@
 | `cloud/java-spec` | Java の統合グラフの仕様の案(取り込み済み) |
 | `cloud/java-v0` | Java の段階 V0: 全ノードの位置の付与と `(x) = 4` の受理(取り込み済み。**Checker V0 は PASS**。司令塔の測り直しも全部一致) |
 | `cloud/material-ckv0` | Checker V0 の攻撃と道具(材料。`ckv0.tar.gz`) |
-| `cloud/java-ja1` | Java の段階 JA1: 宣言のノードと、型の計算が要らない名前解決、Checker V0 の指摘の直し(取り込み済み。司令塔の測り直しと Checker JA1 の検証中) |
+| `cloud/java-ja1` | Java の段階 JA1: 宣言のノードと、型の計算が要らない名前解決、Checker V0 の指摘の直し(取り込み済み。**Checker JA1 は FAIL**。司令塔の測り直しは順番待ち) |
+| `cloud/java-ja1b` | JA1 の差し戻し(Maker JA1b、opus、worktree `/home/user/wt/ja1b`。作業中。未 push) |
+| `cloud/material-ckja1` | Checker JA1 の材料(コードではない。1 コミット) |
 
 `main` と `feat/c-property-graph` には、ユーザの了承なしにマージも push もしません。
 
@@ -471,7 +473,19 @@
   UTF-8 でないファイルは位置つきの失敗を返す。受理 / 拒否は 3,567 例で説明のつかない差 0。
 - 未実装(JA2 / JA3 へ): 暗黙の `Func`(既定のコンストラクタ、record のメンバ)、`flags`・`doc`。`parse --json` は長い連結式で出力が項数の 2 乗になる(字下げのため。未修正)。
 - **司令塔の測り直し**: 取り込み後の固定した木 `/home/user/wt/s10`(`5c0d094a`)で、順番待ち(`/opt/orion-env/log/lang10`)。結果: (未)
-- **独立検証(Checker JA1、opus)**: 固定した worktree `/home/user/wt/ckja1`(`5c0d094a`)、生成物は `/home/user/ckja1/`。判定: (検証中)
+- **独立検証(Checker JA1、opus)**: **判定は FAIL**。報告の原文は [2026-12-25-checker-ja1-report.md](2026-12-25-checker-ja1-report.md)、材料は `cloud/material-ckja1`(`6197d0d0`。JDK のソースの写しは除いた)。
+  - 再実測は Maker の数値と全部一致(事例集 239、変異 129、形 3,567、JDK の抜き取り 12 モジュール 4,259 本で違う宣言 0。名前の総数も照合して、黙って外れた名前は無い)。
+    `languages/java/` の直しに誤拒否・意図しない変化は無い(自作の形 5,125 例。javac が通すのに拒否するもの 0)。
+  - **FAIL の理由**(javac が受理する短い例。JDK の抜き取りには無い形):
+    - F1: `J.super.q` で、`J` が外側のクラス、かつ内側のクラスが同じ単純名の別のインターフェースを実装しているとき、フィールドと `super` を違う宣言に結ぶ(実行しても違う値)。
+    - F2: static な文脈(局所の record / interface / enum など)で、メソッドの型変数と同名の外側のメンバ型があるとき、型変数に結ぶ(javac はメンバ型)。
+    - F3: 局所の総称クラスの中の、入れ子の型の頭の型変数名を、同名のメンバの型に結ぶ(javac は型変数)。F2・F3 は生成 3,043 本で 12 件。
+    - F4: `int x = (x = 1) + 1;` が、同じメソッドに無関係な代入があると `effectively_final=True` になる(生成 10,193 本で 433 件)。
+    - F5: 到達しない所での代入で、javac は実質的 final、グラフは「違う」(5 件。JLS はグラフの側だが、仕様は「javac に合わせる」と書いている)。
+  - FAIL の理由にしなかったもの: D1(`captured=False` の言い切り。JDK 4,259 本で 311 個)、D2(javac が属性づけで拒否する入力で `validate_java_graph` が問題を出す)、D3(存在しないラベルへの `break` で桁の無い `ValueError`)。
+  - 検査の穴: わざと間違えたグラフ 46 種のうち、Maker の比較が見つけたのは 8 種(比べていない属性が多い。余計に慎重な「未解決」も見逃す)。F1〜F4 は比べている項目だが、事例集と無作為なプログラムにその形が無かった。
+- **差し戻し(Maker JA1b、opus)**: worktree `/home/user/wt/ja1b`、ブランチ `cloud/java-ja1b`(`48126a88` から)。検証役の道具の写しは `/home/user/ckja1-ja1b/`。
+  F1〜F5 を先に 1 つずつコミット、続けて D1・D3、仕様の直し、事例集と無作為なプログラムへの形の追加、比較する属性の追加。時間の目安は 07:10 UTC まで。状態: (作業中)
 - 次の段階 JA2(JDK の宣言、型の階層、複数ファイルの宣言の結合、import)は、期限(2026-12-25 08:00 UTC)までに終わらない大きさなので、まだ出していない。
 
 ## 4. JavaScript / TypeScript の仕様の案(2026-12-24)
@@ -552,3 +566,6 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
   今後、検証役の材料は、保存する前に第三者のソースの写しが無いことを点検する。
 - **明示の Module で `class C { x = await 1 }` を受理する不具合**(J1 の前から。Node も acorn も拒否)。司令塔の判断: 直す(正解役と一致させる。結果が変わるのは不正な入力だけ)。
   Checker J1 の結果とあわせて、J1 の手直しとして Maker に出す。
+- **Java: javac が属性づけで拒否する入力での整合の検査**(Checker JA1 の D2): `int x; int x;` のように、構文は正しく意味が誤りの入力では、グラフは作るが `validate_java_graph` が問題を出す。
+  司令塔の判断で FAIL の理由にしなかった(6 言語の最初の基準は「正解役が受理するコードを正しくグラフにする」で、意味の誤りの検出は後の段階)。仕様に扱いを書かせている。**違う扱い(拒否する)がよければ指示してください。**
+- **Java: 実質的 final の到達しない所での代入**(Checker JA1 の F5): JLS と javac が食い違う。仕様の方針どおり javac に合わせる。
