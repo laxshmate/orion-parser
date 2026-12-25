@@ -37,6 +37,8 @@ GROUPS = {
     "gnu-flexible-array-initializer": _GNU,
     "gnu-variable-sized-type-not-at-end": ("gnu",),
     "gnu-union-cast": _GNU,
+    "format-pedantic": ("pedantic",),              # (not a member of -Wformat)
+    "format": ("most", "all"),
     "gnu-complex-integer": _GNU,
     "flexible-array-extensions": ("pedantic",),
     "incompatible-pointer-types-discards-qualifiers": ("incompatible-pointer-types",),
@@ -156,7 +158,7 @@ DIAGNOSTICS = [(re.compile(p), f, d) for p, f, d in (
     (r"declaration of built-in function '.*' requires inclusion of the header", "builtin-requires-header", False),
     (r"type specifier missing, defaults to 'int'|parameter '.*' was not declared, defaults to 'int'",
      "implicit-int", True),
-    (r"format specifies type 'void \*' but the argument has type", "format-pedantic", False),
+    (r"format specifies type 'void \*\*?' but the argument has type", "format-pedantic", False),
     (r"typedef requires a name|declaration does not declare anything",
      "missing-declarations", False),
     (r"excess elements in .* initializer", "excess-initializers", False),

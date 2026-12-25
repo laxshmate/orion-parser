@@ -1,0 +1,1 @@
+typeof(*pa *fp)(void);

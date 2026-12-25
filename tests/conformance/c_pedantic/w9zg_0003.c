@@ -1,0 +1,1 @@
+typedef static x y;

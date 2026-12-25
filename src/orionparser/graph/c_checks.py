@@ -31,6 +31,8 @@ Checks (Clang's diagnostic in parentheses):
 """
 from __future__ import annotations
 
+import re
+
 from .c_analysis_warnings import AnalysisWarnings
 from .c_diag_pragmas import DiagPragmas
 
@@ -75,12 +77,20 @@ def _canonical_words(words):
     return ("unsigned " if sign == "unsigned" else "") + size
 
 
+# the pedantic messages that are Clang's ExtWarn, not Extension: `__extension__` does not silence them
+_EXTENSION_WARNING = re.compile(r"variable length array folded to constant array|field '.*' with variable sized type|"
+                                r"'main' is not allowed to be declared|'_Alignof' applied to an expression")
+
+
 class SemanticError(ValueError):
     """A constraint the builder found violated; ``offset`` is its place in the preprocessed text."""
 
     def __init__(self, message, offset):
         super().__init__(message)
         self.offset = offset
+
+
+_CONDITION_BEFORE = re.compile(r"\b(?:if|while|switch)\s*\Z")
 
 
 class SemanticChecks(AnalysisWarnings):
@@ -95,6 +105,8 @@ class SemanticChecks(AnalysisWarnings):
         self.extension_depth = 0
         self.switch_cases = []
         self.check_node = None
+        # [(start, end)] of the declarations and function definitions that `__extension__` starts (spec 12.22.21)
+        self.extension_spans = (getattr(unit, "positions", None) or {}).get(("extension_spans",), ())
         self.held_rejects = None        # (while not None: the errors of the checks run later in Clang, see hold)
 
     # -- reporting ---------------------------------------------------------------------------------------------
@@ -118,6 +130,8 @@ class SemanticChecks(AnalysisWarnings):
         finally:
             self.acting = saved
 
+    attribute_errors = False        # (the errors reported now are of an attribute's argument, as it is parsed)
+
     rejects_made = 0        # (errors reported or held so far: a check that only dropped a warning made none)
 
     def reject(self, offset, message, pedantic=False, forced=False):
@@ -127,14 +141,18 @@ class SemanticChecks(AnalysisWarnings):
         if override == "drop":
             return
         if pedantic:
-            if self.extension_depth or (not self.strict and override != "error"):
+            if not self.strict and override != "error":
+                return
+            if (self.extension_depth or any(start <= offset < end for start, end in self.extension_spans)) \
+                    and _EXTENSION_WARNING.match(message) is None:
                 return
             loc = self.loc_at(offset, offset + 1)
             if loc is not None and getattr(loc, "in_system_header", False):
                 return
         self.rejects_made += 1
         if self.held_rejects is not None:
-            self.held_rejects.append((offset, message, self.check_node))
+            self.held_rejects.append((offset, message, self.check_node, self.acting, self.check_written,
+                                      self.attribute_errors))
             return
         collected = getattr(self.unit, "collected_semantic", None)
         if collected is not None:
@@ -142,22 +160,32 @@ class SemanticChecks(AnalysisWarnings):
             # construct it is about; only those that end before the syntax error count)
             node = self.check_node
             until = self.end_of(node) if isinstance(node, dict) and self.end_of(node) is not None else offset
+            if self.check_written is node and isinstance(node, dict):
+                # (a check of the construct ``node`` is in: once its parentheses are read, `switch ((2.5 w))`)
+                begin, until = self.written_extent(node)
+            else:
+                begin = None
             # (``before_typos``: a check Clang makes before the typos of the enclosing expression are corrected —
             # a designated initializer's designators: an undeclared identifier in its value comes after it)
-            start = self.start_of(node) if isinstance(node, dict) else None
+            # (an error of an attribute's argument has no start: it keeps the builder's order, the attributes being read
+            # with the declarator, before Sema acts on it; spec 12.22.21)
+            # (``whole``: its start all the same, for a literal inside it that the lexer rejects; spec 12.22.22)
+            whole = begin if begin is not None else self.start_of(node) if isinstance(node, dict) else None
+            start = None if self.attribute_errors or isinstance(node, dict) and node.get("type") == "AttributeArgument" \
+                else whole
             collected.append((offset, until, self.unit.diagnostic(offset, message),
-                              bool(getattr(self, "before_typos", False)), start, self.acting))
+                              bool(getattr(self, "before_typos", False)), start, self.acting, whole))
             return
         raise SemanticError(self.unit.diagnostic(offset, message), offset)
 
-    def hold(self, check, *args):
+    def hold(self, check, *args, **kwargs):
         """Run ``check(*args)`` keeping its errors (returned) instead of reporting them: Clang makes them after the
         expression they are about is built (an integer constant expression is verified after Sema has built it —
         `enum { F = __builtin_fabs(--0.0) < 1 };` is "expression is not assignable" at the `--` first); report them
         with ``release`` once the expression's own checks have run."""
         saved, self.held_rejects = self.held_rejects, []
         try:
-            check(*args)
+            check(*args, **kwargs)
             return self.held_rejects
         finally:
             self.held_rejects = saved
@@ -165,17 +193,24 @@ class SemanticChecks(AnalysisWarnings):
     def release(self, held, expression=None):
         """Report the errors ``hold`` kept, in order, after those of ``expression`` (the one they are about: its own
         checks ran before, so the errors before a syntax error, kept in Clang's order, have them after)."""
-        saved = self.check_node
+        saved = self.check_node, self.check_written, self.acting, self.attribute_errors
         try:
-            for offset, message, node in held or ():
-                self.check_node = node
-                self.reject(offset, message)
+            for offset, message, node, *kept in held or ():
+                self.check_node, self.check_written = node, None
+                if kept:
+                    self.acting, self.check_written, self.attribute_errors = kept
+                self.reject(offset, message, forced=True)
         finally:
-            self.check_node = saved
+            self.check_node, self.check_written, self.acting, self.attribute_errors = saved
 
-    def about(self, node):
-        """The AST node the next check is about (its end bounds where the error can be reported, see reject)."""
+    check_written = None    # (the node ``about(…, written=True)`` was called with)
+
+    def about(self, node, written=False):
+        """The AST node the next check is about (its end bounds where the error can be reported, see reject).
+        ``written``: the check is one of the construct that holds the expression ``node`` (a condition, an
+        initializer), made once the parentheses around it are read (audit9 Zg)."""
         self.check_node = node
+        self.check_written = node if written else None
         return node
 
     def start_of(self, e):
@@ -206,6 +241,24 @@ class SemanticChecks(AnalysisWarnings):
                 start, end = before, after + 1
             else:
                 return start
+
+    def written_extent(self, e):
+        """(start, end) of expression ``e`` as written, its enclosing parentheses included, but for those of an `if`,
+        `while` or `switch`: its condition is acted on before their `)` is read."""
+        start, end = self.start_of(e), self.end_of(e)
+        source = self.source
+        while start is not None and end is not None:
+            before = start - 1
+            while before >= 0 and source[before].isspace():
+                before -= 1
+            after = end
+            while after < len(source) and source[after].isspace():
+                after += 1
+            if before < 0 or source[before] != "(" or source[after:after + 1] != ")" \
+                    or _CONDITION_BEFORE.search(source, max(before - 40, 0), before):
+                break
+            start, end = before, after + 1
+        return start, end
 
     def operand_start(self, e):
         """Where the operand of `sizeof x` / `sizeof(x)` starts (after the keyword): Clang points there."""
@@ -984,7 +1037,7 @@ class SemanticChecks(AnalysisWarnings):
     def check_ice(self, e, what, about=None):
         """``what``: "case", "enumerator", "bit-field", "static-assert", "designator".  ``about``: the construct
         the check belongs to (its end bounds where the error may be reported: c_checks.reject), else ``e``."""
-        self.about(e if about is None else about)
+        self.about(e if about is None else about, written=about is None)
         if not self.check_on or e is None or self.names_unresolved(e):
             return                      # (an undeclared identifier: a dependent expression, not checked; audit9 Z)
         self.check_choose_conditions(e)
@@ -998,7 +1051,7 @@ class SemanticChecks(AnalysisWarnings):
                 self.reject(self.written_start(e), f"integer constant expression must have integer type, not "
                                                    f"{self.show(t)}")
         problem = self.ice_problem(e, boolean=what == "static-assert")
-        self.about(e if about is None else about)       # (the evaluation checked designators of its own: audit9 O)
+        self.about(e if about is None else about, written=about is None)       # (the evaluation checked designators of its own: audit9 O)
         if problem == "error":
             self.reject(self.ice_error_at, "static assertion expression is not an integral constant expression"
                         if what == "static-assert" else "expression is not an integer constant expression")
@@ -1010,7 +1063,7 @@ class SemanticChecks(AnalysisWarnings):
         """Clang's VerifyBitField: a negative width, a named bit-field of width zero (at the member's name, or
         the start of the member declaration for an unnamed one).  (A width wider than the type is not checked:
         the widths of the types are the target's.)"""
-        self.about(width)
+        self.about(width, written=True)
         if not isinstance(value, int):
             return
         if value < 0:
@@ -1104,7 +1157,7 @@ class SemanticChecks(AnalysisWarnings):
 
     # -- array bounds ------------------------------------------------------------------------------------------
     def check_bound(self, size, value, name=None):
-        self.about(size)
+        self.about(size, written=True)
         if isinstance(value, int) and value < 0:
             self.reject(self.written_start(size), f"'{name}' declared as an array with a negative size" if name
                         else "array size is negative")
@@ -1188,7 +1241,8 @@ class SemanticChecks(AnalysisWarnings):
             if old[:2] != new[:2]:
                 self.reject(offset, f"typedef redefinition with different types")
             return
-        if old != new:
+        if old != new or self.compatible(self.typedef_ft.get(previous), self.typedef_ft.get(node)) is False:
+            # (hasSameType: the qualifiers count, `typedef const int T` after `typedef int T`; audit9 Zg)
             self.reject(offset, f"typedef redefinition with different types")
 
     def check_ordinary_redefinition(self, name, offset):

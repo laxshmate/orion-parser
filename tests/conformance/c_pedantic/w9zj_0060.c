@@ -1,0 +1,1 @@
+int x[u] __attribute__((aligned(sizeof(u)))) __asm__(L"r");

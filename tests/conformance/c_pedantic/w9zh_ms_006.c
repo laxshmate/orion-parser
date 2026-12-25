@@ -1,0 +1,1 @@
+enum e { E0 }; struct in { char a; short b; }; typedef double D4 __attribute__((aligned(4))); typedef long long L2 __attribute__((aligned(2))); struct __attribute__((ms_struct, aligned(8))) r { short m0 : 15; unsigned m1 : 22; long m2 : 41; };  _Static_assert(sizeof(struct r) == 16, ""); _Static_assert(_Alignof(struct r) == 8, "");

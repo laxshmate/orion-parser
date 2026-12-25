@@ -428,6 +428,10 @@ class CUnit:
 _ORDERING = threading.local()
 
 
+# (the errors of `vector_size` among the declaration specifiers: of the specified type, not of the attributes)
+_VECTOR_TYPE_ERROR = re.compile(r":\d+:\d+: (?:error: )?(?:vector size|zero vector size|invalid vector element type)")
+
+
 def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensions, options):
     """The message of the first constraint error the graph builder finds that Clang reports before the syntax
     error ``error`` (a CParseError on the preprocessed text), or None.
@@ -441,7 +445,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     from orionparser.graph.c_builder import build_c_graph
     if getattr(_ORDERING, "active", False):     # (not again inside its own analyses)
         return None
-    found = []
+    found, literal = [], None           # (``literal``: the place of the literal the error is about)
     cut, completed = getattr(error, "cut", None), getattr(error, "completion", None)
     passes = [dict(tolerant=True)]
     if getattr(error, "pedantic", False):
@@ -468,6 +472,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     elif cut is None:
         as_zero = _zero_literal_edit(error)
         if as_zero is not None:
+            literal = as_zero.literal
             passes.insert(0, dict(tolerant=False, edit_preprocessed=as_zero, _collect_pedantic=True,
                                   keep_undeclared=True))
     if getattr(error, "pending_flush", False):
@@ -527,16 +532,19 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         # an undeclared identifier inside an expression is a delayed typo, reported when its full expression — an
         # initializer's element — is complete: the Sema of the constructs that end before then comes first, such
         # as a designated initializer's designators — audit8 R18)
-        limit = max(error.offset, getattr(error, "process_at", error.offset))
+        # (an undeclared identifier is reported at the end of its own full expression, wherever the error stands that
+        # made the parser notice it — `int b = u; int c[-1]; int g();`: `u`; audit9 Zg)
+        limit = error.offset if getattr(error, "pending_flush", False) else \
+            max(error.offset, getattr(error, "process_at", error.offset))
         typo_limit = limit
         if getattr(error, "pending_flush", False) and getattr(error, "source_text", None) is not None:
-            typo_limit = max(limit, getattr(error, "typo_end", None)
-                             or _full_expression_end(error.source_text, error.offset))
+            typo_limit = getattr(error, "typo_end", None) or _full_expression_end(error.source_text, error.offset)
+            typo_limit = max(limit, _attribute_after(error.source_text, error.offset, typo_limit))
         # (the declarator Clang's Sema has not acted on when it reports the error — implicit int comes as it converts
         # the declarator's specifiers, a K&R function's declarator waits for its parameter declarations: the errors
         # of that declarator's own Sema come later, though they stand before; audit9 Z)
         unacted, begins = getattr(error, "unacted", ()), getattr(error, "begins", None)
-        acted_from = getattr(error, "acted_from", None)
+        acted_from, later = getattr(error, "acted_from", None), getattr(error, "later", None)
         # (what stands before the syntax error is complete, and the parser finds an error of its Sema: `static int
         # x(void) 5` in a block; audit9 Zc)
         first = next(iter(getattr(unit, "collected_checks", ())), None) if getattr(error, "acts_first", False) \
@@ -546,29 +554,46 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             acted_from = getattr(first[0], "acted_from", None)
         else:
             first = None
-        for at, until, message, early, start, acting in unit.collected_semantic:
-            if acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
+        for at, until, message, early, start, acting, whole in unit.collected_semantic:
+            specified = isinstance(acting, tuple) and acting[0] == "specifiers"
+            if specified and acted_from is not None or isinstance(acting, tuple) and acting[0] == "later" \
+                    and acting[1] not in unacted and at is not None and acting[1] is not None and at < acting[1] \
+                    and _VECTOR_TYPE_ERROR.search(message):
+                pass                    # (the specified type is made before the declarator's chunks)
+            elif acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
                     and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from):
                 continue
             if begins is not None and at is not None and at >= begins:
                 continue
+            if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
+                continue
             name_at = acting[1] if isinstance(acting, tuple) else acting
-            if isinstance(name_at, int) and name_at > typo_limit and start is None:
+            if isinstance(name_at, int) and name_at > typo_limit and (start is None or isinstance(acting, tuple)):
                 # (a declarator whose name is not read yet — not an expression in its specifiers: audit9 Zc)
                 continue
+            if name_at is not None and name_at == getattr(error, "process_at", None) != error.offset and start is None:
+                continue                # (the name is the token read next: `int f(a) _Alignas(8) typedef a;`)
             # (a construct that holds the undeclared identifier is acted on after the typo is reported, unless
             # Clang checks it first: ``early``)
-            literal = getattr(extra.get("edit_preprocessed"), "literal", None)
-            if literal is not None and start is not None and until is not None and start <= literal < until:
+            at_once = "call to undeclared function" in message      # (as its `(` is read, not once the call is)
+            if literal is not None and whole is not None and until is not None and whole <= literal < until \
+                    and not at_once:
                 continue                        # (it holds the literal: `if ((I4)5.xx)`)
+            if literal is not None and at is not None and not at_once \
+                    and not hasattr(extra.get("edit_preprocessed"), "literal") \
+                    and _attribute_begin(error.source_text, literal) <= at < literal:
+                continue                        # (the text of the attribute's argument with the literal in it: not read)
+            if literal is not None and isinstance(name_at, int) and name_at < literal \
+                    and _in_declarator_attribute(error.source_text, name_at, literal):
+                continue                        # (`int a[-1] __attribute__((aligned(08)))`: read with the declarator)
             holds = start is not None and until is not None and start <= error.offset < until
             bound = typo_limit if early or not holds else limit
             if at is not None and at < bound and until is not None and until <= bound:
                 if proto and re.fullmatch(r"[A-Za-z_$][\w$]*\s*", unit.source[at:error.offset]):
                     continue            # (an error about the name `f` of `f(`: Sema acts on it after the declarator)
-                if implicit and "cannot have __fp16 type" in message:
+                if implicit and "cannot have __fp16 type" in message and at >= error.offset:
                     continue
-                found.append((at, message, start, until))
+                found.append((at, message, start, until, specified))
         if not found and first is not None:
             return first[1]
         if found or (complete and unacted and not extra.get("tolerant")):
@@ -585,7 +610,7 @@ def _first_found(found):
     for item in found[1:]:
         # (two expressions: the one that ends before the other starts was acted on first, whatever the order the
         # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
-        if item[2] is not None and first[2] is not None and item[3] <= first[2]:
+        if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4]:
             first = item
     return first[1]
 
@@ -609,6 +634,59 @@ def _zero_literal_edit(error):
         return source[:at] + "0" + " " * (end - at - 1) + source[end:]
     as_zero.literal = literal.start()
     return as_zero
+
+
+def _attribute_after(source, offset, end):
+    """The offset of the first `__attribute__` in [offset, end) outside the brackets opened after ``offset``, or
+    ``end``: the expression at ``offset`` ends before it (`int x : u __attribute__((…))`, `int x[u] __attribute__((…))`;
+    spec 12.22.22)."""
+    at = source.find("__attribute", offset, end)
+    while at >= 0:
+        between = source[offset:at]
+        if between.count("(") <= between.count(")") and between.count("[") <= between.count("]") \
+                and between.count("{") <= between.count("}"):
+            return at
+        at = source.find("__attribute", at + 1, end)
+    return end
+
+
+def _attribute_begin(source, offset):
+    """The offset of the `__attribute__` whose parentheses hold ``offset``, or ``offset``."""
+    begin = source.rfind("__attribute", 0, offset)
+    if begin < 0:
+        return offset
+    depth, opened = 0, False
+    for c in source[begin:offset]:
+        if c == "(":
+            depth, opened = depth + 1, True
+        elif c == ")":
+            depth -= 1
+            if not depth:
+                return offset               # (it is closed before)
+    return begin if opened and depth > 0 else offset
+
+
+def _in_declarator_attribute(source, name_at, offset):
+    """Is ``offset`` in the arguments of a GNU attribute written after the declarator whose name is at ``name_at``
+    (before its initializer, the next declarator, a body)?  Clang reads them before Sema acts on the declarator."""
+    begin = _attribute_begin(source, offset)
+    if not name_at <= begin < offset:
+        return False
+    depth = 0
+    for c in source[name_at:begin]:
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        elif depth == 0 and c in ",;={}":
+            return False
+        if depth < 0:
+            # (`(*a)[-1]`: the parenthesis of the declarator itself, not that of a parameter list)
+            opening = source.rfind("(", 0, name_at)
+            if c != ")" or opening < 0 or not re.fullmatch(r"[*\s]*", source[opening + 1:name_at]):
+                return False
+            name_at, depth = opening, 0
+    return depth == 0
 
 
 def _declaration_end_after(source, offset):
@@ -863,13 +941,15 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
                                                                                gnu_extensions=gnu_extensions,
                                                                                lenient=lenient,
                                                                                strict_prototypes=True,
-                                                                               raw_ucn=raw_ucn)
+                                                                               raw_ucn=raw_ucn,
+                                                                               defer_asm=getattr(_ORDERING, "active",
+                                                                                                 False))
         else:
             tree, positions, alive = pipeline.parse_with_positions(source, tokens, gnu_extensions=gnu_extensions,
                                                                    keep_undeclared=keep_undeclared,
                                                                    lenient=lenient, strict_prototypes=True,
                                                                    collect_pedantic=[] if _collect_pedantic else None,
-                                                                   raw_ucn=raw_ucn)
+                                                                   raw_ucn=raw_ucn, defer_asm=True)
     except CParseError as error:
         # A .i is reported at the original file:line:col of its line markers, like a .c
         message = source_diagnostic(source, path, error) if preprocessed or _MARKER_ANYWHERE.search(source) \

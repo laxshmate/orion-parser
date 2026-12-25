@@ -1,0 +1,1 @@
+enum { N = 8, M = 4 }; typedef long long ll; typedef int T; struct w { char c; double d; }; const int kn = 8; int n; union z { int a; char b; } __attribute__((aligned(N * 2))); int k[_Alignof(union z) == 16 ? 1 : -1];

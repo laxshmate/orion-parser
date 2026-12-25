@@ -222,6 +222,22 @@ class LayoutAttributes:
             depth += 1
         return spans
 
+    def after_label(self, decl):
+        """The attributes written before ``decl`` follow the `:` of a label (Parser::ParseLabeledStatement: they are the
+        label's, not the declaration's; not those after `case 1:` or `default:`): the offset where they end, else 0;
+        spec 12.22.22."""
+        begin = self.leading_attributes(self.start_of(decl))
+        if begin is None or not self.source.startswith("__attribute", begin):
+            return 0
+        found = re.search(r"(?:[;{}:)]|\belse|\bdo)\s*([A-Za-z_]\w*)\s*:\s*\Z", self.source[max(0, begin - 200):begin])
+        if found is None or found[1] == "default":
+            return 0
+        while self.source.startswith("__attribute", begin):
+            begin = max(self.attribute_end(begin), begin + 1)
+            while self.source[begin:begin + 1].isspace():
+                begin += 1
+        return begin
+
     def declarator_attribute_split(self, holder, item, following=None):
         """(specifiers', own) attributes [(offset, name, argument)] of declarator ``item`` of ``holder`` — a
         Declaration (``item`` one of its init-declarators), a MemberDeclaration (one of its fields), a Parameter or
@@ -257,6 +273,9 @@ class LayoutAttributes:
             return [], []
         spec = self.outside_types(self.attributes_in(self.declaration_begin(holder), first_at),
                                   holder.get("specifiers"))
+        if spec:                    # (the label's; `mode` is an error there, kept)
+            labelled = self.after_label(holder)
+            spec = [f for f in spec if f[0] >= labelled or f[1] == "mode"]
         if item is None:
             return spec, []
 
@@ -307,6 +326,40 @@ class LayoutAttributes:
         from orionparser.languages.c.targets import target_arch
         return 8 if target_arch() == "arm" else 16
 
+    def aligned_values(self, found):
+        """The alignments (bytes; None: not known) of the ``aligned`` among the attributes ``found`` ([(offset, name,
+        argument)]).  An argument that is not made of literals is evaluated as the integer constant expression it
+        is (`aligned(sizeof(void *))`, an enumerator, a cast …; spec 12.22.21)."""
+        out, seen = [], {}
+        for offset, name, argument in found:
+            if name != "aligned":
+                continue
+            index = seen[offset] = seen.get(offset, -1) + 1
+            value = self.aligned_value(argument)
+            if value is None or not 0 < value < 1 << 31:
+                items = [i for i in self.attribute_group(offset) if i["name"] == "aligned"]
+                if index < len(items):
+                    value = self.layout_argument(items[index])
+            out.append(self.kept_alignment(value))
+        return out
+
+    def declared_alignments(self, groups):
+        """The alignments of the ``aligned`` in the attribute groups at ``groups`` that are known."""
+        out = []
+        for offset in groups:
+            for item in self.attribute_group(offset):
+                if item["name"] == "aligned":
+                    value = self.layout_argument(item) if item["args"] else self.default_aligned()
+                    if isinstance(value, int):
+                        out.append(self.kept_alignment(value))
+        return out
+
+    @staticmethod
+    def kept_alignment(value):
+        """The alignment Clang's layout keeps of a requested one: its bits are an `unsigned`, so 2^29 bytes and more
+        (also `1 << 33`, folded to the most negative int) wrap to 0: no effect."""
+        return 0 if isinstance(value, int) and abs(value) >= 1 << 29 else value
+
     def aligned_value(self, argument):
         """The alignment of ``aligned(argument)`` in bytes, or None when it is not known."""
         if argument is None or not argument.strip():
@@ -346,9 +399,10 @@ class LayoutAttributes:
         for offset, _, _ in found:
             self.owned_attributes.add(offset)
         packed = any(name == "packed" for _, name, _ in found)
-        aligns = [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
+        aligns = self.aligned_values(found)
         aligned = None if None in aligns else max(aligns, default=None)
-        attrs = {"packed": packed, "aligned": aligned, "aligned_unknown": None in aligns,
+        attrs = {"ms_struct": self.ms_struct_at(brace if brace >= 0 else start) or any(
+                     name == "ms_struct" for _, name, _ in found), "packed": packed, "aligned": aligned, "aligned_unknown": None in aligns,
                  "pack": self.pack_at(brace if brace >= 0 else start)}
         self.record_attrs[node] = attrs
 
@@ -366,14 +420,14 @@ class LayoutAttributes:
                                                        len(self.derivs(chain)),
                                                        self.spec_words(member["specifiers"]))
             self.decl_chain = None
-        aligns = [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
+        aligns = self.aligned_values(found)
         if aligns:
             if None in aligns:
                 self.field_aligns[var] = "?"
             else:
                 current = self.field_aligns.get(var)
                 if current != "?":
-                    self.field_aligns[var] = max([a for a in aligns + [current or 0] if a]) or None
+                    self.field_aligns[var] = max([a for a in aligns + [current or 0] if a], default=None)
 
     def typedef_layout_attrs(self, node, item, following):
         """``aligned`` written in a typedef declaration (its specifiers, or this declarator)."""
@@ -389,7 +443,8 @@ class LayoutAttributes:
                 self.typedef_ct.get(node), found[:len(found) - len(own)], own, len(self.derivs(chain)),
                 info["words"] if info else "")
             self.decl_chain = None
-        aligns = [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
+        aligns = self.aligned_values(found)
+        aligns = [a for a in aligns if a != 0]
         if aligns:
             self.typedef_aligns[node] = None if None in aligns else max(aligns)
 
@@ -398,7 +453,7 @@ class LayoutAttributes:
         decl = getattr(self, "cur_decl", None)
         if decl is None:
             return
-        aligns = [self.alignment_value(a) for a in info.get("align") or ()]
+        aligns = [self.kept_alignment(self.alignment_value(a)) for a in info.get("align") or ()]
         specifiers, own = self.declarator_attribute_split(decl, item, following)
         found = specifiers + own
         if any(name in _SIZE_ATTRIBUTES for _, name, _ in found):
@@ -407,7 +462,7 @@ class LayoutAttributes:
             self.ctype[var] = self.typed_by_attributes(self.ctype.get(var), found[:len(found) - len(own)], own,
                                                        len(self.derivs(chain)), info.get("words", ""))
             self.decl_chain = None
-        aligns += [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
+        aligns += self.aligned_values(found)
         aligns = [a for a in aligns if a != 0]          # (`_Alignas(0)` has no effect)
         if aligns:
             self.var_aligns[var] = None if None in aligns else max(aligns)
@@ -435,9 +490,43 @@ class LayoutAttributes:
                     at = self.attribute_end(at)
                     continue
                 break
-        aligns = [self.aligned_value(argument) for _, name, argument in found if name == "aligned"]
+        aligns = [a for a in self.aligned_values(found) if a != 0]
         if aligns:
             self.var_aligns[var] = None if None in aligns else max(aligns)
+
+    def made_type_errors(self, decl, item, following, info, chain, name_at):
+        """The errors typed_by_attributes makes of declarator ``item`` of ``decl``, held where Clang makes them: (those
+        of the vector sizes among the specifiers — with the specified type, before the declarator's chunks —, those
+        of the vector sizes after the declarator — after its chunks —, those of `mode` — a declaration attribute,
+        ProcessDeclAttributes); spec 12.22.22."""
+        if not self.check_on or decl is None:
+            return [], [], []
+        specifiers, own = self.declarator_attribute_split(decl, item, following)
+        if not any(name in _SIZE_ATTRIBUTES for _, name, _ in specifiers + own) or specifiers and any(
+                offset < self.after_label(decl) for offset, _, _ in specifiers):
+            return [], [], []
+        derivs, base = self.derivs(chain), info["base"]
+        self.decl_chain = chain
+        self.about(None)
+        held = self.hold(self.typed_by_attributes, (base[0], derivs + base[1]), specifiers, own, len(derivs),
+                         info.get("words", ""))
+        self.decl_chain = None
+        first, last, modes = [], [], []
+        for offset, message, node, acting, *kept in held:
+            if "vector" not in message and "mode" not in message:       # (of a size, asked for here first: the chunk's)
+                first.append((offset, message, node, name_at, *kept))
+                continue
+            place = modes if " mode" in message or "mode " in message else first if name_at is None or offset < name_at else last
+            place.append((offset, message, node, ("specifiers" if place is first else "later", name_at), *kept))
+        return first, last, modes
+
+    @staticmethod
+    def by_place(attributes, modes):
+        """The held errors of the attributes of one declaration, those of `mode` where it is written."""
+        for held in modes:
+            at = next((i for i, other in enumerate(attributes) if other[0] > held[0]), len(attributes))
+            attributes = attributes[:at] + [held] + attributes[at:]
+        return attributes
 
     # -- mode / vector_size: the type a declaration gets (Clang's handleModeAttr, HandleVectorSizeAttr) ----------
     def typed_by_attributes(self, ct, specifiers, own, declarator_derivs, words):
@@ -604,6 +693,8 @@ class LayoutAttributes:
             return True
         n = _integer(argument)
         if n is None:
+            n = self.size_argument(at)
+        if not isinstance(n, int):
             return False
         if kind == "neonpoly":
             allowed = ("unsigned char", "unsigned short", "unsigned long", "unsigned long long")
@@ -620,6 +711,17 @@ class LayoutAttributes:
             self.type_reject(at, "Neon vector size must be 64 or 128 bits")
             return True
         return False
+
+    def size_argument(self, at):
+        """The value of the argument of the vector attribute whose name is at ``at`` (not one made of literals:
+        `vector_size(sizeof(float) * 4)`): "error" for one that is no integer constant expression, None if not known."""
+        i = bisect_right(self.attribute_offsets, at) - 1
+        if i < 0:
+            return None
+        item = next((item for item in self.attribute_group(self.attribute_offsets[i]) if item["at"] == at), None)
+        if item is None or not item["args"] or len(item["args"]) != 1:
+            return None
+        return self.attribute_ice(item, 0)
 
     def vector_type(self, ct, argument, at, spelled, kind="gcc"):
         """``vector_size(N)`` of ``ct``: the vector type of N bytes of its elements (``ext_vector_type`` /
@@ -649,6 +751,13 @@ class LayoutAttributes:
                 elif target is not None:
                     self.type_reject(at, "vector_size attribute requires an integer constant")
                     return None
+        if n is None:
+            n = self.size_argument(at)
+        if n == "error":
+            name = {"gcc": "vector_size", "ext": "ext_vector_type", "neon": "neon_vector_type",
+                    "neonpoly": "neon_polyvector_type"}[kind]
+            self.type_reject(at, f"{name} attribute requires an integer constant")
+            return None
         if n is None:
             return None                     # (an argument Orion does not evaluate)
         if n == 0:
@@ -725,6 +834,17 @@ class LayoutAttributes:
                 continue                # (show, an identifier alone: no change)
             states.append((match.start(), current))
         return states
+
+    def ms_struct_at(self, offset):
+        """`#pragma ms_struct on` (`off`, `reset`) is in force at ``offset``."""
+        if "ms_struct" not in self.source:
+            return False
+        state = False
+        for match in re.finditer(r"^[ \t]*#[ \t]*pragma[ \t]+ms_struct[ \t]+(on|off|reset)\b", self.source, re.M):
+            if match.start() >= (offset or 0):
+                break
+            state = match[1] == "on"
+        return state
 
     def pack_at(self, offset):
         if not self.pack_states or offset is None:

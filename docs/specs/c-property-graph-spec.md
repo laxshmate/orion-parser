@@ -720,7 +720,7 @@ case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `
   書けない。
 - **修飾子**: `volatile` `__volatile__` `__volatile` `inline` `__inline__` `__inline` `goto`(重複は拒否)。asm ラベルと
   ファイルスコープの asm には書けない(clang: meaningless 'volatile' on asm outside function)。ラベルの節は `goto` が
-  あるときだけ書け、1 つ以上のラベルが要る。clang は `goto` があってラベルの節の無い `asm goto("")` も受理するので受理する。
+  あるときだけ書け、1 つ以上のラベルが要る。clang は `goto` があって `:` の 1 つも無い `asm goto("")` は受理し、`:` があってラベルの節が無いと `expected ':'`(§12.22.21)。
 - **意味の検査(対象に依らないもの、clang の順と位置)**: 文字列はすべて普通の文字列リテラル(`L"…"` `u8"…"` などは
   拒否。隣り合うものは連結。clang はリテラルの後ろのトークンを指す)。制約・テンプレートは **エスケープを解いた値** で読む
   (`"\x2br"` は `+r`)。
@@ -738,7 +738,7 @@ case の範囲は `Sel(case, range=True)` 1 つに `value` 辺 2 本(clang の `
     constraint matches the same output」(2 つ目の式を指す)。
   - 破壊リストの空文字列 `""` は不正(unknown register name '')。被演算子の制約の選択肢(`,` 区切り)の数はすべて同じ。
     被演算子とラベルの名前は重複しない(2 つ目の式・ラベルを指す)。拡張 asm(`:` が 1 つ以上)のテンプレートは clang の
-    AnalyzeAsmString と同じく読む: `%%` `%=` は文字、それ以外の `%` は省略可能な英字 1 つ(修飾子)に続けて、番号(出力 +
+    AnalyzeAsmString と同じく読む: `%%` `%=` `%{` `%}` は文字、それ以外の `%` は省略可能な英字 1 つ(修飾子)に続けて、番号(出力 +
     `+` の出力もう 1 回 + 入力 + ラベルの数より小さい)か `[名前]`(被演算子かラベルの名前)。エラーはテンプレートの中の
     clang と同じ文字(番号の最後の桁、名前の先頭、`%` の後ろの文字)を指す(複数行の連結でも元の行と桁)。基本 asm の
     テンプレートは読まない。
@@ -3864,6 +3864,7 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 
 **R1 暗黙の int か、知らない型名か**(`Parser::ParseImplicitInt`)。宣言指定子を読んでいて、型指定子がまだ無く、型名でない識別子 `x` が来たら、**次のトークンだけ**で決める:
 - 次が `[` `(` `)` `;` `,` `=` `{` `:` か asm(GNU モードの `asm` を含む)なら `x` は宣言する名前(暗黙の int)。それ以外(識別子、数、`->`、`]`、宣言指定子、GNU の属性、ファイルの終わり …)なら **`unknown type name 'x'` をその場で**(後ろの何よりも先に)出す。`[[` は `[`。
+  ただし **`x` より前に読んだ指定子どうしの衝突が先**(`static extern x y;` は `extern` で `cannot combine with previous 'static'`、厳密モードの `static static x y;` は 2 つ目の `static`)。例外は `_Thread_local` と `register` `auto` `typedef` の組で、指定子を全部読んでから調べるので `x` が先(2026-12-24 に直した。以前は指定子の衝突より `x` を先に出していた: §12.22.20)。
 - 同じ名前のタグが見えていれば文言は `must use 'struct' tag to refer to type 'k'`(文の先頭の識別子も同じ)。
 - 型名だけの所(`_Generic` の関連、`_Atomic( )`、`_Alignas( )`、`__builtin_offsetof` などの引数、enum の基底型)に暗黙の int は無い: 識別子は必ず知らない型名、`const` だけなら `expected a type`。`sizeof(const x)` は `x` で `expected ')'`。
 - 引数の並びの `f(x, y)` は識別子の並び、`f(x y)` `f(x[3])` `f(int a, x)` `f(*x)` は指定子の無い引数。文の先頭の `x y;` は式(`use of undeclared identifier`)。
@@ -3879,8 +3880,11 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 - `goto *u;` の拡張は `*` を読んだ所(`u` より先)。`goto *e;` の `e` は `const void *` に変換できなければ誤り。
 - 式の後の GNU の属性は構文の誤り(`y + 1 __attribute__((unused));`。以前は字句の段階で捨てて受理していた)。ビットフィールドの幅の後だけ書ける。
 
-**R3 宣言子の Sema の順**(`Sema::ActOnDeclarator`)。1 つの宣言子を読み終えると: 暗黙の int → 指定子の `restrict` → 宣言子の型(外側の部分から。関数の部分では戻り値の型、識別子の並び `a parameter list without types …`)→ `-Wstrict-prototypes` →
-`_Noreturn` → 記憶域クラス → `inline` → `_Thread_local` → 属性(`_Alignas` は関数・typedef・`register` の変数に付けられない)→ 再宣言(別の種類の記号)。引数は 記憶域クラス・`inline` → 型 → 名前の重なり → 属性。メンバはビットフィールドの幅を読んでから。
+**R3 宣言子の Sema の順**(`Sema::ActOnDeclarator`)。1 つの宣言子を読み終えると: 暗黙の int → 指定子の `restrict` → 宣言子の型(外側の部分から。関数の部分では戻り値の型、`void` の引数、識別子の並び `a parameter list without types …`)→ `-Wstrict-prototypes` →
+`_Noreturn` → 記憶域クラス → `inline` → `_Thread_local` → 属性(`_Alignas` は関数・typedef・`register` の変数に付けられない。値の検査 `requested alignment …` もここ)→ 再宣言(別の種類の記号、同じ有効範囲の再定義)→ 初期化子。
+配列の大きさの**検査**(負、整数でない)は型の一部なので、属性・再宣言より先(`int x; int x[-1];` は大きさ、`int x; _Alignas(3) char x;` は整列)。大きさの**式**、引数の宣言、属性の引数の中の誤りは宣言子を読む間に出るので、上のどれよりも先。
+(2026-12-24 に実装を合わせた: §12.22.20。以前は再宣言を大きさより先に、`_Alignas` の値を初期化子の後に調べていた。)
+引数は 記憶域クラス・`inline` → 型 → 名前の重なり → 属性。メンバはビットフィールドの幅を読んでから。
 - 次のトークンが宣言子の続きでも `;` でもない誤り(`static x : 3;` `int x(a) y;` `x __asm__("l") y;`)では、**宣言子の Sema が先、`;` の誤りが後**。ただしファイル有効範囲の関数の宣言子の後が本体でも `;` `,` `=` 指定子でもなければ
   `expected function body after function declarator` だけで、宣言子は処理されない。ブロックの中の `int x(a) {` は `function definition is not allowed here` が先。
 - `typedef` の付いた関数定義は、K&R の宣言や Sema より先に `function definition declared 'typedef'`(宣言子の次のトークン)。`f(void) _Noreturn` は `'_Noreturn' keyword must precede function declarator`。
@@ -3918,7 +3922,6 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 
 **残る差**:
 - 不完全な型の検査: `(enum x)1`、`_Generic` の関連、`_Alignas(struct x)`、`va_arg`、`_Atomic(struct x)`(仮の定義の誤りになる)。
-- 配列の境界の式の中の誤りより `variable length array declaration not allowed at file scope` や境界の型の誤りを先に出す(`int a[y.m];` `int a[1 = 2];`)。
 - 属性の引数の式は型を検査しない(`aligned(y.m)`)、`_Generic` と複合リテラルを読まない。asm の被演算子の誤りの順。
 - 指示子の中の代入 `[x = 1]`、`enum e` で終わるファイルの拡張、asm ラベルの括弧の誤りの位置、プロトタイプの中で初めて現れたタグの型(§12.22.14 の残る差のとおり)。
 - 拡張のうち `__extension__` で黙らないもの(ExtWarn)の区別は `declaration does not declare anything` だけ。
@@ -3981,7 +3984,8 @@ Checker 4 の指摘(段階 2 の退行と、§12.22.14 で実装済みとした�
 - asm の制約の文字はターゲットごとの表(`c_asm_constraints.py`。`tools/conformance/gen_c_asm_constraints.py` が clang から作る)で見る: 知らない文字は `invalid input / output constraint`、メモリだけの制約(ARM の `Q` `Uv` など)に右辺値は `invalid lvalue in asm input for constraint`、
   即値だけの制約の範囲外は `value '64' out of range for constraint 'I'`。
 - 結合のある宣言どうしの種類の違いは、別の有効範囲でも `redefinition of 'x' as different kind of symbol`(`void f(void) { int x(void); } int x;`)。
-- `-Wformat-pedantic`: `printf` の仲間(組込みと `format(printf, m, n)` の関数)の `%p` に `void *` 以外のポインタを渡すと `format specifies type 'void *' but the argument has type …`(引数の位置)。
+- `-Wformat-pedantic`(`-Wpedantic` に含まれ、`-Wformat` には含まれない): `printf` の仲間の `%p` に `void *` 以外のポインタを渡すと `format specifies type 'void *' but the argument has type …`(引数の位置)。
+  対象になる宣言(標準と型の違う自前の `printf` は対象外)・書式の文字列のたどり方・書式の解釈は §12.22.21(2026-12-24 に書き直した)。
 
 **残る差**: `_BitInt(N)`(clang は C17 でも拡張として受理。字句・指定子・整数型のすべてに幅が要るので、この変更には入れていない)、列挙型の `ext_vector_type`、`scanf` の `%p`、大きさの合わないグローバルレジスタ変数、
 同じ名前の `register` 変数の再定義や不完全な型と、知らないレジスタ名の順(`register struct q x __asm__("foo");`。clang はレジスタ名が先)、出力がメモリだけのときに番号で結んだ右辺値の入力(`"=m"(x) : "0"(1)`)、引数の `mode` の大きさ。
@@ -4033,7 +4037,8 @@ clang は GNU モードでも `"-W" "all"` を受けるが、Orion の GNU モ�
 - **先の誤りを探す解析の補い方**(`completion`)に `while (0)` を足した: `do int x[-1] 5; while (1);` は切った所から `do` を閉じて調べる。
 - 条件の中の未宣言の識別子は、本体の宣言子の誤りより先(`while (u) int x(a) __asm__("l") y;`、厳密モードの `case u: int x[-1];`)。
 - **プロトタイプの引数の境界**: 前の引数の型を尋ねる前に覚えた「型不明」を使い回さない(`int f(int a[3][4], int b[sizeof(a[0]) - 15]);` の誤拒否。Zc の「大きすぎる配列」の検査と重なって現れた)。
-- **宣言子の無い宣言**: `typedef requires a name` は `typedef` の位置、`declaration does not declare anything` は宣言の最初の指定子の位置で、文言は clang のもの。ラベルの後の宣言の拡張の文言も clang のもの(`label followed by a declaration is a C23 extension`)。
+- **宣言子の無い宣言**: `typedef requires a name` も `declaration does not declare anything` も宣言の**最初の指定子**の位置(`DS.getBeginLoc()`。`int typedef;` は 1:1)で、指定子の中の誤り(`typedef struct s { int x[-1]; };`)より後。文言は clang のもの。
+  (2026-12-24 に訂正: 以前はここに「`typedef` の位置」と書き、実装もそうしていた。§12.22.20。)ラベルの後の宣言の拡張の文言も clang のもの(`label followed by a declaration is a C23 extension`)。
 - **asm の制約**の「版の無い 32 ビット ARM か」は、三つ組の文字列でなく `targets.arm_without_version`(正規化した三つ組)で決める。
 
 テストは `tests/graph/test_c_audit9_zi.py`(439 例 × 3 ターゲット。clang の位置と文言)。
@@ -4052,6 +4057,232 @@ clang は GNU モードでも `"-W" "all"` を受けるが、Orion の GNU モ�
 
 Zc・Zd・Ze のどれかの最終版で位置が一致していて、統合で合わなくなったものは、3 ターゲット × 2 モードとも 0 本。Zc の宣言子の変種を制御文の本体・ラベルの後に入れたもの(1,500 本ずつ 3 組)で、ブロックの宣言としては合い、本体としては合わないものも 0 本。
 
-**残る差**(統合の後に分かったもの。どれも本体や `for` に限らず、ブロックの宣言でも同じ): `register x __asm__("");`(clang は空文字列の誤りが暗黙の int より先)、`__typeof__(1 = 2) q = <構文は正しい誤った初期化子>;`(`typeof` が先)、`_Alignas(16) int x(void)` の後の `;` が無いとき(`_Alignas` が先)、
-ブロックの `extern const x[u] = 1;` の厳密モード(`u` が先)、`for` の条件の `__builtin_choose_expr(y, u, 1)`(`requires a constant expression` が先)、`for` の最初の節の関数の宣言 `for (int x();;)`(`non-variable declaration` を出さない)、
-初期化子の型の誤りより後に出る `_Alignas(1) int a = vf();` の整列の誤り(`_Alignas` を初期化子の後に調べている: §12.22.16)、厳密モードの `int a[vf()][({ int t = y; t; })];`(文の式の拡張が、前の境界の型の誤りより先。Zd 単独では合っていた。§12.22.16 の境界の検査の時点による)。
+**残る差**(統合の後に分かったもの。どれも本体や `for` に限らず、ブロックの宣言でも同じ。2026-12-24 に §12.22.20 で直したものは除いた): `__typeof__(1 = 2) q = <構文は正しい誤った初期化子>;`(`typeof` が先)、`for` の条件の `__builtin_choose_expr(y, u, 1)`(`requires a constant expression` が先)、`for` の最初の節の関数の宣言 `for (int x();;)`(`non-variable declaration` を出さない)、
+厳密モードの `int a[vf()][({ int t = y; t; })];`(文の式の拡張が、前の境界の型の誤りより先。Zd 単独では合っていた。§12.22.16 の境界の検査の時点による)。
+
+#### 12.22.20 担当 Zg の項目(宣言の誤りの順・`[[ ]]` の後の宣言・足りないトークンと外側の構文の検査・宣言や関数の終わりの誤り)
+
+Checker 5 の指摘(`62290dfb` の退行と、§12.22.16・§12.22.19 で実装済みとした規則の漏れ)への対応。正解役と組は §12.22.14 と同じ。テストは `tests/graph/test_c_audit9_zg.py`(clang の位置と文言)と `tests/conformance/c_pedantic/w9zg_*.c`。`GRAPH_SCHEMA_VERSION` は 24。
+
+**G1 `[[ ]]` の後の宣言**
+- 宣言の始まりの `[[ ]]` が誤りになるのは、**名前を 1 つも宣言しないとき**だけ(`[[]] T;` `[[]] const T;` `[[]] _Atomic(int);`)。型指定子が来た後の typedef 名は宣言する名前なので、`typedef int T; [[]] typedef int T;`・`[[]] int T;`(隠す・再定義)は宣言(以前は GNU モードで誤拒否)。
+- 名前の無い宣言の誤りは指定子を読み終えた所で出る(`[[]] struct s { int x[-1]; };` は大きさが先)。ファイル有効範囲で `struct` `union` `enum` があれば、そのキーワードの直後で `misplaced attributes; expected attributes here`(属性が空の `[[]]` でも)、それ以外と、ブロック・メンバ・`for` では `[[` で `an attribute list cannot appear here`。
+- `__extension__ [[]]`: ファイル有効範囲では `[[ ]]` は指定子の途中のもの(次が `int` `static` `const` `_Alignas` などなら `an attribute list cannot appear here`、typedef 名・タグ・`typeof` なら型の属性)。ブロックでは `__extension__` の後に書けて、続きは宣言でも式でもよい(厳密モードの C23 の拡張は `__extension__` で黙らない)。
+- typedef の再宣言は修飾子も同じでなければ `typedef redefinition with different types`(`typedef int T; typedef const int T;`。以前は見逃し)。
+
+**G2 1 つの宣言子の誤りの順**(§12.22.16 の R3 の中身)。
+1. 宣言子を**読む間**に出るもの(書かれた順): 指定子の衝突、最初の宣言子より前の属性の引数、配列の大きさの式の中の誤り(`int a[y.m];`)、引数の宣言の Sema、宣言子の後の属性の引数(`section(1)` `aligned(u)`)、asm ラベルの文字列の誤り(空文字列は `register` でなくても誤り)。
+2. 型: 暗黙の int・`_Atomic( )`・`restrict` → 外側の部分から、配列の要素・関数の戻り値・`void` の引数・`[*]`・`[static n]`・大きさの型と値。
+3. 記憶域クラス・関数指定子 → 属性(`_Alignas` の値も)→ 可変長配列の置き場所 → 再宣言。変数の `void` もここ(初期化子より先。`extern` は除く)。
+4. 初期化子を読んだ後: `illegal initializer`・`extern` の初期化・不完全型の変数(typo の訂正より先: `int x(void) = u;` は `illegal initializer`)→ typo → 変換・定数の検査。
+- メンバは 2 → `ActOnField`(型、名前の重なり)→ 属性。**関数のメンバ**(`field 'x' declared as a function`)と柔軟配列は `ActOnFields`、つまり `}` を読んだ後。
+- 配列の大きさ・引数の後の構文の誤り(`int x[u] 5;` `void (x 5` `int x[2 3]`)では、**宣言子が閉じていなければ** 2 以後は行われない。閉じていれば `;` の誤りより先。ブロックの中の関数定義と `typedef` の付いた定義は 2 以後より先。
+- 未宣言の識別子が訂正された時点で、それを引数の並びに含む関数の宣言子や K&R の定義はまだ処理されていない(`int f(); int *f(a) char a[u]; {}` は `u`)。訂正の範囲は後ろの GNU の属性を含まない(`int x[u] __attribute__((aligned(u)));` は 1 つ目の `u`)。
+- **後ろの誤りをきっかけに見つかった未宣言の識別子**の位置は、その式の終わりまで(`int b = u; int c[-1]; int g();` の厳密モードは `u`)。以前は、きっかけになった宣言の終わりまでの Sema の誤りを先にしていた。
+
+**G3 足りないトークンと外側の構文の検査**(§12.22.16 の R2 の続き)。式を囲む構文の検査(条件の型、初期化・`return` の変換、配列の大きさ・`case`・列挙子・ビットフィールドの値、`goto *`)は、式を囲む `( )` を全部読んだ後: `switch ((2.5 w)) ;`・`int k = (p 1);` は `expected ')'`。`if` `while` `switch` 自身の `( )` は別で、条件の検査はその `)` より先(`if (sv 1) ;` は `sv` の型)。`__builtin_choose_expr` の条件の検査は 3 つの引数を読んだ後。
+
+**G4 宣言・文・関数の終わりの誤り**
+- `typedef requires a name` と `declaration does not declare anything` は宣言の最初の指定子の位置で、指定子の中の誤りより後。型は作られないので、名前の無い `__int128;` は ARM でも誤りでない。
+- 未定義のラベル(`use of undeclared label`)は関数の本体を読み終えてから。`break` `continue` の置き場所、ラベルの重なりは、それより前の文の誤りより後。名前のラベルの後の宣言の前の GNU 属性はラベルのものなので、`label followed by a declaration …` より後。
+- `;` の前の余分な `)` `]` は `extraneous ')' before ';'`(その括弧の位置)。宣言・式文・`_Static_assert`・K&R の引数の宣言だけ(`return` `break` `goto` `do … while ( )`、メンバの宣言は `;` が無い誤りのまま)。
+- `struct` `union` の後に名前も `{` も無ければ、キーワードの位置で `declaration of anonymous struct must be a definition`。
+- `(` の無い・閉じない `__attribute__` `__asm__` は、その語まで読んだ所で(前のトークンの誤りが先)。属性は語の直後、asm は次のトークンの位置。属性や asm を書けない所(式の始まり、括弧の宣言子の中、識別子の並び)ではその語の位置。
+- `(...)` だけの引数の並びは宣言子の型の誤り(`ISO C requires a named parameter before '...'`。以前は構文の誤り)。閉じない `[[` は、厳密モードでは `[[` の拡張、GNU モードでは属性の並びの途中(`expected ','` / `expected ']'`)。
+- 未完成の列挙型の変数は未完成の構造体と同じ(ブロックでは `variable has incomplete type`、ファイル有効範囲では仮の定義の誤り)。
+- `void` の実引数は、仮引数の型がプロトタイプの中で初めて現れたタグでも誤り(`void g(struct z *); g((void)0)`)。
+
+**実装**: 構文の側は `declarations.py` の `chunk_error`・`report_prototypes`(宣言子の部分の誤りを、宣言子を処理する所まで残す)・`attributes_without_name`・`no_name_extension`・`function_end_error`、`pipeline.py` の `inside_declarator`・`before_declarator`・`extraneous_bracket`・`placed_error`、`system_headers.py` の `_broken_group`。
+グラフの側は `c_builder.declarator_held`(型の誤りと後の段の誤りを 2 つの組に残し、`bounds` が大きさの式を作った後に `release_declarator` で出す)・`func_held`(定義は引数を作った後)・`specs(hold_type=…)`・`plain_alignments`、`c_checks.about(…, written=True)`(式を囲む構文の検査)・`written_extent`、`c_decls.reject_before_typos`・`check_void_variable`。
+`collected_semantic` の印に `("specifiers", 名前)`(指定された型。宣言子の部分より先)、`CParseError` に `later`(この範囲の Sema の誤りは後)が加わった。
+
+**実測**(2026-12-24、`62290dfb` → 後、位置の一致。GNU / 厳密):
+
+| 組(Checker 5) | 本数 | x86-64 | ARM | AArch64 |
+|---|---|---|---|---|
+| im | 1300 | 1189 → 1244 / 1219 → 1256 | 1160 → 1241 / 1198 → 1253 | 1189 → 1244 / 1219 → 1256 |
+| od | 2000 | 1743 → 1926 / 1755 → 1931 | 1745 → 1926 / 1760 → 1933 | 1743 → 1926 / 1755 → 1931 |
+| ty | 2000 | 1806 → 1843 / 1969 → 1969 | 1806 → 1843 / 1969 → 1969 | 1806 → 1843 / 1969 → 1969 |
+| tys | 1977 | 1788 → 1825 / 1801 → 1832 | 1788 → 1825 / 1801 → 1832 | 1788 → 1825 / 1801 → 1832 |
+| kn | 1500 | 1488 → 1498 / 1491 → 1498 | 1488 → 1498 / 1491 → 1498 | 1488 → 1498 / 1491 → 1498 |
+| ct | 1500 | 1427 → 1500 / 1475 → 1500 | 1427 → 1500 / 1475 → 1500 | 1427 → 1500 / 1475 → 1500 |
+| ctb | 1500 | 1422 → 1500 / 1474 → 1500 | 1422 → 1500 / 1474 → 1500 | 1422 → 1500 / 1474 → 1500 |
+| sc | 1300 | 1287 → 1297 / 1290 → 1298 | 1287 → 1297 / 1290 → 1298 | 1287 → 1297 / 1290 → 1298 |
+| pt | 2400 | 2389 → 2389 / 2388 → 2388 | 2389 → 2389 / 2388 → 2388 | 2389 → 2389 / 2388 → 2388 |
+| vk | 1300 | 1294 → 1294 / 1277 → 1277 | 1292 → 1292 / 1277 → 1277 | 1294 → 1294 / 1277 → 1277 |
+| as | 1600 | 1365 → 1511 / 1362 → 1508 | 1361 → 1506 / 1358 → 1503 | 1365 → 1510 / 1362 → 1507 |
+| vg | 900 | 897 → 897 / 898 → 898 | 897 → 897 / 898 → 898 | 897 → 897 / 898 → 898 |
+| sh | 1507 | 1366 → 1495 / 1497 → 1499 | 1366 → 1495 / 1497 → 1499 | 1366 → 1495 / 1497 → 1499 |
+| pg | 798 | 797 → 797 / 765 → 784 | 797 → 797 / 765 → 784 | 797 → 797 / 765 → 784 |
+
+| 組(Checker 4。3 ターゲットとも同じ) | 本数 | GNU | 厳密 |
+|---|---|---|---|
+| kd | 1096 | 1096 → 1096 | 1094 → 1095 |
+| kr | 1375 | 1375 → 1375 | 1375 → 1375 |
+| kc | 936 | 931 → 931 | 932 → 932 |
+| ii | 2215 | 2201 → 2204 | 2208 → 2209 |
+| tp | 2515 | 2412 → 2434 | 2357 → 2375 |
+| ve | 1240 | 1136 → 1155 | 1127 → 1146 |
+| tg(x86-64 / ARM / AArch64) | 1208 | 1189 / 1191 / 1193(同じ) | 1194 / 1197 / 1199(同じ) |
+
+21 組・3 ターゲット × 2 モードで、`62290dfb` で一致していて合わなくなったもの 0、位置が同じまま文言が clang と違うようになったもの 0、新しい誤拒否 0。本体・ラベルの後でだけ外れる宣言(ct と ctb の対)は 8 → 0 組。
+自作の変種(この節の規則の周辺 6,000 本: 指定子 34 × 宣言子 33 × 属性 19 × 初期化子 24 × 終わり方 16 と、文 43 形): x86-64 GNU 3999 → 5715、厳密 4404 → 5753、合わなくなったもの 0。ARM / AArch64 は 4 本に 1 本で 0。Checker 5 の生成器を別の種で流した 12 組 17,300 本(x86-64)でも 0。
+乱数で壊した入力(Checker 5 の seed 1・2、5,500 本 × 2 モード)の退行 43 判定のうち 42 が一致した(残り 1 は下の閉じない文字列。もとの不一致 1,660 判定のうち 438 が一致)。seed 1・2 と新しい seed 31(1,500 本)の 14,000 判定で、`62290dfb` で一致していて合わなくなったものは 0。
+
+**残る差**(x86-64。件数は Checker 5 の im・od・kn の 4,800 本 × 2 モードのうちの判定数。多い形だけ):
+- 関数の型の誤りより `'mode' attribute only applies to …` を先に出す(`int x(void)[2] __attribute__((mode(QQ)));`)。(`vector_size` と変数・メンバの `mode` の順は §12.22.22 の J5 で直した。件数は直す前の計 約 40 のうち。)
+- `_Float16`(型名と見ない: `_Float16 [] = …` `long _Float16`、計 約 20)、宣言子の無い指定子の組の誤り(`long __int128 ...;` `auto unsigned _Float16 ==1;` は構文の誤りが先になる、計 約 15)。
+- `enum` の後の構文の誤り: `enum x [u];` は `u`、厳密モードの `enum s ? 1 : 2;` は前方参照の拡張(計 12)。`signed x ==1;` は `invalid '=='`(6)。
+- `enum e { E0 }; signed E0 : 3;` のように、列挙子の再宣言が構文の誤りより先の形、宣言の途中の `#pragma pack`、型名の中の記憶域クラスの後の構文の誤り(`(const static long x[2]) 1`)。
+- 関数・typedef の `= { [-1] = 1 }`(捨てる初期化子の指示子は検査しない)、型名の後の `[[ ]]`(`volatile struct x [[]];`)。
+- 閉じない `[[` の後の `;`(`int x[[;`)、`a[[0]`(`only allows consecutive left square brackets …`)、`int *[[ x;`。閉じない文字列と定数式の順(`enum { X = (int){3} " };` の厳密モード)。
+- 仮引数の宣言子を読み終えた直後の構文の誤り(`int f(int (*g)(void a) 5);` は `void` の引数が先)、厳密モードの `int x[0] 5;` `int x[-1][0];`(長さ 0 の配列の拡張との順)、`__extension__ [[deprecated]];`。
+- `typeof` の被演算子の代入の誤りと初期化子の順、`for` の条件の `__builtin_choose_expr(y, u, 1)`(§12.22.19 の残る差のとおり)。
+
+#### 12.22.21 担当 Zh の項目(書式の `%p`・asm の被演算子の順・`aligned` の引数・文字列の初期化子・`__extension__` の範囲・`ms_struct`)
+
+Checker 5 の報告(`docs/handoff/2026-12-24-checker5-report.md`)の §4〜§6 のうち、書式・asm・属性の値の項目。正解役は clang 18.1.8(3 ターゲット、`-std=c17`。GNU モードは `-fgnu-keywords`、厳密モードは `-pedantic-errors`)。
+テストは `tests/graph/test_c_audit9_zh.py`(clang の文言も埋め込んだ表)と `tests/conformance/c_pedantic/w9zh_*.c`。グラフのスキーマは 25。
+
+**`-Wformat-pedantic`(`c_analysis_warnings.py`)**
+- `#pragma GCC|clang diagnostic` の組: `-Wformat-pedantic` は `-Wpedantic` と `-Weverything` に含まれる。`-Wformat` `-Wformat=2` `-Wall` `-Wextra` には含まれない。判定に使う位置は引数の位置(呼び出しの途中の `#pragma` も効く)。`error "-Wpedantic"` の後は GNU モードでもエラー。
+- 対象になる関数:
+  - `printf` `fprintf` `sprintf` `snprintf` `scanf` `fscanf` `sscanf` は、**最初の宣言の型が組込みの型と両立するとき**だけ(`Sema::AddKnownFunctionAttributes`)。`void printf(const char *, ...);`、`int const` の戻り値、`char *` の引数、`long snprintf(…)`、`FILE` が宣言されていない `fprintf` は対象外。`static` のものも対象外。後から別の宣言をしても変わらない。
+  - `__builtin_` の付く版と `__builtin___*_chk`。`asprintf` は名前だけで対象(型も `static` も見ない)。
+  - `format(kind, m, n)` の付いた関数。kind は `printf` `printf0` `freebsd_kprintf` `os_log` `os_trace` `scanf`(前後の `__` は無視)。`gnu_printf` `syslog` `kprintf` は clang が属性ごと捨てるので対象外。`n` が 0 なら調べない。`m` `n` は整数定数式として評価する。再宣言の属性は足し合わせる。
+  - 関数へのポインタの変数・引数・メンバに付いた `format`(`p("%p", q)`、`s->log("%p", q)`、`(&f)(…)`)。`(*p)(…)` と、typedef に付いたものは調べない。
+- 書式の文字列(`checkFormatStringExpr`): かっこ・キャスト・`__extension__`・`_Generic`・`__builtin_choose_expr` の中、`?:` の両側(条件が定数なら選ばれる側だけ。左が文字列でなければ右は見ない)、整数定数の足し引き、`&"…"[n]`(かっこの付かない添字だけ)、要素が `const` の配列と `const char *const` の変数の初期化子、`format_arg` の付いた関数の引数。コンマ式・複合リテラル・メンバ・`char *const` は文字列とみなさない。
+- 書式の解釈(clang の `ParsePrintfSpecifier` / `ParseScanfSpecifier`): 知らない変換は引数を使わない(`"%y %p", p` の `%p` は `p`)。`%1$` の番号・`*` の幅と精度・`%{…}` の注記・`I64` `w` などの長さを読む。終わっていない指定子、足りない引数、番号の有無の混在、`int` でない `*` の引数で、そこから先は調べない。
+- `scanf` の `%p` は `void **` 以外の「ポインタへのポインタ」で同じエラー(`'void **'`)。`char *` への `%p` も対象(clang 18 は文字型を例外にしない)。
+
+**asm の検査の順(`c_types.py` の `check_asm`)**
+- パーサは普通の文字列リテラルかどうかだけを調べ、残りはグラフの段で、文の `)` を読んだ所の検査として clang の `ActOnGCCAsmStmt` の順に行う: 出力を 1 つずつ(制約 → 式)、入力を 1 つずつ(制約 → 式)、破壊リスト、テンプレート、選択肢の数と結ばれた組(出力 → 入力の順)、名前の重複(名前の順に並べて最初の重なり)。最初の誤りで終わる。
+  被演算子の式そのものの誤りは、その前に式の順で出る。寛容な解析と、グラフを作らない構文解析は、これまでどおりパーサが型の要らない検査をする。
+- 追加した検査: レジスタを許す制約に `void` の入力(`invalid type 'void' in asm input for constraint 'r'`)、不完全型の被演算子(`dereference of pointer to incomplete type …`)、結ばれた組の型(`unsupported inline asm: input with type … matching output with type …`)。型 `void` の式は左辺値でない(`"m"(*vp)`)。
+- テンプレートの `%{` `%}` は文字。番号は 32 ビットで折り返す。
+- `asm goto` で `:` があってラベルの節が無いと `expected ':'`(`)` の位置。制約の検査より先、被演算子の式の誤りより後)。`goto` の無い 4 つ目の `:` は、その位置で `expected ')'`。
+
+**属性の引数の式(`c_attributes.py`)**
+- `aligned` `vector_size` `ext_vector_type` などの引数を、整数定数式として評価して配置に使う(列挙子、`sizeof` / `_Alignof` の型名、キャスト、`?:`、`_Generic`、`__builtin_offsetof` …)。型名と `_Generic` などは、その部分の文字列を C の構文解析器に渡して読む(typedef 名は前に宣言する)。
+- 引数の型名の誤り: 不完全型の `sizeof`、負と 0 の境界、`void` と関数型の `sizeof`(拡張)、`_Generic` の不一致、`offsetof` のメンバ。引数の後の余分な語は、前のトークンの終わりで `expected ')'`。宣言されていない名前は、その後の `expected ')'` より先。属性の間のコンマが無いときは、前の属性の終わりで `expected ')'`。
+- 引数の式の型の誤り(`vf() + 1`、`*vf()`、`ks.z`、`~g` …)は、普通の式と同じ検査を式の内側から順に行う。宣言されていない関数の呼び出しはその場で、ほかの宣言されていない名前(綴りの訂正が遅れるもの)は引数を読み終えた所で報告する。拡張(`?:` の省略など)と `expected expression` は綴りの誤りより先。
+- 2 のべき乗の検査は `APSInt::isPowerOf2`: 型の最小の負の数も通る(`aligned(1 << 33)` は `1 << 31` に畳まれ、受理)。配置に使う値はビット数を `unsigned` で持つので、2^29 バイト以上は 0(指定なし)になる。
+- 列挙型の `aligned` はその型の整列を置き換える。`_Alignas` が弱すぎるかの検査は、同じ宣言の `aligned` と合わせた最大で行う。
+
+**初期化子と `__extension__`**
+- `__extension__` `_Generic` `__builtin_choose_expr` の中の文字列リテラルは、配列をそのまま初期化する(`IsStringInit`)。グラフには書かれたままの式を残す。配列を複合リテラルで初期化するのは拡張(`initialization of an array of type … from a compound literal …`)、要素の型・長さの違うものは `cannot initialize array of type …`。
+- `__extension__` で始まる宣言・関数定義・メンバは、その終わりまでの clang の Extension を黙らせる(関数の本体の中も)。ExtWarn は黙らせない: `_Alignof` の式、末尾のラベル、文言の無い `_Static_assert`、古い指示子、`=` の無い指示子、型の無い `_Complex`、可変長配列を定数に畳むもの、可変長の型のメンバが末尾に無いもの、`main` の宣言。関数定義の後の `;` も対象外。
+- `_Float16` `__fp16` `__bf16` `__float128` は、システムヘッダの外では宣言される名前にならない(`typedef _Float16;` は名前の無い typedef)。
+- `void *` の間接参照(ExtWarn)は、`sizeof` `_Alignof` `__typeof__` と `_Generic` の制御式の中では報告しない。
+
+**`ms_struct`**(属性と `#pragma ms_struct on|off|reset`): `ItaniumRecordLayoutBuilder` の `IsMsStruct` の規則。ビットフィールドは型の大きさの記憶単位に入れ、大きさの違う型・入らない幅・0 幅で単位を替える。0 幅はビットフィールドの後でだけ効く。組込み型のメンバは大きさに整列する。共用体では記憶単位の全部を取る。名前の無いものも整列に効く。
+
+**深さ**: `a + b + …` の左の連なりは、定数の評価の深さに数えない(600 項のベクトルの和)。
+
+**実測**(2026-12-24、`62290dfb` → 後。位置の一致、GNU / 厳密。書いていない組は同じ)
+
+| 組 | 本数 | x86-64 | ARM(musl) | AArch64 |
+|---|---|---|---|---|
+| as | 1600 | 1365 → 1441 / 1362 → 1438 | 1361 → 1437 / 1358 → 1434 | 1365 → 1438 / 1362 → 1435 |
+| ty | 2000 | 1806 → 1846 / 1969 → 1969 | 同じ | 同じ |
+| tys | 1977 | 1788 → 1824 / 1801 → 1834 | 同じ | 同じ |
+| pg | 798 | 797 → 798 / 765 → 773 | 同じ | 同じ |
+| im | 1300 | 1189 → 1191 / 1219 → 1221 | 1160 → 1162 / 1198 → 1200 | 1189 → 1191 / 1219 → 1221 |
+| tp | 2515 | 2412 → 2434 / 2357 → 2377 | 同じ | 同じ |
+| ve | 1240 | 1136 → 1165 / 1127 → 1156 | 同じ | 同じ |
+| ii | 2215 | 2201 → 2201 / 2208 → 2209 | 同じ | 同じ |
+| 型の配置(`lay.py`、GNU。厳密も同じ) | 606〜611 | 598 → 608 / 608 本 | 602 → 611 / 611 本(gnueabihf も) | 597 → 606 / 606 本 |
+
+21 組・3 ターゲット × 2 モードで、一致していて合わなくなったもの 0、文言が clang と違うようになったもの 0、新しい誤拒否 0。
+
+**残る差**
+- 破壊リストと被演算子のレジスタの衝突(`"=a"(i) : : "rax"`。`asm-specifier for input or output variable conflicts with asm clobber list`)、x86-64 の `x` `y` `t` `k` の大きさの検査(`invalid output size for constraint '=x'`)は受理してしまう(以前から。手書きの例で 8 形と 5 形)。
+- 被演算子の式の誤りと、ワイド文字列の制約・破壊リストの順(`L"r"(u)`、`"r"(i.m) : L"r"`)。`goto` の無い 4 つ目の `:` の後がラベルでないとき(`: : : : 5`)。
+- 属性の引数の中でタグを定義する型名(`aligned(sizeof(struct q { int a; }))`、`aligned(sizeof(enum { A }))`)は拒否する(以前から。誤拒否 2 形)。
+- `#pragma GCC diagnostic error "-Wformat"`(`-Wall` `-Wmost` も)で上げられる書式の警告は、長さの無い `%d %i %u %o %x %X` にポインタを渡したものだけを報告する。余分な引数、足りない引数、`%ld` `%s` の型の違い、`%lp`、知らない変換は報告しない。
+- `struct s { __extension__ _Static_assert(…); };`(clang は型指定子が無いとして拒否)は受理する。`const char *const s = s;` を受理する(clang は定数でないとして拒否。書式に使うと clang が異常終了する)。
+
+#### 12.22.22 統合(Zg・Zh)
+
+`GRAPH_SCHEMA_VERSION` は 26(24 = Zg、25 = Zh)。2 人の規則(§12.22.20・§12.22.21)は両方とも成り立つ。競合は次のとおりにした。
+
+- **誤りを残す仕組み**(`c_checks.reject` / `hold` / `release`): Zg は宣言子の誤りを組に残して大きさの式の後で出し、Zh は属性の引数の誤りに「始まりが無い」印(`attribute_errors`)を付けて順を保つ。両方を残し、残した誤り(`hold` の返す組、6 つ組)にその印も持たせて、出すときに戻す。
+  これが無いと、Zg の時点まで待った属性の引数の誤りが、普通の式の誤りとして並べ直される。
+- **`_Alignas` の検査**(`check_alignas`): 時点は Zg(属性と同じ段)、値は Zh(同じ宣言の `aligned` も整数定数式として評価し、合わせた最大で弱すぎるかを見る)。Zg の `attribute_alignment`(数値の直書きだけ)は要らなくなったので消した。
+- **`__extension__` の範囲**(`extension_marks`): Zh の (積み重ねの高さ, 位置) の組に、Zg の「`__extension__` の後の `[[ ]]`」のトークンの並べ方を合わせた。
+- **定義の無いラベルと `asm goto`**: Zg の「ラベルは関数の本体を読み終えてから」で clang と同じ順になるので、Zh がラベルの報告の前に asm の検査を流していた回避策(`deferred_asm`)は消した。
+
+2 人の規則が重なる所のために足した規則(clang 18.1.8 で確かめたもの):
+
+- **J1 `_Alignas` と属性の順**。`_Alignas` の値の誤り(2 のべき乗でない・定数でない)は、ほかの属性と同じ列に**書かれた順**で並ぶ(`_Alignas(3) int a __attribute__((aligned(3)));` は `_Alignas`、`__attribute__((aligned(3))) _Alignas(3) int a;` は `aligned`)。弱すぎる整列(`less than minimum alignment`)だけは全部の属性の後。
+  不完全な型(`_Alignas(1) int x[] = { 1 };` `_Alignas(1) extern int x[];`)では調べない。可変長配列は要素の整列で調べる(初期化子があるときは、定数の配列に畳む拡張の後)。
+- **J2 指定子と宣言子の中の式の誤り**(`operand_errors`): `_Alignas( )` の式の中の誤り(`_Alignas(y.z)` `_Alignas(sizeof(struct q))` `_Alignas(sizeof(void))` `__builtin_choose_expr` の条件)は指定子を読む所で出る。その前に書いた属性の引数が先。仮引数(K&R の宣言も)では、大きさの式の誤り → 後の属性の引数。
+  評価しない被演算子(`sizeof(*vp)` `_Generic(*vp, …)` `__typeof__(*vp)`)の中の `void *` の間接参照と `&*vp` は、属性の引数の中でも誤りでない。`__extension__` で始まる宣言は、その属性の引数の中の拡張も黙らせる。
+- **J3 属性の引数の中の、字句解析が拒否する数値**(`aligned(08)`): その引数の中の別の誤り・その属性が付く宣言子の Sema の誤りより先(`int a[-1] __attribute__((aligned(08)));` は `08`)。
+- **J4 メンバ・仮引数・K&R の宣言の属性**: 名前の後に書いた属性の誤りは、その宣言子の型の誤り(`void` の引数、関数の配列)より後。まだ処理していない宣言子(`x : u, y[-1];` の `y`)の指定子の属性の誤りは、先の宣言子の誤りの後。
+  K&R の定義では、識別子の並びの後の属性の引数 → 引数の宣言(記憶域クラス → 暗黙の int → 型 → `parameter named 'x' is missing` → 属性)。本体が続かない頭(`int f(a) __attribute__((aligned(3))) __extension__ int a;`)の属性は調べない。`struct` の `}` の後の属性の引数は `ActOnFields`(関数のメンバ・柔軟配列)より先で、そこではその構造体はまだ不完全(`struct z { … } __attribute__((aligned(sizeof(struct z))));`)。`expected ';' after struct` は本体の中の誤りより後。
+- **J5 `vector_size` と `mode`**(`made_type_errors`): 指定子の `vector_size` の誤りは指定された型のもの(宣言子の部分より先)、宣言子の後の `vector_size` は配列の大きさの後、`mode` は宣言の属性の列に書かれた順。どれも再宣言と初期化子より先(以前は初期化子の後)。
+  名前のラベルの後の GNU 属性はラベルのもの(`L: __attribute__((vector_size(16))) int x;` の `x` は `int`。`case 1:` `default:` の後は宣言のもの)。配列の大きさが整数でない誤りは、どの検査が先に型を尋ねても配列のもの。
+- **J6 `__extension__` の終わり**: 宣言の最後の `;`(関数定義は `}`)を読んだら、次のトークンはもう範囲の外(`__extension__ typedef int T; [[]] int x;` の `[[ ]]` は厳密モードの誤り)。`declaration does not declare anything` は ExtWarn なので `__extension__` では黙らない。
+  名前の無い宣言の誤りの位置は、ブロックの外では前の属性の始まり(`__attribute__((unused)) T;`)。`typedef requires a name` だけは、`__extension__` の後のときに限る。
+  ブロック・メンバ・引数の始まりの GNU 属性の後の `[[ ]]` は、型の指定子の途中のもの(次が `int` `const` などなら `an attribute list cannot appear here`)。
+- **J7 閉じない `__attribute__` / `__asm__`**: 位置は `)` が要る所(`__attribute__((aligned(8)) x;` は 2 つ目の `)` の後)。それまでに読んだ属性の引数の誤りは先、宣言子の Sema は後。閉じ括弧の間に空白のある `__attribute__((aligned(4) ))` は正しい(Zh の版だけの誤拒否で、乱数の入力で見つけた)。文の `__asm__` は構文解析器がそのまま読んで、止まった所で報告する。`__attribute__(unused)` は `expected '(' after '('`(以前は受理)。
+- **J8 書式**: `%p` の検査は呼び出しを読み終えた所(`printf("%p", (p 1))` は `expected ')'`)で、未宣言の名前を含む呼び出しと、配列の大きさの中の呼び出しでは調べない。
+- そのほか、合わせている間に見つけた以前からの違い: `_Generic` の不完全な型・関数型の関連(`_Generic(*vp, void: 8)`)を誤りにする。可変長配列の初期化の誤りは、`{ }` で囲まないときは名前の位置(`char s[n] = "ab";`)、`= {}` は受理(GNU モードの誤拒否)。
+  前の仮引数が隠す名前を使う仮引数の大きさ(`char *n; int f(int n, int a[n * 2]);`)の誤拒否。
+
+テストは `tests/graph/test_c_audit9_zj.py`(clang の位置と文言、3 ターゲット × 2 モード)と `tests/conformance/c_pedantic/w9zj_*.c`。
+
+**実測**(2026-12-25、固定した木 `45f63c6d`。位置の一致、GNU / 厳密。x86-64 と ARM は `62290dfb` → Zg → Zh → 統合、AArch64 は `62290dfb` → 統合)
+
+| 組(Checker 5) | 本数 | x86-64 | ARM | AArch64 |
+|---|---|---|---|---|
+| im | 1300 | 1189 → 1244 → 1191 → 1248 / 1219 → 1256 → 1221 → 1259 | 1160 → 1241 → 1162 → 1245 / 1198 → 1253 → 1200 → 1256 | 1189 → 1248 / 1219 → 1259 |
+| od | 2000 | 1743 → 1926 → 1743 → 1955 / 1755 → 1931 → 1755 → 1956 | 1745 → 1926 → 1745 → 1955 / 1760 → 1933 → 1760 → 1957 | 1743 → 1955 / 1755 → 1956 |
+| ty | 2000 | 1806 → 1843 → 1846 → 1886 / 1969 → 1969 → 1969 → 1969 | 1806 → 1843 → 1846 → 1886 / 1969 → 1969 → 1969 → 1969 | 1806 → 1886 / 1969 → 1969 |
+| tys | 1977 | 1788 → 1825 → 1824 → 1864 / 1801 → 1832 → 1834 → 1868 | 1788 → 1825 → 1824 → 1864 / 1801 → 1832 → 1834 → 1868 | 1788 → 1864 / 1801 → 1868 |
+| kn | 1500 | 1488 → 1498 → 1488 → 1498 / 1491 → 1498 → 1491 → 1498 | 1488 → 1498 → 1488 → 1498 / 1491 → 1498 → 1491 → 1498 | 1488 → 1498 / 1491 → 1498 |
+| ct | 1500 | 1427 → 1500 → 1427 → 1500 / 1475 → 1500 → 1475 → 1500 | 1427 → 1500 → 1427 → 1500 / 1475 → 1500 → 1475 → 1500 | 1427 → 1500 / 1475 → 1500 |
+| ctb | 1500 | 1422 → 1500 → 1422 → 1500 / 1474 → 1500 → 1474 → 1500 | – → 1500 → 1422 → 1500 / – → 1500 → 1474 → 1500 | 1500 / 1500 |
+| sc | 1300 | 1287 → 1297 → 1287 → 1297 / 1290 → 1298 → 1290 → 1298 | 1287 → 1297 → 1287 → 1297 / 1290 → 1298 → 1290 → 1298 | 1287 → 1297 / 1290 → 1298 |
+| pt | 2400 | 2389 → 2389 → 2389 → 2389 / 2388 → 2388 → 2388 → 2388 | 2389 → 2389 → 2389 → 2389 / 2388 → 2388 → 2388 → 2388 | 2389 → 2389 / 2388 → 2388 |
+| vk | 1300 | 1294 → 1294 → 1294 → 1294 / 1277 → 1277 → 1277 → 1277 | 1292 → 1292 → 1292 → 1292 / 1277 → 1277 → 1277 → 1277 | 1294 → 1294 / 1277 → 1277 |
+| as | 1600 | 1365 → 1511 → 1441 → 1587 / 1362 → 1508 → 1438 → 1584 | 1361 → 1506 → 1437 → 1582 / 1358 → 1503 → 1434 → 1579 | 1365 → 1583 / 1362 → 1580 |
+| vg | 900 | 897 → 897 → 897 → 897 / 898 → 898 → 898 → 898 | 897 → 897 → 897 → 897 / 898 → 898 → 898 → 898 | 897 → 897 / 898 → 898 |
+| sh | 1507 | 1366 → 1495 → 1366 → 1495 / 1497 → 1499 → 1497 → 1499 | 1366 → 1495 → 1366 → 1495 / 1497 → 1499 → 1497 → 1499 | 1366 → 1495 / 1497 → 1499 |
+| pg | 798 | 797 → 797 → 798 → 798 / 765 → 784 → 773 → 792 | 797 → 797 → 798 → 798 / 765 → 784 → 773 → 792 | 797 → 798 / 765 → 792 |
+
+| 組(Checker 4) | 本数 | x86-64(ほかの 2 つも同じ。違うのは tg だけ) |
+|---|---|---|
+| kd | 1096 | 1096 → 1096 → 1096 → 1096 / 1094 → 1095 → 1094 → 1095 |
+| kr | 1375 | 1375 → 1375 → 1375 → 1375 / 1375 → 1375 → 1375 → 1375 |
+| kc | 936 | 931 → 931 → 931 → 931 / 932 → 932 → 932 → 932 |
+| ii | 2215 | 2201 → 2204 → 2201 → 2208 / 2208 → 2209 → 2209 → 2212 |
+| tp | 2515 | 2412 → 2434 → 2434 → 2458 / 2357 → 2375 → 2377 → 2397 |
+| ve | 1240 | 1136 → 1155 → 1165 → 1184 / 1127 → 1146 → 1156 → 1175 |
+| tg | 1208 | 1189 → 1189 → 1189 → 1189 / 1194 → 1194 → 1194 → 1194 |
+
+tg の統合は ARM 1191 / 1197、AArch64 1193 / 1199(`62290dfb`・Zg・Zh と同じ)。型の配置(`lay.py`)は 4 つの三つ組とも全部一致(608・611・611・606 本、両モード)。
+
+| 自作の変種(x86-64) | 本数 | 62290dfb → Zg → Zh → 統合 |
+|---|---|---|
+| Zg の変種(13 組) | 24800 | 21647 → 24062 → 21770 → 24398 / 22425 → 24241 → 22506 → 24500 |
+| Zh の変種(最終の 3 組と、途中の 9 組) | 14781 | 7997 → 8073 → 12827 → 13076 / 7832 → 7904 → 12888 → 13087 |
+| 統合のための変種(宣言子の形 × 属性・asm・書式・`__extension__`、5 組) | 24000 | 18641 → 19798 → 20520 → 22885 / 18299 → 19413 → 20307 → 22679 |
+
+`62290dfb`・Zg・Zh のどれかで位置が一致していて統合後に合わなくなったもの 0、位置が同じまま文言が clang と違うようになったもの 0、新しい誤拒否 0、時間切れ 0(Checker 4 の 7 組 63,510 判定、Checker 5 の 14 組 129,492 判定、最小例、型の配置、上の自作の変種。Zg の変種は x86-64 の全部と ARM・AArch64 の 7,600 本。
+AArch64 の Zg・Zh との比較は、統合後に位置か文言が clang と違うものだけを両方の版で流して確かめた)。乱数で壊した入力(seed 1・2・31、14,000 判定)は Zg 12,422 → 統合 12,885、退行 0、寛容な解析の内部エラーは 100 → 92(新しく増えた入力 0)。
+Zh の版は、閉じ括弧の間に空白のある属性の誤拒否のために、この入力では `62290dfb` より一致が少なかった(11,167。統合で直した)。
+`check_c_cases` 172 / 46、`check_c_pedantic` 9,300 本・18,600 回で差 0、`check_c_target_builtins` 差 0、Checker 3 の攻撃は前と同じ、再測定 62,607 → 62,633(退行 0)、コーパス 297 本 × 3 ターゲットで位置の一致 297 / 297・誤拒否 0。
+
+**残る差**(x86-64。件数は「統合のための変種」5 組 48,000 判定の不一致 2,436 のうち、多い形。Zg・Zh の一覧のものは除く。どれも `62290dfb` でも合わない):
+- 名前の無い宣言・宣言子の途中の構文の誤りのとき、その前の属性・`_Alignas` の引数の誤り(`int __attribute__((aligned(u))) { }`、`struct z { _Alignas(sv.z) typedef int x; };`、`struct z { __attribute__((cleanup(u))) auto int x; };`。構文の側の誤りが先になる。計 約 350)。
+- ビットフィールドの幅の未宣言の名前と、型・整数でない型の誤り(`struct z { _Float16 x : u; };` は `u` が先。計 約 60)。
+- `x(void)[2]` や `x[2](void)` の後の `vector_size` `mode`(宣言子の誤りが先。計 約 85)。`vector_size` と記憶域クラス・不完全な要素の型。
+- 不完全型のポインタの間接参照の位置(`(void)(*qp)` `n = *qp`。計 約 60)、`unsigned float` の後の構文の誤り。
+- K&R の宣言の不完全な型の大きさ・識別子の並びと `parameter named 'x' is missing` の順(計 約 40)、仮引数の `static` などと構文の誤り(`static T f(typedef int x : u);`)。
+- `_Alignas((8) int x;` のように `_Alignas` `( )` の閉じ括弧が無いとき(46)。
+- 厳密モードの長さ 0 の配列・`?:` の省略と、属性の引数の未宣言の名前の順(計 約 30)。
+- `_Alignas(__builtin_clz()) int a[-1];`(組込みの引数の数は、宣言子を処理した後)、`_Alignas(struct { int x[-1]; }) int a[-2];`、`aligned(sizeof bb.m)`(ビットフィールド)、`_Alignas(1) extern int x[]; int x[3];`(`_Alignas` が定義に無い誤りを報告しない)。
+- GNU 属性と `[[ ]]` の後の式・`return`・ラベル(`__attribute__((unused)) [[]] k = 1;`。clang は宣言として読む)。
+- 以前からの誤拒否(この変種と手書きで見つけたもの): `*qp;` を値として使わない文の式(`__extension__ ({ *qp; });`)、厳密モードのファイル有効範囲の `int x __attribute__((vector_size(16))) = { 1, 2 };`(`excess elements`)。

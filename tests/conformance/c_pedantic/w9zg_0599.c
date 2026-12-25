@@ -1,0 +1,1 @@
+struct s { int m; char c; double d; } sv; int y, *p, ar[3]; double fl; int vf(void); void vv(void); typedef int T; enum e { E0, E1 }; int f1(int); int f2(int, int); int fv(int, ...); int h(void) { _Alignas(_Generic(vf(), int: _Generic(1, int: 1, int: 2), default: y)) int k; return 0; }
