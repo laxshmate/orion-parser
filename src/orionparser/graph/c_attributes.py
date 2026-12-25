@@ -792,6 +792,8 @@ class AttributeChecks:
             if item["at"] in self.__dict__.get("type_attributes_done", ()):
                 if name == "regparm" or count != 1:
                     continue            # (reported with the declarator's type: type_attribute_errors)
+            elif name == "regparm" and kind == "var" and self.unlabelled([item["at"]]) == []:
+                continue                    # (a label's: no type)
             elif self.check_attribute_count(item, count, low, high):
                 continue
             seen.append(item)

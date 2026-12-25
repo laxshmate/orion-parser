@@ -1951,6 +1951,11 @@ class TypeChecks:
                 return True
         if self.check_asm_immediate(constraint, e):
             return True
+        if self.memory_constraint(constraint) and not register:
+            whole = self.expr_ft(self.without_parens(e))        # (in memory: an array does not decay)
+            if whole is not None and whole[0] == "a" and whole[2] is None:
+                self.type_reject(at, f"dereference of pointer to incomplete type {self.show(unqual(whole))}")
+                return True
         t = self.value_ft(e)
         if t is None:
             return False

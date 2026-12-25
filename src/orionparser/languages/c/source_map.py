@@ -567,10 +567,16 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             elif acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
                     and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from):
                 continue
-            if begins is not None and at is not None and at >= begins:
-                continue
-            if type_name is not None and at is not None and at >= type_name and (
-                    start is None or _ARRAY_SIZE_ERROR.search(message)):
+            if begins is not None and at is not None and at >= begins and not (
+                    acting is None and start is not None and until is not None and until <= error.offset):
+                continue                # (but for an expression that is complete: `_Alignas(sizeof(struct q)) u x;`)
+            if (acted_from is not None or ("later", None) in unacted) and start is not None and until is not None \
+                    and acting is None and not _TYPE_NAME_ERROR.search(message) \
+                    and start <= error.offset < until:
+                continue                # (what holds the declarator is acted on after it: `_Alignas(int (void, int))`)
+            if type_name is not None and at is not None and at >= type_name[0] \
+                    and _TYPE_NAME_ERROR.search(message) and (at < type_name[1] or not _opened(
+                        error.source_text or "", type_name[1], at)):
                 continue                # (the type of a type name whose `)` is missing; spec 12.22.23 K5)
             if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
@@ -603,12 +609,22 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 found.append((at, message, start, until, specified))
         if not found and first is not None:
             return first[1]
-        if found or (complete and unacted and not extra.get("tolerant")):
+        if found or (complete and (unacted or getattr(error, "pedantic", False)) and not extra.get("tolerant")):
             break               # (complete: the declarator was read as a whole, the tolerant analysis cuts it)
     return _first_found(found)
 
 
-_ARRAY_SIZE_ERROR = re.compile(r": (?:array size|size of array|zero size|array is too large)")
+# (the errors of GetFullTypeForDeclarator, for a type name)
+_TYPE_NAME_ERROR = re.compile(r": (?:array size|size of array|zero size|array is too large|array has|function cannot return|"
+                              r"_Atomic cannot|invalid vector|vector.size|'\w*vector\w*' attribute|'regparm'|zero vector)")
+
+
+def _opened(source, start, end):
+    """A `(` or `{` opened in [start, end) is open at ``end`` (a parameter list, the body of a tag)."""
+    depth = 0
+    for c in source[start:end]:
+        depth = depth + 1 if c in "({" else max(depth - 1, 0) if c in ")}" else depth
+    return depth > 0
 
 
 def _first_found(found):

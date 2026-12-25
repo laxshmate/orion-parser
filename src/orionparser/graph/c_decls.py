@@ -399,6 +399,7 @@ class DeclChecks:
             if not self.check_on:
                 continue
             self.alignas_errors(specifiers)
+            self.wrong_tags(specifiers)
             for position, item in enumerate(items):
                 following = items[position + 1] if position + 1 < len(items) else None
                 name, chain = self.chain(item["declarator"])
@@ -644,6 +645,7 @@ class DeclChecks:
                 groups = self.parameter_groups(d, p)
                 leading, trailing = self.attributes_beside(groups, p.get("declarator"))
                 self.alignas_errors(p["specifiers"])
+                self.wrong_tags(p["specifiers"])
                 self.check_attribute_parse(leading)
                 self.check_parameter_shapes(pchain, depth=depth + 1)
                 if groups:
@@ -748,6 +750,8 @@ class DeclChecks:
         begin = self.declarator_begin(type_name["declarator"]) if type_name.get("declarator") is not None else end
         first, last = self.type_attribute_errors(leading + trailing, chain, end if begin is None else begin) \
             if leading or trailing else ((), ())
+        if any(f[1] in _VECTOR_KINDS for f in self.type_name_attributes(type_name)) and not self.defines_tag(type_name):
+            self.type_name(type_name)                   # (the specified type: a vector of a wrong size)
         for spec in type_name["specifiers"]:            # (ConvertDeclSpecToType)
             if isinstance(spec, dict) and spec.get("type") == "AtomicType":
                 self.check_atomic_specifier(spec)
@@ -1176,6 +1180,15 @@ class DeclChecks:
         for spec in specifiers:
             if isinstance(spec, dict) and spec.get("type") == "AlignmentSpecifier":
                 self.operand_errors(spec["operand"])
+
+    def wrong_tags(self, specifiers):
+        """The tags of a parameter's specifiers that name another kind (`enum s` for `struct s`): as they are read."""
+        for spec in specifiers:
+            if isinstance(spec, dict) and spec.get("tag") and spec.get("members") is None \
+                    and spec.get("enumerators") is None and spec.get("fixedType") is None:
+                keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}.get(spec["type"])
+                if keyword is not None:
+                    self.check_tag(spec, keyword, False)
 
     def forget_types(self, chain, parameters):
         """The types remembered for the bounds in ``chain`` that name one of ``parameters``: they were asked for before

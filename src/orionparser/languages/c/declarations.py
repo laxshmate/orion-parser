@@ -483,8 +483,21 @@ class DeclarationRules:
                     v in apart if value == "_Thread_local" else
                     v == "_Thread_local" and value in apart)), None)
             if earlier not in (None, value):
-                raise self.error(offset, f"cannot combine with previous '{earlier}' declaration specifier")
+                raise self.specifier_error(offset, f"cannot combine with previous '{earlier}' declaration specifier",
+                                           state)
         state["mods"].append((value, offset))
+
+    def specifier_error(self, offset, message, state):
+        """An error at a declaration specifier: the arguments of the attributes and of the `_Alignas` written before it
+        are read (the text cut there, made a declaration, is looked at first); spec 12.22.23 K4."""
+        error = self.error(offset, message)
+        closing = self.completion_here()
+        if not self.tolerant and closing is not None and not getattr(error, "pending_flush", False):
+            typed = any(state[slot] for slot in ("width", "sign", "complex", "type"))
+            error.cut = offset
+            error.completion = ("" if typed else "int ") + ("" if closing.startswith(")") else "orion_declared ") + closing
+            error.unacted = getattr(error, "unacted", frozenset()) | {-1}      # (complete: no other analysis)
+        return error
 
     def check_pending_modifier(self, stack):
         """The storage class on top of the parser's stack, shifted but not reduced: Clang takes each specifier as it
@@ -517,7 +530,8 @@ class DeclarationRules:
             if previous[0] == value and slot != "type":
                 self.require_gnu(offset, f"duplicate '{value}' declaration specifier")
                 return
-            raise self.error(offset, f"cannot combine with previous '{_shown(previous[0])}' declaration specifier")
+            raise self.specifier_error(offset, f"cannot combine with previous '{_shown(previous[0])}' declaration "
+                                               f"specifier", state)
         state[slot] = (value, offset)
 
     def finish_type_specifiers(self, state):
