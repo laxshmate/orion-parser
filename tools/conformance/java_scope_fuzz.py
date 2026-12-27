@@ -571,7 +571,8 @@ class Headers:
 
 
 class Annotations:
-    """The constants ``k`` and ``j``, as fields and as local variables, in annotations on declarations of every kind."""
+    """The constants ``k`` and ``j``, as fields and as local variables, in annotations on declarations of every kind; also
+    ``S.x`` and ``T.x`` where S and T are member types, local types and type variables."""
 
     def __init__(self, rng):
         self.rng = rng
@@ -587,11 +588,17 @@ class Annotations:
         return ('@java.lang.annotation.Target({java.lang.annotation.ElementType.TYPE_USE, java.lang.annotation.ElementType.TYPE_PARAMETER})\n'
                 "@interface Use { int value(); } @interface An { int value(); Bn[] more() default { }; } @interface Bn { int value(); }\n"
                 "class P { static final int k = 11; } class P2 { private static final int k = 12, j = 13; } interface I { int j = 14; }\n"
-                f"class A{' extends java.util.ArrayList<Object>' if open_ else ''} {{ static final int k = 1, j = 2;\n"
+                "class X { static final int x = 15; } class P3 { static class S { static final int x = 16; } }\n"
+                f"class A{' extends java.util.ArrayList<Object>' if open_ else ''} {{ static final int k = 1, j = 2;"
+                " static class S { static final int x = 3; } static class T { static final int x = 4; }\n"
                 f" static void u(Object o) {{ }} static <T> T v(java.util.function.Supplier<T> s) {{ return null; }}\n {self.members(0)} }}\n")
 
     def value(self):
         rng = self.rng
+        if rng.random() < 0.25:
+            one, two = rng.choice("ST"), rng.choice("ST")
+            return rng.choice([f"{one}.x", f"{one}.x + {two}.x", f"(int) {one}.x", f"-{one}.x * 2", f"k == 1 ? {one}.x : {two}.x", f"k == 1 && {one}.x == 3 ? {two}.x : 4",
+                               f"({one}.x == 3 || {two}.x == 4 ? k : 5)"])
         return rng.choice(["k", "k", "k", "j", "j", "k + j", "-k", "(k)", "A.k", "k == 1 ? j : k", "k > 1 && j > 1 ? k : 3", "7"])
 
     def annotation(self, chance=0.6):
@@ -599,6 +606,9 @@ class Annotations:
         if rng.random() > chance:
             return ""
         return rng.choice([f"@An({self.value()}) ", f"@An({self.value()}) ", f"@An(value = {self.value()}, more = {{ @Bn({self.value()}), @Bn({self.value()}) }}) "])
+
+    def type_variable(self):
+        return self.rng.choice(["Z", "Z", "S extends X", "T extends X"])
 
     def use(self, chance=0.25):
         return f"@Use({self.value()}) " if self.rng.random() < chance else ""
@@ -621,15 +631,16 @@ class Annotations:
             return self.declaration(depth, static)
         name = rng.choice(["k", "j", *[self.fresh()] * 6])
         body = self.statements(depth + 1, set()) if len(name) > 1 else ""       # (the parameter is not constant)
-        return f"{self.annotation()}{static}<{self.annotation(0.2)}T> void {self.fresh()}({self.annotation()}{self.use()}int {name}) {{ {body} }}"
+        return f"{self.annotation()}{static}<{self.annotation(0.2)}{self.type_variable()}> void {self.fresh()}({self.annotation()}{self.use()}int {name}) {{ {body} }}"
 
     def declaration(self, depth, static):
         rng = self.rng
         kind = rng.choice(["class", "class", "class", "record", "enum", "interface"])
-        variables = f"<{self.annotation(0.4)}T>" if kind != "enum" and rng.random() < 0.4 else ""
+        variables = f"<{self.annotation(0.4)}{self.type_variable()}>" if kind != "enum" and rng.random() < 0.4 else ""
         parts = f"({self.annotation(0.5) if static else ''}int q)" if kind == "record" else ""
-        parent = rng.choice(["", "", f" extends {self.use()}P", " extends P2", f" implements {self.use()}I"]) if kind == "class" else ""
+        parent = rng.choice(["", "", f" extends {self.use()}P", " extends P2", " extends P3", f" implements {self.use()}I"]) if kind == "class" else ""
         fields = " ".join(f"static final int {name} = {rng.randrange(20, 30)};" for name in "kj" if rng.random() < 0.3)
+        fields += "".join(f" static class {name} {{ static final int x = {rng.randrange(20, 30)}; }}" for name in "ST" if rng.random() < 0.3)
         inside = kind == "class" or static and kind != "interface"
         body = f"{'X;' if kind == 'enum' else ''} {fields} {self.members(depth + 1, static) if inside else ''}"
         return f"{self.annotation(0.8)}{static}{kind} C{self.fresh()}{variables}{parts}{parent} {{ {body} }}"
@@ -660,6 +671,11 @@ class Annotations:
         if what < 5:
             return self.variable(taken) + ";"
         if what < 8:
+            if rng.random() < 0.2:
+                name = next((n for n in rng.sample("ST", 2) if n not in taken), None)
+                if name:
+                    taken.add(name)
+                    return f"class {name} {{ static final int x = {rng.randrange(40, 50)}; }}"
             return self.declaration(depth + 1, "")
         if what == 8:
             return f"{{ {inner()} }}"

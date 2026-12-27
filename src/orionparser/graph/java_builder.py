@@ -76,7 +76,7 @@ class _Scope:
         self.certain = certain
         self.around = around            # header: the _Type around the class
         self.static = static            # func, field: static; header: the class is
-        self.clause = kind == "header"  # not in a part of a condition (``branch``)
+        self.clause = kind == "header"  # not in a part of an expression (``branch``)
 
 
 class _Owner:
@@ -481,6 +481,8 @@ class _Builder:
                     found = near.types.get(name)
                 if found is None and near.kind == "class" and around.local:
                     found = around.params.get(name)
+                if found is not None and not header and around is not None and not self.of_code(found, near):
+                    found = around.types.get(name, found)       # (``branch``: the rule of a body, as below)
                 state, opened = _FOUND, ()
                 if found is None and around is not None:
                     state, found, opened = self.member(around, name, "types")
@@ -522,6 +524,14 @@ class _Builder:
         if blocked is not None:
             return _BLOCKED, found, blocked
         return (_FOUND, found, ()) if found is not None else (_NOWHERE, None, ())
+
+    @staticmethod
+    def of_code(found, scope):
+        """Is a type that a header sees before the members of the class around it a local type?  One in the initializer
+        of a field, outside of a lambda, does not count; the type variables here are those of classes."""
+        while scope.cls is None and scope.kind != "func":
+            scope = scope.parent
+        return found.__class__ is not _TypeParam and scope.kind == "func"
 
     @staticmethod
     def top(scope):
@@ -1586,7 +1596,8 @@ class _Builder:
 
     @staticmethod
     def branch(ctx):
-        """The context for a part of a condition.  In an annotation on a class it is no longer the header for javac."""
+        """The context for the branches of ``?:``, the right side of a binary operator and the operand of a cast.  In an
+        annotation on a class it is no longer the header for javac."""
         scope = ctx.scope
         if not scope.clause:
             return ctx
@@ -1595,10 +1606,14 @@ class _Builder:
         return ctx.but(scope=inner)
 
     def on_binary(self, node, ctx):
-        right = ctx
+        right = self.branch(ctx)
         if node["operator"] in ("&&", "||"):
-            right = self.flow(self.branch(ctx), self.reach.bindings(node["left"])[node["operator"] == "||"])
+            right = self.flow(right, self.reach.bindings(node["left"])[node["operator"] == "||"])
         self.push(self.visit(node["left"], ctx), self.visit(node["right"], right))
+
+    def on_cast(self, node, ctx):
+        inner = self.branch(ctx)
+        self.push(*(self.visit(child, inner if child is node["operand"] else ctx) for child in children(node)))
 
     def on_conditional(self, node, ctx):
         when_true, when_false = self.reach.bindings(node["condition"])
@@ -1632,10 +1647,11 @@ class _Builder:
         "MethodReference": on_method_reference, "NewClass": on_new, "NewArray": on_new_array,
         "ClassLiteral": on_class_literal, "ThisExpression": on_this, "SuperExpression": on_super,
         "LambdaExpression": on_lambda, "AssignmentExpression": on_assignment, "UnaryExpression": on_unary,
-        "BinaryExpression": on_binary, "ConditionalExpression": on_conditional, "TypePattern": on_type_pattern,
+        "BinaryExpression": on_binary, "CastExpression": on_cast,
+        "ConditionalExpression": on_conditional, "TypePattern": on_type_pattern,
     }
     handlers.update(dict.fromkeys(             # nodes that neither declare nor name anything: their children in order
-        ("ArrayAccess", "ArrayDimension", "ArrayInitializer", "AssertStatement", "CastExpression", "DoWhileStatement",
+        ("ArrayAccess", "ArrayDimension", "ArrayInitializer", "AssertStatement", "DoWhileStatement",
          "ElementValueArrayInitializer", "ExpressionStatement", "InstanceOfExpression", "ParenthesizedExpression",
          "RecordPattern", "ReturnStatement", "SynchronizedStatement", "ThrowStatement", "Wildcard", "YieldStatement"),
         on_generic))

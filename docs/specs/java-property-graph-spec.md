@@ -406,7 +406,8 @@ Java のフィールドの読み書きは、受け手の**宣言された型**�
 | `class P { class T { } } class A<T> extends P { class D extends Q<T> { } }` | 継承したメンバの型 `P.T`(本体の `T` は型変数) |
 | `void m() { class b<T> { class D extends Q<T> { } class T { } } }`(`b` が局所クラス。匿名クラス・ラムダの中でも同じ) | **型変数**(本体の `T` はメンバの型) |
 | `class A<T> { class T { } class B { class D extends Q<T> { } } }`(2 つ以上外の型の型変数) | **型変数**(本体の `T` はメンバの型) |
-| クラスに付く注釈の、条件式の枝と `&&` / `\|\|` の右側(`@An(c ? T.K : 0) class D { }`) | 頭ではなく本体と同じ規則 |
+| 頭の中の注釈(クラスに付くもの、型変数や `extends` の型に付くもの)の式のうち、条件式の枝・**2 項演算子の右側**・**キャストの中**(`@An(c ? T.K : 0)`、`@An(1 + T.K)`、`@An((int) T.K)`)[2 項演算子の全部とキャストは JA1d] | 頭ではなく本体と同じ規則 |
+| 同じ所で、`D` 自身の型変数・すぐ外の局所クラスの型変数と、すぐ外の型が**自分で宣言した**メンバの型(`class A { class T { … } @An(c ? T.K : 0) class D<T> { } }`)[JA1d] | メンバの型(`@An(T.K)`・`@An(T.K + 1)`・`@An(-T.K)` では型変数)。局所の型は、フィールドの初期化子の中のものだけがメンバの型に負ける |
 
   JLS §6.4.1 は、同じ名前のメンバの型と型変数の関係を頭と本体で分けていない。どの行も `javac` に合わせる。
 - `case` のまとまりで宣言した変数は後ろのまとまりからも見えるが、局所の型は自分のまとまりだけ(JLS §6.3)。
@@ -1036,7 +1037,7 @@ import の `*`、`C.class` の `class`、点つきのモジュール名の途中
 
 **段階 JA1 の検査** [JA1]。鍵は使用の**終わり**の位置(1 つの位置で終わる名前は 1 つだけ)。宣言は、変数は名前の位置、型は閉じ波括弧の位置で同一とする。
 
-- `check_java_names.py`: 事例集(`tests/conformance/java_scope_cases/`、347 例)と、`--all` で JDK の全モジュール(`--state` で再開)。決めた名前の宣言と種類、
+- `check_java_names.py`: 事例集(`tests/conformance/java_scope_cases/`、354 例)と、`--all` で JDK の全モジュール(`--state` で再開)。決めた名前の宣言と種類、
   決めなかった名前の理由(局所変数・引数・パターン変数・型変数・ファイルの中の宣言は、§6.8 の許される理由のときだけ開いてよい)、両側の名前の過不足、宣言の
   種類・`static`・`final`・`effectively_final`・`constant`、`this` / `super` / 暗黙の受け手のクラス、ラベルの行き先(`javac` の `JCBreak.target` とも照合)、
   全ノードの行と桁、`validate_java_graph`、2 回作ったグラフの一致。
@@ -1047,7 +1048,7 @@ import の `*`、`C.class` の `class`、点つきのモジュール名の途中
 - **比べていない属性** [JA1b]: 注釈つきの型の綴り(`@` を含むものは検査から除いている)、`qualname`・ID・`text`・`depth`・`scope_kind`・`modifiers`・`bounds`・`package`、record の成分の
   `Var(component)` と `component`、`blocked_by` と `lexical` の中身(件数だけ出す)、ast 層の親、未解決の理由の細かい区別(import / ファイルに無い / 受け手の型 / 先頭が決まらない)、
   `Ope.qualified`、`Jump.type`、初期化子の `Func` とブロックの過不足。`javac` に対応する答えが無いか、`validate_java_graph` か単体テストだけが見る。
-- `check_java_mutations.py`: 生成器の写しの 1 か所を書き換える 178 種。全部を事例集が検出する。
+- `check_java_mutations.py`: 生成器の写しの 1 か所を書き換える 185 種。全部を事例集が検出する。
 - `java_scope_fuzz.py`: 少ない名前をあちこちに置いた無作為なプログラム・同じ名前の型変数とメンバの型と局所の型・同じ単純名の型のある `X.super`・代入の順(自分の
   初期化子の中と、到達しない所を含む)・定数式を作り、`javac` が受理したものを比べる。[JA1d] で足したもの: JDK の型を継承した型の内側の頭に書いた型変数(`headers`)、
   いろいろな宣言に付けた注釈の中の同名の定数(`annotations`)、`private` のフィールドと同名のメンバの型(`private`)。
