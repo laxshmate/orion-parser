@@ -217,7 +217,10 @@ class LayoutAttributes:
     def item_begin(self, x):
         """Where a declarator that is not the first of its declaration begins, with the attributes after the `,`
         (`int a[-1], __attribute__((aligned(u))) (c)`: they are read with ``c``, once ``a`` is acted on)."""
-        at = self.declarator_begin(x)
+        return self.opened_from(self.declarator_begin(x))
+
+    def opened_from(self, at):
+        """The start of the parentheses and attributes that stand right before ``at``."""
         while at is not None:
             before = self.leading_attributes(at)
             while before > 0 and (self.source[before - 1].isspace() or self.source[before - 1] == "("):

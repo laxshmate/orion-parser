@@ -287,7 +287,7 @@ class DeclChecks:
         group = self.attribute_around_name(offset)
         begin = self.leading_attributes(group) if group is not None else offset
         if self.source[max(0, begin - 80):begin].rstrip()[-1:] == "(":
-            return max((i for i, at in starts.items() if at is not None and at > offset), default=-1) + 1
+            return max((i for i, at in starts.items() if at is not None and at > offset), default=-1)
         return min((i for i, at in starts.items() if at is not None and at < offset), default=0)
 
     @staticmethod
@@ -812,7 +812,8 @@ class DeclChecks:
         made = self.hold(self.check_parameter_specifiers, p, p["specifiers"], pchain, *(
             self.declarator_attribute_split(p, p) if groups else ((), ())))
         specified = [kept for kept in made if name_at is not None and kept[0] < name_at and "vector" in kept[1]]
-        for kept in self.in_place(first, specified):
+        early, last = self.with_chunks(specified, last, pchain, name_at)
+        for kept in self.in_place(first, early):
             if kept in first and name_at is not None:
                 self.release([kept])
                 continue

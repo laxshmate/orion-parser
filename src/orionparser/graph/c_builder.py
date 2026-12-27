@@ -1141,6 +1141,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 first, last, modes = self.made_type_errors(
                     member, field, member["members"][position + 1] if position + 1 < len(member["members"]) else None,
                     info, chain, own)
+                first, last = self.with_chunks(first, last, chain, own)
                 counts = self.type_attribute_errors(groups, chain, own,
                                                  self.specified_ft(info))
                 shape += self.in_place(counts[0], first)
@@ -1712,6 +1713,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.held_rejects = later
         at = self.name_offset(item["declarator"])
         first, last, modes = self.made_type_errors(self.cur_decl, item, self.item_after(item), info, chain, at)
+        first, last = self.with_chunks(first, last, chain, at)
         counts = self.type_attribute_errors(self.unlabelled(groups), chain, at,
                                                  self.specified_ft(info))
         shape += self.in_place(counts[0], first)
@@ -2181,6 +2183,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         after = self.after_label(self.cur_decl) if groups and isinstance(self.cur_decl, dict) and self.fn is not None else 0
         return [g for g in groups if g >= after] if after else groups
 
+    def with_chunks(self, first, last, chain, name_at):
+        """The held errors of made_type_errors, those of the attributes after a `*` moved from the specified type's to the
+        ones made with the declarator's chunks (`int (* __attribute__((regparm(), vector_size(3))) k)[2]`)."""
+        moved = [kept for kept in first if name_at is not None and kept[0] is not None and kept[0] < name_at
+                 and self.chunk_attribute(kept[0], chain)]
+        return ([kept for kept in first if kept not in moved], self.in_place(moved, last)) if moved else (first, last)
+
     @staticmethod
     def in_place(counts, made):
         """Two lists of held errors of type attributes (type_attribute_errors, made_type_errors), as written."""
@@ -2216,6 +2225,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         shape += self.hold(self.release_specified, info)
         first, last, modes = self.made_type_errors(self.cur_decl, item, self.item_after(item), info, chain,
                                                    self.declaring_offset)
+        first, last = self.with_chunks(first, last, chain, self.declaring_offset)
         counts = self.type_attribute_errors(self.unlabelled(groups), chain, self.declaring_offset,
                                                  self.specified_ft(info))
         shape += self.in_place(counts[0], first)
