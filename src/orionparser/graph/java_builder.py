@@ -315,10 +315,15 @@ class _Builder:
     # looks at all type annotations in it, with the scope from before the code: nothing the code declares is seen.  That
     # scope is ``ctx.entry``.  In a body the declared types of local variables are left for later (``declaring``).
 
-    @staticmethod
-    def noted(ctx):
-        """The context for the annotations of a type."""
-        return ctx if ctx.entry is None else ctx.but(scope=ctx.entry)
+    def noted(self, nodes, ctx):
+        """Work for the annotations of a type."""
+        return [(_Builder.on_type_annotation, node, ctx) for node in nodes]
+
+    def on_type_annotation(self, node, ctx):
+        """What is in it is looked up in ``entry``, and its name too.  Only the name of one on the type of an anonymous
+        class is looked up where the type stands: javac looks at the type before it makes the class."""
+        entry = ctx if ctx.entry is None else ctx.but(scope=ctx.entry)
+        self.annotation(node, ctx if entry.scope.kind == "header" else entry, entry)
 
     @staticmethod
     def declaring(ctx):
@@ -806,7 +811,7 @@ class _Builder:
         """A Type node: its name, and behind each part the annotations and type arguments."""
         name = node["name"]
         if name in _NOT_TYPES:
-            self.push(*self.visits(node.get("annotations", ()), self.noted(ctx)), *self.extras(node, ctx))
+            self.push(*self.noted(node.get("annotations", ()), ctx), *self.extras(node, ctx))
             return
         self.typed(node, ctx, self.resolve(name.split("."), ctx.scope, "type"))
 
@@ -818,12 +823,11 @@ class _Builder:
 
     def on_noted(self, node, ctx):
         """A node with annotations on a type and other children."""
-        noted = self.noted(ctx)
-        self.push(*(self.visit(child, noted if child["type"] in _ANNOTATIONS else ctx) for child in children(node)))
+        self.push(*((_Builder.on_type_annotation, child, ctx) if child["type"] in _ANNOTATIONS else self.visit(child, ctx)
+                    for child in children(node)))
 
     def extras(self, node, ctx):
-        ctx = self.noted(ctx)
-        return [self.visit(a, ctx) for some in node.get("dimensionAnnotations", ()) for a in some]
+        return [note for some in node.get("dimensionAnnotations", ()) for note in self.noted(some, ctx)]
 
     # -- the walk --------------------------------------------------------------------------------
     def build(self):
@@ -1112,7 +1116,7 @@ class _Builder:
     def on_parameter(self, node, ctx, kind=J.D_PARAM):
         head = self.declaring(ctx)
         self.push(*self.visits(node["modifiers"], head), self.visit(node["parameterType"], head),
-                  *self.visits(node.get("varargAnnotations", ()), self.noted(head)),
+                  *self.noted(node.get("varargAnnotations", ()), head),
                   (_Builder.on_parameter_name, (node, kind), ctx), *self.extras(node, head))
 
     def on_parameter_name(self, item, ctx):
@@ -1615,7 +1619,7 @@ class _Builder:
         """``[n]``: javac passes over the size when it looks for the type annotations of a body or an initializer.  What
         a lambda in it declares is looked at where it stands."""
         size = ctx if ctx.entry is None else ctx.but(entry=None)
-        self.push(*self.visits(node["annotations"], self.noted(ctx)), *self.visits([node["size"]], size))
+        self.push(*self.noted(node["annotations"], ctx), *self.visits([node["size"]], size))
 
     def on_class_literal(self, node, ctx):
         self.type_name(node["name"], node["ranges"]["name"], ctx)
@@ -1744,7 +1748,10 @@ class _Builder:
                   self.visit(node["else"], self.flow(inner, when_false)))
 
     def on_annotation(self, node, ctx):
-        self.type_name(node["name"], node["ranges"]["name"], ctx)
+        self.annotation(node, ctx, ctx)
+
+    def annotation(self, node, named, ctx):
+        self.type_name(node["name"], node["ranges"]["name"], named)
         if node["type"] == "SingleElementAnnotation":
             self.push(self.visit(node["value"], ctx))
         items = []

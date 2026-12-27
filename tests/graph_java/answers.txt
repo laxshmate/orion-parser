@@ -6737,6 +6737,231 @@ v	419	B	PARAMETER	e	-	param	B	false
 v	436	i	LOCAL_VARIABLE	e	-	local	IntSupplier	false
 v	70	a	PARAMETER	e	-	param	int	false
 v	94	a	PARAMETER	e	-	param	int	false
+# name-of-a-type-annotation-behind-a-local-type
+a	158	read	-	-
+a	226	read	-	-
+a	244	-	-	known
+a	246	-	-	known
+a	284	-	-	known
+a	286	-	-	known
+a	305	-	-	known
+a	307	-	-	known
+a	339	-	-	known
+a	341	-	-	known
+a	357	-	-	known
+a	359	-	-	known
+a	378	-	-	known
+a	386	-	-	known
+a	388	-	-	known
+a	418	-	-	known
+a	425	-	-	known
+a	427	-	-	known
+a	444	-	-	known
+a	447	-	-	known
+a	449	-	-	known
+a	463	-	-	known
+a	465	-	-	known
+a	477	-	-	known
+a	479	-	-	known
+a	509	-	-	known
+a	512	-	-	known
+a	514	-	-	known
+a	569	-	-	known
+a	571	-	-	known
+a	590	-	-	known
+a	592	-	-	known
+a	608	-	-	known
+a	611	-	-	known
+a	613	-	-	known
+a	627	-	-	known
+a	629	-	-	known
+a	74	read	-	-
+l	544	638
+m	179	v	METHOD	false	false	false	-	int	-
+m	249	a	METHOD	false	false	false	-	T.N[]	-
+m	261	m	METHOD	false	true	false	-	void	-
+m	96	v	METHOD	false	false	false	-	int	-
+n	11	java	PACKAGE	~java
+n	137	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	149	ElementType	ENUM	~java.lang.annotation.ElementType
+n	158	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	16	lang	PACKAGE	~java.lang
+n	205	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	217	ElementType	ENUM	~java.lang.annotation.ElementType
+n	226	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	244	T	CLASS	=197
+n	246	N	ANNOTATION_TYPE	=195
+n	27	annotation	PACKAGE	~java.lang.annotation
+n	284	A	CLASS	=641
+n	286	T	CLASS	=197
+n	29	*	-	-
+n	297	Object	CLASS	~java.lang.Object
+n	305	T	CLASS	=197
+n	307	N	ANNOTATION_TYPE	=195
+n	314	String	CLASS	~java.lang.String
+n	336	String	CLASS	~java.lang.String
+n	339	T	CLASS	=197
+n	341	N	ANNOTATION_TYPE	=195
+n	357	T	CLASS	=197
+n	359	N	ANNOTATION_TYPE	=195
+n	366	Object	CLASS	~java.lang.Object
+n	378	An	ANNOTATION_TYPE	=102
+n	380	v	METHOD	=96
+n	386	T	CLASS	=197
+n	388	N	ANNOTATION_TYPE	=195
+n	403	String	CLASS	~java.lang.String
+n	418	M	ANNOTATION_TYPE	=255
+n	420	a	METHOD	=249
+n	425	T	CLASS	=197
+n	427	N	ANNOTATION_TYPE	=195
+n	435	String	CLASS	~java.lang.String
+n	444	Q	CLASS	=45
+n	447	T	CLASS	=290
+n	449	N	ANNOTATION_TYPE	=195
+n	456	String	CLASS	~java.lang.String
+n	463	T	CLASS	=290
+n	465	N	ANNOTATION_TYPE	=195
+n	477	T	CLASS	=197
+n	479	N	ANNOTATION_TYPE	=195
+n	509	Q	CLASS	=45
+n	512	T	CLASS	=197
+n	514	N	ANNOTATION_TYPE	=195
+n	521	String	CLASS	~java.lang.String
+n	53	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	539	Runnable	INTERFACE	~java.lang.Runnable
+n	569	A	CLASS	=641
+n	571	T	CLASS	=197
+n	582	Object	CLASS	~java.lang.Object
+n	590	T	CLASS	=197
+n	592	N	ANNOTATION_TYPE	=195
+n	599	String	CLASS	~java.lang.String
+n	608	Q	CLASS	=45
+n	611	T	CLASS	=197
+n	613	N	ANNOTATION_TYPE	=195
+n	620	String	CLASS	~java.lang.String
+n	627	T	CLASS	=575
+n	629	N	ANNOTATION_TYPE	=195
+n	65	ElementType	ENUM	~java.lang.annotation.ElementType
+n	74	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+p	39	X
+t	102	ANNOTATION_TYPE	An	top	An
+t	195	ANNOTATION_TYPE	A$T$N	member	A.T.N
+t	197	CLASS	A$T	member	A.T
+t	255	ANNOTATION_TYPE	A$M	member	A.M
+t	290	CLASS	A$1T	local	T
+t	45	CLASS	Q	top	Q
+t	491	CLASS	A$1D	local	D
+t	526	CLASS	A$1E	local	E
+t	575	CLASS	A$2T	local	T
+t	641	CLASS	A	top	A
+v	298	x	LOCAL_VARIABLE	e	-	local	Object	false
+v	322	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	347	z	LOCAL_VARIABLE	e	-	local	Object	false
+v	370	w	LOCAL_VARIABLE	e	-	local	Object	false
+v	411	v	LOCAL_VARIABLE	e	-	local	Object	false
+v	458	a	LOCAL_VARIABLE	e	-	local	Q<@T.NString>	false
+v	470	b	LOCAL_VARIABLE	e	-	local	int	false
+v	540	r	FIELD	-	-	field	Runnable	false
+v	583	x	LOCAL_VARIABLE	e	-	local	Object	false
+v	622	y	LOCAL_VARIABLE	e	-	local	Q<@T.NString>	false
+v	634	z	LOCAL_VARIABLE	e	-	local	int	false
+# name-of-an-annotation-on-the-type-of-an-anonymous-class
+a	141	read	-	-
+a	209	read	-	-
+a	227	-	-	known
+a	229	-	-	known
+a	307	-	-	known
+a	309	-	-	known
+a	331	-	-	known
+a	338	-	-	known
+a	340	-	-	known
+a	375	-	-	known
+a	377	-	-	known
+a	401	-	-	known
+a	404	-	-	known
+a	406	-	-	known
+a	432	-	-	known
+a	439	-	-	known
+a	441	-	-	known
+a	467	-	-	known
+a	475	-	-	known
+a	477	-	-	known
+a	503	read	own	closed
+a	512	-	-	known
+a	514	-	-	known
+a	516	-	-	known
+a	92	read	own	closed
+m	162	v	METHOD	false	false	false	-	int	-
+m	232	a	METHOD	false	false	false	-	T.N[]	-
+m	253	v	METHOD	false	false	false	-	int	-
+m	275	m	METHOD	false	true	false	-	void	boolean
+m	70	g	METHOD	true	true	false	-	Object	Object
+n	11	java	PACKAGE	~java
+n	120	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	132	ElementType	ENUM	~java.lang.annotation.ElementType
+n	141	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	16	lang	PACKAGE	~java.lang
+n	188	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	200	ElementType	ENUM	~java.lang.annotation.ElementType
+n	209	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	227	T	CLASS	=180
+n	229	N	ANNOTATION_TYPE	=178
+n	27	annotation	PACKAGE	~java.lang.annotation
+n	29	*	-	-
+n	307	A	CLASS	=539
+n	309	T	CLASS	=180
+n	320	Object	CLASS	~java.lang.Object
+n	331	M	ANNOTATION_TYPE	=269
+n	333	a	METHOD	=232
+n	338	T	CLASS	=313
+n	340	N	ANNOTATION_TYPE	=178
+n	348	Object	CLASS	~java.lang.Object
+n	364	Object	CLASS	~java.lang.Object
+n	375	T	CLASS	=313
+n	377	N	ANNOTATION_TYPE	=178
+n	384	Object	CLASS	~java.lang.Object
+n	401	Q	CLASS	=45
+n	404	T	CLASS	=313
+n	406	N	ANNOTATION_TYPE	=178
+n	413	String	CLASS	~java.lang.String
+n	432	M	ANNOTATION_TYPE	=269
+n	434	a	METHOD	=232
+n	439	T	CLASS	=180
+n	441	N	ANNOTATION_TYPE	=178
+n	449	Object	CLASS	~java.lang.Object
+n	467	M	ANNOTATION_TYPE	=269
+n	469	v	METHOD	=253
+n	475	T	CLASS	=180
+n	477	N	ANNOTATION_TYPE	=178
+n	492	Object	CLASS	~java.lang.Object
+n	501	g	METHOD	=70
+n	503	b	PARAMETER	=285
+n	512	T	CLASS	=313
+n	514	N	ANNOTATION_TYPE	=178
+n	516	Q	CLASS	=45
+n	69	Object	CLASS	~java.lang.Object
+n	78	Object	CLASS	~java.lang.Object
+n	92	o	PARAMETER	=79
+p	39	X
+t	178	ANNOTATION_TYPE	A$T$N	member	A.T.N
+t	180	CLASS	A$T	member	A.T
+t	269	ANNOTATION_TYPE	A$M	member	A.M
+t	313	CLASS	A$1T	local	T
+t	354	CLASS	A$1	anonymous	-
+t	390	CLASS	A$2	anonymous	-
+t	420	CLASS	A$3	anonymous	-
+t	45	CLASS	Q	top	Q
+t	455	CLASS	A$4	anonymous	-
+t	498	CLASS	A$5	anonymous	-
+t	524	CLASS	A$6	anonymous	-
+t	539	CLASS	A	top	A
+v	285	b	PARAMETER	e	-	param	boolean	false
+v	321	p	LOCAL_VARIABLE	e	-	local	Object	false
+v	365	x	LOCAL_VARIABLE	e	-	local	Object	false
+v	392	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	422	z	LOCAL_VARIABLE	e	-	local	Object	false
+v	457	w	LOCAL_VARIABLE	e	-	local	Object	false
+v	79	o	PARAMETER	e	-	param	Object	false
 # nested-if-does-not-introduce
 a	101	read	own	closed
 a	111	read	-	closed

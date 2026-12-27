@@ -122,3 +122,11 @@ class A { static class T { static final int k = 1; } static Object g(Object o) {
 package p;
 class B { static final int k = 1; static class T { } }
 class A { static final int k = 3; static class p { static class B { static final int k = 2; static class T { } } } static class C extends p.B { int x = k; T t; } }
+//# name-of-a-type-annotation-behind-a-local-type
+import java.lang.annotation.*;
+class Q<X> { } @Target(ElementType.TYPE_USE) @interface An { int v(); }
+class A { static class T { @Target(ElementType.TYPE_USE) @interface N { int v() default 0; } } @Target(ElementType.TYPE_USE) @interface M { T.N[] a(); } void m() { class T extends A.T { } Object x = (@T.N String) null, y = new String @T.N [1], z = new @T.N Object(), w = (@An(v = (@T.N int) 3) String) null, v = (@M(a = @T.N) String) null; Q<@T.N String> a; @T.N int b; { @T.N class D { } class E extends Q<@T.N String> { } } } Runnable r = () -> { class T extends A.T { } Object x = (@T.N String) null; Q<@T.N String> y; @T.N int z; }; }
+//# name-of-an-annotation-on-the-type-of-an-anonymous-class
+import java.lang.annotation.*;
+class Q<X> { }
+class A { static Object g(Object o) { return o; } static class T { @Target(ElementType.TYPE_USE) @interface N { int v() default 0; } } @Target(ElementType.TYPE_USE) @interface M { T.N[] a() default { }; int v() default 0; } void m(boolean b) { class T extends A.T { } Object p = new @M(a = @T.N) Object() { }; { Object x = new @T.N Object() { }, y = new Q<@T.N String>() { }, z = new @M(a = @T.N) Object() { }, w = new @M(v = (@T.N int) 3) Object() { }; g(b ? new @T.N Q<>() { } : null); } } }
