@@ -1030,19 +1030,34 @@ The condition was chosen from recorded readings of the first version: all 238 in
 
 With this check alone, and none of the corrections of the single forms, 49 of the 238 inputs still differed and 1 of 450 repaired ones was lost (corrected since). Of the 49, 42 were `await` as a parameter of an `async` function, which the second pass refused; the check covers only the diagnostics of the first pass.
 
-Measured on 2026-12-25 against TypeScript 5.9.3 and typescript-estree 8.75.0 (acceptance, first diagnostic, whole tree, tokens and comments): of the 49,237 inputs of the check TS-D2, 39,454 agree (30,406 before the two passes were reproduced, 39,078 in the first version). Of the 24,209 inputs of the earlier one 23,052 agree. No input that agreed before the two passes were reproduced differs now, and none raises an unexpected exception.
+Measured on 2026-12-27 against TypeScript 5.9.3 and typescript-estree 8.75.0 (acceptance, first diagnostic, whole tree, tokens and comments): of the 49,237 inputs of the check TS-D2, 43,446 agree (30,406 before the two passes were reproduced, 39,078 in the first version). Of the 24,209 inputs of the earlier one 23,389 agree. No input that agreed before the two passes were reproduced, in the first version or in the one of 2026-12-25 differs now, and none raises an unexpected exception.
 
-What remains, counted over the 24,209 inputs of the independent check of 2026-12-24 (groups B and G; 23,052 agree, 18,595 before this work, none of which was lost):
+#### 残る差
 
-| Family | Inputs | Smallest example | Compiler | Orion |
+Over the 24,209 inputs of the independent check of 2026-12-24 (groups B and G) 820 still differ. All of them differed before the two passes were reproduced too.
+
+| Difference | Inputs | Example | Compiler | Orion |
 |---|---|---|---|---|
-| other recoveries in the text of the regular expression | 323 | `.mts` `await /z\(=>0\/?/;⏎x;` | accepts, with an extra statement | accepts, without it |
-| `@`, `#` or `/*` in the regular expression | 282 | `.cts` `await /a@b/;` | TS1146 at 10 | accepts |
-| `await` as the base of a class or another name the await context refuses | 256 | `.mts` `await /,/⏎class C extends await{}` | TS1109 at 26, length 5 | rejects at 26 without a code; inside a namespace it accepts |
-| other diagnostics of the module parse, and awaited object literals | 217 | `.mts` `await {};class await{}` | accepts, with a repeated statement | accepts, without it |
-| a following statement that the first pass cannot read | 81 | `.mts` `const r=await /@/⏎const o={a:1}` | TS1109 at 17 | accepts |
+| rejected at the right place, without a number | 368 | `.mts` `await /,/⏎class C extends await{}` | TS1109 at 26, length 5 | an error at 26 |
+| accepted | 248 | `.cts` `await /a\/*b/;⏎enum await{}` | TS1003 at 20 | accepts |
+| a diagnostic at another place | 102 | `.ts` `await [] ;⏎if(await)x;` | TS1011 at 7 | TS1109 at 20 |
+| another list of statements | 75 | `.mts` `await /z\(=>0\/?/;⏎x;` | a repeated statement | without it |
+| rejected | 25 | `.cts` `await []⏎const x={await};` | accepts | TS1005 at 23 |
+| another number at the right place | 2 | `.ts` `await /b(?<n>=>0/g ;` before a namespace | TS1135 at 9 | TS1109 at 9 |
 
-All of these inputs differed before this work too. The families were counted with a script that is not in the repository; the inputs are on the branch `cloud/material-cktsd`.
+The causes: a name `await` that the await context refuses (as the base of a class, an enum, a type parameter); an awaited object or array literal or `#x in y`, where the first pass reads a block, an element access or a private name after `await`; a comment that starts inside the regular expression; and errors in lists that `first_pass.py` does not go on after.
+
+A number can be wrong where there was none: over both checks and 6,900 further inputs with typing errors (114,199 in all) 294 inputs have an error without a number in the version of 2026-12-25 and one with a number that is not the compiler's first diagnostic now. In 254 of them the place was already wrong: the compiler accepts 62 of the files, reports the same diagnostic after another one in 54, and has something else in 138. In 40 the place is right and only the number is wrong.
+
+The 27 inputs of the group `places` that `check_ts_diag_variants.py` lists as `KNOWN` need these recoveries, none of which is reproduced:
+
+* 7: the arguments of a decorator of a class, mostly with a quote, a backtick or `@` (`@d(await /'/) class C{}`), where the rest of the line becomes a string, a template or a second decorator.
+* 9: the regular expression is in the head of a class, a computed name, a parameter or a decorator of a member (`class K extends f(await /a}/) {}`, `class K{ m(a = await /a)/){} }`), and the class ends or its members start in the middle of it.
+* 4: templates in which a brace of the regular expression ends the substitution or the rest of the line starts another template (`` `${f(await /\}/)}` ``).
+* 2: a computed name of an object literal (`{[await /a\*b/]: 1, j: 2}`).
+* 5: single forms (`/<a b>/` in a namespace of a `.tsx` file, which starts an element; `/a=>b/` as an arm of a conditional; `do await /.+?/g; while (a)`; and others).
+
+The inputs of the independent checks are on the branches `cloud/material-cktsd` and `cloud/material-cktsd2`.
 
 ### Whole-tree comparison of the JavaScript and TypeScript trees
 
