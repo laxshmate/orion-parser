@@ -323,6 +323,32 @@ Maker の作業で分かった道具の注意: Zd と Ze が自分の測定を `
   - **司令塔が流していないもの**: Checker 5 の 14 集合と Checker 6 の 15 集合(Maker Zk の申告だけ)、`check_c_variants`。これらは Checker 7 の再実測に含める。
 - **Checker 7 はまだ起動していない**。Zk の申告のうち、表の検査・再測定・Checker 3・4 の攻撃・テスト全体は再現した。
 
+### 独立検証 4 回目(Checker 7。opus、固定した worktree `/home/user/wt/ck7` = `f02b674e`、材料 `/home/user/a9ck7`、生成物は `ck9l/`)— **判定は FAIL**
+
+報告の原文は [2026-12-27-checker7-report.md](2026-12-27-checker7-report.md)、材料は `cloud/material-ck7`(`9cb6ca98`)。合格の条件は Checker 4〜6 と同じ(変えていない)。
+
+- **再実測は申告どおり**: Checker 6 の 15 集合(28,316 本)と Checker 5 の 14 集合(21,582 本)は、3 ターゲット・両モードで退行 0、新しい誤拒否 0、内部エラー 0、時間切れ 0。
+  `check_c_pedantic` 差 0、`check_c_variants --cases` 24 本で差 0、zlib の 15 本・75 構成で差 0(全構成は終わっていない)。
+  Checker 6 の指摘は、「残る差」に書いた 1 形を除いて直っていた(最小例 146 判定中 144 が一致。残した 1 形の仕様の記述は正しい)。
+- **FAIL の理由**(新しい攻撃 8 集合 10,600 本。3 ターゲットで同じ件数):
+  1. **`62290dfb` に対する退行が 1,042 判定**(GNU 474・厳密 568)。うち **新しい誤拒否が 802 判定**(GNU 364・厳密 438)で、685 判定は `eb8f8583` では受理していた = **Zk の直しが作った**。
+     集合 na・nb は、最初の誤拒否を見つけた後にその周辺を狙って作ったもので、件数は全体の傾向ではない。
+  2. **Zk が作った誤拒否(GNU モードでも起きる)**:
+     A `sizeof(__typeof__(int) __attribute__((unused)))`、`*(__typeof__(*p) __attribute__((may_alias)) *)p`(実際のコードで使う形)、`_Atomic(int) __attribute__(...)` をキャスト・`_Generic`・`va_arg` などの中で。
+     B `int f(__typeof__(int) __attribute__((unused)) (x));`。C `struct s { __typeof__(int) __attribute__((packed)) : 2; int b; };`。
+     D プロトタイプや K&R の宣言の中で定義したタグを、外の別の種類の同名のタグと取り違える。
+     E `typedef enum e { A = 8 } e; int x __attribute__((aligned(sizeof(enum e))));`(厳密。Checker 6 の指摘の直し残り)。F `_Generic("struct b", …)` の文字列の中身をタグと読む。
+  3. **位置の退行と誤受理**(14 形。`_Atomic(int (* __attribute__((regparm(9))))(void)) k;` を受理する、など)。
+  4. **実装済みと書く規則(K3・K4-1・K5・K7・K10)の中の不一致**で「残る差」に無いものが 6 種類。
+- 内部エラーは 0。**60 秒で終わらない入力**が見つかった(`int x[][0] = { 1 };` など。要素の大きさが 0 か負の、長さの無い配列 + 波括弧の無い初期化子。`62290dfb` と `202a865` でも同じ。範囲外として報告)。
+- Checker が流していないもの: `check_c_variants` の全構成、テスト全体、再測定、Checker 3・4 の攻撃(これらは司令塔が `efcee359` で測定済み)。
+
+### 差し戻し 4 回目(Maker Zl、opus)
+
+worktree `/home/user/wt/zl`、ブランチ `cloud/maker-zl`(`cloud/audit9-stage2` から)、材料の写し `/home/user/a9zl`。
+順番は、Zk が作った誤拒否 A〜F → 位置の退行と誤受理 → 規則の中の不一致(直すか、仕様を実態に直して「残る差」に書く)→ 終わらない入力 → 仕様の記述の直し。
+基準は、Checker 7 の 8 集合と Checker 5・6 の 29 集合で `62290dfb` と `eb8f8583` に対する退行 0・新しい誤拒否 0・内部エラー 0、表の検査は基準どおり。
+
 ## 6. ユーザの判断が要ること
 
 1. **`feat/c-property-graph` への統合。** Checker の合格が出てから、了承をお願いします(今は 2 回目の FAIL で、差し戻し中です)。
@@ -365,7 +391,7 @@ Maker の作業で分かった道具の注意: Zd と Ze が自分の測定を `
 
 ## 7. 次にやること
 
-1. **Checker 6 は FAIL** → 差し戻し 3 回目(Maker Zk)を `efcee359` で取り込み、司令塔の測り直しは済んだ(§5 の末尾)。次は Checker 7(固定した `efcee359`、Checker 5・6 の集合の再実測を含む)。合格の条件は変えない。
+1. **Checker 7 は FAIL**(§5 の末尾)。差し戻し 4 回目(Maker Zl)を受け取り、取り込んで司令塔が測り直し、Checker 8 に渡す。合格の条件は変えない。
 2. ユーザの了承を得て `cloud/audit9-stage2` を `feat/c-property-graph` へ統合。
 3. 監査10回目(新しい独立監査役。対象は統合後のコミット)。
 4. C のほかの直し(`cloud/six-langs` に入っている。`docs/handoff/2026-12-24-six-languages.md` §3.0.1): フォルダの結合が落ちる不具合、ブロックの中の宣言による呼び出し関係の誤り、
