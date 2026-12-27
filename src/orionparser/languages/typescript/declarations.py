@@ -172,6 +172,9 @@ class DeclarationRules:
         p[0].update(typeParameters=params, **fields)
         if self.first_pass_contexts is not None and any(member.get("computed") for member in p[0]["body"]["body"]):
             self.first_pass_contexts[id(p[0])] = p.lexpos(1)
+        if getattr(p.slice[1], "missing_identifier", False):
+            # Decorators without a class in the first pass: the compiler does not count what they hold.
+            p[0]["type"] = "MissingDeclaration"
 
     def p_typed_import_specifier(self, p):
         """import_name : SPEC_TYPE module_name

@@ -50,7 +50,7 @@ class JsxRules:
                     raise error
                 # Let yacc read '<' as a binary operator after the missing
                 # operand. A later slash must then use the JS lexical goal.
-                self.script_pass.record(error)
+                (self.script_pass.report if self.exact_first_pass else self.script_pass.record)(error)
                 upcoming.appendleft(copy(token))
                 token.type, token.value, token.end_pos = "IDENTIFIER", "", token.lexpos
                 token.escaped = False

@@ -20,7 +20,7 @@ from .declarations import DeclarationRules
 from .estree import Shaper
 from .decorators import DecoratorRules
 from . import es5_identifiers
-from .first_pass import NEEDS_OPERAND, FirstPass, FirstPassRules, InexactFirstPass
+from .first_pass import NEEDS_OPERAND, FirstDiagnostic, FirstPass, FirstPassRules, FirstReported, InexactFirstPass
 from .imports import ImportAttributeRules
 from .jsx import CONFLICT_MARKER, JsxRules
 from .jsdoc import JSDocTypeRules
@@ -721,7 +721,9 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
                 # a valid shift expression the expression parser rescans it.
                 if token.value.startswith(">"):
                     raise self.error(token.lexpos, reason, code=1005, length=1)
-                raise self.token_error(token, reason, 1005)
+                error = self.token_error(token, reason, 1005)
+                error.guessed = True    # the token could not start an operand either
+                raise error
         if token is None and stack[-1].type == "SUPER" and accepts_lookahead(self.parser, "MISSING_SUPER_MEMBER"):
             raise self.error(len(self.source), "expected an argument list or member access after super", code=1034, length=0)
         if stack[-1].type in {"AWAIT", "NEW"} and accepts_lookahead(self.parser, "REGEXP"):
@@ -3960,12 +3962,12 @@ class TypeScriptPipeline(JavaScriptPipeline):
         return cls(path)
 
     def configure_grammar(self, grammar, *, first_pass_contexts=None, script_context_offsets=(), script_pass=None,
-                          strict_module=False, statement_sink=None, start=(0, 1)):
+                          strict_module=False, statement_sink=None, start=(0, 1), await_context=False):
         super().configure_grammar(grammar)
         self.grammar = grammar
         grammar.lexer.lexpos, grammar.lexer.lineno = start
         # Statements that the compiler parses again, all of them in the await context.
-        grammar.in_await_context = statement_sink is not None
+        grammar.in_await_context = await_context or statement_sink is not None
         grammar.strict_module = grammar.strict_module or strict_module
         grammar.statement_sink = statement_sink if script_pass is None else script_pass.statements
         grammar.exact_first_pass = isinstance(script_pass, FirstPass)
@@ -4052,6 +4054,34 @@ class TypeScriptPipeline(JavaScriptPipeline):
     grammar = None
     repeated_comments = ()
     read_twice = False    # whether the last tree comes from _parse_two_passes
+
+    def _parse_goal(self, source, collected, goal, **options):
+        try:
+            return super()._parse_goal(source, collected, goal, **options)
+        except SourceSyntaxError as error:
+            if (error.code is None or getattr(error, "guessed", False)) and not hasattr(error, "reading"):
+                error.reading = {"goal": goal, "start": options.get("start", (0, 1)),
+                                 "await_context": options.get("statement_sink") is not None}
+            raise
+
+    def _numbered(self, source, error):
+        """The diagnostic of an error that the grammar only gives a place, or the error itself.
+
+        The reading that failed is repeated with the recoveries of the first pass until the first of them reports
+        something.  They hold in both passes; the diagnostic counts only when it stands at the same place.
+        """
+        reading = getattr(error, "reading", None)
+        if reading is None:
+            return error
+        try:
+            self._parse_statements(source, [], script_pass=FirstDiagnostic(), **reading)
+        except FirstReported as reported:
+            found = reported.args[0]
+            if found.offset == error.offset:
+                return SourceSyntaxError(error.offset, f"{str(error).partition(' (TS')[0]} (TS{found.code})", code=found.code, length=found.length)
+        except Exception:    # noqa: BLE001 - as in _try_two_passes
+            pass
+        return error
 
     def _parse_statements(self, source, collected, goal, **options):
         """_parse_goal with positions on the nodes; finish() drops them again for the legacy tree."""
@@ -4225,6 +4255,14 @@ class TypeScriptPipeline(JavaScriptPipeline):
         return result
 
     def _parse(self, source, collected, *, two_passes=True):
+        try:
+            return self._parse_file(source, collected, two_passes)
+        except SourceSyntaxError as error:
+            if hasattr(error, "reading") and "await" in source:
+                raise self._numbered(source, error) from None
+            raise
+
+    def _parse_file(self, source, collected, two_passes):
         self.repeated_comments = ()
         # An import/export makes a .ts or .tsx file an external module. Replay
         # with Module's Await and strict contexts when the first tree proves it.

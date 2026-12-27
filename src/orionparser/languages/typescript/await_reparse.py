@@ -85,7 +85,7 @@ _TYPE_FIELDS = frozenset({"typeAnnotation", "returnType", "typeParameters", "typ
 _OPAQUE = frozenset({"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression", "TSDeclareFunction",
                      "TSModuleDeclaration", "TSEnumDeclaration", "TSInterfaceDeclaration", "TSTypeAliasDeclaration",
                      "TSImportEqualsDeclaration", "TSIndexSignature", "ImportDeclaration", "ExportAllDeclaration",
-                     "TSExportAssignment", "TSNamespaceExportDeclaration"})
+                     "TSExportAssignment", "TSNamespaceExportDeclaration", "MissingDeclaration"})
 
 
 def _binding(node, pending):
@@ -135,7 +135,7 @@ def holds_await(statement):
         statement = statement.get("declaration") or {"type": "TSExportAssignment"}
         if statement["type"] not in {"VariableDeclaration", "FunctionDeclaration", "ClassDeclaration"}:
             return False
-    if statement.get("declare") or statement["type"] in {"ImportDeclaration", "ExportAllDeclaration", "TSExportAssignment"}:
+    if statement.get("declare") or statement["type"] in {"MissingDeclaration", "ImportDeclaration", "ExportAllDeclaration", "TSExportAssignment"}:
         return False
     pending = [statement]
     if statement["type"] == "FunctionDeclaration":
