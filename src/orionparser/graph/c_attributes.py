@@ -497,7 +497,8 @@ class AttributeChecks:
                         made = self.hold(self.attribute_undeclared, error.partial)
                         made += self.hold(self.attribute_operands, error.partial)
                         self.release([kept for kept in made if kept[0] < error.offset and not (
-                            isinstance(kept[2], dict) and (self.end_of(kept[2]) or 0) >= error.offset)][:1])
+                            isinstance(kept[2], dict) and (self.end_of(kept[2]) or 0) >= error.offset + (
+                                error.message in ("expected ','", "expected ')'")))][:1])       # (at the end of a token)
                     self.type_reject(error.offset, error.message)
                     return
                 self.define_tags(e)

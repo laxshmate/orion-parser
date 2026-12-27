@@ -2196,6 +2196,26 @@ class CGrammar(DeclarationRules, LexicalRules):
         return override != "drop" and (override == "error" or not getattr(self, "gnu_extensions", False)) \
             and not getattr(token, "in_system", False) and not self.pedantic_silenced(token.lexpos)
 
+    def not_made_before(self, parser, error):
+        """Note in ``error``, of a `[[ ]]` after a chunk or a specifier, the parameter and the type name it stands in: they
+        are not made yet (source_map; spec 12.22.24 L9)."""
+        self.type_name_not_made(parser, error, at_once=False)
+        place, kinds = self.parameter_read(parser)[1], [sym.type for sym in parser.symstack[-5:]]
+        if place is None and kinds[:1] in (["PARAM_OPEN"], [","]) and kinds[1:] == ["_ATOMIC", "(", "type_name", ")"]:
+            place = parser.symstack[-4].lexpos          # (a specifier that is not reduced yet)
+        if place is not None:
+            error.unacted = getattr(error, "unacted", frozenset()) | {place}
+
+    @staticmethod
+    def chunk_begin(parser):
+        """The offset of the bracket that opens the chunk read last."""
+        depth = 0
+        for symbol in reversed(parser.symstack):
+            depth += (symbol.type in (")", "]", "}")) - (symbol.type in ("(", "[", "{", "PARAM_OPEN"))
+            if depth == 0:
+                return getattr(symbol, "lexpos", None)
+        return None
+
     def c23_attributes(self, token, following, tokens, parser, previous):
         """`[[ ... ]]` (system_headers._c23_attribute_groups): C23 attributes, which Clang 18 takes in C17 as an
         extension (-Wc23-extensions; the strict mode is -pedantic-errors: "[[]] attributes are a C23 extension" at
@@ -2241,8 +2261,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 error.cut = token.lexpos
                 error.completion = completion(parser, parser.statestack)
                 # (reported as the parser reads it: the declarator is not acted on, nor the parameter)
-                error.unacted = getattr(error, "unacted", frozenset()) | {
-                    self.declarator_read(parser)[1], *({self.parameter_read(parser)[1]} - {None})}
+                error.unacted = getattr(error, "unacted", frozenset()) | {self.declarator_read(parser)[1]}
+                self.not_made_before(parser, error)
                 raise
         attributes = [a for t in group for a in t.attributes]
         self._c23_check_arguments(attributes)
@@ -2388,6 +2408,12 @@ class CGrammar(DeclarationRules, LexicalRules):
                                              f"'{label}' attribute cannot be applied to types")
                 if place == "chunk":        # (while the declarator's type is made, the last chunk's first)
                     error.unacted = getattr(error, "unacted", frozenset()) | {self.declarator_read(parser)[1]}
+                    if not self.tolerant:
+                        self.not_made_before(parser, error)
+                        if parser.symstack[-1].type in ("]", ")") and not specifier_closed(parser) \
+                                and not getattr(error, "pending_flush", False):
+                            # (the attribute is read once the chunk it stands after is made, and those outside that one)
+                            error.acted_from = self.chunk_begin(parser)
                 raise error
             if place == "declaration" and known and name == "fallthrough":
                 if nxt is not None and self.declares_no_name(nxt.lexpos, parser.symstack):
@@ -3761,12 +3787,15 @@ class CGrammar(DeclarationRules, LexicalRules):
         error.unacted = getattr(error, "unacted", frozenset()) | self.open_declarators()    # (`int k[_Alignof(int[] …`)
         return error
 
-    def type_name_not_made(self, parser, error):
+    def type_name_not_made(self, parser, error, at_once=None):
         """Note in ``error`` the type name that ends without its `)` whose type waits for it (source_map)."""
         found = next((i for i in range(len(parser.symstack) - 1, 1, -1) if parser.symstack[i].type in (
             "specifiers", "builtin_specs", "named_specs", "TYPE", "TYPEDEF_NAME")), None)
         first = parser.symstack[found] if found is not None else None
-        at_once = found is not None and self.type_name_made_at_once(parser, found)
+        if at_once is None:
+            at_once = found is not None and self.type_name_made_at_once(parser, found)
+        elif found is None or parser.symstack[found - 1].type != "(":
+            return
         if first is not None and not at_once and isinstance(getattr(first, "lexpos", None), int):
             error.type_name = self.attribute_starts.get(first.lexpos, first.lexpos), first.lexpos
 
@@ -3922,8 +3951,8 @@ _WIDTH_SIGN = frozenset({"long", "short", "signed", "unsigned", "_Complex", "_Im
 IDENTIFIER_LIST_ERROR = "a parameter list without types is only allowed in a function definition"
 _COMPLETING = (("$end", None), (")", ")"), ("]", "]"), ("}", "}"), ("NUMBER", "0"), (";", ";"), (":", ":"),
                ("NAME", "__orion_completion"), ("DECL_NAME", "__orion_completion"), ("FUNCTION_OPEN", "{"),
-               ("TYPE", "int"), ("WHILE", "while"), ("(", "("),       # (`do int x[-1] 5`: the rest of the `do`)
-               (",", ","), ("MEMBER_NAME", "__orion_completion"))       # (the type name of `__builtin_offsetof`)
+               ("TYPE", "int"), ("WHILE", "while"), (",", ","), ("(", "("),       # (the rest of a `do`)
+               ("MEMBER_NAME", "__orion_completion"))       # (the type name of `__builtin_offsetof`)
 
 
 _DECLARATION_SPECIFIER_TOKENS = frozenset({"TYPE", "TYPEDEF_NAME", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC",

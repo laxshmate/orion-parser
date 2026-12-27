@@ -595,7 +595,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     and _TYPE_NAME_ERROR.search(message) and re.match(
                         r"GNU extension \((?:complex integer|plain '_Complex|duplicate)", getattr(error, "message", "")):
                 continue                # (the specifiers of a type name are finished before its type is made)
-            if type_name is not None and at is not None and at >= type_name[0] \
+            if type_name is not None and at is not None and at >= type_name[0] and not (
+                    acted_from is not None and at >= acted_from) \
                     and _TYPE_NAME_ERROR.search(message) and (at < type_name[1] or not _opened(
                         error.source_text or "", type_name[1], at)):
                 continue                # (the type of a type name whose `)` is missing; spec 12.22.23 K5)
