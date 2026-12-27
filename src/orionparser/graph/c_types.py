@@ -491,6 +491,7 @@ class TypeChecks:
             knr = None
             if definition is not None:
                 declared, quals = {}, {}
+                self.push()                     # (a tag a bound names first is the prototype's)
                 for declaration in definition.get("parameterDeclarations") or ():
                     base = self.spec_ft(declaration["specifiers"])
                     for position, item in enumerate(declaration["declarators"]):
@@ -507,6 +508,7 @@ class TypeChecks:
                                 t = self.apply_noreturn(typed, chain, marks) if typed is not None else None
                         declared[name] = self.adjust_parameter(t)
                         quals[name] = self.parameter_use(t, declaration["specifiers"], chain)
+                self.pop()
                 self.parameter_quals[id(d)] = tuple(quals.get(p.get("name"), (frozenset(), None)) for p in parameters)
                 knr = tuple(declared.get(p["name"], B("int")) if p.get("type") == "Identifier" else None
                             for p in parameters)
@@ -2892,6 +2894,11 @@ class TypeChecks:
             return
         target = self.type_name_ft(e["target"])
         if target is None or self.void_t(target):
+            return
+        if target[0] in ("a", "f"):             # (CheckCStyleCast: at the `(`)
+            self.type_reject(self.start_of(e), f"cast to incomplete type {self.show(target)}"
+                             if target[0] == "a" and self.incomplete(target) else
+                             f"used type {self.show(target)} where arithmetic or pointer type is required")
             return
         source = self.value_ft(e["operand"])
         if (self.vecish(target) or self.vecish(source)) and \

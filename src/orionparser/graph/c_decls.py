@@ -401,11 +401,13 @@ class DeclChecks:
         if not self.check_on or not definition.get("parameterDeclarations"):
             return
         declared = {}
+        self.push()                             # (a tag a bound names first is the prototype's)
         for declaration in definition["parameterDeclarations"]:
             base = self.spec_ft(declaration["specifiers"])
             for item in declaration.get("declarators") or ():
                 name, pchain = self.chain(item["declarator"])
                 declared.setdefault(name, (self.derive_ft(base, pchain), item))
+        self.pop()
         parameters = self.chain(definition["declarator"])[1][0]["parameters"]
         self.about(None)
         for p in parameters:
@@ -695,18 +697,22 @@ class DeclChecks:
         made = self.hold(check, *args)
         bodies, self.walked_bodies = self.walked_bodies, []
         if made:
-            opened = ()                         # (the parameter lists each stands in: their scopes)
+            opened = []                         # (the parameter lists each stands in: their scopes)
             try:
                 for spec, lists in bodies:
                     if (self.start_of(spec) or 0) >= made[0][0] or id(spec) in self.defined_tags:
                         continue
-                    while opened != lists[:len(opened)]:
+                    while len(opened) > len(lists) or any(a is not b for a, b in zip(opened, lists)):
                         self.pop()
-                        opened = opened[:-1]
-                    for _ in lists[len(opened):]:
+                        opened.pop()
+                    for scope in lists[len(opened):]:
                         self.push()
-                    opened = lists
-                    self.acting_on(None, self.tag, spec)
+                        opened.append(scope)
+                    saved_scope, self.prototype_scope = self.prototype_scope, len(self.scopes) - 1
+                    try:
+                        self.acting_on(None, self.tag, spec)
+                    finally:
+                        self.prototype_scope = saved_scope
             finally:
                 for _ in opened:
                     self.pop()
@@ -1044,9 +1050,9 @@ class DeclChecks:
             self.type_reject(offset, f"field has incomplete type {self.show(t)}")
             return
         if width is not None:
-            integer = self.integer_name(t)
-            if integer is None and not (t[0] == "e"):
-                if t[0] in ("b", "p", "s", "a", "f"):
+            integer = self.integer_name(t) if not atomic_of(t) else None        # (`_Atomic(int) x : 2`)
+            if integer is None and (t[0] != "e" or atomic_of(t)):
+                if t[0] in ("e",) or t[0] in ("b", "p", "s", "a", "f"):
                     self.type_reject(offset if name else member_offset,
                                      f"bit-field '{name}' has non-integral type {self.show(t)}" if name else
                                      f"anonymous bit-field has non-integral type {self.show(t)}")
@@ -1197,9 +1203,17 @@ class DeclChecks:
         if not self.check_on:
             return
         t = self.type_name_ft(spec["target"])
-        if t is None:
-            return
         at = self.start_of(spec)
+        if t is None:
+            tag = next((s for s in spec["target"]["specifiers"] if isinstance(s, dict) and s.get("tag")
+                        and s.get("type") in self._TAGGED), None)
+            if self.walked_tags and tag is not None and self.undefined_tag(tag["tag"]) \
+                    and spec["target"].get("declarator") is None and tag.get("members") is None \
+                    and tag.get("enumerators") is None and tag.get("fixedType") is None:
+                # (one that a parameter names first: not made yet)
+                self.type_reject(at, f"_Atomic cannot be applied to incomplete type '{self._TAGGED[tag['type']]} "
+                                     f"{tag['tag']}' ")
+            return
         if t[0] == "a":
             self.type_reject(at, f"_Atomic cannot be applied to array type {self.show(t)}")
         elif t[0] == "f":
@@ -1237,7 +1251,7 @@ class DeclChecks:
         elif spec.get("type") == "GNUTypeof":
             self.check_typeof_specifier(spec)
 
-    def check_alignas(self, info, ct, dims, t, groups=()):
+    def check_alignas(self, info, ct, dims, t, groups=(), bitfield=False):
         """`_Alignas(n)`: a power of 2, not less than the type's own alignment (C17 6.7.5p4-5) — the strictest of
         them and of the ``aligned`` in the attribute ``groups`` (CheckAlignasUnderalignment)."""
         self.about(None)
@@ -1245,6 +1259,9 @@ class DeclChecks:
             return
         specs = [s for s in info.get("specifiers") or () if isinstance(s, dict)
                  and s.get("type") == "AlignmentSpecifier"]
+        if specs and bitfield:
+            self.type_reject(self.start_of(specs[0]), "'_Alignas' attribute cannot be applied to a bit-field")
+            return
         if specs and self.sizeless_t(t):
             self.type_reject(self.start_of(specs[0]), f"'_Alignas' attribute cannot be applied to sizeless type "
                                                       f"{self.show(t)}")
@@ -1407,7 +1424,7 @@ class DeclChecks:
             elif defined or known is None:
                 scope[tag] = (keyword, defined or tag in scope and scope[tag][1])
         if body:
-            self.walked_bodies.append((tree, tuple(id(scope) for _, scope in self.walked_tags)))
+            self.walked_bodies.append((tree, [scope for _, scope in self.walked_tags]))
         if tree.get("type") == "FunctionDeclarator":
             self.walk_tags(tree.get("declarator"))
             self.walked_tags.append((self.walked_tags[-1][0], {}))

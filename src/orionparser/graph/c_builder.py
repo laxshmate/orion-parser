@@ -781,7 +781,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.typeof_errors(spec["target"])
                 # (ConvertDeclSpecToType, with the declarator; audit9 Zg)
                 base = self.type_name(spec["target"])
-                if standalone or nameless:
+                if standalone or nameless or getattr(self, "in_evaluator", 0):      # (read again there: no error)
                     continue
                 held = self.hold(self.acting_on, ("specifiers", self.name_offset(declarator)) if declarator is not None
                                  else self.acting, self.check_atomic_specifier, spec)
@@ -1054,6 +1054,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                                           None, self.leading_attributes(self.start_of(member)), seen)
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
                         self.check_attribute_parse([g for g in groups if at is not None and g > at])
+                        self.check_alignas(info, info["base"], [], None, (), True)
                         if groups:
                             self.check_attribute_sema(groups, "field", self.declaration_ft(info, []), "",
                                                       spec_start=self.start_of(member))
@@ -1135,7 +1136,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                         self.acting_on, ("later", own), self.check_attribute_sema, groups, "field", field_ft, name,
                         declarator=field["declarator"], spec_start=self.start_of(member)), modes),
                     self.hold(self.acting_on, ("later", own), self.check_alignas, info, ct, self.array_dims(chain),
-                              field_ft, groups))
+                              field_ft, groups, width is not None))
                 seen.add(name)
                 flexible.append((name, field_ft, field_at))
                 idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.{name}")

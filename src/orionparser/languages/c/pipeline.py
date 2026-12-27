@@ -3206,7 +3206,14 @@ class CGrammar(DeclarationRules, LexicalRules):
         kinds = [sym.type for sym in parser.symstack]
         if self.open_bracket(kinds) != "PARAM_OPEN":
             return
+        if token is not None:
+            self.lookahead_offset, self.lookahead_type = token.lexpos, token.type
         begin = self.parameter_read(parser)[1]
+        entry, opened = self.implicit_parameter, token is not None and _OPENING.get(token.type)
+        if entry is not None and entry[3] and token is not None \
+                and [self.depths[i] - (opened == i and opened is not False) for i in (0, 1)] == list(entry[1:3]):
+            self.implicit_parameter = None      # (its type specifier is missed first)
+            self.implicit_parameter_error(entry[0], token.lexpos)
         if begin is not None:
             begin = max((sym.lexpos for sym, kind in zip(parser.symstack, kinds) if kind == "PARAM_OPEN"
                          and sym.lexpos < begin), default=begin)
@@ -3296,7 +3303,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             self.expression_goes_on = False
             error.acts_first = self.acts_first and not getattr(error, "implicit_int", False) \
                 and not getattr(error, "pending_flush", False)
-            if not self.tolerant and token is not None and token.value in self.keywords:
+            if not self.tolerant and token is not None and (
+                    token.value in self.keywords or token.type == "GNU_ASM" and getattr(self, "gnu_extensions", False)):
                 # (`int f(int (void) __attribute__((x)) int)`: looked for before the parameter is acted on)
                 named, place = self.parameter_read(self._parser)
                 if named is None and place is not None:
@@ -3676,6 +3684,7 @@ class CGrammar(DeclarationRules, LexicalRules):
     def type_name_unclosed(self, parser, at):
         """`expected ')'` at ``at``, where a type name ends: Sema has not made its type (source_map)."""
         self.typos_at_error(None)
+        self.lookahead_offset = at
         self.act_on_type_name(parser)
         closing = next((kind for kind in (")", ",", ":") if _symbols_before(parser, kind)[-1:] == ["type_name"]), ")")
         if closing == "," and "BUILTIN_TYPES_COMPATIBLE" in [sym.type for sym in parser.symstack[-8:]]:
@@ -3688,6 +3697,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             error.after_previous = at
         error.cut, error.completion = at, completion(parser, parser.statestack)
         self.type_name_not_made(parser, error)
+        error.unacted = getattr(error, "unacted", frozenset()) | self.open_declarators()    # (`int k[_Alignof(int[] …`)
         return error
 
     def type_name_not_made(self, parser, error):
