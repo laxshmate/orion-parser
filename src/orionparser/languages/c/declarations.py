@@ -1308,6 +1308,11 @@ class DeclarationRules:
                 self.check_restrict_declarator(declarator, p[1], p.stack)
             if not self.tolerant and declarator is not None:
                 self.identifier_list_error(declarator)
+            entry = self.implicit_parameter
+            if entry is not None and not self.tolerant and self.knr_function is None and entry[0] >= p.lexpos(1) \
+                    and any(item[0] >= p.lexpos(1) for item in self.pending_chunks):
+                self.implicit_parameter = None      # (ConvertDeclSpecToType, before the chunks)
+                self.implicit_parameter_error(entry[0], self.lookahead_offset)
             self.report_prototypes(p.lexpos(1), own)
             if at in self.kind_errors:
                 raise self.error(at, self.kind_errors.pop(at))

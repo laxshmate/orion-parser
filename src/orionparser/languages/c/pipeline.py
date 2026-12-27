@@ -2079,8 +2079,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         if not c23 and token.type == ")" and opener != "(":
             return                          # (the `)` of a parameter list: the attributes end the parameter)
         entry = self.implicit_parameter
-        if entry is not None and opener == "PARAM_OPEN" and not self.tolerant and token.type != ")" \
-                and (self.depths[0] - (token.type != "["), self.depths[1] - (token.type == "[")) == tuple(entry[1:3]):
+        if entry is not None and opener in ("PARAM_OPEN", "tag", "{") and not self.tolerant and token.type != ")" \
+                and tuple(entry[1:3]) in (tuple(self.depths[:2]), (self.depths[0] - (token.type != "["),
+                                                                   self.depths[1] - (token.type == "["))):
             self.implicit_parameter = None      # (the parameter is acted on: its implicit int first)
             self.implicit_parameter_error(entry[0], token.lexpos)
         self.typos_at_error(None)
@@ -2949,7 +2950,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 try:
                     self.attributes_end_declarator(token, parser)
                 except CParseError as error:
-                    if previous == ")" and not getattr(error, "pending_flush", False) and self.open_bracket([sym.type for sym in parser.symstack]) == "PARAM_OPEN":
+                    if previous == ")" and not getattr(error, "pending_flush", False) \
+                            and not getattr(error, "implicit_int", False) and self.open_bracket([sym.type for sym in parser.symstack]) == "PARAM_OPEN":
                         # (the parameter is acted on before its `)` is wanted)
                         self.lookahead_offset, self.lookahead_type = token.lexpos, ")"
                         token.type = ")"
@@ -3849,6 +3851,13 @@ class CGrammar(DeclarationRules, LexicalRules):
             attribute.type = attribute.value = "__attribute__"
             attribute.lineno, attribute.lexpos = token.lineno, start
             self.p_error(attribute)
+        if not self.tolerant and [sym.type for sym in parser.symstack[-2:]] == ["_ALIGNAS", "("] and (
+                token.type in ("NUMBER", "(", "CHARACTER", "STRING", "SIZEOF", "+", "-", "~", "!", "*", "&", ")")
+                or token.type == "NAME" and not self.is_typedef(token.value, parser.symstack)):
+            # (`_Alignas(__attribute__((aligned(v))) 8) int k;`: attributes begin a type name)
+            error = self.error(token.lexpos, "expected a type")
+            error.cut, error.completion = token.lexpos, completion(parser, parser.statestack)
+            raise error
         if token.type in (")", ",") and parser.symstack[-1].type in ("PARAM_OPEN", ",") \
                 and _symbols_before(parser, "TYPE")[-1:] in (["PARAM_OPEN"], [","]):
             raise self.error(start, "expected parameter declarator")

@@ -1058,6 +1058,10 @@ class AttributeChecks:
         t = self.value_ft(e)
         if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f"):
             return "error"
+        if t is None and isinstance(e, dict) and e.get("type") == "CastExpression":
+            chain = self.chain(e["target"].get("declarator"))[1]
+            if chain and chain[0]["type"] == "PointerDeclarator":
+                return "error"              # (a pointer to a tag named here first: `aligned((struct q *)8)`)
         problem = self.ice_problem(e)
         if problem is not None:
             return "error"

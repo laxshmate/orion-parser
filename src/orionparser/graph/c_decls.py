@@ -1365,7 +1365,12 @@ class DeclChecks:
         """The errors of the operators in ``e``, an expression among the specifiers or in a declarator, as they are
         read: before what comes after it is acted on, though its nodes are built later (attribute_operands; spec
         12.22.22)."""
-        if not self.check_on or has_statement_expression(e) or self.names_unresolved(e) or self.defines_tag(e):
+        if not self.check_on or has_statement_expression(e) or self.defines_tag(e):
+            return
+        if self.names_unresolved(e):
+            if e.get("type") == "TypeName":     # (what is written before the name that is not known)
+                self.acting_on(None, self.type_name_beginning, e)
+                self.acting_on(None, self.check_attribute_parse, self.type_name_groups(e)[1])
             return
         self.acting_on(None, self.attribute_operands, e)
         if e.get("type") == "TypeName":         # (`_Alignas(type)`)
