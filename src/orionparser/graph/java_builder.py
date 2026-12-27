@@ -34,9 +34,8 @@ _CLASSES = frozenset(_CATEGORY)
 _ANNOTATIONS = frozenset(("MarkerAnnotation", "NormalAnnotation", "SingleElementAnnotation"))
 _CONDITIONS = frozenset(("IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "ConditionalExpression",
                          "AssertStatement"))
-# arguments whose type can depend on the method that is called (and calls and ``new C<>()``)
-_DEFERRED = frozenset(("ParenthesizedExpression", "ConditionalExpression", "SwitchExpression", "LambdaExpression",
-                       "MethodReference"))
+# arguments whose type can depend on the method that is called; also calls, ``new C<>()`` and lambdas (which have a scope)
+_DEFERRED = frozenset(("ParenthesizedExpression", "ConditionalExpression", "SwitchExpression", "MethodReference"))
 _INTRODUCES = frozenset(("IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "LabeledStatement"))
 _FOUND, _BLOCKED, _UNCERTAIN, _NOWHERE = "found", "blocked", "uncertain", "nowhere"
 _UNSET = object()

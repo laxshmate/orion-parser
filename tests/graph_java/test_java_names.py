@@ -216,6 +216,51 @@ def test_javac_decides_such_a_header_by_the_other_file(tmp_path, monkeypatch):
         assert kinds == ["TYPE_PARAMETER", "CLASS"], source
 
 
+@pytest.mark.parametrize("body, name", [
+    ("void m() { final int q = 5; Object x = (@An(q) String) null; }", "q"),
+    ("Runnable r = () -> { final int q = 5; java.util.List<@An(q) String> x; };", "q"),
+    ("void m() { class U { static final int k = 5; } Object x = (@An(U.k) String) null; }", "U"),
+])
+def test_a_type_annotation_that_only_a_local_declaration_fits(body, name):
+    """javac rejects these (``cant.resolve``): the name is not in the file for it, and not bound."""
+    g = graph("class A { static final int k = 1; " + body + " }")
+    use = [n for n, d in g.nodes(data=True) if d["kind"] == M.USE and d["name"] == name]
+    assert [g.nodes[target(g, n)[0]]["reason"] for n in use] == [J.REASON_OUTSIDE]
+    # with a parent from elsewhere it can be a member of that
+    g = graph("class A extends B { static final int k = 1; " + body + " }")
+    use = [n for n, d in g.nodes(data=True) if d["kind"] == M.USE and d["name"] == name]
+    assert [g.nodes[target(g, n)[0]]["reason"] for n in use] == [J.REASON_INHERITED]
+
+
+def test_the_annotated_type_of_an_anonymous_class_is_inside_of_the_class():
+    """As an annotation on a local class: the constant is used from another body (javac: in the header of the class)."""
+    for text in ("new @An(k) Object() { };", "new java.util.ArrayList<@An(k) String>() { };", "@An(k) class D { }"):
+        g = graph("class A { void m() { final int k = 5; " + text + " } }")
+        assert target(g, one(g, kind=M.USE, name="k"))[1]["closure"] is True
+        assert g.nodes[one(g, kind=M.VAR, name="k")]["captured"] is True
+    g = graph("class A { static final int k = 1; void m() { final int k = 5; { new @An(k) Object() { }; } } }")
+    assert target(g, one(g, kind=M.USE, name="k"))[0] == "A.java::A:k"
+
+
+@pytest.mark.parametrize("call, bound", [
+    ("f(b ? new @An(k) Q<>() { } : null)", None),               # the constant, when f has a type variable for it; else the field
+    ("f((b ? null : (new @An(k) Q<>() { })))", None),
+    ("new C<>(b ? new @An(k) Q<>() { } : null)", None),
+    ("A.<Object>f(b ? new @An(k) Q<>() { } : null)", "A.java::A:k"),
+    ("f(b ? new @An(k) Q<Object>() { } : null)", "A.java::A:k"),
+    ("f(() -> new @An(k) Q<>() { })", "A.java::A:k"),           # javac rejects it when it depends on f
+    ("f(new @An(k) Q<>() { })", "A.java::A.m(boolean)#1:k"),
+])
+def test_an_anonymous_class_that_depends_on_the_method(call, bound):
+    g = graph("class A { static final int k = 1; void m(boolean b) { final int k = 5; { " + call + "; } } }")
+    found = target(g, one(g, kind=M.USE, name="k"))[0]
+    if bound is None:
+        assert g.nodes[found]["reason"] == J.REASON_METHOD
+        assert g.nodes["A.java::A.m(boolean)#1:k"]["captured_undecided"] is True
+    else:
+        assert found == bound
+
+
 def test_labels():
     g = graph("class A { void f() { a: for (;;) { b: for (;;) { break a; } } } }")
     jump = g.nodes[one(g, kind=M.JUMP)]
