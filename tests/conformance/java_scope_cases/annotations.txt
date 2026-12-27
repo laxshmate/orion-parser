@@ -1,0 +1,46 @@
+//# annotation-on-the-variable-it-names
+@interface An { int v(); }
+class A { static final int k = 1; void m() { @An(v = k) final int k = 5; @An(v = k) int z; } void n() { @An(v = k) int z; final int k = 6; } }
+//# annotation-on-the-variable-it-names-without-a-field
+@interface An { int v(); }
+class A { void m() { @An(v = -k) final int k = 5; for (@An(v = q + 1) final int q = 6; ; ) { } } }
+//# annotation-on-the-variable-of-a-for
+@interface An { int v(); }
+class A { static final int k = 1; void m() { for (@An(v = k) final int k = 5; ; ) { @An(v = k) int z; } } void n(int[] a) { for (@An(v = k) int z : a) { @An(v = k) final int k = 7; } } }
+//# annotation-on-several-variables
+@interface An { int v(); }
+class A { static final int k = 1, j = 2; void m() { @An(v = k) final int j = 3, k = 4; } void n() { @An(v = k + j) final int k = 5, j = 6; } void o() { for (@An(v = k * j) final int k = 7, j = 8; ; ) { } } }
+//# annotation-on-a-type-of-several-variables
+import java.lang.annotation.*;
+@Target(ElementType.TYPE_USE) @interface An { String v(); }
+class A { static final String k = "f", j = "g"; void m() { final java.lang.@An(v = k) String j = "1", k = "2"; } void n() { final java.lang.@An(v = k + j) String k = "3", j = "4"; } void o() { final String[] j @An(v = k) [] = null; final String k = "5", i @An(v = k) [] = null; } }
+//# annotation-inside-annotation-names-the-variable
+@interface Bn { int w(); } @interface An { int v(); Bn[] b(); }
+class A { static final int k = 1; void m() { @An(b = { @Bn(w = k), @Bn(w = A.k) }, v = k == 5 ? k : 0) final var k = 5; } }
+//# annotation-on-a-variable-in-lambdas-and-classes
+@interface An { int v(); }
+class A { static final int k = 1; Runnable r = () -> { @An(v = k) final int k = 5; class D { @An(v = k) int z; } }; Object o = new Object() { static final int k = 2; void m() { @An(v = k) final int k = 6; } @An(v = k) void n() { } }; static { @An(v = k) final int k = 7; } }
+//# annotation-on-parameters-and-patterns
+@interface An { int v(); }
+class A { static final int k = 1; void m(@An(v = k) int z) { } void n(Object o) { if (o instanceof @An(v = k) String k) { } } }
+//# annotation-on-a-variable-behind-an-unknown-parent
+@interface An { int v(); }
+class A extends java.util.ArrayList<String> { static final int j = 2; void m() { @An(v = k) final int k = 5; new Thread() { void f() { @An(v = k) final int k = 6; } }; } }
+//# case-group-constant-in-the-header-of-a-local-class
+@interface An { int v(); }
+class A { static final int k = 1; void m(int i) { switch (i) { case 1: final int k = 3; @An(v = k) class D { @An(v = k) int z; } @An(v = k) record R(int z) { } class E<@An(v = k) T> { } default: { @An(v = k) class F { } } } } }
+//# case-group-constant-of-an-earlier-group
+@interface An { int v(); }
+class A { static final int k = 1; void m(int i) { switch (i) { case 1: final int k = 3; case 2: @An(v = k) class D { } @An(v = k) int z; { @An(v = k) class E { @An(v = k) int y; } } } } }
+//# case-group-constant-without-a-field
+@interface An { int v(); }
+class A { void m(int i) { switch (i) { case 1: final int k = 3; case 2: @An(v = k) class D { } } } }
+//# case-group-constant-in-expressions-and-lambdas
+@interface An { int v(); }
+class A { static final int k = 1; int m(int i) { return switch (i) { default: final int k = 3; @An(v = k) class D { } yield 1; }; } Runnable r = () -> { switch (1) { case 1: final int k = 4; @An(v = true ? k : 0) class D { } } }; }
+//# case-group-constant-behind-an-unknown-parent
+@interface An { int v(); }
+class A extends java.util.ArrayList<String> { void m(int i) { switch (i) { case 1: final int k = 3; @An(v = k) class D { } } } }
+//# case-group-constant-and-a-pattern
+@interface An { int v(); }
+class A { static final int k = 1; void m(Object o) { switch (o) { case String s when !s.isEmpty(): if (!(o instanceof CharSequence c)) return; final int k = 3; @An(v = k) class D { } default: @An(v = k) class E { } } } }

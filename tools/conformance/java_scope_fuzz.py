@@ -1,9 +1,12 @@
 """Random Java files for check_java_names.py: few names, used in many places and name spaces.
 
-    python tools/conformance/java_scope_fuzz.py --jdk "$ORION_JDK" [--seed 1] [--count 500] [--kind names|types|supers|assign|constants]
+    python tools/conformance/java_scope_fuzz.py --jdk "$ORION_JDK" [--seed 1] [--count 500] [--kind names|types|headers|supers|annotations|private|assign|constants]
 
-Five kinds: ``names`` (scopes, inheritance, pattern variables, types), ``types`` (type variables, member types and local
-types of one name, in static and other places, in headers), ``supers`` (``X.super`` beside other types called X),
+Eight kinds: ``names`` (scopes, inheritance, pattern variables, types), ``types`` (type variables, member types and local
+types of one name, in static and other places, in headers), ``headers`` (the same where the classes around inherit member
+types from the JDK), ``supers`` (``X.super`` beside other types called X), ``annotations`` (constants of one name, as
+fields and local variables, in annotations on declarations of every kind), ``private`` (``J.c.x`` where c is a private
+field and a type),
 ``assign`` (effectively final) and ``constants`` (constant expressions).  Files javac rejects are counted and left out; for the others the graph must agree with javac.
 """
 from __future__ import annotations
@@ -507,7 +510,239 @@ class Constants:
         return f"({self.rng.choice(['int', 'long', 'char', 'byte'])}) ({self.make(self.rng.choice(self.NUMBERS), depth + 1)})"
 
 
-KINDS = {"names": Names, "types": TypeNames, "supers": Supers, "assign": Assign, "constants": Constants}
+class Headers:
+    """Type variables called like the member types that a class inherits from the JDK, used in headers and bodies."""
+
+    TYPES = ("T", "Entry", "SimpleEntry", "B")
+    PARENTS = ("java.util.HashMap<Object, Object>", "java.util.AbstractMap<Object, Object>", "java.util.ArrayList<Object>", "Known", "p.Known", "Known2",
+               "Object", "java.awt.geom.Point2D")
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.number = 0
+
+    def fresh(self):
+        self.number += 1
+        return f"n{self.number}"
+
+    def type(self):
+        return self.rng.choice(self.TYPES)
+
+    def file(self):
+        tops = " ".join(f"class {name} {{ }}" for name in self.TYPES)
+        known = self.rng.choice(["", "static class Entry { }", "static class T { }", "private static class B { }"])
+        return ("package p; interface Q<X> { } interface R { } class G<X> { }\n" + tops
+                + f"\nabstract class Known {{ {known} }} abstract class Known2 extends {self.rng.choice(self.PARENTS[:4])} {{ }}\n"
+                + "\n".join(self.declaration(0) for _ in range(2)) + "\n")
+
+    def variables(self):
+        names = self.rng.sample(self.TYPES, self.rng.choice([0, 1, 1, 2]))
+        return f"<{', '.join(name + self.rng.choice(['', '', f' extends Q<{self.type()}>']) for name in names)}>" if names else ""
+
+    def declaration(self, depth, static=""):
+        rng = self.rng
+        parent = rng.choice(["", f" extends {rng.choice(self.PARENTS)}", f" extends {rng.choice(self.PARENTS)}", f" extends G<{self.type()}>"])
+        interface = rng.choice(["", f" implements Q<{self.type()}>", f" implements Q<{self.type()}>", " implements R", f" implements Q<Q<{self.type()}[]>>"])
+        own = f"{rng.choice(['static ', ''])}class {self.type()} {{ }}" if rng.random() < 0.15 else ""
+        return f"{static}abstract class C{self.fresh()}{self.variables()}{parent}{interface} {{ {own} {self.members(depth + 1)} }}"
+
+    def members(self, depth):
+        return " ".join(self.member(depth) for _ in range(self.rng.randrange(1, 4)))
+
+    def member(self, depth):
+        rng = self.rng
+        what = rng.randrange(8) if depth < 4 else 0
+        if what < 2:
+            return f"{self.type()} {self.fresh()};"
+        if what == 2:
+            return f"{rng.choice(['', self.variables()])} void {self.fresh()}({self.type()} a) {{ {self.code(depth + 1)} }}"
+        if what == 3:
+            return f"Object {self.fresh()} = new {rng.choice(['Q<%s>() {', 'G<%s>() {']) % self.type()} {self.members(depth + 1)} }};"
+        return self.declaration(depth, rng.choice(["", "", "", "static "]))
+
+    def code(self, depth):
+        rng = self.rng
+        out = []
+        for _ in range(rng.randrange(1, 4)):
+            what = rng.randrange(6) if depth < 5 else 0
+            out.append(f"{self.type()} {self.fresh()} = null;" if what < 2 else f"class {self.type()}{rng.choice(['', ' implements R'])} {{ }}" if what == 2
+                       else f"{{ {self.code(depth + 1)} }}" if what == 3 else self.declaration(depth))
+        return " ".join(out)
+
+
+class Annotations:
+    """The constants ``k`` and ``j``, as fields and as local variables, in annotations on declarations of every kind."""
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.number = 0
+        self.fuel = 60
+
+    def fresh(self):
+        self.number += 1
+        return f"n{self.number}"
+
+    def file(self):
+        open_ = self.rng.random() < 0.2         # (then every name a class around can inherit stays open)
+        return ('@java.lang.annotation.Target({java.lang.annotation.ElementType.TYPE_USE, java.lang.annotation.ElementType.TYPE_PARAMETER})\n'
+                "@interface Use { int value(); } @interface An { int value(); Bn[] more() default { }; } @interface Bn { int value(); }\n"
+                "class P { static final int k = 11; } class P2 { private static final int k = 12, j = 13; } interface I { int j = 14; }\n"
+                f"class A{' extends java.util.ArrayList<Object>' if open_ else ''} {{ static final int k = 1, j = 2;\n"
+                f" static void u(Object o) {{ }} static <T> T v(java.util.function.Supplier<T> s) {{ return null; }}\n {self.members(0)} }}\n")
+
+    def value(self):
+        rng = self.rng
+        return rng.choice(["k", "k", "k", "j", "j", "k + j", "-k", "(k)", "A.k", "k == 1 ? j : k", "k > 1 && j > 1 ? k : 3", "7"])
+
+    def annotation(self, chance=0.6):
+        rng = self.rng
+        if rng.random() > chance:
+            return ""
+        return rng.choice([f"@An({self.value()}) ", f"@An({self.value()}) ", f"@An(value = {self.value()}, more = {{ @Bn({self.value()}), @Bn({self.value()}) }}) "])
+
+    def use(self, chance=0.25):
+        return f"@Use({self.value()}) " if self.rng.random() < chance else ""
+
+    def members(self, depth, static="static "):
+        """``static``: nothing in a static place can use a local variable, so there is none around."""
+        return "\n".join(self.member(depth, static) for _ in range(self.rng.randrange(1, 4)))
+
+    def member(self, depth, static):
+        rng = self.rng
+        self.fuel -= 1
+        what = rng.randrange(7) if self.fuel > 0 and depth < 4 else 0
+        if what == 0:
+            return f"{self.annotation()}{static}final {self.use()}int {self.fresh()} = {self.value()};"
+        if what == 1:
+            return f"{static}{{ {self.statements(depth + 1, set())} }}"
+        if what == 2:
+            return f"{static}Object {self.fresh()} = (Runnable) () -> {{ {self.statements(depth + 1, set())} }};"
+        if what == 3:
+            return self.declaration(depth, static)
+        name = rng.choice(["k", "j", *[self.fresh()] * 6])
+        body = self.statements(depth + 1, set()) if len(name) > 1 else ""       # (the parameter is not constant)
+        return f"{self.annotation()}{static}<{self.annotation(0.2)}T> void {self.fresh()}({self.annotation()}{self.use()}int {name}) {{ {body} }}"
+
+    def declaration(self, depth, static):
+        rng = self.rng
+        kind = rng.choice(["class", "class", "class", "record", "enum", "interface"])
+        variables = f"<{self.annotation(0.4)}T>" if kind != "enum" and rng.random() < 0.4 else ""
+        parts = f"({self.annotation(0.5) if static else ''}int q)" if kind == "record" else ""
+        parent = rng.choice(["", "", f" extends {self.use()}P", " extends P2", f" implements {self.use()}I"]) if kind == "class" else ""
+        fields = " ".join(f"static final int {name} = {rng.randrange(20, 30)};" for name in "kj" if rng.random() < 0.3)
+        inside = kind == "class" or static and kind != "interface"
+        body = f"{'X;' if kind == 'enum' else ''} {fields} {self.members(depth + 1, static) if inside else ''}"
+        return f"{self.annotation(0.8)}{static}{kind} C{self.fresh()}{variables}{parts}{parent} {{ {body} }}"
+
+    def statements(self, depth, taken):
+        """``taken``: the local names in scope; what the statements declare is taken for those behind them."""
+        return " ".join(self.statement(depth, taken) for _ in range(self.rng.randrange(1, 5)))
+
+    def variable(self, taken):
+        rng = self.rng
+        free = [name for name in "kj" if name not in taken]
+        name = rng.choice(free) if free and rng.random() < 0.8 else self.fresh()
+        taken.add(name)
+        kind = rng.choice(["int", "int", "int", "var"])
+        more = ""
+        if kind == "int" and rng.random() < 0.3:
+            other = next((n for n in "kj" if n not in taken), None) or self.fresh()
+            taken.add(other)
+            more = f", {other} = {rng.randrange(30, 40)}"
+        return f"{self.annotation(0.8)}final {self.use() if kind == 'int' else ''}{kind} {name} = {rng.randrange(30, 40)}{more}"
+
+    def statement(self, depth, taken):
+        rng = self.rng
+        self.fuel -= 1
+        what = rng.randrange(16) if self.fuel > 0 and depth < 6 else 0
+        number = "new int[1].length"            # of type int, and not constant
+        inner = lambda: self.statements(depth + 1, set(taken))  # noqa: E731
+        if what < 5:
+            return self.variable(taken) + ";"
+        if what < 8:
+            return self.declaration(depth + 1, "")
+        if what == 8:
+            return f"{{ {inner()} }}"
+        if what in (9, 10, 11):
+            seen = set(taken)                   # one scope for all the groups
+            groups = " ".join(f"case {i}: {self.statements(depth + 1, seen)}" for i in range(1, rng.randrange(2, 5)))
+            return f"switch ({number}) {{ {groups} default: {self.statements(depth + 1, seen)} }}"
+        if what == 12:
+            return f"u(switch ({number}) {{ case 1 -> {{ {inner()} yield 1; }} default -> {{ {inner()} yield 2; }} }});"
+        if what == 13:
+            return f"u(switch ({number}) {{ default: {inner()} yield 1; }});"
+        if what == 14:
+            seen = set(taken)
+            return f"for ({self.variable(seen)}; ; ) {{ {self.statements(depth + 1, seen)} if (new Object() == null) break; }}"
+        return rng.choice([f"v(() -> {{ {inner()} return 1; }});", f"new Object() {{ void f() {{ {self.statements(depth + 1, set())} }} }};"])
+
+
+class Private:
+    """``J.c.x`` where ``c`` is a field and a member type of ``J``, private or not, used in and outside of ``J``."""
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.number = 0
+
+    def fresh(self):
+        self.number += 1
+        return f"n{self.number}"
+
+    def file(self):
+        rng = self.rng
+        self.left = rng.randrange(1, 4)         # few uses: one that javac rejects is enough for the whole file
+        tops = [self.holder(name) for name in "JK"]
+        tops.append(f"{self.annotation()}class R{rng.choice(['', '', ' extends J', ' extends K'])} {{ {self.uses(self.left)} }}")
+        rng.shuffle(tops)
+        return "@interface An { int value(); }\n" + "\n".join(tops) + "\n"
+
+    def holder(self, name, around=""):
+        """A type with ``x`` and, for ``c`` and ``d``, a field, a type or both."""
+        rng = self.rng
+        members = ["static final int x = %d;" % rng.randrange(9)]
+        for member in "cd":
+            if member == name:
+                continue
+            if rng.random() < 0.8:
+                field = rng.choice([name, name, name, "int"])
+                members.append(f"{rng.choice(['private ', 'private ', 'private ', ''])}static {field} {member}{' = 1' if field == 'int' else ''};")
+            if member not in around and rng.random() < 0.85:
+                members.append(self.holder(member, around + name))
+        if rng.random() < 0.4:
+            members.append(self.uses(1))
+        rng.shuffle(members)
+        parent = rng.choice([" extends K", " extends java.util.HashMap<Object, Object>"]) if name == "J" and rng.random() < 0.3 else ""
+        kind = "class" if parent or name == "K" else rng.choice(["class"] * 6 + ["enum", "record"])
+        mark = {"class": "", "enum": "X;", "record": ""}[kind]
+        return (f"{self.annotation(0.1)}{'static ' if around else ''}{kind} {name}{'(int q)' if kind == 'record' else ''}{parent} "
+                f"{{ {mark} {' '.join(members)} }}")
+
+    def name(self):
+        rng = self.rng
+        return ".".join([rng.choice("JJKR"), *(rng.choice("cd") for _ in range(rng.choice([1, 1, 1, 2]))), "x"])
+
+    def annotation(self, chance=0.2):
+        if self.left < 1 or self.rng.random() > chance:
+            return ""
+        self.left -= 1
+        return f"@An({self.name()}) "
+
+    def uses(self, most):
+        rng = self.rng
+        out = []
+        for _ in range(most):
+            self.left -= 1
+            if self.left < 0:
+                break
+            name = self.name()
+            out.append(rng.choice([f"static int {self.fresh()} = {name};", f"static final int {self.fresh()} = {name} + 1;",
+                                   f"static void {self.fresh()}() {{ Runnable r = () -> {{ int y = {name}; }}; }}",
+                                   f"static void {self.fresh()}() {{ class L {{ int y = {name}; }} }}",
+                                   f"static Object {self.fresh()} = new Object() {{ int y = {name}; }};"]))
+        return " ".join(out)
+
+
+KINDS = {"names": Names, "types": TypeNames, "headers": Headers, "supers": Supers, "annotations": Annotations, "private": Private, "assign": Assign, "constants": Constants}
 
 
 def main():

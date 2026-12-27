@@ -31,6 +31,7 @@ import com.sun.tools.javac.code.Kinds;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.tree.JCTree;
+import com.sun.tools.javac.tree.TreeInfo;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -263,6 +264,10 @@ class JavaAttrOracle {
         /** Is there a type with an open supertype between a use and its declaration in this file (the last included when
             the member is inherited)?  Not asked of the class whose header the use is in: it does not see its members. */
         private boolean between(Symbol symbol, TreePath path) {
+            // C.x: the members of C are asked, whatever stands around the use
+            if (path.getLeaf() instanceof JCTree.JCFieldAccess select && TreeInfo.symbol(select.selected) instanceof Symbol.ClassSymbol type) {
+                return symbol.owner != type && open(type, new HashSet<>());
+            }
             Set<Tree> around = Collections.newSetFromMap(new IdentityHashMap<>());
             boolean member = symbol.owner.kind == Kinds.Kind.TYP && !(symbol instanceof Symbol.TypeVariableSymbol);
             for (var p = paths.get(symbol).getParentPath(); p != null; p = p.getParentPath()) around.add(p.getLeaf());

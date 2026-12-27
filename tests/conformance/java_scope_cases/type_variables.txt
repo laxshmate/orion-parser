@@ -66,3 +66,13 @@ class A { static class T { } <T> void m() { new Thread() { T t; static T u; clas
 class A { static class T { } static <T> T m(T a) { T b = a; Runnable r = () -> { T c = b; }; class B { T d; static T e; } return b; } }
 //# method-dimensions-behind-the-parameters
 class A { int f(int a[], int... b)[] { return a; } String[] g()[] { return null; } }
+//# header-type-variable-and-a-parent-from-outside
+class Q<X> { } interface I<X> { } class A<T> extends java.util.ArrayList<T> { class D implements I<T> { T a; } class E extends Q<T> { } static <U> void m() { class F extends Q<U> { U b; } } T c; }
+//# header-type-variable-and-a-parent-from-outside-two-levels
+class Q<X> { } class A<T> { class B extends java.util.ArrayList<T> { class D extends Q<T> { T a; } T b; } class C { class D extends Q<T> { } } }
+//# header-type-variable-and-an-indirect-parent-from-outside
+class Q<X> { } class P extends java.util.ArrayList<String> { } class A<T> extends P { class D extends Q<T> { } abstract class E<U extends T> implements java.util.Iterator<T> { U u; T t; } }
+//# header-type-variable-of-a-local-class-with-a-parent-from-outside
+class Q<X> { } class A { <V> void m() { class L<T> extends java.util.ArrayList<T> { class D extends Q<T> { T a; } class E extends Q<V> { V b; } } new java.util.ArrayList<V>() { class D extends Q<V> { V c; } V d; }; } }
+//# header-type-variable-that-is-inherited-from-outside
+interface I<X> { } class A<Entry, T> extends java.util.HashMap<Entry, T> { class D implements I<Entry> { Entry a; } class E implements I<T> { } Entry b; class F { class G implements I<Entry> { } Entry c; } }
