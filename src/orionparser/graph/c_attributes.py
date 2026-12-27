@@ -498,7 +498,7 @@ class AttributeChecks:
                         made += self.hold(self.attribute_operands, error.partial)
                         self.release([kept for kept in made if kept[0] < error.offset and not (
                             isinstance(kept[2], dict) and (self.end_of(kept[2]) or 0) >= error.offset + (
-                                error.message in ("expected ','", "expected ')'")))][:1])       # (at the end of a token)
+                                error.message in ("expected ','", "expected ':'", "expected ')'")))][:1])       # (at the end of a token)
                     self.type_reject(error.offset, error.message)
                     return
                 self.define_tags(e)
@@ -1678,7 +1678,7 @@ class _ExpressionParser:
             found = tree["declarations"][-1]["declarators"][0]["initializer"]
         except (CParseError, KeyError, IndexError, TypeError):
             return None
-        self.keep_all(positions, alive, len(head) - len(before), delta, start, min(end, cut + delta))
+        self.keep_all(positions, alive, len(head) - len(before), delta, start, min(end, cut + delta + 1))
         if getattr(error, "type_name", None) is not None:
             self.b.unmade_type_names.add(getattr(error, "type_name")[1] + delta)
         return found

@@ -573,6 +573,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             first = None
         for at, until, message, early, start, acting, whole in unit.collected_semantic:
             specified = isinstance(acting, tuple) and acting[0] == "specifiers"
+            if specified and acted_from is None and at is not None and isinstance(acting[1], int) and at > acting[1] \
+                    and getattr(error, "after_specified", False) and "'regparm'" in message:
+                continue                # (written after the name: it goes to the specified type once that is made)
             if specified and (acted_from is not None or getattr(error, "after_specified", False)) or isinstance(acting, tuple) and acting[0] == "later" \
                     and acting[1] not in unacted and at is not None and acting[1] is not None and at < acting[1] \
                     and _VECTOR_TYPE_ERROR.search(message):
@@ -620,6 +623,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     and not hasattr(extra.get("edit_preprocessed"), "literal") \
                     and _argument_begin(error.source_text, literal) <= at < literal:
                 continue                        # (the text of the attribute's argument with the literal in it: not read)
+            if literal is not None and at is not None and "with tag type that does not match" in message \
+                    and _in_tag_attribute(error.source_text, at, literal):
+                continue                        # (`enum __attribute__((aligned(08))) s x;`: the tag is not read)
             if literal is not None and at is not None and _TYPE_NAME_ERROR.search(message) \
                     and _attribute_begin(error.source_text, literal) <= at < literal:
                 continue                        # (the type is made once all of the attribute is read)
@@ -784,6 +790,20 @@ def _in_declarator_attribute(source, name_at, offset):
                 return False
             name_at, depth = opening, 0
     return depth == 0
+
+
+def _in_tag_attribute(source, at, offset):
+    """Is ``offset`` in the attributes between the `struct` / `union` / `enum` at ``at`` and its tag?"""
+    begin = _attribute_begin(source, offset)
+    head = re.match(r"(?:struct|union|enum)\b", source[at:])
+    if head is None or not at < begin < offset:
+        return False
+    depth, between = 0, []
+    for c in source[at + head.end():begin]:
+        depth -= c == ")"
+        between.append(" " if depth or c == ")" else c)
+        depth += c == "("
+    return depth == 0 and re.fullmatch(r"(?:\s|\(|__attribute(?:__)?\b)*", "".join(between)) is not None
 
 
 def _declaration_end_after(source, offset):
