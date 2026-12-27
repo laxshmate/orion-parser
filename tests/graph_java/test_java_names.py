@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[2]
 TOOLS = REPO / "tools" / "conformance"
 sys.path.insert(0, str(TOOLS))
 
-from check_java_names import compare, read_answers  # noqa: E402
+from check_java_names import compare, compile_oracle, oracle, read_answers  # noqa: E402
 from java_scope_cases import read_cases  # noqa: E402
 
 CASES = read_cases()
@@ -144,6 +144,76 @@ def test_what_may_hide_a_name_is_named():
     g = graph("class A { int x; class B extends Foo { int f() { return x; } } }")
     data = g.nodes[one(g, kind=M.USE, name="x")]
     assert data["blocked_by"] == ["A.java::A.B"] and data["lexical"] == "A.java::A:x"
+
+
+# In the header of D javac asks the members of the type around it, also the inherited ones, before the type variables of
+# that type and of its methods (spec §6.2, §15.3): what the T of Q<T> is depends on a file that is not read.
+HEADERS = {
+    "variable of the type": ("class A<T> extends U { class D implements Q<T> { } }", "A.<T>", "A"),
+    "variable of a method": ("class A extends U { <T> void m() { class D implements Q<T> { } } }", "A.m().<T>", "A"),
+    "local class": ("class A<T> extends U { void m() { class D implements Q<T> { } } }", "A.<T>", "A"),
+    "bound": ("class A<T> extends U { class D<S extends T> { } }", "A.<T>", "A"),
+    "further out": ("class A<T> { class B extends U { class D implements Q<T> { } } }", "A.<T>", "A.B"),
+    "supertype of the file": ("class A<T> extends P { class D implements Q<T> { } } class P extends U { }", "A.<T>", "P"),
+}
+
+
+@pytest.mark.parametrize("source, variable, blocked", HEADERS.values(), ids=HEADERS)
+def test_a_type_variable_in_a_header_behind_an_open_type(source, variable, blocked):
+    g = graph(source)
+    use = one(g, kind=M.USE, name="T")
+    assert g.nodes[target(g, use)[0]]["reason"] == J.REASON_INHERITED
+    assert g.nodes[use]["blocked_by"] == [f"A.java::{blocked}"] and g.nodes[use]["lexical"] == f"A.java::{variable}"
+    # decided when the file has the supertype
+    known = graph(source + " class U { }")
+    assert target(known, one(known, kind=M.USE, name="T"))[0] == f"A.java::{variable}"
+
+
+# ``p.B`` is the B of this file unless the package has a type ``p`` in another file (JLS §6.4.2): the supertype is open.
+OWN_PACKAGE = "package p; class T { } class B { } class A { static class C extends p.B { T t; } }"
+
+
+def test_a_supertype_with_the_name_of_its_own_package():
+    g = graph(OWN_PACKAGE)
+    use = one(g, kind=M.USE, name="T")
+    assert g.nodes[target(g, use)[0]]["reason"] == J.REASON_INHERITED
+    assert g.nodes[use]["blocked_by"] == ["A.java::A.C"] and g.nodes[use]["lexical"] == "A.java::T"
+
+
+@pytest.mark.skipif(not (JDK / "bin/java").exists(), reason="needs OpenJDK 21.0.2 (ORION_JDK)")
+def test_javac_decides_such_a_supertype_by_the_other_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("JAVA_TOOL_OPTIONS", raising=False)
+    compile_oracle(JDK, tmp_path / "classes")
+    found = []
+    for other in ("class Other { }", "class p { static class B { static class T { } } }"):
+        folder = tmp_path / str(len(found))
+        folder.mkdir()
+        (folder / "A.java").write_text(OWN_PACKAGE, encoding="utf-8")
+        (folder / "p.java").write_text("package p; " + other, encoding="utf-8")
+        oracle(JDK, tmp_path / "classes", ["--release", "A.java", "p.java"], folder / "out.txt", memory="1g", cwd=folder)
+        rows = [line.split("\t") for line in (folder / "out.txt").read_text(encoding="utf-8").splitlines()]
+        assert [row[2] for row in rows if row[0] == "file"] == ["accepted", "accepted"]
+        found += [row[4] for row in rows if row[0] == "n" and row[2] == "T"]
+    assert len(found) == 2 and found[0].startswith("=") and not found[1].startswith("="), found
+
+
+@pytest.mark.skipif(not (JDK / "bin/java").exists(), reason="needs OpenJDK 21.0.2 (ORION_JDK)")
+def test_javac_decides_such_a_header_by_the_other_file(tmp_path, monkeypatch):
+    """The same A.java, accepted both times: only U.java decides."""
+    monkeypatch.delenv("JAVA_TOOL_OPTIONS", raising=False)
+    compile_oracle(JDK, tmp_path / "classes")
+    for number, (source, _, _) in enumerate(HEADERS.values()):
+        kinds = []
+        for body in ("", "static class T { }"):
+            folder = tmp_path / f"{number}{len(kinds)}"
+            folder.mkdir()
+            (folder / "A.java").write_text(source, encoding="utf-8")
+            (folder / "U.java").write_text(f"class U {{ {body} }} interface Q<X> {{ }}", encoding="utf-8")
+            oracle(JDK, tmp_path / "classes", ["--release", "A.java", "U.java"], folder / "out.txt", memory="1g", cwd=folder)
+            rows = [line.split("\t") for line in (folder / "out.txt").read_text(encoding="utf-8").splitlines()]
+            assert [row[2] for row in rows if row[0] == "file"] == ["accepted", "accepted"]
+            kinds += [row[3] for row in rows if row[0] == "n" and row[2] == "T"]
+        assert kinds == ["TYPE_PARAMETER", "CLASS"], source
 
 
 def test_labels():
