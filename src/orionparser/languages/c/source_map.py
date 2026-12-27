@@ -560,7 +560,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             first = None
         for at, until, message, early, start, acting, whole in unit.collected_semantic:
             specified = isinstance(acting, tuple) and acting[0] == "specifiers"
-            if specified and acted_from is not None or isinstance(acting, tuple) and acting[0] == "later" \
+            if specified and (acted_from is not None or getattr(error, "after_specified", False)) or isinstance(acting, tuple) and acting[0] == "later" \
                     and acting[1] not in unacted and at is not None and acting[1] is not None and at < acting[1] \
                     and _VECTOR_TYPE_ERROR.search(message):
                 pass                    # (the specified type is made before the declarator's chunks)
@@ -570,7 +570,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if begins is not None and at is not None and at >= begins and not (
                     acting is None and start is not None and until is not None and until <= error.offset):
                 continue                # (but for an expression that is complete: `_Alignas(sizeof(struct q)) u x;`)
-            if (acted_from is not None or ("later", None) in unacted) and start is not None and until is not None \
+            if (acted_from is not None or ("later", None) in unacted or type_name is not None) and start is not None and until is not None \
                     and acting is None and not _TYPE_NAME_ERROR.search(message) \
                     and start <= error.offset < until:
                 continue                # (what holds the declarator is acted on after it: `_Alignas(int (void, int))`)
@@ -626,11 +626,15 @@ _TYPE_NAME_ERROR = re.compile(r": (?:'void' must be the first|array size|size of
 
 
 def _opened(source, start, end):
-    """A `(` or `{` opened in [start, end) is open at ``end`` (a parameter list, the body of a tag)."""
-    depth = 0
-    for c in source[start:end]:
-        depth = depth + 1 if c in "({" else max(depth - 1, 0) if c in ")}" else depth
-    return depth > 0
+    """A parameter list or the body of a tag opened in [start, end) is open at ``end`` (not a parenthesized declarator, not
+    the attribute that holds ``end``)."""
+    end, opened = _attribute_begin(source, end), []
+    for i in range(start, end):
+        if source[i] in "({":
+            opened.append(source[i] == "{" or not source[i + 1:].lstrip().startswith(("*", "(")))
+        elif source[i] in ")}" and opened:
+            opened.pop()
+    return any(opened)
 
 
 def _first_found(found):

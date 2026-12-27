@@ -224,6 +224,7 @@ class TypeChecks:
 
     def types_init(self, unit):
         self.typeof_checked = set()     # ids of the operands of `__typeof__` / `_Atomic( )` typeof_errors went through
+        self.unmade_type_names = set()
         self.walked_bodies = []     # the tag specifiers with a body among them (c_decls.after_bodies)
         self.walked_tags = []       # per open parameter list looked at: tag → the kind it declares (c_decls.walk_tags)
         self.knr_merged = {}        # Func node last declared by an old-style definition → its merged prototype

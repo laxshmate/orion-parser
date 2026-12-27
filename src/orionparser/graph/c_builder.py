@@ -873,7 +873,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             # (`(__attribute__((vector_size(16))) int)`: a type attribute of the type name makes the vector of
             # the specifier type — audit9 T)
             self.about(type_name)                   # (made once its `)` is read)
-            typed = self.typed_by_attributes(base, found, [], 0, info.get("words", ""))
+            typed = []
+            held = self.hold(lambda: typed.append(self.typed_by_attributes(base, found, [], 0, info.get("words", ""))))
+            if not getattr(self, "in_evaluator", 0):    # (a type name read again: its errors are those of the first time)
+                self.release(held)
+            typed = typed[0]
             base = typed if typed is not None else base
         return (base[0], self.derivs(chain) + base[1])
 
@@ -1070,6 +1074,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 groups = self.member_attribute_groups(member, field)
                 leading, trailing = self.attributes_beside(groups, field["declarator"])
                 self.check_attribute_parse(leading)
+                trailing = self.attributes_before_parameters(chain, trailing)
                 self.check_parameter_shapes(chain)
                 # (the width is read before the declarator is acted on; its value is one of ActOnField's checks, before
                 # the attributes: spec 12.22.23 K7)
@@ -1095,8 +1100,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 counts = self.type_attribute_errors(groups, chain, own,
                                                  self.specified_ft(info))
                 shape += self.in_place(counts[0], first)
+                near, last = self.near_attributes(self.in_place(counts[1], last), own)
                 shape += self.hold(self.acting_on, own, self.check_declarator_shape, self.specified_ft(info), chain,
-                                  name, info.get("specifiers"))
+                                  name, info.get("specifiers"), near)
                 prebuilt = None
                 if width is not None and self.fn is not None and _has_statement_expression(width):
                     self.nonfn_ctx += 1
@@ -1107,7 +1113,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 # (the range of a width is checked with the other checks of VerifyBitField (check_bitfield, held),
                 # with its folded value, after the width's own diagnostics - audit9 U B1/B2)
                 # (Sema::ActOnField: CheckFieldDecl, then the attributes; audit9 Zg)
-                later = self.in_place(counts[1], last) + variably + self.hold(self.acting_on, ("later", own), self.check_member, node, name, member_ft, field_at, chain,
+                later = last + variably + self.hold(self.acting_on, ("later", own), self.check_member, node, name, member_ft, field_at, chain,
                                   width, None, self.start_of(member), seen)
                 bit_width = self.folded(width) if width is not None else None   # None when not solved
                 held = None
@@ -1409,7 +1415,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.type_reject(self.start_of(item), f"enumerator value is not representable in the underlying "
                                                       f"type '{fixed_name}'")
         elif not fixed:
-            self.check_enumerator_range(value, self.start_of(item))
+            self.check_enumerator_range(value, self.start_of(item), item)       # (once its value is read)
 
     def constant(self, node):
         """Integer value of an integer constant expression (C17 6.6, graph/c_constant.py), else None."""
@@ -1653,6 +1659,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         later, self.held_rejects = self.held_rejects, self.decl_held[2]     # (read with the declarator: at once)
         leading, trailing = self.attributes_beside(groups, item["declarator"])
         self.acting_on(None, self.check_attribute_parse, leading)
+        trailing = self.acting_on(None, self.attributes_before_parameters, chain, trailing)
         self.acting_on(None, self.check_parameter_shapes, chain)
         self.held_rejects = shape           # (read with the declarator, after its bounds)
         self.acting_on(None, self.check_attribute_parse, trailing)
@@ -1663,9 +1670,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         counts = self.type_attribute_errors(self.unlabelled(groups), chain, at,
                                                  self.specified_ft(info))
         shape += self.in_place(counts[0], first)
+        near, last = self.near_attributes(self.in_place(counts[1], last), at)
         shape += self.hold(self.acting_on, at, self.check_declarator_shape, self.specified_ft(info), chain, name,
-                           info.get("specifiers"))
-        later[:0] = self.in_place(counts[1], last)      # (after the bounds of its arrays)
+                           info.get("specifiers"), near)
+        later[:0] = last                                # (after the bounds of its arrays)
         self.acting_on(("later", at), self.check_alignas_subject, info.get("specifiers"))
         self.release(self.by_place(self.hold(
             self.acting_on, ("later", at), self.check_attribute_sema, groups, "typedef", self.declaration_ft(info, chain),
@@ -1756,6 +1764,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         leading, trailing = self.attributes_beside(groups, outer["declarator"])
         self.acting_on(None, self.check_attribute_parse, leading)
         if not via_typedef:
+            trailing = self.acting_on(None, self.attributes_before_parameters, chain, trailing)
             self.acting_on(None, self.check_parameter_shapes, chain, names=True)
         self.decl_held[0].extend(self.hold(self.acting_on, None, self.check_attribute_parse, trailing))
         self.decl_held[0].extend(self.hold(self.release_specified, info))
@@ -1771,7 +1780,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     self.decl_held[0].extend((*kept[:3], ("specifiers", self.acting), *kept[4:]) for kept in self.hold(
                         self.check_parameter_specifiers, None, info.get("specifiers") or (), chain, [
                             f for f in found[0] if f[1] != "mode"], ()))
-            self.check_declarator_shape(self.specified_ft(info), chain, name, info.get("specifiers"))
+            near, last = self.near_attributes(counts[1], self.acting)
+            counts = counts[0], last
+            self.check_declarator_shape(self.specified_ft(info), chain, name, info.get("specifiers"), near)
             if item is None:
                 self.check_knr_types(decl)
             if self.check_on and any(self.vla_bound(b) for b in self.vm_bounds(chain[1:] + self.typedef_chain(info))):
@@ -2147,6 +2158,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         # chunk by chunk, from the specifiers outwards — before ActOnVariableDeclarator's own checks)
         leading, trailing = self.attributes_beside(groups, item["declarator"])
         self.acting_on(None, self.check_attribute_parse, leading)
+        trailing = self.acting_on(None, self.attributes_before_parameters, chain, trailing)
         self.acting_on(None, self.check_parameter_shapes, chain)
         saved_acting, self.acting = self.acting, self.declaring_offset
         shape, self.held_rejects = self.decl_held[:2]
@@ -2158,9 +2170,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         counts = self.type_attribute_errors(self.unlabelled(groups), chain, self.declaring_offset,
                                                  self.specified_ft(info))
         shape += self.in_place(counts[0], first)
+        near, last = self.near_attributes(self.in_place(counts[1], last), self.declaring_offset)
         shape += self.hold(self.check_declarator_shape, self.specified_ft(info), chain, name,
-                           info.get("specifiers"))
-        self.held_rejects.extend(self.in_place(counts[1], last))    # (after the bounds of its arrays)
+                           info.get("specifiers"), near)
+        self.held_rejects.extend(last)                  # (after the bounds of its arrays)
         # (then ProcessDeclAttributes, before the redeclaration checks: audit8 R16 / R17)
         self.acting = ("later", self.acting)            # (an error the parser finds may come between: audit9 Zc)
         if "register" in info["storage"]:
@@ -2983,8 +2996,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
 
     def e_CastExpression(self, e, access, partial):
         node = self.ope(e, "Cast", f"({self.type_text(e['target'])})")
-        if self.attribute_offsets:
-            self.type_name_beginning(e["target"])       # (read before the operand)
+        self.type_name_read(e["target"])                # (before the operand; its type is made after it)
         child = self.expr(e["operand"])
         self.ast(node, child, "operand", 0)
         # the array bounds of the type name come first, as written (and as libclang's TypeLoc walk)

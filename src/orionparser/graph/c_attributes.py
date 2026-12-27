@@ -107,9 +107,11 @@ _BINARY = [("||",), ("&&",), ("|",), ("^",), ("&",), ("==", "!="), ("<", ">", "<
 
 
 class _Syntax(Exception):
-    def __init__(self, offset, message):
+    """``partial``: the AST of what stands before an error the C parser found (parsed_operand), else None."""
+
+    def __init__(self, offset, message, partial=None):
         super().__init__(message)
-        self.offset, self.message = offset, message
+        self.offset, self.message, self.partial = offset, message, partial
 
 
 def _normal(name):
@@ -270,7 +272,7 @@ class AttributeChecks:
                 # (an identifier read before a missing token that names nothing: Clang reports the typo first; an
                 # extension, a statement expression at file scope as they are read)
                 # (`u + )`: "expected expression" at once, the typo is not corrected)
-                error = error if error.message != "expected ')'" else next((_Syntax(t[2], f"use of undeclared identifier '{t[1]}'") for i, t in enumerate(tokens)
+                error = error if error.message != "expected ')'" or error.partial is not None else next((_Syntax(t[2], f"use of undeclared identifier '{t[1]}'") for i, t in enumerate(tokens)
                               if t[0] == "name" and t[2] < error.offset and self.lookup(t[1]) is None
                               and t[1] not in _TYPE_WORDS and t[1] not in _OPERATOR_WORDS
                               and not t[1].startswith("__builtin_")
@@ -373,7 +375,7 @@ class AttributeChecks:
         parameters = d.get("parameters") or []
         position = next((i for i, q in enumerate(parameters) if q is p), None)
         following = parameters[position + 1] if position is not None and position + 1 < len(parameters) else None
-        end = self.declarator_begin(following) if following is not None else self.end_of(d)
+        end = self.leading_attributes(self.start_of(following)) if following is not None else self.end_of(d)
         groups = self.group_offsets(self.leading_attributes(self.start_of(p)), end)
         return self.outside_type_names(self.outside_brackets(groups, p), p)
 
@@ -416,7 +418,8 @@ class AttributeChecks:
         position = next((i for i, f in enumerate(fields) if f is field), None)
         following = fields[position + 1] if position is not None and position + 1 < len(fields) else None
         end = self.item_begin(following) if following is not None else self.end_of(member)
-        return groups + self.group_offsets(self.declarator_begin(field) if field is first else self.item_begin(field), end)
+        own = self.group_offsets(self.declarator_begin(field) if field is first else self.item_begin(field), end)
+        return self.outside_type_names(groups, member) + self.outside_brackets(own, field)
 
     # -- when the declaration is parsed -------------------------------------------------------------------------
     def check_attribute_parse(self, groups):
@@ -472,6 +475,12 @@ class AttributeChecks:
                 try:
                     e = self.attribute_expression(start, end)
                 except _Syntax as error:
+                    if error.partial is not None:
+                        # (what stands before a syntax error in a type name: `sizeof(__typeof__(int[-1]) (*)(void) 4)`)
+                        made = self.hold(self.attribute_undeclared, error.partial)
+                        made += self.hold(self.attribute_operands, error.partial)
+                        self.release([kept for kept in made if kept[0] < error.offset and not (
+                            isinstance(kept[2], dict) and (self.end_of(kept[2]) or 0) >= error.offset)][:1])
                     self.type_reject(error.offset, error.message)
                     return
                 self.define_tags(e)
@@ -507,7 +516,22 @@ class AttributeChecks:
                       and s.get("type") in ("GNUTypeof", "AtomicType")), None)
         self.check_attribute_parse([g for g in self.type_name_groups(type_name)[0] if begin is None or g < begin])
 
+    unmade_type_names = frozenset()     # (starts of type names whose `)` is missing: their types are not made)
     type_name_bounds = None     # (the errors of the values of the bounds of the type name that is read)
+
+    def type_name_read(self, type_name):
+        """What Clang finds as it reads the type name of a cast: the arguments of its attributes, the operands of its
+        `__typeof__` and `_Atomic( )`, the bounds; its type is made in ActOnCastExpr, once the operand is read."""
+        self.type_name_beginning(type_name)
+        for spec in type_name["specifiers"]:
+            operand = (spec.get("operand") or spec.get("target")) if isinstance(spec, dict) \
+                and spec.get("type") in ("GNUTypeof", "AtomicType") else None
+            if isinstance(operand, dict):
+                self.typeof_errors(operand)
+        chain = self.chain(type_name.get("declarator"))[1]
+        if self.attribute_offsets:
+            self.check_attribute_parse(self.type_name_groups(type_name)[1])
+        self.bound_errors(chain, ())
 
     def attribute_operands(self, e):
         """The errors Clang makes as it reads the operators of an attribute's argument that take a type:
@@ -525,11 +549,15 @@ class AttributeChecks:
             self.typeof_checked.add(id(e.get("operand") or e.get("target")))
         if kind == "BuiltinExpression":
             if e.get("name") == "__builtin_offsetof":
+                self.attribute_operands(e["arguments"][0])      # (the type name is read, and made, first)
                 self.check_offsetof(e)
             else:
                 self.attribute_operands([x for x in e.get("arguments") or () if isinstance(x, dict)
                                          and x.get("type") == "TypeName"])
             return
+        if kind == "CastExpression":
+            self.type_name_read(e["target"])
+            self.attribute_operands(e["operand"])
         operator = e.get("operator") if kind == "UnaryExpression" else None
         if operator == "&" and isinstance(e.get("operand"), dict) and e["operand"].get("operator") == "*":
             self.after_amp.add(id(e["operand"]))        # (as the builder notes it: `&*vp`)
@@ -542,6 +570,8 @@ class AttributeChecks:
             self.type_name_bounds = []
         self.extension_depth += operator == "__extension__"
         for key, x in e.items():
+            if kind == "CastExpression" and key == "operand":
+                continue
             if key == "parameters":             # (acted on as they are read)
                 outer, self.type_name_bounds = self.type_name_bounds, None
             self.unevaluated_operand += x is unevaluated and x is not None
@@ -681,7 +711,16 @@ class AttributeChecks:
             if x.get("type") == "AttributeTypeName":
                 continue
             if x.get("type") == "BuiltinExpression":
-                continue                # (the members of an offsetof; a type name)
+                # (its type names, the subscripts of an offsetof's designation: not the members)
+                parts = [a for a in x.get("arguments") or () if isinstance(a, dict)]
+                found = [a for a in parts if a.get("type") == "TypeName"]
+                member = parts[1] if x.get("name") == "__builtin_offsetof" and len(parts) > 1 else None
+                while isinstance(member, dict) and member.get("type") != "Identifier":
+                    if member.get("type") == "SubscriptExpression":
+                        found.insert(1, member["index"])
+                    member = member.get("base")
+                stack.extend(reversed(found))
+                continue
             if x.get("members") is not None or x.get("enumerators") is not None:
                 continue                # (a tag's body: define_tags)
             stack.extend(reversed([v for k, v in x.items() if isinstance(v, (dict, list))]))
@@ -1552,18 +1591,57 @@ class _ExpressionParser:
             except CParseError as error:
                 message = error.message.replace("GNU extension (conditional with omitted operand) outside GNU mode",
                                                 "use of GNU ?: conditional expression extension, omitting middle operand")
+                self.refused_number(text, len(head), max(error.offset, getattr(error, "raised_at", 0)), delta)
                 # (an error of the type name itself: `sizeof(int 4)`, `sizeof(__restrict int *)`)
                 if not getattr(error, "pedantic", False) and not (
-                        (before == "sizeof " or after == " 0") and len(head) < error.offset < len(head) + len(source)):
+                        (before == "sizeof " or after == " 0" or whole is None) and len(head) < error.offset < len(head) + len(source)):
                     return None
-                raise _Syntax(error.offset + delta, message) from error
+                raise _Syntax(error.offset + delta, message, self.partial_operand(
+                    text, error, head, before, delta, start, end, override)) from error
             found = tree["declarations"][-1]["declarators"][0]["initializer"]
         except (CParseError, KeyError, IndexError, TypeError):
             return None
+        self.keep_all(positions, alive, len(head) - len(before), delta, start, end)
+        return found
+
+    @staticmethod
+    def refused_number(text, begin, end, delta):
+        """A number before ``end`` that the lexer rejects (`08`) comes before the error there."""
+        from orionparser.languages.c.lexer import numeric_literal
+        while begin < end:
+            m = _TOKEN.match(text, begin)
+            if m is None or m.end() == begin:
+                begin += 1
+                continue
+            begin = m.end()
+            if m.lastgroup == "number" and m.end() <= end + 1:
+                problem = numeric_literal(m["number"])[0]
+                if problem is not None:
+                    raise _Syntax(m.start("number") + problem[0] + delta, problem[1])
+
+    def keep_all(self, positions, alive, begin, delta, start, end):
         for node in alive:
             span = positions.get(id(node))
-            if span is not None and span[1] > len(head) - len(before):
+            if span is not None and span[1] > begin:
                 self.b.keep(node, max(span[0] + delta, start), min(span[1] + delta, end))
+
+    def partial_operand(self, text, error, head, before, delta, start, end, override):
+        """The AST of ``text`` up to the syntax error ``error``, completed as source_map does, or None: what is wrong
+        before the error is reported first."""
+        from orionparser.languages.c_family import CParseError
+        from orionparser.languages.c.pipeline import CPipeline
+        cut, completion = getattr(error, "cut", None), getattr(error, "completion", None)
+        if cut is None or completion is None or getattr(error, "pedantic", False):
+            return None
+        try:
+            tree, positions, alive = CPipeline().parse_with_positions(text[:cut] + " " + completion, gnu_extensions=True,
+                                                                      keep_undeclared=True, override=override)
+            found = tree["declarations"][-1]["declarators"][0]["initializer"]
+        except (CParseError, KeyError, IndexError, TypeError):
+            return None
+        self.keep_all(positions, alive, len(head) - len(before), delta, start, min(end, cut + delta))
+        if getattr(error, "type_name", None) is not None:
+            self.b.unmade_type_names.add(getattr(error, "type_name")[1] + delta)
         return found
 
     def words(self, start, end):
@@ -1633,7 +1711,7 @@ class _ExpressionParser:
                     close = self.skip_to_close()
                 except _Syntax:
                     close = None
-                found = self.parsed_operand("", start, close) if close is not None else None
+                found = self.parsed_operand("", start, close, whole=None) if close is not None else None
                 if found is not None:
                     return found
                 self.at = at            # (read on as a call: the error is in its arguments)

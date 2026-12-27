@@ -6,6 +6,7 @@ TypeChecks (c_types.py), whose full types it reads."""
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 
 from .c_attributes import power_of_two
 from .c_constant import Int, has_statement_expression
@@ -25,10 +26,10 @@ class DeclChecks:
         self.fold_vla = set()           # id of array bounds Clang folds to a constant when it can (below)
         self.vla_memo = {}
 
-    def check_enumerator_range(self, value, offset):
+    def check_enumerator_range(self, value, offset, about=None):
         """C17 6.7.2.2p2: an enumerator's value is representable as an int (Clang's ext_enum_value_not_int,
         pedantic: at the enumerator's name)."""
-        self.about(None)
+        self.about(about)
         if not isinstance(value, int) or -(1 << 31) <= value < (1 << 31):
             return
         self.reject(offset, f"ISO C restricts enumerator values to range of 'int' ({value} is too "
@@ -263,9 +264,34 @@ class DeclChecks:
         return m.start() if m else None
 
     # -- declarator shapes (Clang's BuildArrayType / BuildFunctionType) ----------------------------------------
-    def check_declarator_shape(self, base, chain, name=None, specifiers=None):
-        self.check_declarator_shape_types(base, chain, name, specifiers)
+    def check_declarator_shape(self, base, chain, name=None, specifiers=None, held=()):
+        """``held``: errors of the attributes in the chunks (and of the values of the bounds) of ``chain``: each is made
+        with its chunk (chunk_errors)."""
+        extras = [(self.chunk_of(kept[0], chain), kept) for kept in held]
+        self.check_declarator_shape_types(base, chain, name, specifiers, extras)
+        self.release([kept for _, kept in extras])          # (of the chunks not looked at)
         self.check_vla_used(chain)
+
+    def chunk_of(self, offset, chain):
+        """The index of the chunk of ``chain`` that what stands at ``offset`` is made with: an array for its bound, a
+        pointer for the attributes after its `*`; the chunk outside a parenthesis for the attributes that begin it."""
+        inside = [i for i, d in enumerate(chain) if d["type"] == "ArrayDeclarator" and isinstance(d.get("size"), dict)
+                  and (self.written_start(d["size"]) or 0) <= offset < (self.end_of(d) or 0)]
+        if inside:
+            return inside[0]
+        starts = {i: self.start_of(d) for i, d in enumerate(chain) if d["type"] == "PointerDeclarator"}
+        group = bisect_right(self.attribute_offsets, offset) - 1
+        begin = self.leading_attributes(self.attribute_offsets[group]) if group >= 0 else offset
+        if self.source[max(0, begin - 80):begin].rstrip()[-1:] == "(":
+            return max((i for i, at in starts.items() if at is not None and at > offset), default=-1) + 1
+        return min((i for i, at in starts.items() if at is not None and at < offset), default=0)
+
+    @staticmethod
+    def near_attributes(held, name_at):
+        """(the errors of the type attributes written among the chunks of a declarator, those of the ones after it)."""
+        if name_at is None:
+            return [kept[:3] for kept in held], []
+        return [kept[:3] for kept in held if kept[0] < name_at], [kept for kept in held if kept[0] >= name_at]
 
     def check_vla_used(self, chain):
         """-Wvla (Warning: an error only under a diagnostic pragma; audit9 W 7): "variable length array used" at the
@@ -281,7 +307,7 @@ class DeclChecks:
             elif d.get("size") is not None and self.vla_bound(d["size"]):
                 self.type_reject(self.written_start(d["size"]), "variable length array used", "warning")
 
-    def check_declarator_shape_types(self, base, chain, name=None, specifiers=None):
+    def check_declarator_shape_types(self, base, chain, name=None, specifiers=None, extras=()):
         """An array of functions or of an incomplete type, a function returning an array or a function; an
         array whose element's size is not a multiple of its alignment (``specifiers``: those of ``base``, whose
         typedef may raise the alignment — audit8 R7)."""
@@ -291,6 +317,10 @@ class DeclChecks:
         t = base
         of_base = True              # (t is ``base`` or an array of it: its base element type is ``base``)
         for index in range(len(chain) - 1, -1, -1):
+            for extra in [e for e in extras if e[0] > index]:
+                extras.remove(extra)
+                self.release([extra[1]])
+                self.about(None)
             d = chain[index]
             kind = d["type"]
             if kind == "ArrayDeclarator":
@@ -298,9 +328,8 @@ class DeclChecks:
                     self.type_reject(self.declarator_mark(d, "["), f"array has sizeless element type {self.show(t)}")
                     return
                 if t[0] == "f":
-                    if name:
-                        self.type_reject(self.declarator_mark(d, "["), f"'{name}' declared as array of functions of "
-                                                                       f"type {self.show(t)}")
+                    self.type_reject(self.declarator_mark(d, "["), f"'{name or 'type name'}' declared as array of "
+                                                                   f"functions of type {self.show(t)}")
                     return
                 if self.incomplete(t):
                     self.type_reject(self.declarator_mark(d, "["), f"array has incomplete element type "
@@ -443,7 +472,8 @@ class DeclChecks:
         if chain:
             if base is None:
                 self.check_new_tag_element(specifiers, chain)
-            self.check_declarator_shape(base, chain, name, specifiers)
+            near, last = self.near_attributes(last, self.name_offset(item["declarator"]))
+            self.check_declarator_shape(base, chain, name, specifiers, near)
             for d in reversed(chain):
                 size = d.get("size") if d["type"] == "ArrayDeclarator" else None
                 if size is None or has_statement_expression(size) or self.names_any(size, names):
@@ -683,6 +713,15 @@ class DeclChecks:
                     self.pop()
             self.release(made)
 
+    def attributes_before_parameters(self, chain, groups):
+        """Check the arguments of the attributes among ``groups`` written before the first parameter list of the declarator
+        ``chain`` (`int * __attribute__((alias(1))) (*x)(int a, int a);`: read first); the others."""
+        first = next((self.declarator_mark(d, "(") for d in chain if d["type"] == "FunctionDeclarator"), None)
+        if first is None or not groups or groups[0] > first:
+            return groups
+        self.check_attribute_parse([g for g in groups if g < first])
+        return [g for g in groups if g > first]
+
     def parameter_lists_shapes(self, chain, depth, names):
         for d in chain:
             if d["type"] in ("PointerDeclarator", "ArrayDeclarator"):
@@ -707,6 +746,7 @@ class DeclChecks:
                 leading, trailing = self.attributes_beside(groups, p.get("declarator"))
                 names = {self.chain(q.get("declarator"))[0] for q in d["parameters"] if q.get("type") == "Parameter"}
                 self.specifier_errors(p["specifiers"], leading, names)
+                trailing = self.attributes_before_parameters(pchain, trailing)
                 self.check_parameter_shapes(pchain, depth=depth + 1)
                 self.bound_errors(pchain, names)
                 self.check_attribute_parse(trailing)
@@ -727,6 +767,10 @@ class DeclChecks:
 
     def check_parameter_declarator(self, p, name, pchain, groups, names):
         """ActOnParamDeclarator for one parameter of a parameter type list: its type, specifiers, attributes."""
+        for spec in p["specifiers"]:                    # (ConvertDeclSpecToType)
+            if isinstance(spec, dict):
+                self.acting_on(("specifiers", self.acting), self.check_made_specifier, spec)
+        self.about(None)
         first, last = self.type_attribute_errors(groups, pchain, self.name_offset(p["declarator"])
                                                  if p.get("declarator") is not None else None,
                                                  self.spec_ft(p["specifiers"]) if groups else None)
@@ -744,7 +788,8 @@ class DeclChecks:
             base = self.spec_ft(p["specifiers"])
             if base is None:
                 self.check_new_tag_element(p["specifiers"], pchain)
-            self.check_declarator_shape(base, pchain, name, p["specifiers"])
+            near, last = self.near_attributes(last, name_at)
+            self.check_declarator_shape(base, pchain, name, p["specifiers"], near)
             for d in reversed(pchain):
                 size = d.get("size") if d["type"] == "ArrayDeclarator" else None
                 if size is not None and not has_statement_expression(size) and not self.names_any(size, names):
@@ -805,8 +850,11 @@ class DeclChecks:
         _, chain = self.chain(type_name.get("declarator"))
         leading, trailing = self.type_name_groups(type_name)
         self.check_attribute_parse(leading)
+        later = self.attributes_before_parameters(chain, trailing)
         self.check_parameter_shapes(chain)
-        self.check_attribute_parse(trailing)
+        self.check_attribute_parse(later)
+        if self.start_of(type_name) in self.unmade_type_names:
+            return
         end = self.end_of(type_name)
         begin = self.declarator_begin(type_name["declarator"]) if type_name.get("declarator") is not None else end
         first, last = self.type_attribute_errors(leading + trailing, chain, end if begin is None else begin,
@@ -821,34 +869,26 @@ class DeclChecks:
             if isinstance(spec, dict):
                 self.check_made_specifier(spec)
         self.release([(*kept[:2], type_name) for kept in first])        # (once its `)` is read)
-        base = self.spec_ft(type_name["specifiers"]) if bounds else None
-        for i in reversed(range(len(chain) if bounds else 0)):          # (chunk by chunk, each element type before its bound)
-            if self.hold(self.check_declarator_shape, base, chain[i:], specifiers=type_name["specifiers"]):
-                break
-            size = chain[i].get("size") if chain[i]["type"] == "ArrayDeclarator" else None
-            if isinstance(size, dict):
-                self.release([kept for kept in bounds if self.start_of(size) <= kept[0] < self.end_of(size)
-                              or kept[0] == self.written_start(size)])
-        else:
-            self.release(bounds)
-        self.check_declarator_shape(self.spec_ft(type_name["specifiers"]), chain, specifiers=type_name["specifiers"])
-        self.release([(*kept[:2], type_name) for kept in last])
+        base, last = self.spec_ft(type_name["specifiers"]), list(last)
         if trailing and chain:
             _, own = self.type_name_attribute_split(type_name)
             own = [f for f in own if f[1] in _VECTOR_KINDS]
             if own:
                 # (a vector attribute in a declarator chunk of the type name: a vector of the type there — Clang's
                 # BuildVectorType, "invalid vector element type", at the attribute's name; audit9 X R-C)
-                at = own[0][0]
-                t = self.spec_ft(type_name["specifiers"])
+                at, t = own[0][0], base
                 for d in reversed(chain):
                     start = self.start_of(d)
                     if t is None or start is None or start >= at:
                         break
                     t = self.derive_ft(t, [d])
                 if t is not None and t[0] in ("p", "a", "f"):
-                    self.type_reject(self.attribute_name_at(at, own[0][1]), f"invalid vector element type "
-                                                                             f"{self.show(t)}")
+                    last += self.hold(self.type_reject, self.attribute_name_at(at, own[0][1]),
+                                      f"invalid vector element type {self.show(t)}")
+                    last.sort(key=lambda kept: kept[0])
+        made = self.hold(self.check_declarator_shape, base, chain, specifiers=type_name["specifiers"],
+                         held=[*bounds, *last])
+        self.release([(*kept[:2], type_name) for kept in made])         # (once its `)` is read)
 
     # -- objects -----------------------------------------------------------------------------------------------
     def check_object_type(self, node, name, offset, t, storage, init, chain):
@@ -1271,12 +1311,14 @@ class DeclChecks:
     def typeof_errors(self, e):
         """operand_errors of the operand of a `__typeof__` among the specifiers (it is not evaluated).  Once: they
         nest, and the walk of the outer one goes through the inner."""
-        if not self.check_on or id(e) in self.typeof_checked:
+        if not self.check_on or id(e) in self.typeof_checked or getattr(self, "in_evaluator", 0):
             return
         self.typeof_checked.add(id(e))
         if not self.read_at_once(e):
             return
-        if e.get("type") == "TypeName":
+        if e.get("type") == "TypeName" and self.names_unresolved(e):
+            self.type_name_beginning(e)         # (what is written before the name that is not known)
+        elif e.get("type") == "TypeName":
             if self.check_on and not has_statement_expression(e) and not self.names_unresolved(e) and not self.defines_tag(e):
                 self.acting_on(None, self.attribute_operands, e)
             return

@@ -503,7 +503,9 @@ class DeclarationRules:
                 begin = min([offset, *(state[slot][1] for slot in ("width", "sign", "complex", "type") if state[slot]),
                              *(at for _, at in state["mods"])])
                 error.type_name = self.attribute_starts.get(begin, begin), offset
-            error.unacted = getattr(error, "unacted", frozenset()) | {-1}      # (complete: no other analysis)
+            # (complete: no other analysis; the declaration is not acted on: its name is the one made up here)
+            error.unacted = getattr(error, "unacted", frozenset()) | {
+                -1, *({offset + (0 if typed else len("int ")) + space for space in (0, 1)} if named else ())}
         return error
 
     def check_pending_modifier(self, stack):
@@ -592,7 +594,9 @@ class DeclarationRules:
             if isinstance(spec, dict) and spec.get("type") == "TypedefName" and \
                     self.name_binding(spec["name"], stack) in ("pointer", "array"):
                 return                          # (an array typedef: its element type is not known here)
-        raise self.error(at, "restrict requires a pointer or reference")
+        error = self.error(at, "restrict requires a pointer or reference")
+        error.after_specified = True            # (ConvertDeclSpecToType: after the type attributes of the specifiers)
+        raise error
 
     def check_restrict_declarator(self, declarator, specifiers, stack):
         """`* restrict` on a pointer to a function: "pointer to function type may not be 'restrict' qualified",
@@ -879,7 +883,11 @@ class DeclarationRules:
         if not self.tolerant and p.slice[1].type == "declarator":
             def run_checks():
                 if p.stack[-1].type == "specifiers":
-                    self.check_restrict(p.stack[-1], p.stack[-1].value, p.stack)
+                    try:
+                        self.check_restrict(p.stack[-1], p.stack[-1].value, p.stack)
+                    except ValueError as error:         # (before the declarator's chunks)
+                        error.unacted = getattr(error, "unacted", frozenset()) | {self.name_offsets.get(id(node))}
+                        raise
                 self.identifier_list_error(p[1])
                 self.report_prototypes(self.start_of(p, 1), self.name_offsets.get(id(node)))
             node = p[1]
@@ -1497,7 +1505,10 @@ class DeclarationRules:
             while node is not None and node.get("type") != "Identifier":
                 constructor, node = node, node.get("declarator")
             if constructor is None or constructor.get("type") != "FunctionDeclarator":
-                raise self.error(attribute_end, "expected ';' after top level declarator")
+                error = self.error(attribute_end, "expected ';' after top level declarator")
+                if not self.tolerant and not getattr(error, "pending_flush", False):
+                    error.cut, error.completion = attribute_end, self.completion_here()
+                raise error
 
     def p_declared_list(self, p):
         """declared_list : first_head
