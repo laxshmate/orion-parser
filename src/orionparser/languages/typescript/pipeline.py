@@ -171,6 +171,7 @@ def accepts_lookahead_before(parser, index, kind):
     return accepts_lookahead(earlier, kind)
 
 
+_MODULE_STATEMENT = re.compile(r"^\s*(?:export|import)\b(?!\s*\()", re.M)
 ACCEPTED = object()
 
 
@@ -4073,8 +4074,14 @@ class TypeScriptPipeline(JavaScriptPipeline):
         reading = getattr(error, "reading", None)
         if reading is None:
             return error
+        if _MODULE_STATEMENT.search(source):
+            # The reading stopped before the statement that makes the file a module.
+            reading = dict(reading, goal="module")
+        first = FirstDiagnostic()
+        # The statements parsed again do not form a list: a token that starts none is an expression that is missing.
+        first.single_statements = reading["await_context"] or reading["goal"] == "module" and "await" in source[:error.offset]
         try:
-            self._parse_statements(source, [], script_pass=FirstDiagnostic(), **reading)
+            self._parse_statements(source, [], script_pass=first, **reading)
         except FirstReported as reported:
             found = reported.args[0]
             if found.offset == error.offset:
@@ -4123,6 +4130,9 @@ class TypeScriptPipeline(JavaScriptPipeline):
                 raise error from None
             if len(body) <= seen or body[-1]["range"][1] != limit:
                 raise error from None
+            if (source[limit - 1] not in ";}" and source[error.offset:error.offset + 1] not in {"", "}"}
+                    and await_reparse.same_line(source, limit, error.offset)):
+                raise error from None    # the semicolon is missing in this pass too
             comments = self.last_comments
         return (list(body), collected, comments), body[-1]["range"][1] if body else len(source)
 

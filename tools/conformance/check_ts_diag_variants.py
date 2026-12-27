@@ -80,7 +80,6 @@ KNOWN = [
     (r"/\}/", '`${f(await RE)}`'),
     (r"/\s*=\s*/", '`${{a: await RE}.a}`'),
     (r"/\s*=\s*/", 'const o = {[await RE]: 1, j: 2}'),
-    (r"/\bfoo\b/", 'await RE, await RE'),
     ('/[)]/', 'class K{ static [f(await RE)] = 1 }'),
     ('/a#b/', 'const t = `${await RE}` + `u`'),
     ('/.+?/g', 'do await RE; while (a)'),
