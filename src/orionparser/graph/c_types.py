@@ -225,6 +225,7 @@ class TypeChecks:
     def types_init(self, unit):
         self.typeof_checked = set()     # ids of the operands of `__typeof__` / `_Atomic( )` typeof_errors went through
         self.unmade_type_names = set()
+        self.prototype_bodies = self.define_bodies = False      # (a parameter of a prototype defines a tag: after_bodies)
         self.walked_bodies = []     # the tag specifiers with a body among them (c_decls.after_bodies)
         self.walked_tags = []       # per open parameter list looked at: tag → the kind it declares (c_decls.walk_tags)
         self.knr_merged = {}        # Func node last declared by an old-style definition → its merged prototype
@@ -2341,12 +2342,17 @@ class TypeChecks:
 
     # -- places ------------------------------------------------------------------------------------------------
     def next_op(self, offset, op):
-        """The offset of operator ``op`` after ``offset``, closing parentheses and spaces skipped, or None."""
+        """The offset of operator ``op`` after ``offset``, closing parentheses, attributes and spaces skipped, or None."""
         if offset is None:
             return None
         at = offset
-        while at < len(self.source) and (self.source[at].isspace() or self.source[at] == ")"):
-            at += 1
+        while at < len(self.source):
+            if self.source[at].isspace() or self.source[at] == ")":
+                at += 1
+            elif self.source.startswith("__attribute", at) or at in getattr(self, "c23_attribute_ends", ()):
+                at = self.attribute_end(at)     # (`(* __attribute__((x)))[2]`)
+            else:
+                break
         return at if self.source.startswith(op, at) else None
 
     def op_after(self, e, op):
@@ -3327,7 +3333,7 @@ class TypeChecks:
         if not self.check_on:
             return
         t = self.init_ft.get(id(src))
-        if t is not None and t[0] in ("b", "s", "e", "p") and "_Atomic" in t[2]:
+        if t is not None and (t[0] in ("b", "s", "e", "p") and "_Atomic" in t[2] or t[0] == "f"):
             # (Clang's CheckListElementTypes: an AtomicType is not a scalar, a vector, a record or an array —
             # "illegal initializer type", at the `{`; the list's elements initialize nothing — audit8 R10)
             self.pending_init.append(("illegal", src, t))

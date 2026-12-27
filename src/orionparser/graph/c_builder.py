@@ -6025,7 +6025,18 @@ def build_c_graph(unit, root=None, token_spans=False):
     def build():
         builder = CGraphBuilder(unit, root)
         builder.keep_token_spans = token_spans
-        g = builder.build()
+        try:
+            g = builder.build()
+        finally:
+            if builder.prototype_bodies and builder.check_on:
+                # (the tags the parameters of a prototype define make no nodes: what is wrong in their bodies is looked
+                # for in a second builder, whose errors come in Clang's order; spec 12.22.24 L5)
+                collected = getattr(unit, "collected_semantic", None)
+                if collected is not None:
+                    del collected[:]
+                again = CGraphBuilder(unit, root)
+                again.define_bodies = True
+                again.build()
         from .c_indirect import resolve_indirect
         resolve_indirect(g)
         return g

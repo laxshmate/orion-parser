@@ -509,8 +509,7 @@ class DeclChecks:
                 plain = " ".join(w for w in words.split() if w not in _QUALS) or "int"
                 found = self.lookup(named["name"]) if named is not None and named.get("type") == "TypedefName" else None
                 ct = (found, ()) if found is not None else (plain, ()) if named is None else None
-                typed = self.spec_ft(specifiers) if named is not None and named.get("type") in (
-                    "GNUTypeof", "AtomicType") else None
+                typed = self.typed_specifier(specifiers)
                 if typed is not None and typed[0] == "b" and not atomic_of(typed):
                     ct = (typed[1], ())
                 elif typed is not None:
@@ -518,6 +517,11 @@ class DeclChecks:
                     if written is not None:
                         self.type_reject(self.attribute_name_at(written[0], written[1]),
                                          f"invalid vector element type {self.show(typed)}")
+                mode = next((f for f in spec + own if f[1] == "mode" and f[2]), None)
+                whole = self.derive_ft(typed, chain) if typed is not None and mode is not None else None
+                if whole is not None and (whole[0] in ("p", "a", "s", "f") or atomic_of(whole)) and ct is None:
+                    self.type_reject(self.attribute_name_at(mode[0], "mode"),
+                                     "mode attribute only supported for integer and floating-point types")
                 if ct is not None:
                     self.decl_chain = chain
                     self.typed_by_attributes((ct[0], self.derivs(chain) + ct[1]), spec, own, len(self.derivs(chain)),
@@ -527,6 +531,11 @@ class DeclChecks:
         if aligned is not None and declaration is not None:
             at = self.keyword_in(self.start_of(declaration), ("_Alignas",), self.end_of(declaration))
             self.type_reject(at, "'_Alignas' attribute cannot be applied to a function parameter")
+
+    def typed_specifier(self, specifiers):
+        """The type of specifiers that name one in parentheses (`__typeof__( )`, `_Atomic( )`), else None."""
+        return self.spec_ft(specifiers) if any(isinstance(s, dict) and s.get("type") in ("GNUTypeof", "AtomicType")
+                                               for s in specifiers) else None
 
     def check_alignas_subject(self, specifiers, storage=()):
         """`_Alignas` in the specifiers of a function or a typedef, or of a `register` variable (Sema::
@@ -689,18 +698,20 @@ class DeclChecks:
     def after_bodies(self, check, *args):
         """Run ``check``, which looks at parameters before the builder makes their types; when it finds an error, those in
         the bodies of the tags defined before that place come first (`int f(enum { Q = 1 / 0 } x __attribute__((aligned(
-        u))));`); spec 12.22.24 L5."""
+        u))));`); spec 12.22.24 L5.  With ``define_bodies`` they are looked at though nothing else is wrong
+        (build_c_graph: in a builder of its own, whose graph is not used)."""
         if self.walked_tags:
             check(*args)
             return
         self.walked_bodies = []
         made = self.hold(check, *args)
         bodies, self.walked_bodies = self.walked_bodies, []
-        if made:
+        self.prototype_bodies |= bool(bodies)
+        if made or bodies and self.define_bodies:
             opened = []                         # (the parameter lists each stands in: their scopes)
             try:
                 for spec, lists in bodies:
-                    if (self.start_of(spec) or 0) >= made[0][0] or id(spec) in self.defined_tags:
+                    if made and (self.start_of(spec) or 0) >= made[0][0] or id(spec) in self.defined_tags:
                         continue
                     while len(opened) > len(lists) or any(a is not b for a, b in zip(opened, lists)):
                         self.pop()
@@ -865,6 +876,12 @@ class DeclChecks:
         first, last = self.type_attribute_errors(leading + trailing, chain, end if begin is None else begin,
                                                  self.spec_ft(type_name["specifiers"])) \
             if leading or trailing else ((), ())
+        if leading:
+            typed = self.typed_specifier(type_name["specifiers"])
+            vector = next((f for f in self.type_name_attributes(type_name) if f[1] in _VECTOR_KINDS), None)
+            if vector is not None and typed is not None and (typed[0] != "b" or atomic_of(typed)):
+                first = [*first, *self.hold(self.type_reject, self.attribute_name_at(vector[0], vector[1]),
+                                            f"invalid vector element type {self.show(typed)}")]
         made = self.__dict__.setdefault("vector_type_names", set())
         if any(f[1] in _VECTOR_KINDS for f in self.type_name_attributes(type_name)) and id(type_name) not in made \
                 and not self.defines_tag(type_name):
