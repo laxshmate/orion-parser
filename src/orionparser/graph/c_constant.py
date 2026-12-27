@@ -1117,6 +1117,8 @@ class Evaluator:
                 b.consumed(stack)
                 return True
             while target[0] != "scalar" and not (kind == "StringLiteral" and b.is_char_array(target, element)):
+                if b.frame_length(target) <= 0:
+                    return False            # (an error of the builder's place: no elements to go on to)
                 stack.append([target, 0])
                 if not b.advance(stack):
                     return False

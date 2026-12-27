@@ -2609,10 +2609,14 @@ class CGrammar(DeclarationRules, LexicalRules):
                         # Clang takes attributes before the asm label only after a function's declarator: the
                         # declaration head checks it once the declarator is reduced
                         self.attribute_label = token.after_attribute[1]
+                    ended = token.after_attribute[1] if token.after_attribute is not None else None
                     token = following if following is not None else next(tokens, None)
                     following = None
                     if token is None:
                         self.report_register(len(self.source))
+                    elif ended is not None and self.attribute_label is not None and not self.tolerant \
+                            and not self.reading_function_declarator(parser):
+                        token.default_argument = ended      # (the declarator is read up to there)
                     continue
                 elif self.knr_function is not None and self.stack_prefix(parser, ";") is not None \
                         and "PARAM_OPEN" not in [sym.type for sym in parser.symstack][-2:]:
@@ -2898,7 +2902,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                     and previous in ("DECL_NAME", "]", ")") and braces and braces[-1] is None \
                     and not (previous == ")" and specifier_closed(parser)):
                 # (`struct { int x __attribute__((aligned(4))) : 2; }`: the attributes of a bit-field follow its width)
-                raise self.attribute_error(parser, token, token.lexpos, "expected ';' at end of declaration list")
+                error = self.attribute_error(parser, token, token.lexpos, "expected ';' at end of declaration list")
+                error.unacted = getattr(error, "unacted", frozenset()) | {-1}   # (no other analysis: it reads the width)
+                raise error
             if (previous in ("DECL_NAME", "]") and token.type in ("[", "(", "PARAM_OPEN", ")")
                 or previous == ")" and token.type in ("[", "(", "PARAM_OPEN") and not self.tolerant
                     and not specifier_closed(parser)
@@ -3205,6 +3211,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             begin = max((sym.lexpos for sym, kind in zip(parser.symstack, kinds) if kind == "PARAM_OPEN"
                          and sym.lexpos < begin), default=begin)
             self.typos_corrected(begin)         # (those of its specifiers)
+            self.pending_unacted |= {self.parameter_read(parser)[1]}
         if kinds[-3:] == ["PARAM_OPEN", "parameters_opt", ")"] and kinds[-4] in ("direct", "DECL_NAME"):
             # (a parameter list that is read, not reduced yet: `int f(int x(int, void) 5)`)
             self.check_function_parameters(parser.symstack[-2].value, parser.symstack[-3].lexpos, parser.symstack)
@@ -3754,7 +3761,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                 block and token.type == "NAME" and self.source.startswith("(", _skip_layout(
                     self.source, token.lexpos + len(token.value)))
                 and (self.is_declared(token.value, parser.symstack) or _implicitly_declared(token.value))):
-            raise self.error(token.lexpos, "expected identifier or '('" if block else "expected ')'")
+            error = self.error(token.lexpos, "expected identifier or '('" if block else "expected ')'")
+            if not getattr(error, "pending_flush", False):
+                error.cut, error.completion = token.lexpos, completion(parser, parser.statestack)
+            raise error
         if block and token.type == "_STATIC_ASSERT":
             raise self.error(start, "an attribute list cannot appear here")
         if block and token.type in self._STATEMENT_STARTS:
@@ -3841,7 +3851,8 @@ _WIDTH_SIGN = frozenset({"long", "short", "signed", "unsigned", "_Complex", "_Im
 IDENTIFIER_LIST_ERROR = "a parameter list without types is only allowed in a function definition"
 _COMPLETING = (("$end", None), (")", ")"), ("]", "]"), ("}", "}"), ("NUMBER", "0"), (";", ";"), (":", ":"),
                ("NAME", "__orion_completion"), ("DECL_NAME", "__orion_completion"), ("FUNCTION_OPEN", "{"),
-               ("TYPE", "int"), ("WHILE", "while"), ("(", "("))       # (`do int x[-1] 5`: the rest of the `do`)
+               ("TYPE", "int"), ("WHILE", "while"), ("(", "("),       # (`do int x[-1] 5`: the rest of the `do`)
+               (",", ","), ("MEMBER_NAME", "__orion_completion"))       # (the type name of `__builtin_offsetof`)
 
 
 _DECLARATION_SPECIFIER_TOKENS = frozenset({"TYPE", "TYPEDEF_NAME", "STORAGE", "STATIC", "QUALIFIER", "FUNCTION_SPEC",

@@ -465,7 +465,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                               edit_preprocessed=through_declaration))
     if cut is not None and completed is not None:
         def edit(source, cut=cut, completed=completed):
-            tail = " " + completed + " "
+            tail = f" int {completed.removeprefix('0 ')} " if _attributes_alone(source, cut) else f" {completed} "
             rest = source[cut:]
             if len(rest) > len(tail):       # (the same length: the line map stays as it is)
                 tail += "".join(c if c in "\r\n" else " " for c in rest[len(tail):])
@@ -528,6 +528,17 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 # (what stands before the syntax error is complete, and the parser finds an error of its Sema:
                 # `static int x(void) 5` in a block; audit9 Zc)
                 return str(stop)
+            zero = extra.get("edit_preprocessed") if literal is not None else None
+            if hasattr(zero, "literal") and isinstance(earlier, CParseError) \
+                    and getattr(earlier, "completion", None) is not None:
+                # (the literal read as `0`, a syntax error follows: `sizeof(__attribute__((aligned(y.m))) T 08)`)
+                def completed_zero(source, zero=zero, at=earlier.cut, completed=earlier.completion):
+                    text = zero(source)
+                    tail = (f" int {completed.removeprefix('0 ')} " if _attributes_alone(text, at)
+                            else f" {completed} ").ljust(len(source) - at)
+                    return text[:at] + tail + "".join(c if c in "\r\n" else " " for c in source[at + len(tail):])
+                completed_zero.unchanged_before = literal
+                passes.insert(passes.index(extra) + 1, {**extra, "edit_preprocessed": completed_zero})
             continue
         finally:
             _ORDERING.active = False
@@ -688,6 +699,24 @@ def _attribute_after(source, offset, end):
     return end
 
 
+def _attributes_alone(source, end):
+    """What stands before ``end`` is a `(` and attributes only: a type name that lacks its type (`sizeof(__attribute__((
+    aligned(y.m))) 1)`)."""
+    at, found = len(source[:end].rstrip()), False
+    while source[at - 1:at] == ")":
+        depth, i = 0, at
+        while i > 0:
+            i -= 1
+            depth += {")": 1, "(": -1}.get(source[i], 0)
+            if not depth:
+                break
+        before = re.search(r"__attribute(?:__)?\s*\Z", source[:i])
+        if before is None:
+            return False
+        at, found = len(source[:before.start()].rstrip()), True
+    return found and source[at - 1:at] == "("
+
+
 def _attribute_begin(source, offset):
     """The offset of the `__attribute__` whose parentheses hold ``offset``, or ``offset``."""
     begin = source.rfind("__attribute", 0, offset)
@@ -825,7 +854,7 @@ def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, r
     pp_place = _place_of(pp_message)
     if pp_place is None:
         return None
-    _ORDERING.preprocessing = True
+    _ORDERING.preprocessing, unit = True, None
     try:
         try:
             unit = _analyze_c_unit(path, include_dirs, defines, root, gnu_extensions, _tolerant_preprocessing=True,
@@ -836,6 +865,14 @@ def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, r
             message = str(error)
             place = getattr(error, "trigger", None) or _place_of(message)
             index, pp_index = getattr(error, "trigger_index", None), getattr(error, "pp_index", None)
+            result = getattr(unit, "preprocess_result", None)
+            if index is None and result is not None and isinstance(getattr(error, "offset", None), int):
+                # (the graph builder's: at a token of the expansion of the macro the preprocessing error is about)
+                from bisect import bisect_right
+                failing = ("error",) if gnu_extensions else ("error", "pedwarn")
+                first = next((d.out_index for d in result.diagnostics if d.severity in failing), None)
+                if first is not None and bisect_right(result.offsets, error.offset) - 1 >= first:
+                    return None
         except Exception:
             return None
     finally:

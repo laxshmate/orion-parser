@@ -306,8 +306,11 @@ class TypeChecks:
         span = node if isinstance(node, tuple) else self.positions.get(id(node)) if isinstance(node, dict) else None
         if span is None or not self.type_attribute_offsets:
             return False
-        i = bisect_left(self.type_attribute_offsets, span[0])
-        return i < len(self.type_attribute_offsets) and self.type_attribute_offsets[i] < span[1]
+        offsets = self.offsets_at(span[0])
+        if offsets is self.attribute_offsets:
+            offsets = self.type_attribute_offsets
+        i = bisect_left(offsets, span[0])
+        return i < len(offsets) and offsets[i] < span[1]
 
     def attribute_around(self, node):
         """attribute_in ``node`` with the attributes right before and after it (the lexer dropped them: its span
@@ -634,13 +637,11 @@ class TypeChecks:
 
     def attributes_after(self, end):
         """The attributes written right after ``end`` (a span ends before the attributes that follow it)."""
-        from bisect import bisect_right
         found, at = [], end
         while True:
             while at < len(self.source) and self.source[at].isspace():
                 at += 1
-            i = bisect_right(self.attribute_offsets, at - 1)
-            if i < len(self.attribute_offsets) and self.attribute_offsets[i] == at:
+            if self.attribute_at(at):
                 found.extend(self.attributes_in(at, at + 1))
                 at = self.attribute_end(at)
                 continue

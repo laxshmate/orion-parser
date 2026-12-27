@@ -6,7 +6,6 @@ TypeChecks (c_types.py), whose full types it reads."""
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
 
 from .c_attributes import power_of_two
 from .c_constant import Int, has_statement_expression
@@ -280,8 +279,8 @@ class DeclChecks:
         if inside:
             return inside[0]
         starts = {i: self.start_of(d) for i, d in enumerate(chain) if d["type"] == "PointerDeclarator"}
-        group = bisect_right(self.attribute_offsets, offset) - 1
-        begin = self.leading_attributes(self.attribute_offsets[group]) if group >= 0 else offset
+        group = self.attribute_around_name(offset)
+        begin = self.leading_attributes(group) if group is not None else offset
         if self.source[max(0, begin - 80):begin].rstrip()[-1:] == "(":
             return max((i for i, at in starts.items() if at is not None and at > offset), default=-1) + 1
         return min((i for i, at in starts.items() if at is not None and at < offset), default=0)
@@ -1398,7 +1397,9 @@ class DeclChecks:
             scope = self.walked_tags[-1][1]
             defined = tree.get("members") is not None or tree.get("enumerators") is not None \
                 or tree.get("fixedType") is not None
-            known = scope[tag][0] if tag in scope else None if defined and not member else self.visible_tag(tag)
+            made = self.nodes_category(self.tags[-1].get(tag)) \
+                if len(self.tags) - 1 == self.walked_tags[-1][0] else None       # (one an attribute's argument named)
+            known = scope[tag][0] if tag in scope else made if defined and not member else self.visible_tag(tag)
             if known not in (None, keyword):
                 self.about(None)
                 self.acting_on(None, self.type_reject, self.start_of(tree),

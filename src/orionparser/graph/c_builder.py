@@ -1046,9 +1046,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             for field in member["members"]:
                 if field["declarator"] is None:
                     if field.get("width") is not None:
+                        # (its attributes are read and acted on as a named one's: spec 12.22.24 L8)
+                        groups = self.member_attribute_groups(member, field) if self.attribute_offsets else []
+                        at = self.start_of(field["width"])
+                        self.check_attribute_parse([g for g in groups if at is None or g < at])
                         self.check_member(node, None, self.declaration_ft(info, []), None, [], field["width"],
                                           None, self.leading_attributes(self.start_of(member)), seen)
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
+                        self.check_attribute_parse([g for g in groups if at is not None and g > at])
+                        if groups:
+                            self.check_attribute_sema(groups, "field", self.declaration_ft(info, []), "",
+                                                      spec_start=self.start_of(member))
                         # (its `aligned` / `packed` / `mode` place it as a named one's do — audit8 R22)
                         position = next(i for i, f in enumerate(member["members"]) if f is field)
                         following = member["members"][position + 1:]
@@ -3957,6 +3965,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 return
             # brace elision: the expression initializes the first scalar inside, the rest follows
             while target[0] != "scalar" and not (kind == "StringLiteral" and self.is_char_array(target, element)):
+                if self.frame_length(target) <= 0:
+                    # (InitListChecker::CheckImplicitInitList.  Without it the elements of an array without length are
+                    # skipped for ever: `int x[][0] = { 1 };`)
+                    if self.frame_length(target) == 0:
+                        self.about(element)
+                        self.type_reject(self.written_start(element), "initializer for aggregate with no elements "
+                                                                      "requires explicit braces")
+                    raise _UnknownShape()
                 stack.append([target, 0])
                 if not self.advance(stack):
                     raise _UnknownShape()        # an empty aggregate (`struct {}`) in an elided list

@@ -1506,7 +1506,7 @@ class DeclarationRules:
                 constructor, node = node, node.get("declarator")
             if constructor is None or constructor.get("type") != "FunctionDeclarator":
                 error = self.error(attribute_end, "expected ';' after top level declarator")
-                if not self.tolerant and not getattr(error, "pending_flush", False):
+                if not self.tolerant:
                     error.cut, error.completion = attribute_end, self.completion_here()
                 raise error
 

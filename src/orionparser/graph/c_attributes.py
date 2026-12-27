@@ -190,6 +190,20 @@ class AttributeChecks:
         cache[offset] = out
         return out
 
+    def words_in(self, start, end):
+        """[(offset, word)] of the names and keywords among the tokens of [start, end)."""
+        found = []
+        while start < end:
+            m = _TOKEN.match(self.source, start, end)
+            if m is None or m.end() == start:
+                rest = self.source[start:end]
+                start += len(rest) - len(rest.lstrip()) + 1         # (a brace, …: no word)
+                continue
+            if m.lastgroup == "name":
+                found.append((m.start("name"), m["name"]))
+            start = m.end()
+        return found
+
     def matching_paren(self, at):
         source, depth = self.source, 0
         while at < len(source):
@@ -272,8 +286,10 @@ class AttributeChecks:
                 # (an identifier read before a missing token that names nothing: Clang reports the typo first; an
                 # extension, a statement expression at file scope as they are read)
                 # (`u + )`: "expected expression" at once, the typo is not corrected)
+                own = self.attribute_around_name(start)
                 error = error if error.message != "expected ')'" or error.partial is not None else next((_Syntax(t[2], f"use of undeclared identifier '{t[1]}'") for i, t in enumerate(tokens)
                               if t[0] == "name" and t[2] < error.offset and self.lookup(t[1]) is None
+                              and self.attribute_around_name(t[2]) == own and not t[1].startswith("__attribute")
                               and t[1] not in _TYPE_WORDS and t[1] not in _OPERATOR_WORDS
                               and not t[1].startswith("__builtin_")
                               and not (i and tokens[i - 1][1] in (".", "->", "struct", "union", "enum"))), error)
@@ -306,8 +322,9 @@ class AttributeChecks:
         out = []
         if start is None or end is None:
             return out
-        for i in range(bisect_right(self.attribute_offsets, start - 1), len(self.attribute_items)):
-            offset, _ = self.attribute_items[i]
+        offsets = self.offsets_at(start)
+        for i in range(bisect_right(offsets, start - 1), len(offsets)):
+            offset = offsets[i]
             if offset >= end:
                 break
             if offset not in self.owned_attributes:
@@ -692,7 +709,7 @@ class AttributeChecks:
                 stack.extend(reversed([v for v in x.values() if isinstance(v, (dict, list))]))
             elif isinstance(x, list):
                 stack.extend(reversed(x))
-        stack = [e]
+        stack, declared = [e], set()
         while stack:
             x = stack.pop()
             if isinstance(x, list):
@@ -700,8 +717,15 @@ class AttributeChecks:
                 continue
             if not isinstance(x, dict):
                 continue
+            if x.get("type") == "Parameter":        # (of a type name, `int (*)(int n, int a[n])`: its name is declared)
+                name, chain = self.chain(x.get("declarator"))
+                declared.add(name)
+                stack.extend(d["size"] for d in chain if isinstance(d.get("size"), dict))
+                stack.extend(d["parameters"] for d in chain if d.get("parameters"))
+                stack.append(x["specifiers"])
+                continue
             if x.get("type") == "Identifier":
-                if self.lookup(x["name"]) is None and not x["name"].startswith("__builtin_"):
+                if x["name"] not in declared and self.lookup(x["name"]) is None and not x["name"].startswith("__builtin_"):
                     self.type_reject(self.start_of(x), f"use of undeclared identifier '{x['name']}'")
                     return
                 continue
@@ -786,8 +810,7 @@ class AttributeChecks:
                         at += 1
                     if at == g:
                         return index, g
-                    i = bisect_left(self.attribute_offsets, at)
-                    if i < len(self.attribute_offsets) and self.attribute_offsets[i] == at:
+                    if self.attribute_at(at):
                         at = self.attribute_end(at)
                         continue
                     break
@@ -1559,9 +1582,6 @@ class _ExpressionParser:
         if any(self.opens_body(at) for at, _, _ in uses):
             if not whole:
                 return None
-            if any(word.startswith("__attribute") for _, word in words):
-                # (attributes in an attribute's argument are not recorded: what they make of the type is not known)
-                return self.b.keep({"type": "AttributeTypeName"}, start, end)
         names = sorted({name for _, name in words if name not in _TYPE_WORDS
                         and self.b.lookup(name) in self.b.typedef_ct})
         uses = [(at, kind, tag) for at, kind, tag in uses if tag not in _TYPE_WORDS and not tag.startswith("__attribute")]
@@ -1645,18 +1665,7 @@ class _ExpressionParser:
         return found
 
     def words(self, start, end):
-        """[(offset, word)] of the names and keywords among the tokens of [start, end)."""
-        found = []
-        while start < end:
-            m = _TOKEN.match(self.b.source, start, end)
-            if m is None or m.end() == start:
-                rest = self.b.source[start:end]
-                start += len(rest) - len(rest.lstrip()) + 1         # (a brace, …: no word)
-                continue
-            if m.lastgroup == "name":
-                found.append((m.start("name"), m["name"]))
-            start = m.end()
-        return found
+        return self.b.words_in(start, end)
 
     def opens_body(self, at):
         """The `struct` / `union` / `enum` at ``at`` has a body: after its attributes and its tag."""
@@ -1676,7 +1685,8 @@ class _ExpressionParser:
         kind, value = self.tokens[index][0], self.tokens[index][1]
         if kind != "name":
             return False
-        if value in _TYPE_WORDS or value in ("__attribute__", "__attribute"):   # (`sizeof(__attribute__((unused)) int)`)
+        if value in _TYPE_WORDS or value in ("__attribute__", "__attribute",
+                                             "__builtin_va_list"):   # (`sizeof(__attribute__((unused)) int)`)
             return True
         found = self.b.lookup(value)
         return found is not None and found in self.b.typedef_ct
