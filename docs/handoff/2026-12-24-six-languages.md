@@ -814,4 +814,7 @@ G1〜G3 の直し、検査の規則の直しの取り込み、事例と無作為
   Checker JA1c の集合(手書き 20〜26、gen5 66,511 組、gen6 1,064 本、gen7 10,220 組)と前回の集合で wrong 0、無作為プログラム 8 種で差 0。
 - 残った差(どれも決めないまま): `import p.A.*;` で同じファイルのメンバの型を取り込む形(手書きの 5 例)、JDK の `captured_undecided` 1,328 個のうち捕捉されていないもの 2 個。
 - 流していないもの(Maker): 構文側の検査(`check_java_shapes.py` ほか。構文解析は変えていない)、`badgraph.py`、壊した入力、深い入れ子、Checker の `muts.json`。
+- **司令塔の測り直し**(固定した木 `/home/user/wt/s15` = `f04bfccf`、`/opt/orion-env/log/lang15/run.sh`): Maker の申告どおり。
+  Java のテスト 505 passed、事例の差 0(検証の問題 0)、変異 185 個を全部検出、**全 JDK 15,399 本・名前の使用 3,830,481 個で差 0・wrong 0・終了コード 0**(javac の拒否 0)。
+  Checker の集合は司令塔は流していない(Checker JA1d が流す)。
 
