@@ -3,7 +3,7 @@
 For every input: acceptance, the first syntax diagnostic (code, offset, length) and,
 for accepted files, the whole typescript-estree tree with its tokens and comments.
 
-Usage: python tools/conformance/check_ts_diag_variants.py [access await replay let literal]
+Usage: python tools/conformance/check_ts_diag_variants.py [access await replay places let literal]
 (run ``npm ci`` in tools/conformance first).
 """
 import collections
@@ -49,6 +49,55 @@ NEIGHBOURS = ["@d() class C{}", "@d.e()\nexport class C{}", "@g<T>() class C{}",
               # typing errors behind a line without a semicolon, or with a lexical error
               "f()\nfoo bar", "a.b\nconts x = 1", "import 'm'\nexprot const a = 1", "a++\nb c", "'abc", "a?.\n.b", "1e+", "const v = (", "f(", "* a", "% a"]
 
+# RE stands for the regular expression: @ starts a decorator here.
+MORE_PLACES = [
+    "class K{ static { await RE } }", "class K{ static p = await RE }", "class K{ p = f(await RE); q = 1 }",
+    "class K{ static [f(await RE)] = 1 }", "class K{ static p = f(await RE)\n  m(){} }",
+    "class K{ static p = `${await RE}` }", "class K extends f(await RE) {}", "class K{ m(a = await RE){} }",
+    "`a${`b${await RE}`}c`", "g`${await RE}`", "`${await RE}${1}`", "`${f(await RE)}`", "`${{a: await RE}.a}`",
+    "const t = `${await RE}` + `u`", "const o = {k: await RE}", "const o = {[await RE]: 1, j: 2}",
+    "const l = [await RE, 1]", "const c = a ? await RE : b", "const c = (await RE)", "x = y[await RE]",
+    "const f = async () => await RE", "const f = () => { await RE }", "for (const i of await RE) g(i)",
+    "while (await RE) g()", "switch (await RE) { case 1: g() }", "try { await RE } catch { g() }",
+    "await RE, await RE", "await RE.test(s) && g()", "!(await RE)", "throw await RE", "enum E{ A = f(await RE) }",
+    "namespace N{ await RE }", "export const e = await RE", "@d class C{}\nawait RE",
+    "@d(1) @e.f class C{ @g m(){} }\nawait RE", "await RE\n@d class C{}", "@d(await RE) class C{}",
+    "class C{ @d(await RE) m(){} }", "const C = @d class {}\nawait RE", "class C{ @d static p = f(await RE) }",
+    "export default await RE", "label: await RE", "if (a) await RE\nelse g()", "do await RE; while (a)"]
+MORE_REGEXPS = [
+    "/@/", "/@a/", "/a@/", "/[@]/", "/@b.c/", "/@b(c)/", "/a@b@c/", "/(@)/", "/a@b.c+/", "/@[a]/", "/`/", "/a`b`/",
+    "/${a}/", "/'/", '/"/', "/a,/", "/[,]/", "/,/", "/;/", "/[;]/", "/:/", "/a?b:c/", "/?/", "/#/", "/a|/", "/|a/",
+    "/!/", "/&/", "/a=>b/", "/=/", "/a{/", "/<a>/", "/<a b>/", "/a$/i"]
+# Differences of the group "places" that are left (see "残る差" in docs/conformance/README.md): (regular expression, place).
+KNOWN = [
+    ('/[/]/', '`a${`b${await RE}`}c`'),
+    ('/(?<n>x)/', '@d(await RE) class C{}'),
+    ('/a,b/', 'class K{ m(a = await RE){} }'),
+    ('/a`b/', '@d(await RE) class C{}'),
+    (r"/[\]]/", 'const l = [await RE, 1]'),
+    (r"/\)/", 'class C{ @d(await RE) m(){} }'),
+    (r"/\}/", 'class K extends f(await RE) {}'),
+    (r"/\}/", '`${f(await RE)}`'),
+    (r"/\s*=\s*/", '`${{a: await RE}.a}`'),
+    (r"/\s*=\s*/", 'const o = {[await RE]: 1, j: 2}'),
+    ('/[)]/', 'class K{ static [f(await RE)] = 1 }'),
+    ('/a#b/', 'const t = `${await RE}` + `u`'),
+    ('/.+?/g', 'do await RE; while (a)'),
+    (r"/a\*b/", 'const o = {[await RE]: 1, j: 2}'),
+    (r"/(\d)/", 'class C{ @d(await RE) m(){} }'),
+    ('/a)/', 'class K{ m(a = await RE){} }'),
+    ('/a}/', 'class K extends f(await RE) {}'),
+    ('/(a/', 'class K extends f(await RE) {}'),
+    ('/@/', 'await RE.test(s) && g()'),
+    ('/@/', '@d(await RE) class C{}'),
+    ('/a@b.c+/', '@d(await RE) class C{}'),
+    ('/`/', '@d(await RE) class C{}'),
+    ("/'/", '@d(await RE) class C{}'),
+    ('/"/', '@d(await RE) class C{}'),
+    ('/;/', 'class K extends f(await RE) {}'),
+    ('/a=>b/', 'const c = a ? await RE : b'),
+    ('/<a b>/', 'namespace N{ await RE }'),]
+
 
 def access():
     """A private name after ?. or . with trivia on either side."""
@@ -87,6 +136,23 @@ def replay():
         yield "x.mts", neighbour + "\nawait f(); // c"
 
 
+def places():
+    """Awaited regular expressions in templates, classes, decorators, patterns and headers, in every kind of file."""
+    ends = ("", "; // c\n", ";\n", "\n", " /*c*/\n")
+    kinds = (("x.mts", ""), ("x.cts", ""), ("x.ts", "export {};\n"), ("x.tsx", "import a from 'b';\n"))
+    for i, body in enumerate(REGEXPS + MORE_REGEXPS):
+        for j, place in enumerate(MORE_PLACES):
+            name, prefix = kinds[(i + 3 * j) % 4]
+            end = ends[(i + 2 * j) % 5]
+            yield name, prefix + place.replace("RE", body) + end + (FOLLOWING[(i + 5 * j) % len(FOLLOWING)] if end else "")
+
+
+def known_places():
+    """The cases of places() whose difference is recorded, by their number."""
+    bodies = REGEXPS + MORE_REGEXPS
+    return {bodies.index(body) * len(MORE_PLACES) + MORE_PLACES.index(place) for body, place in KNOWN}
+
+
 def let():
     """let in every statement position, followed by another token on the same or the next line."""
     for embedded in EMB:
@@ -104,7 +170,7 @@ def literal():
                 yield name, context.replace("@", head + mark)
 
 
-GROUPS = {"access": access, "await": awaited, "replay": replay, "let": let, "literal": literal}
+GROUPS = {"access": access, "await": awaited, "replay": replay, "places": places, "let": let, "literal": literal}
 
 
 def oracle(cases):
@@ -147,13 +213,18 @@ def main(names):
     for group in names or GROUPS:
         cases = list(GROUPS[group]())
         counts = collections.Counter()
-        for (name, source), reference in zip(cases, oracle(cases), strict=True):
+        known = known_places() if group == "places" else ()
+        for number, ((name, source), reference) in enumerate(zip(cases, oracle(cases), strict=True)):
             verdict, why = judge(name, source, reference)
+            if number in known:
+                # A recorded difference that has gone must leave the list too.
+                verdict, why = ("known", None) if verdict == "differ" else ("differ", "agrees now, remove it from KNOWN")
             counts[verdict] += 1
             if verdict == "differ" and counts["differ"] <= 10:
                 print(name, repr(source), why)
         print(f"{group}: {len(cases)} cases, {counts['accept']} matching trees, "
-              f"{counts['reject']} matching first diagnostics, {counts['differ']} differences")
+              f"{counts['reject']} matching first diagnostics, {counts['differ']} differences"
+              + (f", {counts['known']} recorded differences" if counts["known"] else ""))
         failed += counts["differ"]
     return int(bool(failed))
 

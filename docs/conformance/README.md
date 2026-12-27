@@ -812,7 +812,7 @@ In UnicodeSets mode the PLY parser preserves both operands when an intersection 
 
 A missing doubled operator in an established intersection or subtraction reports zero-width TS1005 at the start of the next operand. For `/[a&&bc]/v` the AST retains c on the right of a SetIntersection with `missingOperator: true`. A single dash or ampersand is interpreted according to its position as an operand, separator or union character. Diagnostics maintain source order even when the subsequent operand also contains an invalid escape. All 10,913 character-class cases in `check_ts_regexp_ranges.py` match the pinned scanner's diagnostic codes, starts and lengths, including all nonempty sequences of a, ampersand and dash through length eight. All 476 Test262 regexp literal comparisons passed. All 29 indexed sites of scanClassSetExpression now have witnesses.
 
-The statement-start ledger covers all 41 isStartOfStatement alternatives and all nine nextTokenCanFollowModifier sites, including contextual declarations and recovery at a misplaced catch/finally. Run `python tools/conformance/check_ts_statement_starts.py /tmp/orion-ts593.tgz`: 1,614 matching statement trees and 1,004 joint rejections across source files, blocks, method bodies and if branches, with no differences (measured on 2026-12-24, Linux, Python 3.13.1). `python tools/conformance/check_ts_diag_variants.py` (after `npm ci` in `tools/conformance`) compares acceptance, the first diagnostic and whole typescript-estree trees around four shapes. It has no differences for 504 private names after `?.`/`.`, 3,612 statements after `let` and 3,024 literal parameter heads. For awaited regular expressions it has 2 differences in 296 inputs before a namespace and 229 in 4,856 inputs: 207 in 4,440 over ten places, five statement ends and thirteen following statements, and 22 in 416 with ordinary code or a typing error on either side, so it exits with 1 (`replay` measured on 2026-12-25, the others on 2026-12-24, Linux, Python 3.13, TypeScript 5.9.3). The two passes over `await` are described below. The check compares statement boundaries and expression operands for identifiers such as public and defer before and after line breaks.
+The statement-start ledger covers all 41 isStartOfStatement alternatives and all nine nextTokenCanFollowModifier sites, including contextual declarations and recovery at a misplaced catch/finally. Run `python tools/conformance/check_ts_statement_starts.py /tmp/orion-ts593.tgz`: 1,614 matching statement trees and 1,004 joint rejections across source files, blocks, method bodies and if branches, with no differences (measured on 2026-12-24, Linux, Python 3.13.1). `python tools/conformance/check_ts_diag_variants.py` (after `npm ci` in `tools/conformance`) compares acceptance, the first diagnostic and whole typescript-estree trees around four shapes. It has no differences for 504 private names after `?.`/`.`, 3,612 statements after `let` and 3,024 literal parameter heads. For awaited regular expressions it has no differences in 296 inputs before a namespace and in the 4,856 inputs of `replay` (ten places, five statement ends and thirteen following statements, and 416 with ordinary code or a typing error on either side). The group `places` puts 108 regular expressions into 44 more places (templates, class fields, static blocks, computed names, heritage, decorators, patterns, statement heads) in `.mts`, `.cts`, `.ts` and `.tsx` files: 4,725 of its 4,752 inputs agree, and the other 27 are listed in the script as `KNOWN` and below under 残る差. The script exits with 0 when nothing else differs, and with 1 when a recorded difference has gone (measured on 2026-12-27, Linux, Python 3.13, TypeScript 5.9.3). The two passes over `await` are described below. The check compares statement boundaries and expression operands for identifiers such as public and defer before and after line breaks.
 
 The contextual statement-start diagnostics now point at the token selected by the pinned source parser. In a statement list, `public x;` reports TS1128 at public; in a switch clause it reports TS1129 and in an embedded if branch TS1434. A same-line `public in rhs` is rejected in a list, while `if (ok) public in rhs;` preserves the binary expression. An escaped contextual modifier used on a declaration reports TS1260. An escaped spelling of declare used as a standalone expression retains the compiler's implicit statement boundary.
 
@@ -1007,6 +1007,8 @@ The compiler parses a file with `await` as an identifier first. In a module it t
 
 `languages/typescript/await_reparse.py` runs the same loop over the statement boundaries and takes each statement from the pass that the compiler takes it from. This needs an exact first pass. `first_pass.py` reads it with the ordinary grammar, and goes on after an error only for the recoveries listed in its docstring: missing operands, closing brackets, separators and semicolons, tokens that cannot start a statement, characters that start no token, and unterminated regular expressions, strings and templates. When any other recovery is needed, the attempt is dropped and the file is read as before: every statement keeps the boundaries of the module parse. An unexpected exception in the first pass, in the second one or while the tree gets its final form has the same effect.
 
+An error that the grammar only gives a place is numbered in a file with `await`: the reading that failed is repeated with these recoveries until the first of them reports something, and that diagnostic is used when it stands at the same place (`_numbered` in `pipeline.py`). The recoveries after it do not matter then. Only the code and the length change, never the place or the acceptance.
+
 This path is not limited to `await /.../`. It is taken by every file that has an `await` which can stand at the top level, an error in the first reading and a `/` anywhere, a comment included: a typing error in an ordinary module is enough (`import 'm' // c⏎conts x = 1⏎await f()`).
 
 The list of recoveries does not protect against a wrong decision that one of them applies. The first version took a decorator call without arguments, `a?.<T>()`, a generator method at the start of a line, and `await` as a parameter of an `async` function for missing operands, and rejected such files; an earlier claim here that all 18,675 reproduced first passes were equal to the compiler's only held for inputs without these forms. Two things follow:
@@ -1028,19 +1030,34 @@ The condition was chosen from recorded readings of the first version: all 238 in
 
 With this check alone, and none of the corrections of the single forms, 49 of the 238 inputs still differed and 1 of 450 repaired ones was lost (corrected since). Of the 49, 42 were `await` as a parameter of an `async` function, which the second pass refused; the check covers only the diagnostics of the first pass.
 
-Measured on 2026-12-25 against TypeScript 5.9.3 and typescript-estree 8.75.0 (acceptance, first diagnostic, whole tree, tokens and comments): of the 49,237 inputs of the check TS-D2, 39,454 agree (30,406 before the two passes were reproduced, 39,078 in the first version). Of the 24,209 inputs of the earlier one 23,052 agree. No input that agreed before the two passes were reproduced differs now, and none raises an unexpected exception.
+Measured on 2026-12-27 against TypeScript 5.9.3 and typescript-estree 8.75.0 (acceptance, first diagnostic, whole tree, tokens and comments): of the 49,237 inputs of the check TS-D2, 43,446 agree (30,406 before the two passes were reproduced, 39,078 in the first version). Of the 24,209 inputs of the earlier one 23,389 agree. No input that agreed before the two passes were reproduced, in the first version or in the one of 2026-12-25 differs now, and none raises an unexpected exception.
 
-What remains, counted over the 24,209 inputs of the independent check of 2026-12-24 (groups B and G; 23,052 agree, 18,595 before this work, none of which was lost):
+#### 残る差
 
-| Family | Inputs | Smallest example | Compiler | Orion |
+Over the 24,209 inputs of the independent check of 2026-12-24 (groups B and G) 820 still differ. All of them differed before the two passes were reproduced too.
+
+| Difference | Inputs | Example | Compiler | Orion |
 |---|---|---|---|---|
-| other recoveries in the text of the regular expression | 323 | `.mts` `await /z\(=>0\/?/;⏎x;` | accepts, with an extra statement | accepts, without it |
-| `@`, `#` or `/*` in the regular expression | 282 | `.cts` `await /a@b/;` | TS1146 at 10 | accepts |
-| `await` as the base of a class or another name the await context refuses | 256 | `.mts` `await /,/⏎class C extends await{}` | TS1109 at 26, length 5 | rejects at 26 without a code; inside a namespace it accepts |
-| other diagnostics of the module parse, and awaited object literals | 217 | `.mts` `await {};class await{}` | accepts, with a repeated statement | accepts, without it |
-| a following statement that the first pass cannot read | 81 | `.mts` `const r=await /@/⏎const o={a:1}` | TS1109 at 17 | accepts |
+| rejected at the right place, without a number | 368 | `.mts` `await /,/⏎class C extends await{}` | TS1109 at 26, length 5 | an error at 26 |
+| accepted | 248 | `.cts` `await /a\/*b/;⏎enum await{}` | TS1003 at 20 | accepts |
+| a diagnostic at another place | 102 | `.ts` `await [] ;⏎if(await)x;` | TS1011 at 7 | TS1109 at 20 |
+| another list of statements | 75 | `.mts` `await /z\(=>0\/?/;⏎x;` | a repeated statement | without it |
+| rejected | 25 | `.cts` `await []⏎const x={await};` | accepts | TS1005 at 23 |
+| another number at the right place | 2 | `.ts` `await /b(?<n>=>0/g ;` before a namespace | TS1135 at 9 | TS1109 at 9 |
 
-All of these inputs differed before this work too. The families were counted with a script that is not in the repository; the inputs are on the branch `cloud/material-cktsd`.
+The causes: a name `await` that the await context refuses (as the base of a class, an enum, a type parameter); an awaited object or array literal or `#x in y`, where the first pass reads a block, an element access or a private name after `await`; a comment that starts inside the regular expression; and errors in lists that `first_pass.py` does not go on after.
+
+A number can be wrong where there was none: over both checks and 6,900 further inputs with typing errors (114,199 in all) 294 inputs have an error without a number in the version of 2026-12-25 and one with a number that is not the compiler's first diagnostic now. In 254 of them the place was already wrong: the compiler accepts 62 of the files, reports the same diagnostic after another one in 54, and has something else in 138. In 40 the place is right and only the number is wrong.
+
+The 27 inputs of the group `places` that `check_ts_diag_variants.py` lists as `KNOWN` need these recoveries, none of which is reproduced:
+
+* 7: the arguments of a decorator of a class, mostly with a quote, a backtick or `@` (`@d(await /'/) class C{}`), where the rest of the line becomes a string, a template or a second decorator.
+* 9: the regular expression is in the head of a class, a computed name, a parameter or a decorator of a member (`class K extends f(await /a}/) {}`, `class K{ m(a = await /a)/){} }`), and the class ends or its members start in the middle of it.
+* 4: templates in which a brace of the regular expression ends the substitution or the rest of the line starts another template (`` `${f(await /\}/)}` ``).
+* 2: a computed name of an object literal (`{[await /a\*b/]: 1, j: 2}`).
+* 5: single forms (`/<a b>/` in a namespace of a `.tsx` file, which starts an element; `/a=>b/` as an arm of a conditional; `do await /.+?/g; while (a)`; and others).
+
+The inputs of the independent checks are on the branches `cloud/material-cktsd` and `cloud/material-cktsd2`.
 
 ### Whole-tree comparison of the JavaScript and TypeScript trees
 

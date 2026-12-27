@@ -19,6 +19,15 @@ import re
 
 LINE_BREAK = re.compile(r"\r\n|[\r\n\u2028\u2029]")
 
+_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+
+
+def same_line(source, start, end):
+    """Whether only blanks and comments without a line break stand between two offsets."""
+    between = _BLOCK_COMMENT.sub(lambda comment: "\n" if LINE_BREAK.search(comment[0]) else "", source[start:end])
+    return not between.strip(" \t\v\f\xa0\ufeff")
+
+
 class RegionEnd(Exception):
     """The statements parsed again have met a boundary of the first pass."""
 
@@ -85,7 +94,7 @@ _TYPE_FIELDS = frozenset({"typeAnnotation", "returnType", "typeParameters", "typ
 _OPAQUE = frozenset({"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression", "TSDeclareFunction",
                      "TSModuleDeclaration", "TSEnumDeclaration", "TSInterfaceDeclaration", "TSTypeAliasDeclaration",
                      "TSImportEqualsDeclaration", "TSIndexSignature", "ImportDeclaration", "ExportAllDeclaration",
-                     "TSExportAssignment", "TSNamespaceExportDeclaration"})
+                     "TSExportAssignment", "TSNamespaceExportDeclaration", "MissingDeclaration"})
 
 
 def _binding(node, pending):
@@ -135,7 +144,7 @@ def holds_await(statement):
         statement = statement.get("declaration") or {"type": "TSExportAssignment"}
         if statement["type"] not in {"VariableDeclaration", "FunctionDeclaration", "ClassDeclaration"}:
             return False
-    if statement.get("declare") or statement["type"] in {"ImportDeclaration", "ExportAllDeclaration", "TSExportAssignment"}:
+    if statement.get("declare") or statement["type"] in {"MissingDeclaration", "ImportDeclaration", "ExportAllDeclaration", "TSExportAssignment"}:
         return False
     pending = [statement]
     if statement["type"] == "FunctionDeclaration":
@@ -240,7 +249,8 @@ def kept_region(rows, offset):
     first = index
     while first and not rows[first - 1].awaits:
         first -= 1
-    return rows[first].start, rows[index].end
+    # A token that belongs to no statement can follow the row.
+    return rows[first].start, max(rows[index].end, offset + 1)
 
 
 def assemble(rows, errors, parse_again, fail):
