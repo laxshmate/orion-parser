@@ -31,6 +31,7 @@ import com.sun.tools.javac.code.Kinds;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.tree.JCTree;
+import com.sun.tools.javac.tree.TreeInfo;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -250,6 +251,7 @@ class JavaAttrOracle {
                     if (head == null) return true;
                     at = new TreePath(at, head);
                 }
+                if (((JCTree.JCIdent) head).sym.kind == Kinds.Kind.PCK) return true;     // a type of this name, in another file, would hide it
                 if (asking.add(head)) {
                     boolean hidden = here(((JCTree.JCIdent) head).sym) && between(((JCTree.JCIdent) head).sym, at);
                     asking.remove(head);
@@ -262,6 +264,10 @@ class JavaAttrOracle {
         /** Is there a type with an open supertype between a use and its declaration in this file (the last included when
             the member is inherited)?  Not asked of the class whose header the use is in: it does not see its members. */
         private boolean between(Symbol symbol, TreePath path) {
+            // C.x: the members of C are asked, whatever stands around the use
+            if (path.getLeaf() instanceof JCTree.JCFieldAccess select && TreeInfo.symbol(select.selected) instanceof Symbol.ClassSymbol type) {
+                return symbol.owner != type && open(type, new HashSet<>());
+            }
             Set<Tree> around = Collections.newSetFromMap(new IdentityHashMap<>());
             boolean member = symbol.owner.kind == Kinds.Kind.TYP && !(symbol instanceof Symbol.TypeVariableSymbol);
             for (var p = paths.get(symbol).getParentPath(); p != null; p = p.getParentPath()) around.add(p.getLeaf());
@@ -270,8 +276,11 @@ class JavaAttrOracle {
                 if (p.getLeaf() instanceof JCTree.JCClassDecl type && symbol.isMemberOf(type.sym, types)) imported = false;
             }
             Tree from = path.getLeaf();
+            TreePath head = null;                   // the class whose header the use is in, until the class around it
             for (path = path.getParentPath(); path != null; from = path.getLeaf(), path = path.getParentPath()) {
                 if (!(path.getLeaf() instanceof JCTree.JCClassDecl type)) continue;
+                if (head != null && !member && !before(symbol, head, type) && open(type.sym, new HashSet<>())) return true;
+                head = type.defs.contains(from) || symbol.owner == type.sym ? null : path;
                 if (symbol.owner == type.sym) return false;
                 boolean body = type.defs.contains(from);
                 boolean last = member && body && symbol.isMemberOf(type.sym, types);
@@ -280,6 +289,13 @@ class JavaAttrOracle {
                 if (last) return false;
             }
             return false;
+        }
+
+        /** Does the header of a class see a type variable or a local declaration before the members of the class around it? */
+        private boolean before(Symbol symbol, TreePath head, JCTree.JCClassDecl around) {
+            Tree near = head.getParentPath().getLeaf();
+            if (near == around) return symbol.owner == around.sym && around.sym.isDirectlyOrIndirectlyLocal();
+            return paths.get(symbol).getParentPath().getLeaf() == near;
         }
 
         private static Tree body(TreePath path) {

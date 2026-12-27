@@ -76,7 +76,7 @@ class _Scope:
         self.certain = certain
         self.around = around            # header: the _Type around the class
         self.static = static            # func, field: static; header: the class is
-        self.clause = kind == "header"  # not in a part of a condition (``branch``)
+        self.clause = kind == "header"  # not in a part of an expression (``branch``)
 
 
 class _Owner:
@@ -481,6 +481,8 @@ class _Builder:
                     found = near.types.get(name)
                 if found is None and near.kind == "class" and around.local:
                     found = around.params.get(name)
+                if found is not None and not header and around is not None and not self.of_code(found, near):
+                    found = around.types.get(name, found)       # (``branch``: the rule of a body, as below)
                 state, opened = _FOUND, ()
                 if found is None and around is not None:
                     state, found, opened = self.member(around, name, "types")
@@ -522,6 +524,25 @@ class _Builder:
         if blocked is not None:
             return _BLOCKED, found, blocked
         return (_FOUND, found, ()) if found is not None else (_NOWHERE, None, ())
+
+    @staticmethod
+    def of_code(found, scope):
+        """Is a type that a header sees before the members of the class around it a local type?  One in the initializer
+        of a field, outside of a lambda, does not count; the type variables here are those of classes."""
+        while scope.cls is None and scope.kind != "func":
+            scope = scope.parent
+        return found.__class__ is not _TypeParam and scope.kind == "func"
+
+    @staticmethod
+    def top(scope):
+        """The type at the top of the file whose private members the code of a scope can use (JLS §6.6.1).  None in the
+        header of such a type: for javac it is outside of the type."""
+        while scope is not None and scope.cls is None and scope.kind != "header":
+            scope = scope.parent
+        cls = scope and (scope.around if scope.kind == "header" else scope.cls)
+        while cls is not None and cls.outer is not None:
+            cls = cls.outer
+        return cls
 
     def member(self, cls, name, what):
         """(state, declaration, open types) of a member of a type of the file."""
@@ -593,7 +614,14 @@ class _Builder:
                 if previous.__class__ is _Type:
                     if mode != "type":
                         state, found, detail = self.member(previous, name, "fields")
-                        if state is _FOUND:
+                        if state is _FOUND and space != J.SP_VALUE and found.private and self.top(scope) is not self.top(previous.scope):
+                            # javac passes over a field that is private there and takes the type of that name (spec §6.3)
+                            other = self.member(previous, name, "types")
+                            if other[0] is not _NOWHERE:
+                                state, found, detail = other
+                        if found.__class__ is _Type:
+                            space = J.SP_TYPE
+                        elif state is _FOUND:
                             space, detail = J.SP_VALUE, None
                     if state is _NOWHERE and space != J.SP_VALUE:
                         state, found, detail = self.member(previous, name, "types")
@@ -963,11 +991,14 @@ class _Builder:
             self.locals.append(var)
 
     def local(self, name, kind, ast, written, dims, ctx, **more):
-        """A local variable or parameter, entered in the scope that holds the variables here."""
+        """A local variable or parameter, entered in the scope that holds the variables here.  The group of a ``switch``
+        has its variables too: only those are seen first in the header of a class of the group (``find_field``)."""
         var = _Var(name, kind, ast, written, dims, owner=ctx.owner, scope=ctx.scope, **more)
         self.declared[id(ast)] = var
         scope = ctx.scope
         while scope.kind in ("flow", "group"):
+            if scope.kind == "group":
+                scope.vars[name] = var
             scope = scope.parent
         scope.vars[name] = var
         return var
@@ -1006,6 +1037,8 @@ class _Builder:
         self.push(self.code(node["body"], ctx.but(parent=init.node, owner=init, scope=scope)))
 
     def on_local_variables(self, node, ctx, kind=J.D_LOCAL):
+        """The annotations and the type belong to the first variable: javac looks at them when that one is in scope."""
+        self.declarator(node, node["variables"][0], kind, ctx)
         items = [*self.visits(node["modifiers"], ctx), self.visit(node["variableType"], ctx)]
         for variable in node["variables"]:
             items += [(_Builder.on_declarator, (node, variable, kind), ctx), *self.extras(variable, ctx)]
@@ -1019,10 +1052,13 @@ class _Builder:
     def on_resource_variable(self, node, ctx):
         self.on_local_variables(node, ctx, J.D_RESOURCE)
 
+    def declarator(self, node, variable, kind, ctx):
+        return self.local(variable["name"], kind, variable, node["variableType"], variable["dimensions"], ctx,
+                          init=variable["initializer"], final=node["final"] or kind == J.D_RESOURCE)
+
     def on_declarator(self, item, ctx):
         node, variable, kind = item
-        var = self.local(variable["name"], kind, variable, node["variableType"], variable["dimensions"], ctx,
-                         init=variable["initializer"], final=node["final"] or kind == J.D_RESOURCE)
+        var = self.declared.get(id(variable)) or self.declarator(node, variable, kind, ctx)
         self.declare(var, variable, ctx, init=var.init is not None)
 
     def on_parameter(self, node, ctx, kind=J.D_PARAM):
@@ -1560,7 +1596,8 @@ class _Builder:
 
     @staticmethod
     def branch(ctx):
-        """The context for a part of a condition.  In an annotation on a class it is no longer the header for javac."""
+        """The context for the branches of ``?:``, the right side of a binary operator and the operand of a cast.  In an
+        annotation on a class it is no longer the header for javac."""
         scope = ctx.scope
         if not scope.clause:
             return ctx
@@ -1569,10 +1606,14 @@ class _Builder:
         return ctx.but(scope=inner)
 
     def on_binary(self, node, ctx):
-        right = ctx
+        right = self.branch(ctx)
         if node["operator"] in ("&&", "||"):
-            right = self.flow(self.branch(ctx), self.reach.bindings(node["left"])[node["operator"] == "||"])
+            right = self.flow(right, self.reach.bindings(node["left"])[node["operator"] == "||"])
         self.push(self.visit(node["left"], ctx), self.visit(node["right"], right))
+
+    def on_cast(self, node, ctx):
+        inner = self.branch(ctx)
+        self.push(*(self.visit(child, inner if child is node["operand"] else ctx) for child in children(node)))
 
     def on_conditional(self, node, ctx):
         when_true, when_false = self.reach.bindings(node["condition"])
@@ -1606,10 +1647,11 @@ class _Builder:
         "MethodReference": on_method_reference, "NewClass": on_new, "NewArray": on_new_array,
         "ClassLiteral": on_class_literal, "ThisExpression": on_this, "SuperExpression": on_super,
         "LambdaExpression": on_lambda, "AssignmentExpression": on_assignment, "UnaryExpression": on_unary,
-        "BinaryExpression": on_binary, "ConditionalExpression": on_conditional, "TypePattern": on_type_pattern,
+        "BinaryExpression": on_binary, "CastExpression": on_cast,
+        "ConditionalExpression": on_conditional, "TypePattern": on_type_pattern,
     }
     handlers.update(dict.fromkeys(             # nodes that neither declare nor name anything: their children in order
-        ("ArrayAccess", "ArrayDimension", "ArrayInitializer", "AssertStatement", "CastExpression", "DoWhileStatement",
+        ("ArrayAccess", "ArrayDimension", "ArrayInitializer", "AssertStatement", "DoWhileStatement",
          "ElementValueArrayInitializer", "ExpressionStatement", "InstanceOfExpression", "ParenthesizedExpression",
          "RecordPattern", "ReturnStatement", "SynchronizedStatement", "ThrowStatement", "Wildcard", "YieldStatement"),
         on_generic))

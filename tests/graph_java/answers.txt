@@ -193,6 +193,300 @@ v	174	B	FIELD	-	-	field	int	false
 v	184	o	FIELD	-	-	field	Object	false
 v	223	p	FIELD	-	-	field	Object	false
 v	283	c	FIELD	-	-	field	Comparable<Integer>	false
+# annotation-inside-annotation-names-the-variable
+a	112	-	-	closed
+a	122	-	-	closed
+a	128	read	own	closed
+a	134	-	-	closed
+a	140	-	-	closed
+a	142	read	-	closed
+a	152	read	own	closed
+a	161	read	own	closed
+a	54	-	-	closed
+m	103	m	METHOD	false	true	false	-	void	-
+m	20	w	METHOD	false	false	false	-	int	-
+m	47	v	METHOD	false	false	false	-	int	-
+m	57	b	METHOD	false	false	false	-	Bn[]	-
+n	112	An	ANNOTATION_TYPE	=63
+n	114	b	METHOD	=57
+n	122	Bn	ANNOTATION_TYPE	=26
+n	124	w	METHOD	=20
+n	128	k	LOCAL_VARIABLE	=177
+n	134	Bn	ANNOTATION_TYPE	=26
+n	136	w	METHOD	=20
+n	140	A	CLASS	=187
+n	142	k	FIELD	=91
+n	148	v	METHOD	=47
+n	152	k	LOCAL_VARIABLE	=177
+n	161	k	LOCAL_VARIABLE	=177
+n	54	Bn	ANNOTATION_TYPE	=26
+t	187	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	Bn	top	Bn
+t	63	ANNOTATION_TYPE	An	top	An
+v	177	k	LOCAL_VARIABLE	f	Integer 5	local	var	false
+v	91	k	FIELD	sf	Integer 1	field	int	false
+# annotation-on-a-type-of-several-variables
+a	169	-	-	closed
+a	175	read	-	closed
+a	234	-	-	closed
+a	240	read	own	closed
+a	244	read	-	closed
+a	304	-	-	closed
+a	310	read	-	closed
+a	350	-	-	closed
+a	356	read	own	closed
+a	59	read	-	-
+m	144	m	METHOD	false	true	false	-	void	-
+m	209	n	METHOD	false	true	false	-	void	-
+m	278	o	METHOD	false	true	false	-	void	-
+m	84	v	METHOD	false	false	false	-	String	-
+n	11	java	PACKAGE	~java
+n	120	String	CLASS	~java.lang.String
+n	16	lang	PACKAGE	~java.lang
+n	160	java	PACKAGE	~java
+n	165	lang	PACKAGE	~java.lang
+n	169	An	ANNOTATION_TYPE	=90
+n	171	v	METHOD	=84
+n	175	k	FIELD	=121
+n	183	String	CLASS	~java.lang.String
+n	225	java	PACKAGE	~java
+n	230	lang	PACKAGE	~java.lang
+n	234	An	ANNOTATION_TYPE	=90
+n	236	v	METHOD	=84
+n	240	k	LOCAL_VARIABLE	=253
+n	244	j	FIELD	=130
+n	252	String	CLASS	~java.lang.String
+n	27	annotation	PACKAGE	~java.lang.annotation
+n	29	*	-	-
+n	296	String	CLASS	~java.lang.String
+n	304	An	ANNOTATION_TYPE	=90
+n	306	v	METHOD	=84
+n	310	k	FIELD	=121
+n	335	String	CLASS	~java.lang.String
+n	350	An	ANNOTATION_TYPE	=90
+n	352	v	METHOD	=84
+n	356	k	LOCAL_VARIABLE	=336
+n	38	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	50	ElementType	ENUM	~java.lang.annotation.ElementType
+n	59	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	83	String	CLASS	~java.lang.String
+t	372	CLASS	A	top	A
+t	90	ANNOTATION_TYPE	An	top	An
+v	121	k	FIELD	sf	String f	field	String	false
+v	130	j	FIELD	sf	String g	field	String	false
+v	184	j	LOCAL_VARIABLE	f	String 1	local	java.lang.@An(v=k)String	false
+v	193	k	LOCAL_VARIABLE	f	String 2	local	java.lang.@An(v=k)String	false
+v	253	k	LOCAL_VARIABLE	f	String 3	local	java.lang.@An(v=k+j)String	false
+v	262	j	LOCAL_VARIABLE	f	String 4	local	java.lang.@An(v=k+j)String	false
+v	299	j	LOCAL_VARIABLE	f	-	local	String@An(v=k)[][]	false
+v	336	k	LOCAL_VARIABLE	f	String 5	local	String	false
+v	345	i	LOCAL_VARIABLE	f	-	local	String@An(v=k)[]	false
+# annotation-on-a-variable-behind-an-unknown-parent
+a	111	-	-	open
+a	117	read	own	closed
+a	165	-	-	open
+a	171	read	own	closed
+m	102	m	METHOD	false	true	false	-	void	-
+m	156	f	METHOD	false	true	false	-	void	-
+m	20	v	METHOD	false	false	false	-	int	-
+n	111	An	ANNOTATION_TYPE	=26
+n	113	v	METHOD	=20
+n	117	k	LOCAL_VARIABLE	=129
+n	146	Thread	CLASS	~java.lang.Thread
+n	165	An	ANNOTATION_TYPE	=26
+n	167	v	METHOD	=20
+n	171	k	LOCAL_VARIABLE	=183
+n	47	java	PACKAGE	~java
+n	52	util	PACKAGE	~java.util
+n	62	ArrayList	CLASS	~java.util.ArrayList
+n	69	String	CLASS	~java.lang.String
+t	193	CLASS	A$1	anonymous	-
+t	198	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	129	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
+v	183	k	LOCAL_VARIABLE	f	Integer 6	local	int	false
+v	90	j	FIELD	sf	Integer 2	field	int	false
+# annotation-on-a-variable-in-lambdas-and-classes
+a	123	-	-	closed
+a	129	read	closure	closed
+a	207	-	-	open
+a	213	read	own	closed
+a	237	-	-	open
+a	243	read	-	closed
+a	273	-	-	closed
+a	279	read	own	closed
+a	85	-	-	closed
+a	91	read	own	closed
+c	103	LOCAL_VARIABLE
+l	74	141
+m	198	m	METHOD	false	true	false	-	void	-
+m	20	v	METHOD	false	false	false	-	int	-
+m	250	n	METHOD	false	true	false	-	void	-
+n	123	An	ANNOTATION_TYPE	=26
+n	125	v	METHOD	=20
+n	129	k	LOCAL_VARIABLE	=103
+n	149	Object	CLASS	~java.lang.Object
+n	164	Object	CLASS	~java.lang.Object
+n	207	An	ANNOTATION_TYPE	=26
+n	209	v	METHOD	=20
+n	213	k	LOCAL_VARIABLE	=225
+n	237	An	ANNOTATION_TYPE	=26
+n	239	v	METHOD	=20
+n	243	k	FIELD	=186
+n	273	An	ANNOTATION_TYPE	=26
+n	275	v	METHOD	=20
+n	279	k	LOCAL_VARIABLE	=291
+n	69	Runnable	INTERFACE	~java.lang.Runnable
+n	85	An	ANNOTATION_TYPE	=26
+n	87	v	METHOD	=20
+n	91	k	LOCAL_VARIABLE	=103
+t	139	CLASS	A$1D	local	D
+t	259	CLASS	A$1	anonymous	-
+t	26	ANNOTATION_TYPE	An	top	An
+t	301	CLASS	A	top	A
+v	103	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
+v	135	z	FIELD	-	-	field	int	false
+v	150	o	FIELD	-	-	field	Object	false
+v	186	k	FIELD	sf	Integer 2	field	int	false
+v	225	k	LOCAL_VARIABLE	f	Integer 6	local	int	false
+v	291	k	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	54	k	FIELD	sf	Integer 1	field	int	false
+v	70	r	FIELD	-	-	field	Runnable	false
+# annotation-on-parameters-and-patterns
+a	114	read	own	closed
+a	129	-	-	closed
+a	135	read	-	closed
+a	71	-	-	closed
+a	77	read	-	closed
+m	20	v	METHOD	false	false	false	-	int	-
+m	66	m	METHOD	false	true	false	-	void	int
+m	95	n	METHOD	false	true	false	-	void	Object
+n	103	Object	CLASS	~java.lang.Object
+n	114	o	PARAMETER	=104
+n	129	An	ANNOTATION_TYPE	=26
+n	131	v	METHOD	=20
+n	135	k	FIELD	=54
+n	143	String	CLASS	~java.lang.String
+n	71	An	ANNOTATION_TYPE	=26
+n	73	v	METHOD	=20
+n	77	k	FIELD	=54
+t	154	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	104	o	PARAMETER	e	-	param	Object	false
+v	144	k	BINDING_VARIABLE	e	-	pattern	String	false
+v	54	k	FIELD	sf	Integer 1	field	int	false
+v	83	z	PARAMETER	e	-	param	int	false
+# annotation-on-several-variables
+a	130	-	-	closed
+a	136	read	own	closed
+a	140	read	-	closed
+a	187	-	-	closed
+a	193	read	own	closed
+a	197	read	-	closed
+a	82	-	-	closed
+a	88	read	-	closed
+m	121	n	METHOD	false	true	false	-	void	-
+m	173	o	METHOD	false	true	false	-	void	-
+m	20	v	METHOD	false	false	false	-	int	-
+m	73	m	METHOD	false	true	false	-	void	-
+n	130	An	ANNOTATION_TYPE	=26
+n	132	v	METHOD	=20
+n	136	k	LOCAL_VARIABLE	=152
+n	140	j	FIELD	=61
+n	187	An	ANNOTATION_TYPE	=26
+n	189	v	METHOD	=20
+n	193	k	LOCAL_VARIABLE	=209
+n	197	j	FIELD	=61
+n	82	An	ANNOTATION_TYPE	=26
+n	84	v	METHOD	=20
+n	88	k	FIELD	=54
+t	234	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	100	j	LOCAL_VARIABLE	f	Integer 3	local	int	false
+v	107	k	LOCAL_VARIABLE	f	Integer 4	local	int	false
+v	152	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
+v	159	j	LOCAL_VARIABLE	f	Integer 6	local	int	false
+v	209	k	LOCAL_VARIABLE	f	Integer 7	for	int	false
+v	216	j	LOCAL_VARIABLE	f	Integer 8	for	int	false
+v	54	k	FIELD	sf	Integer 1	field	int	false
+v	61	j	FIELD	sf	Integer 2	field	int	false
+# annotation-on-the-variable-it-names
+a	103	-	-	closed
+a	109	read	own	closed
+a	134	-	-	closed
+a	140	read	-	closed
+a	75	-	-	closed
+a	81	read	own	closed
+m	125	n	METHOD	false	true	false	-	void	-
+m	20	v	METHOD	false	false	false	-	int	-
+m	66	m	METHOD	false	true	false	-	void	-
+n	103	An	ANNOTATION_TYPE	=26
+n	105	v	METHOD	=20
+n	109	k	LOCAL_VARIABLE	=93
+n	134	An	ANNOTATION_TYPE	=26
+n	136	v	METHOD	=20
+n	140	k	FIELD	=54
+n	75	An	ANNOTATION_TYPE	=26
+n	77	v	METHOD	=20
+n	81	k	LOCAL_VARIABLE	=93
+t	169	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	115	z	LOCAL_VARIABLE	e	-	local	int	false
+v	146	z	LOCAL_VARIABLE	e	-	local	int	false
+v	159	k	LOCAL_VARIABLE	f	Integer 6	local	int	false
+v	54	k	FIELD	sf	Integer 1	field	int	false
+v	93	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
+# annotation-on-the-variable-it-names-without-a-field
+a	51	-	-	closed
+a	58	read	own	closed
+a	85	-	-	closed
+a	91	read	own	closed
+m	20	v	METHOD	false	false	false	-	int	-
+m	42	m	METHOD	false	true	false	-	void	-
+n	51	An	ANNOTATION_TYPE	=26
+n	53	v	METHOD	=20
+n	58	k	LOCAL_VARIABLE	=70
+n	85	An	ANNOTATION_TYPE	=26
+n	87	v	METHOD	=20
+n	91	q	LOCAL_VARIABLE	=107
+t	125	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	107	q	LOCAL_VARIABLE	f	Integer 6	for	int	false
+v	70	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
+# annotation-on-the-variable-of-a-for
+a	114	-	-	closed
+a	120	read	own	closed
+a	159	-	-	closed
+a	165	read	-	closed
+a	176	read	own	closed
+a	183	-	-	closed
+a	189	read	own	closed
+a	80	-	-	closed
+a	86	read	own	closed
+m	138	n	METHOD	false	true	false	-	void	int[]
+m	20	v	METHOD	false	false	false	-	int	-
+m	66	m	METHOD	false	true	false	-	void	-
+n	114	An	ANNOTATION_TYPE	=26
+n	116	v	METHOD	=20
+n	120	k	LOCAL_VARIABLE	=98
+n	159	An	ANNOTATION_TYPE	=26
+n	161	v	METHOD	=20
+n	165	k	FIELD	=54
+n	176	a	PARAMETER	=146
+n	183	An	ANNOTATION_TYPE	=26
+n	185	v	METHOD	=20
+n	189	k	LOCAL_VARIABLE	=201
+n	80	An	ANNOTATION_TYPE	=26
+n	82	v	METHOD	=20
+n	86	k	LOCAL_VARIABLE	=98
+t	213	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	126	z	LOCAL_VARIABLE	e	-	local	int	false
+v	146	a	PARAMETER	e	-	param	int[]	false
+v	171	z	LOCAL_VARIABLE	e	-	for-each	int	false
+v	201	k	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	54	k	FIELD	sf	Integer 1	field	int	false
+v	98	k	LOCAL_VARIABLE	f	Integer 5	for	int	false
 # annotation-type
 a	121	-	-	closed
 a	127	read	-	-
@@ -1414,6 +1708,181 @@ v	43	d	LOCAL_VARIABLE	e	-	local	int	false
 v	57	e	LOCAL_VARIABLE	-	-	local	int	false
 v	78	r	LOCAL_VARIABLE	e	-	local	Runnable	false
 v	94	g	LOCAL_VARIABLE	e	-	local	int	false
+# case-group-constant-and-a-pattern
+a	114	read	own	closed
+a	133	read	own	closed
+a	190	-	-	closed
+a	196	read	closure	closed
+a	222	-	-	closed
+a	228	read	-	closed
+a	89	read	own	closed
+c	180	LOCAL_VARIABLE
+m	20	v	METHOD	false	false	false	-	int	-
+m	66	m	METHOD	false	true	false	-	void	Object
+n	104	String	CLASS	~java.lang.String
+n	114	s	BINDING_VARIABLE	=105
+n	122	isEmpty	METHOD	~java.lang.String.isEmpty()
+n	133	o	PARAMETER	=75
+n	157	CharSequence	INTERFACE	~java.lang.CharSequence
+n	190	An	ANNOTATION_TYPE	=26
+n	192	v	METHOD	=20
+n	196	k	LOCAL_VARIABLE	=180
+n	222	An	ANNOTATION_TYPE	=26
+n	224	v	METHOD	=20
+n	228	k	FIELD	=54
+n	74	Object	CLASS	~java.lang.Object
+n	89	o	PARAMETER	=75
+t	209	CLASS	A$1D	local	D
+t	241	CLASS	A$1E	local	E
+t	247	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	105	s	BINDING_VARIABLE	e	-	pattern	String	false
+v	158	c	BINDING_VARIABLE	e	-	pattern	CharSequence	false
+v	180	k	LOCAL_VARIABLE	f	Integer 3	local	int	false
+v	54	k	FIELD	sf	Integer 1	field	int	false
+v	75	o	PARAMETER	e	-	param	Object	false
+# case-group-constant-behind-an-unknown-parent
+a	130	-	-	open
+a	136	read	closure	closed
+a	98	read	own	closed
+c	120	LOCAL_VARIABLE
+m	20	v	METHOD	false	false	false	-	int	-
+m	78	m	METHOD	false	true	false	-	void	int
+n	130	An	ANNOTATION_TYPE	=26
+n	132	v	METHOD	=20
+n	136	k	LOCAL_VARIABLE	=120
+n	47	java	PACKAGE	~java
+n	52	util	PACKAGE	~java.util
+n	62	ArrayList	CLASS	~java.util.ArrayList
+n	69	String	CLASS	~java.lang.String
+n	98	i	PARAMETER	=84
+t	149	CLASS	A$1D	local	D
+t	155	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	120	k	LOCAL_VARIABLE	f	Integer 3	local	int	false
+v	84	i	PARAMETER	e	-	param	int	false
+# case-group-constant-in-expressions-and-lambdas
+a	125	-	-	closed
+a	131	read	closure	closed
+a	221	-	-	closed
+a	234	read	closure	closed
+a	92	read	own	closed
+c	115	LOCAL_VARIABLE
+c	211	LOCAL_VARIABLE
+l	172	255
+m	20	v	METHOD	false	false	false	-	int	-
+m	65	m	METHOD	false	true	false	-	int	int
+n	125	An	ANNOTATION_TYPE	=26
+n	127	v	METHOD	=20
+n	131	k	LOCAL_VARIABLE	=115
+n	167	Runnable	INTERFACE	~java.lang.Runnable
+n	221	An	ANNOTATION_TYPE	=26
+n	223	v	METHOD	=20
+n	234	k	LOCAL_VARIABLE	=211
+n	92	i	PARAMETER	=71
+t	144	CLASS	A$1D	local	D
+t	251	CLASS	A$2D	local	D
+t	258	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	115	k	LOCAL_VARIABLE	f	Integer 3	local	int	false
+v	168	r	FIELD	-	-	field	Runnable	false
+v	211	k	LOCAL_VARIABLE	f	Integer 4	local	int	false
+v	54	k	FIELD	sf	Integer 1	field	int	false
+v	71	i	PARAMETER	e	-	param	int	false
+# case-group-constant-in-the-header-of-a-local-class
+a	118	-	-	closed
+a	124	read	closure	closed
+a	139	-	-	closed
+a	145	read	closure	closed
+a	159	-	-	closed
+a	165	read	closure	closed
+a	198	-	-	closed
+a	204	read	closure	closed
+a	227	-	-	closed
+a	233	read	-	closed
+a	86	read	own	closed
+c	108	LOCAL_VARIABLE
+m	20	v	METHOD	false	false	false	-	int	-
+m	66	m	METHOD	false	true	false	-	void	int
+n	118	An	ANNOTATION_TYPE	=26
+n	120	v	METHOD	=20
+n	124	k	LOCAL_VARIABLE	=108
+n	139	An	ANNOTATION_TYPE	=26
+n	141	v	METHOD	=20
+n	145	k	LOCAL_VARIABLE	=108
+n	159	An	ANNOTATION_TYPE	=26
+n	161	v	METHOD	=20
+n	165	k	LOCAL_VARIABLE	=108
+n	198	An	ANNOTATION_TYPE	=26
+n	200	v	METHOD	=20
+n	204	k	LOCAL_VARIABLE	=108
+n	227	An	ANNOTATION_TYPE	=26
+n	229	v	METHOD	=20
+n	233	k	FIELD	=54
+n	86	i	PARAMETER	=72
+p	195	T
+t	155	CLASS	A$1D	local	D
+t	186	RECORD	A$1R	local	R
+t	212	CLASS	A$1E	local	E
+t	246	CLASS	A$1F	local	F
+t	254	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	108	k	LOCAL_VARIABLE	f	Integer 3	local	int	false
+v	151	z	FIELD	-	-	field	int	false
+v	180	z	FIELD	f	-	field	int	false
+v	54	k	FIELD	sf	Integer 1	field	int	false
+v	72	i	PARAMETER	e	-	param	int	false
+# case-group-constant-of-an-earlier-group
+a	126	-	-	closed
+a	132	read	-	closed
+a	149	-	-	closed
+a	155	read	own	closed
+a	169	-	-	closed
+a	175	read	-	closed
+a	190	-	-	closed
+a	196	read	closure	closed
+a	86	read	own	closed
+c	108	LOCAL_VARIABLE
+m	20	v	METHOD	false	false	false	-	int	-
+m	66	m	METHOD	false	true	false	-	void	int
+n	126	An	ANNOTATION_TYPE	=26
+n	128	v	METHOD	=20
+n	132	k	FIELD	=54
+n	149	An	ANNOTATION_TYPE	=26
+n	151	v	METHOD	=20
+n	155	k	LOCAL_VARIABLE	=108
+n	169	An	ANNOTATION_TYPE	=26
+n	171	v	METHOD	=20
+n	175	k	FIELD	=54
+n	190	An	ANNOTATION_TYPE	=26
+n	192	v	METHOD	=20
+n	196	k	LOCAL_VARIABLE	=108
+n	86	i	PARAMETER	=72
+t	145	CLASS	A$1D	local	D
+t	206	CLASS	A$1E	local	E
+t	214	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	108	k	LOCAL_VARIABLE	f	Integer 3	local	int	false
+v	161	z	LOCAL_VARIABLE	e	-	local	int	false
+v	202	y	FIELD	-	-	field	int	false
+v	54	k	FIELD	sf	Integer 1	field	int	false
+v	72	i	PARAMETER	e	-	param	int	false
+# case-group-constant-without-a-field
+a	102	-	-	closed
+a	108	read	closure	closed
+a	62	read	own	closed
+c	84	LOCAL_VARIABLE
+m	20	v	METHOD	false	false	false	-	int	-
+m	42	m	METHOD	false	true	false	-	void	int
+n	102	An	ANNOTATION_TYPE	=26
+n	104	v	METHOD	=20
+n	108	k	LOCAL_VARIABLE	=84
+n	62	i	PARAMETER	=48
+t	121	CLASS	A$1D	local	D
+t	127	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+v	48	i	PARAMETER	e	-	param	int	false
+v	84	k	LOCAL_VARIABLE	f	Integer 3	local	int	false
 # case-names-and-local-types
 a	111	read	own	closed
 a	121	read	-	closed
@@ -1953,6 +2422,221 @@ v	17	x	FIELD	-	-	field	Object	false
 v	185	s	BINDING_VARIABLE	e	-	pattern	String	false
 v	27	s	FIELD	-	-	field	String	false
 v	73	o	LOCAL_VARIABLE	-	-	local	Object	false
+# condition-in-an-annotation-and-a-local-type
+a	130	-	-	closed
+a	143	-	-	closed
+a	145	read	-	closed
+a	166	-	-	closed
+a	179	-	-	closed
+a	181	read	-	closed
+a	264	-	-	closed
+a	277	-	-	closed
+a	279	read	-	closed
+a	348	-	-	closed
+a	361	-	-	closed
+a	363	read	-	closed
+l	217	298
+m	20	v	METHOD	false	false	false	-	int	-
+m	85	m	METHOD	false	true	false	-	void	-
+n	130	An	ANNOTATION_TYPE	=26
+n	132	v	METHOD	=20
+n	143	T	CLASS	=126
+n	145	k	FIELD	=118
+n	166	An	ANNOTATION_TYPE	=26
+n	168	v	METHOD	=20
+n	179	T	CLASS	=79
+n	181	k	FIELD	=71
+n	212	Runnable	INTERFACE	~java.lang.Runnable
+n	264	An	ANNOTATION_TYPE	=26
+n	266	v	METHOD	=20
+n	277	T	CLASS	=260
+n	279	k	FIELD	=252
+n	348	An	ANNOTATION_TYPE	=26
+n	350	v	METHOD	=20
+n	361	T	CLASS	=344
+n	363	k	FIELD	=336
+p	195	T
+t	126	CLASS	A$1T	local	T
+t	162	CLASS	A$1D	local	D
+t	201	CLASS	A$1E	local	E
+t	26	ANNOTATION_TYPE	An	top	An
+t	260	CLASS	A$2T	local	T
+t	296	CLASS	A$2D	local	D
+t	344	CLASS	A$3T	local	T
+t	380	CLASS	A$3D	local	D
+t	384	CLASS	A	top	A
+t	79	CLASS	A$T	member	A.T
+v	118	k	FIELD	sf	Integer 2	field	int	false
+v	213	r	FIELD	-	-	field	Runnable	false
+v	252	k	FIELD	sf	Integer 3	field	int	false
+v	336	k	FIELD	sf	Integer 4	field	int	false
+v	71	k	FIELD	sf	Integer 1	field	int	false
+# condition-in-an-annotation-and-an-inherited-type
+a	135	-	-	closed
+a	141	-	-	closed
+a	154	-	-	closed
+a	156	read	-	closed
+a	188	-	-	closed
+a	224	-	-	closed
+a	235	-	-	closed
+a	241	-	-	closed
+a	254	-	-	closed
+a	256	read	-	closed
+m	199	m	METHOD	false	true	false	-	void	-
+m	20	v	METHOD	false	false	false	-	int	-
+n	135	P	CLASS	=117
+n	141	An	ANNOTATION_TYPE	=26
+n	143	v	METHOD	=20
+n	154	T	TYPE_PARAMETER	=177
+n	156	k	FIELD	=54
+n	188	Q	CLASS	=62
+n	224	Q	CLASS	=62
+n	235	P	CLASS	=117
+n	241	An	ANNOTATION_TYPE	=26
+n	243	v	METHOD	=20
+n	254	T	TYPE_PARAMETER	=213
+n	256	k	FIELD	=54
+p	177	T
+p	213	T
+t	115	CLASS	P$T	member	P.T
+t	117	CLASS	P	top	P
+t	193	CLASS	A$D	member	A.D
+t	26	ANNOTATION_TYPE	An	top	An
+t	273	CLASS	A$1L$E	member	L.E
+t	275	CLASS	A$1L	local	L
+t	279	CLASS	A	top	A
+t	62	CLASS	Q	top	Q
+v	107	k	FIELD	sf	Integer 1	field	int	false
+v	54	k	FIELD	sf	Integer 7	field	int	false
+# condition-in-an-annotation-and-the-type-variable-of-the-class
+a	150	-	-	closed
+a	156	read	-	closed
+a	160	-	-	closed
+a	162	read	-	closed
+a	193	-	-	closed
+a	199	read	-	closed
+a	204	-	-	closed
+a	206	read	-	closed
+a	246	-	-	closed
+a	252	-	-	closed
+a	254	read	-	closed
+a	282	-	-	closed
+a	306	-	-	closed
+a	312	read	-	closed
+a	316	-	-	closed
+a	318	read	-	closed
+a	334	-	-	closed
+a	340	read	-	closed
+a	344	-	-	closed
+a	346	read	-	closed
+a	378	-	-	closed
+m	20	v	METHOD	false	false	false	-	int	-
+n	150	An	ANNOTATION_TYPE	=26
+n	152	v	METHOD	=20
+n	156	c	FIELD	=94
+n	160	T	CLASS	=146
+n	162	k	FIELD	=138
+n	193	An	ANNOTATION_TYPE	=26
+n	195	v	METHOD	=20
+n	199	c	FIELD	=94
+n	204	T	CLASS	=146
+n	206	k	FIELD	=138
+n	246	An	ANNOTATION_TYPE	=26
+n	248	v	METHOD	=20
+n	252	T	TYPE_PARAMETER	=271
+n	254	k	FIELD	=54
+n	282	Q	CLASS	=62
+n	306	An	ANNOTATION_TYPE	=26
+n	308	v	METHOD	=20
+n	312	c	FIELD	=94
+n	316	T	CLASS	=146
+n	318	k	FIELD	=138
+n	334	An	ANNOTATION_TYPE	=26
+n	336	v	METHOD	=20
+n	340	c	FIELD	=94
+n	344	S	TYPE_PARAMETER	=367
+n	346	k	FIELD	=54
+n	378	Q	CLASS	=62
+p	183	T
+p	236	T
+p	271	T
+p	303	T
+p	367	S
+t	146	CLASS	A$T	member	A.T
+t	189	CLASS	A$B	member	A.B
+t	242	CLASS	A$C	member	A.C
+t	26	ANNOTATION_TYPE	An	top	An
+t	287	CLASS	A$D	member	A.D
+t	330	CLASS	A$E	member	A.E
+t	383	CLASS	A$F	member	A.F
+t	385	CLASS	A	top	A
+t	62	CLASS	Q	top	Q
+v	138	k	FIELD	sf	Integer 1	field	int	false
+v	54	k	FIELD	sf	Integer 7	field	int	false
+v	94	c	FIELD	sf	Boolean true	field	boolean	false
+# condition-in-an-annotation-in-a-local-class
+a	103	-	-	closed
+a	153	-	-	closed
+a	166	-	-	closed
+a	168	read	-	closed
+a	204	-	-	closed
+a	219	-	-	closed
+a	221	read	-	closed
+a	246	-	-	closed
+a	252	-	-	closed
+a	254	read	-	closed
+m	20	v	METHOD	false	false	false	-	int	-
+m	78	m	METHOD	false	true	false	-	void	-
+n	103	Q	CLASS	=62
+n	153	An	ANNOTATION_TYPE	=26
+n	155	v	METHOD	=20
+n	166	K	CLASS	=149
+n	168	k	FIELD	=141
+n	204	An	ANNOTATION_TYPE	=26
+n	206	v	METHOD	=20
+n	219	K	CLASS	=149
+n	221	k	FIELD	=141
+n	246	An	ANNOTATION_TYPE	=26
+n	248	v	METHOD	=20
+n	252	K	TYPE_PARAMETER	=92
+n	254	k	FIELD	=54
+p	201	Z
+p	92	K
+t	149	CLASS	A$1L$K	member	L.K
+t	185	CLASS	A$1L$D	member	L.D
+t	242	CLASS	A$1L$E	member	L.E
+t	26	ANNOTATION_TYPE	An	top	An
+t	267	CLASS	A$1L$F	member	L.F
+t	269	CLASS	A$1L	local	L
+t	273	CLASS	A	top	A
+t	62	CLASS	Q	top	Q
+v	141	k	FIELD	sf	Integer 1	field	int	false
+v	54	k	FIELD	sf	Integer 7	field	int	false
+# condition-in-an-annotation-in-the-initializer-of-a-field
+a	153	-	-	closed
+a	166	-	-	closed
+a	168	read	-	closed
+a	189	-	-	closed
+a	195	-	-	closed
+a	197	read	-	closed
+m	20	v	METHOD	false	false	false	-	int	-
+n	153	An	ANNOTATION_TYPE	=26
+n	155	v	METHOD	=20
+n	166	T	CLASS	=79
+n	168	k	FIELD	=71
+n	189	An	ANNOTATION_TYPE	=26
+n	191	v	METHOD	=20
+n	195	T	CLASS	=149
+n	197	k	FIELD	=141
+t	149	CLASS	A$1T	local	T
+t	185	CLASS	A$1D	local	D
+t	210	CLASS	A$1E	local	E
+t	226	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+t	79	CLASS	A$T	member	A.T
+v	141	k	FIELD	sf	Integer 2	field	int	false
+v	71	k	FIELD	sf	Integer 1	field	int	false
+v	84	x	FIELD	-	-	field	int	false
 # conditional-expression
 a	124	read	own	closed
 a	149	read	-	closed
@@ -2901,6 +3585,22 @@ t	75	CLASS	A$B	member	A.B
 v	38	X	FIELD	s	-	field	int	false
 v	69	y	FIELD	s	-	field	int	false
 v	92	x	LOCAL_VARIABLE	e	-	local	A.B.X	false
+# field-and-type-that-are-not-private
+a	101	read	-	closed
+a	103	read	-	closed
+a	18	-	-	closed
+a	99	-	-	closed
+m	85	f	METHOD	false	true	false	-	int	-
+n	101	c	FIELD	=19
+n	103	b	FIELD	=33
+n	18	J	CLASS	=70
+n	99	J	CLASS	=70
+t	108	CLASS	R	top	R
+t	68	CLASS	J$c	member	J.c
+t	70	CLASS	J	top	J
+v	19	c	FIELD	s	-	field	J	false
+v	33	b	FIELD	s	-	field	int	false
+v	64	b	FIELD	s	-	field	int	false
 # field-by-two-ways
 a	102	-	-	closed
 a	114	read	-	closed
@@ -4235,6 +4935,150 @@ t	31	CLASS	A$T	member	A.T
 t	84	CLASS	A$B$C	member	A.B.C
 v	143	u	FIELD	-	-	field	T	false
 v	87	t	FIELD	-	-	field	T	false
+# header-type-variable-and-a-parent-from-outside
+a	100	-	-	open
+a	105	-	-	open
+a	128	-	-	open
+a	130	-	-	open
+a	175	-	-	open
+a	177	-	-	open
+a	182	-	-	open
+a	191	-	-	closed
+a	74	-	-	closed
+a	98	-	-	open
+m	152	m	METHOD	true	true	false	-	void	-
+n	100	T	TYPE_PARAMETER	=42
+n	105	T	TYPE_PARAMETER	=42
+n	128	Q	CLASS	=14
+n	130	T	TYPE_PARAMETER	=42
+n	175	Q	CLASS	=14
+n	177	U	TYPE_PARAMETER	=144
+n	182	U	TYPE_PARAMETER	=144
+n	191	T	TYPE_PARAMETER	=42
+n	57	java	PACKAGE	~java
+n	62	util	PACKAGE	~java.util
+n	72	ArrayList	CLASS	~java.util.ArrayList
+n	74	T	TYPE_PARAMETER	=42
+n	98	I	INTERFACE	=33
+p	144	U
+p	27	X
+p	42	T
+p	8	X
+t	110	CLASS	A$D	member	A.D
+t	135	CLASS	A$E	member	A.E
+t	14	CLASS	Q	top	Q
+t	187	CLASS	A$1F	local	F
+t	196	CLASS	A	top	A
+t	33	INTERFACE	I	top	I
+v	106	a	FIELD	-	-	field	T	false
+v	183	b	FIELD	-	-	field	U	false
+v	192	c	FIELD	-	-	field	T	false
+# header-type-variable-and-a-parent-from-outside-two-levels
+a	100	-	-	open
+a	133	-	-	closed
+a	135	-	-	closed
+a	65	-	-	closed
+a	86	-	-	open
+a	88	-	-	open
+a	93	-	-	open
+n	100	T	TYPE_PARAMETER	=23
+n	133	Q	CLASS	=14
+n	135	T	TYPE_PARAMETER	=23
+n	48	java	PACKAGE	~java
+n	53	util	PACKAGE	~java.util
+n	63	ArrayList	CLASS	~java.util.ArrayList
+n	65	T	TYPE_PARAMETER	=23
+n	86	Q	CLASS	=14
+n	88	T	TYPE_PARAMETER	=23
+n	93	T	TYPE_PARAMETER	=23
+p	23	T
+p	8	X
+t	105	CLASS	A$B	member	A.B
+t	14	CLASS	Q	top	Q
+t	140	CLASS	A$C$D	member	A.C.D
+t	142	CLASS	A$C	member	A.C
+t	144	CLASS	A	top	A
+t	98	CLASS	A$B$D	member	A.B.D
+v	101	b	FIELD	-	-	field	T	false
+v	94	a	FIELD	-	-	field	T	false
+# header-type-variable-and-an-indirect-parent-from-outside
+a	103	-	-	open
+a	105	-	-	open
+a	139	-	-	open
+a	172	-	-	open
+a	177	-	-	closed
+a	182	-	-	open
+a	83	-	-	closed
+n	103	Q	CLASS	=14
+n	105	T	TYPE_PARAMETER	=71
+n	139	T	TYPE_PARAMETER	=71
+n	156	java	PACKAGE	~java
+n	161	util	PACKAGE	~java.util
+n	170	Iterator	INTERFACE	~java.util.Iterator
+n	172	T	TYPE_PARAMETER	=71
+n	177	U	TYPE_PARAMETER	=128
+n	182	T	TYPE_PARAMETER	=71
+n	35	java	PACKAGE	~java
+n	40	util	PACKAGE	~java.util
+n	50	ArrayList	CLASS	~java.util.ArrayList
+n	57	String	CLASS	~java.lang.String
+n	83	P	CLASS	=62
+p	128	U
+p	71	T
+p	8	X
+t	110	CLASS	A$D	member	A.D
+t	14	CLASS	Q	top	Q
+t	187	CLASS	A$E	member	A.E
+t	189	CLASS	A	top	A
+t	62	CLASS	P	top	P
+v	178	u	FIELD	-	-	field	U	false
+v	183	t	FIELD	-	-	field	T	false
+# header-type-variable-of-a-local-class-with-a-parent-from-outside
+a	101	-	-	open
+a	103	-	-	closed
+a	108	-	-	open
+a	131	-	-	open
+a	133	-	-	open
+a	138	-	-	open
+a	171	-	-	closed
+a	194	-	-	open
+a	196	-	-	open
+a	201	-	-	open
+a	208	-	-	open
+a	80	-	-	closed
+m	34	m	METHOD	false	true	false	-	void	-
+n	101	Q	CLASS	=14
+n	103	T	TYPE_PARAMETER	=48
+n	108	T	TYPE_PARAMETER	=48
+n	131	Q	CLASS	=14
+n	133	V	TYPE_PARAMETER	=26
+n	138	V	TYPE_PARAMETER	=26
+n	154	java	PACKAGE	~java
+n	159	util	PACKAGE	~java.util
+n	169	ArrayList	CLASS	~java.util.ArrayList
+n	171	V	TYPE_PARAMETER	=26
+n	194	Q	CLASS	=14
+n	196	V	TYPE_PARAMETER	=26
+n	201	V	TYPE_PARAMETER	=26
+n	208	V	TYPE_PARAMETER	=26
+n	63	java	PACKAGE	~java
+n	68	util	PACKAGE	~java.util
+n	78	ArrayList	CLASS	~java.util.ArrayList
+n	80	T	TYPE_PARAMETER	=48
+p	26	V
+p	48	T
+p	8	X
+t	113	CLASS	A$1L$D	member	L.D
+t	14	CLASS	Q	top	Q
+t	143	CLASS	A$1L$E	member	L.E
+t	145	CLASS	A$1L	local	L
+t	206	CLASS	A$1$D	member	D
+t	213	CLASS	A$1	anonymous	-
+t	218	CLASS	A	top	A
+v	109	a	FIELD	-	-	field	T	false
+v	139	b	FIELD	-	-	field	V	false
+v	202	c	FIELD	-	-	field	V	false
+v	209	d	FIELD	-	-	field	V	false
 # header-type-variable-of-the-method
 a	104	-	-	closed
 a	106	-	-	closed
@@ -4268,6 +5112,43 @@ t	98	CLASS	A$1L	local	L
 v	114	v	FIELD	-	-	field	T	false
 v	64	t	PARAMETER	e	-	param	T	false
 v	94	u	FIELD	-	-	field	T	false
+# header-type-variable-that-is-inherited-from-outside
+a	110	-	-	open
+a	136	-	-	open
+a	138	-	-	open
+a	149	-	-	closed
+a	183	-	-	open
+a	189	-	-	closed
+a	200	-	-	closed
+a	68	-	-	closed
+a	71	-	-	closed
+a	95	-	-	open
+n	101	Entry	INTERFACE	~java.util.Map.Entry
+n	110	Entry	TYPE_PARAMETER	=27
+n	136	I	INTERFACE	=18
+n	138	T	TYPE_PARAMETER	=34
+n	149	Entry	TYPE_PARAMETER	=27
+n	183	I	INTERFACE	=18
+n	189	Entry	TYPE_PARAMETER	=27
+n	200	Entry	TYPE_PARAMETER	=27
+n	49	java	PACKAGE	~java
+n	54	util	PACKAGE	~java.util
+n	62	HashMap	CLASS	~java.util.HashMap
+n	68	Entry	TYPE_PARAMETER	=27
+n	71	T	TYPE_PARAMETER	=34
+n	95	I	INTERFACE	=18
+p	12	X
+p	27	Entry
+p	34	T
+t	115	CLASS	A$D	member	A.D
+t	143	CLASS	A$E	member	A.E
+t	18	INTERFACE	I	top	I
+t	194	CLASS	A$F$G	member	A.F.G
+t	205	CLASS	A$F	member	A.F
+t	207	CLASS	A	top	A
+v	111	a	FIELD	-	-	field	Entry	false
+v	150	b	FIELD	-	-	field	Entry	false
+v	201	c	FIELD	-	-	field	Entry	false
 # hidden-by-a-field-from-outside
 a	145	read	-	-
 a	159	read	-	open
@@ -5609,6 +6490,60 @@ v	101	d	FIELD	-	-	field	E.B	false
 v	52	a	FIELD	-	-	field	A.B.C	false
 v	59	b	FIELD	-	-	field	A.B	false
 v	70	c	FIELD	-	-	field	A.B.C[]	false
+# member-of-a-class-with-a-parent-written-with-the-package
+a	126	-	-	closed
+a	128	read	-	open
+a	132	-	-	closed
+a	134	read	-	closed
+a	56	-	-	closed
+a	92	read	-	open
+m	112	f	METHOD	false	true	false	-	int	-
+n	126	C	CLASS	=97
+n	128	x	FIELD	=32
+n	132	C	CLASS	=97
+n	134	y	FIELD	=70
+n	54	p	PACKAGE	~p
+n	56	B	CLASS	=36
+n	9	p	PACKAGE	~p
+n	92	x	FIELD	=32
+t	139	CLASS	p.E	top	p.E
+t	36	CLASS	p.B	top	p.B
+t	95	CLASS	p.C$D	member	p.C.D
+t	97	CLASS	p.C	top	p.C
+v	32	x	FIELD	s	-	field	int	false
+v	70	y	FIELD	s	-	field	int	false
+v	87	z	FIELD	-	-	field	int	false
+# member-of-a-known-class-used-behind-an-unknown-parent
+a	131	-	-	open
+a	133	read	-	closed
+a	137	-	-	open
+a	140	-	-	closed
+a	142	read	-	open
+a	171	-	-	open
+a	177	-	-	open
+a	179	-	-	closed
+a	62	-	-	closed
+m	117	f	METHOD	false	true	false	-	int	-
+n	102	ArrayList	CLASS	~java.util.ArrayList
+n	109	String	CLASS	~java.lang.String
+n	131	C	CLASS	=66
+n	133	x	FIELD	=21
+n	137	E	CLASS	=184
+n	140	C2	CLASS	=175
+n	142	x	FIELD	=21
+n	171	B	CLASS	=44
+n	177	C	CLASS	=66
+n	179	T	CLASS	=42
+n	62	B	CLASS	=44
+n	87	java	PACKAGE	~java
+n	92	util	PACKAGE	~java.util
+t	175	CLASS	E$C2	member	E.C2
+t	184	CLASS	E	top	E
+t	42	CLASS	B$T	member	B.T
+t	44	CLASS	B	top	B
+t	66	CLASS	C	top	C
+v	180	t	FIELD	-	-	field	C.T	false
+v	21	x	FIELD	s	-	field	int	false
 # method-and-field-names
 a	135	read	-	closed
 a	35	read	-	closed
@@ -5977,6 +6912,190 @@ t	230	CLASS	Iterable	top	Iterable
 v	149	k	LOCAL_VARIABLE	e	-	local	int	false
 v	17	q	FIELD	-	-	field	int	false
 v	59	o	FIELD	-	-	field	Object	false
+# operators-and-casts-in-an-annotation-in-a-header
+a	163	-	-	closed
+a	169	-	-	closed
+a	171	read	-	closed
+a	203	-	-	closed
+a	212	-	-	closed
+a	222	-	-	closed
+a	224	read	-	closed
+a	252	-	-	closed
+a	261	-	-	closed
+a	267	-	-	closed
+a	269	read	-	closed
+a	273	-	-	closed
+a	275	read	-	closed
+a	279	-	-	closed
+a	281	read	-	closed
+a	309	-	-	closed
+a	318	-	-	closed
+a	330	-	-	closed
+a	332	read	-	closed
+a	360	-	-	closed
+a	369	-	-	closed
+a	376	-	-	closed
+a	378	read	-	closed
+a	406	-	-	closed
+a	415	-	-	closed
+a	423	-	-	closed
+a	425	read	-	closed
+a	436	-	-	closed
+a	438	read	-	closed
+a	450	-	-	closed
+a	452	read	-	closed
+a	482	-	-	closed
+a	491	-	-	closed
+a	498	-	-	closed
+a	500	read	-	closed
+a	505	-	-	closed
+a	507	read	-	closed
+a	544	-	-	closed
+m	20	v	METHOD	false	false	false	-	int	-
+m	49	v	METHOD	false	false	false	-	int[]	-
+n	163	An	ANNOTATION_TYPE	=26
+n	165	v	METHOD	=20
+n	169	T	TYPE_PARAMETER	=192
+n	171	k	FIELD	=83
+n	203	Q	CLASS	=91
+n	212	An	ANNOTATION_TYPE	=26
+n	214	v	METHOD	=20
+n	222	T	CLASS	=159
+n	224	k	FIELD	=151
+n	252	Q	CLASS	=91
+n	261	An	ANNOTATION_TYPE	=26
+n	263	v	METHOD	=20
+n	267	T	TYPE_PARAMETER	=298
+n	269	k	FIELD	=83
+n	273	T	CLASS	=159
+n	275	k	FIELD	=151
+n	279	T	CLASS	=159
+n	281	k	FIELD	=151
+n	309	Q	CLASS	=91
+n	318	An	ANNOTATION_TYPE	=26
+n	320	v	METHOD	=20
+n	330	T	CLASS	=159
+n	332	k	FIELD	=151
+n	360	Q	CLASS	=91
+n	369	An	ANNOTATION_TYPE	=26
+n	371	v	METHOD	=20
+n	376	T	TYPE_PARAMETER	=395
+n	378	k	FIELD	=83
+n	406	Q	CLASS	=91
+n	415	As	ANNOTATION_TYPE	=55
+n	417	v	METHOD	=49
+n	423	T	TYPE_PARAMETER	=471
+n	425	k	FIELD	=83
+n	436	T	CLASS	=159
+n	438	k	FIELD	=151
+n	450	T	CLASS	=159
+n	452	k	FIELD	=151
+n	482	Q	CLASS	=91
+n	491	An	ANNOTATION_TYPE	=26
+n	493	v	METHOD	=20
+n	498	T	TYPE_PARAMETER	=533
+n	500	k	FIELD	=83
+n	505	T	CLASS	=159
+n	507	k	FIELD	=151
+n	544	Q	CLASS	=91
+p	100	X
+p	192	T
+p	241	T
+p	298	T
+p	349	T
+p	395	T
+p	471	T
+p	533	T
+t	106	CLASS	G	top	G
+t	159	CLASS	A$T	member	A.T
+t	208	CLASS	A$B	member	A.B
+t	257	CLASS	A$C	member	A.C
+t	26	ANNOTATION_TYPE	An	top	An
+t	314	CLASS	A$D	member	A.D
+t	365	CLASS	A$E	member	A.E
+t	411	CLASS	A$F	member	A.F
+t	487	CLASS	A$H	member	A.H
+t	549	CLASS	A$I	member	A.I
+t	55	ANNOTATION_TYPE	As	top	As
+t	551	CLASS	A	top	A
+t	91	CLASS	Q	top	Q
+v	151	k	FIELD	sf	Integer 1	field	int	false
+v	83	k	FIELD	sf	Integer 7	field	int	false
+# operators-and-casts-in-an-annotation-in-a-local-class
+a	211	-	-	closed
+a	275	-	-	closed
+a	279	-	-	closed
+a	285	-	-	closed
+a	287	read	-	closed
+a	318	-	-	closed
+a	322	-	-	closed
+a	332	-	-	closed
+a	334	read	-	closed
+a	359	-	-	closed
+a	365	-	-	closed
+a	367	read	-	closed
+a	380	-	-	closed
+a	384	-	-	closed
+a	396	-	-	closed
+a	398	read	-	closed
+a	416	-	-	closed
+a	426	-	-	closed
+a	428	read	-	closed
+a	61	read	-	-
+a	89	read	-	-
+m	113	v	METHOD	false	false	false	-	int	-
+m	186	m	METHOD	false	true	false	-	void	-
+n	11	java	PACKAGE	~java
+n	16	lang	PACKAGE	~java.lang
+n	211	Q	CLASS	=155
+n	27	annotation	PACKAGE	~java.lang.annotation
+n	275	G	CLASS	=170
+n	279	An	ANNOTATION_TYPE	=119
+n	281	v	METHOD	=113
+n	285	T	TYPE_PARAMETER	=200
+n	287	k	FIELD	=147
+n	29	*	-	-
+n	295	Object	CLASS	~java.lang.Object
+n	318	G	CLASS	=170
+n	322	An	ANNOTATION_TYPE	=119
+n	324	v	METHOD	=113
+n	332	T	CLASS	=257
+n	334	k	FIELD	=249
+n	342	Object	CLASS	~java.lang.Object
+n	359	An	ANNOTATION_TYPE	=119
+n	361	v	METHOD	=113
+n	365	T	TYPE_PARAMETER	=200
+n	367	k	FIELD	=147
+n	38	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	380	G	CLASS	=170
+n	384	An	ANNOTATION_TYPE	=119
+n	386	v	METHOD	=113
+n	396	T	CLASS	=257
+n	398	k	FIELD	=249
+n	406	Object	CLASS	~java.lang.Object
+n	416	An	ANNOTATION_TYPE	=119
+n	418	v	METHOD	=113
+n	426	T	CLASS	=257
+n	428	k	FIELD	=249
+n	52	ElementType	ENUM	~java.lang.annotation.ElementType
+n	61	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	74	ElementType	ENUM	~java.lang.annotation.ElementType
+n	89	TYPE_PARAMETER	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_PARAMETER
+p	164	X
+p	200	T
+p	356	S
+t	119	ANNOTATION_TYPE	An	top	An
+t	155	CLASS	Q	top	Q
+t	170	CLASS	G	top	G
+t	257	CLASS	A$1L$T	member	L.T
+t	300	CLASS	A$1L$B	member	L.B
+t	347	CLASS	A$1L$C	member	L.C
+t	412	CLASS	A$1L$D	member	L.D
+t	438	CLASS	A$1L	local	L
+t	442	CLASS	A	top	A
+v	147	k	FIELD	sf	Integer 7	field	int	false
+v	249	k	FIELD	sf	Integer 2	field	int	false
+v	434	x	FIELD	-	-	field	int	false
 # or-introduces-nothing-when-true
 a	125	read	own	closed
 a	128	read	-	closed
@@ -6516,6 +7635,222 @@ t	103	CLASS	Y	top	Y
 t	63	RECORD	S$X	member	S.X
 t	65	INTERFACE	S	top	S
 v	99	x	FIELD	-	-	field	S.X	false
+# private-field-and-type-constant
+a	138	read	-	closed
+a	174	-	-	closed
+a	176	-	-	closed
+a	178	read	-	closed
+a	211	-	-	closed
+a	213	-	-	closed
+a	215	read	-	closed
+a	224	read	own	closed
+a	280	read	own	closed
+a	313	-	-	closed
+a	315	-	-	closed
+a	317	read	-	closed
+a	333	-	-	closed
+a	335	read	-	closed
+m	189	f	METHOD	false	true	false	-	void	Object
+m	259	g	METHOD	false	true	false	-	int	Object
+n	138	c	FIELD	=35
+n	174	J	CLASS	=141
+n	176	c	CLASS	=115
+n	178	b	FIELD	=76
+n	197	Object	CLASS	~java.lang.Object
+n	211	J	CLASS	=141
+n	213	c	CLASS	=115
+n	215	t	FIELD	=104
+n	224	o	PARAMETER	=198
+n	267	Object	CLASS	~java.lang.Object
+n	280	s	PARAMETER	=268
+n	298	String	CLASS	~java.lang.String
+n	313	J	CLASS	=141
+n	315	c	CLASS	=115
+n	317	t	FIELD	=104
+n	333	J	CLASS	=141
+n	335	d	FIELD	=133
+t	115	CLASS	J$c	member	J.c
+t	141	CLASS	J	top	J
+t	340	CLASS	R	top	R
+v	104	t	FIELD	sf	Boolean true	field	boolean	false
+v	133	d	FIELD	sf	Integer 1	field	int	false
+v	169	z	FIELD	sf	Integer 6	field	int	false
+v	198	o	PARAMETER	e	-	param	Object	false
+v	252	s	FIELD	-	-	field	int	false
+v	268	s	PARAMETER	e	-	param	Object	false
+v	299	t	BINDING_VARIABLE	e	-	pattern	String	false
+v	35	c	FIELD	sf	Integer 1	field	int	false
+v	76	b	FIELD	sf	Integer 5	field	int	false
+# private-field-and-type-in-front-of-a-method
+a	125	-	-	closed
+a	127	read	-	closed
+a	165	-	-	closed
+a	167	-	-	closed
+a	211	-	-	closed
+a	213	-	-	closed
+a	219	-	-	closed
+a	221	-	-	closed
+a	231	-	-	closed
+a	233	-	-	closed
+a	26	-	-	closed
+m	111	f	METHOD	false	true	false	-	int	-
+m	151	f	METHOD	false	true	false	-	int	-
+m	41	b	METHOD	true	true	false	-	int	-
+m	87	b	METHOD	true	true	false	-	int	-
+n	125	J	CLASS	=136
+n	127	c	FIELD	=27
+n	129	b	METHOD	=41
+n	165	J	CLASS	=136
+n	167	c	CLASS	=106
+n	169	b	METHOD	=87
+n	179	java	PACKAGE	~java
+n	184	util	PACKAGE	~java.util
+n	193	function	PACKAGE	~java.util.function
+n	205	IntSupplier	INTERFACE	~java.util.function.IntSupplier
+n	211	J	CLASS	=136
+n	213	c	CLASS	=106
+n	216	b	METHOD	=87
+n	219	J	CLASS	=136
+n	221	c	CLASS	=106
+n	231	J	CLASS	=136
+n	233	c	CLASS	=106
+n	26	J	CLASS	=136
+t	106	CLASS	J$c	member	J.c
+t	136	CLASS	J	top	J
+t	238	CLASS	R	top	R
+v	206	s	FIELD	-	-	field	java.util.function.IntSupplier	false
+v	222	t	FIELD	-	-	field	J.c	false
+v	27	c	FIELD	s	-	field	J	false
+# private-field-and-type-in-nested-types
+a	170	-	-	closed
+a	172	-	-	closed
+a	174	read	-	closed
+a	176	read	-	closed
+a	180	-	-	closed
+a	182	read	-	closed
+a	184	read	-	closed
+a	220	-	-	closed
+a	222	-	-	closed
+a	224	-	-	closed
+a	226	-	-	closed
+a	228	read	-	closed
+a	43	-	-	closed
+a	94	-	-	closed
+m	156	f	METHOD	false	true	false	-	int	-
+m	206	f	METHOD	false	true	false	-	int	-
+n	170	Q	CLASS	=191
+n	172	J	CLASS	=134
+n	174	c	FIELD	=44
+n	176	b	FIELD	=58
+n	180	J	CLASS	=134
+n	182	c	FIELD	=44
+n	184	b	FIELD	=58
+n	220	Q	CLASS	=191
+n	222	J	CLASS	=134
+n	224	c	CLASS	=132
+n	226	d	CLASS	=130
+n	228	b	FIELD	=126
+n	43	J	CLASS	=134
+n	94	J	CLASS	=134
+t	130	CLASS	Q$J$c$d	member	Q.J.c.d
+t	132	CLASS	Q$J$c	member	Q.J.c
+t	134	CLASS	Q$J	member	Q.J
+t	189	CLASS	Q$R	member	Q.R
+t	191	CLASS	Q	top	Q
+t	233	CLASS	R	top	R
+v	126	b	FIELD	s	-	field	int	false
+v	44	c	FIELD	s	-	field	J	false
+v	58	b	FIELD	s	-	field	int	false
+v	95	d	FIELD	s	-	field	J	false
+# private-field-and-type-of-an-enum
+a	101	read	-	closed
+a	135	-	-	closed
+a	137	-	-	closed
+a	139	read	-	closed
+a	28	-	-	closed
+a	97	-	-	closed
+a	99	read	-	closed
+m	121	f	METHOD	false	true	false	-	int	-
+m	83	f	METHOD	false	true	false	-	int	-
+n	101	b	FIELD	=43
+n	135	E	ENUM	=106
+n	137	c	CLASS	=78
+n	139	b	FIELD	=74
+n	28	E	ENUM	=106
+n	97	E	ENUM	=106
+n	99	c	FIELD	=29
+t	106	ENUM	E	top	E
+t	144	CLASS	R	top	R
+t	78	CLASS	E$c	member	E.c
+v	29	c	FIELD	s	-	field	E	false
+v	43	b	FIELD	s	-	field	int	false
+v	74	b	FIELD	s	-	field	int	false
+v	9	P	ENUM_CONSTANT	sf	-	field	E	false
+# private-field-and-type-of-one-name
+a	123	-	-	closed
+a	125	read	-	closed
+a	127	read	-	closed
+a	161	-	-	closed
+a	163	-	-	closed
+a	165	read	-	closed
+a	199	-	-	closed
+a	201	-	-	closed
+a	203	read	-	closed
+a	243	-	-	open
+a	245	-	-	closed
+a	247	read	-	closed
+a	26	-	-	closed
+a	264	-	-	closed
+a	266	-	-	closed
+a	268	write	-	closed
+a	275	-	-	closed
+a	277	-	-	closed
+a	279	readwrite	-	closed
+a	95	-	-	closed
+a	97	read	-	closed
+a	99	read	-	closed
+l	182	206
+m	147	f	METHOD	false	true	false	-	int	-
+m	257	w	METHOD	false	true	false	-	void	-
+m	81	f	METHOD	false	true	false	-	int	-
+n	123	J	CLASS	=132
+n	125	c	FIELD	=27
+n	127	b	FIELD	=41
+n	161	J	CLASS	=132
+n	163	c	CLASS	=76
+n	165	b	FIELD	=72
+n	177	Runnable	INTERFACE	~java.lang.Runnable
+n	199	J	CLASS	=132
+n	201	c	CLASS	=76
+n	203	b	FIELD	=72
+n	214	Object	CLASS	~java.lang.Object
+n	229	Object	CLASS	~java.lang.Object
+n	243	J	CLASS	=132
+n	245	c	CLASS	=76
+n	247	b	FIELD	=72
+n	26	J	CLASS	=132
+n	264	J	CLASS	=132
+n	266	c	CLASS	=76
+n	268	b	FIELD	=72
+n	275	J	CLASS	=132
+n	277	c	CLASS	=76
+n	279	b	FIELD	=72
+n	95	J	CLASS	=132
+n	97	c	FIELD	=27
+n	99	b	FIELD	=41
+t	130	CLASS	J$In	member	J.In
+t	132	CLASS	J	top	J
+t	250	CLASS	R$1	anonymous	-
+t	286	CLASS	R	top	R
+t	76	CLASS	J$c	member	J.c
+v	118	g	FIELD	-	-	field	int	false
+v	178	r	FIELD	-	-	field	Runnable	false
+v	194	x	LOCAL_VARIABLE	e	-	local	int	false
+v	215	o	FIELD	-	-	field	Object	false
+v	238	y	FIELD	-	-	field	int	false
+v	27	c	FIELD	s	-	field	J	false
+v	41	b	FIELD	s	-	field	int	false
+v	72	b	FIELD	s	-	field	int	false
 # private-field-hides-the-one-behind-it
 a	132	-	-	closed
 a	153	read	-	closed
@@ -6537,6 +7872,104 @@ t	56	CLASS	A$O	member	A.O
 v	103	p	FIELD	s	-	field	int	false
 v	21	p	FIELD	s	-	field	int	false
 v	52	p	FIELD	s	-	field	int	false
+# private-field-in-front-of-a-type-from-outside
+a	111	-	-	closed
+m	97	f	METHOD	false	true	false	-	Object	-
+n	111	J	CLASS	=79
+n	117	Entry	INTERFACE	~java.util.Map.Entry
+n	132	comparingByKey	METHOD	~java.util.Map.Entry.<K,V>comparingByKey()
+n	20	java	PACKAGE	~java
+n	25	util	PACKAGE	~java.util
+n	33	HashMap	CLASS	~java.util.HashMap
+n	40	String	CLASS	~java.lang.String
+n	48	String	CLASS	~java.lang.String
+n	96	Object	CLASS	~java.lang.Object
+t	139	CLASS	R	top	R
+t	79	CLASS	J	top	J
+v	71	Entry	FIELD	s	-	field	int	false
+# private-field-in-front-of-an-inherited-type
+a	117	-	-	closed
+a	119	read	-	closed
+a	121	read	-	closed
+a	155	-	-	closed
+a	157	-	-	closed
+a	159	read	-	closed
+a	62	-	-	closed
+a	81	-	-	closed
+m	103	f	METHOD	false	true	false	-	int	-
+m	141	f	METHOD	false	true	false	-	int	-
+n	117	J	CLASS	=126
+n	119	c	FIELD	=82
+n	121	b	FIELD	=96
+n	155	J	CLASS	=126
+n	157	c	CLASS	=42
+n	159	b	FIELD	=38
+n	62	P	CLASS	=44
+n	81	J	CLASS	=126
+t	126	CLASS	J	top	J
+t	164	CLASS	R	top	R
+t	42	CLASS	P$c	member	P.c
+t	44	CLASS	P	top	P
+v	38	b	FIELD	s	-	field	int	false
+v	82	c	FIELD	s	-	field	J	false
+v	96	b	FIELD	s	-	field	int	false
+# private-field-in-the-header-of-its-own-type
+a	145	-	-	closed
+a	151	-	-	closed
+a	153	-	-	closed
+a	155	read	-	closed
+a	185	-	-	closed
+a	237	-	-	closed
+a	243	-	-	closed
+a	245	-	-	closed
+a	247	read	-	closed
+a	30	-	-	closed
+a	36	-	-	closed
+a	38	-	-	closed
+a	40	read	-	closed
+a	53	-	-	closed
+a	59	-	-	closed
+a	61	-	-	closed
+a	63	read	-	closed
+a	90	-	-	closed
+m	20	v	METHOD	false	false	false	-	int	-
+n	145	An	ANNOTATION_TYPE	=26
+n	147	v	METHOD	=20
+n	151	E	ENUM	=233
+n	153	c	CLASS	=231
+n	155	b	FIELD	=223
+n	185	E	ENUM	=233
+n	237	An	ANNOTATION_TYPE	=26
+n	239	v	METHOD	=20
+n	243	R	RECORD	=311
+n	245	c	CLASS	=309
+n	247	b	FIELD	=301
+n	30	An	ANNOTATION_TYPE	=26
+n	32	v	METHOD	=20
+n	36	A	CLASS	=141
+n	38	c	CLASS	=139
+n	40	b	FIELD	=131
+n	53	An	ANNOTATION_TYPE	=26
+n	55	v	METHOD	=20
+n	59	A	CLASS	=141
+n	61	c	CLASS	=139
+n	63	b	FIELD	=131
+n	90	A	CLASS	=141
+p	50	T
+t	139	CLASS	A$c	member	A.c
+t	141	CLASS	A	top	A
+t	231	CLASS	E$c	member	E.c
+t	233	ENUM	E	top	E
+t	26	ANNOTATION_TYPE	An	top	An
+t	309	CLASS	R$c	member	R.c
+t	311	RECORD	R	top	R
+v	131	b	FIELD	sf	Integer 1	field	int	false
+v	166	X	ENUM_CONSTANT	sf	-	field	E	false
+v	186	c	FIELD	s	-	field	E	false
+v	223	b	FIELD	sf	Integer 2	field	int	false
+v	262	c	FIELD	f	-	field	int	false
+v	301	b	FIELD	sf	Integer 3	field	int	false
+v	94	c	FIELD	s	-	field	A<?>	false
 # private-field-is-not-inherited
 a	108	read	-	closed
 a	118	read	-	closed
@@ -6555,6 +7988,85 @@ t	69	CLASS	A$P	member	A.P
 v	14	p	FIELD	-	-	field	int	false
 v	46	p	FIELD	-	-	field	int	false
 v	61	q	FIELD	-	-	field	int	false
+# private-field-of-the-superclass-and-type
+a	105	-	-	closed
+a	107	read	-	closed
+a	111	-	-	closed
+a	113	-	-	closed
+a	115	read	-	closed
+a	149	-	-	closed
+a	151	-	-	closed
+a	153	read	-	closed
+a	157	-	-	closed
+a	159	-	-	closed
+a	161	read	-	closed
+a	84	-	-	closed
+m	135	f	METHOD	false	true	false	-	int	-
+m	91	f	METHOD	false	true	false	-	int	-
+n	105	c	CLASS	=64
+n	107	b	FIELD	=60
+n	111	J	CLASS	=120
+n	113	c	CLASS	=64
+n	115	b	FIELD	=60
+n	149	J	CLASS	=120
+n	151	c	CLASS	=64
+n	153	b	FIELD	=60
+n	157	P	CLASS	=66
+n	159	c	CLASS	=64
+n	161	b	FIELD	=60
+n	84	P	CLASS	=66
+t	120	CLASS	J	top	J
+t	166	CLASS	R	top	R
+t	64	CLASS	P$c	member	P.c
+t	66	CLASS	P	top	P
+v	29	c	FIELD	s	-	field	int	false
+v	60	b	FIELD	s	-	field	int	false
+# private-instance-field-of-a-record-and-type
+a	103	-	-	closed
+a	105	-	-	closed
+a	107	read	-	closed
+a	69	read	-	closed
+m	55	f	METHOD	false	true	false	-	int	-
+m	89	f	METHOD	false	true	false	-	int	-
+n	103	J	RECORD	=74
+n	105	c	CLASS	=50
+n	107	b	FIELD	=46
+n	69	c	FIELD	=13	=74
+t	112	CLASS	R	top	R
+t	50	CLASS	J$c	member	J.c
+t	74	RECORD	J	top	J
+v	13	c	FIELD	f	-	field	int	false
+v	46	b	FIELD	s	-	field	int	false
+# private-members-are-seen-in-inner-headers
+a	123	-	-	closed
+a	129	-	-	closed
+a	131	read	-	closed
+a	147	-	-	closed
+a	153	-	-	closed
+a	155	read	-	closed
+a	91	-	-	closed
+a	97	-	-	closed
+a	99	read	-	closed
+m	138	f	METHOD	false	true	false	-	void	-
+m	20	v	METHOD	false	false	false	-	int	-
+n	123	An	ANNOTATION_TYPE	=26
+n	125	v	METHOD	=20
+n	129	A	CLASS	=172
+n	131	c	FIELD	=62
+n	147	An	ANNOTATION_TYPE	=26
+n	149	v	METHOD	=20
+n	153	A	CLASS	=172
+n	155	c	FIELD	=62
+n	91	An	ANNOTATION_TYPE	=26
+n	93	v	METHOD	=20
+n	97	A	CLASS	=172
+n	99	c	FIELD	=62
+t	119	CLASS	A$D	member	A.D
+t	168	CLASS	A$1L	local	L
+t	172	CLASS	A	top	A
+t	26	ANNOTATION_TYPE	An	top	An
+t	87	CLASS	A$c	member	A.c
+v	62	c	FIELD	sf	Integer 1	field	int	false
 # qualified-name-through-a-variable
 a	101	read	-	-
 a	11	-	-	closed
@@ -9653,14 +11165,14 @@ v	134	v	FIELD	-	-	field	T	false
 v	83	t	FIELD	-	-	field	T	false
 # undecided-heads-in-an-open-class
 a	117	-	-	closed
-a	119	read	-	open
+a	119	read	-	closed
 a	123	-	-	open
 a	125	read	-	closed
 a	129	read	-	closed
 a	138	read	-	closed
 a	142	-	-	open
 a	144	-	-	closed
-a	146	read	-	open
+a	146	read	-	closed
 a	151	-	-	closed
 a	156	-	-	open
 a	158	-	-	closed
@@ -9752,7 +11264,7 @@ v	89	l	LOCAL_VARIABLE	e	-	local	int	false
 a	114	read	-	closed
 a	120	read	-	open
 a	124	-	-	open
-a	128	read	-	open
+a	128	read	-	closed
 a	139	read	-	-
 a	196	read	own	closed
 a	202	read	own	closed

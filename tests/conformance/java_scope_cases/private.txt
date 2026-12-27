@@ -1,0 +1,30 @@
+//# private-field-and-type-of-one-name
+class J { private static J c; static int b; static class c { static int b; } int f() { return J.c.b; } class In { int g = J.c.b; } } class R { int f() { return J.c.b; } Runnable r = () -> { int x = J.c.b; }; Object o = new Object() { int y = J.c.b; }; void w() { J.c.b = 1; J.c.b++; } }
+//# private-field-and-type-in-front-of-a-method
+class J { private static J c; static int b() { return 1; } static class c { static int b() { return 2; } } int f() { return J.c.b(); } } class R { int f() { return J.c.b(); } java.util.function.IntSupplier s = J.c::b; J.c t = new J.c(); }
+//# private-field-and-type-constant
+class J { private static final int c = 1; static class c { static final int b = 5; static final boolean t = true; } static final int d = c; } class R { static final int z = J.c.b + 1; void f(Object o) { while (J.c.t) { if (o == null) continue; } } int s; int g(Object s) { if (!(s instanceof String t)) { while (J.c.t) { } } return J.d; } }
+//# private-instance-field-of-a-record-and-type
+record J(int c) { static class c { static int b; } int f() { return c; } } class R { int f() { return J.c.b; } }
+//# private-field-and-type-of-an-enum
+enum E { P; private static E c; static int b; static class c { static int b; } int f() { return E.c.b; } } class R { int f() { return E.c.b; } }
+//# private-field-and-type-in-nested-types
+class Q { static class J { private static J c; static int b; static class c { private static J d; static class d { static int b; } } } static class R { int f() { return Q.J.c.b + J.c.b; } } } class R { int f() { return Q.J.c.d.b; } }
+//# private-field-of-the-superclass-and-type
+class P { private static int c; static class c { static int b; } } class J extends P { int f() { return c.b + J.c.b; } } class R { int f() { return J.c.b + P.c.b; } }
+//# private-field-in-front-of-an-inherited-type
+class P { static class c { static int b; } } class J extends P { private static J c; static int b; int f() { return J.c.b; } } class R { int f() { return J.c.b; } }
+//# private-field-in-front-of-a-type-from-outside
+class J extends java.util.HashMap<String, String> { private static int Entry; } class R { Object f() { return J.Entry.comparingByKey(); } }
+//# private-field-in-the-header-of-its-own-type
+@interface An { int v(); }
+@An(v = A.c.b) class A<@An(v = A.c.b + 1) T> { private static A<?> c; static class c { static final int b = 1; } } @An(v = E.c.b) enum E { X; private static E c; static class c { static final int b = 2; } } @An(v = R.c.b) record R(int c) { static class c { static final int b = 3; } }
+//# private-members-are-seen-in-inner-headers
+@interface An { int v(); }
+class A { private static final int c = 1; static class c { } @An(v = A.c) static class D { } @An(v = A.c) void f() { @An(v = A.c) class L { } } }
+//# field-and-type-that-are-not-private
+class J { static J c; static int b; static class c { static int b; } } class R { int f() { return J.c.b; } }
+//# member-of-a-class-with-a-parent-written-with-the-package
+package p; class B { static int x; } class C extends p.B { static int y; class D { int z = x; } } class E { int f() { return C.x + C.y; } }
+//# member-of-a-known-class-used-behind-an-unknown-parent
+class B { static int x; static class T { } } class C extends B { } class E extends java.util.ArrayList<String> { int f() { return C.x + E.C2.x; } static class C2 extends B { } C.T t; }
