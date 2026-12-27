@@ -2509,8 +2509,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                     # (the attributes read so far, closed: the errors of their arguments come first)
                     error.after_previous = missing[2]
                     error.cut, error.completion = offset - (missing[1] == 1), ")) " + error.completion
-                raise self.before_declarator(error, parameter=not getattr(token, "asm_opening", False)
-                                             or self.parameter_read(parser)[0] is None)
+                raise self.before_declarator(error, parameter=not getattr(token, "asm_opening", False) or (
+                    self.parameter_read(parser)[0] is None and getattr(self, "gnu_extensions", False)))
             if getattr(token, "lex_error", None) is not None:
                 raise self.error(*token.lex_error)  # an error after a reported extension (lexer.py t_NUMBER)
             if token.type == "GNU_EXTENSION" and close_pending and braces and braces[-1] is None:

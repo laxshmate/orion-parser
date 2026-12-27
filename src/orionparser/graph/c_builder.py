@@ -3271,6 +3271,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.ast(node, self.expr(e["arguments"][0], "readwrite"), "arg", 0)
             self.ctype[node] = self.type_name_of(node, e["arguments"][1])
             self.flow_va_arg(node)
+            self.check_va_arg(e)
         elif name == "__builtin_convertvector":
             # (Clang's ConvertVectorExpr: the operand, then the vector type it is converted to — audit8 R11)
             self.ast(node, self.expr(e["arguments"][0]), "arg", 0)
@@ -3468,7 +3469,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             _, chain = self.chain(target["declarator"])
             qualified = not chain and any(s in ("const", "volatile", "restrict", "_Atomic")
                                           for s in target["specifiers"] if isinstance(s, str))
-            ct = self.canonical_type(self.type_name(target))
+            self.in_evaluator = getattr(self, "in_evaluator", 0) + 1        # (its errors are the association's, built later)
+            try:
+                ct = self.canonical_type(self.type_name(target))
+            finally:
+                self.in_evaluator -= 1
             if ct is None:
                 return None
             if ct == wanted and not qualified:

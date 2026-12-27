@@ -1627,6 +1627,29 @@ class DeclChecks:
         finally:
             self.before_typos = False
 
+    def check_va_arg(self, e):
+        """Sema::BuildVAArgExpr, once the `)` is read: the first argument is a `va_list` (one of an arithmetic type never
+        is), the type is complete (at the type name) and none a value cannot have."""
+        self.about(e)
+        if not self.check_on:
+            return
+        first, target = e["arguments"][:2]
+        t = None if self.names_unresolved(first) else self.expr_ft(first)
+        if t is not None and (t[0] == "e" or t[0] == "b" and not self.void_t(t)) and self.vk(t):
+            self.type_reject(self.written_start(first), f"first argument to 'va_arg' is of type {self.show(t)} and not "
+                                                        f"'va_list'")
+            return
+        t, at = self.type_name_ft(target), self.start_of(target)
+        for offset, word in self.words_in(at, self.end_of(target)):         # (TypeLoc::getBeginLoc: past the qualifiers)
+            if word not in ("const", "volatile", "restrict", "__const", "__volatile__"):
+                at = self.source.index("(", offset) + 1 if word == "_Atomic" else offset
+                break
+        if t is not None and (self.incomplete(t) or self.void_t(t)):
+            self.type_reject(at, f"second argument to 'va_arg' is of incomplete type {self.show(t)}")
+        elif t is not None and (t[0] == "f" or atomic_of(t)):
+            self.type_reject(at, f"second argument to 'va_arg' is of non-POD type {self.show(t)}",
+                             "default")
+
     def check_offsetof(self, e, struct=None):
         """Sema::BuildBuiltinOffsetOf, as the `)` is read: a complete struct or union, its members one by one (an
         unknown one: at the builtin; of what is no struct: at the member's name), arrays under a subscript (at its
