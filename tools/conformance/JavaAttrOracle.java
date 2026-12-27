@@ -72,7 +72,8 @@ import javax.tools.ToolProvider;
  * a END ACCESS OWNER BETWEEN   the same use, when it is a variable or something this file declares; ACCESS: read, write or
  *                         readwrite, `-` for a type; OWNER: `closure` for a local variable of another method, lambda or
  *                         class body, else `own`, `-` for a member or a type; BETWEEN: `open` when a type between the use
- *                         and its declaration has a supertype from elsewhere (it may have a member of the name), else `closed`; `-`: not in this file
+ *                         and its declaration has a supertype from elsewhere (it may have a member of the name), else `closed`; `known`: the same for
+ *                         a type, and no field of its name can be inherited either (it would come first in `T.x`); `-`: not in this file
  * o END this|super REF    `this` / `super` (not the constructor call): the class of the symbol; for `this` + its type
  * v POS NAME KIND FLAGS CONSTANT DECLARED TYPE VARARGS   a declared variable; FLAGS of s (static) f (final) e (effectively
  *                         final); DECLARED: local, for, ... ; TYPE: as written, `var`, or `-` when nothing is written
@@ -291,6 +292,19 @@ class JavaAttrOracle {
             return false;
         }
 
+        /** Can a field come before a type of the same name where both are possible ({@code T.x}, {@code C.T.x})?  Javac asks
+            the class {@code C}, or all classes around the use (not those whose header it is in), for a field first. */
+        private boolean mayBeField(TreePath path) {
+            if (path.getLeaf() instanceof JCTree.JCFieldAccess select) {
+                return !(TreeInfo.symbol(select.selected) instanceof Symbol.ClassSymbol type) || open(type, new HashSet<>());
+            }
+            Tree from = path.getLeaf();
+            for (path = path.getParentPath(); path != null; from = path.getLeaf(), path = path.getParentPath()) {
+                if (path.getLeaf() instanceof JCTree.JCClassDecl type && type.defs.contains(from) && open(type.sym, new HashSet<>())) return true;
+            }
+            return false;
+        }
+
         /** Does the header of a class see a type variable or a local declaration before the members of the class around it? */
         private boolean before(Symbol symbol, TreePath head, JCTree.JCClassDecl around) {
             Tree near = head.getParentPath().getLeaf();
@@ -332,7 +346,8 @@ class JavaAttrOracle {
                 if (other) lines.add("c\t" + places.get(symbol).position + "\t" + symbol.getKind());
             }
             lines.add("a\t" + end + "\t" + (variable ? access() : "-") + "\t" + owner + "\t"
-                    + (!here(symbol) ? "-" : between(symbol, getCurrentPath()) ? "open" : "closed"));
+                    + (!here(symbol) ? "-" : between(symbol, getCurrentPath()) ? "open"
+                    : variable || mayBeField(getCurrentPath()) ? "closed" : "known"));
         }
 
         private static String written(Tree tree) {
