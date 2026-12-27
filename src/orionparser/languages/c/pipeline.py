@@ -3302,13 +3302,47 @@ class CGrammar(DeclarationRules, LexicalRules):
         if pending is not None and pending[0] > stack[-2].lexpos:       # (the member is not acted on)
             self.pending_unacted |= {self.name_offsets.get(id(node)) if isinstance(node, dict) else stack[-3].lexpos}
 
+    def member_in_width(self):
+        """The place of the name of the bit-field whose width is being read (`struct { float m : 1 + ; }`), or None: it is
+        not acted on before the width is read."""
+        stack = self._parser.symstack if getattr(self, "_parser", None) is not None else []
+        kinds, depth, opened = [symbol.type for symbol in stack], 0, None
+        for at in range(len(kinds) - 1, 0, -1):
+            if kinds[at] in (")", "]", "}"):
+                depth += 1
+            elif kinds[at] in ("(", "[", "{", "PARAM_OPEN", "BLOCK_OPEN", "FUNCTION_OPEN", "GNU_BLOCK_OPEN"):
+                if depth:
+                    depth -= 1
+                elif self.open_bracket(kinds[:at + 1]) == "tag":
+                    opened = at
+                    break
+                elif kinds[at] not in ("(", "["):
+                    return None
+        colon = next((at for at in range(opened + 1, len(kinds)) if kinds[at] == ":"), None) if opened is not None else None
+        if colon is None or kinds[colon - 1] not in ("declarator", "direct", "DECL_NAME"):
+            return None
+        node = stack[colon - 1].value
+        while isinstance(node, dict) and node.get("type") != "Identifier":
+            node = node.get("declarator")
+        return self.name_offsets.get(id(node)) if isinstance(node, dict) else stack[colon - 1].lexpos
+
+    def parameter_place(self):
+        """parameter_read(), or the place of the only specifier read so far (`int f(static while (void))`)."""
+        named, place = self.parameter_read(self._parser)
+        stack = self._parser.symstack
+        if place is None and len(stack) > 2 and stack[-2].type in ("PARAM_OPEN", ",") \
+                and self.open_bracket([symbol.type for symbol in stack]) == "PARAM_OPEN" \
+                and stack[-1].type in ("STORAGE", "STATIC", "FUNCTION_SPEC", "QUALIFIER", "modifier"):
+            place = getattr(stack[-1], "lexpos", None)
+        return named, place
+
     def keyword_for_a_name(self, token):
         """``token`` is a keyword after the declarator of a parameter without a name (`int f(int (void) __attribute__((x))
         int)`): "invalid parameter name", before the parameter is acted on."""
         if self.tolerant or token is None or getattr(self, "_parser", None) is None or not (
                 token.value in self.keywords or token.type == "GNU_ASM" and getattr(self, "gnu_extensions", False)):
             return False
-        named, place = self.parameter_read(self._parser)
+        named, place = self.parameter_place()
         return named is None and place is not None
 
     def p_error(self, token):
@@ -3330,7 +3364,10 @@ class CGrammar(DeclarationRules, LexicalRules):
             error.acts_first = self.acts_first and not getattr(error, "implicit_int", False) \
                 and not getattr(error, "pending_flush", False)
             if self.keyword_for_a_name(token):
-                error.unacted = getattr(error, "unacted", frozenset()) | {self.parameter_read(self._parser)[1]}
+                error.unacted = getattr(error, "unacted", frozenset()) | {self.parameter_place()[1]}
+            member = self.member_in_width() if not self.tolerant and not self.acts_first else None
+            if member is not None:
+                error.unacted = getattr(error, "unacted", frozenset()) | {member}
             if not self.tolerant and not self.acts_first:
                 function, name = self.declarator_read(self._parser)
                 function = function and self.knr_function is None
