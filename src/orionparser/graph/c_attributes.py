@@ -616,9 +616,8 @@ class AttributeChecks:
                 self.about(e)
                 self.check_choose_conditions(e)
         elif kind == "AssignmentExpression":
-            if self.lvalue_kind(e["left"]) == "rvalue":
-                self.about(e)
-                self.type_reject(self.op_after(e["left"], e["operator"]), "expression is not assignable")
+            self.about(e)
+            self.check_modifiable(e["left"], self.op_after(e["left"], e["operator"]))
         elif kind == "GenericSelection":
             self.check_generic(e)
         elif kind == "ArrayDeclarator" and isinstance(e.get("size"), dict):

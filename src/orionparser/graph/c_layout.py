@@ -252,7 +252,15 @@ class LayoutAttributes:
         source = self.source
         at = source.find("(", offset)
         close = self.matching_paren(at) if at >= 0 else len(source)       # (a string's parentheses are not its own)
-        return close + 1 if close < len(source) else offset + 1
+        if close < len(source):
+            return close + 1
+        depth = 0
+        while 0 <= at < len(source):            # (a quote that is not closed: `aligned(3 ' )`)
+            depth += {"(": 1, ")": -1}.get(source[at], 0)
+            at += 1
+            if not depth:
+                return at
+        return offset + 1
 
     def nested_attribute_spans(self, item):
         """[(start, end)] of the places in declarator ``item`` (an init-declarator, a member's field, a parameter, a
