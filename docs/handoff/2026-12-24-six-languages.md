@@ -749,3 +749,21 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
 | Checker JA1c(Java) | 木 `/home/user/wt/ckja1c`(`b3abf4ec`)、材料 `/home/user/ckja1c` | 実行中。JA1b の直し、全 JDK、Maker JA1c の主張と検査の差分の評価、新しい攻撃 |
 | Maker TS-D4(TS) | 木 `/home/user/wt/tsd4`、ブランチ `cloud/ts-diag4` | 実行中 |
 
+### 9.3 TS: Maker TS-D4(`cloud/ts-diag4` の `c4e4da04` を `30722540` で取り込み済み。Maker の申告。司令塔の測り直しは `lang14` で実行中)
+
+- **既存の変種の群は差 231 → 0**(`access` 504、`await` 296、`replay` 4,856、`let` 3,612、`literal` 3,024)。`check_ts_diag_variants.py` は終了コード 0。
+  **ただし新しい群 `places`(正規表現 108 種 × 置き場所 44 種、4,752 件)に差が 27 件残り、道具の `KNOWN` に 1 件ずつ登録して 0 を返す**(「27 recorded differences」と表示)。
+- 原因の分類(231 件): 位置は合うが番号が無い 163、`/a@b/` の `@`(デコレータの後ろにクラスが無いときの回復が無い)38、テンプレートの直後のテンプレート 13、
+  `[)]` の後の回復 6、閉じていない文字列の値 6、その他 5。
+- 直し: `first_pass.py`(回復の追加と `isInSomeParsingContext` 相当)、`pipeline.py`(番号の無い診断は、回復つきで読み直して**同じ位置に診断が出たときだけ**番号と長さを付ける。
+  読み直しの区間の切れ目で足りない `;` を見落とす不具合)、`await_reparse.py` `declarations.py` `jsx.py`。回帰テスト 30 件。「残る差」は `docs/conformance/README.md`。
+- Maker の実測(TypeScript 5.9.3): 診断の 4 検査は差 0。木は conformance 6,920・compiler のテスト 7,887・lib 101・`src/compiler` 77・Test262 50,585 で不一致 0、例外 0。
+  Checker の集合(TS-D、TS-D2、TS-D3 の追加分の計 114,199 例)は `744733c1` `ea6c63fc` TS-D3 のどれに対しても退行 0・例外 0・時間切れ 0・新しい誤拒否 0。
+  一致は 72,402 → 91,517(TS-D3)→ 96,806。テスト 1,504 passed。
+- 性能(同じマシンで TS-D3 と交互に 3 回、CPU 秒): `await /x/;` × 10,000 は 12.39 → 12.57、`await x;` × 10,000 は 2.66 → 2.81、クラス 4,000 個は 7.19 → 7.90(ばらつきが大きく未確定)。
+  `await /a@b/;` × 10,000 は 2.7 → 約 17 秒(前は誤って受理していた形)。
+- **残った差**: `places` の 27 件(デコレータの引数 7、クラスの頭やメンバー 9、テンプレート 4、計算された名前 2、単発 5)。Checker の B・G 群の 820 件(全部 `744733c1` から不一致)。
+  **副作用**: 番号なしだった診断に正解と違う番号が付く例が 294 件(うち位置は合って番号だけ違うのは 40 件。残り 254 件は位置が前から違う)。
+- 流していないもの(Maker): JS の J1b 系の検査、`js_graph`、Java・C・Python、Checker の深い入れ子と 100 万文字の入力の一式。
+- コミットの `Co-Authored-By` の行が指定と違う(履歴は書き換えない)。
+
