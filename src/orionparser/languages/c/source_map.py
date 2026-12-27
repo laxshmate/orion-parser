@@ -589,7 +589,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 continue                # (what holds the declarator is acted on after it: `_Alignas(int (void, int))`)
             if (acted_from is not None or getattr(error, "message", "").startswith((
                     "'void' must be the first", "argument may not have 'void'"))) and start is not None and until is not None \
-                    and start <= error.offset < until and "'regparm'" in message:
+                    and start <= error.offset < until and "'regparm'" in message and not specified:
                 continue                # (made with the function chunk: `(int __attribute__((regparm())) (int, void))1`)
             if acting is None and start is not None and until is not None and start <= error.offset < until \
                     and _TYPE_NAME_ERROR.search(message) and re.match(

@@ -820,7 +820,14 @@ class AttributeChecks:
                     return index, g
         return None
 
-    def type_attribute_errors(self, groups, chain, name_at, base=None):
+    def chunk_attribute(self, at, chain):
+        """The attribute named at ``at`` is one of a declarator chunk: after a `*`, or at the start of a parenthesis."""
+        begin = self.leading_attributes(self.attribute_around_name(at))
+        return self.source[max(0, begin - 80):begin].rstrip()[-1:] == "(" and any(
+            (self.start_of(d) or 0) > at for d in chain if d["type"] == "PointerDeclarator") or any(
+            self.start_of(d) is not None and self.start_of(d) < at for d in chain if d["type"] == "PointerDeclarator")
+
+    def type_attribute_errors(self, groups, chain, name_at, base=None, abstract=False):
         """The errors of the type attributes in ``groups``, of the declarator ``chain`` whose name is at ``name_at``, that
         Clang makes with the declarator's type and not with the declaration's attributes (spec 12.22.23 K4), held:
         (with the specified type, before the declarator's chunks; after its chunks).  The number of arguments of a
@@ -839,16 +846,20 @@ class AttributeChecks:
             count = len(item["args"] or ())
             self.about(None)
             held = self.hold(self.check_attribute_count, item, count, 1, 1)
+            in_chunk = name == "regparm" and (name_at is None or item["at"] < name_at or abstract) \
+                and self.chunk_attribute(item["at"], chain)
             if name == "regparm":
                 held = held or self.hold(self.attribute_regparm, item, None, None)
-                if function is not None:
+                if in_chunk:                # (looked at where it is written, before it goes to the function's chunk)
+                    leading = False
+                elif function is not None:
                     if not held:
                         continue
                     leading = bool(function) and not self.hold(self.check_declarator_shape, base, chain[function:]) \
                         and not any(isinstance(d.get("size"), dict) and self.hold(
                             self.check_bound, d["size"], self.constant(d["size"]), "") for d in chain[function + 1:])
             done.add(item["at"])
-            place = first if leading or name == "regparm" and function is None else last
+            place = first if leading or name == "regparm" and function is None and not in_chunk else last
             place += [(*kept[:3], ("specifiers" if place is first and function is None or name != "regparm" and leading
                                    else "later", name_at), *kept[4:]) for kept in held]
         return first, last

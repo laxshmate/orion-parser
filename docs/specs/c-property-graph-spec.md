@@ -4292,7 +4292,7 @@ Zh の版は、閉じ括弧の間に空白のある属性の誤拒否のため�
 Checker 6 の報告(`docs/handoff/2026-12-25-checker6-report.md`)の差し戻し。正解役は clang 18.1.8(`-std=c17`。GNU モードは `-fgnu-keywords`、厳密モードは `-pedantic-errors`、x86-64・ARM・AArch64)。`GRAPH_SCHEMA_VERSION` は 26 のまま(判定だけの変更)。
 
 - **K1 属性の引数の中の拡張**: 通常の式と同じ抑止を受ける。引数の型名・`_Generic` などを C の構文解析器で読むとき、その位置の `#pragma GCC|clang diagnostic` と `__extension__` を元のファイルの答えで判定する(`parse_with_positions(override=…)`。以前は警告の群を切っても誤り)。
-  定義済みの列挙型(まだ定義の途中のものも)の名前は前方参照ではない(`enum e { A = 8 }; int x __attribute__((aligned(sizeof(enum e))));`)。同じ名前の構造体があれば、タグの種類の不一致(`use of 's' with tag type …`)で、前方参照の拡張ではない(普通の宣言 `struct s { int m; }; enum s *x;` でも)。
+  定義済みの列挙型(まだ定義の途中のものも)の名前は前方参照ではない(`enum e { A = 8 }; int x __attribute__((aligned(sizeof(enum e))));`。2026-12-27 までは、同じ名前の typedef があると — `typedef enum e { … } e;` — 前方参照として拒否していた: §12.22.24 L3)。同じ名前の構造体があれば、タグの種類の不一致(`use of 's' with tag type …`)で、前方参照の拡張ではない(普通の宣言 `struct s { int m; }; enum s *x;` でも)。
   グラフの側の文言の群: `zero size arrays` は `-Wzero-length-array`、2 進数は `-Wgnu-binary-literal`、`'_Alignof' applied to an expression` は `-Wgnu-alignof-expression`(`-Wgnu` に入り `-Wpedantic` には入らない)、`?:` の省略と文の式もそれぞれの群。
   配列を複合リテラルで初期化する拡張は `-Wgnu-compound-literal-initializer`(`-Wgnu` `-Wpedantic`)の Extension で、`__extension__` でも黙る。
 - **K2 整列**: `_Alignof` は配列の要素の型を見る(`_Alignof(int[])`、`__alignof__(g)`、柔軟配列。`_Alignof(struct q[])` は誤り)。関数型の整列は 3 ターゲットとも 4(`sizeof` は 1)。`_Alignas(型)` の型の誤りは、その型の位置で `_Alignof` と同じ(`_Alignas(struct q)`、厳密モードの `_Alignas(int(void))` `_Alignas(void)`)。
@@ -4305,7 +4305,7 @@ Checker 6 の報告(`docs/handoff/2026-12-25-checker6-report.md`)の差し戻し
   5. 宣言の属性の列(`aligned` の値・`mode`・`_Alignas` の値。書かれた順)→ 弱すぎる整列 → 再宣言 → 初期化子。
   変数・typedef・メンバ・仮引数・K&R の宣言で同じ。名前のラベルの後の `regparm` はラベルのもので、調べない。
 - **K5 型名の属性**: 型名(`sizeof` `_Alignof` `__typeof__` `_Atomic` `_Alignas` キャスト)の中の属性は、その型名のもの(以前は外側の宣言の属性として扱うことがあった)。順は K4 と同じ。`mode` `aligned` の値は調べない。
-  配列か引数の並びで終わる型名の後に属性は書けず、属性の始まりで `expected ')'`。このとき `sizeof` `_Alignof` `__typeof__` とキャストでは型名の型の誤りは出ない(型は `)` の後で作る)。`_Atomic( )` `_Alignas( )` `_Generic` の関連・`__builtin_va_arg` では型を先に作るので、型の誤りが先。`__builtin_va_arg(u, int __attribute__((vector_size(3))))` は型の側が先。
+  配列か引数の並びで終わる型名の後に属性は書けず、属性の始まりで `expected ')'`(`)` で終わる**指定子** `__typeof__( )` `_Atomic( )` の後には書ける。2026-12-27 までの実装はこれも拒否していた: §12.22.24 L1)。このとき `sizeof` `_Alignof` `__typeof__` とキャストでは型名の型の誤りは出ない(型は `)` の後で作る)。`_Atomic( )` `_Alignas( )` `_Generic` の関連・`__builtin_va_arg` では型を先に作るので、型の誤りが先。`__builtin_va_arg(u, int __attribute__((vector_size(3))))` は型の側が先。
 - **K6 仮引数・K&R の宣言**: 読み終えた仮引数は、後ろの構文の誤り(`= 1` `: 2` `{ }` `5`)より先に処理する(`int f(int x(int, void) = 1);` は `void`)。読みかけの仮引数(`int f(int x[2 3])`)は処理しない。仮引数の先頭の属性の引数 → 大きさの式 → 後の属性の引数。
   括弧で終わる宣言子の後の属性の後に `[` `(` は書けない(`int f(int (*x) __attribute__((unused)) [2]);` は `expected ')'`、ファイル有効範囲の関数は `expected function body after function declarator`。以前は受理するか、宣言子の続きとして読んだ)。
   K&R の頭の属性の後の `_Noreturn` は構文の誤りで、関数の属性の検査より先。K&R の宣言の `_Atomic( )` は本体が無くても調べる。
@@ -4364,7 +4364,7 @@ Checker 6 の報告(`docs/handoff/2026-12-25-checker6-report.md`)の差し戻し
 | ve | 1240 | 1184 → 1184 / 1175 → 1175 | 1184 → 1184 / 1175 → 1175 | 1184 → 1184 / 1175 → 1175 |
 | tg | 1208 | 1189 → 1191 / 1194 → 1197 | 1191 → 1191 / 1197 → 1197 | 1193 → 1193 / 1199 → 1199 |
 
-- 上の全部で、`62290dfb` で一致していて合わないもの 0(x86-64 の 15 組では `eb8f8583` で 65 / 188)、`eb8f8583` で一致していて合わなくなったもの 0、`62290dfb` に対する新しい誤拒否 0(14 / 138)、内部エラー 0(3 / 3)、時間切れ 0。最小例 `r1`〜`r19` の退行 0。
+- **上に挙げた組の中では**(新しい入力では成り立たない。Checker 7 の 8 組 10,600 本では `62290dfb` に対する退行が 3 ターゲットとも GNU 474・厳密 568 判定、うち誤拒否 364・438: §12.22.24)、`62290dfb` で一致していて合わないもの 0(x86-64 の 15 組では `eb8f8583` で 65 / 188)、`eb8f8583` で一致していて合わなくなったもの 0、`62290dfb` に対する新しい誤拒否 0(14 / 138)、内部エラー 0(3 / 3)、時間切れ 0。最小例 `r1`〜`r19` の退行 0。
 - 乱数で壊した入力(seed 71、700 本 × 2 モード): 退行 0、通常の解析の内部エラー 0。型の配置(x86-64、891 本)は両モードとも全部一致。コーパス(x86-64、297 本 × 2 モード)は 594 判定が全部一致。
 - `check_c_cases` 172 / 46、`check_c_pedantic` は変種 `w9zk_*` 1,041 本を足した 10,341 本・20,682 回で差 0、`check_c_target_builtins` 差 0。`check_c_dataflow`(GNU / 厳密)0 / 0、`check_c_graph` 不一致 0、`check_c_cache` 0。テストは `tests/graph/test_c_audit9_zk.py`(170 例、3 ターゲット × 2 モード)。
 

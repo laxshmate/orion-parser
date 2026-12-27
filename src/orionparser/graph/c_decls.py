@@ -268,7 +268,12 @@ class DeclChecks:
         with its chunk (chunk_errors)."""
         extras = [(self.chunk_of(kept[0], chain), kept) for kept in held]
         self.check_declarator_shape_types(base, chain, name, specifiers, extras)
-        self.release([kept for _, kept in extras])          # (of the chunks not looked at)
+        for index, kept in sorted(extras, key=lambda extra: -extra[0]):         # (of the last chunk)
+            for outer in reversed(chain[index + 1:] if name else ()):
+                size = outer.get("size") if outer["type"] == "ArrayDeclarator" else None
+                if isinstance(size, dict) and not has_statement_expression(size):
+                    self.check_bound(size, self.constant(size), name)
+            self.release([kept])
         self.check_vla_used(chain)
 
     def chunk_of(self, offset, chain):
@@ -316,8 +321,16 @@ class DeclChecks:
         t = base
         of_base = True              # (t is ``base`` or an array of it: its base element type is ``base``)
         for index in range(len(chain) - 1, -1, -1):
-            for extra in [e for e in extras if e[0] > index]:
+            for extra in sorted((e for e in extras if e[0] > index), key=lambda e: -e[0]):
                 extras.remove(extra)
+                for outer in reversed(chain[extra[0] + 1:]):        # (the values of the bounds of the chunks before it)
+                    size = outer.get("size") if outer["type"] == "ArrayDeclarator" and name else None
+                    if isinstance(size, dict) and not has_statement_expression(size):
+                        self.check_bound(size, self.constant(size), name)
+                if any(d["type"] == "FunctionDeclarator" for d in chain[:extra[0]]):
+                    # (made before the function's chunk: `int * __attribute__((regparm(9))) f(void, int)`)
+                    own = self.acting[1] if isinstance(self.acting, tuple) else self.acting
+                    self.acting_on(("specifiers", own), self.release, [extra[1][:3]])
                 self.release([extra[1]])
                 self.about(None)
             d = chain[index]
@@ -881,7 +894,7 @@ class DeclChecks:
         end = self.end_of(type_name)
         begin = self.declarator_begin(type_name["declarator"]) if type_name.get("declarator") is not None else end
         first, last = self.type_attribute_errors(leading + trailing, chain, end if begin is None else begin,
-                                                 self.spec_ft(type_name["specifiers"])) \
+                                                 self.spec_ft(type_name["specifiers"]), abstract=True) \
             if leading or trailing else ((), ())
         if leading:
             typed = self.typed_specifier(type_name["specifiers"])
@@ -915,9 +928,15 @@ class DeclChecks:
                     last += self.hold(self.type_reject, self.attribute_name_at(at, own[0][1]),
                                       f"invalid vector element type {self.show(t)}")
                     last.sort(key=lambda kept: kept[0])
+        if last and not bounds:             # (the builder's: it looks at them later)
+            bounds = [kept for d in chain if d["type"] == "ArrayDeclarator" and isinstance(d.get("size"), dict)
+                      and not has_statement_expression(d["size"]) for kept in self.hold(
+                          self.check_bound, d["size"], self.constant(d["size"]), "")]
         made = self.hold(self.check_declarator_shape, base, chain, specifiers=type_name["specifiers"],
                          held=[*bounds, *last])
-        self.release([(*kept[:2], type_name) for kept in made])         # (once its `)` is read)
+        for kept in made:                                               # (once its `)` is read)
+            specified = isinstance(kept[3], tuple) and kept[3][0] == "specifiers"
+            self.acting_on(kept[3] if specified else self.acting, self.release, [(*kept[:2], type_name)])
 
     # -- objects -----------------------------------------------------------------------------------------------
     def check_object_type(self, node, name, offset, t, storage, init, chain):
@@ -1324,7 +1343,16 @@ class DeclChecks:
         values += self.declared_alignments(groups)
         if not max(values):
             return
-        found = self.evaluator.size_align(ct, dims)
+        element = t
+        while element is not None and element[0] == "a":
+            element = element[1]
+        shape = vector_shape(element[1]) if element is not None and element[0] == "b" else None
+        found = None
+        if shape is not None:                   # (a vector its attribute makes)
+            layout = self.evaluator.scalar_layout(shape[0])
+            key = f"__vector_size_{shape[1] * layout[0]}_{shape[0].replace(' ', '_')}" if layout else None
+            found = self.evaluator.size_align((key, ()), []) if key in self.vector_types else None
+        found = found or self.evaluator.size_align(ct, dims)
         if found is None or not isinstance(found[1], int):
             return
         if max(values) < found[1]:
@@ -1360,6 +1388,7 @@ class DeclChecks:
             return
         if e.get("type") == "TypeName" and self.names_unresolved(e):
             self.type_name_beginning(e)         # (what is written before the name that is not known)
+            self.check_attribute_parse(self.type_name_groups(e)[1])
         elif e.get("type") == "TypeName":
             if self.check_on and not has_statement_expression(e) and not self.names_unresolved(e) and not self.defines_tag(e):
                 self.acting_on(None, self.attribute_operands, e)

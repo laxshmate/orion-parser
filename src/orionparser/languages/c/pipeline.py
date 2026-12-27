@@ -2183,9 +2183,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                 error.cut, error.completion = end, text
         return error
 
-    def before_declarator(self, error):
-        """``error``, reported before Sema acts on the declarator being read."""
-        for name in (self.declarator_read(self._parser)[1], self.parameter_read(self._parser)[1]):
+    def before_declarator(self, error, parameter=True):
+        """``error``, reported before Sema acts on the declarator being read (``parameter``: nor on the parameter)."""
+        for name in (self.declarator_read(self._parser)[1], self.parameter_read(self._parser)[1] if parameter else None):
             if name is not None:
                 error.unacted = getattr(error, "unacted", frozenset()) | {name}
         return error
@@ -2509,7 +2509,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                     # (the attributes read so far, closed: the errors of their arguments come first)
                     error.after_previous = missing[2]
                     error.cut, error.completion = offset - (missing[1] == 1), ")) " + error.completion
-                raise self.before_declarator(error)
+                raise self.before_declarator(error, parameter=not getattr(token, "asm_opening", False)
+                                             or self.parameter_read(parser)[0] is None)
             if getattr(token, "lex_error", None) is not None:
                 raise self.error(*token.lex_error)  # an error after a reported extension (lexer.py t_NUMBER)
             if token.type == "GNU_EXTENSION" and close_pending and braces and braces[-1] is None:

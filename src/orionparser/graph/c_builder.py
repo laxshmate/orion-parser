@@ -1071,9 +1071,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                                           following[0] if following else None)
                         sema = self.hold(self.check_attribute_sema, groups, "field", self.declaration_ft(info, []), "",
                                          spec_start=self.start_of(member)) if groups else []
-                        self.release(self.attributes_as_written(
+                        made = self.attributes_as_written(
                             self.by_place(sema, modes),
-                            self.hold(self.check_alignas, info, info["base"], [], None, (), True)))
+                            self.hold(self.check_alignas, info, info["base"], [], None, (), True))
+                        self.acting_on(("later", self.start_of(member)), self.release, [kept[:3] for kept in made])
                     continue
                 name, chain = self.chain(field["declarator"])
                 own = self.name_offset(field["declarator"])     # (Sema of this declarator: acting_on; audit9 Zc)
@@ -1222,8 +1223,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         declaration)."""
         width = field["width"]
         prebuilt = self.expr(width) if self.fn is not None and _has_statement_expression(width) else None
-        held = self.hold(self.check_bitfield, width, self.folded(width), None, self.start_of(member),
-                         self.declaration_ft(info, []), self.start_of(member))
+        begins = self.leading_attributes(self.start_of(member))
+        held = self.hold(self.check_bitfield, width, self.folded(width), None, begins,
+                         self.declaration_ft(info, []), begins)
         loc = self.loc(member)
         ct = (info["base"][0], info["base"][1])
         idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.:{index}")
