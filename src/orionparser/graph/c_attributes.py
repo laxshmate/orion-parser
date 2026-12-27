@@ -339,7 +339,7 @@ class AttributeChecks:
         if first is not None:
             start = self.declaration_begin(decl)
             spans = [(self.start_of(s), self.end_of(s)) for s in decl.get("specifiers") or ()
-                     if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)]
+                     if isinstance(s, dict) and s.get("type") in self._TAGGED]
             groups = [g for g in self.group_offsets(start, self.declarator_begin(first))
                       if not any(a is not None and b is not None and a <= g < b for a, b in spans)]
         end = self.item_begin(following) if following is not None else self.end_of(decl)
@@ -417,7 +417,7 @@ class AttributeChecks:
                 end = start
         groups = self.group_offsets(self.leading_attributes(self.start_of(definition)), end)
         spans = [(self.start_of(s), self.end_of(s)) for s in definition.get("specifiers") or ()
-                 if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)]
+                 if isinstance(s, dict) and s.get("type") in self._TAGGED]
         # (not those of its parameters: in its parameter lists; audit9 X)
         spans += self.parameter_list_spans(definition.get("declarator"))
         return [g for g in groups if not any(a is not None and b is not None and a <= g < b for a, b in spans)]
@@ -429,7 +429,7 @@ class AttributeChecks:
         groups = []
         if first is not None and self.declarator_begin(first) is not None:
             spans = [(self.start_of(s), self.end_of(s)) for s in member.get("specifiers") or ()
-                     if isinstance(s, dict) and (s.get("members") is not None or s.get("enumerators") is not None)]
+                     if isinstance(s, dict) and s.get("type") in self._TAGGED]
             groups = [g for g in self.group_offsets(self.leading_attributes(self.start_of(member)), self.declarator_begin(first))
                       if not any(a is not None and b is not None and a <= g < b for a, b in spans)]
         position = next((i for i, f in enumerate(fields) if f is field), None)
@@ -540,6 +540,8 @@ class AttributeChecks:
         """What Clang finds as it reads the type name of a cast: the arguments of its attributes, the operands of its
         `__typeof__` and `_Atomic( )`, the bounds; its type is made in ActOnCastExpr, once the operand is read."""
         self.type_name_beginning(type_name)
+        if self.defines_tag(type_name):
+            return                      # (its body comes before the bounds: the builder's order)
         for spec in type_name["specifiers"]:
             operand = (spec.get("operand") or spec.get("target")) if isinstance(spec, dict) \
                 and spec.get("type") in ("GNUTypeof", "AtomicType") else None
@@ -876,10 +878,10 @@ class AttributeChecks:
                 continue
             low, high, wanted, error = known
             # (those of a label before the declaration: ProcessDeclAttributes of the label, once its statement is read)
-            labelled = kind in ("var", "function", "typedef") and self.unlabelled([item["at"]]) == []
+            labelled = kind == "label" or kind in ("var", "function", "typedef") and self.unlabelled([item["at"]]) == []
             if labelled and wanted is not None and not error:
                 continue                    # (a label is no subject of it: ignored)
-            self.about(self.cur_decl if labelled else None)
+            self.about(None if not labelled else self.cur_decl if kind != "label" else declarator)
             if wanted is not None and not (wanted & subjects):
                 if error:
                     at = getattr(self, "attr_declarator_at", None)

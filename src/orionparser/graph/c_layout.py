@@ -134,6 +134,8 @@ class LayoutAttributes:
         self.typedef_aligns = {}        # typedef Type -> the alignment its `aligned` gives (bytes; None: unknown)
         self.var_aligns = {}            # Var -> its `_Alignas` / `aligned` alignment (bytes; None: unknown)
         self.vector_types = {}          # the base of a vector ctype -> (element type words, size in bytes)
+        self.forward_attributes = {}    # struct / union / enum Type declared, not defined yet -> its attributes so far
+        self.tag_references = set()     # ids of the specifiers without a body whose attributes were looked at
         self.owned_attributes = set()   # offsets of attributes a struct / union / enum took
         self.tag_attribute_groups = {}  # id(specifier) -> (groups before the body, groups after it)
         items = []
@@ -355,13 +357,19 @@ class LayoutAttributes:
         return start if declarations and declarations[0] is decl else self.leading_attributes(start)
 
     def outside_types(self, found, specifiers):
-        """``found`` without the attributes written inside a struct / union / enum body of ``specifiers``."""
+        """``found`` without the attributes written inside a struct / union / enum specifier of ``specifiers`` (in its
+        body, or before its tag: the tag's, `struct __attribute__((aligned(16))) s x;`)."""
         spans = [(self.start_of(spec), self.end_of(spec)) for spec in specifiers or ()
-                 if isinstance(spec, dict) and (spec.get("members") is not None
-                                                or spec.get("enumerators") is not None
-                                                or spec.get("type") in ("GNUTypeof", "AtomicType",
-                                                                        "AlignmentSpecifier"))]
+                 if isinstance(spec, dict) and spec.get("type") in ("GNUTypeof", "AtomicType", "AlignmentSpecifier",
+                                                                    "StructSpecifier", "UnionSpecifier", "EnumSpecifier")]
         return [f for f in found if not any(a is not None and b is not None and a <= f[0] < b for a, b in spans)]
+
+    def tag_reference_groups(self, spec):
+        """The attributes between the keyword and the tag of ``spec``, a specifier without a body, the first time."""
+        if not self.attribute_offsets or id(spec) in self.tag_references or getattr(self, "in_evaluator", 0):
+            return []
+        self.tag_references.add(id(spec))
+        return self.group_offsets(self.start_of(spec), self.end_of(spec))
 
     def leading_attributes(self, offset):
         """``offset`` moved back over the attributes written right before it (the lexer dropped them, so a
@@ -439,7 +447,7 @@ class LayoutAttributes:
         if start is None or end is None:
             return
         brace = self.source.find("{", start, end)
-        found = self.attributes_in(start, brace if brace >= 0 else end)
+        found = self.forward_attributes.pop(node, []) + self.attributes_in(start, brace if brace >= 0 else end)
         head = [o for o in self.offsets_at(start) if start <= o < (brace if brace >= 0 else end)]
         tail = []
         at = end

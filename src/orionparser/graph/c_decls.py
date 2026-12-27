@@ -708,10 +708,14 @@ class DeclChecks:
         bodies, self.walked_bodies = self.walked_bodies, []
         self.prototype_bodies |= bool(bodies)
         if made or bodies and self.define_bodies:
+            # (an error of the declarator's Sema: the specifiers before its name are read)
+            acting = made[0][3] if made and len(made[0]) > 3 else None
+            named = acting[1] if isinstance(acting, tuple) else acting
+            reached = max(made[0][0], named or 0) if made else 0
             opened = []                         # (the parameter lists each stands in: their scopes)
             try:
                 for spec, lists in bodies:
-                    if made and (self.start_of(spec) or 0) >= made[0][0] or id(spec) in self.defined_tags:
+                    if made and (self.start_of(spec) or 0) >= reached or id(spec) in self.defined_tags:
                         continue
                     while len(opened) > len(lists) or any(a is not b for a, b in zip(opened, lists)):
                         self.pop()
@@ -813,11 +817,14 @@ class DeclChecks:
         self.release(last)
         # (the attributes after the name: once the declarator's type is made, `int f(int x(void a, int b)
         # __attribute__((aligned(3))));`; spec 12.22.22)
-        self.type_attributes(name_at, self.release, [kept for kept in made if kept not in specified])
-        if groups:
-            self.type_attributes(name_at, self.check_attribute_sema, groups, "param",
-                                 self.derive_ft(self.spec_ft(p["specifiers"]), pchain), name or "",
-                                 declarator=p.get("declarator"), spec_start=self.start_of(p))
+        rest = [kept for kept in made if kept not in specified]
+        alignas = [kept for kept in rest if kept[1].startswith("'_Alignas'")]
+        rest = [kept for kept in rest if kept not in alignas]
+        self.type_attributes(name_at, self.release, rest)
+        attributes = self.hold(self.type_attributes, name_at, self.check_attribute_sema, groups, "param",
+                               self.derive_ft(self.spec_ft(p["specifiers"]), pchain), name or "",
+                               declarator=p.get("declarator"), spec_start=self.start_of(p)) if groups else []
+        self.release(self.attributes_as_written(attributes, alignas))
 
     def check_new_tag_element(self, specifiers, chain):
         """`void f(struct S a[]);` with no `struct S` in scope: the parameter declares a new, incomplete
@@ -1334,9 +1341,11 @@ class DeclChecks:
         if e.get("type") == "TypeName":         # (`_Alignas(type)`)
             self.acting_on(None, self.type_operand_errors, e, "_Alignof", e, self.start_of(e))
 
-    def read_at_once(self, e):
+    def read_at_once(self, e, assignments=False):
         """operand_errors knows all the checks of the expression ``e``: no assignment and no braces (a compound
         literal's initializers) in it, which are checked as the graph is built."""
+        if assignments:             # (those are looked at too, not for all that is wrong: the builder does it again)
+            return "{" not in self.source[self.start_of(e) or 0:self.end_of(e) or 0]
         return re.search(r"[{]|\+\+|--|(?<![=!<>])=(?!=)|<<=|>>=", self.source[self.start_of(e) or 0:self.end_of(e) or 0]) is None
 
     typeof_checked = frozenset()
@@ -1347,7 +1356,7 @@ class DeclChecks:
         if not self.check_on or id(e) in self.typeof_checked or getattr(self, "in_evaluator", 0):
             return
         self.typeof_checked.add(id(e))
-        if not self.read_at_once(e):
+        if not self.read_at_once(e, assignments=True):
             return
         if e.get("type") == "TypeName" and self.names_unresolved(e):
             self.type_name_beginning(e)         # (what is written before the name that is not known)
@@ -1434,6 +1443,10 @@ class DeclChecks:
             made = self.nodes_category(self.tags[-1].get(tag)) \
                 if len(self.tags) - 1 == self.walked_tags[-1][0] else None       # (one an attribute's argument named)
             known = scope[tag][0] if tag in scope else made if defined and not member else self.visible_tag(tag)
+            groups = self.tag_reference_groups(tree) if not defined else ()
+            self.check_attribute_parse(groups)
+            if groups and known in (None, keyword):
+                self.acting_on(None, self.check_attribute_sema, groups, "enum" if keyword == "enum" else "tag", None, tag)
             if known not in (None, keyword):
                 self.about(None)
                 self.acting_on(None, self.type_reject, self.start_of(tree),

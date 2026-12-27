@@ -467,6 +467,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         def edit(source, cut=cut, completed=completed):
             tail = f" int {completed.removeprefix('0 ')} " if _attributes_alone(source, cut) else f" {completed} "
             rest = source[cut:]
+            for at, length in getattr(error, "refused", ()):        # (a specifier that is no other's error)
+                source = source[:at] + " " * length + source[at + length:]
             if len(rest) > len(tail):       # (the same length: the line map stays as it is)
                 tail += "".join(c if c in "\r\n" else " " for c in rest[len(tail):])
             return source[:cut] + tail
@@ -636,7 +638,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
 
 
 # (the errors of GetFullTypeForDeclarator, for a type name)
-_TYPE_NAME_ERROR = re.compile(r": (?:'void' must be the first|array size|size of array|zero size|array is too large|array has|function cannot return|"
+_TYPE_NAME_ERROR = re.compile(r": (?:'void' must be the first|'type name' declared as|array size|size of array|zero size|array is too large|array has|function cannot return|"
                               r"_Atomic cannot|__\w+ is not supported on this target|invalid vector|vector.size|'\w*vector\w*' attribute|'regparm'|zero vector)")
 
 
@@ -661,7 +663,8 @@ def _first_found(found):
     for item in found[1:]:
         # (two expressions: the one that ends before the other starts was acted on first, whatever the order the
         # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
-        if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4]:
+        if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4] \
+                and "_Atomic cannot be applied" not in item[1]:      # (made with the declarator, after its bounds)
             first = item
     return first[1]
 

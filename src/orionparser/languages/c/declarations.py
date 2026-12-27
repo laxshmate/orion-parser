@@ -487,17 +487,22 @@ class DeclarationRules:
                                            state)
         state["mods"].append((value, offset))
 
-    def specifier_error(self, offset, message, state):
+    def specifier_error(self, offset, message, state, refused=()):
         """An error at a declaration specifier: the arguments of the attributes and of the `_Alignas` written before it
-        are read (the text cut there, made a declaration, is looked at first); spec 12.22.23 K4."""
+        are read (the text cut there, made a declaration, is looked at first); spec 12.22.23 K4.  ``refused``: the error is
+        made once all the specifiers are read (DeclSpec::Finish, `unsigned float __attribute__((aligned(u))) x;`), and
+        that text has none of these, [(offset, specifier)]; spec 12.22.24 L4."""
         error = self.error(offset, message)
         closing = self.completion_here()
         if not self.tolerant and closing is not None and not getattr(error, "pending_flush", False):
             typed = any(state[slot] for slot in ("width", "sign", "complex", "type"))
-            error.cut = offset
+            error.cut, error.completed = offset, True
+            if refused:
+                error.cut = error.process_at = offset = self.lookahead_offset
+                error.refused = [(at, len(word)) for at, word in refused if self.source.startswith(word, at)]
             kinds = [sym.type for sym in self._parser.symstack]
             parameter = self.open_bracket(kinds) == "PARAM_OPEN"
-            named = not closing.startswith(")") or parameter
+            named = not closing.startswith((")", ",", ":")) or parameter        # (no type name)
             error.completion = ("" if typed else "int ") + ("orion_declared " if named else "") + closing
             if not named:               # (the type of the type name is not made)
                 begin = min([offset, *(state[slot][1] for slot in ("width", "sign", "complex", "type") if state[slot]),
@@ -550,21 +555,24 @@ class DeclarationRules:
         width, sign, complex_, type_ = state["width"], state["sign"], state["complex"], state["type"]
         tname = type_[0] if type_ else None
         if sign is not None and tname is not None and tname not in _SIGNABLE:
-            raise self.specifier_error(sign[1], f"'{_shown(tname)}' cannot be signed or unsigned", state)
+            raise self.specifier_error(sign[1], f"'{_shown(tname)}' cannot be signed or unsigned", state,
+                                       [(sign[1], sign[0])])
         if sign is not None and tname is None:
             tname = "int"
         if width is not None:
             if tname is None:
                 tname = "int"
             elif not (tname == "int" or (width[0] == "long" and tname == "double")):
-                raise self.specifier_error(width[1], f"'{width[0]} {_shown(tname)}' is invalid", state)
+                raise self.specifier_error(width[1], f"'{width[0]} {_shown(tname)}' is invalid", state,
+                                           [(width[1], width[0].split()[0])])
         if complex_ is not None and complex_[0] == "_Complex":
             if tname is None:
                 self.require_gnu(complex_[1], "plain '_Complex' requires a type specifier")
             elif tname in ("int", "char", "__int128"):
                 self.require_gnu(type_[1] if type_ else complex_[1], "complex integer types")
             elif tname not in _COMPLEXABLE:
-                raise self.specifier_error(complex_[1], f"'_Complex {_shown(tname)}' is invalid", state)
+                raise self.specifier_error(complex_[1], f"'_Complex {_shown(tname)}' is invalid", state,
+                                           [(complex_[1], complex_[0])])
         if complex_ is not None and complex_[0] == "_Imaginary":
             raise self.error(complex_[1], "imaginary types are not supported")
 
@@ -1193,7 +1201,9 @@ class DeclarationRules:
         for kinds, what in (({"STORAGE", "STATIC"}, "storage class"), ({"FUNCTION_SPEC"}, "function specifier")):
             for specifier, offset in mods:
                 if isinstance(specifier, str) and self.keywords.get(specifier) in kinds:
-                    raise self.error(offset, f"type name does not allow {what} to be specified")
+                    raise self.specifier_error(offset, f"type name does not allow {what} to be specified", state, [
+                        (at, word) for word, at in mods if isinstance(word, str)
+                        and self.keywords.get(word) in ("STORAGE", "STATIC", "FUNCTION_SPEC")])
 
     def p_type_name(self, p):
         """type_name : specifiers

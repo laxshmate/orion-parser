@@ -883,7 +883,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
 
     def type_name_of(self, node, type_name, start=50, record=True, evaluated=False):
         """A type name used by an operator: ``operand_type``, type edges and its array bounds as nodes."""
-        if self.attribute_offsets and self.type_name_groups(type_name) != ([], []) and not self.defines_tag(type_name):
+        if (self.attribute_offsets and self.type_name_groups(type_name) != ([], []) or any(
+                isinstance(s, dict) and s.get("type") == "AtomicType" for s in type_name["specifiers"])) \
+                and not self.defines_tag(type_name):
             # (the bounds are read before the type is made: `sizeof(__attribute__((regparm(9))) int[y.m])`)
             self.type_name_beginning(type_name)
             self.bound_errors(self.chain(type_name["declarator"])[1], ())
@@ -940,15 +942,23 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             return done, True
         fixed = keyword == "enum" and spec.get("fixedType") is not None
         fixed_name = self.fixed_enum_type(spec) if fixed else None
+        groups = self.tag_reference_groups(spec) if body is None else ()
+        self.check_attribute_parse(groups)
         self.check_tag(spec, keyword, standalone)
+        if groups:
+            self.check_attribute_sema(groups, "enum" if keyword == "enum" else "tag", None, tag or "")
         if body is None:
             if tag:
                 found = self.tags[-1].get(tag) if standalone or fixed else self.lookup_tag(tag)
                 if found is not None:
                     if keyword == "enum":
                         self.check_enum_redeclaration(spec, found, fixed, fixed_name, standalone)
+                    if standalone and self.attribute_offsets and not self.nodes[found].get("is_complete"):
+                        self.forward_attributes.setdefault(found, []).extend(
+                            self.attributes_in(self.start_of(spec), self.end_of(spec)))
                     return found, False
             node = self.new_type(spec, keyword, tag, complete=fixed)
+            self.forward_attributes[node] = self.attributes_in(self.start_of(spec), self.end_of(spec))
             if fixed:
                 self.set_fixed_enum(node, fixed_name)
             return node, False
@@ -1054,15 +1064,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                                           None, self.leading_attributes(self.start_of(member)), seen)
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
                         self.check_attribute_parse([g for g in groups if at is not None and g > at])
-                        self.check_alignas(info, info["base"], [], None, (), True)
-                        if groups:
-                            self.check_attribute_sema(groups, "field", self.declaration_ft(info, []), "",
-                                                      spec_start=self.start_of(member))
                         # (its `aligned` / `packed` / `mode` place it as a named one's do — audit8 R22)
                         position = next(i for i, f in enumerate(member["members"]) if f is field)
                         following = member["members"][position + 1:]
-                        self.member_layout_attrs(self.layout_items[node][-1], member, field,
-                                                 following[0] if following else None)
+                        modes = self.hold(self.member_layout_attrs, self.layout_items[node][-1], member, field,
+                                          following[0] if following else None)
+                        sema = self.hold(self.check_attribute_sema, groups, "field", self.declaration_ft(info, []), "",
+                                         spec_start=self.start_of(member)) if groups else []
+                        self.release(self.attributes_as_written(
+                            self.by_place(sema, modes),
+                            self.hold(self.check_alignas, info, info["base"], [], None, (), True)))
                     continue
                 name, chain = self.chain(field["declarator"])
                 own = self.name_offset(field["declarator"])     # (Sema of this declarator: acting_on; audit9 Zc)
@@ -1089,7 +1100,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 # the attributes: spec 12.22.23 K7)
                 early = width is not None and not has_statement_expression(width) and not self.names_unresolved(width) \
                     and self.read_at_once(width)
-                if early:
+                if early or width is not None and not has_statement_expression(width) \
+                        and not self.names_unresolved(width) and self.read_at_once(width, assignments=True):
                     self.bound_errors(chain, ())
                     self.operand_errors(width)
                 typed = []
@@ -1127,7 +1139,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 bit_width = self.folded(width) if width is not None else None   # None when not solved
                 held = None
                 if width is not None:
-                    held = self.hold(self.acting_on, own, self.check_bitfield, width, bit_width, name,
+                    held = self.hold(self.acting_on, ("later", own), self.check_bitfield, width, bit_width, name,
                                      self.name_offset(field["declarator"]), member_ft, self.start_of(member))
                 if early:
                     later, held = later + held, None
@@ -4327,7 +4339,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                             **({"local": True, "declared_at": self.label_declared_at(s["key"])} if "key" in s else {}))
             fn.labels[key] = node
             fn.label_context[key] = tuple(fn.protected)
-            self.sub(node, s["body"], "body", 0)
+            body, groups = s["body"], []
+            begin = self.start_of(body) if self.attribute_offsets and not (
+                body["type"] == "Declaration" and body.get("declarators")) else None      # (else with its declarators)
+            if begin is not None:
+                groups = self.group_offsets(self.leading_attributes(begin), begin)
+            self.check_attribute_parse(groups)
+            self.sub(node, body, "body", 0)
+            if groups:                      # (ParseLabeledStatement: the label's, once the statement is read)
+                whole = self.keep({"type": "LabelAttributes"}, begin, (self.end_of(body) or begin) + 1)
+                self.check_attribute_sema(groups, "label", None, declarator=whole)
         else:
             self.fail(s, f"unknown statement node {kind}")
         fn.stmt_map[id(s)] = node
