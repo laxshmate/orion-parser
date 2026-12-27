@@ -609,7 +609,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         return None
 
     def lookup_tag(self, name):
-        for scope in reversed(self.tags):
+        walked = self.walked_tag(name) if self.walked_tags else None
+        for scope in reversed(self.tags if walked is None else self.tags[walked[0]:]):  # (what a prototype declares hides it)
             found = scope.get(name)
             if found is not None:
                 return found
@@ -728,7 +729,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                                          + ([inner] if inner else []))
                     text += f"[{inner}]"
                 else:
-                    text += "(" + ", ".join(self.param_text(p, values) for p in node["parameters"]) + ")"
+                    self.push()             # (a tag a length names first is the prototype's: `int (int x[sizeof(enum t *)])`)
+                    try:
+                        text += "(" + ", ".join(self.param_text(p, values) for p in node["parameters"]) + ")"
+                    finally:
+                        self.pop()
         return base + (" " + text if text else "")
 
     def param_text(self, param, values=False):
@@ -764,8 +769,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 base = (found, ()) if found is not None and self.nodes[found]["kind"] == M.TYPE else (
                     (spec["name"], M.REASON_TYPE_NAME, spec), ())
             elif kind in ("StructSpecifier", "UnionSpecifier", "EnumSpecifier"):
-                if spec.get("members") is not None or spec.get("enumerators") is not None:
-                    self.attributes_read_before(spec, specs)
+                if spec.get("members") is not None or spec.get("enumerators") is not None \
+                        or self.attribute_offsets and self.visible_tag(spec.get("tag")) not in (None, self._TAGGED[kind]):
+                    self.attributes_read_before(spec, specs)        # (an error of the specifier comes after them)
                 node, defined = self.tag(spec, standalone)
                 base = (node, ())
                 if defined:
@@ -784,6 +790,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             elif kind == "GNUTypeof":
                 self.attributes_read_before(spec, specs)
                 self.typeof_errors(spec["operand"])
+                if not standalone and not nameless and self.is_bitfield(self.strip_to_written(spec["operand"])):
+                    held += self.hold(self.acting_on, ("specifiers", self.name_offset(declarator))
+                                      if declarator is not None else self.acting, self.check_typeof_specifier, spec)
+                    if not hold_type:
+                        self.release(held)
                 base = self.typeof_type(spec)
                 typeof_dims = self.typeof_dims.get(id(spec), [])
             elif kind == "AlignmentSpecifier":
@@ -1065,6 +1076,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 early = width is not None and not has_statement_expression(width) and not self.names_unresolved(width) \
                     and self.read_at_once(width)
                 if early:
+                    self.bound_errors(chain, ())
                     self.operand_errors(width)
                 typed = []
                 try:
@@ -1080,7 +1092,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 first, last, modes = self.made_type_errors(
                     member, field, member["members"][position + 1] if position + 1 < len(member["members"]) else None,
                     info, chain, own)
-                counts = self.type_attribute_errors(groups, chain, own)
+                counts = self.type_attribute_errors(groups, chain, own,
+                                                 self.specified_ft(info))
                 shape += self.in_place(counts[0], first)
                 shape += self.hold(self.acting_on, own, self.check_declarator_shape, self.specified_ft(info), chain,
                                   name, info.get("specifiers"))
@@ -1647,7 +1660,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.held_rejects = later
         at = self.name_offset(item["declarator"])
         first, last, modes = self.made_type_errors(self.cur_decl, item, self.item_after(item), info, chain, at)
-        counts = self.type_attribute_errors(self.unlabelled(groups), chain, at)
+        counts = self.type_attribute_errors(self.unlabelled(groups), chain, at,
+                                                 self.specified_ft(info))
         shape += self.in_place(counts[0], first)
         shape += self.hold(self.acting_on, at, self.check_declarator_shape, self.specified_ft(info), chain, name,
                            info.get("specifiers"))
@@ -1747,7 +1761,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.decl_held[0].extend(self.hold(self.release_specified, info))
         saved_acting, self.acting = self.acting, self.name_offset(outer.get("declarator"))
         outer_held, self.held_rejects = self.held_rejects, self.decl_held[1]
-        counts = self.type_attribute_errors(self.unlabelled(groups), chain, self.acting)
+        counts = self.type_attribute_errors(self.unlabelled(groups), chain, self.acting,
+                                                 self.specified_ft(info))
         self.decl_held[0].extend(counts[0])
         if not via_typedef:
             if self.check_on and self.cur_decl is not None and self.attribute_around(self.cur_decl):
@@ -1904,11 +1919,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         before = len(self.edges)
         made = []
         self.push()
+        saved_scope, self.prototype_scope = self.prototype_scope, len(self.scopes) - 1
         self.unevaluated += 1                   # (a prototype's bounds are never evaluated: no reads in the dfg)
         try:
             for position, param in enumerate(parameters):
                 if param["type"] != "Parameter":
                     continue
+                self.forget_types(param["specifiers"], parameters)
                 pinfo = self.specs(param["specifiers"])
                 pname, pchain = self.chain(param["declarator"]) if param["declarator"] is not None else (None, [])
                 self.forget_types(pchain, parameters)
@@ -1921,6 +1938,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     self.scopes[-1][pname] = var
         finally:
             self.unevaluated -= 1
+            self.prototype_scope = saved_scope
             self.pop()
             self.owner = saved
         own = set(made)
@@ -2137,7 +2155,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         shape += self.hold(self.release_specified, info)
         first, last, modes = self.made_type_errors(self.cur_decl, item, self.item_after(item), info, chain,
                                                    self.declaring_offset)
-        counts = self.type_attribute_errors(self.unlabelled(groups), chain, self.declaring_offset)
+        counts = self.type_attribute_errors(self.unlabelled(groups), chain, self.declaring_offset,
+                                                 self.specified_ft(info))
         shape += self.in_place(counts[0], first)
         shape += self.hold(self.check_declarator_shape, self.specified_ft(info), chain, name,
                            info.get("specifiers"))

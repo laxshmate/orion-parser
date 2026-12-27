@@ -10,7 +10,7 @@ import re
 from .c_attributes import power_of_two
 from .c_constant import Int, has_statement_expression
 from .c_layout import _SIZE_ATTRIBUTES, _VECTOR_KINDS
-from .c_types import B, quals_of, strip_cvr, unqual, with_quals, vector_shape, _INT_RANK, _QUALS
+from .c_types import B, atomic_of, quals_of, strip_cvr, unqual, with_quals, vector_shape, _INT_RANK, _QUALS
 
 
 class DeclChecks:
@@ -160,6 +160,11 @@ class DeclChecks:
         """The declarator chains a typedef base type stands for (`typedef int T[n]; static T x;` is `x[n]`),
         through typedefs of typedefs."""
         out = []
+        operand = next((spec["operand"] for spec in (info or {}).get("specifiers") or () if isinstance(spec, dict)
+                        and spec.get("type") == "GNUTypeof" and spec["operand"].get("type") == "TypeName"), None)
+        if operand is not None:         # (`__typeof__(int[n]) x;`: the type as written there, not folded either)
+            return self.chain(operand.get("declarator"))[1] + self.typedef_chain(
+                {**(self.specs_info_of(operand) or {}), "specifiers": operand.get("specifiers")})
         base = info["base"][0] if info and info.get("base") else None
         seen = 0
         while isinstance(base, int) and base in getattr(self, "typedef_decl", {}) and seen < 64:
@@ -392,23 +397,35 @@ class DeclChecks:
         declarations = definition.get("parameterDeclarations") or ()
         names = {p.get("name") for p in self.chain(definition["declarator"])[1][0]["parameters"]} if declarations \
             else ()
+        if declarations:
+            self.after_bodies(self.knr_declarations_scope, declarations, names)
+
+    def knr_declarations_scope(self, declarations, names):
+        self.push()                             # (the prototype's scope: closed before the body)
+        self.walked_tags.append((len(self.tags) - 1, {}))
+        try:
+            self.knr_declarations_errors(declarations, names)
+        finally:
+            self.walked_tags.pop()
+            self.pop()
+
+    def knr_declarations_errors(self, declarations, names):
         for declaration in declarations:
             items = declaration.get("declarators") or []
             specifiers = declaration["specifiers"]
             self.check_target_type(specifiers, items[0]["declarator"] if items else None)
             if not self.check_on:
                 continue
-            self.alignas_errors(specifiers)
-            self.wrong_tags(specifiers)
+            if not items:
+                self.specifier_errors(specifiers, (), names)
             for position, item in enumerate(items):
                 following = items[position + 1] if position + 1 < len(items) else None
                 name, chain = self.chain(item["declarator"])
                 groups = self.declarator_groups(declaration, item, following)
                 leading, trailing = self.attributes_beside(groups, item["declarator"])
-                self.check_attribute_parse(leading)
+                self.specifier_errors(specifiers if not position else (), leading, names)
                 self.check_parameter_shapes(chain, names=True)
-                if groups:
-                    self.bound_errors(chain, names)
+                self.bound_errors(chain, names)
                 self.check_attribute_parse(trailing)
                 self.acting_on(self.name_offset(item["declarator"]), self.check_knr_parameter, declaration, item,
                                following, name, chain, groups, names)
@@ -418,10 +435,10 @@ class DeclChecks:
         specifiers = declaration["specifiers"]
         base = self.spec_ft(specifiers)
         for spec in specifiers:             # (ConvertDeclSpecToType)
-            if isinstance(spec, dict) and spec.get("type") == "AtomicType":
-                self.acting_on(("specifiers", self.acting), self.check_atomic_specifier, spec)
+            if isinstance(spec, dict):
+                self.acting_on(("specifiers", self.acting), self.check_made_specifier, spec)
         self.about(None)
-        first, last = self.type_attribute_errors(groups, chain, self.name_offset(item["declarator"]))
+        first, last = self.type_attribute_errors(groups, chain, self.name_offset(item["declarator"]), base)
         self.release(first)
         if chain:
             if base is None:
@@ -461,6 +478,15 @@ class DeclChecks:
                 plain = " ".join(w for w in words.split() if w not in _QUALS) or "int"
                 found = self.lookup(named["name"]) if named is not None and named.get("type") == "TypedefName" else None
                 ct = (found, ()) if found is not None else (plain, ()) if named is None else None
+                typed = self.spec_ft(specifiers) if named is not None and named.get("type") in (
+                    "GNUTypeof", "AtomicType") else None
+                if typed is not None and typed[0] == "b" and not atomic_of(typed):
+                    ct = (typed[1], ())
+                elif typed is not None:
+                    written = next((f for f in spec + ([] if chain else own) if f[1] in _VECTOR_KINDS), None)
+                    if written is not None:
+                        self.type_reject(self.attribute_name_at(written[0], written[1]),
+                                         f"invalid vector element type {self.show(typed)}")
                 if ct is not None:
                     self.decl_chain = chain
                     self.typed_by_attributes((ct[0], self.derivs(chain) + ct[1]), spec, own, len(self.derivs(chain)),
@@ -625,16 +651,51 @@ class DeclChecks:
         type ("redefinition of parameter")."""
         if not self.check_on or depth > 20:
             return
+        if all(d["type"] in ("PointerDeclarator", "ArrayDeclarator") for d in chain):
+            return
+        self.after_bodies(self.parameter_lists_shapes, chain, depth, names)
+
+    def after_bodies(self, check, *args):
+        """Run ``check``, which looks at parameters before the builder makes their types; when it finds an error, those in
+        the bodies of the tags defined before that place come first (`int f(enum { Q = 1 / 0 } x __attribute__((aligned(
+        u))));`); spec 12.22.24 L5."""
+        if self.walked_tags:
+            check(*args)
+            return
+        self.walked_bodies = []
+        made = self.hold(check, *args)
+        bodies, self.walked_bodies = self.walked_bodies, []
+        if made:
+            opened = ()                         # (the parameter lists each stands in: their scopes)
+            try:
+                for spec, lists in bodies:
+                    if (self.start_of(spec) or 0) >= made[0][0] or id(spec) in self.defined_tags:
+                        continue
+                    while opened != lists[:len(opened)]:
+                        self.pop()
+                        opened = opened[:-1]
+                    for _ in lists[len(opened):]:
+                        self.push()
+                    opened = lists
+                    self.acting_on(None, self.tag, spec)
+            finally:
+                for _ in opened:
+                    self.pop()
+            self.release(made)
+
+    def parameter_lists_shapes(self, chain, depth, names):
         for d in chain:
             if d["type"] in ("PointerDeclarator", "ArrayDeclarator"):
                 continue
             seen = set()                        # (every parameter list: `int (*a)(int x, int x)`; audit9 Zc)
             # (in the prototype's scope, as function_ft reads them: a tag defined in a parameter is its own)
             self.push()
+            self.walked_tags.append((len(self.tags) - 1, {}))
             try:
                 if self.parameters_shapes(d, seen, depth) is False:
                     return
             finally:
+                self.walked_tags.pop()
                 self.pop()
 
     def parameters_shapes(self, d, seen, depth):
@@ -644,18 +705,14 @@ class DeclChecks:
                 name, pchain = self.chain(p.get("declarator"))
                 groups = self.parameter_groups(d, p)
                 leading, trailing = self.attributes_beside(groups, p.get("declarator"))
-                self.alignas_errors(p["specifiers"])
-                self.wrong_tags(p["specifiers"])
-                self.check_attribute_parse(leading)
+                names = {self.chain(q.get("declarator"))[0] for q in d["parameters"] if q.get("type") == "Parameter"}
+                self.specifier_errors(p["specifiers"], leading, names)
                 self.check_parameter_shapes(pchain, depth=depth + 1)
-                if groups:
-                    self.bound_errors(pchain, {self.chain(q.get("declarator"))[0] for q in d["parameters"]
-                                               if q.get("type") == "Parameter"})
+                self.bound_errors(pchain, names)
                 self.check_attribute_parse(trailing)
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
                 self.acting_on(at if at is not None else self.start_of(p), self.check_parameter_declarator, p, name,
-                               pchain, groups, {self.chain(q.get("declarator"))[0] for q in d["parameters"]
-                                                if q.get("type") == "Parameter"})
+                               pchain, groups, names)
             elif p.get("type") == "Identifier":
                 name, at = p["name"], self.start_of(p)
             else:
@@ -671,13 +728,17 @@ class DeclChecks:
     def check_parameter_declarator(self, p, name, pchain, groups, names):
         """ActOnParamDeclarator for one parameter of a parameter type list: its type, specifiers, attributes."""
         first, last = self.type_attribute_errors(groups, pchain, self.name_offset(p["declarator"])
-                                                 if p.get("declarator") is not None else None)
+                                                 if p.get("declarator") is not None else None,
+                                                 self.spec_ft(p["specifiers"]) if groups else None)
         # (the specifiers' own: a vector of a wrong size is with the specified type, before the chunks)
         name_at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
         made = self.hold(self.check_parameter_specifiers, p, p["specifiers"], pchain, *(
             self.declarator_attribute_split(p, p) if groups else ((), ())))
         specified = [kept for kept in made if name_at is not None and kept[0] < name_at and "vector" in kept[1]]
         for kept in self.in_place(first, specified):
+            if kept in first and name_at is not None:
+                self.release([kept])
+                continue
             self.acting_on(("specifiers", name_at) if name_at is not None else self.acting, self.release, [kept[:3]])
         if pchain:
             base = self.spec_ft(p["specifiers"])
@@ -705,7 +766,7 @@ class DeclChecks:
         if spec is None or not spec.get("tag") or chain[-1]["type"] != "ArrayDeclarator":
             return
         body = spec.get("enumerators") if spec["type"] == "EnumSpecifier" else spec.get("members")
-        if body is not None or spec.get("fixedType") is not None or self.lookup_tag(spec["tag"]) is not None:
+        if body is not None or spec.get("fixedType") is not None or not self.undefined_tag(spec["tag"]):
             return
         keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[spec["type"]]
         self.about(None)
@@ -738,7 +799,7 @@ class DeclChecks:
             self.type_reject(self.name_offset(definition["declarator"]),
                              f"incomplete result type {self.show(returned)} in function definition")
 
-    def check_type_name(self, type_name):
+    def check_type_name(self, type_name, bounds=()):
         if not self.check_on or not isinstance(type_name, dict):
             return
         _, chain = self.chain(type_name.get("declarator"))
@@ -748,7 +809,8 @@ class DeclChecks:
         self.check_attribute_parse(trailing)
         end = self.end_of(type_name)
         begin = self.declarator_begin(type_name["declarator"]) if type_name.get("declarator") is not None else end
-        first, last = self.type_attribute_errors(leading + trailing, chain, end if begin is None else begin) \
+        first, last = self.type_attribute_errors(leading + trailing, chain, end if begin is None else begin,
+                                                 self.spec_ft(type_name["specifiers"])) \
             if leading or trailing else ((), ())
         made = self.__dict__.setdefault("vector_type_names", set())
         if any(f[1] in _VECTOR_KINDS for f in self.type_name_attributes(type_name)) and id(type_name) not in made \
@@ -756,9 +818,19 @@ class DeclChecks:
             made.add(id(type_name))                     # (once: type names nest)
             self.type_name(type_name)                   # (the specified type: a vector of a wrong size)
         for spec in type_name["specifiers"]:            # (ConvertDeclSpecToType)
-            if isinstance(spec, dict) and spec.get("type") == "AtomicType":
-                self.check_atomic_specifier(spec)
+            if isinstance(spec, dict):
+                self.check_made_specifier(spec)
         self.release([(*kept[:2], type_name) for kept in first])        # (once its `)` is read)
+        base = self.spec_ft(type_name["specifiers"]) if bounds else None
+        for i in reversed(range(len(chain) if bounds else 0)):          # (chunk by chunk, each element type before its bound)
+            if self.hold(self.check_declarator_shape, base, chain[i:], specifiers=type_name["specifiers"]):
+                break
+            size = chain[i].get("size") if chain[i]["type"] == "ArrayDeclarator" else None
+            if isinstance(size, dict):
+                self.release([kept for kept in bounds if self.start_of(size) <= kept[0] < self.end_of(size)
+                              or kept[0] == self.written_start(size)])
+        else:
+            self.release(bounds)
         self.check_declarator_shape(self.spec_ft(type_name["specifiers"]), chain, specifiers=type_name["specifiers"])
         self.release([(*kept[:2], type_name) for kept in last])
         if trailing and chain:
@@ -924,7 +996,7 @@ class DeclChecks:
             return
         if t is None:
             return
-        if t[0] == "f":
+        if t[0] == "f" and width is None:
             return                      # (ActOnFields, at the end of the struct: check_flexible_members)
         if self.sizeless_t(t):
             self.type_reject(offset, f"field has sizeless type {self.show(t)}")
@@ -935,7 +1007,7 @@ class DeclChecks:
         if width is not None:
             integer = self.integer_name(t)
             if integer is None and not (t[0] == "e"):
-                if t[0] in ("b", "p", "s", "a"):
+                if t[0] in ("b", "p", "s", "a", "f"):
                     self.type_reject(offset if name else member_offset,
                                      f"bit-field '{name}' has non-integral type {self.show(t)}" if name else
                                      f"anonymous bit-field has non-integral type {self.show(t)}")
@@ -1039,13 +1111,14 @@ class DeclChecks:
             return
         data = self.nodes[found]
         if data.get("category") != keyword:
+            if getattr(self, "in_evaluator", 0):
+                return          # (a type name read again, out of its scope: `int f(enum t { A } x, int y[sizeof(enum t)]);`)
             # (as the specifiers are read, before the declarator: `int f(enum s x[*u]);`)
             self.acting_on(None, self.type_reject, self.start_of(spec), f"use of '{tag}' with tag type that does not "
                                                                         f"match previous declaration")
             return
         defined = found in self.enum_defined if keyword == "enum" else data.get("is_complete")
-        if body is not None and defined and not (self.param_scope is not None
-                                                  and len(self.scopes) - 1 == self.param_scope):
+        if body is not None and defined and len(self.scopes) - 1 not in (self.param_scope, self.prototype_scope):
             # (in a function prototype's scope — the parameters of a definition — a tag may be defined again:
             # Sema::ActOnTag's isFunctionPrototypeScope; audit9 Z)
             self.type_reject(self.tag_name_offset(spec), f"redefinition of '{tag}'")
@@ -1054,6 +1127,10 @@ class DeclChecks:
     def check_sizeof_complete(self, e, op, operand, operand_ct=None, at=None):
         self.about(e)
         if not self.check_on:
+            return
+        if operand.get("type") != "TypeName" and self.is_bitfield(self.strip_to_written(operand)):
+            self.type_reject(self.expression_loc(operand, self.start_of(e) + len(op)),
+                             f"invalid application of '{'sizeof' if op == 'sizeof' else 'alignof'}' to bit-field")
             return
         if operand.get("type") == "TypeName":
             t, at = self.type_name_ft(operand), self.start_of(e) if at is None else at
@@ -1094,6 +1171,32 @@ class DeclChecks:
             self.type_reject(at, f"_Atomic cannot be applied to sizeless type {self.show(t)} ")
         elif self.incomplete(t):
             self.type_reject(at, f"_Atomic cannot be applied to incomplete type {self.show(t)}")
+
+    def expression_loc(self, e, begin):
+        """Expr::getExprLoc of the expression ``e``, the first thing written from ``begin`` on: its first parenthesis, the
+        name of the member it names, its start."""
+        while self.source[begin:begin + 1].isspace():
+            begin += 1
+        if self.source.startswith("(", begin) or e.get("type") != "MemberExpression":
+            return begin
+        name = re.compile(r"\s*(?:->|\.)\s*").match(self.source, self.end_of(e["base"]))
+        return name.end() if name is not None else self.start_of(e)
+
+    def check_typeof_specifier(self, spec):
+        """BuildTypeofExprType, with the declarator's type: the operand of `__typeof__` names no bit-field."""
+        operand = spec["operand"]
+        if not self.check_on or operand.get("type") == "TypeName":
+            return
+        self.about(spec)
+        if self.is_bitfield(self.strip_to_written(operand)):
+            self.type_reject(self.source.index("(", self.start_of(spec)), "invalid application of 'typeof' to bit-field")
+
+    def check_made_specifier(self, spec):
+        """ConvertDeclSpecToType for the specifiers that name a type in parentheses."""
+        if spec.get("type") == "AtomicType":
+            self.check_atomic_specifier(spec)
+        elif spec.get("type") == "GNUTypeof":
+            self.check_typeof_specifier(spec)
 
     def check_alignas(self, info, ct, dims, t, groups=()):
         """`_Alignas(n)`: a power of 2, not less than the type's own alignment (C17 6.7.5p4-5) — the strictest of
@@ -1188,30 +1291,96 @@ class DeclChecks:
         name none of ``names``, the parameters, which are not in scope yet; spec 12.22.22."""
         for d in reversed(chain):
             size = d.get("size") if d["type"] == "ArrayDeclarator" else None
+            if self.walked_tags:
+                self.walk_tags(size)
             if isinstance(size, dict) and not self.names_any(size, names):
                 self.operand_errors(size)
 
-    def alignas_errors(self, specifiers):
-        """operand_errors of the `_Alignas` among the specifiers of a parameter."""
+    def specifier_errors(self, specifiers, groups, names):
+        """What is wrong in the specifiers of a parameter as they are read, in the order they are written: the arguments
+        of the attributes ``groups`` among them, the operands of `_Alignas`, `__typeof__` and `_Atomic( )` (but where they
+        name one of ``names``, the parameters, which are not in scope yet), the tags; spec 12.22.24 L4."""
+        steps = [(g, self.check_attribute_parse, [g]) for g in groups]
         for spec in specifiers:
-            if isinstance(spec, dict) and spec.get("type") == "AlignmentSpecifier":
-                self.operand_errors(spec["operand"])
+            if isinstance(spec, dict):
+                steps.append((self.start_of(spec) or 0, self.one_specifier_errors, spec, names))
+        for _, check, *args in sorted(steps, key=lambda step: step[0]):
+            check(*args)
 
-    def wrong_tags(self, specifiers):
-        """The tags of a parameter's specifiers that name another kind (`enum s` for `struct s`): as they are read."""
-        for spec in specifiers:
-            if isinstance(spec, dict) and spec.get("tag") and spec.get("members") is None \
-                    and spec.get("enumerators") is None and spec.get("fixedType") is None:
-                keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}.get(spec["type"])
-                if keyword is not None:
-                    self.check_tag(spec, keyword, False)
+    def one_specifier_errors(self, spec, names):
+        kind = spec.get("type")
+        operand = spec.get("target") if kind == "AtomicType" else spec.get("operand")
+        self.walk_tags(spec)
+        if isinstance(operand, dict) and self.names_any(operand, names):
+            if kind == "GNUTypeof":
+                self.typeof_checked.add(id(operand))        # (its names are not those visible outside)
+        elif isinstance(operand, dict):
+            if kind == "AlignmentSpecifier":
+                self.operand_errors(operand)
+            elif kind in ("GNUTypeof", "AtomicType"):
+                self.typeof_errors(operand)
+
+    _TAGGED = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}
+
+    def walked_tag(self, tag):
+        """(where the scope is in ``tags``, the kind, defined) of ``tag`` as the parameters read so far declare it
+        (``walked_tags``: they are looked at before the builder makes them), or None."""
+        return next(((at, *scope[tag]) for at, scope in reversed(self.walked_tags) if tag in scope), None)
+
+    def visible_tag(self, tag):
+        """"struct" / "union" / "enum": what ``tag`` names here, or None; spec 12.22.24 L2."""
+        walked = self.walked_tag(tag)
+        return walked[1] if walked is not None else self.nodes_category(self.lookup_tag(tag))
+
+    def undefined_tag(self, tag):
+        """``tag`` names no type that a declaration before has completed."""
+        walked = self.walked_tag(tag)
+        return self.lookup_tag(tag) is None and not (walked is not None and walked[2])
+
+    def walk_tags(self, tree, member=False):
+        """Read ``tree`` (a parameter's specifiers, a bound) for its tags, as written: one of another kind than the tag
+        visible there (`enum s` for `struct s`) is an error, a definition or a name not visible yet declares it in the
+        prototype (``walked_tags``).  Those of a parameter list in it are that list's.  ``member``: in the body of a
+        structure, where a definition is one of the file (Sema::isDeclInScope: the scope is not the prototype's), so that
+        the tag visible outside must be of its kind too."""
+        if isinstance(tree, list):
+            for x in tree:
+                self.walk_tags(x, member)
+            return
+        if not isinstance(tree, dict):
+            return
+        keyword, tag = self._TAGGED.get(tree.get("type")), tree.get("tag")
+        body = keyword is not None and not member and (tree.get("members") is not None
+                                                       or tree.get("enumerators") is not None)
+        if keyword is not None and tag:
+            scope = self.walked_tags[-1][1]
+            defined = tree.get("members") is not None or tree.get("enumerators") is not None \
+                or tree.get("fixedType") is not None
+            known = scope[tag][0] if tag in scope else None if defined and not member else self.visible_tag(tag)
+            if known not in (None, keyword):
+                self.about(None)
+                self.acting_on(None, self.type_reject, self.start_of(tree),
+                               f"use of '{tag}' with tag type that does not match previous declaration")
+            elif defined or known is None:
+                scope[tag] = (keyword, defined or tag in scope and scope[tag][1])
+        if body:
+            self.walked_bodies.append((tree, tuple(id(scope) for _, scope in self.walked_tags)))
+        if tree.get("type") == "FunctionDeclarator":
+            self.walk_tags(tree.get("declarator"))
+            self.walked_tags.append((self.walked_tags[-1][0], {}))
+            self.walk_tags(tree.get("parameters"))
+            self.walked_tags.pop()
+            return
+        for key, x in tree.items():
+            if isinstance(x, (dict, list)):
+                self.walk_tags(x, member or key == "members" and keyword is not None and self.fn is None)
 
     def forget_types(self, chain, parameters):
-        """The types remembered for the bounds in ``chain`` that name one of ``parameters``: they were asked for before
+        """The types remembered for the bounds in ``chain`` (or the operands in specifiers) that name one of ``parameters``: they were asked for before
         the parameters were in scope (`char *n; int f(int n, int a[n * 2]);`; spec 12.22.22)."""
         names = None
         for d in chain:
-            size = d.get("size") if d["type"] == "ArrayDeclarator" else None
+            size = None if isinstance(d, str) else d.get("size") if d["type"] == "ArrayDeclarator" else d.get("operand")
             if not isinstance(size, dict):
                 continue
             if names is None:

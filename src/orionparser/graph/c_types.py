@@ -224,6 +224,8 @@ class TypeChecks:
 
     def types_init(self, unit):
         self.typeof_checked = set()     # ids of the operands of `__typeof__` / `_Atomic( )` typeof_errors went through
+        self.walked_bodies = []     # the tag specifiers with a body among them (c_decls.after_bodies)
+        self.walked_tags = []       # per open parameter list looked at: tag → the kind it declares (c_decls.walk_tags)
         self.knr_merged = {}        # Func node last declared by an old-style definition → its merged prototype
         self.declared_quals = {}    # Func node → parameter_use of the parameters of its last declaration
         self.inherited_prototypes = set()   # Funcs whose last declaration `int f();` took an earlier prototype
@@ -240,6 +242,7 @@ class TypeChecks:
         self.linkage_static = {}    # Func / global Var node → its first file-scope declaration had `static`
         self.initialized = set()    # global Vars with an initializer
         self.extern_locals = set()  # block-scope `extern` declarations: (scope id, name)
+        self.prototype_scope = None     # (the same for the parameters of a prototype: c_builder.prototype_bounds)
         self.param_scope = None
         self.init_ft = {}           # id(InitializerList / CompoundLiteral) → the full type it initializes
         self.pending_init = []
@@ -1927,10 +1930,10 @@ class TypeChecks:
         """An input expression: an lvalue for a memory-only constraint, an immediate in the constraint's range, not
         void in a register, a complete type; ``tied``: the output it is tied to.  True if reported."""
         memory = self.memory_constraint(constraint) or bool(tied and tied["memory"])
-        register = self.register_constraint(constraint)
+        register = tied["register"] if tied else self.register_constraint(constraint)
         at = self.asm_operand_start(e)
         kind = inner = None
-        if self.memory_constraint(constraint):
+        if self.memory_constraint(constraint) or tied and memory and not register:
             kind, inner = self.asm_lvalue(e)
             if kind not in (None, "rvalue") and self.is_bitfield(inner):
                 # (Clang's err_asm_non_addr_value_in_memory_constraint says "output" for an input, "input" for an
@@ -1939,8 +1942,8 @@ class TypeChecks:
                                      f"'{constraint}'")
                 return True
             t = self.expr_ft(e)
-            if t is not None and self.void_t(t) and not quals_of(t):
-                kind = "rvalue"         # (C: an expression of type void is no lvalue, `*vp`)
+            if t is not None and (self.void_t(t) and not quals_of(t) or t[0] == "f"):
+                kind = "rvalue"         # (C: an expression of type void is no lvalue, `*vp`; nor a function)
             if kind == "rvalue" and not register:
                 if e.get("type") == "CastExpression" and self.noop_cast(e) \
                         and self.lvalue_kind(e["operand"]) not in (None, "rvalue"):
@@ -1952,7 +1955,7 @@ class TypeChecks:
                 return True
         if self.check_asm_immediate(constraint, e):
             return True
-        if self.memory_constraint(constraint) and not register:
+        if memory and not register:
             whole = self.expr_ft(self.without_parens(e))        # (in memory: an array does not decay)
             if whole is not None and whole[0] == "a" and whole[2] is None:
                 self.type_reject(at, f"dereference of pointer to incomplete type {self.show(unqual(whole))}")
@@ -2042,9 +2045,10 @@ class TypeChecks:
 
     @staticmethod
     def register_constraint(constraint):
-        """The constraint also allows a register or an immediate (then an input need not be an lvalue)."""
+        """The constraint also allows a register (then an input need not be an lvalue; an immediate is not enough: `"im"`
+        wants one as `"m"` does, spec 12.22.24 L6)."""
         from orionparser.languages.c.pipeline import _constraint_kinds
-        return bool(_constraint_kinds(constraint)[0] - {"memory"})
+        return "register" in _constraint_kinds(constraint)[0]
 
     def check_asm_immediate(self, constraint, e):
         """An operand that is an integer constant, for a constraint that takes only certain immediates and neither a
@@ -2535,7 +2539,12 @@ class TypeChecks:
                 self.vector_unary(op, self.value_ft(operand) if op != "++" and op != "--" else self.expr_ft(operand),
                                   at):
             return
-        if op in ("+", "-", "~", "!"):
+        if op in ("__real__", "__imag__"):
+            t = self.expr_ft(operand)
+            if t is not None and (t[0] in ("a", "f") or self.known_kind(t)) and not self.is_arithmetic(t) \
+                    and not (t[0] == "b" and "_Complex" in t[1]):       # (CheckRealImagOperand)
+                self.type_reject(at, f"invalid type {self.show(t)} to {op[:6]} operator")
+        elif op in ("+", "-", "~", "!"):
             t = self.value_ft(operand)
             if not self.known_kind(t):
                 return

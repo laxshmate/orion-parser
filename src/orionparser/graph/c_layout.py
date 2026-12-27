@@ -163,6 +163,19 @@ class LayoutAttributes:
         found = [o for o in (self.start_of(x), self.name_offset(x)) if o is not None]
         return min(found) if found else None
 
+    def item_begin(self, x):
+        """Where a declarator that is not the first of its declaration begins, with the attributes after the `,`
+        (`int a[-1], __attribute__((aligned(u))) (c)`: they are read with ``c``, once ``a`` is acted on)."""
+        at = self.declarator_begin(x)
+        while at is not None:
+            before = self.leading_attributes(at)
+            while before > 0 and (self.source[before - 1].isspace() or self.source[before - 1] == "("):
+                before -= 1
+            if before == at:
+                break
+            at = before
+        return at
+
     def attributes_in(self, start, end):
         """[(offset, name, argument)] of the attributes written in [start, end) not owned by a nested type."""
         if start is None or end is None:
@@ -184,16 +197,8 @@ class LayoutAttributes:
             return found
         source = self.source
         at = source.find("(", offset)
-        depth = 0
-        while 0 <= at < len(source):
-            if source[at] == "(":
-                depth += 1
-            elif source[at] == ")":
-                depth -= 1
-                if depth == 0:
-                    return at + 1
-            at += 1
-        return offset + 1
+        close = self.matching_paren(at) if at >= 0 else len(source)       # (a string's parentheses are not its own)
+        return close + 1 if close < len(source) else offset + 1
 
     def nested_attribute_spans(self, item):
         """[(start, end)] of the places in declarator ``item`` (an init-declarator, a member's field, a parameter, a
@@ -216,7 +221,7 @@ class LayoutAttributes:
                 at = self.start_of(d)
                 inner = d.get("declarator")
                 if inner is not None and self.end_of(inner) is not None and self.end_of(inner) <= self.end_of(d):
-                    at = max(at, self.end_of(inner))
+                    at = self.chunk_opening(max(at, self.end_of(inner)), self.end_of(d), "[")
                 spans.append((at, self.end_of(d)))
             d = d.get("declarator")
             depth += 1
