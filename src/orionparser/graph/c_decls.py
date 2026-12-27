@@ -830,6 +830,7 @@ class DeclChecks:
         self.release(last)
         # (the attributes after the name: once the declarator's type is made, `int f(int x(void a, int b)
         # __attribute__((aligned(3))));`; spec 12.22.22)
+        self.abstract_end = self.end_of(p["declarator"]) if p.get("declarator") is not None else None
         rest = [kept for kept in made if kept not in specified]
         alignas = [kept for kept in rest if kept[1].startswith("'_Alignas'")]
         rest = [kept for kept in rest if kept not in alignas]

@@ -925,6 +925,8 @@ class AttributeChecks:
                 continue                    # (a label's: no type)
             elif self.check_attribute_count(item, count, low, high):
                 continue
+            if name == "regparm" and kind in ("tag", "enum"):
+                continue                    # (a type attribute: a tag has no use of it, only the number is looked at)
             seen.append(item)
             handler = getattr(self, "attribute_" + name, None)
             if handler is not None:

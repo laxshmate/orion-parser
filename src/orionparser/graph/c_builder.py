@@ -930,6 +930,22 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         return ("s", loc[0] if loc else self.main, name)
 
     def tag(self, spec, standalone=False):
+        """(the Type node of a struct / union / enum specifier, whether it defines it).  A type name that is evaluated is
+        read where its scope may not be open (`int f(int p[sizeof(enum t *)]); struct t *y;`): the tag it names first is
+        kept for the builder, which declares it in its place; spec 12.22.24 L2."""
+        name = spec["tag"]
+        if not name or not getattr(self, "in_evaluator", 0):
+            return self.tag_node(spec, standalone)
+        scope = self.tags[-1]
+        before = scope.get(name)
+        found = self.tag_node(spec, standalone)
+        if before is None:
+            scope.pop(name, None)
+        else:
+            scope[name] = before
+        return found
+
+    def tag_node(self, spec, standalone=False):
         keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[spec["type"]]
         tag = spec["tag"]
         body = spec.get("members") if keyword != "enum" else spec.get("enumerators")
@@ -957,7 +973,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                         self.forward_attributes.setdefault(found, []).extend(
                             self.attributes_in(self.start_of(spec), self.end_of(spec)))
                     return found, False
-            node = self.new_type(spec, keyword, tag, complete=fixed)
+            node = self.evaluated_tags.get(id(spec))
+            if node is None:
+                node = self.new_type(spec, keyword, tag, complete=fixed)
+            elif tag:
+                self.tags[-1][tag] = node
+            if getattr(self, "in_evaluator", 0):
+                self.evaluated_tags[id(spec)] = node
             self.forward_attributes[node] = self.attributes_in(self.start_of(spec), self.end_of(spec))
             if fixed:
                 self.set_fixed_enum(node, fixed_name)
@@ -2131,13 +2153,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         position = next((i for i, d in enumerate(declarators) if d is item), None)
         return declarators[position + 1] if position is not None and position + 1 < len(declarators) else None
 
+    abstract_end = None
+
     def type_attributes(self, name_at, check, *args, **kwargs):
         """Run ``check``, which reports the errors of the attributes of the member or parameter whose name is at
         ``name_at`` (a vector's size, `mode` …): Sema makes those written after the name with the declarator
         (``("later", name_at)``), those among the specifiers before it; spec 12.22.22."""
         for held in self.hold(check, *args, **kwargs):
             if name_at is None:
-                acting = self.acting
+                # (a parameter without a name: those after its declarator, once its type is made)
+                acting = ("later", self.acting) if self.abstract_end is not None and held[0] >= self.abstract_end \
+                    and isinstance(self.acting, int) else self.acting
             elif held[0] > name_at or "mode" in held[1]:
                 acting = ("later", name_at)
             else:

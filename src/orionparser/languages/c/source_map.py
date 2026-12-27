@@ -619,6 +619,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     and not hasattr(extra.get("edit_preprocessed"), "literal") \
                     and _argument_begin(error.source_text, literal) <= at < literal:
                 continue                        # (the text of the attribute's argument with the literal in it: not read)
+            if literal is not None and at is not None and _TYPE_NAME_ERROR.search(message) \
+                    and _attribute_begin(error.source_text, literal) <= at < literal:
+                continue                        # (the type is made once all of the attribute is read)
             if literal is not None and isinstance(name_at, int) and name_at < literal \
                     and _in_declarator_attribute(error.source_text, name_at, literal):
                 continue                        # (`int a[-1] __attribute__((aligned(08)))`: read with the declarator)

@@ -3294,7 +3294,13 @@ class CGrammar(DeclarationRules, LexicalRules):
         if self.tolerant or len(stack) < 4 or stack[-2].type != ":" or stack[-3].type not in (
                 "declarator", "direct", "DECL_NAME") or self.open_bracket([sym.type for sym in stack]) != "tag":
             return
+        self.name_shifted()
         self.typos_corrected_in(stack[-2].lexpos, stack[-3].value, stack[-3])
+        pending, node = getattr(self, "pending_undeclared", None), stack[-3].value
+        while isinstance(node, dict) and node.get("type") != "Identifier":
+            node = node.get("declarator")
+        if pending is not None and pending[0] > stack[-2].lexpos:       # (the member is not acted on)
+            self.pending_unacted |= {self.name_offsets.get(id(node)) if isinstance(node, dict) else stack[-3].lexpos}
 
     def keyword_for_a_name(self, token):
         """``token`` is a keyword after the declarator of a parameter without a name (`int f(int (void) __attribute__((x))
