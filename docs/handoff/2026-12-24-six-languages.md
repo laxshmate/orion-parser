@@ -720,3 +720,32 @@ D5 実コードのコーパスは Test262・TypeScript・acorn に、公開プ�
 4. 共通の土台と C の呼び出し関係の Checker。`cloud/audit9-stage2`(C の Zk まで)を `cloud/six-langs` に取り込む。
 5. その先: JS の `graph`(J4)、TS のグラフ、Java JA2、C++。
 
+## 9. 差し戻しと検証(2026-12-27 から)
+
+ユーザの了承(「いいよやって」)で、C の Checker 7、Java の差し戻し(Maker JA1c)、TS の差し戻し(Maker TS-D4)を起動した。コンテナが再起動されていたので、
+`kernel.sched_autogroup_enabled` を 0 に戻し、`tools/cloud/setup.sh gnu` を流し直してから始めた。
+
+### 9.1 Java: Maker JA1c(`cloud/java-ja1c` の `e347932e` を `b3abf4ec` で取り込み済み。Maker の申告。司令塔は測り直していない)
+
+- **全 JDK の差 138 件は 0 になっていない(差 138、wrong 0 のまま)。Maker は「直すべきものではなかった」と報告した。**
+  §8 の「JA1b の直しが慎重すぎる側の差を増やしている」という司令塔の記述は**誤りだった**: 型変数の「決めた / 決めない」は JA1 の全件も今回も 23,536 / 1,194 で同じ。
+  差が増えたのは、JA1b で検査に足した規則(`8160ab14` の `between`)が数え始めたため。
+- Maker の主張: 138 件(32 ファイル。`K` 48、`V` 44、`E` 41 ほか)は全部 `class A<T> extends U { class D implements Q<T> { } }`(`U` は別のファイル)の形。
+  javac は `T` を、`A` の型変数より先に `A` が継承したメンバの型から探すので、1 ファイルからは決まらない(`U` に `static class T {}` があるかで答えが変わる。どちらも javac が受理)。
+  型変数に決めると、既存の事例 `inherited-type-from-outside-and-type-variable` で wrong が 1 件出る。検査の規則 `between` は、宣言した型 `A` 自身の親を見ていない。
+- 別の形(JDK には無い): `package p; class C extends p.B { }` の内側の名前。Checker の生成プログラム `gen2_7`(3,043 本)で 12 本・37 件。同じパッケージに型 `p` があれば親が変わるので、これも決めないのが正しい、という主張。
+- 変えたもの: テスト 9 個(`tests/graph_java/test_java_names.py`)と仕様 §15.3 の「残る差」だけ。解析器と検査の道具は変えていない。
+- Maker の実測: 全 JDK 差 138・wrong 0(決めた 1,694,767 / 決めない 2,135,714)、事例 313 件で差 0、変異 164 個を全部検出、Java のテスト 464 passed、Checker JA1 の手書き(受理 315 本)で差 0。
+- **検査の規則を直す提案**(リポジトリに入れていない。`/opt/orion-env/log/ja1c/proposed_oracle.patch`): 規則 1(すぐ外の型の親も見る)だけで全 JDK の差 0・wrong 0・変異 164 個を全部検出。
+  規則 2(先頭がパッケージに決まった親は「分からない」)も入れると `gen2_7` は 12 本 → 1 本。**検査を緩める変更なので、司令塔は採っていない。Checker JA1c に真偽と是非を見せている。**
+- 流していないもの(Maker): 規則 1 と 2 の両方での全 JDK、Checker の残りの道具(`badgraph` `corrupt` `deep` `det`)、Java 以外のテスト。
+- コミットの `Co-Authored-By` の行が、3 つのうち 2 つで指定と違う(履歴は書き換えない)。
+
+### 9.2 動いているもの(2026-12-27 16:30 UTC ごろ)
+
+| 作業 | 場所 | 状態 |
+|---|---|---|
+| Checker 7(C) | 木 `/home/user/wt/ck7`(`f02b674e`)、材料 `/home/user/a9ck7`(新しい生成物は `ck9l/`) | 実行中 |
+| Checker JA1c(Java) | 木 `/home/user/wt/ckja1c`(`b3abf4ec`)、材料 `/home/user/ckja1c` | 実行中。JA1b の直し、全 JDK、Maker JA1c の主張と検査の差分の評価、新しい攻撃 |
+| Maker TS-D4(TS) | 木 `/home/user/wt/tsd4`、ブランチ `cloud/ts-diag4` | 実行中 |
+
