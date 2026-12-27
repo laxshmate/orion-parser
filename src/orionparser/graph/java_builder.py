@@ -523,6 +523,17 @@ class _Builder:
             return _BLOCKED, found, blocked
         return (_FOUND, found, ()) if found is not None else (_NOWHERE, None, ())
 
+    @staticmethod
+    def top(scope):
+        """The type at the top of the file whose private members the code of a scope can use (JLS §6.6.1).  None in the
+        header of such a type: for javac it is outside of the type."""
+        while scope is not None and scope.cls is None and scope.kind != "header":
+            scope = scope.parent
+        cls = scope and (scope.around if scope.kind == "header" else scope.cls)
+        while cls is not None and cls.outer is not None:
+            cls = cls.outer
+        return cls
+
     def member(self, cls, name, what):
         """(state, declaration, open types) of a member of a type of the file."""
         own = getattr(cls, what).get(name)
@@ -593,7 +604,14 @@ class _Builder:
                 if previous.__class__ is _Type:
                     if mode != "type":
                         state, found, detail = self.member(previous, name, "fields")
-                        if state is _FOUND:
+                        if state is _FOUND and space != J.SP_VALUE and found.private and self.top(scope) is not self.top(previous.scope):
+                            # javac passes over a field that is private there and takes the type of that name (spec §6.3)
+                            other = self.member(previous, name, "types")
+                            if other[0] is not _NOWHERE:
+                                state, found, detail = other
+                        if found.__class__ is _Type:
+                            space = J.SP_TYPE
+                        elif state is _FOUND:
                             space, detail = J.SP_VALUE, None
                     if state is _NOWHERE and space != J.SP_VALUE:
                         state, found, detail = self.member(previous, name, "types")
@@ -963,11 +981,14 @@ class _Builder:
             self.locals.append(var)
 
     def local(self, name, kind, ast, written, dims, ctx, **more):
-        """A local variable or parameter, entered in the scope that holds the variables here."""
+        """A local variable or parameter, entered in the scope that holds the variables here.  The group of a ``switch``
+        has its variables too: only those are seen first in the header of a class of the group (``find_field``)."""
         var = _Var(name, kind, ast, written, dims, owner=ctx.owner, scope=ctx.scope, **more)
         self.declared[id(ast)] = var
         scope = ctx.scope
         while scope.kind in ("flow", "group"):
+            if scope.kind == "group":
+                scope.vars[name] = var
             scope = scope.parent
         scope.vars[name] = var
         return var
@@ -1006,6 +1027,8 @@ class _Builder:
         self.push(self.code(node["body"], ctx.but(parent=init.node, owner=init, scope=scope)))
 
     def on_local_variables(self, node, ctx, kind=J.D_LOCAL):
+        """The annotations and the type belong to the first variable: javac looks at them when that one is in scope."""
+        self.declarator(node, node["variables"][0], kind, ctx)
         items = [*self.visits(node["modifiers"], ctx), self.visit(node["variableType"], ctx)]
         for variable in node["variables"]:
             items += [(_Builder.on_declarator, (node, variable, kind), ctx), *self.extras(variable, ctx)]
@@ -1019,10 +1042,13 @@ class _Builder:
     def on_resource_variable(self, node, ctx):
         self.on_local_variables(node, ctx, J.D_RESOURCE)
 
+    def declarator(self, node, variable, kind, ctx):
+        return self.local(variable["name"], kind, variable, node["variableType"], variable["dimensions"], ctx,
+                          init=variable["initializer"], final=node["final"] or kind == J.D_RESOURCE)
+
     def on_declarator(self, item, ctx):
         node, variable, kind = item
-        var = self.local(variable["name"], kind, variable, node["variableType"], variable["dimensions"], ctx,
-                         init=variable["initializer"], final=node["final"] or kind == J.D_RESOURCE)
+        var = self.declared.get(id(variable)) or self.declarator(node, variable, kind, ctx)
         self.declare(var, variable, ctx, init=var.init is not None)
 
     def on_parameter(self, node, ctx, kind=J.D_PARAM):
