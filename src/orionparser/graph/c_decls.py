@@ -95,8 +95,9 @@ class DeclChecks:
             unsure = getattr(self.evaluator, "unsure", 0)
             found = not isinstance(self.constant(size), int) or self.ice_problem(size) is not None
             self.ice_error_at = saved
-            if self.held_rejects is not None and self.check_on and self.rejects_made != made:
-                return found                    # (the error is kept, not reported yet: it may be left out there)
+            if getattr(self, "in_evaluator", 0) and self.held_rejects is not None and self.check_on \
+                    and self.rejects_made != made:
+                return found                    # (of a type name read again there: its errors may be left out)
             if getattr(self.evaluator, "unsure", 0) == unsure:
                 self.vla_memo[key] = found      # (not when a statement expression in it is not built yet)
         return found
@@ -195,7 +196,7 @@ class DeclChecks:
         (pedantic); not — the error of the context (at the name).  Clang does so once the declarator is read: after
         the diagnostics inside it (a statement expression in a bound, -pedantic-errors: audit9 U B3)."""
         ends = [d for d in chain if isinstance(d, dict) and self.end_of(d) is not None]
-        self.about(max(ends, key=self.end_of) if ends else None)
+        last = self.about(max(ends, key=self.end_of) if ends else None)
         through_typedef = []
         if info is not None:
             through_typedef = self.typedef_chain(info)
@@ -219,6 +220,7 @@ class DeclChecks:
                 self.fold_vla.add(id(b))
         values = [self.vla_fold(b) for b in vla]
         if not typedef_vla and all(isinstance(v, int) and v >= 0 for v in values):
+            self.about(last)            # (the values were asked for)
             self.reject(name_offset, "variable length array folded to constant array as an extension",
                         pedantic=True)
             return
@@ -237,6 +239,7 @@ class DeclChecks:
                        "typedef": f"{whole} declaration not allowed at file scope",
                        "static": f"{whole} declaration cannot have 'static' storage duration",
                        "extern": f"{whole} declaration cannot have 'extern' linkage"}[where]
+        self.about(last)
         self.reject(name_offset, message)
 
     # -- helpers -----------------------------------------------------------------------------------------------

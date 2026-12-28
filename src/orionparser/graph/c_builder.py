@@ -794,12 +794,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             elif kind == "GNUTypeof":
                 self.attributes_read_before(spec, specs)
                 self.typeof_errors(spec["operand"])
+                # (one that defines a structure: once that is made — its type would be remembered as not known)
+                late = self.defines_tag(spec["operand"])
+                base = self.typeof_type(spec) if late else None
                 if not standalone and not nameless and self.is_bitfield(self.strip_to_written(spec["operand"])):
                     held += self.hold(self.acting_on, ("specifiers", self.name_offset(declarator))
                                       if declarator is not None else self.acting, self.check_typeof_specifier, spec)
                     if not hold_type:
                         self.release(held)
-                base = self.typeof_type(spec)
+                base = base if late else self.typeof_type(spec)
                 typeof_dims = self.typeof_dims.get(id(spec), [])
             elif kind == "AlignmentSpecifier":
                 aligns.append(spec["operand"])
@@ -891,12 +894,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 isinstance(s, dict) and s.get("type") == "AtomicType" for s in type_name["specifiers"])) \
                 and not self.defines_tag(type_name):
             # (the bounds are read before the type is made: `sizeof(__attribute__((regparm(9))) int[y.m])`)
-            self.type_name_beginning(type_name)
-            chain, trailing = self.chain(type_name["declarator"])[1], self.type_name_groups(type_name)[1]
-            first = min((self.start_of(d["size"]) or 0 for d in chain if isinstance(d.get("size"), dict)), default=None)
-            self.check_attribute_parse([g for g in trailing if first is None or g < first])
-            self.bound_errors(chain, ())
-            self.check_attribute_parse([g for g in trailing if first is not None and g > first])
+            self.type_name_read(type_name)
         ct = self.type_name(type_name)         # (declares a tag it names first: `sizeof(struct X[1])`)
         self.check_type_name(type_name)
         if record:
@@ -2204,12 +2202,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         for held in self.hold(check, *args, **kwargs):
             if name_at is None:
                 # (a parameter without a name: those after its declarator, once its type is made)
-                acting = ("later", self.acting) if self.abstract_end is not None and held[0] >= self.abstract_end \
-                    and isinstance(self.acting, int) else self.acting
+                acting = ("later", self.acting) if isinstance(self.acting, int) and ("vector" not in held[1] or (
+                    self.abstract_end is not None and held[0] >= self.abstract_end)) else self.acting
             elif held[0] > name_at or "mode" in held[1]:
                 acting = ("later", name_at)
             else:
-                acting = ("specifiers", name_at) if "vector" in held[1] else self.acting
+                acting = ("specifiers", name_at) if "vector" in held[1] else ("later", name_at)
             self.acting_on(acting, self.release, [held[:3]])
 
     def specified_ft(self, info):
@@ -2656,30 +2654,26 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if named is None:
             named = self.nodes[node].get("name") if self.nodes[node]["kind"] in (M.VAR, M.TYPE) else None
         read = []                   # (the errors of the expressions: in the order they are written, not that of the nodes)
+        inner = []                  # (those found as a value was asked for: with the expressions they are about)
+        made = []
         for what, size, path in found:
             if what == "params":
-                if innermost_first or held is not None:
-                    made = []
-                    read.append((self.end_of(size) or 0, self.hold(lambda: made.append(
-                        self.parameter_bounds(node, size["parameters"], path, index)))))
-                    index = made[0]
-                else:
-                    index = self.parameter_bounds(node, size["parameters"], path, index)
+                read.append((self.end_of(size) or 0, self.hold(lambda: made.append(
+                    self.parameter_bounds(node, size["parameters"], path, index)))))
+                index = made.pop()
                 continue
             late = has_statement_expression(size)
             own = self.acting if prefix else self.bound_owner(node) or self.acting
             if self.check_on and not late:
-                checks += self.hold(self.acting_on, own, self.check_bound, size, self.constant(size), named)
+                inner += self.hold(self.acting_on, None, lambda: made.append(self.constant(size)))
+                checks += self.hold(self.acting_on, own, self.check_bound, size, made.pop(), named)
             evaluate = evaluated == "leading" and path == "[]" * (len(path) // 2)
             saved_constant, self.constant_evaluated = self.constant_evaluated, declared      # (of a type name: built again)
             if not evaluate:
                 self.unevaluated += 1
-            if innermost_first or held is not None:
-                made = []
-                read.append((self.end_of(size) or 0, self.hold(self.acting_on, None, lambda: made.append(self.expr(size)))))
-                child = made[0]
-            else:
-                child = self.acting_on(None, self.expr, size)      # (its own errors: while the bound is read)
+            # (its own errors: while the bound is read)
+            read.append((self.end_of(size) or 0, self.hold(self.acting_on, None, lambda: made.append(self.expr(size)))))
+            child = made.pop()
             self.constant_evaluated = saved_constant
             if not evaluate:
                 self.unevaluated -= 1
@@ -2693,8 +2687,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             index += 1
         read = [kept for _, own in sorted(read, key=lambda own: own[0]) for kept in own]
         if held is not None:
-            read = self.with_inner(read, self.inner_errors(held, [d["size"] for d in chain if isinstance(d.get("size"), dict)]))
-        self.release(read)
+            inner += self.inner_errors(held, [d["size"] for d in chain if isinstance(d.get("size"), dict)])
+        self.release(self.with_inner(read, inner) if inner else read)
         if held is not None:
             self.release_declarator(held, checks)
         else:

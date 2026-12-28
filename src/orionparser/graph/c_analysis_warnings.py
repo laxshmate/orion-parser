@@ -374,6 +374,11 @@ class AnalysisWarnings:
             groups = m.groupdict()
             position = int(groups["position"]) & 0xFFFFFFFF if groups["position"] else None
             conversion, end = m["conversion"][:1], m.end()
+            if family == "printf" and conversion == "[":
+                # (ParseObjCFlags: `[tt]` before an `@`; at anything else the format is not read on)
+                if not text.startswith("tt]@", end):
+                    return
+                conversion, end = "@", end + 4
             if position == 0 or groups.get("note") and not groups["note"].endswith("}") \
                     or family == "scanf" and conversion == "[" and len(m["conversion"]) == 1:
                 return

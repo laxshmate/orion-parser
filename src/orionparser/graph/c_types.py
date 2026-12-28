@@ -446,6 +446,9 @@ class TypeChecks:
         return [f for f in self.type_name_attribute_split(type_name)[0] if f[1] in _TYPE_ATTRIBUTES]
 
     def type_name_ft(self, type_name):
+        return self.acting_on(None, self.named_ft, type_name)       # (a type name is made as it is read)
+
+    def named_ft(self, type_name):
         declarator = type_name.get("declarator")
         _, chain = self.chain(declarator)
         spec, own = self.type_name_attribute_split(type_name)

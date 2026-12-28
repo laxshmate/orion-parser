@@ -544,7 +544,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 passes.insert(passes.index(extra) + 1, {**extra, "edit_preprocessed": completed_zero})
             elif (literal is not None or getattr(error, "pending_flush", False) or getattr(error, "pedantic", False)) \
                     and isinstance(earlier, CParseError) and later_errors < 4 \
-                    and earlier.offset > error.offset:
+                    and (earlier.offset > error.offset or getattr(earlier, "refused", None)):
                 # (the parser stops again after the undeclared identifier, in the same declaration: `struct { int a[-1];
                 # int b[u]; int c : 08; };` — that error is read past too; spec 12.22.25 M8)
                 later_errors += 1
@@ -712,7 +712,7 @@ def _first_found(found):
         # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
         if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4] \
                 and "_Atomic cannot be applied" not in item[1] \
-                and not (first[5] is None and isinstance(item[5], int)):
+                and not (first[5] is None and item[5] is not None):
             # (but for what is made with the declarator, after its bounds and the width of a bit-field are read)
             first = item
     return first[1]
@@ -742,7 +742,8 @@ def _zero_literal_edit(error):
 def _past_error(error, before=None):
     """An edit of the text (after the edit ``before``) that reads on past the parser's ``error``: the literal it refuses is
     `0`, or the text is cut there and completed; None when neither is known."""
-    as_zero, at, completed = _zero_literal_edit(error), getattr(error, "cut", None), getattr(error, "completion", None)
+    at, completed, refused = (getattr(error, name, None) for name in ("cut", "completion", "refused"))
+    as_zero = _zero_literal_edit(error) if at is None or completed is None else None
     if as_zero is None and (at is None or completed is None):
         return None
 
@@ -750,6 +751,8 @@ def _past_error(error, before=None):
         text = before(source) if before is not None else source
         if as_zero is not None:
             return as_zero(text)
+        for start, length in refused or ():             # (a specifier that is no other's error)
+            text = text[:start] + " " * length + text[start + length:]
         rest = text[at:]
         tail = f" {completed} "
         return text[:at] + tail + "".join(c if c in "\r\n" else " " for c in rest[len(tail):])
@@ -835,7 +838,13 @@ def _declarator_open(source, name_at, offset):
         if c in "([":
             depth += 1
         elif c in ")]":
-            depth = max(depth - 1, 0)
+            depth -= 1
+            if depth < 0:
+                # (the parenthesis around the name, `(*a)[u]`; that of the parameter list it stands in: it is acted on)
+                opening = source.rfind("(", 0, name_at)
+                if opening < 0 or not re.fullmatch(r"[*\s]*", source[opening + 1:name_at]):
+                    return False
+                name_at, depth = opening, 0
         elif depth == 0 and c in ",;={}":
             return False
         elif depth == 0 and c == ":":

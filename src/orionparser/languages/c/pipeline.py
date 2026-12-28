@@ -596,6 +596,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                 self.pedantic_error(offset, message)
             except CParseError as error:
                 error.process_at = max(offset, self.lookahead_offset)
+                # (its type is built, its attributes are not looked at yet)
+                place = name if name is not None else self.parameter_begun(self._parser, start)
+                error.unacted = getattr(error, "unacted", frozenset()) | {("later", place)} - {("later", None)}
                 raise
 
     def in_system_text(self, offset):
@@ -1690,13 +1693,15 @@ class CGrammar(DeclarationRules, LexicalRules):
             error.unacted = getattr(error, "unacted", frozenset()) | unacted
         return error
 
-    def declarators_in_progress(self):
+    def declarators_in_progress(self, reading=False):
         """The places for the graph builder of what is not acted on where the parser is: the declarators and the parameters
-        without a name with an open bracket (`void h(void a[y ?: 1]);`), the bit-field whose width is being read; spec
-        12.22.25 M5."""
+        without a name with an open bracket (`void h(void a[y ?: 1]);`), the bit-field whose width is being read (``reading``:
+        though it could end here); spec 12.22.25 M5."""
         if self.tolerant or getattr(self, "_parser", None) is None:
             return frozenset()
         width = self.member_in_width()
+        if width is not None and not reading and self.stack_prefix(self._parser, ";") is not None:
+            width = None                    # (the width is read: the member is acted on)
         return self.open_declarators() | self.open_parameters() | (frozenset() if width is None else frozenset((width,)))
 
     def open_declarators(self):
@@ -1810,7 +1815,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             if attributes > pending[0]:
                 closing = attributes
         # (the declarators whose parameter list, or K&R parameter declarations, it stands in are not acted on yet)
-        self.pending_unacted |= self.unacted_declarators() | self.declarators_in_progress()
+        self.pending_unacted |= self.unacted_declarators() | self.declarators_in_progress(reading=True)
         if specifier is not None and getattr(self, "_parser", None) is not None:        # (nor the parameter it is of)
             self.pending_unacted |= {self.parameter_begun(self._parser, specifier)} - {None}
         if pending[0] >= start:

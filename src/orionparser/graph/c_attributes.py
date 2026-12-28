@@ -538,7 +538,7 @@ class AttributeChecks:
     type_name_bounds = None     # (the errors of the values of the bounds of the type name that is read)
 
     def type_name_read(self, type_name):
-        """What Clang finds as it reads the type name of a cast: the arguments of its attributes, the operands of its
+        """What Clang finds as it reads a type name (a cast's: before its operand): the arguments of its attributes, the operands of its
         `__typeof__` and `_Atomic( )`, the bounds; its type is made in ActOnCastExpr, once the operand is read."""
         self.type_name_beginning(type_name)
         if self.defines_tag(type_name):
@@ -549,9 +549,11 @@ class AttributeChecks:
             if isinstance(operand, dict):
                 self.typeof_errors(operand)
         chain = self.chain(type_name.get("declarator"))[1]
-        if self.attribute_offsets:
-            self.check_attribute_parse(self.type_name_groups(type_name)[1])
+        trailing = self.type_name_groups(type_name)[1]
+        first = min((self.start_of(d["size"]) or 0 for d in chain if isinstance(d.get("size"), dict)), default=None)
+        self.check_attribute_parse([g for g in trailing if first is None or g < first])
         self.bound_errors(chain, ())
+        self.check_attribute_parse([g for g in trailing if first is not None and g > first])
 
     def attribute_operands(self, e):
         """The errors Clang makes as it reads the operators of an attribute's argument that take a type:
