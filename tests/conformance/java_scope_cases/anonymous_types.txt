@@ -102,6 +102,14 @@ class A { static class T { static final int k = 4; } static boolean b; static <Z
 @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; int w() default 0; Class<?> c() default Object.class; E e() default E.X; }
 enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
 class A { static int k = 1; static final int j = 2; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } void m() { class L<T extends P> { static class T { static int k = 9; } void n() { f(b ? new @An(v = T.k) Q<>() { } : null); } } class M<T extends C> { static int k = 1; static class T { static final int k = 9; } void n() { final int k = 5; { f(b ? new @An(v = k + T.k) Q<>() { } : null); f(b ? new @An(v = k, w = (int) T.k) Q<>() { } : null); f(b ? new @An(v = k, w = true ? T.k : 0) Q<>() { } : null); f(b ? new @An(v = k, w = false ? 0 : T.k) Q<>() { } : null); } } } } void o() { final int k = 5; int j = 6; { f(b ? new @An(v = k) Q<>() { } : new @An(v = j) C() { }); } } }
+//# late-choice-and-the-pattern-variable-of-the-condition
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int k = 1; static Object o; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } Object z = switch (1) { default -> { final int k = 7; yield (Runnable) () -> { f(b ? null : !(o instanceof C k) ? null : new @An(v = k) Q<>() { }); }; } }; }
+//# late-choice-and-another-name-behind-something-static
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } static class N { static final int j = 1; void m() { final int k = 5, j = 6; { f(b ? new @An(v = k + j) Q<>() { } : null); f(b ? new @An(v = j) Q<>() { } : b ? null : new @An(v = 1 + k) Q<>() { }); } } } }
 //# constructor-that-infers-type-arguments-has-no-choice
 @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
 enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }

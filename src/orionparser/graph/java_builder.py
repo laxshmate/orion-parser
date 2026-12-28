@@ -162,9 +162,9 @@ class _Var:
 
 class _Ctx:
     """Where the walk is: immutable, shared by the siblings of a node."""
-    __slots__ = ("scope", "parent", "owner", "cls", "labels", "entry", "near", "argument", "inferred")
+    __slots__ = ("scope", "parent", "owner", "cls", "labels", "entry", "near", "argument")
 
-    def __init__(self, scope, parent, owner, cls, labels, entry=None, near=None, argument=None, inferred=False):
+    def __init__(self, scope, parent, owner, cls, labels, entry=None, near=None, argument=None):
         self.scope = scope
         self.parent = parent            # index of the enclosing graph node (ast layer)
         self.owner = owner
@@ -172,12 +172,11 @@ class _Ctx:
         self.labels = labels            # (name, Label node, outer labels) or None
         self.entry = entry              # where the names in type annotations are looked up, None: in ``scope``
         self.near = near                # what the innermost scope is for javac: None (that of ``scope``) or _EMPTY, _ALL
-        self.argument = argument        # the argument of a call around, if javac puts off looking at it
-        self.inferred = inferred        # that is a call of ``new C<>()``: it always has type arguments to infer
+        self.argument = argument        # of a call around, if javac puts off looking at it: (the argument, the _Ctx of the
+                                        # call, is that ``new C<>()``?  It always has type arguments to infer)
 
     def but(self, **changes):
-        out = _Ctx(self.scope, self.parent, self.owner, self.cls, self.labels, self.entry, self.near, self.argument,
-                   self.inferred)
+        out = _Ctx(self.scope, self.parent, self.owner, self.cls, self.labels, self.entry, self.near, self.argument)
         for key, value in changes.items():
             setattr(out, key, value)
         return out
@@ -1573,8 +1572,7 @@ class _Builder:
         """The arguments of a call.  Those whose type depends on the method javac looks at later, in a copy of the scopes
         around that is one single scope (``DeferredAttr``)."""
         written = node.get("typeArguments") or node.get("constructorTypeArguments")     # nothing depends on them then
-        ctx = ctx.but(inferred=bool(node.get("diamond")))
-        return [self.visit(item, ctx.but(near=_ALL, argument=None if written else item) if item["type"] in _DEFERRED
+        return [self.visit(item, ctx.but(near=_ALL, argument=None if written else (item, ctx, bool(node.get("diamond")))) if item["type"] in _DEFERRED
                            or item["type"] == "MethodInvocation" and not item.get("typeArguments")
                            or item["type"] == "NewClass" and item.get("diamond") else ctx)
                 for item in node["arguments"] or ()]
@@ -1615,11 +1613,11 @@ class _Builder:
         if node["name"].__class__ is str:
             return ctx                          # no annotations
         near, other = ctx.near, None
-        if node.get("diamond") and near is not _ALL and ctx.argument is not None and self.gives(ctx.argument, node):
+        if node.get("diamond") and near is not _ALL and ctx.argument is not None and self.gives(ctx.argument[0], node):
             # ``new C<>() { }`` is the value of an argument.  If the method that is chosen is generic (and the call has no
             # type arguments), javac looks at the class when it has inferred them, again in a copy of the scopes; else
             # where it stands.  That needs the choice, but for the constructor of a ``new D<>()``.
-            generic = True if ctx.inferred else self.choice(ctx)
+            generic = True if ctx.argument[2] else self.choice(*ctx.argument[:2])
             if generic:
                 near = _ALL
             elif generic is None:
@@ -1638,7 +1636,7 @@ class _Builder:
         rejects a call there.)"""
         out = _Scope("block", None)
         while scope.cls is None and scope.parent is not None:
-            if scope.kind != "flow":            # (a pattern variable is no constant)
+            if scope.certain:
                 out.vars.update(scope.vars)
                 out.types.update(scope.types)
             scope = scope.parent
@@ -1648,41 +1646,41 @@ class _Builder:
 
     def gives(self, expression, node):
         """Can the value of the expression be that of the node?"""
-        return any(item is node for item in self.values(expression))
+        return any(item is node for item, _, _ in self.values(expression, ()))
 
-    @staticmethod
-    def values(expression):
-        """What the value of the expression can be, through ``( )`` and ``? :``.  (javac 21 rejects a class with an
-        annotation on its type behind ``switch`` or a lambda there.)"""
-        pending = [expression]
+    def values(self, expression, scope):
+        """What the value of the expression can be, through ``( )`` and ``? :``, with the scope around it and the
+        innermost one, which has only the pattern variables of a condition.  (javac 21 rejects a class with an
+        annotation on its type behind ``switch`` or a lambda there.)  ``scope``: a _Ctx, or () when nobody asks."""
+        pending = [(expression, scope, _EMPTY)]
         while pending:
-            item = pending.pop()
+            item, scope, near = pending.pop()
             if item["type"] == "ParenthesizedExpression":
-                pending.append(item["expression"])
+                pending.append((item["expression"], scope, near))
             elif item["type"] == "ConditionalExpression":
-                pending += [item["then"], item["else"]]
+                for part, names in zip(("then", "else"), self.reach.bindings(item["condition"]) if scope else ((), ())):
+                    inner, near = scope, _EMPTY
+                    if names:
+                        inner, near = self.flow(scope, names), _Scope("block", None)
+                        near.vars = inner.scope.vars
+                    pending.append((item[part], inner, near))
             else:
-                yield item
+                yield item, scope, near
 
-    def choice(self, ctx):
+    def choice(self, argument, ctx):
         """Is the method generic that gets the argument?  None when the file does not decide it.  Here only what the
         names in the annotations say: all of them have a meaning that javac accepts, with one and the same method."""
-        key = id(ctx.argument)
+        key = id(argument)
         if key not in self.choices:
-            scope = ctx.scope
-            while scope.kind == "flow":         # (a pattern variable is no constant, and not in every branch)
-                scope = scope.parent
-            here = _Scope("header", scope, around=ctx.cls, near=_EMPTY)
-            copy = _Scope("header", scope, around=ctx.cls, near=self.all_of(scope))
             possible = {False: True, True: True}
-            for item in self.values(ctx.argument):
+            for item, inner, near in self.values(argument, ctx):
                 if item["type"] == "NewClass" and item.get("diamond") and "members" in item and item["name"].__class__ is dict:
+                    headers = {False: _Scope("header", inner.scope, around=ctx.cls, near=near),
+                               True: _Scope("header", inner.scope, around=ctx.cls, near=self.all_of(inner.scope))}
                     for names, mode, clause in self.annotation_names(item["name"]):
-                        found = {generic: self.resolve_in(names, header if clause else self.unclaused(header), mode)
-                                 for generic, header in ((False, here), (True, copy))}
-                        if found[False][0][2] is not found[True][0][2]:
-                            for generic, header in ((False, here), (True, copy)):
-                                possible[generic] = possible[generic] and self.allowed(names, found[generic], header, mode)
+                        for generic, header in headers.items():
+                            found = self.resolve_in(names, header if clause else self.unclaused(header), mode)
+                            possible[generic] = possible[generic] and self.allowed(names, found, header, mode)
             self.choices[key] = None if possible[True] == possible[False] else possible[True]
         return self.choices[key]
 

@@ -7038,6 +7038,99 @@ v	363	b	FIELD	s	-	field	boolean	false
 v	383	z	PARAMETER	e	-	param	Z	false
 v	423	o	PARAMETER	e	-	param	Object	false
 v	611	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
+# late-choice-and-another-name-behind-something-static
+a	140	read	-	-
+a	143	-	-	known
+a	157	-	-	known
+a	159	read	-	closed
+a	325	-	-	known
+a	329	-	-	known
+a	343	read	own	closed
+a	383	read	own	closed
+a	468	read	-	closed
+a	478	-	-	known
+a	484	read	closure	closed
+a	488	read	closure	closed
+a	491	-	-	known
+a	512	read	-	closed
+a	522	-	-	known
+a	528	read	closure	closed
+a	531	-	-	known
+a	543	read	-	closed
+a	560	-	-	known
+a	570	read	closure	closed
+a	573	-	-	known
+a	70	read	-	-
+c	449	LOCAL_VARIABLE
+c	456	LOCAL_VARIABLE
+m	116	c	METHOD	false	false	false	-	Class<?>	-
+m	144	e	METHOD	false	false	false	-	E	-
+m	326	f	METHOD	true	true	false	-	Z	Z
+m	361	g	METHOD	true	true	false	-	Object	Object
+m	433	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	112	Class	CLASS	~java.lang.Class
+n	134	Object	CLASS	~java.lang.Object
+n	140	class	FIELD	~java.lang.Object.class
+n	143	E	ENUM	=178
+n	157	E	ENUM	=178
+n	159	X	ENUM_CONSTANT	=172
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	325	Z	TYPE_PARAMETER	=321
+n	329	Z	TYPE_PARAMETER	=321
+n	33	java	PACKAGE	~java
+n	343	z	PARAMETER	=330
+n	360	Object	CLASS	~java.lang.Object
+n	369	Object	CLASS	~java.lang.Object
+n	38	lang	PACKAGE	~java.lang
+n	383	o	PARAMETER	=370
+n	466	f	METHOD	=326
+n	468	b	FIELD	=310
+n	478	An	ANNOTATION_TYPE	=162
+n	480	v	METHOD	=92
+n	484	k	LOCAL_VARIABLE	=449
+n	488	j	LOCAL_VARIABLE	=456
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	491	Q	CLASS	=205
+n	5	java	PACKAGE	~java
+n	510	f	METHOD	=326
+n	512	b	FIELD	=310
+n	522	An	ANNOTATION_TYPE	=162
+n	524	v	METHOD	=92
+n	528	j	LOCAL_VARIABLE	=456
+n	531	Q	CLASS	=205
+n	543	b	FIELD	=310
+n	560	An	ANNOTATION_TYPE	=162
+n	562	v	METHOD	=92
+n	570	k	LOCAL_VARIABLE	=449
+n	573	Q	CLASS	=205
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+p	199	Z
+p	321	Z
+t	162	ANNOTATION_TYPE	An	top	An
+t	178	ENUM	E	top	E
+t	190	CLASS	C	top	C
+t	205	CLASS	Q	top	Q
+t	282	CLASS	P$S	member	P.S
+t	284	CLASS	P	top	P
+t	499	CLASS	A$N$1	anonymous	-
+t	539	CLASS	A$N$2	anonymous	-
+t	581	CLASS	A$N$3	anonymous	-
+t	589	CLASS	A$N	member	A.N
+t	591	CLASS	A	top	A
+v	172	X	ENUM_CONSTANT	sf	-	field	E	false
+v	175	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	233	k	FIELD	sf	Integer 1	field	int	false
+v	274	k	FIELD	sf	Integer 2	field	int	false
+v	310	b	FIELD	s	-	field	boolean	false
+v	330	z	PARAMETER	e	-	param	Z	false
+v	370	o	PARAMETER	e	-	param	Object	false
+v	421	j	FIELD	sf	Integer 1	field	int	false
+v	449	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
+v	456	j	LOCAL_VARIABLE	f	Integer 6	local	int	false
 # late-choice-and-names-in-the-header-or-not
 a	1001	-	-	known
 a	1007	read	-	closed
@@ -7564,6 +7657,83 @@ v	578	j	FIELD	sf	Integer 2	field	int	false
 v	602	b	FIELD	s	-	field	boolean	false
 v	622	z	PARAMETER	e	-	param	Z	false
 v	662	o	PARAMETER	e	-	param	Object	false
+# late-choice-and-the-pattern-variable-of-the-condition
+a	140	read	-	-
+a	143	-	-	known
+a	157	-	-	known
+a	159	read	-	closed
+a	366	-	-	known
+a	370	-	-	known
+a	384	read	own	closed
+a	424	read	own	closed
+a	510	read	-	closed
+a	523	read	-	closed
+a	536	-	-	known
+a	556	-	-	known
+a	562	read	closure	closed
+a	565	-	-	known
+a	70	read	-	-
+c	475	LOCAL_VARIABLE
+l	499	577
+m	116	c	METHOD	false	false	false	-	Class<?>	-
+m	144	e	METHOD	false	false	false	-	E	-
+m	367	f	METHOD	true	true	false	-	Z	Z
+m	402	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	112	Class	CLASS	~java.lang.Class
+n	134	Object	CLASS	~java.lang.Object
+n	140	class	FIELD	~java.lang.Object.class
+n	143	E	ENUM	=178
+n	157	E	ENUM	=178
+n	159	X	ENUM_CONSTANT	=172
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	33	java	PACKAGE	~java
+n	332	Object	CLASS	~java.lang.Object
+n	366	Z	TYPE_PARAMETER	=362
+n	370	Z	TYPE_PARAMETER	=362
+n	38	lang	PACKAGE	~java.lang
+n	384	z	PARAMETER	=371
+n	401	Object	CLASS	~java.lang.Object
+n	410	Object	CLASS	~java.lang.Object
+n	424	o	PARAMETER	=411
+n	434	Object	CLASS	~java.lang.Object
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	497	Runnable	INTERFACE	~java.lang.Runnable
+n	5	java	PACKAGE	~java
+n	508	f	METHOD	=367
+n	510	b	FIELD	=351
+n	523	o	FIELD	=333
+n	536	C	CLASS	=190
+n	556	An	ANNOTATION_TYPE	=162
+n	558	v	METHOD	=92
+n	562	k	LOCAL_VARIABLE	=475
+n	565	Q	CLASS	=205
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+p	199	Z
+p	362	Z
+t	162	ANNOTATION_TYPE	An	top	An
+t	178	ENUM	E	top	E
+t	190	CLASS	C	top	C
+t	205	CLASS	Q	top	Q
+t	282	CLASS	P$S	member	P.S
+t	284	CLASS	P	top	P
+t	573	CLASS	A$1	anonymous	-
+t	585	CLASS	A	top	A
+v	172	X	ENUM_CONSTANT	sf	-	field	E	false
+v	175	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	233	k	FIELD	sf	Integer 1	field	int	false
+v	274	k	FIELD	sf	Integer 2	field	int	false
+v	312	k	FIELD	sf	Integer 1	field	int	false
+v	333	o	FIELD	s	-	field	Object	false
+v	351	b	FIELD	s	-	field	boolean	false
+v	371	z	PARAMETER	e	-	param	Z	false
+v	411	o	PARAMETER	e	-	param	Object	false
+v	435	z	FIELD	-	-	field	Object	false
+v	475	k	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	537	k	BINDING_VARIABLE	e	-	pattern	C	false
 # late-choice-and-two-type-variables-behind-something-static
 a	140	read	-	-
 a	143	-	-	known
