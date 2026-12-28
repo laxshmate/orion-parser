@@ -861,3 +861,26 @@ G1〜G3 の直し、検査の規則の直しの取り込み、事例と無作為
 
 G5 の直し(退行と以前からの分の両方)、検査の見逃し 1 種、事例・変異・無作為プログラムに本体の中の型注釈、仕様 §6.2・§15.3 の直し。基準は、Checker JA1d の集合で wrong 0・`b3abf4ec` に対する退行 0、全 JDK で差 0。
 
+
+### 9.12 Java: Maker JA1e(`cloud/java-ja1e` の `b682f817` を `b87e72f7` で取り込み済み)と司令塔の測り直し(`lang16`)
+
+Maker の申告(司令塔が確かめたのは下の表の 4 項目だけ):
+
+- G5 を直した。型注釈の中の名前を、本体の入口のスコープ(`entry`)と javac の「すぐ外のスコープ」(`near`)で探す。Checker の読みに足りなかった所が 3 つ(配列の大きさの式、宣言の前の注釈の中のキャスト、匿名クラスの型)。
+- 検査: `JavaAttrOracle.java` に `known` を足し、`compare_access` は `known` の名前を開いていたら差にする(Checker JA1d の「検査の穴」への対応)。
+- 事例 354 → 396、変異 185 → 251。仕様 §6.2、§6.8、§15.3。
+- 満たしていない点(Maker が自分で書いたもの):
+  - 「正解 → 決めない」が 11 個(gen10 4、自作 gen12 7。wrong になったものは 0)。8 個は外側の匿名クラスの親がファイルに無い形、3 個は呼ばれるメソッドしだいの形(JA3 で決められる)。
+  - 属性 `closure` の差が 1 つの形に残る(`new @An(v=k) C(){}` の `k` が局所変数。gen10 の 500 本中 19 か所、手書きに 4 か所)。正解側が同じ名前に `own` と `closure` の両方を出すため。正解側は触っていない。**判断待ち**: 正解側を「匿名クラスの型はクラスの側の 1 回だけ数える」に直すか。
+- 流していないもの: `package-info.java`、`module-info.java`、構文側の検査、Checker の `corrupt.py`・`deep.py`・`badgraph.py`・`over*.py`。
+
+司令塔の測り直し(固定した木 `/home/user/wt/s16` = `b87e72f7`、`/opt/orion-env/log/lang16/run.sh`、2026-12-28 01:07〜01:26 UTC):
+
+| 項目 | 結果 |
+|---|---|
+| pytest(`tests/languages/java`、`tests/graph_java`) | 558 passed、exit 0 |
+| 事例(`check_java_names.py`) | 差 0(0 differences listed in 0 files)、exit 0 |
+| 変異(`check_java_mutations.py`) | 251 種、見逃し 0、exit 0 |
+| 全 JDK(`--all`) | 差 0(0 differences listed in 0 files)、validation_problems 0、exit 0 |
+
+Checker の集合での退行と wrong は司令塔は測っていない。独立の検証(Checker JA1e)に任せる。
