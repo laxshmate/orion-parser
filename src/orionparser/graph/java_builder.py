@@ -631,8 +631,12 @@ class _Builder:
         if parts[0][2] is others[0][2]:         # (the first part decides the others)
             return parts
         found = tuple(part[0][2] for part in (parts, others) if part[0][2] is not None)
-        return [(self.space_of(index, names, mode), _NOWHERE, None, (J.REASON_HEAD, ()) if index else (J.REASON_METHOD, (), found))
-                for index in range(len(names))]
+        out = [(self.space_of(0, names, mode), _NOWHERE, None, (J.REASON_METHOD, (), found))]
+        for index in range(1, len(names)):      # (two types can inherit one member)
+            one, other = parts[index], others[index]
+            out.append(one if one[1] is _FOUND and other[1] is _FOUND and one[2] is other[2]
+                       else (self.space_of(index, names, mode), _NOWHERE, None, (J.REASON_HEAD, ())))
+        return out
 
     @staticmethod
     def space_of(index, names, mode):

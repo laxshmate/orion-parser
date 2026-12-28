@@ -781,8 +781,8 @@ def ask_open_cases(jdk, classes, folder):
 
 
 def compare_open(source, tree, g, answers):
-    """Problems of a graph where javac has two answers: a name with two meanings is left open for the choice of the method,
-    and so is whether a variable is captured; the rest is compared as always."""
+    """Problems of a graph where javac has two answers: a name with two meanings is left open for the choice of the method
+    (and no other name of the file), and so is whether a variable is captured; the rest is compared as always."""
     ends = {data["range"][1]: node for node, data in g.nodes(data=True) if data["kind"] == M.USE}
     meant = [{int(row[1]): tuple(row[2:5]) for row in lines if row[0] == "n" and int(row[1]) in ends and row[4][0] != "@"}
              for lines in answers]
@@ -793,10 +793,13 @@ def compare_open(source, tree, g, answers):
     for lines in answers:
         problems += [p for p in compare(source, tree, g, lines, False)[0] if not (
             p.split(":")[0].isdigit() and int(p.split(":")[0]) in differ | undecided)]
-    for end in sorted(differ):
+    for end in sorted(meant[0]):
         found = [g.nodes[v] for _, v, data in g.out_edges(ends[end], data=True) if data["layer"] == M.REF]
-        if [d.get("reason") in (J.REASON_METHOD, J.REASON_HEAD) for d in found] != [True]:
-            problems.append(f"{end}: {meant[0][end]} or {meant[1][end]} for javac, the graph decides it")
+        is_open = [d.get("reason") in (J.REASON_METHOD, J.REASON_HEAD) for d in found] == [True]
+        if is_open != (end in differ) and (
+                end in differ or meant[0][end][2][0] == "=" and meant[0][end][1] not in ("METHOD", "CONSTRUCTOR")):
+            problems.append(f"{end}: {meant[0][end]} or {meant[1][end]} for javac, the graph "
+                            + ("leaves it open" if is_open else "decides it"))
     for node, data in g.nodes(data=True):
         if data["kind"] == M.VAR and data["name_range"][0] in undecided and not data.get("captured_undecided"):
             problems.append(f"{node}: javac has two answers whether it is captured, the graph says {data.get('captured')}")

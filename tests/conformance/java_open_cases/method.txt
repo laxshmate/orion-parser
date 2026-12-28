@@ -6,3 +6,7 @@ class A { static final int k = 1; void m() { final int k = 5; { M.f(M.b ? new @A
 @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; }
 class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
 class A { static class T { static final int k = 8; static class S { static final int k = 9; } } <T extends P> void m() { M.f(M.b ? new @An(v = T.k) Q<>() { } : null); M.f(M.b ? new @An(v = T.S.k) Q<>() { } : null); M.f(M.b ? new @An(c = T.S.class) Q<>() { } : null); } void n() { class T { static final int k = 7; } { M.f(M.b ? new @An(c = T.class) Q<>() { } : null); M.f(M.b ? new @An(v = 1 + T.k) Q<>() { } : null); } } }
+//# member-that-both-types-of-a-late-argument-inherit
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; }
+class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static class T extends P { static final int j = 1; } void m() { class T extends P { static final int j = 2; } { M.f(M.b ? new @An(v = T.k) Q<>() { } : null); M.f(M.b ? new @An(v = 1 + T.S.k) Q<>() { } : null); M.f(M.b ? new @An(c = T.S.class) Q<>() { } : null); M.f(M.b ? new @An(v = T.j) Q<>() { } : null); } } }

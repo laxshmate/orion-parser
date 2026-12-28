@@ -779,8 +779,8 @@ MUTATIONS = [
      'for var in either[0] if either else ():',
      'for var in either[0][:1] if either else ():'),
     ('a late type name is a value', "java_builder",
-     '(self.space_of(index, names, mode), _NOWHERE, None,',
-     '(self.space_of(index, names, "value"), _NOWHERE, None,'),
+     '(self.space_of(0, names, mode), _NOWHERE, None,',
+     '(self.space_of(0, names, "value"), _NOWHERE, None,'),
     ('the first part of a late name is a type', "java_builder",
      'else J.SP_TYPE if mode == "type" else J.SP_VALUE\n\n    def allowed',
      'else J.SP_VALUE\n\n    def allowed'),
@@ -817,6 +817,12 @@ MUTATIONS = [
     ('the header is asked for a name of a branch', "java_builder",
      'self.allowed(names, self.resolve_in(names, scope, mode), scope, mode)',
      'self.allowed(names, self.resolve_in(names, scope, mode), header, mode)'),
+    ('a member that both types inherit is not decided', "java_builder",
+     'out.append(one if one[1] is _FOUND and other[1] is _FOUND and one[2] is other[2]\n                       else (',
+     'out.append(('),
+    ('a member of only one of the types is decided', "java_builder",
+     'out.append(one if one[1] is _FOUND and other[1] is _FOUND and one[2] is other[2]',
+     'out.append(one if one[1] is _FOUND'),
 ]
 
 
