@@ -1529,6 +1529,8 @@ class DeclChecks:
 
     def found_in(self, kept):
         """(start, end) of the expression the held error ``kept`` is about (note_places), or its place twice."""
+        if kept[2] is None and len(kept) > 5 and kept[5]:
+            return kept[0], kept[0]             # (of an attribute's argument: found as it is read)
         node = kept[2] if kept[2] is not None else self.error_places.get(kept[:2])
         start, end = self.start_of(node), self.end_of(node)
         return (kept[0], kept[0]) if start is None or end is None else (start, end)

@@ -690,8 +690,22 @@ _TYPE_NAME_ERROR = re.compile(r": (?:'void' must be the first|'type name' declar
 def _in_attributes_after(source, at, offset):
     """``offset`` is in the GNU attributes written right after ``at`` (not after a `[ ]`: none belong to the type name
     there, which is made before what follows it is read)."""
-    if source[:at].rstrip().endswith("]"):
+    end = len(source[:at].rstrip())
+    if source[end - 1:end] == "]":
         return False
+    if source[end - 1:end] == ")":
+        depth, begin = 0, end - 1               # (nor after a parameter list or `(*)`: only after `__typeof__( )` …)
+        while begin > 0:
+            depth += {")": 1, "(": -1}.get(source[begin], 0)
+            if not depth:
+                break
+            begin -= 1
+        word = len(source[:begin].rstrip())
+        start = word
+        while start > 0 and (source[start - 1].isalnum() or source[start - 1] == "_"):
+            start -= 1
+        if source[start:word].strip("_") not in ("typeof", "Atomic", "Alignas", "attribute"):
+            return False
     while True:
         while source[at:at + 1].isspace():
             at += 1
