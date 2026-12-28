@@ -1750,7 +1750,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         an earlier full expression; audit9 Z."""
         self.expression_goes_on = True
         try:
-            return self.error(offset, message)
+            error = self.error(offset, message)
+            error.unacted = getattr(error, "unacted", frozenset()) | self.declarators_in_progress(reading=True)
+            return error
         finally:
             self.expression_goes_on = False
 
@@ -2227,7 +2229,7 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def before_declarator(self, error, parameter=True):
         """``error``, reported before Sema acts on the declarator being read (``parameter``: nor on the parameter)."""
-        read = self.parameter_read(self._parser)[1]
+        read = self.parameter_begun(self._parser)
         for name in (self.declarator_read(self._parser)[1], read if parameter else None):
             if name is not None and (parameter or name != read):
                 error.unacted = getattr(error, "unacted", frozenset()) | {name}
@@ -2306,6 +2308,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                 height = _stack_height(parser, "INC")
                 last = parser.symstack[height - 1] if height else None
                 error.operand = (getattr(last, "span", None) or (getattr(last, "lexpos", None),))[0]
+            elif text is not None and not getattr(error, "pending_flush", False) and self.stack_prefix(parser, "INC") is None:
+                error.cut, error.completion = token.lexpos, text        # (what is wrong before that declarator comes first)
+                self.before_declarator(error)
             raise error
         if self.c23_extension(token):
             try:

@@ -638,6 +638,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if literal is not None and whole is not None and until is not None and whole <= literal < until \
                     and not at_once:
                 continue                        # (it holds the literal: `if ((I4)5.xx)`)
+            if literal is not None and until is not None and until <= literal and _TYPE_NAME_ERROR.search(message) \
+                    and _in_attributes_after(error.source_text, until, literal):
+                continue                        # (the attributes after a type name are read before its type is made)
             if literal is not None and at is not None and not at_once \
                     and not hasattr(extra.get("edit_preprocessed"), "literal") \
                     and _argument_begin(error.source_text, literal) <= at < literal:
@@ -661,6 +664,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if operand is not None and start is not None and until is not None and start < operand < until:
                 continue                        # (an operator whose last operand is read)
             holds = start is not None and until is not None and start <= error.offset < until
+            if holds and specified and at is not None and at < error.offset \
+                    and getattr(error, "message", "").startswith("'void' must be the first"):
+                until = holds = False           # (both of the type of a cast: the parts before the function's are made first)
             bound = typo_limit if early or not holds else limit
             if at is not None and at < bound and until is not None and until <= bound:
                 if proto and re.fullmatch(r"[A-Za-z_$][\w$]*\s*", unit.source[at:error.offset]):
@@ -678,6 +684,23 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
 # (the errors of GetFullTypeForDeclarator, for a type name)
 _TYPE_NAME_ERROR = re.compile(r": (?:'void' must be the first|'type name' declared as|array size|size of array|zero size|array is too large|array has|function cannot return|"
                               r"_Atomic cannot|__\w+ is not supported on this target|invalid vector|vector.size|'\w*vector\w*' attribute|'regparm'|zero vector)")
+
+
+def _in_attributes_after(source, at, offset):
+    """``offset`` is in the GNU attributes written right after ``at``."""
+    while True:
+        while source[at:at + 1].isspace():
+            at += 1
+        if at > offset or not source.startswith("__attribute", at):
+            return False
+        if _in_parentheses_after(source, at, offset):
+            return True
+        depth = 0
+        while at < offset:
+            depth += {"(": 1, ")": -1}.get(source[at], 0)
+            at += 1
+            if source[at - 1] == ")" and not depth:
+                break
 
 
 def _in_parentheses_after(source, at, offset):
@@ -728,7 +751,16 @@ def _first_found(found, source=""):
                 and not (first[5] is None and _made_later(source, item[5], first[2])):
             # (but for what is made with the declarator, after its bounds and the width of a bit-field are read)
             first = item
-    return first[1]
+    return _Found(first[1], first[0])
+
+
+class _Found(str):
+    """A message with the offset (``at``) of what it is about in the preprocessed text."""
+
+    def __new__(cls, message, at):
+        made = super().__new__(cls, message)
+        made.at = at
+        return made
 
 
 def _zero_literal_edit(error):
@@ -1000,6 +1032,15 @@ def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, r
                 first = next((d.out_index for d in result.diagnostics if d.severity in failing), None)
                 if first is not None and bisect_right(result.offsets, error.offset) - 1 >= first:
                     return None
+            result = result or getattr(error, "preprocessed", None)
+            if result is not None and "with tag type that does not match" in message \
+                    and isinstance(getattr(error, "offset", None), int):
+                # (a tag is acted on once the token after it is read: `enum s 'ab;`)
+                from bisect import bisect_right
+                after = _after_tag(result.tokens, bisect_right(result.offsets, error.offset) - 1)
+                token = result.tokens[after] if after < len(result.tokens) else None
+                if token is not None and (token.line, token.col) >= tuple(pp_place[1:]):
+                    return None
         except Exception:
             return None
     finally:
@@ -1012,6 +1053,17 @@ def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, r
     if place is None or place[0] != pp_place[0] or place[1:] >= pp_place[1:]:
         return None
     return message
+
+
+def _after_tag(tokens, at):
+    """The index of the last token Clang has read when it acts on the tag whose `struct` / `union` / `enum` is ``tokens[at]``:
+    the one after the name, and after the `:` of an enumeration (`enum s : int`)."""
+    i, depth = at + 1, 0
+    while i < len(tokens) and (depth or tokens[i].text.startswith("__attribute") or tokens[i].text == "("):
+        depth += {"(": 1, ")": -1}.get(tokens[i].text, 0)
+        i += 1
+    i += 1
+    return i + (tokens[at].text == "enum" and i < len(tokens) and tokens[i].text == ":")
 
 
 def _trigger_place(result, error):
@@ -1192,7 +1244,10 @@ def _analyze_c_unit(path, include_dirs=(), defines=(), root=None, gnu_extensions
                                                   quote_dirs=quote_dirs, after_dirs=after_dirs, imacros=imacros,
                                                   keep_undeclared=keep_undeclared, lenient=lenient))
             if earlier is not None:
-                raise ValueError(earlier) from error
+                failure = ValueError(earlier)
+                if _tolerant_preprocessing and result is not None:
+                    failure.offset, failure.preprocessed = getattr(earlier, "at", None), result
+                raise failure from error
         failure = ValueError(message)
         if result is not None and _tolerant_preprocessing:
             failure.trigger = _trigger_place(result, error)

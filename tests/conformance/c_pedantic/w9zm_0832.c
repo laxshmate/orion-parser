@@ -1,0 +1,1 @@
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { __attribute__((aligned(E1))) _Alignas(8) int m0 : 33 __attribute__((aligned(E1))) __asm__; } v;

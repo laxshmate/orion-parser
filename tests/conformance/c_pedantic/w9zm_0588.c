@@ -1,1 +1,1 @@
-typedef int T; struct k { int m; int n[4]; int w : 3; } ks, *kp; int x, y, arr[4]; int *ip; double d; void *vp; int g(int, int); int g1(int); typedef float V4 __attribute__((ext_vector_type(4))); typedef int I4 __attribute__((vector_size(16))); V4 v4; I4 i4; struct q; struct q *qp; void vf(void); __builtin_va_list ap; const int cx = 1; extern int inc[]; _Complex double cd; void h(__typeof__(int[2]) a[2][arr[1]], struct k (*b)(int b[vf])); int k = &(__builtin_bit_cast(enum { QA }, cd));
+_Atomic(__typeof__(int[-1]) [u]) k;

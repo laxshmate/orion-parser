@@ -2577,6 +2577,9 @@ class TypeChecks:
                 self.type_reject(at, f"invalid type {self.show(t)} to {op[:6]} operator")
         elif op in ("+", "-", "~", "!"):
             t = self.value_ft(operand)
+            if op == "~" and self.is_complex(t):
+                self.type_reject(at, f"ISO C does not support '~' for complex conjugation of {self.show(t)}", "pedantic")
+                return
             if not self.known_kind(t):
                 return
             ok = self.is_arithmetic(t) if op in ("+", "-") else self.is_integer(t) if op == "~" else \

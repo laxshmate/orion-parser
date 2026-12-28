@@ -982,22 +982,18 @@ class DeclChecks:
                 self.check_made_specifier(spec)
         self.release([(*kept[:2], self.made_with(type_name)) for kept in first])
         base, last = self.spec_ft(type_name["specifiers"]), list(last)
-        if trailing and chain:
-            _, own = self.type_name_attribute_split(type_name)
-            own = [f for f in own if f[1] in _VECTOR_KINDS]
-            if own:
+        if (leading or trailing) and chain:
+            for f in [f for found in self.type_name_attribute_split(type_name) for f in found if f[1] in _VECTOR_KINDS]:
                 # (a vector attribute in a declarator chunk of the type name: a vector of the type there — Clang's
                 # BuildVectorType, "invalid vector element type", at the attribute's name; audit9 X R-C)
-                at, t = own[0][0], base
-                for d in reversed(chain):
-                    start = self.start_of(d)
-                    if t is None or start is None or start >= at:
-                        break
-                    t = self.derive_ft(t, [d])
+                counts = [len(item["args"] or ()) for item in self.attribute_group(f[0]) if item["name"] == f[1]]
+                index = self.chunk_of(f[0], chain) if self.chunk_attribute(f[0], chain) and counts[:1] == [1] else -1
+                t = self.derive_ft(base, chain[index:]) if index >= 0 else None
                 if t is not None and t[0] in ("p", "a", "f"):
-                    last += self.hold(self.type_reject, self.attribute_name_at(at, own[0][1]),
+                    last += self.hold(self.type_reject, self.attribute_name_at(f[0], f[1]),
                                       f"invalid vector element type {self.show(t)}")
                     last.sort(key=lambda kept: kept[0])
+                    break
         if last and not bounds:             # (the builder's: it looks at them later)
             bounds = [kept for d in chain if d["type"] == "ArrayDeclarator" and isinstance(d.get("size"), dict)
                       and not has_statement_expression(d["size"]) for kept in self.hold(
