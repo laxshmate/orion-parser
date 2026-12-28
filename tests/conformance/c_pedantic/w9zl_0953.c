@@ -1,0 +1,1 @@
+struct s; int f( struct s x[2][] __asm__);

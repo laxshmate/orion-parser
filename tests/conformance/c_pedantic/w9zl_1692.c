@@ -1,0 +1,1 @@
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int k = _Generic(y, _Alignas(8) int __attribute__((mode(SI))) (* __attribute__((unused))): 1, default: 2);
