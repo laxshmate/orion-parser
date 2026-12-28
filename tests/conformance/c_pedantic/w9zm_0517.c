@@ -1,1 +1,1 @@
-int arr[4], y; void h(int a[__builtin_choose_expr(sizeof(int[arr]), sizeof(int[u]), 1)]);
+struct z { int a[-1]; int g[[0]]; };

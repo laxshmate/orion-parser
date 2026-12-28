@@ -1,1 +1,1 @@
-int y; void h(void) { (int)"a" = 1; }
+int y; void h(void) { (int)1 = 1; }

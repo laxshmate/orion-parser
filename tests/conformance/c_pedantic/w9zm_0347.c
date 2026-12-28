@@ -1,1 +1,1 @@
-Claude-Session: https://claude.ai/code/session_017wVCzx95APVosrzemyCWH9
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

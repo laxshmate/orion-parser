@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y; struct z { long __attribute__((aligned(3))) x : _Alignof(y); };
+struct s { int m; } sv; int y; struct z { long __attribute__((aligned(3))) : _Alignof(y); };

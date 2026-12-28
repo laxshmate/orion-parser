@@ -1,1 +1,1 @@
-struct z { int a[-1]; int g[[0]]; };
+int g[2]; int y; int f(void) { y = g[[0]]; }

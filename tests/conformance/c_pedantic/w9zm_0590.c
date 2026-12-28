@@ -1,1 +1,1 @@
-_Atomic(__typeof__(int[-1]) __attribute__((cleanup(u))) [u]) k;
+_Atomic(__attribute__((regparm(9))) __typeof__(int[-1]) [u]) k;

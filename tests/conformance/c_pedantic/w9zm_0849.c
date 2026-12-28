@@ -1,2 +1,1 @@
-typedef float F4 __attribute__((ext_vector_type(4))); typedef int I4 __attribute__((ext_vector_type(4))); typedef int I2 __attribute__((ext_vector_type(2))); typedef int I3 __attribute__((ext_vector_type(3))); typedef unsigned char C8 __attribute__((ext_vector_type(8))); typedef int G4 __attribute__((vector_size(16))); extern I4 e; static const I4 c = {1,2,3,4}; I4 *p; G4 g;
-void h(void) { __typeof__(((struct { I4 v; }){{1,2,3,4}}).v.sF) z = 1; }
+int y; int f(int a[-1], int b[g2(1)]) 5;

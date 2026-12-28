@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int k = sizeof(int (*)(__attribute__((aligned(3))) enum nn __attribute__((aligned(y.m))) __attribute__((mode(ZZ))), __typeof__(y.m) * __attribute__((aligned(08))))) + 1 = 2;
+struct s { int m; } ks, *kp; int y; int inc[2]; struct q; int g1(int); struct z { int a : sizeof(y) [[deprecated]]; };

@@ -1,1 +1,1 @@
-int y; int f(int, int b[-1]) { return 0; }
+int y; struct z { _Atomic(int [2]) __attribute__((aligned(3))) : y; };

@@ -1,1 +1,1 @@
-int y; void vf(void); int *b = sizeof(void);
+int y; void vf(void); int *b = 08;

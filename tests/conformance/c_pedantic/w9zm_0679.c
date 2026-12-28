@@ -1,1 +1,1 @@
-int y; int k[(unsigned * __attribute__((vector_size(16))) (int, void))(u)];
+struct s { int m; } sv; int y, *ip; _Complex int ci; void h(void) { (void)~ci; !ci; -ci; }

@@ -1,1 +1,1 @@
-int y; struct z { int (*f)(_Alignas(y = 1) int x); };
+int y; struct z { int (*f)(__typeof__(y = 1) x); };

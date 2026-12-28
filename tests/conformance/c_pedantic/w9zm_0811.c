@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); struct z { int __attribute__((vector_size(3))) a : ({ 1; }) __attribute__((unused)); unsigned float __attribute__((mode(ZZ))) : sizeof(int [-1]) ; } 5;
+struct s { int m; } ks, *kp; int y; int inc[2]; struct q; int g1(int); void h(int [__builtin_bit_cast(struct q, y)]);

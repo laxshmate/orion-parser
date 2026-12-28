@@ -1,1 +1,1 @@
-typedef int T; struct k { int m; int n[4]; int w : 3; } ks, *kp; int x, y, arr[4]; int *ip; double d; void *vp; int g(int, int); int g1(int); typedef float V4 __attribute__((ext_vector_type(4))); typedef int I4 __attribute__((vector_size(16))); V4 v4; I4 i4; struct q; struct q *qp; void vf(void); __builtin_va_list ap; const int cx = 1; extern int inc[]; _Complex double cd; void h(void) { void f(int a[__extension__ (vf)], T b[(g1(~(arr))), (arr[1])]); }
+int y, *ip; void h(void) { (void)(int (*)(enum { QA } a[__builtin_choose_expr(y, y.m, 1)]))0; }

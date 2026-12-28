@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); void h(int n) { if (n++) _Static_assert(0, "n"); else ({ u; }); } int z[-1];
+int y, *ip; void vf(void); void h(void) { __builtin_add_overflow(1, ip, &y) + sizeof(vf); }

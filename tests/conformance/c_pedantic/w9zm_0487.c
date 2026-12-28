@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y; struct q; struct q *qp; enum z { A = *qp };
+int f(int a) { return 1.5.2; }

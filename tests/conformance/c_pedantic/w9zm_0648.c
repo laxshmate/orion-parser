@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y; struct z { long __attribute__((aligned(3))) : _Alignof(y); };
+struct s { int m; } sv; int y; void h(void) { (void)(enum { Q = 1 / 0 })y.m; }

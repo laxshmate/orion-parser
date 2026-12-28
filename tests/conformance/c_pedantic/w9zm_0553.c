@@ -1,1 +1,1 @@
-int y; struct z { int a : y [[deprecated]]; };
+int y; struct z { int : y [[deprecated]]; };

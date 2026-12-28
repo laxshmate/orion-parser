@@ -1,1 +1,1 @@
-int f(int a) { return 1.5.2; }
+int f(int a) { if (08) ; }

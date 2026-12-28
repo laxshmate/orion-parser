@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wgnu"
-struct t; struct z { int (*f)(union t { int a; long b; } (*x)(void), int y __attribute__((aligned(sizeof(union t))))); };
+int y, *ip; void vf(void); int f(x, y) struct { struct t { int a; } i; } (*x)[2]; int y[_Alignof(struct t)]; { return 0; }

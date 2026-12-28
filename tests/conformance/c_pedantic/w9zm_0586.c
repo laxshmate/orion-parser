@@ -1,1 +1,1 @@
-typedef int T; void f(_Alignas(2) __attribute__((vector_size(3))) T b);
+int f(b) __attribute__((mode(ZZ))) _Alignas(2) int b; { return 0; }

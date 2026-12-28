@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); void h(int n) { _Static_assert(0, "n"); switch (u) y; ({ return ({ int x[-1]; }); while (!sv) break 5; }); }
+struct s { int m; } ks, *kp; int y; int inc[2]; struct q; int g1(int); int a __attribute__((aligned((struct q){ y })));

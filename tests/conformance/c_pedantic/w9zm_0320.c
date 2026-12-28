@@ -1,1 +1,1 @@
-struct q *qp; void h(void) { (void)(*qp); }
+struct q *qp; void h(void) { (void)1, *qp; }

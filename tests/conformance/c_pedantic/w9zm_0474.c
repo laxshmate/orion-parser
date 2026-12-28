@@ -1,1 +1,1 @@
-int y; struct q f(int) { return 1; }
+int y; int f(int) { return 08; }

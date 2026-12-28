@@ -1,1 +1,1 @@
-void f(_Alignas(2) __attribute__((mode(ZZ))) int b);
+void f(_Alignas(2) int b __attribute__((vector_size(3))));

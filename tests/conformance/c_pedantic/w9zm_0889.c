@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); int h(int n) { switch (n) { case 1: _Static_assert(0, "n"); case 2: ar[u]; default: break n; } if (1) switch (n++) _Static_assert(1); } int z[-1];
+int y, *ip; void vf(void); struct z { __typeof__(vf) : 0; int b; };

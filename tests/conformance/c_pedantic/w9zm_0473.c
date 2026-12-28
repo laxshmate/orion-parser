@@ -1,1 +1,1 @@
-int y; int f(int) { return 08; }
+int y; int f(int, int b) { return u; }

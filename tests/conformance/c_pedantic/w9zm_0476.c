@@ -1,1 +1,1 @@
-int y; int f(int) __attribute__((aligned(3))) { return 1; }
+int y; __attribute__((section(1))) int f(int) { return 1; }

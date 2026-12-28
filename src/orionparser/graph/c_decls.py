@@ -1498,14 +1498,17 @@ class DeclChecks:
 
     def names_walked_tag(self, e):
         """A tag that the parameters read so far define is named in ``e``: its node is not made yet (walk_tags)."""
+        return self.names_tag(e, lambda tag: any(scope.get(tag, (None, False))[1] for _, scope in self.walked_tags))
+
+    def names_tag(self, e, wanted=lambda tag: True):
+        """A tag (one that is ``wanted``) is named in ``e``."""
         pending = [e]
         while pending:
             x = pending.pop()
             if isinstance(x, list):
                 pending.extend(x)
             elif isinstance(x, dict):
-                if x.get("tag") and x.get("type") in self._TAGGED and any(
-                        scope.get(x["tag"], (None, False))[1] for _, scope in self.walked_tags):
+                if x.get("tag") and x.get("type") in self._TAGGED and wanted(x["tag"]):
                     return True
                 pending.extend(v for v in x.values() if isinstance(v, (dict, list)))
         return False

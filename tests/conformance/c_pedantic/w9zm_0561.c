@@ -1,1 +1,1 @@
-int y; struct z { float : 2 [[deprecated]]; };
+int y; struct z { float a : 2 [[deprecated]]; };

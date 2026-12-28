@@ -1,1 +1,1 @@
-struct k { int m; int n[4]; }; int y; int xx[__builtin_offsetof(struct k, n[y])];
+struct k { int m; int n[4]; }; void h(void) { int xx[(1, -4ul)]; }

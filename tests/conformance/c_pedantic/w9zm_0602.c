@@ -1,1 +1,1 @@
-int y; void vf(void); int *b = sizeof(int [y ?: 1]);
+int y; int *b = 1.5, c[y ?: 1];

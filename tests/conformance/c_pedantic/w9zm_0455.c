@@ -1,1 +1,1 @@
-int y; int f(int __attribute__((vector_size(3))) a, int) { return 0; }
+int y; struct z { int __attribute__((mode(ZZ))) *b __attribute__((aligned(3))); __typeof__(y ?: 1) : _Alignof(y) [[deprecated]]; };

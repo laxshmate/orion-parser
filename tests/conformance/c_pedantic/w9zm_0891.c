@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); int f(void); const f(b)(a, b, d) [[]] char *a; int b; typedef int d; { return a; } 
+int y, *ip; void vf(void); struct z { __typeof__(vf) __attribute__((unused)) : 0; int b; };

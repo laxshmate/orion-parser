@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y; struct q; struct q *qp; int x[*qp];
+struct s { int m; } sv; int y; struct q; struct q *qp; int x[sv];

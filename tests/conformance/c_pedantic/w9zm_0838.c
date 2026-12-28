@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { enum e m0[] : E1 __attribute__((unused)) __asm__; } v;
+int y; int k = (int(*)[-1])(y) 5;

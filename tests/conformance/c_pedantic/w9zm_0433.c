@@ -1,1 +1,1 @@
-int y;  int f(int a[-1], int b[u], int c[08]);
+int y;  int x[] = { 1.5 % 2, u, 08 };

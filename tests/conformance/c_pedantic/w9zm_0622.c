@@ -1,1 +1,1 @@
-enum e { E }; int y; struct q; int f(a) __attribute__((vector_size(3))) struct q __attribute__((mode(ZZ))) a; { return 0; }
+struct s { int m; } sv; int y; struct q; struct t; struct z { int (*f)(union t { int a; long b; } (*x)(void), int y __attribute__((aligned(sizeof(union t))))); };

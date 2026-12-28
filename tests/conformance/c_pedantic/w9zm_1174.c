@@ -1,0 +1,1 @@
+struct s { int m; double d; } sv; union r; int y, *p, ar[3]; float fl; typedef int T; typedef int V4 __attribute__((vector_size(16))); enum e { E0, E1 = 4 }; int vf(void); void vv(void); extern struct q *qp; void h(void) { (int (*)(__attribute__((alias(1))) int x(int a = 1) __attribute__((alias(1))) ))u; }

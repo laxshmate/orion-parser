@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y; void h(void) { (void)(enum s *)y.m; }
+struct s { int m; } sv; int y; void h(void) { (void)(enum s *)sizeof(void); }

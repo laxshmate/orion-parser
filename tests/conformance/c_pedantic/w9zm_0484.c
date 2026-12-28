@@ -1,1 +1,1 @@
-int f(int a) { return 0x; }
+int f(int a) { return 'ab; }

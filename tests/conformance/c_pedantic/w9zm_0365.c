@@ -1,1 +1,1 @@
-int y; void h(void) { (int)__extension__ y = 1; }
+int y; void h(void) { (int)(int){ 1 } = 1; }

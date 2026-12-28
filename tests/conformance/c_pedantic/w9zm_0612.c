@@ -1,1 +1,1 @@
-int y; void vf(void); void h(void) { vf(1, sizeof(enum nn)); }
+int y; void vf(void); void h(void) { int *b; b = sizeof(enum nn); }

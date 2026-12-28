@@ -1,1 +1,1 @@
-struct q; int * __attribute__((regparm(9))) f(void, int);
+struct q; int k = sizeof(__attribute__((regparm())) int (*)(int, void));

@@ -1,1 +1,1 @@
-int y;  void h(void) { int a[-1]; y = u; y = 5 6; }
+int y;  void h(void) { int a[-1]; { int m1[u]; int k 5; } }

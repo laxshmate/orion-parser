@@ -1,1 +1,1 @@
-struct q; struct q f(int); void h(void) { f(1.5 % 2); }
+struct q; struct q f(void); void h(void) { sizeof(f(1)); }

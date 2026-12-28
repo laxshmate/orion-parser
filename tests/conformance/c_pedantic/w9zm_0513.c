@@ -1,1 +1,1 @@
-void h(int n) { L: __attribute__((regparm(1,2))) ; }
+void h(int n) { L: __attribute__((aligned(1,2))) int f; }

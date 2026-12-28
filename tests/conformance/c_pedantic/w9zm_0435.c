@@ -1,1 +1,1 @@
-int y;  struct z { int a[-1]; int m1[u]; int k[08]; } 5;
+int y;  int f(int a[-1], int b[u], int c 5);

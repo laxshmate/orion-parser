@@ -1,1 +1,1 @@
-typedef int I4; __typeof__(({ struct u { int a : 2; } x; x.a; })) *x;
+typedef int I4; void h(void) { __typeof__(((struct { int a : 2; int b; }){ 1 }).b) x = 1; }

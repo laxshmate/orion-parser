@@ -1,1 +1,1 @@
-void f(__attribute__((vector_size(3))) _Alignas(2) int *b);
+int y; struct z { __attribute__((aligned(3))) int : 1 5; };

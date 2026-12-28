@@ -1,1 +1,1 @@
-int y; struct z { int (*f)(__typeof__(y = 1) x); };
+int y; struct z { int (*(*f)(int x = 5))(void); };

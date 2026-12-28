@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y; void h(void) { (void)(enum { Q = 1 / 0 })y.m; }
+struct s { int m; } sv; int y; void h(void) { (void)(struct { int a[-1]; } *)y.m; }

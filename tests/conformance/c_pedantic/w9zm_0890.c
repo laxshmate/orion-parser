@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); int f(int); _Noreturn (*f)(a, b, d) [[]] a; inline int b; T d; { return 0; } int f(int);
+int y, *ip; void vf(void); struct z { __typeof__(vf) __attribute__((mode(SI))) : 0; int b; };

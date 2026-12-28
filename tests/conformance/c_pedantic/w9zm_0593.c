@@ -1,1 +1,1 @@
-int k = sizeof(__typeof__(int[-1]) __attribute__((cleanup(u))) [u]);
+_Atomic(__attribute__((regparm(9))) int __attribute__((cleanup(u))) [u]) k;

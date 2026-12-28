@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); void h(void) { (void)(enum s *)sizeof(void); y = (int [u])1; y = y, y = sv.zz; }
+int y; struct q; int x[_Generic(y, const struct q: 8, default: 8)];

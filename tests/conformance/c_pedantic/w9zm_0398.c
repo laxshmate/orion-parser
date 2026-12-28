@@ -1,1 +1,1 @@
-int y; struct z { int (*f)(int (*x)(int y = 1) = 2); };
+int y; struct z { int (*f)(int (*x)(int y = 1)); };

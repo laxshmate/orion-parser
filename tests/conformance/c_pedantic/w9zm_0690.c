@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y; struct z { int a[-1]; int b : 'ab; };
+struct s { int m; } sv; int y; int x[-1], 'ab;

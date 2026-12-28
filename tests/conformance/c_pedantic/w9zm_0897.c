@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { int k : sizeof(__typeof__(void * __attribute__((vector_size(3))) __attribute__((aligned(08), visibility("x"))))); };
+int f(struct { struct t { int a; } i; } *x, int y[sizeof(struct t)]) { return 0; }

@@ -1,1 +1,1 @@
-int y; void h(void) { (int)(y ? y : y) = 1; }
+int a[2]; void h(void) { (long)(a, a) = 2; }

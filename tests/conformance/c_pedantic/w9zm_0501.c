@@ -1,1 +1,1 @@
-void h(int n) { L: M: __attribute__((regparm())) int f(void); }
+struct s { int m; } sv; int y; struct q; struct q *qp; int x __attribute__((aligned(*qp)));

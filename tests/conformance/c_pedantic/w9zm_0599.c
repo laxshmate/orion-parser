@@ -1,1 +1,1 @@
-int y; int *b = sizeof(enum nn), c;
+int y; int *b = sizeof(enum nn);

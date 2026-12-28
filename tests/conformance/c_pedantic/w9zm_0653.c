@@ -1,1 +1,1 @@
-struct q; int k = sizeof(__attribute__((regparm())) struct q * __attribute__((unused)) (int, void));
+struct s { int m; } sv; int y; struct z { long __attribute__((aligned(3))) x : 0b11; };

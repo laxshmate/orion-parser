@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y; void h(void) { (void)(enum s *)sizeof(void); }
+int f(int a[-1], int b) { int c[({ 1; })]; return 0; }

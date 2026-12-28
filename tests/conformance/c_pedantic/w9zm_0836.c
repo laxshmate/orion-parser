@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int f(T x(struct s { int a; } b, int c[-1]) __attribute__((aligned(08))) (void));
+int y; int k = (int(*)[-1])(y ?: 1);

@@ -534,6 +534,14 @@ class AttributeChecks:
         begin = next((self.start_of(s) for s in type_name["specifiers"] if isinstance(s, dict)
                       and s.get("type") in ("GNUTypeof", "AtomicType")), None)
         self.check_attribute_parse([g for g in self.type_name_groups(type_name)[0] if begin is None or g < begin])
+        self.type_name_tags(type_name)
+
+    def type_name_tags(self, type_name):
+        """The tags a type name names, of the kind declared (`_Atomic(union s [1.5])`: before its bounds)."""
+        for spec in type_name["specifiers"] if not self.walked_tags else ():        # (walk_tags looks at those itself)
+            if isinstance(spec, dict) and spec.get("tag") and spec.get("type") in self._TAGGED \
+                    and spec.get("members") is None and spec.get("enumerators") is None:
+                self.check_tag(spec, self._TAGGED[spec["type"]], False)
 
     unmade_type_names = frozenset()     # (starts of type names whose `)` is missing: their types are not made)
     type_name_bounds = None     # (the errors of the values of the bounds of the type name that is read)
@@ -545,8 +553,6 @@ class AttributeChecks:
         if self.defines_tag(type_name):
             return                      # (its body comes before the bounds: the builder's order)
         for spec in type_name["specifiers"]:
-            if isinstance(spec, dict) and spec.get("tag") and spec.get("type") in self._TAGGED:
-                self.check_tag(spec, self._TAGGED[spec["type"]], False)
             operand = (spec.get("operand") or spec.get("target")) if isinstance(spec, dict) \
                 and spec.get("type") in ("GNUTypeof", "AtomicType") else None
             if isinstance(operand, dict):

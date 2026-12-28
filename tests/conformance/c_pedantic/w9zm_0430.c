@@ -1,1 +1,1 @@
-int y;  enum z { A = 1 / 0, B = u, C = 08 };
+int y;  void h(void) { y = u; int a[-1]; y = 5 6; }

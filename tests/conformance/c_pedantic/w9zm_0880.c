@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); struct z { enum s : 'ab ; int __attribute__((section(1))) : 2 __attribute__((aligned(08))); __attribute__((section(1))) int __attribute__((section(1))) c[2][1] __attribute__((vector_size(3))); __attribute__((section(1))) int __attribute__((section(1))) (d) __attribute__((mode(ZZ))); } v;
+int y; struct q; int x[_Generic(y, const long: 8, long const: 8, default: 8)];

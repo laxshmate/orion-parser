@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y, *ip; int a[-1], [[deprecated]] b;
+struct s { int m; } sv; int y, *ip; int (x[-1]) [[deprecated]];

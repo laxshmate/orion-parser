@@ -1444,7 +1444,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 finally:
                     self.nonfn_ctx -= 1
             if item["value"] is not None:
-                if prebuilt is None and self.attribute_offsets and self.read_at_once(item["value"]):
+                if prebuilt is None and (self.attribute_offsets or self.names_tag(item["value"])) \
+                        and self.read_at_once(item["value"]):
                     self.operand_errors(item["value"])      # (the attributes in its type names, before it is evaluated)
                 # (with a name that is not declared the value is not evaluated: that name is reported as it is read)
                 found = None if self.names_unresolved(item["value"]) and prebuilt is None else self.folded(item["value"])
@@ -3662,6 +3663,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.ast(node, self.expr(e["expression"]), "operand", 0)
         self.unevaluated -= 1
         self.unevaluated_operand -= 1
+        for association in e["associations"] if not self.defines_tag(e["associations"]) else ():       # (a tag of another kind, before the types are compared)
+            if association["target"] is not None:
+                self.type_name_tags(association["target"])
         selected = self.generic_selected(e)
         for index, association in enumerate(e["associations"], 1):
             target = association["target"]

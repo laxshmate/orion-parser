@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); int f(char); _Noreturn f(a, b, d) [[]] register a; long long long b; int d; = 1; int f(void);
+int y, *ip; void vf(void); struct z { int * __attribute__((vector_size(16))) : 0; int b; };

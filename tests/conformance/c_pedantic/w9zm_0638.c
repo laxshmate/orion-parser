@@ -1,1 +1,1 @@
-int f(__attribute__((section(1))) int a, int [({ 1; })]);
+enum e { E }; int y; struct q; int f(__attribute__((mode(ZZ))) struct { int m; } a);

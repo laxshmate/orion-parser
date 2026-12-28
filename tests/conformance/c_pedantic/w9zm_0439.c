@@ -1,1 +1,1 @@
-int y;  void h(void) { int a[-1]; y ?: 1; y = 08; }
+int y;  struct z { int b[y ?: 1]; int a[-1]; int k : 08; };

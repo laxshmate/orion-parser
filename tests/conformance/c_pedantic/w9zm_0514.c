@@ -1,1 +1,1 @@
-int g[2]; int y; int f(void) { int a[-1]; return g[[0]]; }
+void h(int n) { L: __attribute__((regparm(1,2))) ; }

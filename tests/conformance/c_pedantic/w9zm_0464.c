@@ -1,1 +1,1 @@
-int y; struct z { _Atomic(int [2]) : y; };
+int y; int f(__attribute__((aligned(3))) enum nn c, int);

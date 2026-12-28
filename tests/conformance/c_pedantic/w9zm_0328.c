@@ -1,1 +1,1 @@
-struct q; struct q f(void); void h(void) { f(); }
+struct q; struct q (*fp)(void); int y; void h(void) { y = fp(); }

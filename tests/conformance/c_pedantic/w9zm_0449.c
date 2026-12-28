@@ -1,1 +1,1 @@
-int y; struct z { int __attribute__((mode(ZZ))) *b; int : _Alignof(y) [[deprecated]]; };
+int y; int f(_Atomic(int [2]) , int b[08]) ;

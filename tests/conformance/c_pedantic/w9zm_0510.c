@@ -1,1 +1,1 @@
-void h(int n) { L: __attribute__((regparm())) ; }
+void h(int n) { L: __attribute__((regparm())) int f; } 5

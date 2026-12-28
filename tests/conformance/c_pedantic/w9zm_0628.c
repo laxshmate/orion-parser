@@ -1,1 +1,1 @@
-enum e { E }; int y; struct q; struct z { struct q __attribute__((mode(ZZ))) *a; };
+enum e { E }; int y; struct q; int f(__attribute__((vector_size(3))) struct q __attribute__((mode(ZZ))) a);

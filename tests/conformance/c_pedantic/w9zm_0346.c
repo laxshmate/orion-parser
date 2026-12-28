@@ -1,1 +1,1 @@
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+- 定義の途中の列挙型は不完全、長さの無い配列の typedef / typeof は初期化子で長さが決まる

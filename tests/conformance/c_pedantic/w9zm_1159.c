@@ -1,0 +1,1 @@
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int k = sizeof(int (*)(__attribute__((mode(ZZ))) struct q * __attribute__((vector_size(3))), [[deprecated]] int __attribute__((mode(ZZ))) [2] , __attribute__((mode(ZZ))) T [] __attribute__((vector_size(3))))) + y;

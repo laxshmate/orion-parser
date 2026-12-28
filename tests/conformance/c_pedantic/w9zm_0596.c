@@ -1,1 +1,1 @@
-_Atomic(__typeof__(int[-1]) *(*)(void) __attribute__((cleanup(u)))) k;
+int k = (__typeof__(int[-1]) __attribute__((cleanup(u))) *)u;

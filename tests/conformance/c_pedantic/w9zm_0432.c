@@ -1,1 +1,1 @@
-int y;  int x[] = { 1.5 % 2, u, 08 };
+int y;  enum z { A = 1.5 % 2, B = u, C = 5 6 };

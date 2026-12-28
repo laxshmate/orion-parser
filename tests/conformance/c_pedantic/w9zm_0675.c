@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y, *ip; _Complex double cd; int k = sizeof(~cd);
+struct s { int m; } sv; int y, *ip; int f(int a[-1], int (b) [[deprecated]]);

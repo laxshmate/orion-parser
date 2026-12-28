@@ -1,1 +1,1 @@
-int f(int a) { return 1 + 08; }
+int f(int a) { return 08; }

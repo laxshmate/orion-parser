@@ -1,1 +1,1 @@
-int y; int *ip; struct s { int m; } sv; union z { int (*m1)(int [u], enum nope x) : (y = 1); };
+int y; int *ip; struct s { int m; } sv; union z { int (*m1)(enum nope x[u]) : (y = 1); };

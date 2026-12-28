@@ -1,1 +1,1 @@
-typedef int I4; __typeof__(((struct { int a : 2; }){ 1 }).a) x;
+typedef int I4 __attribute__((ext_vector_type(4))); struct w { I4 v; }; void h(void) { __typeof__(((struct w){{1,2,3,4}}).v.sF) z; }

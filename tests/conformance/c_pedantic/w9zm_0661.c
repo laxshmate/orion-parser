@@ -1,1 +1,1 @@
-struct q; __attribute__((regparm(9))) int *f(void, int);
+struct q; int * __attribute__((regparm(9))) f(void, int);

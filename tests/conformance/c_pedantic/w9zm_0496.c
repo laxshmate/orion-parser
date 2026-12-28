@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y; struct q; struct q *qp; int x[sv];
+struct s { int m; } sv; int y; struct q; struct q *qp; _Static_assert(sv, "");

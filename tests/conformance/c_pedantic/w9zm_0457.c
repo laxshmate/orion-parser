@@ -1,1 +1,1 @@
-int y; int f(int __attribute__((vector_size(3))), int) { return 0; }
+int y; int f(int, int __attribute__((vector_size(3))) a) { return 0; }

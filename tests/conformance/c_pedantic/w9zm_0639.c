@@ -1,1 +1,1 @@
-int f(int a[-1], int [({ 1; })]);
+int f(__attribute__((section(1))) int a, int [({ 1; })]);

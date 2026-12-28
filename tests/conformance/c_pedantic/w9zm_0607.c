@@ -1,1 +1,1 @@
-int y; void vf(void); int *b = y ?: 1;
+int y; void vf(void); int *b = (y ?: 1);

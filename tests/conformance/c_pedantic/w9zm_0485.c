@@ -1,1 +1,1 @@
-int f(int a) { if (08) ; }
+int f(int a) { return 0x; }

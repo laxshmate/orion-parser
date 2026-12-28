@@ -1,1 +1,1 @@
-int y; int f(int)[2] { return 0; }
+int y; int f(int, int b[u]) { return 0; }

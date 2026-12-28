@@ -1,1 +1,1 @@
-int *ip; void h(int n) { return n + (1 2); }
+int *ip; void h(int n) { return 1 2; }

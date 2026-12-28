@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y, *ip; int f(a, b) enum s *a; int (b) [[deprecated]]; { return 1; }
+struct s { int m; } sv; int y, *ip; int a[-1]; int (x) [[deprecated]];

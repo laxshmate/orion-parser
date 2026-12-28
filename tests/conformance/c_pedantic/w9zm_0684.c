@@ -1,1 +1,1 @@
-struct s { int m; } sv; int y; struct z { enum s 'ab; };
+int y; int k = sizeof(__typeof__(void * __attribute__((vector_size(3))) __attribute__((aligned(08)))));

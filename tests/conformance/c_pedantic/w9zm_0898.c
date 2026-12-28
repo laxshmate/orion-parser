@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); void h(__builtin_va_list v) { __builtin_va_arg(y, const int (* __attribute__((ext_vector_type(0))))[2]); }
+void h(void) { struct { struct t { int a; } i; } *x; int y[sizeof(struct t)]; }

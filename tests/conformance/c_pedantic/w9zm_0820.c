@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); void h(int n) { L: M: __attribute__((regparm())) int f(void); } }
+struct s { int m; } ks, *kp; int y; int inc[2]; struct q; int g1(int); struct z { int a : _Alignof(y) + 1 [[deprecated]]; };

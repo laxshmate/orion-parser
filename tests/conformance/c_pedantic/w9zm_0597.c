@@ -1,1 +1,1 @@
-int y; int x = 1, *b = sizeof(enum nn), (*c)(void, int);
+_Atomic(__typeof__(int[-1]) *(*)(void) __attribute__((cleanup(u)))) k;

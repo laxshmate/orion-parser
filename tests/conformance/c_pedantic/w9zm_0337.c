@@ -1,1 +1,1 @@
-struct k { struct q (*f)(void); } *kp; void h(void) { kp->f(); }
+enum q; enum q f(); void h(void) { f(1); }

@@ -1,1 +1,1 @@
-int y;  int f(int a[-1], int b[y ?: 1], int c 5);
+int y;  void h(void) { int a[-1]; y ?: 1; y = 5 6; }

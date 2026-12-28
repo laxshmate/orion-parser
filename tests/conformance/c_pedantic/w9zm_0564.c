@@ -1,1 +1,1 @@
-int y; struct z { struct { int a[-1]; } : 1 [[deprecated]]; };
+int y; struct z { int a[-1]; int : 1.5 % 2 [[deprecated]]; };

@@ -1,1 +1,1 @@
-int y; struct z { float x : 2, : u; };
+int y; struct z { int x : 2, : u; };

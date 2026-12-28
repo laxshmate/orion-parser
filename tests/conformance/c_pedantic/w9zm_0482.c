@@ -1,1 +1,1 @@
-void f(int a) { return 1 + 08; }
+void f(int a) { return 08; }

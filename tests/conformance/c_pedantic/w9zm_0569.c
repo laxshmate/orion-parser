@@ -1,1 +1,1 @@
-int y; struct z { int x : 1.5 % 2, : 1 5; };
+int y; struct z { __typeof__(y.m) : 1 [[deprecated]]; };
