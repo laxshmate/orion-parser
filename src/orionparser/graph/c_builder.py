@@ -1081,8 +1081,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                         # (its attributes are read and acted on as a named one's: spec 12.22.24 L8)
                         groups = self.member_attribute_groups(member, field) if self.attribute_offsets else []
                         at = self.start_of(field["width"])
+                        colon = self.source.rfind(":", 0, at) if at is not None else self.start_of(member)
                         self.check_attribute_parse([g for g in groups if at is None or g < at])
-                        self.acting_on(("later", self.start_of(member)), self.check_member, node, None,
+                        self.acting_on(("later", colon), self.check_member, node, None,
                                        self.declaration_ft(info, []), None, [], field["width"], None,
                                        self.leading_attributes(self.start_of(member)), seen)
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
@@ -1099,7 +1100,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                         made = vectors + self.attributes_as_written(
                             self.by_place(sema, [kept for kept in modes if kept not in vectors]),
                             self.hold(self.check_alignas, info, info["base"], [], None, (), True))
-                        self.acting_on(("later", self.start_of(member)), self.release, [kept[:3] for kept in made])
+                        self.acting_on(("later", colon), self.release, [kept[:3] for kept in made])
                     continue
                 name, chain = self.chain(field["declarator"])
                 own = self.name_offset(field["declarator"])     # (Sema of this declarator: acting_on; audit9 Zc)
@@ -1383,7 +1384,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 finally:
                     self.nonfn_ctx -= 1
             if item["value"] is not None:
-                found = self.folded(item["value"])
+                if prebuilt is None and self.attribute_offsets and self.read_at_once(item["value"]):
+                    self.operand_errors(item["value"])      # (the attributes in its type names, before it is evaluated)
+                # (with a name that is not declared the value is not evaluated: that name is reported as it is read)
+                found = None if self.names_unresolved(item["value"]) and prebuilt is None else self.folded(item["value"])
                 value = found if isinstance(found, int) else None
                 held = self.hold(self.check_enumerator_value, item, value, width, fixed, fixed_name)
                 if width is not None and value is not None:

@@ -1825,7 +1825,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             # (no name: the builder's name for the declarator is where the declaration starts)
             first = next((sym for sym in reversed(self._parser.symstack) if sym.type == "specifiers"), None)
             if first is not None and isinstance(getattr(first, "lexpos", None), int):
-                self.pending_unacted |= {first.lexpos}
+                self.pending_unacted |= {first.lexpos, self.source.rfind(":", 0, start or 0)}  # (a bit-field: at its `:`)
 
     @staticmethod
     def start_of(p, index):
@@ -3363,6 +3363,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         colon = next((at for at in range(opened + 1, len(kinds)) if kinds[at] == ":"), None) if opened is not None else None
         if colon is None or kinds[colon - 1] not in ("declarator", "direct", "DECL_NAME", "specifiers"):
             return None
+        if kinds[colon - 1] == "specifiers":
+            return stack[colon].lexpos
         node = stack[colon - 1].value
         while isinstance(node, dict) and node.get("type") != "Identifier":
             node = node.get("declarator")
@@ -3408,7 +3410,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             if self.keyword_for_a_name(token) or not self.tolerant and self._parser.symstack[-1].type in (
                     "QUALIFIER", "modifier") and (token is None or token.type not in (")", ",")) and self.parameter_place()[1] is not None:
                 error.unacted = getattr(error, "unacted", frozenset()) | {self.parameter_place()[1]}
-            member = self.member_in_width() if not self.tolerant and not self.acts_first else None
+            member = self.member_in_width() if not self.tolerant and (
+                not self.acts_first or getattr(error, "pending_flush", False)) else None
             if member is not None:
                 error.unacted = getattr(error, "unacted", frozenset()) | {member}
             if not self.tolerant and not self.acts_first:

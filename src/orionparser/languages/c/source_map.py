@@ -465,7 +465,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                               edit_preprocessed=through_declaration))
     if cut is not None and completed is not None:
         def edit(source, cut=cut, completed=completed):
-            tail = f" int {completed.removeprefix('0 ')} " if _attributes_alone(source, cut) else f" {completed} "
+            tail = f" int {completed.removeprefix('0 ').removeprefix('int ')} " if _attributes_alone(source, cut) else f" {completed} "
             rest = source[cut:]
             for at, length in getattr(error, "refused", ()):        # (a specifier that is no other's error)
                 source = source[:at] + " " * length + source[at + length:]
@@ -536,7 +536,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 # (the literal read as `0`, a syntax error follows: `sizeof(__attribute__((aligned(y.m))) T 08)`)
                 def completed_zero(source, zero=zero, at=earlier.cut, completed=earlier.completion):
                     text = zero(source)
-                    tail = (f" int {completed.removeprefix('0 ')} " if _attributes_alone(text, at)
+                    tail = (f" int {completed.removeprefix('0 ').removeprefix('int ')} " if _attributes_alone(text, at)
                             else f" {completed} ").ljust(len(source) - at)
                     return text[:at] + tail + "".join(c if c in "\r\n" else " " for c in source[at + len(tail):])
                 completed_zero.unchanged_before = literal
@@ -603,6 +603,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     and _TYPE_NAME_ERROR.search(message) and (at < type_name[1] or not _opened(
                         error.source_text or "", type_name[1], at)):
                 continue                # (the type of a type name whose `)` is missing; spec 12.22.23 K5)
+            if message.split(": ", 1)[-1].startswith("static assertion failed") and at is not None and error.source_text \
+                    and _opened(error.source_text, at, error.offset):
+                continue                # (the error is in the `_Static_assert( )` itself)
             if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
             if "duplicate case value" in message and getattr(error, "message", "").startswith("multiple default labels"):
