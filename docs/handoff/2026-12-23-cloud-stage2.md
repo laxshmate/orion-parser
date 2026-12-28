@@ -408,3 +408,37 @@ worktree `/home/user/wt/zl`、ブランチ `cloud/maker-zl`(`cloud/audit9-stage2
 - 所要時間の目安(4 コア): 表の検査 30〜60 分、テスト全体 70〜100 分、再測定 40〜70 分(初回は clang の結果のキャッシュが無いので長い)。
   Maker や Checker と並行すると 1.5〜2 倍かかります。
 - Maker には、変更に関わるテストファイルだけでなく `tests/graph` 全部と `tests/languages/c` を流させること(今回、流す一覧に無いファイルの退行を 2 件見逃しました)。
+
+## Zl の取り込みと司令塔の測り直し(`94d9b7f2`)
+
+- Maker Zl(`cloud/maker-zl` の `49e58910`、22 コミット)を `94d9b7f2` で取り込んだ。Maker の申告: Checker 5・6・7 の 37 組 × 3 ターゲット × 2 モード(362,988 判定)で古い 3 版に対する退行 0、新しい誤拒否 0、内部エラー 0、時間切れ 0。最小例 `fail.txt` 64/64、`ck6.txt` 146/146。終わらない入力(集成体の無限ループ)を直した。
+- Maker が残したと申告した点: 新しい種の入力 7,200 本で退行 7 判定・4 本(5 形、仕様 §12.22.24)。元のテキストを見る補助が位置の計算に残る。コミットの署名が 2 種類(後の 13 本が指示と違う。履歴は書き換えない)。
+
+司令塔の測り直し(固定した木 `/home/user/wt/z8` = `94d9b7f2`、`/opt/orion-env/log/z8/run.sh`、2026-12-28。2 時間の打ち切りで 2 回再開):
+
+| 項目 | 結果 |
+|---|---|
+| `check_c_cases` | 一致 172、clang が拒否 46 |
+| `check_c_pedantic` | 12,314 本・24,628 回、差 0 |
+| データフロー GNU / 厳密 | 900 関数、差 0 / 0 |
+| `check_c_target_builtins` | 差 0 |
+| `check_c_graph` | 271 本・4,646 関数、不一致 0 |
+| `check_c_cache` | 差 0 |
+| audit159 | 一致 158、不一致 1(`df06_cond_def_forms.c`、前から同じ) |
+| tgt(3 ターゲット) | 終了コード 0 |
+| 再測定 153 組 | 62,876 判定、退行 0、直ったもの 26、clang differs 0 |
+| Checker 3・4 の攻撃(`z7` との比較) | **前は一致で今は不一致 12**、逆 93 |
+| pytest 全体 | 140/140 ファイル、5,667 passed、153 skipped、56 failed、59 errors(失敗 115 は前回と同じ数) |
+
+**退行 12 判定**(Checker 4 の集合 tp の 2 本 × 3 ターゲット × 2 モード。`efcee359` では一致):
+
+- `tp0286.c`: `void h(int a[(__builtin_convertvector(ip, V4))->m]) { … }` — clang `2:15: first argument to __builtin_convertvector must be a vector`、Orion `2:49: member reference type … is not a pointer`。
+- `tp1673.c`: `void h(int a[g1(__builtin_convertvector("a" = 0, V4))], int b[g1(d)]);` — clang `2:45: array type 'char[2]' is not assignable`、Orion `2:17: passing … to parameter of incompatible type 'int'`。
+
+判定: 合格の条件(退行 0)を満たさない。Checker 8 には進めず、差し戻す。
+
+## 差し戻し 5 回目(Maker Zm、opus)
+
+- 作業ツリー `/home/user/wt/zm`、ブランチ `cloud/maker-zm`(`94d9b7f2` から)。材料 `/home/user/a9zl`、出力 `mp10/`。
+- 直すもの: 上の 12 判定、Zl が残した 5 形、新しい種の入力での退行。「全測定のやり直しに時間がかかる」は止まる理由にしない。
+- 合格の条件は同じ(Checker 5・6・7 の集合と Checker 3・4 の攻撃と再測定で退行 0、表の検査は基準どおり)。
