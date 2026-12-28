@@ -1098,6 +1098,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                         # (its attributes are read and acted on as a named one's: spec 12.22.24 L8)
                         groups = self.member_attribute_groups(member, field) if self.attribute_offsets else []
                         at = self.start_of(field["width"])
+                        field_ft = self.unnamed_ft(member, field, info)
                         colon = self.source.rfind(":", 0, at) if at is not None else self.start_of(member)
                         self.check_attribute_parse([g for g in groups if at is None or g < at])
                         if (groups or info.get("held")) and not self.names_unresolved(field["width"]):
@@ -1109,16 +1110,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                             counts = self.type_attribute_errors(groups, [], None, self.specified_ft(info))
                             self.acting_on(("later", colon), self.release, [kept[:3] for kept in counts[0] + counts[1]])
                         self.acting_on(("later", colon), self.check_member, node, None,
-                                       self.declaration_ft(info, []), None, [], field["width"], None,
+                                       field_ft, None, [], field["width"], None,
                                        self.leading_attributes(self.start_of(member)), seen)
-                        index = self.unnamed_bitfield(node, field, member, info, label, index)
+                        index = self.unnamed_bitfield(node, field, member, info, label, index, field_ft)
                         self.check_attribute_parse([g for g in groups if at is not None and g > at])
                         # (its `aligned` / `packed` / `mode` place it as a named one's do — audit8 R22)
                         position = next(i for i, f in enumerate(member["members"]) if f is field)
                         following = member["members"][position + 1:]
                         modes = self.hold(self.member_layout_attrs, self.layout_items[node][-1], member, field,
                                           following[0] if following else None)
-                        sema = self.hold(self.check_attribute_sema, groups, "field", self.declaration_ft(info, []), "",
+                        sema = self.hold(self.check_attribute_sema, groups, "field", field_ft, "",
                                          spec_start=self.start_of(member)) if groups else []
                         # (the vector type is made with the declarator's, before the attributes of the declaration)
                         vectors = [kept for kept in modes if "vector" in kept[1]]
@@ -1272,7 +1273,18 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.about(spec)
             self.type_reject(self.start_of(spec), f"{keyword} without named members is a GNU extension", "pedantic")
 
-    def unnamed_bitfield(self, node, field, member, info, label, index):
+    def unnamed_ft(self, member, field, info):
+        """The type of an unnamed bit-field, with its own attributes (not those of the other members)."""
+        position = next(i for i, f in enumerate(member["members"]) if f is field)
+        following = member["members"][position + 1:]
+        saved, self.cur_member = self.cur_member, (member, field, following[0] if following else None)
+        try:
+            made = self.declaration_ft(info, [])
+            return made if made is not None else self.info_ft(info)     # (one that `mode` changes: as it is written)
+        finally:
+            self.cur_member = saved
+
+    def unnamed_bitfield(self, node, field, member, info, label, index, field_ft):
         """``int : 3;`` — no member to initialize or name, but a place in the layout (and Clang's FieldDecl):
         Var(role field, name "", unnamed=True), placed where Clang places it (the start of the member
         declaration)."""
@@ -1282,7 +1294,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         at = self.start_of(width)
         colon = self.source.rfind(":", 0, at) if at is not None else begins        # (its place for source_map: member_in_width)
         held = self.hold(self.acting_on, ("later", colon), self.check_bitfield, width, self.folded(width), None, begins,
-                         self.declaration_ft(info, []), begins)
+                         field_ft, begins)
         loc = self.loc(member)
         ct = (info["base"][0], info["base"][1])
         idspec = self.num() if self.fn is not None else ("s", self.nodes[node]["file"], f"{label}.:{index}")
@@ -1301,7 +1313,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if has_statement_expression(width):
             # (audit9 N's refold also runs the "exceeds the width of its type" check, which the unnamed path has
             # nowhere else - also when O's prebuilt expression already let the first fold succeed)
-            held = self.refold_bitfield(var, width, None, self.declaration_ft(info, []), None, member) or held
+            held = self.refold_bitfield(var, width, None, field_ft, None, member) or held
         self.release(held, width)
         self.check_value_known(width, self.nodes[var].get("bit_width"), "bit-field width")
         self.owner = saved
@@ -3170,7 +3182,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
     def e_CastExpression(self, e, access, partial):
         node = self.ope(e, "Cast", f"({self.type_text(e['target'])})")
         self.cast_types[id(e["target"])] = e
-        self.type_name_read(e["target"])                # (before the operand; its type is made after it)
+        # (before the operand; its type is made after it)
+        read = self.hold(self.type_name_read, e["target"])
+        if not self.defines_tag(e["target"]["specifiers"]):
+            self.release(read)
+            read = []
         if e["operand"].get("type") == "CommaExpression":
             self.comma_places[id(e["operand"])] = self.written_start(e["operand"])
         made, kept = [], None
@@ -3182,7 +3198,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         typed = self.hold(lambda: made.append(self.type_name_of(node, e["target"], start=-50, record=False)))
         ct = made[-1]
         if kept is not None:
-            self.release([error for error in typed if error[2] is not e])
+            self.release(self.by_place([error for error in typed if error[2] is not e], read))
             self.release(kept)
             typed = [error for error in typed if error[2] is e]
         self.release(typed)

@@ -628,6 +628,8 @@ class AttributeChecks:
             self.check_modifiable(e["left"], self.op_after(e["left"], e["operator"]))
         elif kind == "GenericSelection":
             self.check_generic(e)
+        elif kind == "CompoundLiteral" and (self.fn is None or self.nonfn_ctx):
+            self.check_constant_initializer(e, target=self.type_name_ft(e["target"]))
         elif kind == "ArrayDeclarator" and isinstance(e.get("size"), dict):
             held = self.hold(self.vla_bound, e["size"])         # (BuildArrayType: a size of a type that is no integer)
             if held and self.type_name_bounds is None:

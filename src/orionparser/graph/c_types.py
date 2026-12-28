@@ -1744,7 +1744,10 @@ class TypeChecks:
             return None if inner is None else "member" if inner != "rvalue" else "rvalue"
         if kind in ("CompoundLiteral", "StringLiteral"):
             return "literal"
-        if kind == "BuiltinExpression" and e.get("name") == "__builtin_vectorelements":
+        if kind == "CallExpression" and isinstance(e.get("callee"), dict) \
+                and e["callee"].get("name") == "__builtin_choose_expr":
+            return self.asm_lvalue(e)[0]            # (the expression chosen, an lvalue if it is one)
+        if kind == "BuiltinExpression":
             return "rvalue"
         if kind in ("BinaryExpression", "AssignmentExpression", "CommaExpression", "ConditionalExpression",
                     "CastExpression", "NumericLiteral", "CharacterLiteral", "CallExpression"):

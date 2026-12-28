@@ -2570,6 +2570,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                 elif self.stack_prefix(parser, "NUMBER") is not None and self.stack_prefix(parser, "TYPE") is None:
                     offset, message = token.lexpos, "expected expression"
                 elif getattr(token, "asm_opening", False):
+                    if self.pending_chunks and not self.tolerant and kinds[-1] in (")", "]") and (
+                            self.knr_function is not None or not self.at_declarator_end(parser)):
+                        self.p_error(token)         # (the declarator is acted on first: `int f(int x(...) __asm__)`)
                     if braces and braces[-1] is None and kinds[-1] in ("DECL_NAME", "direct", "declarator", ")", "]"):
                         self.p_error(token)         # (a member takes no asm label: `struct { int x __asm__; }`)
                     if self.stack_prefix(parser, "GNU_ASM") is None and not self.at_declarator_end(parser):

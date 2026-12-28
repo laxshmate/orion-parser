@@ -687,7 +687,10 @@ _TYPE_NAME_ERROR = re.compile(r": (?:'void' must be the first|'type name' declar
 
 
 def _in_attributes_after(source, at, offset):
-    """``offset`` is in the GNU attributes written right after ``at``."""
+    """``offset`` is in the GNU attributes written right after ``at`` (not after a `[ ]`: none belong to the type name
+    there, which is made before what follows it is read)."""
+    if source[:at].rstrip().endswith("]"):
+        return False
     while True:
         while source[at:at + 1].isspace():
             at += 1

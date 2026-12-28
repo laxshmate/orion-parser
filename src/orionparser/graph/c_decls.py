@@ -204,8 +204,8 @@ class DeclChecks:
         bounds = self.vm_bounds(chain)
         leading = chain[:1] and chain[0]["type"] == "ArrayDeclarator"
         if where in ("static", "init"):
-            if not leading:
-                return
+            if not leading or where == "static" and chain[0].get("size") is None:
+                return              # (`int[][n]` is an IncompleteArrayType, no VariableArrayType)
             bounds = self.vm_bounds(chain)
         if where == "init" and not initialized:
             return
@@ -550,8 +550,8 @@ class DeclChecks:
                 if written is not None:
                     self.type_reject(self.attribute_name_at(written[0], written[1]),
                                      f"invalid vector element type '{self.spec_words(specifiers)}'")
-                for f in spec + own:
-                    if f[1] == "mode" and f[2]:
+                for f in spec + own if not chain or not any(f[1] in _VECTOR_KINDS for f in own) else ():
+                    if f[1] == "mode" and f[2]:     # (a vector of the declared type: reported with the declarator)
                         node, at = self.lookup_tag(tagged["tag"]) if tagged["tag"] else None, self.attribute_name_at(f[0], "mode")
                         before = self.rejects_made
                         self.mode_type((node, self.derivs(chain)) if node is not None else None, f[2], at)
