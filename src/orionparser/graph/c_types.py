@@ -2796,6 +2796,9 @@ class TypeChecks:
         self.about(e)
         if not self.check_on or self.names_unresolved(e):
             return                      # (a typo in it: a dependent call, not checked; audit9 Zc)
+        if e["callee"].get("name") in self._OVERFLOW and self.lookup(e["callee"]["name"]) is None:
+            self.check_overflow_types(e)
+            return
         callee = self.value_ft(e["callee"])
         if not self.known_kind(callee):
             return
@@ -2844,6 +2847,32 @@ class TypeChecks:
                 self.reject_void_argument(e["callee"], index, at)
             self.check_conversion(param, argument, at, "pass")
         self.check_promoted_arguments(arguments[len(params):], open_at)
+
+    _OVERFLOW = frozenset({"__builtin_add_overflow", "__builtin_sub_overflow", "__builtin_mul_overflow"})
+
+    def check_overflow_types(self, e):
+        """Sema's BuiltinOverflow: three arguments, two integers and a pointer to an integer that is not const."""
+        arguments, open_at, end = e["arguments"], self.op_after(e["callee"], "("), self.end_of(e)
+        if len(arguments) != 3:
+            few = len(arguments) < 3
+            at = (end - 1 if end is not None and self.source[end - 1] == ")" else None) if few else \
+                self.argument_start(arguments[3], open_at)
+            self.type_reject(at, f"too {'few' if few else 'many'} arguments to function call, expected 3, have "
+                                 f"{len(arguments)}")
+            return
+        for index, argument in enumerate(arguments):
+            t = self.value_ft(argument)
+            if not self.known_kind(t):
+                return
+            if index < 2 and not self.is_integer(t):
+                self.type_reject(self.argument_start(argument, open_at), f"operand argument to overflow builtin must be "
+                                                                         f"an integer type ({self.show(t)} invalid)")
+                return
+            if index == 2 and not (self.is_pointer(t) and (t[1] is None or self.is_integer(t[1])
+                                                           and "const" not in quals_of(t[1]))):
+                self.type_reject(self.argument_start(argument, open_at),
+                                 f"result argument to overflow builtin must be a pointer to a non-const integer type "
+                                 f"({self.show(t)} invalid)")
 
     def reject_void_argument(self, callee, index, at):
         """A `void` argument for a parameter whose type has a tag of the prototype's own scope (`void g(struct z *);

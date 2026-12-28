@@ -1472,6 +1472,8 @@ class DeclChecks:
         """``made``, the errors attribute_operands found in ``e``, with those only the builder's own walk finds (the
         operands of `__builtin_convertvector`, an assignment's types …), each before the error of a construct around it:
         ``e`` is built here, its nodes in a graph an error discards; spec 12.22.25 M1."""
+        if self.walked_tags and self.names_walked_tag(e):
+            return list(made)
         built, stack = [], [e]
         saved_owner = self.owner
         if self.fn is None and self.owner is None:
@@ -1493,6 +1495,20 @@ class DeclChecks:
             self.unevaluated -= 1
             self.owner = saved_owner
         return self.with_inner(made, built)
+
+    def names_walked_tag(self, e):
+        """A tag that the parameters read so far define is named in ``e``: its node is not made yet (walk_tags)."""
+        pending = [e]
+        while pending:
+            x = pending.pop()
+            if isinstance(x, list):
+                pending.extend(x)
+            elif isinstance(x, dict):
+                if x.get("tag") and x.get("type") in self._TAGGED and any(
+                        scope.get(x["tag"], (None, False))[1] for _, scope in self.walked_tags):
+                    return True
+                pending.extend(v for v in x.values() if isinstance(v, (dict, list)))
+        return False
 
     def with_inner(self, made, built):
         """The held errors ``made`` with those of ``built`` that they lack, each before what is found after it."""

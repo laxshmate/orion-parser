@@ -955,6 +955,19 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             scope[name] = before
         return found
 
+    def declare_again(self, tree):
+        """The tags the definition ``tree`` defines, its own and those among its members, in the scope open now."""
+        pending = [tree]
+        while pending:
+            x = pending.pop()
+            if isinstance(x, list):
+                pending.extend(x)
+            elif isinstance(x, dict) and x.get("type") != "FunctionDeclarator":
+                found = self.defined_tags.get(id(x)) if x.get("tag") else None
+                if found is not None and self.tags[-1].get(x["tag"]) is None:
+                    self.tags[-1][x["tag"]] = found
+                pending.extend(v for v in x.values() if isinstance(v, (dict, list)))
+
     def tag_node(self, spec, standalone=False):
         keyword = {"StructSpecifier": "struct", "UnionSpecifier": "union", "EnumSpecifier": "enum"}[spec["type"]]
         tag = spec["tag"]
@@ -963,8 +976,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if done is not None:
             # (the same definition read again — a type name the evaluator reads for `sizeof(struct S {…})`, then
             # the builder: one declaration, Clang's TagDecl)
-            if tag and self.tags[-1].get(tag) is None and not getattr(self, "in_evaluator", 0):
-                self.tags[-1][tag] = done       # (where the builder reads it: the body of a definition sees it)
+            if not getattr(self, "in_evaluator", 0):
+                self.declare_again(spec)        # (where the builder reads it: the body of a definition sees it)
             return done, True
         fixed = keyword == "enum" and spec.get("fixedType") is not None
         fixed_name = self.fixed_enum_type(spec) if fixed else None
@@ -1282,7 +1295,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         saved, self.cur_member = self.cur_member, (member, field, following[0] if following else None)
         try:
             made = self.declaration_ft(info, [])
-            return made if made is not None else self.info_ft(info)     # (one that `mode` changes: as it is written)
+            if made is None and not any(f[1] in _VECTOR_KINDS for found in self.vector_attribute_scope() or () for f in found):
+                return self.info_ft(info)       # (one that `mode` changes: as it is written)
+            return made
         finally:
             self.cur_member = saved
 
