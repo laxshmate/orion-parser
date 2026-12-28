@@ -896,7 +896,8 @@ class AttributeChecks:
             labelled = kind == "label" or kind in ("var", "function", "typedef") and self.unlabelled([item["at"]]) == []
             if labelled and wanted is not None and not error:
                 continue                    # (a label is no subject of it: ignored)
-            self.about(None if not labelled else self.cur_decl if kind != "label" else declarator)
+            self.label_statement = None if not labelled else self.cur_decl if kind != "label" else declarator
+            self.about(self.label_statement)
             if wanted is not None and not (wanted & subjects):
                 if error:
                     at = getattr(self, "attr_declarator_at", None)
@@ -1295,7 +1296,7 @@ class AttributeChecks:
             # (VerifyIntegerConstantExpression, as for `_Alignas`: at the place of its note, else the start)
             e = self.attribute_arg(item, 0)
             at, low, high = self.attribute_arg_start(item, 0), *item["args"][0]
-            self.about(self.argument_place(low, high))
+            self.about(getattr(self, "label_statement", None) or self.argument_place(low, high))
             t = self.value_ft(e)
             if t is None or self.is_integer(t):
                 problem = self.ice_problem(e)

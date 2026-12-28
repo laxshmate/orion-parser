@@ -1813,6 +1813,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         done = (getattr(self, "pending_undeclared", None) or (None, None, True))[2]
         self.typos_corrected(start)
         pending = getattr(self, "pending_undeclared", None)
+        if pending is not None and start is not None and pending[0] >= start:
+            done = False                    # (corrected in it at once: `x : (u = 1)`)
         while isinstance(declarator, dict) and declarator.get("type") != "Identifier":
             declarator = declarator.get("declarator")
         if not done and pending is not None and pending[2] and isinstance(declarator, dict):
@@ -2085,6 +2087,16 @@ class CGrammar(DeclarationRules, LexicalRules):
             self.implicit_parameter = None      # (the parameter is acted on: its implicit int first)
             self.implicit_parameter_error(entry[0], token.lexpos)
         self.typos_at_error(None)
+        declared = self.knr_function is not None and opener is None and not self.tolerant and not c23
+        if declared:                        # (a parameter declaration of a K&R definition: acted on)
+            if entry is not None:
+                self.implicit_parameter = None
+                self.implicit_parameter_error(entry[0], token.lexpos)
+            saved = parser.symstack[:], parser.statestack[:]
+            try:
+                self.reduce_for(";")
+            finally:
+                parser.symstack[:], parser.statestack[:] = saved
         self.act_on_open_parameter(token)
         if not c23 and token.type == ")":
             error = self.error(self.attribute_starts[token.lexpos], "expected ')'")
@@ -2094,8 +2106,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 end -= 1
             self.previous_end = end         # (the end of the GNU attributes: Clang's previous token)
             if opener is None and not c23 and self.reading_function_declarator(parser):
-                error = self.before_declarator(self.error(token.lexpos, "expected function body after function "
-                                                                        "declarator"))
+                error = self.error(token.lexpos, "expected function body after function declarator")
+                error = error if declared else self.before_declarator(error)
             elif opener in ("PARAM_OPEN", "("):
                 error = self.error(token.lexpos, "expected ')'")
             elif opener == "tag":
@@ -2108,6 +2120,8 @@ class CGrammar(DeclarationRules, LexicalRules):
         error.completion = completion(parser, parser.statestack)
         # (the text cut there is complete: no other analysis, which would read the `[` with the declarator)
         error.unacted = getattr(error, "unacted", frozenset()) | {-1}
+        if declared and not getattr(error, "pending_flush", False):
+            error.knr, error.process_at = True, token.lexpos
         raise error
 
     @staticmethod
@@ -3347,7 +3361,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                 elif kinds[at] not in ("(", "["):
                     return None
         colon = next((at for at in range(opened + 1, len(kinds)) if kinds[at] == ":"), None) if opened is not None else None
-        if colon is None or kinds[colon - 1] not in ("declarator", "direct", "DECL_NAME"):
+        if colon is None or kinds[colon - 1] not in ("declarator", "direct", "DECL_NAME", "specifiers"):
             return None
         node = stack[colon - 1].value
         while isinstance(node, dict) and node.get("type") != "Identifier":
@@ -3391,7 +3405,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             self.expression_goes_on = False
             error.acts_first = self.acts_first and not getattr(error, "implicit_int", False) \
                 and not getattr(error, "pending_flush", False)
-            if self.keyword_for_a_name(token):
+            if self.keyword_for_a_name(token) or not self.tolerant and self._parser.symstack[-1].type in (
+                    "QUALIFIER", "modifier") and (token is None or token.type not in (")", ",")) and self.parameter_place()[1] is not None:
                 error.unacted = getattr(error, "unacted", frozenset()) | {self.parameter_place()[1]}
             member = self.member_in_width() if not self.tolerant and not self.acts_first else None
             if member is not None:

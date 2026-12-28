@@ -1082,8 +1082,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                         groups = self.member_attribute_groups(member, field) if self.attribute_offsets else []
                         at = self.start_of(field["width"])
                         self.check_attribute_parse([g for g in groups if at is None or g < at])
-                        self.check_member(node, None, self.declaration_ft(info, []), None, [], field["width"],
-                                          None, self.leading_attributes(self.start_of(member)), seen)
+                        self.acting_on(("later", self.start_of(member)), self.check_member, node, None,
+                                       self.declaration_ft(info, []), None, [], field["width"], None,
+                                       self.leading_attributes(self.start_of(member)), seen)
                         index = self.unnamed_bitfield(node, field, member, info, label, index)
                         self.check_attribute_parse([g for g in groups if at is not None and g > at])
                         # (its `aligned` / `packed` / `mode` place it as a named one's do — audit8 R22)
@@ -1093,8 +1094,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                                           following[0] if following else None)
                         sema = self.hold(self.check_attribute_sema, groups, "field", self.declaration_ft(info, []), "",
                                          spec_start=self.start_of(member)) if groups else []
-                        made = self.attributes_as_written(
-                            self.by_place(sema, modes),
+                        # (the vector type is made with the declarator's, before the attributes of the declaration)
+                        vectors = [kept for kept in modes if "vector" in kept[1]]
+                        made = vectors + self.attributes_as_written(
+                            self.by_place(sema, [kept for kept in modes if kept not in vectors]),
                             self.hold(self.check_alignas, info, info["base"], [], None, (), True))
                         self.acting_on(("later", self.start_of(member)), self.release, [kept[:3] for kept in made])
                     continue
@@ -1122,9 +1125,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 # (the width is read before the declarator is acted on; its value is one of ActOnField's checks, before
                 # the attributes: spec 12.22.23 K7)
                 early = width is not None and not has_statement_expression(width) and not self.names_unresolved(width) \
-                    and self.read_at_once(width)
-                if early or width is not None and not has_statement_expression(width) \
-                        and not self.names_unresolved(width) and self.read_at_once(width, assignments=True):
+                    and self.read_at_once(width, assignments=True)
+                if early:
                     self.bound_errors(chain, ())
                     self.operand_errors(width)
                 typed = []
