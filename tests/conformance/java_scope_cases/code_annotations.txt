@@ -1,0 +1,132 @@
+//# type-annotations-in-the-body-of-a-method
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { } class C { C(String s) { } }
+class A { static final int k = 1; void m(Object o) { final int k = 5; Object a = (@An(v = k) String) null, b = new @An(v = k) C(null), c = new Q<@An(v = k) String>(), d = new <@An(v = k) String> Object(); boolean e = o instanceof @An(v = k) String; Object f = (Runnable & java.io.@An(v = k) Serializable) () -> { }, g = (Q<@An(v = k) ? extends @An(v = k) String>) null, h = (String @An(v = k) [] @An(v = k) []) null; { { a = (@An(v = k) String) null; } } } }
+//# type-annotations-in-the-body-of-a-method-on-arrays-and-calls
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static final int k = 1; <X> X g() { return null; } void m() { final int k = 5; Object a = new String @An(v = k) [1] @An(v = k) [], b = new @An(v = k) String @An(v = k) [] { (@An(v = k) String) null }; java.util.function.Supplier<?> c = Q<@An(v = k) String>::new, d = this::<@An(v = k) String>g; java.util.function.IntFunction<?> e = int @An(v = k) []::new; Object f = java.util.List.<@An(v = k) String>of(), h = "".<@An(v = k) String>toString(); } }
+//# type-annotations-in-statements
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A { static final int k = 1; Object m(int i) throws Exception { final int k = 5; switch (i) { case (@An(v = k) int) 3: } assert (@An(v = k) String) null == null; do { } while ((@An(v = k) String) null == null); for (Object o = (@An(v = k) String) null; o == (@An(v = k) String) null; o = (@An(v = k) String) null) { } try (java.io.Reader r = (java.io.@An(v = k) Reader) null) { } if (i == 1) throw (@An(v = k) RuntimeException) null; synchronized ((@An(v = k) String) "") { } return (@An(v = k) String) null; } }
+//# type-annotations-in-constructors-and-initializer-blocks
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static final int k = 1; A(Object o) { final int k = 5; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; } <X> A() { this((Runnable) () -> { final int k = 6; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; }); } { final int k = 7; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; } static { final int k = 8; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; } }
+class B extends A { static final int k = 2; B() { <@An(v = k) String>super(); final int k = 9; Object x = (@An(v = k) String) null; } B(int i) { super((Runnable) () -> { final int k = 6; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; }); } }
+//# type-annotations-in-a-compact-constructor
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+record R(int j) { static final int k = 3; R { final int k = 5; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; } }
+//# type-annotations-in-lambdas-of-a-method
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static final int k = 1; void m() { Runnable r = () -> { final int k = 5; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; }; } void n() { final int k = 5; Runnable r = () -> { Runnable q = () -> { Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; }; }; java.util.function.Consumer<Q<String>> c = (Q<@An(v = k) String> z) -> { }; } }
+//# type-annotations-and-the-variable-they-stand-before
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A { static final int k = 1; void m() { final int k = (@An(v = k) int) 3; } void n() { Object x = (@An(v = k) String) null; final int k = 5; } Runnable r = () -> { final int k = (@An(v = k) int) 3; }; static final int z = (@An(v = k) int) 3; }
+//# type-annotations-in-the-initializer-of-a-field
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static final int k = 1; Runnable r = () -> { final int k = 5; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; int[] z @An(v = k) []; int @An(v = k) [] w; final java.lang.@An(v = k) String u; }; static final Object s = (Runnable) () -> { final int k = 5; Object x = new String @An(v = k) [] { (@An(v = k) String) null }; Q<@An(v = k) String> y; }; }
+//# type-annotation-of-the-variable-it-names-in-the-initializer-of-a-field
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static final int k = 1; Runnable r = () -> { Q<@An(v = k) String> k = null; }; Runnable s = () -> { final java.lang.@An(v = k) Object k = null; }; Runnable t = () -> { int @An(v = k) [] k = null, j; }; Runnable u = () -> { int j = 0, k @An(v = k) [] = null; }; int z = switch (1) { default -> { Q<@An(v = k) String> k = null; yield 1; } }; }
+//# type-annotation-of-other-variables-in-the-initializer-of-a-field
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { } interface F { void f(String... s); }
+class A { static final int k = 1; Runnable r = () -> { for (Q<@An(v = k) String> k = null; ; ) { } }; Runnable s = () -> { for (Q<@An(v = k) String> k : (java.util.List<Q<String>>) null) { } }; Runnable t = () -> { try (java.io.@An(v = k) StringReader k = null) { } }; Runnable u = () -> { try { } catch (java.lang.@An(v = k) RuntimeException k) { } }; Runnable w = () -> { try { } catch (IllegalStateException | @An(v = k) IllegalArgumentException k) { } }; java.util.function.Consumer<Q<String>> c = (Q<@An(v = k) String> k) -> { }; F f = (String @An(v = k) ... k) -> { }; }
+//# type-annotation-of-other-variables-in-the-body-of-a-method
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { } interface F { void f(String... s); }
+class A { static final int k = 1; void m() throws Exception { final int k = 5; for (Q<@An(v = k) String> a = null; ; ) { if (a == null) break; } for (Q<@An(v = k) String> a : (java.util.List<Q<String>>) null) { } try (java.io.@An(v = k) StringReader a = null) { } catch (java.lang.@An(v = k) RuntimeException e) { } try { } catch (IllegalStateException | @An(v = k) IllegalArgumentException e) { } F f = (String @An(v = k) ... j) -> { }; int j @An(v = k) [] = null; } }
+//# type-annotation-in-the-initializer-of-an-inherited-field
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { } class P { static final int k = 1; } class K { static final int x = 3; }
+class A extends P { Runnable r = () -> { Q<@An(v = k) String> k = null; }; Runnable s = () -> { Q<@An(v = K.x) String> K = null; }; }
+//# type-annotation-in-code-behind-an-unknown-parent
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A extends java.io.ObjectInputStream { static final int k = 1; A() throws Exception { } Runnable r = () -> { Q<@An(v = TC_NULL) String> TC_NULL = null; Q<@An(v = k) String> k = null; }; void m() { final int TC_NULL = 4, k = 5; Object x = (@An(v = TC_NULL) String) null, y = (@An(v = k) String) null; } class D { Runnable r = () -> { final int k = 6; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; }; } }
+//# type-annotations-in-switch-expressions-and-enum-constants
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+enum E { X(() -> { final int k = 5; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; }) { Object q = (@An(v = k) String) null; void m() { final int k = 6; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; } }, Y(() -> { Q<@An(v = k) String> k = null; }); static final int k = 3; E(Runnable r) { } int z = switch (1) { default -> { final int k = 5; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; yield 1; } }; void n() { int z = switch (1) { default -> { final int k = 5; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; yield 1; } }; } }
+//# type-annotations-in-an-interface
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+interface I { int k = 3; Runnable r = () -> { final int k = 5; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; }; default void m() { final int k = 5; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; } }
+@interface B { int v() default (@An(v = k) int) 3; int k = 9; }
+//# type-annotations-in-local-classes
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static final int k = 1; void m() { final int k = 5; class D { Object x = (@An(v = k) String) null; Runnable r = () -> { final int k = 7; Object y = (@An(v = k) String) null; Q<@An(v = k) String> z; }; void n() { final int k = 7; Object y = (@An(v = k) String) null; Q<@An(v = k) String> z; } D(Object o) { } D() { this((@An(v = k) String) null); final int k = 8; Object y = (@An(v = k) String) null; } } new Object() { void n() { final int k = 7; Object y = (@An(v = k) String) null; } Object x = (@An(v = k) String) null; Runnable r = () -> { final int k = 7; Q<@An(v = k) String> z; }; }; interface J { int k = 6; Object x = (@An(v = k) String) null; default void n() { final int k = 7; Object x = (@An(v = k) String) null; } } } }
+//# type-annotations-in-classes-in-the-initializer-of-a-field
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static final int k = 1; Runnable r = () -> { final int k = 5; class D { @An(v = k) int w; Object x = (@An(v = k) String) null; void m() { final int k = 6; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; } Runnable q = () -> { final int k = 7; Q<@An(v = k) String> y; }; } }; Object o = new Object() { static final int k = 2; Runnable r = () -> { Q<@An(v = k) String> k = null; }; void m() { final int k = 6; Object x = (@An(v = k) String) null; Q<@An(v = k) String> y; } }; }
+//# type-annotations-with-a-local-type
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static class T { static final int k = 1; } void m() { class T { static final int k = 2; } Object x = (@An(v = T.k) String) null; Q<@An(v = T.k) String> y; Runnable r = () -> { Object z = (@An(v = 1 + T.k) String) null; }; } Runnable r = () -> { class T { static final int k = 2; } Object x = (@An(v = T.k) String) null; Q<@An(v = T.k) String> y; }; int z = switch (1) { default -> { class T { static final int k = 2; } Object x = (@An(v = T.k) String) null; Q<@An(v = T.k) String> y; yield 1; } }; }
+//# type-annotations-with-a-type-variable
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A { static class T { static final int k = 1; } <T> void m() { class D { static { Object x = (@An(v = T.k) String) null; } static void n() { Object x = (@An(v = T.k) String) null; } } record R() { static Object x = (@An(v = T.k) String) null; void n() { Object x = (@An(v = T.k) String) null; } } } }
+//# type-annotations-inside-annotations-in-code
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } @interface Dn { int v(); An[] a() default { }; } class Q<X> { }
+class A { static final int k = 1; void m() { @Dn(v = (@An(v = k) int) k, a = @An(v = k)) final int k = 5; Q<@An(v = (@An(v = k) int) k) String> x; Object y = (@An(v = (@An(v = k) int) k) String) null; { @Dn(v = (@An(v = k) int) k) class D { } } } Runnable r = () -> { @Dn(v = (@An(v = k) int) k, a = @An(v = k)) final int k = 5; Q<@An(v = (@An(v = k) int) k) String> x; @Dn(v = (@An(v = k) int) k) class D { } }; }
+//# annotations-before-a-declaration-in-the-initializer-of-a-field
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A { static final int k = 1; Runnable r = () -> { @An(v = k) final int k = 5; @An(v = k) int z; for (@An(v = k) int y : new int[0]) { } try { } catch (@An(v = k) RuntimeException e) { } }; java.util.function.Consumer<String> c = (@An(v = k) String j) -> { }; }
+//# type-annotations-of-patterns
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { } record R(Object a) { }
+class A { static final int k = 1; void m(Object o) { final int k = 5; if (o instanceof java.lang.@An(v = k) String q) { } if (o instanceof final @An(v = k) String q && q == (@An(v = k) String) null) { } if (o instanceof R(java.lang.@An(v = k) String s)) { } switch (o) { case Q<@An(v = k) ?> q -> { } case java.lang.@An(v = k) String q -> { } default -> { } } } java.util.function.Predicate<Object> p = o -> { final int k = 5; return o instanceof java.lang.@An(v = k) String q || o instanceof R(Q<@An(v = k) ?> s) || o instanceof @An(v = k) Integer; }; }
+//# type-annotations-in-the-size-of-an-array
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static final int k = 1; static int f(Object o) { return 1; } static int g(Runnable r) { return 1; } Object x = new int @An(v = k) [g(() -> { final int k = 5; Q<@An(v = k) String> y; })]; void m() { Object x = new int[g(() -> { final int k = 5; Q<@An(v = k) String> y; class D { void n() { Object x = (@An(v = k) String) null; } } })]; } Object z = new int[f(new Object() { static final int k = 7; Object x = (@An(v = k) String) null; })]; }
+//# type-of-an-anonymous-class-far-from-the-constant
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { } class C { C(Object o) { } }
+class A { static final int k = 1; class In { } void m() { final int k = 5; { Object a = new @An(v = k) Object() { }, b = new Q<@An(v = k) String>() { }, c = new java.lang.@An(v = k) Object() { }, d = new @An(v = k) Q<>() { }, e = this.new @An(v = k) In() { }, f = new Q<@An(v = (@An(v = k) int) k + k) String>() { }; } Runnable r = () -> { Object a = new @An(v = k) Object() { }; }; java.util.function.Supplier<Object> s = () -> new @An(v = k) Object() { }; Object g = new <@An(v = k) String>C((@An(v = k) String) null) { }; } Runnable r = () -> { final int k = 5; { Object a = new @An(v = k) Object() { }; } }; Object z = new @An(v = k) Q<@An(v = k) String>() { }; }
+//# type-of-an-anonymous-class-and-a-local-type
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static class T { static final int k = 1; } static final class S { static final int k = 3; } void m() { class T { static final int k = 2; } Object a = new @An(v = T.k) Object() { }, b = new Q<@An(v = 1 + T.k) String>() { }; { Object c = new @An(v = T.k) Object() { }; class S { static final int k = 4; } Object d = new @An(v = T.k + S.k) Object() { }; } } int z = switch (1) { default -> { class T { static final int k = 2; } Object a = new @An(v = T.k) Object() { }, b = new @An(v = 1 + T.k) Object() { }; yield 1; } }; }
+//# type-of-an-anonymous-class-and-a-type-variable
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static class T { static final int k = 1; } <T> void m() { Object a = new @An(v = T.k) Object() { }, b = new Q<@An(v = 1 + T.k) String>() { }; } }
+//# type-of-an-anonymous-class-in-parts-of-statements
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A { static class T { static final int k = 1; } static Object f(Object o) { return o; } static java.util.List<Object> l(Object o) { return null; } void m(boolean b) { class T { static final int k = 2; } if (b) f(new @An(v = T.k) Object() { }); else f(new @An(v = T.k) Object() { }); while (b) f(new @An(v = T.k) Object() { }); do f(new @An(v = T.k) Object() { }); while (b); for (Object o = new @An(v = T.k) Object() { }; new @An(v = T.k) Object() { } == o; f(new @An(v = T.k) Object() { })) f(new @An(v = T.k) Object() { }); for (Object o : l(new @An(v = T.k) Object() { })) { } a: f(new @An(v = T.k) Object() { }); } Object n(boolean b) { class T { static final int k = 2; } Object x = b ? new @An(v = T.k) Object() { } : f(new @An(v = T.k) Object() { }), y = new @An(v = T.k) Object() { } + "" + new @An(v = T.k) Object() { }; b = b && new @An(v = T.k) Object() { } == null; b = new @An(v = T.k) Object() { } == null && b; synchronized (new @An(v = T.k) Object() { }) { } return switch (new @An(v = T.k) Object() { }.hashCode()) { case 1 -> new @An(v = T.k) Object() { }; default -> { yield new @An(v = T.k) Object() { }; } }; } }
+//# type-of-an-anonymous-class-in-an-argument
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { } class C { C(Object o) { } }
+class A { static class T { static final int k = 1; } static <X> X f(X x) { return x; } static Object g(Object o) { return o; } static void h(java.util.function.Supplier<Object> s) { } void m(boolean b) { class T { static final int k = 2; } { g(new @An(v = T.k) Object() { }); g((new @An(v = T.k) Object() { })); g(f(new @An(v = T.k) Object() { })); g(A.<Object>f(new @An(v = T.k) Object() { })); g(b ? new @An(v = T.k) Object() { } : g(new @An(v = T.k) Object() { })); g((new @An(v = T.k) Object() { }).toString()); g(new @An(v = T.k) Q<>() { }); g(new C(g(new @An(v = T.k) Object() { })) { }); g(new Q<>() { Object z = new @An(v = T.k) Object() { }; }); } } void n(boolean b) { class T { static final int k = 2; } { h(new @An(v = T.k) Object() { }::toString); h(() -> new @An(v = T.k) Object() { }); h(() -> g(g(new @An(v = T.k) Object() { }))); g((Object) g(new @An(v = T.k) Object() { })); g(switch (g(new @An(v = T.k) Object() { }).hashCode()) { default -> new @An(v = T.k) Object() { }; }); g(new Object[] { new @An(v = T.k) Object() { } }); A.<Object>f(b ? new @An(v = T.k) Q<>() { } : null); } } }
+//# type-of-an-anonymous-class-in-an-argument-of-a-constructor
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A { static final int k = 1; static class T { static final int k = 1; } static Object g(Object o) { return o; } A(Object o) { } A() { this(g(new @An(v = k) Object() { })); class T { static final int k = 2; } { new A(g(new @An(v = T.k) Object() { })); new A(new @An(v = T.k) Object() { }); } } int z = switch (1) { default -> { class T { static final int k = 2; } { g(g(new @An(v = T.k) Object() { })); g(g(new @An(v = 1 + T.k) Object() { })); g(new @An(v = T.k) Object() { }); } yield 1; } }; }
+//# type-of-an-anonymous-class-in-a-group-of-a-switch
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { }
+class A { static final int k = 1; void m(int i) { switch (i) { case 1: final int k = 5; case 2: Object y = new Q<@An(v = k) String>() { }; { Object z = new @An(v = k) Object() { }; } } } }
+//# type-of-an-anonymous-class-behind-an-unknown-parent
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A extends java.util.ArrayList<String> { static class T { static final int k = 1; } void m() { class T { static final int k = 2; } Object a = new @An(v = T.k) Object() { }; { Object c = new @An(v = T.k) Object() { }; } } }
+//# type-behind-a-name-that-an-unknown-parent-cannot-have
+class J { static class c { static final int b = 1; } private static class d { static final int b = 2; } }
+class K extends J { } class L extends java.util.ArrayList<String> { int x = J.c.b + K.c.b; }
+//# type-behind-a-name-in-a-class-with-a-known-parent
+class P { static class c { static final int b = 1; } } class J extends P { static int y = c.b; class In { int z = c.b + P.c.b; } }
+class A extends Object { int x = J.c.b; } class B extends J { int w = B.c.b + c.b; }
+//# type-of-the-own-package-as-the-first-part
+package p;
+class A { static class S { static final int k = 1; } static class B extends A { int x = S.k; } int y = A.S.k + new B().hashCode(); }
+class D { static class E extends A { static int z = E.S.k; } int w = A.S.k + E.S.k; }
+//# type-annotations-of-other-variables-in-the-initializer-of-a-field-behind-a-constant
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); } class Q<X> { } interface F { void f(String... s); }
+class A { static final int k = 1; Runnable r = () -> { final int k = 5; try (java.io.@An(v = k) StringReader a = null) { } catch (java.lang.@An(v = k) RuntimeException e) { } F f = (String @An(v = k) ... j) -> { }; F g = (java.lang.@An(v = k) String j @An(v = k) []) -> { }; for (Q<@An(v = k) String> a : (java.util.List<Q<String>>) null) { } }; }
+//# type-of-an-anonymous-class-in-a-for-without-a-block
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A { static final int k = 1; static Object f(Object o) { return o; } void m() { for (final int k = 5; ; ) f(new @An(v = k) Object() { }); } void n() { for (final int k = 5; ; ) { Object x = new @An(v = k) Object() { }; } } void o() { for (final int k = 5; ; f(new @An(v = k) Object() { })) { } } }
+//# type-of-an-anonymous-class-in-a-condition
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A { static class T { static final int k = 1; } static Object g(Object o) { return o; } void m() { class T { static final int k = 2; } Object x = new @An(v = T.k) Object() { } == null ? 1 : 2; { g(new @An(v = T.k) Object() { } == null ? 1 : 2); x = new @An(v = T.k) Object() { } == null ? 1 : 2; } } }
+//# type-of-an-anonymous-class-in-a-lambda-in-an-argument
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A { static class T { static final int k = 1; } static void h(java.util.function.Supplier<Object> s) { } void m(boolean b) { class T { static final int k = 2; } h((() -> new @An(v = T.k) Object() { })); h((() -> { return new @An(v = T.k) Object() { }; })); h(b ? () -> new @An(v = T.k) Object() { } : null); } void n() { h((() -> { class T { static final int k = 3; } { h(() -> new @An(v = T.k) Object() { }); } return new @An(v = T.k) Object() { }; })); } }
+//# type-of-an-anonymous-class-and-parts-of-an-annotation
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v(); }
+class A { static class T { static final int k = 1; } static Object g(Object o) { return o; } void m(boolean b) { class T { static final int k = 2; } { g(g(new @An(v = 1 + T.k) Object() { })); g(g(new @An(v = (int) T.k) Object() { })); g(new @An(v = true ? T.k : 0) Object() { }); } if (b) g(new @An(v = 1 + T.k) Object() { }); g(new @An(v = 1 + T.k) Object() { }); } }
+//# parent-written-like-the-own-package-that-is-a-type
+package p;
+class B { static final int k = 1; static class T { } }
+class A { static final int k = 3; static class p { static class B { static final int k = 2; static class T { } } } static class C extends p.B { int x = k; T t; } }
+//# name-of-a-type-annotation-behind-a-local-type
+import java.lang.annotation.*;
+class Q<X> { } @Target(ElementType.TYPE_USE) @interface An { int v(); }
+class A { static class T { @Target(ElementType.TYPE_USE) @interface N { int v() default 0; } } @Target(ElementType.TYPE_USE) @interface M { T.N[] a(); } void m() { class T extends A.T { } Object x = (@T.N String) null, y = new String @T.N [1], z = new @T.N Object(), w = (@An(v = (@T.N int) 3) String) null, v = (@M(a = @T.N) String) null; Q<@T.N String> a; @T.N int b; { @T.N class D { } class E extends Q<@T.N String> { } } } Runnable r = () -> { class T extends A.T { } Object x = (@T.N String) null; Q<@T.N String> y; @T.N int z; }; }
+//# name-of-an-annotation-on-the-type-of-an-anonymous-class
+import java.lang.annotation.*;
+class Q<X> { }
+class A { static Object g(Object o) { return o; } static class T { @Target(ElementType.TYPE_USE) @interface N { int v() default 0; } } @Target(ElementType.TYPE_USE) @interface M { T.N[] a() default { }; int v() default 0; } void m(boolean b) { class T extends A.T { } Object p = new @M(a = @T.N) Object() { }; { Object x = new @T.N Object() { }, y = new Q<@T.N String>() { }, z = new @M(a = @T.N) Object() { }, w = new @M(v = (@T.N int) 3) Object() { }; g(b ? new @T.N Q<>() { } : null); } } }

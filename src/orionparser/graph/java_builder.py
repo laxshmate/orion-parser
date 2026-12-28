@@ -31,8 +31,11 @@ _NOT_TYPES = K.PRIMITIVE | {"void", "var"}
 _CATEGORY = {"ClassDeclaration": J.C_CLASS, "InterfaceDeclaration": J.C_INTERFACE, "EnumDeclaration": J.C_ENUM,
              "RecordDeclaration": J.C_RECORD, "AnnotationInterfaceDeclaration": J.C_ANNOTATION}
 _CLASSES = frozenset(_CATEGORY)
+_ANNOTATIONS = frozenset(("MarkerAnnotation", "NormalAnnotation", "SingleElementAnnotation"))
 _CONDITIONS = frozenset(("IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "ConditionalExpression",
                          "AssertStatement"))
+# arguments whose type can depend on the method that is called; also calls, ``new C<>()`` and lambdas (which have a scope)
+_DEFERRED = frozenset(("ParenthesizedExpression", "ConditionalExpression", "SwitchExpression", "MethodReference"))
 _INTRODUCES = frozenset(("IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "LabeledStatement"))
 _FOUND, _BLOCKED, _UNCERTAIN, _NOWHERE = "found", "blocked", "uncertain", "nowhere"
 _UNSET = object()
@@ -65,9 +68,9 @@ class _Scope:
     """``kind``: file, header (the type variables a class header sees), class, func (also an initializer block), field
     (the type and the initializer of a field), block, group (the statements of one ``case A:``) or flow (pattern
     variables)."""
-    __slots__ = ("kind", "parent", "vars", "types", "cls", "certain", "around", "static", "clause")
+    __slots__ = ("kind", "parent", "vars", "types", "cls", "certain", "around", "static", "clause", "near", "other")
 
-    def __init__(self, kind, parent, cls=None, certain=True, around=None, static=False):
+    def __init__(self, kind, parent, cls=None, certain=True, around=None, static=False, near=None, other=None):
         self.kind = kind
         self.parent = parent
         self.vars = {}
@@ -77,6 +80,8 @@ class _Scope:
         self.around = around            # header: the _Type around the class
         self.static = static            # func, field: static; header: the class is
         self.clause = kind == "header"  # not in a part of an expression (``branch``)
+        self.near = near                # header: the innermost scope around it, when that is not ``parent``
+        self.other = other              # header: the same with another ``near``; which one holds is not known
 
 
 class _Owner:
@@ -154,17 +159,20 @@ class _Var:
 
 class _Ctx:
     """Where the walk is: immutable, shared by the siblings of a node."""
-    __slots__ = ("scope", "parent", "owner", "cls", "labels")
+    __slots__ = ("scope", "parent", "owner", "cls", "labels", "entry", "near", "argument")
 
-    def __init__(self, scope, parent, owner, cls, labels):
+    def __init__(self, scope, parent, owner, cls, labels, entry=None, near=None, argument=None):
         self.scope = scope
         self.parent = parent            # index of the enclosing graph node (ast layer)
         self.owner = owner
         self.cls = cls                  # the _Type whose instance ``this`` is
         self.labels = labels            # (name, Label node, outer labels) or None
+        self.entry = entry              # where the names in type annotations are looked up, None: in ``scope``
+        self.near = near                # what the innermost scope is for javac: None (that of ``scope``) or _EMPTY, _ALL
+        self.argument = argument        # the argument of a call around, if javac puts off looking at it
 
     def but(self, **changes):
-        out = _Ctx(self.scope, self.parent, self.owner, self.cls, self.labels)
+        out = _Ctx(self.scope, self.parent, self.owner, self.cls, self.labels, self.entry, self.near, self.argument)
         for key, value in changes.items():
             setattr(out, key, value)
         return out
@@ -290,7 +298,7 @@ class _Builder:
         depth = parent["depth"] + 1 if parent["kind"] == M.BLOCK else 1
         node = self.add(M.BLOCK, self.numbered(ctx), span, depth=depth, scope_kind=scope_kind)
         self.child(ctx.parent, node, role)
-        return ctx.but(parent=node, scope=_Scope(scope, ctx.scope))
+        return ctx.but(parent=node, scope=_Scope(scope, ctx.scope), near=None)
 
     def push(self, *items):
         """Work in source order: (handler, node, context)."""
@@ -301,6 +309,27 @@ class _Builder:
 
     def visits(self, nodes, ctx):
         return [self.visit(node, ctx) for node in nodes if node.__class__ is dict]
+
+    # -- type annotations inside of code (spec §6.2) -----------------------------------------------
+    # Before javac looks at the body of a method, constructor or initializer block, or at the initializer of a field, it
+    # looks at all type annotations in it, with the scope from before the code: nothing the code declares is seen.  That
+    # scope is ``ctx.entry``.  In a body the declared types of local variables are left for later (``declaring``).
+
+    def noted(self, nodes, ctx):
+        """Work for the annotations of a type."""
+        return [(_Builder.on_type_annotation, node, ctx) for node in nodes]
+
+    def on_type_annotation(self, node, ctx):
+        """What is in it is looked up in ``entry``, and its name too.  Only the name of one on the type of an anonymous
+        class is looked up where the type stands: javac looks at the type before it makes the class."""
+        entry = ctx if ctx.entry is None else ctx.but(scope=ctx.entry)
+        self.annotation(node, ctx if entry.scope.kind == "header" else entry, entry)
+
+    @staticmethod
+    def declaring(ctx):
+        """The context for the annotations and the type of a local variable: in the initializer of a field its type
+        annotations are looked up like all others, in a body where the declaration stands."""
+        return ctx if ctx.entry is None or ctx.entry.kind == "class" else ctx.but(entry=None)
 
     # -- types of the file -----------------------------------------------------------------------
     def make_type(self, ast, outer, scope, nesting):
@@ -425,6 +454,8 @@ class _Builder:
     @staticmethod
     def beside(header):
         """The innermost scope around a class, without the ones of pattern variables."""
+        if header.near is not None:
+            return header.near
         scope = header.parent
         while scope.kind == "flow":
             scope = scope.parent
@@ -481,7 +512,7 @@ class _Builder:
                     found = near.types.get(name)
                 if found is None and near.kind == "class" and around.local:
                     found = around.params.get(name)
-                if found is not None and not header and around is not None and not self.of_code(found, near):
+                if found is not None and not header and around is not None and not self.of_code(found):
                     found = around.types.get(name, found)       # (``branch``: the rule of a body, as below)
                 state, opened = _FOUND, ()
                 if found is None and around is not None:
@@ -526,12 +557,15 @@ class _Builder:
         return (_FOUND, found, ()) if found is not None else (_NOWHERE, None, ())
 
     @staticmethod
-    def of_code(found, scope):
+    def of_code(found):
         """Is a type that a header sees before the members of the class around it a local type?  One in the initializer
         of a field, outside of a lambda, does not count; the type variables here are those of classes."""
+        if found.__class__ is _TypeParam:
+            return False
+        scope = found.header.parent
         while scope.cls is None and scope.kind != "func":
             scope = scope.parent
-        return found.__class__ is not _TypeParam and scope.kind == "func"
+        return scope.kind == "func"
 
     @staticmethod
     def top(scope):
@@ -582,6 +616,16 @@ class _Builder:
 
         ``mode``: "type" (every part is a package or a type), "value" (the last part is a variable) or "head" (what
         stands before ``.m()`` or ``::``: a variable, else a type)."""
+        parts = self.resolve_in(names, scope, mode)
+        if scope.other is not None:
+            others = self.resolve_in(names, scope.other, mode)
+            if any(a[2] is not b[2] for a, b in zip(parts, others)):    # (the first part decides)
+                return [(J.SP_AMBIGUOUS if len(names) > 1 else J.SP_VALUE, _UNCERTAIN, others[0][2], (J.REASON_METHOD, ())),
+                        *((J.SP_AMBIGUOUS if name is not names[-1] else J.SP_VALUE, _NOWHERE, None, (J.REASON_HEAD, ()))
+                          for name in names[1:])]
+        return parts
+
+    def resolve_in(self, names, scope, mode):
         out, last = [], len(names) - 1
         previous = None                         # what the part before means: _Type, _Var or None
         for index, name in enumerate(names):
@@ -767,7 +811,7 @@ class _Builder:
         """A Type node: its name, and behind each part the annotations and type arguments."""
         name = node["name"]
         if name in _NOT_TYPES:
-            self.push(*self.visits(node.get("annotations", ()), ctx), *self.extras(node, ctx))
+            self.push(*self.noted(node.get("annotations", ()), ctx), *self.extras(node, ctx))
             return
         self.typed(node, ctx, self.resolve(name.split("."), ctx.scope, "type"))
 
@@ -775,10 +819,15 @@ class _Builder:
         names, places = node["name"].split("."), node["ranges"]["name"]
         # the uses are made at once, the rest is work; the numbering stays in the order of the walk
         self.path_uses(names, places, ctx, "type", J.A_TYPE, parts)
-        self.push(*(self.visit(child, ctx) for child in children(node)))
+        self.on_noted(node, ctx)
+
+    def on_noted(self, node, ctx):
+        """A node with annotations on a type and other children."""
+        self.push(*((_Builder.on_type_annotation, child, ctx) if child["type"] in _ANNOTATIONS else self.visit(child, ctx)
+                    for child in children(node)))
 
     def extras(self, node, ctx):
-        return [self.visit(a, ctx) for some in node.get("dimensionAnnotations", ()) for a in some]
+        return [note for some in node.get("dimensionAnnotations", ()) for note in self.noted(some, ctx)]
 
     # -- the walk --------------------------------------------------------------------------------
     def build(self):
@@ -911,7 +960,8 @@ class _Builder:
                                    nesting=cls.nesting, modifiers=[] if anonymous else self.modifiers(ast), **attrs)
         self.child(ctx.parent, node, "decl")
         cls.owner = _Owner(node, self.tail(node), qualname)
-        head = ctx.but(scope=cls.header, parent=node, owner=cls.owner, cls=cls, labels=None)
+        head = ctx.but(scope=cls.header, parent=node, owner=cls.owner, cls=cls, labels=None, entry=None,
+                       near=None, argument=None)
         body = head.but(scope=cls.scope)
         items = []
         if not anonymous:
@@ -1006,7 +1056,7 @@ class _Builder:
     def on_enum_constant(self, node, ctx):
         var = self.declared[id(node)]
         init = ctx.cls.inits[True]
-        inner = ctx.but(parent=init.node, owner=init, scope=ctx.cls.places[True])
+        inner = ctx.but(parent=init.node, owner=init, scope=ctx.cls.places[True], entry=ctx.cls.scope)
         items = [*self.visits(node["annotations"], ctx), (_Builder.on_field_name, node, ctx),
                  *(self.code(argument, inner) for argument in node["arguments"] or ())]
         if node["body"] is not None:
@@ -1024,7 +1074,8 @@ class _Builder:
             items += [(_Builder.on_field_name, variable, ctx), *self.extras(variable, ctx)]
             if variable["initializer"] is not None:
                 init = ctx.cls.inits[self.declared[id(variable)].static]
-                items.append(self.code(variable["initializer"], ctx.but(parent=init.node, owner=init)))
+                items.append(self.code(variable["initializer"],
+                                       ctx.but(parent=init.node, owner=init, entry=ctx.cls.scope)))
         self.push(*items)
 
     def on_field_name(self, node, ctx):
@@ -1034,14 +1085,15 @@ class _Builder:
     def on_initializer(self, node, ctx):
         init = ctx.cls.inits[node["static"]]
         scope = _Scope("func", ctx.scope, static=node["static"])
-        self.push(self.code(node["body"], ctx.but(parent=init.node, owner=init, scope=scope)))
+        self.push(self.code(node["body"], ctx.but(parent=init.node, owner=init, scope=scope, entry=scope)))
 
     def on_local_variables(self, node, ctx, kind=J.D_LOCAL):
         """The annotations and the type belong to the first variable: javac looks at them when that one is in scope."""
         self.declarator(node, node["variables"][0], kind, ctx)
-        items = [*self.visits(node["modifiers"], ctx), self.visit(node["variableType"], ctx)]
+        head = self.declaring(ctx)
+        items = [*self.visits(node["modifiers"], head), self.visit(node["variableType"], head)]
         for variable in node["variables"]:
-            items += [(_Builder.on_declarator, (node, variable, kind), ctx), *self.extras(variable, ctx)]
+            items += [(_Builder.on_declarator, (node, variable, kind), ctx), *self.extras(variable, head)]
             if variable["initializer"] is not None:
                 items.append(self.visit(variable["initializer"], ctx))
         self.push(*items)
@@ -1062,9 +1114,10 @@ class _Builder:
         self.declare(var, variable, ctx, init=var.init is not None)
 
     def on_parameter(self, node, ctx, kind=J.D_PARAM):
-        self.push(*self.visits(node["modifiers"], ctx), self.visit(node["parameterType"], ctx),
-                  *self.visits(node.get("varargAnnotations", ()), ctx),
-                  (_Builder.on_parameter_name, (node, kind), ctx), *self.extras(node, ctx))
+        head = self.declaring(ctx)
+        self.push(*self.visits(node["modifiers"], head), self.visit(node["parameterType"], head),
+                  *self.noted(node.get("varargAnnotations", ()), head),
+                  (_Builder.on_parameter_name, (node, kind), ctx), *self.extras(node, head))
 
     def on_parameter_name(self, item, ctx):
         node, kind = item
@@ -1124,7 +1177,7 @@ class _Builder:
         if node.get("default") is not None:
             items.append(self.visit(node["default"], head))
         if node.get("body") is not None:
-            items.append(self.code(node["body"], inner))
+            items.append(self.code(node["body"], inner.but(entry=scope)))
         self.push(*items)
 
     def on_compact_parameters(self, parameters, ctx):
@@ -1144,7 +1197,7 @@ class _Builder:
     def on_lambda(self, node, ctx):
         owner = self.function(ctx, J.F_LAMBDA, "<lambda>", f"{ctx.owner.qualname}.<lambda>", node["range"],
                               is_definition=True)
-        inner = ctx.but(parent=owner.node, owner=owner, scope=_Scope("func", ctx.scope), labels=None)
+        inner = ctx.but(parent=owner.node, owner=owner, scope=_Scope("func", ctx.scope), labels=None, near=None)
         self.push(*((_Builder.on_lambda_parameter, p, inner) for p in node["parameters"]), self.code(node["body"], inner))
 
     # -- statements ------------------------------------------------------------------------------
@@ -1167,6 +1220,11 @@ class _Builder:
                 break
         self.push(*items)
 
+    def inside(self, ctx, names=()):
+        """The context for a part of a statement or an expression that has a scope of its own for javac, whether it has
+        pattern variables or not.  That is seen in the type of an anonymous class (``anonymous_type``)."""
+        return self.flow(ctx if ctx.near is _EMPTY else ctx.but(near=_EMPTY), names)
+
     def flow(self, ctx, names, certain=True):
         """The context with the pattern variables ``names`` (Parameter nodes) in scope."""
         if not names:
@@ -1185,37 +1243,38 @@ class _Builder:
 
     def on_type_pattern(self, node, ctx):
         node = node["variable"]
-        self.push(*self.visits(node["modifiers"], ctx), self.visit(node["parameterType"], ctx),
-                  (_Builder.on_pattern_name, node, ctx), *self.extras(node, ctx))
+        head = ctx if ctx.entry is None else ctx.but(entry=None)        # looked at where the pattern stands
+        self.push(*self.visits(node["modifiers"], head), self.visit(node["parameterType"], head),
+                  (_Builder.on_pattern_name, node, ctx), *self.extras(node, head))
 
     def on_pattern_name(self, node, ctx):
         self.declare(self.pattern_variable(node, ctx), node, ctx, init=True)
 
     def on_if(self, node, ctx):
         when_true, when_false = self.reach.bindings(node["condition"])
-        items = [self.visit(node["condition"], ctx), self.visit(node["then"], self.flow(ctx, when_true))]
+        items = [self.visit(node["condition"], ctx), self.visit(node["then"], self.inside(ctx, when_true))]
         if node["else"] is not None:
-            items.append(self.visit(node["else"], self.flow(ctx, when_false)))
+            items.append(self.visit(node["else"], self.inside(ctx, when_false)))
         self.push(*items)
 
     def on_while(self, node, ctx):
-        inner = self.flow(ctx, self.reach.bindings(node["condition"])[0])
+        inner = self.inside(ctx, self.reach.bindings(node["condition"])[0])
         self.push(self.visit(node["condition"], ctx), self.visit(node["body"], inner))
 
     def on_for(self, node, ctx):
         ctx = self.block(node["range"], ctx, J.S_FOR)
         init, condition = node["init"], node["condition"]
         items = [(_Builder.on_for_variables, init, ctx)] if init.__class__ is dict else self.visits(init, ctx)
-        inner = ctx
+        inner = self.inside(ctx)
         if condition is not None:
             items.append(self.visit(condition, ctx))
-            inner = self.flow(ctx, self.reach.bindings(condition)[0])
+            inner = self.flow(inner, self.reach.bindings(condition)[0])
         self.push(*items, *self.visits(node["update"], inner), self.visit(node["body"], inner))
 
     def on_for_each(self, node, ctx):
         inner = self.block(node["range"], ctx, J.S_FOR)
         self.push((_Builder.on_for_each_variable, node["variable"], inner),
-                  self.visit(node["iterable"], inner.but(scope=ctx.scope)), self.visit(node["body"], inner))
+                  self.visit(node["iterable"], self.inside(inner.but(scope=ctx.scope))), self.visit(node["body"], inner))
 
     def on_labeled(self, node, ctx):
         label = self.add(M.LABEL, self.numbered(ctx), node["range"], name=node["label"], name_range=node["nameRange"])
@@ -1254,8 +1313,9 @@ class _Builder:
     def on_catch(self, node, ctx):
         ctx = self.block(node["range"], ctx, J.S_CATCH)
         param = node["parameter"]
-        self.push(*self.visits(param["modifiers"], ctx), *self.type_items(param, "types", ctx),
-                  (_Builder.on_catch_name, param, ctx), *self.extras(param, ctx), self.visit(node["body"], ctx))
+        head = self.declaring(ctx)
+        self.push(*self.visits(param["modifiers"], head), *self.type_items(param, "types", head),
+                  (_Builder.on_catch_name, param, ctx), *self.extras(param, head), self.visit(node["body"], ctx))
 
     def on_catch_name(self, node, ctx):
         types = node["types"]
@@ -1288,13 +1348,13 @@ class _Builder:
                         items.append(self.visit(value, ctx))
             elif label["type"] == "CasePattern":
                 items.append(self.visit(label["pattern"], ctx))
-                inner = self.flow(inner, pattern_variables(label["pattern"]))
+                inner = self.inside(inner, pattern_variables(label["pattern"]))
                 if label["guard"] is not None:
                     items.append(self.visit(label["guard"], inner))
                     inner = self.flow(inner, self.reach.bindings(label["guard"])[0])
         if entry["type"] == "SwitchGroup":
             items.append((_Builder.on_statements, (entry["statements"], 0),
-                          inner.but(scope=_Scope("group", inner.scope))))
+                          inner.but(scope=_Scope("group", inner.scope), near=None)))
         else:
             items.append(self.visit(entry["body"], inner))
         self.push(*items)
@@ -1442,7 +1502,16 @@ class _Builder:
             items.append((_Builder.on_call_head, (names[:-1], places[:-1]), ctx))
         items += self.visits(node.get("typeArguments", ()), ctx)
         items.append((_Builder.on_method_name, (names[-1], places[-1], J.A_CALL), ctx))
-        self.push(*items, *self.visits(node["arguments"], ctx))
+        self.push(*items, *self.arguments(node, ctx))
+
+    def arguments(self, node, ctx):
+        """The arguments of a call.  Those whose type depends on the method javac looks at later, in a copy of the scopes
+        around that is one single scope (``DeferredAttr``)."""
+        written = node.get("typeArguments") or node.get("constructorTypeArguments")     # nothing depends on them then
+        return [self.visit(item, ctx.but(near=_ALL, argument=None if written else item) if item["type"] in _DEFERRED
+                           or item["type"] == "MethodInvocation" and not item.get("typeArguments")
+                           or item["type"] == "NewClass" and item.get("diamond") else ctx)
+                for item in node["arguments"] or ()]
 
     def on_call_head(self, item, ctx):
         self.path_uses(*item, ctx, "head")
@@ -1458,20 +1527,63 @@ class _Builder:
         items = [self.visit(node["qualifier"], ctx)] if node.get("qualifier") else []
         items += self.visits(node.get("typeArguments", ()), ctx)
         items.append((_Builder.on_method_name, (node["target"], node["ranges"]["target"][0], J.A_CALL), ctx))
-        self.push(*items, *self.visits(node["arguments"], ctx))
+        self.push(*items, *self.arguments(node, ctx))
 
     def on_new(self, node, ctx):
         qualifier = node.get("qualifier")
         items = [self.visit(qualifier, ctx)] if qualifier is not None else []
         items += self.visits(node.get("constructorTypeArguments", ()), ctx)
+        named = ctx if "members" not in node else self.anonymous_type(node, ctx)
         if qualifier is None:
-            items += self.type_items(node, "name", ctx)
+            items += self.type_items(node, "name", named)
         else:
-            items.append((_Builder.on_inner_name, node, ctx))
-        items += self.visits(node["arguments"], ctx)
+            items.append((_Builder.on_inner_name, node, named))
+        items += self.arguments(node, ctx)
         if "members" in node:
             items.append((_Builder.on_anonymous, node, ctx))
         self.push(*items)
+
+    def anonymous_type(self, node, ctx):
+        """The context for the type of an anonymous class.  Its annotations are annotations on the class (or on its
+        ``extends``): javac looks them up in the header of the class, and what they use is used from inside the class."""
+        if node["name"].__class__ is str:
+            return ctx                          # no annotations
+        near = ctx.near
+        header = _Scope("header", ctx.scope, around=ctx.cls, near=self.all_of(ctx.scope) if near is _ALL else near)
+        if node.get("diamond") and near is not _ALL and ctx.argument is not None and self.gives(ctx.argument, node):
+            # If the parameter has a type variable of the method, javac looks at the class when it has the arguments of
+            # the type, again in a copy of the scopes; else where it stands.  That needs the choice of the method.
+            header.other = _Scope("header", ctx.scope, around=ctx.cls, near=self.all_of(ctx.scope))
+        owner = _Owner(ctx.owner.node, ctx.owner.tail, ctx.owner.qualname)
+        return ctx.but(entry=header, owner=owner)
+
+    @staticmethod
+    def all_of(scope):
+        """The variables and types of all scopes inside of the innermost class body, as one block."""
+        out = _Scope("block", None)
+        while scope.cls is None:
+            if scope.kind != "flow":            # (a pattern variable is no constant)
+                out.vars = {**scope.vars, **out.vars}
+                out.types = {**scope.types, **out.types}
+            scope = scope.parent
+        if scope.cls.local:
+            out.types = {**scope.cls.params, **out.types}
+        return out
+
+    @staticmethod
+    def gives(expression, node):
+        """Can the value of the expression be that of the node, through ``( )`` and ``? :``?  (javac 21 rejects a class
+        with an annotation on its type behind ``switch`` or a lambda there.)"""
+        pending = [expression]
+        while pending:
+            item = pending.pop()
+            if item is node:
+                return True
+            if item["type"] == "ParenthesizedExpression":
+                pending.append(item["expression"])
+            elif item["type"] == "ConditionalExpression":
+                pending += [item["then"], item["else"]]
+        return False
 
     def inner_type(self, node, ctx):
         """``this.new C()``: (state, type, open types) of the member C; other receivers need the type of an expression."""
@@ -1502,6 +1614,12 @@ class _Builder:
     def on_new_array(self, node, ctx):
         self.push(*self.type_items(node, "elementType", ctx), *self.visits(node["dimensions"], ctx),
                   *self.visits([node["initializer"]], ctx))
+
+    def on_dimension(self, node, ctx):
+        """``[n]``: javac passes over the size when it looks for the type annotations of a body or an initializer.  What
+        a lambda in it declares is looked at where it stands."""
+        size = ctx if ctx.entry is None else ctx.but(entry=None)
+        self.push(*self.noted(node["annotations"], ctx), *self.visits([node["size"]], size))
 
     def on_class_literal(self, node, ctx):
         self.type_name(node["name"], node["ranges"]["name"], ctx)
@@ -1596,17 +1714,25 @@ class _Builder:
 
     @staticmethod
     def branch(ctx):
-        """The context for the branches of ``?:``, the right side of a binary operator and the operand of a cast.  In an
-        annotation on a class it is no longer the header for javac."""
+        """The context for the branches of ``?:``, the right side of a binary operator and the operand of a cast in an
+        annotation on a class: it is no longer the header for javac."""
         scope = ctx.scope
         if not scope.clause:
             return ctx
-        inner = _Scope("header", scope.parent, around=scope.around, static=scope.around is not None and scope.around.static)
-        inner.types, inner.clause = scope.types, False
+        inner = _Builder.unclaused(scope)
+        if scope.other is not None:
+            inner.other = _Builder.unclaused(scope.other)
         return ctx.but(scope=inner)
 
+    @staticmethod
+    def unclaused(header):
+        out = _Scope("header", header.parent, around=header.around, near=header.near,
+                     static=header.around is not None and header.around.static)
+        out.types, out.clause = header.types, False
+        return out
+
     def on_binary(self, node, ctx):
-        right = self.branch(ctx)
+        right = self.inside(self.branch(ctx))
         if node["operator"] in ("&&", "||"):
             right = self.flow(right, self.reach.bindings(node["left"])[node["operator"] == "||"])
         self.push(self.visit(node["left"], ctx), self.visit(node["right"], right))
@@ -1617,12 +1743,15 @@ class _Builder:
 
     def on_conditional(self, node, ctx):
         when_true, when_false = self.reach.bindings(node["condition"])
-        inner = self.branch(ctx)
+        inner = self.inside(self.branch(ctx))
         self.push(self.visit(node["condition"], ctx), self.visit(node["then"], self.flow(inner, when_true)),
                   self.visit(node["else"], self.flow(inner, when_false)))
 
     def on_annotation(self, node, ctx):
-        self.type_name(node["name"], node["ranges"]["name"], ctx)
+        self.annotation(node, ctx, ctx)
+
+    def annotation(self, node, named, ctx):
+        self.type_name(node["name"], node["ranges"]["name"], named)
         if node["type"] == "SingleElementAnnotation":
             self.push(self.visit(node["value"], ctx))
         items = []
@@ -1648,12 +1777,13 @@ class _Builder:
         "ClassLiteral": on_class_literal, "ThisExpression": on_this, "SuperExpression": on_super,
         "LambdaExpression": on_lambda, "AssignmentExpression": on_assignment, "UnaryExpression": on_unary,
         "BinaryExpression": on_binary, "CastExpression": on_cast,
-        "ConditionalExpression": on_conditional, "TypePattern": on_type_pattern,
+        "ConditionalExpression": on_conditional, "TypePattern": on_type_pattern, "Wildcard": on_noted,
+        "ArrayDimension": on_dimension,
     }
     handlers.update(dict.fromkeys(             # nodes that neither declare nor name anything: their children in order
-        ("ArrayAccess", "ArrayDimension", "ArrayInitializer", "AssertStatement", "DoWhileStatement",
+        ("ArrayAccess", "ArrayInitializer", "AssertStatement", "DoWhileStatement",
          "ElementValueArrayInitializer", "ExpressionStatement", "InstanceOfExpression", "ParenthesizedExpression",
-         "RecordPattern", "ReturnStatement", "SynchronizedStatement", "ThrowStatement", "Wildcard", "YieldStatement"),
+         "RecordPattern", "ReturnStatement", "SynchronizedStatement", "ThrowStatement", "YieldStatement"),
         on_generic))
 
     # -- after the walk --------------------------------------------------------------------------
@@ -1768,6 +1898,8 @@ class _Builder:
         return g
 
 
+_EMPTY = _Scope("block", None)                     # a scope without declarations
+_ALL = "all"                                       # a copy of all scopes inside of the class body (``all_of``)
 _MEMBER = _Var("", J.D_FIELD, None, None, 0)       # stands for a variable that is not known
 
 

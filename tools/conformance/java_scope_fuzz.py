@@ -1,11 +1,12 @@
 """Random Java files for check_java_names.py: few names, used in many places and name spaces.
 
-    python tools/conformance/java_scope_fuzz.py --jdk "$ORION_JDK" [--seed 1] [--count 500] [--kind names|types|headers|supers|annotations|private|assign|constants]
+    python tools/conformance/java_scope_fuzz.py --jdk "$ORION_JDK" [--seed 1] [--count 500] [--kind names|types|headers|supers|annotations|code|private|assign|constants]
 
-Eight kinds: ``names`` (scopes, inheritance, pattern variables, types), ``types`` (type variables, member types and local
+Nine kinds: ``names`` (scopes, inheritance, pattern variables, types), ``types`` (type variables, member types and local
 types of one name, in static and other places, in headers), ``headers`` (the same where the classes around inherit member
 types from the JDK), ``supers`` (``X.super`` beside other types called X), ``annotations`` (constants of one name, as
-fields and local variables, in annotations on declarations of every kind), ``private`` (``J.c.x`` where c is a private
+fields and local variables, in annotations on declarations of every kind), ``code`` (the same in the annotations of types
+inside of method bodies and initializers), ``private`` (``J.c.x`` where c is a private
 field and a type),
 ``assign`` (effectively final) and ``constants`` (constant expressions).  Files javac rejects are counted and left out; for the others the graph must agree with javac.
 """
@@ -758,7 +759,122 @@ class Private:
         return " ".join(out)
 
 
-KINDS = {"names": Names, "types": TypeNames, "headers": Headers, "supers": Supers, "annotations": Annotations, "private": Private, "assign": Assign, "constants": Constants}
+class Code:
+    """``k``, ``j``, ``T.x`` and ``S.x`` in annotations on types inside of bodies and initializers: every place of a type, in
+    every kind of code, beside local constants and types of the same names.  The type of an anonymous class has only
+    ``T.x`` and ``S.x``: javac has that type twice in its tree, so the check has two answers for the owner of a variable."""
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.number = 0
+        self.fuel = 50
+
+    def fresh(self):
+        self.number += 1
+        return f"n{self.number}"
+
+    def file(self):
+        parent = self.rng.choice(["", "", " extends P", " extends java.util.ArrayList<Object>"])
+        return ("@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface Use { int value(); } @interface An { int value(); }\n"
+                "class Q<X> { } class C { C(Object o) { } } class P { static final int k = 11; static class S { static final int x = 12; } }\n"
+                f"class A{parent} {{ static final int k = 1, j = 2; static class S {{ static final int x = 3; }} static class T {{ static final int x = 4; }}\n"
+                " static <X> X f(X o) { return o; } static Object g(Object... o) { return o; } static int i(Object o) { return 1; } static boolean b() { return true; }\n"
+                " static Object v(java.util.function.Supplier<Object> s) { return s; } static java.util.List<Object> l(Object o) { return null; }\n"
+                f" {self.members(0)} }}\n")
+
+    def value(self, names=("k", "k", "k", "j", "j", "T.x", "S.x")):
+        name = self.rng.choice(names)
+        more = self.rng.choice(names)
+        return self.rng.choice([name, name, name, f"1 + {name}", f"{name} + {more}", f"(int) {name}", f"true ? {name} : {more}", f"(@Use({more}) int) {name}"])
+
+    def use(self, chance=0.7):
+        return f"@Use({self.value()}) " if self.rng.random() < chance else ""
+
+    def type(self):
+        use = self.use
+        return self.rng.choice([f"Q<{use()}String>", f"java.lang.{use()}Object", f"Q<{use(0.3)}? extends {use()}Object>", f"Object {use()}[]", f"java.util.{use()}List<{use()}String>"])
+
+    def anonymous(self, depth):
+        type_use = lambda: f"@Use({self.value(('T.x', 'T.x', 'S.x'))}) "  # noqa: E731
+        name = self.rng.choice([f"{type_use()}Object", f"java.lang.{type_use()}Object", f"Q<{type_use()}String>", f"{type_use()}Q<Q<{type_use()}String>>"])
+        return f"new {name}() {{ {self.members(depth + 1) if self.rng.random() < 0.4 else ''} }}"
+
+    def expression(self, depth):
+        rng, use = self.rng, self.use
+        self.fuel -= 1
+        what = rng.randrange(26) if self.fuel > 0 and depth < 6 else rng.randrange(9)
+        inner = lambda: self.expression(depth + 1)  # noqa: E731
+        if what < 9:
+            return [f"({use()}Object) null", f"(Q<{use()}String>) null", f"(String {use()}[]) null", f"new {use()}C(null)", f"new Q<{use()}String>()",
+                    f"new String {use()}[1] {use()}[]", f"new {use()}String {use()}[] {{ ({use()}String) null }}", f"java.util.List.<{use()}String>of()",
+                    f"(Runnable & java.io.{use()}Serializable) () -> {{ }}"][what]
+        if what < 14:
+            return self.anonymous(depth)
+        if what < 20:
+            return [f"f({inner()})", f"g({inner()}, {inner()})", f"(b() ? {inner()} : {inner()})", f"({inner()})", f"(f({inner()}) + \"\" + {inner()})",
+                    f"(Object) f({inner()})"][what - 14]
+        if what == 20:
+            return f"v(() -> {inner()})"
+        if what == 21:
+            return f"v(() -> {{ {self.statements(depth + 1, set())} return {inner()}; }})" if depth == 0 else f"v(Q<{use()}String>::new)"
+        if what == 22:
+            return f"switch (i({inner()})) {{ case 1 -> {inner()}; default -> {{ {self.statements(depth + 1, {'k', 'j', 'T', 'S'})} yield {inner()}; }} }}"
+        return f"new C({inner()})"
+
+    def members(self, depth):
+        return " ".join(self.member(depth) for _ in range(self.rng.randrange(1, 4)))
+
+    def member(self, depth):
+        rng = self.rng
+        self.fuel -= 1
+        code = lambda: self.statements(depth + 1, set())  # noqa: E731
+        kind = rng.randrange(6) if self.fuel > 0 else 0
+        return [lambda: f"Object {self.fresh()} = {self.expression(depth + 1)};", lambda: f"void {self.fresh()}({self.type()} z) {{ {code()} }}",
+                lambda: f"{{ {code()} }}", lambda: f"Runnable {self.fresh()} = () -> {{ {self.statements(depth + 1, set(), True)} }};",
+                lambda: f"int {self.fresh()} = switch (i(null)) {{ default -> {{ {self.statements(depth + 1, set(), True)} yield 1; }} }};",
+                lambda: f"class C{self.fresh()} {{ {self.members(depth + 1)} }}"][kind]()
+
+    def statements(self, depth, taken, field=False):
+        return " ".join(self.statement(depth, taken, field) for _ in range(self.rng.randrange(1, 5)))
+
+    def statement(self, depth, taken, field):
+        """``field``: in the initializer of a field, where a type may name the variable it belongs to."""
+        rng = self.rng
+        self.fuel -= 1
+        what = rng.randrange(18) if self.fuel > 0 and depth < 6 else rng.randrange(6)
+        inner = lambda: self.statements(depth + 1, set(taken), field)  # noqa: E731
+        free = [name for name in "kjTS" if name not in taken]
+        name = rng.choice(free) if free else self.fresh()
+        if what < 4 and name[0] != "n":
+            taken.add(name)
+            if name in "TS":
+                return f"class {name} {{ static final int x = {rng.randrange(20, 30)}; }}"
+            return f"{'@An(k) ' if rng.random() < 0.3 else ''}final int {name} = {rng.choice(['5', '6', f'({self.use()}int) 7'])};"
+        own = name if field and name in "kj" and rng.random() < 0.6 else self.fresh()
+        if what < 7:
+            if own == name:
+                taken.add(name)
+            return f"{self.type()} {own} = null;"
+        if what < 10:
+            return f"Object {self.fresh()} = {self.expression(depth)};"
+        if what == 10:
+            return f"if (b()) g({self.expression(depth + 1)}); else {{ {inner()} }}"
+        if what == 11:
+            return f"for ({self.type()} {own} = null; f({self.expression(depth + 1)}) == null; g({self.expression(depth + 1)})) g({self.expression(depth + 1)});"
+        if what == 12:
+            return f"for (java.lang.{self.use()}Object {own} : l({self.expression(depth + 1)})) {{ }}"
+        if what == 13:
+            return f"try (java.io.{self.use()}StringReader {own} = null) {{ }} catch (java.lang.{self.use()}Exception {own}) {{ }}"
+        if what == 14:
+            return f"if (g() instanceof java.lang.{self.use()}String {self.fresh()}) {{ {inner()} }}"
+        if what == 15:
+            return f"switch (i({self.expression(depth + 1)})) {{ case 1: {inner()} default: {inner()} }}"
+        if what == 16:
+            return f"while (f({self.expression(depth + 1)}) == null) g({self.expression(depth + 1)});"
+        return f"{{ {inner()} }}"
+
+
+KINDS = {"names": Names, "types": TypeNames, "headers": Headers, "supers": Supers, "annotations": Annotations, "code": Code, "private": Private, "assign": Assign, "constants": Constants}
 
 
 def main():

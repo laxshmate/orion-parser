@@ -426,8 +426,9 @@ def compare_access(data, found, closure, row):
     if found["kind"] != M.UNRESOLVED:
         if owner != "-" and closure != (owner == "closure"):
             yield f"{owner} for javac, the graph says closure={closure}"
-    elif found["reason"] == J.REASON_INHERITED and between == "closed" and data["name"] != "EnumDesc" \
-            and (access != "-" or data["space"] == J.SP_TYPE):      # (``T.x``: a field T can be inherited in front of it)
+    elif found["reason"] == J.REASON_INHERITED and data["name"] != "EnumDesc" and (
+            between == "known" or between == "closed" and (access != "-" or data["space"] == J.SP_TYPE)):
+        # (``T.x``: a field T can be inherited in front of the type, also where every type up to its declaration is known)
         yield "open for a type that may inherit it, but every type between the use and its declaration is known"
 
 
