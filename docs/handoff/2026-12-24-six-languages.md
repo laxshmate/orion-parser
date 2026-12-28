@@ -940,3 +940,25 @@ Maker が測った Checker の全集合(183,877 例)と性能は司令塔は測�
 - 注意: Checker は一部を 2 並行で流した(時間の測定は他の作業が動いているマシンのもの)。材料の中間物 `new5`(400 MB)は残っている。
 
 Maker TS-D6 に差し戻す。
+
+### 9.16 Java: Maker JA1f(`cloud/java-ja1f` の `84ba5eab` を `6acbd3d8` で取り込み済み)と司令塔の測り直し(`lang18`)
+
+Maker の申告:
+
+- G6(`all_of` の順番)、G7(`of_code`)、G8(`space`。`validate_java_graph` で検出)、`h13_123` を直した。`@B(f((new @An(k) Q<>() { }))) class A { }` の `AttributeError`(JA1e で入った例外)も直した。
+- 正解側の二重の数えを直した(`JavaAttrOracle.java`)。コードを変えずに正解側だけ替えた影響: 事例 396 差 0、変異 251 全部検出、gen10 の差 21 本 → 0、総当たりの `closure` の差 1,263 → 0。
+- 事例 436 + 新しい種類 3(`tests/conformance/java_open_cases/`)、変異 315、Checker の変異 22 種のうち 19 種を検出できるようにし、3 種は javac と結果が同じとして除いた。
+- 全集合で wrong 0、正解 → wrong 0。新しい攻撃 gen16・gen17。
+- **残ったもの**: 「正解 → 決めない」で根拠を示しきれていないものが Maker の数えで 9 個。別に、その入力そのものでは受理される対を示せず小さい再現例でだけ根拠を示したものが、名前 5〜6 個と `captured` 3 個。根拠を示せないのは型変数の後ろの名前(`T.S`)の 4 個。1 個ずつの判定は Checker JA1f に任せる。注釈つきの枝が 1,500 個続く `? :` が 1.5 → 3.8 秒。
+- 途中の版の写し `/home/user/ja1f-work/snap`〜`snap7` が残っている。
+
+司令塔の測り直し(固定した木 `/home/user/wt/s18` = `6acbd3d8`、`/opt/orion-env/log/lang18/run.sh`):
+
+| 項目 | 結果 |
+|---|---|
+| pytest(Java) | 625 passed、exit 0 |
+| 事例(`check_java_names.py`) | 差 0、exit 0 |
+| 変異 | 315 種、見逃し 0、exit 0 |
+| 全 JDK(`--all`) | 差 0(0 differences listed in 0 files)、validation_problems 0、exit 0 |
+
+Checker の集合での wrong と退行は司令塔は測っていない。独立の検証(Checker JA1f)に任せる。
