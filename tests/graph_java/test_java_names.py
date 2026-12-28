@@ -303,7 +303,8 @@ def test_a_call_in_an_annotation_outside_of_every_class(source, call):
     ("final int k = 5;", (None, True)), ("int k = 5;", (False, None)), ("final Integer k = 5;", (False, None)), ("final int k = B.k;", (None, True))])
 def test_only_a_constant_can_be_captured_by_an_annotation(variable, expected):
     """The parent may have a field k, else it is the variable: an annotation takes only a constant."""
-    for text in ("{ new @An(k) Object() { }; }", "{ @An(k) class D { } }"):
+    for text in ("{ new @An(k) Object() { }; }", "{ @An(k) class D { } }",
+                 "new U() { Object o = (@An(k) String) null; };", "new U() { void n() { @An(k) int i; } };"):
         g = graph("class A extends U { void m() { " + variable + " " + text + " } }")
         data = g.nodes[one(g, kind=M.VAR, name="k")]
         assert (data.get("captured"), data.get("captured_undecided")) == expected

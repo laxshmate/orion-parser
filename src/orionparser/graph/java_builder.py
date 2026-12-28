@@ -162,9 +162,9 @@ class _Var:
 
 class _Ctx:
     """Where the walk is: immutable, shared by the siblings of a node."""
-    __slots__ = ("scope", "parent", "owner", "cls", "labels", "entry", "near", "argument")
+    __slots__ = ("scope", "parent", "owner", "cls", "labels", "entry", "near", "argument", "constant")
 
-    def __init__(self, scope, parent, owner, cls, labels, entry=None, near=None, argument=None):
+    def __init__(self, scope, parent, owner, cls, labels, entry=None, near=None, argument=None, constant=False):
         self.scope = scope
         self.parent = parent            # index of the enclosing graph node (ast layer)
         self.owner = owner
@@ -174,9 +174,10 @@ class _Ctx:
         self.near = near                # what the innermost scope is for javac: None (that of ``scope``) or _EMPTY, _ALL
         self.argument = argument        # of a call around, if javac puts off looking at it: (the argument, the _Ctx of the
                                         # call, is that ``new C<>()``?  It always has type arguments to infer)
+        self.constant = constant        # in an annotation: javac takes only constants there
 
     def but(self, **changes):
-        out = _Ctx(self.scope, self.parent, self.owner, self.cls, self.labels, self.entry, self.near, self.argument)
+        out = _Ctx(self.scope, self.parent, self.owner, self.cls, self.labels, self.entry, self.near, self.argument, self.constant)
         for key, value in changes.items():
             setattr(out, key, value)
         return out
@@ -819,10 +820,9 @@ class _Builder:
         return node
 
     def maybe_capture(self, var, ctx):
-        """A name that is not decided can be this variable.  Not so in the header of a class when it is no constant: the
-        values there are those of annotations."""
+        """A name that is not decided can be this variable, but in an annotation only when it is a constant."""
         if var.__class__ is _Var and var.owner is not None and var.owner is not ctx.owner \
-                and (ctx.scope.kind != "header" or self.constant(var) is not None):
+                and (not ctx.constant or self.constant(var) is not None):
             var.maybe_captured = True
 
     def unresolved_edge(self, node, name, space, access, reason):
@@ -1032,7 +1032,7 @@ class _Builder:
         self.child(ctx.parent, node, "decl")
         cls.owner = _Owner(node, self.tail(node), qualname)
         head = ctx.but(scope=cls.header, parent=node, owner=cls.owner, cls=cls, labels=None, entry=None,
-                       near=None, argument=None)
+                       near=None, argument=None, constant=False)
         body = head.but(scope=cls.scope)
         items = []
         if not anonymous:
@@ -1878,6 +1878,7 @@ class _Builder:
 
     def annotation(self, node, named, ctx):
         self.type_name(node["name"], node["ranges"]["name"], named)
+        ctx = ctx if ctx.constant else ctx.but(constant=True)
         if node["type"] == "SingleElementAnnotation":
             self.push(self.visit(node["value"], ctx))
         items = []
