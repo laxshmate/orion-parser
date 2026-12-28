@@ -666,7 +666,7 @@ class _Builder:
                 continue
             seen.add((id(found), index, variable))
             if index == len(names):
-                if found.__class__ is _Var and (found.kind == J.D_ENUM or self.constant(found) is not None) \
+                if found.__class__ is _Var and self.annotates(found) \
                         or found.__class__ is _Type and mode == "type":
                     return True
             elif found.__class__ is _TypeParam:
@@ -685,6 +685,11 @@ class _Builder:
                             pending.append((member, index + 1, False))
                         break
         return False
+
+    def annotates(self, var):
+        """Can javac accept the variable as a value in an annotation?  A constant and the constant of an enum; and a
+        ``var`` in its own initializer: in the initializer of a field javac 21 says nothing about it (spec §6.2)."""
+        return var.kind == J.D_ENUM or var.written is None or _names(var.written) == "var" or self.constant(var) is not None
 
     def bound(self, written, scope):
         """(state, type or type variable) of a bound."""
@@ -820,9 +825,9 @@ class _Builder:
         return node
 
     def maybe_capture(self, var, ctx):
-        """A name that is not decided can be this variable, but in an annotation only when it is a constant."""
+        """A name that is not decided can be this variable, in an annotation only when it can stand there."""
         if var.__class__ is _Var and var.owner is not None and var.owner is not ctx.owner \
-                and (not ctx.constant or self.constant(var) is not None):
+                and (not ctx.constant or self.annotates(var)):
             var.maybe_captured = True
 
     def unresolved_edge(self, node, name, space, access, reason):
