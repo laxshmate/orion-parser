@@ -920,6 +920,11 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
 
 def accepts_lookahead(parser, kind, following=None):
     """Test one token or two consecutive tokens without running yacc actions."""
+    action = parser.action[parser.statestack[-1]].get(kind)
+    if action is None:
+        return False
+    if action >= 0 and following is None:
+        return True
     states = parser.statestack.copy()
     while True:
         action = parser.action[states[-1]].get(kind)

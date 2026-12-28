@@ -1007,9 +1007,17 @@ The compiler parses a file with `await` as an identifier first. In a module it t
 
 `languages/typescript/await_reparse.py` runs the same loop over the statement boundaries and takes each statement from the pass that the compiler takes it from. This needs an exact first pass. `first_pass.py` reads it with the ordinary grammar, and goes on after an error only for the recoveries listed in its docstring: missing operands, closing brackets, separators and semicolons, tokens that cannot start a statement, characters that start no token, and unterminated regular expressions, strings and templates. When any other recovery is needed, the attempt is dropped and the file is read as before: every statement keeps the boundaries of the module parse. An unexpected exception in the first pass, in the second one or while the tree gets its final form has the same effect.
 
-An error that the grammar only gives a place is numbered in a file with `await`: the reading that failed is repeated with these recoveries until the first of them reports something, and that diagnostic is used when it stands at the same place (`_numbered` in `pipeline.py`). The recoveries after it do not matter then. Only the code and the length change, never the place or the acceptance.
+An error that the grammar only gives a place is numbered in a file with `await`: the reading that failed is repeated with these recoveries until the first of them reports something, and that diagnostic is used when it stands at the same place (`_numbered` in `pipeline.py`). The recoveries after it do not matter then. The number that the grammar itself gives is replaced only by one of `FirstPassRules.exact_number` and the other rules marked as certain: places where one kind of token is mandatory, or where a list has its own diagnostic.
 
-This path is not limited to `await /.../`. It is taken by every file that has an `await` which can stand at the top level, an error in the first reading and a `/` anywhere, a comment included: a typing error in an ordinary module is enough (`import 'm' // c⏎conts x = 1⏎await f()`).
+This path is not limited to `await /.../`. It is taken by every file that has an `await` and an error in the first reading: a typing error in an ordinary module is enough (`import 'm'⏎conts x = 1⏎await f()`).
+
+Three details of the compiler decide much of the result:
+
+* A statement that is parsed again belongs to no list. Where a token starts no statement, the compiler reads an expression there (`await (x)⏎}` is TS1109, `=>` TS1005, `public y` TS1434), and "declaration or statement expected" (TS1128) only between the statements that are kept (`await f()⏎}`: this `await` is an operator in both passes, so nothing is parsed again). When the first pass is not reproduced up to that place, `_region_of` estimates which of the two it is from the statements of the final reading.
+* Decorators without a declaration become an empty declaration (`TSMissingDeclaration`). It is no mark of a module, whatever modifiers it has: `export @a` leaves a `.ts` file a script.
+* A diagnostic at a token that was skipped before the first statement disappears when a statement is parsed again.
+
+The first pass stops as soon as its first diagnostic decides about the file (`FirstStatements`): no `await` stands before it, and its statement is kept or both passes report the same. An awaited regular expression of more than 1,000 characters is not followed.
 
 The list of recoveries does not protect against a wrong decision that one of them applies. The first version took a decorator call without arguments, `a?.<T>()`, a generator method at the start of a line, and `await` as a parameter of an `async` function for missing operands, and rejected such files; an earlier claim here that all 18,675 reproduced first passes were equal to the compiler's only held for inputs without these forms. Two things follow:
 
@@ -1030,32 +1038,53 @@ The condition was chosen from recorded readings of the first version: all 238 in
 
 With this check alone, and none of the corrections of the single forms, 49 of the 238 inputs still differed and 1 of 450 repaired ones was lost (corrected since). Of the 49, 42 were `await` as a parameter of an `async` function, which the second pass refused; the check covers only the diagnostics of the first pass.
 
-Measured on 2026-12-27 against TypeScript 5.9.3 and typescript-estree 8.75.0 (acceptance, first diagnostic, whole tree, tokens and comments): of the 49,237 inputs of the check TS-D2, 43,446 agree (30,406 before the two passes were reproduced, 39,078 in the first version). Of the 24,209 inputs of the earlier one 23,389 agree. No input that agreed before the two passes were reproduced, in the first version or in the one of 2026-12-25 differs now, and none raises an unexpected exception.
+Measured on 2026-12-28 against TypeScript 5.9.3 and typescript-estree 8.75.0 (acceptance, first diagnostic, whole tree, tokens and comments) over all inputs of the independent checks, with four versions of the parser: before the two passes were reproduced, the first version, the one of 2026-12-25, and the one of 2026-12-27.
+
+| Inputs | Number | Agree, in the order of the versions | Agree now |
+|---|---|---|---|
+| check of 2026-12-24 (with the groups N1 and N2) | 68,062 | 43,949 / 55,408 / 55,411 / 56,921 | 57,183 |
+| check TS-D2 | 49,237 | 30,406 / 39,078 / 39,454 / 43,446 | 44,583 |
+| typing errors around TS-D2 | 6,900 | 4,490 / 4,442 / 5,297 / 5,979 | 6,244 |
+| check TS-D4 | 58,787 | 26,261 / 32,231 / 32,499 / 46,293 | 51,427 |
+| decorators without a declaration (TS-D4) | 891 | 57 / 57 / 57 / 559 | 846 |
+
+No input that agreed in one of these versions differs now. None raises an exception or takes longer than 60 seconds. None that the compiler accepts and an earlier version accepted is rejected, and none that the compiler and an earlier version rejected is accepted. The reference itself fails on 160 inputs, which count neither way.
+
+`check_ts_diag_variants.py` has the forms of the last corrections as groups: `semicolon` (a statement with `await` that lacks its semicolon, before every reserved and contextual word, names, literals and punctuation), `exports` (which declarations mark a module), `missing` (the tree of an empty declaration) and `stray` (tokens that start no statement). `KNOWN` holds the difference of each recorded input too, so that another wrong answer is found.
 
 #### 残る差
 
-Over the 24,209 inputs of the independent check of 2026-12-24 (groups B and G) 820 still differ. All of them differed before the two passes were reproduced too.
+Over the 24,209 inputs of the independent check of 2026-12-24 (groups B and G) 687 still differ. All of them differed before the two passes were reproduced too.
 
 | Difference | Inputs | Example | Compiler | Orion |
 |---|---|---|---|---|
-| rejected at the right place, without a number | 368 | `.mts` `await /,/⏎class C extends await{}` | TS1109 at 26, length 5 | an error at 26 |
-| accepted | 248 | `.cts` `await /a\/*b/;⏎enum await{}` | TS1003 at 20 | accepts |
-| a diagnostic at another place | 102 | `.ts` `await [] ;⏎if(await)x;` | TS1011 at 7 | TS1109 at 20 |
-| another list of statements | 75 | `.mts` `await /z\(=>0\/?/;⏎x;` | a repeated statement | without it |
-| rejected | 25 | `.cts` `await []⏎const x={await};` | accepts | TS1005 at 23 |
-| another number at the right place | 2 | `.ts` `await /b(?<n>=>0/g ;` before a namespace | TS1135 at 9 | TS1109 at 9 |
+| rejected at the right place, without a number | 366 | `.ts` `await⏎/let x/;` | TS1005 at 11, length 1 | an error at 11 |
+| accepted | 189 | `.cts` `await /a\/*b/;⏎enum await{}` | TS1003 at 20 | accepts |
+| a diagnostic at another place | 67 | `.ts` `await /[/*]/;(await);` | TS1010 at 21 | TS1109 at 19 |
+| another tree: the list of statements (28), a comment twice (14), a node (2) | 44 | `.mts` `await /z\(=>0\/?/;⏎x;` | a repeated statement | without it |
+| rejected | 21 | `.ts` `await #x in y⏎{await}` | accepts | TS1109 at 20 |
 
-The causes: a name `await` that the await context refuses (as the base of a class, an enum, a type parameter); an awaited object or array literal or `#x in y`, where the first pass reads a block, an element access or a private name after `await`; a comment that starts inside the regular expression; and errors in lists that `first_pass.py` does not go on after.
+The causes: a name `await` that the await context refuses; an awaited object literal or `#x in y`, where the first pass reads a block or a private name after `await`; a comment that starts inside the regular expression; and errors in lists that `first_pass.py` does not go on after.
 
-A number can be wrong where there was none: over both checks and 6,900 further inputs with typing errors (114,199 in all) 294 inputs have an error without a number in the version of 2026-12-25 and one with a number that is not the compiler's first diagnostic now. In 254 of them the place was already wrong: the compiler accepts 62 of the files, reports the same diagnostic after another one in 54, and has something else in 138. In 40 the place is right and only the number is wrong.
+A number can be wrong where the version of 2026-12-25 had none. Over all inputs of the table this happens 818 times. In 24 of them the place is right and only the number is wrong (267 in the version of 2026-12-27). In the others the place was wrong before too: the compiler accepts 128 of the files, reports the same diagnostic after another one in 236, and has something else in 430. In 78 inputs of all the number is wrong at the right place, most of them in every version. The forms:
 
-The 27 inputs of the group `places` that `check_ts_diag_variants.py` lists as `KNOWN` need these recoveries, none of which is reproduced:
+* a token behind a template that is not closed (`` @a `${⏎await /a.b/ ``: TS1109, Orion TS1005; 11 inputs);
+* `export` with a word that starts no declaration, on the line after an awaited regular expression whose last part is missing (`await /\d/⏎export type+;`: TS1109, Orion TS1128; 11 inputs);
+* a decorator behind an awaited regular expression without a semicolon (`await /a.b/⏎@a export @b =>`: TS1109, Orion TS1146; 5 inputs); and single forms.
 
-* 7: the arguments of a decorator of a class, mostly with a quote, a backtick or `@` (`@d(await /'/) class C{}`), where the rest of the line becomes a string, a template or a second decorator.
-* 9: the regular expression is in the head of a class, a computed name, a parameter or a decorator of a member (`class K extends f(await /a}/) {}`, `class K{ m(a = await /a)/){} }`), and the class ends or its members start in the middle of it.
-* 4: templates in which a brace of the regular expression ends the substitution or the rest of the line starts another template (`` `${f(await /\}/)}` ``).
+An error that the grammar cannot number stays without a number when no rule is certain. Two accepted trees differ where the version of 2026-12-27 rejected the file: a comment that appears twice (`\⏎⏎(await /(\w)/)`, an invalid character at the start of the file), and the end of `<T>import.` before a line break.
+
+Differences that do not depend on `await`, found by the same checks and left: `const { ...a = 1 } = b` (typescript-estree keeps the default in `value` of the rest element), the declaration in `export default @a export class C {}`, and the token kind of a reserved word at the end of a decorator that is dropped from the tree (`export @a.class⏎type T = 1`).
+
+An operand or a colon that is missing in a kept statement is an empty node of the compiler, and typescript-estree makes a token without text for it. Orion adds these tokens too (`x,⏎var w = await /\d/, z`). One case is left, the missing parts of `a?.[0]?(.1)` (one token of two).
+
+The 20 inputs of the group `places` that are listed in `KNOWN` need these recoveries, none of which is reproduced:
+
+* 8: the regular expression is in the head of a class, a computed name, a parameter or a decorator of a member (`class K extends f(await /a}/) {}`, `class K{ m(a = await /a,b/){} }`), and the class ends or its members start in the middle of it.
+* 1: the arguments of a decorator of a class (`@d(await /(?<n>x)/) class C{}`).
+* 4: templates in which the regular expression ends the substitution or starts another part (`` `${f(await /\}/)}` ``).
 * 2: a computed name of an object literal (`{[await /a\*b/]: 1, j: 2}`).
-* 5: single forms (`/<a b>/` in a namespace of a `.tsx` file, which starts an element; `/a=>b/` as an arm of a conditional; `do await /.+?/g; while (a)`; and others).
+* 5: single forms (`/<a b>/` in a namespace of a `.tsx` file, which starts an element; `/a=>b/` as an arm of a conditional; `do await /.+?/g; while (a)`; `[await /[\]]/, 1]`; `await /@/.test(s) && g()` before a declaration).
 
 The inputs of the independent checks are on the branches `cloud/material-cktsd` and `cloud/material-cktsd2`.
 

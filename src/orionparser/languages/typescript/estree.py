@@ -48,7 +48,7 @@ class Shaper(JavaScriptShaper):
         self.member_name_starts = set()
         self.keyword_starts = set()   # words the scanner reports as keywords although a node names them
         self.jsx_spans = []
-        self.empty_tokens = []        # offsets of the empty identifiers the reference makes for missing expressions
+        self.empty_tokens = []        # (offset, kind) of the tokens the reference makes for what is missing
 
     def apply_table(self, node):
         # `declare global` without a block: the reference writes `body: null` (a string-named module has no `body` at all)
@@ -64,7 +64,16 @@ class Shaper(JavaScriptShaper):
         if span is None:
             return
         if kind in ("Identifier", "JSXIdentifier", "PrivateIdentifier"):
-            self.identifier_starts[span[0]] = kind
+            if kind == "Identifier" and node["name"] == "" and span[0] == span[1]:
+                self.empty_tokens.append((span[0], "Identifier"))    # a name or an operand that is missing in the first pass
+            else:
+                self.identifier_starts[span[0]] = kind
+        elif kind == "ConditionalExpression":
+            arm = node["alternate"]
+            if arm.get("name") == "" and arm.get("range") == [node["consequent"]["range"][1]] * 2:
+                self.empty_tokens.append((arm["range"][0], "Punctuator"))    # the colon is missing too
+        elif kind == "TemplateElement" and span[0] == span[1]:
+            self.empty_tokens.append((span[0], "Template"))
         elif kind == "MemberExpression" and not node.get("computed"):
             # typescript-estree: names of a property access inside JSX are JSXIdentifier tokens
             for part in (node["object"], node["property"]):
@@ -150,11 +159,11 @@ class Shaper(JavaScriptShaper):
             else:
                 label = "Punctuator"
             tokens.append({"type": label, "value": text[1:] if label == "PrivateIdentifier" else text, "range": [start, end]})
-        for offset in self.empty_tokens:
+        for offset, label in self.empty_tokens:
             at = 0
-            while at < len(tokens) and tokens[at]["range"][0] < offset:
+            while at < len(tokens) and (tokens[at]["range"][0] < offset or tokens[at]["range"] == [offset, offset]):
                 at += 1
-            tokens.insert(at, {"type": "Identifier", "value": "", "range": [offset, offset]})
+            tokens.insert(at, {"type": label, "value": "", "range": [offset, offset]})
         return tokens
 
 def handler(*types):
@@ -335,11 +344,10 @@ def instantiation_expression(self, node):
 
 @handler("ThrowStatement")
 def throw_statement(self, node):
-    """`throw` ending its line: the reference parses a missing expression as an empty identifier (and a token for it)."""
+    """`throw` ending its line: the reference parses a missing expression as an empty identifier (and `note` adds its token)."""
     offset = node.pop("missingArgumentOffset", None)
     if node.get("argument") is None and offset is not None:
         node["argument"] = {"type": "Identifier", "name": "", "range": [offset, offset]}
-        self.empty_tokens.append(offset)
 
 
 @handler("TSParenthesizedType")
@@ -796,6 +804,23 @@ def signature_node(self, node):
 @handler("TSModuleBlock")
 def module_block(self, node):
     self.directives(node["body"])
+
+
+@handler("TSMissingDeclaration")
+def missing_declaration(self, node):
+    """Decorators without a declaration, after a first pass that went on: the reference keeps only their place."""
+    pending = list(node.get("decorators") or ())
+    while pending:
+        item = pending.pop()
+        if item.__class__ is dict:
+            if "type" in item:
+                self.note(item)
+            pending.extend(item.values())
+        elif item.__class__ is list:
+            pending.extend(item)
+    for key in [key for key in node if key not in {"type", "range"}]:
+        del node[key]
+    node["id"] = 0
 
 
 @handler("TSImportKeyword")

@@ -3902,3 +3902,70 @@ def test_decorated_resource_declaration_cli(tmp_path):
     assert binding["id"]["type"] == "ArrayPattern" and binding["id"]["elements"][0]["name"] == "x"
     assert empty["declarations"] == [] and empty["decorators"][0]["expression"]["name"] == "e"
     assert deferred["kind"] == "await using" and deferred["modifiers"] == ["public"]
+
+
+def _first_diagnostic(path, source):
+    with pytest.raises(ValueError) as failure:
+        get_pipeline(path).parse(source)
+    return failure.value.code, failure.value.offset, failure.value.length
+
+
+def test_missing_semicolon_after_awaiting_statement(tmp_path):
+    path = tmp_path / "module.mts"
+    for word in ("interface", "static", "yield", "implements", "let", "of", "package", "enum", "class", "foo", "1", "'s'", "catch"):
+        for head in ("(await /x/)", "f(await /x/)", "if (await /x/) g()"):
+            assert _first_diagnostic(path, f"{head} {word}") == (1005, len(head) + 1, len(word)), (head, word)
+
+
+def test_missing_declaration_marks_no_module(tmp_path):
+    # The word "export" of an empty declaration does not make the file a module.
+    script = tmp_path / "script.ts"
+    assert _first_diagnostic(script, "const re = await /\\d+/;\nexport @Component();") == (1127, 18, 0)
+    assert _first_diagnostic(script, "await /x/;\nexport @a a;\nf(a);") == (1109, 9, 1)
+    assert _first_diagnostic(script, "export @a +\nawait /x/") == (1146, 9, 0)
+    module = tmp_path / "module.mts"
+    for source, end in (("@a() +\nawait /x/;", 4), ("export @a() -\nawait /x/;", 11), ("export default @a\n+\nawait /x/;", 17),
+                        ("@a declare +\nawait /x/;", 2), ("@a export 1 +\nawait /x/;", 9)):
+        parser = get_pipeline(module)
+        parser.ast_shape = "estree"
+        first = parser.parse(source)["body"][0]
+        assert (first["type"], first["range"], set(first)) == ("TSMissingDeclaration", [0, end], {"type", "range", "loc", "id"}), source
+
+
+def test_token_that_starts_no_statement_in_a_module(tmp_path):
+    path = tmp_path / "module.mts"
+    ordinary = "async function g() {\n  await f();\n}\n"
+    again = "await (x);\n"    # parsed again one by one, where the compiler reads an expression
+    for token, first, second in (("}", 1128, 1109), ("=>", 1128, 1005), ("else a", 1128, 1109), ("public y", 1128, 1434),
+                                 ("default: a", 1005, 1109)):
+        length = len(token.split()[0].rstrip(":"))
+        assert _first_diagnostic(path, ordinary + token) == (first, len(ordinary), length), token
+        assert _first_diagnostic(path, again + token) == (second, len(again), length), token
+        assert _first_diagnostic(path, again + "f();\n" + token) == (first, len(again) + 5, length), token
+
+
+def test_deeply_nested_patterns(tmp_path):
+    depth = 3000
+    for source in ("const " + "{a:" * depth + "b" + "}" * depth + "=o;", "[" * depth + "b" + "]" * depth + "=o;",
+                   "(" + "{a:" * depth + "b" + "}" * depth + ")=>1;"):
+        for name in ("deep.mts", "deep.mjs"):
+            tree = get_pipeline(tmp_path / name).parse(source)
+            assert len(tree["body"]) == 1
+
+
+def test_empty_tokens_of_missing_parts(tmp_path):
+    parser = get_pipeline(tmp_path / "module.mts")
+    parser.ast_shape = "estree"
+    tree = parser.parse("x,\nvar w = await /\\d/, z")
+    assert [token["value"] for token in tree["tokens"][:4]] == ["x", ",", "", "var"]
+    assert tree["tokens"][2]["range"] == [2, 2]
+
+
+def test_early_diagnostic_does_not_read_the_whole_file(tmp_path, monkeypatch):
+    from orionparser.languages.typescript.first_pass import FirstPassRules
+    seen = []
+    follow = FirstPassRules.follow_first_pass
+    monkeypatch.setattr(FirstPassRules, "follow_first_pass", lambda self, *args: seen.append(1) or follow(self, *args))
+    line = "class K{ static p = f(await /a}/); m(){} }\n"
+    assert _first_diagnostic(tmp_path / "module.mts", line * 500) == (1005, 30, 1)
+    assert len(seen) < 100
