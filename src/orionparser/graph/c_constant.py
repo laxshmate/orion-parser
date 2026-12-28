@@ -3109,6 +3109,8 @@ class Evaluator:
             base = self.evaluate(e["base"], depth + 1)
             if e["operator"] == "->":
                 base = self.read(base, e)
+            elif base is None:
+                self._lift_read(e["base"], e)       # (the member is what is read: `(ks.m)`)
             if isinstance(base, dict) and e["member"] not in base and self._union_member(e):
                 self._ff("other", e)        # (a read of a union member that is not the active one)
                 return None

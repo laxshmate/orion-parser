@@ -948,7 +948,10 @@ class DeclChecks:
         """The node a type name's type is made with: the cast (ActOnCastExpr, once the operand is read: `(int [-1])(y.m)
         5`), else the type name, once its `)` is read; spec 12.22.25 M2.  (A typo in the operand is corrected later.)"""
         cast = (self.cast_types or {}).get(id(type_name))
-        return type_name if cast is None or self.names_unresolved(cast["operand"]) else cast
+        if cast is None:
+            return type_name
+        operand = cast["operand"] if cast.get("type") == "CastExpression" else cast["arguments"][1]     # (`__builtin_bit_cast`)
+        return type_name if self.names_unresolved(operand) else cast
 
     def check_type_name(self, type_name, bounds=()):
         if not self.check_on or not isinstance(type_name, dict):

@@ -722,7 +722,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 if kind == "ArrayDeclarator":
                     size = node.get("size")
                     if size is not None and values:
-                        value = self.constant(size)
+                        found = []          # (only the text is made here: the errors in it are found at the declaration)
+                        self.hold(lambda: found.append(self.constant(size)))
+                        value = found[0]
                         inner = str(value) if isinstance(value, int) else self.raw(size)
                     else:
                         inner = self.raw(size) if size is not None else ""
@@ -3201,11 +3203,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.release(self.by_place([error for error in typed if error[2] is not e], read))
             self.release(kept)
             typed = [error for error in typed if error[2] is e]
+        else:
+            typed = self.made_after(e, e["target"], typed)
         self.release(typed)
         self.ctype[node] = ct
         self.check_cast_types(e)
         self.flow_cast(node, child, ct)
         return node
+
+    def made_after(self, e, target, typed):
+        """The held errors ``typed`` of the type of ``target``, made once the operand of ``e`` is read (made_with)."""
+        return [(*error[:2], e, *error[3:]) for error in typed] if self.made_with(target) is e else typed
 
     def is_array(self, e):
         if e["type"] == "Identifier":
@@ -3456,9 +3464,20 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.ctype[node] = self.type_name_of(node, e["arguments"][1])
             self.check_convertvector(e)
         elif name == "__builtin_bit_cast":
-            # (Clang's BuiltinBitCastExpr: the type, then the operand; their sizes must be equal — audit9 U)
-            self.ctype[node] = self.type_name_of(node, e["arguments"][0])
+            # (Clang's BuiltinBitCastExpr: the type name is read, then the operand; the type is made after it, and
+            # their sizes must be equal — audit9 U; spec 12.22.25 M2)
+            target, made = e["arguments"][0], []
+            self.cast_types[id(target)] = e
+            bodied = self.defines_tag(target["specifiers"])
+            if not bodied:
+                self.type_name_read(target)
+            typed = self.hold(lambda: made.append(self.type_name_of(node, target)))
+            self.ctype[node] = made[0]
+            if bodied:
+                self.release(typed)
             self.ast(node, self.expr(e["arguments"][1]), "arg", 0)
+            if not bodied:
+                self.release(self.made_after(e, target, typed))
             self.check_bit_cast(e)
         elif name == "__builtin_vectorelements":
             operand = e["arguments"][0]
@@ -3489,17 +3508,17 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.about(e)
         if not self.check_on:
             return
-        target = self.evaluator.type_name_typed(e["arguments"][0])
-        source = self.evaluator.type_of(e["arguments"][1])
-        if target is None or source is None or target[0] is None or source[0] is None:
-            return
         # (no array or function decays: CheckBuiltinBitCast compares the types as they are written)
         t, s = self.type_name_ft(e["arguments"][0]), self.expr_ft(e["arguments"][1])
-        if t is not None and self.incomplete(t) and t[0] in ("s", "e"):
+        if t is not None and self.incomplete(t) and (t[0] in ("s", "e") or self.void_t(t)):
             self.type_reject(self.start_of(e), f"cast to incomplete type {self.show(t)}")
             return
         if s is not None and s[0] in ("s", "e", "a") and self.incomplete(s):
             self.type_reject(self.start_of(e), f"incomplete type {self.show(s)} where a complete type is required")
+            return
+        target = self.evaluator.type_name_typed(e["arguments"][0])
+        source = self.evaluator.type_of(e["arguments"][1])
+        if target is None or source is None or target[0] is None or source[0] is None:
             return
         to, of = self.evaluator.size_align(*target), self.evaluator.size_align(*source)
         if s is not None and s[0] == "f":

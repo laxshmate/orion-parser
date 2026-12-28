@@ -31,6 +31,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 
+from .c_constant import has_statement_expression
 from .c_types import B, quals_of, strip_cvr, unqual
 
 # name -> (min, max or None, subjects, subjects are an error)
@@ -571,6 +572,11 @@ class AttributeChecks:
         kind = e.get("type")
         if kind in ("GNUTypeof", "AtomicType") and isinstance(e.get("operand") or e.get("target"), dict):
             self.typeof_checked.add(id(e.get("operand") or e.get("target")))
+        if (kind == "CompoundLiteral" and (self.fn is None or self.nonfn_ctx)
+                or kind == "BuiltinExpression" and e.get("name") == "__builtin_bit_cast") \
+                and not has_statement_expression(e) and not self.names_unresolved(e) and not self.defines_tag(e):
+            self.release(self.with_built(e, ()))    # (in the order of the builder's walk)
+            return
         if kind == "BuiltinExpression":
             if e.get("name") == "__builtin_offsetof":
                 self.attribute_operands(e["arguments"][0])      # (the type name is read, and made, first)
@@ -628,8 +634,6 @@ class AttributeChecks:
             self.check_modifiable(e["left"], self.op_after(e["left"], e["operator"]))
         elif kind == "GenericSelection":
             self.check_generic(e)
-        elif kind == "CompoundLiteral" and (self.fn is None or self.nonfn_ctx):
-            self.check_constant_initializer(e, target=self.type_name_ft(e["target"]))
         elif kind == "ArrayDeclarator" and isinstance(e.get("size"), dict):
             held = self.hold(self.vla_bound, e["size"])         # (BuildArrayType: a size of a type that is no integer)
             if held and self.type_name_bounds is None:
@@ -652,7 +656,7 @@ class AttributeChecks:
             op, operand = e["operator"], e["operand"]
             if operand.get("type") != "TypeName":
                 if op == "_Alignof":
-                    self.about(None)
+                    self.about(e)
                     self.type_reject(self.start_of(e), "'_Alignof' applied to an expression is a GNU extension",
                                      "pedantic")
                 t = self.expr_ft(operand)
@@ -1514,12 +1518,16 @@ class _ExpressionParser:
     def span(self, e):
         return self.b.positions[id(e)]
 
+    def done(self):
+        """The end of the token read last (a `)` around the last operand included)."""
+        return self.tokens[self.at - 1][3]
+
     def expression(self):
         e = self.assignment()
         while self.peek(","):
             self.take()
             right = self.assignment()
-            e = self.node({"type": "CommaExpression", "left": e, "right": right}, self.span(e)[0], self.span(right)[1])
+            e = self.node({"type": "CommaExpression", "left": e, "right": right}, self.span(e)[0], self.done())
         return e
 
     def assignment(self):
@@ -1532,7 +1540,7 @@ class _ExpressionParser:
                                     right["type"] == "Identifier" and self.b.lookup(right["name"]) is None):
                 raise _Syntax(op[2], "expression is not assignable")
             return self.node({"type": "AssignmentExpression", "operator": "=", "left": left, "right": right},
-                             self.span(left)[0], self.span(right)[1])
+                             self.span(left)[0], self.done())
         return left
 
     def conditional(self):
@@ -1546,12 +1554,12 @@ class _ExpressionParser:
                 self.take()
                 other = self.conditional()
                 return self.node({"type": "ConditionalExpression", "test": test, "consequent": None,
-                                  "alternate": other}, self.span(test)[0], self.span(other)[1])
+                                  "alternate": other}, self.span(test)[0], self.done())
             then = self.expression()
             self.expect(":")
             other = self.conditional()
             return self.node({"type": "ConditionalExpression", "test": test, "consequent": then, "alternate": other},
-                             self.span(test)[0], self.span(other)[1])
+                             self.span(test)[0], self.done())
         return test
 
     def binary(self, level):
@@ -1562,7 +1570,7 @@ class _ExpressionParser:
             op = self.take()[1]
             right = self.binary(level + 1)
             left = self.node({"type": "BinaryExpression", "operator": op, "left": left, "right": right},
-                             self.span(left)[0], self.span(right)[1])
+                             self.span(left)[0], self.done())
         return left
 
     def unary(self):
@@ -1573,7 +1581,7 @@ class _ExpressionParser:
             self.take()
             operand = self.unary()
             return self.node({"type": "UnaryExpression", "operator": token[1], "operand": operand, "prefix": True},
-                             token[2], self.span(operand)[1])
+                             token[2], self.done())
         if token[0] == "name" and token[1] in ("sizeof", "_Alignof", "__alignof__", "__alignof"):
             self.take()
             if self.peek("(") and self.type_follows(self.at + 1):
@@ -1590,7 +1598,7 @@ class _ExpressionParser:
             else:
                 operand = self.unary()
             return self.node({"type": "UnaryExpression", "operator": token[1], "operand": operand, "prefix": True},
-                             token[2], self.span(operand)[1])
+                             token[2], self.done())
         if token[0] == "name" and token[1] == "__extension__":
             self.take()
             self.silent += 1
@@ -1599,7 +1607,7 @@ class _ExpressionParser:
             finally:
                 self.silent -= 1
             return self.node({"type": "UnaryExpression", "operator": "__extension__", "operand": operand,
-                              "prefix": True}, token[2], self.span(operand)[1])
+                              "prefix": True}, token[2], self.done())
         if token[0] == "punct" and token[1] == "(" and self.type_follows(self.at + 1):
             start = self.take()[2]
             close = self.skip_to_close()
@@ -1609,8 +1617,8 @@ class _ExpressionParser:
             found = self.parsed_operand("", start, close, " 0")
             if found is not None and found.get("type") == "CastExpression":
                 return self.node({"type": "CastExpression", "target": found["target"], "operand": operand}, start,
-                                 self.span(operand)[1])
-            return self.node({"type": "AttributeTypeName", "operand": operand}, start, self.span(operand)[1])
+                                 self.done())
+            return self.node({"type": "AttributeTypeName", "operand": operand}, start, self.done())
         return self.postfix(self.primary())
 
     def parsed_operand(self, before, start, end, after="", whole=False):

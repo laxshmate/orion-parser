@@ -367,6 +367,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                                      f"'{token.value}'" if tag else f"unknown type name '{token.value}'")
         # (nothing of this declaration is acted on yet: source_map's ordering)
         error.begins = begin.lexpos if begin is not None else token.lexpos
+        if last == "ENUM_COLON":            # (`enum s : u`: the tag is acted on once its underlying type is read)
+            error.begins = next((sym.lexpos for sym in reversed(parser.symstack) if sym.type == "ENUM"), error.begins)
         raise error
 
     def visible_tag(self, name, stack):
@@ -1505,6 +1507,13 @@ class CGrammar(DeclarationRules, LexicalRules):
         (``lenient``, GNU mode, spec §12.8) keeps a call, as an implicit function declaration.  The tolerant
         analysis and the all-branch graph of §12.12 (``keep_undeclared``: a configuration may leave a macro
         undefined) keep the others as Unresolved symbols."""
+        stack = self._parser.symstack[-2:] if getattr(self, "_parser", None) is not None else []
+        if [symbol.type for symbol in stack] == ["specifiers", ":"] and not self.tolerant:
+            # (`struct { enum s : u; }`: Clang takes the name it does not know for the underlying type of the enumeration,
+            # whose tag is acted on after it; spec 12.22.25)
+            last = stack[0].value[-1] if len(stack[0].value or ()) == 1 else None
+            if self.lookahead_type in (";", "(", "NAME", "DECL_NAME", "TYPE") and isinstance(last, dict) and last.get("type") == "EnumSpecifier" and last.get("enumerators") is None:
+                self.declared_tag = ((getattr(self, "positions", None) or {}).get(id(last)) or (None,))[0]
         end = token.lexpos + len(getattr(token, "spelling", None) or token.value)
         if self.source.startswith("(", _skip_layout(self.source, end)):
             # (`#pragma GCC|clang diagnostic ignored|warning "-Wimplicit-function-declaration"`: an implicit
@@ -1875,6 +1884,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             error.unacted = self.pending_unacted | self.declarators_in_progress()
             error.typo_end = self.typo_bound
             error.knr = self.pending_knr
+            error.declared_tag = self.declared_tag
             raise error
 
     def after_previous_error(self, offset, message):
