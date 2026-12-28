@@ -465,8 +465,10 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                               edit_preprocessed=through_declaration))
     if cut is not None and completed is not None:
         def edit(source, cut=cut, completed=completed):
-            tail = " " + completed + " "
+            tail = f" int {completed.removeprefix('0 ').removeprefix('int ')} " if _attributes_alone(source, cut) else f" {completed} "
             rest = source[cut:]
+            for at, length in getattr(error, "refused", ()):        # (a specifier that is no other's error)
+                source = source[:at] + " " * length + source[at + length:]
             if len(rest) > len(tail):       # (the same length: the line map stays as it is)
                 tail += "".join(c if c in "\r\n" else " " for c in rest[len(tail):])
             return source[:cut] + tail
@@ -528,6 +530,17 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 # (what stands before the syntax error is complete, and the parser finds an error of its Sema:
                 # `static int x(void) 5` in a block; audit9 Zc)
                 return str(stop)
+            zero = extra.get("edit_preprocessed") if literal is not None else None
+            if hasattr(zero, "literal") and isinstance(earlier, CParseError) \
+                    and getattr(earlier, "completion", None) is not None:
+                # (the literal read as `0`, a syntax error follows: `sizeof(__attribute__((aligned(y.m))) T 08)`)
+                def completed_zero(source, zero=zero, at=earlier.cut, completed=earlier.completion):
+                    text = zero(source)
+                    tail = (f" int {completed.removeprefix('0 ').removeprefix('int ')} " if _attributes_alone(text, at)
+                            else f" {completed} ").ljust(len(source) - at)
+                    return text[:at] + tail + "".join(c if c in "\r\n" else " " for c in source[at + len(tail):])
+                completed_zero.unchanged_before = literal
+                passes.insert(passes.index(extra) + 1, {**extra, "edit_preprocessed": completed_zero})
             continue
         finally:
             _ORDERING.active = False
@@ -560,7 +573,13 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             first = None
         for at, until, message, early, start, acting, whole in unit.collected_semantic:
             specified = isinstance(acting, tuple) and acting[0] == "specifiers"
-            if specified and acted_from is not None or isinstance(acting, tuple) and acting[0] == "later" \
+            if at is not None and at > error.offset and "'regparm'" in message \
+                    and getattr(error, "message", "").startswith("'void' must be the first"):
+                continue                # (written after the parameter list: made with it, once its parameters are read)
+            if specified and acted_from is None and at is not None and isinstance(acting[1], int) and at > acting[1] \
+                    and getattr(error, "after_specified", False) and "'regparm'" in message:
+                continue                # (written after the name: it goes to the specified type once that is made)
+            if specified and (acted_from is not None or getattr(error, "after_specified", False)) or isinstance(acting, tuple) and acting[0] == "later" \
                     and acting[1] not in unacted and at is not None and acting[1] is not None and at < acting[1] \
                     and _VECTOR_TYPE_ERROR.search(message):
                 pass                    # (the specified type is made before the declarator's chunks)
@@ -570,18 +589,26 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if begins is not None and at is not None and at >= begins and not (
                     acting is None and start is not None and until is not None and until <= error.offset):
                 continue                # (but for an expression that is complete: `_Alignas(sizeof(struct q)) u x;`)
-            if (acted_from is not None or ("later", None) in unacted) and start is not None and until is not None \
+            if (acted_from is not None or ("later", None) in unacted or type_name is not None) and start is not None and until is not None \
                     and acting is None and not _TYPE_NAME_ERROR.search(message) \
                     and start <= error.offset < until:
                 continue                # (what holds the declarator is acted on after it: `_Alignas(int (void, int))`)
+            if (acted_from is not None or getattr(error, "message", "").startswith((
+                    "'void' must be the first", "argument may not have 'void'"))) and start is not None and until is not None \
+                    and start <= error.offset < until and "'regparm'" in message and not specified:
+                continue                # (made with the function chunk: `(int __attribute__((regparm())) (int, void))1`)
             if acting is None and start is not None and until is not None and start <= error.offset < until \
                     and _TYPE_NAME_ERROR.search(message) and re.match(
                         r"GNU extension \((?:complex integer|plain '_Complex|duplicate)", getattr(error, "message", "")):
                 continue                # (the specifiers of a type name are finished before its type is made)
-            if type_name is not None and at is not None and at >= type_name[0] \
+            if type_name is not None and at is not None and at >= type_name[0] and not (
+                    acted_from is not None and at >= acted_from) \
                     and _TYPE_NAME_ERROR.search(message) and (at < type_name[1] or not _opened(
                         error.source_text or "", type_name[1], at)):
                 continue                # (the type of a type name whose `)` is missing; spec 12.22.23 K5)
+            if message.split(": ", 1)[-1].startswith("static assertion failed") and at is not None and error.source_text \
+                    and _opened(error.source_text, at, error.offset):
+                continue                # (the error is in the `_Static_assert( )` itself)
             if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
             if "duplicate case value" in message and getattr(error, "message", "").startswith("multiple default labels"):
@@ -602,6 +629,12 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     and not hasattr(extra.get("edit_preprocessed"), "literal") \
                     and _argument_begin(error.source_text, literal) <= at < literal:
                 continue                        # (the text of the attribute's argument with the literal in it: not read)
+            if literal is not None and at is not None and "with tag type that does not match" in message \
+                    and _in_tag_attribute(error.source_text, at, literal):
+                continue                        # (`enum __attribute__((aligned(08))) s x;`: the tag is not read)
+            if literal is not None and at is not None and _TYPE_NAME_ERROR.search(message) \
+                    and _attribute_begin(error.source_text, literal) <= at < literal:
+                continue                        # (the type is made once all of the attribute is read)
             if literal is not None and isinstance(name_at, int) and name_at < literal \
                     and _in_declarator_attribute(error.source_text, name_at, literal):
                 continue                        # (`int a[-1] __attribute__((aligned(08)))`: read with the declarator)
@@ -612,7 +645,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     continue            # (an error about the name `f` of `f(`: Sema acts on it after the declarator)
                 if implicit and "cannot have __fp16 type" in message and at >= error.offset:
                     continue
-                found.append((at, message, start, until, specified))
+                found.append((at, message, start, until, specified, acting))
         if not found and first is not None:
             return first[1]
         if found or (complete and (unacted or getattr(error, "pedantic", False)) and not extra.get("tolerant")):
@@ -621,16 +654,20 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
 
 
 # (the errors of GetFullTypeForDeclarator, for a type name)
-_TYPE_NAME_ERROR = re.compile(r": (?:array size|size of array|zero size|array is too large|array has|function cannot return|"
+_TYPE_NAME_ERROR = re.compile(r": (?:'void' must be the first|'type name' declared as|array size|size of array|zero size|array is too large|array has|function cannot return|"
                               r"_Atomic cannot|__\w+ is not supported on this target|invalid vector|vector.size|'\w*vector\w*' attribute|'regparm'|zero vector)")
 
 
 def _opened(source, start, end):
-    """A `(` or `{` opened in [start, end) is open at ``end`` (a parameter list, the body of a tag)."""
-    depth = 0
-    for c in source[start:end]:
-        depth = depth + 1 if c in "({" else max(depth - 1, 0) if c in ")}" else depth
-    return depth > 0
+    """A parameter list or the body of a tag opened in [start, end) is open at ``end`` (not a parenthesized declarator, not
+    the attribute that holds ``end``)."""
+    end, opened = _attribute_begin(source, end), []
+    for i in range(start, end):
+        if source[i] in "({":
+            opened.append(source[i] == "{" or not source[i + 1:].lstrip().startswith(("*", "(")))
+        elif source[i] in ")}" and opened:
+            opened.pop()
+    return any(opened)
 
 
 def _first_found(found):
@@ -642,7 +679,10 @@ def _first_found(found):
     for item in found[1:]:
         # (two expressions: the one that ends before the other starts was acted on first, whatever the order the
         # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
-        if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4]:
+        if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4] \
+                and "_Atomic cannot be applied" not in item[1] \
+                and not (first[5] is None and isinstance(item[5], int)):
+            # (but for what is made with the declarator, after its bounds and the width of a bit-field are read)
             first = item
     return first[1]
 
@@ -682,6 +722,24 @@ def _attribute_after(source, offset, end):
             return at
         at = source.find("__attribute", at + 1, end)
     return end
+
+
+def _attributes_alone(source, end):
+    """What stands before ``end`` is a `(` and attributes only: a type name that lacks its type (`sizeof(__attribute__((
+    aligned(y.m))) 1)`)."""
+    at, found = len(source[:end].rstrip()), False
+    while source[at - 1:at] == ")":
+        depth, i = 0, at
+        while i > 0:
+            i -= 1
+            depth += {")": 1, "(": -1}.get(source[i], 0)
+            if not depth:
+                break
+        before = re.search(r"__attribute(?:__)?\s*\Z", source[:i])
+        if before is None:
+            return False
+        at, found = len(source[:before.start()].rstrip()), True
+    return found and source[at - 1:at] == "("
 
 
 def _attribute_begin(source, offset):
@@ -740,6 +798,20 @@ def _in_declarator_attribute(source, name_at, offset):
                 return False
             name_at, depth = opening, 0
     return depth == 0
+
+
+def _in_tag_attribute(source, at, offset):
+    """Is ``offset`` in the attributes between the `struct` / `union` / `enum` at ``at`` and its tag?"""
+    begin = _attribute_begin(source, offset)
+    head = re.match(r"(?:struct|union|enum)\b", source[at:])
+    if head is None or not at < begin < offset:
+        return False
+    depth, between = 0, []
+    for c in source[at + head.end():begin]:
+        depth -= c == ")"
+        between.append(" " if depth or c == ")" else c)
+        depth += c == "("
+    return depth == 0 and re.fullmatch(r"(?:\s|\(|__attribute(?:__)?\b)*", "".join(between)) is not None
 
 
 def _declaration_end_after(source, offset):
@@ -821,7 +893,7 @@ def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, r
     pp_place = _place_of(pp_message)
     if pp_place is None:
         return None
-    _ORDERING.preprocessing = True
+    _ORDERING.preprocessing, unit = True, None
     try:
         try:
             unit = _analyze_c_unit(path, include_dirs, defines, root, gnu_extensions, _tolerant_preprocessing=True,
@@ -832,6 +904,14 @@ def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, r
             message = str(error)
             place = getattr(error, "trigger", None) or _place_of(message)
             index, pp_index = getattr(error, "trigger_index", None), getattr(error, "pp_index", None)
+            result = getattr(unit, "preprocess_result", None)
+            if index is None and result is not None and isinstance(getattr(error, "offset", None), int):
+                # (the graph builder's: at a token of the expansion of the macro the preprocessing error is about)
+                from bisect import bisect_right
+                failing = ("error",) if gnu_extensions else ("error", "pedwarn")
+                first = next((d.out_index for d in result.diagnostics if d.severity in failing), None)
+                if first is not None and bisect_right(result.offsets, error.offset) - 1 >= first:
+                    return None
         except Exception:
             return None
     finally:

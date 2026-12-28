@@ -1,0 +1,1 @@
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int k = _Generic(y, _Atomic(int) __attribute__((aligned, unused)): 1, default: 2);

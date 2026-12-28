@@ -224,6 +224,11 @@ class TypeChecks:
 
     def types_init(self, unit):
         self.typeof_checked = set()     # ids of the operands of `__typeof__` / `_Atomic( )` typeof_errors went through
+        self.unmade_type_names = set()
+        self.evaluated_tags = {}    # id of a specifier that names a tag first, in a type name evaluated before it is built
+        self.prototype_bodies = self.define_bodies = False      # (a parameter of a prototype defines a tag: after_bodies)
+        self.walked_bodies = []     # the tag specifiers with a body among them (c_decls.after_bodies)
+        self.walked_tags = []       # per open parameter list looked at: tag → the kind it declares (c_decls.walk_tags)
         self.knr_merged = {}        # Func node last declared by an old-style definition → its merged prototype
         self.declared_quals = {}    # Func node → parameter_use of the parameters of its last declaration
         self.inherited_prototypes = set()   # Funcs whose last declaration `int f();` took an earlier prototype
@@ -240,6 +245,7 @@ class TypeChecks:
         self.linkage_static = {}    # Func / global Var node → its first file-scope declaration had `static`
         self.initialized = set()    # global Vars with an initializer
         self.extern_locals = set()  # block-scope `extern` declarations: (scope id, name)
+        self.prototype_scope = None     # (the same for the parameters of a prototype: c_builder.prototype_bounds)
         self.param_scope = None
         self.init_ft = {}           # id(InitializerList / CompoundLiteral) → the full type it initializes
         self.pending_init = []
@@ -302,8 +308,11 @@ class TypeChecks:
         span = node if isinstance(node, tuple) else self.positions.get(id(node)) if isinstance(node, dict) else None
         if span is None or not self.type_attribute_offsets:
             return False
-        i = bisect_left(self.type_attribute_offsets, span[0])
-        return i < len(self.type_attribute_offsets) and self.type_attribute_offsets[i] < span[1]
+        offsets = self.offsets_at(span[0])
+        if offsets is self.attribute_offsets:
+            offsets = self.type_attribute_offsets
+        i = bisect_left(offsets, span[0])
+        return i < len(offsets) and offsets[i] < span[1]
 
     def attribute_around(self, node):
         """attribute_in ``node`` with the attributes right before and after it (the lexer dropped them: its span
@@ -484,6 +493,7 @@ class TypeChecks:
             knr = None
             if definition is not None:
                 declared, quals = {}, {}
+                self.push()                     # (a tag a bound names first is the prototype's)
                 for declaration in definition.get("parameterDeclarations") or ():
                     base = self.spec_ft(declaration["specifiers"])
                     for position, item in enumerate(declaration["declarators"]):
@@ -500,6 +510,7 @@ class TypeChecks:
                                 t = self.apply_noreturn(typed, chain, marks) if typed is not None else None
                         declared[name] = self.adjust_parameter(t)
                         quals[name] = self.parameter_use(t, declaration["specifiers"], chain)
+                self.pop()
                 self.parameter_quals[id(d)] = tuple(quals.get(p.get("name"), (frozenset(), None)) for p in parameters)
                 knr = tuple(declared.get(p["name"], B("int")) if p.get("type") == "Identifier" else None
                             for p in parameters)
@@ -630,13 +641,11 @@ class TypeChecks:
 
     def attributes_after(self, end):
         """The attributes written right after ``end`` (a span ends before the attributes that follow it)."""
-        from bisect import bisect_right
         found, at = [], end
         while True:
             while at < len(self.source) and self.source[at].isspace():
                 at += 1
-            i = bisect_right(self.attribute_offsets, at - 1)
-            if i < len(self.attribute_offsets) and self.attribute_offsets[i] == at:
+            if self.attribute_at(at):
                 found.extend(self.attributes_in(at, at + 1))
                 at = self.attribute_end(at)
                 continue
@@ -1927,10 +1936,10 @@ class TypeChecks:
         """An input expression: an lvalue for a memory-only constraint, an immediate in the constraint's range, not
         void in a register, a complete type; ``tied``: the output it is tied to.  True if reported."""
         memory = self.memory_constraint(constraint) or bool(tied and tied["memory"])
-        register = self.register_constraint(constraint)
+        register = tied["register"] if tied else self.register_constraint(constraint)
         at = self.asm_operand_start(e)
         kind = inner = None
-        if self.memory_constraint(constraint):
+        if self.memory_constraint(constraint) or tied and memory and not register:
             kind, inner = self.asm_lvalue(e)
             if kind not in (None, "rvalue") and self.is_bitfield(inner):
                 # (Clang's err_asm_non_addr_value_in_memory_constraint says "output" for an input, "input" for an
@@ -1939,8 +1948,8 @@ class TypeChecks:
                                      f"'{constraint}'")
                 return True
             t = self.expr_ft(e)
-            if t is not None and self.void_t(t) and not quals_of(t):
-                kind = "rvalue"         # (C: an expression of type void is no lvalue, `*vp`)
+            if t is not None and (self.void_t(t) and not quals_of(t) or t[0] == "f"):
+                kind = "rvalue"         # (C: an expression of type void is no lvalue, `*vp`; nor a function)
             if kind == "rvalue" and not register:
                 if e.get("type") == "CastExpression" and self.noop_cast(e) \
                         and self.lvalue_kind(e["operand"]) not in (None, "rvalue"):
@@ -1952,7 +1961,7 @@ class TypeChecks:
                 return True
         if self.check_asm_immediate(constraint, e):
             return True
-        if self.memory_constraint(constraint) and not register:
+        if memory and not register:
             whole = self.expr_ft(self.without_parens(e))        # (in memory: an array does not decay)
             if whole is not None and whole[0] == "a" and whole[2] is None:
                 self.type_reject(at, f"dereference of pointer to incomplete type {self.show(unqual(whole))}")
@@ -2042,9 +2051,10 @@ class TypeChecks:
 
     @staticmethod
     def register_constraint(constraint):
-        """The constraint also allows a register or an immediate (then an input need not be an lvalue)."""
+        """The constraint also allows a register (then an input need not be an lvalue; an immediate is not enough: `"im"`
+        wants one as `"m"` does, spec 12.22.24 L6)."""
         from orionparser.languages.c.pipeline import _constraint_kinds
-        return bool(_constraint_kinds(constraint)[0] - {"memory"})
+        return "register" in _constraint_kinds(constraint)[0]
 
     def check_asm_immediate(self, constraint, e):
         """An operand that is an integer constant, for a constraint that takes only certain immediates and neither a
@@ -2333,12 +2343,17 @@ class TypeChecks:
 
     # -- places ------------------------------------------------------------------------------------------------
     def next_op(self, offset, op):
-        """The offset of operator ``op`` after ``offset``, closing parentheses and spaces skipped, or None."""
+        """The offset of operator ``op`` after ``offset``, closing parentheses, attributes and spaces skipped, or None."""
         if offset is None:
             return None
         at = offset
-        while at < len(self.source) and (self.source[at].isspace() or self.source[at] == ")"):
-            at += 1
+        while at < len(self.source):
+            if self.source[at].isspace() or self.source[at] == ")":
+                at += 1
+            elif self.source.startswith("__attribute", at) or at in getattr(self, "c23_attribute_ends", ()):
+                at = self.attribute_end(at)     # (`(* __attribute__((x)))[2]`)
+            else:
+                break
         return at if self.source.startswith(op, at) else None
 
     def op_after(self, e, op):
@@ -2535,7 +2550,12 @@ class TypeChecks:
                 self.vector_unary(op, self.value_ft(operand) if op != "++" and op != "--" else self.expr_ft(operand),
                                   at):
             return
-        if op in ("+", "-", "~", "!"):
+        if op in ("__real__", "__imag__"):
+            t = self.expr_ft(operand)
+            if t is not None and (t[0] in ("a", "f") or self.known_kind(t)) and not self.is_arithmetic(t) \
+                    and not (t[0] == "b" and "_Complex" in t[1]):       # (CheckRealImagOperand)
+                self.type_reject(at, f"invalid type {self.show(t)} to {op[:6]} operator")
+        elif op in ("+", "-", "~", "!"):
             t = self.value_ft(operand)
             if not self.known_kind(t):
                 return
@@ -2881,6 +2901,11 @@ class TypeChecks:
             return
         target = self.type_name_ft(e["target"])
         if target is None or self.void_t(target):
+            return
+        if target[0] in ("a", "f"):             # (CheckCStyleCast: at the `(`)
+            self.type_reject(self.start_of(e), f"cast to incomplete type {self.show(target)}"
+                             if target[0] == "a" and self.incomplete(target) else
+                             f"used type {self.show(target)} where arithmetic or pointer type is required")
             return
         source = self.value_ft(e["operand"])
         if (self.vecish(target) or self.vecish(source)) and \
@@ -3309,7 +3334,7 @@ class TypeChecks:
         if not self.check_on:
             return
         t = self.init_ft.get(id(src))
-        if t is not None and t[0] in ("b", "s", "e", "p") and "_Atomic" in t[2]:
+        if t is not None and (t[0] in ("b", "s", "e", "p") and "_Atomic" in t[2] or t[0] == "f"):
             # (Clang's CheckListElementTypes: an AtomicType is not a scalar, a vector, a record or an array —
             # "illegal initializer type", at the `{`; the list's elements initialize nothing — audit8 R10)
             self.pending_init.append(("illegal", src, t))

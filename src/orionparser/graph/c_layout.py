@@ -134,6 +134,8 @@ class LayoutAttributes:
         self.typedef_aligns = {}        # typedef Type -> the alignment its `aligned` gives (bytes; None: unknown)
         self.var_aligns = {}            # Var -> its `_Alignas` / `aligned` alignment (bytes; None: unknown)
         self.vector_types = {}          # the base of a vector ctype -> (element type words, size in bytes)
+        self.forward_attributes = {}    # struct / union / enum Type declared, not defined yet -> its attributes so far
+        self.tag_references = set()     # ids of the specifiers without a body whose attributes were looked at
         self.owned_attributes = set()   # offsets of attributes a struct / union / enum took
         self.tag_attribute_groups = {}  # id(specifier) -> (groups before the body, groups after it)
         items = []
@@ -151,7 +153,56 @@ class LayoutAttributes:
         items.sort()
         self.attribute_items = items
         self.attribute_offsets = [offset for offset, _ in items]
+        # (attributes in the argument of an attribute, `aligned(sizeof(int __attribute__((vector_size(16)))))`: they are
+        # written nowhere else, and only what stands in that argument has them; spec 12.22.24 L7)
+        self.attribute_nesting = {offset: None for offset, spelling in items if spelling.count("__attribute") > 1}
         self.pack_states = self.pragma_pack_states()
+
+    def offsets_at(self, at):
+        """The offsets of the attributes that what is written at ``at`` can have: those outside every attribute's
+        arguments, or those in the argument that holds ``at``."""
+        offsets = self.attribute_offsets
+        while self.attribute_nesting:
+            i = bisect_right(offsets, at) - 1
+            outer = offsets[i] if i >= 0 else None
+            if outer not in self.attribute_nesting or not outer < at < self.attribute_end(outer):
+                break
+            if self.attribute_nesting[outer] is None:
+                self.attribute_nesting[outer] = self.nested_offsets(outer)
+            offsets = self.attribute_nesting[outer]
+        return offsets
+
+    def attribute_at(self, at):
+        """An attribute is written at ``at``."""
+        offsets = self.offsets_at(at)
+        i = bisect_right(offsets, at - 1)
+        return i < len(offsets) and offsets[i] == at
+
+    def attribute_around_name(self, at):
+        """The offset of the innermost attribute that holds ``at`` (its name), or None."""
+        found, offsets = None, self.attribute_offsets
+        while offsets:
+            i = bisect_right(offsets, at) - 1
+            if i < 0 or not offsets[i] <= at < self.attribute_end(offsets[i]):
+                break
+            found = offsets[i]
+            if found not in self.attribute_nesting:
+                break
+            if self.attribute_nesting[found] is None:
+                self.attribute_nesting[found] = self.nested_offsets(found)
+            offsets = self.attribute_nesting[found]
+        return found
+
+    def nested_offsets(self, outer):
+        """The offsets of the attributes written in the arguments of the one at ``outer`` (not those inside them)."""
+        found, at, end = [], outer + 1, self.attribute_end(outer)
+        for offset, word in self.words_in(outer + len("__attribute"), end):
+            if word in ("__attribute__", "__attribute") and offset >= at:
+                found.append(offset)
+                at = self.attribute_end(offset)
+                if "__attribute" in self.source[offset + 1:at]:
+                    self.attribute_nesting[offset] = None
+        return found
 
     # -- reading the attributes ------------------------------------------------------------------------------
     def declarator_begin(self, x):
@@ -163,16 +214,35 @@ class LayoutAttributes:
         found = [o for o in (self.start_of(x), self.name_offset(x)) if o is not None]
         return min(found) if found else None
 
+    def item_begin(self, x):
+        """Where a declarator that is not the first of its declaration begins, with the attributes after the `,`
+        (`int a[-1], __attribute__((aligned(u))) (c)`: they are read with ``c``, once ``a`` is acted on)."""
+        return self.opened_from(self.declarator_begin(x))
+
+    def opened_from(self, at):
+        """The start of the parentheses and attributes that stand right before ``at``."""
+        while at is not None:
+            before = self.leading_attributes(at)
+            while before > 0 and (self.source[before - 1].isspace() or self.source[before - 1] == "("):
+                before -= 1
+            if before == at:
+                break
+            at = before
+        return at
+
     def attributes_in(self, start, end):
         """[(offset, name, argument)] of the attributes written in [start, end) not owned by a nested type."""
         if start is None or end is None:
             return []
         out = []
-        for i in range(bisect_right(self.attribute_offsets, start - 1), len(self.attribute_items)):
-            offset, spelling = self.attribute_items[i]
+        offsets = self.offsets_at(start)
+        for i in range(bisect_right(offsets, start - 1), len(offsets)):
+            offset = offsets[i]
             if offset >= end:
                 break
             if offset not in self.owned_attributes:
+                spelling = self.attribute_items[i][1] if offsets is self.attribute_offsets \
+                    else self.source[offset:self.attribute_end(offset)]
                 out.extend((offset, name, argument) for name, argument in attribute_list(spelling))
         return out
 
@@ -184,15 +254,15 @@ class LayoutAttributes:
             return found
         source = self.source
         at = source.find("(", offset)
+        close = self.matching_paren(at) if at >= 0 else len(source)       # (a string's parentheses are not its own)
+        if close < len(source):
+            return close + 1
         depth = 0
-        while 0 <= at < len(source):
-            if source[at] == "(":
-                depth += 1
-            elif source[at] == ")":
-                depth -= 1
-                if depth == 0:
-                    return at + 1
+        while 0 <= at < len(source):            # (a quote that is not closed: `aligned(3 ' )`)
+            depth += {"(": 1, ")": -1}.get(source[at], 0)
             at += 1
+            if not depth:
+                return at
         return offset + 1
 
     def nested_attribute_spans(self, item):
@@ -216,7 +286,7 @@ class LayoutAttributes:
                 at = self.start_of(d)
                 inner = d.get("declarator")
                 if inner is not None and self.end_of(inner) is not None and self.end_of(inner) <= self.end_of(d):
-                    at = max(at, self.end_of(inner))
+                    at = self.chunk_opening(max(at, self.end_of(inner)), self.end_of(d), "[")
                 spans.append((at, self.end_of(d)))
             d = d.get("declarator")
             depth += 1
@@ -273,9 +343,9 @@ class LayoutAttributes:
             return [], []
         spec = self.outside_types(self.attributes_in(self.declaration_begin(holder), first_at),
                                   holder.get("specifiers"))
-        if spec:                    # (the label's; `mode` is an error there, kept)
+        if spec:                    # (not the label's: they are looked at once the declaration is acted on)
             labelled = self.after_label(holder)
-            spec = [f for f in spec if f[0] >= labelled or f[1] == "mode"]
+            spec = [f for f in spec if f[0] >= labelled]
         if item is None:
             return spec, []
 
@@ -298,13 +368,19 @@ class LayoutAttributes:
         return start if declarations and declarations[0] is decl else self.leading_attributes(start)
 
     def outside_types(self, found, specifiers):
-        """``found`` without the attributes written inside a struct / union / enum body of ``specifiers``."""
+        """``found`` without the attributes written inside a struct / union / enum specifier of ``specifiers`` (in its
+        body, or before its tag: the tag's, `struct __attribute__((aligned(16))) s x;`)."""
         spans = [(self.start_of(spec), self.end_of(spec)) for spec in specifiers or ()
-                 if isinstance(spec, dict) and (spec.get("members") is not None
-                                                or spec.get("enumerators") is not None
-                                                or spec.get("type") in ("GNUTypeof", "AtomicType",
-                                                                        "AlignmentSpecifier"))]
+                 if isinstance(spec, dict) and spec.get("type") in ("GNUTypeof", "AtomicType", "AlignmentSpecifier",
+                                                                    "StructSpecifier", "UnionSpecifier", "EnumSpecifier")]
         return [f for f in found if not any(a is not None and b is not None and a <= f[0] < b for a, b in spans)]
+
+    def tag_reference_groups(self, spec):
+        """The attributes between the keyword and the tag of ``spec``, a specifier without a body, the first time."""
+        if not self.attribute_offsets or id(spec) in self.tag_references or getattr(self, "in_evaluator", 0):
+            return []
+        self.tag_references.add(id(spec))
+        return self.group_offsets(self.start_of(spec), self.end_of(spec))
 
     def leading_attributes(self, offset):
         """``offset`` moved back over the attributes written right before it (the lexer dropped them, so a
@@ -313,9 +389,10 @@ class LayoutAttributes:
             at = offset
             while at > 0 and self.source[at - 1].isspace():
                 at -= 1
-            i = bisect_right(self.attribute_offsets, at - 1) - 1
-            if i >= 0 and self.attribute_end(self.attribute_offsets[i]) == at:
-                offset = self.attribute_offsets[i]
+            offsets = self.offsets_at(offset)
+            i = bisect_right(offsets, at - 1) - 1
+            if i >= 0 and self.attribute_end(offsets[i]) == at:
+                offset = offsets[i]
                 continue
             break
         return offset
@@ -381,15 +458,14 @@ class LayoutAttributes:
         if start is None or end is None:
             return
         brace = self.source.find("{", start, end)
-        found = self.attributes_in(start, brace if brace >= 0 else end)
-        head = [o for o in self.attribute_offsets if start <= o < (brace if brace >= 0 else end)]
+        found = self.forward_attributes.pop(node, []) + self.attributes_in(start, brace if brace >= 0 else end)
+        head = [o for o in self.offsets_at(start) if start <= o < (brace if brace >= 0 else end)]
         tail = []
         at = end
         while True:
             while at < len(self.source) and self.source[at].isspace():
                 at += 1
-            i = bisect_right(self.attribute_offsets, at - 1)
-            if i < len(self.attribute_offsets) and self.attribute_offsets[i] == at:
+            if self.attribute_at(at):
                 found.extend(self.attributes_in(at, at + 1))
                 tail.append(at)
                 at = self.attribute_end(at)
@@ -484,8 +560,7 @@ class LayoutAttributes:
             while True:
                 while at < len(self.source) and self.source[at].isspace():
                     at += 1
-                i = bisect_right(self.attribute_offsets, at - 1)
-                if i < len(self.attribute_offsets) and self.attribute_offsets[i] == at:
+                if self.attribute_at(at):
                     found.extend(self.attributes_in(at, at + 1))
                     at = self.attribute_end(at)
                     continue
@@ -715,10 +790,10 @@ class LayoutAttributes:
     def size_argument(self, at):
         """The value of the argument of the vector attribute whose name is at ``at`` (not one made of literals:
         `vector_size(sizeof(float) * 4)`): "error" for one that is no integer constant expression, None if not known."""
-        i = bisect_right(self.attribute_offsets, at) - 1
-        if i < 0:
+        offset = self.attribute_around_name(at)
+        if offset is None:
             return None
-        item = next((item for item in self.attribute_group(self.attribute_offsets[i]) if item["at"] == at), None)
+        item = next((item for item in self.attribute_group(offset) if item["at"] == at), None)
         if item is None or not item["args"] or len(item["args"]) != 1:
             return None
         return self.attribute_ice(item, 0)

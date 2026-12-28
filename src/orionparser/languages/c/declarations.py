@@ -487,23 +487,30 @@ class DeclarationRules:
                                            state)
         state["mods"].append((value, offset))
 
-    def specifier_error(self, offset, message, state):
+    def specifier_error(self, offset, message, state, refused=()):
         """An error at a declaration specifier: the arguments of the attributes and of the `_Alignas` written before it
-        are read (the text cut there, made a declaration, is looked at first); spec 12.22.23 K4."""
+        are read (the text cut there, made a declaration, is looked at first); spec 12.22.23 K4.  ``refused``: the error is
+        made once all the specifiers are read (DeclSpec::Finish, `unsigned float __attribute__((aligned(u))) x;`), and
+        that text has none of these, [(offset, specifier)]; spec 12.22.24 L4."""
         error = self.error(offset, message)
         closing = self.completion_here()
         if not self.tolerant and closing is not None and not getattr(error, "pending_flush", False):
             typed = any(state[slot] for slot in ("width", "sign", "complex", "type"))
-            error.cut = offset
+            error.cut, error.completed = offset, True
+            if refused:
+                error.cut = error.process_at = offset = self.lookahead_offset
+                error.refused = [(at, len(word)) for at, word in refused if self.source.startswith(word, at)]
             kinds = [sym.type for sym in self._parser.symstack]
             parameter = self.open_bracket(kinds) == "PARAM_OPEN"
-            named = not closing.startswith(")") or parameter
+            named = not closing.startswith((")", ",", ":")) or parameter        # (no type name)
             error.completion = ("" if typed else "int ") + ("orion_declared " if named else "") + closing
             if not named:               # (the type of the type name is not made)
                 begin = min([offset, *(state[slot][1] for slot in ("width", "sign", "complex", "type") if state[slot]),
                              *(at for _, at in state["mods"])])
                 error.type_name = self.attribute_starts.get(begin, begin), offset
-            error.unacted = getattr(error, "unacted", frozenset()) | {-1}      # (complete: no other analysis)
+            # (complete: no other analysis; the declaration is not acted on: its name is the one made up here)
+            error.unacted = getattr(error, "unacted", frozenset()) | {
+                -1, *({offset + (0 if typed else len("int ")) + space for space in (0, 1)} if named else ())}
         return error
 
     def check_pending_modifier(self, stack):
@@ -548,21 +555,24 @@ class DeclarationRules:
         width, sign, complex_, type_ = state["width"], state["sign"], state["complex"], state["type"]
         tname = type_[0] if type_ else None
         if sign is not None and tname is not None and tname not in _SIGNABLE:
-            raise self.specifier_error(sign[1], f"'{_shown(tname)}' cannot be signed or unsigned", state)
+            raise self.specifier_error(sign[1], f"'{_shown(tname)}' cannot be signed or unsigned", state,
+                                       [(sign[1], sign[0])])
         if sign is not None and tname is None:
             tname = "int"
         if width is not None:
             if tname is None:
                 tname = "int"
             elif not (tname == "int" or (width[0] == "long" and tname == "double")):
-                raise self.specifier_error(width[1], f"'{width[0]} {_shown(tname)}' is invalid", state)
+                raise self.specifier_error(width[1], f"'{width[0]} {_shown(tname)}' is invalid", state,
+                                           [(width[1], width[0].split()[0])])
         if complex_ is not None and complex_[0] == "_Complex":
             if tname is None:
                 self.require_gnu(complex_[1], "plain '_Complex' requires a type specifier")
             elif tname in ("int", "char", "__int128"):
                 self.require_gnu(type_[1] if type_ else complex_[1], "complex integer types")
             elif tname not in _COMPLEXABLE:
-                raise self.specifier_error(complex_[1], f"'_Complex {_shown(tname)}' is invalid", state)
+                raise self.specifier_error(complex_[1], f"'_Complex {_shown(tname)}' is invalid", state,
+                                           [(complex_[1], complex_[0])])
         if complex_ is not None and complex_[0] == "_Imaginary":
             raise self.error(complex_[1], "imaginary types are not supported")
 
@@ -592,7 +602,9 @@ class DeclarationRules:
             if isinstance(spec, dict) and spec.get("type") == "TypedefName" and \
                     self.name_binding(spec["name"], stack) in ("pointer", "array"):
                 return                          # (an array typedef: its element type is not known here)
-        raise self.error(at, "restrict requires a pointer or reference")
+        error = self.error(at, "restrict requires a pointer or reference")
+        error.after_specified = True            # (ConvertDeclSpecToType: after the type attributes of the specifiers)
+        raise error
 
     def check_restrict_declarator(self, declarator, specifiers, stack):
         """`* restrict` on a pointer to a function: "pointer to function type may not be 'restrict' qualified",
@@ -879,7 +891,11 @@ class DeclarationRules:
         if not self.tolerant and p.slice[1].type == "declarator":
             def run_checks():
                 if p.stack[-1].type == "specifiers":
-                    self.check_restrict(p.stack[-1], p.stack[-1].value, p.stack)
+                    try:
+                        self.check_restrict(p.stack[-1], p.stack[-1].value, p.stack)
+                    except ValueError as error:         # (before the declarator's chunks)
+                        error.unacted = getattr(error, "unacted", frozenset()) | {self.name_offsets.get(id(node))}
+                        raise
                 self.identifier_list_error(p[1])
                 self.report_prototypes(self.start_of(p, 1), self.name_offsets.get(id(node)))
             node = p[1]
@@ -1185,7 +1201,9 @@ class DeclarationRules:
         for kinds, what in (({"STORAGE", "STATIC"}, "storage class"), ({"FUNCTION_SPEC"}, "function specifier")):
             for specifier, offset in mods:
                 if isinstance(specifier, str) and self.keywords.get(specifier) in kinds:
-                    raise self.error(offset, f"type name does not allow {what} to be specified")
+                    raise self.specifier_error(offset, f"type name does not allow {what} to be specified", state, [
+                        (at, word) for word, at in mods if isinstance(word, str)
+                        and self.keywords.get(word) in ("STORAGE", "STATIC", "FUNCTION_SPEC")])
 
     def p_type_name(self, p):
         """type_name : specifiers
@@ -1290,6 +1308,11 @@ class DeclarationRules:
                 self.check_restrict_declarator(declarator, p[1], p.stack)
             if not self.tolerant and declarator is not None:
                 self.identifier_list_error(declarator)
+            entry = self.implicit_parameter
+            if entry is not None and not self.tolerant and self.knr_function is None and entry[0] >= p.lexpos(1) \
+                    and any(item[0] >= p.lexpos(1) for item in self.pending_chunks):
+                self.implicit_parameter = None      # (ConvertDeclSpecToType, before the chunks)
+                self.implicit_parameter_error(entry[0], self.lookahead_offset)
             self.report_prototypes(p.lexpos(1), own)
             if at in self.kind_errors:
                 raise self.error(at, self.kind_errors.pop(at))
@@ -1497,7 +1520,10 @@ class DeclarationRules:
             while node is not None and node.get("type") != "Identifier":
                 constructor, node = node, node.get("declarator")
             if constructor is None or constructor.get("type") != "FunctionDeclarator":
-                raise self.error(attribute_end, "expected ';' after top level declarator")
+                error = self.error(attribute_end, "expected ';' after top level declarator")
+                if not self.tolerant:
+                    error.cut, error.completion = attribute_end, self.completion_here()
+                raise error
 
     def p_declared_list(self, p):
         """declared_list : first_head

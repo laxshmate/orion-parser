@@ -102,6 +102,7 @@ PARSER_FLAGS = {
     "complex integer types": "gnu-complex-integer",
     "empty struct or union": "gnu-empty-struct",
     "empty initializer": "c23-extensions",
+    "unnamed parameter in a function definition": "c23-label",
     "declaration does not declare anything": "missing-declarations",
     "forward reference to an 'enum' type": "",
     "enumeration types with a fixed underlying type are a Clang extension": "fixed-enum-extension",

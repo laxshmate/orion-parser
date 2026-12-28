@@ -1035,7 +1035,9 @@ class Evaluator:
         base = info["base"]
         found = b.type_name_attributes(type_name) if hasattr(b, "type_name_attributes") else []
         if found:
-            base = b.typed_by_attributes(base, found, [], 0, info.get("words", "")) or base
+            typed = []                  # (its errors are those of the type name, where it is built)
+            b.hold(lambda: typed.append(b.typed_by_attributes(base, found, [], 0, info.get("words", ""))))
+            base = typed[0] or base
         ct = (base[0], b.derivs(chain) + base[1])
         dims = b.full_dims(chain, info) if hasattr(b, "full_dims") else b.array_dims(chain)
         return ct, dims
@@ -1117,6 +1119,8 @@ class Evaluator:
                 b.consumed(stack)
                 return True
             while target[0] != "scalar" and not (kind == "StringLiteral" and b.is_char_array(target, element)):
+                if b.frame_length(target) <= 0:
+                    return False            # (an error of the builder's place: no elements to go on to)
                 stack.append([target, 0])
                 if not b.advance(stack):
                     return False
