@@ -12,6 +12,12 @@ from .c_constant import Int, has_statement_expression
 from .c_layout import _SIZE_ATTRIBUTES, _VECTOR_KINDS
 from .c_types import B, atomic_of, quals_of, strip_cvr, unqual, with_quals, vector_shape, _INT_RANK, _QUALS
 
+# (the parts of a type name around its expressions; the sets of what is looked at once)
+_TYPE_PARTS = ("TypeName", "ArrayDeclarator", "PointerDeclarator", "GNUTypeof", "AtomicType", "AlignmentSpecifier",
+               "TypedefName")
+_READ_ONCE = ("typeof_checked", "vector_type_names", "target_type_reported", "type_attributes_done", "vla_memo",
+              "tag_references")
+
 
 class DeclChecks:
 
@@ -22,6 +28,8 @@ class DeclChecks:
         self.defining = set()           # struct / union Type nodes whose member list is being read
         self.flexible_records = set()   # struct Type nodes that end with a flexible array member
         self.field_offsets = {}         # field Var → offset of its name
+        self.error_places = {}
+        self.nameless_ends = {}         # where a parameter without a name begins -> its end
         self.fold_vla = set()           # id of array bounds Clang folds to a constant when it can (below)
         self.vla_memo = {}
 
@@ -72,6 +80,7 @@ class DeclChecks:
         found = self.vla_memo.get(key)
         if found is None and self.check_on:
             # (BuildArrayType: the size has an integer type, checked before anything else)
+            made = self.rejects_made
             try:
                 t = self.value_ft(size)
             except (KeyError, TypeError, AttributeError, ValueError, IndexError):
@@ -86,6 +95,8 @@ class DeclChecks:
             unsure = getattr(self.evaluator, "unsure", 0)
             found = not isinstance(self.constant(size), int) or self.ice_problem(size) is not None
             self.ice_error_at = saved
+            if self.held_rejects is not None and self.check_on and self.rejects_made != made:
+                return found                    # (the error is kept, not reported yet: it may be left out there)
             if getattr(self.evaluator, "unsure", 0) == unsure:
                 self.vla_memo[key] = found      # (not when a statement expression in it is not built yet)
         return found
@@ -241,7 +252,7 @@ class DeclChecks:
         if t[0] == "s":
             return not self.nodes[t[1]].get("is_complete") or t[1] in self.defining
         if t[0] == "e":         # (`enum E;` without its enumerators — a fixed enumeration is complete)
-            return not self.nodes[t[1]].get("is_complete")
+            return not self.nodes[t[1]].get("is_complete") or t[1] in self.defining
         return False
 
     def declarator_mark(self, d, opener):
@@ -716,14 +727,28 @@ class DeclChecks:
         if self.walked_tags:
             check(*args)
             return
+        once = [(name, self.__dict__[name].copy()) for name in _READ_ONCE if self.__dict__.get(name)]
         self.walked_bodies = []
         made = self.hold(check, *args)
+        if made and not self.whole_operands:
+            # (what the first look does not know in the operands may come before: again, each built)
+            for name in _READ_ONCE:
+                if name in self.__dict__:
+                    self.__dict__[name].clear()
+            for name, before in once:
+                self.__dict__[name].update(before)
+            self.walked_bodies, self.whole_operands = [], True
+            try:
+                made = self.hold(check, *args)
+            finally:
+                self.whole_operands = False
         bodies, self.walked_bodies = self.walked_bodies, []
         self.prototype_bodies |= bool(bodies)
         if made or bodies and self.define_bodies:
             # (an error of the declarator's Sema: the specifiers before its name are read)
             acting = made[0][3] if made and len(made[0]) > 3 else None
             named = acting[1] if isinstance(acting, tuple) else acting
+            named = self.nameless_ends.get(named, named)        # (a parameter without a name: its specifiers are read)
             reached = max(made[0][0], named or 0) if made else 0
             opened = []                         # (the parameter lists each stands in: their scopes)
             try:
@@ -784,6 +809,8 @@ class DeclChecks:
                 self.bound_errors(pchain, names)
                 self.check_attribute_parse(trailing)
                 at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
+                if at is None:
+                    self.nameless_ends[self.start_of(p)] = self.end_of(p)
                 self.acting_on(at if at is not None else self.start_of(p), self.check_parameter_declarator, p, name,
                                pchain, groups, names)
             elif p.get("type") == "Identifier":
@@ -811,7 +838,10 @@ class DeclChecks:
         name_at = self.name_offset(p["declarator"]) if p.get("declarator") is not None else None
         made = self.hold(self.check_parameter_specifiers, p, p["specifiers"], pchain, *(
             self.declarator_attribute_split(p, p) if groups else ((), ())))
-        specified = [kept for kept in made if name_at is not None and kept[0] < name_at and "vector" in kept[1]]
+        begun = name_at
+        if begun is None:               # (a parameter without a name: those before its declarator)
+            begun = self.declarator_begin(p["declarator"]) if p.get("declarator") is not None else self.end_of(p)
+        specified = [kept for kept in made if begun is not None and kept[0] < begun and "vector" in kept[1]]
         early, last = self.with_chunks(specified, last, pchain, name_at)
         for kept in self.in_place(first, early):
             if kept in first and name_at is not None:
@@ -827,6 +857,7 @@ class DeclChecks:
             for d in reversed(pchain):
                 size = d.get("size") if d["type"] == "ArrayDeclarator" else None
                 if size is not None and not has_statement_expression(size) and not self.names_any(size, names):
+                    self.vla_bound(size)
                     self.check_bound(size, self.constant(size), name)    # (before the function's own Sema: audit9 Zc)
         self.release(last)
         # (the attributes after the name: once the declarator's type is made, `int f(int x(void a, int b)
@@ -835,10 +866,12 @@ class DeclChecks:
         rest = [kept for kept in made if kept not in specified]
         alignas = [kept for kept in rest if kept[1].startswith("'_Alignas'")]
         rest = [kept for kept in rest if kept not in alignas]
-        self.type_attributes(name_at, self.release, rest)
+        modes = [kept for kept in rest if "machine mode" in kept[1]]
+        self.type_attributes(name_at, self.release, [kept for kept in rest if kept not in modes])
         attributes = self.hold(self.type_attributes, name_at, self.check_attribute_sema, groups, "param",
                                self.derive_ft(self.spec_ft(p["specifiers"]), pchain), name or "",
                                declarator=p.get("declarator"), spec_start=self.start_of(p)) if groups else []
+        attributes = self.by_place(attributes, self.hold(self.type_attributes, name_at, self.release, modes))
         self.release(self.attributes_as_written(attributes, alignas))
 
     def check_new_tag_element(self, specifiers, chain):
@@ -882,6 +915,14 @@ class DeclChecks:
             self.type_reject(self.name_offset(definition["declarator"]),
                              f"incomplete result type {self.show(returned)} in function definition")
 
+    cast_types = None       # {id(type name): the cast expression it is the target of}
+
+    def made_with(self, type_name):
+        """The node a type name's type is made with: the cast (ActOnCastExpr, once the operand is read: `(int [-1])(y.m)
+        5`), else the type name, once its `)` is read; spec 12.22.25 M2.  (A typo in the operand is corrected later.)"""
+        cast = (self.cast_types or {}).get(id(type_name))
+        return type_name if cast is None or self.names_unresolved(cast["operand"]) else cast
+
     def check_type_name(self, type_name, bounds=()):
         if not self.check_on or not isinstance(type_name, dict):
             return
@@ -912,7 +953,7 @@ class DeclChecks:
         for spec in type_name["specifiers"]:            # (ConvertDeclSpecToType)
             if isinstance(spec, dict):
                 self.check_made_specifier(spec)
-        self.release([(*kept[:2], type_name) for kept in first])        # (once its `)` is read)
+        self.release([(*kept[:2], self.made_with(type_name)) for kept in first])
         base, last = self.spec_ft(type_name["specifiers"]), list(last)
         if trailing and chain:
             _, own = self.type_name_attribute_split(type_name)
@@ -938,7 +979,8 @@ class DeclChecks:
                          held=[*bounds, *last])
         for kept in made:                                               # (once its `)` is read)
             specified = isinstance(kept[3], tuple) and kept[3][0] == "specifiers"
-            self.acting_on(kept[3] if specified else self.acting, self.release, [(*kept[:2], type_name)])
+            self.acting_on(kept[3] if specified else self.acting, self.release, [
+                (*kept[:2], self.made_with(type_name))])
 
     # -- objects -----------------------------------------------------------------------------------------------
     def check_object_type(self, node, name, offset, t, storage, init, chain):
@@ -1252,7 +1294,7 @@ class DeclChecks:
         if t is None:
             tag = next((s for s in spec["target"]["specifiers"] if isinstance(s, dict) and s.get("tag")
                         and s.get("type") in self._TAGGED), None)
-            if self.walked_tags and tag is not None and self.undefined_tag(tag["tag"]) \
+            if tag is not None and not getattr(self, "in_evaluator", 0) and self.undefined_tag(tag["tag"]) \
                     and spec["target"].get("declarator") is None and tag.get("members") is None \
                     and tag.get("enumerators") is None and tag.get("fixedType") is None:
                 # (one that a parameter names first: not made yet)
@@ -1365,7 +1407,11 @@ class DeclChecks:
         """The errors of the operators in ``e``, an expression among the specifiers or in a declarator, as they are
         read: before what comes after it is acted on, though its nodes are built later (attribute_operands; spec
         12.22.22)."""
-        if not self.check_on or has_statement_expression(e) or self.defines_tag(e):
+        if not self.check_on or has_statement_expression(e):
+            return
+        if self.defines_tag(e):
+            if self.whole_operands and not self.names_unresolved(e):
+                self.release(self.with_built(e, ()))        # (the tag is made once)
             return
         if self.names_unresolved(e):
             if e.get("type") == "TypeName":     # (what is written before the name that is not known)
@@ -1374,9 +1420,72 @@ class DeclChecks:
                     self.acting_on(None, self.check_attribute_parse, self.type_name_groups(e)[0])
                 self.acting_on(None, self.check_attribute_parse, self.type_name_groups(e)[1])
             return
-        self.acting_on(None, self.attribute_operands, e)
+        made = self.hold(self.acting_on, None, self.attribute_operands, e)
+        self.release(self.with_built(e, made) if made or self.whole_operands else made)
         if e.get("type") == "TypeName":         # (`_Alignas(type)`)
             self.acting_on(None, self.type_operand_errors, e, "_Alignof", e, self.start_of(e))
+
+    whole_operands = False      # (an error is known after the operands: with_built looks at each)
+
+    def with_built(self, e, made):
+        """``made``, the errors attribute_operands found in ``e``, with those only the builder's own walk finds (the
+        operands of `__builtin_convertvector`, an assignment's types …), each before the error of a construct around it:
+        ``e`` is built here, its nodes in a graph an error discards; spec 12.22.25 M1."""
+        built, stack = [], [e]
+        saved_owner = self.owner
+        if self.fn is None and self.owner is None:
+            self.owner = ("", "#operands")
+        self.unevaluated += 1
+        try:
+            while stack:
+                x = stack.pop()
+                if isinstance(x, list):
+                    stack.extend(reversed(x))
+                elif not isinstance(x, dict) or x.get("type") in ("FunctionDeclarator", "Identifier") \
+                        or x.get("type") in self._TAGGED:
+                    continue                # (a tag's body: after_bodies)
+                elif x.get("type") in _TYPE_PARTS:
+                    stack.extend(reversed([v for v in x.values() if isinstance(v, (dict, list))]))
+                else:
+                    built += self.hold(self.acting_on, None, self.expr, x)
+        finally:
+            self.unevaluated -= 1
+            self.owner = saved_owner
+        return self.with_inner(made, built)
+
+    def with_inner(self, made, built):
+        """The held errors ``made`` with those of ``built`` that they lack, each before what is found after it."""
+        made, low = list(made), 0
+        for kept in built:
+            same = next((i for i, other in enumerate(made) if other[:2] == kept[:2]), None)
+            if same is not None:
+                low = max(low, same + 1)
+                continue
+            start, end = self.found_in(kept)
+            at = next((i for i in range(low, len(made)) if self.made_before(start, end, made[i])), len(made))
+            made.insert(at, kept)
+            low = at + 1
+        return made
+
+    def found_in(self, kept):
+        """(start, end) of the expression the held error ``kept`` is about (note_places), or its place twice."""
+        node = kept[2] if kept[2] is not None else self.error_places.get(kept[:2])
+        start, end = self.start_of(node), self.end_of(node)
+        return (kept[0], kept[0]) if start is None or end is None else (start, end)
+
+    error_places = {}           # (offset, message) of a held error about no node -> the expression whose check found it
+
+    def note_places(self, e, count):
+        """The errors held after the first ``count`` were found by the checks of the expression ``e`` or of a part of it."""
+        for kept in (self.held_rejects or ())[count:]:
+            if kept[2] is None:
+                self.error_places.setdefault(kept[:2], e)
+
+    def made_before(self, start, end, other):
+        """What is wrong with the expression in [start, end) is found before the error ``other``: that is about what is
+        written after it, or holds it."""
+        first, last = self.found_in(other)
+        return end <= first or first <= start and end <= last and (start, end) != (first, last)
 
     def read_at_once(self, e, assignments=False):
         """operand_errors knows all the checks of the expression ``e``: no assignment and no braces (a compound
@@ -1394,6 +1503,12 @@ class DeclChecks:
             return
         self.typeof_checked.add(id(e))
         if not self.read_at_once(e, assignments=True):
+            if self.whole_operands and not has_statement_expression(e) and not self.names_unresolved(e):
+                self.unevaluated_operand += 1
+                try:
+                    self.release(self.with_built(e, ()))
+                finally:
+                    self.unevaluated_operand -= 1
             return
         if e.get("type") == "TypeName" and self.names_unresolved(e):
             self.type_name_beginning(e)         # (what is written before the name that is not known)
@@ -1410,8 +1525,9 @@ class DeclChecks:
 
     def bound_errors(self, chain, names):
         """operand_errors of the array bounds in ``chain`` (a parameter's, read before the attributes after them) that
-        name none of ``names``, the parameters, which are not in scope yet; spec 12.22.22."""
-        for d in reversed(chain):
+        name none of ``names``, the parameters, which are not in scope yet; spec 12.22.22.  In the order they are
+        written (`int a[y.m][z.k]`): the parser reads them before the type is made, the last chunk first."""
+        for d in sorted(chain, key=lambda d: (self.start_of(d["size"]) or 0) if isinstance(d.get("size"), dict) else 0):
             size = d.get("size") if d["type"] == "ArrayDeclarator" else None
             if self.walked_tags:
                 self.walk_tags(size)
@@ -1636,6 +1752,16 @@ class DeclChecks:
         finally:
             self.before_typos = False
 
+    def wholly_known(self, t):
+        """No part of the type ``t`` is one not known here (None)."""
+        if t is None:
+            return False
+        if t[0] in ("p", "a"):
+            return self.wholly_known(t[1])
+        if t[0] == "f":
+            return self.wholly_known(t[1]) and all(self.wholly_known(p) for p in t[2] or ())
+        return self.vk(t) or t[0] in ("s", "e") or self.void_t(t)
+
     def check_va_arg(self, e):
         """Sema::BuildVAArgExpr, once the `)` is read: the first argument is a `va_list` (one of an arithmetic type never
         is), the type is complete (at the type name) and none a value cannot have."""
@@ -1644,7 +1770,10 @@ class DeclChecks:
             return
         first, target = e["arguments"][:2]
         t = None if self.names_unresolved(first) else self.expr_ft(first)
-        if t is not None and (t[0] == "e" or t[0] == "b" and not self.void_t(t)) and self.vk(t):
+        if t is not None and self.wholly_known(t) and self.builtin_target() != "x86" \
+                and self.check_modifiable(first, self.start_of(e)):
+            return              # (a `va_list` that is a structure is modified: an lvalue)
+        if t is not None and self.wholly_known(t):          # (that of a `va_list` is not)
             self.type_reject(self.written_start(first), f"first argument to 'va_arg' is of type {self.show(t)} and not "
                                                         f"'va_list'")
             return

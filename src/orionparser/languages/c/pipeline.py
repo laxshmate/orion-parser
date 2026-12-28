@@ -3,6 +3,7 @@ import bisect
 import itertools
 import re
 from threading import Lock, local
+from types import SimpleNamespace
 
 from ply import lex, yacc
 from ply.lex import LexToken
@@ -501,6 +502,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 or self.pedantic_silenced(offset, what):
             return
         self.pedantic_error(offset, message)
+
+    declared_tag = None         # (the last `enum name` that a `;` ends: a declaration, whatever an outer tag of that name is)
 
     outer_override = None       # (the text is a part of another unit, an attribute's argument: that unit's answer)
 
@@ -1241,7 +1244,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         if p.slice[3].type == "expression":
             # (Parser::ParseTypeofSpecifier corrects the operand's typos: `sizeof(__typeof__(u)) ?: 1` reports `u`
             # first; audit9 Z)
-            self.typos_corrected(p.lexpos(1))
+            self.typos_corrected(p.lexpos(1), specifier=p.lexpos(1))
         p[0] = {"type": "GNUTypeof", "operand": p[3]}
 
     def p_builtin(self, p):
@@ -1681,10 +1684,20 @@ class CGrammar(DeclarationRules, LexicalRules):
             error = CParseError(self.source, pos, message)
             error.knr = getattr(self, "knr_function", None) is not None
         error.raised_at = self.lookahead_offset
-        unacted = self.unacted_declarators()
+        error.declared_tag = self.declared_tag
+        unacted = self.unacted_declarators() | self.declarators_in_progress()
         if unacted:
             error.unacted = getattr(error, "unacted", frozenset()) | unacted
         return error
+
+    def declarators_in_progress(self):
+        """The places for the graph builder of what is not acted on where the parser is: the declarators and the parameters
+        without a name with an open bracket (`void h(void a[y ?: 1]);`), the bit-field whose width is being read; spec
+        12.22.25 M5."""
+        if self.tolerant or getattr(self, "_parser", None) is None:
+            return frozenset()
+        width = self.member_in_width()
+        return self.open_declarators() | self.open_parameters() | (frozenset() if width is None else frozenset((width,)))
 
     def open_declarators(self):
         """The places of the names of the declarators with an open bracket (`int f(int x[2 3])`: `f` and `x`)."""
@@ -1777,7 +1790,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         return parser is not None and any(self.stack_prefix(parser, kind) is not None
                                           for kind in (";", ")", "]", ",", "}", ":"))
 
-    def typos_corrected(self, start, closing=None):
+    def typos_corrected(self, start, closing=None, specifier=None):
         """A construct that ends here, from ``start``, has Clang correct the typos inside it
         (CorrectDelayedTyposInExpr): a parenthesized expression, a cast's operand, a subscript with its base, an
         element of braces, an array bound, a `typeof` operand, a bit-field width, an enumerator's value, an
@@ -1797,7 +1810,9 @@ class CGrammar(DeclarationRules, LexicalRules):
             if attributes > pending[0]:
                 closing = attributes
         # (the declarators whose parameter list, or K&R parameter declarations, it stands in are not acted on yet)
-        self.pending_unacted |= self.unacted_declarators() | self.open_declarators()
+        self.pending_unacted |= self.unacted_declarators() | self.declarators_in_progress()
+        if specifier is not None and getattr(self, "_parser", None) is not None:        # (nor the parameter it is of)
+            self.pending_unacted |= {self.parameter_begun(self._parser, specifier)} - {None}
         if pending[0] >= start:
             self.pending_undeclared = (pending[0], pending[1], True)
             self.typo_bound = closing
@@ -1848,7 +1863,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             self.pending_undeclared = None
             error = CParseError(self.source, pending[0], pending[1])
             error.pending_flush = True
-            error.unacted = self.pending_unacted
+            error.unacted = self.pending_unacted | self.declarators_in_progress()
             error.typo_end = self.typo_bound
             error.knr = self.pending_knr
             raise error
@@ -2220,9 +2235,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         """Note in ``error``, of a `[[ ]]` after a chunk or a specifier, the parameter and the type name it stands in: they
         are not made yet (source_map; spec 12.22.24 L9)."""
         self.type_name_not_made(parser, error, at_once=False)
-        place, kinds = self.parameter_read(parser)[1], [sym.type for sym in parser.symstack[-5:]]
-        if place is None and kinds[:1] in (["PARAM_OPEN"], [","]) and kinds[1:] == ["_ATOMIC", "(", "type_name", ")"]:
-            place = parser.symstack[-4].lexpos          # (a specifier that is not reduced yet)
+        place = self.parameter_begun(parser)
         if place is not None:
             error.unacted = getattr(error, "unacted", frozenset()) | {place}
 
@@ -2271,7 +2284,11 @@ class CGrammar(DeclarationRules, LexicalRules):
                 ["declared_list"], ["member_list"]) or self.stack_prefix(parser, "INC") is not None
                 and self.stack_prefix(parser, "NUMBER") is None) and not self.tolerant:
             # (`(x) [[y]]`, `int a, [[y]] b;`, `g[[0]]`: refused before the attributes are read as such, ProhibitCXX11Attributes; audit9 Zc)
-            raise self.error(token.lexpos, "an attribute list cannot appear here")
+            error = self.error(token.lexpos, "an attribute list cannot appear here")
+            text = completion(parser, parser.statestack)
+            if text is not None and not getattr(error, "pending_flush", False) and self.member_in_width() is not None:
+                error.cut, error.completion = token.lexpos, text        # (after a width: what is wrong before it comes first)
+            raise error
         if self.c23_extension(token):
             try:
                 self.pedantic_error(token.lexpos, c23_message)
@@ -2426,6 +2443,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                         self.implicit_int(self.implicit_start, token.lexpos)
                 error = self.attribute_error(parser, token, attribute["offset"],
                                              f"'{label}' attribute cannot be applied to types")
+                if place == "type" and not self.tolerant:
+                    self.not_made_before(parser, error)
                 if place == "chunk":        # (while the declarator's type is made, the last chunk's first)
                     error.unacted = getattr(error, "unacted", frozenset()) | {self.declarator_read(parser)[1]}
                     if not self.tolerant:
@@ -2964,7 +2983,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             if (previous in ("DECL_NAME", "]") and token.type in ("[", "(", "PARAM_OPEN", ")")
                 or previous == ")" and token.type in ("[", "(", "PARAM_OPEN") and not self.tolerant
                     and not specifier_closed(parser)
-                    and self.stack_prefix(parser, "INC") is None and self.declarator_read(parser)[1] is not None) \
+                    and self.stack_prefix(parser, "INC") is None and (
+                        self.declarator_read(parser)[1] is not None or self.parameter_read(parser)[1] is not None)) \
                     and token.lexpos in (getattr(self, "attribute_starts", None) or {}):
                 try:
                     self.attributes_end_declarator(token, parser)
@@ -3037,8 +3057,14 @@ class CGrammar(DeclarationRules, LexicalRules):
                         for param in parameters:
                             if param["type"] == "Parameter" and self.declarator_name(param["declarator"]) is None:
                                 # C23, which Clang 18 accepts in C17 as an extension (pedantic: at the parameter)
-                                self.require_gnu(self.parameter_offsets.get(id(param), token.lexpos),
-                                                 "unnamed parameter in a function definition")
+                                # — as the definition starts: what is wrong in its declarator comes first
+                                try:
+                                    self.require_gnu(self.parameter_offsets.get(id(param), token.lexpos),
+                                                     "unnamed parameter in a function definition")
+                                except CParseError as error:
+                                    if not getattr(error, "pending_flush", False):
+                                        error.process_at = token.lexpos
+                                    raise
                     opening = self.prototype_openings[id(constructor)]
                     if hasattr(opening, "star_offset"):
                         # Clang (CheckParmsForFunctionDef): at the parameter whose type has the `[*]` (its name,
@@ -3252,7 +3278,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                 opened.append((kind, at))
             elif kind in (")", "]") and opened:
                 opened.pop()
-        return [kind for kind, _ in opened if kind != "("] == ["PARAM_OPEN"] and opened[0][1] > kinds.index("specifiers")
+        # (in a parenthesis of the parameter: no default argument — `int (*f)(__typeof__(y = 1) x)`; spec 12.22.25 M7)
+        return [kind for kind, _ in opened if kind != "("] == ["PARAM_OPEN"] and opened[-1][0] == "PARAM_OPEN" \
+            and opened[0][1] > kinds.index("specifiers")
 
     def act_on_open_parameter(self, token):
         """``token`` cannot follow the declarator of a parameter that is complete (`int f(int x(int, void) = 1);`): Clang
@@ -3312,6 +3340,38 @@ class CGrammar(DeclarationRules, LexicalRules):
             if isinstance(node, dict):
                 return node.get("name"), self.name_offsets.get(id(node), start)
         return None, start
+
+    def open_parameters(self):
+        """The places for the graph builder (parameter_read) of the parameters with an open bracket: `void [y ?: 1]`."""
+        parser, found, opened = getattr(self, "_parser", None), set(), []
+        stack = parser.symstack if parser is not None else []
+        for at, symbol in enumerate(stack):
+            if symbol.type in ("[", "PARAM_OPEN", "("):
+                opened.append(at)
+            elif symbol.type in ("]", ")") and opened:
+                opened.pop()
+        for at in opened:
+            found.add(self.parameter_begun(SimpleNamespace(symstack=stack[:at])))
+        return frozenset(place for place in found if place is not None)
+
+    def parameter_begun(self, parser, first=None):
+        """The place for the graph builder of the parameter being read, its specifiers not reduced yet too, or None.
+        ``first``: where the specifier that is reduced now begins (it is off the parser's stack)."""
+        place, stack = self.parameter_read(parser)[1], parser.symstack
+        if place is not None:
+            return place
+        depth = 0
+        for at in range(len(stack) - 1, 0, -1):
+            kind = stack[at].type
+            if kind in (")", "]", "}"):
+                depth += 1
+            elif kind == "PARAM_OPEN" and not depth or kind == "," and not depth and stack[at - 1].type == "parameters":
+                return getattr(stack[at + 1], "lexpos", None) if at + 1 < len(stack) else first
+            elif kind in ("(", "[", "{", "PARAM_OPEN", "BLOCK_OPEN", "FUNCTION_OPEN", "GNU_BLOCK_OPEN"):
+                if not depth:
+                    return None
+                depth -= 1
+        return None
 
     def reduce_for(self, kind):
         """Make the reductions the parser makes when a ``kind`` token comes next, their checks with them (an error is

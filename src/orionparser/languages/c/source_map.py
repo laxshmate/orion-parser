@@ -509,6 +509,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
     # (implicit int is reported as Sema converts the declaration specifiers, before it builds the function type
     # of the declarator: the __fp16 parameter / return value errors come after it — `f(__fp16 x) {`; audit9 Y)
     implicit = getattr(error, "implicit_int", False)
+    later_errors = 0
     for extra in passes:
         _ORDERING.active = True
         try:
@@ -541,6 +542,15 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     return text[:at] + tail + "".join(c if c in "\r\n" else " " for c in source[at + len(tail):])
                 completed_zero.unchanged_before = literal
                 passes.insert(passes.index(extra) + 1, {**extra, "edit_preprocessed": completed_zero})
+            elif (literal is not None or getattr(error, "pending_flush", False) or getattr(error, "pedantic", False)) \
+                    and isinstance(earlier, CParseError) and later_errors < 4 \
+                    and earlier.offset > error.offset:
+                # (the parser stops again after the undeclared identifier, in the same declaration: `struct { int a[-1];
+                # int b[u]; int c : 08; };` — that error is read past too; spec 12.22.25 M8)
+                later_errors += 1
+                past = _past_error(earlier, extra.get("edit_preprocessed"))
+                if past is not None:
+                    passes.insert(passes.index(extra) + 1, {**extra, "edit_preprocessed": past})
             continue
         finally:
             _ORDERING.active = False
@@ -607,8 +617,10 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                         error.source_text or "", type_name[1], at)):
                 continue                # (the type of a type name whose `)` is missing; spec 12.22.23 K5)
             if message.split(": ", 1)[-1].startswith("static assertion failed") and at is not None and error.source_text \
-                    and _opened(error.source_text, at, error.offset):
+                    and _in_parentheses_after(error.source_text, at, error.offset):
                 continue                # (the error is in the `_Static_assert( )` itself)
+            if at is not None and at == getattr(error, "declared_tag", None) and "with tag type that does not match" in message:
+                continue                # (`void h(enum s;)`: a `;` ends it, not the text it is completed with)
             if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:
                 continue
             if "duplicate case value" in message and getattr(error, "message", "").startswith("multiple default labels"):
@@ -638,6 +650,12 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if literal is not None and isinstance(name_at, int) and name_at < literal \
                     and _in_declarator_attribute(error.source_text, name_at, literal):
                 continue                        # (`int a[-1] __attribute__((aligned(08)))`: read with the declarator)
+            if literal is not None and not getattr(error, "pedantic", False) and isinstance(name_at, int) \
+                    and name_at < literal and _declarator_open(error.source_text, name_at, literal):
+                continue                        # (`int a[1.5.2]`: the lexer is one token ahead of the parser)
+            if getattr(error, "pending_flush", False) and isinstance(name_at, int) and name_at < error.offset \
+                    and _declarator_open(error.source_text or "", name_at, error.offset):
+                continue                        # (a typo in a bound is corrected as its `]` is read)
             holds = start is not None and until is not None and start <= error.offset < until
             bound = typo_limit if early or not holds else limit
             if at is not None and at < bound and until is not None and until <= bound:
@@ -648,7 +666,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 found.append((at, message, start, until, specified, acting))
         if not found and first is not None:
             return first[1]
-        if found or (complete and (unacted or getattr(error, "pedantic", False)) and not extra.get("tolerant")):
+        if found or (complete and (unacted or literal is not None or getattr(error, "pedantic", False)) and not extra.get("tolerant")):
             break               # (complete: the declarator was read as a whole, the tolerant analysis cuts it)
     return _first_found(found)
 
@@ -656,6 +674,19 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
 # (the errors of GetFullTypeForDeclarator, for a type name)
 _TYPE_NAME_ERROR = re.compile(r": (?:'void' must be the first|'type name' declared as|array size|size of array|zero size|array is too large|array has|function cannot return|"
                               r"_Atomic cannot|__\w+ is not supported on this target|invalid vector|vector.size|'\w*vector\w*' attribute|'regparm'|zero vector)")
+
+
+def _in_parentheses_after(source, at, offset):
+    """``offset`` is inside the first parentheses opened after ``at``."""
+    depth = 0
+    for i in range(at, offset):
+        if source[i] in "([{":
+            depth += 1
+        elif source[i] in ")]}":
+            depth -= 1
+            if not depth:
+                return False
+    return depth > 0
 
 
 def _opened(source, start, end):
@@ -706,6 +737,25 @@ def _zero_literal_edit(error):
         return source[:at] + "0" + " " * (end - at - 1) + source[end:]
     as_zero.literal = literal.start()
     return as_zero
+
+
+def _past_error(error, before=None):
+    """An edit of the text (after the edit ``before``) that reads on past the parser's ``error``: the literal it refuses is
+    `0`, or the text is cut there and completed; None when neither is known."""
+    as_zero, at, completed = _zero_literal_edit(error), getattr(error, "cut", None), getattr(error, "completion", None)
+    if as_zero is None and (at is None or completed is None):
+        return None
+
+    def past(source):
+        text = before(source) if before is not None else source
+        if as_zero is not None:
+            return as_zero(text)
+        rest = text[at:]
+        tail = f" {completed} "
+        return text[:at] + tail + "".join(c if c in "\r\n" else " " for c in rest[len(tail):])
+    if hasattr(before, "literal"):
+        past.literal = before.literal
+    return past
 
 
 def _attribute_after(source, offset, end):
@@ -775,6 +825,22 @@ def _argument_begin(source, offset):
         elif c == "," and depth <= 3:
             at = i + 1
     return at
+
+
+def _declarator_open(source, name_at, offset):
+    """A bracket opened after the declarator's name at ``name_at`` is open at ``offset``, before its initializer, the next
+    declarator or a body; or the width of a bit-field is read there."""
+    depth, width = 0, False
+    for c in source[name_at:offset]:
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth = max(depth - 1, 0)
+        elif depth == 0 and c in ",;={}":
+            return False
+        elif depth == 0 and c == ":":
+            width = True
+    return depth > 0 or width
 
 
 def _in_declarator_attribute(source, name_at, offset):

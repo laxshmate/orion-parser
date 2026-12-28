@@ -152,7 +152,7 @@ class SemanticChecks(AnalysisWarnings):
         self.rejects_made += 1
         if self.held_rejects is not None:
             self.held_rejects.append((offset, message, self.check_node, self.acting, self.check_written,
-                                      self.attribute_errors))
+                                      self.attribute_errors, bool(getattr(self, "before_typos", False))))
             return
         collected = getattr(self.unit, "collected_semantic", None)
         if collected is not None:
@@ -194,13 +194,16 @@ class SemanticChecks(AnalysisWarnings):
         """Report the errors ``hold`` kept, in order, after those of ``expression`` (the one they are about: its own
         checks ran before, so the errors before a syntax error, kept in Clang's order, have them after)."""
         saved = self.check_node, self.check_written, self.acting, self.attribute_errors
+        early = getattr(self, "before_typos", False)
         try:
             for offset, message, node, *kept in held or ():
                 self.check_node, self.check_written = node, None
                 if kept:
-                    self.acting, self.check_written, self.attribute_errors = kept
+                    self.acting, self.check_written, self.attribute_errors = kept[:3]
+                    self.before_typos = early or kept[3:4] == [True]
                 self.reject(offset, message, forced=True)
         finally:
+            self.before_typos = early
             self.check_node, self.check_written, self.acting, self.attribute_errors = saved
 
     check_written = None    # (the node ``about(…, written=True)`` was called with)
@@ -220,6 +223,13 @@ class SemanticChecks(AnalysisWarnings):
     def end_of(self, e):
         span = self.positions.get(id(e)) if isinstance(e, dict) else None
         return span[1] if span else None
+
+    def followed_by(self, e, text):
+        """``text`` is written right after the node ``e``."""
+        at = self.end_of(e)
+        while at is not None and self.source[at:at + 1].isspace():
+            at += 1
+        return at is not None and self.source.startswith(text, at)
 
     def written_start(self, e, low=None, high=None, begin=False, depth=0):
         """Where expression ``e`` starts as written, its enclosing parentheses included (Clang's ParenExpr); not
@@ -1047,7 +1057,7 @@ class SemanticChecks(AnalysisWarnings):
                 t = self.value_ft(e)
             except (KeyError, TypeError, AttributeError, ValueError, IndexError):
                 t = None
-            if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f"):
+            if t is not None and not self.is_integer(t) and t[0] in ("b", "p", "a", "f", "s"):
                 self.reject(self.written_start(e), f"integer constant expression must have integer type, not "
                                                    f"{self.show(t)}")
         problem = self.ice_problem(e, boolean=what == "static-assert")
@@ -1083,8 +1093,8 @@ class SemanticChecks(AnalysisWarnings):
         """(audit9 N) An integer constant expression (CheckICE) always has a value for Clang: one Orion's evaluator
         does not find must not pass as if the checks on it had passed (a static assertion, a case label, a
         bit-field width, an array bound) - Orion stops there, at the expression, saying so."""
-        if value is not None or not self.check_on or not isinstance(e, dict):
-            return
+        if value is not None or not self.check_on or not isinstance(e, dict) or self.held_rejects:
+            return                          # (with an error kept, that one is reported)
         if self.ice_kind(e) == "ice":
             self.fail(e, f"the value of this integer constant expression ({what}) is not known to Orion")
 

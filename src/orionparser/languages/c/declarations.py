@@ -872,8 +872,14 @@ class DeclarationRules:
             ):
                 # (Clang's ParsedFreeStandingDeclSpec in a struct: `struct T;`, `enum E { A };`, `enum E : int;`,
                 # `int;` declare no member — ext_no_declarators, an ExtWarn, at the specifiers)
-                self.require_gnu(self.attribute_starts.get(p.lexpos(1), p.lexpos(1)),
-                                 "declaration does not declare anything")
+                # (once the `;` is read: what is wrong in the specifiers comes first; spec 12.22.25 M4)
+                try:
+                    self.require_gnu(self.attribute_starts.get(p.lexpos(1), p.lexpos(1)),
+                                     "declaration does not declare anything")
+                except ValueError as error:
+                    if not getattr(error, "pending_flush", False):
+                        error.process_at, error.cut, error.completion = p.lexpos(2), p.lexpos(2) + 1, completion_of(p)
+                    raise
             p[0] = {"type": "MemberDeclaration", "specifiers": p[1], "members": p[2] if len(p) == 4 else []}
 
     def p_field(self, p):
@@ -914,16 +920,24 @@ class DeclarationRules:
         p.set_lexpos(0, p.lexpos(1))
         tagged = p.slice[2].type == "TAG_NAME"
         if tagged:
-            other = len(p) == 3 and self.visible_tag(p[2], p.stack) not in (None, "enum")
+            other = len(p) == 3 and self.referred_tag(p[2], p.stack) not in (None, "enum")
+            if len(p) == 3 and not other and self.visible_tag(p[2], p.stack) not in (None, "enum"):
+                self.declared_tag = p.lexpos(1)
             self.declare_tag(p, "enum", p[2])
             # enum tags in the scopes (key ("enum", tag)): `enum E` before any `enum E { … }` is a forward
             # reference, an extension Clang reports under -pedantic ("ISO C forbids forward references to 'enum'
             # types", at the tag); it declares the tag
             key = ("enum", p[2])
             # (a structure of that name: a tag of the wrong kind, Sema's error — no forward reference)
-            known = other or key in self.file_scope or any(hasattr(sym, "scope") and key in sym.scope for sym in p.stack)
+            known = other or key in self.file_scope or any(hasattr(sym, "scope") and key in sym.scope for sym in p.stack) \
+                or self.enumerators_open(p[2], p.stack)
             if not known and len(p) == 3:
-                self.require_gnu(p.lexpos(2), "forward reference to an 'enum' type")
+                try:
+                    self.require_gnu(p.lexpos(2), "forward reference to an 'enum' type")
+                except ValueError as error:         # (as it is read: the parameter it is of is not acted on)
+                    place = self.parameter_begun(self._parser, p.lexpos(1))
+                    error.unacted = getattr(error, "unacted", frozenset()) | {place} - {None}
+                    raise
             scope = next((sym.scope for sym in reversed(p.stack) if hasattr(sym, "scope")), self.file_scope)
             if (len(p) > 3 or not known) and not other:
                 scope[key] = None
@@ -931,6 +945,21 @@ class DeclarationRules:
                 "enumerators": p[4 if tagged else 3] if len(p) > 3 else None}
         if p.slice[-2].type == ",":
             p[0]["trailingComma"] = True
+
+    @staticmethod
+    def enumerators_open(name, stack):
+        """The body of `enum name { … }` is being read: its tag is declared."""
+        return any(keyword.type == "ENUM" and tag.type == "TAG_NAME" and tag.value == name and brace.type == "{"
+                   for keyword, tag, brace in zip(stack, stack[1:], stack[2:]))
+
+    def referred_tag(self, name, stack):
+        """visible_tag of `enum name`, but for one a `;` ends in a block: it declares a tag of that block (Sema::ActOnTag's
+        TUK_Declaration), so that only a tag of the same scope is its; spec 12.22.25 M4."""
+        if self.lookahead_type == ";" and self.lookahead_offset not in self.attribute_starts \
+                and self.open_bracket([getattr(symbol, "type", None) for symbol in stack]) in ("{", "PARAM_OPEN"):
+            scope = next((symbol.scope for symbol in reversed(stack) if hasattr(symbol, "scope")), self.file_scope)
+            return scope.get(("tag", name))
+        return self.visible_tag(name, stack)
 
     def p_fixed_enumeration(self, p):
         """enumeration : ENUM TAG_NAME ENUM_COLON enum_base %prec ENUM_BASE
@@ -996,7 +1025,7 @@ class DeclarationRules:
                      | _ALIGNAS '(' conditional ')'"""
         p.set_lexpos(0, p.lexpos(1))
         if p.slice[3].type == "conditional":
-            self.typos_corrected(p.lexpos(1))  # (a constant expression's typos: audit9 Z)
+            self.typos_corrected(p.lexpos(1), specifier=p.lexpos(1))  # (a constant expression's typos: audit9 Z)
         p[0] = {"type": "AlignmentSpecifier", "operand": p[3]}
 
     def p_modifier(self, p):

@@ -576,6 +576,7 @@ class AttributeChecks:
                                          and x.get("type") == "TypeName"])
             return
         if kind == "CastExpression":
+            self.cast_types[id(e["target"])] = e
             self.type_name_read(e["target"])
             self.attribute_operands(e["operand"])
         operator = e.get("operator") if kind == "UnaryExpression" else None
@@ -611,7 +612,9 @@ class AttributeChecks:
                 self.type_reject(self.start_of(e), f"cast to incomplete type '{self.nodes_keyword(tag)} {tag['tag']}'")
         if kind in _TYPE_CHECKS and not (kind == "UnaryExpression" and e.get("operator") in (
                 "sizeof", "_Alignof", "__alignof__", "__alignof", "__extension__")):
+            count = len(self.held_rejects or ())
             getattr(self, _TYPE_CHECKS[kind])(e)
+            self.note_places(e, count)
             if kind == "CallExpression" and e["callee"].get("name") == "__builtin_choose_expr" \
                     and self.lookup("__builtin_choose_expr") is None:
                 self.about(e)
@@ -622,6 +625,11 @@ class AttributeChecks:
         elif kind == "GenericSelection":
             self.check_generic(e)
         elif kind == "ArrayDeclarator" and isinstance(e.get("size"), dict):
+            held = self.hold(self.vla_bound, e["size"])         # (BuildArrayType: a size of a type that is no integer)
+            if held and self.type_name_bounds is None:
+                self.release(held)
+            elif held:
+                self.type_name_bounds += held
             bound = self.constant(e["size"])
             if isinstance(bound, int) and bound <= 0:
                 self.about(None)
@@ -933,7 +941,8 @@ class AttributeChecks:
                 if name == "regparm" or count != 1:
                     continue            # (reported with the declarator's type: type_attribute_errors)
             elif name == "regparm" and labelled:
-                continue                    # (a label's: no type)
+                self.check_attribute_count(item, count, low, high)
+                continue                    # (a label's: no type, only the number of the arguments is looked at)
             elif self.check_attribute_count(item, count, low, high):
                 continue
             if name == "regparm" and kind in ("tag", "enum"):

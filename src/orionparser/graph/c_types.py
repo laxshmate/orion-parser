@@ -1720,7 +1720,7 @@ class TypeChecks:
             if op == "__extension__":
                 return self.lvalue_kind(e["operand"])
             if op in ("__real__", "__imag__"):
-                return None
+                return "rvalue" if self.lvalue_kind(e["operand"]) == "rvalue" else None
             return "rvalue"
         if kind == "SubscriptExpression":
             if self.vecish(unqual(self.value_ft(e["base"]))):
@@ -2096,7 +2096,9 @@ class TypeChecks:
             self.type_reject(offset, "vector is not assignable (contains duplicate components)")
             return True
         if kind == "rvalue":
-            if target.get("type") == "CastExpression":
+            inner = target["operand"] if target.get("type") == "CastExpression" else {}
+            if inner and self.lvalue_kind(inner) != "rvalue" and inner.get("type") != "GNUStatementExpression" \
+                    and (self.expr_ft(inner) or ("?",))[0] != "f":
                 # (Clang's MLV_LValueCast: GCC's lvalue casts are not supported; at the cast)
                 self.type_reject(self.start_of(target),
                                  "assignment to cast is illegal, lvalue casts are not supported")
@@ -2114,6 +2116,9 @@ class TypeChecks:
             return True
         if self.void_t(t) and increment is None:
             self.type_reject(offset, "incomplete type 'void' is not assignable")
+            return True
+        if t[0] == "s" and self.incomplete(t):
+            self.type_reject(offset, f"incomplete type {self.show(unqual(t))} is not assignable")
             return True
         name = self.target_name(target)
         if "const" in quals_of(t):
@@ -2161,10 +2166,11 @@ class TypeChecks:
         ``offset``.  True if an error was reported."""
         if not self.check_on or dst is None or value is None or offset is None:
             return False
-        if self.check_value_complete(value):
-            return True
         src = self.value_ft(value)
         dst = unqual(dst)
+        if src is not None and self.is_record(src) and self.is_record(dst) and src[1] == dst[1] \
+                and self.check_value_complete(value):
+            return True
         complex_src, complex_dst = self.is_complex(src), self.is_complex(dst)
         if (complex_src and (self.is_pointer(dst) or self.is_record(dst))) or \
                  (complex_dst and (self.is_pointer(src) or self.is_record(src))):
@@ -2374,8 +2380,6 @@ class TypeChecks:
         if not self.check_on:
             return
         op = e["operator"]
-        if self.check_value_complete(e["left"]) or self.check_value_complete(e["right"]):
-            return
         left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
         if self.vecish(left) or self.vecish(right):
             if self.vk(left) and self.vk(right):
@@ -2442,7 +2446,7 @@ class TypeChecks:
                     return True
         return False
 
-    def check_value_complete(self, e):
+    def check_value_complete(self, e, at=None):
         """An lvalue of incomplete struct / union type used for its value (Clang's DefaultLvalueConversion:
         "incomplete type … where a complete type is required", at the expression).  True if reported."""
         if not self.check_on or not isinstance(e, dict):
@@ -2450,9 +2454,18 @@ class TypeChecks:
         t = self.expr_ft(e)
         if t is None or t[0] != "s" or not self.incomplete(t) or self.lvalue_kind(e) in (None, "rvalue", "literal"):
             return False
-        self.type_reject(self.expression_place(e), f"incomplete type {self.show(unqual(t))} where a complete type is "
-                                                   f"required")
+        self.type_reject(self.expression_place(e) if at is None else at,
+                         f"incomplete type {self.show(unqual(t))} where a complete type is required")
         return True
+
+    def check_comma_operands(self, e):
+        """CheckCommaOperands: the left operand is ignored (IgnoredValueConversions: at it, its parentheses included), the
+        value of the right one has a complete type (at the `,`; at the `(` of a cast's operand, whose list is read as a
+        whole: `(int)(1, *qp)`)."""
+        self.about(e)
+        at = self.comma_places.get(id(e))
+        if not self.check_value_complete(e["left"], self.written_start(e["left"])):
+            self.check_value_complete(e["right"], self.op_after(e["left"], ",") if at is None else at)
 
     def comparison_types(self, op, left, right, at, left_e, right_e, invalid):
         if self.is_arithmetic(left) and self.is_arithmetic(right):
@@ -2540,8 +2553,6 @@ class TypeChecks:
         op = e["operator"]
         operand = e["operand"]
         at = self.unary_op_at(e, op)
-        if op in ("+", "-", "~", "!") and self.check_value_complete(operand):
-            return
         if op in ("++", "--"):
             pointer = self.value_ft(operand)
             if self.is_pointer(pointer) and self.incomplete_arithmetic("+", pointer, B("int"), at):
@@ -2783,6 +2794,13 @@ class TypeChecks:
         function = callee[1]
         params = function[2]
         arguments = e["arguments"]
+        if function[1] is not None and function[1][0] in ("s", "e") and self.incomplete(function[1]):
+            # (CheckCallReturnType, before the arguments are converted)
+            named = self.called_function(e["callee"])
+            self.type_reject(self.written_start(e["callee"], begin=True), (
+                f"calling '{self.nodes[named]['name']}' with" if named is not None else "calling function with")
+                + f" incomplete return type {self.show(function[1])}")
+            return
         if params is None:
             # (a direct call of an old-style definition: its arguments are converted to its parameters, their
             # number is not checked — BuildResolvedCallExpr; audit9 Z)
@@ -2897,15 +2915,17 @@ class TypeChecks:
         self.about(e)
         if not self.check_on:
             return
-        if self.check_value_complete(e["operand"]):
-            return
         target = self.type_name_ft(e["target"])
         if target is None or self.void_t(target):
+            self.check_value_complete(e["operand"], self.written_start(e["operand"]))
             return
         if target[0] in ("a", "f"):             # (CheckCStyleCast: at the `(`)
             self.type_reject(self.start_of(e), f"cast to incomplete type {self.show(target)}"
                              if target[0] == "a" and self.incomplete(target) else
                              f"used type {self.show(target)} where arithmetic or pointer type is required")
+            return
+        if target[0] == "e" and self.incomplete(target):        # (in its own enumerators, or never defined)
+            self.type_reject(self.start_of(e), f"cast to incomplete type {self.show(target)}")
             return
         source = self.value_ft(e["operand"])
         if (self.vecish(target) or self.vecish(source)) and \
@@ -2982,9 +3002,6 @@ class TypeChecks:
         if not self.check_on:
             return
         at = self.op_after(e["test"], "?")
-        for part in (e["test"], e.get("consequent"), e["alternate"]):
-            if part is not None and self.check_value_complete(part):
-                return
         test = self.value_ft(e["test"])
         arm_a = self.value_ft(e["consequent"] if e.get("consequent") is not None else e["test"])
         arm_b = self.value_ft(e["alternate"])
@@ -2994,15 +3011,18 @@ class TypeChecks:
         if self.known_kind(test) and not self.is_scalar(test):
             self.type_reject(at, f"used type {self.show(test)} where arithmetic or pointer type is required")
             return
-        if e.get("consequent") is None:
+        middle = e["consequent"] if e.get("consequent") is not None else e["test"]
+        a, b = self.value_ft(middle), self.value_ft(e["alternate"])
+        if e.get("consequent") is None and not (self.is_record(b) and self.known_kind(a)):
             return
-        a, b = self.value_ft(e["consequent"]), self.value_ft(e["alternate"])
         if not (self.known_kind(a) and self.known_kind(b)) or self.void_t(a) or self.void_t(b):
             return
         both = f"({self.show(a)} and {self.show(b)})"
         if self.is_arithmetic(a) and self.is_arithmetic(b):
             return
         if self.is_record(a) and self.is_record(b) and a[1] == b[1]:
+            if not self.check_value_complete(middle):      # (the result has a type of its own: complete)
+                self.check_value_complete(e["alternate"])
             return
         if self.is_pointer(a) and self.is_pointer(b):
             if a[1] is None or b[1] is None:
