@@ -1439,6 +1439,7 @@ class JavaScriptPipeline(BasePipeline):
     ast_shape = "legacy"
     shaper_class = Shaper
     last_comments = ()
+    parse_level = 0    # how many parses of this pipeline are running already
 
     def finish(self, tree, source, collected):
         """ESTree form of a parse (or, with ast_shape == "legacy", the internal tree) with positions."""
@@ -1505,7 +1506,7 @@ class JavaScriptPipeline(BasePipeline):
         grammar.declaration_file = self.declaration_file
 
     def _parse_goal(self, source, collected, goal, **grammar_options):
-        grammar, parser = parser_for_thread(source, goal, self.grammar_class, spans=self.ast_shape != "legacy")
+        grammar, parser = parser_for_thread(source, goal, self.grammar_class, level=self.parse_level, spans=self.ast_shape != "legacy")
         self.configure_grammar(grammar, **grammar_options)
         tokens = statement_tokens(grammar, parser, collected)
         if grammar.track_spans:

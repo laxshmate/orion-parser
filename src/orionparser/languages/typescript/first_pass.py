@@ -24,6 +24,7 @@ up then: the boundaries of the statements are not known, and the caller must not
 A situation that is taken for one of these by mistake gives a diagnostic that does not exist.  The caller therefore
 reads the statement around a diagnostic once more with the grammar alone (``_ordinary_reading`` in ``pipeline.py``).
 """
+from bisect import bisect_right
 from copy import copy
 import re
 
@@ -32,7 +33,7 @@ from ply.lex import LexToken
 from orionparser.languages.javascript.pipeline import SourceSyntaxError
 from orionparser.languages.javascript.strings import read_string
 
-from .await_reparse import holds_await
+from .await_reparse import first_token
 from .spelling import KEYWORDS, keyword_suggestion
 
 # Raw token kinds that can neither start nor be an operand.
@@ -71,18 +72,20 @@ _DECLARATORS = frozenset("CONST VAR LET FOR_LET USING using_keyword".split())
 _PARAMETERS = frozenset("ARROW_PARAMS FN_PARAMS ASYNC_PARAMS GEN_PARAMS ASYNC_GEN_PARAMS".split())
 # A parameter can start with these, although no name of one does: a modifier, or what starts a type in JSDoc.
 _PARAMETER_LIKE = frozenset("STRING NUMBER BIT_OR BIT_AND MULTIPLY QUESTION NOT CONST DEFAULT EXPORT IN NEW TRUE FALSE NULL VOID TYPEOF "
-                            "FUNCTION IMPORT TEMPLATE TEMPLATE_HEAD UNTAGGED_TEMPLATE_HEAD".split())
+                            "IMPORT TEMPLATE TEMPLATE_HEAD UNTAGGED_TEMPLATE_HEAD".split())
+_ARROW_HEADS = frozenset({"formal_list", "return_annotation", "async_formals", "typed_arrow_head", "typed_async_head"})
 _HEADS = frozenset("IF WHILE SWITCH WITH FOR async_for".split())
 _FUNCTION_HEADS = frozenset("DECL_FUNCTION DECL_ASYNC DEFAULT_FUNCTION DEFAULT_ASYNC".split())
 _LIST_ERRORS = {"arguments": 1135, "array": 1137, "object": 1136}
 _LIST_ENDS = {"arguments": "RPAREN", "array": "RBRACKET", "object": "RBRACE"}
+_CLOSING = {**_LIST_ENDS, "block": "RBRACE", "clause": "RBRACE", "class": "RBRACE"}
 # The recovery of the grammar's own scanner is exact after these.
-EXACT_CODES = frozenset({1161, 1002, 1160, 1351, 1125, 1124})
+EXACT_CODES = frozenset({1161, 1002, 1160, 1351, 1125, 1124, 6188, 6189})
 # Each step looks at the whole stack of the parser, so the time grows with the square of the depth.
 _DEPTH = 1500
 # Words that start a statement only before a declaration or as an expression of their own.
 # Empty tokens of these kinds need none of the rules of the grammar that classify a token.
-SUPPLIED_AS_IS = frozenset({"DECL_CLASS", "CLASS", "SEMICOLON", "RBRACE"})
+SUPPLIED_AS_IS = frozenset({"DECL_CLASS", "CLASS", "SEMICOLON", "RBRACE", "ARROW", "ASYNC_ARROW"})
 # An expression that can be an arrow function starts behind these.
 ASSIGNMENT_STARTS = frozenset("module_items body ASSIGN COMPOUND_ASSIGN LPAREN LBRACKET COMMA COLON QUESTION ARROW ASYNC_ARROW RETURN_STMT THROW "
                               "RPAREN ELSE DO DEFAULT ELLIPSIS FIELD_ASSIGN TEMPLATE_HEAD TEMPLATE_MIDDLE UNTAGGED_TEMPLATE_HEAD UNTAGGED_TEMPLATE_MIDDLE".split())
@@ -90,8 +93,8 @@ MODIFIERS_ONLY = frozenset({"accessor", "public", "private", "protected", "stati
 # The name that is declared or used comes after these.
 _BINDINGS = frozenset("DECL_FUNCTION FUNCTION MULTIPLY AS BREAK_STMT CONTINUE_STMT CONST VAR LET".split())
 _BRACKETS = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`[^`$\\]*`|[()'"`/]""", re.S)
-# Why a first diagnostic is that of the file: it stands between two statements, or those around it are not parsed again.
-BETWEEN, KEPT = "between", "kept"
+# Why a diagnostic is certain: it stands between two statements.
+BETWEEN = "between"
 # A longer regular expression can become thousands of statements and errors, which cost more than the rest of the file.
 _REGEXP = re.compile(r"/(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])*")
 _REGEXP_LENGTH = 1000
@@ -107,33 +110,14 @@ class FirstReported(Exception):
 
 
 class FirstStatements(list):
-    """The statements of the first pass.  With a source, they end the reading when its first diagnostic decides about the file."""
+    """The statements of the first pass.  ``follower`` (see ``early_answer``) can end the reading after each of them."""
 
-    def __init__(self, source):
-        super().__init__()
-        self.source = source
-        self.kept = None    # the first diagnostic, and which statements have to be kept for it to be that of the file
-
-    def first_error(self, error, certain, start, grammar):
-        if self.source is None or grammar.has_strict_diagnostics:
-            return
-        if certain == BETWEEN:
-            if "await" not in self.source[:error.offset]:
-                raise FirstReported(error, certain)
-        elif "await" not in self.source[:start]:
-            around = open_lists([symbol.type for symbol in grammar.parser.symstack])
-            if around[-1:] in (["block"], ["class"]) and error.code not in {1068, 1130, 1472}:
-                # The statement goes on after the error, which belongs to it whatever follows.
-                raise FirstReported(error, certain)
-            self.kept = error, max(0, len(self) - 1), len(self) + 3
+    follower = None
 
     def append(self, statement):
         super().append(statement)
-        if self.kept is not None and len(self) >= self.kept[2]:
-            error, first, last = self.kept
-            self.kept = None
-            if not any(map(holds_await, self[first:last])):
-                raise FirstReported(error, KEPT)
+        if self.follower is not None:
+            self.follower.appended()
 
 
 class FirstPass:
@@ -143,8 +127,8 @@ class FirstPass:
     grammar = None
     named = None    # the diagnostic at a token of which the rules for going on do not know the number
 
-    def __init__(self, source=None):
-        self.statements = FirstStatements(source)
+    def __init__(self):
+        self.statements = FirstStatements()
         self.errors = []
         self.skipped_tokens = []
         self.skipped = []    # ends of the tokens that belong to no statement
@@ -167,12 +151,16 @@ class FirstPass:
         # The compiler reports nothing at the position of its last diagnostic.
         if self.errors and self.errors[-1].offset == error.offset:
             return
-        if not self.errors:
-            self.statements.first_error(error, certain, self.statement_start(), self.grammar)
+        if self.statements.follower is not None:
+            self.statements.follower.reported(error, certain, self.statement_start())
         self.errors.append(error)
 
     def statement_start(self):
-        return max([statement["range"][1] for statement in self.statements[-1:]] + self.skipped[-1:], default=0)
+        """Where the statement of the file that is being read starts, with what is before its first token."""
+        stack = self.grammar.parser.symstack
+        first = getattr(stack[3], "span_start", None) if len(stack) > 3 else None
+        skipped = self.skipped[:bisect_right(self.skipped, first)] if first is not None else self.skipped
+        return max([statement["range"][1] for statement in self.statements[-1:]] + skipped[-1:], default=0)
 
 
 class FirstDiagnostic(FirstPass):
@@ -439,15 +427,21 @@ class FirstPassRules:
             decorated = not _DECORATORS.isdisjoint({symbol.type for symbol in self.parser.symstack})
             supplied = decorated and self.missing_class(self.parser, end, False) or self.missing_part(self.parser, end)
             self.first_pass_queue.extend(supplied[1:])
+        last = self.parser.symstack[-1]
+        if not supplied and last.type in {"DOT", "OPTIONAL"} and self.first_pass_accepts("IDENTIFIER"):
+            self.script_pass.report(self.missing_property_name(last, None))
+            supplied = ["IDENTIFIER"]
+        closing = None
         if not supplied:
-            around = open_lists([symbol.type for symbol in self.parser.symstack])[:1]
-            closing = {**_LIST_ENDS, "block": "RBRACE"}.get(around[0]) if around else None
+            around = open_lists([symbol.type for symbol in self.parser.symstack])
+            around = around[:1] if around[:1] != ["declarators"] else around[1:2]
+            closing = next((_CLOSING[context] for context in around if context in _CLOSING), None)
             if closing and self.first_pass_accepts(closing):
                 self.report_token(end, 1005, "expected a closing bracket")
                 supplied = [closing]
         if supplied:
             self.first_pass_ended = True
-        elif self.first_pass_ended and self.first_pass_accepts("SEMICOLON"):
+        elif (self.first_pass_ended or closing) and self.first_pass_accepts("SEMICOLON"):
             supplied = ["SEMICOLON"]
         else:
             return None
@@ -546,6 +540,10 @@ class FirstPassRules:
         if stack[-2:] in (["LPAREN", "cover_items"], ["LPAREN", "expression"]) or (
                 stack[-2:-1] in (["IN"], ["OF"]) and stack[-1] in {"expression", "assignment"} and "LPAREN" in stack[-4:-2]):
             self.report_token(token, 1005, "expected ')'")
+            opening = next(symbol.lexpos for symbol in reversed(parser.symstack) if symbol.type == "LPAREN")
+            if kind == "IDENTIFIER" and re.compile(r"[\w$\s,]*\)\s*(?:=>|\{|:[^=;{}()]*(?:=>|\{))").match(self.source, token.lexpos) and (
+                    parser.symstack[-1].type != "expression" and self.starts_parameters(opening)):
+                raise InexactFirstPass("an arrow function with a missing comma")
             return ["RPAREN"]
         stack = self.stack_before(parser, "RBRACKET")
         if stack[-2:-1] == ["LBRACKET"] and stack[-1] in {"expression", "assignment"}:
@@ -621,6 +619,11 @@ class FirstPassRules:
             return None
         if self.broken_declarators:
             return self.next_declarator(token, unknown)
+        if kind == "LBRACE" and previous is not None and not self.first_pass_accepts(kind):
+            for arrow in ("ARROW", "ASYNC_ARROW"):
+                if self.stack_before(parser, arrow)[-1:] and self.stack_before(parser, arrow)[-1] in _ARROW_HEADS:
+                    self.report_token(token, 1005, "expected '=>'")
+                    return [arrow]
         if value == "of" and kind == "IDENTIFIER" and self.first_pass_accepts("OF") and not self.first_pass_accepts(kind):
             return []    # the head of a loop
         if kind == "EXTENDS" and self.first_pass_accepts("CONDITIONAL_EXTENDS"):
@@ -662,7 +665,8 @@ class FirstPassRules:
         if (self.first_pass_accepts("REGEXP") or parser.symstack[-1].type == "OBJECT_OPEN"
                 or [symbol.type for symbol in parser.symstack[-2:]] == ["properties", "COMMA"]):
             return self.list_element(parser, token, unknown)
-        if parser.symstack[-1].type == "COMMA" or parser.symstack[-1].type in _DECLARATORS:
+        if parser.symstack[-1].type == "COMMA" or parser.symstack[-1].type in _DECLARATORS and (
+                parser.symstack[-1].type != "LET" or parser.symstack[-2].type not in _OPERATORS):
             if unknown:
                 raise InexactFirstPass("invalid character")
             return []
@@ -753,6 +757,8 @@ class FirstPassRules:
             if last in {"BREAK_STMT", "CONTINUE_STMT"} and (self.new_line(token) or kind in {"SEMICOLON", "RBRACE"}):
                 return
             if last in {"CONST", "VAR", "LET"}:
+                if self.stack_before(parser, "COLON")[-1:] == ["object_key"]:
+                    return    # the name of a property
                 if last == "LET" and stack[-2].type != "EXPORT" or token.value == "enum":
                     return
                 if self.new_line(token) or kind in {"SEMICOLON", "RBRACE"}:
@@ -828,6 +834,10 @@ class FirstPassRules:
 
     def starts_parameter(self, token):
         kind = token.type
+        if kind in {"IN", "EXPORT"}:
+            following = self.upcoming_token()
+            if following is not None and following.type in {"IDENTIFIER", "LET"}:
+                return True    # a modifier
         return (kind in _BINDING_START or kind in {"RPAREN", "ELLIPSIS", "THIS", "AT", "ASYNC_HEAD"} or kind.startswith("CLASS_")
                 or self.first_pass_accepts(kind) or kind == "RESERVED" and token.value != "enum")
 
@@ -890,6 +900,23 @@ class FirstPassRules:
                     break
             self.arrow_ends[opening] = found
         return self.arrow_ends[opening]
+
+    def starts_parameters(self, opening):
+        """Whether the parenthesis here can start the parameters of an arrow function, by its first tokens."""
+        return re.compile(r"\(\s*(?:[{\[]|[\w$]+\s*[,=)])").match(self.source, opening) is not None
+
+    def brace_follows(self, opening):
+        """Whether the parenthesis here can be the parameters of an arrow function that lacks its arrow."""
+        depth = 0
+        for match in _BRACKETS.finditer(self.source, opening, opening + 2000):
+            text = match[0]
+            if text in "'\"`/":
+                return True    # not certain
+            depth += (text == "(") - (text == ")")
+            if depth == 0:
+                following = first_token(self.source, match.end())
+                return self.source[following:following + 1] in {"{", ":"}
+        return True
 
     def type_argument(self, token):
         """Whether a comma stands in type arguments of a call: the text up to the "<" and from the ">" on decides."""
@@ -1040,7 +1067,7 @@ class FirstPassRules:
             return ["IDENTIFIER"]
         head = self.stack_before(parser, "DECL_CLASS")
         if head[-1:] in (["EXPORT"], ["DECLARE"], ["ambient_scope"], ["DECL_MODIFIER"]) and not _DECORATORS.isdisjoint(head[-4:-1]):
-            named = not unknown and re.match(r"[\w$\\'\"\[]", token.value) is not None
+            named = not unknown and re.match(r"[\w$\\'\"\[]|\.\.\.", token.value) is not None
             if not unknown and (token.value in _DECLARATION_WORDS | {"as"} or self.first_pass_accepts(token.type)) or token.type in {"AT", "END"}:
                 return []
             if head[-1] == "EXPORT" and not named:
@@ -1056,7 +1083,7 @@ class FirstPassRules:
         words = _DECLARATION_WORDS if word == "DECL_CLASS" else _MODIFIER_WORDS | {"class"}
         if word == "DECL_CLASS" and not unknown and token.value in MODIFIERS_ONLY | {"abstract", "declare", "override"}:
             following = self.upcoming_token()
-            if (following is None or following.lineno != token.lineno
+            if (following is None or following.lineno != token.lineno and token.value != "static"
                     or re.match(r"[\w$\\'\"\[{*]|\.\.\.", following.value) is None):
                 words = ()    # an ordinary name, not a modifier
             elif following.value[0] in "{[*" and not self.starts_modified_declaration(token, self.upcoming_token):

@@ -860,6 +860,8 @@ class DeclarationRules:
             return
         if p[2]["type"].startswith(("Export", "TSExport", "TSNamespaceExport")):
             p[0] = self.prepend_declaration_modifier(p[2], "export", p.lexpos(1))
+            if "range" in p[0]:
+                p[0]["range"][0] = p.lexpos(1)
             return
         if p[2].get("modifiers") or p[2].get("decorators"):
             self.prepend_declaration_modifier(p[2], "export", p.lexpos(1))
