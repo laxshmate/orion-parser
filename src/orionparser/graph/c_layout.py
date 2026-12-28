@@ -343,9 +343,9 @@ class LayoutAttributes:
             return [], []
         spec = self.outside_types(self.attributes_in(self.declaration_begin(holder), first_at),
                                   holder.get("specifiers"))
-        if spec:                    # (the label's; `mode` is an error there, kept)
+        if spec:                    # (not the label's: they are looked at once the declaration is acted on)
             labelled = self.after_label(holder)
-            spec = [f for f in spec if f[0] >= labelled or f[1] == "mode"]
+            spec = [f for f in spec if f[0] >= labelled]
         if item is None:
             return spec, []
 

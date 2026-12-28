@@ -1555,8 +1555,14 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         saved, self.cur_decl = self.cur_decl, decl
         saved_item = self.cur_item, self.cur_following
         self.cur_item = self.cur_following = None
+        self.label_groups = []
         try:
-            return self.declaration_nodes(decl)
+            made = self.declaration_nodes(decl)
+            if self.label_groups:           # (those of the label before it: once the declaration is read and acted on)
+                groups, self.label_groups = self.label_groups, []
+                name = self.name_offset(decl["declarators"][-1]["declarator"]) if decl["declarators"] else None
+                self.acting_on(("later", name), self.check_attribute_sema, groups, "label", None, declarator=decl)
+            return made
         finally:
             self.cur_decl = saved
             self.cur_item, self.cur_following = saved_item

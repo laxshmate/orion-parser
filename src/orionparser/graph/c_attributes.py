@@ -875,6 +875,12 @@ class AttributeChecks:
         are taken in Clang's order (sema_order, with ``declarator`` and ``spec_start``)."""
         if not self.check_on:
             return
+        if kind in ("var", "function", "typedef") and groups:
+            # (those of a label before the declaration: ProcessDeclAttributes of the label, once its statement is read)
+            own = self.unlabelled(groups)
+            if len(own) < len(groups):
+                self.label_groups = [g for g in groups if g not in own]
+                groups = own
         items = self.attributes_of(self.sema_order(groups, declarator, spec_start))
         if not items:
             return
@@ -892,13 +898,12 @@ class AttributeChecks:
             if known is None:
                 continue
             low, high, wanted, error = known
-            # (those of a label before the declaration: ProcessDeclAttributes of the label, once its statement is read)
-            labelled = kind == "label" or kind in ("var", "function", "typedef") and self.unlabelled([item["at"]]) == []
+            labelled = kind == "label"
             if labelled and wanted is not None and not error:
                 continue                    # (a label is no subject of it: ignored)
-            self.label_statement = None if not labelled else self.cur_decl if kind != "label" else declarator
+            self.label_statement = declarator if labelled else None
             self.about(self.label_statement)
-            if wanted is not None and not (wanted & (subjects if not labelled else {"label"})):
+            if wanted is not None and not (wanted & subjects):
                 if error:
                     at = getattr(self, "attr_declarator_at", None)
                     if name == "ext_vector_type" and t is not None and t[0] in ("p", "a", "f") \
