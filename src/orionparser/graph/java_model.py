@@ -92,7 +92,8 @@ def validate_java_graph(g):
 
     Checked: the common attributes and positions, the vocabulary, the ``ast`` layer is a tree under the file and every
     node lies inside its parent, one ``ref`` edge for every ``Use`` (none for a package or a module), to a node of the
-    kind its ``space`` calls for, ``scope`` / ``binds_to`` name the nodes they should, at most one ``Var`` per scope,
+    kind its ``space`` calls for, a name used as a type is in the ``space`` of types and leads to an ``Unresolved`` that says
+    so too, ``scope`` / ``binds_to`` name the nodes they should, at most one ``Var`` per scope,
     name and name space (pattern variables are scoped by flow and may repeat).
     """
     problems = []
@@ -134,6 +135,9 @@ def validate_java_graph(g):
             targets.setdefault(u, []).append(v)
             if kind != M.UNRESOLVED and kind not in _TARGETS.get(nodes[u].get("space"), ()):
                 problems.append(f"{u} -> {v}: a {nodes[u].get('space')} name bound to a {kind}")
+            expected = {SP_TYPE: M.WHAT_TYPE, SP_METHOD: M.WHAT_CALLEE}.get(nodes[u].get("space"), M.WHAT_SYMBOL)
+            if kind == M.UNRESOLVED and nodes[v].get("what") != expected:
+                problems.append(f"{u} -> {v}: a {nodes[u].get('space')} name leads to an unresolved {nodes[v].get('what')}")
             if access != nodes[u].get("access"):
                 problems.append(f"{u} -> {v}: access {access!r}, the use says {nodes[u].get('access')!r}")
     seen = set()
@@ -156,6 +160,8 @@ def validate_java_graph(g):
         if (data["line"], data["col"]) < (1, 1) or (data["end_line"], data["end_col"]) < (data["line"], data["col"]):
             problems.append(f"{node}: position {data['line']}:{data['col']}-{data['end_line']}:{data['end_col']}")
         if kind == M.USE:
+            if data["access"] == A_TYPE and data["space"] != SP_TYPE or data["space"] == SP_TYPE and data["access"] not in (A_TYPE, A_IMPORT):
+                problems.append(f"{node}: access {data['access']!r} of a {data['space']} name")
             expected = 0 if data["space"] in (SP_PACKAGE, SP_MODULE) else 1
             if len(targets.get(node, ())) != expected:
                 problems.append(f"{node}: {len(targets.get(node, ()))} ref edges of a {data['space']} name")

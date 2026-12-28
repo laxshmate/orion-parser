@@ -1,3 +1,4 @@
+import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.BreakTree;
@@ -14,6 +15,7 @@ import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
@@ -24,6 +26,7 @@ import com.sun.source.util.JavacTask;
 import com.sun.source.util.SourcePositions;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
+import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.api.BasicJavacTask;
 import com.sun.tools.javac.code.Flags;
@@ -85,6 +88,10 @@ import javax.tools.ToolProvider;
  * l START END             a lambda
  * j START TARGET          a labelled break / continue: the position of the labelled statement
  * </pre>
+ *
+ * The type of an anonymous class is in javac's tree twice, as the same nodes: behind {@code new} and as what the class
+ * extends or implements ({@code Attr.visitAnonymousClassDefinition}).  Every name of it is given once, where javac looks it
+ * up: what is in an annotation belongs to the class, the rest (also the name of the annotation) stands behind {@code new}.
  *
  * REF: {@code =N} declared in this file (the position of the name; the end of the range for a type),
  * {@code @PATH:N} in another file of the compilation, {@code ~name} elsewhere, {@code -} no answer.
@@ -218,6 +225,12 @@ class JavaAttrOracle {
         final Types types;
         final Map<Element, TreePath> paths;
         private final Set<Tree> asking = Collections.newSetFromMap(new IdentityHashMap<>());
+        /** The nodes that are both behind a {@code new} and in the header of its anonymous class. */
+        private final Set<Tree> shared = Collections.newSetFromMap(new IdentityHashMap<>());
+        private Side side = Side.NONE;
+
+        /** Where the walk is: in the type of an anonymous class, but not in an annotation of it, or elsewhere. */
+        private enum Side { NONE, NEW, CLASS }
 
         Uses(Trees trees, CompilationUnitTree unit, Map<Element, Place> places, Map<Element, TreePath> paths, Types types) {
             super(trees, unit, places);
@@ -397,7 +410,56 @@ class JavaAttrOracle {
             return type instanceof DeclaredType d ? uses.ref(d.asElement()) : String.valueOf(type);
         }
 
+        private static Set<Tree> nodes(List<? extends Tree> trees) {
+            Set<Tree> found = Collections.newSetFromMap(new IdentityHashMap<>());
+            new TreeScanner<Void, Void>() {
+                @Override
+                public Void scan(Tree tree, Void unused) {
+                    if (tree != null) found.add(tree);
+                    return super.scan(tree, unused);
+                }
+            }.scan(trees, null);
+            return found;
+        }
+
+        private void scanAs(Side where, Tree tree) {
+            Side before = side;
+            side = where;
+            scan(tree, null);
+            side = before;
+        }
+
+        private static List<Tree> parents(ClassTree tree) {
+            var out = new ArrayList<Tree>(tree.getImplementsClause());
+            if (tree.getExtendsClause() != null) out.add(tree.getExtendsClause());
+            return out;
+        }
+
+        @Override
+        public Void visitNewClass(NewClassTree tree, Void unused) {
+            if (tree.getClassBody() == null) return super.visitNewClass(tree, unused);
+            var both = nodes(List.of(tree.getIdentifier()));
+            both.retainAll(nodes(parents(tree.getClassBody())));
+            shared.addAll(both);
+            scan(tree.getEnclosingExpression(), null);
+            scanAs(Side.NEW, tree.getIdentifier());
+            scan(tree.getTypeArguments(), null);
+            scan(tree.getArguments(), null);
+            return scan(tree.getClassBody(), null);
+        }
+
+        @Override
+        public Void visitAnnotation(AnnotationTree tree, Void unused) {
+            Side where = shared.contains(tree) ? side : Side.NONE;
+            if (where != Side.CLASS) scanAs(Side.NONE, tree.getAnnotationType());
+            if (where != Side.NEW) {
+                for (var argument : tree.getArguments()) scanAs(Side.NONE, argument);
+            }
+            return null;
+        }
+
         private void use(Tree tree, CharSequence name, Element element) {
+            if (side == Side.CLASS && shared.contains(tree)) return;
             long end = end(tree);
             if (end < 0 || positions.getStartPosition(unit, tree) < 0) return;
             var kind = element == null ? "-" : element.getKind().toString();
@@ -492,7 +554,10 @@ class JavaAttrOracle {
                 lines.add("t\t" + end(tree) + "\t" + c.getKind() + "\t" + c.flatName() + "\t" + nesting + "\t"
                         + (c.getQualifiedName().isEmpty() ? "-" : c.getQualifiedName()));
             }
-            return super.visitClass(tree, unused);
+            if (!(getCurrentPath().getParentPath().getLeaf() instanceof NewClassTree)) return super.visitClass(tree, unused);
+            scan(tree.getModifiers(), null);
+            for (var parent : parents(tree)) scanAs(Side.CLASS, parent);
+            return scan(tree.getMembers(), null);
         }
 
         @Override

@@ -17,6 +17,8 @@ For every file javac accepts, keyed by the place in the source and with nothing 
 * every identifier of one side is on the other (``NOT_NAMES`` lists what javac has and the graph does not);
 * the declarations: kinds, ``static``, ``final``, ``effectively_final``, ``constant``; the classes of ``this`` and
   ``super`` and of implicit receivers; the targets of labels; the binary names;
+* tests/conformance/java_open_cases: javac accepts the file with two versions of another file and does not mean the same by
+  some of its names; those have to be left open;
 * ``validate_java_graph``, the positions of the names, and a second build gives the same graph.
 
 Exit code 1 when anything differs.
@@ -46,7 +48,7 @@ from orionparser.graph import model as M  # noqa: E402
 from orionparser.graph.java_builder import build_java_graph  # noqa: E402
 from orionparser.languages.java.pipeline import JavaPipeline  # noqa: E402
 from check_java_modules import source_archive  # noqa: E402
-from java_scope_cases import read_cases  # noqa: E402
+from java_scope_cases import FOLDER, read_cases  # noqa: E402
 
 EXPORTS = [flag for package in ("api", "code", "tree", "util")
            for flag in ("--add-exports", f"jdk.compiler/com.sun.tools.javac.{package}=ALL-UNNAMED")]
@@ -752,6 +754,58 @@ def check_cases(args, classes, folder):
     return bool(problems) or counts["files"] != len(cases)
 
 
+# another file of the package: with it the method of an argument is generic or not
+OTHER_FILES = tuple("class M { static boolean b; static %s }" % method for method in
+                    ("<Z> Z f(Z z) { return z; }", "Object f(Object z) { return z; }"))
+OPEN_CASES = FOLDER.with_name("java_open_cases")
+
+
+def ask_open_cases(jdk, classes, folder):
+    """[(name, source, tree, [javac's lines with each of the other files])] of tests/conformance/java_open_cases: javac
+    accepts the file with both of the others, and does not mean the same by some of its names."""
+    out, pipeline = [], JavaPipeline()
+    for name, (file, source) in read_cases(OPEN_CASES).items():
+        answers = []
+        for number, other in enumerate(OTHER_FILES):
+            where = folder / f"{name}-{number}"
+            where.mkdir(parents=True)
+            (where / file).write_bytes(source.encode("utf-8"))
+            (where / "M.java").write_text(other)
+            oracle(jdk, classes, ["--release", file, "M.java"], where / "answers.txt", memory="1g", cwd=where)
+            spans, errors = blocks(where / "answers.txt")
+            if errors:
+                raise RuntimeError(f"javac rejects {name}: {errors[:3]}")
+            answers.append(lines_of(where / "answers.txt", spans[file]))
+        out.append((name, source, pipeline.parse(source), answers))
+    return out
+
+
+def compare_open(source, tree, g, answers):
+    """Problems of a graph where javac has two answers: a name with two meanings is left open for the choice of the method
+    (and no other name of the file), and so is whether a variable is captured; the rest is compared as always."""
+    ends = {data["range"][1]: node for node, data in g.nodes(data=True) if data["kind"] == M.USE}
+    meant = [{int(row[1]): tuple(row[2:5]) for row in lines if row[0] == "n" and int(row[1]) in ends and row[4][0] != "@"}
+             for lines in answers]
+    captured = [{int(row[1]) for row in lines if row[0] == "c"} for lines in answers]
+    differ = {end for end in meant[0] if meant[0][end] != meant[1].get(end)}
+    undecided = captured[0] ^ captured[1]
+    problems = [] if differ else ["javac has only one answer"]
+    for lines in answers:
+        problems += [p for p in compare(source, tree, g, lines, False)[0] if not (
+            p.split(":")[0].isdigit() and int(p.split(":")[0]) in differ | undecided)]
+    for end in sorted(meant[0]):
+        found = [g.nodes[v] for _, v, data in g.out_edges(ends[end], data=True) if data["layer"] == M.REF]
+        is_open = [d.get("reason") in (J.REASON_METHOD, J.REASON_HEAD) for d in found] == [True]
+        if is_open != (end in differ) and (
+                end in differ or meant[0][end][2][0] == "=" and meant[0][end][1] not in ("METHOD", "CONSTRUCTOR")):
+            problems.append(f"{end}: {meant[0][end]} or {meant[1][end]} for javac, the graph "
+                            + ("leaves it open" if is_open else "decides it"))
+    for node, data in g.nodes(data=True):
+        if data["kind"] == M.VAR and data["name_range"][0] in undecided and not data.get("captured_undecided"):
+            problems.append(f"{node}: javac has two answers whether it is captured, the graph says {data.get('captured')}")
+    return problems
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("cases", nargs="*", help="names of cases (default: all)")
@@ -779,6 +833,12 @@ def main():
         else:
             (stage / "cases").mkdir()
             failed = check_cases(args, stage / "classes", stage / "cases")
+            if not args.cases:
+                for name, code, tree, answers_ in ask_open_cases(args.jdk, stage / "classes", stage / "open"):
+                    g = build_java_graph(code, path="Case.java", tree=tree)
+                    found = J.validate_java_graph(g) + compare_open(code, tree, g, answers_)
+                    failed = failed or bool(found)
+                    print(f"{name}: javac has two answers, {len(found)} differences", *found, sep="\n    ")
     return int(failed)
 
 

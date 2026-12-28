@@ -243,13 +243,14 @@ def test_the_annotated_type_of_an_anonymous_class_is_inside_of_the_class():
 
 
 @pytest.mark.parametrize("call, bound", [
-    ("f(b ? new @An(k) Q<>() { } : null)", None),               # the constant, when f has a type variable for it; else the field
+    ("f(b ? new @An(k) Q<>() { } : null)", None),               # the constant, when f is generic; else the field
     ("f((b ? null : (new @An(k) Q<>() { })))", None),
-    ("new C<>(b ? new @An(k) Q<>() { } : null)", None),
+    ("new C<>(b ? new @An(k) Q<>() { } : null)", "A.java::A.m(boolean)#1:k"),
     ("A.<Object>f(b ? new @An(k) Q<>() { } : null)", "A.java::A:k"),
     ("f(b ? new @An(k) Q<Object>() { } : null)", "A.java::A:k"),
     ("f(() -> new @An(k) Q<>() { })", "A.java::A:k"),           # javac rejects it when it depends on f
     ("f(new @An(k) Q<>() { })", "A.java::A.m(boolean)#1:k"),
+    ("new <Object>C(b ? new @An(k) Q<>() { } : null)", "A.java::A:k"),
 ])
 def test_an_anonymous_class_that_depends_on_the_method(call, bound):
     g = graph("class A { static final int k = 1; void m(boolean b) { final int k = 5; { " + call + "; } } }")
@@ -259,6 +260,55 @@ def test_an_anonymous_class_that_depends_on_the_method(call, bound):
         assert g.nodes["A.java::A.m(boolean)#1:k"]["captured_undecided"] is True
     else:
         assert found == bound
+
+
+@pytest.mark.parametrize("call", ["f(b ? new @An(k) Q<>() { } : null)", "f(b ? null : (new @An(1 + k) Q<>() { }))"])
+def test_both_variables_can_be_captured_when_the_method_decides(call):
+    """javac: the outer ``k`` when f is generic, else the inner one."""
+    g = graph("class A { Object z = switch (1) { default -> { final int k = 5; yield (Runnable) () -> { final int k = 7; "
+              + call + "; }; } }; }")
+    use = one(g, kind=M.USE, name="k")
+    assert g.nodes[target(g, use)[0]]["reason"] == J.REASON_METHOD
+    found = [d for _, d in g.nodes(data=True) if d["kind"] == M.VAR and d["name"] == "k"]
+    assert [(d.get("captured"), d.get("captured_undecided")) for d in found] == [(None, True)] * 2
+
+
+@pytest.mark.parametrize("name, spaces", [
+    ("T.class", ["type"]), ("T.S.class", ["ambiguous", "type"]), ("T.k", ["ambiguous", "value"])])
+def test_the_space_of_a_name_that_the_method_decides(name, spaces):
+    members = "class T { static final int k = 1; static class S { } }"
+    g = graph(f"class A {{ static {members} void m() {{ {members} {{ f(b ? new @An({name}) Q<>() {{ }} : null); }} }} }}")
+    found = sorted((d["range"], d["space"], d["access"]) for n, d in g.nodes(data=True) if d["kind"] == M.USE and d["name"] in "TSk")
+    assert [space for _, space, _ in found] == spaces
+    assert [access for _, _, access in found] == ["type" if space == "type" else "read" for space in spaces]
+
+
+def test_a_type_that_is_called_a_value_is_no_valid_graph():
+    g = graph("class A { B b; }")
+    use = one(g, kind=M.USE, name="B")
+    g.nodes[use]["space"] = "value"
+    assert validate_java_graph(g) == [f"{use} -> A.java::?B: a value name leads to an unresolved type",
+                                      f"{use}: access 'type' of a value name"]
+
+
+@pytest.mark.parametrize("source", [
+    "{} package p;", "{} module m {{ }}", "{} class A {{ }}", "class A<{} T> {{ }}", "class A extends @An({0}) B {{ {0} int x; }}"])
+@pytest.mark.parametrize("call", ["f((new @An(k) Q<>() { }))", "f(b ? new @An(T.k) Q<>() { } : null)", "f(f(new @An(T.class) C() { }))"])
+def test_a_call_in_an_annotation_outside_of_every_class(source, call):
+    """javac parses it and rejects it later: no exception."""
+    graph(source.replace("@An({0})", "@An(" + call.replace("{", "{{").replace("}", "}}") + ")").format("@B(" + call + ")"))
+
+
+@pytest.mark.parametrize("variable, expected", [
+    ("final int k = 5;", (None, True)), ("int k = 5;", (False, None)), ("final Integer k = 5;", (False, None)), ("final int k = B.k;", (None, True)),
+    ("var k = B.k;", (None, True))])
+def test_only_a_constant_can_be_captured_by_an_annotation(variable, expected):
+    """The parent may have a field k, else it is the variable: an annotation takes only a constant."""
+    for text in ("{ new @An(k) Object() { }; }", "{ @An(k) class D { } }",
+                 "new U() { Object o = (@An(k) String) null; };", "new U() { void n() { @An(k) int i; } };"):
+        g = graph("class A extends U { void m() { " + variable + " " + text + " } }")
+        data = g.nodes[one(g, kind=M.VAR, name="k")]
+        assert (data.get("captured"), data.get("captured_undecided")) == expected
 
 
 def test_labels():
