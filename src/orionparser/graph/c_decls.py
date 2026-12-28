@@ -537,7 +537,7 @@ class DeclChecks:
                     self.type_reject(self.attribute_name_at(written[0], written[1]),
                                      f"invalid vector element type '{self.spec_words(specifiers)}'")
             else:
-                named = next((s for s in specifiers if isinstance(s, dict)), None)
+                named = next((s for s in specifiers if isinstance(s, dict) and s.get("type") != "AlignmentSpecifier"), None)
                 words = self.spec_words(specifiers)
                 plain = " ".join(w for w in words.split() if w not in _QUALS) or "int"
                 found = self.lookup(named["name"]) if named is not None and named.get("type") == "TypedefName" else None

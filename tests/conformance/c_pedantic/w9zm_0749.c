@@ -1,0 +1,1 @@
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int f(a, b) __attribute__((mode(ZZ))) enum s a[2][y] ; __attribute__((vector_size(3))) unsigned float [[deprecated]] b[(int [u])1] ; { return 2; }

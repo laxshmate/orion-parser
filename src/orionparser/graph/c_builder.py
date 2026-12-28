@@ -1272,7 +1272,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         width = field["width"]
         prebuilt = self.expr(width) if self.fn is not None and _has_statement_expression(width) else None
         begins = self.leading_attributes(self.start_of(member))
-        held = self.hold(self.check_bitfield, width, self.folded(width), None, begins,
+        at = self.start_of(width)
+        colon = self.source.rfind(":", 0, at) if at is not None else begins        # (its place for source_map: member_in_width)
+        held = self.hold(self.acting_on, ("later", colon), self.check_bitfield, width, self.folded(width), None, begins,
                          self.declaration_ft(info, []), begins)
         loc = self.loc(member)
         ct = (info["base"][0], info["base"][1])

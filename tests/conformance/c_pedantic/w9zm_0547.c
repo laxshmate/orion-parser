@@ -1,3 +1,1 @@
-int printf(const char *, ...); int scanf(const char *, ...); const char *q; int *p; char *c;
-
-void h(void) { printf("%[tt]", q, q); }
+int *ip; int h(int n) { return (ip 2); }

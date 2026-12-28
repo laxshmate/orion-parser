@@ -656,6 +656,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if getattr(error, "pending_flush", False) and isinstance(name_at, int) and name_at < error.offset \
                     and _declarator_open(error.source_text or "", name_at, error.offset):
                 continue                        # (a typo in a bound is corrected as its `]` is read)
+            operand = getattr(error, "operand", None)
+            if operand is not None and start is not None and until is not None and start < operand < until:
+                continue                        # (an operator whose last operand is read)
             holds = start is not None and until is not None and start <= error.offset < until
             bound = typo_limit if early or not holds else limit
             if at is not None and at < bound and until is not None and until <= bound:

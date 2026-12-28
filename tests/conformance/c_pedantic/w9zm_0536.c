@@ -1,3 +1,1 @@
-int printf(const char *, ...); int scanf(const char *, ...); const char *q; int *p; char *c;
-
-void h(void) { printf("%[a-z]%p", q, p); }
+struct k { int m; int n[4]; }; int xx[(1, 4)];

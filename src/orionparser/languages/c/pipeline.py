@@ -2297,6 +2297,10 @@ class CGrammar(DeclarationRules, LexicalRules):
                 # (after a width: what is wrong before that member comes first)
                 error.cut, error.completion = token.lexpos, text
                 error.unacted = getattr(error, "unacted", frozenset()) | {width}
+                # (it is read as a subscript of the last operand: before the operators that hold it, `1 / 0 [[x]]`)
+                height = _stack_height(parser, "INC")
+                last = parser.symstack[height - 1] if height else None
+                error.operand = (getattr(last, "span", None) or (getattr(last, "lexpos", None),))[0]
             raise error
         if self.c23_extension(token):
             try:
@@ -3435,9 +3439,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                 elif kinds[at] not in ("(", "["):
                     return None
         colon = next((at for at in range(opened + 1, len(kinds)) if kinds[at] == ":"), None) if opened is not None else None
-        if colon is None or kinds[colon - 1] not in ("declarator", "direct", "DECL_NAME", "specifiers"):
+        if colon is None or kinds[colon - 1] not in ("declarator", "direct", "DECL_NAME", "specifiers", ","):
             return None
-        if kinds[colon - 1] == "specifiers":
+        if kinds[colon - 1] in ("specifiers", ","):
             return stack[colon].lexpos
         node = stack[colon - 1].value
         while isinstance(node, dict) and node.get("type") != "Identifier":

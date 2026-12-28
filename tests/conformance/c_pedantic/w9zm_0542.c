@@ -1,3 +1,1 @@
-int printf(const char *, ...); int scanf(const char *, ...); const char *q; int *p; char *c;
-
-void h(void) { printf("%[]d%p", 1, q); }
+struct k { int m; int n[4]; }; const int y = 1; enum { A = __builtin_offsetof(struct k, n[y]) };
