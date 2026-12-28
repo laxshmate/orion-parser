@@ -245,7 +245,7 @@ def test_the_annotated_type_of_an_anonymous_class_is_inside_of_the_class():
 @pytest.mark.parametrize("call, bound", [
     ("f(b ? new @An(k) Q<>() { } : null)", None),               # the constant, when f is generic; else the field
     ("f((b ? null : (new @An(k) Q<>() { })))", None),
-    ("new C<>(b ? new @An(k) Q<>() { } : null)", None),
+    ("new C<>(b ? new @An(k) Q<>() { } : null)", "A.java::A.m(boolean)#1:k"),
     ("A.<Object>f(b ? new @An(k) Q<>() { } : null)", "A.java::A:k"),
     ("f(b ? new @An(k) Q<Object>() { } : null)", "A.java::A:k"),
     ("f(() -> new @An(k) Q<>() { })", "A.java::A:k"),           # javac rejects it when it depends on f
@@ -289,6 +289,14 @@ def test_a_type_that_is_called_a_value_is_no_valid_graph():
     g.nodes[use]["space"] = "value"
     assert validate_java_graph(g) == [f"{use} -> A.java::?B: a value name leads to an unresolved type",
                                       f"{use}: access 'type' of a value name"]
+
+
+@pytest.mark.parametrize("source", [
+    "{} package p;", "{} module m {{ }}", "{} class A {{ }}", "class A<{} T> {{ }}", "class A extends @An({0}) B {{ {0} int x; }}"])
+@pytest.mark.parametrize("call", ["f((new @An(k) Q<>() { }))", "f(b ? new @An(T.k) Q<>() { } : null)", "f(f(new @An(T.class) C() { }))"])
+def test_a_call_in_an_annotation_outside_of_every_class(source, call):
+    """javac parses it and rejects it later: no exception."""
+    graph(source.replace("@An({0})", "@An(" + call.replace("{", "{{").replace("}", "}}") + ")").format("@B(" + call + ")"))
 
 
 def test_labels():

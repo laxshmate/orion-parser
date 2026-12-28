@@ -3,8 +3,8 @@
     python tools/conformance/check_java_mutations.py --jdk "$ORION_JDK" [--mutation NAME ...] [--list]
 
 A mutation replaces one text in a copy of the modules (no file of the repository is touched).  The copy builds the graphs
-of tests/conformance/java_scope_cases and check_java_names.py compares them with javac's answers: a mutation is detected
-when a case differs or fails.  Without a mutation nothing may differ.  Exit code 1 when a mutation is not detected.
+of tests/conformance/java_scope_cases and java_open_cases, and check_java_names.py compares them with javac's answers: a
+mutation is detected when a case differs or fails.  Without a mutation nothing may differ.  Exit code 1 when a mutation is not detected.
 """
 from __future__ import annotations
 
@@ -647,8 +647,8 @@ MUTATIONS = [
      'pending += [item["then"], item["else"]]',
      'pending += [item["then"]]'),
     ("every part of an argument waits for its method", "java_builder",
-     '            if item is node:\n                return True',
-     '            return True'),
+     'return any(item is node for item in self.values(expression))',
+     'return True'),
     ("a class that waits for its method is seen as in the branch", "java_builder",
      '            header.other = _Scope(',
      '            other = _Scope('),
@@ -659,14 +659,14 @@ MUTATIONS = [
      'out.types.update(scope.types)',
      'out.types = {**scope.types, **out.types}'),
     ("the type variables of a local class are not in a late argument", "java_builder",
-     '        if scope.cls.local:\n            out.types.update(scope.cls.params)\n',
+     '        if scope.cls is not None and scope.cls.local:\n            out.types.update(scope.cls.params)\n',
      ''),
     ("a local type wins over the type variable of a class in a late argument", "java_builder",
      'out.types.update(scope.cls.params)',
      'out.types = {**scope.cls.params, **out.types}'),
     ("the type variables of every class are in a late argument", "java_builder",
-     '        if scope.cls.local:\n            out.types',
-     '        if True:\n            out.types'),
+     '        if scope.cls is not None and scope.cls.local:\n            out.types',
+     '        if scope.cls is not None:\n            out.types'),
     ("the type of an anonymous class is used from outside", "java_builder",
      'owner = _Owner(ctx.owner.node, ctx.owner.tail, ctx.owner.qualname)',
      'owner = ctx.owner'),
@@ -679,9 +679,6 @@ MUTATIONS = [
     ("behind 1 + the choice of the method does not matter", "java_builder",
      '        if scope.other is not None:\n            inner.other = _Builder.unclaused(scope.other)\n',
      ''),
-    ("two meanings that are the same are not decided", "java_builder",
-     'if parts[0][2] is others[0][2] or not self.allowed(names, others, scope, mode):',
-     'if not self.allowed(names, others, scope, mode):'),
     ("the choice of the method does not matter", "java_builder",
      '        if scope.other is None:\n            return parts\n',
      '        return parts\n'),
@@ -698,14 +695,8 @@ MUTATIONS = [
      '            return found.method\n',
      '            return True\n'),
     ("every meaning of a late name is allowed", "java_builder",
-     '        if parts[0][1] is not _FOUND:\n            return True\n        pending, seen',
-     '        return True\n        pending, seen'),
-    ("the meaning in the branch is always allowed", "java_builder",
-     '        if not self.allowed(names, parts, scope, mode):\n            return others\n',
-     ''),
-    ("the meaning in all scopes is always allowed", "java_builder",
-     'if parts[0][2] is others[0][2] or not self.allowed(names, others, scope, mode):',
-     'if parts[0][2] is others[0][2]:'),
+     '        if state is not _FOUND:\n            return True\n        if first',
+     '        return True\n        if first'),
     ("a late name can be a variable that is not constant", "java_builder",
      '(found.kind == J.D_ENUM or self.constant(found) is not None)',
      'True'),
@@ -727,15 +718,84 @@ MUTATIONS = [
     ("a type variable as a bound is not known", "java_builder",
      '        if "." not in name:\n            return self.find(name, scope, "types")[:2]\n',
      ''),
-    ("only fields behind a late name", "java_builder",
-     'for what in ("fields", "types"):',
-     'for what in ("fields",):'),
     ("a private member behind a type variable is allowed", "java_builder",
      '(variable or self.top(scope) is not self.top(found.scope))',
      'self.top(scope) is not self.top(found.scope)'),
     ("a private member of another class is allowed", "java_builder",
      '(variable or self.top(scope) is not self.top(found.scope))',
      'variable'),
+    ("a late name behind a type can be a variable that is not static", "java_builder",
+     'if what == "types" or member.static:',
+     'if True:'),
+    ("a field does not come before a type in a late name", "java_builder",
+     '                            pending.append((member, index + 1, False))\n                        break\n',
+     '                            pending.append((member, index + 1, False))\n'),
+    ("the constructor of new C<>() is a choice", "java_builder",
+     'generic = True if ctx.inferred else self.choice(ctx)',
+     'generic = self.choice(ctx)'),
+    ("every constructor infers type arguments", "java_builder",
+     'inferred=bool(node.get("diamond"))',
+     'inferred=node["type"] == "NewClass"'),
+    ("a method in a diamond infers type arguments", "java_builder",
+     '        ctx = ctx.but(inferred=bool(node.get("diamond")))\n',
+     '        ctx = ctx.but(inferred=ctx.inferred or bool(node.get("diamond")))\n'),
+    ("something static does not matter for a late type variable", "java_builder",
+     '        if first.__class__ is _TypeParam and detail:\n            return False\n',
+     ''),
+    ("a static class around a late name does not matter", "java_builder",
+     'is _Var and scope.around is not None and scope.around.static and',
+     'is _Var and False and'),
+    ("a late local variable is always behind something static", "java_builder",
+     '                and self.beside(scope).vars.get(names[0]) is not first:',
+     '                and True:'),
+    ("only fields behind a late name", "java_builder",
+     '("types",) if mode == "type" else ("fields", "types"):',
+     '("types",) if mode == "type" else ("fields",):'),
+    ("a class in an interface is not static", "java_builder",
+     '            or nesting == J.N_MEMBER and outer.category in (J.C_INTERFACE, J.C_ANNOTATION))',
+     ')'),
+    ("the names of an argument do not decide its method together", "java_builder",
+     'self.choices[key] = None if possible[True] == possible[False] else possible[True]',
+     'self.choices[key] = None'),
+    ("a branch with a pattern variable is not looked at", "java_builder",
+     '            while scope.kind == "flow":         # (a',
+     '            while False:         # (a'),
+    ("all names of an annotation are looked up as in a header", "java_builder",
+     'header if clause else self.unclaused(header), mode)',
+     'header, mode)'),
+    ("no name of an annotation is looked up as in a header", "java_builder",
+     'header if clause else self.unclaused(header), mode)',
+     'self.unclaused(header), mode)'),
+    ("the class literals say nothing about the method", "java_builder",
+     '                if item["name"] not in _NOT_TYPES:\n                    yield',
+     '                if False:\n                    yield'),
+    ("a class without <> says something about the method", "java_builder",
+     'item["type"] == "NewClass" and item.get("diamond") and "members" in item',
+     'item["type"] == "NewClass" and "members" in item'),
+    ("the right side of an operator is looked up as in a header for the choice", "java_builder",
+     'kind == "BinaryExpression" and child is item["right"] or',
+     ''),
+    ("a cast is looked up as in a header for the choice", "java_builder",
+     ' or kind == "CastExpression" and child is item["operand"]',
+     ''),
+    ("a branch is looked up as in a header for the choice", "java_builder",
+     '\n                        or kind == "ConditionalExpression" and child is not item["condition"]',
+     ''),
+    ("two meanings that are the same are not decided", "java_builder",
+     '        if parts[0][2] is others[0][2]:         # (the',
+     '        if False:         # (the'),
+    ("only one of two variables can be captured", "java_builder",
+     'for var in either[0] if either else ():',
+     'for var in either[0][:1] if either else ():'),
+    ("a late type name is a value", "java_builder",
+     '(self.space_of(index, names, mode), _NOWHERE, None,',
+     '(self.space_of(index, names, "value"), _NOWHERE, None,'),
+    ("the first part of a late name is a type", "java_builder",
+     'else J.SP_TYPE if mode == "type" else J.SP_VALUE\n\n    def allowed',
+     'else J.SP_VALUE\n\n    def allowed'),
+    ("a late name has the reason of an inherited one", "java_builder",
+     '(J.REASON_METHOD, (), found)',
+     '(J.REASON_INHERITED, (scope.around,), found)'),
 ]
 
 
@@ -757,12 +817,13 @@ def load(directory, module=None, old=None, new=None):
     return importlib.import_module("java_graph_mutant.java_builder").build_java_graph
 
 
-def cases_that_differ(build, prepared, stop=True):
+def cases_that_differ(build, prepared, opened, stop=True):
     found = []
-    for name, source, tree, lines in prepared:
+    for name, source, tree, lines in [*prepared, *opened]:
         try:
             g = build(source, path="Case.java", tree=tree)
-            wrong = names.J.validate_java_graph(g) or names.compare(source, tree, g, lines, name.startswith("open-"))[0]
+            wrong = names.J.validate_java_graph(g) or (
+                names.compare(source, tree, g, lines, name.startswith("open-"))[0] if lines[0][0].__class__ is str else names.compare_open(source, tree, g, lines))
         except Exception as error:              # a broken builder may fail in any way
             wrong = [f"{type(error).__name__}: {error}"]
         if wrong:
@@ -799,7 +860,8 @@ def main():
         spans, _ = names.blocks(stage / "answers")
         prepared = [(name, source, pipeline.parse(source), names.lines_of(stage / "answers", spans[f"{name}/{file}"]))
                     for name, (file, source) in cases.items()]
-        broken = cases_that_differ(load(stage), prepared, stop=False)
+        opened = names.ask_open_cases(args.jdk.resolve(), stage / "classes", stage / "open")
+        broken = cases_that_differ(load(stage), prepared, opened, stop=False)
         if broken:
             print("differs without a mutation:", *broken, sep="\n  ")
             return 1
@@ -807,7 +869,7 @@ def main():
         wanted = [m for m in MUTATIONS if not args.mutation or m[0] in args.mutation]
         for name, module, old, new in wanted:
             start = time.time()
-            found = cases_that_differ(load(stage, module, old, new), prepared)
+            found = cases_that_differ(load(stage, module, old, new), prepared, opened)
             print(f"{'detected' if found else 'MISSED  '} {name} ({time.time() - start:.1f} s)"
                   + (f": {found[0][0]}: {found[0][1][:110]}" if found else ""), flush=True)
             if not found:

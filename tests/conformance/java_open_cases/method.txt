@@ -1,0 +1,8 @@
+//# variable-of-a-late-argument
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; }
+class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int k = 1; void m() { final int k = 5; { M.f(M.b ? new @An(v = k) Q<>() { } : null); M.f(M.b ? null : (new @An(v = 1 + k) Q<>() { })); M.f(M.b ? new @An(v = k + 1) Q<>() { } : null); } } void n(Object o) { final int k = 5; { M.f(o instanceof String s ? new @An(v = true ? (int) k : 0) Q<>() { } : null); } } Object z = switch (1) { default -> { final int j = 5; yield (Runnable) () -> { final int j = 7, i = 8; M.f(M.b ? new @An(v = j) Q<>() { } : null); int l = i; }; } }; }
+//# type-of-a-late-argument
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; }
+class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static class T { static final int k = 8; static class S { static final int k = 9; } } <T extends P> void m() { M.f(M.b ? new @An(v = T.k) Q<>() { } : null); M.f(M.b ? new @An(v = T.S.k) Q<>() { } : null); M.f(M.b ? new @An(c = T.S.class) Q<>() { } : null); } void n() { class T { static final int k = 7; } { M.f(M.b ? new @An(c = T.class) Q<>() { } : null); M.f(M.b ? new @An(v = 1 + T.k) Q<>() { } : null); } } }

@@ -37,7 +37,7 @@ class A { static int k = 1; static boolean b; static <Z> Z f(Z z) { return z; } 
 //# late-choice-that-only-the-field-allows
 @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
 enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
-class A { static final int k = 1; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } void m(int j) { int k = 5; { g(b ? new @An(v = k) Q<>() { } : null); } } void n() { final int k = f(b ? 1 : 2); { g((b ? new @An(v = k) Q<>() { } : null)); } } void o() { final Integer k = 3; { g(b ? null : new @An(v = 1 + k) Q<>() { }); } } }
+class A { static final int k = 1; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } void m(int j) { int k = 5; { g(b ? new @An(v = k) Q<>() { } : null); } } void n() { final int k = f(b ? 1 : 2); { g((b ? new @An(v = k) Q<>() { } : null)); } } void o() { final Integer k = 3; { g(b ? null : new @An(v = 1 + k) Q<>() { }); new D(b ? new @An(v = k) Q<>() { } : null); new G<>(g(b ? new @An(v = k) Q<>() { } : null)); } } static class D { D(Object o) { } } static class G<Z> { G(Z z) { } } }
 //# late-choice-between-the-same
 @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
 enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
@@ -66,6 +66,46 @@ class A { static class T { static final E Y = E.X; } static boolean b; static <Z
 @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
 enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
 class W { static class T { private static final int k = 3; } } class A extends W { static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } <T extends P> void m() { f(b ? new @An(v = T.k) Q<>() { } : null); } void n() { class T { static final int k = 4; } { f(b ? new @An(v = T.k) Q<>() { } : null); } } }
+//# late-choice-and-something-static
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { final int j = 1; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } static class N { Object z = switch (1) { default -> { final int k = 5; yield (Runnable) () -> { final int k = 7; f(b ? new @An(v = k) Q<>() { } : null); }; } }; } void m() { record R() { static final Object z = switch (1) { default -> { final int j = 6; yield (Runnable) () -> { final int j = 7; f(b ? new @An(v = j) Q<>() { } : null); }; } }; } } interface I { class M { Object z = switch (1) { default -> { final int j = 6; yield (Runnable) () -> { final int j = 7; f(b ? new @An(v = j) Q<>() { } : null); }; } }; } } }
+//# late-choice-and-a-static-class-between
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static int k = 1; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } <T extends P> void m() { class T2 { } enum I { X; void n() { class T { static final int k = 7; } { f(b ? new @An(v = T.k) Q<>() { } : null); } } } } }
+//# late-choice-and-a-variable-that-is-not-static
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { final int k = 1; static class T { final int k = 8; } static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } <T extends P> void m() { f(b ? new @An(v = T.k) Q<>() { } : null); } static void n() { { g(b ? new @An(v = k) Q<>() { } : null); } } class B { static void o() { final int k = 5; { f(b ? null : new @An(v = k) Q<>() { }); } } } }
+//# late-choice-and-a-type-of-the-name-behind-it
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static class T { static final Integer k = 8; static class k { } } static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } <T extends P> void m() { f(b ? new @An(v = T.k) Q<>() { } : null); } }
+//# late-choice-and-a-variable-before-the-type-behind-it
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static class T { static int k = 8; static class k { static final int j = 1; } } static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } <T extends R> void m() { f(b ? new @An(v = T.k.j) Q<>() { } : null); } } class R { static class k { static final int j = 2; } }
+//# late-choice-and-two-type-variables-behind-something-static
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } void m() { record R<T extends P>() { <T extends P> void n() { f(b ? new @An(v = 1 + T.k) Q<>() { } : null); } } } }
+//# late-choice-that-another-name-decides
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; W w() default @W(0); Class<?> c() default Object.class; E e() default E.X; }
+@interface W { int value(); } enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int k = 1; static final int j = 2; static int i = 3; static class T { static final int k = 4; } static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } void m() { final int k = 5; int j = 6; { g(b ? new @An(v = k + j) Q<>() { } : null); g(b ? new @An(v = k) Q<>() { } : b ? null : (new @An(v = j) Q<>() { })); } } void n(Object o) { final int k = 5, i = 6; { f(b ? new @An(v = true ? 1 + k : (int) i) Q<>() { } : null); f(b ? new @An(v = (@An(v = i) int) k) Q<>() { } : null); f(b ? new @An(v = i, w = @W(k)) Q<>() { } : null); f(o instanceof String s ? new @An(v = k) Q<>() { } : new @An(v = i) Q<>() { }); } } <T> void o() { final int k = 5; { g(b ? new @An(v = k, c = T.class) Q<>() { } : null); } } <T extends P> void p() { final int i = 6; { f(b ? new @An(v = 1 + T.k + i) Q<>() { } : null); } } }
+//# late-choice-with-a-pattern-variable-in-another-branch
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static class T { static final int k = 4; } static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } void m(Object o) { class T { static int k = 5; } { g(o instanceof C T ? new @An(v = 3) Q<>() { } : new @An(v = T.k) Q<>() { }); } } }
+//# late-choice-and-names-in-the-header-or-not
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; int w() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static int k = 1; static final int j = 2; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } void m() { class L<T extends P> { static class T { static int k = 9; } void n() { f(b ? new @An(v = T.k) Q<>() { } : null); } } class M<T extends C> { static int k = 1; static class T { static final int k = 9; } void n() { final int k = 5; { f(b ? new @An(v = k + T.k) Q<>() { } : null); f(b ? new @An(v = k, w = (int) T.k) Q<>() { } : null); f(b ? new @An(v = k, w = true ? T.k : 0) Q<>() { } : null); f(b ? new @An(v = k, w = false ? 0 : T.k) Q<>() { } : null); } } } } void o() { final int k = 5; int j = 6; { f(b ? new @An(v = k) Q<>() { } : new @An(v = j) C() { }); } } }
+//# constructor-that-infers-type-arguments-has-no-choice
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int k = 1; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } static class D<Z> { D(Z z) { } D(Q<String> z) { } } void m() { final int k = 5; { new D<>(b ? new @An(v = k) Q<>() { } : null); new D<>(b ? null : (new @An(v = 1 + k) Q<>() { })) { }; g(new D<>(b ? new @An(v = k) Q<>() { } : null)); new D<Object>(new D<>(b ? new @An(v = k) Q<>() { } : null)); } } }
 //# group-of-a-pattern-is-a-scope-of-its-own
 @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
 enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
