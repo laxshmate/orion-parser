@@ -1370,6 +1370,8 @@ class DeclChecks:
         if self.names_unresolved(e):
             if e.get("type") == "TypeName":     # (what is written before the name that is not known)
                 self.acting_on(None, self.type_name_beginning, e)
+                if not self.names_unresolved(e["specifiers"]):
+                    self.acting_on(None, self.check_attribute_parse, self.type_name_groups(e)[0])
                 self.acting_on(None, self.check_attribute_parse, self.type_name_groups(e)[1])
             return
         self.acting_on(None, self.attribute_operands, e)

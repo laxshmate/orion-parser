@@ -898,7 +898,7 @@ class AttributeChecks:
                 continue                    # (a label is no subject of it: ignored)
             self.label_statement = None if not labelled else self.cur_decl if kind != "label" else declarator
             self.about(self.label_statement)
-            if wanted is not None and not (wanted & subjects):
+            if wanted is not None and not (wanted & (subjects if not labelled else {"label"})):
                 if error:
                     at = getattr(self, "attr_declarator_at", None)
                     if name == "ext_vector_type" and t is not None and t[0] in ("p", "a", "f") \

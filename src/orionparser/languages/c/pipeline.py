@@ -1825,7 +1825,11 @@ class CGrammar(DeclarationRules, LexicalRules):
             # (no name: the builder's name for the declarator is where the declaration starts)
             first = next((sym for sym in reversed(self._parser.symstack) if sym.type == "specifiers"), None)
             if first is not None and isinstance(getattr(first, "lexpos", None), int):
-                self.pending_unacted |= {first.lexpos, self.source.rfind(":", 0, start or 0)}  # (a bit-field: at its `:`)
+                self.pending_unacted |= {first.lexpos}
+                colon = next((sym for sym in reversed(self._parser.symstack[-2:]) if sym.type == ":"), None)
+                colon = self.source.rfind(":", 0, start or 0) if colon is None else colon.lexpos
+                if colon >= 0 and not self.source[colon + 1:start].strip():
+                    self.pending_unacted |= {colon}             # (a bit-field: at its `:`)
 
     @staticmethod
     def start_of(p, index):
@@ -2200,8 +2204,9 @@ class CGrammar(DeclarationRules, LexicalRules):
 
     def before_declarator(self, error, parameter=True):
         """``error``, reported before Sema acts on the declarator being read (``parameter``: nor on the parameter)."""
-        for name in (self.declarator_read(self._parser)[1], self.parameter_read(self._parser)[1] if parameter else None):
-            if name is not None:
+        read = self.parameter_read(self._parser)[1]
+        for name in (self.declarator_read(self._parser)[1], read if parameter else None):
+            if name is not None and (parameter or name != read):
                 error.unacted = getattr(error, "unacted", frozenset()) | {name}
         return error
 

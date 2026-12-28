@@ -573,6 +573,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             first = None
         for at, until, message, early, start, acting, whole in unit.collected_semantic:
             specified = isinstance(acting, tuple) and acting[0] == "specifiers"
+            if at is not None and at > error.offset and "'regparm'" in message \
+                    and getattr(error, "message", "").startswith("'void' must be the first"):
+                continue                # (written after the parameter list: made with it, once its parameters are read)
             if specified and acted_from is None and at is not None and isinstance(acting[1], int) and at > acting[1] \
                     and getattr(error, "after_specified", False) and "'regparm'" in message:
                 continue                # (written after the name: it goes to the specified type once that is made)
@@ -642,7 +645,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     continue            # (an error about the name `f` of `f(`: Sema acts on it after the declarator)
                 if implicit and "cannot have __fp16 type" in message and at >= error.offset:
                     continue
-                found.append((at, message, start, until, specified))
+                found.append((at, message, start, until, specified, acting))
         if not found and first is not None:
             return first[1]
         if found or (complete and (unacted or getattr(error, "pedantic", False)) and not extra.get("tolerant")):
@@ -677,7 +680,9 @@ def _first_found(found):
         # (two expressions: the one that ends before the other starts was acted on first, whatever the order the
         # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
         if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4] \
-                and "_Atomic cannot be applied" not in item[1]:      # (made with the declarator, after its bounds)
+                and "_Atomic cannot be applied" not in item[1] \
+                and not (first[5] is None and isinstance(item[5], int)):
+            # (but for what is made with the declarator, after its bounds and the width of a bit-field are read)
             first = item
     return first[1]
 

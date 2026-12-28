@@ -1083,6 +1083,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                         at = self.start_of(field["width"])
                         colon = self.source.rfind(":", 0, at) if at is not None else self.start_of(member)
                         self.check_attribute_parse([g for g in groups if at is None or g < at])
+                        if groups and not self.names_unresolved(field["width"]):
+                            # (the attributes of its type are made with the declarator, before ActOnField)
+                            self.operand_errors(field["width"])
+                            self.check_attribute_parse([g for g in groups if at is not None and g > at])
+                            counts = self.type_attribute_errors(groups, [], None, self.specified_ft(info))
+                            self.acting_on(("later", colon), self.release, [kept[:3] for kept in counts[0] + counts[1]])
                         self.acting_on(("later", colon), self.check_member, node, None,
                                        self.declaration_ft(info, []), None, [], field["width"], None,
                                        self.leading_attributes(self.start_of(member)), seen)
