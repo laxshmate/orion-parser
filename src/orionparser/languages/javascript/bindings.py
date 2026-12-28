@@ -5,20 +5,20 @@ from .strict import STRICT_IDENTIFIERS
 
 
 def bound_names(pattern):
-    kind = pattern["type"]
-    if kind == "Identifier":
-        yield pattern["name"]
-    elif kind == "AssignmentPattern":
-        yield from bound_names(pattern["left"])
-    elif kind == "RestElement":
-        yield from bound_names(pattern["argument"])
-    elif kind == "ArrayPattern":
-        for element in pattern["elements"]:
-            if element is not None:
-                yield from bound_names(element)
-    elif kind == "ObjectPattern":
-        for prop in pattern["properties"]:
-            yield from bound_names(prop if prop["type"] == "RestElement" else prop["value"])
+    pending = [pattern]
+    while pending:
+        pattern = pending.pop()
+        kind = pattern["type"]
+        if kind == "Identifier":
+            yield pattern["name"]
+        elif kind == "AssignmentPattern":
+            pending.append(pattern["left"])
+        elif kind == "RestElement":
+            pending.append(pattern["argument"])
+        elif kind == "ArrayPattern":
+            pending.extend(element for element in reversed(pattern["elements"]) if element is not None)
+        elif kind == "ObjectPattern":
+            pending.extend(prop if prop["type"] == "RestElement" else prop["value"] for prop in reversed(pattern["properties"]))
 
 
 class BindingRules:
@@ -117,6 +117,22 @@ def copy_range(node):
 
 def assignment_pattern(grammar, node, offset, nested=False, *, allow_expression=False):
     """Reinterpret a cover array/object literal in an assignment-target context."""
+    # The conversions of nested literals wait on a list, not on Python's stack.
+    waiting, result = [_convert(grammar, node, offset, nested, allow_expression)], None
+    while waiting:
+        try:
+            node, nested = waiting[-1].send(result)
+        except StopIteration as finished:
+            waiting.pop()
+            result = finished.value
+        else:
+            waiting.append(_convert(grammar, node, offset, nested, allow_expression))
+            result = None
+    return result
+
+
+def _convert(grammar, node, offset, nested, allow_expression):
+    """One literal of assignment_pattern: yields each part to convert, with ``nested``, and gets its pattern back."""
     kind = node["type"]
     if not allow_expression and grammar.is_simple_target(node, offset):
         return node
@@ -125,7 +141,7 @@ def assignment_pattern(grammar, node, offset, nested=False, *, allow_expression=
             return node
         raise grammar.error(offset, "parenthesized destructuring pattern")
     if nested and kind == "AssignmentExpression" and node["operator"] == "=":
-        target = assignment_pattern(grammar, node["left"], offset, nested=True, allow_expression=allow_expression)
+        target = yield node["left"], True
         return {"type": "AssignmentPattern", "left": target, "right": node["right"], "range": copy_range(node)}
     if nested and kind in {"ArrayPattern", "ObjectPattern"}:
         return node
@@ -143,12 +159,12 @@ def assignment_pattern(grammar, node, offset, nested=False, *, allow_expression=
         elif item["type"] == "SpreadElement":
             if not allow_expression and (index + 1 != len(items) or id(node) in grammar.trailing_comma):
                 raise grammar.error(offset, "rest element must be last")
-            target = assignment_pattern(grammar, item["argument"], offset, nested=allow_expression, allow_expression=allow_expression)
+            target = yield item["argument"], allow_expression
             if not allow_expression and not is_array and not grammar.is_simple_target(target, offset):
                 raise grammar.error(offset, "invalid object rest target")
             children.append({"type": "RestElement", "argument": target, "range": copy_range(item)})
         elif is_array:
-            children.append(assignment_pattern(grammar, item, offset, nested=True, allow_expression=allow_expression))
+            children.append((yield item, True))
         else:
             if item["method"] or item["kind"] != "init":
                 if allow_expression:
@@ -156,7 +172,7 @@ def assignment_pattern(grammar, node, offset, nested=False, *, allow_expression=
                     continue
                 raise grammar.error(offset, "method in assignment pattern")
             grammar.cover_errors.pop(id(item), None)
-            value = assignment_pattern(grammar, item["value"], offset, nested=True, allow_expression=allow_expression)
+            value = yield item["value"], True
             children.append({**item, "value": value})
     grammar.cover_errors.pop(id(node), None)
     pattern = {"type": "ArrayPattern" if is_array else "ObjectPattern", field: children, "range": copy_range(node)}

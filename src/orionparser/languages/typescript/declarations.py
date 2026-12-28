@@ -174,7 +174,7 @@ class DeclarationRules:
             self.first_pass_contexts[id(p[0])] = p.lexpos(1)
         if getattr(p.slice[1], "missing_identifier", False):
             # Decorators without a class in the first pass: the compiler does not count what they hold.
-            p[0]["type"] = "MissingDeclaration"
+            p[0]["type"] = "TSMissingDeclaration"
 
     def p_typed_import_specifier(self, p):
         """import_name : SPEC_TYPE module_name
@@ -824,6 +824,9 @@ class DeclarationRules:
         """export_decl : EXPORT DEFAULT assignment SEMICOLON
                        | EXPORT DEFAULT default_declaration"""
         decl = p[3]
+        if decl["type"] == "TSMissingDeclaration":
+            p[0] = {"type": "TSMissingDeclaration"}
+            return
         if len(p) == 4 and (decl.get("decorators") or decl.get("modifiers")):
             self.prepend_declaration_modifier(decl, "default", p.lexpos(2))
             self.prepend_declaration_modifier(decl, "export", p.lexpos(1))
@@ -833,6 +836,16 @@ class DeclarationRules:
                 return
         super().p_default_export(p)
 
+    def p_export_decl(self, p):
+        """export_decl : EXPORT variable_declaration SEMICOLON
+                       | EXPORT lexical_declaration SEMICOLON
+                       | EXPORT function_declaration
+                       | EXPORT class_declaration"""
+        if p[2]["type"] == "TSMissingDeclaration":
+            p[0] = {"type": "TSMissingDeclaration"}
+        else:
+            super().p_export_decl(p)
+
     def p_ts_export(self, p):
         """export_decl : EXPORT ts_alias
                        | EXPORT ts_interface
@@ -841,6 +854,10 @@ class DeclarationRules:
                        | EXPORT import_decl
                        | EXPORT ts_ambient
                        | EXPORT modified_decl"""
+        if p[2]["type"] == "TSMissingDeclaration":
+            # The compiler keeps the word as a modifier of the empty declaration, which exports nothing.
+            p[0] = {"type": "TSMissingDeclaration"}
+            return
         if p[2]["type"].startswith(("Export", "TSExport", "TSNamespaceExport")):
             p[0] = self.prepend_declaration_modifier(p[2], "export", p.lexpos(1))
             return

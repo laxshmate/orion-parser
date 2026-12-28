@@ -77,7 +77,7 @@ def refused_name(stack, scope, previous, peek):
     if imported and kind == "LBRACE":
         following = peek()
         return None if following is None or following.value == "as" else (1003, None)
-    if kind == "IMPORT" and stack[-2] in {"module_items", "body", "EXPORT"}:
+    if kind == "IMPORT" and stack[-2] in {"module_items", "body", "EXPORT", "RPAREN", "ELSE", "DO", "COLON"}:
         following = peek()
         if following is not None and following.value in {"=", ","}:
             return 1109, following
@@ -94,7 +94,7 @@ _TYPE_FIELDS = frozenset({"typeAnnotation", "returnType", "typeParameters", "typ
 _OPAQUE = frozenset({"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression", "TSDeclareFunction",
                      "TSModuleDeclaration", "TSEnumDeclaration", "TSInterfaceDeclaration", "TSTypeAliasDeclaration",
                      "TSImportEqualsDeclaration", "TSIndexSignature", "ImportDeclaration", "ExportAllDeclaration",
-                     "TSExportAssignment", "TSNamespaceExportDeclaration", "MissingDeclaration"})
+                     "TSExportAssignment", "TSNamespaceExportDeclaration", "TSMissingDeclaration"})
 
 
 def _binding(node, pending):
@@ -144,7 +144,7 @@ def holds_await(statement):
         statement = statement.get("declaration") or {"type": "TSExportAssignment"}
         if statement["type"] not in {"VariableDeclaration", "FunctionDeclaration", "ClassDeclaration"}:
             return False
-    if statement.get("declare") or statement["type"] in {"MissingDeclaration", "ImportDeclaration", "ExportAllDeclaration", "TSExportAssignment"}:
+    if statement.get("declare") or statement["type"] in {"TSMissingDeclaration", "ImportDeclaration", "ExportAllDeclaration", "TSExportAssignment"}:
         return False
     pending = [statement]
     if statement["type"] == "FunctionDeclaration":
@@ -253,6 +253,49 @@ def kept_region(rows, offset):
     return rows[first].start, max(rows[index].end, offset + 1)
 
 
+def in_region(rows, ends, offset):
+    """Whether the statement at an offset is one of those that the compiler parses again.
+
+    ``rows`` are the statements of the first pass up to the offset at least, ``ends`` the ends of the statements before it
+    in the final reading.  The result is None when a statement counts of which the flag is None, that is, not known.
+    """
+    index = 0
+    while True:
+        start = next((i for i in range(index, len(rows)) if rows[i].awaits is not False), None)
+        if start is None or rows[start].start >= offset:
+            return False
+        if any(row.awaits is None for row in rows[start:]):
+            return None
+        index = next((i for i in range(start, len(rows)) if not rows[i].awaits), len(rows))
+        for end in ends[bisect_right(ends, rows[start].start):]:
+            if index < len(rows) and end == rows[index].start:
+                break
+            if index < len(rows) and end > rows[index].start:
+                index = next((i for i in range(index + 1, len(rows)) if not rows[i].awaits), len(rows))
+        else:
+            return True
+
+
+_BLOCKS = frozenset({"BlockStatement", "FunctionDeclaration", "ClassDeclaration", "SwitchStatement", "TryStatement", "TSInterfaceDeclaration",
+                     "TSEnumDeclaration", "EmptyStatement", "DoWhileStatement", "TSMissingDeclaration"})
+
+
+def needs_semicolon(statement, last):
+    """Whether a statement that ends with the character ``last`` still lacks its semicolon."""
+    while True:
+        kind = statement["type"]
+        if kind in _BLOCKS or last == ";" or kind == "TSModuleDeclaration" and statement.get("body"):
+            return False
+        inner = (statement.get("alternate") or statement["consequent"] if kind == "IfStatement" else
+                 statement["body"] if kind in {"ForStatement", "ForInStatement", "ForOfStatement", "WhileStatement", "WithStatement",
+                                               "LabeledStatement"} else
+                 statement.get("declaration") if kind == "ExportNamedDeclaration" or kind == "ExportDefaultDeclaration" else None)
+        if inner is None or not inner["type"].endswith(("Statement", "Declaration")):
+            # The first pass reports a missing semicolon behind the brace of a type at the same place.
+            return last != "}" or kind in {"ExpressionStatement", "VariableDeclaration", "ReturnStatement", "ThrowStatement"}
+        statement = inner
+
+
 def assemble(rows, errors, parse_again, fail):
     """The segments of the final file.  ``fail`` is called for the first diagnostic that survives, and raises.
 
@@ -282,6 +325,7 @@ def assemble(rows, errors, parse_again, fail):
         if low < high:
             fail(errors[low])
 
+    lexical = {error.token_start: error for error in reversed(errors) if hasattr(error, "token_start")}
     segments = []
     position, start = 0, following(0, True)
     while start != -1:
@@ -307,9 +351,8 @@ def assemble(rows, errors, parse_again, fail):
         segments.append(Segment(rows[start].start, end, None, parsed=parsed))
         if position >= 0 and end == rows[position].start:
             # The compiler has scanned the first token of the statement that follows, with its lexical error.
-            for error in errors:
-                if getattr(error, "token_start", None) == rows[position].first:
-                    fail(error)
+            if rows[position].first in lexical:
+                fail(lexical[rows[position].first])
         start = following(position, True) if position >= 0 else -1
     if position >= 0 and rows:
         keep(position, len(rows))
@@ -333,6 +376,9 @@ def join(source, segments, kept_body, kept_tokens, kept_comments):
         else:
             statements, own_comments = kept_body[segment.first:segment.last], kept_comments
             own_tokens = kept_tokens[bisect_left(offsets, segment.start):bisect_left(offsets, segment.end)]
+        # The tokens that the first pass has skipped before the segment belong to no statement.
+        tokens.extend(kept_tokens[bisect_left(offsets, reached):bisect_left(offsets, segment.start)])
+        comments.update((start, text) for start, text in kept_comments.items() if reached <= start < segment.start)
         body.extend(statements)
         tokens.extend(own_tokens)
         limit = segments[index + 1].start if index + 1 < len(segments) else len(source)
