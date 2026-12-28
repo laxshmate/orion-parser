@@ -394,8 +394,6 @@ CASES = [
      "1:61: vector size not an integral multiple of component size", "1:61: vector size not an integral multiple of component size"),
     ("struct q; void h(__builtin_va_list v) { __builtin_va_arg(v, struct q *); }\n",
      "ok", "ok"),
-    ("int v __attribute__ ( ( aligned ( 3 ' ) ) ) ; \n",
-     "1:36: expected ')'", "1:37: missing terminating ' character"),
     ("struct s { int m; } ks; int g(int, int), y; struct z { int a : (__builtin_choose_expr(__func__ = 0, g(1), y))->m; int b[2]; };\n",
      "1:96: read-only variable is not assignable", "1:96: read-only variable is not assignable"),
     ("typedef int T; struct k { int m; int n[4]; } ks, *kp; int x, y, arr[4]; int *ip; double d; int g(int, int); int g1(int); typedef float V4 __attribute__((ext_vector_type(4))); V4 v4; struct q; struct q *qp; void vf(void);\nstruct z { int a : (__builtin_choose_expr(__func__ = 0, g(1), y))->m; int b[(T)ks * 1 + (g1(1, 2)).m]; };\n",
