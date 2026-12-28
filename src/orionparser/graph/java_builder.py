@@ -818,10 +818,11 @@ class _Builder:
             self.unresolved_edge(node, name, space, access, reason)
         return node
 
-    @staticmethod
-    def maybe_capture(var, ctx):
-        """A name that is not decided can be this variable."""
-        if var.__class__ is _Var and var.owner is not None and var.owner is not ctx.owner:
+    def maybe_capture(self, var, ctx):
+        """A name that is not decided can be this variable.  Not so in the header of a class when it is no constant: the
+        values there are those of annotations."""
+        if var.__class__ is _Var and var.owner is not None and var.owner is not ctx.owner \
+                and (ctx.scope.kind != "header" or self.constant(var) is not None):
             var.maybe_captured = True
 
     def unresolved_edge(self, node, name, space, access, reason):
