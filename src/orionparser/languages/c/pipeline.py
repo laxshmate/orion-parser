@@ -2076,6 +2076,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         self.statement_attributes = {}   # start of a statement -> (offset, message) of an attribute (after_attributes)
         self.kind_errors = {}            # offset of a declared name -> "redefinition … as different kind of symbol"
         self.pending_chunks = []         # (place, offset, message): errors of declarator chunks (chunk_error)
+        self.declared_tag = None
         self.pending_prototypes = []     # (offset, message): -Wstrict-prototypes not reported yet (report_prototypes)
         self.deferred_head = []          # Sema's errors of a K&R definition's declarator (declaration_head_checks)
 
@@ -2291,8 +2292,11 @@ class CGrammar(DeclarationRules, LexicalRules):
             # (`(x) [[y]]`, `int a, [[y]] b;`, `g[[0]]`: refused before the attributes are read as such, ProhibitCXX11Attributes; audit9 Zc)
             error = self.error(token.lexpos, "an attribute list cannot appear here")
             text = completion(parser, parser.statestack)
-            if text is not None and not getattr(error, "pending_flush", False) and self.member_in_width() is not None:
-                error.cut, error.completion = token.lexpos, text        # (after a width: what is wrong before it comes first)
+            width = self.member_in_width()
+            if text is not None and not getattr(error, "pending_flush", False) and width is not None:
+                # (after a width: what is wrong before that member comes first)
+                error.cut, error.completion = token.lexpos, text
+                error.unacted = getattr(error, "unacted", frozenset()) | {width}
             raise error
         if self.c23_extension(token):
             try:

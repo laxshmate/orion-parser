@@ -1,0 +1,1 @@
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int f(__attribute__((section(1))) __typeof__(u) __attribute__((aligned(u))) (*a)(int a, int b[y]) , __attribute__((unused)) __typeof__(y ?: 1) __attribute__((section(1))) b , __attribute__((aligned(08))) _Alignas(3) int [u] ) 5;

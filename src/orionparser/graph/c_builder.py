@@ -1101,7 +1101,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                             # (the attributes of its type are made with the declarator, before ActOnField)
                             self.operand_errors(field["width"])
                             self.check_attribute_parse([g for g in groups if at is not None and g > at])
-                            self.acting_on(("later", colon), self.release_specified, info)
+                            held, info["held"] = info.get("held") or (), ()
+                            self.acting_on(("later", colon), self.release, [kept[:3] for kept in held])
                             counts = self.type_attribute_errors(groups, [], None, self.specified_ft(info))
                             self.acting_on(("later", colon), self.release, [kept[:3] for kept in counts[0] + counts[1]])
                         self.acting_on(("later", colon), self.check_member, node, None,
