@@ -422,7 +422,7 @@ class SemanticChecks(AnalysisWarnings):
 
     def check_return(self, s, value):
         # (Clang's ActOnReturnStmt runs before the `;` is looked for: the end of the value bounds it)
-        self.about(s.get("expression"))
+        self.about(s.get("expression"), written=True)
         if not self.check_on or self.fn is None:
             return
         fct = self.resolve(self.ctype.get(self.fn.node))

@@ -3473,6 +3473,8 @@ class Evaluator:
                 return None
             if part["type"] == "SubscriptExpression":
                 index = self.value(part["index"])
+                if index is None and not self.folding:
+                    index = self.fold_int(part["index"])        # (CheckEvalInICE: whatever folds, `n[(1, 2)]`)
                 rct, dims = resolved
                 if index is None or rct[1][:1] != (ARR,):
                     return None

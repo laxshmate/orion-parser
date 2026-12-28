@@ -219,7 +219,13 @@ class DeclChecks:
             for b in bounds:
                 self.fold_vla.add(id(b))
         values = [self.vla_fold(b) for b in vla]
-        if not typedef_vla and all(isinstance(v, int) and v >= 0 for v in values):
+        large = next((v for v in values if isinstance(v, int) and v.bit_length() > (32 if self.int_bits("long") == 32 else 61)),
+                     None)
+        if large is not None and where in ("field", "init"):
+            self.about(last)
+            self.reject(name_offset, f"array is too large ({large} elements)")
+            return
+        if large is None and not typedef_vla and all(isinstance(v, int) and v >= 0 for v in values):
             self.about(last)            # (the values were asked for)
             self.reject(name_offset, "variable length array folded to constant array as an extension",
                         pedantic=True)
