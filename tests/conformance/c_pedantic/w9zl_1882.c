@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int k = _Alignof(__typeof__(g[0]) __attribute__((may_alias, aligned(4))) [2]);
+struct b { int m, k; }; void *x(int) __attribute__((alloc_align(8 - 7 + 0 * (_Generic("enum b", char *: 8)))));

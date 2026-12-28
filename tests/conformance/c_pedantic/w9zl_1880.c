@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int f(struct s x[1.5] __attribute__((unused, aligned(8))), _Alignas(3) int y1) 5;
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); void h(int n) { switch (sv) { case 2: ; case n: n = ; } goto X; }

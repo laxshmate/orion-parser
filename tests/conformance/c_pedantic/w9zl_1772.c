@@ -1,1 +1,1 @@
-extern struct t *gp; int f(x, y) union t **x; union t (*y)[2]; { return 0; }
+extern struct t *gp; struct z { int x __attribute__((alloc_size(sizeof(union t)))); };

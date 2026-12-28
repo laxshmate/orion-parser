@@ -1,1 +1,1 @@
-enum t { A0 = 8 }; typedef int t; struct z { int x __attribute__((aligned(sizeof("enum t"[0]) * 8), unused)); };
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); void h(void) { switch (y) { case sizeof(__attribute__((aligned(sizeof(__typeof__(int) __attribute__((unused)))))) __typeof__(vf) __attribute__((aligned(sizeof(int)))) (*)): ; } }

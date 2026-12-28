@@ -1,2 +1,1 @@
-union b { int m; long k; } b;
-void *x(int) __attribute__((alloc_align(8 - 7 + 0 * (sizeof(union qb *) ? 8 : 4))));
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int f(__typeof__(struct s) __attribute__((may_alias, vector_size(16))) (*x)[3]);

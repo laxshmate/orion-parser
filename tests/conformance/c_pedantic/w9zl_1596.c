@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); _Atomic(_Atomic(__typeof__(int)) __attribute__((aligned(8))) [2]) *k;
+void h(int n) { L: __attribute__((ext_vector_type(4))) int X __attribute__((aligned(3))); }

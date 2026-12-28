@@ -1,1 +1,2 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int k = sizeof(int (*)(__typeof__(int[-1]) x[1.5]  u));
+#pragma GCC diagnostic ignored "-Wpedantic"
+struct t { int b; }; struct z { struct __attribute__((packed)) t { char c; int a; } i; int x __attribute__((unused, aligned(sizeof(t)))); };

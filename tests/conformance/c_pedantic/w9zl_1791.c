@@ -1,1 +1,2 @@
-typedef struct t { int b; } t; int (*f)(int x[(sizeof(enum t)) + 1], const union t *y);
+#pragma GCC diagnostic ignored "-Wpedantic"
+struct t { int b; }; int f(int (*x)(struct t *), struct t { enum u { B } d; } );

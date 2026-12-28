@@ -1,1 +1,2 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); struct s __attribute__((noinline)) _Alignas(4) (f)(void);
+#pragma clang diagnostic ignored "-Wgnu"
+struct t { int b; }; void h(void) { int f(int (*x)(enum t *p, union t *r), int (*y)(struct __attribute__((packed)) t { char c; int a; } )); }

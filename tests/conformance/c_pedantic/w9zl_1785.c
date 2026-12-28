@@ -1,2 +1,2 @@
-#pragma clang diagnostic ignored "-Wgnu"
-enum t { A0 = 8 }; int f(int x __attribute__((aligned(_Generic("union t {", char *: 8)))));
+#pragma clang diagnostic error "-Wpedantic"
+int t; struct z { int a; } __attribute__((nonnull(_Alignof(enum t))));

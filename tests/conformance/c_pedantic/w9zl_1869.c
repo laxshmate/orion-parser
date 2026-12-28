@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); void h(void) { struct q x  = y.m; }
+enum t { A0 = 8 }; typedef int t; int f(x, y) struct t { struct u { int c; } d; } *x; int y __attribute__((alloc_align(sizeof(enum t (*)(enum t))))); { return 0; }

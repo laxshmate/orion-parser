@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); __typeof__(vf) __attribute__((mode(SI))) (*f(void))(int);
+void h(int n) { L: __attribute__((mode(SF), aligned(3))) int x; }

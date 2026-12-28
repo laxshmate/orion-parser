@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); void h(void) { (void)&(__typeof__(enum e) __attribute__((vector_size(16)))){ 0 }; }
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); extern _Atomic(__typeof__(int)) (__attribute__((unused)) x), (*(*w)(void))[2] __attribute__((aligned(4))) __attribute__((unused));

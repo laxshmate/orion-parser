@@ -1,2 +1,1 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-struct t { int b; }; struct z { struct __attribute__((packed)) t { char c; int a; } i; int x __attribute__((unused, aligned(sizeof(t)))); };
+union t; typedef struct u { int q; } t; typedef int x __attribute__((aligned(_Generic("\"struct t", char *: 8))));

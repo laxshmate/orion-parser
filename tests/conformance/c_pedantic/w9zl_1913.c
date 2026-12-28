@@ -1,1 +1,1 @@
-struct t { int b; }; int f(x, y) enum t *x; int y __attribute__((nonnull(_Generic((enum t *)0, enum t *: 8, default: 4)))); { return 0; }
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); _Alignas(3) int (*x)(void, int) __attribute__((aligned(4 8), aligned(*qp))) : 2;

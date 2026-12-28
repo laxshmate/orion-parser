@@ -1,2 +1,1 @@
-#pragma clang diagnostic error "-Wpedantic"
-int f(x, y) struct __attribute__((packed)) t { char c; int a; } *x; int y[(sizeof(enum t)) + 1]; { return sizeof(union t); }
+enum t { A0 = 8 }; typedef int t; int f(x) int x[(sizeof(enum t)) + 1]; { union t *g; return 0; }

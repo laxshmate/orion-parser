@@ -1,1 +1,3 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { _Alignas(8) register int x(void)  __attribute__((alias(1))); };
+enum a { A = 8 } a;
+#pragma clang diagnostic ignored "-Wextra"
+typedef int X __attribute__((vector_size(4 * (_Generic(1, int: sizeof(enum a *), default: 4)))));

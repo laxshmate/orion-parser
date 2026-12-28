@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wgnu"
-struct t; int f(x, y) struct t *x, *y; { return 0; }
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int k = _Generic(ip, default: 2, __typeof__(int *) * __attribute__((may_alias)): 1);

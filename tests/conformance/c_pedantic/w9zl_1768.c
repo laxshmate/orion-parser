@@ -1,2 +1,2 @@
 #pragma GCC diagnostic ignored "-Wpedantic"
-enum t { A0 = 8 }; typedef int t; struct z { int a; } __attribute__((section("struct t"), aligned(sizeof(union t))));
+extern struct t *gp; int f(int (*x)(struct __attribute__((packed)) t { char c; int a; } *), int y[sizeof(struct t { enum u { B } d; })]);

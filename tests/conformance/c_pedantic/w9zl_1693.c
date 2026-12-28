@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); _Alignas(8) int __attribute__((noinline)) (*x);
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int k = sizeof(struct s __attribute__((aligned(8))) (*)) * 2;

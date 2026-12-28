@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wgnu"
-extern struct t *gp; void f(union t *x, int y __attribute__((aligned(sizeof(union t)))));
+struct t { int b; }; int f(void) { union t *p; int x __attribute__((assume_aligned(sizeof(struct s { int i; }) * 2))); return 0; }

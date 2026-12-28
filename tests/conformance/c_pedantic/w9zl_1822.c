@@ -1,2 +1,2 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-struct t { int b; }; int k = sizeof(int (*)(__typeof__(enum t) *, enum t *));
+#pragma clang diagnostic ignored "-Wgnu"
+extern struct t *gp; void f(union t *x, int y __attribute__((aligned(sizeof(union t)))));

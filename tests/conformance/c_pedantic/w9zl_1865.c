@@ -1,1 +1,2 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); __extension__ _Alignas(struct q) int x[-1] __attribute__((aligned(08), cleanup(u)));;
+#pragma clang diagnostic error "-Wpedantic"
+struct t; int f(x, y) struct t { enum u { B } d; } **x, (*y)[2]; { return 0; }

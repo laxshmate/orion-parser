@@ -1,2 +1,1 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-struct t { int b; }; enum t { A = 8 } x __attribute__((aligned((t)8)));
+typedef struct t { int b; } t; int (*f)(int x[(sizeof(enum t)) + 1], const union t *y);

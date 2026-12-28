@@ -1,3 +1,1 @@
-enum a { A = 8 } a;
-#pragma clang diagnostic ignored "-Wextra"
-typedef int X __attribute__((vector_size(4 * (_Generic(1, int: sizeof(enum a *), default: 4)))));
+enum u { U0 = 4 }; struct t { enum u e; }; int f(x) int x[sizeof(struct t)]; { enum t *g; return 0; }

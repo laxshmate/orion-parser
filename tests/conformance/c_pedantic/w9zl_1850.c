@@ -1,1 +1,1 @@
-struct t; int *f(int a, int b) __attribute__((nonnull(_Generic((enum t *)0, enum t *: 8, default: 4))));
+union t { int c; long d; }; int x __attribute__((aligned(sizeof(struct s { int i; }) * 2)));

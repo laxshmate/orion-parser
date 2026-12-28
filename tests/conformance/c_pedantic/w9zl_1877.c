@@ -1,2 +1,1 @@
-typedef struct b { int m, k; } b, *Pb;
-typedef int X __attribute__((aligned(sizeof(__typeof__(struct b)))));
+enum t { A0 = 8 }; typedef int t; struct z { int (*f)(enum t *x, enum t { A = 8, Z = 1 } (*y)[2]); };

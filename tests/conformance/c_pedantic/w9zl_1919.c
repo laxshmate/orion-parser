@@ -1,1 +1,1 @@
-enum u { U0 = 4 }; struct t { enum u e; }; int f(x, y) union t (*x)[2]; struct t y; { return 0; }
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); _Atomic(struct q) __attribute__((cleanup(u))) x[];

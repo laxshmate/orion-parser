@@ -1,2 +1,1 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-enum t { A0 = 8 }; struct z { int (*f)(struct t (*x)[2], int y[_Generic((struct t *)0, default: 2)]); };
+enum t { A0 = 8 }; typedef int t; int f(x, y, z) union t *x; int y __attribute__((aligned(sizeof(struct t)))); struct t **z; { return 0; }

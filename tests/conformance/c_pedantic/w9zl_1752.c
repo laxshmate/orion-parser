@@ -1,1 +1,1 @@
-struct t { int b; }; int f(x, y) struct t *x; int y __attribute__((aligned(__builtin_offsetof(struct t, b) + 8))); { return 0; }
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); void h(void) { (void)&(__typeof__(int (*)(void)) __attribute__((unused, aligned(4))) (*)){ 0 }; }

@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int k = __builtin_offsetof(_Atomic(int *) * const, m);
+void h(int n) { L: __attribute__((section(1))) int x[-1]; }

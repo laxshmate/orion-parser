@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); __typeof__(volatile _Atomic(int) __attribute__((deprecated("x"))) (*[2])(void) __attribute__((mode(SI)))) *k;
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); __typeof__(vf) __attribute__((mode(SI))) (*f(void))(int);

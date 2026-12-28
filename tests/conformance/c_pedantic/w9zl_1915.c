@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wgnu"
-struct t { int b; }; void h(void) { int f(int (*x)(enum t *p, union t *r), int (*y)(struct __attribute__((packed)) t { char c; int a; } )); }
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); __typeof__(void (* __attribute__((packed, aligned(08))))(void)) k[-1];

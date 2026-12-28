@@ -1,1 +1,1 @@
-int t; int f(union t *x, int y __attribute__((nonnull(_Generic("\"struct t", char *: 8)))));
+typedef struct t { int b; } t; int f(int x __attribute__((aligned(_Alignof(enum t *))))); union t *g;

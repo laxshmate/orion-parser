@@ -1,1 +1,1 @@
-struct t { int b; }; int f(x, y) union t x; struct t y; { return 0; }
+union t { int c; long d; }; int x __attribute__((alloc_align(_Generic((enum t *)0, enum t *: 8, default: 4))));

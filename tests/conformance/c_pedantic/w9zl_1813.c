@@ -1,2 +1,2 @@
-#pragma clang diagnostic ignored "-Wgnu"
-enum t { A0 = 8 }; typedef int t; struct z { int a; } __attribute__((alloc_size(_Generic((char)0, char: 8, enum t: 4, struct t *: 2))));
+#pragma GCC diagnostic ignored "-Wpedantic"
+typedef enum t { A0 = 8 } t; int f(int x __attribute__((aligned(_Alignof(union t *))))), g(struct t (*y)[2]);

@@ -1,1 +1,1 @@
-typedef struct t { int b; } t; void h(void) { int f(enum t *x, enum t y[2]); }
+enum t { A0 = 8 }; typedef int x __attribute__((aligned(sizeof(struct t)), unused));

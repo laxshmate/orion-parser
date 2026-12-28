@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); void h(void) { for (int __attribute__((aligned(sizeof(__typeof__(int) __attribute__((unused)))))) x = 0; x < 2; x++) ; }
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int k = __builtin_offsetof(_Atomic(int) (* __attribute__((vector_size(16))))[2], m);

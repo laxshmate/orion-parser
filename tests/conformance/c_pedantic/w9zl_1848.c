@@ -1,1 +1,2 @@
-enum t { A = 8 } x __attribute__((aligned(sizeof(union t))));
+#pragma GCC diagnostic ignored "-Wpedantic"
+struct t { int b; }; int k = sizeof(int (*)(__typeof__(enum t) *, enum t *));

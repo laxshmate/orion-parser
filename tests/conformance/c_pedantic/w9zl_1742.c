@@ -1,2 +1,1 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-extern struct t *gp; int f(int (*x)(struct __attribute__((packed)) t { char c; int a; } *), int y[sizeof(struct t { enum u { B } d; })]);
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int f(int a[sizeof(__attribute__((cdecl)) __typeof__(__typeof__(int) __attribute__((unused))) __attribute__((may_alias)) (*(*)(void))[2])]);

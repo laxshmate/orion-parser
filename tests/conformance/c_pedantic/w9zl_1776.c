@@ -1,1 +1,2 @@
-enum u { U0 = 4 }; struct t { enum u e; }; int f(int x __attribute__((assume_aligned(_Generic("\"struct t", char *: 8)))));
+#pragma clang diagnostic error "-Wpedantic"
+typedef enum t { A0 = 8 } t; struct z { int x __attribute__((assume_aligned(__builtin_offsetof(struct t, b) + 8))); };

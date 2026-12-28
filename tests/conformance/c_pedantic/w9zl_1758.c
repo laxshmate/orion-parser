@@ -1,2 +1,1 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-int t; int f(int (*x)(enum t *p), _Atomic(enum t) *y);
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int x __attribute__((aligned(__alignof__(enum e __attribute__((aligned(sizeof(int)))) (void)))));

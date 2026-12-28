@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int f(_Atomic(int *) __attribute__((aligned)) (*(*)(void))[2]);
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); struct z { __attribute__((cdecl)) __typeof__(__typeof__(int) __attribute__((unused))) x : 2; int b; };

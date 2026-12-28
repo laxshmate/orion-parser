@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); void h(void) { (void)__builtin_va_arg(ap, __typeof__(int[2]) __attribute__((vector_size(16))) const (* const)(int)); }
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); struct z { T __attribute__((aligned(sizeof(__typeof__(int) __attribute__((unused)))))) x : 2; int b; };

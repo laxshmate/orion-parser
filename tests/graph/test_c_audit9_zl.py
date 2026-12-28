@@ -534,6 +534,16 @@ CASES = [
      "1:13: size of array has non-integer type 'double'", "1:13: size of array has non-integer type 'double'"),
     ("int f(int x[] [] __asm__);\n",
      "1:12: array has incomplete element type 'int[]'", "1:12: array has incomplete element type 'int[]'"),
+    ("void h(int n) { L: __attribute__((unused, deprecated, hot)) int x; }\n",
+     "ok", "1:61: label followed by a declaration is a C23 extension"),
+    ("void h(int n) { L: __attribute__((mode(SF))) int x; }\n",
+     "1:35: 'mode' attribute only applies to variables, enums, typedefs, and non-static data members", "1:46: label followed by a declaration is a C23 extension"),
+    ("void h(int n) { L: __attribute__((mode(SF))) int x, y __attribute__((aligned(3))); }\n",
+     "1:70: requested alignment is not a power of 2", "1:70: requested alignment is not a power of 2"),
+    ("void h(int n) { L: __attribute__((aligned(3))) int x; }\n",
+     "1:35: requested alignment is not a power of 2", "1:48: label followed by a declaration is a C23 extension"),
+    ("void h(int n) { L: __attribute__((mode(SF))) typedef int X; }\n",
+     "1:35: 'mode' attribute only applies to variables, enums, typedefs, and non-static data members", "1:46: label followed by a declaration is a C23 extension"),
 ]
 
 

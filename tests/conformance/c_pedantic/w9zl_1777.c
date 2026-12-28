@@ -1,1 +1,2 @@
-typedef enum t { A0 = 8 } t; int *f(int a, int b) __attribute__((nonnull((enum t)8)));
+#pragma clang diagnostic error "-Wpedantic"
+struct t { int b; }; void h(void) { int x __attribute__((vector_size(sizeof(t)))); }

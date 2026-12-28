@@ -1,1 +1,2 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); void h(int n) { __typeof__(1 ? sv : 1) f(void); }
+#pragma clang diagnostic ignored "-Wgnu"
+struct t; enum t { A = 8 } x __attribute__((assume_aligned(__builtin_types_compatible_p(enum t, unsigned) * 8)));

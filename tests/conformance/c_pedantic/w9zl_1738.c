@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wgnu"
-enum t { A0 = 8 }; int f(x) int x[A]; { enum t *g; return 0; }
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); extern __attribute__((aligned)) _Atomic(T) ((x)), ((w));

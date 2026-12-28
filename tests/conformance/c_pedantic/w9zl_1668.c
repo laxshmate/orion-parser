@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int k = _Generic((__typeof__(int (*)(void)) __attribute__((deprecated("x"))) *)0, default: 2);
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int k = _Generic((__typeof__(*ip) __attribute__((packed)) const volatile **)0, default: 2);

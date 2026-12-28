@@ -1,1 +1,2 @@
-struct t { int b; }; int f(struct t *x), g(enum t { A = 8, Z = 1 } y[2]);
+#pragma clang diagnostic error "-Wpedantic"
+union t { int c; long d; }; int f(x, y) union t *x; int y __attribute__((aligned(_Alignof(enum t *)))); { return sizeof(union t); }

@@ -1,2 +1,1 @@
-#pragma GCC diagnostic warning "-Weverything"
-typedef int b; union b { int m; long k; }; struct { int j; } __attribute__((vector_size(4 * (8 + 0 * sizeof(union b (*)(union b)))))) x;
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); void h(int n) { L: __attribute__((unused(1))) T * x; } }

@@ -1,2 +1,2 @@
-#pragma clang diagnostic error "-Wpedantic"
-int f(x, y) struct t x; _Atomic(enum t) *y; { return sizeof(struct t); }
+#pragma clang diagnostic ignored "-Wgnu"
+extern struct t *gp; int f(x, y, z) enum t *x; int y[sizeof(union t *)]; struct t *z; { return 0; }

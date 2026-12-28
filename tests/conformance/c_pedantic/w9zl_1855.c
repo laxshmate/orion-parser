@@ -1,1 +1,2 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { _Atomic(int) __attribute__((aligned)) *x; int k; };
+#pragma clang diagnostic error "-Wpedantic"
+typedef struct t { int b; } t; struct z { int (*f)(struct t { int a; } x[2], union t *y); };

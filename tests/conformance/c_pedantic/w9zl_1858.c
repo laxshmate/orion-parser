@@ -1,1 +1,2 @@
-typedef int a; union a { int m; long k; }; typedef int X __attribute__((aligned(sizeof(_Atomic(const union a)))));
+#pragma GCC diagnostic ignored "-Wpedantic"
+struct t; int f(x, y) enum t { A } *x; int y[A]; { return sizeof(union t); }

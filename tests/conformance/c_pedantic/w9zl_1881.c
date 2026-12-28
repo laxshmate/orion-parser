@@ -1,1 +1,1 @@
-enum b { B = 8 } b; struct { int j; } __attribute__((aligned(sizeof((enum b[2] *)0)))) x;
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { _Atomic(int) __attribute__((aligned)) *x; int k; };

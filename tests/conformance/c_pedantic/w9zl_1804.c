@@ -1,2 +1,2 @@
 #pragma GCC diagnostic ignored "-Wpedantic"
-struct t { int b; }; int f(_Atomic(union t) *x); struct t *g;
+typedef struct t { int b; } t; int f(struct t *x, int y __attribute__((aligned(__builtin_types_compatible_p(struct t *, struct t *) * 8))));

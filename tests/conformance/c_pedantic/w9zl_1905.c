@@ -1,1 +1,2 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); __typeof__(enum e) __attribute__((aligned(8))) x[2];
+#pragma GCC diagnostic warning "-Weverything"
+typedef int b; union b { int m; long k; }; struct { int j; } __attribute__((vector_size(4 * (8 + 0 * sizeof(union b (*)(union b)))))) x;

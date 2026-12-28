@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); typeof(int(void)) (*x)[2];
+enum t { A0 = 8 }; typedef int t; void h(void) { int f(int x[sizeof(union t *)], struct t { int a; } *y); }

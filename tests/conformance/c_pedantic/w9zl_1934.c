@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); _Alignas(__attribute__(()) int _Alignas(8) __attribute__((unused)) *) int k;
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); __extension__ struct z { const int m0 : (y = 1) __asm__(""); } v = { 1 };

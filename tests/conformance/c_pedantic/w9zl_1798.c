@@ -1,1 +1,1 @@
-union t; typedef struct u { int q; } t; struct z { int a; } __attribute__((section("struct t"), aligned(sizeof(__typeof__(enum t)))));
+extern struct t *gp; int f(x, y) union t **x; union t (*y)[2]; { return 0; }

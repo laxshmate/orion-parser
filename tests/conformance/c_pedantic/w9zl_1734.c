@@ -1,1 +1,1 @@
-typedef enum t { A0 = 8 } t; struct z { union t { int a; long b; } i; int x __attribute__((vector_size(__builtin_types_compatible_p(enum t, unsigned) * 8))); };
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int k = sizeof(__typeof__(__typeof__(int) __attribute__((unused))) __attribute__((aligned(8))) volatile * __attribute__((unused)));

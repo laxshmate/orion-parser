@@ -1,1 +1,1 @@
-union t { int c; long d; }; int x __attribute__((aligned(sizeof(struct s { int i; }) * 2)));
+union t; typedef struct u { int q; } t; struct z { int a; } __attribute__((section("struct t"), aligned(sizeof(__typeof__(enum t)))));

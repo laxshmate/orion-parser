@@ -1,1 +1,1 @@
-struct t { int b; }; int f(int x __attribute__((vector_size(sizeof(enum t (*)(enum t))))));
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int k = _Generic(y, typeof(T) __attribute__((packed)) *: 1, default: 2);

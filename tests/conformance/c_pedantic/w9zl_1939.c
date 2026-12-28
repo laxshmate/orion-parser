@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); void h(void) { y = sizeof(__typeof__(vf) __attribute__((aligned(sizeof(int)))) **) + (__typeof__(y) __attribute__(()))1; }
+struct t { int b; }; int f(x, y) enum t *x; int y __attribute__((nonnull(_Generic((enum t *)0, enum t *: 8, default: 4)))); { return 0; }

@@ -1,2 +1,1 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-enum u { U0 = 4 }; struct t { enum u e; }; int f(union t *x[], __typeof__(struct t) *y, int z[(sizeof(enum t)) + 1]);
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); static __typeof__(enum nope) f(void);

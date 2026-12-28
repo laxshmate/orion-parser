@@ -1,2 +1,1 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-extern struct t *gp; int f(x, y) struct t *x; struct { struct t { int a; } i; } **y; { return 0; }
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); __typeof__(enum e) __attribute__((aligned(8))) x[2];

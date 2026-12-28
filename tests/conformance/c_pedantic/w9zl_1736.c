@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wgnu"
-typedef enum t { A0 = 8 } t; int f(void) { union t *p; int x __attribute__((alloc_align((t)8))); return 0; }
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); _Static_assert(sizeof(volatile _Atomic(int) __attribute__((unused, aligned(4))) (void)), "");

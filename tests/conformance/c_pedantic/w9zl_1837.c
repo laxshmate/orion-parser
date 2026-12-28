@@ -1,1 +1,2 @@
-enum t { A0 = 8 }; typedef int t; void h(void) { int f(int x[sizeof(union t *)], struct t { int a; } *y); }
+#pragma clang diagnostic error "-Wpedantic"
+typedef struct t { int b; } t; int x __attribute__((section("struct t"), aligned(sizeof(enum e2 { E2 }))));

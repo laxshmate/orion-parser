@@ -1,1 +1,1 @@
-extern struct t *gp; enum t { A = 8 } x __attribute__((aligned(sizeof(struct t))));
+typedef enum t { A0 = 8 } t; int f(int x __attribute__((aligned((t)8))));

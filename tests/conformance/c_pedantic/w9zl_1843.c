@@ -1,1 +1,2 @@
-enum t { A0 = 8 }; typedef int t; int f(x, y) struct t { struct u { int c; } d; } *x; int y __attribute__((alloc_align(sizeof(enum t (*)(enum t))))); { return 0; }
+#pragma GCC diagnostic ignored "-Wpedantic"
+struct t { int b; }; enum t { A = 8 } x __attribute__((aligned((t)8)));

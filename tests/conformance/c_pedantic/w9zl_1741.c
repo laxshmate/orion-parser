@@ -1,2 +1,1 @@
-#pragma clang diagnostic error "-Wpedantic"
-struct t { int b; }; struct z { int (*f)(struct t x[], struct t *); };
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int x __attribute__((aligned(sizeof(__extension__ _Atomic(__typeof__(int)) (*)))));

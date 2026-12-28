@@ -1,2 +1,2 @@
-#pragma clang diagnostic error "-Wpedantic"
-enum t { A0 = 8 }; typedef int t; int f(x, y) union t x, (*y)[2]; { return 0; }
+#pragma clang diagnostic ignored "-Wgnu"
+union t { int c; long d; }; struct z { int a; } __attribute__((aligned(sizeof(union t))));

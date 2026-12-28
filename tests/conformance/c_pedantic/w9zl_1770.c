@@ -1,1 +1,1 @@
-struct t { int b; }; int f(void) { union t *p; int x __attribute__((assume_aligned(sizeof(struct s { int i; }) * 2))); return 0; }
+enum t { A0 = 8 }; int f(x, y) union t *x; int y __attribute__((aligned(sizeof(enum t[2])))); { return 0; }

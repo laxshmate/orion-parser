@@ -1,1 +1,1 @@
-union t { int c; long d; }; void h(void) { int f(int (*x)(struct __attribute__((packed)) t { char c; int a; } *), enum t ); }
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); typedef T int x[1.5] ;

@@ -1,1 +1,1 @@
-typedef enum t { A0 = 8 } t; int f(struct __attribute__((packed)) t { char c; int a; } x[2]), g(union t *);
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { _Atomic(int) __attribute__((packed)) m0[2] __attribute__((aligned(y), weak(1))) : 1 ? 2 : 3, * __attribute__((vector_size(16), aligned(E1))) y0; } v;

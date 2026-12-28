@@ -1,1 +1,1 @@
-struct t { int b; }; struct z { int x __attribute__((aligned(__builtin_types_compatible_p(struct t *, struct t *) * 8))); };
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int k = __alignof__(__typeof__(int[2]) __attribute__((aligned(8))) (* __attribute__((unused))));

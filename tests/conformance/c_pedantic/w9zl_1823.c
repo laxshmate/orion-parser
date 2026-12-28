@@ -1,1 +1,1 @@
-enum t { A0 = 8 }; typedef int t; void h(void) { int x __attribute__((vector_size(_Alignof(enum t)))); }
+struct t { int b; }; int f(struct t *x), g(enum t { A = 8, Z = 1 } y[2]);

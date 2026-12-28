@@ -1,1 +1,2 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); void h(int n) { case_: __attribute__((regparm(9))) int f(void); }
+#pragma GCC diagnostic ignored "-Wpedantic"
+union t { int c; long d; }; enum t { A = 8 } x __attribute__((vector_size(sizeof(enum t[2]))));

@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int k = __alignof__(__typeof__(int[2]) __attribute__((aligned(8))) (* __attribute__((unused))));
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int f(x, w) __typeof__(__typeof__(int) __attribute__((unused))) (x); int w; { return 0; }

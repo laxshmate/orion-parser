@@ -1,1 +1,2 @@
-union t { int c; long d; }; int x __attribute__((alloc_align(_Generic((enum t *)0, enum t *: 8, default: 4))));
+#pragma GCC diagnostic ignored "-Wpedantic"
+int t; int f(int (*x)(enum t *p), _Atomic(enum t) *y);

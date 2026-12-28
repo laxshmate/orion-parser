@@ -1,2 +1,2 @@
-#pragma clang diagnostic error "-Wpedantic"
-struct t; int f(x, y) struct t { enum u { B } d; } **x, (*y)[2]; { return 0; }
+#pragma clang diagnostic ignored "-Wgnu"
+enum t { A0 = 8 }; typedef int t; struct z { int a; } __attribute__((alloc_size(_Generic((char)0, char: 8, enum t: 4, struct t *: 2))));

@@ -1,1 +1,1 @@
-enum t { A0 = 8 }; typedef int t; enum t { A = 8 } x __attribute__((alloc_size(sizeof(__attribute__((unused)) enum t))));
+struct t { int b; }; int f(x, y) union t x; struct t y; { return 0; }

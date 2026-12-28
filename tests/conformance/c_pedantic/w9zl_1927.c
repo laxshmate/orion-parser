@@ -1,1 +1,1 @@
-enum t { A0 = 8 }; int f(struct t { enum u { B } d; } *x, struct t { int a; } *y, _Atomic(struct t) *z);
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { _Alignas(8) register int x(void)  __attribute__((alias(1))); };

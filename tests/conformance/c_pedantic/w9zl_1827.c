@@ -1,1 +1,1 @@
-typedef int t; int f(void) { enum t *p; int x __attribute__((assume_aligned(_Generic("enum t { A }", char *: 8)))); return 0; }
+int t; int f(union t *x, int y __attribute__((nonnull(_Generic("\"struct t", char *: 8)))));

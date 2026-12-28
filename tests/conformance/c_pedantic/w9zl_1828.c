@@ -1,1 +1,1 @@
-extern struct t *gp; struct z { int (*f)(enum t (*x)(void), struct t *y[]); };
+struct t { int b; }; struct z { struct t { int a; } i; int x __attribute__((vector_size(_Alignof(struct t)))); };

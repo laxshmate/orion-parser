@@ -1,2 +1,2 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-extern struct t *gp; __attribute__((aligned(sizeof(union t)), unused)) int x;
+#pragma clang diagnostic ignored "-Wgnu"
+extern struct t *gp; int (*f)(int x[sizeof(enum t)], enum t y);

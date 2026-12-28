@@ -1,1 +1,1 @@
-enum t { A0 = 8 }; typedef int t; struct z { int (*f)(enum t *x, enum t { A = 8, Z = 1 } (*y)[2]); };
+extern struct t *gp; int f(x, y) struct t { enum u { B } d; } *x; int y __attribute__((vector_size(sizeof(struct t (*)(struct t *))))); { return 0; }

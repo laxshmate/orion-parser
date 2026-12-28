@@ -1,2 +1,1 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-union t { int c; long d; }; int *f(int *a, int *b) __attribute__((vector_size(sizeof(enum t const *))));
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int k = _Generic(y, _Atomic(__typeof__(int)) (* __attribute__((unused))): 1, default: 2);

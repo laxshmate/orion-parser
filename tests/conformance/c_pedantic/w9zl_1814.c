@@ -1,2 +1,1 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-union t; typedef struct u { int q; } t; int f(x, y) struct t *x; int y __attribute__((aligned(_Alignof(enum t *)))); { return sizeof(union t); }
+union t; typedef struct u { int q; } t; struct z { struct t { struct u { int c; } d; } i; int x __attribute__((aligned(sizeof("struct t")))); };

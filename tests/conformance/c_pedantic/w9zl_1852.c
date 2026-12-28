@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int (*f)(__typeof__(int) x[1.5] __attribute__((vector_size(1,2))) { }) __attribute__((aligned(3)));
+typedef int t; typedef int x __attribute__((nonnull(_Generic(L"struct t", default: 8))));

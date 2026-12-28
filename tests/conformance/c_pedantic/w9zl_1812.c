@@ -1,2 +1,2 @@
-#pragma clang diagnostic error "-Wpedantic"
-union t { int c; long d; }; enum t { A = 8 } x __attribute__((section("struct t"), aligned(sizeof(struct s { int i; }) * 2)));
+#pragma clang diagnostic ignored "-Wgnu"
+union t { int c; long d; }; void h(void) { int f(const enum t *x, struct __attribute__((packed)) t { char c; int a; } *y[]); }

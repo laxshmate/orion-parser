@@ -1,2 +1,1 @@
-#pragma clang diagnostic error "-Wpedantic"
-enum u { U0 = 4 }; struct t { enum u e; }; void h(void) { int f(struct t (*x)[2], int (*y)(enum t *p, enum t *r)); }
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); __extension__ typeof(int(void)) x = { .m[0] = 1 };

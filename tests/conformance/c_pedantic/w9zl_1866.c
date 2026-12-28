@@ -1,1 +1,2 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); void h(int n) { __extension__ __typeof__(y = 1) x = { .m = 1 }; }
+#pragma clang diagnostic error "-Wpedantic"
+struct t { int b; }; int (*f)(int x[_Generic((enum t *)0, default: 2)], struct t { enum u { B } d; } (*y)[2]);

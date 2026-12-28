@@ -1,1 +1,2 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); struct z { volatile _Atomic(int) __attribute__((may_alias)) const x : 2; int b; };
+union b { int m; long k; } b;
+void *x(int) __attribute__((alloc_align(8 - 7 + 0 * (sizeof(union qb *) ? 8 : 4))));

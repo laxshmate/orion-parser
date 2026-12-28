@@ -1,1 +1,1 @@
-struct t { int b; }; struct z { struct t { int a; } i; int x __attribute__((vector_size(_Alignof(struct t)))); };
+enum u { U0 = 4 }; struct t { enum u e; }; int f(int x __attribute__((assume_aligned(_Generic("\"struct t", char *: 8)))));

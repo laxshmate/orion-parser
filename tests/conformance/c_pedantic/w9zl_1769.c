@@ -1,2 +1,1 @@
-#pragma GCC diagnostic ignored "-Wpedantic"
-typedef int t; int k = sizeof(int (*)(int (*)(union t { int a; long b; } [2]), struct t *));
+enum t { A0 = 8 }; int f(union t (*x)[2], struct t { enum u { B } d; } (*y)(void));

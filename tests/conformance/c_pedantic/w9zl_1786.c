@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wgnu"
-union t { int c; long d; }; void h(void) { int f(const enum t *x, struct __attribute__((packed)) t { char c; int a; } *y[]); }
+typedef enum t { A0 = 8 } t; int (*f)(int x __attribute__((aligned(sizeof(struct t)))), _Atomic(enum t) *y);

@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); void h(void) { y = 1; __typeof__(sv.l) __attribute__((unused)) (__attribute__((unused)) x); y = 2; }
+void h(int n) { L: __attribute__((mode(SF))) int x[-1]; }

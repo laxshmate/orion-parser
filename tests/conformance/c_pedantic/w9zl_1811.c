@@ -1,2 +1,2 @@
-#pragma clang diagnostic error "-Wpedantic"
-typedef struct t { int b; } t; int x __attribute__((section("struct t"), aligned(sizeof(enum e2 { E2 }))));
+#pragma clang diagnostic ignored "-Wgnu"
+enum t { A0 = 8 }; int f(int x __attribute__((aligned(_Generic("union t {", char *: 8)))));

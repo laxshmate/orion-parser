@@ -1,2 +1,1 @@
-#pragma clang diagnostic error "-Wpedantic"
-int t; struct z { int a; } __attribute__((nonnull(_Alignof(enum t))));
+enum t { A0 = 8 }; typedef int t; struct z { int x __attribute__((aligned(sizeof("enum t"[0]) * 8), unused)); };

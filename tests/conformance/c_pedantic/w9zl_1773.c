@@ -1,2 +1,2 @@
 #pragma clang diagnostic error "-Wpedantic"
-enum t { A0 = 8 }; typedef int t; int x __attribute__((alloc_align(_Generic("enum t", char *: 8, default: 4))));
+struct t; int f(x) int x[sizeof(struct t *)]; { enum t *g; return 0; }

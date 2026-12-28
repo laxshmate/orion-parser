@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wgnu"
-enum t { A0 = 8 }; typedef int t; struct z { int x __attribute__((unused, aligned(__builtin_offsetof(struct t, b) + 8))); };
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); _Static_assert(sizeof(struct s __attribute__((aligned(8))) _Alignas(4) * const), "");

@@ -1,1 +1,2 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { int k : __builtin_types_compatible_p(void (* __attribute__((section(1))))[2], void (* __attribute__((section(1))))[2]); };
+typedef struct b { int m, k; } b, *Pb;
+typedef int X __attribute__((aligned(sizeof(__typeof__(struct b)))));
