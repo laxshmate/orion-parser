@@ -3213,7 +3213,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
 
     def made_after(self, e, target, typed):
         """The held errors ``typed`` of the type of ``target``, made once the operand of ``e`` is read (made_with)."""
-        return [(*error[:2], e, *error[3:]) for error in typed] if self.made_with(target) is e else typed
+        if self.made_with(target) is not e:
+            return typed
+        sizes = [d.get("size") for d in self.chain(target["declarator"])[1] if d["type"] == "ArrayDeclarator"]
+        return [(*error[:2], e, *error[3:]) if any(error[2] is size and size is not None for size in sizes) else error
+                for error in typed]         # (what is wrong in its parameters is found as they are read)
 
     def is_array(self, e):
         if e["type"] == "Identifier":

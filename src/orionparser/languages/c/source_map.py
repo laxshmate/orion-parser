@@ -480,7 +480,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             literal = as_zero.literal
             passes.insert(0, dict(tolerant=False, edit_preprocessed=as_zero, _collect_pedantic=True,
                                   keep_undeclared=True))
-    if getattr(error, "pending_flush", False):
+    if getattr(error, "pending_flush", False) or getattr(error, "message", "").startswith("call to undeclared function"):
         # (an undeclared identifier: the text parses, the identifier kept — a syntax error may come later, then
         # through the end of its declaration; audit9 Zc)
         def typo_declaration(source, at=error.offset):
@@ -542,7 +542,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     return text[:at] + tail + "".join(c if c in "\r\n" else " " for c in source[at + len(tail):])
                 completed_zero.unchanged_before = literal
                 passes.insert(passes.index(extra) + 1, {**extra, "edit_preprocessed": completed_zero})
-            elif (literal is not None or getattr(error, "pending_flush", False) or getattr(error, "pedantic", False)) \
+            elif (literal is not None or getattr(error, "pending_flush", False) or getattr(error, "pedantic", False)
+                  or getattr(error, "message", "").startswith("call to undeclared function")) \
                     and isinstance(earlier, CParseError) and later_errors < 4 \
                     and (earlier.offset > error.offset or getattr(earlier, "refused", None)
                          or getattr(earlier, "raised_at", -1) >= getattr(error, "raised_at", earlier.offset + 1)):

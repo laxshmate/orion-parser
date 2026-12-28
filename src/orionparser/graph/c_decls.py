@@ -586,6 +586,22 @@ class DeclChecks:
             at = self.keyword_in(self.start_of(declaration), ("_Alignas",), self.end_of(declaration))
             self.type_reject(at, "'_Alignas' attribute cannot be applied to a function parameter")
 
+    def type_begin(self, type_name):
+        """Where a type name begins for Clang (TypeLoc): at its type specifier, after the `_Alignas( )`, the qualifiers and
+        the attributes before it."""
+        at = self.start_of(type_name)
+        for spec in type_name["specifiers"] if at is not None else ():
+            if isinstance(spec, dict) and spec.get("type") == "AlignmentSpecifier" and self.end_of(spec) is not None:
+                after = self.end_of(spec)
+            elif spec in ("const", "volatile", "restrict") and self.source.startswith(spec, at):
+                after = at + len(spec)
+            else:
+                break
+            while self.source[after:after + 1].isspace() or self.attribute_at(after):
+                after = after + 1 if self.source[after].isspace() else self.attribute_end(after)
+            at = after
+        return at
+
     def typed_specifier(self, specifiers):
         """The type of specifiers that name one in parentheses (`__typeof__( )`, `_Atomic( )`), else None."""
         return self.spec_ft(specifiers) if any(isinstance(s, dict) and s.get("type") in ("GNUTypeof", "AtomicType")
@@ -951,6 +967,8 @@ class DeclChecks:
         if cast is None:
             return type_name
         operand = cast["operand"] if cast.get("type") == "CastExpression" else cast["arguments"][1]     # (`__builtin_bit_cast`)
+        if operand.get("type") == "CallExpression" and operand["callee"].get("type") == "Identifier":
+            operand = operand["arguments"]          # (a function that is not declared is no typo: reported at its `(`)
         return type_name if self.names_unresolved(operand) else cast
 
     def check_type_name(self, type_name, bounds=()):
@@ -1753,12 +1771,12 @@ class DeclChecks:
             if t is None:
                 return
             if self.void_t(t) or t[0] == "f" or t[0] in ("a", "s", "e") and self.incomplete(t):
-                self.type_reject(self.start_of(target), f"type {self.show(t)} in generic association "
+                self.type_reject(self.type_begin(target), f"type {self.show(t)} in generic association "
                                                         f"{'not an object type' if t[0] == 'f' else 'incomplete'}")
                 return
             for earlier in seen:
                 if self.compatible(earlier, t):
-                    self.type_reject(self.start_of(target), f"type {self.show(t)} in generic association compatible "
+                    self.type_reject(self.type_begin(target), f"type {self.show(t)} in generic association compatible "
                                                             f"with previously specified type {self.show(earlier)}")
                     return
             seen.append(t)
