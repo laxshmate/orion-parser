@@ -900,3 +900,26 @@ Checker の集合での退行と wrong は司令塔は測っていない。独�
 - 例外・終わらない入力 0。範囲外: `@java` だけのファイルを Orion の構文解析が拒否する(javac は受理)。
 
 司令塔の判断: 正解側の二重の数えは Checker の勧めどおり直す(Checker が原因を javac の木で確かめたため。**ユーザの判断待ちにも載せる**)。G6〜G8、`h13_123`、仕様、事例の不足を Maker JA1f に差し戻す。
+
+### 9.14 TS: Maker TS-D5(`cloud/ts-diag5` の `88f89bac` を `6b39be9f` で取り込み済み)と司令塔の測り直し(`lang17`)
+
+- Maker のコミットが権限の判定で拒否されたため、ユーザの了承(2026-12-28)を得て司令塔が 1 本にまとめてコミットした。段ごとのコミットは無い。
+- Maker の申告: 退行 A・B、木の名前 C、誤受理 D、性能、余分な `}` の番号を直した。Checker の全集合 183,877 例で古い 4 版に対する退行 0、例外 0、新しい誤拒否 0、新しい誤受理 0。性能は 83 点で最大 4.7 倍(`await /a@b/;` × 10,000: 2.63 → 12.28 秒)。
+- Maker が「満たしきれていない」とした点: 受理される入力の木の不一致が `30722540` に対して 2 例新しい(前は誤拒否)。位置も番号も違う診断が TS-D4 の集合で 510 → 546。
+- 変種の群を 4 つ足した(`semicolon` 6,104、`exports` 2,240、`missing` 1,100、`stray` 2,704)。`KNOWN` は 27 → 20。
+
+司令塔の測り直し(固定した木 `/home/user/wt/s17` = `6b39be9f`、`/opt/orion-env/log/lang17/run.sh`、2026-12-28。2 時間の打ち切りで 1 回再開):
+
+| 項目 | 結果(かっこは `lang14`) |
+|---|---|
+| pytest(JS / TS) | 1,510 passed(1,504) |
+| `check_ts_diag_variants.py` | exit 0、全群で差 0。`exports` 48、`missing` 60 は正解役が答えを出さなかった例 |
+| 診断の 4 検査(access、nsawait、stmtstarts、typelist) | exit 0 |
+| Checker TS-D の群(B3、B5、B7、A、D ほか) | 一致数は `lang14` と同じ(B7 2,848、A 2,296、D 3,710)。REGRESSION の行 0 |
+| 木の照合 | ts-conformance 6,920(不一致 0、exit 1 は正解役の失敗 1 件で同じ)、compiler のテスト 7,887、lib 101、`src/compiler` 77、Test262 50,585: 不一致 0、例外 0 |
+| JS の名前(Test262) | 650,761 個、説明の付かない差 0 |
+| JS の受理(`js_accept`) | 不一致 503(同じ) |
+| JS の変異 | 175 / 175 |
+| Java(pytest、事例、変異) | 558 passed、差 0、251 種 見逃し 0 |
+
+Maker が測った Checker の全集合(183,877 例)と性能は司令塔は測っていない。独立の検証(Checker TS-D5)に任せる。`js_graph_t262`、`py_calls`、Java の全 JDK は再開して実行中。
