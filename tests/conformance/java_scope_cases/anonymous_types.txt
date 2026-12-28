@@ -106,6 +106,26 @@ class A { static int k = 1; static final int j = 2; static boolean b; static <Z>
 @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
 enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
 class A { static final int k = 1; static Object o; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } Object z = switch (1) { default -> { final int k = 7; yield (Runnable) () -> { f(b ? null : !(o instanceof C k) ? null : new @An(v = k) Q<>() { }); }; } }; }
+//# late-choice-and-a-static-field-further-out
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; int w() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int k = 1; final int i = 1; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } static class N { static final int j = 2; void m() { int j = 6; { g(b ? new @An(v = k + j) Q<>() { } : null); } } } void m() { record R() { static final int j = 2; void n() { int j = 6; { g(b ? null : new @An(v = 1 + j, w = k) Q<>() { }); } } } } class M { static final int j = 2; void m() { int j = 6; { g(b ? new @An(v = i + j) Q<>() { } : null); } } } }
+//# late-choice-behind-an-unknown-parent
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; int w() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A extends java.util.ArrayList<String> { static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } static class T { static final Integer k = 8; } void m() { class T { static final int k = 7; } final int j = 5; { f(b ? new @An(v = T.k + j) Q<>() { } : null); } } } class B { static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } static final int j = 1; static class T { static final int k = 2; } static class U {  } <T extends U> void m() { final int j = 5; { g(b ? new @An(v = j, w = T.k) Q<>() { } : new @An(v = 1 + j) Q<>() { }); } } }
+//# late-choice-behind-a-type-with-an-unknown-parent
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static class T { static class S { static final int k = 3; } } static final int j = 1; static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } void m() { class T extends java.util.ArrayList<String> { static class S { } } final int j = 5; { g(b ? new @An(v = T.S.k) Q<>() { } : new @An(v = j) Q<>() { }); } } }
+//# late-choice-and-a-constant-from-an-unknown-parent
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; int w() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int j = 1; static class T implements java.io.ObjectStreamConstants { } static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } void m() { class T { static int TC_NULL = 5; } int j = 5; { g(b ? new @An(v = j, w = T.TC_NULL) Q<>() { } : null); } } }
+//# late-choice-and-a-local-type-that-gives-way-to-a-member
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; int w() default 0; Class<?> c() default Object.class; E e() default E.X; }
+enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A extends java.util.ArrayList<String> { static int i = 1; static class T { static final int k = 13; } static boolean b; static <Z> Z f(Z z) { return z; } static Object g(Object o) { return o; } Object z = switch (1) { default -> { class T { static int k = 18; } final int i = 5; yield (Runnable) () -> { f(b ? new @An(v = i, w = false ? 0 : T.k) Q<>() { } : null); }; } }; }
 //# late-choice-and-another-name-behind-something-static
 @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; Class<?> c() default Object.class; E e() default E.X; }
 enum E { X, Y } class C { } class Q<Z> { } class P { static final int k = 1; static class S { static final int k = 2; } }

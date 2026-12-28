@@ -645,13 +645,15 @@ class _Builder:
         (``T.class``, a cast, an annotation); behind ``T.`` stands a member of its bounds that is not private.  True
         when the file does not decide it."""
         _, state, first, detail = parts[0]
+        if state is _BLOCKED and len(names) > 1:    # (behind a field that is inherited stands no constant)
+            state, first, detail = self.find(names[0], scope, "types")
         if state is not _FOUND:
             return True
         if first.__class__ is _TypeParam and detail:
             return False
-        if first.__class__ is _Var and scope.around is not None and scope.around.static and detail is not scope.around \
-                and self.beside(scope).vars.get(names[0]) is not first:
-            return False                        # javac has left the static class when it finds the local variable
+        if first.__class__ is _Var and not first.static and scope.around is not None and scope.around.static \
+                and detail is not scope.around and self.beside(scope).vars.get(names[0]) is not first:
+            return False                        # javac has left the static class when it finds the variable
         pending, seen = [(first, 1, False)], set()
         while pending:
             found, index, variable = pending.pop()
@@ -671,7 +673,7 @@ class _Builder:
             elif found.__class__ is _Type:      # (what stands behind a variable is no constant)
                 for what in ("types",) if mode == "type" else ("fields", "types"):
                     state, member, _ = self.member(found, names[index], what)
-                    if state is _BLOCKED:
+                    if state is _BLOCKED and (what == "types" or index == len(names) - 1):
                         return True
                     if state is _FOUND and not (member.private and (variable or self.top(scope) is not self.top(found.scope))):
                         if what == "types" or member.static:
@@ -1572,7 +1574,8 @@ class _Builder:
         """The arguments of a call.  Those whose type depends on the method javac looks at later, in a copy of the scopes
         around that is one single scope (``DeferredAttr``)."""
         written = node.get("typeArguments") or node.get("constructorTypeArguments")     # nothing depends on them then
-        return [self.visit(item, ctx.but(near=_ALL, argument=None if written else (item, ctx, bool(node.get("diamond")))) if item["type"] in _DEFERRED
+        return [self.visit(item, ctx.but(near=_ALL, argument=None if written else (item, ctx, bool(node.get("diamond"))))
+                           if item["type"] in _DEFERRED
                            or item["type"] == "MethodInvocation" and not item.get("typeArguments")
                            or item["type"] == "NewClass" and item.get("diamond") else ctx)
                 for item in node["arguments"] or ()]
@@ -1679,8 +1682,8 @@ class _Builder:
                                True: _Scope("header", inner.scope, around=ctx.cls, near=self.all_of(inner.scope))}
                     for names, mode, clause in self.annotation_names(item["name"]):
                         for generic, header in headers.items():
-                            found = self.resolve_in(names, header if clause else self.unclaused(header), mode)
-                            possible[generic] = possible[generic] and self.allowed(names, found, header, mode)
+                            scope = header if clause else self.unclaused(header)
+                            possible[generic] = possible[generic] and self.allowed(names, self.resolve_in(names, scope, mode), scope, mode)
             self.choices[key] = None if possible[True] == possible[False] else possible[True]
         return self.choices[key]
 
