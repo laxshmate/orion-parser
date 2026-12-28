@@ -446,7 +446,11 @@ class TypeChecks:
         return [f for f in self.type_name_attribute_split(type_name)[0] if f[1] in _TYPE_ATTRIBUTES]
 
     def type_name_ft(self, type_name):
-        return self.acting_on(None, self.named_ft, type_name)       # (a type name is made as it is read)
+        about = self.check_node, self.check_written
+        try:
+            return self.acting_on(None, self.named_ft, type_name)       # (a type name is made as it is read)
+        finally:
+            self.check_node, self.check_written = about
 
     def named_ft(self, type_name):
         declarator = type_name.get("declarator")
@@ -1206,10 +1210,12 @@ class TypeChecks:
             return self.ft_memo[key]
         self.ft_memo[key] = None        # (no recursion through itself)
         saved, self.ft_unsure = getattr(self, "ft_unsure", False), False
+        about = self.check_node, self.check_written     # (what the check that asks is about stays: a tag in ``e`` is checked)
         try:
             t = self._expr_ft(e)
         except (KeyError, TypeError, AttributeError, IndexError, ValueError, RecursionError):
             t = None
+        self.check_node, self.check_written = about
         unsure = self.ft_unsure
         self.ft_unsure = saved or unsure
         if unsure:

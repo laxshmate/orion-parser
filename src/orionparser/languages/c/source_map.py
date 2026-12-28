@@ -544,7 +544,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                 passes.insert(passes.index(extra) + 1, {**extra, "edit_preprocessed": completed_zero})
             elif (literal is not None or getattr(error, "pending_flush", False) or getattr(error, "pedantic", False)) \
                     and isinstance(earlier, CParseError) and later_errors < 4 \
-                    and (earlier.offset > error.offset or getattr(earlier, "refused", None)):
+                    and (earlier.offset > error.offset or getattr(earlier, "refused", None)
+                         or getattr(earlier, "raised_at", -1) >= getattr(error, "raised_at", earlier.offset + 1)):
                 # (the parser stops again after the undeclared identifier, in the same declaration: `struct { int a[-1];
                 # int b[u]; int c : 08; };` — that error is read past too; spec 12.22.25 M8)
                 later_errors += 1
@@ -671,7 +672,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             return first[1]
         if found or (complete and (unacted or literal is not None or getattr(error, "pedantic", False)) and not extra.get("tolerant")):
             break               # (complete: the declarator was read as a whole, the tolerant analysis cuts it)
-    return _first_found(found)
+    return _first_found(found, error.source_text or "")
 
 
 # (the errors of GetFullTypeForDeclarator, for a type name)
@@ -680,16 +681,18 @@ _TYPE_NAME_ERROR = re.compile(r": (?:'void' must be the first|'type name' declar
 
 
 def _in_parentheses_after(source, at, offset):
-    """``offset`` is inside the first parentheses opened after ``at``."""
+    """``offset`` is inside the parentheses ``at`` stands in, or the first opened after it."""
     depth = 0
     for i in range(at, offset):
         if source[i] in "([{":
             depth += 1
         elif source[i] in ")]}":
             depth -= 1
-            if not depth:
+            if depth <= 0:
                 return False
-    return depth > 0
+        elif source[i] == ";" and not depth:
+            return False
+    return offset > at
 
 
 def _opened(source, start, end):
@@ -704,7 +707,14 @@ def _opened(source, start, end):
     return any(opened)
 
 
-def _first_found(found):
+def _made_later(source, acting, at):
+    """What is wrong with the declarator ``acting`` (the place of its name, or with it) is found after the expression at
+    ``at``: that is written before the name, or in the declarator (not after its end: `(struct { int a[-1]; } *)y.m`)."""
+    name_at = acting[1] if isinstance(acting, tuple) else acting
+    return acting is not None and (not isinstance(name_at, int) or name_at > at or _declarator_open(source, name_at, at))
+
+
+def _first_found(found, source=""):
     """The first error found: the builder checks in Clang's order — `int a[1][] = 0;` has the element type's error
     (GetTypeForDeclarator) before the initializer's, though the initializer's is at the name, earlier (audit8 R20)."""
     if not found:
@@ -715,7 +725,7 @@ def _first_found(found):
         # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
         if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4] \
                 and "_Atomic cannot be applied" not in item[1] \
-                and not (first[5] is None and item[5] is not None):
+                and not (first[5] is None and _made_later(source, item[5], first[2])):
             # (but for what is made with the declarator, after its bounds and the width of a bit-field are read)
             first = item
     return first[1]

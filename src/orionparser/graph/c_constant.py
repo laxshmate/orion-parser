@@ -2830,13 +2830,14 @@ class Evaluator:
         b = self.b
         b.in_evaluator = getattr(b, "in_evaluator", 0) + 1     # (a type name read again does not declare: tag())
         # (what is wrong with a type name in it is found as the parser reads it, not with the declarator that asks)
-        acting = getattr(b, "acting", None)
+        acting, about = getattr(b, "acting", None), (getattr(b, "check_node", None), getattr(b, "check_written", None))
         if acting is not None:
             b.acting = None
         try:
             found = self._evaluate(e, depth)
         finally:
             b.in_evaluator -= 1
+            b.check_node, b.check_written = about
             if acting is not None:
                 b.acting = acting
         if found is None and self.folding and not self.hard:

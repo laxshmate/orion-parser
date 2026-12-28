@@ -544,6 +544,8 @@ class AttributeChecks:
         if self.defines_tag(type_name):
             return                      # (its body comes before the bounds: the builder's order)
         for spec in type_name["specifiers"]:
+            if isinstance(spec, dict) and spec.get("tag") and spec.get("type") in self._TAGGED:
+                self.check_tag(spec, self._TAGGED[spec["type"]], False)
             operand = (spec.get("operand") or spec.get("target")) if isinstance(spec, dict) \
                 and spec.get("type") in ("GNUTypeof", "AtomicType") else None
             if isinstance(operand, dict):

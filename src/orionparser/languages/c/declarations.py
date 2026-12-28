@@ -1143,8 +1143,9 @@ class DeclarationRules:
                 node = getattr(p.stack[-1], "value", None)
                 while isinstance(node, dict) and node.get("type") != "Identifier":
                     node = node.get("declarator")
-                if isinstance(node, dict) and not getattr(error, "pending_flush", False):
-                    error.unacted = getattr(error, "unacted", frozenset()) | {("later", self.name_offsets.get(id(node)))}
+                place = self.name_offsets.get(id(node)) if isinstance(node, dict) else self.parameter_begun(self._parser)
+                if place is not None and not getattr(error, "pending_flush", False):
+                    error.unacted = getattr(error, "unacted", frozenset()) | {("later", place)}
                 raise
 
         if static or quals:

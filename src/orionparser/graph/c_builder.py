@@ -876,6 +876,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         _, chain = self.chain(type_name["declarator"])
         base = info["base"]
         found = self.type_name_attributes(type_name) if self.type_attribute_offsets else []
+        if found and chain:             # (one of a chunk is of the type there: check_type_name)
+            found = [f for f in found if f[1] not in _VECTOR_KINDS or not self.chunk_attribute(f[0], chain)]
         if found:
             # (`(__attribute__((vector_size(16))) int)`: a type attribute of the type name makes the vector of
             # the specifier type — audit9 T)
@@ -1069,6 +1071,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.ast(node, nested, "member", index)
                 index += 1
             if not member["members"]:
+                self.nameless_attributes(member)
                 for nested in info["created"]:
                     if self.nodes[nested]["anonymous"] and self.nodes[nested]["category"] in _STRUCTS:
                         holder = self.field_holder(node, nested, member, label)
@@ -1227,6 +1230,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     self.owner = (self.nodes[var]["file"], f"{label}.{name}")
                 self.var_dims[var] = self.array_dims(chain)
                 self.nodes[var]["array_lengths"] = self.var_dims[var]
+                if width is not None and not early and (shape or later or held) and not has_statement_expression(width) \
+                        and not self.names_unresolved(width):
+                    # (braces in it, `x : (int){ y.m }`: what is wrong in the width is found as it is read)
+                    shape = self.with_built(width, ()) + shape
                 outer_held, self.decl_held = self.decl_held, (shape, later, self.held_rejects)
                 self.acting_on(own, self.bounds, var, chain, evaluated=False, declared=True)
                 self.decl_held = outer_held
@@ -1592,8 +1599,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         out = list(info["created"])
         if standalone and self.check_on:
             # (the attributes of what declares no name are read all the same: `__attribute__((aligned(y.m))) int;`)
-            begin = self.leading_attributes(self.start_of(decl))
-            self.acting_on(None, self.check_attribute_parse, self.group_offsets(begin, self.end_of(decl)))
+            self.nameless_attributes(decl)
             # (`typeof(int[-1]);`: the type name of a typeof is checked though nothing is declared)
             for spec in decl["specifiers"]:
                 if isinstance(spec, dict) and spec.get("type") == "GNUTypeof"                         and spec["operand"].get("type") == "TypeName":
@@ -1659,6 +1665,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             if position == 0:
                 self.attach_typeof(out[-1], decl["specifiers"])
         return out
+
+    def nameless_attributes(self, decl):
+        """The arguments of the attributes of a declaration (or a member's) without a declarator, but for those of the
+        structures and in the operands among its specifiers."""
+        if not self.check_on or not self.attribute_offsets:
+            return
+        spans = [(self.start_of(s) or 0, self.end_of(s) or 0) for s in decl["specifiers"] if isinstance(s, dict)]
+        self.acting_on(None, self.check_attribute_parse, [
+            g for g in self.group_offsets(self.leading_attributes(self.start_of(decl)), self.end_of(decl))
+            if not any(a <= g < b for a, b in spans)])
 
     def redeclare_old_style(self, node, name, offset):
         """`__typeof__(f) f;` after an old-style definition of ``f``: its type is `int ()` in an expression, declared
@@ -3157,10 +3173,19 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.type_name_read(e["target"])                # (before the operand; its type is made after it)
         if e["operand"].get("type") == "CommaExpression":
             self.comma_places[id(e["operand"])] = self.written_start(e["operand"])
-        child = self.expr(e["operand"])
+        made, kept = [], None
+        if self.defines_tag(e["target"]):       # (the body is read before the operand: `(struct { int a[-1]; } *)y.m`)
+            kept = self.hold(lambda: made.append(self.expr(e["operand"])))
+        child = made[0] if made else self.expr(e["operand"])
         self.ast(node, child, "operand", 0)
         # the array bounds of the type name come first, as written (and as libclang's TypeLoc walk)
-        ct = self.type_name_of(node, e["target"], start=-50, record=False)
+        typed = self.hold(lambda: made.append(self.type_name_of(node, e["target"], start=-50, record=False)))
+        ct = made[-1]
+        if kept is not None:
+            self.release([error for error in typed if error[2] is not e])
+            self.release(kept)
+            typed = [error for error in typed if error[2] is e]
+        self.release(typed)
         self.ctype[node] = ct
         self.check_cast_types(e)
         self.flow_cast(node, child, ct)

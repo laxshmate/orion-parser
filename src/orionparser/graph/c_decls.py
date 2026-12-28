@@ -286,7 +286,10 @@ class DeclChecks:
     def check_declarator_shape(self, base, chain, name=None, specifiers=None, held=()):
         """``held``: errors of the attributes in the chunks (and of the values of the bounds) of ``chain``: each is made
         with its chunk (chunk_errors)."""
-        extras = [(self.chunk_of(kept[0], chain), kept) for kept in held]
+        function = next((i for i, d in enumerate(chain) if d["type"] == "FunctionDeclarator"), None)
+        # (`regparm` among the specifiers is the innermost function's: `sizeof(__attribute__((regparm())) int *(int, void))`)
+        extras = [(function if function is not None and "'regparm'" in kept[1] and not self.chunk_attribute(kept[0], chain)
+                   else self.chunk_of(kept[0], chain), kept) for kept in held]
         self.check_declarator_shape_types(base, chain, name, specifiers, extras)
         for index, kept in sorted(extras, key=lambda extra: -extra[0]):         # (of the last chunk)
             for outer in reversed(chain[index + 1:] if name else ()):
@@ -516,11 +519,22 @@ class DeclChecks:
                 self.check_bound(size, self.constant(size), name)
         self.release(last)
         spec, own = self.declarator_attribute_split(declaration, item, following)
-        self.acting_on(("later", self.acting), self.check_parameter_specifiers, declaration, specifiers, chain, spec,
-                       own)
-        self.acting_on(("later", self.acting), self.check_attribute_sema, groups, "param",
-                       self.derive_ft(base, chain), name or "", declarator=item["declarator"],
-                       spec_start=self.start_of(declaration))
+        made = self.hold(self.acting_on, ("later", self.acting), self.check_parameter_specifiers, declaration, specifiers,
+                         chain, spec, own)
+        attributes = self.hold(self.acting_on, ("later", self.acting), self.check_attribute_sema, groups, "param",
+                               self.derive_ft(base, chain), name or "", declarator=item["declarator"],
+                               spec_start=self.start_of(declaration))
+        rest, modes, alignas = self.parameter_attributes(made)
+        self.release(rest)
+        self.release(self.attributes_as_written(self.by_place(attributes, modes), alignas))
+
+    @staticmethod
+    def parameter_attributes(made):
+        """The errors of check_parameter_specifiers: (those of the type, of `mode`, of `_Alignas`): ProcessDeclAttributes
+        takes the last two among the other attributes."""
+        alignas = [kept for kept in made if kept[1].startswith("'_Alignas'")]
+        modes = [kept for kept in made if "machine mode" in kept[1] or kept[1].startswith("mode attribute")]
+        return [kept for kept in made if kept not in alignas and kept not in modes], modes, alignas
 
     def check_parameter_specifiers(self, declaration, specifiers, chain, spec, own):
         """What the specifiers of a parameter (``declaration``: a Parameter or an old-style Declaration) and its
@@ -536,6 +550,13 @@ class DeclChecks:
                 if written is not None:
                     self.type_reject(self.attribute_name_at(written[0], written[1]),
                                      f"invalid vector element type '{self.spec_words(specifiers)}'")
+                for f in spec + own:
+                    if f[1] == "mode" and f[2]:
+                        node, at = self.lookup_tag(tagged["tag"]) if tagged["tag"] else None, self.attribute_name_at(f[0], "mode")
+                        before = self.rejects_made
+                        self.mode_type((node, self.derivs(chain)) if node is not None else None, f[2], at)
+                        if node is None and self.rejects_made == before and (chain or tagged["type"] != "EnumSpecifier"):
+                            self.type_reject(at, "mode attribute only supported for integer and floating-point types")
             else:
                 named = next((s for s in specifiers if isinstance(s, dict) and s.get("type") != "AlignmentSpecifier"), None)
                 words = self.spec_words(specifiers)
@@ -856,7 +877,7 @@ class DeclChecks:
             if kept in first and name_at is not None:
                 self.release([kept])
                 continue
-            self.acting_on(("specifiers", name_at) if name_at is not None else self.acting, self.release, [kept[:3]])
+            self.acting_on(("specifiers", name_at if name_at is not None else self.start_of(p)), self.release, [kept[:3]])
         if pchain:
             base = self.spec_ft(p["specifiers"])
             if base is None:
@@ -872,11 +893,8 @@ class DeclChecks:
         # (the attributes after the name: once the declarator's type is made, `int f(int x(void a, int b)
         # __attribute__((aligned(3))));`; spec 12.22.22)
         self.abstract_end = self.end_of(p["declarator"]) if p.get("declarator") is not None else None
-        rest = [kept for kept in made if kept not in specified]
-        alignas = [kept for kept in rest if kept[1].startswith("'_Alignas'")]
-        rest = [kept for kept in rest if kept not in alignas]
-        modes = [kept for kept in rest if "machine mode" in kept[1]]
-        self.type_attributes(name_at, self.release, [kept for kept in rest if kept not in modes])
+        rest, modes, alignas = self.parameter_attributes([kept for kept in made if kept not in specified])
+        self.type_attributes(name_at, self.release, rest)
         attributes = self.hold(self.type_attributes, name_at, self.check_attribute_sema, groups, "param",
                                self.derive_ft(self.spec_ft(p["specifiers"]), pchain), name or "",
                                declarator=p.get("declarator"), spec_start=self.start_of(p)) if groups else []
@@ -1423,11 +1441,8 @@ class DeclChecks:
                 self.release(self.with_built(e, ()))        # (the tag is made once)
             return
         if self.names_unresolved(e):
-            if e.get("type") == "TypeName":     # (what is written before the name that is not known)
-                self.acting_on(None, self.type_name_beginning, e)
-                if not self.names_unresolved(e["specifiers"]):
-                    self.acting_on(None, self.check_attribute_parse, self.type_name_groups(e)[0])
-                self.acting_on(None, self.check_attribute_parse, self.type_name_groups(e)[1])
+            if e.get("type") == "TypeName":
+                self.acting_on(None, self.unresolved_type_name, e)
             return
         made = self.hold(self.acting_on, None, self.attribute_operands, e)
         self.release(self.with_built(e, made) if made or self.whole_operands else made)
@@ -1503,6 +1518,19 @@ class DeclChecks:
             return "{" not in self.source[self.start_of(e) or 0:self.end_of(e) or 0]
         return re.search(r"[{]|\+\+|--|(?<![=!<>])=(?!=)|<<=|>>=", self.source[self.start_of(e) or 0:self.end_of(e) or 0]) is None
 
+    def unresolved_type_name(self, e):
+        """The errors of what is written before a name that is not known in the type name ``e``: the attributes among its
+        specifiers, the operands of its `__typeof__`, the attributes of its declarator."""
+        self.type_name_beginning(e)
+        for spec in e["specifiers"]:
+            operand = (spec.get("operand") or spec.get("target")) if isinstance(spec, dict) \
+                and spec.get("type") in ("GNUTypeof", "AtomicType") else None
+            if isinstance(operand, dict):
+                self.typeof_errors(operand)
+        if not self.names_unresolved(e["specifiers"]):
+            self.check_attribute_parse(self.type_name_groups(e)[0])
+        self.check_attribute_parse(self.type_name_groups(e)[1])
+
     typeof_checked = frozenset()
 
     def typeof_errors(self, e):
@@ -1520,8 +1548,7 @@ class DeclChecks:
                     self.unevaluated_operand -= 1
             return
         if e.get("type") == "TypeName" and self.names_unresolved(e):
-            self.type_name_beginning(e)         # (what is written before the name that is not known)
-            self.check_attribute_parse(self.type_name_groups(e)[1])
+            self.unresolved_type_name(e)
         elif e.get("type") == "TypeName":
             if self.check_on and not has_statement_expression(e) and not self.names_unresolved(e) and not self.defines_tag(e):
                 self.acting_on(None, self.attribute_operands, e)

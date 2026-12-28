@@ -528,6 +528,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             return
         error = self.error(offset, message)
         error.pedantic = True
+        # (of an expression: as it is read, though a bit-field's width could end there)
+        error.unacted = getattr(error, "unacted", frozenset()) | self.declarators_in_progress(reading=True)
         raise error
 
     def placed_error(self, offset, message):
@@ -2265,7 +2267,10 @@ class CGrammar(DeclarationRules, LexicalRules):
         c23_message = "[[]] attributes are a C23 extension"
         if self.c23_extension(token) and not self.tolerant and (
                 [sym.type for sym in parser.symstack[-3:]] == ["PARAM_OPEN", "identifiers", ")"]):
-            self.pedantic_error(token.lexpos, c23_message)      # (as the `[[` is read, before its place is judged)
+            try:
+                self.pedantic_error(token.lexpos, c23_message)      # (as the `[[` is read, before its place is judged)
+            except CParseError as error:
+                raise self.before_declarator(error)
         self.not_a_parameter_declaration(token, parser)
         if [sym.type for sym in parser.symstack[-3:]] == ["PARAM_OPEN", "identifiers", ")"] and not self.tolerant:
             # (`f(a) [[x]] int a;`: a function declarator with an identifier list takes no attributes; audit9 Z)
@@ -3911,7 +3916,11 @@ class CGrammar(DeclarationRules, LexicalRules):
         if self.tolerant or not self.type_name_chunk_read(parser):
             return
         kinds = [sym.type for sym in parser.symstack]
-        if kinds[-3:] != ["PARAM_OPEN", "parameters_opt", ")"] and not self.pending_chunks:
+        opened = max((i for i, kind in enumerate(kinds) if kind == "["), default=0) if kinds[-1] == "]" else 0
+        if opened and any(sym.type == "STATIC" or sym.type in ("qualifiers", "qualifier_list") and sym.value
+                          for sym in parser.symstack[opened:]):             # (an array that is not reduced yet)
+            self.parameter_arrays[("unreduced", opened)] = parser.symstack[opened].lexpos
+        if kinds[-3:] != ["PARAM_OPEN", "parameters_opt", ")"] and not self.pending_chunks and not self.parameter_arrays:
             return
         found = next((i for i in range(len(kinds) - 1, 1, -1) if kinds[i] in (
             "specifiers", "builtin_specs", "named_specs", "TYPE", "TYPEDEF_NAME")
@@ -3921,7 +3930,7 @@ class CGrammar(DeclarationRules, LexicalRules):
         if kinds[-3:] == ["PARAM_OPEN", "parameters_opt", ")"]:
             self.check_function_parameters(parser.symstack[-2].value, parser.symstack[-3].lexpos, parser.symstack)
         start = parser.symstack[found].lexpos
-        if self.pending_chunks and isinstance(start, int):
+        if (self.pending_chunks or self.parameter_arrays) and isinstance(start, int):
             self.act_on_declarator(lambda: self.report_prototypes(start), None)
 
     @staticmethod
