@@ -427,10 +427,12 @@ class Scanner:
         if not char or not self.identifier_char(char, True):
             return
         name = self.identifier_rest()
-        if len(name) == 1 and char == "n":    # what is left of a name with escapes, see identifier_rest
+        units = len(name.encode("utf-16-le", "surrogatepass")) // 2    # what is left of a name with escapes, see there
+        if units == 1 and char == "n":
             self.found.append((1352 if scientific else 1353, start, at - start + 1, None))
         else:
-            self.found.append((1351, at, len(name), None))
+            covered = self.text[at:self.end].encode("utf-16-le", "surrogatepass")[:2 * units]
+            self.found.append((1351, at, len(covered.decode("utf-16-le", "surrogatepass")), None))
             self.end = at
 
     # --- strings and templates ------------------------------------------------------------------------------------

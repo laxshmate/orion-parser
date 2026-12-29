@@ -133,6 +133,7 @@ def test_accepted_forms(name, source, kinds):
     ("type X = tru\\u{65}();", 1260, 9, 9),
     ("globa\\u{6c} a;", 1005, 12, 1),
     ("x = 1.5nasyn\\u{63};", 1353, 4, 4),
+    ("1.auniq\\u{75}\\u{65}\U00020000;", 1351, 2, 4),
 ])
 def test_words_with_escapes(source, code, offset, length):
     assert verdict("x.ts", source) == (code, offset, length)
