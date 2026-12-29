@@ -95,7 +95,7 @@ class TypeRules:
     def p_abstract_constructor_type(self, p):
         "function_type : ABSTRACT NEW ts_params formals TYPE_ARROW return_type"
         p[0] = {"type": "TSConstructorType", "abstract": True, "typeParameters": p[3], "params": p[4],
-                "returnType": p[6], "$arrow": p.lexpos(5)}
+                "returnType": p[6], "$arrow": self.arrow_start(p.slice[5])}
 
     def p_function_type(self, p):
         """function_type : signature_formals TYPE_ARROW return_type
@@ -104,7 +104,11 @@ class TypeRules:
         ctor = p.slice[1].type == "NEW"
         p[0] = {"type": "TSConstructorType" if ctor else "TSFunctionType", "params": p[len(p)-3],
                 "typeParameters": p[len(p)-4] if len(p) >= 5 else None, "returnType": p[len(p)-1],
-                "$arrow": p.lexpos(len(p) - 2)}
+                "$arrow": self.arrow_start(p.slice[len(p) - 2])}
+
+    @staticmethod
+    def arrow_start(arrow):
+        return arrow.lexpos - 2 * hasattr(arrow, "missing_identifier")
 
     def p_call_signature(self, p):
         """ts_member : formals
@@ -351,10 +355,17 @@ class TypeRules:
                               | PARAM_LT ts_param_list TYPE_GT
                               | PARAM_LT ts_param_list COMMA TYPE_GT"""
         p[0] = {"type": "TSTypeParameterDeclaration", "params": [] if len(p) == 3 else p[2]}
+        self.end_generic_list(p)
         if len(p) == 5:
             p[0]["trailingComma"] = True
         if not p[0]["params"]:
             self.mark_generic_list(p[0], 1098, p.lexpos(1), p.lexpos(2) + 1)
+
+    def end_generic_list(self, p):
+        """Without its closing bracket a list ends for the reference where the next token does."""
+        closing = p.slice[len(p) - 1]
+        if self.track_spans and hasattr(closing, "missing_identifier"):
+            p[0]["endBehind"] = closing.end_behind
 
     def mark_generic_list(self, node, code, start, end, import_span=None):
         # The owning declaration or expression determines which grammar check runs.
@@ -388,9 +399,7 @@ class TypeRules:
             if (len(p) == 4 and following.type == "TYPE_GT" and width and p[3].get("operator") == "**"
                     and id(p[3]) not in self.grouped_patterns):
                 error = self.error(following.lexpos, "expected separator after expression constraint", code=1005, length=width)
-                if self.script_pass is None:
-                    raise error
-                self.script_pass.record(error)
+                raise error
         if self.restrict_angles:
             self.type_parameter_offsets[id(p[0])] = p.lexpos(1)
 
@@ -540,6 +549,7 @@ class TypeRules:
                         | TYPE_LT ts_type_list COMMA TYPE_GT"""
         p.set_lexpos(0, p.lexpos(1))
         p[0] = {"type": "TSTypeParameterInstantiation", "params": [] if len(p) == 3 else p[2]}
+        self.end_generic_list(p)
         end = p.lexpos(len(p)-1) + 1
         callee = getattr(p.stack[-1], "value", None)
         import_span = None

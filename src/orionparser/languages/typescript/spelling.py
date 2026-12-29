@@ -1,4 +1,5 @@
 """Spelling suggestions used in TypeScript 5.9.3 diagnostics."""
+from functools import lru_cache
 
 # Source order breaks ties between suggestions.
 KEYWORDS = """
@@ -51,6 +52,7 @@ def spelling_suggestion(name, candidates):
     return suggestion
 
 
+@lru_cache(maxsize=1000)
 def keyword_suggestion(name):
     suggestion = spelling_suggestion(name, KEYWORDS)
     if suggestion:

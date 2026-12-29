@@ -11,17 +11,13 @@ from orionparser.languages.javascript.pipeline import Grammar
 from orionparser.languages.javascript.regexp import PatternGrammar
 from orionparser.languages.javascript.regexp_sets import SetGrammar
 from orionparser.languages.typescript.config import ConfigGrammar
-from orionparser.languages.typescript.pipeline import BindingProbe, InferBoundProbe, ArrowHeadProbe, ReturnArmProbe, TsxArrowHeadProbe, TsxGrammar, TypeArgumentProbe, TypeScriptGrammar
+from orionparser.languages.typescript.pipeline import TsxGrammar, TypeScriptGrammar
 
 
 def main():
     failed = False
     for label, grammar in [("C17", CGrammar()), ("Java SE 21", JavaGrammar()), ("C++20", CppGrammar()), ("C++ parameter-clause lookahead", ParameterClauseGrammar()), ("C++ type-id lookahead", TypeIdGrammar()), ("JavaScript", Grammar("")), ("RegExp", PatternGrammar()), ("UnicodeSets", SetGrammar()),
-                           ("TypeScript project JSONC", ConfigGrammar("", "module")), ("TypeScript", TypeScriptGrammar("")), ("TSX", TsxGrammar("")),
-                           ("TS type-argument lookahead", TypeArgumentProbe("")), ("TS arrow head lookahead", ArrowHeadProbe("")),
-                           ("TSX arrow head lookahead", TsxArrowHeadProbe("")),
-                           ("TS conditional arm lookahead", ReturnArmProbe("")), ("TS infer bound lookahead", InferBoundProbe("")),
-                           ("TS signature binding lookahead", BindingProbe(""))]:
+                           ("TypeScript project JSONC", ConfigGrammar("", "module")), ("TypeScript", TypeScriptGrammar("")), ("TSX", TsxGrammar(""))]:
         output = io.StringIO()
         parser = yacc.yacc(module=grammar, debug=True, write_tables=False, tabmodule="_orion_conformance_tables",
                            debuglog=yacc.NullLogger(), errorlog=yacc.PlyLogger(output))

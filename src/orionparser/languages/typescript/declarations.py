@@ -16,6 +16,9 @@ class DeclarationRules:
     def p_abstract_class(self, p):
         """class_declaration : ABSTRACT class_declaration
            default_declaration : ABSTRACT default_declaration"""
+        if p[2]["type"] == "TSMissingDeclaration":
+            p[0] = p[2]
+            return
         if p[2]["type"] != "ClassDeclaration":
             raise self.error(p.lexpos(1), "expected abstract class")
         p[0] = p[2]
@@ -155,9 +158,11 @@ class DeclarationRules:
     def p_class_body(self, p):
         "class_body : LBRACE class_elements RBRACE"
         super().p_class_body(p)
-        if self.track_spans and getattr(p.slice[1], "missing_identifier", False):
-            span = self.span_of(p, 1, 3)
-            p[0]["range"] = [span[0] - 1, span[1]]    # as in p_ts_enum
+        if getattr(p.slice[1], "missing_identifier", False):
+            p[0]["missing"] = True
+            if self.track_spans:
+                span = self.span_of(p, 1, 3)
+                p[0]["range"] = [span[0] - 1, span[1]]    # as in p_ts_enum
 
     def p_class_elements(self, p):
         """class_elements :
@@ -177,8 +182,6 @@ class DeclarationRules:
         p[len(p)-2] = fields["superClass"]
         super().p_class(p)
         p[0].update(typeParameters=params, **fields)
-        if self.first_pass_contexts is not None and any(member.get("computed") for member in p[0]["body"]["body"]):
-            self.first_pass_contexts[id(p[0])] = p.lexpos(1)
         if getattr(p.slice[1], "missing_identifier", False):
             # Decorators without a class in the first pass: the compiler does not count what they hold.
             p[0]["type"] = "TSMissingDeclaration"
@@ -554,8 +557,7 @@ class DeclarationRules:
                         | LBRACKET expression RBRACKET"""
         super().p_property_key(p)
         token = getattr(p.slice[1], "identifier_token", None)
-        if token and (token.type == "LET" or token.value == "yield"
-                      or (token.value == "await" and token.lexpos in self.script_context_offsets)):
+        if token and (token.type == "LET" or token.value in {"yield", "await"}):
             key, computed, _, offset = p[0]
             p[0] = (key, computed, not getattr(token, "in_yield_context", False), offset)
 
@@ -569,15 +571,7 @@ class DeclarationRules:
         following = self.source_lookahead
         if not shorthand_allowed and following.type in {"ASSIGN", "COMMA", "RBRACE"}:
             error = self.token_error(following, f"{following.value!r} where ':' was required after the property name", 1005)
-            if self.script_pass is None:
-                raise error
-            # The preliminary script tree is used to find later module indicators.
-            # Its stored diagnostic rejects this shorthand even if yacc reaches EOF.
-            self.script_pass.record(error)
-            p[0] = (key, computed, True, offset)
-        if (self.first_pass_contexts is not None and shorthand_allowed and key.get("name") == "await"
-                and following.type in {"ASSIGN", "COMMA", "RBRACE"}):
-            self.first_pass_contexts[id(key)] = offset
+            raise error
         p.slice[0].markers = {}
         if len(p) > 2:
             self.object_marker_offsets[id(p[1][0])] = p.lexpos(2)
@@ -801,10 +795,7 @@ class DeclarationRules:
     def p_module_items(self, p):
         """module_items :
                         | module_items list_item"""
-        if len(p) == 1 and p.stack[-1].type == "TS_GOAL" and self.statement_sink is not None:
-            p[0] = self.statement_sink
-        else:
-            super().p_module_items(p)
+        super().p_module_items(p)
 
     def p_list_item(self, p):
         "list_item : statement"
@@ -826,6 +817,13 @@ class DeclarationRules:
                      | import_decl
                      | export_decl"""
         p[0] = p[1]
+
+    def p_default_class(self, p):
+        """default_declaration : DEFAULT_CLASS heritage class_body
+                               | DEFAULT_CLASS identifier heritage class_body"""
+        super().p_default_class(p)
+        if getattr(p.slice[1], "missing_identifier", False):
+            p[0]["type"] = "TSMissingDeclaration"
 
     def p_default_export(self, p):
         """export_decl : EXPORT DEFAULT assignment SEMICOLON
@@ -938,9 +936,6 @@ class DeclarationRules:
             ident = ident["left"]
         p[0] = {"type": "TSModuleDeclaration", "kind": p[1], "id": ident, "body": body}
 
-        if self.first_pass_contexts is not None and body is not None:
-            opening = 2 if p.slice[1].type == "GLOBAL" else 3
-            self.first_pass_contexts[id(p[0])] = p.lexpos(opening)
 
     def p_ts_enum(self, p):
         """ts_enum : TS_ENUM identifier ENUM_OPEN enum_body RBRACE
@@ -979,8 +974,8 @@ class DeclarationRules:
            default_declaration : DEFAULT_INTERFACE identifier ts_params heritage_clauses LBRACE type_members RBRACE"""
         p[0] = {"type": "TSInterfaceDeclaration", "id": p[2], "typeParameters": p[3], **self.heritage_fields(p[4], interface=True),
                 "body": {"type": "TSInterfaceBody", "body": p[6], "range": self.span_of(p, 5, 7)}}
-        if self.first_pass_contexts is not None and p[2]["name"] == "await":
-            self.first_pass_contexts[id(p[0])] = p.lexpos(1)
+        if getattr(p.slice[5], "missing_identifier", False) and p[0]["body"]["range"]:
+            p[0]["body"]["range"][0] -= 1    # as in p_ts_enum
 
     def p_heritage_list(self, p):
         """heritage_list : heritage_element
@@ -1032,15 +1027,11 @@ class DeclarationRules:
                     | TYPE_ALIAS identifier ts_params ASSIGN INTRINSIC_ALIAS SEMICOLON"""
         value = ({"type": "TSIntrinsicKeyword", "range": self.span_of(p, 5, 5)} if p.slice[5].type == "INTRINSIC_ALIAS" else p[5])
         p[0] = {"type": "TSTypeAliasDeclaration", "id": p[2], "typeParameters": p[3], "typeAnnotation": value}
-        if self.first_pass_contexts is not None and p[2]["name"] == "await":
-            self.first_pass_contexts[id(p[0])] = p.lexpos(1)
 
     def invalid_shorthand_binding(self, p, offset):
         following = p.slice[2] if len(p) > 2 else self.source_lookahead
         error = self.token_error(following, "expected ':' after binding property name", 1005)
-        if self.script_pass is None:
-            raise error
-        self.script_pass.record(error)
+        raise error
 
     def mark_literal_trailing_comma(self, literal):
         super().mark_literal_trailing_comma(literal)

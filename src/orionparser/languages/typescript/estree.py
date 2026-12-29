@@ -11,6 +11,7 @@ import re
 from ..javascript.estree_shape import Shaper as JavaScriptShaper, method_value, number_value
 from .estree_table import ALWAYS, DEFAULTS, KEYS
 from .jsx_entities import ENTITIES
+from .reader_scanner import name_with_escapes
 
 _DROPPED = frozenset({"modifiers", "modifierIndex", "trailingComma", "hasArgumentList", "parameterListTrailingComma",
                       "parameterProperty"})
@@ -50,6 +51,24 @@ class Shaper(JavaScriptShaper):
         self.jsx_spans = []
         self.empty_tokens = []        # (offset, kind) of the tokens the reference makes for what is missing
 
+    def fix(self, node):
+        if (node["type"] == "TemplateElement" and node["value"]["cooked"] is None
+                and not _SHORT_ESCAPE.search(node["value"]["raw"])):
+            node["value"]["cooked"] = lenient_cook(node["value"]["raw"])
+        elif node["type"] == "TaggedTemplateExpression":
+            for part in node["quasi"]["quasis"]:
+                if _SHORT_ESCAPE.search(part["value"]["raw"]):
+                    part["value"]["cooked"] = None
+        behind = node.pop("endBehind", None)
+        node = super().fix(node)
+        span = node.get("range")
+        if behind is not None:
+            span[1] = behind
+        if span is not None and span[0] > span[1]:
+            # Something missing: the search for its first token has gone on to what stands behind it.
+            span[0] = span[1] - (node["type"] == "TSEmptyBodyFunctionExpression")
+        return node
+
     def apply_table(self, node):
         # `declare global` without a block: the reference writes `body: null` (a string-named module has no `body` at all)
         bodyless_global = node["type"] == "TSModuleDeclaration" and node.get("kind") == "global" and node.get("body") is None
@@ -64,16 +83,20 @@ class Shaper(JavaScriptShaper):
         if span is None:
             return
         if kind in ("Identifier", "JSXIdentifier", "PrivateIdentifier"):
-            if kind == "Identifier" and node["name"] == "" and span[0] == span[1]:
-                self.empty_tokens.append((span[0], "Identifier"))    # a name or an operand that is missing in the first pass
+            if kind == "Identifier" and node["name"] == "" and span[0] >= span[1]:
+                # A name or an operand that is missing in the first pass, perhaps with the token before it.  They are noted from right to left.
+                self.empty_tokens.append((span[1], "Identifier"))
+                if node.pop("afterMissing", None):
+                    self.empty_tokens.append((span[1], "Punctuator"))
             else:
                 self.identifier_starts[span[0]] = kind
-        elif kind == "ConditionalExpression":
-            arm = node["alternate"]
-            if arm.get("name") == "" and arm.get("range") == [node["consequent"]["range"][1]] * 2:
-                self.empty_tokens.append((arm["range"][0], "Punctuator"))    # the colon is missing too
-        elif kind == "TemplateElement" and span[0] == span[1]:
-            self.empty_tokens.append((span[0], "Template"))
+        elif kind == "ArrowFunctionExpression":
+            if "missingArrow" in node:
+                self.empty_tokens.append((node.pop("missingArrow"), "Punctuator"))
+        elif kind in {"TemplateLiteral", "TSTemplateLiteralType"}:
+            start, end = node["quasis"][-1]["range"]
+            if start == end:
+                self.empty_tokens.append((end, "Template"))
         elif kind == "MemberExpression" and not node.get("computed"):
             # typescript-estree: names of a property access inside JSX are JSXIdentifier tokens
             for part in (node["object"], node["property"]):
@@ -123,7 +146,7 @@ class Shaper(JavaScriptShaper):
             if kind in ("JSX_SLASH_GT", "JSX_CLOSE_LT"):
                 # tsc scans `/>` and `</` as two tokens
                 tokens.append({"type": "Punctuator", "value": text[0], "range": [start, start + 1]})
-                tokens.append({"type": "Punctuator", "value": text[1], "range": [start + 1, end]})
+                tokens.append({"type": "Punctuator", "value": text[-1], "range": [end - 1, end]})
                 continue
             if kind in ("TEMPLATE", "TEMPLATE_HEAD", "TEMPLATE_MIDDLE", "TEMPLATE_TAIL", "UNTAGGED_TEMPLATE_HEAD",
                         "UNTAGGED_TEMPLATE_MIDDLE", "UNTAGGED_TEMPLATE_TAIL"):
@@ -137,8 +160,10 @@ class Shaper(JavaScriptShaper):
             elif kind == "REGEXP":
                 label = "RegularExpression"
             elif kind == "PRIVATE_NAME":
-                label = "PrivateIdentifier"
-            elif first.isalpha() or first in "_$\\" or ord(first) > 127:
+                label = "Identifier" if identifiers.get(start) == "Identifier" else "PrivateIdentifier"    # `new.#target` has an ordinary name
+            elif kind == "SKIPPED" and "\\" in text and name_with_escapes(text) in _KEYWORDS:
+                label = "Keyword"
+            elif first.isalpha() or first in "_$\\" or ord(first) > 127 or ord(first) < 32 or text[0] == "#" and source.startswith("#!", start):
                 identifier = identifiers.get(start)
                 if start in self.keyword_starts:
                     label = "Keyword" if text in _KEYWORDS else "Identifier"
@@ -159,12 +184,17 @@ class Shaper(JavaScriptShaper):
             else:
                 label = "Punctuator"
             tokens.append({"type": label, "value": text[1:] if label == "PrivateIdentifier" else text, "range": [start, end]})
-        for offset, label in self.empty_tokens:
+        for offset, label in reversed(self.empty_tokens):
             at = 0
             while at < len(tokens) and (tokens[at]["range"][0] < offset or tokens[at]["range"] == [offset, offset]):
                 at += 1
             tokens.insert(at, {"type": label, "value": "", "range": [offset, offset]})
         return tokens
+
+
+# With such a number the reference has no text for a part of a tagged template.  It does not look at a backslash before it.
+_SHORT_ESCAPE = re.compile(r"\\(?:x(?![0-9a-fA-F]{2})|u(?!\{|[0-9a-fA-F]{4}))")
+
 
 def handler(*types):
     def register(function):
@@ -404,7 +434,8 @@ def export_node(self, node):
         # `export export default function () {}`: `default` is only a modifier of the second `export`'s declaration
         return self.fix({"type": "ExportNamedDeclaration", "declaration": declaration, "specifiers": [], "source": None,
                          "attributes": [], "range": node["range"]})
-    if (declaration is not None and node["type"] == "ExportNamedDeclaration" and declaration.get("modifiers")
+    expression = node["type"] == "ExportDefaultDeclaration" and declaration and not declaration["type"].endswith(("Declaration", "TSDeclareFunction"))
+    if (declaration is not None and node["type"] != "ExportAllDeclaration" and not expression and declaration.get("modifiers")
             and declaration["modifiers"][0] != "export" and "range" in node):
         # `declare export function f() {}`: the reference sees no leading `export`, so there is no export declaration
         declaration["range"] = list(node["range"])
@@ -452,7 +483,7 @@ def export_node(self, node):
                 decorators = [d for d in decorators if d["range"][0] >= after]
         if after is not None and declaration.get("range") and declaration["range"][0] < after:
             declaration["range"][0] = after
-        elif (after is not None and declaration.get("range") and declaration["range"][0] > after
+        elif (after is not None and not expression and declaration.get("range") and declaration["range"][0] > after
               and re.match(r"[a-z]+", self.source[after:after + 10]) and re.match(r"[a-z]+", self.source[after:after + 10]).group()
               in _MODIFIER_WORDS):
             declaration["range"][0] = after   # `export export class C {}`: the second `export` belongs to the declaration
@@ -669,7 +700,7 @@ def parameter_property(self, param):
     changed = True
     while changed:
         changed = False
-        for word in _MODIFIER_WORDS:
+        for word in (*_MODIFIER_WORDS, "in", "out"):
             after = self.source[position + len(word):position + len(word) + 1]
             if self.source.startswith(word, position) and not (after.isalnum() or after in "_$"):
                 following = self.skip_trivia(position + len(word))
@@ -757,7 +788,7 @@ def lenient_cook(raw):
             out.append(_SIMPLE_ESCAPES[code])
         elif code == "0" and not (i < n and raw[i].isdigit()):
             out.append("\0")
-        elif code == "\n":
+        elif code in "\n\u2028\u2029":
             pass
         elif code == "x" and i + 1 < n and raw[i] in _HEX and raw[i + 1] in _HEX:
             out.append(chr(int(raw[i:i + 2], 16)))
@@ -774,7 +805,10 @@ def lenient_cook(raw):
             out.append("\\" + code)       # invalid escape: kept as written
         else:
             out.append(code)
-    return "".join(out)
+    text = "".join(out)
+    if any(0xd800 <= ord(char) <= 0xdfff for char in text):
+        text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")    # pairs that were written as two escapes
+    return text
 
 
 @handler("TSTemplateLiteralType")

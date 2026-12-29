@@ -4,13 +4,14 @@ For every input: acceptance, the first syntax diagnostic (code, offset, length) 
 for accepted files, the whole typescript-estree tree with its tokens and comments.
 
 Usage: python tools/conformance/check_ts_diag_variants.py [access await replay places let literal semicolon exports missing stray
-                                                          arrows long blocks names empty early tails]
+                                                          arrows long blocks names empty early tails broken cut escapes parameters]
        python tools/conformance/check_ts_diag_variants.py --print-known   (the entries of KNOWN for the current differences)
 (run ``npm ci`` in tools/conformance first).
 """
 import collections
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -70,44 +71,51 @@ MORE_REGEXPS = [
     "/@/", "/@a/", "/a@/", "/[@]/", "/@b.c/", "/@b(c)/", "/a@b@c/", "/(@)/", "/a@b.c+/", "/@[a]/", "/`/", "/a`b`/",
     "/${a}/", "/'/", '/"/', "/a,/", "/[,]/", "/,/", "/;/", "/[;]/", "/:/", "/a?b:c/", "/?/", "/#/", "/a|/", "/|a/",
     "/!/", "/&/", "/a=>b/", "/=/", "/a{/", "/<a>/", "/<a b>/", "/a$/i"]
-# Differences of the group "places" that are left (see "残る差" in docs/conformance/README.md): the regular expression, the place,
-# and the difference as judge() describes it.  Another wrong answer to one of these inputs is a new difference.
-KNOWN = [
-    ('/[/]/', '`a${`b${await RE}`}c`',
-     'compiler [[1137, 42, 5]], Orion [1109, 55, 2]'),
-    ('/(?<n>x)/', '@d(await RE) class C{}',
-     'compiler [[1109, 30, 1]], Orion accepts'),
-    ('/a,b/', 'class K{ m(a = await RE){} }',
-     'compiler [[1005, 25, 1]], Orion [None, 25, 0]'),
-    ('/[\\]]/', 'const l = [await RE, 1]',
-     "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '3', 'oracle': '4'}"),
-    ('/\\)/', 'class C{ @d(await RE) m(){} }',
-     'compiler [[1005, 46, 1]], Orion accepts'),
-    ('/\\}/', 'class K extends f(await RE) {}',
-     "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '4', 'oracle': '5'}"),
-    ('/\\}/', '`${f(await RE)}`',
-     'compiler accepts, Orion [1005, 34, 1]'),
-    ('/\\s*=\\s*/', '`${{a: await RE}.a}`',
-     'compiler accepts, Orion [1109, 58, 2]'),
-    ('/\\s*=\\s*/', 'const o = {[await RE]: 1, j: 2}',
-     "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '3', 'oracle': '5'}"),
-    ('/.+?/g', 'do await RE; while (a)',
-     "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '2', 'oracle': '3'}"),
-    ('/(\\d)/', 'class C{ @d(await RE) m(){} }',
-     "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '4', 'oracle': '6'}"),
-    ('/a}/', 'class K extends f(await RE) {}',
-     "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '2', 'oracle': '3'}"),
-    ('/(a/', 'class K extends f(await RE) {}',
-     'compiler [[1005, 50, 5]], Orion [1109, 63, 2]'),
-    ('/@/', 'await RE.test(s) && g()',
-     'compiler [[1109, 43, 0]], Orion accepts'),
-    ('/;/', 'class K extends f(await RE) {}',
-     "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '3', 'oracle': '4'}"),
-    ('/a=>b/', 'const c = a ? await RE : b',
-     "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '2', 'oracle': '3'}"),
-    ('/<a b>/', 'namespace N{ await RE }',
-     'compiler [[1381, 46, 1]], Orion accepts'),
-]
+# The differences that are left, by the source: they are counted, and anything else than what is recorded here is an error.
+KNOWN = {
+    'abstract class C { declare readonly a: number; abstract m<T>(this: C, a?: T): asserts a is T;  async async  *g() { yield* a } }\nf(a);':
+        'compiler accepts, Orion [1434, 101, 5]',
+    'type G = (a: A, b?: B) =>  yield  is C | (() => void)[] & unique symbol;\nf(a);':
+        'compiler accepts, Orion [None, 34, 0]',
+    "let x: import( else , { with: { type: 'json' } }).A<B>[] = y!;\nf(a);":
+        'tree {\'kind\': \'token\', \'type\': \'Identifier\', \'key\': \'type\', \'path\': \'[5]\', \'orion\': "\'Keyword\'", \'oracle\': "\'Identifier\'"}',
+    'let x: import(\nexport const q = await /x/;':
+        'tree {\'kind\': \'token\', \'type\': \'Identifier\', \'key\': \'type\', \'path\': \'[5]\', \'orion\': "\'Keyword\'", \'oracle\': "\'Identifier\'"}',
+    'let x: import( export const q = await /x/;':
+        'tree {\'kind\': \'token\', \'type\': \'Identifier\', \'key\': \'type\', \'path\': \'[5]\', \'orion\': "\'Keyword\'", \'oracle\': "\'Identifier\'"}',
+    '@a. export const q = await /x/;':
+        'tree {\'kind\': \'token\', \'type\': \'Identifier\', \'key\': \'type\', \'path\': \'[3]\', \'orion\': "\'Keyword\'", \'oracle\': "\'Identifier\'"}',
+    "import 'm';\nx = <A.B c='d' {...e} f={g} h:i>j{k}<l /></A.\nexport const q = await /x/;":
+        'compiler accepts, Orion [None, 57, 0]',
+    "import 'm';\nconst g = <T,\nexport const q = await /x/;":
+        'tree {\'kind\': \'range\', \'type\': \'TSTypeParameterDeclaration\', \'key\': \'range\', \'path\': \'body[1].declarations[0].init.typeParameters\', \'orion\': \'"[22, 25]\\\'<T,\\\'"\', \'oracle\': \'"[22, 32]\\\'<T,\\\\\\\\nexport\\\'"\'}',
+    "import 'm';\nconst g = <T, export const q = await /x/;":
+        'tree {\'kind\': \'range\', \'type\': \'TSTypeParameterDeclaration\', \'key\': \'range\', \'path\': \'body[1].declarations[0].init.typeParameters\', \'orion\': \'"[22, 25]\\\'<T,\\\'"\', \'oracle\': \'"[22, 32]\\\'<T, export\\\'"\'}',
+}
+
+
+ORDINARY = [
+    "const f = async <T extends A = B>(a: T, { b, c: [d] = [] }: O, ...e: T[]): Promise<void> => { return a };", "class C<T> extends D<T>.E implements I, J<T> { }",
+    "class C { static #a = 1; get b(): T { return 1 } set b(v) { } static { f() } [k]?: string; constructor(private a?: T) { super() } }",
+    "abstract class C { declare readonly a: number; abstract m<T>(this: C, a?: T): asserts a is T; async *g() { yield* a } }",
+    "interface I<T> extends A<T>, B { (a: T): void; new (a: T): I<T>; [k: string]: T; m?(): this is T; readonly p: T | null }",
+    "type M<T> = { readonly [K in keyof T as `x${K}`]?: T[K] extends infer U extends string ? U : never };", "type F = abstract new (...a: [x: A, y?: B, ...C[]]) => typeof a.b<T>;",
+    "type G = (a: A, b?: B) => a is C | (() => void)[] & unique symbol;", "type J = ?A | !B | *;", "let x: import('m', { with: { type: 'json' } }).A<B>[] = y!;",
+    "enum E { A = 1, 'b' = A << 2, [`c`], d }", "declare module 'm' { export = x; export function f(): void }", "namespace A.B.C { export import a = b.c }", "declare global { var a: T }",
+    "import type A, { type B as C, default as D } from 'm' with { type: 'json' };", "import * as n from 'm'; import a = require('m'); export * as o from 'm';", "export { a as b, type c, 'd' as e } from 'm'; export default class { }",
+    "for (const [a, b] of c) if (a) continue; else break;", "for (let i = 0, j; i < 1; i++, j--) { } for (var k in o) ;", "l: while (a) do { b() } while (c); switch (a) { case 1: b; default: c }",
+    "try { a() } catch ({ b }) { throw c } finally { d }", "a ? (b, c) => d : e?.[f]?.(g)?.h ?? i || j && k;", "x = a < b > (c) ** -d, y = <T>z as U satisfies V, w = a<b>`t${c}`;", "new A<T>(...b, c).d; delete a.b, void 0, typeof c;",
+    "({ a, b: 1, [c]: 2, get d() { return 1 }, async *e() { }, ...f, 'g': 3, h = 4 } = i);", "function* f<const T>(this: A, @d() a = 1, { b }: { b: T }) { yield a; return }",
+    "@a.b(c) @d export default abstract class A { @e f = 1; @g() h() { } }", "x = `a${b}c${`d${e}`}f` + /[/]g/i.test(h) + a.#b;", "using a = b; var c = 0x1F + 1_000n + .5e-3;", "if (a) { b } else if (c) { d }\nlet e",
+    "x = <A.B c='d' {...e} f={g} h:i>j{k}<l /></A.B>;", "x = <><a b=\"c\">{...d}</a>{/* e */}</>;", "const g = <T,>(a: T) => <b c={<d />}>{a}</b>;", "async () => { for await (const a of b) { await using c = d; } };", "type A = { a: 1, b?(): 2; get c(): 3; -readonly [k in K]-?: 4 };"]
+SHORT = [
+    "if (a) b; else c;", "do a; while (b);", "do { a } while (b)", "while (a) b;", "with (a) b;", "for (a in b) c;", "for (;;) d;", "return a, b;", "throw a;", "break a;",
+    "a: b: c;", "x = function* f(a = 1) { b };", "x = async (a) => a;", "let x = 1, { y, z: [w] } = 2;", "export const e = 1;", "export default a;", "export = a;",
+    "var a: T<U>[] = b;", "type A = [a: B, c?];", "class A extends B { constructor() { super.a(1); } }", "`a${b}c`;", "a?.b![c]++;", "-a ** 'b'.c;", "debugger;",
+    "enum A { B = 1 }", "import 'a' with { b: 'c' };", "new A;", "delete a[b];", "@a.b(c) class D { @e f; }", "0x1F + 1e+5 + 'a';"]
+PIECES = re.compile(r"\s+|//[^\n]*|/\*.*?\*/|'[^']*'|\"[^\"]*\"|[\w$#]+|=>|\?\.|\.\.\.|</|/>|\*\*|<<|\?\?|\|\||&&|\+\+|--|.", re.S)
+WRONG = ["(", ")", "[", "]", "{", "}", "<", ">", ",", ";", ":", ".", "?", "=", "=>", "!", "@", "#", "`", "${", "'", "/", "*", "...", "1", "'s'", "x", "\n", "\\", "class", "function", "in", "of",
+         "as", "is", "enum", "export", "import", "default", "static", "readonly", "async", "await", "yield", "extends", "type", "const", "let", "this", "new", "if", "else", "case", "return", "void", "</", "/>", "//"]
 
 
 def access():
@@ -156,12 +164,6 @@ def places():
             name, prefix = kinds[(i + 3 * j) % 4]
             end = ends[(i + 2 * j) % 5]
             yield name, prefix + place.replace("RE", body) + end + (FOLLOWING[(i + 5 * j) % len(FOLLOWING)] if end else "")
-
-
-def known_places():
-    """The recorded differences of the cases of places(), by the number of the case."""
-    bodies = REGEXPS + MORE_REGEXPS
-    return {bodies.index(body) * len(MORE_PLACES) + MORE_PLACES.index(place): why for body, place, why in KNOWN}
 
 
 # Words and tokens behind a statement that lacks its semicolon: every reserved and contextual word, names and literals.
@@ -232,8 +234,6 @@ def arrows():
     for i, head in enumerate(PARENTHESES):
         for j, rest in enumerate(WITHOUT_ARROW):
             for k, around in enumerate(AROUND):
-                if ("await /" in head or "await !" in head or "a.b" in head[1:] or "b.c" in head) and (":" in rest or "=>" in rest):
-                    continue    # see "The differences that are left" in docs/conformance/README.md
                 name, prefix = PREAMBLES[(i + j + k) % 4]
                 yield name, prefix + around.replace("@", head + rest)
         for around in ("@", "x = @", "const y = @", "return @", "throw @", "{ @ }", "export default @"):
@@ -274,6 +274,61 @@ def empty():
             for k, body in enumerate(("/x/g", "/a.b/", "f()")):
                 name, prefix = KINDS[(i + j + k) % 4]
                 yield name, f"{prefix}{head}{rest}await {body}" + ("", ";", "\n;\nf(a);")[(i + j) % 3]
+
+
+def broken():
+    """Ordinary code of every kind with one token missing, doubled, or replaced, mostly without any await."""
+    for i, code in enumerate(ORDINARY):
+        tokens = PIECES.findall(code)
+        for j, token in enumerate(tokens):
+            if token.isspace():
+                continue
+            changes = ["", token + " " + token] + [WRONG[(i * 7 + j * 5 + k * 11) % len(WRONG)] for k in range(4)]
+            for k, change in enumerate(changes):
+                name = ("x.tsx" if "</" in code or "/>" in code else ("x.ts", "x.mts", "x.cts", "x.tsx", "x.d.ts")[(i + j + k) % 5])
+                yield name, "".join(tokens[:j]) + " " + change + " " + "".join(tokens[j + 1:]) + "\nf(a);"
+
+
+def cut():
+    """Statements that end behind one of their tokens, before one that is read again: what they lack is reported behind them, and lost."""
+    seen = set()
+    for code in ORDINARY + SHORT:
+        tokens = PIECES.findall(code)
+        jsx = "</" in code or "/>" in code
+        for i in range(1, len(tokens)):
+            for rest in ("\nawait /x/;", "\nexport const q = await /x/;", " export const q = await /x/;", "\n@z + await /x/;"):
+                case = "x.tsx" if jsx else "x.mts", "import 'm';\n" * jsx + "".join(tokens[:i]) + rest
+                if not tokens[i - 1].isspace() and case not in seen:
+                    seen.add(case)
+                    yield case
+
+
+def parameters():
+    """Decorators of parameters.  The compiler takes over parameters from the first reading, where "await" in them can be a name."""
+    functions = ("class C { m(@) {} }", "class C { async m(@) {} }", "class C { *m(@) {} }", "class C { async *m(@) {} }", "class C { constructor(@) {} }", "class C { set a(@) {} }",
+                 "class C { async m(@); }", "export class C { async m(@) {} }", "({ async m(@) {} });", "({ *m(@) {} });", "({ m(@) {} });", "function f(@) {}",
+                 "async function f(@) {}", "export default async function (@) {}", "async (@) => 1;", "(@) => 1;", "async function g() { class C { m(@) {} } }")
+    inner = ("await", "await 1", "await /x/", "await /x", "await => 1", "{await}", "a, await", "() => await", "class { async m(@e(await) y) {} }")
+    behind = ("x", "x: T", "x = 1", "{a}")
+    for function in functions:
+        for argument in inner:
+            for name in behind:
+                for before, after in (("", ""), ("export {};\n", "\nawait /x/;")):
+                    yield "x.mts", before + function.replace("@", f"@d({argument}) {name}", 1) + after
+
+
+def escapes():
+    """Words with one and with two escapes: a keyword stays one, but between two escapes the compiler forgets a part of the word."""
+    words = ("await", "abstract", "class", "const", "declare", "export", "false", "function", "global", "import", "infer", "let", "module", "new", "null", "number",
+             "of", "readonly", "static", "this", "type", "typeof", "undefined", "using", "yield", "name")
+    forms = ("@ x = 1;", "x.@;", "class C { @ a }", "class C { @() {} }", "type X = @;", "type X = (@: T) => R;", "type X = @();", "interface I { @ a: b }", "@ C {}",
+             "({ @ });", "({ @: 1 });", "(@) => 1;", "let @ = 1;", "import { @ } from 'm';", "export { @ };", "@: a;", "x = @ + 1;", "for (const a @ b);",
+             "function f(@ a) {}", "async function f() { @ a }", "function* g() { @ a }", "f<@>(x);", "f<@.X>(x);", "@ function f() {}", "@\na;", "a\n@\nb;")
+    for word in words:
+        last, one, two = word[-1], word[:-1], word[:1]
+        for spelling in (f"{one}\\u{ord(last):04x}", f"{one}\\u{{{ord(last):x}}}", f"{two}\\u{{{ord(word[1]):x}}}{word[2:-1]}\\u{{{ord(last):x}}}"):
+            for form in forms:
+                yield "x.ts", form.replace("@", spelling)
 
 
 def tails():
@@ -368,7 +423,7 @@ def literal():
 
 GROUPS = {"access": access, "await": awaited, "replay": replay, "places": places, "let": let, "literal": literal,
           "semicolon": semicolon, "exports": exports, "missing": missing, "stray": stray, "arrows": arrows, "long": long,
-          "blocks": blocks, "names": names, "empty": empty, "early": early, "tails": tails}
+          "blocks": blocks, "names": names, "empty": empty, "early": early, "tails": tails, "broken": broken, "cut": cut, "escapes": escapes, "parameters": parameters}
 
 
 def oracle(cases):
@@ -410,30 +465,29 @@ def judge(name, source, reference):
 
 def main(names):
     failed = 0
-    if names == ["--print-known"]:
-        for number, ((name, source), reference) in enumerate(zip(cases := list(places()), oracle(cases), strict=True)):
-            verdict, why = judge(name, source, reference)
-            if verdict == "differ":
-                body, place = divmod(number, len(MORE_PLACES))
-                print(f"    ({(REGEXPS + MORE_REGEXPS)[body]!r}, {MORE_PLACES[place]!r},\n     {why!r}),")
-        return 0
-    for group in names or GROUPS:
+    printing = names[:1] == ["--print-known"]
+    for group in names[printing:] or GROUPS:
         cases = list(GROUPS[group]())
         counts = collections.Counter()
-        known = known_places() if group == "places" else {}
-        for number, ((name, source), reference) in enumerate(zip(cases, oracle(cases), strict=True)):
+        for (name, source), reference in zip(cases, oracle(cases), strict=True):
             verdict, why = judge(name, source, reference)
-            if number in known:
+            if printing:
+                if verdict == "differ":
+                    print(f"    {source!r}:\n        {why!r},")
+                continue
+            if source in KNOWN:
                 # A recorded difference that has gone must leave the list too.
                 if verdict != "differ":
                     verdict, why = "differ", "agrees now, remove it from KNOWN"
-                elif why == known[number]:
+                elif why == KNOWN[source]:
                     verdict = "known"
                 else:
-                    why = f"differs in another way than recorded: {why}; recorded: {known[number]}"
+                    why = f"differs in another way than recorded: {why}; recorded: {KNOWN[source]}"
             counts[verdict] += 1
             if verdict == "differ" and counts["differ"] <= 10:
                 print(name, repr(source), why)
+        if printing:
+            continue
         print(f"{group}: {len(cases)} cases, {counts['accept']} matching trees, "
               f"{counts['reject']} matching first diagnostics, {counts['differ']} differences"
               + (f", {counts['failed']} without a reference" if counts["failed"] else "")
