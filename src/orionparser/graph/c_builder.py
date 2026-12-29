@@ -3713,7 +3713,16 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         for association in e["associations"] if not self.defines_tag(e["associations"]) else ():       # (a tag of another kind, before the types are compared)
             if association["target"] is not None:
                 self.type_name_tags(association["target"])
-        selected = self.generic_selected(e)
+        if self.defines_tag(e["associations"]):
+            selected = self.generic_selected(e)
+        else:
+            made = []                       # (what is wrong with the types is found as each is built, below)
+            self.in_evaluator = getattr(self, "in_evaluator", 0) + 1
+            try:
+                self.hold(lambda: made.append(self.generic_selected(e)))
+            finally:
+                self.in_evaluator -= 1
+            selected = made[0]
         for index, association in enumerate(e["associations"], 1):
             target = association["target"]
             made = []                       # (its errors after those of the type name before it; spec 12.22.25 M5)

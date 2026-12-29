@@ -1564,6 +1564,11 @@ class DeclChecks:
                 low = max(low, same + 1)
                 continue
             start, end = self.found_in(kept)
+            if kept[1].startswith("size of array has non-integer type"):
+                # (BuildArrayType looks at the element type first: `struct q [*qp]`)
+                low = max([low, *(i + 1 for i, other in enumerate(made)
+                                  if other[1].startswith("array has") and "element type" in other[1]
+                                  and self.found_in(other)[0] <= start and end <= self.found_in(other)[1])])
             at = next((i for i in range(low, len(made)) if self.made_before(start, end, made[i])), len(made))
             made.insert(at, kept)
             low = at + 1
