@@ -519,7 +519,7 @@ class DeclChecks:
             if base is None:
                 self.check_new_tag_element(specifiers, chain)
             near, last = self.near_attributes(last, self.name_offset(item["declarator"]))
-            self.check_declarator_shape(base, chain, name, specifiers, near)
+            self.check_declarator_shape(self.defined_base(base, specifiers), chain, name, specifiers, near)
             for d in reversed(chain):
                 size = d.get("size") if d["type"] == "ArrayDeclarator" else None
                 if size is None or has_statement_expression(size) or self.names_any(size, names):
@@ -920,7 +920,7 @@ class DeclChecks:
             if base is None:
                 self.check_new_tag_element(p["specifiers"], pchain)
             near, last = self.near_attributes(last, name_at)
-            self.check_declarator_shape(base, pchain, name, p["specifiers"], near)
+            self.check_declarator_shape(self.defined_base(base, p["specifiers"]), pchain, name, p["specifiers"], near)
             for d in reversed(pchain):
                 size = d.get("size") if d["type"] == "ArrayDeclarator" else None
                 if size is not None and not has_statement_expression(size) and not self.names_any(size, names):
@@ -941,6 +941,13 @@ class DeclChecks:
                                declarator=p.get("declarator"), spec_start=self.start_of(p)) if groups else []
         attributes = self.by_place(attributes, self.hold(self.type_attributes, name_at, self.release, modes))
         self.release(self.attributes_as_written(attributes, self.hold(self.type_attributes, name_at, self.release, alignas)))
+
+    def defined_base(self, base, specifiers):
+        """``base``, or a complete type in place of the structure the specifiers define, which is not made yet."""
+        if base is None and any(isinstance(s, dict) and s.get("type") in self._TAGGED and (
+                s.get("members") is not None or s.get("enumerators") is not None) for s in specifiers):
+            return B("int")
+        return base
 
     def declared_shape(self, base, chain):
         """The type of a parameter for the checks of its attributes: a pointer or a function is one though the structure

@@ -112,6 +112,9 @@ def _has_side_effects(e):
     return False
 
 
+_LONGEST = 1 << 22          # (elements of a const array whose value is kept: `const int x[99999999999] = "abc";` is not)
+
+
 def has_statement_expression(e):
     """A GNU statement expression in ``e`` (its names are known to the evaluator once the builder built it)."""
     stack = [e]
@@ -1791,7 +1794,7 @@ class Evaluator:
             element = self.zero_value(vector[0], [], depth + 1)
             return None if element is None else [element] * vector[1]
         if ct[1][:1] == (ARR,):
-            if not dims or not isinstance(dims[0], int):
+            if not dims or not isinstance(dims[0], int) or dims[0] > _LONGEST:
                 return None
             element = self.zero_value((ct[0], ct[1][1:]), dims[1:], depth + 1)
             return None if element is None else [element] * dims[0]
@@ -1831,6 +1834,8 @@ class Evaluator:
                 if any(item is None for item in items):
                     return None
                 length = dims[0] if dims and isinstance(dims[0], int) else len(items)
+                if length > _LONGEST:
+                    return None
                 items = items[:length]
                 if len(items) < length:
                     zero = self.zero_value(element, dims[1:], depth + 1)
@@ -1888,7 +1893,7 @@ class Evaluator:
             return ["array", ((None, vector[0], [], None),), vector[1], {}, {}]
         if ct[1][:1] == (ARR,):
             length = dims[0] if dims else None
-            if length is not None and not isinstance(length, int):
+            if length is not None and (not isinstance(length, int) or length > _LONGEST):
                 return None
             return ["array", ((None, (ct[0], ct[1][1:]), list(dims[1:]), None),), length, {}, {}]
         struct = self.b.struct_of(ct)
