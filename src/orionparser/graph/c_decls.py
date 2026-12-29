@@ -522,7 +522,7 @@ class DeclChecks:
         made = self.hold(self.acting_on, ("later", self.acting), self.check_parameter_specifiers, declaration, specifiers,
                          chain, spec, own)
         attributes = self.hold(self.acting_on, ("later", self.acting), self.check_attribute_sema, groups, "param",
-                               self.derive_ft(base, chain), name or "", declarator=item["declarator"],
+                               self.declared_shape(base, chain), name or "", declarator=item["declarator"],
                                spec_start=self.start_of(declaration))
         rest, modes, alignas = self.parameter_attributes(made)
         self.release(rest)
@@ -920,10 +920,17 @@ class DeclChecks:
         rest, modes, alignas = self.parameter_attributes([kept for kept in made if kept not in specified])
         self.type_attributes(name_at, self.release, rest)
         attributes = self.hold(self.type_attributes, name_at, self.check_attribute_sema, groups, "param",
-                               self.derive_ft(self.spec_ft(p["specifiers"]), pchain), name or "",
+                               self.declared_shape(self.spec_ft(p["specifiers"]), pchain), name or "",
                                declarator=p.get("declarator"), spec_start=self.start_of(p)) if groups else []
         attributes = self.by_place(attributes, self.hold(self.type_attributes, name_at, self.release, modes))
         self.release(self.attributes_as_written(attributes, alignas))
+
+    def declared_shape(self, base, chain):
+        """The type of a parameter for the checks of its attributes: a pointer or a function is one though the structure
+        its specifiers define is not made yet (`int f(struct s { int m; } *x(void) __attribute__((nonnull(9))));`)."""
+        if base is None and chain and chain[0]["type"] in ("PointerDeclarator", "FunctionDeclarator"):
+            base = B("int")
+        return self.derive_ft(base, chain)
 
     def check_new_tag_element(self, specifiers, chain):
         """`void f(struct S a[]);` with no `struct S` in scope: the parameter declares a new, incomplete

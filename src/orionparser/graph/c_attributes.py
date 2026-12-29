@@ -101,7 +101,7 @@ _TOKEN = re.compile(r"""\s*(?:
     (?P<char>(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*')|
     (?P<number>\.?[0-9](?:[eEpP][+-]|[0-9A-Za-z_.])*)|
     (?P<name>[A-Za-z_$][A-Za-z_0-9$]*)|
-    (?P<punct>->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^~!<>?:,()\[\].=])
+    (?P<punct>->|<<=|>>=|[-+*/%&|^]=|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^~!<>?:,()\[\].=])
 )""", re.X)
 _BINARY = [("||",), ("&&",), ("|",), ("^",), ("&",), ("==", "!="), ("<", ">", "<=", ">="), ("<<", ">>"), ("+", "-"),
            ("*", "/", "%")]
@@ -596,7 +596,7 @@ class AttributeChecks:
         kind = e.get("type")
         if kind in ("GNUTypeof", "AtomicType") and isinstance(e.get("operand") or e.get("target"), dict):
             self.typeof_checked.add(id(e.get("operand") or e.get("target")))
-        if (kind == "CompoundLiteral" and (self.fn is None or self.nonfn_ctx)
+        if (kind == "AssignmentExpression" or kind == "CompoundLiteral" and (self.fn is None or self.nonfn_ctx)
                 or kind == "BuiltinExpression" and e.get("name") == "__builtin_bit_cast") \
                 and not has_statement_expression(e) and not self.names_unresolved(e) and not self.defines_tag(e):
             self.release(self.with_built(e, ()))    # (in the order of the builder's walk)
@@ -1506,6 +1506,9 @@ class AttributeChecks:
         return not reported
 
 
+_ASSIGNMENTS = frozenset({"=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="})
+
+
 class _ExpressionParser:
     """A small recursive-descent parser for an attribute's argument, making the C parser's AST dicts."""
 
@@ -1558,14 +1561,14 @@ class _ExpressionParser:
 
     def assignment(self):
         left = self.conditional()
-        if self.peek("="):
+        if self.peek() is not None and self.peek()[0] == "punct" and self.peek()[1] in _ASSIGNMENTS:
             op = self.take()
             right = self.assignment()
             if left["type"] in ("NumericLiteral", "CharacterLiteral", "BinaryExpression", "CallExpression",
                                 "ConditionalExpression", "AssignmentExpression") and not (
                                     right["type"] == "Identifier" and self.b.lookup(right["name"]) is None):
                 raise _Syntax(op[2], "expression is not assignable")
-            return self.node({"type": "AssignmentExpression", "operator": "=", "left": left, "right": right},
+            return self.node({"type": "AssignmentExpression", "operator": op[1], "left": left, "right": right},
                              self.span(left)[0], self.done())
         return left
 
@@ -1625,6 +1628,11 @@ class _ExpressionParser:
                 operand = self.unary()
             return self.node({"type": "UnaryExpression", "operator": token[1], "operand": operand, "prefix": True},
                              token[2], self.done())
+        if token[0] == "name" and token[1].rstrip("_") in ("__real", "__imag"):
+            self.take()
+            operand = self.unary()
+            return self.node({"type": "UnaryExpression", "operator": token[1].rstrip("_") + "__", "operand": operand,
+                              "prefix": True}, token[2], self.done())
         if token[0] == "name" and token[1] == "__extension__":
             self.take()
             self.silent += 1
