@@ -597,7 +597,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
         self.import_module = "es2015"
         self.verbatim_import_error = None
         self.import_error_spans = {}
-        self.track_import_arguments = "import" in source or "\\" in source
+        self.track_import_arguments = True
         self.index_spans = {}
         self.parameter_spans = {}
         self.optional_parameter_offsets = {}
@@ -2947,6 +2947,7 @@ class TypeScriptPipeline(JavaScriptPipeline):
         grammar.lexer.lexpos, grammar.lexer.lineno = start
         # Statements that the compiler parses again, all of them in the await context.
         grammar.in_await_context = await_context
+        grammar.track_import_arguments = any(grammar.source.find(part, start[0]) >= 0 for part in ("import", "\\"))
         grammar.absent, grammar.ignored = absent, ignored
         grammar.strict_module = grammar.strict_module or strict_module
         grammar.import_module = self.syntax_options.effective_module()
