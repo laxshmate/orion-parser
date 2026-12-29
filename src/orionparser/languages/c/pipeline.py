@@ -3382,13 +3382,14 @@ class CGrammar(DeclarationRules, LexicalRules):
         return None, start
 
     def open_parameters(self):
-        """The places for the graph builder (parameter_read) of the parameters with an open bracket: `void [y ?: 1]`."""
+        """The places for the graph builder (parameter_read) of the parameters with an open bracket (`void [y ?: 1]`)
+        or in the body of a tag of theirs (`struct { u a; } *`)."""
         parser, found, opened = getattr(self, "_parser", None), set(), []
         stack = parser.symstack if parser is not None else []
         for at, symbol in enumerate(stack):
-            if symbol.type in ("[", "PARAM_OPEN", "("):
+            if symbol.type in ("[", "PARAM_OPEN", "(", "{"):
                 opened.append(at)
-            elif symbol.type in ("]", ")") and opened:
+            elif symbol.type in ("]", ")", "}") and opened:
                 opened.pop()
         for at in opened:
             found.add(self.parameter_begun(SimpleNamespace(symstack=stack[:at])))
