@@ -1,5 +1,6 @@
 """TypeScript source-file grammar built on the ECMAScript PLY productions."""
 from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
 from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, field
@@ -10,7 +11,7 @@ import unicodedata
 from ply.lex import TOKEN
 
 from orionparser.languages.javascript.pipeline import (
-    Grammar, JavaScriptPipeline, SourceSyntaxError, accepts_lookahead, inserted_token, parser_for_thread, statement_tokens,
+    Grammar, JavaScriptPipeline, SourceSyntaxError, accepts_lookahead, inserted_token, parser_for_thread, statement_tokens, token_function,
 )
 
 from orionparser.languages.javascript.identifiers import IDENTIFIER_ESCAPE, scan_identifier
@@ -20,9 +21,9 @@ from . import await_reparse
 from .declarations import DeclarationRules
 from .estree import Shaper
 from .decorators import DecoratorRules
-from .early_answer import Decided, EarlyAnswer
+from .early_answer import Decided, EarlyAnswer, StrictModule
 from . import es5_identifiers
-from .first_pass import (ASSIGNMENT_STARTS, SUPPLIED_AS_IS, BETWEEN, CALLEES, EXACT_CODES, NEEDS_OPERAND, FirstDiagnostic, FirstPass, FirstPassRules, FirstReported, InexactFirstPass,
+from .first_pass import (ASSIGNMENT_STARTS, SUPPLIED_AS_IS, BETWEEN, CALLEES, EXACT_CODES, NEEDS_OPERAND, FirstDiagnostic, FirstPass, FirstPassRules, FirstReported, InexactFirstPass, OneStatement,
                          single_statement_code, open_lists, token_end)
 from .imports import ImportAttributeRules
 from .jsx import CONFLICT_MARKER, JsxRules
@@ -140,8 +141,29 @@ def retained_context_offsets(statement, context_offsets):
     return offsets
 
 
+_HIGH_STACK = 200    # a copy costs less below it
 LITERAL_TOKENS = {"NUMBER", "STRING", "TRUE", "FALSE", "NULL", "TEMPLATE", "TEMPLATE_TAIL", "REGEXP",
                   "UNTAGGED_TEMPLATE", "UNTAGGED_TEMPLATE_TAIL"}
+
+
+class HighStack(Sequence):
+    """The kinds of the symbols on a high stack: the first ones of a list that is not copied, and some more.  It is only valid until the stack changes."""
+
+    def __init__(self, kinds, kept, added):
+        self.kinds, self.kept, self.added = kinds, kept, added
+
+    def __len__(self):
+        return self.kept + len(self.added)
+
+    def __getitem__(self, index):
+        if index.__class__ is slice:
+            start, stop, step = index.indices(len(self))
+            return [self[position] for position in range(start, stop, step)]
+        if index < 0:
+            index += self.kept + len(self.added)
+            if index < 0:
+                raise IndexError(index)
+        return self.kinds[index] if index < self.kept else self.added[index - self.kept]
 
 
 def stack_before_shift(parser, terminal, *, prefix=(), kinds=None):
@@ -151,25 +173,34 @@ def stack_before_shift(parser, terminal, *, prefix=(), kinds=None):
     """
     if parser.action[parser.statestack[-1]].get(prefix[0] if prefix else terminal) is None:
         return []
-    states = parser.statestack.copy()
-    symbols = [symbol.type for symbol in parser.symstack] if kinds is None else kinds.copy()
+    # The simulated stack is its first ``kept`` symbols and those that were added.
+    states, actions = parser.statestack, parser.action
+    kept, added, symbols = len(states), [], []
     for index, lookahead in enumerate((*prefix, terminal)):
         while True:
-            action = parser.action[states[-1]].get(lookahead)
+            action = actions[added[-1] if added else states[kept - 1]].get(lookahead)
             if action is None:
                 return []
             if action >= 0:
                 if index == len(prefix):
-                    return symbols
-                states.append(action)
+                    if kinds is not None and kept > _HIGH_STACK:
+                        return HighStack(kinds, kept, symbols)
+                    below = [symbol.type for symbol in parser.symstack[:kept]] if kinds is None else kinds[:kept]
+                    return below + symbols
+                added.append(action)
                 symbols.append(lookahead)
                 break
             rule = parser.productions[-action]
-            if rule.len:
-                del states[-rule.len:]
-                del symbols[-rule.len:]
+            size = rule.len
+            if size > len(added):
+                kept -= size - len(added)
+                added.clear()
+                symbols.clear()
+            elif size:
+                del added[-size:]
+                del symbols[-size:]
             symbols.append(rule.name)
-            states.append(parser.goto[states[-1]][rule.name])
+            added.append(parser.goto[added[-1] if added else states[kept - 1]][rule.name])
 
 
 def accepts_lookahead_before(parser, index, kind):
@@ -181,12 +212,37 @@ def accepts_lookahead_before(parser, index, kind):
 
 _MODULE_STATEMENT = re.compile(r"^\s*(?:export|import)\b(?!\s*\()", re.M)
 # What can make a file a module when the statement around it is not known.
-_MODULE_MARK = re.compile(r"\bexport\b|\bimport\s*(?:[{*'\".]|[\w$]+\s*(?:[,=\w${*]))")
 _TRIVIA = re.compile(r"(?:\s|/\*.*?\*/|//[^\n]*\n)+", re.S)
+_MODULE_MARK = re.compile(r"""
+    \bexport\b(?!TRIVIA(?:@[\w$.]+TRIVIA)+(?:[-+~;)}=,:&|^%*]|/(?![/*])|(?:while|if|for|do|switch|return|break|continue|throw|try|with|debugger|else|case|in
+                                 |instanceof|typeof|void|delete|new|this|super|null|true|false)\b))    # there it stands before a declaration that is missing
+    | \bimportTRIVIA(?:[{*'"]|\.TRIVIAmeta\b|(?!\d)[\w$]+TRIVIA(?:[,=\w${*]))""".replace("TRIVIA", r"(?:\s|(?>/\*.*?\*/)|//[^\n]*\n)*"), re.S | re.X)
 _MISALIGNED = re.compile(r"/(?:[^/\n\\\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])*/")
 _REGEXP_LITERAL = re.compile(r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/[\w$]*")
 _BRACKET_TOKENS = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|[()\[\]{}]""", re.S)
 ACCEPTED = object()
+_SCANNER_CODES = EXACT_CODES | {1127}
+_MODULE_START = re.compile(r"export\s+(?:default|const|let|var|function|class|enum|interface|namespace|abstract\s+class|async\s+function)\b|export\s*[{*=]")
+
+
+def _closes_nothing(text):
+    """Whether every closing bracket in a text belongs to one of its opening brackets."""
+    opened = []
+    for bracket in re.findall(r"[()\[\]{}]", text):
+        if bracket in "([{":
+            opened.append(bracket)
+        elif not opened or opened.pop() + bracket not in {"()", "[]", "{}"}:
+            return False
+    return True
+
+
+_CLASS_HEAD = re.compile(r"\bclass\b[^{};]*\{\Z")
+_AWAITED_REGEXP = re.compile(r"(?<=\bawait)\s*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/")
+_HEADER_WORDS = frozenset("if while for switch with catch return throw typeof void delete await yield case in of instanceof".split())
+_STATEMENT_WORDS = re.compile(r";|\b(?:if|for|while|do|try|catch|finally|return|break|continue|throw|switch|with|var|const|class|function|enum|export|debugger)\b")
+_DECORATOR_BARRIERS = frozenset({"FN_OPEN", "GEN_OPEN", "ASYNC_OPEN", "ASYNC_GEN_OPEN", "STATIC_OPEN", "FIELD_ASSIGN", "FN_PARAMS", "GEN_PARAMS", "ASYNC_PARAMS",
+                                 "ASYNC_GEN_PARAMS", "ARROW_PARAMS", "PARAM_AT", "ARROW", "ASYNC_ARROW", "DECL_CLASS", "DEFAULT_CLASS", "CLASS",
+                                 "NS", "TS_MODULE", "INTERFACE", "TYPE_ALIAS"})
 
 
 def awaits(node):
@@ -229,6 +285,26 @@ def parameter_like(node, grouped):
         elif kind not in {"Identifier", "AssignmentPattern"}:
             return False
     return True
+
+
+def no_pattern(node, grouped):
+    """Whether a parenthesis or "this" inside an array or an object keeps the compiler from reading it as a pattern."""
+    pending = [(node, False)]
+    while pending:
+        node, inner = pending.pop()
+        kind = node["type"]
+        if inner and (id(node) in grouped or kind == "ThisExpression"):
+            return True
+        if kind == "AssignmentExpression" and node["operator"] == "=":
+            pending.append((node["left"], inner))
+        elif kind == "SpreadElement":
+            pending.append((node["argument"], inner))
+        elif kind == "ArrayExpression":
+            pending.extend((element, True) for element in node["elements"] if element is not None)
+        elif kind == "ObjectExpression":
+            pending.extend((item["value"] if item["type"] == "Property" else item, True) for item in node["properties"]
+                           if item["type"] != "Property" or item["kind"] == "init" and not item.get("method"))
+    return False
 
 
 def conditional_separator(parser, *, after_identifier=False):
@@ -743,6 +819,8 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
                 raise self.error(len(self.source), "expected '=>' after arrow parameters", code=1005, length=0)
             raise self.token_error(token, "expected '=>' after arrow parameters", 1005)
         if hasattr(token, "expects_substitution_type"):
+            if token.type == "ARROW" and not token.expects_substitution_type:
+                raise self.token_error(token, "expected '('", 1005)    # an arrow function without its parameters
             raise self.missing_substitution(token)
         error = self.type_parameter_value_error(self.parser, token) or self.type_parameter_list_error(self.parser, token)
         if error is not None:
@@ -941,6 +1019,7 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         self.statement_sink = None
         self.in_await_context = False
         self.first_parentheses = None    # where the first pass has read a parenthesis, for statements that are parsed again
+        self.refused_arrows = ()    # where it has found that a parenthesis starts no arrow function, which the compiler keeps in mind
         self.parameter_starts = {}
         self.pending_parameter_lists = {}
         self.pending_generic_lists = {}
@@ -957,6 +1036,8 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         self.arrow_heads = {}
         # (await, its operand, whether the operand can follow a name, whether it stands in no function) where only the context decides
         self.bare_awaits = []
+        self.type_ends = {}    # see type_end
+        self.decorator_scope = -1, None, None, None    # the last call of declaration_decorator_scope
         self.ordinary_arrow_probe = False
         self.last_possible_arrow = -1
         self.arrow_probe_depth = 0
@@ -1107,8 +1188,21 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
                 return False
         # Binding patterns, plain names and default values can also form
         # ordinary expressions. These heads require a successful yacc probe.
-        possible = opening.lexpos < self.last_possible_arrow or self.exact_first_pass and self.brace_follows(opening.lexpos)
+        possible = opening.lexpos < self.last_possible_arrow or self.brace_follows(opening.lexpos) and (
+            first.value != "await" or not self.in_await_context and [symbol.type for symbol in parser.symstack[-2:]] != ["EXPORT", "DEFAULT"])
+        if possible and opening.lexpos >= self.last_possible_arrow:
+            if opening.lexpos in self.refused_arrows:
+                return False
+            if self.dot_ends_pattern(parser, opening.lexpos):
+                if self.exact_first_pass:
+                    self.script_pass.refused_arrows.add(opening.lexpos)
+                return False
         return possible and self.has_arrow_head(opening, parser, ordinary=ordinary)
+
+    def dot_ends_pattern(self, parser, opening):
+        """Whether a dot behind a name ends the pattern in the parenthesis here: the literal around it takes the dot."""
+        return (not {"array", "object"}.isdisjoint(open_lists([symbol.type for symbol in parser.symstack]))
+                and re.compile(r"\(\s*(?=[{\[])[^()]*[:,\[]\s*[\w$]+\s*\.(?!\.)").match(self.source, opening) is not None)
 
     @staticmethod
     def missing_arrow_kind(parser):
@@ -1316,16 +1410,31 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         return False
 
     def declaration_decorator_scope(self, stack, end, scope):
+        """The scope of what stands behind stack[end].  In a long row of decorators only the last ones are looked at."""
+        known, symbol, outer, found = self.decorator_scope
+        last = 0
         for j in range(end, 0, -1):
-            kind = stack[j].type
-            if kind in {"FN_OPEN", "GEN_OPEN", "ASYNC_OPEN", "ASYNC_GEN_OPEN", "STATIC_OPEN", "FIELD_ASSIGN",
-                        "FN_PARAMS", "GEN_PARAMS", "ASYNC_PARAMS", "ASYNC_GEN_PARAMS", "ARROW_PARAMS", "PARAM_AT",
-                        "ARROW", "ASYNC_ARROW"}:
+            if j == known and stack[j] is symbol and outer == scope:
                 break
-            if kind in {"DECL_CLASS", "DEFAULT_CLASS", "CLASS"} and self.exported_head(stack, j):
-                return "async"
-            if kind in {"NS", "TS_MODULE", "INTERFACE", "TYPE_ALIAS"}:
-                return "ordinary" if scope == "module" else scope
+            kind = stack[j].type
+            if not last and kind == "declaration_decorator":
+                last = j
+            if kind in _DECORATOR_BARRIERS:
+                found = self.decorator_scope_at(stack, j, scope)
+                if found is not None:
+                    break
+        else:
+            found = scope
+        if last and last > j:
+            self.decorator_scope = last, stack[last], scope, found
+        return found
+
+    def decorator_scope_at(self, stack, j, scope):
+        kind = stack[j].type
+        if kind in {"DECL_CLASS", "DEFAULT_CLASS", "CLASS"}:
+            return "async" if self.exported_head(stack, j) else None
+        if kind in {"NS", "TS_MODULE", "INTERFACE", "TYPE_ALIAS"}:
+            return "ordinary" if scope == "module" else scope
         return scope
 
     def parameter_decorator_scope(self, parser, current):
@@ -1715,7 +1824,7 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
                                          stack[-3] not in {"IF", "WHILE", "WITH", "SWITCH"}):
                 continue
             line_break = token.lineno > getattr(previous, "end_line", previous.lineno)
-            code = 1128 if terminal == "SEMICOLON" and line_break else 1005
+            code = self.after_line_break(parser) if terminal == "SEMICOLON" and line_break else 1005
             error = self.token_error(token, "separator expected after expression", code)
             if self.script_pass is None:
                 raise error
@@ -1744,6 +1853,17 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
             token.type, token.value = terminal, spelling
             return
 
+    def annotation_error(self, parser, previous, token):
+        """A colon behind an expression that is no parameter and has no parameters."""
+        if previous.type == "RPAREN" and parser.symstack[-1] is previous and parser.symstack[-2].type == "COMMA":
+            return self.token_error(previous, "expression expected before ')'", 1109)
+        return self.token_error(token, "type annotation outside arrow parameters", 1005)
+
+    @staticmethod
+    def after_line_break(parser):
+        """The number at a token that starts nothing, where a line break has ended a statement or the field of a class."""
+        return 1068 if stack_before_shift(parser, "SEMICOLON")[-2:-1] == ["FIELD_ASSIGN"] else 1128
+
     def expression_list_arrow_error(self, parser, previous, token):
         stack = parser.symstack
         if (token.type == "COLON" and stack[-1] is previous and stack[-2].type in {"LPAREN", "COMMA"}
@@ -1754,7 +1874,7 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
                 return self.token_error(token, "unexpected type annotation in expression", 1005)
         if previous.type in {"JSX_GT", "JSX_SLASH_GT", "JSX_ADJACENT_END"}:
             if token.lineno > getattr(previous, "end_line", previous.lineno) and accepts_lookahead(parser, "SEMICOLON"):
-                return self.token_error(token, "declaration or statement expected", 1128)
+                return self.token_error(token, "declaration or statement expected", self.after_line_break(parser))
             return self.token_error(token, "separator expected after JSX expression", 1005)
         if previous.type != "RPAREN" or len(stack) < 4:
             return None
@@ -1764,7 +1884,7 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
             i -= 1
         if stack[i].type == "cover_items" and stack[i-1].type == "LPAREN":
             items = stack[i].value
-            if not any(self.expression_only_item(item) for item in items):
+            if not any(self.expression_only_item(item) or no_pattern(item, self.grouped_patterns) for item in items):
                 return None
             list_error = self.parenthesized_expression_error(items, trailing, stack[i-1].lexpos, previous)
         elif ((stack[i].type == "arguments" and stack[i-1].type == "LPAREN")
@@ -1782,7 +1902,7 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         if getattr(token, "expression_separator", False):
             return None
         if token.lineno > previous.lineno and accepts_lookahead(parser, "SEMICOLON"):
-            return self.token_error(token, "declaration or statement expected", 1128)
+            return self.token_error(token, "declaration or statement expected", self.after_line_break(parser))
         return self.token_error(token, "separator expected after expression", 1005)
 
     def is_await_outside(self, keyword, token):
@@ -1803,17 +1923,18 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         stack = parser.symstack
         # On the same line the ordinary grammar asks for a semicolon at the same place.
         same_line = token.lineno == getattr(previous, "end_line", previous.lineno)
-        if (getattr(previous, "missing_identifier", False) or previous.type != "RPAREN" or stack[-1] is not previous or same_line and not self.exact_first_pass
+        if (getattr(previous, "missing_identifier", False) or previous.type != "RPAREN" or stack[-1] is not previous
                 or accepts_lookahead(parser, token.type) or accepts_lookahead(parser, "FN_OPEN")):
             return None
         items = stack[-2].value if stack[-2].type in {"cover_items", "arguments"} else []
         index = len(stack) - (3 if items else 2)
         opening = stack[index]
-        if opening.type != "LPAREN":
+        if opening.type != "LPAREN" or same_line and not self.exact_first_pass and not self.awaits_ambiguously(opening.lexpos, previous.lexpos):
             return None
         is_async = stack[index - 1].type in CALLEES
         if is_async:
-            if re.search(r"(?<![\w$.#\\])async[ \t]*$", self.source[max(0, opening.lexpos - 100):opening.lexpos]) is None:
+            callee = stack[index - 1].value
+            if not isinstance(callee, dict) or callee.get("name") != "async" or re.search(r"(?<![\w$.#\\])async(?:[ \t]|/\*[^\n]*?\*/)*\Z", self.source[max(0, opening.lexpos - 100):opening.lexpos]) is None:
                 return None
             index -= 1
         if stack[index - 1].type not in ASSIGNMENT_STARTS:
@@ -1823,11 +1944,20 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         ordinary = None if self.exact_first_pass or accepts_lookahead(parser, "SEMICOLON") else error
         if not all(parameter_like(item, self.grouped_patterns) for item in items):
             return ordinary
-        if not is_async and self.awaits_ambiguously(opening.lexpos, previous.lexpos) and any(map(awaits, items)):
+        if is_async:
+            missing = re.compile(r"(?<![\w$.])await\s*(?=[)\],}])").search(self.source, opening.lexpos, previous.lexpos + 1)
+            if missing:    # an operator there
+                error = self.error(missing.end(), "expression expected", code=1109, length=1)
+        elif self.awaits_ambiguously(opening.lexpos, previous.lexpos) and any(map(awaits, items)):
             # The attempt to read parameters leaves the await context.
             for keyword, operand, *_ in self.bare_awaits[bisect_left(self.bare_awaits, (opening.lexpos,)):]:
+                if self.source[operand] == "!" and operand < previous.lexpos:
+                    # After the name it is an assertion.
+                    following = await_reparse.first_token(self.source, operand + 1)
+                    error = self.error(following, "expected ','", code=1005, length=len(re.compile(r"[\w$]+|.").match(self.source, following)[0]))
+                    break
                 if self.source[operand] == "/":
-                    ends = self.divided_regexp_ends(operand, self.enclosing_bracket(opening.lexpos + 1, keyword) in {"[", "("})
+                    ends = self.divided_regexp_ends(operand, self.enclosing_bracket(opening.lexpos + 1, keyword))
                     if ends is None:
                         return ordinary
                     if ends is not ACCEPTED:
@@ -1835,8 +1965,39 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
                         break
         if self.exact_first_pass:
             self.script_pass.report(error)
+            self.script_pass.arrow_head = opening.lexpos
         error.lacks_arrow = True
         return error
+
+    def recovers_in_list(self, keyword, body):
+        """Whether a list around an await skips what the first pass cannot read of its regular expression, so that no further statement starts there.
+
+        None when that is not known.
+        """
+        opened = []
+        for match in _BRACKET_TOKENS.finditer(self.source, 0, keyword):
+            if match[0] in "([{":
+                opened.append(match.start())
+            elif match[0] in ")]}" and opened:
+                opened.pop()
+        if not opened:
+            return False
+        opening = opened[-1]
+        if "'" in body or '"' in body:
+            return None    # the string goes on behind the regular expression
+        before = re.search(r"([\w$]*|[)\]$])\s*$", self.source[max(0, opening - 60):opening])[1]
+        if self.source[opening] == "{" and self.source[:keyword].rstrip()[-1:] == ":":
+            return None    # a property
+        if self.source[opening] == "{":
+            if "`" in body or "${" in body or before == "$" and _STATEMENT_WORDS.search(body):
+                return False
+            return None if before == "$" or "}" in body else True
+        if "}" in body or "`" in body or "${" in body or not before and len(opened) > 1 and _CLASS_HEAD.search(self.source, 0, opened[-2] + 1):
+            return False    # a computed name, or the end of the list
+        called = bool(before) and before not in _HEADER_WORDS
+        if called != (self.source[opening] == "("):
+            return False    # no list
+        return _STATEMENT_WORDS.search(body) is None
 
     def enclosing_bracket(self, start, end):
         """The innermost bracket that is open at the end of a part of the source, if any."""
@@ -1848,22 +2009,27 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
                 opened.pop()
         return opened[-1] if opened else None
 
-    def divided_regexp_ends(self, start, listed):
+    def divided_regexp_ends(self, start, bracket):
         """What the regular expression at an offset is as the rest of a division, in a list of expressions or in one of them.
 
         ``ACCEPTED``, the error of the operand that is missing behind it, or None when the expression ends inside of it.
         """
         end = _REGEXP_LITERAL.match(self.source, start).end()
+        listed = bracket in {"[", "("}
         text = ("x " if listed else "x ? x ") + self.source[start:end]
         probe, parser = parser_for_thread(text, "script", type(self), level=2)
         probe.script_pass, probe.exact_first_pass, probe.allow_angle_assertions = FirstDiagnostic(), True, self.allow_angle_assertions
-        probe.script_pass.grammar, probe.last_possible_arrow = probe, text.rfind("=>")
+        probe.script_pass.grammar, probe.last_possible_arrow, probe.declaration_file = probe, text.rfind("=>"), self.declaration_file
         tokens = statement_tokens(probe, parser, None)
         try:
-            statements = parser.parse(lexer=probe.lexer, tokenfunc=lambda: next(tokens, None))
+            statements = parser.parse(lexer=probe.lexer, tokenfunc=token_function(probe, tokens))
         except FirstReported as reported:
             found = reported.args[0]
             depth = len(open_lists([symbol.type for symbol in parser.symstack]))
+            if (found.offset < len(text) and bracket == "[" and found.code in {1005, 1109} and "\\" not in text
+                    and _closes_nothing(text) and _STATEMENT_WORDS.search(text.replace(";", "")) is None):
+                # The list or the name goes on up to its bracket.
+                return self.error(start + found.offset - 2, "unexpected token", code=found.code, length=found.length)
             if found.offset < len(text) or found.code not in {1005, 1109} or depth:
                 return None
             if found.code == 1005:
@@ -2398,8 +2564,8 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
                     if accepts_lookahead(parser, "CASE"):
                         raise self.token_error(token, "case or default expected", 1129)
                     raise self.token_error(token, "declaration or statement expected", 1128)
-                if ((name_follows and following.value not in {"as", "satisfies", "in", "instanceof"})
-                        or following.type in {"STRING", "NUMBER"}):
+                if not self.exact_first_pass and (name_follows and following.value not in {"as", "satisfies", "in", "instanceof"}
+                                                  or following.type in {"STRING", "NUMBER"}):
                     raise self.token_error(token, "keyword or identifier", 1434)
         if token.value == "let" and getattr(token, "escaped", False):
             declaration_only = accepts_lookahead(parser, "MODIFIED_LET") and not accepts_lookahead(parser, "IDENTIFIER")
@@ -2796,9 +2962,16 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
                     token.type = operator
                     if operator == "AWAIT":
                         token.await_expression = True
+        elif (token.type == "COLON" and not self.exact_first_pass and stack_before_shift(parser, "COLON")[-1:] == ["chain"]
+              and self.in_plain_list(parser, stack_before_shift(parser, "COLON"))):
+            raise self.annotation_error(parser, previous, token)
         elif (token.type == "COLON" and previous and previous.type == "RPAREN"
               and not getattr(token, "expression_separator", False) and accepts_lookahead(parser, "ARROW_RETURN")):
-            if not accepts_lookahead(parser, "COLON") or self.has_typed_conditional_arm(token, conditional_separator(parser)):
+            if not accepts_lookahead(parser, "COLON"):
+                if self.type_end(token) not in {None, "ARROW", "LBRACE", "OBJECT_OPEN"} and not self.exact_first_pass:
+                    raise self.annotation_error(parser, previous, token)
+                token.type = "ARROW_RETURN"
+            elif self.has_typed_conditional_arm(token, conditional_separator(parser)):
                 token.type = "ARROW_RETURN"
         elif token.type == "NOT" and same_line and accepts_lookahead(parser, "DEFINITE"):
             token.type = "DEFINITE"
@@ -2815,7 +2988,7 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         elif token.type == "QUESTION" and accepts_lookahead(parser, "OPTIONAL_PARAM"):
             following = peek()
             if following and following.type in {"COLON", "COMMA", "RPAREN", "ASSIGN"}:
-                if previous.type == "PRIVATE_NAME":
+                if previous.type == "PRIVATE_NAME" or previous.type != "RPAREN" and self.in_plain_list(parser, stack_before_shift(parser, "OPTIONAL_PARAM")):
                     error = self.token_error(following, "expression expected in conditional", 1109)
                     if self.script_pass is None:
                         raise error
@@ -2861,7 +3034,7 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
             token.type = "TYPE_INDEX"
         elif token.type in {"RELATION", "SHIFT"} and token.value in {"<", "<<"}:
             if (token.value == "<" and accepts_lookahead(parser, "GENERIC_ARROW_LT")
-                    and self.has_arrow_head(token)):
+                    and (token.lexpos < self.last_possible_arrow or self.brace_follows(token.lexpos, generic=True)) and self.has_arrow_head(token)):
                 token.type = "GENERIC_ARROW_LT"
             elif token.value == "<" and accepts_lookahead(parser, "ASSERT_LT") and self.allow_angle_assertions:
                 token.type = "ASSERT_LT"
@@ -3091,30 +3264,49 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         "program : INFER_BOUND_GOAL EXTENDS conditional_bound"
         p[0] = p[3]
 
-    def has_typed_conditional_arm(self, colon, conditional, *, braced=False):
+    def type_end(self, colon):
+        """The kind of the token behind the return type at a colon, or None when that is no complete type.
+
+        A brace there makes an arrow function without its arrow, unless the type is a function type of JSDoc.
+        """
+        if colon.lexpos in self.type_ends:
+            return self.type_ends[colon.lexpos]
+        self.type_ends[colon.lexpos] = None
+        if re.compile(r":[\s(]*function\b").match(self.source, colon.lexpos):
+            return None
+        probe, parser = self.make_probe(ReturnTypeProbe)
+        probe.lexer.lexpos, probe.lexer.lineno = colon.lexpos, colon.lineno
+        tokens = statement_tokens(probe, parser, None)
+
+        def next_token():
+            token = next(tokens, None)
+            if accepts_lookahead(parser, "ARROW") and (token is None or token.type == "ARROW" or not accepts_lookahead(parser, token.type)):
+                raise FirstReported(token)
+            return token
+
+        try:
+            parser.parse(lexer=probe.lexer, tokenfunc=next_token)
+        except FirstReported as reported:
+            self.type_ends[colon.lexpos] = "END" if reported.args[0] is None else reported.args[0].type
+        except SourceSyntaxError:
+            pass
+        return self.type_ends[colon.lexpos]
+
+    def has_typed_conditional_arm(self, colon, conditional):
         # In "flag ? (x): T => x : y", the first colon annotates a return
         # type only if the completed arrow body leaves a conditional separator.
-        # ``braced`` asks whether a brace follows the type, which makes an arrow function without its arrow.
         probe_class = ReturnArmProbe if conditional else ReturnTypeProbe
         probe, parser = self.make_probe(probe_class)
         probe.lexer.lexpos, probe.lexer.lineno = colon.lexpos, colon.lineno
         tokens = statement_tokens(probe, parser, None)
-        if braced and re.compile(r":[\s(]*function\b").match(self.source, colon.lexpos):
-            return False    # a function type of JSDoc
 
         def next_token():
             if accepts_lookahead(parser, "$end"):
                 return None
-            token = next(tokens, None)
-            if braced and token is not None:
-                if token.type in {"LBRACE", "OBJECT_OPEN"} and accepts_lookahead(parser, "ARROW"):
-                    raise FirstReported(token)
-            return token
+            return next(tokens, None)
 
         try:
             return parser.parse(lexer=probe.lexer, tokenfunc=next_token) is True
-        except FirstReported:
-            return True
         except SourceSyntaxError:
             return False
 
@@ -3134,7 +3326,7 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         if boundary.type == "COLON":
             conditional = conditional_separator(outer_parser, after_identifier=True)
             return self.has_typed_conditional_arm(boundary, conditional) or (
-                self.exact_first_pass and not conditional and self.has_typed_conditional_arm(boundary, False, braced=True))
+                not conditional and self.type_end(boundary) in {"LBRACE", "OBJECT_OPEN"})
         return True
 
     def probe_arrow_head(self, opening, ordinary):
@@ -3148,13 +3340,15 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         probe.lexer.lexpos, probe.lexer.lineno = opening.lexpos, opening.lineno
         tokens = statement_tokens(probe, parser, None)
         boundary = None
-        braced = self.exact_first_pass    # a brace instead of the arrow
 
         def next_token():
             nonlocal boundary
             token = next(tokens, None)
-            if token and accepts_lookahead(parser, "$end") and (token.type == "ARROW" or
-                    (opening.type == "LPAREN" and (token.type == "COLON" or braced and token.type in {"LBRACE", "OBJECT_OPEN"}))):
+            # A brace can stand there instead of the arrow.
+            if token and accepts_lookahead(parser, "$end") and (token.type in {"ARROW", "LBRACE", "OBJECT_OPEN"} or
+                    (opening.type == "LPAREN" and token.type == "COLON")):
+                if opening.type != "LPAREN" and token.type != "ARROW" and re.search(r"\)\s*:[\s(]*function\b[^{}]*$", self.source[opening.lexpos:token.lexpos]):
+                    return token    # a function type of JSDoc
                 boundary = token
                 return None
             return token
@@ -3304,7 +3498,7 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
         return following.type not in {
             "NUMBER", "IDENTIFIER", "STRING", "LBRACKET", "LBRACE", "TRUE", "FALSE", "NULL",
             "THIS", "SUPER", "NEW", "FUNCTION", "CLASS", "DELETE", "TYPEOF", "VOID", "NOT",
-            "BIT_NOT", "INCREMENT", "DECREMENT", "IMPORT",
+            "BIT_NOT", "INCREMENT", "DECREMENT", "IMPORT", "AT", "PRIVATE_NAME",
         }
 
     def p_member(self, p):
@@ -3630,7 +3824,11 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
             operand += self.source[operand] == "!"
             raise self.error(operand, "expected ','", code=1005, length=1)
         body = re.compile(r"/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\[])+/").match(self.source, operand)[0][1:-1]
-        if ")" in body.replace("\\)", ""):
+        plain = body.replace("\\)", "").replace("\\(", "")
+        ends = self.divided_regexp_ends(operand, self.enclosing_bracket(offset, found[0][0])) if plain.count("(") == plain.count(")") else None
+        if isinstance(ends, SourceSyntaxError):
+            raise ends
+        if ")" in plain:
             raise self.token_error(arrow_token, "expected ';'", 1005)    # the attempt to read parameters ends in the middle
         if body[0] == "\\":
             raise self.error(operand + 1, "invalid character", code=1127, length=0)
@@ -3968,6 +4166,7 @@ class TypeScriptGrammar(FirstPassRules, ImportAttributeRules, DecoratorRules, De
 
 class TypeArgumentProbe(TypeScriptGrammar):
     track_spans = False
+    table_class = TypeScriptGrammar
     def dialect_token(self, parser, token, previous, peek, upcoming):
         if self.goal_token() == "TYPE_ARGS_GOAL":
             # TypeScript can commit a speculative list even when it diagnosed
@@ -4025,6 +4224,7 @@ class BindingProbe(TypeArgumentProbe):
 
 class ArrowHeadProbe(TypeScriptGrammar):
     track_spans = False
+    table_class = TypeScriptGrammar
     def goal_token(self):
         return "ORDINARY_ARROW_PROBE" if self.ordinary_arrow_probe else "ARROW_PROBE"
 
@@ -4170,6 +4370,7 @@ class TsxGrammar(JsxRules, TypeScriptGrammar):
 
 
 class TsxArrowHeadProbe(TsxGrammar, ArrowHeadProbe):
+    table_class = TsxGrammar
     pass
 
 
@@ -4193,13 +4394,14 @@ class TypeScriptPipeline(JavaScriptPipeline):
         return cls(path)
 
     def configure_grammar(self, grammar, *, first_pass_contexts=None, script_context_offsets=(), script_pass=None,
-                          strict_module=False, statement_sink=None, start=(0, 1), await_context=False):
+                          strict_module=False, statement_sink=None, start=(0, 1), await_context=None):
         super().configure_grammar(grammar)
         self.grammar = grammar
         grammar.lexer.lexpos, grammar.lexer.lineno = start
+        grammar.refused_arrows = self.refused_arrows
         # Statements that the compiler parses again, all of them in the await context.
-        grammar.in_await_context = await_context or statement_sink is not None
-        if statement_sink is not None:
+        grammar.in_await_context = statement_sink is not None if await_context is None else await_context
+        if statement_sink is not None and grammar.in_await_context:
             grammar.first_parentheses = self.first_parentheses
         grammar.strict_module = grammar.strict_module or strict_module
         grammar.statement_sink = statement_sink if script_pass is None else script_pass.statements
@@ -4289,6 +4491,7 @@ class TypeScriptPipeline(JavaScriptPipeline):
     grammar = None
     first_rows = None, 0    # the statements of the first pass, and the end of its last token when it gave up
     first_parentheses = None
+    refused_arrows = ()
     repeated_comments = ()
     read_twice = False    # whether the last tree comes from _parse_two_passes
 
@@ -4316,6 +4519,7 @@ class TypeScriptPipeline(JavaScriptPipeline):
             # The reading stopped before the statement that makes the file a module.
             reading = dict(reading, goal="module")
         first = FirstDiagnostic(self._region_of(source, reading))
+        first.target = error.offset
         try:
             self._parse_statements(source, [], script_pass=first, **reading)
         except FirstReported as reported:
@@ -4324,6 +4528,7 @@ class TypeScriptPipeline(JavaScriptPipeline):
                 return error    # both numbers come from rules of the same kind
             # A diagnostic without a length stands where the token before ends.
             if error.code is None and (reported.args[1] == BETWEEN and found.offset < error.offset and source[:found.offset].strip() or
+                                       found.code in {1434, 1435} and re.compile(r"[\w$]+\s*").fullmatch(source, found.offset, error.offset) or
                                        found.code == 1146 and re.compile(r"\w+\s*").fullmatch(source, error.offset, found.offset)):
                 # The grammar goes on to the token after a word that starts no statement, or stops before one that is a modifier.
                 return self._placed(source, found)
@@ -4331,6 +4536,9 @@ class TypeScriptPipeline(JavaScriptPipeline):
                 if found.offset != error.offset:
                     return self._placed(source, found)
                 return SourceSyntaxError(error.offset, f"{str(error).partition(' (TS')[0]} (TS{found.code})", code=found.code, length=found.length)
+        except SourceSyntaxError as again:
+            if error.code is None and again.code is not None and again.offset == error.offset:
+                return again
         except Exception:    # noqa: BLE001 - as in _try_two_passes
             pass
         return error
@@ -4358,8 +4566,12 @@ class TypeScriptPipeline(JavaScriptPipeline):
             # expression starts a type or a template there.
             for start, operand, _, outside in grammar.bare_awaits:
                 body = _MISALIGNED.match(source, operand) if outside and start < end else None
-                if body and re.search(r"[<`@{]", body[0]):
-                    return True
+                if body and any(row.start <= start and body.end() <= row.end for row in (rows or ())[:-1]):
+                    continue    # in a statement before the one in which it gave up
+                if body:
+                    swallowed = grammar.recovers_in_list(start, body[0])
+                    if swallowed is False or swallowed is None and re.search(r"[<`@{]", body[0]):
+                        return True
             rows, start = [], 0
             for statement in statements:
                 stop = statement["range"][1]
@@ -4389,7 +4601,8 @@ class TypeScriptPipeline(JavaScriptPipeline):
         region = self._region_of(source, reading)
         if region is None or not region(self.grammar, max((token["end"] for token in tokens if token["end"] <= error.offset), default=0)):
             return error
-        word = re.compile(r"=>|\w*").match(source, error.offset)[0]
+        word = re.compile(r"=>|(?:\w|\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\})*").match(source, error.offset)[0]
+        word = re.sub(r"\\u\{?([0-9a-fA-F]+)\}?", lambda escape: chr(min(int(escape[1], 16), 0x10ffff)), word)
         code = single_statement_code(error.code, word)
         return SourceSyntaxError(error.offset, f"{str(error).partition(' (TS')[0]} (TS{code})", code=code, length=error.length)
 
@@ -4456,7 +4669,7 @@ class TypeScriptPipeline(JavaScriptPipeline):
             self.repeated_comments = ()
             return None
 
-    def _ordinary_reading(self, source, breaks, rows, offset):
+    def _ordinary_reading(self, source, breaks, rows, offset, code=None):
         """What the grammar without the recoveries of the first pass says about the kept statements up to an offset.
 
         ``ACCEPTED``, its error, or None when the offset is where an awaiting statement ends: its part that is
@@ -4466,6 +4679,10 @@ class TypeScriptPipeline(JavaScriptPipeline):
         if region is None:
             return None
         start, end = region
+        if code in {1434, 1435}:
+            # The name is wrong because of the word behind it.
+            following = re.compile(r"\S\w*").match(source, await_reparse.first_token(source, end))
+            end = following.end() if following else end
         try:
             self._parse_statements(source[:end], [], "script", start=(start, bisect_right(breaks, start) + 1))
         except SourceSyntaxError as error:
@@ -4483,6 +4700,8 @@ class TypeScriptPipeline(JavaScriptPipeline):
         return SourceSyntaxError(error.offset, f"line {len(breaks) + 1}, column {column}: unexpected {reason} (TS{error.code})",
                                  code=error.code, length=error.length)
 
+    NEVER = float("inf")
+
     @contextmanager
     def nested(self):
         """Parse while a parse of this pipeline is running: with a grammar of its own, and without a trace of it."""
@@ -4493,9 +4712,18 @@ class TypeScriptPipeline(JavaScriptPipeline):
         finally:
             self.grammar, self.last_comments, self.parse_level, self.ast_shape = kept
 
-    def may_be_module(self, source):
-        """Whether anything in the source can make a file a module that is none by its name."""
-        return _MODULE_MARK.search(source) is not None or self.jsx_implies_module()
+    @staticmethod
+    def has_no_module_mark(source):
+        """last_module_mark for a first pass that has given up: "export" in a regular expression after await makes no module."""
+        return _MODULE_MARK.search(_AWAITED_REGEXP.sub(lambda found: found[0].replace("export", " "), source)) is None
+
+    def last_module_mark(self, source):
+        """Where the last text stands that can make a file a module that is none by its name; -1 without any."""
+        if self.jsx_implies_module():
+            return len(source)
+        if "export" not in source and "import" not in source:
+            return -1
+        return max((mark.start() for mark in _MODULE_MARK.finditer(source)), default=-1)
 
     def is_module_so_far(self, first, statements, source):
         """Whether these statements of the first pass make the file a module."""
@@ -4505,7 +4733,9 @@ class TypeScriptPipeline(JavaScriptPipeline):
         """Whether an error of the first pass is there too when its statement is parsed again, and for the grammar alone."""
         lines = start, bisect_right(breaks, start) + 1
         try:
-            self._parse_statements(source, [], "script", start=lines)
+            self._parse_statements(source, [], "script", start=lines, statement_sink=await_reparse.Statements(lambda end: True), await_context=False)
+            return False
+        except await_reparse.RegionEnd:
             return False
         except SourceSyntaxError as ordinary:
             if ordinary.offset != error.offset:
@@ -4513,11 +4743,12 @@ class TypeScriptPipeline(JavaScriptPipeline):
         except Exception:    # noqa: BLE001 - as in _try_two_passes
             return False
         again = FirstDiagnostic(lambda grammar, end: True)
+        again.statements.follower = OneStatement()
         try:
             self._parse_statements(source, [], "module", script_pass=again, await_context=True, start=lines)
         except FirstReported as reported:
             found = reported.args[0]
-            return (found.code, found.offset, found.length) == (error.code, error.offset, error.length)
+            return found is not None and (found.code, found.offset, found.length) == (error.code, error.offset, error.length)
         except Exception:    # noqa: BLE001 - as in _try_two_passes
             pass
         return False
@@ -4525,9 +4756,10 @@ class TypeScriptPipeline(JavaScriptPipeline):
     def _incomplete_first_pass(self, source, script, first, rows, breaks, fail):
         """Report a diagnostic of a first pass that has given up, if nothing after it can change the answer."""
         module = (self.syntax_options.forces_module(self.path, self.declaration_file) or script.incomplete_module_indicator
-                  or self.is_external_module({"body": first.statements}, source))
+                  or self.is_external_module({"body": first.statements}, source)
+                  or len(rows) > len(first.statements) and rows[-1].first >= 0 and _MODULE_START.match(source, rows[-1].first) is not None)
         if not module:
-            if not _MODULE_MARK.search(source) and not first.has_jsx:
+            if not first.has_jsx and self.has_no_module_mark(source):
                 fail(first.errors[0])
             return
         found = []
@@ -4540,27 +4772,67 @@ class TypeScriptPipeline(JavaScriptPipeline):
         known = [await_reparse.Row(row.start, row.end, row.awaits is not False, row.first) for row in rows]
         reached = self.first_rows[1]
         rest = await_reparse.LINE_BREAK.search(source, reached)
-        if len(rows) > len(first.statements) and "await" in source[reached:rest.start() if rest else len(source)]:
+        if len(rows) > len(first.statements) and re.compile(r"export\s+(?:default\b|=)").match(source, max(rows[-1].first, 0)):
+            known[-1].awaits = False    # it never counts there
+        elif len(rows) > len(first.statements) and "await" in source[reached:rest.start() if rest else len(source)]:
             known[-1].awaits = True
-        if not any(row.awaits for row in known):
-            if "await" not in source[reached:]:
+        if self.declaration_file or not any(row.awaits for row in known):
+            if self.declaration_file or "await" not in source[reached:]:
                 fail(first.errors[0])    # nothing is parsed again
             if not rows or first.errors[0].offset < rows[0].start:
                 return    # it counts only then
+        elif (first.errors[0].offset < rows[0].start and not any(row.awaits is True for row in rows)
+              and re.compile(r"await\s*/").match(source, reached - 5) is None):
+            fail(first.errors[0])    # most likely nothing is parsed again: no statement is known to hold an await
+        regions = [None]
+
+        def parse_again(start, *region):
+            regions.append(start)
+            return self._parse_again(source, breaks, start, *region)
+
         try:
-            await_reparse.Assembly(known, first.errors, lambda *region: self._parse_again(source, breaks, *region), keep).finish()
-        except SourceSyntaxError:
+            await_reparse.Assembly(known, first.errors, parse_again, keep).finish()
+        except SourceSyntaxError as error:
             if found:
                 fail(found[0])
+            if error.code is None and re.compile("catch|finally").match(source, error.offset):
+                at = next((index for index, row in enumerate(rows) if row.first == error.offset), 0)
+                same = next((earlier for earlier in first.errors if at and rows[at].start <= earlier.offset <= error.offset), None)
+                if same is not None and regions[-1] == rows[at].start:
+                    fail(same)    # a statement without its "try" has no start for the compiler
+            if known[-1].awaits and rows[-1].awaits is True and rows[-1].end == len(source) and error.offset < reached:
+                raise    # the statement in which the first pass gave up reaches beyond the error, so no kept one starts before it
 
     def _fail(self, source, breaks, rows, error, ordinary=True):
         final = self._placed(source, error)
         # What the grammar without the recoveries says about its statement.
-        final.ordinary = self._ordinary_reading(source, breaks, rows, error.offset) if ordinary else None
+        final.ordinary = self._ordinary_reading(source, breaks, rows, error.offset, error.code) if ordinary else None
+        if isinstance(final.ordinary, SourceSyntaxError) and (final.ordinary.offset == error.offset or (
+                final.ordinary.offset > error.offset and final.ordinary.code in _SCANNER_CODES)):
+            final.ordinary = None    # the other reading cannot replace it (_ordinary_decides)
         final.found = error
         raise final
 
-    def _parse_two_passes(self, source, collected, script, result):
+    def _only_reading_stops(self, source, script, first, early, error, last):
+        """Whether the error with which a first pass without a diagnostic has stopped is the answer: nothing is parsed again in a script."""
+        # An element without its end is reported at its start.
+        if last is None or error.offset < last.lexpos and error.code != 17008 or first.has_jsx or script.has_jsx or early.module or error.code == 1003 and "JSX" in str(error):
+            return False
+        if not early.never_module and not self.has_no_module_mark(source):
+            return False
+        if source.startswith("<", error.offset) and re.search(r"[\r\n]\s*\Z", source[max(0, error.offset - 60):error.offset]):
+            return False    # the type arguments of a class that is extended, which only the module goal reads there
+        if error.code == 1389 or any(("decorator" in symbol.type or symbol.type.endswith("_AT")) and not symbol.type.lower().startswith("expr")
+                                     for symbol in self.grammar.parser.symstack):
+            return False    # the compiler reports the missing declaration elsewhere
+        try:
+            with self.nested():
+                self._parse_statements(source, [], "script")
+        except SourceSyntaxError as ordinary:
+            return ordinary.offset == error.offset
+        return False
+
+    def _parse_two_passes(self, source, collected, script, result, *, strict=False):
         """The file as the compiler's two passes read it, or None when the first pass is not reproduced exactly.
 
         ``script`` and ``result`` are the preliminary parse and its tree.
@@ -4572,34 +4844,53 @@ class TypeScriptPipeline(JavaScriptPipeline):
             self._fail(source, breaks, rows, error, first is not script)
 
         first, early = script, None
+        strict = strict or self.syntax_options.forces_module(self.path, self.declaration_file)
         if result is None or script.first_error is not None:
             if "await" not in source and "/" not in source:
                 return None
             first, tokens = FirstPass(), []
-            early = first.statements.follower = EarlyAnswer(self, source, breaks, first, tokens)
+            self.refused_arrows = first.refused_arrows
+            early = first.statements.follower = EarlyAnswer(self, source, breaks, first, tokens, strict)
             try:
-                result = self._parse_statements(source, tokens, "script", script_pass=first)
+                result = self._parse_statements(source, tokens, "script", script_pass=first, strict_module=strict)
+            except StrictModule:
+                return self._parse_two_passes(source, collected, script, result, strict=True)
             except Decided as decided:
                 self.first_rows = early.rows, early.rows[-1].end if early.rows else 0
                 raise decided.args[0] from None
-            except (SourceSyntaxError, InexactFirstPass):
+            except (SourceSyntaxError, InexactFirstPass) as given_up:
                 result = None
+                stopped = given_up if isinstance(given_up, SourceSyntaxError) else given_up.args[1] if len(given_up.args) > 1 else None
+                last = self.grammar.first_pass_previous
+                try:
+                    if early.doubt is not None and last is not None:
+                        early.overdue(token_end(last))
+                except StrictModule:
+                    return self._parse_two_passes(source, collected, script, None, strict=True)
+                except Decided as decided:
+                    self.first_rows = early.rows, early.rows[-1].end if early.rows else 0
+                    raise decided.args[0] from None
             first.statements.follower = None
             if result is None:
                 body = first.statements
                 last = self.grammar.first_pass_previous
-                awaits = [await_reparse.holds_await(statement) for statement in body]
+                awaits = [not self.declaration_file and await_reparse.holds_await(statement) for statement in body]
                 rows, reached = await_reparse.rows_of(body, awaits, first.skipped), token_end(last) if last else 0
                 complete = rows[-1].end if rows else 0
-                start = max([complete] + first.skipped[-1:])
-                if "await" in source[complete:reached]:
-                    rows.append(await_reparse.Row(complete, len(source), None, await_reparse.first_token(source, start)))
+                start = first.statement_start()
+                if "await" in source[start:reached]:
+                    unfinished = False if self.declaration_file else await_reparse.unfinished_awaits(self.grammar.parser.symstack[3:])
+                    if first.arrow_head is not None and "await" not in source[start:first.arrow_head]:
+                        unfinished = False    # the parameters and the body of an arrow function do not count
+                    rows.append(await_reparse.Row(start, len(source), unfinished, await_reparse.first_token(source, start)))
                 elif reached > start:
                     # The statement in which the first pass gave up.
                     rows.append(await_reparse.Row(start, len(source), False, await_reparse.first_token(source, start)))
                 self.first_rows = rows, reached
                 if first.errors:
                     self._incomplete_first_pass(source, script, first, rows, breaks, fail)
+                elif stopped is not None and self._only_reading_stops(source, script, first, early, stopped, last):
+                    raise stopped    # the first error of the only reading
                 return None
         errors = getattr(first, "errors", [])
         forced = self.syntax_options.forces_module(self.path, self.declaration_file)
@@ -4614,16 +4905,17 @@ class TypeScriptPipeline(JavaScriptPipeline):
                 fail(errors[0])
             self._replace_tokens(collected, tokens)
             return result
-        positioned = first is not script or self.ast_shape != "legacy" or not any(awaits)
+        again = any(flag and await_reparse.seen_from_outside(statement) for statement, flag in zip(body, awaits))
+        positioned = first is not script or self.ast_shape != "legacy" or not again
         self._insert_tokens(tokens, first)
-        if self.grammar.has_strict_diagnostics or not positioned:
+        if self.grammar.has_strict_diagnostics and not (strict and early is not None) or not positioned:
             early = None
             # The strict diagnostics of a module have their own code.
-            again, tokens = FirstPass(), []
-            result = self._parse_statements(source, tokens, "script", script_pass=again, strict_module=True)
-            self._insert_tokens(tokens, again)
+            repeated, tokens = FirstPass(), []
+            result = self._parse_statements(source, tokens, "script", script_pass=repeated, strict_module=True)
+            self._insert_tokens(tokens, repeated)
         result["body"] = body = list(result["body"])
-        if not any(awaits):
+        if not again:
             if errors:
                 fail(errors[0])
             self._replace_tokens(collected, tokens)
@@ -4661,7 +4953,7 @@ class TypeScriptPipeline(JavaScriptPipeline):
     def _ordinary_decides(doubtful, error):
         """Whether the reading without the first pass (its error or None) replaces a diagnostic of the first pass."""
         ordinary = doubtful.ordinary
-        if ordinary is not ACCEPTED and ordinary.offset > doubtful.offset and ordinary.code in EXACT_CODES:
+        if ordinary is not ACCEPTED and ordinary.offset > doubtful.offset and ordinary.code in _SCANNER_CODES:
             return False    # the scanner has failed before the grammar could refuse an earlier token
         if ordinary is ACCEPTED:
             # An error without a code names no diagnostic of the compiler.
@@ -4704,6 +4996,7 @@ class TypeScriptPipeline(JavaScriptPipeline):
     def _parse_file(self, source, collected, two_passes):
         self.repeated_comments = ()
         self.first_rows = None, 0
+        self.refused_arrows = ()
         # An import/export makes a .ts or .tsx file an external module. Replay
         # with Module's Await and strict contexts when the first tree proves it.
         self.read_twice = False

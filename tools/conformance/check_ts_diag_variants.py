@@ -1,9 +1,10 @@
-"""Variants around four TypeScript diagnostics, compared with TypeScript 5.9.3.
+"""Variants around the TypeScript diagnostics that were once wrong, compared with TypeScript 5.9.3.
 
 For every input: acceptance, the first syntax diagnostic (code, offset, length) and,
 for accepted files, the whole typescript-estree tree with its tokens and comments.
 
-Usage: python tools/conformance/check_ts_diag_variants.py [access await replay places let literal semicolon exports missing stray]
+Usage: python tools/conformance/check_ts_diag_variants.py [access await replay places let literal semicolon exports missing stray
+                                                          arrows long blocks names empty early tails]
        python tools/conformance/check_ts_diag_variants.py --print-known   (the entries of KNOWN for the current differences)
 (run ``npm ci`` in tools/conformance first).
 """
@@ -90,14 +91,8 @@ KNOWN = [
      'compiler accepts, Orion [1109, 58, 2]'),
     ('/\\s*=\\s*/', 'const o = {[await RE]: 1, j: 2}',
      "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '3', 'oracle': '5'}"),
-    ('/[)]/', 'class K{ static [f(await RE)] = 1 }',
-     "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '2', 'oracle': '3'}"),
-    ('/a#b/', 'const t = `${await RE}` + `u`',
-     'compiler [[1005, 30, 1]], Orion accepts'),
     ('/.+?/g', 'do await RE; while (a)',
      "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '2', 'oracle': '3'}"),
-    ('/a\\*b/', 'const o = {[await RE]: 1, j: 2}',
-     'compiler [[1109, 81, 1]], Orion accepts'),
     ('/(\\d)/', 'class C{ @d(await RE) m(){} }',
      "tree {'kind': 'length', 'type': 'Program', 'key': 'list', 'path': 'body', 'orion': '4', 'oracle': '6'}"),
     ('/a}/', 'class K extends f(await RE) {}',
@@ -195,6 +190,112 @@ STRAY = ["}", ")", "]", "},", "=>", "= 1", ": 1", "else a", "case 1:", "default:
          "readonly if", "} f()\n)", "* a", "... a", "extends A", "| a", "!", "@"]
 
 
+# Parentheses that can or cannot be the parameters of an arrow function, and what stands where its arrow is missing.
+PARENTHESES = ["((a))", "(a)", "(a, (b))", "((a), b)", "((a) = 1)", "(a = 1)", "({ a: (b) })", "({ a })", "([(a)])", "([a])", "(({ a }))", "(a, b)", "()", "(this)",
+               "([this])", "(a, )", "(...a)", "(a: T)", "(a?: T)", "(<T>a)", "(a.b)", "(a = await x)", "(a = [await /x/])", r"(a, b = await /\d/)", "(a = await /a,b/)",
+               "({ await })", "(a = await !x)", "({ a: b.c })", "([a.b])", "({ a: a.b = 1 })", "({ [await /x/]: a })", "async (a)", "async ()", "<T>(a)"]
+WITHOUT_ARROW = ["\n{}", " {}", "\n{ f(); }", ": number { return a }", ": T {}", ": { a: 1 } {}", ": T;", " /*\n*/ {}", "\n=> 1"]
+AROUND = ["@", "x = @", "const y = @", "f(@)", "if (a) @", "return @", "class C { p = @ }", "throw @", "[@]", "{ @ }", "export default @"]
+PREAMBLES = [("x.mts", "await f();\n"), ("x.cts", "await /x/;\n"), ("x.mts", "await /x/\n"), ("x.ts", "import q from 'q';\nawait (x);\n")]
+# Regular expressions around and beyond the 1,000 characters at which an earlier version stopped to follow them.
+LONG_PARTS = ["x", "a@b,", "a b ", "a;", "[)]", "(?:a|b)", "a.b.", "@", "{x}", r"\d", "a, ", "'", "x`"]
+LONG_USES = ["(await @) static", "const r = await @;\nf(a b);", "await @;", "export @a +\nawait @", "await @", "f(await @) yield", "await @;\nawait f();\n}", "x = await @;\na.b\n{}"]
+BLOCKS = ["class C { static { await @ } }", "class C { static async m() { await @ } }", "class C { m = async () => { await @ } }", "async function f() { await @ }",
+          "async () => { await @ }", "const f = async () => { await @ }", "namespace N { await (x) }", "{ await @ }", "if (a) { await @ }", "try { await @ } catch {}",
+          "switch (a) { default: await @ }", "f(async () => { await @ });", "class C { [await @] = 1 }", "@d(await @) class C {}"]
+LEFTOVERS = ["private #x", "private y", "??= 1", "}", "=>", "default", "else a", "case 1:", r"st\u0061tic y", "public", "readonly y", ") f()", "* 2", ".a", "?.a", ": a", "in a",
+             "extends A", "catch {}", "@", "export default", "#x", "} else {", "0x", "1e", "namespace 'm'", "enum E", "global a b"]
+KEYWORDS = ("break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null "
+            "return super switch this throw true try typeof var void while with").split()
+PARAMETERS = ["function f(%s: T) {}", "function f(%s) {}", "function f(a, %s) {}", "function f(%s, b) {}", "class C { m(%s: T) {} }", "const g = (%s: T) => 1;", "async (%s) => 1",
+              "export function thing(%s: void) {}", "function f(...%s) {}", "function f(%s() {}) {}"]
+# Decorators and modifiers without their declaration.  The names, keywords and templates in a decorator still are tokens of the tree.
+HEADS = ["@a", "@a()", "@a.if", "@a.new.b", "@(x).class", "@a({ if: 1 })", "@a(b.default)", "@a<b.c>()", "@a(this.case)", "@a(`t${b.in}`)", "@a?.while", "@(a ? b : c.do)", "@@a",
+         "export @a", "export @a.if", "declare @a", "@a export", "export @a export", "@a static", "@a accessor", "@a declare", "@a abstract"]
+FOLLOWERS = [" +\n", " new ", " instanceof ", "\n* ", " ~", " ...\n", " = ", "\n'y'\n", "\n'y\n", "\nfoo()\n", " \nusing\n", "\n- /*c*/ "]
+# A statement that goes on for long behind its error, a file of which only the end tells what it is, and an error long before the end.
+FILLER = "f(a);\n" * 150
+OUTSIDE = ["%s", "async function g() { %s }", "class C { m() { %s } }", "{ %s }", "if (a) { %s }", "x = () => { %s };", "class C { static { %s } }", "f(function () { %s });"]
+INSIDE = ["f(a) let;\n", "await f(); x = a b;\n", "await /x/; f(a) let;\n", "f(a);\n", "await /a@b/;\n", "a ? b;\n", "}\n", "const g = (a, b): number { return a };\n"]
+LAST = ["await x;", "await x;\nexport {};", "await /x/;\nexport {};", "import 'm';\nawait (x);", "await x;\nf(a b);"]
+
+
+# Regular expressions that are read as updates without an operand, statements, templates and types.
+MISREAD = ["--", "++;", "----", "++--", "a--++", "--!a", "--<T>a", "++typeof a", "a----.x", "-- --b", "try", "import", "function", "f(a) b", "a ? b", "a.b c", "@", "@a() b",
+           "a<T>@", "class", "{a:1} as", "=>", "a@b", "(a", "a)", "[a", "if (a)", "return", "a;b", "a, b"]
+USES = ["await /@/;", "(await /@/)", "f(await /@/);", "[await /@/];", "x = await /@/g;", "{ await /@/ }", "if (await /@/) a;", "a[await /@/];", "return await /@/;", "l: await /@/",
+        "do a; while (await /@/)", "switch (a) { case await /@/: b }"]
+
+
+def arrows():
+    """An arrow function without its arrow, and parentheses before a block."""
+    for i, head in enumerate(PARENTHESES):
+        for j, rest in enumerate(WITHOUT_ARROW):
+            for k, around in enumerate(AROUND):
+                if ("await /" in head or "await !" in head or "a.b" in head[1:] or "b.c" in head) and (":" in rest or "=>" in rest):
+                    continue    # see "The differences that are left" in docs/conformance/README.md
+                name, prefix = PREAMBLES[(i + j + k) % 4]
+                yield name, prefix + around.replace("@", head + rest)
+        for around in ("@", "x = @", "const y = @", "return @", "throw @", "{ @ }", "export default @"):
+            if head.startswith("((") or "(b)" in head or head in {"(a.b)", "(<T>a)", "([this])"}:
+                yield ("x.ts", "x.tsx", "x.d.ts")[i % 3 * (not head.startswith("(<"))], around.replace("@", head + "\n{}")    # without any await
+
+
+def long():
+    """The first pass over long regular expressions."""
+    for i, part in enumerate(LONG_PARTS):
+        for j, use in enumerate(LONG_USES):
+            for k, size in enumerate((300, 998, 1001, 2500)):
+                name = ("x.mts", "x.cts", "x.mts")[(i + j + k) % 3]
+                yield name, use.replace("await @", f"await /{part * (size // len(part))}/")
+
+
+def blocks():
+    """What no statement starts with, behind a block that holds an await."""
+    for i, block in enumerate(BLOCKS):
+        for j, rest in enumerate(LEFTOVERS):
+            for k, (body, gap, after) in enumerate((("/x/", "\n", ""), ("/x/", "\n", "\nawait (x);"), ("(x)", "\n", ""), ("/a.b/", " ", "\nf(a);"))):
+                name, prefix = KINDS[(i + j + k) % 5]
+                yield name, prefix + block.replace("await @", "await " + body) + gap + rest + after
+
+
+def names():
+    """Reserved words as the names of parameters."""
+    for i, word in enumerate(KEYWORDS):
+        for j, use in enumerate(PARAMETERS):
+            for before in ("await f();\n", "await /x/;\n"):
+                yield ("x.mts", "x.cts")[(i + j) % 2], before + use.replace("%s", word)
+
+
+def empty():
+    """Decorators, "export" and other modifiers before what is no declaration."""
+    for i, head in enumerate(HEADS):
+        for j, rest in enumerate(FOLLOWERS):
+            for k, body in enumerate(("/x/g", "/a.b/", "f()")):
+                name, prefix = KINDS[(i + j + k) % 4]
+                yield name, f"{prefix}{head}{rest}await {body}" + ("", ";", "\n;\nf(a);")[(i + j) % 3]
+
+
+def tails():
+    """What a regular expression in which the first pass finds errors leaves behind it: a brace too many, or a block behind a parenthesis."""
+    for i, body in enumerate(MISREAD):
+        for j, use in enumerate(USES):
+            for k, rest in enumerate(("\nstatic\n}", "\n(a)\n{}")):
+                name, prefix = KINDS[(i + j + k) % 5]
+                yield name, prefix + use.replace("@", body) + rest
+
+
+def early():
+    """Errors far from the end of their statement or of the file: they are found before the first pass has read the rest."""
+    for i, outside in enumerate(OUTSIDE):
+        for j, inside in enumerate(INSIDE):
+            for k, last in enumerate(LAST):
+                name = ("x.mts", "x.ts", "x.ts", "x.cts")[(i + j + k) % 4]
+                before = ("", "await (x);\n", "await /x/\n")[(i + 2 * j + k) % 3]
+                yield name, before + outside.replace("%s", inside + FILLER) + "\n" + last
+                yield name, before + outside.replace("%s", FILLER + inside + FILLER) + "\n" + FILLER + last
+
+
 def semicolon():
     """A missing semicolon after a statement with await, before every kind of word."""
     number = 0
@@ -266,7 +367,8 @@ def literal():
 
 
 GROUPS = {"access": access, "await": awaited, "replay": replay, "places": places, "let": let, "literal": literal,
-          "semicolon": semicolon, "exports": exports, "missing": missing, "stray": stray}
+          "semicolon": semicolon, "exports": exports, "missing": missing, "stray": stray, "arrows": arrows, "long": long,
+          "blocks": blocks, "names": names, "empty": empty, "early": early, "tails": tails}
 
 
 def oracle(cases):

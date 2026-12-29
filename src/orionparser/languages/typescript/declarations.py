@@ -152,6 +152,13 @@ class DeclarationRules:
         p[0] = {"type": "ClassBody", "body": [], "missing": True}
         self.class_ends[id(p[0])] = p.lexpos(1)
 
+    def p_class_body(self, p):
+        "class_body : LBRACE class_elements RBRACE"
+        super().p_class_body(p)
+        if self.track_spans and getattr(p.slice[1], "missing_identifier", False):
+            span = self.span_of(p, 1, 3)
+            p[0]["range"] = [span[0] - 1, span[1]]    # as in p_ts_enum
+
     def p_class_elements(self, p):
         """class_elements :
                           | class_elements class_element
@@ -825,7 +832,7 @@ class DeclarationRules:
                        | EXPORT DEFAULT default_declaration"""
         decl = p[3]
         if decl["type"] == "TSMissingDeclaration":
-            p[0] = {"type": "TSMissingDeclaration"}
+            p[0] = {"type": "TSMissingDeclaration", "decorators": decl.get("decorators") or []}
             return
         if len(p) == 4 and (decl.get("decorators") or decl.get("modifiers")):
             self.prepend_declaration_modifier(decl, "default", p.lexpos(2))
@@ -842,7 +849,7 @@ class DeclarationRules:
                        | EXPORT function_declaration
                        | EXPORT class_declaration"""
         if p[2]["type"] == "TSMissingDeclaration":
-            p[0] = {"type": "TSMissingDeclaration"}
+            p[0] = {"type": "TSMissingDeclaration", "decorators": p[2].get("decorators") or []}
         else:
             super().p_export_decl(p)
 
@@ -856,7 +863,7 @@ class DeclarationRules:
                        | EXPORT modified_decl"""
         if p[2]["type"] == "TSMissingDeclaration":
             # The compiler keeps the word as a modifier of the empty declaration, which exports nothing.
-            p[0] = {"type": "TSMissingDeclaration"}
+            p[0] = {"type": "TSMissingDeclaration", "decorators": p[2].get("decorators") or []}
             return
         if p[2]["type"].startswith(("Export", "TSExport", "TSNamespaceExport")):
             p[0] = self.prepend_declaration_modifier(p[2], "export", p.lexpos(1))
@@ -940,6 +947,8 @@ class DeclarationRules:
                    | CONST TS_ENUM identifier ENUM_OPEN enum_body RBRACE"""
         p[0] = {"type": "TSEnumDeclaration", "id": p[len(p)-4], "const": p.slice[1].type == "CONST",
                 "members": p[len(p)-2], "$bodyRange": self.span_of(p, len(p)-3, len(p)-1)}
+        if getattr(p.slice[len(p)-3], "missing_identifier", False) and p[0]["$bodyRange"]:
+            p[0]["$bodyRange"][0] -= 1    # the reference takes the character before the members for the brace
         if p.slice[len(p)-2].trailing:
             p[0]["trailingComma"] = True
 

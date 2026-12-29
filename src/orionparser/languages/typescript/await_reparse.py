@@ -19,6 +19,7 @@ import re
 from orionparser.languages.javascript.pipeline import SourceSyntaxError    # noqa: F401 - for early_answer
 
 LINE_BREAK = re.compile(r"\r\n|[\r\n\u2028\u2029]")
+_COMMENT_BREAK = re.compile(r"[\r\n]")
 _TRIVIA = re.compile(r"(?:\s|/\*.*?\*/|//[^\r\n\u2028\u2029]*)*", re.S)
 
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
@@ -82,6 +83,8 @@ def refused_name(stack, scope, previous, peek):
         return None
     imported = "IMPORT" in stack[-6:]
     if kind in _REFUSED_AFTER:
+        if kind == "NEW" and stack[-2] in {"class_elements", "CLASS_STATIC", "CLASS_MODIFIER"}:
+            return None    # the name of a member
         return None if "EXPORT" in stack[-3:] and kind in {"NS", "TS_MODULE"} else (_REFUSED_AFTER[kind], None)
     if kind == "COMMA" and stack[-2] == "ts_param_list":
         return 1139, None
@@ -151,6 +154,13 @@ def _function(function, pending):
             _binding(param, pending)
 
 
+def seen_from_outside(statement):
+    """Whether the flag of a statement reaches the file.  Without any that does, the compiler parses nothing again."""
+    if statement["type"] in {"ExportNamedDeclaration", "ExportDefaultDeclaration"}:
+        statement = statement.get("declaration") or statement
+    return statement["type"] != "FunctionDeclaration"
+
+
 def holds_await(statement):
     """The compiler's ContainsPossibleTopLevelAwait for a statement of the first pass."""
     if statement["type"] in {"ExportNamedDeclaration", "ExportDefaultDeclaration"}:
@@ -161,8 +171,8 @@ def holds_await(statement):
         return False
     pending = [statement]
     if statement["type"] == "FunctionDeclaration":
-        # Its own flags include the parameters, although a node around it would not see them.
-        pending = []
+        # Its own flags include the decorators and the parameters, although a node around it would not see them.
+        pending = [statement.get("decorators")]
         _function(statement, pending)
     while pending:
         item = pending.pop()
@@ -220,6 +230,30 @@ def holds_await(statement):
     return False
 
 
+_OUTSIDE_AWAITS = frozenset({"NS", "TS_MODULE", "GLOBAL", "ENUM_OPEN", "INTERFACE", "DECL_AT", "DEFAULT_AT", "EXPR_AT", "AT", "TYPE_ALIAS", "STATIC_OPEN", "DECLARE", "EXPORT", "IMPORT",
+                             "ARROW", "ASYNC_ARROW", "DECL_FUNCTION", "FUNCTION", "ASYNC_HEAD", "TS_ENUM", "DECL_CLASS", "CLASS"})
+# A name behind these is perhaps only declared, or the name of a property.
+_NAMES_AFTER = frozenset("CONST VAR LET USING using_keyword COMMA DOT OPTIONAL OBJECT_OPEN BIND_OBJECT BIND_ARRAY".split())
+
+
+def unfinished_awaits(symbols):
+    """Whether an unfinished statement holds the identifier in what is on the stack of the parser: True, or None when it is not known."""
+    before = None
+    if len(symbols) > 3 and symbols[0].type == "DECL_CLASS" and all(symbol.type != "LBRACE" for symbol in symbols):
+        symbols = symbols[3:]    # in the head of a class, behind its name
+    for symbol in symbols:
+        if symbol.type in _OUTSIDE_AWAITS or symbol.type.endswith(("_OPEN", "_PARAMS")) and symbol.type != "OBJECT_OPEN":
+            return None
+        value, before, behind = symbol.value, symbol.type, before
+        name = value == "await" or isinstance(value, dict) and value.get("type") == "Identifier"
+        if name and (behind in _NAMES_AFTER or symbol.type.endswith("_key")):
+            continue
+        if symbol.type == "IDENTIFIER" and symbol.value == "await" or isinstance(symbol.value, (dict, list)) and holds_await(
+                {"type": "ExpressionStatement", "expression": symbol.value}):
+            return True
+    return None
+
+
 # --- reparseTopLevelAwait ----------------------------------------------------------------------------------------
 
 @dataclass
@@ -262,7 +296,8 @@ def kept_region(rows, offset):
     first = index
     while first and not rows[first - 1].awaits:
         first -= 1
-    # A token that belongs to no statement can follow the row.
+    if offset >= rows[index].end and index + 1 < len(rows) and not rows[index + 1].awaits:
+        index += 1    # a token that belongs to no statement: what follows it shows that it starts none
     return rows[first].start, max(rows[index].end, offset + 1)
 
 
@@ -467,7 +502,7 @@ def join(source, segments, kept_body, kept_tokens, kept_comments):
     """
     body, tokens, comments, order = [], [], {}, []
     offsets = [token["offset"] for token in kept_tokens]
-    reached = 0
+    reached = finished = 0
     repeats = any(after.start < before.end for before, after in zip(segments, segments[1:]))
     for index, segment in enumerate(segments):
         if segment.first is None:
@@ -484,11 +519,16 @@ def join(source, segments, kept_body, kept_tokens, kept_comments):
         limit = max(limit, segment.end)
         comments.update((start, text) for start, text in own_comments.items() if max(reached, segment.start) <= start < limit)
         reached = max(reached, segment.end)
+        if own_tokens:
+            finished = segment.end
         if repeats and own_tokens:
-            order.extend(_owned_comments(source, own_comments, segment.start, own_tokens[0]["offset"], own_tokens[-1]["end"]))
+            owned = _owned_comments(source, own_comments, segment.start, own_tokens[0]["offset"], own_tokens[-1]["end"])
+            for start in owned:
+                comments.setdefault(start, own_comments[start])    # what one pass takes for a comment can be a part of a token in the other
+            order.extend(owned)
     if repeats:
         # The end-of-file token owns the comments on the lines after the last statement.
-        order.extend(_leading(source, comments, segments[-1].end, len(source)))
+        order.extend(_leading(source, comments, finished, len(source)))
     return body, tokens, comments, order
 
 
@@ -496,7 +536,8 @@ def _gap(source, comments, start, end):
     """The comments between two tokens, each with whether a line break precedes it."""
     broken, position = start == 0, start
     for offset in sorted(offset for offset in comments if start <= offset < end):
-        broken = broken or LINE_BREAK.search(source, position, offset) is not None
+        # The compiler starts a new line for its comments only at these two characters.
+        broken = broken or _COMMENT_BREAK.search(source, position, offset) is not None
         yield offset, broken
         position = offset + len(comments[offset])
 
@@ -508,5 +549,5 @@ def _leading(source, comments, start, end):
 def _owned_comments(source, comments, start, first, last):
     """A token owns the comments before it on earlier lines and those after it on its own line."""
     inside = sorted(offset for offset in comments if first <= offset < last)
-    trailing = [offset for offset, broken in _gap(source, comments, last, len(source)) if not broken]
+    trailing = [offset for offset, broken in _gap(source, comments, last, first_token(source, last)) if not broken]
     return _leading(source, comments, start, first) + inside + trailing

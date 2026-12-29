@@ -636,6 +636,11 @@ def declaration_flags(self, node):
 @handler("FunctionExpression", "FunctionDeclaration", "TSDeclareFunction", "TSEmptyBodyFunctionExpression", "ArrowFunctionExpression")
 def function_node(self, node):
     wrap_parameter_properties(self, node, "params")
+    if node.pop("in_literal", False):
+        # The parameters of a function in an object literal are shown without their decorators.
+        for parameter in node.get("params") or ():
+            note_dropped(self, parameter.get("decorators"))
+            parameter["decorators"] = []
     body = node.get("body")
     if body is not None and body.get("type") == "BlockStatement":
         self.directives(body["body"])
@@ -806,10 +811,9 @@ def module_block(self, node):
     self.directives(node["body"])
 
 
-@handler("TSMissingDeclaration")
-def missing_declaration(self, node):
-    """Decorators without a declaration, after a first pass that went on: the reference keeps only their place."""
-    pending = list(node.get("decorators") or ())
+def note_dropped(self, nodes):
+    """The names in nodes that the reference does not show still are tokens of the file."""
+    pending = list(nodes or ())
     while pending:
         item = pending.pop()
         if item.__class__ is dict:
@@ -818,6 +822,12 @@ def missing_declaration(self, node):
             pending.extend(item.values())
         elif item.__class__ is list:
             pending.extend(item)
+
+
+@handler("TSMissingDeclaration")
+def missing_declaration(self, node):
+    """Decorators without a declaration, after a first pass that went on: the reference keeps only their place."""
+    note_dropped(self, node.get("decorators"))
     for key in [key for key in node if key not in {"type", "range"}]:
         del node[key]
     node["id"] = 0
@@ -850,5 +860,7 @@ def object_property(self, node):
         value["type"] = "TSEmptyBodyFunctionExpression"      # `{ get foo() }`
         value.pop("range", None)
         method_value(self, node, value)
+    if value is not None and (node.get("method") or node.get("kind") in {"get", "set"}):
+        value["in_literal"] = True
     from ..javascript.estree_shape import property_node as shared
     shared(self, node)
