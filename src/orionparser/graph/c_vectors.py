@@ -395,7 +395,7 @@ class VectorChecks:
             return None
         vector, scalar, scalar_e = (l, r, right_e) if vl is not None else (r, l, left_e)
         info = vl or vr
-        if vl is None and compound:
+        if vl is None and compound and not self.is_complex(l):
             return r                                     # (a scalar left operand of `op=`: the result is assigned)
         s = self.scalar_name(scalar)
         if s is None:

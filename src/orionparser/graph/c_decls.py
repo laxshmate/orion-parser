@@ -923,7 +923,7 @@ class DeclChecks:
                                self.declared_shape(self.spec_ft(p["specifiers"]), pchain), name or "",
                                declarator=p.get("declarator"), spec_start=self.start_of(p)) if groups else []
         attributes = self.by_place(attributes, self.hold(self.type_attributes, name_at, self.release, modes))
-        self.release(self.attributes_as_written(attributes, alignas))
+        self.release(self.attributes_as_written(attributes, self.hold(self.type_attributes, name_at, self.release, alignas)))
 
     def declared_shape(self, base, chain):
         """The type of a parameter for the checks of its attributes: a pointer or a function is one though the structure

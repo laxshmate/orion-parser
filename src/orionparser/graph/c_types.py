@@ -2392,6 +2392,12 @@ class TypeChecks:
     def show(self, t):
         return f"'{self.spell(t)}'"
 
+    def vector_operands_known(self, left, right):
+        """The checks of a vector operator may judge ``left`` and ``right``: also a complex number and an ext_vector_type
+        (with a GNU vector of its size it is no error: the lax conversion)."""
+        return all(self.vk(t) for t in (left, right)) or any(
+            self.is_complex(a) and (self.vinfo(unqual(b)) or ("",))[0] == "ext" for a, b in ((left, right), (right, left)))
+
     # -- operators ---------------------------------------------------------------------------------------------
     def check_binary_types(self, e):
         """C17 6.5.5-6.5.14: the operand types of a binary operator (Clang's Check*Operands)."""
@@ -2401,7 +2407,7 @@ class TypeChecks:
         op = e["operator"]
         left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
         if self.vecish(left) or self.vecish(right):
-            if self.vk(left) and self.vk(right):
+            if self.vector_operands_known(left, right):
                 self.vector_binary(op, left, right, e["left"], e["right"], self.op_after(e["left"], op))
             return
         if not (self.known_kind(left) and self.known_kind(right)):
@@ -2548,7 +2554,7 @@ class TypeChecks:
             return
         left, right = self.value_ft(e["left"]), self.value_ft(e["right"])
         if self.vecish(left) or self.vecish(right):
-            if self.vk(left) and self.vk(right):
+            if self.vector_operands_known(left, right):
                 result, _ = self.vector_binary(op[:-1], left, right, e["left"], e["right"], at, compound=True)
                 if result is None:
                     return
