@@ -3994,7 +3994,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             self.p_error(attribute)
         if not self.tolerant and [sym.type for sym in parser.symstack[-2:]] == ["_ALIGNAS", "("] and (
                 token.type in ("NUMBER", "(", "CHARACTER", "STRING", "SIZEOF", "+", "-", "~", "!", "*", "&", ")")
-                or token.type == "NAME" and not self.is_typedef(token.value, parser.symstack)):
+                or token.type == "NAME" and not self.is_typedef(token.value, parser.symstack)
+                and token.value not in _FLOAT_KEYWORDS):
             # (`_Alignas(__attribute__((aligned(v))) 8) int k;`: attributes begin a type name)
             error = self.error(token.lexpos, "expected a type")
             error.cut, error.completion = token.lexpos, completion(parser, parser.statestack)

@@ -2536,6 +2536,8 @@ class DeclChecks:
         """The arguments of a builtin that Clang checks (constant, range, multiple, power of 2, NEON type code,
         rounding mode, gather scale, AMX tiles, alignment …), at the call; the tables are Clang 18's
         (c_builtin_args.py) for the target of ``ORION_CLANG_TARGET`` (x86-64 by default)."""
+        if self.names_unresolved(e):
+            return                      # (a typo in it: a dependent call, not checked)
         self.about(e)
         callee = e.get("callee") or {}
         if not self.check_on or callee.get("type") != "Identifier":
