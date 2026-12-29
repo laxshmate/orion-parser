@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int f(a, b) __attribute__((vector_size(3))) struct q __attribute__((mode(ZZ))) a ; __attribute__((unused)) struct t2 { int a; int a; } __attribute__((section(1))) (*b)(void, int) __attribute__((mode(ZZ))); { return y; }
+int *p; struct s {int m;}; int f(a) struct s { int z; } a __attribute__((aligned(3))); { return 0; }

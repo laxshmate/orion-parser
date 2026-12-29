@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); struct z { _Atomic(int [2]) __attribute__((mode(ZZ))) : 1.5.2 __attribute__((aligned(y.m))); _Alignas(08) int b __attribute__((section(1))); int __attribute__((vector_size(3))) c : 2 __attribute__((mode(ZZ))); } 5;
+int y, *ip; _Complex double cd; struct s { int m; } *ap; int k __attribute__((aligned(*ip += 1.5)));

@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int k = sizeof(int (*)(__attribute__((aligned(3))) enum nn __attribute__((aligned(y.m))) __attribute__((mode(ZZ))), __typeof__(y.m) * __attribute__((aligned(08))))) + 1 = 2;
+struct k { int w : 3; } ks; int y; int g1(int); void h(int a[__builtin_bit_cast(int[y], 1)]);

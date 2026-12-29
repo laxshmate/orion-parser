@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); void h(int n) { if (n++) goto L; return (1 2); continue; }
+int *p; int f(a) int *x(void) __attribute__((nonnull(9))); { return 0; }

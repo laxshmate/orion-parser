@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int f(a, b) _Alignas(3) int __attribute__((aligned(3))) *a __attribute__((mode(ZZ))); __attribute__((aligned(y.m))) int *b __attribute__((aligned(y.m))); { return 2; }
+int *p; int f(a) int x[-1] __attribute__((aligned(3))); { return 0; }

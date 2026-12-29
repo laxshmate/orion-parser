@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); int f(void); const f(b)(a, b, d) [[]] char *a; int b; typedef int d; { return a; } 
+typedef float V __attribute__((ext_vector_type(4))); V v; _Complex double cd; struct s { int m; } sv; int k = sizeof(int (*)(_Alignas(8) int ()));

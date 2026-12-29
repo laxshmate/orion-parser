@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int k = sizeof(int (*)(__attribute__((aligned(3))) __typeof__(y ?: 1) __attribute__((section(1))) (*)(void, int) __attribute__((section(1))), __attribute__((section(1))) int __attribute__((vector_size(3))) __attribute__((section(1))))) + __builtin_offsetof(struct s, zz);
+struct k { int w : 3; } ks; int y; int g1(int); int f(void a __attribute__((aligned(3))), int b);

@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int k[(unsigned * __attribute__((vector_size(16))) (int, void))(u)];
+typedef float V __attribute__((ext_vector_type(4))); V v; _Complex double cd; struct s { int m; } sv; int k = sizeof(int (*)(__attribute__((aligned(3))) int ()));

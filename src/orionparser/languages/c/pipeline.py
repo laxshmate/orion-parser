@@ -1302,7 +1302,7 @@ class CGrammar(DeclarationRules, LexicalRules):
                                                     "type")
 
     def p_builtin_bit_cast(self, p):
-        "primary : BUILTIN_BIT_CAST '(' type_name ',' assignment ')'"
+        "primary : BUILTIN_BIT_CAST '(' type_name ',' expression ')'"
         # (Clang's BuiltinBitCastExpr, a keyword in C too: the type, then the operand — audit9 U)
         p[0] = {"type": "BuiltinExpression", "name": p[1], "arguments": [p[3], p[5]]}
 

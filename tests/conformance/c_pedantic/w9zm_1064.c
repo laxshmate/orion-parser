@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); void h(int n) { L: M: __attribute__((regparm())) int f(void); } }
+struct k { int w : 3; } ks; int y; int g1(int); int k = __builtin_bit_cast(int[y], 1);

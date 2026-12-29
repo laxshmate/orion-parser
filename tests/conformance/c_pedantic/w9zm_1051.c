@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); __attribute__((aligned(3))) int a[1.5.2] __attribute__((aligned(u))) __attribute__((aligned(y.m))) const __attribute__((unused)) b __attribute__((section(1))) enum nn [[deprecated]] (*c)(void, int) ;
+struct k { int w : 3; } ks; int y; int g1(int); int f(void a, int b[y.m]);

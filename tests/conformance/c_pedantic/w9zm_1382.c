@@ -1,0 +1,1 @@
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); struct z { int (*a)(int a, int b[2]) ; int __attribute__((mode(ZZ))) *b __attribute__((aligned(3))); __typeof__(y ?: 1) __attribute__((mode(ZZ))) : _Alignof(y) [[deprecated]]; };

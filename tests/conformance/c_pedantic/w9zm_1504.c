@@ -1,0 +1,2 @@
+typedef int T; struct k { int m; int n[4]; } ks, *kp; int x, y, arr[4]; int *ip; double d; int g(int, int); int g1(int); typedef float V4 __attribute__((ext_vector_type(4))); V4 v4; struct q; struct q *qp; void vf(void);
+int a[4] = { [__builtin_convertvector(((struct k){ .m = ip, .n = { [v] = v } }).m, V4)] = __builtin_types_compatible_p(__typeof__(u), int), [(V4){!v, uu} ... ({ __typeof__(1) z; if (d) x = (v4)[v]; x; })] = ({ uu; u; }) && w };

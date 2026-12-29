@@ -1,0 +1,1 @@
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); struct z { enum s : u ; _Atomic(int [2]) __attribute__((unused)) : g2(1) __attribute__((unused)); int __attribute__((unused)) : "a" 1 ; };

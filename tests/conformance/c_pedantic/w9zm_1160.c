@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); struct z { int a : _Alignof(y) [[deprecated]]; __typeof__(y ?: 1) __attribute__((vector_size(3))) : g2(1) __attribute__((aligned(y.m))); __attribute__((aligned(y.m))) struct q __attribute__((aligned(y.m))) c __attribute__((aligned(u))); };
+struct k { int m; } ks; int y; typedef int V4 __attribute__((vector_size(16))); int k = __builtin_bit_cast(struct k, u);

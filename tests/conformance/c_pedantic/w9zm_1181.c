@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); int f(int, ...); T f(b)(a, b, d) [[]] int (*b)(u); int d { int x[-1]; } int x[-1];
+int y; int f(int (int, void) __attribute__((aligned(3))));

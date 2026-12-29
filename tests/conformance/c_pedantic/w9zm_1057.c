@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); struct z { int __attribute__((aligned(3))) a : sizeof(int (void, int)) __attribute__((aligned(y.m))); struct q b : 0b11 [[deprecated]]; int __attribute__((mode(ZZ))) c : 1 + ; } 5;
+struct k { int w : 3; } ks; int y; int g1(int); __typeof__(_Generic('c', int: ks.w, default: 1 % 1.5)) x;

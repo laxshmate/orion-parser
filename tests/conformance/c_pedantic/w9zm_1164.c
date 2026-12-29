@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; union r; int y, *p, ar[3]; float fl; typedef int T; typedef int V4 __attribute__((vector_size(16))); enum e { E0, E1 = 4 }; int vf(void); void vv(void); extern struct q *qp; void h(void) { ( enum { ZA = 1.5 } __attribute__((deprecated(1))))y; }
+struct k { int m; } ks; int y; typedef int V4 __attribute__((vector_size(16))); int k = __builtin_convertvector((struct k){ 1 }, V4) + u;

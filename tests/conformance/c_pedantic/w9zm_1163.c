@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { _Bool : 33, x0; struct q __attribute__((deprecated)) (*m1)(int x = (1, 2), int y[u]) : 0 __attribute__((mode())) __asm__; } __attribute__((packed));
+struct k { int m; } ks; int y; typedef int V4 __attribute__((vector_size(16))); int k = __builtin_convertvector((1, 2), V4) + u;

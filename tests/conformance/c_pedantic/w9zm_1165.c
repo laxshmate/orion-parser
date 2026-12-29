@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; union r; int y, *p, ar[3]; float fl; typedef int T; typedef int V4 __attribute__((vector_size(16))); enum e { E0, E1 = 4 }; int vf(void); void vv(void); extern struct q *qp; int f(x) T x(...) __asm__ __attribute__((section(u))) ; { return 0; }
+int y; int f(_Atomic(int[2]) [[deprecated]]);
