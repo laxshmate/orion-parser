@@ -267,7 +267,7 @@ _COMPARE = {"<": lambda a, b: a < b, ">": lambda a, b: a > b, "<=": lambda a, b:
             "==": lambda a, b: a == b, "!=": lambda a, b: a != b}
 
 
-def binary(operator, left, right):
+def binary(operator, left, right, loose=None):
     (lk, a), (rk, b) = left, right
     if operator == "+" and "String" in (lk, rk):
         return "String", join_units(text_of(left) + text_of(right))
@@ -303,7 +303,7 @@ def binary(operator, left, right):
     if operator in ("/", "%"):
         v = _divide(operator, a, b)
         if v is None:
-            return None
+            return (kind, 1) if loose is not None and loose.zero else None
     elif operator in ("+", "-", "*"):
         v = a + b if operator == "+" else a - b if operator == "-" else a * b
     else:
@@ -328,34 +328,46 @@ def conditional(test, then, other):
     return convert(chosen, _binary_type(a, b))
 
 
-def evaluate(node, name):
-    """Generator: the value of an expression.  ``name(node)`` is a generator for a NameExpression."""
+class Loose:
+    """For ``evaluate``: a value may be one that only has the right type.  ``zero``: a division by zero has a value too."""
+    __slots__ = ("used", "zero")
+
+    def __init__(self, zero=False):
+        self.used = False
+        self.zero = zero
+
+
+def evaluate(node, name, loose=None):
+    """Generator: the value of an expression.  ``name(node)`` is a generator for a NameExpression.  ``loose``: a ``Loose``."""
     kind = node["type"]
     if kind == "Literal":
         return literal(node)
     if kind == "NameExpression":
         return (yield name(node))
     if kind == "ParenthesizedExpression":
-        return (yield evaluate(node["expression"], name))
+        return (yield evaluate(node["expression"], name, loose))
     if kind == "UnaryExpression":
         if node["operator"] in ("++", "--"):
             return None
-        value = yield evaluate(node["operand"], name)
+        value = yield evaluate(node["operand"], name, loose)
         return value if value is None or value is UNKNOWN else unary(node["operator"], value)
     if kind == "BinaryExpression":
-        left = yield evaluate(node["left"], name)
+        left = yield evaluate(node["left"], name, loose)
         if left is None:
             return None
-        right = yield evaluate(node["right"], name)
+        right = yield evaluate(node["right"], name, loose)
         if right is None or left is UNKNOWN or right is UNKNOWN:
             return None if right is None else UNKNOWN
-        return binary(node["operator"], left, right)
+        return binary(node["operator"], left, right, loose)
     if kind == "ConditionalExpression":
         values = []
         for key in ("condition", "then", "else"):
-            values.append((yield evaluate(node[key], name)))
+            values.append((yield evaluate(node[key], name, loose)))
             if values[-1] is None:
                 return None
+        if values[0] is UNKNOWN and loose is not None:
+            loose.used = True
+            values[0] = "boolean", True
         if UNKNOWN in values:
             return UNKNOWN
         return conditional(*values) if values[0][0] == "boolean" else None
@@ -364,7 +376,7 @@ def evaluate(node, name):
         wanted = target.get("name")
         if target.get("dimensions") or not (wanted in PRIMITIVE or wanted in ("String", "java.lang.String")):
             return None
-        value = yield evaluate(node["operand"], name)
+        value = yield evaluate(node["operand"], name, loose)
         if value is None or value is UNKNOWN:
             return value
         return convert(value, "String" if wanted == "java.lang.String" else wanted)

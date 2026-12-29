@@ -8,7 +8,7 @@ javac accepts; True: it has none, or that depends on the method that is chosen o
 """
 from __future__ import annotations
 
-from .java_constant import PRIMITIVE, literal, run
+from .java_constant import run
 
 _STATEMENTS = frozenset((
     "Block", "IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "EnhancedForStatement", "LabeledStatement",
@@ -37,10 +37,10 @@ class Untyped:
     """``head(node, scope)``: does a NameExpression or the name of a call begin with a variable that can have no type?  In
     ``scope`` when the walk has not come to the node yet."""
 
-    def __init__(self, head, children, variable):
+    def __init__(self, head, children):
         self.head = head
         self.children = children
-        self.variable = variable        # NameExpression -> the primitive type of the variable it names, or None
+        self.types = None               # a ``java_types.Types``
         self.met = False                # has there been a variable without a type?  Else nothing is asked
         self.known = {}                 # id of a call or switch -> the answer, when all of it has been walked
         self.ahead = {}                 # the same for one that has not
@@ -151,8 +151,8 @@ class Untyped:
                 yield body["expression"] if body["type"] == "ExpressionStatement" else body, True
 
     def switch(self, node, head, early):
-        """It has the first type that all the others are subtypes of, and one that is erroneous is a subtype and a
-        supertype of every type."""
+        """It has the first type that all the others can be assigned to, and one that is erroneous can be assigned to every type
+        and takes all of them (``Attr.condType``)."""
         values = list(self.values(node))
         if early and not all(rule for _, rule in values):
             return True                         # (a value can use what is declared in the switch)
@@ -161,29 +161,8 @@ class Untyped:
             answers.append((yield self.expression(value, head, early)))
         if True not in answers:
             return False
-        kinds = [None if answer else self.kind(*value) for value, answer in zip(values, answers)]
-        if all(kind == "null" for kind in kinds[:answers.index(True)]):
-            return True
-        typed = [kind for kind, answer in zip(kinds, answers) if not answer and kind != "null"]
-        return len(typed) > 1 and (None in typed or len(set(typed)) > 1)
-
-    def kind(self, value, rule):
-        """The type of a value when that is plain to see: a primitive type (it is boxed), "String", "null" or a class (only
-        in a rule: nothing is declared between two of them), None for the others."""
-        while value["type"] == "ParenthesizedExpression":
-            value = value["expression"]
-        if value["type"] == "Literal":
-            constant = literal(value)
-            return "null" if constant is None else constant[0]
-        if value["type"] == "NameExpression":
-            return self.variable(value)
-        if value["type"] == "CastExpression":
-            target = value["target"]
-            name = target.get("name")
-            if target.get("dimensions") or name not in PRIMITIVE and "segments" in target or name.__class__ is not str:
-                return None
-            return name if name in PRIMITIVE else ("class", name) if rule else None
-        if value["type"] == "NewClass" and rule and not value.get("diamond") and "members" not in value \
-                and value.get("qualifier") is None and value["name"].__class__ is str:
-            return "class", value["name"]
-        return None
+        kinds = []
+        for (value, _), answer in zip(values, answers):
+            if not answer:
+                kinds.append((yield self.types.of(value)))
+        return self.types.top(kinds, answers.index(True)) is None
