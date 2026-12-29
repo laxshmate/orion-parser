@@ -7295,6 +7295,162 @@ v	715	b	FIELD	s	-	field	boolean	false
 v	735	z	PARAMETER	e	-	param	Z	false
 v	775	o	PARAMETER	e	-	param	Object	false
 v	820	MAX_PRIORITY	FIELD	s	-	field	int	false
+# late-choice-and-a-bound-that-is-an-own-enum-class-behind-import
+a	122	-	-	known
+a	202	-	-	known
+a	206	-	-	known
+a	21	-	-	closed
+a	220	read	own	closed
+a	260	read	own	closed
+a	27	-	-	known
+a	280	-	-	known
+a	343	read	-	closed
+a	353	-	-	known
+a	359	-	-	known
+a	361	read	-	closed
+a	364	-	-	known
+a	396	read	-	closed
+a	406	-	-	known
+a	413	-	-	known
+a	415	read	-	closed
+a	419	-	-	known
+a	99	read	-	-
+m	123	v	METHOD	false	false	false	-	Class	-
+m	203	g	METHOD	true	true	false	-	Z	Z
+m	238	h	METHOD	true	true	false	-	Object	Object
+m	287	m	METHOD	false	true	false	-	void	-
+n	122	Class	ENUM	=171
+n	19	p	PACKAGE	~p
+n	202	Z	TYPE_PARAMETER	=198
+n	206	Z	TYPE_PARAMETER	=198
+n	21	A	CLASS	=440
+n	220	z	PARAMETER	=207
+n	237	Object	CLASS	~java.lang.Object
+n	246	Object	CLASS	~java.lang.Object
+n	260	z	PARAMETER	=247
+n	27	Class	ENUM	=171
+n	280	Class	ENUM	=171
+n	335	Object	CLASS	~java.lang.Object
+n	34	java	PACKAGE	~java
+n	341	g	METHOD	=203
+n	343	b	FIELD	=187
+n	353	An	ANNOTATION_TYPE	=129
+n	355	v	METHOD	=123
+n	359	T	TYPE_PARAMETER	=265
+n	361	X	ENUM_CONSTANT	=168
+n	364	Q	CLASS	=144
+n	388	Object	CLASS	~java.lang.Object
+n	39	lang	PACKAGE	~java.lang
+n	394	g	METHOD	=203
+n	396	b	FIELD	=187
+n	406	An	ANNOTATION_TYPE	=129
+n	408	v	METHOD	=123
+n	413	T	TYPE_PARAMETER	=265
+n	415	X	ENUM_CONSTANT	=168
+n	419	Q	CLASS	=144
+n	50	annotation	PACKAGE	~java.lang.annotation
+n	57	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	62	java	PACKAGE	~java
+n	67	lang	PACKAGE	~java.lang
+n	78	annotation	PACKAGE	~java.lang.annotation
+n	9	p	PACKAGE	~p
+n	90	ElementType	ENUM	~java.lang.annotation.ElementType
+n	99	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+p	138	Z
+p	198	Z
+p	265	T
+t	129	ANNOTATION_TYPE	p.An	top	p.An
+t	144	CLASS	p.Q	top	p.Q
+t	171	ENUM	p.A$Class	member	p.A.Class
+t	328	CLASS	p.A$1T	local	T
+t	372	CLASS	p.A$1	anonymous	-
+t	427	CLASS	p.A$2	anonymous	-
+t	440	CLASS	p.A	top	p.A
+v	168	X	ENUM_CONSTANT	sf	-	field	Class	false
+v	187	b	FIELD	s	-	field	boolean	false
+v	207	z	PARAMETER	e	-	param	Z	false
+v	247	z	PARAMETER	e	-	param	Object	false
+v	320	X	FIELD	sf	Integer 1	field	int	false
+v	336	z	LOCAL_VARIABLE	e	-	local	Object	false
+v	389	y	LOCAL_VARIABLE	e	-	local	Object	false
+# late-choice-and-a-bound-that-is-an-own-enum-string-behind-import
+a	100	read	-	-
+a	124	-	-	known
+a	205	-	-	known
+a	209	-	-	known
+a	21	-	-	closed
+a	223	read	own	closed
+a	263	read	own	closed
+a	28	-	-	known
+a	284	-	-	known
+a	347	read	-	closed
+a	357	-	-	known
+a	363	-	-	known
+a	365	read	-	closed
+a	368	-	-	known
+a	400	read	-	closed
+a	410	-	-	known
+a	417	-	-	known
+a	419	read	-	closed
+a	423	-	-	known
+m	125	v	METHOD	false	false	false	-	String	-
+m	206	g	METHOD	true	true	false	-	Z	Z
+m	241	h	METHOD	true	true	false	-	Object	Object
+m	291	m	METHOD	false	true	false	-	void	-
+n	100	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	124	String	ENUM	=174
+n	19	p	PACKAGE	~p
+n	205	Z	TYPE_PARAMETER	=201
+n	209	Z	TYPE_PARAMETER	=201
+n	21	A	CLASS	=444
+n	223	z	PARAMETER	=210
+n	240	Object	CLASS	~java.lang.Object
+n	249	Object	CLASS	~java.lang.Object
+n	263	z	PARAMETER	=250
+n	28	String	ENUM	=174
+n	284	String	ENUM	=174
+n	339	Object	CLASS	~java.lang.Object
+n	345	g	METHOD	=206
+n	347	b	FIELD	=190
+n	35	java	PACKAGE	~java
+n	357	An	ANNOTATION_TYPE	=131
+n	359	v	METHOD	=125
+n	363	T	TYPE_PARAMETER	=268
+n	365	X	ENUM_CONSTANT	=171
+n	368	Q	CLASS	=146
+n	392	Object	CLASS	~java.lang.Object
+n	398	g	METHOD	=206
+n	40	lang	PACKAGE	~java.lang
+n	400	b	FIELD	=190
+n	410	An	ANNOTATION_TYPE	=131
+n	412	v	METHOD	=125
+n	417	T	TYPE_PARAMETER	=268
+n	419	X	ENUM_CONSTANT	=171
+n	423	Q	CLASS	=146
+n	51	annotation	PACKAGE	~java.lang.annotation
+n	58	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	63	java	PACKAGE	~java
+n	68	lang	PACKAGE	~java.lang
+n	79	annotation	PACKAGE	~java.lang.annotation
+n	9	p	PACKAGE	~p
+n	91	ElementType	ENUM	~java.lang.annotation.ElementType
+p	140	Z
+p	201	Z
+p	268	T
+t	131	ANNOTATION_TYPE	p.An	top	p.An
+t	146	CLASS	p.Q	top	p.Q
+t	174	ENUM	p.A$String	member	p.A.String
+t	332	CLASS	p.A$1T	local	T
+t	376	CLASS	p.A$1	anonymous	-
+t	431	CLASS	p.A$2	anonymous	-
+t	444	CLASS	p.A	top	p.A
+v	171	X	ENUM_CONSTANT	sf	-	field	String	false
+v	190	b	FIELD	s	-	field	boolean	false
+v	210	z	PARAMETER	e	-	param	Z	false
+v	250	z	PARAMETER	e	-	param	Object	false
+v	324	X	FIELD	sf	Integer 1	field	int	false
+v	340	z	LOCAL_VARIABLE	e	-	local	Object	false
+v	393	y	LOCAL_VARIABLE	e	-	local	Object	false
 # late-choice-and-a-bound-with-a-dotted-name
 a	375	read	-	-
 a	407	-	-	known
@@ -8912,6 +9068,293 @@ v	353	b	FIELD	s	-	field	boolean	false
 v	373	z	PARAMETER	e	-	param	Z	false
 v	413	o	PARAMETER	e	-	param	Object	false
 v	472	k	FIELD	sf	Integer 3	field	int	false
+# late-choice-and-a-value-that-only-a-variable-without-a-type-gives
+a	1339	read	own	closed
+a	1344	read	-	closed
+a	1354	-	-	known
+a	1362	read	closure	closed
+a	1368	-	-	known
+a	1400	read	own	closed
+a	1405	read	-	closed
+a	1415	-	-	known
+a	1422	read	-	closed
+a	1427	read	closure	closed
+a	1439	-	-	known
+a	1471	read	own	closed
+a	1476	read	-	closed
+a	1486	-	-	known
+a	1497	read	-	closed
+a	1502	read	closure	closed
+a	1510	-	-	known
+a	1542	read	own	closed
+a	1547	read	-	closed
+a	1557	-	-	known
+a	1564	read	closure	closed
+a	1571	-	-	known
+a	1603	read	own	closed
+a	1608	read	-	closed
+a	1618	-	-	known
+a	1625	read	closure	closed
+a	1628	-	-	known
+a	1660	read	own	closed
+a	1665	read	-	closed
+a	1675	-	-	known
+a	1682	read	closure	closed
+a	1685	-	-	known
+a	1717	read	own	closed
+a	1722	read	-	closed
+a	1732	-	-	known
+a	1740	read	closure	closed
+a	1752	-	-	known
+a	206	read	-	-
+a	209	-	-	known
+a	223	-	-	known
+a	225	read	-	closed
+a	228	-	-	known
+a	243	-	-	known
+a	356	-	-	known
+a	389	-	-	known
+a	394	-	-	known
+a	408	read	own	closed
+a	430	-	-	known
+a	456	-	-	known
+a	489	-	-	known
+a	605	-	-	known
+a	609	-	-	known
+a	623	read	own	closed
+a	663	read	own	closed
+a	70	read	-	-
+a	714	read	own	closed
+a	842	-	-	known
+a	875	-	-	known
+a	924	-	-	known
+a	959	-	-	known
+a	974	read	own	closed
+c	1333	LOCAL_VARIABLE
+c	1394	LOCAL_VARIABLE
+c	1465	LOCAL_VARIABLE
+c	1536	LOCAL_VARIABLE
+c	1597	LOCAL_VARIABLE
+c	1654	LOCAL_VARIABLE
+c	1711	LOCAL_VARIABLE
+m	1048	hr	METHOD	true	true	false	-	void	Runnable
+m	114	s	METHOD	false	false	false	-	String	-
+m	135	y	METHOD	false	false	false	-	byte	-
+m	156	w	METHOD	false	false	false	-	int[]	-
+m	182	c	METHOD	false	false	false	-	Class<?>	-
+m	210	e	METHOD	false	false	false	-	E	-
+m	229	n	METHOD	false	false	false	-	N	-
+m	266	v	METHOD	false	false	false	-	int	-
+m	316	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	324	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	360	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	368	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	390	id	METHOD	false	true	false	-	Y	Y
+m	427	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	453	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	606	f	METHOD	true	true	false	-	Z	Z
+m	641	g	METHOD	true	true	false	-	Object	Object
+m	681	gg	METHOD	true	true	false	-	Object	Object,String
+m	732	hs	METHOD	true	true	false	-	String	Object
+m	792	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	838	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	92	v	METHOD	false	false	false	-	int	-
+m	926	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+m	990	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+n	10	lang	PACKAGE	~java.lang
+n	1002	util	PACKAGE	~java.util
+n	1011	function	PACKAGE	~java.util.function
+n	1020	Consumer	INTERFACE	~java.util.function.Consumer
+n	1027	String	CLASS	~java.lang.String
+n	1059	Runnable	INTERFACE	~java.lang.Runnable
+n	113	String	CLASS	~java.lang.String
+n	1248	Object	CLASS	~java.lang.Object
+n	1339	j	LOCAL_VARIABLE	=1284
+n	1342	f	METHOD	=606
+n	1344	b	FIELD	=525
+n	1354	An	ANNOTATION_TYPE	=246
+n	1356	v	METHOD	=92
+n	1362	q0	LOCAL_VARIABLE	=1333
+n	1365	x	-	-
+n	1368	Q	CLASS	=413
+n	1400	j	LOCAL_VARIABLE	=1284
+n	1403	f	METHOD	=606
+n	1405	b	FIELD	=525
+n	1415	An	ANNOTATION_TYPE	=246
+n	1417	v	METHOD	=92
+n	1422	b	FIELD	=525
+n	1427	q1	LOCAL_VARIABLE	=1394
+n	1439	Q	CLASS	=413
+n	1471	j	LOCAL_VARIABLE	=1284
+n	1474	f	METHOD	=606
+n	1476	b	FIELD	=525
+n	1486	An	ANNOTATION_TYPE	=246
+n	1488	v	METHOD	=92
+n	1497	b	FIELD	=525
+n	1502	q2	LOCAL_VARIABLE	=1465
+n	1510	Q	CLASS	=413
+n	1542	j	LOCAL_VARIABLE	=1284
+n	1545	f	METHOD	=606
+n	1547	b	FIELD	=525
+n	1557	An	ANNOTATION_TYPE	=246
+n	1559	v	METHOD	=92
+n	1564	q3	LOCAL_VARIABLE	=1536
+n	1566	x	-	-
+n	1568	y	-	-
+n	1571	Q	CLASS	=413
+n	1603	j	LOCAL_VARIABLE	=1284
+n	1606	f	METHOD	=606
+n	1608	b	FIELD	=525
+n	1618	An	ANNOTATION_TYPE	=246
+n	1620	c	METHOD	=182
+n	1625	q4	LOCAL_VARIABLE	=1597
+n	1628	Q	CLASS	=413
+n	1660	j	LOCAL_VARIABLE	=1284
+n	1663	f	METHOD	=606
+n	1665	b	FIELD	=525
+n	1675	An	ANNOTATION_TYPE	=246
+n	1677	s	METHOD	=114
+n	1682	q5	LOCAL_VARIABLE	=1654
+n	1685	Q	CLASS	=413
+n	1717	j	LOCAL_VARIABLE	=1284
+n	1720	f	METHOD	=606
+n	1722	b	FIELD	=525
+n	1732	An	ANNOTATION_TYPE	=246
+n	1734	v	METHOD	=92
+n	1740	q6	LOCAL_VARIABLE	=1711
+n	1742	x	-	-
+n	1749	y	-	-
+n	1752	Q	CLASS	=413
+n	178	Class	CLASS	~java.lang.Class
+n	200	Object	CLASS	~java.lang.Object
+n	206	class	FIELD	~java.lang.Object.class
+n	209	E	ENUM	=298
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	223	E	ENUM	=298
+n	225	X	ENUM_CONSTANT	=292
+n	228	N	ANNOTATION_TYPE	=282
+n	243	N	ANNOTATION_TYPE	=282
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	33	java	PACKAGE	~java
+n	332	Object	CLASS	~java.lang.Object
+n	356	Z	TYPE_PARAMETER	=350
+n	376	Object	CLASS	~java.lang.Object
+n	38	lang	PACKAGE	~java.lang
+n	389	Y	TYPE_PARAMETER	=385
+n	394	Y	TYPE_PARAMETER	=385
+n	408	y	PARAMETER	=395
+n	430	Z	TYPE_PARAMETER	=422
+n	456	Z	TYPE_PARAMETER	=448
+n	464	java	PACKAGE	~java
+n	469	util	PACKAGE	~java.util
+n	478	function	PACKAGE	~java.util.function
+n	487	Consumer	INTERFACE	~java.util.function.Consumer
+n	489	Z	TYPE_PARAMETER	=448
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	5	java	PACKAGE	~java
+n	541	Object	CLASS	~java.lang.Object
+n	572	String	CLASS	~java.lang.String
+n	605	Z	TYPE_PARAMETER	=601
+n	609	Z	TYPE_PARAMETER	=601
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	623	z	PARAMETER	=610
+n	640	Object	CLASS	~java.lang.Object
+n	649	Object	CLASS	~java.lang.Object
+n	663	z	PARAMETER	=650
+n	680	Object	CLASS	~java.lang.Object
+n	690	Object	CLASS	~java.lang.Object
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	700	String	CLASS	~java.lang.String
+n	714	z	PARAMETER	=701
+n	731	String	CLASS	~java.lang.String
+n	741	Object	CLASS	~java.lang.Object
+n	773	java	PACKAGE	~java
+n	778	util	PACKAGE	~java.util
+n	783	List	INTERFACE	~java.util.List
+n	790	String	CLASS	~java.lang.String
+n	801	Object	CLASS	~java.lang.Object
+n	842	Z	TYPE_PARAMETER	=830
+n	850	java	PACKAGE	~java
+n	855	util	PACKAGE	~java.util
+n	864	function	PACKAGE	~java.util.function
+n	873	Consumer	INTERFACE	~java.util.function.Consumer
+n	875	Z	TYPE_PARAMETER	=830
+n	899	java	PACKAGE	~java
+n	904	util	PACKAGE	~java.util
+n	913	function	PACKAGE	~java.util.function
+n	922	Consumer	INTERFACE	~java.util.function.Consumer
+n	924	Z	TYPE_PARAMETER	=892
+n	934	java	PACKAGE	~java
+n	939	util	PACKAGE	~java.util
+n	948	function	PACKAGE	~java.util.function
+n	957	Consumer	INTERFACE	~java.util.function.Consumer
+n	959	Z	TYPE_PARAMETER	=892
+n	974	c	PARAMETER	=961
+n	997	java	PACKAGE	~java
+p	350	Z
+p	385	Y
+p	422	Z
+p	448	Z
+p	601	Z
+p	830	Z
+p	892	Z
+t	1376	CLASS	A$1	anonymous	-
+t	1447	CLASS	A$2	anonymous	-
+t	1518	CLASS	A$3	anonymous	-
+t	1579	CLASS	A$4	anonymous	-
+t	1636	CLASS	A$5	anonymous	-
+t	1693	CLASS	A$6	anonymous	-
+t	1760	CLASS	A$7	anonymous	-
+t	1804	CLASS	A	top	A
+t	246	ANNOTATION_TYPE	An	top	An
+t	282	ANNOTATION_TYPE	N	top	N
+t	298	ENUM	E	top	E
+t	341	CLASS	C	top	C
+t	413	CLASS	Q	top	Q
+t	439	CLASS	D	top	D
+t	499	CLASS	B	top	B
+v	1029	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1060	r	PARAMETER	e	-	param	Runnable	false
+v	1084	q0	FIELD	sf	Integer 1	field	int	false
+v	1109	q1	FIELD	sf	Integer 1	field	int	false
+v	1134	q2	FIELD	sf	Integer 1	field	int	false
+v	1159	q3	FIELD	sf	Integer 1	field	int	false
+v	1184	q4	FIELD	sf	Integer 1	field	int	false
+v	1209	q5	FIELD	sf	Integer 1	field	int	false
+v	1234	q6	FIELD	sf	Integer 1	field	int	false
+v	1249	z6	FIELD	-	-	field	Object	false
+v	1284	j	LOCAL_VARIABLE	e	-	local	var	false
+v	1333	q0	LOCAL_VARIABLE	e	-	local	var	false
+v	1394	q1	LOCAL_VARIABLE	e	-	local	var	false
+v	1465	q2	LOCAL_VARIABLE	e	-	local	var	false
+v	1536	q3	LOCAL_VARIABLE	e	-	local	var	false
+v	1597	q4	LOCAL_VARIABLE	e	-	local	var	false
+v	1654	q5	LOCAL_VARIABLE	e	-	local	var	false
+v	1711	q6	LOCAL_VARIABLE	e	-	local	var	false
+v	292	X	ENUM_CONSTANT	sf	-	field	E	false
+v	295	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	313	f	FIELD	-	-	field	int	false
+v	333	o	PARAMETER	e	-	param	Object	false
+v	357	x	FIELD	-	-	field	Z	false
+v	377	o	PARAMETER	e	-	param	Object	false
+v	395	y	PARAMETER	e	-	param	Y	false
+v	431	z	PARAMETER	e	-	param	Z	false
+v	457	z	PARAMETER	e	-	param	Z	false
+v	491	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	525	b	FIELD	s	-	field	boolean	false
+v	542	o	FIELD	s	-	field	Object	false
+v	556	i	FIELD	s	-	field	int	false
+v	573	t	FIELD	s	-	field	String	false
+v	589	ia	FIELD	s	-	field	int[]	false
+v	610	z	PARAMETER	e	-	param	Z	false
+v	650	z	PARAMETER	e	-	param	Object	false
+v	691	y	PARAMETER	e	-	param	Object	false
+v	701	z	PARAMETER	e	-	param	String	false
+v	742	z	PARAMETER	e	-	param	Object	false
+v	802	z	PARAMETER	e	-	param	Object	false
+v	843	z	PARAMETER	e	-	param	Z	false
+v	877	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	961	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
 # late-choice-and-a-variable-around-an-anonymous-class
 a	375	read	-	-
 a	407	-	-	known
@@ -10006,6 +10449,391 @@ v	809	k	FIELD	sf	Integer 1	field	int	false
 v	836	j	FIELD	sf	String a	field	String	false
 v	869	k	LOCAL_VARIABLE	f	String a	local	String	false
 v	888	j	LOCAL_VARIABLE	f	Integer 1	local	int	false
+# late-choice-and-an-element-of-a-type-from-elsewhere
+a	1002	-	-	known
+a	1017	read	own	closed
+a	1187	read	-	closed
+a	1197	-	-	known
+a	1203	-	-	known
+a	1207	read	-	-
+a	1210	-	-	known
+a	129	read	-	-
+a	249	read	-	-
+a	252	-	-	known
+a	266	-	-	known
+a	268	read	-	closed
+a	271	-	-	known
+a	286	-	-	known
+a	399	-	-	known
+a	432	-	-	known
+a	437	-	-	known
+a	451	read	own	closed
+a	473	-	-	known
+a	499	-	-	known
+a	532	-	-	known
+a	648	-	-	known
+a	652	-	-	known
+a	666	read	own	closed
+a	70	read	-	-
+a	706	read	own	closed
+a	757	read	own	closed
+a	885	-	-	known
+a	918	-	-	known
+a	967	-	-	known
+m	101	r	METHOD	false	false	false	-	Thread.State	-
+m	1033	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+m	1091	hr	METHOD	true	true	false	-	void	Runnable
+m	1140	m	METHOD	false	true	false	-	void	-
+m	135	v	METHOD	false	false	false	-	int	-
+m	157	s	METHOD	false	false	false	-	String	-
+m	178	y	METHOD	false	false	false	-	byte	-
+m	199	w	METHOD	false	false	false	-	int[]	-
+m	225	c	METHOD	false	false	false	-	Class<?>	-
+m	253	e	METHOD	false	false	false	-	E	-
+m	272	n	METHOD	false	false	false	-	N	-
+m	309	v	METHOD	false	false	false	-	int	-
+m	359	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	367	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	403	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	411	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	433	id	METHOD	false	true	false	-	Y	Y
+m	470	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	496	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	649	f	METHOD	true	true	false	-	Z	Z
+m	684	g	METHOD	true	true	false	-	Object	Object
+m	724	gg	METHOD	true	true	false	-	Object	Object,String
+m	775	hs	METHOD	true	true	false	-	String	Object
+m	835	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	881	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	969	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+n	10	lang	PACKAGE	~java.lang
+n	100	State	ENUM	~java.lang.Thread.State
+n	1000	Consumer	INTERFACE	~java.util.function.Consumer
+n	1002	Z	TYPE_PARAMETER	=935
+n	1017	c	PARAMETER	=1004
+n	1040	java	PACKAGE	~java
+n	1045	util	PACKAGE	~java.util
+n	1054	function	PACKAGE	~java.util.function
+n	1063	Consumer	INTERFACE	~java.util.function.Consumer
+n	1070	String	CLASS	~java.lang.String
+n	1102	Runnable	INTERFACE	~java.lang.Runnable
+n	1127	Thread	CLASS	~java.lang.Thread
+n	1133	State	ENUM	~java.lang.Thread.State
+n	1185	f	METHOD	=649
+n	1187	b	FIELD	=568
+n	119	Thread	CLASS	~java.lang.Thread
+n	1197	An	ANNOTATION_TYPE	=289
+n	1199	r	METHOD	=101
+n	1203	T	TYPE_PARAMETER	=1111
+n	1207	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	1210	Q	CLASS	=456
+n	125	State	ENUM	~java.lang.Thread.State
+n	129	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	156	String	CLASS	~java.lang.String
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	221	Class	CLASS	~java.lang.Class
+n	243	Object	CLASS	~java.lang.Object
+n	249	class	FIELD	~java.lang.Object.class
+n	252	E	ENUM	=341
+n	266	E	ENUM	=341
+n	268	X	ENUM_CONSTANT	=335
+n	271	N	ANNOTATION_TYPE	=325
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	286	N	ANNOTATION_TYPE	=325
+n	33	java	PACKAGE	~java
+n	375	Object	CLASS	~java.lang.Object
+n	38	lang	PACKAGE	~java.lang
+n	399	Z	TYPE_PARAMETER	=393
+n	419	Object	CLASS	~java.lang.Object
+n	432	Y	TYPE_PARAMETER	=428
+n	437	Y	TYPE_PARAMETER	=428
+n	451	y	PARAMETER	=438
+n	473	Z	TYPE_PARAMETER	=465
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	499	Z	TYPE_PARAMETER	=491
+n	5	java	PACKAGE	~java
+n	507	java	PACKAGE	~java
+n	512	util	PACKAGE	~java.util
+n	521	function	PACKAGE	~java.util.function
+n	530	Consumer	INTERFACE	~java.util.function.Consumer
+n	532	Z	TYPE_PARAMETER	=491
+n	584	Object	CLASS	~java.lang.Object
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	615	String	CLASS	~java.lang.String
+n	648	Z	TYPE_PARAMETER	=644
+n	652	Z	TYPE_PARAMETER	=644
+n	666	z	PARAMETER	=653
+n	683	Object	CLASS	~java.lang.Object
+n	692	Object	CLASS	~java.lang.Object
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	706	z	PARAMETER	=693
+n	723	Object	CLASS	~java.lang.Object
+n	733	Object	CLASS	~java.lang.Object
+n	743	String	CLASS	~java.lang.String
+n	757	z	PARAMETER	=744
+n	774	String	CLASS	~java.lang.String
+n	784	Object	CLASS	~java.lang.Object
+n	816	java	PACKAGE	~java
+n	821	util	PACKAGE	~java.util
+n	826	List	INTERFACE	~java.util.List
+n	833	String	CLASS	~java.lang.String
+n	844	Object	CLASS	~java.lang.Object
+n	885	Z	TYPE_PARAMETER	=873
+n	893	java	PACKAGE	~java
+n	898	util	PACKAGE	~java.util
+n	907	function	PACKAGE	~java.util.function
+n	916	Consumer	INTERFACE	~java.util.function.Consumer
+n	918	Z	TYPE_PARAMETER	=873
+n	94	Thread	CLASS	~java.lang.Thread
+n	942	java	PACKAGE	~java
+n	947	util	PACKAGE	~java.util
+n	956	function	PACKAGE	~java.util.function
+n	965	Consumer	INTERFACE	~java.util.function.Consumer
+n	967	Z	TYPE_PARAMETER	=935
+n	977	java	PACKAGE	~java
+n	982	util	PACKAGE	~java.util
+n	991	function	PACKAGE	~java.util.function
+p	1111	T
+p	393	Z
+p	428	Y
+p	465	Z
+p	491	Z
+p	644	Z
+p	873	Z
+p	935	Z
+t	1183	CLASS	A$1T	local	T
+t	1218	CLASS	A$1	anonymous	-
+t	1231	CLASS	A	top	A
+t	289	ANNOTATION_TYPE	An	top	An
+t	325	ANNOTATION_TYPE	N	top	N
+t	341	ENUM	E	top	E
+t	384	CLASS	C	top	C
+t	456	CLASS	Q	top	Q
+t	482	CLASS	D	top	D
+t	542	CLASS	B	top	B
+v	1004	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	1072	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1103	r	PARAMETER	e	-	param	Runnable	false
+v	1173	NEW	FIELD	sf	Integer 1	field	int	false
+v	335	X	ENUM_CONSTANT	sf	-	field	E	false
+v	338	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	356	f	FIELD	-	-	field	int	false
+v	376	o	PARAMETER	e	-	param	Object	false
+v	400	x	FIELD	-	-	field	Z	false
+v	420	o	PARAMETER	e	-	param	Object	false
+v	438	y	PARAMETER	e	-	param	Y	false
+v	474	z	PARAMETER	e	-	param	Z	false
+v	500	z	PARAMETER	e	-	param	Z	false
+v	534	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	568	b	FIELD	s	-	field	boolean	false
+v	585	o	FIELD	s	-	field	Object	false
+v	599	i	FIELD	s	-	field	int	false
+v	616	t	FIELD	s	-	field	String	false
+v	632	ia	FIELD	s	-	field	int[]	false
+v	653	z	PARAMETER	e	-	param	Z	false
+v	693	z	PARAMETER	e	-	param	Object	false
+v	734	y	PARAMETER	e	-	param	Object	false
+v	744	z	PARAMETER	e	-	param	String	false
+v	785	z	PARAMETER	e	-	param	Object	false
+v	845	z	PARAMETER	e	-	param	Object	false
+v	886	z	PARAMETER	e	-	param	Z	false
+v	920	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+# late-choice-and-an-element-with-dimensions-behind-its-name
+a	1152	read	-	closed
+a	1162	-	-	known
+a	1170	read	-	closed
+a	1175	-	-	known
+a	1196	read	-	closed
+a	1206	-	-	known
+a	1212	read	-	closed
+a	1215	-	-	known
+a	1233	-	-	known
+a	1244	-	-	known
+a	229	read	-	-
+a	232	-	-	known
+a	246	-	-	known
+a	248	read	-	closed
+a	251	-	-	known
+a	266	-	-	known
+a	379	-	-	known
+a	412	-	-	known
+a	417	-	-	known
+a	431	read	own	closed
+a	453	-	-	known
+a	479	-	-	known
+a	512	-	-	known
+a	628	-	-	known
+a	632	-	-	known
+a	646	read	own	closed
+a	686	read	own	closed
+a	70	read	-	-
+a	737	read	own	closed
+a	865	-	-	known
+a	898	-	-	known
+a	947	-	-	known
+a	982	-	-	known
+a	997	read	own	closed
+m	1013	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+m	1071	hr	METHOD	true	true	false	-	void	Runnable
+m	1119	m	METHOD	false	true	false	-	void	-
+m	115	v	METHOD	false	false	false	-	int	-
+m	137	s	METHOD	false	false	false	-	String	-
+m	158	y	METHOD	false	false	false	-	byte	-
+m	179	w	METHOD	false	false	false	-	int[]	-
+m	205	c	METHOD	false	false	false	-	Class<?>	-
+m	233	e	METHOD	false	false	false	-	E	-
+m	252	n	METHOD	false	false	false	-	N	-
+m	289	v	METHOD	false	false	false	-	int	-
+m	339	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	347	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	383	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	391	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	413	id	METHOD	false	true	false	-	Y	Y
+m	450	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	476	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	629	f	METHOD	true	true	false	-	Z	Z
+m	664	g	METHOD	true	true	false	-	Object	Object
+m	704	gg	METHOD	true	true	false	-	Object	Object,String
+m	755	hs	METHOD	true	true	false	-	String	Object
+m	815	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	861	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	92	d	METHOD	false	false	false	-	int[]	-
+m	949	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+n	10	lang	PACKAGE	~java.lang
+n	1020	java	PACKAGE	~java
+n	1025	util	PACKAGE	~java.util
+n	1034	function	PACKAGE	~java.util.function
+n	1043	Consumer	INTERFACE	~java.util.function.Consumer
+n	1050	String	CLASS	~java.lang.String
+n	1082	Runnable	INTERFACE	~java.lang.Runnable
+n	1137	String	CLASS	~java.lang.String
+n	1150	g	METHOD	=664
+n	1152	b	FIELD	=548
+n	1162	An	ANNOTATION_TYPE	=269
+n	1164	d	METHOD	=92
+n	1170	k	FIELD	=1107
+n	1175	Q	CLASS	=436
+n	1194	g	METHOD	=664
+n	1196	b	FIELD	=548
+n	1206	An	ANNOTATION_TYPE	=269
+n	1208	d	METHOD	=92
+n	1212	k	FIELD	=1107
+n	1215	Q	CLASS	=436
+n	1233	An	ANNOTATION_TYPE	=269
+n	1235	d	METHOD	=92
+n	1244	Q	CLASS	=436
+n	136	String	CLASS	~java.lang.String
+n	201	Class	CLASS	~java.lang.Class
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	223	Object	CLASS	~java.lang.Object
+n	229	class	FIELD	~java.lang.Object.class
+n	232	E	ENUM	=321
+n	246	E	ENUM	=321
+n	248	X	ENUM_CONSTANT	=315
+n	251	N	ANNOTATION_TYPE	=305
+n	266	N	ANNOTATION_TYPE	=305
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	33	java	PACKAGE	~java
+n	355	Object	CLASS	~java.lang.Object
+n	379	Z	TYPE_PARAMETER	=373
+n	38	lang	PACKAGE	~java.lang
+n	399	Object	CLASS	~java.lang.Object
+n	412	Y	TYPE_PARAMETER	=408
+n	417	Y	TYPE_PARAMETER	=408
+n	431	y	PARAMETER	=418
+n	453	Z	TYPE_PARAMETER	=445
+n	479	Z	TYPE_PARAMETER	=471
+n	487	java	PACKAGE	~java
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	492	util	PACKAGE	~java.util
+n	5	java	PACKAGE	~java
+n	501	function	PACKAGE	~java.util.function
+n	510	Consumer	INTERFACE	~java.util.function.Consumer
+n	512	Z	TYPE_PARAMETER	=471
+n	564	Object	CLASS	~java.lang.Object
+n	595	String	CLASS	~java.lang.String
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	628	Z	TYPE_PARAMETER	=624
+n	632	Z	TYPE_PARAMETER	=624
+n	646	z	PARAMETER	=633
+n	663	Object	CLASS	~java.lang.Object
+n	672	Object	CLASS	~java.lang.Object
+n	686	z	PARAMETER	=673
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	703	Object	CLASS	~java.lang.Object
+n	713	Object	CLASS	~java.lang.Object
+n	723	String	CLASS	~java.lang.String
+n	737	z	PARAMETER	=724
+n	754	String	CLASS	~java.lang.String
+n	764	Object	CLASS	~java.lang.Object
+n	796	java	PACKAGE	~java
+n	801	util	PACKAGE	~java.util
+n	806	List	INTERFACE	~java.util.List
+n	813	String	CLASS	~java.lang.String
+n	824	Object	CLASS	~java.lang.Object
+n	865	Z	TYPE_PARAMETER	=853
+n	873	java	PACKAGE	~java
+n	878	util	PACKAGE	~java.util
+n	887	function	PACKAGE	~java.util.function
+n	896	Consumer	INTERFACE	~java.util.function.Consumer
+n	898	Z	TYPE_PARAMETER	=853
+n	922	java	PACKAGE	~java
+n	927	util	PACKAGE	~java.util
+n	936	function	PACKAGE	~java.util.function
+n	945	Consumer	INTERFACE	~java.util.function.Consumer
+n	947	Z	TYPE_PARAMETER	=915
+n	957	java	PACKAGE	~java
+n	962	util	PACKAGE	~java.util
+n	971	function	PACKAGE	~java.util.function
+n	980	Consumer	INTERFACE	~java.util.function.Consumer
+n	982	Z	TYPE_PARAMETER	=915
+n	997	c	PARAMETER	=984
+p	373	Z
+p	408	Y
+p	445	Z
+p	471	Z
+p	624	Z
+p	853	Z
+p	915	Z
+t	1183	CLASS	A$1	anonymous	-
+t	1223	CLASS	A$2	anonymous	-
+t	1252	CLASS	A$3	anonymous	-
+t	1260	CLASS	A	top	A
+t	269	ANNOTATION_TYPE	An	top	An
+t	305	ANNOTATION_TYPE	N	top	N
+t	321	ENUM	E	top	E
+t	364	CLASS	C	top	C
+t	436	CLASS	Q	top	Q
+t	462	CLASS	D	top	D
+t	522	CLASS	B	top	B
+v	1052	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1083	r	PARAMETER	e	-	param	Runnable	false
+v	1107	k	FIELD	sf	Integer 1	field	int	false
+v	1138	k	LOCAL_VARIABLE	f	String a	local	String	false
+v	315	X	ENUM_CONSTANT	sf	-	field	E	false
+v	318	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	336	f	FIELD	-	-	field	int	false
+v	356	o	PARAMETER	e	-	param	Object	false
+v	380	x	FIELD	-	-	field	Z	false
+v	400	o	PARAMETER	e	-	param	Object	false
+v	418	y	PARAMETER	e	-	param	Y	false
+v	454	z	PARAMETER	e	-	param	Z	false
+v	480	z	PARAMETER	e	-	param	Z	false
+v	514	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	548	b	FIELD	s	-	field	boolean	false
+v	565	o	FIELD	s	-	field	Object	false
+v	579	i	FIELD	s	-	field	int	false
+v	596	t	FIELD	s	-	field	String	false
+v	612	ia	FIELD	s	-	field	int[]	false
+v	633	z	PARAMETER	e	-	param	Z	false
+v	673	z	PARAMETER	e	-	param	Object	false
+v	714	y	PARAMETER	e	-	param	Object	false
+v	724	z	PARAMETER	e	-	param	String	false
+v	765	z	PARAMETER	e	-	param	Object	false
+v	825	z	PARAMETER	e	-	param	Object	false
+v	866	z	PARAMETER	e	-	param	Z	false
+v	900	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	984	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
 # late-choice-and-an-enum-in-an-annotation-of-an-unknown-type
 a	375	read	-	-
 a	407	-	-	known
@@ -10119,6 +10947,468 @@ v	814	c	FIELD	sf	-	field	Class<?>	false
 v	833	NEW	ENUM_CONSTANT	sf	-	field	U	false
 v	856	NEW	FIELD	sf	Integer 1	field	int	false
 v	889	NEW	LOCAL_VARIABLE	f	String a	local	String	false
+# late-choice-and-an-own-annotation-interface-with-the-name-of-a-class-of-java-lang
+a	100	read	-	-
+a	124	-	-	known
+a	21	-	-	closed
+a	222	-	-	known
+a	226	-	-	known
+a	240	read	own	closed
+a	28	-	-	known
+a	280	read	own	closed
+a	340	read	-	closed
+a	350	-	-	known
+a	357	-	-	known
+a	364	-	-	known
+a	366	read	-	closed
+a	370	-	-	known
+m	125	v	METHOD	false	false	false	-	String	-
+m	181	value	METHOD	false	false	false	-	int	-
+m	223	g	METHOD	true	true	false	-	Z	Z
+m	258	h	METHOD	true	true	false	-	Object	Object
+m	313	m	METHOD	false	true	false	-	void	-
+n	100	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	124	String	ANNOTATION_TYPE	=191
+n	19	p	PACKAGE	~p
+n	21	A	CLASS	=391
+n	222	Z	TYPE_PARAMETER	=218
+n	226	Z	TYPE_PARAMETER	=218
+n	240	z	PARAMETER	=227
+n	257	Object	CLASS	~java.lang.Object
+n	266	Object	CLASS	~java.lang.Object
+n	28	String	ANNOTATION_TYPE	=191
+n	280	z	PARAMETER	=267
+n	338	h	METHOD	=258
+n	340	b	FIELD	=207
+n	35	java	PACKAGE	~java
+n	350	An	ANNOTATION_TYPE	=131
+n	352	v	METHOD	=125
+n	357	A	CLASS	=391
+n	364	String	ANNOTATION_TYPE	=191
+n	366	k	FIELD	=301
+n	370	Q	CLASS	=146
+n	40	lang	PACKAGE	~java.lang
+n	51	annotation	PACKAGE	~java.lang.annotation
+n	58	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	63	java	PACKAGE	~java
+n	68	lang	PACKAGE	~java.lang
+n	79	annotation	PACKAGE	~java.lang.annotation
+n	9	p	PACKAGE	~p
+n	91	ElementType	ENUM	~java.lang.annotation.ElementType
+p	140	Z
+p	218	Z
+t	131	ANNOTATION_TYPE	p.An	top	p.An
+t	146	CLASS	p.Q	top	p.Q
+t	191	ANNOTATION_TYPE	p.A$String	member	p.A.String
+t	378	CLASS	p.A$1	anonymous	-
+t	391	CLASS	p.A	top	p.A
+v	207	b	FIELD	s	-	field	boolean	false
+v	227	z	PARAMETER	e	-	param	Z	false
+v	267	z	PARAMETER	e	-	param	Object	false
+v	301	k	FIELD	sf	Integer 1	field	int	false
+v	330	k	LOCAL_VARIABLE	f	Long 2	local	long	false
+# late-choice-and-an-own-enum-behind-the-name-of-the-package
+a	116	-	-	closed
+a	118	-	-	known
+a	21	-	-	closed
+a	217	read	own	closed
+a	23	-	-	known
+a	252	read	-	closed
+a	262	-	-	known
+a	268	read	-	closed
+a	271	-	-	known
+a	357	write	own	closed
+a	369	read	-	closed
+a	379	-	-	known
+a	385	read	-	closed
+a	388	-	-	known
+a	95	read	-	-
+m	119	v	METHOD	false	false	false	-	p.A.F	-
+m	195	h	METHOD	true	true	false	-	Object	Object
+m	226	m	METHOD	false	true	false	-	void	-
+n	114	p	PACKAGE	~p
+n	116	A	CLASS	=425
+n	118	F	ENUM	=423
+n	19	p	PACKAGE	~p
+n	194	Object	CLASS	~java.lang.Object
+n	203	Object	CLASS	~java.lang.Object
+n	21	A	CLASS	=425
+n	217	z	PARAMETER	=204
+n	23	F	ENUM	=423
+n	250	h	METHOD	=195
+n	252	b	FIELD	=178
+n	262	An	ANNOTATION_TYPE	=125
+n	264	v	METHOD	=119
+n	268	X	ENUM_CONSTANT	=160
+n	271	Q	CLASS	=140
+n	30	java	PACKAGE	~java
+n	304	Object	CLASS	~java.lang.Object
+n	35	lang	PACKAGE	~java.lang
+n	357	X	LOCAL_VARIABLE	=352
+n	367	h	METHOD	=195
+n	369	b	FIELD	=178
+n	379	An	ANNOTATION_TYPE	=125
+n	381	v	METHOD	=119
+n	385	X	ENUM_CONSTANT	=160
+n	388	Q	CLASS	=140
+n	46	annotation	PACKAGE	~java.lang.annotation
+n	53	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	58	java	PACKAGE	~java
+n	63	lang	PACKAGE	~java.lang
+n	74	annotation	PACKAGE	~java.lang.annotation
+n	86	ElementType	ENUM	~java.lang.annotation.ElementType
+n	9	p	PACKAGE	~p
+n	95	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+p	134	Z
+t	125	ANNOTATION_TYPE	p.An	top	p.An
+t	140	CLASS	p.Q	top	p.Q
+t	279	CLASS	p.A$F$1	anonymous	-
+t	396	CLASS	p.A$F$2	anonymous	-
+t	423	ENUM	p.A$F	member	p.A.F
+t	425	CLASS	p.A	top	p.A
+v	160	X	ENUM_CONSTANT	sf	-	field	F	false
+v	178	b	FIELD	s	-	field	boolean	false
+v	204	z	PARAMETER	e	-	param	Object	false
+v	242	X	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	305	z	FIELD	s	-	field	Object	false
+v	352	X	LOCAL_VARIABLE	-	-	local	var	false
+# late-choice-and-an-own-enum-class-behind-a-static-import
+a	106	read	-	-
+a	129	-	-	known
+a	209	read	-	closed
+a	219	-	-	known
+a	225	read	-	closed
+a	228	-	-	known
+a	28	-	-	closed
+a	280	-	-	known
+a	284	-	-	known
+a	298	read	own	closed
+a	338	read	own	closed
+m	130	v	METHOD	false	false	false	-	Class	-
+m	183	m	METHOD	false	true	false	-	void	-
+m	281	g	METHOD	true	true	false	-	Z	Z
+m	316	h	METHOD	true	true	false	-	Object	Object
+n	106	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	129	Class	ENUM	=249
+n	207	h	METHOD	=316
+n	209	b	FIELD	=265
+n	219	An	ANNOTATION_TYPE	=136
+n	221	v	METHOD	=130
+n	225	X	ENUM_CONSTANT	=175
+n	228	Q	CLASS	=151
+n	26	p	PACKAGE	~p
+n	28	A	CLASS	=343
+n	280	Z	TYPE_PARAMETER	=276
+n	284	Z	TYPE_PARAMETER	=276
+n	298	z	PARAMETER	=285
+n	315	Object	CLASS	~java.lang.Object
+n	324	Object	CLASS	~java.lang.Object
+n	338	z	PARAMETER	=325
+n	34	Class	-	-
+n	41	java	PACKAGE	~java
+n	46	lang	PACKAGE	~java.lang
+n	57	annotation	PACKAGE	~java.lang.annotation
+n	64	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	69	java	PACKAGE	~java
+n	74	lang	PACKAGE	~java.lang
+n	85	annotation	PACKAGE	~java.lang.annotation
+n	9	p	PACKAGE	~p
+n	97	ElementType	ENUM	~java.lang.annotation.ElementType
+p	145	Z
+p	276	Z
+t	136	ANNOTATION_TYPE	p.An	top	p.An
+t	151	CLASS	p.Q	top	p.Q
+t	236	CLASS	p.A$Class$1	anonymous	-
+t	249	ENUM	p.A$Class	member	p.A.Class
+t	343	CLASS	p.A	top	p.A
+v	175	X	ENUM_CONSTANT	sf	-	field	Class	false
+v	199	X	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	265	b	FIELD	s	-	field	boolean	false
+v	285	z	PARAMETER	e	-	param	Z	false
+v	325	z	PARAMETER	e	-	param	Object	false
+# late-choice-and-an-own-enum-class-behind-an-import
+a	122	-	-	known
+a	202	read	-	closed
+a	21	-	-	closed
+a	212	-	-	known
+a	218	read	-	closed
+a	221	-	-	known
+a	27	-	-	known
+a	273	-	-	known
+a	277	-	-	known
+a	291	read	own	closed
+a	331	read	own	closed
+a	99	read	-	-
+m	123	v	METHOD	false	false	false	-	Class	-
+m	176	m	METHOD	false	true	false	-	void	-
+m	274	g	METHOD	true	true	false	-	Z	Z
+m	309	h	METHOD	true	true	false	-	Object	Object
+n	122	Class	ENUM	=242
+n	19	p	PACKAGE	~p
+n	200	h	METHOD	=309
+n	202	b	FIELD	=258
+n	21	A	CLASS	=336
+n	212	An	ANNOTATION_TYPE	=129
+n	214	v	METHOD	=123
+n	218	X	ENUM_CONSTANT	=168
+n	221	Q	CLASS	=144
+n	27	Class	ENUM	=242
+n	273	Z	TYPE_PARAMETER	=269
+n	277	Z	TYPE_PARAMETER	=269
+n	291	z	PARAMETER	=278
+n	308	Object	CLASS	~java.lang.Object
+n	317	Object	CLASS	~java.lang.Object
+n	331	z	PARAMETER	=318
+n	34	java	PACKAGE	~java
+n	39	lang	PACKAGE	~java.lang
+n	50	annotation	PACKAGE	~java.lang.annotation
+n	57	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	62	java	PACKAGE	~java
+n	67	lang	PACKAGE	~java.lang
+n	78	annotation	PACKAGE	~java.lang.annotation
+n	9	p	PACKAGE	~p
+n	90	ElementType	ENUM	~java.lang.annotation.ElementType
+n	99	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+p	138	Z
+p	269	Z
+t	129	ANNOTATION_TYPE	p.An	top	p.An
+t	144	CLASS	p.Q	top	p.Q
+t	229	CLASS	p.A$Class$1	anonymous	-
+t	242	ENUM	p.A$Class	member	p.A.Class
+t	336	CLASS	p.A	top	p.A
+v	168	X	ENUM_CONSTANT	sf	-	field	Class	false
+v	192	X	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	258	b	FIELD	s	-	field	boolean	false
+v	278	z	PARAMETER	e	-	param	Z	false
+v	318	z	PARAMETER	e	-	param	Object	false
+# late-choice-and-an-own-enum-string-behind-a-static-import
+a	107	read	-	-
+a	131	-	-	known
+a	212	read	-	closed
+a	222	-	-	known
+a	228	read	-	closed
+a	231	-	-	known
+a	28	-	-	closed
+a	283	-	-	known
+a	287	-	-	known
+a	301	read	own	closed
+a	341	read	own	closed
+m	132	v	METHOD	false	false	false	-	String	-
+m	186	m	METHOD	false	true	false	-	void	-
+m	284	g	METHOD	true	true	false	-	Z	Z
+m	319	h	METHOD	true	true	false	-	Object	Object
+n	107	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	131	String	ENUM	=252
+n	210	h	METHOD	=319
+n	212	b	FIELD	=268
+n	222	An	ANNOTATION_TYPE	=138
+n	224	v	METHOD	=132
+n	228	X	ENUM_CONSTANT	=178
+n	231	Q	CLASS	=153
+n	26	p	PACKAGE	~p
+n	28	A	CLASS	=346
+n	283	Z	TYPE_PARAMETER	=279
+n	287	Z	TYPE_PARAMETER	=279
+n	301	z	PARAMETER	=288
+n	318	Object	CLASS	~java.lang.Object
+n	327	Object	CLASS	~java.lang.Object
+n	341	z	PARAMETER	=328
+n	35	String	-	-
+n	42	java	PACKAGE	~java
+n	47	lang	PACKAGE	~java.lang
+n	58	annotation	PACKAGE	~java.lang.annotation
+n	65	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	70	java	PACKAGE	~java
+n	75	lang	PACKAGE	~java.lang
+n	86	annotation	PACKAGE	~java.lang.annotation
+n	9	p	PACKAGE	~p
+n	98	ElementType	ENUM	~java.lang.annotation.ElementType
+p	147	Z
+p	279	Z
+t	138	ANNOTATION_TYPE	p.An	top	p.An
+t	153	CLASS	p.Q	top	p.Q
+t	239	CLASS	p.A$String$1	anonymous	-
+t	252	ENUM	p.A$String	member	p.A.String
+t	346	CLASS	p.A	top	p.A
+v	178	X	ENUM_CONSTANT	sf	-	field	String	false
+v	202	X	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	268	b	FIELD	s	-	field	boolean	false
+v	288	z	PARAMETER	e	-	param	Z	false
+v	328	z	PARAMETER	e	-	param	Object	false
+# late-choice-and-an-own-enum-string-behind-an-import
+a	100	read	-	-
+a	124	-	-	known
+a	205	read	-	closed
+a	21	-	-	closed
+a	215	-	-	known
+a	221	read	-	closed
+a	224	-	-	known
+a	276	-	-	known
+a	28	-	-	known
+a	280	-	-	known
+a	294	read	own	closed
+a	334	read	own	closed
+m	125	v	METHOD	false	false	false	-	String	-
+m	179	m	METHOD	false	true	false	-	void	-
+m	277	g	METHOD	true	true	false	-	Z	Z
+m	312	h	METHOD	true	true	false	-	Object	Object
+n	100	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	124	String	ENUM	=245
+n	19	p	PACKAGE	~p
+n	203	h	METHOD	=312
+n	205	b	FIELD	=261
+n	21	A	CLASS	=339
+n	215	An	ANNOTATION_TYPE	=131
+n	217	v	METHOD	=125
+n	221	X	ENUM_CONSTANT	=171
+n	224	Q	CLASS	=146
+n	276	Z	TYPE_PARAMETER	=272
+n	28	String	ENUM	=245
+n	280	Z	TYPE_PARAMETER	=272
+n	294	z	PARAMETER	=281
+n	311	Object	CLASS	~java.lang.Object
+n	320	Object	CLASS	~java.lang.Object
+n	334	z	PARAMETER	=321
+n	35	java	PACKAGE	~java
+n	40	lang	PACKAGE	~java.lang
+n	51	annotation	PACKAGE	~java.lang.annotation
+n	58	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	63	java	PACKAGE	~java
+n	68	lang	PACKAGE	~java.lang
+n	79	annotation	PACKAGE	~java.lang.annotation
+n	9	p	PACKAGE	~p
+n	91	ElementType	ENUM	~java.lang.annotation.ElementType
+p	140	Z
+p	272	Z
+t	131	ANNOTATION_TYPE	p.An	top	p.An
+t	146	CLASS	p.Q	top	p.Q
+t	232	CLASS	p.A$String$1	anonymous	-
+t	245	ENUM	p.A$String	member	p.A.String
+t	339	CLASS	p.A	top	p.A
+v	171	X	ENUM_CONSTANT	sf	-	field	String	false
+v	195	X	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	261	b	FIELD	s	-	field	boolean	false
+v	281	z	PARAMETER	e	-	param	Z	false
+v	321	z	PARAMETER	e	-	param	Object	false
+# late-choice-and-an-own-enum-string-beside-java-lang-string
+a	100	read	-	-
+a	21	-	-	closed
+a	230	read	-	closed
+a	240	-	-	known
+a	246	read	closure	closed
+a	249	-	-	known
+a	28	-	-	known
+a	301	-	-	known
+a	305	-	-	known
+a	319	read	own	closed
+a	359	read	own	closed
+c	218	LOCAL_VARIABLE
+m	135	v	METHOD	false	false	false	-	java.lang.String	-
+m	189	m	METHOD	false	true	false	-	void	-
+m	302	g	METHOD	true	true	false	-	Z	Z
+m	337	h	METHOD	true	true	false	-	Object	Object
+n	100	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	122	java	PACKAGE	~java
+n	127	lang	PACKAGE	~java.lang
+n	134	String	CLASS	~java.lang.String
+n	19	p	PACKAGE	~p
+n	205	java	PACKAGE	~java
+n	21	A	CLASS	=364
+n	210	lang	PACKAGE	~java.lang
+n	217	String	CLASS	~java.lang.String
+n	228	g	METHOD	=302
+n	230	b	FIELD	=286
+n	240	An	ANNOTATION_TYPE	=141
+n	242	v	METHOD	=135
+n	246	X	LOCAL_VARIABLE	=218
+n	249	Q	CLASS	=156
+n	28	String	ENUM	=270
+n	301	Z	TYPE_PARAMETER	=297
+n	305	Z	TYPE_PARAMETER	=297
+n	319	z	PARAMETER	=306
+n	336	Object	CLASS	~java.lang.Object
+n	345	Object	CLASS	~java.lang.Object
+n	35	java	PACKAGE	~java
+n	359	z	PARAMETER	=346
+n	40	lang	PACKAGE	~java.lang
+n	51	annotation	PACKAGE	~java.lang.annotation
+n	58	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	63	java	PACKAGE	~java
+n	68	lang	PACKAGE	~java.lang
+n	79	annotation	PACKAGE	~java.lang.annotation
+n	9	p	PACKAGE	~p
+n	91	ElementType	ENUM	~java.lang.annotation.ElementType
+p	150	Z
+p	297	Z
+t	141	ANNOTATION_TYPE	p.An	top	p.An
+t	156	CLASS	p.Q	top	p.Q
+t	257	CLASS	p.A$String$1	anonymous	-
+t	270	ENUM	p.A$String	member	p.A.String
+t	364	CLASS	p.A	top	p.A
+v	181	X	ENUM_CONSTANT	sf	-	field	String	false
+v	218	X	LOCAL_VARIABLE	f	String a	local	java.lang.String	false
+v	286	b	FIELD	s	-	field	boolean	false
+v	306	z	PARAMETER	e	-	param	Z	false
+v	346	z	PARAMETER	e	-	param	Object	false
+# late-choice-and-an-own-type-with-the-name-java
+a	109	-	-	known
+a	114	-	-	known
+a	121	-	-	known
+a	21	-	-	closed
+a	242	read	-	closed
+a	252	-	-	known
+a	258	read	-	closed
+a	26	-	-	known
+a	261	-	-	known
+a	317	-	-	known
+a	321	-	-	known
+a	335	read	own	closed
+a	375	read	own	closed
+a	87	read	-	-
+m	122	v	METHOD	false	false	false	-	java.lang.String	-
+m	216	m	METHOD	false	true	false	-	void	-
+m	318	g	METHOD	true	true	false	-	Z	Z
+m	353	h	METHOD	true	true	false	-	Object	Object
+n	109	java	CLASS	=286
+n	114	lang	CLASS	=284
+n	121	String	ENUM	=282
+n	19	p	PACKAGE	~p
+n	21	A	CLASS	=380
+n	240	h	METHOD	=353
+n	242	b	FIELD	=302
+n	252	An	ANNOTATION_TYPE	=128
+n	254	v	METHOD	=122
+n	258	X	ENUM_CONSTANT	=208
+n	26	java	CLASS	=286
+n	261	Q	CLASS	=143
+n	317	Z	TYPE_PARAMETER	=313
+n	321	Z	TYPE_PARAMETER	=313
+n	335	z	PARAMETER	=322
+n	352	Object	CLASS	~java.lang.Object
+n	361	Object	CLASS	~java.lang.Object
+n	375	z	PARAMETER	=362
+n	39	java	PACKAGE	~java
+n	44	lang	PACKAGE	~java.lang
+n	55	annotation	PACKAGE	~java.lang.annotation
+n	57	*	-	-
+n	66	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	78	ElementType	ENUM	~java.lang.annotation.ElementType
+n	87	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	9	p	PACKAGE	~p
+p	137	Z
+p	313	Z
+t	128	ANNOTATION_TYPE	p.An	top	p.An
+t	143	CLASS	p.Q	top	p.Q
+t	269	CLASS	p.A$java$lang$String$1	anonymous	-
+t	282	ENUM	p.A$java$lang$String	member	p.A.java.lang.String
+t	284	CLASS	p.A$java$lang	member	p.A.java.lang
+t	286	CLASS	p.A$java	member	p.A.java
+t	380	CLASS	p.A	top	p.A
+v	208	X	ENUM_CONSTANT	sf	-	field	String	false
+v	232	X	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	302	b	FIELD	s	-	field	boolean	false
+v	322	z	PARAMETER	e	-	param	Z	false
+v	362	z	PARAMETER	e	-	param	Object	false
 # late-choice-and-another-name-behind-something-static
 a	140	read	-	-
 a	143	-	-	known
@@ -11143,6 +12433,196 @@ v	693	j	LOCAL_VARIABLE	f	Integer 7	local	int	false
 v	783	z	FIELD	-	-	field	Object	false
 v	823	j	LOCAL_VARIABLE	f	Integer 6	local	int	false
 v	865	j	LOCAL_VARIABLE	f	Integer 7	local	int	false
+# late-choice-and-the-annotation-of-a-cast-in-a-value
+a	1010	read	own	closed
+a	1133	-	-	known
+a	1192	read	-	closed
+a	1202	-	-	known
+a	1211	-	-	known
+a	1217	-	-	known
+a	1219	read	-	closed
+a	1230	-	-	known
+a	206	read	-	-
+a	209	-	-	known
+a	223	-	-	known
+a	225	read	-	closed
+a	228	-	-	known
+a	243	-	-	known
+a	356	-	-	known
+a	389	-	-	known
+a	394	-	-	known
+a	408	read	own	closed
+a	430	-	-	known
+a	456	-	-	known
+a	489	-	-	known
+a	641	-	-	known
+a	645	-	-	known
+a	659	read	own	closed
+a	699	read	own	closed
+a	70	read	-	-
+a	750	read	own	closed
+a	878	-	-	known
+a	911	-	-	known
+a	960	-	-	known
+a	995	-	-	known
+m	1026	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+m	1084	hr	METHOD	true	true	false	-	void	Runnable
+m	1108	m	METHOD	false	true	false	-	void	-
+m	114	s	METHOD	false	false	false	-	String	-
+m	1183	n	METHOD	false	true	false	-	void	-
+m	135	y	METHOD	false	false	false	-	byte	-
+m	156	w	METHOD	false	false	false	-	int[]	-
+m	182	c	METHOD	false	false	false	-	Class<?>	-
+m	210	e	METHOD	false	false	false	-	E	-
+m	229	n	METHOD	false	false	false	-	N	-
+m	266	v	METHOD	false	false	false	-	int	-
+m	316	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	324	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	360	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	368	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	390	id	METHOD	false	true	false	-	Y	Y
+m	427	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	453	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	642	f	METHOD	true	true	false	-	Z	Z
+m	677	g	METHOD	true	true	false	-	Object	Object
+m	717	gg	METHOD	true	true	false	-	Object	Object,String
+m	768	hs	METHOD	true	true	false	-	String	Object
+m	828	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	874	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	92	v	METHOD	false	false	false	-	int	-
+m	962	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+n	10	lang	PACKAGE	~java.lang
+n	1010	c	PARAMETER	=997
+n	1033	java	PACKAGE	~java
+n	1038	util	PACKAGE	~java.util
+n	1047	function	PACKAGE	~java.util.function
+n	1056	Consumer	INTERFACE	~java.util.function.Consumer
+n	1063	String	CLASS	~java.lang.String
+n	1095	Runnable	INTERFACE	~java.lang.Runnable
+n	113	String	CLASS	~java.lang.String
+n	1133	P	CLASS	=535
+n	1166	String	CLASS	~java.lang.String
+n	1190	f	METHOD	=642
+n	1192	b	FIELD	=561
+n	1202	An	ANNOTATION_TYPE	=246
+n	1204	y	METHOD	=135
+n	1211	An	ANNOTATION_TYPE	=246
+n	1213	v	METHOD	=92
+n	1217	T	TYPE_PARAMETER	=1122
+n	1219	j	FIELD	=527
+n	1230	Q	CLASS	=413
+n	178	Class	CLASS	~java.lang.Class
+n	200	Object	CLASS	~java.lang.Object
+n	206	class	FIELD	~java.lang.Object.class
+n	209	E	ENUM	=298
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	223	E	ENUM	=298
+n	225	X	ENUM_CONSTANT	=292
+n	228	N	ANNOTATION_TYPE	=282
+n	243	N	ANNOTATION_TYPE	=282
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	33	java	PACKAGE	~java
+n	332	Object	CLASS	~java.lang.Object
+n	356	Z	TYPE_PARAMETER	=350
+n	376	Object	CLASS	~java.lang.Object
+n	38	lang	PACKAGE	~java.lang
+n	389	Y	TYPE_PARAMETER	=385
+n	394	Y	TYPE_PARAMETER	=385
+n	408	y	PARAMETER	=395
+n	430	Z	TYPE_PARAMETER	=422
+n	456	Z	TYPE_PARAMETER	=448
+n	464	java	PACKAGE	~java
+n	469	util	PACKAGE	~java.util
+n	478	function	PACKAGE	~java.util.function
+n	487	Consumer	INTERFACE	~java.util.function.Consumer
+n	489	Z	TYPE_PARAMETER	=448
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	5	java	PACKAGE	~java
+n	577	Object	CLASS	~java.lang.Object
+n	608	String	CLASS	~java.lang.String
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	641	Z	TYPE_PARAMETER	=637
+n	645	Z	TYPE_PARAMETER	=637
+n	659	z	PARAMETER	=646
+n	676	Object	CLASS	~java.lang.Object
+n	685	Object	CLASS	~java.lang.Object
+n	699	z	PARAMETER	=686
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	716	Object	CLASS	~java.lang.Object
+n	726	Object	CLASS	~java.lang.Object
+n	736	String	CLASS	~java.lang.String
+n	750	z	PARAMETER	=737
+n	767	String	CLASS	~java.lang.String
+n	777	Object	CLASS	~java.lang.Object
+n	809	java	PACKAGE	~java
+n	814	util	PACKAGE	~java.util
+n	819	List	INTERFACE	~java.util.List
+n	826	String	CLASS	~java.lang.String
+n	837	Object	CLASS	~java.lang.Object
+n	878	Z	TYPE_PARAMETER	=866
+n	886	java	PACKAGE	~java
+n	891	util	PACKAGE	~java.util
+n	900	function	PACKAGE	~java.util.function
+n	909	Consumer	INTERFACE	~java.util.function.Consumer
+n	911	Z	TYPE_PARAMETER	=866
+n	935	java	PACKAGE	~java
+n	940	util	PACKAGE	~java.util
+n	949	function	PACKAGE	~java.util.function
+n	958	Consumer	INTERFACE	~java.util.function.Consumer
+n	960	Z	TYPE_PARAMETER	=928
+n	970	java	PACKAGE	~java
+n	975	util	PACKAGE	~java.util
+n	984	function	PACKAGE	~java.util.function
+n	993	Consumer	INTERFACE	~java.util.function.Consumer
+n	995	Z	TYPE_PARAMETER	=928
+p	1122	T
+p	350	Z
+p	385	Y
+p	422	Z
+p	448	Z
+p	637	Z
+p	866	Z
+p	928	Z
+t	1177	CLASS	A$1L$T	member	L.T
+t	1238	CLASS	A$1L$1	anonymous	-
+t	1251	CLASS	A$1L	local	L
+t	1255	CLASS	A	top	A
+t	246	ANNOTATION_TYPE	An	top	An
+t	282	ANNOTATION_TYPE	N	top	N
+t	298	ENUM	E	top	E
+t	341	CLASS	C	top	C
+t	413	CLASS	Q	top	Q
+t	439	CLASS	D	top	D
+t	499	CLASS	B	top	B
+t	535	CLASS	P	top	P
+v	1065	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1096	r	PARAMETER	e	-	param	Runnable	false
+v	1167	j	FIELD	sf	String a	field	String	false
+v	292	X	ENUM_CONSTANT	sf	-	field	E	false
+v	295	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	313	f	FIELD	-	-	field	int	false
+v	333	o	PARAMETER	e	-	param	Object	false
+v	357	x	FIELD	-	-	field	Z	false
+v	377	o	PARAMETER	e	-	param	Object	false
+v	395	y	PARAMETER	e	-	param	Y	false
+v	431	z	PARAMETER	e	-	param	Z	false
+v	457	z	PARAMETER	e	-	param	Z	false
+v	491	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	527	j	FIELD	sf	Integer 1	field	int	false
+v	561	b	FIELD	s	-	field	boolean	false
+v	578	o	FIELD	s	-	field	Object	false
+v	592	i	FIELD	s	-	field	int	false
+v	609	t	FIELD	s	-	field	String	false
+v	625	ia	FIELD	s	-	field	int[]	false
+v	646	z	PARAMETER	e	-	param	Z	false
+v	686	z	PARAMETER	e	-	param	Object	false
+v	727	y	PARAMETER	e	-	param	Object	false
+v	737	z	PARAMETER	e	-	param	String	false
+v	778	z	PARAMETER	e	-	param	Object	false
+v	838	z	PARAMETER	e	-	param	Object	false
+v	879	z	PARAMETER	e	-	param	Z	false
+v	913	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	997	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
 # late-choice-and-the-bound-of-a-type-variable
 a	140	read	-	-
 a	143	-	-	known
@@ -13715,6 +15195,841 @@ v	850	h	FIELD	sf	Integer 4	field	int	false
 v	871	o	PARAMETER	e	-	param	Object	false
 v	885	k	LOCAL_VARIABLE	e	-	for-each	var	false
 v	977	j	BINDING_VARIABLE	e	-	pattern	-	false
+# late-choice-behind-a-for-each-with-a-type
+a	1202	read	own	closed
+a	1240	read	-	closed
+a	1250	-	-	known
+a	1257	read	closure	closed
+a	1260	-	-	known
+a	1314	read	own	closed
+a	1352	read	-	closed
+a	1362	-	-	known
+a	1369	read	closure	closed
+a	1372	-	-	known
+a	1451	read	-	closed
+a	1461	-	-	known
+a	1468	read	closure	closed
+a	1471	-	-	known
+a	1513	read	-	closed
+a	1517	read	own	closed
+a	1558	read	-	closed
+a	1568	-	-	known
+a	1575	read	closure	closed
+a	1578	-	-	known
+a	1642	read	own	closed
+a	1678	read	-	closed
+a	1688	-	-	known
+a	1695	read	closure	closed
+a	1698	-	-	known
+a	1737	read	-	closed
+a	1742	read	-	closed
+a	1746	read	own	closed
+a	1782	read	-	closed
+a	1792	-	-	known
+a	1799	read	closure	closed
+a	1802	-	-	known
+a	1844	read	-	closed
+a	1882	read	-	closed
+a	1892	-	-	known
+a	1899	read	closure	closed
+a	1902	-	-	known
+a	1941	read	own	closed
+a	1977	read	-	closed
+a	1987	-	-	known
+a	1994	read	closure	closed
+a	1997	-	-	known
+a	2026	read	-	closed
+a	2039	-	-	known
+a	206	read	-	-
+a	2083	read	-	closed
+a	209	-	-	known
+a	2093	-	-	known
+a	2100	read	closure	closed
+a	2103	-	-	known
+a	2132	read	own	closed
+a	2145	-	-	known
+a	2189	read	-	closed
+a	2199	-	-	known
+a	2206	read	closure	closed
+a	2209	-	-	known
+a	223	-	-	known
+a	225	read	-	closed
+a	228	-	-	known
+a	243	-	-	known
+a	356	-	-	known
+a	389	-	-	known
+a	394	-	-	known
+a	408	read	own	closed
+a	430	-	-	known
+a	456	-	-	known
+a	489	-	-	known
+a	628	-	-	known
+a	632	-	-	known
+a	646	read	own	closed
+a	686	read	own	closed
+a	70	read	-	-
+a	737	read	own	closed
+a	865	-	-	known
+a	898	-	-	known
+a	947	-	-	known
+a	982	-	-	known
+a	997	read	own	closed
+c	1229	LOCAL_VARIABLE
+c	1341	LOCAL_VARIABLE
+c	1440	LOCAL_VARIABLE
+c	1547	LOCAL_VARIABLE
+c	1667	LOCAL_VARIABLE
+c	1771	LOCAL_VARIABLE
+c	1871	LOCAL_VARIABLE
+c	1966	LOCAL_VARIABLE
+c	2072	LOCAL_VARIABLE
+c	2178	LOCAL_VARIABLE
+l	1211	1279
+l	1323	1391
+l	1422	1490
+l	1529	1597
+l	1649	1717
+l	1753	1821
+l	1853	1921
+l	1948	2016
+l	2054	2122
+l	2160	2228
+m	1013	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+m	1071	hr	METHOD	true	true	false	-	void	Runnable
+m	114	s	METHOD	false	false	false	-	String	-
+m	135	y	METHOD	false	false	false	-	byte	-
+m	156	w	METHOD	false	false	false	-	int[]	-
+m	182	c	METHOD	false	false	false	-	Class<?>	-
+m	210	e	METHOD	false	false	false	-	E	-
+m	229	n	METHOD	false	false	false	-	N	-
+m	266	v	METHOD	false	false	false	-	int	-
+m	316	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	324	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	360	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	368	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	390	id	METHOD	false	true	false	-	Y	Y
+m	427	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	453	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	629	f	METHOD	true	true	false	-	Z	Z
+m	664	g	METHOD	true	true	false	-	Object	Object
+m	704	gg	METHOD	true	true	false	-	Object	Object,String
+m	755	hs	METHOD	true	true	false	-	String	Object
+m	815	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	861	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	92	v	METHOD	false	false	false	-	int	-
+m	949	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+n	10	lang	PACKAGE	~java.lang
+n	1020	java	PACKAGE	~java
+n	1025	util	PACKAGE	~java.util
+n	1034	function	PACKAGE	~java.util.function
+n	1043	Consumer	INTERFACE	~java.util.function.Consumer
+n	1050	String	CLASS	~java.lang.String
+n	1082	Runnable	INTERFACE	~java.lang.Runnable
+n	1096	Object	CLASS	~java.lang.Object
+n	113	String	CLASS	~java.lang.String
+n	1202	j	LOCAL_VARIABLE	=1132
+n	1210	hr	METHOD	=1071
+n	1238	g	METHOD	=664
+n	1240	b	FIELD	=548
+n	1250	An	ANNOTATION_TYPE	=246
+n	1252	v	METHOD	=92
+n	1257	q0	LOCAL_VARIABLE	=1229
+n	1260	Q	CLASS	=413
+n	1308	Object	CLASS	~java.lang.Object
+n	1314	j	LOCAL_VARIABLE	=1132
+n	1322	hr	METHOD	=1071
+n	1350	g	METHOD	=664
+n	1352	b	FIELD	=548
+n	1362	An	ANNOTATION_TYPE	=246
+n	1364	v	METHOD	=92
+n	1369	q1	LOCAL_VARIABLE	=1341
+n	1372	Q	CLASS	=413
+n	1412	hl	METHOD	=815
+n	1421	hr	METHOD	=1071
+n	1449	g	METHOD	=664
+n	1451	b	FIELD	=548
+n	1461	An	ANNOTATION_TYPE	=246
+n	1463	v	METHOD	=92
+n	1468	q2	LOCAL_VARIABLE	=1440
+n	1471	Q	CLASS	=413
+n	1511	hl	METHOD	=815
+n	1513	b	FIELD	=548
+n	1517	j	LOCAL_VARIABLE	=1132
+n	1528	hr	METHOD	=1071
+n	1556	g	METHOD	=664
+n	1558	b	FIELD	=548
+n	1568	An	ANNOTATION_TYPE	=246
+n	1570	v	METHOD	=92
+n	1575	q3	LOCAL_VARIABLE	=1547
+n	1578	Q	CLASS	=413
+n	1621	java	PACKAGE	~java
+n	1626	util	PACKAGE	~java.util
+n	1631	List	INTERFACE	~java.util.List
+n	1638	String	CLASS	~java.lang.String
+n	1642	j	LOCAL_VARIABLE	=1132
+n	1648	hr	METHOD	=1071
+n	1676	g	METHOD	=664
+n	1678	b	FIELD	=548
+n	1688	An	ANNOTATION_TYPE	=246
+n	1690	v	METHOD	=92
+n	1695	q4	LOCAL_VARIABLE	=1667
+n	1698	Q	CLASS	=413
+n	1737	b	FIELD	=548
+n	1742	ia	FIELD	=612
+n	1746	j	LOCAL_VARIABLE	=1132
+n	1752	hr	METHOD	=1071
+n	178	Class	CLASS	~java.lang.Class
+n	1780	g	METHOD	=664
+n	1782	b	FIELD	=548
+n	1792	An	ANNOTATION_TYPE	=246
+n	1794	v	METHOD	=92
+n	1799	q5	LOCAL_VARIABLE	=1771
+n	1802	Q	CLASS	=413
+n	1844	b	FIELD	=548
+n	1852	hr	METHOD	=1071
+n	1880	g	METHOD	=664
+n	1882	b	FIELD	=548
+n	1892	An	ANNOTATION_TYPE	=246
+n	1894	v	METHOD	=92
+n	1899	q6	LOCAL_VARIABLE	=1871
+n	1902	Q	CLASS	=413
+n	1941	j	LOCAL_VARIABLE	=1132
+n	1947	hr	METHOD	=1071
+n	1975	g	METHOD	=664
+n	1977	b	FIELD	=548
+n	1987	An	ANNOTATION_TYPE	=246
+n	1989	v	METHOD	=92
+n	1994	q7	LOCAL_VARIABLE	=1966
+n	1997	Q	CLASS	=413
+n	200	Object	CLASS	~java.lang.Object
+n	2026	o	FIELD	=565
+n	2039	R	RECORD	=522
+n	2053	hr	METHOD	=1071
+n	206	class	FIELD	~java.lang.Object.class
+n	2081	g	METHOD	=664
+n	2083	b	FIELD	=548
+n	209	E	ENUM	=298
+n	2093	An	ANNOTATION_TYPE	=246
+n	2095	v	METHOD	=92
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	2100	q8	LOCAL_VARIABLE	=2072
+n	2103	Q	CLASS	=413
+n	2132	j	LOCAL_VARIABLE	=1132
+n	2145	R	RECORD	=522
+n	2159	hr	METHOD	=1071
+n	2187	g	METHOD	=664
+n	2189	b	FIELD	=548
+n	2199	An	ANNOTATION_TYPE	=246
+n	2201	v	METHOD	=92
+n	2206	q9	LOCAL_VARIABLE	=2178
+n	2209	Q	CLASS	=413
+n	223	E	ENUM	=298
+n	225	X	ENUM_CONSTANT	=292
+n	228	N	ANNOTATION_TYPE	=282
+n	243	N	ANNOTATION_TYPE	=282
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	33	java	PACKAGE	~java
+n	332	Object	CLASS	~java.lang.Object
+n	356	Z	TYPE_PARAMETER	=350
+n	376	Object	CLASS	~java.lang.Object
+n	38	lang	PACKAGE	~java.lang
+n	389	Y	TYPE_PARAMETER	=385
+n	394	Y	TYPE_PARAMETER	=385
+n	408	y	PARAMETER	=395
+n	430	Z	TYPE_PARAMETER	=422
+n	456	Z	TYPE_PARAMETER	=448
+n	464	java	PACKAGE	~java
+n	469	util	PACKAGE	~java.util
+n	478	function	PACKAGE	~java.util.function
+n	487	Consumer	INTERFACE	~java.util.function.Consumer
+n	489	Z	TYPE_PARAMETER	=448
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	5	java	PACKAGE	~java
+n	515	Object	CLASS	~java.lang.Object
+n	564	Object	CLASS	~java.lang.Object
+n	595	String	CLASS	~java.lang.String
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	628	Z	TYPE_PARAMETER	=624
+n	632	Z	TYPE_PARAMETER	=624
+n	646	z	PARAMETER	=633
+n	663	Object	CLASS	~java.lang.Object
+n	672	Object	CLASS	~java.lang.Object
+n	686	z	PARAMETER	=673
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	703	Object	CLASS	~java.lang.Object
+n	713	Object	CLASS	~java.lang.Object
+n	723	String	CLASS	~java.lang.String
+n	737	z	PARAMETER	=724
+n	754	String	CLASS	~java.lang.String
+n	764	Object	CLASS	~java.lang.Object
+n	796	java	PACKAGE	~java
+n	801	util	PACKAGE	~java.util
+n	806	List	INTERFACE	~java.util.List
+n	813	String	CLASS	~java.lang.String
+n	824	Object	CLASS	~java.lang.Object
+n	865	Z	TYPE_PARAMETER	=853
+n	873	java	PACKAGE	~java
+n	878	util	PACKAGE	~java.util
+n	887	function	PACKAGE	~java.util.function
+n	896	Consumer	INTERFACE	~java.util.function.Consumer
+n	898	Z	TYPE_PARAMETER	=853
+n	922	java	PACKAGE	~java
+n	927	util	PACKAGE	~java.util
+n	936	function	PACKAGE	~java.util.function
+n	945	Consumer	INTERFACE	~java.util.function.Consumer
+n	947	Z	TYPE_PARAMETER	=915
+n	957	java	PACKAGE	~java
+n	962	util	PACKAGE	~java.util
+n	971	function	PACKAGE	~java.util.function
+n	980	Consumer	INTERFACE	~java.util.function.Consumer
+n	982	Z	TYPE_PARAMETER	=915
+n	997	c	PARAMETER	=984
+p	350	Z
+p	385	Y
+p	422	Z
+p	448	Z
+p	624	Z
+p	853	Z
+p	915	Z
+t	1268	CLASS	A$1	anonymous	-
+t	1380	CLASS	A$2	anonymous	-
+t	1479	CLASS	A$3	anonymous	-
+t	1586	CLASS	A$4	anonymous	-
+t	1706	CLASS	A$5	anonymous	-
+t	1810	CLASS	A$6	anonymous	-
+t	1910	CLASS	A$7	anonymous	-
+t	2005	CLASS	A$8	anonymous	-
+t	2111	CLASS	A$9	anonymous	-
+t	2217	CLASS	A$10	anonymous	-
+t	2265	CLASS	A	top	A
+t	246	ANNOTATION_TYPE	An	top	An
+t	282	ANNOTATION_TYPE	N	top	N
+t	298	ENUM	E	top	E
+t	341	CLASS	C	top	C
+t	413	CLASS	Q	top	Q
+t	439	CLASS	D	top	D
+t	499	CLASS	B	top	B
+t	522	RECORD	R	top	R
+v	1052	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1083	r	PARAMETER	e	-	param	Runnable	false
+v	1097	z4	FIELD	-	-	field	Object	false
+v	1132	j	LOCAL_VARIABLE	e	-	local	var	false
+v	1184	q0	LOCAL_VARIABLE	e	-	for-each	var	false
+v	1229	q0	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1293	q1	LOCAL_VARIABLE	e	-	for-each	var	false
+v	1341	q1	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1405	q2	LOCAL_VARIABLE	e	-	for-each	var	false
+v	1440	q2	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1504	q3	LOCAL_VARIABLE	e	-	for-each	var	false
+v	1547	q3	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1611	q4	LOCAL_VARIABLE	e	-	for-each	var	false
+v	1667	q4	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1731	q5	LOCAL_VARIABLE	e	-	for-each	var	false
+v	1771	q5	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1835	q6	LOCAL_VARIABLE	e	-	for	var	false
+v	1871	q6	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1935	q7	LOCAL_VARIABLE	e	-	for-each	int	false
+v	1966	q7	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2044	q8	BINDING_VARIABLE	e	-	pattern	-	false
+v	2072	q8	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2150	q9	BINDING_VARIABLE	e	-	pattern	-	false
+v	2178	q9	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	292	X	ENUM_CONSTANT	sf	-	field	E	false
+v	295	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	313	f	FIELD	-	-	field	int	false
+v	333	o	PARAMETER	e	-	param	Object	false
+v	357	x	FIELD	-	-	field	Z	false
+v	377	o	PARAMETER	e	-	param	Object	false
+v	395	y	PARAMETER	e	-	param	Y	false
+v	431	z	PARAMETER	e	-	param	Z	false
+v	457	z	PARAMETER	e	-	param	Z	false
+v	491	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	516	a	FIELD	f	-	field	Object	false
+v	548	b	FIELD	s	-	field	boolean	false
+v	565	o	FIELD	s	-	field	Object	false
+v	579	i	FIELD	s	-	field	int	false
+v	596	t	FIELD	s	-	field	String	false
+v	612	ia	FIELD	s	-	field	int[]	false
+v	633	z	PARAMETER	e	-	param	Z	false
+v	673	z	PARAMETER	e	-	param	Object	false
+v	714	y	PARAMETER	e	-	param	Object	false
+v	724	z	PARAMETER	e	-	param	String	false
+v	765	z	PARAMETER	e	-	param	Object	false
+v	825	z	PARAMETER	e	-	param	Object	false
+v	866	z	PARAMETER	e	-	param	Z	false
+v	900	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	984	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+# late-choice-behind-a-lambda-parameter-with-a-type
+a	1601	read	-	closed
+a	1611	-	-	known
+a	1618	read	-	closed
+a	1621	-	-	known
+a	1667	read	-	closed
+a	1677	-	-	known
+a	1684	read	-	closed
+a	1687	-	-	known
+a	1719	read	own	closed
+a	1732	read	-	closed
+a	1742	-	-	known
+a	1749	read	-	closed
+a	1752	-	-	known
+a	1778	read	-	closed
+a	1782	read	own	closed
+a	1801	read	-	closed
+a	1811	-	-	known
+a	1818	read	-	closed
+a	1821	-	-	known
+a	1847	read	own	closed
+a	1870	read	-	closed
+a	1880	-	-	known
+a	1887	read	-	closed
+a	1890	-	-	known
+a	1920	-	-	known
+a	1922	read	own	closed
+a	1936	read	-	closed
+a	1946	-	-	known
+a	1953	read	-	closed
+a	1956	-	-	known
+a	1992	read	-	closed
+a	2002	-	-	known
+a	2009	read	-	closed
+a	2012	-	-	known
+a	206	read	-	-
+a	2084	read	-	closed
+a	209	-	-	known
+a	2094	-	-	known
+a	2101	read	-	closed
+a	2104	-	-	known
+a	2145	read	own	closed
+a	2162	read	-	closed
+a	2172	-	-	known
+a	2179	read	-	closed
+a	2182	-	-	known
+a	2211	read	own	closed
+a	223	-	-	known
+a	2230	read	-	closed
+a	2240	-	-	known
+a	2247	read	-	closed
+a	225	read	-	closed
+a	2250	-	-	known
+a	228	-	-	known
+a	2336	read	-	closed
+a	2346	-	-	known
+a	2354	read	-	closed
+a	2357	-	-	known
+a	2385	read	-	closed
+a	2400	read	-	closed
+a	2410	-	-	known
+a	2418	read	-	closed
+a	2421	-	-	known
+a	243	-	-	known
+a	2455	-	-	known
+a	2473	read	-	closed
+a	2483	-	-	known
+a	2491	read	-	closed
+a	2494	-	-	known
+a	2520	read	own	closed
+a	2548	read	-	closed
+a	2558	-	-	known
+a	2566	read	-	closed
+a	2569	-	-	known
+a	2599	read	own	closed
+a	2622	read	-	closed
+a	2632	-	-	known
+a	2640	read	-	closed
+a	2643	-	-	known
+a	2673	-	-	known
+a	2691	read	-	closed
+a	2701	-	-	known
+a	2709	read	-	closed
+a	2712	-	-	known
+a	2776	read	-	closed
+a	2786	-	-	known
+a	2794	read	-	closed
+a	2797	-	-	known
+a	356	-	-	known
+a	389	-	-	known
+a	394	-	-	known
+a	408	read	own	closed
+a	430	-	-	known
+a	456	-	-	known
+a	489	-	-	known
+a	605	-	-	known
+a	609	-	-	known
+a	623	read	own	closed
+a	663	read	own	closed
+a	70	read	-	-
+a	714	read	own	closed
+a	842	-	-	known
+a	875	-	-	known
+a	924	-	-	known
+a	959	-	-	known
+a	974	read	own	closed
+l	1590	1640
+l	1650	1706
+l	1721	1771
+l	1788	1840
+l	1849	1909
+l	1925	1975
+l	1981	2031
+l	2073	2123
+l	2151	2201
+l	2219	2269
+l	2324	2376
+l	2388	2440
+l	2461	2513
+l	2522	2592
+l	2536	2588
+l	2601	2663
+l	2610	2662
+l	2679	2731
+l	2764	2816
+m	1048	hr	METHOD	true	true	false	-	void	Runnable
+m	114	s	METHOD	false	false	false	-	String	-
+m	135	y	METHOD	false	false	false	-	byte	-
+m	156	w	METHOD	false	false	false	-	int[]	-
+m	182	c	METHOD	false	false	false	-	Class<?>	-
+m	210	e	METHOD	false	false	false	-	E	-
+m	229	n	METHOD	false	false	false	-	N	-
+m	266	v	METHOD	false	false	false	-	int	-
+m	316	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	324	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	360	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	368	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	390	id	METHOD	false	true	false	-	Y	Y
+m	427	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	453	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	606	f	METHOD	true	true	false	-	Z	Z
+m	641	g	METHOD	true	true	false	-	Object	Object
+m	681	gg	METHOD	true	true	false	-	Object	Object,String
+m	732	hs	METHOD	true	true	false	-	String	Object
+m	792	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	838	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	92	v	METHOD	false	false	false	-	int	-
+m	926	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+m	990	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+n	10	lang	PACKAGE	~java.lang
+n	1002	util	PACKAGE	~java.util
+n	1011	function	PACKAGE	~java.util.function
+n	1020	Consumer	INTERFACE	~java.util.function.Consumer
+n	1027	String	CLASS	~java.lang.String
+n	1059	Runnable	INTERFACE	~java.lang.Runnable
+n	113	String	CLASS	~java.lang.String
+n	1505	Object	CLASS	~java.lang.Object
+n	1586	ff	METHOD	=838
+n	1599	g	METHOD	=641
+n	1601	b	FIELD	=525
+n	1611	An	ANNOTATION_TYPE	=246
+n	1613	v	METHOD	=92
+n	1618	q0	FIELD	=1084
+n	1621	Q	CLASS	=413
+n	1645	ff	METHOD	=838
+n	1665	g	METHOD	=641
+n	1667	b	FIELD	=525
+n	1677	An	ANNOTATION_TYPE	=246
+n	1679	v	METHOD	=92
+n	1684	q1	FIELD	=1109
+n	1687	Q	CLASS	=413
+n	1711	ff	METHOD	=838
+n	1719	j	LOCAL_VARIABLE	=1541
+n	1730	g	METHOD	=641
+n	1732	b	FIELD	=525
+n	1742	An	ANNOTATION_TYPE	=246
+n	1744	v	METHOD	=92
+n	1749	q2	FIELD	=1134
+n	1752	Q	CLASS	=413
+n	1776	ff	METHOD	=838
+n	1778	b	FIELD	=525
+n	178	Class	CLASS	~java.lang.Class
+n	1782	j	LOCAL_VARIABLE	=1541
+n	1799	g	METHOD	=641
+n	1801	b	FIELD	=525
+n	1811	An	ANNOTATION_TYPE	=246
+n	1813	v	METHOD	=92
+n	1818	q3	FIELD	=1159
+n	1821	Q	CLASS	=413
+n	1845	ff	METHOD	=838
+n	1847	j	LOCAL_VARIABLE	=1541
+n	1857	Integer	CLASS	~java.lang.Integer
+n	1868	g	METHOD	=641
+n	1870	b	FIELD	=525
+n	1880	An	ANNOTATION_TYPE	=246
+n	1882	v	METHOD	=92
+n	1887	q4	FIELD	=1184
+n	1890	Q	CLASS	=413
+n	1914	ff	METHOD	=838
+n	1920	C	CLASS	=341
+n	1922	j	LOCAL_VARIABLE	=1541
+n	1934	g	METHOD	=641
+n	1936	b	FIELD	=525
+n	1946	An	ANNOTATION_TYPE	=246
+n	1948	v	METHOD	=92
+n	1953	q5	FIELD	=1209
+n	1956	Q	CLASS	=413
+n	1980	hc	METHOD	=990
+n	1990	g	METHOD	=641
+n	1992	b	FIELD	=525
+n	200	Object	CLASS	~java.lang.Object
+n	2002	An	ANNOTATION_TYPE	=246
+n	2004	v	METHOD	=92
+n	2009	q6	FIELD	=1234
+n	2012	Q	CLASS	=413
+n	2040	java	PACKAGE	~java
+n	2045	util	PACKAGE	~java.util
+n	2054	function	PACKAGE	~java.util.function
+n	206	class	FIELD	~java.lang.Object.class
+n	2063	Consumer	INTERFACE	~java.util.function.Consumer
+n	2070	String	CLASS	~java.lang.String
+n	2082	g	METHOD	=641
+n	2084	b	FIELD	=525
+n	209	E	ENUM	=298
+n	2094	An	ANNOTATION_TYPE	=246
+n	2096	v	METHOD	=92
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	2101	q7	FIELD	=1259
+n	2104	Q	CLASS	=413
+n	2131	accept	METHOD	~java.util.function.Consumer.accept(T)
+n	2143	nope	-	-
+n	2145	j	LOCAL_VARIABLE	=1541
+n	2150	cid	METHOD	=926
+n	2160	g	METHOD	=641
+n	2162	b	FIELD	=525
+n	2172	An	ANNOTATION_TYPE	=246
+n	2174	v	METHOD	=92
+n	2179	q8	FIELD	=1284
+n	2182	Q	CLASS	=413
+n	2209	nope	-	-
+n	2211	j	LOCAL_VARIABLE	=1541
+n	2214	g	METHOD	=641
+n	2218	cid	METHOD	=926
+n	2228	g	METHOD	=641
+n	223	E	ENUM	=298
+n	2230	b	FIELD	=525
+n	2240	An	ANNOTATION_TYPE	=246
+n	2242	v	METHOD	=92
+n	2247	q9	FIELD	=1309
+n	225	X	ENUM_CONSTANT	=292
+n	2250	Q	CLASS	=413
+n	228	N	ANNOTATION_TYPE	=282
+n	2280	Object	CLASS	~java.lang.Object
+n	2291	java	PACKAGE	~java
+n	2296	util	PACKAGE	~java.util
+n	2305	function	PACKAGE	~java.util.function
+n	2314	Consumer	INTERFACE	~java.util.function.Consumer
+n	2321	String	CLASS	~java.lang.String
+n	2334	g	METHOD	=641
+n	2336	b	FIELD	=525
+n	2346	An	ANNOTATION_TYPE	=246
+n	2348	v	METHOD	=92
+n	2354	q10	FIELD	=1334
+n	2357	Q	CLASS	=413
+n	2380	ff	METHOD	=838
+n	2385	b	FIELD	=525
+n	2398	g	METHOD	=641
+n	2400	b	FIELD	=525
+n	2410	An	ANNOTATION_TYPE	=246
+n	2412	v	METHOD	=92
+n	2418	q11	FIELD	=1360
+n	2421	Q	CLASS	=413
+n	243	N	ANNOTATION_TYPE	=282
+n	2455	B	CLASS	=499
+n	2471	g	METHOD	=641
+n	2473	b	FIELD	=525
+n	2483	An	ANNOTATION_TYPE	=246
+n	2485	v	METHOD	=92
+n	2491	q12	FIELD	=1386
+n	2494	Q	CLASS	=413
+n	2518	ff	METHOD	=838
+n	2520	j	LOCAL_VARIABLE	=1541
+n	2532	ff	METHOD	=838
+n	2546	g	METHOD	=641
+n	2548	b	FIELD	=525
+n	2558	An	ANNOTATION_TYPE	=246
+n	2560	v	METHOD	=92
+n	2566	q13	FIELD	=1412
+n	2569	Q	CLASS	=413
+n	2597	ff	METHOD	=838
+n	2599	j	LOCAL_VARIABLE	=1541
+n	2609	hc	METHOD	=990
+n	2620	g	METHOD	=641
+n	2622	b	FIELD	=525
+n	2632	An	ANNOTATION_TYPE	=246
+n	2634	v	METHOD	=92
+n	2640	q14	FIELD	=1438
+n	2643	Q	CLASS	=413
+n	2667	g	METHOD	=641
+n	2673	B	CLASS	=499
+n	2689	g	METHOD	=641
+n	2691	b	FIELD	=525
+n	2701	An	ANNOTATION_TYPE	=246
+n	2703	v	METHOD	=92
+n	2709	q15	FIELD	=1464
+n	2712	Q	CLASS	=413
+n	2739	java	PACKAGE	~java
+n	2744	util	PACKAGE	~java.util
+n	2749	List	INTERFACE	~java.util.List
+n	2752	of	METHOD	~java.util.List.<E>of(E)
+n	2763	forEach	METHOD	~java.lang.Iterable.forEach(java.util.function.Consumer<? super T>)
+n	2774	g	METHOD	=641
+n	2776	b	FIELD	=525
+n	2786	An	ANNOTATION_TYPE	=246
+n	2788	v	METHOD	=92
+n	2794	q16	FIELD	=1490
+n	2797	Q	CLASS	=413
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	33	java	PACKAGE	~java
+n	332	Object	CLASS	~java.lang.Object
+n	356	Z	TYPE_PARAMETER	=350
+n	376	Object	CLASS	~java.lang.Object
+n	38	lang	PACKAGE	~java.lang
+n	389	Y	TYPE_PARAMETER	=385
+n	394	Y	TYPE_PARAMETER	=385
+n	408	y	PARAMETER	=395
+n	430	Z	TYPE_PARAMETER	=422
+n	456	Z	TYPE_PARAMETER	=448
+n	464	java	PACKAGE	~java
+n	469	util	PACKAGE	~java.util
+n	478	function	PACKAGE	~java.util.function
+n	487	Consumer	INTERFACE	~java.util.function.Consumer
+n	489	Z	TYPE_PARAMETER	=448
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	5	java	PACKAGE	~java
+n	541	Object	CLASS	~java.lang.Object
+n	572	String	CLASS	~java.lang.String
+n	605	Z	TYPE_PARAMETER	=601
+n	609	Z	TYPE_PARAMETER	=601
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	623	z	PARAMETER	=610
+n	640	Object	CLASS	~java.lang.Object
+n	649	Object	CLASS	~java.lang.Object
+n	663	z	PARAMETER	=650
+n	680	Object	CLASS	~java.lang.Object
+n	690	Object	CLASS	~java.lang.Object
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	700	String	CLASS	~java.lang.String
+n	714	z	PARAMETER	=701
+n	731	String	CLASS	~java.lang.String
+n	741	Object	CLASS	~java.lang.Object
+n	773	java	PACKAGE	~java
+n	778	util	PACKAGE	~java.util
+n	783	List	INTERFACE	~java.util.List
+n	790	String	CLASS	~java.lang.String
+n	801	Object	CLASS	~java.lang.Object
+n	842	Z	TYPE_PARAMETER	=830
+n	850	java	PACKAGE	~java
+n	855	util	PACKAGE	~java.util
+n	864	function	PACKAGE	~java.util.function
+n	873	Consumer	INTERFACE	~java.util.function.Consumer
+n	875	Z	TYPE_PARAMETER	=830
+n	899	java	PACKAGE	~java
+n	904	util	PACKAGE	~java.util
+n	913	function	PACKAGE	~java.util.function
+n	922	Consumer	INTERFACE	~java.util.function.Consumer
+n	924	Z	TYPE_PARAMETER	=892
+n	934	java	PACKAGE	~java
+n	939	util	PACKAGE	~java.util
+n	948	function	PACKAGE	~java.util.function
+n	957	Consumer	INTERFACE	~java.util.function.Consumer
+n	959	Z	TYPE_PARAMETER	=892
+n	974	c	PARAMETER	=961
+n	997	java	PACKAGE	~java
+p	350	Z
+p	385	Y
+p	422	Z
+p	448	Z
+p	601	Z
+p	830	Z
+p	892	Z
+t	1629	CLASS	A$1	anonymous	-
+t	1695	CLASS	A$2	anonymous	-
+t	1760	CLASS	A$3	anonymous	-
+t	1829	CLASS	A$4	anonymous	-
+t	1898	CLASS	A$5	anonymous	-
+t	1964	CLASS	A$6	anonymous	-
+t	2020	CLASS	A$7	anonymous	-
+t	2112	CLASS	A$8	anonymous	-
+t	2190	CLASS	A$9	anonymous	-
+t	2258	CLASS	A$10	anonymous	-
+t	2365	CLASS	A$11	anonymous	-
+t	2429	CLASS	A$12	anonymous	-
+t	246	ANNOTATION_TYPE	An	top	An
+t	2502	CLASS	A$13	anonymous	-
+t	2577	CLASS	A$14	anonymous	-
+t	2651	CLASS	A$15	anonymous	-
+t	2720	CLASS	A$16	anonymous	-
+t	2805	CLASS	A$17	anonymous	-
+t	282	ANNOTATION_TYPE	N	top	N
+t	2851	CLASS	A	top	A
+t	298	ENUM	E	top	E
+t	341	CLASS	C	top	C
+t	413	CLASS	Q	top	Q
+t	439	CLASS	D	top	D
+t	499	CLASS	B	top	B
+v	1029	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1060	r	PARAMETER	e	-	param	Runnable	false
+v	1084	q0	FIELD	sf	Integer 7	field	int	false
+v	1109	q1	FIELD	sf	Integer 7	field	int	false
+v	1134	q2	FIELD	sf	Integer 7	field	int	false
+v	1159	q3	FIELD	sf	Integer 7	field	int	false
+v	1184	q4	FIELD	sf	Integer 7	field	int	false
+v	1209	q5	FIELD	sf	Integer 7	field	int	false
+v	1234	q6	FIELD	sf	Integer 7	field	int	false
+v	1259	q7	FIELD	sf	Integer 7	field	int	false
+v	1284	q8	FIELD	sf	Integer 7	field	int	false
+v	1309	q9	FIELD	sf	Integer 7	field	int	false
+v	1334	q10	FIELD	sf	Integer 7	field	int	false
+v	1360	q11	FIELD	sf	Integer 7	field	int	false
+v	1386	q12	FIELD	sf	Integer 7	field	int	false
+v	1412	q13	FIELD	sf	Integer 7	field	int	false
+v	1438	q14	FIELD	sf	Integer 7	field	int	false
+v	1464	q15	FIELD	sf	Integer 7	field	int	false
+v	1490	q16	FIELD	sf	Integer 7	field	int	false
+v	1506	z5	FIELD	-	-	field	Object	false
+v	1541	j	LOCAL_VARIABLE	e	-	local	var	false
+v	1590	q0	PARAMETER	e	-	lambda-param	-	false
+v	1655	q1	PARAMETER	e	-	lambda-param	var	false
+v	1721	q2	PARAMETER	e	-	lambda-param	-	false
+v	1789	q3	PARAMETER	e	-	lambda-param	-	false
+v	1858	q4	PARAMETER	e	-	lambda-param	Integer	false
+v	1925	q5	PARAMETER	e	-	lambda-param	-	false
+v	1981	q6	PARAMETER	e	-	lambda-param	-	false
+v	2073	q7	PARAMETER	e	-	lambda-param	-	false
+v	2151	q8	PARAMETER	e	-	lambda-param	-	false
+v	2219	q9	PARAMETER	e	-	lambda-param	-	false
+v	2281	o1	LOCAL_VARIABLE	e	-	local	Object	false
+v	2324	q10	PARAMETER	e	-	lambda-param	-	false
+v	2388	q11	PARAMETER	e	-	lambda-param	-	false
+v	2461	q12	PARAMETER	e	-	lambda-param	-	false
+v	2522	y1	PARAMETER	e	-	lambda-param	-	false
+v	2536	q13	PARAMETER	e	-	lambda-param	-	false
+v	2601	y2	PARAMETER	e	-	lambda-param	-	false
+v	2610	q14	PARAMETER	e	-	lambda-param	-	false
+v	2679	q15	PARAMETER	e	-	lambda-param	-	false
+v	2764	q16	PARAMETER	e	-	lambda-param	-	false
+v	292	X	ENUM_CONSTANT	sf	-	field	E	false
+v	295	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	313	f	FIELD	-	-	field	int	false
+v	333	o	PARAMETER	e	-	param	Object	false
+v	357	x	FIELD	-	-	field	Z	false
+v	377	o	PARAMETER	e	-	param	Object	false
+v	395	y	PARAMETER	e	-	param	Y	false
+v	431	z	PARAMETER	e	-	param	Z	false
+v	457	z	PARAMETER	e	-	param	Z	false
+v	491	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	525	b	FIELD	s	-	field	boolean	false
+v	542	o	FIELD	s	-	field	Object	false
+v	556	i	FIELD	s	-	field	int	false
+v	573	t	FIELD	s	-	field	String	false
+v	589	ia	FIELD	s	-	field	int[]	false
+v	610	z	PARAMETER	e	-	param	Z	false
+v	650	z	PARAMETER	e	-	param	Object	false
+v	691	y	PARAMETER	e	-	param	Object	false
+v	701	z	PARAMETER	e	-	param	String	false
+v	742	z	PARAMETER	e	-	param	Object	false
+v	802	z	PARAMETER	e	-	param	Object	false
+v	843	z	PARAMETER	e	-	param	Z	false
+v	877	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	961	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
 # late-choice-behind-a-type-with-an-unknown-parent
 a	140	read	-	-
 a	143	-	-	known
@@ -13932,6 +16247,1935 @@ v	692	o	PARAMETER	e	-	param	Object	false
 v	726	j	FIELD	sf	Integer 1	field	int	false
 v	767	k	FIELD	sf	Integer 2	field	int	false
 v	831	j	LOCAL_VARIABLE	f	Integer 5	local	int	false
+# late-choice-behind-another-variable-of-the-same-name
+a	1220	read	own	closed
+a	1225	read	-	closed
+a	1235	-	-	known
+a	1242	read	-	closed
+a	1245	-	-	known
+a	1272	-	-	known
+a	1331	read	own	closed
+a	1336	read	-	closed
+a	1346	-	-	known
+a	1353	read	-	closed
+a	1356	-	-	known
+a	1384	-	-	known
+a	1447	read	-	closed
+a	1452	read	-	closed
+a	1462	-	-	known
+a	1469	read	-	closed
+a	1472	-	-	known
+a	1500	-	-	known
+a	1562	read	own	closed
+a	1567	read	-	closed
+a	1577	-	-	known
+a	1584	read	-	closed
+a	1587	-	-	known
+a	1617	-	-	known
+a	1673	read	-	closed
+a	1687	read	own	closed
+a	1692	read	-	closed
+a	1702	-	-	known
+a	1709	read	-	closed
+a	1712	-	-	known
+a	206	read	-	-
+a	209	-	-	known
+a	223	-	-	known
+a	225	read	-	closed
+a	228	-	-	known
+a	243	-	-	known
+a	356	-	-	known
+a	389	-	-	known
+a	394	-	-	known
+a	408	read	own	closed
+a	430	-	-	known
+a	456	-	-	known
+a	489	-	-	known
+a	605	-	-	known
+a	609	-	-	known
+a	623	read	own	closed
+a	663	read	own	closed
+a	70	read	-	-
+a	714	read	own	closed
+a	842	-	-	known
+a	875	-	-	known
+a	924	-	-	known
+a	959	-	-	known
+a	974	read	own	closed
+m	1048	hr	METHOD	true	true	false	-	void	Runnable
+m	114	s	METHOD	false	false	false	-	String	-
+m	1193	m	METHOD	false	true	false	-	void	-
+m	1307	m	METHOD	false	true	false	-	void	String
+m	135	y	METHOD	false	false	false	-	byte	-
+m	1426	m	METHOD	false	true	false	-	void	-
+m	156	w	METHOD	false	false	false	-	int[]	-
+m	1652	m	METHOD	false	true	false	-	void	-
+m	182	c	METHOD	false	false	false	-	Class<?>	-
+m	210	e	METHOD	false	false	false	-	E	-
+m	229	n	METHOD	false	false	false	-	N	-
+m	266	v	METHOD	false	false	false	-	int	-
+m	316	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	324	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	360	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	368	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	390	id	METHOD	false	true	false	-	Y	Y
+m	427	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	453	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	606	f	METHOD	true	true	false	-	Z	Z
+m	641	g	METHOD	true	true	false	-	Object	Object
+m	681	gg	METHOD	true	true	false	-	Object	Object,String
+m	732	hs	METHOD	true	true	false	-	String	Object
+m	792	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	838	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	92	v	METHOD	false	false	false	-	int	-
+m	926	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+m	990	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+n	10	lang	PACKAGE	~java.lang
+n	1002	util	PACKAGE	~java.util
+n	1011	function	PACKAGE	~java.util.function
+n	1020	Consumer	INTERFACE	~java.util.function.Consumer
+n	1027	String	CLASS	~java.lang.String
+n	1059	Runnable	INTERFACE	~java.lang.Runnable
+n	1073	Object	CLASS	~java.lang.Object
+n	113	String	CLASS	~java.lang.String
+n	1220	j	LOCAL_VARIABLE	=1203
+n	1223	g	METHOD	=641
+n	1225	b	FIELD	=525
+n	1235	An	ANNOTATION_TYPE	=246
+n	1237	v	METHOD	=92
+n	1242	q0	FIELD	=1180
+n	1245	Q	CLASS	=413
+n	1272	C	CLASS	=341
+n	1315	String	CLASS	~java.lang.String
+n	1331	j	PARAMETER	=1316
+n	1334	g	METHOD	=641
+n	1336	b	FIELD	=525
+n	1346	An	ANNOTATION_TYPE	=246
+n	1348	v	METHOD	=92
+n	1353	q1	FIELD	=1294
+n	1356	Q	CLASS	=413
+n	1384	C	CLASS	=341
+n	1447	j	FIELD	=1393
+n	1450	g	METHOD	=641
+n	1452	b	FIELD	=525
+n	1462	An	ANNOTATION_TYPE	=246
+n	1464	v	METHOD	=92
+n	1469	q2	FIELD	=1413
+n	1472	Q	CLASS	=413
+n	1500	C	CLASS	=341
+n	1562	j	LOCAL_VARIABLE	=1542
+n	1565	g	METHOD	=641
+n	1567	b	FIELD	=525
+n	1577	An	ANNOTATION_TYPE	=246
+n	1579	v	METHOD	=92
+n	1584	q3	FIELD	=1522
+n	1587	Q	CLASS	=413
+n	1617	C	CLASS	=341
+n	1673	ia	FIELD	=589
+n	1687	j	LOCAL_VARIABLE	=1667
+n	1690	g	METHOD	=641
+n	1692	b	FIELD	=525
+n	1702	An	ANNOTATION_TYPE	=246
+n	1704	v	METHOD	=92
+n	1709	q4	FIELD	=1639
+n	1712	Q	CLASS	=413
+n	178	Class	CLASS	~java.lang.Class
+n	200	Object	CLASS	~java.lang.Object
+n	206	class	FIELD	~java.lang.Object.class
+n	209	E	ENUM	=298
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	223	E	ENUM	=298
+n	225	X	ENUM_CONSTANT	=292
+n	228	N	ANNOTATION_TYPE	=282
+n	243	N	ANNOTATION_TYPE	=282
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	33	java	PACKAGE	~java
+n	332	Object	CLASS	~java.lang.Object
+n	356	Z	TYPE_PARAMETER	=350
+n	376	Object	CLASS	~java.lang.Object
+n	38	lang	PACKAGE	~java.lang
+n	389	Y	TYPE_PARAMETER	=385
+n	394	Y	TYPE_PARAMETER	=385
+n	408	y	PARAMETER	=395
+n	430	Z	TYPE_PARAMETER	=422
+n	456	Z	TYPE_PARAMETER	=448
+n	464	java	PACKAGE	~java
+n	469	util	PACKAGE	~java.util
+n	478	function	PACKAGE	~java.util.function
+n	487	Consumer	INTERFACE	~java.util.function.Consumer
+n	489	Z	TYPE_PARAMETER	=448
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	5	java	PACKAGE	~java
+n	541	Object	CLASS	~java.lang.Object
+n	572	String	CLASS	~java.lang.String
+n	605	Z	TYPE_PARAMETER	=601
+n	609	Z	TYPE_PARAMETER	=601
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	623	z	PARAMETER	=610
+n	640	Object	CLASS	~java.lang.Object
+n	649	Object	CLASS	~java.lang.Object
+n	663	z	PARAMETER	=650
+n	680	Object	CLASS	~java.lang.Object
+n	690	Object	CLASS	~java.lang.Object
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	700	String	CLASS	~java.lang.String
+n	714	z	PARAMETER	=701
+n	731	String	CLASS	~java.lang.String
+n	741	Object	CLASS	~java.lang.Object
+n	773	java	PACKAGE	~java
+n	778	util	PACKAGE	~java.util
+n	783	List	INTERFACE	~java.util.List
+n	790	String	CLASS	~java.lang.String
+n	801	Object	CLASS	~java.lang.Object
+n	842	Z	TYPE_PARAMETER	=830
+n	850	java	PACKAGE	~java
+n	855	util	PACKAGE	~java.util
+n	864	function	PACKAGE	~java.util.function
+n	873	Consumer	INTERFACE	~java.util.function.Consumer
+n	875	Z	TYPE_PARAMETER	=830
+n	899	java	PACKAGE	~java
+n	904	util	PACKAGE	~java.util
+n	913	function	PACKAGE	~java.util.function
+n	922	Consumer	INTERFACE	~java.util.function.Consumer
+n	924	Z	TYPE_PARAMETER	=892
+n	934	java	PACKAGE	~java
+n	939	util	PACKAGE	~java.util
+n	948	function	PACKAGE	~java.util.function
+n	957	Consumer	INTERFACE	~java.util.function.Consumer
+n	959	Z	TYPE_PARAMETER	=892
+n	974	c	PARAMETER	=961
+n	997	java	PACKAGE	~java
+o	1445	this	=1493	=1493
+p	350	Z
+p	385	Y
+p	422	Z
+p	448	Z
+p	601	Z
+p	830	Z
+p	892	Z
+t	1253	CLASS	A$1L1$1	anonymous	-
+t	1266	CLASS	A$1L1	local	L1
+t	1364	CLASS	A$1$1	anonymous	-
+t	1377	CLASS	A$1	anonymous	-
+t	1480	CLASS	A$2$1	anonymous	-
+t	1493	CLASS	A$2	anonymous	-
+t	1595	CLASS	A$3$1	anonymous	-
+t	1610	CLASS	A$3	anonymous	-
+t	1720	CLASS	A$4$1	anonymous	-
+t	1735	CLASS	A$4	anonymous	-
+t	1768	CLASS	A	top	A
+t	246	ANNOTATION_TYPE	An	top	An
+t	282	ANNOTATION_TYPE	N	top	N
+t	298	ENUM	E	top	E
+t	341	CLASS	C	top	C
+t	413	CLASS	Q	top	Q
+t	439	CLASS	D	top	D
+t	499	CLASS	B	top	B
+v	1029	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1060	r	PARAMETER	e	-	param	Runnable	false
+v	1074	z3	FIELD	-	-	field	Object	false
+v	1109	j	LOCAL_VARIABLE	e	-	local	var	false
+v	1180	q0	FIELD	sf	Integer 7	field	int	false
+v	1203	j	LOCAL_VARIABLE	e	-	local	int	false
+v	1214	q0	LOCAL_VARIABLE	e	-	local	var	false
+v	1294	q1	FIELD	sf	Integer 7	field	int	false
+v	1316	j	PARAMETER	e	-	param	String	false
+v	1325	q1	LOCAL_VARIABLE	e	-	local	var	false
+v	1393	j	FIELD	-	-	field	int	false
+v	1413	q2	FIELD	sf	Integer 7	field	int	false
+v	1436	q2	LOCAL_VARIABLE	e	-	local	var	false
+v	1522	q3	FIELD	sf	Integer 7	field	int	false
+v	1542	j	LOCAL_VARIABLE	f	Integer 5	local	var	false
+v	1555	q3	LOCAL_VARIABLE	e	-	local	var	false
+v	1639	q4	FIELD	sf	Integer 7	field	int	false
+v	1667	j	LOCAL_VARIABLE	e	-	for-each	int	false
+v	1681	q4	LOCAL_VARIABLE	e	-	local	var	false
+v	292	X	ENUM_CONSTANT	sf	-	field	E	false
+v	295	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	313	f	FIELD	-	-	field	int	false
+v	333	o	PARAMETER	e	-	param	Object	false
+v	357	x	FIELD	-	-	field	Z	false
+v	377	o	PARAMETER	e	-	param	Object	false
+v	395	y	PARAMETER	e	-	param	Y	false
+v	431	z	PARAMETER	e	-	param	Z	false
+v	457	z	PARAMETER	e	-	param	Z	false
+v	491	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	525	b	FIELD	s	-	field	boolean	false
+v	542	o	FIELD	s	-	field	Object	false
+v	556	i	FIELD	s	-	field	int	false
+v	573	t	FIELD	s	-	field	String	false
+v	589	ia	FIELD	s	-	field	int[]	false
+v	610	z	PARAMETER	e	-	param	Z	false
+v	650	z	PARAMETER	e	-	param	Object	false
+v	691	y	PARAMETER	e	-	param	Object	false
+v	701	z	PARAMETER	e	-	param	String	false
+v	742	z	PARAMETER	e	-	param	Object	false
+v	802	z	PARAMETER	e	-	param	Object	false
+v	843	z	PARAMETER	e	-	param	Z	false
+v	877	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	961	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+# late-choice-behind-var-in-a-method
+a	1125	write	-	closed
+a	1134	read	-	closed
+a	1144	-	-	known
+a	1150	read	-	closed
+a	1153	-	-	known
+a	1184	read	-	closed
+a	1189	read	-	closed
+a	1199	-	-	known
+a	1205	read	-	closed
+a	1208	-	-	known
+a	1268	readwrite	-	closed
+a	1279	read	-	closed
+a	1289	-	-	known
+a	1295	read	-	closed
+a	1298	-	-	known
+a	206	read	-	-
+a	209	-	-	known
+a	223	-	-	known
+a	225	read	-	closed
+a	228	-	-	known
+a	243	-	-	known
+a	356	-	-	known
+a	389	-	-	known
+a	394	-	-	known
+a	408	read	own	closed
+a	430	-	-	known
+a	456	-	-	known
+a	489	-	-	known
+a	605	-	-	known
+a	609	-	-	known
+a	623	read	own	closed
+a	663	read	own	closed
+a	70	read	-	-
+a	714	read	own	closed
+a	842	-	-	known
+a	875	-	-	known
+a	924	-	-	known
+a	959	-	-	known
+a	974	read	own	closed
+l	1250	1317
+m	1048	hr	METHOD	true	true	false	-	void	Runnable
+m	1110	m	METHOD	false	true	false	-	void	-
+m	114	s	METHOD	false	false	false	-	String	-
+m	135	y	METHOD	false	false	false	-	byte	-
+m	156	w	METHOD	false	false	false	-	int[]	-
+m	182	c	METHOD	false	false	false	-	Class<?>	-
+m	210	e	METHOD	false	false	false	-	E	-
+m	229	n	METHOD	false	false	false	-	N	-
+m	266	v	METHOD	false	false	false	-	int	-
+m	316	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	324	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	360	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	368	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	390	id	METHOD	false	true	false	-	Y	Y
+m	427	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	453	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	606	f	METHOD	true	true	false	-	Z	Z
+m	641	g	METHOD	true	true	false	-	Object	Object
+m	681	gg	METHOD	true	true	false	-	Object	Object,String
+m	732	hs	METHOD	true	true	false	-	String	Object
+m	792	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	838	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	92	v	METHOD	false	false	false	-	int	-
+m	926	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+m	990	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+n	10	lang	PACKAGE	~java.lang
+n	1002	util	PACKAGE	~java.util
+n	1011	function	PACKAGE	~java.util.function
+n	1020	Consumer	INTERFACE	~java.util.function.Consumer
+n	1027	String	CLASS	~java.lang.String
+n	1059	Runnable	INTERFACE	~java.lang.Runnable
+n	1125	i	FIELD	=556
+n	113	String	CLASS	~java.lang.String
+n	1132	g	METHOD	=641
+n	1134	b	FIELD	=525
+n	1144	An	ANNOTATION_TYPE	=246
+n	1146	v	METHOD	=92
+n	1150	k	FIELD	=1084
+n	1153	Q	CLASS	=413
+n	1184	o	FIELD	=542
+n	1187	g	METHOD	=641
+n	1189	b	FIELD	=525
+n	1199	An	ANNOTATION_TYPE	=246
+n	1201	v	METHOD	=92
+n	1205	l	FIELD	=1091
+n	1208	Q	CLASS	=413
+n	1234	Object	CLASS	~java.lang.Object
+n	1248	Runnable	INTERFACE	~java.lang.Runnable
+n	1268	i	FIELD	=556
+n	1277	g	METHOD	=641
+n	1279	b	FIELD	=525
+n	1289	An	ANNOTATION_TYPE	=246
+n	1291	v	METHOD	=92
+n	1295	n	FIELD	=1098
+n	1298	Q	CLASS	=413
+n	178	Class	CLASS	~java.lang.Class
+n	200	Object	CLASS	~java.lang.Object
+n	206	class	FIELD	~java.lang.Object.class
+n	209	E	ENUM	=298
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	223	E	ENUM	=298
+n	225	X	ENUM_CONSTANT	=292
+n	228	N	ANNOTATION_TYPE	=282
+n	243	N	ANNOTATION_TYPE	=282
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	33	java	PACKAGE	~java
+n	332	Object	CLASS	~java.lang.Object
+n	356	Z	TYPE_PARAMETER	=350
+n	376	Object	CLASS	~java.lang.Object
+n	38	lang	PACKAGE	~java.lang
+n	389	Y	TYPE_PARAMETER	=385
+n	394	Y	TYPE_PARAMETER	=385
+n	408	y	PARAMETER	=395
+n	430	Z	TYPE_PARAMETER	=422
+n	456	Z	TYPE_PARAMETER	=448
+n	464	java	PACKAGE	~java
+n	469	util	PACKAGE	~java.util
+n	478	function	PACKAGE	~java.util.function
+n	487	Consumer	INTERFACE	~java.util.function.Consumer
+n	489	Z	TYPE_PARAMETER	=448
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	5	java	PACKAGE	~java
+n	541	Object	CLASS	~java.lang.Object
+n	572	String	CLASS	~java.lang.String
+n	605	Z	TYPE_PARAMETER	=601
+n	609	Z	TYPE_PARAMETER	=601
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	623	z	PARAMETER	=610
+n	640	Object	CLASS	~java.lang.Object
+n	649	Object	CLASS	~java.lang.Object
+n	663	z	PARAMETER	=650
+n	680	Object	CLASS	~java.lang.Object
+n	690	Object	CLASS	~java.lang.Object
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	700	String	CLASS	~java.lang.String
+n	714	z	PARAMETER	=701
+n	731	String	CLASS	~java.lang.String
+n	741	Object	CLASS	~java.lang.Object
+n	773	java	PACKAGE	~java
+n	778	util	PACKAGE	~java.util
+n	783	List	INTERFACE	~java.util.List
+n	790	String	CLASS	~java.lang.String
+n	801	Object	CLASS	~java.lang.Object
+n	842	Z	TYPE_PARAMETER	=830
+n	850	java	PACKAGE	~java
+n	855	util	PACKAGE	~java.util
+n	864	function	PACKAGE	~java.util.function
+n	873	Consumer	INTERFACE	~java.util.function.Consumer
+n	875	Z	TYPE_PARAMETER	=830
+n	899	java	PACKAGE	~java
+n	904	util	PACKAGE	~java.util
+n	913	function	PACKAGE	~java.util.function
+n	922	Consumer	INTERFACE	~java.util.function.Consumer
+n	924	Z	TYPE_PARAMETER	=892
+n	934	java	PACKAGE	~java
+n	939	util	PACKAGE	~java.util
+n	948	function	PACKAGE	~java.util.function
+n	957	Consumer	INTERFACE	~java.util.function.Consumer
+n	959	Z	TYPE_PARAMETER	=892
+n	974	c	PARAMETER	=961
+n	997	java	PACKAGE	~java
+p	350	Z
+p	385	Y
+p	422	Z
+p	448	Z
+p	601	Z
+p	830	Z
+p	892	Z
+t	1161	CLASS	A$1	anonymous	-
+t	1216	CLASS	A$2	anonymous	-
+t	1306	CLASS	A$3	anonymous	-
+t	1320	CLASS	A	top	A
+t	246	ANNOTATION_TYPE	An	top	An
+t	282	ANNOTATION_TYPE	N	top	N
+t	298	ENUM	E	top	E
+t	341	CLASS	C	top	C
+t	413	CLASS	Q	top	Q
+t	439	CLASS	D	top	D
+t	499	CLASS	B	top	B
+v	1029	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1060	r	PARAMETER	e	-	param	Runnable	false
+v	1084	k	FIELD	sf	Integer 7	field	int	false
+v	1091	l	FIELD	sf	Integer 7	field	int	false
+v	1098	n	FIELD	sf	Integer 7	field	int	false
+v	1120	k	LOCAL_VARIABLE	e	-	local	var	false
+v	1179	l	LOCAL_VARIABLE	e	-	local	var	false
+v	1235	z	FIELD	-	-	field	Object	false
+v	1262	n	LOCAL_VARIABLE	e	-	local	var	false
+v	292	X	ENUM_CONSTANT	sf	-	field	E	false
+v	295	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	313	f	FIELD	-	-	field	int	false
+v	333	o	PARAMETER	e	-	param	Object	false
+v	357	x	FIELD	-	-	field	Z	false
+v	377	o	PARAMETER	e	-	param	Object	false
+v	395	y	PARAMETER	e	-	param	Y	false
+v	431	z	PARAMETER	e	-	param	Z	false
+v	457	z	PARAMETER	e	-	param	Z	false
+v	491	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	525	b	FIELD	s	-	field	boolean	false
+v	542	o	FIELD	s	-	field	Object	false
+v	556	i	FIELD	s	-	field	int	false
+v	573	t	FIELD	s	-	field	String	false
+v	589	ia	FIELD	s	-	field	int[]	false
+v	610	z	PARAMETER	e	-	param	Z	false
+v	650	z	PARAMETER	e	-	param	Object	false
+v	691	y	PARAMETER	e	-	param	Object	false
+v	701	z	PARAMETER	e	-	param	String	false
+v	742	z	PARAMETER	e	-	param	Object	false
+v	802	z	PARAMETER	e	-	param	Object	false
+v	843	z	PARAMETER	e	-	param	Z	false
+v	877	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	961	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+# late-choice-behind-var-with-a-type-of-its-own
+a	1170	read	own	closed
+a	1204	read	-	closed
+a	1214	-	-	known
+a	1221	read	closure	closed
+a	1224	-	-	known
+a	1269	read	own	closed
+a	1303	read	-	closed
+a	1313	-	-	known
+a	1320	read	closure	closed
+a	1323	-	-	known
+a	1360	-	-	known
+a	1364	read	own	closed
+a	1399	read	-	closed
+a	1409	-	-	known
+a	1416	read	closure	closed
+a	1419	-	-	known
+a	1455	read	own	closed
+a	1468	-	-	known
+a	1502	read	-	closed
+a	1512	-	-	known
+a	1519	read	closure	closed
+a	1522	-	-	known
+a	1570	read	own	closed
+a	1606	read	-	closed
+a	1616	-	-	known
+a	1623	read	closure	closed
+a	1626	-	-	known
+a	1674	read	own	closed
+a	1713	read	-	closed
+a	1723	-	-	known
+a	1730	read	closure	closed
+a	1733	-	-	known
+a	1784	read	own	closed
+a	1820	read	-	closed
+a	1830	-	-	known
+a	1837	read	closure	closed
+a	1840	-	-	known
+a	1888	read	-	closed
+a	1926	read	-	closed
+a	1936	-	-	known
+a	1943	read	closure	closed
+a	1946	-	-	known
+a	1993	read	own	closed
+a	2030	read	-	closed
+a	2040	-	-	known
+a	2047	read	closure	closed
+a	2050	-	-	known
+a	206	read	-	-
+a	209	-	-	known
+a	2116	read	closure	closed
+a	2153	read	-	closed
+a	2163	-	-	known
+a	2170	read	closure	closed
+a	2173	-	-	known
+a	2210	write	-	closed
+a	2214	read	own	closed
+a	223	-	-	known
+a	2249	read	-	closed
+a	225	read	-	closed
+a	2259	-	-	known
+a	2267	read	closure	closed
+a	2270	-	-	known
+a	228	-	-	known
+a	2307	readwrite	-	closed
+a	2312	read	own	closed
+a	2347	read	-	closed
+a	2357	-	-	known
+a	2365	read	closure	closed
+a	2368	-	-	known
+a	2406	read	-	closed
+a	2408	read	own	closed
+a	243	-	-	known
+a	2444	read	-	closed
+a	2454	-	-	known
+a	2462	read	closure	closed
+a	2465	-	-	known
+a	2506	-	-	known
+a	2508	read	own	closed
+a	2544	read	-	closed
+a	2554	-	-	known
+a	2562	read	closure	closed
+a	2565	-	-	known
+a	2606	-	-	known
+a	2608	read	own	closed
+a	2611	read	-	closed
+a	2646	read	-	closed
+a	2656	-	-	known
+a	2664	read	closure	closed
+a	2667	-	-	known
+a	2708	-	-	known
+a	2718	read	own	closed
+a	2754	read	-	closed
+a	2764	-	-	known
+a	2772	read	closure	closed
+a	2775	-	-	known
+a	2816	-	-	known
+a	2818	read	own	closed
+a	2834	read	closure	closed
+a	2872	read	-	closed
+a	2882	-	-	known
+a	2890	read	closure	closed
+a	2893	-	-	known
+a	2934	-	-	known
+a	2944	read	own	closed
+a	2947	read	-	closed
+a	2982	read	-	closed
+a	2992	-	-	known
+a	3000	read	closure	closed
+a	3003	-	-	known
+a	3075	read	-	closed
+a	3085	-	-	known
+a	3093	read	closure	closed
+a	3096	-	-	known
+a	3133	-	-	known
+a	3139	read	-	-
+a	3174	read	-	closed
+a	3184	-	-	known
+a	3192	read	closure	closed
+a	3195	-	-	known
+a	3232	-	-	known
+a	3234	read	-	closed
+a	3269	read	-	closed
+a	3279	-	-	known
+a	3287	read	closure	closed
+a	3290	-	-	known
+a	3366	read	-	closed
+a	3376	-	-	known
+a	3384	read	closure	closed
+a	3387	-	-	known
+a	3462	read	-	closed
+a	3472	-	-	known
+a	3480	read	closure	closed
+a	3483	-	-	known
+a	3524	-	-	known
+a	356	-	-	known
+a	3564	read	-	closed
+a	3574	-	-	known
+a	3582	read	closure	closed
+a	3585	-	-	known
+a	3626	-	-	known
+a	3632	read	-	closed
+a	3667	read	-	closed
+a	3677	-	-	known
+a	3685	read	closure	closed
+a	3688	-	-	known
+a	3737	read	own	closed
+a	3772	read	-	closed
+a	3782	-	-	known
+a	3790	read	closure	closed
+a	3793	-	-	known
+a	3830	read	own	closed
+a	3865	read	-	closed
+a	3875	-	-	known
+a	3883	read	closure	closed
+a	3886	-	-	known
+a	389	-	-	known
+a	394	-	-	known
+a	408	read	own	closed
+a	430	-	-	known
+a	456	-	-	known
+a	489	-	-	known
+a	605	-	-	known
+a	609	-	-	known
+a	623	read	own	closed
+a	663	read	own	closed
+a	70	read	-	-
+a	714	read	own	closed
+a	842	-	-	known
+a	875	-	-	known
+a	924	-	-	known
+a	959	-	-	known
+a	974	read	own	closed
+c	1109	LOCAL_VARIABLE
+c	1193	LOCAL_VARIABLE
+c	1292	LOCAL_VARIABLE
+c	1388	LOCAL_VARIABLE
+c	1491	LOCAL_VARIABLE
+c	1595	LOCAL_VARIABLE
+c	1702	LOCAL_VARIABLE
+c	1809	LOCAL_VARIABLE
+c	1915	LOCAL_VARIABLE
+c	2019	LOCAL_VARIABLE
+c	2142	LOCAL_VARIABLE
+c	2237	LOCAL_VARIABLE
+c	2335	LOCAL_VARIABLE
+c	2432	LOCAL_VARIABLE
+c	2532	LOCAL_VARIABLE
+c	2634	LOCAL_VARIABLE
+c	2742	LOCAL_VARIABLE
+c	2860	LOCAL_VARIABLE
+c	2970	LOCAL_VARIABLE
+c	3063	LOCAL_VARIABLE
+c	3162	LOCAL_VARIABLE
+c	3257	LOCAL_VARIABLE
+c	3354	LOCAL_VARIABLE
+c	3450	LOCAL_VARIABLE
+c	3552	LOCAL_VARIABLE
+c	3655	LOCAL_VARIABLE
+c	3760	LOCAL_VARIABLE
+c	3853	LOCAL_VARIABLE
+l	1175	1243
+l	1274	1342
+l	1370	1438
+l	1473	1541
+l	1577	1645
+l	1684	1752
+l	1791	1859
+l	1897	1965
+l	2001	2069
+l	2096	2119
+l	2124	2192
+l	2219	2289
+l	2317	2387
+l	2414	2484
+l	2514	2584
+l	2616	2686
+l	2724	2794
+l	2842	2912
+l	2952	3022
+l	3045	3115
+l	3144	3214
+l	3239	3309
+l	3336	3406
+l	3432	3502
+l	3534	3604
+l	3637	3707
+l	3742	3812
+l	3835	3905
+m	1048	hr	METHOD	true	true	false	-	void	Runnable
+m	114	s	METHOD	false	false	false	-	String	-
+m	135	y	METHOD	false	false	false	-	byte	-
+m	156	w	METHOD	false	false	false	-	int[]	-
+m	182	c	METHOD	false	false	false	-	Class<?>	-
+m	210	e	METHOD	false	false	false	-	E	-
+m	229	n	METHOD	false	false	false	-	N	-
+m	266	v	METHOD	false	false	false	-	int	-
+m	316	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	324	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	360	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	368	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	390	id	METHOD	false	true	false	-	Y	Y
+m	427	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	453	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	606	f	METHOD	true	true	false	-	Z	Z
+m	641	g	METHOD	true	true	false	-	Object	Object
+m	681	gg	METHOD	true	true	false	-	Object	Object,String
+m	732	hs	METHOD	true	true	false	-	String	Object
+m	792	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	838	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	92	v	METHOD	false	false	false	-	int	-
+m	926	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+m	990	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+n	10	lang	PACKAGE	~java.lang
+n	1002	util	PACKAGE	~java.util
+n	1011	function	PACKAGE	~java.util.function
+n	1020	Consumer	INTERFACE	~java.util.function.Consumer
+n	1027	String	CLASS	~java.lang.String
+n	1059	Runnable	INTERFACE	~java.lang.Runnable
+n	1073	Object	CLASS	~java.lang.Object
+n	113	String	CLASS	~java.lang.String
+n	1170	j	LOCAL_VARIABLE	=1109
+n	1174	hr	METHOD	=1048
+n	1202	g	METHOD	=641
+n	1204	b	FIELD	=525
+n	1214	An	ANNOTATION_TYPE	=246
+n	1216	v	METHOD	=92
+n	1221	q0	LOCAL_VARIABLE	=1193
+n	1224	Q	CLASS	=413
+n	1266	String	CLASS	~java.lang.String
+n	1269	j	LOCAL_VARIABLE	=1109
+n	1273	hr	METHOD	=1048
+n	1301	g	METHOD	=641
+n	1303	b	FIELD	=525
+n	1313	An	ANNOTATION_TYPE	=246
+n	1315	v	METHOD	=92
+n	1320	q1	LOCAL_VARIABLE	=1292
+n	1323	Q	CLASS	=413
+n	1360	C	CLASS	=341
+n	1364	j	LOCAL_VARIABLE	=1109
+n	1369	hr	METHOD	=1048
+n	1397	g	METHOD	=641
+n	1399	b	FIELD	=525
+n	1409	An	ANNOTATION_TYPE	=246
+n	1411	v	METHOD	=92
+n	1416	q2	LOCAL_VARIABLE	=1388
+n	1419	Q	CLASS	=413
+n	1455	j	LOCAL_VARIABLE	=1109
+n	1468	C	CLASS	=341
+n	1472	hr	METHOD	=1048
+n	1500	g	METHOD	=641
+n	1502	b	FIELD	=525
+n	1512	An	ANNOTATION_TYPE	=246
+n	1514	v	METHOD	=92
+n	1519	q3	LOCAL_VARIABLE	=1491
+n	1522	Q	CLASS	=413
+n	1570	j	LOCAL_VARIABLE	=1109
+n	1576	hr	METHOD	=1048
+n	1604	g	METHOD	=641
+n	1606	b	FIELD	=525
+n	1616	An	ANNOTATION_TYPE	=246
+n	1618	v	METHOD	=92
+n	1623	q4	LOCAL_VARIABLE	=1595
+n	1626	Q	CLASS	=413
+n	1674	j	LOCAL_VARIABLE	=1109
+n	1683	hr	METHOD	=1048
+n	1711	g	METHOD	=641
+n	1713	b	FIELD	=525
+n	1723	An	ANNOTATION_TYPE	=246
+n	1725	v	METHOD	=92
+n	1730	q5	LOCAL_VARIABLE	=1702
+n	1733	Q	CLASS	=413
+n	1778	Object	CLASS	~java.lang.Object
+n	178	Class	CLASS	~java.lang.Class
+n	1784	j	LOCAL_VARIABLE	=1109
+n	1790	hr	METHOD	=1048
+n	1818	g	METHOD	=641
+n	1820	b	FIELD	=525
+n	1830	An	ANNOTATION_TYPE	=246
+n	1832	v	METHOD	=92
+n	1837	q6	LOCAL_VARIABLE	=1809
+n	1840	Q	CLASS	=413
+n	1888	ia	FIELD	=589
+n	1896	hr	METHOD	=1048
+n	1924	g	METHOD	=641
+n	1926	b	FIELD	=525
+n	1936	An	ANNOTATION_TYPE	=246
+n	1938	v	METHOD	=92
+n	1943	q7	LOCAL_VARIABLE	=1915
+n	1946	Q	CLASS	=413
+n	1990	Runnable	INTERFACE	~java.lang.Runnable
+n	1993	j	LOCAL_VARIABLE	=1109
+n	1996	m	METHOD	~()
+n	200	Object	CLASS	~java.lang.Object
+n	2000	hr	METHOD	=1048
+n	2028	g	METHOD	=641
+n	2030	b	FIELD	=525
+n	2040	An	ANNOTATION_TYPE	=246
+n	2042	v	METHOD	=92
+n	2047	q8	LOCAL_VARIABLE	=2019
+n	2050	Q	CLASS	=413
+n	206	class	FIELD	~java.lang.Object.class
+n	209	E	ENUM	=298
+n	2094	Runnable	INTERFACE	~java.lang.Runnable
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	2110	Object	CLASS	~java.lang.Object
+n	2116	j	LOCAL_VARIABLE	=1109
+n	2123	hr	METHOD	=1048
+n	2151	g	METHOD	=641
+n	2153	b	FIELD	=525
+n	2163	An	ANNOTATION_TYPE	=246
+n	2165	v	METHOD	=92
+n	2170	q9	LOCAL_VARIABLE	=2142
+n	2173	Q	CLASS	=413
+n	2210	o	FIELD	=542
+n	2214	j	LOCAL_VARIABLE	=1109
+n	2218	hr	METHOD	=1048
+n	223	E	ENUM	=298
+n	2247	g	METHOD	=641
+n	2249	b	FIELD	=525
+n	225	X	ENUM_CONSTANT	=292
+n	2259	An	ANNOTATION_TYPE	=246
+n	2261	v	METHOD	=92
+n	2267	q10	LOCAL_VARIABLE	=2237
+n	2270	Q	CLASS	=413
+n	228	N	ANNOTATION_TYPE	=282
+n	2307	i	FIELD	=556
+n	2312	j	LOCAL_VARIABLE	=1109
+n	2316	hr	METHOD	=1048
+n	2345	g	METHOD	=641
+n	2347	b	FIELD	=525
+n	2357	An	ANNOTATION_TYPE	=246
+n	2359	v	METHOD	=92
+n	2365	q11	LOCAL_VARIABLE	=2335
+n	2368	Q	CLASS	=413
+n	2406	ia	FIELD	=589
+n	2408	j	LOCAL_VARIABLE	=1109
+n	2413	hr	METHOD	=1048
+n	243	N	ANNOTATION_TYPE	=282
+n	2442	g	METHOD	=641
+n	2444	b	FIELD	=525
+n	2454	An	ANNOTATION_TYPE	=246
+n	2456	v	METHOD	=92
+n	2462	q12	LOCAL_VARIABLE	=2432
+n	2465	Q	CLASS	=413
+n	2506	C	CLASS	=341
+n	2508	j	LOCAL_VARIABLE	=1109
+n	2513	hr	METHOD	=1048
+n	2542	g	METHOD	=641
+n	2544	b	FIELD	=525
+n	2554	An	ANNOTATION_TYPE	=246
+n	2556	v	METHOD	=92
+n	2562	q13	LOCAL_VARIABLE	=2532
+n	2565	Q	CLASS	=413
+n	2606	C	CLASS	=341
+n	2608	j	LOCAL_VARIABLE	=1109
+n	2611	f	FIELD	=313
+n	2615	hr	METHOD	=1048
+n	2644	g	METHOD	=641
+n	2646	b	FIELD	=525
+n	2656	An	ANNOTATION_TYPE	=246
+n	2658	v	METHOD	=92
+n	2664	q14	LOCAL_VARIABLE	=2634
+n	2667	Q	CLASS	=413
+n	2708	Q	CLASS	=413
+n	2715	Object	CLASS	~java.lang.Object
+n	2718	j	LOCAL_VARIABLE	=1109
+n	2723	hr	METHOD	=1048
+n	2752	g	METHOD	=641
+n	2754	b	FIELD	=525
+n	2764	An	ANNOTATION_TYPE	=246
+n	2766	v	METHOD	=92
+n	2772	q15	LOCAL_VARIABLE	=2742
+n	2775	Q	CLASS	=413
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	2816	C	CLASS	=341
+n	2818	j	LOCAL_VARIABLE	=1109
+n	2828	Object	CLASS	~java.lang.Object
+n	2834	j	LOCAL_VARIABLE	=1109
+n	2841	hr	METHOD	=1048
+n	2870	g	METHOD	=641
+n	2872	b	FIELD	=525
+n	2882	An	ANNOTATION_TYPE	=246
+n	2884	v	METHOD	=92
+n	2890	q16	LOCAL_VARIABLE	=2860
+n	2893	Q	CLASS	=413
+n	2934	Q	CLASS	=413
+n	2941	Object	CLASS	~java.lang.Object
+n	2944	j	LOCAL_VARIABLE	=1109
+n	2947	x	FIELD	=357
+n	2951	hr	METHOD	=1048
+n	2980	g	METHOD	=641
+n	2982	b	FIELD	=525
+n	2992	An	ANNOTATION_TYPE	=246
+n	2994	v	METHOD	=92
+n	3000	q17	LOCAL_VARIABLE	=2970
+n	3003	Q	CLASS	=413
+n	3044	hr	METHOD	=1048
+n	3073	g	METHOD	=641
+n	3075	b	FIELD	=525
+n	3085	An	ANNOTATION_TYPE	=246
+n	3087	v	METHOD	=92
+n	3093	q18	LOCAL_VARIABLE	=3063
+n	3096	Q	CLASS	=413
+n	3133	C	CLASS	=341
+n	3139	class	FIELD	~C.class
+n	3143	hr	METHOD	=1048
+n	3172	g	METHOD	=641
+n	3174	b	FIELD	=525
+n	3184	An	ANNOTATION_TYPE	=246
+n	3186	v	METHOD	=92
+n	3192	q19	LOCAL_VARIABLE	=3162
+n	3195	Q	CLASS	=413
+n	3232	A	CLASS	=3942
+n	3234	b	FIELD	=525
+n	3238	hr	METHOD	=1048
+n	3267	g	METHOD	=641
+n	3269	b	FIELD	=525
+n	3279	An	ANNOTATION_TYPE	=246
+n	3281	v	METHOD	=92
+n	3287	q20	LOCAL_VARIABLE	=3257
+n	3290	Q	CLASS	=413
+n	33	java	PACKAGE	~java
+n	332	Object	CLASS	~java.lang.Object
+n	3328	hs	METHOD	=732
+n	3335	hr	METHOD	=1048
+n	3364	g	METHOD	=641
+n	3366	b	FIELD	=525
+n	3376	An	ANNOTATION_TYPE	=246
+n	3378	v	METHOD	=92
+n	3384	q21	LOCAL_VARIABLE	=3354
+n	3387	Q	CLASS	=413
+n	3424	f	METHOD	=606
+n	3431	hr	METHOD	=1048
+n	3460	g	METHOD	=641
+n	3462	b	FIELD	=525
+n	3472	An	ANNOTATION_TYPE	=246
+n	3474	v	METHOD	=92
+n	3480	q22	LOCAL_VARIABLE	=3450
+n	3483	Q	CLASS	=413
+n	3524	Q	CLASS	=413
+n	3533	hr	METHOD	=1048
+n	356	Z	TYPE_PARAMETER	=350
+n	3562	g	METHOD	=641
+n	3564	b	FIELD	=525
+n	3574	An	ANNOTATION_TYPE	=246
+n	3576	v	METHOD	=92
+n	3582	q23	LOCAL_VARIABLE	=3552
+n	3585	Q	CLASS	=413
+n	3626	Q	CLASS	=413
+n	3632	x	FIELD	=357
+n	3636	hr	METHOD	=1048
+n	3665	g	METHOD	=641
+n	3667	b	FIELD	=525
+n	3677	An	ANNOTATION_TYPE	=246
+n	3679	v	METHOD	=92
+n	3685	q24	LOCAL_VARIABLE	=3655
+n	3688	Q	CLASS	=413
+n	3737	j	LOCAL_VARIABLE	=1109
+n	3741	hr	METHOD	=1048
+n	376	Object	CLASS	~java.lang.Object
+n	3770	g	METHOD	=641
+n	3772	b	FIELD	=525
+n	3782	An	ANNOTATION_TYPE	=246
+n	3784	v	METHOD	=92
+n	3790	q25	LOCAL_VARIABLE	=3760
+n	3793	Q	CLASS	=413
+n	38	lang	PACKAGE	~java.lang
+n	3830	j	LOCAL_VARIABLE	=1109
+n	3834	hr	METHOD	=1048
+n	3863	g	METHOD	=641
+n	3865	b	FIELD	=525
+n	3875	An	ANNOTATION_TYPE	=246
+n	3877	v	METHOD	=92
+n	3883	q26	LOCAL_VARIABLE	=3853
+n	3886	Q	CLASS	=413
+n	389	Y	TYPE_PARAMETER	=385
+n	394	Y	TYPE_PARAMETER	=385
+n	408	y	PARAMETER	=395
+n	430	Z	TYPE_PARAMETER	=422
+n	456	Z	TYPE_PARAMETER	=448
+n	464	java	PACKAGE	~java
+n	469	util	PACKAGE	~java.util
+n	478	function	PACKAGE	~java.util.function
+n	487	Consumer	INTERFACE	~java.util.function.Consumer
+n	489	Z	TYPE_PARAMETER	=448
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	5	java	PACKAGE	~java
+n	541	Object	CLASS	~java.lang.Object
+n	572	String	CLASS	~java.lang.String
+n	605	Z	TYPE_PARAMETER	=601
+n	609	Z	TYPE_PARAMETER	=601
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	623	z	PARAMETER	=610
+n	640	Object	CLASS	~java.lang.Object
+n	649	Object	CLASS	~java.lang.Object
+n	663	z	PARAMETER	=650
+n	680	Object	CLASS	~java.lang.Object
+n	690	Object	CLASS	~java.lang.Object
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	700	String	CLASS	~java.lang.String
+n	714	z	PARAMETER	=701
+n	731	String	CLASS	~java.lang.String
+n	741	Object	CLASS	~java.lang.Object
+n	773	java	PACKAGE	~java
+n	778	util	PACKAGE	~java.util
+n	783	List	INTERFACE	~java.util.List
+n	790	String	CLASS	~java.lang.String
+n	801	Object	CLASS	~java.lang.Object
+n	842	Z	TYPE_PARAMETER	=830
+n	850	java	PACKAGE	~java
+n	855	util	PACKAGE	~java.util
+n	864	function	PACKAGE	~java.util.function
+n	873	Consumer	INTERFACE	~java.util.function.Consumer
+n	875	Z	TYPE_PARAMETER	=830
+n	899	java	PACKAGE	~java
+n	904	util	PACKAGE	~java.util
+n	913	function	PACKAGE	~java.util.function
+n	922	Consumer	INTERFACE	~java.util.function.Consumer
+n	924	Z	TYPE_PARAMETER	=892
+n	934	java	PACKAGE	~java
+n	939	util	PACKAGE	~java.util
+n	948	function	PACKAGE	~java.util.function
+n	957	Consumer	INTERFACE	~java.util.function.Consumer
+n	959	Z	TYPE_PARAMETER	=892
+n	974	c	PARAMETER	=961
+n	997	java	PACKAGE	~java
+p	350	Z
+p	385	Y
+p	422	Z
+p	448	Z
+p	601	Z
+p	830	Z
+p	892	Z
+t	1232	CLASS	A$1	anonymous	-
+t	1331	CLASS	A$2	anonymous	-
+t	1427	CLASS	A$3	anonymous	-
+t	1530	CLASS	A$4	anonymous	-
+t	1634	CLASS	A$5	anonymous	-
+t	1741	CLASS	A$6	anonymous	-
+t	1848	CLASS	A$7	anonymous	-
+t	1954	CLASS	A$8	anonymous	-
+t	2058	CLASS	A$9	anonymous	-
+t	2181	CLASS	A$10	anonymous	-
+t	2278	CLASS	A$11	anonymous	-
+t	2376	CLASS	A$12	anonymous	-
+t	246	ANNOTATION_TYPE	An	top	An
+t	2473	CLASS	A$13	anonymous	-
+t	2573	CLASS	A$14	anonymous	-
+t	2675	CLASS	A$15	anonymous	-
+t	2783	CLASS	A$16	anonymous	-
+t	282	ANNOTATION_TYPE	N	top	N
+t	2837	CLASS	A$17	anonymous	-
+t	2901	CLASS	A$18	anonymous	-
+t	298	ENUM	E	top	E
+t	3011	CLASS	A$19	anonymous	-
+t	3104	CLASS	A$20	anonymous	-
+t	3203	CLASS	A$21	anonymous	-
+t	3298	CLASS	A$22	anonymous	-
+t	3395	CLASS	A$23	anonymous	-
+t	341	CLASS	C	top	C
+t	3491	CLASS	A$24	anonymous	-
+t	3593	CLASS	A$25	anonymous	-
+t	3696	CLASS	A$26	anonymous	-
+t	3801	CLASS	A$27	anonymous	-
+t	3894	CLASS	A$28	anonymous	-
+t	3942	CLASS	A	top	A
+t	413	CLASS	Q	top	Q
+t	439	CLASS	D	top	D
+t	499	CLASS	B	top	B
+v	1029	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1060	r	PARAMETER	e	-	param	Runnable	false
+v	1074	z1	FIELD	-	-	field	Object	false
+v	1109	j	LOCAL_VARIABLE	e	-	local	var	false
+v	1158	q0	LOCAL_VARIABLE	e	-	local	var	false
+v	1193	q0	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1254	q1	LOCAL_VARIABLE	e	-	local	var	false
+v	1292	q1	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1353	q2	LOCAL_VARIABLE	e	-	local	var	false
+v	1388	q2	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1449	q3	LOCAL_VARIABLE	e	-	local	var	false
+v	1491	q3	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1552	q4	LOCAL_VARIABLE	e	-	local	var	false
+v	1595	q4	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1656	q5	LOCAL_VARIABLE	e	-	local	var	false
+v	1702	q5	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1763	q6	LOCAL_VARIABLE	e	-	local	var	false
+v	1809	q6	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1870	q7	LOCAL_VARIABLE	e	-	local	var	false
+v	1915	q7	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1976	q8	LOCAL_VARIABLE	e	-	local	var	false
+v	2019	q8	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2080	q9	LOCAL_VARIABLE	e	-	local	var	false
+v	2111	x	LOCAL_VARIABLE	e	-	local	Object	false
+v	2142	q9	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2203	q10	LOCAL_VARIABLE	e	-	local	var	false
+v	2237	q10	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2300	q11	LOCAL_VARIABLE	e	-	local	var	false
+v	2335	q11	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2398	q12	LOCAL_VARIABLE	e	-	local	var	false
+v	2432	q12	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2495	q13	LOCAL_VARIABLE	e	-	local	var	false
+v	2532	q13	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2595	q14	LOCAL_VARIABLE	e	-	local	var	false
+v	2634	q14	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2697	q15	LOCAL_VARIABLE	e	-	local	var	false
+v	2742	q15	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2805	q16	LOCAL_VARIABLE	e	-	local	var	false
+v	2829	x	FIELD	-	-	field	Object	false
+v	2860	q16	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	292	X	ENUM_CONSTANT	sf	-	field	E	false
+v	2923	q17	LOCAL_VARIABLE	e	-	local	var	false
+v	295	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	2970	q17	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3033	q18	LOCAL_VARIABLE	e	-	local	var	false
+v	3063	q18	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3126	q19	LOCAL_VARIABLE	e	-	local	var	false
+v	313	f	FIELD	-	-	field	int	false
+v	3162	q19	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3225	q20	LOCAL_VARIABLE	e	-	local	var	false
+v	3257	q20	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3320	q21	LOCAL_VARIABLE	e	-	local	var	false
+v	333	o	PARAMETER	e	-	param	Object	false
+v	3354	q21	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3417	q22	LOCAL_VARIABLE	e	-	local	var	false
+v	3450	q22	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3513	q23	LOCAL_VARIABLE	e	-	local	var	false
+v	3552	q23	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	357	x	FIELD	-	-	field	Z	false
+v	3615	q24	LOCAL_VARIABLE	e	-	local	var	false
+v	3655	q24	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3724	q25	LOCAL_VARIABLE	f	-	local	var	false
+v	3760	q25	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	377	o	PARAMETER	e	-	param	Object	false
+v	3823	q26	LOCAL_VARIABLE	e	-	local	int	false
+v	3853	q26	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	395	y	PARAMETER	e	-	param	Y	false
+v	431	z	PARAMETER	e	-	param	Z	false
+v	457	z	PARAMETER	e	-	param	Z	false
+v	491	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	525	b	FIELD	s	-	field	boolean	false
+v	542	o	FIELD	s	-	field	Object	false
+v	556	i	FIELD	s	-	field	int	false
+v	573	t	FIELD	s	-	field	String	false
+v	589	ia	FIELD	s	-	field	int[]	false
+v	610	z	PARAMETER	e	-	param	Z	false
+v	650	z	PARAMETER	e	-	param	Object	false
+v	691	y	PARAMETER	e	-	param	Object	false
+v	701	z	PARAMETER	e	-	param	String	false
+v	742	z	PARAMETER	e	-	param	Object	false
+v	802	z	PARAMETER	e	-	param	Object	false
+v	843	z	PARAMETER	e	-	param	Z	false
+v	877	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	961	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+# late-choice-behind-var-with-the-type-of-another-operand
+a	1175	read	own	closed
+a	1209	read	-	closed
+a	1219	-	-	known
+a	1226	read	closure	closed
+a	1229	-	-	known
+a	1265	read	-	closed
+a	1275	read	own	closed
+a	1309	read	-	closed
+a	1319	-	-	known
+a	1326	read	closure	closed
+a	1329	-	-	known
+a	1365	read	-	closed
+a	1369	read	-	closed
+a	1377	read	own	closed
+a	1415	read	-	closed
+a	1425	-	-	known
+a	1432	read	closure	closed
+a	1435	-	-	known
+a	1471	read	own	closed
+a	1513	read	-	closed
+a	1523	-	-	known
+a	1530	read	closure	closed
+a	1533	-	-	known
+a	1570	read	-	closed
+a	1578	-	-	known
+a	1585	read	own	closed
+a	1621	read	-	closed
+a	1631	-	-	known
+a	1638	read	closure	closed
+a	1641	-	-	known
+a	1685	read	-	closed
+a	1714	read	own	closed
+a	1751	read	-	closed
+a	1761	-	-	known
+a	1768	read	closure	closed
+a	1771	-	-	known
+a	1815	read	-	closed
+a	1845	read	own	closed
+a	1899	read	-	closed
+a	1909	-	-	known
+a	1916	read	closure	closed
+a	1919	-	-	known
+a	1963	read	-	closed
+a	2021	read	own	closed
+a	2058	read	-	closed
+a	206	read	-	-
+a	2068	-	-	known
+a	2075	read	closure	closed
+a	2078	-	-	known
+a	209	-	-	known
+a	2122	read	-	closed
+a	2141	-	-	known
+a	2156	read	own	closed
+a	2174	-	-	known
+a	2214	read	-	closed
+a	2224	-	-	known
+a	223	-	-	known
+a	2231	read	closure	closed
+a	2234	-	-	known
+a	225	read	-	closed
+a	2278	read	-	closed
+a	228	-	-	known
+a	2294	-	-	known
+a	2297	read	-	closed
+a	2310	read	own	closed
+a	2325	-	-	known
+a	2328	read	own	closed
+a	2365	read	-	closed
+a	2375	-	-	known
+a	2382	read	closure	closed
+a	2385	-	-	known
+a	243	-	-	known
+a	2459	read	own	closed
+a	2508	read	-	closed
+a	2518	-	-	known
+a	2526	read	closure	closed
+a	2529	-	-	known
+a	2600	read	own	closed
+a	2609	read	own	closed
+a	2649	read	-	closed
+a	2659	-	-	known
+a	2667	read	closure	closed
+a	2670	-	-	known
+a	2715	read	own	closed
+a	2769	read	-	closed
+a	2779	-	-	known
+a	2787	read	closure	closed
+a	2790	-	-	known
+a	2835	read	-	closed
+a	2872	read	own	closed
+a	2910	read	-	closed
+a	2920	-	-	known
+a	2928	read	closure	closed
+a	2931	-	-	known
+a	2976	read	-	closed
+a	2991	read	-	closed
+a	3018	read	own	closed
+a	3056	read	-	closed
+a	3066	-	-	known
+a	3074	read	closure	closed
+a	3077	-	-	known
+a	3122	read	-	closed
+a	3173	read	own	closed
+a	3211	read	-	closed
+a	3221	-	-	known
+a	3229	read	closure	closed
+a	3232	-	-	known
+a	3299	read	-	closed
+a	3366	read	own	closed
+a	3382	read	own	closed
+a	3422	read	-	closed
+a	3432	-	-	known
+a	3440	read	closure	closed
+a	3443	-	-	known
+a	3482	read	-	closed
+a	3486	read	own	closed
+a	3526	read	-	closed
+a	3536	-	-	known
+a	3544	read	closure	closed
+a	3547	-	-	known
+a	356	-	-	known
+a	3587	read	-	closed
+a	3591	read	own	closed
+a	3632	read	-	closed
+a	3642	-	-	known
+a	3650	read	closure	closed
+a	3653	-	-	known
+a	3692	read	-	closed
+a	3696	read	own	closed
+a	3736	read	-	closed
+a	3746	-	-	known
+a	3754	read	closure	closed
+a	3757	-	-	known
+a	3821	read	own	closed
+a	3860	read	-	closed
+a	3870	-	-	known
+a	3878	read	closure	closed
+a	3881	-	-	known
+a	389	-	-	known
+a	3922	-	-	known
+a	3926	read	-	closed
+a	3930	read	own	closed
+a	3934	read	own	closed
+a	394	-	-	known
+a	3970	read	-	closed
+a	3980	-	-	known
+a	3988	read	closure	closed
+a	3991	-	-	known
+a	4036	read	own	closed
+a	4072	read	-	closed
+a	408	read	own	closed
+a	4082	-	-	known
+a	4090	read	closure	closed
+a	4093	-	-	known
+a	4136	-	-	known
+a	4138	read	own	closed
+a	4175	read	-	closed
+a	4185	-	-	known
+a	4193	read	closure	closed
+a	4196	-	-	known
+a	4235	write	-	closed
+a	4239	read	own	closed
+a	4275	read	-	closed
+a	4285	-	-	known
+a	4293	read	closure	closed
+a	4296	-	-	known
+a	430	-	-	known
+a	4347	read	own	closed
+a	4385	read	-	closed
+a	4395	-	-	known
+a	4403	read	closure	closed
+a	4406	-	-	known
+a	4447	read	-	closed
+a	4451	read	own	closed
+a	4455	read	own	closed
+a	4492	read	-	closed
+a	4502	-	-	known
+a	4510	read	closure	closed
+a	4513	-	-	known
+a	4554	-	-	known
+a	4556	read	-	closed
+a	456	-	-	known
+a	4560	read	own	closed
+a	4600	read	-	closed
+a	4610	-	-	known
+a	4618	read	closure	closed
+a	4621	-	-	known
+a	489	-	-	known
+a	605	-	-	known
+a	609	-	-	known
+a	623	read	own	closed
+a	663	read	own	closed
+a	70	read	-	-
+a	714	read	own	closed
+a	842	-	-	known
+a	875	-	-	known
+a	924	-	-	known
+a	959	-	-	known
+a	974	read	own	closed
+c	1198	LOCAL_VARIABLE
+c	1298	LOCAL_VARIABLE
+c	1404	LOCAL_VARIABLE
+c	1502	LOCAL_VARIABLE
+c	1610	LOCAL_VARIABLE
+c	1740	LOCAL_VARIABLE
+c	1888	LOCAL_VARIABLE
+c	2047	LOCAL_VARIABLE
+c	2203	LOCAL_VARIABLE
+c	2354	LOCAL_VARIABLE
+c	2496	LOCAL_VARIABLE
+c	2637	LOCAL_VARIABLE
+c	2757	LOCAL_VARIABLE
+c	2898	LOCAL_VARIABLE
+c	3044	LOCAL_VARIABLE
+c	3199	LOCAL_VARIABLE
+c	3410	LOCAL_VARIABLE
+c	3514	LOCAL_VARIABLE
+c	3620	LOCAL_VARIABLE
+c	3724	LOCAL_VARIABLE
+c	3848	LOCAL_VARIABLE
+c	3958	LOCAL_VARIABLE
+c	4060	LOCAL_VARIABLE
+c	4163	LOCAL_VARIABLE
+c	4263	LOCAL_VARIABLE
+c	4373	LOCAL_VARIABLE
+c	4480	LOCAL_VARIABLE
+c	4588	LOCAL_VARIABLE
+l	1180	1248
+l	1280	1348
+l	1386	1454
+l	1484	1552
+l	1592	1660
+l	1722	1790
+l	1870	1938
+l	2029	2097
+l	2185	2253
+l	2336	2404
+l	2478	2548
+l	2619	2689
+l	2739	2809
+l	2880	2950
+l	3026	3096
+l	3181	3251
+l	3392	3462
+l	3496	3566
+l	3602	3672
+l	3706	3776
+l	3830	3900
+l	3940	4010
+l	4042	4112
+l	4145	4215
+l	4245	4315
+l	4355	4425
+l	4462	4532
+l	4570	4640
+m	1048	hr	METHOD	true	true	false	-	void	Runnable
+m	114	s	METHOD	false	false	false	-	String	-
+m	135	y	METHOD	false	false	false	-	byte	-
+m	156	w	METHOD	false	false	false	-	int[]	-
+m	182	c	METHOD	false	false	false	-	Class<?>	-
+m	210	e	METHOD	false	false	false	-	E	-
+m	229	n	METHOD	false	false	false	-	N	-
+m	266	v	METHOD	false	false	false	-	int	-
+m	316	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	324	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	360	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	368	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	390	id	METHOD	false	true	false	-	Y	Y
+m	427	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	453	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	606	f	METHOD	true	true	false	-	Z	Z
+m	641	g	METHOD	true	true	false	-	Object	Object
+m	681	gg	METHOD	true	true	false	-	Object	Object,String
+m	732	hs	METHOD	true	true	false	-	String	Object
+m	792	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	838	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	92	v	METHOD	false	false	false	-	int	-
+m	926	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+m	990	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+n	10	lang	PACKAGE	~java.lang
+n	1002	util	PACKAGE	~java.util
+n	1011	function	PACKAGE	~java.util.function
+n	1020	Consumer	INTERFACE	~java.util.function.Consumer
+n	1027	String	CLASS	~java.lang.String
+n	1059	Runnable	INTERFACE	~java.lang.Runnable
+n	1073	Object	CLASS	~java.lang.Object
+n	113	String	CLASS	~java.lang.String
+n	1175	j	LOCAL_VARIABLE	=1109
+n	1179	hr	METHOD	=1048
+n	1207	g	METHOD	=641
+n	1209	b	FIELD	=525
+n	1219	An	ANNOTATION_TYPE	=246
+n	1221	v	METHOD	=92
+n	1226	q0	LOCAL_VARIABLE	=1198
+n	1229	Q	CLASS	=413
+n	1265	b	FIELD	=525
+n	1275	j	LOCAL_VARIABLE	=1109
+n	1279	hr	METHOD	=1048
+n	1307	g	METHOD	=641
+n	1309	b	FIELD	=525
+n	1319	An	ANNOTATION_TYPE	=246
+n	1321	v	METHOD	=92
+n	1326	q1	LOCAL_VARIABLE	=1298
+n	1329	Q	CLASS	=413
+n	1365	b	FIELD	=525
+n	1369	b	FIELD	=525
+n	1377	j	LOCAL_VARIABLE	=1109
+n	1385	hr	METHOD	=1048
+n	1413	g	METHOD	=641
+n	1415	b	FIELD	=525
+n	1425	An	ANNOTATION_TYPE	=246
+n	1427	v	METHOD	=92
+n	1432	q2	LOCAL_VARIABLE	=1404
+n	1435	Q	CLASS	=413
+n	1471	j	LOCAL_VARIABLE	=1109
+n	1483	hr	METHOD	=1048
+n	1511	g	METHOD	=641
+n	1513	b	FIELD	=525
+n	1523	An	ANNOTATION_TYPE	=246
+n	1525	v	METHOD	=92
+n	1530	q3	LOCAL_VARIABLE	=1502
+n	1533	Q	CLASS	=413
+n	1570	b	FIELD	=525
+n	1578	C	CLASS	=341
+n	1585	j	LOCAL_VARIABLE	=1109
+n	1591	hr	METHOD	=1048
+n	1619	g	METHOD	=641
+n	1621	b	FIELD	=525
+n	1631	An	ANNOTATION_TYPE	=246
+n	1633	v	METHOD	=92
+n	1638	q4	LOCAL_VARIABLE	=1610
+n	1641	Q	CLASS	=413
+n	1685	i	FIELD	=556
+n	1714	j	LOCAL_VARIABLE	=1109
+n	1721	hr	METHOD	=1048
+n	1749	g	METHOD	=641
+n	1751	b	FIELD	=525
+n	1761	An	ANNOTATION_TYPE	=246
+n	1763	v	METHOD	=92
+n	1768	q5	LOCAL_VARIABLE	=1740
+n	1771	Q	CLASS	=413
+n	178	Class	CLASS	~java.lang.Class
+n	1815	i	FIELD	=556
+n	1845	j	LOCAL_VARIABLE	=1109
+n	1869	hr	METHOD	=1048
+n	1897	g	METHOD	=641
+n	1899	b	FIELD	=525
+n	1909	An	ANNOTATION_TYPE	=246
+n	1911	v	METHOD	=92
+n	1916	q6	LOCAL_VARIABLE	=1888
+n	1919	Q	CLASS	=413
+n	1963	i	FIELD	=556
+n	200	Object	CLASS	~java.lang.Object
+n	2021	j	LOCAL_VARIABLE	=1109
+n	2028	hr	METHOD	=1048
+n	2056	g	METHOD	=641
+n	2058	b	FIELD	=525
+n	206	class	FIELD	~java.lang.Object.class
+n	2068	An	ANNOTATION_TYPE	=246
+n	2070	v	METHOD	=92
+n	2075	q7	LOCAL_VARIABLE	=2047
+n	2078	Q	CLASS	=413
+n	209	E	ENUM	=298
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	2122	i	FIELD	=556
+n	2141	C	CLASS	=341
+n	2156	j	LOCAL_VARIABLE	=1109
+n	2174	C	CLASS	=341
+n	2184	hr	METHOD	=1048
+n	2212	g	METHOD	=641
+n	2214	b	FIELD	=525
+n	2224	An	ANNOTATION_TYPE	=246
+n	2226	v	METHOD	=92
+n	223	E	ENUM	=298
+n	2231	q8	LOCAL_VARIABLE	=2203
+n	2234	Q	CLASS	=413
+n	225	X	ENUM_CONSTANT	=292
+n	2278	i	FIELD	=556
+n	228	N	ANNOTATION_TYPE	=282
+n	2294	C	CLASS	=341
+n	2297	o	FIELD	=542
+n	2310	j	LOCAL_VARIABLE	=1109
+n	2325	C	CLASS	=341
+n	2328	j	LOCAL_VARIABLE	=1109
+n	2335	hr	METHOD	=1048
+n	2363	g	METHOD	=641
+n	2365	b	FIELD	=525
+n	2375	An	ANNOTATION_TYPE	=246
+n	2377	v	METHOD	=92
+n	2382	q9	LOCAL_VARIABLE	=2354
+n	2385	Q	CLASS	=413
+n	243	N	ANNOTATION_TYPE	=282
+n	2453	Object	CLASS	~java.lang.Object
+n	2459	j	LOCAL_VARIABLE	=1109
+n	2477	hr	METHOD	=1048
+n	2506	g	METHOD	=641
+n	2508	b	FIELD	=525
+n	2518	An	ANNOTATION_TYPE	=246
+n	2520	v	METHOD	=92
+n	2526	q10	LOCAL_VARIABLE	=2496
+n	2529	Q	CLASS	=413
+n	2600	j	LOCAL_VARIABLE	=1109
+n	2609	x	LOCAL_VARIABLE	=2595
+n	2618	hr	METHOD	=1048
+n	2647	g	METHOD	=641
+n	2649	b	FIELD	=525
+n	2659	An	ANNOTATION_TYPE	=246
+n	2661	v	METHOD	=92
+n	2667	q11	LOCAL_VARIABLE	=2637
+n	2670	Q	CLASS	=413
+n	2715	j	LOCAL_VARIABLE	=1109
+n	2738	hr	METHOD	=1048
+n	2767	g	METHOD	=641
+n	2769	b	FIELD	=525
+n	2779	An	ANNOTATION_TYPE	=246
+n	2781	v	METHOD	=92
+n	2787	q12	LOCAL_VARIABLE	=2757
+n	2790	Q	CLASS	=413
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	2835	i	FIELD	=556
+n	2872	j	LOCAL_VARIABLE	=1109
+n	2879	hr	METHOD	=1048
+n	2908	g	METHOD	=641
+n	2910	b	FIELD	=525
+n	2920	An	ANNOTATION_TYPE	=246
+n	2922	v	METHOD	=92
+n	2928	q13	LOCAL_VARIABLE	=2898
+n	2931	Q	CLASS	=413
+n	2976	i	FIELD	=556
+n	2991	i	FIELD	=556
+n	3018	j	LOCAL_VARIABLE	=1109
+n	3025	hr	METHOD	=1048
+n	3054	g	METHOD	=641
+n	3056	b	FIELD	=525
+n	3066	An	ANNOTATION_TYPE	=246
+n	3068	v	METHOD	=92
+n	3074	q14	LOCAL_VARIABLE	=3044
+n	3077	Q	CLASS	=413
+n	3122	i	FIELD	=556
+n	3173	j	LOCAL_VARIABLE	=1109
+n	3180	hr	METHOD	=1048
+n	3209	g	METHOD	=641
+n	3211	b	FIELD	=525
+n	3221	An	ANNOTATION_TYPE	=246
+n	3223	v	METHOD	=92
+n	3229	q15	LOCAL_VARIABLE	=3199
+n	3232	Q	CLASS	=413
+n	3299	b	FIELD	=525
+n	33	java	PACKAGE	~java
+n	332	Object	CLASS	~java.lang.Object
+n	3328	Object	CLASS	~java.lang.Object
+n	3366	j	LOCAL_VARIABLE	=1109
+n	3382	j	LOCAL_VARIABLE	=1109
+n	3391	hr	METHOD	=1048
+n	3420	g	METHOD	=641
+n	3422	b	FIELD	=525
+n	3432	An	ANNOTATION_TYPE	=246
+n	3434	v	METHOD	=92
+n	3440	q16	LOCAL_VARIABLE	=3410
+n	3443	Q	CLASS	=413
+n	3480	g	METHOD	=641
+n	3482	b	FIELD	=525
+n	3486	j	LOCAL_VARIABLE	=1109
+n	3495	hr	METHOD	=1048
+n	3524	g	METHOD	=641
+n	3526	b	FIELD	=525
+n	3536	An	ANNOTATION_TYPE	=246
+n	3538	v	METHOD	=92
+n	3544	q17	LOCAL_VARIABLE	=3514
+n	3547	Q	CLASS	=413
+n	356	Z	TYPE_PARAMETER	=350
+n	3584	g	METHOD	=641
+n	3587	b	FIELD	=525
+n	3591	j	LOCAL_VARIABLE	=1109
+n	3601	hr	METHOD	=1048
+n	3630	g	METHOD	=641
+n	3632	b	FIELD	=525
+n	3642	An	ANNOTATION_TYPE	=246
+n	3644	v	METHOD	=92
+n	3650	q18	LOCAL_VARIABLE	=3620
+n	3653	Q	CLASS	=413
+n	3690	f	METHOD	=606
+n	3692	b	FIELD	=525
+n	3696	j	LOCAL_VARIABLE	=1109
+n	3705	hr	METHOD	=1048
+n	3734	g	METHOD	=641
+n	3736	b	FIELD	=525
+n	3746	An	ANNOTATION_TYPE	=246
+n	3748	v	METHOD	=92
+n	3754	q19	LOCAL_VARIABLE	=3724
+n	3757	Q	CLASS	=413
+n	376	Object	CLASS	~java.lang.Object
+n	3795	hs	METHOD	=732
+n	38	lang	PACKAGE	~java.lang
+n	3821	j	LOCAL_VARIABLE	=1109
+n	3829	hr	METHOD	=1048
+n	3858	g	METHOD	=641
+n	3860	b	FIELD	=525
+n	3870	An	ANNOTATION_TYPE	=246
+n	3872	v	METHOD	=92
+n	3878	q20	LOCAL_VARIABLE	=3848
+n	3881	Q	CLASS	=413
+n	389	Y	TYPE_PARAMETER	=385
+n	3922	Q	CLASS	=413
+n	3926	b	FIELD	=525
+n	3930	j	LOCAL_VARIABLE	=1109
+n	3934	j	LOCAL_VARIABLE	=1109
+n	3939	hr	METHOD	=1048
+n	394	Y	TYPE_PARAMETER	=385
+n	3968	g	METHOD	=641
+n	3970	b	FIELD	=525
+n	3980	An	ANNOTATION_TYPE	=246
+n	3982	v	METHOD	=92
+n	3988	q21	LOCAL_VARIABLE	=3958
+n	3991	Q	CLASS	=413
+n	4028	f	METHOD	=606
+n	4036	j	LOCAL_VARIABLE	=1109
+n	4041	hr	METHOD	=1048
+n	4070	g	METHOD	=641
+n	4072	b	FIELD	=525
+n	408	y	PARAMETER	=395
+n	4082	An	ANNOTATION_TYPE	=246
+n	4084	v	METHOD	=92
+n	4090	q22	LOCAL_VARIABLE	=4060
+n	4093	Q	CLASS	=413
+n	4130	f	METHOD	=606
+n	4136	C	CLASS	=341
+n	4138	j	LOCAL_VARIABLE	=1109
+n	4144	hr	METHOD	=1048
+n	4173	g	METHOD	=641
+n	4175	b	FIELD	=525
+n	4185	An	ANNOTATION_TYPE	=246
+n	4187	v	METHOD	=92
+n	4193	q23	LOCAL_VARIABLE	=4163
+n	4196	Q	CLASS	=413
+n	4233	f	METHOD	=606
+n	4235	i	FIELD	=556
+n	4239	j	LOCAL_VARIABLE	=1109
+n	4244	hr	METHOD	=1048
+n	4273	g	METHOD	=641
+n	4275	b	FIELD	=525
+n	4285	An	ANNOTATION_TYPE	=246
+n	4287	v	METHOD	=92
+n	4293	q24	LOCAL_VARIABLE	=4263
+n	4296	Q	CLASS	=413
+n	430	Z	TYPE_PARAMETER	=422
+n	4333	f	METHOD	=606
+n	4347	j	LOCAL_VARIABLE	=1109
+n	4354	hr	METHOD	=1048
+n	4383	g	METHOD	=641
+n	4385	b	FIELD	=525
+n	4395	An	ANNOTATION_TYPE	=246
+n	4397	v	METHOD	=92
+n	4403	q25	LOCAL_VARIABLE	=4373
+n	4406	Q	CLASS	=413
+n	4443	g	METHOD	=641
+n	4445	f	METHOD	=606
+n	4447	b	FIELD	=525
+n	4451	j	LOCAL_VARIABLE	=1109
+n	4455	j	LOCAL_VARIABLE	=1109
+n	4461	hr	METHOD	=1048
+n	4490	g	METHOD	=641
+n	4492	b	FIELD	=525
+n	4502	An	ANNOTATION_TYPE	=246
+n	4504	v	METHOD	=92
+n	4510	q26	LOCAL_VARIABLE	=4480
+n	4513	Q	CLASS	=413
+n	4554	C	CLASS	=341
+n	4556	b	FIELD	=525
+n	456	Z	TYPE_PARAMETER	=448
+n	4560	j	LOCAL_VARIABLE	=1109
+n	4569	hr	METHOD	=1048
+n	4598	g	METHOD	=641
+n	4600	b	FIELD	=525
+n	4610	An	ANNOTATION_TYPE	=246
+n	4612	v	METHOD	=92
+n	4618	q27	LOCAL_VARIABLE	=4588
+n	4621	Q	CLASS	=413
+n	464	java	PACKAGE	~java
+n	469	util	PACKAGE	~java.util
+n	478	function	PACKAGE	~java.util.function
+n	487	Consumer	INTERFACE	~java.util.function.Consumer
+n	489	Z	TYPE_PARAMETER	=448
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	5	java	PACKAGE	~java
+n	541	Object	CLASS	~java.lang.Object
+n	572	String	CLASS	~java.lang.String
+n	605	Z	TYPE_PARAMETER	=601
+n	609	Z	TYPE_PARAMETER	=601
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	623	z	PARAMETER	=610
+n	640	Object	CLASS	~java.lang.Object
+n	649	Object	CLASS	~java.lang.Object
+n	663	z	PARAMETER	=650
+n	680	Object	CLASS	~java.lang.Object
+n	690	Object	CLASS	~java.lang.Object
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	700	String	CLASS	~java.lang.String
+n	714	z	PARAMETER	=701
+n	731	String	CLASS	~java.lang.String
+n	741	Object	CLASS	~java.lang.Object
+n	773	java	PACKAGE	~java
+n	778	util	PACKAGE	~java.util
+n	783	List	INTERFACE	~java.util.List
+n	790	String	CLASS	~java.lang.String
+n	801	Object	CLASS	~java.lang.Object
+n	842	Z	TYPE_PARAMETER	=830
+n	850	java	PACKAGE	~java
+n	855	util	PACKAGE	~java.util
+n	864	function	PACKAGE	~java.util.function
+n	873	Consumer	INTERFACE	~java.util.function.Consumer
+n	875	Z	TYPE_PARAMETER	=830
+n	899	java	PACKAGE	~java
+n	904	util	PACKAGE	~java.util
+n	913	function	PACKAGE	~java.util.function
+n	922	Consumer	INTERFACE	~java.util.function.Consumer
+n	924	Z	TYPE_PARAMETER	=892
+n	934	java	PACKAGE	~java
+n	939	util	PACKAGE	~java.util
+n	948	function	PACKAGE	~java.util.function
+n	957	Consumer	INTERFACE	~java.util.function.Consumer
+n	959	Z	TYPE_PARAMETER	=892
+n	974	c	PARAMETER	=961
+n	997	java	PACKAGE	~java
+p	350	Z
+p	385	Y
+p	422	Z
+p	448	Z
+p	601	Z
+p	830	Z
+p	892	Z
+t	1237	CLASS	A$1	anonymous	-
+t	1337	CLASS	A$2	anonymous	-
+t	1443	CLASS	A$3	anonymous	-
+t	1541	CLASS	A$4	anonymous	-
+t	1649	CLASS	A$5	anonymous	-
+t	1779	CLASS	A$6	anonymous	-
+t	1927	CLASS	A$7	anonymous	-
+t	2086	CLASS	A$8	anonymous	-
+t	2242	CLASS	A$9	anonymous	-
+t	2393	CLASS	A$10	anonymous	-
+t	246	ANNOTATION_TYPE	An	top	An
+t	2537	CLASS	A$11	anonymous	-
+t	2678	CLASS	A$12	anonymous	-
+t	2798	CLASS	A$13	anonymous	-
+t	282	ANNOTATION_TYPE	N	top	N
+t	2939	CLASS	A$14	anonymous	-
+t	298	ENUM	E	top	E
+t	3085	CLASS	A$15	anonymous	-
+t	3240	CLASS	A$16	anonymous	-
+t	341	CLASS	C	top	C
+t	3451	CLASS	A$17	anonymous	-
+t	3555	CLASS	A$18	anonymous	-
+t	3661	CLASS	A$19	anonymous	-
+t	3765	CLASS	A$20	anonymous	-
+t	3889	CLASS	A$21	anonymous	-
+t	3999	CLASS	A$22	anonymous	-
+t	4101	CLASS	A$23	anonymous	-
+t	413	CLASS	Q	top	Q
+t	4204	CLASS	A$24	anonymous	-
+t	4304	CLASS	A$25	anonymous	-
+t	439	CLASS	D	top	D
+t	4414	CLASS	A$26	anonymous	-
+t	4521	CLASS	A$27	anonymous	-
+t	4629	CLASS	A$28	anonymous	-
+t	4677	CLASS	A	top	A
+t	499	CLASS	B	top	B
+v	1029	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1060	r	PARAMETER	e	-	param	Runnable	false
+v	1074	z2	FIELD	-	-	field	Object	false
+v	1109	j	LOCAL_VARIABLE	e	-	local	var	false
+v	1158	q0	LOCAL_VARIABLE	e	-	local	var	false
+v	1198	q0	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1259	q1	LOCAL_VARIABLE	e	-	local	var	false
+v	1298	q1	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1359	q2	LOCAL_VARIABLE	e	-	local	var	false
+v	1404	q2	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1465	q3	LOCAL_VARIABLE	e	-	local	var	false
+v	1502	q3	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1563	q4	LOCAL_VARIABLE	e	-	local	var	false
+v	1610	q4	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1671	q5	LOCAL_VARIABLE	e	-	local	var	false
+v	1740	q5	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1801	q6	LOCAL_VARIABLE	e	-	local	var	false
+v	1888	q6	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	1949	q7	LOCAL_VARIABLE	e	-	local	var	false
+v	2047	q7	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2108	q8	LOCAL_VARIABLE	e	-	local	var	false
+v	2203	q8	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2264	q9	LOCAL_VARIABLE	e	-	local	var	false
+v	2354	q9	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2415	q10	LOCAL_VARIABLE	e	-	local	var	false
+v	2454	x	LOCAL_VARIABLE	e	-	local	Object	false
+v	2496	q10	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2559	q11	LOCAL_VARIABLE	e	-	local	var	false
+v	2595	x	LOCAL_VARIABLE	e	-	local	int	false
+v	2637	q11	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2700	q12	LOCAL_VARIABLE	e	-	local	var	false
+v	2757	q12	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	2820	q13	LOCAL_VARIABLE	e	-	local	var	false
+v	2898	q13	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	292	X	ENUM_CONSTANT	sf	-	field	E	false
+v	295	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	2961	q14	LOCAL_VARIABLE	e	-	local	var	false
+v	3044	q14	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3107	q15	LOCAL_VARIABLE	e	-	local	var	false
+v	313	f	FIELD	-	-	field	int	false
+v	3199	q15	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3262	q16	LOCAL_VARIABLE	e	-	local	var	false
+v	3329	w	LOCAL_VARIABLE	e	-	local	Object	false
+v	333	o	PARAMETER	e	-	param	Object	false
+v	3410	q16	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3473	q17	LOCAL_VARIABLE	e	-	local	var	false
+v	3514	q17	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	357	x	FIELD	-	-	field	Z	false
+v	3577	q18	LOCAL_VARIABLE	e	-	local	var	false
+v	3620	q18	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3683	q19	LOCAL_VARIABLE	e	-	local	var	false
+v	3724	q19	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	377	o	PARAMETER	e	-	param	Object	false
+v	3787	q20	LOCAL_VARIABLE	e	-	local	var	false
+v	3848	q20	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	3911	q21	LOCAL_VARIABLE	e	-	local	var	false
+v	395	y	PARAMETER	e	-	param	Y	false
+v	3958	q21	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	4021	q22	LOCAL_VARIABLE	e	-	local	var	false
+v	4060	q22	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	4123	q23	LOCAL_VARIABLE	e	-	local	var	false
+v	4163	q23	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	4226	q24	LOCAL_VARIABLE	e	-	local	var	false
+v	4263	q24	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	431	z	PARAMETER	e	-	param	Z	false
+v	4326	q25	LOCAL_VARIABLE	e	-	local	var	false
+v	4373	q25	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	4436	q26	LOCAL_VARIABLE	e	-	local	var	false
+v	4480	q26	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	4543	q27	LOCAL_VARIABLE	e	-	local	var	false
+v	457	z	PARAMETER	e	-	param	Z	false
+v	4588	q27	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	491	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	525	b	FIELD	s	-	field	boolean	false
+v	542	o	FIELD	s	-	field	Object	false
+v	556	i	FIELD	s	-	field	int	false
+v	573	t	FIELD	s	-	field	String	false
+v	589	ia	FIELD	s	-	field	int[]	false
+v	610	z	PARAMETER	e	-	param	Z	false
+v	650	z	PARAMETER	e	-	param	Object	false
+v	691	y	PARAMETER	e	-	param	Object	false
+v	701	z	PARAMETER	e	-	param	String	false
+v	742	z	PARAMETER	e	-	param	Object	false
+v	802	z	PARAMETER	e	-	param	Object	false
+v	843	z	PARAMETER	e	-	param	Z	false
+v	877	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	961	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
 # late-choice-between-the-same
 a	140	read	-	-
 a	143	-	-	known
@@ -15951,6 +20195,392 @@ t	120	CLASS	A	top	A
 v	17	s	FIELD	-	-	field	String	false
 v	34	o	PARAMETER	e	-	param	Object	false
 v	65	s	BINDING_VARIABLE	e	-	pattern	String	false
+# open-late-choice-and-a-qualified-string-from-elsewhere
+a	1164	read	-	-
+a	1171	read	-	closed
+a	1181	-	-	known
+a	1187	read	-	closed
+a	1190	-	-	known
+a	206	read	-	-
+a	209	-	-	known
+a	223	-	-	known
+a	225	read	-	closed
+a	228	-	-	known
+a	243	-	-	known
+a	356	-	-	known
+a	389	-	-	known
+a	394	-	-	known
+a	408	read	own	closed
+a	430	-	-	known
+a	456	-	-	known
+a	489	-	-	known
+a	605	-	-	known
+a	609	-	-	known
+a	623	read	own	closed
+a	663	read	own	closed
+a	70	read	-	-
+a	714	read	own	closed
+a	842	-	-	known
+a	875	-	-	known
+a	924	-	-	known
+a	959	-	-	known
+a	974	read	own	closed
+m	1048	hr	METHOD	true	true	false	-	void	Runnable
+m	1096	m	METHOD	false	true	false	-	void	-
+m	114	s	METHOD	false	false	false	-	String	-
+m	135	y	METHOD	false	false	false	-	byte	-
+m	156	w	METHOD	false	false	false	-	int[]	-
+m	182	c	METHOD	false	false	false	-	Class<?>	-
+m	210	e	METHOD	false	false	false	-	E	-
+m	229	n	METHOD	false	false	false	-	N	-
+m	266	v	METHOD	false	false	false	-	int	-
+m	316	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	324	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	360	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	368	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	390	id	METHOD	false	true	false	-	Y	Y
+m	427	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	453	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	606	f	METHOD	true	true	false	-	Z	Z
+m	641	g	METHOD	true	true	false	-	Object	Object
+m	681	gg	METHOD	true	true	false	-	Object	Object,String
+m	732	hs	METHOD	true	true	false	-	String	Object
+m	792	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	838	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	92	v	METHOD	false	false	false	-	int	-
+m	926	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+m	990	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+n	10	lang	PACKAGE	~java.lang
+n	1002	util	PACKAGE	~java.util
+n	1011	function	PACKAGE	~java.util.function
+n	1020	Consumer	INTERFACE	~java.util.function.Consumer
+n	1027	String	CLASS	~java.lang.String
+n	1059	Runnable	INTERFACE	~java.lang.Runnable
+n	1112	java	PACKAGE	~java
+n	1117	lang	PACKAGE	~java.lang
+n	1124	String	CLASS	~java.lang.String
+n	113	String	CLASS	~java.lang.String
+n	1133	java	PACKAGE	~java
+n	1138	util	PACKAGE	~java.util
+n	1142	jar	PACKAGE	~java.util.jar
+n	1150	JarFile	CLASS	~java.util.jar.JarFile
+n	1164	MANIFEST_NAME	FIELD	~java.util.jar.JarFile.MANIFEST_NAME
+n	1169	g	METHOD	=641
+n	1171	b	FIELD	=525
+n	1181	An	ANNOTATION_TYPE	=246
+n	1183	v	METHOD	=92
+n	1187	k	FIELD	=1084
+n	1190	Q	CLASS	=413
+n	178	Class	CLASS	~java.lang.Class
+n	200	Object	CLASS	~java.lang.Object
+n	206	class	FIELD	~java.lang.Object.class
+n	209	E	ENUM	=298
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	223	E	ENUM	=298
+n	225	X	ENUM_CONSTANT	=292
+n	228	N	ANNOTATION_TYPE	=282
+n	243	N	ANNOTATION_TYPE	=282
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	33	java	PACKAGE	~java
+n	332	Object	CLASS	~java.lang.Object
+n	356	Z	TYPE_PARAMETER	=350
+n	376	Object	CLASS	~java.lang.Object
+n	38	lang	PACKAGE	~java.lang
+n	389	Y	TYPE_PARAMETER	=385
+n	394	Y	TYPE_PARAMETER	=385
+n	408	y	PARAMETER	=395
+n	430	Z	TYPE_PARAMETER	=422
+n	456	Z	TYPE_PARAMETER	=448
+n	464	java	PACKAGE	~java
+n	469	util	PACKAGE	~java.util
+n	478	function	PACKAGE	~java.util.function
+n	487	Consumer	INTERFACE	~java.util.function.Consumer
+n	489	Z	TYPE_PARAMETER	=448
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	5	java	PACKAGE	~java
+n	541	Object	CLASS	~java.lang.Object
+n	572	String	CLASS	~java.lang.String
+n	605	Z	TYPE_PARAMETER	=601
+n	609	Z	TYPE_PARAMETER	=601
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	623	z	PARAMETER	=610
+n	640	Object	CLASS	~java.lang.Object
+n	649	Object	CLASS	~java.lang.Object
+n	663	z	PARAMETER	=650
+n	680	Object	CLASS	~java.lang.Object
+n	690	Object	CLASS	~java.lang.Object
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	700	String	CLASS	~java.lang.String
+n	714	z	PARAMETER	=701
+n	731	String	CLASS	~java.lang.String
+n	741	Object	CLASS	~java.lang.Object
+n	773	java	PACKAGE	~java
+n	778	util	PACKAGE	~java.util
+n	783	List	INTERFACE	~java.util.List
+n	790	String	CLASS	~java.lang.String
+n	801	Object	CLASS	~java.lang.Object
+n	842	Z	TYPE_PARAMETER	=830
+n	850	java	PACKAGE	~java
+n	855	util	PACKAGE	~java.util
+n	864	function	PACKAGE	~java.util.function
+n	873	Consumer	INTERFACE	~java.util.function.Consumer
+n	875	Z	TYPE_PARAMETER	=830
+n	899	java	PACKAGE	~java
+n	904	util	PACKAGE	~java.util
+n	913	function	PACKAGE	~java.util.function
+n	922	Consumer	INTERFACE	~java.util.function.Consumer
+n	924	Z	TYPE_PARAMETER	=892
+n	934	java	PACKAGE	~java
+n	939	util	PACKAGE	~java.util
+n	948	function	PACKAGE	~java.util.function
+n	957	Consumer	INTERFACE	~java.util.function.Consumer
+n	959	Z	TYPE_PARAMETER	=892
+n	974	c	PARAMETER	=961
+n	997	java	PACKAGE	~java
+p	350	Z
+p	385	Y
+p	422	Z
+p	448	Z
+p	601	Z
+p	830	Z
+p	892	Z
+t	1198	CLASS	A$1	anonymous	-
+t	1213	CLASS	A	top	A
+t	246	ANNOTATION_TYPE	An	top	An
+t	282	ANNOTATION_TYPE	N	top	N
+t	298	ENUM	E	top	E
+t	341	CLASS	C	top	C
+t	413	CLASS	Q	top	Q
+t	439	CLASS	D	top	D
+t	499	CLASS	B	top	B
+v	1029	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1060	r	PARAMETER	e	-	param	Runnable	false
+v	1084	k	FIELD	sf	Integer 1	field	int	false
+v	1125	k	LOCAL_VARIABLE	f	String META-INF/MANIFEST.MF	local	java.lang.String	false
+v	292	X	ENUM_CONSTANT	sf	-	field	E	false
+v	295	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	313	f	FIELD	-	-	field	int	false
+v	333	o	PARAMETER	e	-	param	Object	false
+v	357	x	FIELD	-	-	field	Z	false
+v	377	o	PARAMETER	e	-	param	Object	false
+v	395	y	PARAMETER	e	-	param	Y	false
+v	431	z	PARAMETER	e	-	param	Z	false
+v	457	z	PARAMETER	e	-	param	Z	false
+v	491	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	525	b	FIELD	s	-	field	boolean	false
+v	542	o	FIELD	s	-	field	Object	false
+v	556	i	FIELD	s	-	field	int	false
+v	573	t	FIELD	s	-	field	String	false
+v	589	ia	FIELD	s	-	field	int[]	false
+v	610	z	PARAMETER	e	-	param	Z	false
+v	650	z	PARAMETER	e	-	param	Object	false
+v	691	y	PARAMETER	e	-	param	Object	false
+v	701	z	PARAMETER	e	-	param	String	false
+v	742	z	PARAMETER	e	-	param	Object	false
+v	802	z	PARAMETER	e	-	param	Object	false
+v	843	z	PARAMETER	e	-	param	Z	false
+v	877	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	961	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+# open-late-choice-and-a-type-with-the-name-a-static-import-may-have
+a	1005	read	own	closed
+a	101	read	-	-
+a	1203	read	-	closed
+a	1213	-	-	known
+a	1219	-	-	known
+a	1221	read	-	closed
+a	1225	read	-	closed
+a	1228	-	-	known
+a	1246	-	-	known
+a	1257	-	-	known
+a	1259	read	-	closed
+a	1263	read	-	closed
+a	1266	-	-	known
+a	237	read	-	-
+a	240	-	-	known
+a	254	-	-	known
+a	256	read	-	closed
+a	259	-	-	known
+a	274	-	-	known
+a	387	-	-	known
+a	420	-	-	known
+a	425	-	-	known
+a	439	read	own	closed
+a	461	-	-	known
+a	487	-	-	known
+a	520	-	-	known
+a	636	-	-	known
+a	640	-	-	known
+a	654	read	own	closed
+a	694	read	own	closed
+a	745	read	own	closed
+a	873	-	-	known
+a	906	-	-	known
+a	955	-	-	known
+a	990	-	-	known
+m	1021	hc	METHOD	true	true	false	-	void	java.util.function.Consumer<String>
+m	1079	hr	METHOD	true	true	false	-	void	Runnable
+m	1170	m	METHOD	false	true	false	-	void	-
+m	123	v	METHOD	false	false	false	-	int	-
+m	145	s	METHOD	false	false	false	-	String	-
+m	166	y	METHOD	false	false	false	-	byte	-
+m	187	w	METHOD	false	false	false	-	int[]	-
+m	213	c	METHOD	false	false	false	-	Class<?>	-
+m	241	e	METHOD	false	false	false	-	E	-
+m	260	n	METHOD	false	false	false	-	N	-
+m	297	v	METHOD	false	false	false	-	int	-
+m	347	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	355	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	391	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	399	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	421	id	METHOD	false	true	false	-	Y	Y
+m	458	<init>	CONSTRUCTOR	false	true	false	-	-	Z
+m	484	<init>	CONSTRUCTOR	false	true	false	-	-	Z,java.util.function.Consumer<Z>
+m	637	f	METHOD	true	true	false	-	Z	Z
+m	672	g	METHOD	true	true	false	-	Object	Object
+m	712	gg	METHOD	true	true	false	-	Object	Object,String
+m	763	hs	METHOD	true	true	false	-	String	Object
+m	823	hl	METHOD	true	true	false	-	java.util.List<String>	Object
+m	869	ff	METHOD	true	true	false	-	void	Z,java.util.function.Consumer<Z>
+m	957	cid	METHOD	true	true	false	-	java.util.function.Consumer<Z>	java.util.function.Consumer<Z>
+n	1005	c	PARAMETER	=992
+n	101	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	1028	java	PACKAGE	~java
+n	1033	util	PACKAGE	~java.util
+n	1042	function	PACKAGE	~java.util.function
+n	1051	Consumer	INTERFACE	~java.util.function.Consumer
+n	1058	String	CLASS	~java.lang.String
+n	1090	Runnable	INTERFACE	~java.lang.Runnable
+n	1188	String	CLASS	~java.lang.String
+n	1201	g	METHOD	=672
+n	1203	b	FIELD	=556
+n	1213	An	ANNOTATION_TYPE	=277
+n	1215	v	METHOD	=123
+n	1219	T	CLASS	=1140
+n	1221	k	FIELD	=1132
+n	1225	k	FIELD	=1158
+n	1228	Q	CLASS	=444
+n	1246	An	ANNOTATION_TYPE	=277
+n	1248	s	METHOD	=145
+n	1257	T	CLASS	=1140
+n	1259	k	FIELD	=1132
+n	1263	k	FIELD	=1158
+n	1266	Q	CLASS	=444
+n	144	String	CLASS	~java.lang.String
+n	18	java	PACKAGE	~java
+n	209	Class	CLASS	~java.lang.Class
+n	23	util	PACKAGE	~java.util
+n	231	Object	CLASS	~java.lang.Object
+n	237	class	FIELD	~java.lang.Object.class
+n	240	E	ENUM	=329
+n	254	E	ENUM	=329
+n	256	X	ENUM_CONSTANT	=323
+n	259	N	ANNOTATION_TYPE	=313
+n	27	Map	INTERFACE	~java.util.Map
+n	274	N	ANNOTATION_TYPE	=313
+n	29	*	-	-
+n	36	java	PACKAGE	~java
+n	363	Object	CLASS	~java.lang.Object
+n	387	Z	TYPE_PARAMETER	=381
+n	407	Object	CLASS	~java.lang.Object
+n	41	lang	PACKAGE	~java.lang
+n	420	Y	TYPE_PARAMETER	=416
+n	425	Y	TYPE_PARAMETER	=416
+n	439	y	PARAMETER	=426
+n	461	Z	TYPE_PARAMETER	=453
+n	487	Z	TYPE_PARAMETER	=479
+n	495	java	PACKAGE	~java
+n	500	util	PACKAGE	~java.util
+n	509	function	PACKAGE	~java.util.function
+n	518	Consumer	INTERFACE	~java.util.function.Consumer
+n	52	annotation	PACKAGE	~java.lang.annotation
+n	520	Z	TYPE_PARAMETER	=479
+n	572	Object	CLASS	~java.lang.Object
+n	59	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	603	String	CLASS	~java.lang.String
+n	636	Z	TYPE_PARAMETER	=632
+n	64	java	PACKAGE	~java
+n	640	Z	TYPE_PARAMETER	=632
+n	654	z	PARAMETER	=641
+n	671	Object	CLASS	~java.lang.Object
+n	680	Object	CLASS	~java.lang.Object
+n	69	lang	PACKAGE	~java.lang
+n	694	z	PARAMETER	=681
+n	711	Object	CLASS	~java.lang.Object
+n	721	Object	CLASS	~java.lang.Object
+n	731	String	CLASS	~java.lang.String
+n	745	z	PARAMETER	=732
+n	762	String	CLASS	~java.lang.String
+n	772	Object	CLASS	~java.lang.Object
+n	80	annotation	PACKAGE	~java.lang.annotation
+n	804	java	PACKAGE	~java
+n	809	util	PACKAGE	~java.util
+n	814	List	INTERFACE	~java.util.List
+n	821	String	CLASS	~java.lang.String
+n	832	Object	CLASS	~java.lang.Object
+n	873	Z	TYPE_PARAMETER	=861
+n	881	java	PACKAGE	~java
+n	886	util	PACKAGE	~java.util
+n	895	function	PACKAGE	~java.util.function
+n	904	Consumer	INTERFACE	~java.util.function.Consumer
+n	906	Z	TYPE_PARAMETER	=861
+n	92	ElementType	ENUM	~java.lang.annotation.ElementType
+n	930	java	PACKAGE	~java
+n	935	util	PACKAGE	~java.util
+n	944	function	PACKAGE	~java.util.function
+n	953	Consumer	INTERFACE	~java.util.function.Consumer
+n	955	Z	TYPE_PARAMETER	=923
+n	965	java	PACKAGE	~java
+n	970	util	PACKAGE	~java.util
+n	979	function	PACKAGE	~java.util.function
+n	988	Consumer	INTERFACE	~java.util.function.Consumer
+n	990	Z	TYPE_PARAMETER	=923
+p	381	Z
+p	416	Y
+p	453	Z
+p	479	Z
+p	632	Z
+p	861	Z
+p	923	Z
+t	1140	CLASS	A$T	member	A.T
+t	1236	CLASS	A$1	anonymous	-
+t	1274	CLASS	A$2	anonymous	-
+t	1282	CLASS	A	top	A
+t	277	ANNOTATION_TYPE	An	top	An
+t	313	ANNOTATION_TYPE	N	top	N
+t	329	ENUM	E	top	E
+t	372	CLASS	C	top	C
+t	444	CLASS	Q	top	Q
+t	470	CLASS	D	top	D
+t	530	CLASS	B	top	B
+v	1060	c	PARAMETER	e	-	param	java.util.function.Consumer<String>	false
+v	1091	r	PARAMETER	e	-	param	Runnable	false
+v	1132	k	FIELD	sf	Integer 1	field	int	false
+v	1158	k	FIELD	sf	Integer 2	field	int	false
+v	1189	k	LOCAL_VARIABLE	f	String a	local	String	false
+v	323	X	ENUM_CONSTANT	sf	-	field	E	false
+v	326	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	344	f	FIELD	-	-	field	int	false
+v	364	o	PARAMETER	e	-	param	Object	false
+v	388	x	FIELD	-	-	field	Z	false
+v	408	o	PARAMETER	e	-	param	Object	false
+v	426	y	PARAMETER	e	-	param	Y	false
+v	462	z	PARAMETER	e	-	param	Z	false
+v	488	z	PARAMETER	e	-	param	Z	false
+v	522	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	556	b	FIELD	s	-	field	boolean	false
+v	573	o	FIELD	s	-	field	Object	false
+v	587	i	FIELD	s	-	field	int	false
+v	604	t	FIELD	s	-	field	String	false
+v	620	ia	FIELD	s	-	field	int[]	false
+v	641	z	PARAMETER	e	-	param	Z	false
+v	681	z	PARAMETER	e	-	param	Object	false
+v	722	y	PARAMETER	e	-	param	Object	false
+v	732	z	PARAMETER	e	-	param	String	false
+v	773	z	PARAMETER	e	-	param	Object	false
+v	833	z	PARAMETER	e	-	param	Object	false
+v	874	z	PARAMETER	e	-	param	Z	false
+v	908	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
+v	992	c	PARAMETER	e	-	param	java.util.function.Consumer<Z>	false
 # open-late-choice-and-the-type-of-a-constant-from-elsewhere
 a	1010	read	-	closed
 a	1020	-	-	known
