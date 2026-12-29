@@ -31,6 +31,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 
+from .c_builtin_args import GENERIC_ARITY
 from .c_constant import has_statement_expression
 from .c_types import B, quals_of, strip_cvr, unqual
 
@@ -565,6 +566,11 @@ class AttributeChecks:
         self.bound_errors(chain, ())
         self.check_attribute_parse([g for g in trailing if first is not None and g > first])
 
+    def known_builtin(self, name):
+        """``name`` is a builtin function that takes its arguments as a prototype has them (`__builtin_abs`)."""
+        return isinstance(name, str) and name.startswith("__builtin_") and name in GENERIC_ARITY \
+            and self.lookup(name) is None
+
     def void_arithmetic(self, e):
         """Arithmetic on a pointer to void or to a function in ``e`` (pedantic), as check_pointer_arithmetic and
         check_increment word it of a built node."""
@@ -597,6 +603,7 @@ class AttributeChecks:
         if kind in ("GNUTypeof", "AtomicType") and isinstance(e.get("operand") or e.get("target"), dict):
             self.typeof_checked.add(id(e.get("operand") or e.get("target")))
         if (kind == "AssignmentExpression" or kind == "CompoundLiteral" and (self.fn is None or self.nonfn_ctx)
+                or kind == "CallExpression" and isinstance(e["callee"], dict) and self.known_builtin(e["callee"].get("name"))
                 or kind == "BuiltinExpression" and e.get("name") == "__builtin_bit_cast") \
                 and not has_statement_expression(e) and not self.names_unresolved(e) and not self.defines_tag(e):
             self.release(self.with_built(e, ()))    # (in the order of the builder's walk)

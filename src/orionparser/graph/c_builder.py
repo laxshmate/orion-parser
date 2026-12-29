@@ -2763,7 +2763,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         out = []
         for group in held[:2]:
             for kept in list(group):
-                span = self.start_of(kept[2]), self.end_of(kept[2])
+                span = (self.start_of(kept[2]), self.end_of(kept[2])) if kept[2] is not None else (kept[0], kept[0])
                 if None not in span and any(None not in whole and whole[0] <= span[0] and span[1] <= whole[1]
                                             and span != whole for whole in spans):
                     group.remove(kept)

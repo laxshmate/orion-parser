@@ -1410,7 +1410,14 @@ class TypeChecks:
             if name == "__builtin_convertvector":
                 return unqual(self.type_name_ft(e["arguments"][1]))
             if name == "__builtin_bit_cast":
-                return unqual(self.type_name_ft(e["arguments"][0]))
+                # (what is wrong with its type is found once the operand is read: made_after)
+                target, made = e["arguments"][0], []
+                if self.cast_types is None:
+                    self.cast_types = {}
+                self.cast_types[id(target)] = e
+                held = self.hold(lambda: made.append(self.type_name_ft(target)))
+                self.release(self.made_after(e, target, held))
+                return unqual(made[0])
             return None
         if kind == "GNULabelAddress":
             return ("p", B("void"), _NO_QUALS)
