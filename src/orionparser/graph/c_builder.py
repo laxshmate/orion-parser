@@ -3710,9 +3710,6 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         self.ast(node, self.expr(e["expression"]), "operand", 0)
         self.unevaluated -= 1
         self.unevaluated_operand -= 1
-        for association in e["associations"] if not self.defines_tag(e["associations"]) else ():       # (a tag of another kind, before the types are compared)
-            if association["target"] is not None:
-                self.type_name_tags(association["target"])
         if self.defines_tag(e["associations"]):
             selected = self.generic_selected(e)
         else:

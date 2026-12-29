@@ -920,6 +920,11 @@ class DeclChecks:
             if base is None:
                 self.check_new_tag_element(p["specifiers"], pchain)
             near, last = self.near_attributes(last, name_at)
+            if near:                    # (two attributes of one chunk: as written)
+                vectors = [kept for kept in made if kept not in specified and "vector" in kept[1]
+                           and self.chunk_attribute(kept[0], pchain)]
+                near = self.in_place([kept[:3] for kept in vectors], near)
+                specified += vectors
             self.check_declarator_shape(self.defined_base(base, p["specifiers"]), pchain, name, p["specifiers"], near)
             for d in reversed(pchain):
                 size = d.get("size") if d["type"] == "ArrayDeclarator" else None

@@ -1100,6 +1100,13 @@ def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, r
                         and bisect_right(result.offsets, error.offset) - 1 >= first:
                     return None
             result = result or getattr(error, "preprocessed", None)
+            if result is not None and "no previous prototype for function" in message \
+                    and isinstance(getattr(error, "offset", None), int):
+                # (-Wmissing-prototypes: ActOnFinishFunctionBody, once the `}` of the body is read)
+                from bisect import bisect_right
+                after = _after_body(result.tokens, bisect_right(result.offsets, error.offset) - 1)
+                if after is not None and (after.line, after.col) >= tuple(pp_place[1:]):
+                    return None
             if result is not None and "with tag type that does not match" in message \
                     and isinstance(getattr(error, "offset", None), int):
                 # (a tag is acted on once the token after it is read: `enum s 'ab;`)
@@ -1120,6 +1127,16 @@ def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, r
     if place is None or place[0] != pp_place[0] or place[1:] >= pp_place[1:]:
         return None
     return message
+
+
+def _after_body(tokens, at):
+    """The `}` of the first `{ }` after ``tokens[at]``, or None."""
+    depth = 0
+    for token in tokens[max(at, 0):]:
+        depth += {"{": 1, "}": -1}.get(token.text, 0)
+        if token.text == "}" and depth <= 0:
+            return token
+    return None
 
 
 def _after_tag(tokens, at):
