@@ -1115,3 +1115,14 @@ Maker の申告(司令塔は未確認):
   - gen18〜23 の新しい種での「正解 → 決めない」のうち、`5f46ecaf` 比の 28、`f04bfccf` 比の 131 は 1 個ずつ見ていない。
   - 型を書かないラムダの引数 18(`578a03a9` 比。代表 6 形で両方受理を確認)。
   - `effectively_final` の差 2 個(以前からの誤り)。
+
+司令塔の測り直し(`lang21`、固定した木 `/home/user/wt/s21` = `032949d7`、2026-12-29 14:13〜15:23 UTC):
+
+| 検査 | 結果 |
+|---|---|
+| pytest(`tests/languages/java`、`tests/graph_java`) | 696 passed、exit 0 |
+| 事例(`check_java_names.py`) | 差 0、exit 0 |
+| 変異 | 428 種、見逃し 0、exit 0 |
+| 全 JDK(`--all`) | 差 0、validation_problems 0、exit 0 |
+
+Checker の集合での wrong と退行は司令塔は測っていない。独立の検証(Checker JA1h)に任せる。
