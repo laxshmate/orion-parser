@@ -1218,7 +1218,7 @@ def statement_tokens(grammar, parser, collected):
         if token.type == "LBRACKET" and getattr(previous, "starts_statement", False):
             if not accepts_lookahead(parser, "BIND_ARRAY"):
                 raise grammar.error(token.lexpos, "let [ at start of expression statement")
-        if previous and previous.type == "THROW" and token.lineno > previous.lineno and accepts_lookahead(parser, "IDENTIFIER"):
+        if previous and previous.type == "THROW" and token.lineno > previous.lineno and accepts_lookahead(parser, "REGEXP"):
             raise grammar.error(token.lexpos, "line break after throw")
         if accepts_lookahead(parser, "DO_SEMI"):
             if token.type == "SEMICOLON":

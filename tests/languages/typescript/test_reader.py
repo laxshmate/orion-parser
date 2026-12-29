@@ -122,6 +122,7 @@ def test_a_comment_of_one_reading_with_a_statement_of_the_other():
     ("x.d.ts", "class C { static { await /x/ } }", ["ClassDeclaration"]),
     ("x.mts", "for (;;) { await /`/; continue\nawait /z/ }", ["ForStatement"]),
     ("x.mts", "@a let\n~a", ["VariableDeclaration", "ExpressionStatement"]),
+    ("x.ts", "class C { throw\n static { a } }", ["ClassDeclaration"]),
 ])
 def test_accepted_forms(name, source, kinds):
     assert verdict(name, source) == kinds
