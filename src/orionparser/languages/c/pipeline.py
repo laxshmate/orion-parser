@@ -2573,7 +2573,15 @@ class CGrammar(DeclarationRules, LexicalRules):
                     self.p_error(token)             # (nothing of the kind may stand there: `int (x __attribute__`)
                 kinds = [sym.type for sym in parser.symstack[-4:]]
                 if kinds[-1:] == ["TYPE"] and not self.tolerant:
-                    self.reduce_for(";")            # (`int char __attribute__(aligned) x;`: the specifiers before it)
+                    # (`int char __attribute__(aligned) x;`: what the specifiers before it say of each other)
+                    saved = parser.symstack[:], parser.statestack[:]
+                    try:
+                        self.reduce_for(";")
+                    except CParseError as error:
+                        if "cannot combine with previous" in error.message:
+                            raise
+                    finally:
+                        parser.symstack[:], parser.statestack[:] = saved
                 if self.stack_prefix(parser, "INC") is not None and self.stack_prefix(parser, "NUMBER") is None:
                     self.p_error(token)             # (after an expression)
                 if not getattr(token, "asm_group", None) and not self.tolerant and self.type_name_chunk_read(parser):
