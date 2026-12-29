@@ -39,6 +39,10 @@ _DEFERRED = frozenset(("ParenthesizedExpression", "ConditionalExpression", "Swit
 _INTRODUCES = frozenset(("IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "LabeledStatement"))
 _FOUND, _BLOCKED, _UNCERTAIN, _NOWHERE = "found", "blocked", "uncertain", "nowhere"
 _UNSET = object()
+_ERRONEOUS = object()                           # a variable without a type for javac (``untyped``)
+_PERHAPS = object()                             # that, or something from elsewhere that is not known
+_OTHER = object()                               # a type of an annotation element that is no primitive type, String or Class
+_SAMPLES = {"String": ("String", "a"), "boolean": ("boolean", True), **{kind: K.convert(("int", 1), kind) for kind in K.NUMERIC}}
 
 
 class _Map:
@@ -82,6 +86,27 @@ class _Scope:
         self.clause = kind == "header"  # not in a part of an expression (``branch``)
         self.near = near                # header: the innermost scope around it, when that is not ``parent``
         self.other = other              # header: the same with another ``near``; which one holds is not known
+
+
+class _Outermost:
+    """What ``get`` finds in all scopes inside of the innermost class body.  Of two with the same name the outer one counts:
+    javac enters them in the scope of a header from the newest to the oldest, and finds what was entered last
+    (``TypeEnter.baseEnv``).  (An annotation of a type at the top is in no class body; javac rejects a call there.)"""
+    __slots__ = ("scope", "what")
+
+    def __init__(self, scope, what):
+        self.scope = scope
+        self.what = what
+
+    def get(self, name):
+        found, scope, what = None, self.scope, self.what
+        while scope.cls is None and scope.parent is not None:
+            if scope.certain:
+                found = getattr(scope, what).get(name, found)
+            scope = scope.parent
+        if what == "types" and scope.cls is not None and scope.cls.local:
+            found = scope.cls.params.get(name, found)
+        return found
 
 
 class _Owner:
@@ -137,7 +162,7 @@ class _Type:
 
 class _Var:
     __slots__ = ("name", "kind", "node", "owner", "scope", "written", "dims", "init", "final", "private", "static",
-                 "constant", "captured", "maybe_captured", "writes", "maybe_written", "ast")
+                 "constant", "captured", "maybe_captured", "writes", "maybe_written", "ast", "untyped")
 
     def __init__(self, name, kind, ast, written, dims, *, init=None, final=False, private=False, static=False,
                  owner=None, scope=None):
@@ -158,13 +183,39 @@ class _Var:
         self.maybe_captured = False     # used from inside, if the name is not something else
         self.writes = []                # the NameExpressions that are assigned
         self.maybe_written = False
+        self.untyped = False            # its type can be one that javac does not know (``_Undone``)
+
+
+class _Undone:
+    """The initializer of a ``var`` variable in the initializer of a field (``switch``), for what is written in it.  Javac 21
+    looks at it without a type for the variable: whatever is computed from the variable has none either, and javac says
+    nothing about it (spec §6.2).  In a method, an initializer block or a lambda it rejects every use there."""
+    __slots__ = ("var", "outer", "names")
+
+    def __init__(self, var, outer):
+        self.var = var
+        self.outer = outer
+        self.names = {var.name}         # with the variables declared in it that get their type from it
+
+
+class _Value:
+    """The value of an element of an annotation."""
+    __slots__ = ("value", "annotation", "element", "scope", "name", "asked")
+
+    def __init__(self, value, annotation, element, scope):
+        self.value = value
+        self.annotation = annotation
+        self.element = element
+        self.scope = scope              # where the name of the annotation is looked up
+        self.name = None                # the NameExpression in it that is looked at
+        self.asked = 0
 
 
 class _Ctx:
     """Where the walk is: immutable, shared by the siblings of a node."""
-    __slots__ = ("scope", "parent", "owner", "cls", "labels", "entry", "near", "argument", "constant")
+    __slots__ = ("scope", "parent", "owner", "cls", "labels", "entry", "near", "argument", "constant", "undone")
 
-    def __init__(self, scope, parent, owner, cls, labels, entry=None, near=None, argument=None, constant=False):
+    def __init__(self, scope, parent, owner, cls, labels, entry=None, near=None, argument=None, constant=None, undone=None):
         self.scope = scope
         self.parent = parent            # index of the enclosing graph node (ast layer)
         self.owner = owner
@@ -174,10 +225,12 @@ class _Ctx:
         self.near = near                # what the innermost scope is for javac: None (that of ``scope``) or _EMPTY, _ALL
         self.argument = argument        # of a call around, if javac puts off looking at it: (the argument, the _Ctx of the
                                         # call, is that ``new C<>()``?  It always has type arguments to infer)
-        self.constant = constant        # in an annotation: javac takes only constants there
+        self.constant = constant        # in an annotation: the _Value; javac takes only constants there
+        self.undone = undone            # the _Undone around
 
     def but(self, **changes):
-        out = _Ctx(self.scope, self.parent, self.owner, self.cls, self.labels, self.entry, self.near, self.argument, self.constant)
+        out = _Ctx(self.scope, self.parent, self.owner, self.cls, self.labels, self.entry, self.near, self.argument, self.constant,
+                   self.undone)
         for key, value in changes.items():
             setattr(out, key, value)
         return out
@@ -259,6 +312,9 @@ class _Builder:
         self.types = {}                 # id of a type declaration -> _Type
         self.locals = []
         self.choices = {}               # id of an argument -> what is known of the method (``choice``)
+        self.given = {}                 # id of an argument -> the ids of the nodes that can be its value (``gives``)
+        self.behind = {}                # _TypeParam -> what its members come from (``bounds``)
+        self.elements = {}              # id of an annotation interface -> the types of its elements (``element_types``)
         self.bodies = {}                # id of an _Owner -> its blocks and expressions
         self.reach = Reach(self.constant_of)
         self.package = tree["package"]["name"] if tree["package"] else ""
@@ -380,7 +436,8 @@ class _Builder:
         """Enter the fields; the member types as work for ``make_type``."""
         implicit = cls.category in (J.C_INTERFACE, J.C_ANNOTATION)
         for constant in cls.ast.get("constants", ()):
-            self.enter_field(cls, _Var(constant["name"], J.D_ENUM, constant, cls.name, 0, final=True, static=True))
+            self.enter_field(cls, _Var(constant["name"], J.D_ENUM, constant, cls.name, 0, final=True, static=True,
+                                       scope=cls.scope))
         for part in cls.ast.get("components", ()):
             self.enter_field(cls, _Var(part["name"], J.D_RECORD, part, part["parameterType"], int(part["variadic"]),
                                        final=True, private=True, scope=cls.scope))
@@ -631,8 +688,7 @@ class _Builder:
         others = self.resolve_in(names, scope.other, mode)
         if parts[0][2] is others[0][2]:         # (the first part decides the others)
             return parts
-        found = tuple(part[0][2] for part in (parts, others) if part[0][2] is not None)
-        out = [(self.space_of(0, names, mode), _NOWHERE, None, (J.REASON_METHOD, (), found))]
+        out = [(self.space_of(0, names, mode), _NOWHERE, None, (J.REASON_METHOD, (), (parts[0][2], others[0][2])))]
         for index in range(1, len(names)):      # (two types can inherit one member)
             one, other = parts[index], others[index]
             out.append(one if one[1] is _FOUND and other[1] is _FOUND and one[2] is other[2]
@@ -644,52 +700,114 @@ class _Builder:
         """What a part of a dotted name can be before it is looked up."""
         return J.SP_AMBIGUOUS if index < len(names) - 1 or mode == "head" else J.SP_TYPE if mode == "type" else J.SP_VALUE
 
-    def allowed(self, names, parts, scope, mode):
-        """Can a program that javac accepts have this meaning of a name in an annotation on the type of an anonymous
-        class?  A value has to be a constant or the constant of an enum, and a type variable alone is no type there
-        (``T.class``, a cast, an annotation); behind ``T.`` stands a member of its bounds that is not private.  True
-        when the file does not decide it."""
+    def meaning(self, names, parts, scope, mode, undone):
+        """What a name in an annotation on the type of an anonymous class means in a program that javac accepts: a
+        variable or type, None when there is no such program, K.UNKNOWN when the file does not decide it, _ERRONEOUS,
+        _PERHAPS.  A value has to be a constant or the constant of an enum, and a type variable alone is no type there
+        (``T.class``, a cast, an annotation); behind ``T.`` stands a member of its bounds that is not private."""
         _, state, first, detail = parts[0]
+        if first.__class__ is _Var and self.untyped(first, undone):
+            return _ERRONEOUS if state is _FOUND else _PERHAPS
         if state is _BLOCKED and len(names) > 1:    # (behind a field that is inherited stands no constant)
             state, first, detail = self.find(names[0], scope, "types")
         if state is not _FOUND:
-            return True
+            return K.UNKNOWN
         if first.__class__ is _TypeParam and detail:
-            return False
+            return None
         if first.__class__ is _Var and not first.static and scope.around is not None and scope.around.static \
                 and detail is not scope.around and self.beside(scope).vars.get(names[0]) is not first:
-            return False                        # javac has left the static class when it finds the variable
-        pending, seen = [(first, 1, False)], set()
+            return None                         # javac has left the static class when it finds the variable
+        pending, seen, meant = [(first, 1, False)], set(), []
         while pending:
             found, index, variable = pending.pop()
             if (id(found), index, variable) in seen:
                 continue
             seen.add((id(found), index, variable))
             if index == len(names):
-                if found.__class__ is _Var and self.annotates(found) \
-                        or found.__class__ is _Type and mode == "type":
-                    return True
+                if found.__class__ is not _TypeParam:
+                    meant.append(found)
             elif found.__class__ is _TypeParam:
-                for bound in found.ast["bounds"]:
-                    state, meaning = self.bound(bound, found.scope)
-                    if state is not _FOUND:
-                        return True
-                    pending.append((meaning, index, True))
+                bounds, decided = self.bounds(found)
+                if not decided:
+                    return K.UNKNOWN
+                pending += [(bound, index, True) for bound in bounds]
             elif found.__class__ is _Type:      # (what stands behind a variable is no constant)
                 for what in ("types",) if mode == "type" else ("fields", "types"):
                     state, member, _ = self.member(found, names[index], what)
                     if state is _BLOCKED and (what == "types" or index == len(names) - 1):
-                        return True
+                        return K.UNKNOWN
                     if state is _FOUND and not (member.private and (variable or self.top(scope) is not self.top(found.scope))):
                         if what == "types" or member.static:
                             pending.append((member, index + 1, False))
                         break
+        return K.UNKNOWN if len(meant) > 1 else meant[0] if meant else None
+
+    @staticmethod
+    def untyped(var, undone):
+        """Is it a variable that javac knows no type for, so that it takes it everywhere: a ``var`` in its own
+        initializer, or one that gets its type from such a variable?"""
+        while undone is not None:
+            if var is undone.var or var.untyped:
+                return True
+            undone = undone.outer
         return False
 
-    def annotates(self, var):
-        """Can javac accept the variable as a value in an annotation?  A constant and the constant of an enum; and a
-        ``var`` in its own initializer: in the initializer of a field javac 21 says nothing about it (spec §6.2)."""
-        return var.kind == J.D_ENUM or var.written is None or _names(var.written) == "var" or self.constant(var) is not None
+    def infer(self, var, source, ctx):
+        """A variable without a written type, declared where ``ctx`` is; ``source``: what its type comes from, None when
+        that is not one expression (the parameter of a lambda)."""
+        undone = ctx.undone
+        if undone is None:
+            return
+        names = set()
+        while undone is not None:
+            names |= undone.names
+            undone = undone.outer
+        var.untyped = source is None or self.mentions(source, names)
+        if var.untyped:
+            ctx.undone.names.add(var.name)
+
+    @staticmethod
+    def mentions(expression, names):
+        """Is one of the variables used in the expression?  Not asked of the arguments and the body of a ``new C()``."""
+        pending = [expression]
+        while pending:
+            node = pending.pop()
+            kind = node["type"]
+            if kind in ("NameExpression", "MethodInvocation") and node["name"].split(".", 1)[0] in names:
+                return True
+            if kind == "NewClass" and not node.get("diamond"):
+                pending += [node["qualifier"]] if node.get("qualifier") is not None else []
+            else:
+                pending += children(node)
+        return False
+
+    def bounds(self, param):
+        """(types, are they all in the file?) that the members of a type variable come from, through the bounds that are
+        type variables too."""
+        known, pending = self.behind, [param]
+        while pending:
+            current = pending[-1]
+            if known.get(current) is not None:
+                pending.pop()
+                continue
+            types, decided, waiting = {}, True, []
+            for written in current.ast["bounds"]:
+                state, found = self.bound(written, current.scope)
+                if state is not _FOUND:
+                    decided = False
+                elif found.__class__ is _Type:
+                    types[id(found)] = found
+                elif found not in known:
+                    waiting.append(found)
+                elif known[found] is not None:  # (else a cycle, which javac rejects)
+                    types.update((id(item), item) for item in known[found][0])
+                    decided = decided and known[found][1]
+            known[current] = None
+            if waiting:
+                pending += waiting
+            else:
+                known[current] = tuple(types.values()), decided
+        return known[param]
 
     def bound(self, written, scope):
         """(state, type or type variable) of a bound."""
@@ -698,6 +816,126 @@ class _Builder:
             return self.find(name, scope, "types")[:2]
         found = self.type_of(written, scope)
         return _NOWHERE if found is None else _FOUND, found
+
+    # -- the values of annotations (JLS §9.7.1; spec §6.2) -------------------------------------------
+    def element_types(self, cls):
+        """name -> (type, is it an array?) of the elements of an annotation interface.  The type: a primitive type,
+        "String", "Class", a _Type, _OTHER, or None when the file does not decide it."""
+        known = self.elements.get(id(cls))
+        if known is None:
+            known = self.elements[id(cls)] = {}
+            for member in cls.members:
+                if member["type"] == "AnnotationElement":
+                    written = member["elementType"]
+                    dims = member.get("dimensions", 0) + (written.get("dimensions", 0) if written.__class__ is dict else 0)
+                    known[member["name"]] = self.element_type(_names(written), cls.scope), dims > 0
+        return known
+
+    def element_type(self, name, scope):
+        if name in K.PRIMITIVE:
+            return name
+        state = self.find(name.split(".", 1)[0], scope, "types")[0]
+        if state is not _NOWHERE:
+            return self.type_of(name, scope)
+        short = name.removeprefix("java.lang.")
+        return short if short in ("String", "Class") else _OTHER
+
+    def wanted(self, annotation, element, scope):
+        """What ``element_types`` says of an element of an annotation, None when the annotation is not one of the file."""
+        cls = self.type_of(annotation["name"], scope)
+        return self.element_types(cls).get(element) if cls is not None and cls.category == J.C_ANNOTATION else None
+
+    def suits(self, value, wanted, mean):
+        """Can javac accept the value for an element of an annotation?  ``wanted``: its type, None when not known;
+        ``mean``: what a NameExpression in the value means (``meaning``)."""
+        target, array = wanted or (None, True)
+        return (array or value["type"] != "ElementValueArrayInitializer") and all(
+            self.fits(kind, target) for kind in self.kinds(value, mean))
+
+    def kinds(self, value, mean):
+        """What the value, or each one of an array, is: "annotation", "Class", the _Type of the enum it is a constant of,
+        (constant, does only its type count?), None for something that no element takes, _ERRONEOUS or K.UNKNOWN."""
+        return [self.kind(item, mean) for item in (value["values"] if value["type"] == "ElementValueArrayInitializer" else [value])]
+
+    @staticmethod
+    def fits(kind, target):
+        if kind is None or kind is K.UNKNOWN or target is None:
+            return kind is not None
+        if kind == "annotation":
+            return target is _OTHER or target.__class__ is _Type and target.category == J.C_ANNOTATION
+        if kind is _ERRONEOUS:                  # javac reports only an enum and an annotation that it is not
+            return target is not _OTHER and target.__class__ is not _Type
+        if kind.__class__ is _Type:
+            return target is _OTHER or target is kind
+        if kind == "Class" or target.__class__ is not str:
+            return kind == target
+        constant, sampled = kind
+        return K.assignable(constant, target, not sampled)
+
+    def kind(self, value, mean):
+        while value["type"] == "ParenthesizedExpression":
+            value = value["expression"]
+        if value["type"] in _ANNOTATIONS:
+            return "annotation"
+        if value["type"] == "ClassLiteral":
+            return "Class"
+        erroneous = self.erroneous(value, mean)
+        if erroneous is not False:
+            return K.UNKNOWN if erroneous is None else _ERRONEOUS
+        if value["type"] == "NameExpression":
+            found = mean(value)
+            if found.__class__ is _Var and found.kind == J.D_ENUM:
+                return found.scope.cls
+        sampled = False
+
+        def named(node):
+            nonlocal sampled
+            found = mean(node)
+            if found.__class__ is not _Var:
+                return K.UNKNOWN if found is K.UNKNOWN or found is _PERHAPS else None
+            constant = yield self.constant_value(found)
+            if constant is K.UNKNOWN:           # if it is a constant, its type is known
+                sample = _SAMPLES.get(_names(found.written).removeprefix("java.lang."))
+                sampled = sampled or sample is not None
+                return sample or constant
+            return constant
+
+        constant = K.run(K.evaluate(value, named))
+        if constant is None and sampled and self.divides(value):
+            return K.UNKNOWN                    # by another value than that of the sample it can be possible
+        return constant if constant is None or constant is K.UNKNOWN else (constant, sampled)
+
+    @staticmethod
+    def divides(expression):
+        pending = [expression]
+        while pending:
+            node = pending.pop()
+            if node["type"] == "BinaryExpression" and node["operator"] in ("/", "%"):
+                return True
+            pending += children(node)
+        return False
+
+    @staticmethod
+    def erroneous(expression, mean):
+        """Has the expression no type for javac, because of a variable that has none?  A cast and ``? :`` have one.  None:
+        the file does not decide it."""
+        pending, answer = [expression], False
+        while pending:
+            node = pending.pop()
+            kind = node["type"]
+            if kind == "NameExpression":
+                found = mean(node)
+                if found is _ERRONEOUS:
+                    return True
+                if found is _PERHAPS:
+                    answer = None
+            elif kind == "ParenthesizedExpression":
+                pending.append(node["expression"])
+            elif kind == "BinaryExpression":
+                pending += (node["left"], node["right"])
+            elif kind == "UnaryExpression" and node["operator"] not in ("++", "--"):
+                pending.append(node["operand"])
+        return answer
 
     def resolve_in(self, names, scope, mode):
         out = []
@@ -826,9 +1064,24 @@ class _Builder:
 
     def maybe_capture(self, var, ctx):
         """A name that is not decided can be this variable, in an annotation only when it can stand there."""
-        if var.__class__ is _Var and var.owner is not None and var.owner is not ctx.owner \
-                and (not ctx.constant or self.annotates(var)):
+        if var.__class__ is _Var and var.owner is not None and var.owner is not ctx.owner and not var.maybe_captured \
+                and (ctx.constant is None or self.can_stand(var, ctx.constant, ctx.undone)):
             var.maybe_captured = True
+
+    def can_stand(self, var, place, undone):
+        """Can javac accept the variable for the name that is looked at in the value of an annotation?"""
+        if self.untyped(var, undone):
+            return True
+        if self.constant(var) is None:
+            return False
+        node = place.name
+        if node is None or undone is not None:  # (with a variable that has no type beside it, it can be anything)
+            return True
+        place.asked += 1
+        if place.asked > 32:                    # each time the whole value is looked at
+            return True
+        return self.suits(place.value, self.wanted(place.annotation, place.element, place.scope),
+                          lambda item: var if item is node else K.UNKNOWN)
 
     def unresolved_edge(self, node, name, space, access, reason):
         what = {J.SP_TYPE: M.WHAT_TYPE, J.SP_METHOD: M.WHAT_CALLEE}.get(space, M.WHAT_SYMBOL)
@@ -1037,7 +1290,7 @@ class _Builder:
         self.child(ctx.parent, node, "decl")
         cls.owner = _Owner(node, self.tail(node), qualname)
         head = ctx.but(scope=cls.header, parent=node, owner=cls.owner, cls=cls, labels=None, entry=None,
-                       near=None, argument=None, constant=False)
+                       near=None, argument=None, constant=None)
         body = head.but(scope=cls.scope)
         items = []
         if not anonymous:
@@ -1171,7 +1424,12 @@ class _Builder:
         for variable in node["variables"]:
             items += [(_Builder.on_declarator, (node, variable, kind), ctx), *self.extras(variable, head)]
             if variable["initializer"] is not None:
-                items.append(self.visit(variable["initializer"], ctx))
+                var, inner = self.declared.get(id(variable)), ctx       # (``var`` declares one variable)
+                if var is not None and _names(var.written) == "var":
+                    self.infer(var, var.init, ctx)
+                    if ctx.entry is not None and ctx.entry.kind == "class" and ctx.owner in ctx.cls.inits.values():
+                        inner = ctx.but(undone=_Undone(var, ctx.undone))
+                items.append(self.visit(variable["initializer"], inner))
         self.push(*items)
 
     def on_for_variables(self, node, ctx):
@@ -1189,16 +1447,18 @@ class _Builder:
         var = self.declared.get(id(variable)) or self.declarator(node, variable, kind, ctx)
         self.declare(var, variable, ctx, init=var.init is not None)
 
-    def on_parameter(self, node, ctx, kind=J.D_PARAM):
+    def on_parameter(self, node, ctx, kind=J.D_PARAM, source=None):
         head = self.declaring(ctx)
         self.push(*self.visits(node["modifiers"], head), self.visit(node["parameterType"], head),
                   *self.noted(node.get("varargAnnotations", ()), head),
-                  (_Builder.on_parameter_name, (node, kind), ctx), *self.extras(node, head))
+                  (_Builder.on_parameter_name, (node, kind, source), ctx), *self.extras(node, head))
 
     def on_parameter_name(self, item, ctx):
-        node, kind = item
+        node, kind, source = item
         var = self.local(node["name"], kind, node, node["parameterType"], node["dimensions"] + node["variadic"], ctx,
                          final=node["final"])
+        if _names(var.written) == "var":
+            self.infer(var, source, ctx)
         extra = {"is_varargs": True} if node["variadic"] else {}
         self.declare(var, node, ctx, init=True, **extra)
 
@@ -1206,10 +1466,12 @@ class _Builder:
         if node["type"] == "Parameter":
             self.on_parameter(node, ctx, J.D_LAMBDA)
         else:
-            self.declare(self.local(node["name"], J.D_LAMBDA, node, None, 0, ctx), node, ctx, init=True)
+            var = self.local(node["name"], J.D_LAMBDA, node, None, 0, ctx)
+            self.infer(var, None, ctx)
+            self.declare(var, node, ctx, init=True)
 
     def on_for_each_variable(self, node, ctx):
-        self.on_parameter(node, ctx, J.D_FOR_EACH)
+        self.on_parameter(node["variable"], ctx, J.D_FOR_EACH, node["iterable"])
 
     # -- members ---------------------------------------------------------------------------------
     def on_method(self, node, ctx):
@@ -1349,7 +1611,7 @@ class _Builder:
 
     def on_for_each(self, node, ctx):
         inner = self.block(node["range"], ctx, J.S_FOR)
-        self.push((_Builder.on_for_each_variable, node["variable"], inner),
+        self.push((_Builder.on_for_each_variable, node, inner),
                   self.visit(node["iterable"], self.inside(inner.but(scope=ctx.scope))), self.visit(node["body"], inner))
 
     def on_labeled(self, node, ctx):
@@ -1520,6 +1782,8 @@ class _Builder:
     def on_name(self, node, ctx, access=J.A_READ):
         names = node["name"].split(".")
         parts = self.resolve(names, ctx.scope, "value")
+        if ctx.constant is not None:
+            ctx.constant.name = node
         self.path_uses(names, node["ranges"]["name"], ctx, "value", access, parts)
         target = self.targets[id(node)] = self.constant_target(parts)
         if access != J.A_READ and target.__class__ is _Var and target.owner is not None:
@@ -1643,23 +1907,17 @@ class _Builder:
 
     @staticmethod
     def all_of(scope):
-        """The variables and types of all scopes inside of the innermost class body, as one block.  Of two with the same
-        name the outer one counts: javac enters them in the scope of the header from the newest to the oldest, and finds
-        what was entered last (``TypeEnter.baseEnv``).  (An annotation of a type at the top is in no class body; javac
-        rejects a call there.)"""
+        """The variables and types of all scopes inside of the innermost class body, as one block (``_Outermost``)."""
         out = _Scope("block", None)
-        while scope.cls is None and scope.parent is not None:
-            if scope.certain:
-                out.vars.update(scope.vars)
-                out.types.update(scope.types)
-            scope = scope.parent
-        if scope.cls is not None and scope.cls.local:
-            out.types.update(scope.cls.params)
+        out.vars, out.types = _Outermost(scope, "vars"), _Outermost(scope, "types")
         return out
 
     def gives(self, expression, node):
         """Can the value of the expression be that of the node?"""
-        return any(item is node for item, _, _ in self.values(expression, ()))
+        known = self.given.get(id(expression))
+        if known is None:
+            known = self.given[id(expression)] = {id(item) for item, _, _ in self.values(expression, ())}
+        return id(node) in known
 
     def values(self, expression, scope):
         """What the value of the expression can be, through ``( )`` and ``? :``, with the scope around it and the
@@ -1685,36 +1943,82 @@ class _Builder:
         names in the annotations say: all of them have a meaning that javac accepts, with one and the same method."""
         key = id(argument)
         if key not in self.choices:
-            possible = {False: True, True: True}
+            possible, elsewhere = {False: True, True: True}, {False: {}, True: {}}
             for item, inner, near in self.values(argument, ctx):
                 if item["type"] == "NewClass" and item.get("diamond") and "members" in item and item["name"].__class__ is dict:
                     headers = {False: _Scope("header", inner.scope, around=ctx.cls, near=near),
                                True: _Scope("header", inner.scope, around=ctx.cls, near=self.all_of(inner.scope))}
-                    for names, mode, clause in self.annotation_names(item["name"]):
-                        for generic, header in headers.items():
-                            scope = header if clause else self.unclaused(header)
-                            possible[generic] = possible[generic] and self.allowed(names, self.resolve_in(names, scope, mode), scope, mode)
+                    written = list(self.annotation_parts(item["name"]))
+                    for generic, header in headers.items():
+                        possible[generic] = possible[generic] and self.accepted(
+                            written, header, inner.scope, ctx.undone, elsewhere[generic])
             self.choices[key] = None if possible[True] == possible[False] else possible[True]
         return self.choices[key]
 
+    def accepted(self, written, header, around, undone, elsewhere):
+        """Can a program that javac accepts have the annotations (``annotation_parts``) with the header of the class?
+        ``elsewhere``: (name of an annotation, element) -> the ``families`` of its values in the argument, when the
+        annotation is from elsewhere."""
+        means, unclaused = {}, self.unclaused(header)
+
+        def mean(node):
+            return means[id(node)]
+
+        for item, clause, _ in written:
+            if item["type"] in ("NameExpression", "ClassLiteral"):
+                names, mode = item["name"].split("."), "value" if item["type"] == "NameExpression" else "type"
+                scope = header if clause else unclaused
+                means[id(item)] = meaning = self.meaning(names, self.resolve_in(names, scope, mode), scope, mode, undone)
+                if mode == "type" and meaning is None:
+                    return False
+        for item, clause, inside in written:
+            if item["type"] in _ANNOTATIONS:
+                scope = (header if clause else unclaused) if inside else around
+                pairs = [("value", item["value"])] if item["type"] == "SingleElementAnnotation" \
+                    else [(pair["name"], pair["value"]) for pair in item.get("elements", ())]
+                for name, value in pairs:
+                    wanted = self.wanted(item, name, scope)
+                    if not self.suits(value, wanted, mean):
+                        return False
+                    if wanted is None and self.find(item["name"].split(".", 1)[0], scope, "types")[0] is _NOWHERE:
+                        # what the element of an annotation from elsewhere takes is not known, but it is one type
+                        families = elsewhere.setdefault((item["name"], name), set())
+                        families.update(self.families(self.kinds(value, mean)))
+                        if len(families) > 1:
+                            return False
+        return True
+
     @staticmethod
-    def annotation_names(written):
-        """(parts, mode, is it looked up as in the header of a class: ``branch``) of the values and the types of class
-        literals in the annotations of a type."""
-        pending = [(written, True)]
+    def families(kinds):
+        """What no single type of an element takes together: numbers, "boolean", "String", "Class", annotations and the
+        constants of every enum."""
+        for kind in kinds:
+            if kind.__class__ is tuple:
+                yield "number" if kind[0][0] in K.NUMERIC else kind[0][0]
+            elif kind is not None and kind is not K.UNKNOWN and kind is not _ERRONEOUS:
+                yield kind
+
+    @staticmethod
+    def annotation_parts(written):
+        """(node, is it looked up as in the header of a class: ``branch``, is it in an annotation) of the annotations of a
+        type, and of the values that are names and the class literals in them."""
+        pending = [(written, True, False)]
         while pending:
-            item, clause = pending.pop()
+            item, clause, inside = pending.pop()
             kind = item["type"]
             if kind == "NameExpression":
-                yield item["name"].split("."), "value", clause
+                yield item, clause, inside
             elif kind == "ClassLiteral":
                 if item["name"] not in _NOT_TYPES:
-                    yield item["name"].split("."), "type", clause
+                    yield item, clause, inside
             else:
+                if kind in _ANNOTATIONS:
+                    yield item, clause, inside
+                    inside = True
                 for child in children(item):
                     pending.append((child, True if child["type"] in _ANNOTATIONS and kind == "Type" else clause and not (
                         kind == "BinaryExpression" and child is item["right"] or kind == "CastExpression" and child is item["operand"]
-                        or kind == "ConditionalExpression" and child is not item["condition"])))
+                        or kind == "ConditionalExpression" and child is not item["condition"]), inside))
 
     def inner_type(self, node, ctx):
         """``this.new C()``: (state, type, open types) of the member C; other receivers need the type of an expression."""
@@ -1883,13 +2187,12 @@ class _Builder:
 
     def annotation(self, node, named, ctx):
         self.type_name(node["name"], node["ranges"]["name"], named)
-        ctx = ctx if ctx.constant else ctx.but(constant=True)
         if node["type"] == "SingleElementAnnotation":
-            self.push(self.visit(node["value"], ctx))
+            self.push(self.visit(node["value"], ctx.but(constant=_Value(node["value"], node, "value", named.scope))))
         items = []
         for pair in node.get("elements", ()):
             items += [(_Builder.on_method_name, (pair["name"], pair["nameRange"], J.A_ELEMENT), ctx),
-                      self.visit(pair["value"], ctx)]
+                      self.visit(pair["value"], ctx.but(constant=_Value(pair["value"], node, pair["name"], named.scope)))]
         self.push(*items)
 
     handlers = {

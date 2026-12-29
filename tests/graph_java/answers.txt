@@ -1679,6 +1679,128 @@ v	21	p	PARAMETER	e	-	param	int	false
 v	28	q	PARAMETER	e	-	param	int	false
 v	72	k	LOCAL_VARIABLE	e	-	local	int	false
 v	93	r	LOCAL_VARIABLE	e	-	local	Runnable	false
+# captured-beside-a-variable-without-a-type
+a	1015	-	-	closed
+a	1031	read	closure	open
+a	1035	read	closure	open
+a	1038	-	-	open
+a	376	read	-	-
+a	408	-	-	known
+a	422	-	-	known
+a	424	read	-	closed
+a	427	-	-	known
+a	449	-	-	known
+a	464	-	-	known
+a	467	-	-	known
+a	529	read	-	-
+a	70	read	-	-
+a	807	read	-	-
+a	983	-	-	closed
+a	989	read	closure	open
+a	993	read	closure	open
+a	996	-	-	open
+c	894	LOCAL_VARIABLE
+c	937	LOCAL_VARIABLE
+c	956	LOCAL_VARIABLE
+m	113	l	METHOD	false	false	false	-	long	-
+m	133	y	METHOD	false	false	false	-	byte	-
+m	153	h	METHOD	false	false	false	-	char	-
+m	175	d	METHOD	false	false	false	-	double	-
+m	196	t	METHOD	false	false	false	-	float	-
+m	219	z	METHOD	false	false	false	-	boolean	-
+m	244	s	METHOD	false	false	false	-	String	-
+m	277	u	METHOD	false	false	false	-	java.lang.String	-
+m	299	w	METHOD	false	false	false	-	int[]	-
+m	325	ss	METHOD	false	false	false	-	String[]	-
+m	352	c	METHOD	false	false	false	-	Class<?>	-
+m	389	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	409	e	METHOD	false	false	false	-	E	-
+m	430	es	METHOD	false	false	false	-	E[]	-
+m	450	n	METHOD	false	false	false	-	N	-
+m	470	ns	METHOD	false	false	false	-	N[]	-
+m	501	r	METHOD	false	false	false	-	Thread.State	-
+m	552	v	METHOD	false	false	false	-	int	-
+m	829	v	METHOD	false	false	false	-	int	-
+m	93	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1015	An	ANNOTATION_TYPE	=845
+n	1017	v	METHOD	=829
+n	1028	Integer	CLASS	~java.lang.Integer
+n	1031	m	LOCAL_VARIABLE	=956
+n	1035	j	LOCAL_VARIABLE	=894
+n	1038	C	CLASS	=596
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	243	String	CLASS	~java.lang.String
+n	264	java	PACKAGE	~java
+n	269	lang	PACKAGE	~java.lang
+n	276	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	322	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	348	Class	CLASS	~java.lang.Class
+n	370	Object	CLASS	~java.lang.Object
+n	376	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	383	Class	CLASS	~java.lang.Class
+n	408	E	ENUM	=584
+n	422	E	ENUM	=584
+n	424	X	ENUM_CONSTANT	=578
+n	427	E	ENUM	=584
+n	449	N	ANNOTATION_TYPE	=568
+n	464	N	ANNOTATION_TYPE	=568
+n	467	N	ANNOTATION_TYPE	=568
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	494	Thread	CLASS	~java.lang.Thread
+n	5	java	PACKAGE	~java
+n	500	State	ENUM	~java.lang.Thread.State
+n	519	Thread	CLASS	~java.lang.Thread
+n	525	State	ENUM	~java.lang.Thread.State
+n	529	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	711	java	PACKAGE	~java
+n	716	util	PACKAGE	~java.util
+n	726	ArrayList	CLASS	~java.util.ArrayList
+n	733	String	CLASS	~java.lang.String
+n	742	java	PACKAGE	~java
+n	747	lang	PACKAGE	~java.lang
+n	758	annotation	PACKAGE	~java.lang.annotation
+n	765	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	770	java	PACKAGE	~java
+n	775	lang	PACKAGE	~java.lang
+n	786	annotation	PACKAGE	~java.lang.annotation
+n	798	ElementType	ENUM	~java.lang.annotation.ElementType
+n	807	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	859	Object	CLASS	~java.lang.Object
+n	936	String	CLASS	~java.lang.String
+n	971	Object	CLASS	~java.lang.Object
+n	983	An	ANNOTATION_TYPE	=845
+n	985	v	METHOD	=829
+n	989	j	LOCAL_VARIABLE	=894
+n	993	l	LOCAL_VARIABLE	=937
+n	996	C	CLASS	=596
+p	605	Z
+t	1002	CLASS	A$1	anonymous	-
+t	1044	CLASS	A$2	anonymous	-
+t	1077	CLASS	A	top	A
+t	532	ANNOTATION_TYPE	An0	top	An0
+t	568	ANNOTATION_TYPE	N	top	N
+t	584	ENUM	E	top	E
+t	596	CLASS	C	top	C
+t	611	CLASS	Q	top	Q
+t	688	CLASS	P$S	member	P.S
+t	690	CLASS	P	top	P
+t	845	ANNOTATION_TYPE	A$An	member	A.An
+v	1004	p	LOCAL_VARIABLE	e	-	local	Object	false
+v	578	X	ENUM_CONSTANT	sf	-	field	E	false
+v	581	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	639	k	FIELD	sf	Integer 1	field	int	false
+v	680	k	FIELD	sf	Integer 2	field	int	false
+v	860	z	FIELD	s	-	field	Object	false
+v	894	j	LOCAL_VARIABLE	e	-	local	var	false
+v	937	l	LOCAL_VARIABLE	f	String a	local	String	false
+v	956	m	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	972	o	LOCAL_VARIABLE	e	-	local	Object	false
 # captured-in-a-local-class
 a	112	read	closure	closed
 a	87	read	closure	open
@@ -3328,6 +3450,366 @@ v	69	opens	FIELD	-	-	field	int	false
 v	76	exports	FIELD	-	-	field	int	false
 v	85	requires	FIELD	-	-	field	int	false
 v	95	uses	FIELD	-	-	field	int	false
+# decided-captured-and-the-type-of-an-element
+a	1028	-	-	closed
+a	1040	read	-	-
+a	1043	-	-	open
+a	1058	-	-	closed
+a	1074	read	-	-
+a	1077	-	-	open
+a	1092	-	-	closed
+a	1099	-	-	closed
+a	1111	read	-	-
+a	1115	-	-	open
+a	1130	-	-	closed
+a	1147	read	-	-
+a	1152	-	-	open
+a	1167	-	-	closed
+a	1181	read	-	-
+a	1185	-	-	open
+a	1234	-	-	closed
+a	1246	read	-	-
+a	1249	-	-	open
+a	1349	-	-	closed
+a	1361	read	-	-
+a	1364	-	-	open
+a	376	read	-	-
+a	408	-	-	known
+a	422	-	-	known
+a	424	read	-	closed
+a	427	-	-	known
+a	449	-	-	known
+a	464	-	-	known
+a	467	-	-	known
+a	529	read	-	-
+a	70	read	-	-
+a	812	read	-	-
+a	873	-	-	closed
+a	888	-	-	closed
+l	1320	1375
+m	113	l	METHOD	false	false	false	-	long	-
+m	1202	n	METHOD	false	true	false	-	void	-
+m	1266	o	METHOD	false	true	false	-	void	-
+m	133	y	METHOD	false	false	false	-	byte	-
+m	153	h	METHOD	false	false	false	-	char	-
+m	175	d	METHOD	false	false	false	-	double	-
+m	196	t	METHOD	false	false	false	-	float	-
+m	219	z	METHOD	false	false	false	-	boolean	-
+m	244	s	METHOD	false	false	false	-	String	-
+m	277	u	METHOD	false	false	false	-	java.lang.String	-
+m	299	w	METHOD	false	false	false	-	int[]	-
+m	325	ss	METHOD	false	false	false	-	String[]	-
+m	352	c	METHOD	false	false	false	-	Class<?>	-
+m	389	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	409	e	METHOD	false	false	false	-	E	-
+m	430	es	METHOD	false	false	false	-	E[]	-
+m	450	n	METHOD	false	false	false	-	N	-
+m	470	ns	METHOD	false	false	false	-	N[]	-
+m	501	r	METHOD	false	false	false	-	Thread.State	-
+m	552	v	METHOD	false	false	false	-	int	-
+m	834	v	METHOD	false	false	false	-	int	-
+m	855	w	METHOD	false	false	false	-	int[]	-
+m	874	n	METHOD	false	false	false	-	N	-
+m	911	v	METHOD	false	false	false	-	int	-
+m	93	v	METHOD	false	false	false	-	int	-
+m	933	m	METHOD	false	true	false	-	void	-
+n	10	lang	PACKAGE	~java.lang
+n	1028	An	ANNOTATION_TYPE	=891
+n	1030	v	METHOD	=834
+n	1040	TC_NULL	FIELD	~java.io.ObjectStreamConstants.TC_NULL
+n	1043	C	CLASS	=596
+n	1058	An	ANNOTATION_TYPE	=891
+n	1060	v	METHOD	=834
+n	1074	TC_NULL	FIELD	~java.io.ObjectStreamConstants.TC_NULL
+n	1077	C	CLASS	=596
+n	1092	An	ANNOTATION_TYPE	=891
+n	1094	n	METHOD	=874
+n	1099	N	ANNOTATION_TYPE	=927
+n	1101	v	METHOD	=911
+n	1111	TC_NULL	FIELD	~java.io.ObjectStreamConstants.TC_NULL
+n	1115	C	CLASS	=596
+n	1130	An	ANNOTATION_TYPE	=891
+n	1132	w	METHOD	=855
+n	1147	TC_NULL	FIELD	~java.io.ObjectStreamConstants.TC_NULL
+n	1152	C	CLASS	=596
+n	1167	An	ANNOTATION_TYPE	=891
+n	1169	v	METHOD	=834
+n	1181	TC_BASE	FIELD	~java.io.ObjectStreamConstants.TC_BASE
+n	1185	C	CLASS	=596
+n	1234	An	ANNOTATION_TYPE	=891
+n	1236	v	METHOD	=834
+n	1246	TC_NULL	FIELD	~java.io.ObjectStreamConstants.TC_NULL
+n	1249	C	CLASS	=596
+n	1276	java	PACKAGE	~java
+n	1281	util	PACKAGE	~java.util
+n	1290	function	PACKAGE	~java.util.function
+n	1299	Function	INTERFACE	~java.util.function.Function
+n	1306	Object	CLASS	~java.lang.Object
+n	1314	Object	CLASS	~java.lang.Object
+n	1349	An	ANNOTATION_TYPE	=891
+n	1351	v	METHOD	=834
+n	1361	TC_NULL	FIELD	~java.io.ObjectStreamConstants.TC_NULL
+n	1364	C	CLASS	=596
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	243	String	CLASS	~java.lang.String
+n	264	java	PACKAGE	~java
+n	269	lang	PACKAGE	~java.lang
+n	276	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	322	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	348	Class	CLASS	~java.lang.Class
+n	370	Object	CLASS	~java.lang.Object
+n	376	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	383	Class	CLASS	~java.lang.Class
+n	408	E	ENUM	=584
+n	422	E	ENUM	=584
+n	424	X	ENUM_CONSTANT	=578
+n	427	E	ENUM	=584
+n	449	N	ANNOTATION_TYPE	=568
+n	464	N	ANNOTATION_TYPE	=568
+n	467	N	ANNOTATION_TYPE	=568
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	494	Thread	CLASS	~java.lang.Thread
+n	5	java	PACKAGE	~java
+n	500	State	ENUM	~java.lang.Thread.State
+n	519	Thread	CLASS	~java.lang.Thread
+n	525	State	ENUM	~java.lang.Thread.State
+n	529	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	714	java	PACKAGE	~java
+n	717	io	PACKAGE	~java.io
+n	739	ObjectStreamConstants	INTERFACE	~java.io.ObjectStreamConstants
+n	747	java	PACKAGE	~java
+n	752	lang	PACKAGE	~java.lang
+n	763	annotation	PACKAGE	~java.lang.annotation
+n	770	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	775	java	PACKAGE	~java
+n	780	lang	PACKAGE	~java.lang
+n	791	annotation	PACKAGE	~java.lang.annotation
+n	803	ElementType	ENUM	~java.lang.annotation.ElementType
+n	812	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	873	N	ANNOTATION_TYPE	=927
+n	888	N	ANNOTATION_TYPE	=927
+n	951	String	CLASS	~java.lang.String
+p	605	Z
+t	1049	CLASS	A$1	anonymous	-
+t	1083	CLASS	A$2	anonymous	-
+t	1121	CLASS	A$3	anonymous	-
+t	1158	CLASS	A$4	anonymous	-
+t	1191	CLASS	A$5	anonymous	-
+t	1255	CLASS	A$6	anonymous	-
+t	1370	CLASS	A$7	anonymous	-
+t	1380	CLASS	A	top	A
+t	532	ANNOTATION_TYPE	An0	top	An0
+t	568	ANNOTATION_TYPE	N	top	N
+t	584	ENUM	E	top	E
+t	596	CLASS	C	top	C
+t	611	CLASS	Q	top	Q
+t	688	CLASS	P$S	member	P.S
+t	690	CLASS	P	top	P
+t	891	ANNOTATION_TYPE	A$An	member	A.An
+t	927	ANNOTATION_TYPE	A$N	member	A.N
+v	1002	TC_STRING	LOCAL_VARIABLE	f	Character a	local	char	false
+v	1212	TC_NULL	LOCAL_VARIABLE	e	-	local	var	false
+v	1316	f	LOCAL_VARIABLE	e	-	local	java.util.function.Function<Object,Object>	false
+v	1320	TC_NULL	PARAMETER	e	-	lambda-param	-	false
+v	578	X	ENUM_CONSTANT	sf	-	field	E	false
+v	581	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	639	k	FIELD	sf	Integer 1	field	int	false
+v	680	k	FIELD	sf	Integer 2	field	int	false
+v	952	TC_NULL	LOCAL_VARIABLE	f	String a	local	String	false
+v	978	TC_BASE	LOCAL_VARIABLE	f	Long 1	local	long	false
+# decided-captured-type-of-an-anonymous-class-in-an-annotation
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	825	-	-	open
+a	837	read	-	-
+a	840	-	-	open
+a	866	-	-	open
+a	882	read	-	-
+a	885	-	-	open
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	764	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	713	java	PACKAGE	~java
+n	716	io	PACKAGE	~java.io
+n	738	ObjectStreamConstants	INTERFACE	~java.io.ObjectStreamConstants
+n	799	Object	CLASS	~java.lang.Object
+n	825	An	ANNOTATION_TYPE	=531
+n	827	v	METHOD	=92
+n	837	TC_NULL	FIELD	~java.io.ObjectStreamConstants.TC_NULL
+n	840	C	CLASS	=595
+n	866	An	ANNOTATION_TYPE	=531
+n	868	v	METHOD	=92
+n	882	TC_BASE	FIELD	~java.io.ObjectStreamConstants.TC_BASE
+n	885	C	CLASS	=595
+p	604	Z
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	857	CLASS	A$1	anonymous	-
+t	891	CLASS	A$2	anonymous	-
+t	898	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	756	b	FIELD	s	-	field	boolean	false
+v	774	TC_NULL	LOCAL_VARIABLE	e	-	local	int	false
+v	800	TC_BASE	LOCAL_VARIABLE	f	-	local	Object	false
+v	849	i	FIELD	-	-	field	int	false
+# decided-captured-variable-of-the-same-body
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	813	read	own	closed
+a	818	-	-	open
+a	824	read	own	closed
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	760	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	710	java	PACKAGE	~java
+n	715	util	PACKAGE	~java.util
+n	725	ArrayList	CLASS	~java.util.ArrayList
+n	732	String	CLASS	~java.lang.String
+n	813	modCount	LOCAL_VARIABLE	=776
+n	818	An	ANNOTATION_TYPE	=531
+n	820	v	METHOD	=92
+n	824	j	LOCAL_VARIABLE	=790
+p	604	Z
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	754	CLASS	A$B	member	A.B
+t	840	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	776	modCount	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	790	j	LOCAL_VARIABLE	f	Integer 2	local	int	false
+v	801	i	LOCAL_VARIABLE	e	-	local	int	false
+v	830	h	LOCAL_VARIABLE	e	-	local	int	false
 # declarators-in-order
 a	48	read	-	closed
 a	55	read	own	closed
@@ -6483,6 +6965,448 @@ v	43	x	FIELD	-	-	field	int	false
 v	63	a	FIELD	-	-	field	IntUnaryOperator	false
 v	67	x	PARAMETER	e	-	lambda-param	-	false
 v	97	b	FIELD	-	-	field	IntBinaryOperator	false
+# late-argument-in-a-member-of-a-local-class
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	832	-	-	known
+a	889	-	-	known
+a	895	-	-	known
+a	897	read	-	closed
+a	900	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	797	m	METHOD	false	true	false	-	void	-
+m	841	n	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	832	P	CLASS	=689
+n	880	f	METHOD	=731
+n	889	An	ANNOTATION_TYPE	=531
+n	891	v	METHOD	=92
+n	895	T	TYPE_PARAMETER	=821
+n	897	k	FIELD	=638
+n	900	C	CLASS	=595
+p	604	Z
+p	726	Z
+p	821	T
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	876	CLASS	A$1L$N$1T	local	T
+t	906	CLASS	A$1L$N$1	anonymous	-
+t	915	CLASS	A$1L$N	member	L.N
+t	917	CLASS	A$1L	local	L
+t	921	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	868	k	FIELD	s	-	field	int	false
+# late-argument-of-a-call-with-type-arguments
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	847	-	-	known
+a	866	-	-	known
+a	872	read	closure	closed
+a	875	-	-	known
+a	895	-	-	known
+a	901	read	closure	closed
+a	904	-	-	known
+c	837	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	821	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	847	A	CLASS	=919
+n	855	Object	CLASS	~java.lang.Object
+n	857	f	METHOD	=731
+n	866	An	ANNOTATION_TYPE	=531
+n	868	v	METHOD	=92
+n	872	k	LOCAL_VARIABLE	=837
+n	875	C	CLASS	=595
+n	886	g	METHOD	=766
+n	895	An	ANNOTATION_TYPE	=531
+n	897	v	METHOD	=92
+n	901	k	LOCAL_VARIABLE	=837
+n	904	C	CLASS	=595
+p	604	Z
+p	726	Z
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	881	CLASS	A$1	anonymous	-
+t	910	CLASS	A$2	anonymous	-
+t	919	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k	FIELD	sf	Integer 1	field	int	false
+v	837	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
+# late-choice-and-a-bound-from-elsewhere
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	873	read	-	closed
+a	883	-	-	known
+a	889	-	-	known
+a	902	read	-	-
+a	905	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	864	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	857	Thread	CLASS	~java.lang.Thread
+n	871	f	METHOD	=731
+n	873	b	FIELD	=715
+n	883	An	ANNOTATION_TYPE	=531
+n	885	v	METHOD	=92
+n	889	T	TYPE_PARAMETER	=841
+n	902	MAX_PRIORITY	FIELD	~java.lang.Thread.MAX_PRIORITY
+n	905	Q	CLASS	=610
+p	604	Z
+p	726	Z
+p	841	T
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	839	CLASS	A$T	member	A.T
+t	913	CLASS	A$1	anonymous	-
+t	926	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	820	MAX_PRIORITY	FIELD	s	-	field	int	false
+# late-choice-and-a-bound-with-a-dotted-name
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	884	-	-	known
+a	886	-	-	known
+a	902	read	-	closed
+a	912	-	-	known
+a	918	-	-	known
+a	920	read	-	closed
+a	923	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	893	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	884	A	CLASS	=944
+n	886	B	CLASS	=828
+n	900	g	METHOD	=766
+n	902	b	FIELD	=715
+n	912	An	ANNOTATION_TYPE	=531
+n	914	v	METHOD	=92
+n	918	T	CLASS	=871
+n	920	k	FIELD	=863
+n	923	Q	CLASS	=610
+p	604	Z
+p	726	Z
+p	873	T
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	828	CLASS	A$B	member	A.B
+t	871	CLASS	A$T	member	A.T
+t	931	CLASS	A$1	anonymous	-
+t	944	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	820	k	FIELD	s	-	field	int	false
+v	863	k	FIELD	sf	Integer 1	field	int	false
 # late-choice-and-a-constant-from-an-unknown-parent
 a	159	read	-	-
 a	162	-	-	known
@@ -6561,6 +7485,485 @@ v	433	z	PARAMETER	e	-	param	Z	false
 v	473	o	PARAMETER	e	-	param	Object	false
 v	522	TC_NULL	FIELD	s	-	field	int	false
 v	541	j	LOCAL_VARIABLE	e	-	local	int	false
+# late-choice-and-a-constant-that-fits
+a	1170	read	-	closed
+a	1180	-	-	known
+a	1188	read	-	closed
+a	1191	-	-	known
+a	1251	read	-	closed
+a	1261	-	-	known
+a	1269	read	closure	closed
+a	1272	-	-	known
+a	1333	read	-	closed
+a	1343	-	-	known
+a	1351	read	-	closed
+a	1354	-	-	known
+a	1416	read	-	closed
+a	1426	-	-	known
+a	1434	read	closure	closed
+a	1437	-	-	known
+a	1505	read	-	closed
+a	1515	-	-	known
+a	1523	read	-	closed
+a	1526	-	-	known
+a	1589	read	-	closed
+a	1599	-	-	known
+a	1607	read	closure	closed
+a	1610	-	-	known
+a	1671	read	-	closed
+a	1681	-	-	known
+a	1689	read	-	closed
+a	1692	-	-	known
+a	1753	read	-	closed
+a	1763	-	-	known
+a	1771	read	closure	closed
+a	1774	-	-	known
+a	1836	read	-	closed
+a	1846	-	-	known
+a	1854	read	-	closed
+a	1857	-	-	known
+a	1918	read	-	closed
+a	1928	-	-	known
+a	1936	read	closure	closed
+a	1939	-	-	known
+a	2001	read	-	closed
+a	2011	-	-	known
+a	2019	read	-	closed
+a	2022	-	-	known
+a	2085	read	-	closed
+a	2095	-	-	known
+a	2103	read	closure	closed
+a	2106	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+c	1237	LOCAL_VARIABLE
+c	1402	LOCAL_VARIABLE
+c	1573	LOCAL_VARIABLE
+c	1738	LOCAL_VARIABLE
+c	1904	LOCAL_VARIABLE
+c	2068	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	1135	mk0a	METHOD	false	true	false	-	void	-
+m	1218	mk0b	METHOD	false	true	false	-	void	-
+m	1299	mk1a	METHOD	false	true	false	-	void	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	1381	mk1b	METHOD	false	true	false	-	void	-
+m	1464	mk2a	METHOD	false	true	false	-	void	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	1553	mk2b	METHOD	false	true	false	-	void	-
+m	1637	mk3a	METHOD	false	true	false	-	void	-
+m	1719	mk3b	METHOD	false	true	false	-	void	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	1801	mk4a	METHOD	false	true	false	-	void	-
+m	1884	mk4b	METHOD	false	true	false	-	void	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	1966	mk5a	METHOD	false	true	false	-	void	-
+m	2049	mk5b	METHOD	false	true	false	-	void	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1168	g	METHOD	=766
+n	1170	b	FIELD	=715
+n	1180	An	ANNOTATION_TYPE	=531
+n	1182	y	METHOD	=132
+n	1188	k0a	FIELD	=809
+n	1191	Q	CLASS	=610
+n	1249	f	METHOD	=731
+n	1251	b	FIELD	=715
+n	1261	An	ANNOTATION_TYPE	=531
+n	1263	y	METHOD	=132
+n	1269	k0b	LOCAL_VARIABLE	=1237
+n	1272	Q	CLASS	=610
+n	1331	g	METHOD	=766
+n	1333	b	FIELD	=715
+n	1343	An	ANNOTATION_TYPE	=531
+n	1345	y	METHOD	=132
+n	1351	k1a	FIELD	=865
+n	1354	Q	CLASS	=610
+n	1414	f	METHOD	=731
+n	1416	b	FIELD	=715
+n	1426	An	ANNOTATION_TYPE	=531
+n	1428	y	METHOD	=132
+n	1434	k1b	LOCAL_VARIABLE	=1402
+n	1437	Q	CLASS	=610
+n	1503	g	METHOD	=766
+n	1505	b	FIELD	=715
+n	1515	An	ANNOTATION_TYPE	=531
+n	1517	y	METHOD	=132
+n	1523	k2a	FIELD	=919
+n	1526	Q	CLASS	=610
+n	1587	f	METHOD	=731
+n	1589	b	FIELD	=715
+n	1599	An	ANNOTATION_TYPE	=531
+n	1601	y	METHOD	=132
+n	1607	k2b	LOCAL_VARIABLE	=1573
+n	1610	Q	CLASS	=610
+n	1669	g	METHOD	=766
+n	1671	b	FIELD	=715
+n	1681	An	ANNOTATION_TYPE	=531
+n	1683	h	METHOD	=152
+n	1689	k3a	FIELD	=981
+n	1692	Q	CLASS	=610
+n	1751	f	METHOD	=731
+n	1753	b	FIELD	=715
+n	1763	An	ANNOTATION_TYPE	=531
+n	1765	h	METHOD	=152
+n	1771	k3b	LOCAL_VARIABLE	=1738
+n	1774	Q	CLASS	=610
+n	1834	g	METHOD	=766
+n	1836	b	FIELD	=715
+n	1846	An	ANNOTATION_TYPE	=531
+n	1848	h	METHOD	=152
+n	1854	k4a	FIELD	=1036
+n	1857	Q	CLASS	=610
+n	1916	f	METHOD	=731
+n	1918	b	FIELD	=715
+n	1928	An	ANNOTATION_TYPE	=531
+n	1930	h	METHOD	=152
+n	1936	k4b	LOCAL_VARIABLE	=1904
+n	1939	Q	CLASS	=610
+n	1999	g	METHOD	=766
+n	2001	b	FIELD	=715
+n	2011	An	ANNOTATION_TYPE	=531
+n	2013	y	METHOD	=132
+n	2019	k5a	FIELD	=1090
+n	2022	Q	CLASS	=610
+n	2083	f	METHOD	=731
+n	2085	b	FIELD	=715
+n	2095	An	ANNOTATION_TYPE	=531
+n	2097	y	METHOD	=132
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	2103	k5b	LOCAL_VARIABLE	=2068
+n	2106	Q	CLASS	=610
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+p	604	Z
+p	726	Z
+t	1199	CLASS	A$1	anonymous	-
+t	1280	CLASS	A$2	anonymous	-
+t	1362	CLASS	A$3	anonymous	-
+t	1445	CLASS	A$4	anonymous	-
+t	1534	CLASS	A$5	anonymous	-
+t	1618	CLASS	A$6	anonymous	-
+t	1700	CLASS	A$7	anonymous	-
+t	1782	CLASS	A$8	anonymous	-
+t	1865	CLASS	A$9	anonymous	-
+t	1947	CLASS	A$10	anonymous	-
+t	2030	CLASS	A$11	anonymous	-
+t	2114	CLASS	A$12	anonymous	-
+t	2129	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+v	1008	k3b	FIELD	sf	Integer -1	field	int	false
+v	1036	k4a	FIELD	sf	Byte 5	field	byte	false
+v	1063	k4b	FIELD	sf	Byte -5	field	byte	false
+v	1090	k5a	FIELD	sf	Integer -128	field	int	false
+v	1119	k5b	FIELD	sf	Integer 128	field	int	false
+v	1154	k0a	LOCAL_VARIABLE	f	Integer 500	local	int	false
+v	1237	k0b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1319	k1a	LOCAL_VARIABLE	f	Long 1	local	long	false
+v	1402	k1b	LOCAL_VARIABLE	f	Short 5	local	short	false
+v	1484	k2a	LOCAL_VARIABLE	f	Character \u0100	local	char	false
+v	1573	k2b	LOCAL_VARIABLE	f	Character a	local	char	false
+v	1656	k3a	LOCAL_VARIABLE	f	Integer -1	local	int	false
+v	1738	k3b	LOCAL_VARIABLE	f	Integer 65	local	int	false
+v	1821	k4a	LOCAL_VARIABLE	f	Byte -5	local	byte	false
+v	1904	k4b	LOCAL_VARIABLE	f	Byte 5	local	byte	false
+v	1985	k5a	LOCAL_VARIABLE	f	Integer 128	local	int	false
+v	2068	k5b	LOCAL_VARIABLE	f	Integer -128	local	int	false
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k0a	FIELD	sf	Integer 1	field	int	false
+v	835	k0b	FIELD	sf	Integer 500	field	int	false
+v	865	k1a	FIELD	sf	Short 5	field	short	false
+v	892	k1b	FIELD	sf	Long 1	field	long	false
+v	919	k2a	FIELD	sf	Character a	field	char	false
+v	948	k2b	FIELD	sf	Character \u0100	field	char	false
+v	981	k3a	FIELD	sf	Integer 65	field	int	false
+# late-choice-and-a-field-before-the-type-behind-it
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	873	-	-	known
+a	889	read	-	closed
+a	899	-	-	known
+a	905	-	-	known
+a	907	-	-	closed
+a	909	read	-	closed
+a	912	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	880	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	873	P	CLASS	=689
+n	887	f	METHOD	=731
+n	889	b	FIELD	=715
+n	899	An	ANNOTATION_TYPE	=531
+n	901	v	METHOD	=92
+n	905	T	TYPE_PARAMETER	=862
+n	907	S	CLASS	=687
+n	909	k	FIELD	=679
+n	912	Q	CLASS	=610
+p	604	Z
+p	726	Z
+p	862	T
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	858	CLASS	A$T$S	member	A.T.S
+t	860	CLASS	A$T	member	A.T
+t	920	CLASS	A$1	anonymous	-
+t	933	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	813	S	FIELD	-	-	field	int	false
+v	850	k	FIELD	sf	Integer 1	field	int	false
+# late-choice-and-a-field-of-the-static-class-around
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	853	read	-	closed
+a	863	-	-	known
+a	869	read	-	closed
+a	872	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	831	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	851	g	METHOD	=766
+n	853	b	FIELD	=715
+n	863	An	ANNOTATION_TYPE	=531
+n	865	v	METHOD	=92
+n	869	k	FIELD	=819	=895
+n	872	Q	CLASS	=610
+p	604	Z
+p	726	Z
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	880	CLASS	A$N$1	anonymous	-
+t	895	CLASS	A$N	member	A.N
+t	897	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	819	k	FIELD	f	Integer 1	field	int	false
+v	841	k	LOCAL_VARIABLE	e	-	local	int	false
 # late-choice-and-a-local-type-that-gives-way-to-a-member
 a	159	read	-	-
 a	162	-	-	known
@@ -6645,6 +8048,384 @@ v	487	o	PARAMETER	e	-	param	Object	false
 v	511	z	FIELD	-	-	field	Object	false
 v	562	k	FIELD	s	-	field	int	false
 v	582	i	LOCAL_VARIABLE	f	Integer 5	local	int	false
+# late-choice-and-a-name-before-an-operator
+a	1000	-	-	known
+a	1006	-	-	known
+a	1008	read	-	closed
+a	1019	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	822	-	-	known
+a	877	read	-	closed
+a	887	-	-	known
+a	893	-	-	known
+a	895	read	-	closed
+a	910	-	-	known
+a	931	read	-	closed
+a	941	-	-	known
+a	947	-	-	known
+a	949	read	-	closed
+a	956	-	-	known
+a	977	read	-	closed
+a	987	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	797	m	METHOD	false	true	false	-	void	-
+m	868	n	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1000	An	ANNOTATION_TYPE	=531
+n	1002	v	METHOD	=92
+n	1006	T	TYPE_PARAMETER	=811
+n	1008	k	FIELD	=638
+n	1019	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	822	P	CLASS	=689
+n	875	f	METHOD	=731
+n	877	b	FIELD	=715
+n	887	An	ANNOTATION_TYPE	=531
+n	889	v	METHOD	=92
+n	893	T	TYPE_PARAMETER	=811
+n	895	k	FIELD	=638
+n	910	Q	CLASS	=610
+n	929	f	METHOD	=731
+n	931	b	FIELD	=715
+n	941	An	ANNOTATION_TYPE	=531
+n	943	v	METHOD	=92
+n	947	T	TYPE_PARAMETER	=811
+n	949	k	FIELD	=638
+n	956	Q	CLASS	=610
+n	975	f	METHOD	=731
+n	977	b	FIELD	=715
+n	987	An	ANNOTATION_TYPE	=531
+n	989	v	METHOD	=92
+p	604	Z
+p	726	Z
+p	811	T
+t	1027	CLASS	A$1L$3	anonymous	-
+t	1040	CLASS	A$1L	local	L
+t	1044	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	862	CLASS	A$1L$T	member	L.T
+t	918	CLASS	A$1L$1	anonymous	-
+t	964	CLASS	A$1L$2	anonymous	-
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	854	k	FIELD	s	-	field	int	false
+# late-choice-and-a-parameter-of-a-lambda-without-a-type
+a	1005	read	-	closed
+a	1015	-	-	known
+a	1021	read	-	closed
+a	1024	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	890	read	-	closed
+a	900	-	-	known
+a	906	read	-	closed
+a	909	-	-	known
+l	871	930
+l	980	1045
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1003	g	METHOD	=766
+n	1005	b	FIELD	=715
+n	1015	An	ANNOTATION_TYPE	=531
+n	1017	v	METHOD	=92
+n	1021	j	FIELD	=816
+n	1024	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	827	java	PACKAGE	~java
+n	832	util	PACKAGE	~java.util
+n	841	function	PACKAGE	~java.util.function
+n	850	Function	INTERFACE	~java.util.function.Function
+n	857	Object	CLASS	~java.lang.Object
+n	865	Object	CLASS	~java.lang.Object
+n	888	g	METHOD	=766
+n	890	b	FIELD	=715
+n	900	An	ANNOTATION_TYPE	=531
+n	902	v	METHOD	=92
+n	906	k	FIELD	=809
+n	909	Q	CLASS	=610
+n	936	java	PACKAGE	~java
+n	941	util	PACKAGE	~java.util
+n	950	function	PACKAGE	~java.util.function
+n	959	Function	INTERFACE	~java.util.function.Function
+n	966	Object	CLASS	~java.lang.Object
+n	974	Object	CLASS	~java.lang.Object
+p	604	Z
+p	726	Z
+t	1032	CLASS	A$2	anonymous	-
+t	1048	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	917	CLASS	A$1	anonymous	-
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k	FIELD	sf	Integer 1	field	int	false
+v	816	j	FIELD	sf	Integer 2	field	int	false
+v	867	q	FIELD	-	-	field	java.util.function.Function<Object,Object>	false
+v	871	k	PARAMETER	e	-	lambda-param	-	false
+v	976	r	FIELD	-	-	field	java.util.function.Function<Object,Object>	false
+v	985	j	PARAMETER	e	-	lambda-param	var	false
+# late-choice-and-a-private-constant-of-the-same-file
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	855	-	-	known
+a	871	read	-	closed
+a	881	-	-	known
+a	887	-	-	known
+a	889	read	-	closed
+a	892	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	862	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	855	C	CLASS	=595
+n	869	g	METHOD	=766
+n	871	b	FIELD	=715
+n	881	An	ANNOTATION_TYPE	=531
+n	883	v	METHOD	=92
+n	887	T	CLASS	=842
+n	889	k	FIELD	=834
+n	892	Q	CLASS	=610
+p	604	Z
+p	726	Z
+p	844	T
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	842	CLASS	A$T	member	A.T
+t	900	CLASS	A$1	anonymous	-
+t	913	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	834	k	FIELD	sf	Integer 1	field	int	false
 # late-choice-and-a-private-member-of-another-class
 a	140	read	-	-
 a	143	-	-	known
@@ -7131,6 +8912,118 @@ v	353	b	FIELD	s	-	field	boolean	false
 v	373	z	PARAMETER	e	-	param	Z	false
 v	413	o	PARAMETER	e	-	param	Object	false
 v	472	k	FIELD	sf	Integer 3	field	int	false
+# late-choice-and-a-variable-around-an-anonymous-class
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	808	-	-	known
+a	881	read	-	closed
+a	891	-	-	known
+a	897	read	closure	closed
+a	904	read	-	closed
+a	907	-	-	known
+c	869	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	797	m	METHOD	false	true	false	-	void	-
+m	842	n	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	808	C	CLASS	=595
+n	879	g	METHOD	=766
+n	881	b	FIELD	=715
+n	891	An	ANNOTATION_TYPE	=531
+n	893	v	METHOD	=92
+n	897	k	LOCAL_VARIABLE	=869
+n	900	l	METHOD	=112
+n	904	j	FIELD	=830
+n	907	Q	CLASS	=610
+p	604	Z
+p	726	Z
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	915	CLASS	A$1$1	anonymous	-
+t	930	CLASS	A$1	anonymous	-
+t	935	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	830	j	FIELD	sf	Integer 1	field	int	false
+v	852	j	LOCAL_VARIABLE	e	-	local	int	false
+v	869	k	LOCAL_VARIABLE	f	Integer 6	local	int	false
 # late-choice-and-a-variable-before-the-type-behind-it
 a	140	read	-	-
 a	143	-	-	known
@@ -7209,6 +9102,142 @@ v	390	b	FIELD	s	-	field	boolean	false
 v	410	z	PARAMETER	e	-	param	Z	false
 v	450	o	PARAMETER	e	-	param	Object	false
 v	584	j	FIELD	sf	Integer 2	field	int	false
+# late-choice-and-a-variable-in-the-initializer-of-var
+a	1002	read	-	closed
+a	1012	-	-	known
+a	1018	read	-	closed
+a	1021	-	-	known
+a	1042	read	-	closed
+a	1052	-	-	known
+a	1058	read	-	closed
+a	1061	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	932	-	-	known
+a	949	-	-	known
+a	962	read	-	closed
+a	972	-	-	known
+a	978	read	-	closed
+a	981	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1000	g	METHOD	=766
+n	1002	b	FIELD	=715
+n	1012	An	ANNOTATION_TYPE	=531
+n	1014	v	METHOD	=92
+n	1018	i	FIELD	=816
+n	1021	Q	CLASS	=610
+n	1040	g	METHOD	=766
+n	1042	b	FIELD	=715
+n	1052	An	ANNOTATION_TYPE	=531
+n	1054	v	METHOD	=92
+n	1058	h	FIELD	=823
+n	1061	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	843	Object	CLASS	~java.lang.Object
+n	932	C	CLASS	=595
+n	949	C	CLASS	=595
+n	960	g	METHOD	=766
+n	962	b	FIELD	=715
+n	972	An	ANNOTATION_TYPE	=531
+n	974	v	METHOD	=92
+n	978	k	FIELD	=809
+n	981	Q	CLASS	=610
+p	604	Z
+p	726	Z
+t	1029	CLASS	A$3	anonymous	-
+t	1069	CLASS	A$4	anonymous	-
+t	1110	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	955	CLASS	A$1	anonymous	-
+t	989	CLASS	A$2	anonymous	-
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k	FIELD	sf	Integer 1	field	int	false
+v	816	i	FIELD	sf	Integer 2	field	int	false
+v	823	h	FIELD	sf	Integer 3	field	int	false
+v	844	x	FIELD	s	-	field	Object	false
+v	878	j	LOCAL_VARIABLE	e	-	local	var	false
+v	912	k	LOCAL_VARIABLE	e	-	local	var	false
+v	923	i	LOCAL_VARIABLE	e	-	local	var	false
+v	940	h	LOCAL_VARIABLE	e	-	local	var	false
 # late-choice-and-a-variable-that-is-not-static
 a	140	read	-	-
 a	143	-	-	known
@@ -7308,6 +9337,788 @@ v	363	b	FIELD	s	-	field	boolean	false
 v	383	z	PARAMETER	e	-	param	Z	false
 v	423	o	PARAMETER	e	-	param	Object	false
 v	611	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
+# late-choice-and-an-annotation-from-elsewhere-with-two-values
+a	1002	read	-	closed
+a	1036	-	-	known
+a	1057	read	-	closed
+a	1067	-	-	known
+a	1099	-	-	known
+a	1117	-	-	known
+a	1147	read	closure	closed
+a	1151	-	-	known
+a	1165	read	-	closed
+a	1175	-	-	known
+a	1249	read	-	closed
+a	1256	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	492	-	-	known
+a	514	-	-	known
+a	529	-	-	known
+a	532	-	-	known
+a	594	read	-	-
+a	70	read	-	-
+a	796	-	-	known
+a	800	-	-	known
+a	814	read	own	closed
+a	854	read	own	closed
+a	966	read	-	closed
+a	976	-	-	known
+c	952	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	436	p	METHOD	false	false	false	-	Deprecated	-
+m	474	q	METHOD	false	false	false	-	Deprecated[]	-
+m	495	es	METHOD	false	false	false	-	E[]	-
+m	515	n	METHOD	false	false	false	-	N	-
+m	535	ns	METHOD	false	false	false	-	N[]	-
+m	566	r	METHOD	false	false	false	-	Thread.State	-
+m	617	v	METHOD	false	false	false	-	int	-
+m	797	f	METHOD	true	true	false	-	Z	Z
+m	832	g	METHOD	true	true	false	-	Object	Object
+m	916	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1002	k	FIELD	=878
+n	1006	q	METHOD	=474
+n	1020	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	1026	since	METHOD	~java.lang.Deprecated.since()
+n	1036	Q	CLASS	=676
+n	1055	f	METHOD	=797
+n	1057	b	FIELD	=781
+n	1067	An	ANNOTATION_TYPE	=597
+n	1069	p	METHOD	=436
+n	1083	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	1089	since	METHOD	~java.lang.Deprecated.since()
+n	1099	Q	CLASS	=676
+n	1117	An	ANNOTATION_TYPE	=597
+n	1119	p	METHOD	=436
+n	1133	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	1139	since	METHOD	~java.lang.Deprecated.since()
+n	1147	j	LOCAL_VARIABLE	=952
+n	1151	Q	CLASS	=676
+n	1163	g	METHOD	=832
+n	1165	b	FIELD	=781
+n	1175	An	ANNOTATION_TYPE	=597
+n	1177	q	METHOD	=474
+n	1193	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	1199	since	METHOD	~java.lang.Deprecated.since()
+n	1217	forRemoval	METHOD	~java.lang.Deprecated.forRemoval()
+n	1238	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	1244	since	METHOD	~java.lang.Deprecated.since()
+n	1249	k	FIELD	=878
+n	1256	Q	CLASS	=676
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=649
+n	421	E	ENUM	=649
+n	423	X	ENUM_CONSTANT	=643
+n	435	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	459	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	471	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	492	E	ENUM	=649
+n	5	java	PACKAGE	~java
+n	514	N	ANNOTATION_TYPE	=633
+n	529	N	ANNOTATION_TYPE	=633
+n	532	N	ANNOTATION_TYPE	=633
+n	559	Thread	CLASS	~java.lang.Thread
+n	565	State	ENUM	~java.lang.Thread.State
+n	584	Thread	CLASS	~java.lang.Thread
+n	590	State	ENUM	~java.lang.Thread.State
+n	594	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	796	Z	TYPE_PARAMETER	=792
+n	800	Z	TYPE_PARAMETER	=792
+n	814	z	PARAMETER	=801
+n	831	Object	CLASS	~java.lang.Object
+n	840	Object	CLASS	~java.lang.Object
+n	854	o	PARAMETER	=841
+n	877	String	CLASS	~java.lang.String
+n	951	String	CLASS	~java.lang.String
+n	964	g	METHOD	=832
+n	966	b	FIELD	=781
+n	976	An	ANNOTATION_TYPE	=597
+n	978	p	METHOD	=436
+n	992	Deprecated	ANNOTATION_TYPE	~java.lang.Deprecated
+n	998	since	METHOD	~java.lang.Deprecated.since()
+p	670	Z
+p	792	Z
+t	1044	CLASS	A$1	anonymous	-
+t	1107	CLASS	A$2	anonymous	-
+t	1159	CLASS	A$3	anonymous	-
+t	1264	CLASS	A$4	anonymous	-
+t	1279	CLASS	A	top	A
+t	597	ANNOTATION_TYPE	An	top	An
+t	633	ANNOTATION_TYPE	N	top	N
+t	649	ENUM	E	top	E
+t	661	CLASS	C	top	C
+t	676	CLASS	Q	top	Q
+t	753	CLASS	P$S	member	P.S
+t	755	CLASS	P	top	P
+v	643	X	ENUM_CONSTANT	sf	-	field	E	false
+v	646	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	704	k	FIELD	sf	Integer 1	field	int	false
+v	745	k	FIELD	sf	Integer 2	field	int	false
+v	781	b	FIELD	s	-	field	boolean	false
+v	801	z	PARAMETER	e	-	param	Z	false
+v	841	o	PARAMETER	e	-	param	Object	false
+v	878	k	FIELD	sf	String a	field	String	false
+v	904	j	FIELD	sf	Integer 1	field	int	false
+v	932	k	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	952	j	LOCAL_VARIABLE	f	String a	local	String	false
+# late-choice-and-an-annotation-in-a-cast
+a	1006	read	-	closed
+a	1016	-	-	known
+a	1025	-	-	known
+a	1033	read	-	closed
+a	1044	-	-	known
+a	1104	read	-	closed
+a	1114	-	-	known
+a	1123	-	-	known
+a	1131	read	closure	closed
+a	1142	-	-	known
+a	1202	read	-	closed
+a	1212	-	-	known
+a	1221	-	-	known
+a	1229	read	-	closed
+a	1240	-	-	known
+a	1305	read	-	closed
+a	1315	-	-	known
+a	1324	-	-	known
+a	1332	read	closure	closed
+a	1343	-	-	known
+a	1408	read	-	closed
+a	1418	-	-	known
+a	1431	-	-	known
+a	1443	read	-	closed
+a	1454	-	-	known
+a	1514	read	-	closed
+a	1524	-	-	known
+a	1537	-	-	known
+a	1549	read	closure	closed
+a	1560	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+c	1090	LOCAL_VARIABLE
+c	1289	LOCAL_VARIABLE
+c	1500	LOCAL_VARIABLE
+m	1071	mk0b	METHOD	false	true	false	-	void	-
+m	112	l	METHOD	false	false	false	-	long	-
+m	1169	mk1a	METHOD	false	true	false	-	void	-
+m	1267	mk1b	METHOD	false	true	false	-	void	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	1370	mk2a	METHOD	false	true	false	-	void	-
+m	1481	mk2b	METHOD	false	true	false	-	void	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+m	968	mk0a	METHOD	false	true	false	-	void	-
+n	10	lang	PACKAGE	~java.lang
+n	1004	g	METHOD	=766
+n	1006	b	FIELD	=715
+n	1016	An	ANNOTATION_TYPE	=531
+n	1018	v	METHOD	=92
+n	1025	An	ANNOTATION_TYPE	=531
+n	1027	v	METHOD	=92
+n	1033	k0a	FIELD	=809
+n	1044	Q	CLASS	=610
+n	1102	f	METHOD	=731
+n	1104	b	FIELD	=715
+n	1114	An	ANNOTATION_TYPE	=531
+n	1116	v	METHOD	=92
+n	1123	An	ANNOTATION_TYPE	=531
+n	1125	v	METHOD	=92
+n	1131	k0b	LOCAL_VARIABLE	=1090
+n	1142	Q	CLASS	=610
+n	1200	g	METHOD	=766
+n	1202	b	FIELD	=715
+n	1212	An	ANNOTATION_TYPE	=531
+n	1214	v	METHOD	=92
+n	1221	An	ANNOTATION_TYPE	=531
+n	1223	s	METHOD	=243
+n	1229	k1a	FIELD	=869
+n	1240	Q	CLASS	=610
+n	1288	String	CLASS	~java.lang.String
+n	1303	f	METHOD	=731
+n	1305	b	FIELD	=715
+n	1315	An	ANNOTATION_TYPE	=531
+n	1317	v	METHOD	=92
+n	1324	An	ANNOTATION_TYPE	=531
+n	1326	s	METHOD	=243
+n	1332	k1b	LOCAL_VARIABLE	=1289
+n	1343	Q	CLASS	=610
+n	1391	String	CLASS	~java.lang.String
+n	1406	g	METHOD	=766
+n	1408	b	FIELD	=715
+n	1418	An	ANNOTATION_TYPE	=531
+n	1420	v	METHOD	=92
+n	1431	An	ANNOTATION_TYPE	=531
+n	1433	v	METHOD	=92
+n	1443	k2a	FIELD	=923
+n	1454	Q	CLASS	=610
+n	1512	f	METHOD	=731
+n	1514	b	FIELD	=715
+n	1524	An	ANNOTATION_TYPE	=531
+n	1526	v	METHOD	=92
+n	1537	An	ANNOTATION_TYPE	=531
+n	1539	v	METHOD	=92
+n	1549	k2b	LOCAL_VARIABLE	=1500
+n	1560	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	837	String	CLASS	~java.lang.String
+n	868	String	CLASS	~java.lang.String
+n	951	String	CLASS	~java.lang.String
+n	989	String	CLASS	~java.lang.String
+p	604	Z
+p	726	Z
+t	1052	CLASS	A$1	anonymous	-
+t	1150	CLASS	A$2	anonymous	-
+t	1248	CLASS	A$3	anonymous	-
+t	1351	CLASS	A$4	anonymous	-
+t	1462	CLASS	A$5	anonymous	-
+t	1568	CLASS	A$6	anonymous	-
+t	1583	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+v	1090	k0b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1188	k1a	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1289	k1b	LOCAL_VARIABLE	f	String a	local	String	false
+v	1392	k2a	LOCAL_VARIABLE	f	String a	local	String	false
+v	1500	k2b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k0a	FIELD	sf	Integer 1	field	int	false
+v	838	k0b	FIELD	sf	String a	field	String	false
+v	869	k1a	FIELD	sf	String a	field	String	false
+v	897	k1b	FIELD	sf	Integer 1	field	int	false
+v	923	k2a	FIELD	sf	Integer 1	field	int	false
+v	952	k2b	FIELD	sf	String a	field	String	false
+v	990	k0a	LOCAL_VARIABLE	f	String a	local	String	false
+# late-choice-and-an-annotation-interface-that-is-a-member
+a	1038	read	-	closed
+a	1048	-	-	known
+a	1054	read	-	closed
+a	1057	-	-	known
+a	1117	read	-	closed
+a	1127	-	-	known
+a	1133	read	closure	closed
+a	1136	-	-	known
+a	1157	read	-	closed
+a	1166	-	-	known
+a	1169	-	-	known
+a	1175	read	closure	closed
+a	1178	-	-	known
+a	1233	-	-	known
+a	1235	-	-	known
+a	1251	read	-	closed
+a	1261	-	-	known
+a	1275	-	-	known
+a	1277	read	-	closed
+a	1280	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	862	read	-	-
+a	919	-	-	known
+a	933	-	-	known
+a	935	read	-	closed
+c	1103	LOCAL_VARIABLE
+m	1010	m	METHOD	false	true	false	-	void	-
+m	1084	n	METHOD	false	true	false	-	void	-
+m	112	l	METHOD	false	false	false	-	long	-
+m	1242	o	METHOD	false	true	false	-	void	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	887	v	METHOD	false	false	false	-	String	-
+m	901	w	METHOD	false	false	false	-	String[]	-
+m	92	v	METHOD	false	false	false	-	int	-
+m	920	e	METHOD	false	false	false	-	E	-
+n	10	lang	PACKAGE	~java.lang
+n	1036	g	METHOD	=766
+n	1038	b	FIELD	=715
+n	1048	An	ANNOTATION_TYPE	=951
+n	1050	v	METHOD	=887
+n	1054	k	FIELD	=972
+n	1057	Q	CLASS	=610
+n	1102	String	CLASS	~java.lang.String
+n	1115	f	METHOD	=731
+n	1117	b	FIELD	=715
+n	1127	An	ANNOTATION_TYPE	=951
+n	1129	v	METHOD	=887
+n	1133	j	LOCAL_VARIABLE	=1103
+n	1136	Q	CLASS	=610
+n	1155	f	METHOD	=731
+n	1157	b	FIELD	=715
+n	1166	A	CLASS	=1301
+n	1169	An	ANNOTATION_TYPE	=951
+n	1171	v	METHOD	=887
+n	1175	j	LOCAL_VARIABLE	=1103
+n	1178	Q	CLASS	=610
+n	1233	An	ANNOTATION_TYPE	=951
+n	1235	E	ENUM	=949
+n	1249	f	METHOD	=731
+n	1251	b	FIELD	=715
+n	1261	An	ANNOTATION_TYPE	=951
+n	1263	v	METHOD	=887
+n	1271	e	METHOD	=920
+n	1275	E	TYPE_PARAMETER	=1221
+n	1277	B	ENUM_CONSTANT	=946
+n	1280	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	797	java	PACKAGE	~java
+n	802	lang	PACKAGE	~java.lang
+n	813	annotation	PACKAGE	~java.lang.annotation
+n	820	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	825	java	PACKAGE	~java
+n	830	lang	PACKAGE	~java.lang
+n	841	annotation	PACKAGE	~java.lang.annotation
+n	853	ElementType	ENUM	~java.lang.annotation.ElementType
+n	862	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	886	String	CLASS	~java.lang.String
+n	898	String	CLASS	~java.lang.String
+n	919	E	ENUM	=949
+n	933	E	ENUM	=949
+n	935	B	ENUM_CONSTANT	=946
+n	971	String	CLASS	~java.lang.String
+p	1221	E
+p	604	Z
+p	726	Z
+t	1065	CLASS	A$1	anonymous	-
+t	1144	CLASS	A$2	anonymous	-
+t	1186	CLASS	A$3	anonymous	-
+t	1219	ENUM	A$E	member	A.E
+t	1288	CLASS	A$4	anonymous	-
+t	1301	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	949	ENUM	A$An$E	member	A.An.E
+t	951	ANNOTATION_TYPE	A$An	member	A.An
+v	1026	k	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1103	j	LOCAL_VARIABLE	f	String a	local	String	false
+v	1216	B	ENUM_CONSTANT	sf	-	field	E	false
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	946	B	ENUM_CONSTANT	sf	-	field	E	false
+v	972	k	FIELD	sf	String a	field	String	false
+v	998	j	FIELD	sf	Integer 1	field	int	false
+# late-choice-and-an-annotation-of-a-type-argument
+a	1004	read	closure	closed
+a	1007	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	900	read	-	closed
+a	908	-	-	known
+a	912	-	-	known
+a	921	-	-	known
+a	938	-	-	known
+a	944	read	-	closed
+a	947	-	-	known
+a	961	read	-	closed
+a	971	-	-	known
+a	977	read	closure	closed
+a	980	-	-	known
+a	998	-	-	known
+c	888	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	850	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1000	l	METHOD	=112
+n	1004	j	LOCAL_VARIABLE	=888
+n	1007	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	835	String	CLASS	~java.lang.String
+n	868	String	CLASS	~java.lang.String
+n	898	g	METHOD	=766
+n	900	b	FIELD	=715
+n	908	Q	CLASS	=610
+n	912	An	ANNOTATION_TYPE	=531
+n	914	v	METHOD	=92
+n	921	C	CLASS	=595
+n	938	An	ANNOTATION_TYPE	=531
+n	940	v	METHOD	=92
+n	944	k	FIELD	=809
+n	947	Q	CLASS	=610
+n	959	f	METHOD	=731
+n	961	b	FIELD	=715
+n	971	An	ANNOTATION_TYPE	=531
+n	973	v	METHOD	=92
+n	977	j	LOCAL_VARIABLE	=888
+n	980	Q	CLASS	=610
+n	998	An	ANNOTATION_TYPE	=531
+p	604	Z
+p	726	Z
+t	1015	CLASS	A$4	anonymous	-
+t	1023	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	928	CLASS	A$1	anonymous	-
+t	955	CLASS	A$2	anonymous	-
+t	988	CLASS	A$3	anonymous	-
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k	FIELD	sf	Integer 1	field	int	false
+v	836	j	FIELD	sf	String a	field	String	false
+v	869	k	LOCAL_VARIABLE	f	String a	local	String	false
+v	888	j	LOCAL_VARIABLE	f	Integer 1	local	int	false
+# late-choice-and-an-enum-in-an-annotation-of-an-unknown-type
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	905	read	-	closed
+a	915	-	-	known
+a	936	read	-	-
+a	945	read	-	closed
+a	948	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	870	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	810	Class	CLASS	~java.lang.Class
+n	888	String	CLASS	~java.lang.String
+n	903	g	METHOD	=766
+n	905	b	FIELD	=715
+n	915	An	ANNOTATION_TYPE	=531
+n	917	r	METHOD	=500
+n	926	Thread	CLASS	~java.lang.Thread
+n	932	State	ENUM	~java.lang.Thread.State
+n	936	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	939	v	METHOD	=92
+n	945	NEW	FIELD	=856
+n	948	Q	CLASS	=610
+p	604	Z
+p	726	Z
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	838	ENUM	A$U	member	A.U
+t	956	CLASS	A$1	anonymous	-
+t	971	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	814	c	FIELD	sf	-	field	Class<?>	false
+v	833	NEW	ENUM_CONSTANT	sf	-	field	U	false
+v	856	NEW	FIELD	sf	Integer 1	field	int	false
+v	889	NEW	LOCAL_VARIABLE	f	String a	local	String	false
 # late-choice-and-another-name-behind-something-static
 a	140	read	-	-
 a	143	-	-	known
@@ -7401,6 +10212,525 @@ v	370	o	PARAMETER	e	-	param	Object	false
 v	421	j	FIELD	sf	Integer 1	field	int	false
 v	449	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
 v	456	j	LOCAL_VARIABLE	f	Integer 6	local	int	false
+# late-choice-and-another-name-that-an-unknown-parent-has
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	771	-	-	closed
+a	775	-	-	closed
+a	789	read	own	closed
+a	829	read	own	closed
+a	907	read	-	closed
+a	917	-	-	open
+a	929	read	-	-
+a	936	read	-	closed
+a	939	-	-	open
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	772	f	METHOD	true	true	false	-	Z	Z
+m	807	g	METHOD	true	true	false	-	Object	Object
+m	862	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	713	java	PACKAGE	~java
+n	716	io	PACKAGE	~java.io
+n	738	ObjectStreamConstants	INTERFACE	~java.io.ObjectStreamConstants
+n	771	Z	TYPE_PARAMETER	=767
+n	775	Z	TYPE_PARAMETER	=767
+n	789	z	PARAMETER	=776
+n	806	Object	CLASS	~java.lang.Object
+n	815	Object	CLASS	~java.lang.Object
+n	829	o	PARAMETER	=816
+n	905	g	METHOD	=807
+n	907	b	FIELD	=756
+n	917	An	ANNOTATION_TYPE	=531
+n	919	v	METHOD	=92
+n	929	TC_NULL	FIELD	~java.io.ObjectStreamConstants.TC_NULL
+n	932	l	METHOD	=112
+n	936	j	FIELD	=850
+n	939	Q	CLASS	=610
+p	604	Z
+p	767	Z
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	947	CLASS	A$1	anonymous	-
+t	962	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	756	b	FIELD	s	-	field	boolean	false
+v	776	z	PARAMETER	e	-	param	Z	false
+v	816	o	PARAMETER	e	-	param	Object	false
+v	850	j	FIELD	sf	Integer 1	field	int	false
+v	872	j	LOCAL_VARIABLE	e	-	local	int	false
+v	889	TC_NULL	LOCAL_VARIABLE	f	Integer 3	local	int	false
+# late-choice-and-every-kind-of-value
+a	1066	-	-	known
+a	1072	read	-	-
+a	1082	-	-	known
+a	1088	read	-	-
+a	1099	read	-	-
+a	1109	-	-	known
+a	1111	read	-	closed
+a	1122	-	-	known
+a	1124	read	-	closed
+a	1127	-	-	known
+a	1129	read	-	closed
+a	1139	-	-	known
+a	1157	-	-	known
+a	1161	-	-	known
+a	1192	read	-	-
+a	1195	-	-	known
+a	1255	read	-	closed
+a	1265	-	-	known
+a	1273	read	closure	closed
+a	1370	-	-	known
+a	1376	read	-	-
+a	1386	-	-	known
+a	1392	read	-	-
+a	1403	read	-	-
+a	1413	-	-	known
+a	1415	read	-	closed
+a	1426	-	-	known
+a	1428	read	-	closed
+a	1431	-	-	known
+a	1433	read	-	closed
+a	1443	-	-	known
+a	1461	-	-	known
+a	1465	-	-	known
+a	1496	read	-	-
+a	1499	-	-	known
+a	1566	read	-	closed
+a	1576	-	-	known
+a	1584	read	-	closed
+a	1592	-	-	known
+a	1598	read	-	-
+a	1606	-	-	known
+a	1608	read	-	closed
+a	1617	-	-	known
+a	1641	-	-	known
+a	1643	read	-	closed
+a	1646	-	-	known
+a	1706	read	-	closed
+a	1716	-	-	known
+a	1724	read	closure	closed
+a	1732	-	-	known
+a	1738	read	-	-
+a	1746	-	-	known
+a	1748	read	-	closed
+a	1757	-	-	known
+a	1781	-	-	known
+a	1783	read	-	closed
+a	1786	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	951	read	-	closed
+a	961	-	-	known
+a	969	read	-	closed
+c	1241	LOCAL_VARIABLE
+c	1692	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	1222	mk0b	METHOD	false	true	false	-	void	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	1526	mk1a	METHOD	false	true	false	-	void	-
+m	1673	mk1b	METHOD	false	true	false	-	void	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	913	mk0a	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1005	d	METHOD	=174
+n	1012	t	METHOD	=195
+n	1020	z	METHOD	=218
+n	1030	s	METHOD	=243
+n	1039	u	METHOD	=276
+n	1053	ss	METHOD	=324
+n	1062	c	METHOD	=351
+n	1066	C	CLASS	=595
+n	1072	class	FIELD	~C.class
+n	1076	cs	METHOD	=388
+n	1082	C	CLASS	=595
+n	1088	class	FIELD	~C.class
+n	1099	class	FIELD	~int.class
+n	1104	e	METHOD	=408
+n	1109	E	ENUM	=583
+n	1111	X	ENUM_CONSTANT	=577
+n	1116	es	METHOD	=429
+n	1122	E	ENUM	=583
+n	1124	X	ENUM_CONSTANT	=577
+n	1127	E	ENUM	=583
+n	1129	Y	ENUM_CONSTANT	=580
+n	1134	n	METHOD	=449
+n	1139	N	ANNOTATION_TYPE	=567
+n	1141	v	METHOD	=551
+n	1150	ns	METHOD	=469
+n	1157	N	ANNOTATION_TYPE	=567
+n	1161	N	ANNOTATION_TYPE	=567
+n	1163	v	METHOD	=551
+n	1173	r	METHOD	=500
+n	1182	Thread	CLASS	~java.lang.Thread
+n	1188	State	ENUM	~java.lang.Thread.State
+n	1192	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	1195	Q	CLASS	=610
+n	1253	f	METHOD	=731
+n	1255	b	FIELD	=715
+n	1265	An	ANNOTATION_TYPE	=531
+n	1267	v	METHOD	=92
+n	1273	k0b	LOCAL_VARIABLE	=1241
+n	1276	w	METHOD	=298
+n	1285	l	METHOD	=112
+n	1294	y	METHOD	=132
+n	1301	h	METHOD	=152
+n	1309	d	METHOD	=174
+n	1316	t	METHOD	=195
+n	1324	z	METHOD	=218
+n	1334	s	METHOD	=243
+n	1343	u	METHOD	=276
+n	1357	ss	METHOD	=324
+n	1366	c	METHOD	=351
+n	1370	C	CLASS	=595
+n	1376	class	FIELD	~C.class
+n	1380	cs	METHOD	=388
+n	1386	C	CLASS	=595
+n	1392	class	FIELD	~C.class
+n	1403	class	FIELD	~int.class
+n	1408	e	METHOD	=408
+n	1413	E	ENUM	=583
+n	1415	X	ENUM_CONSTANT	=577
+n	1420	es	METHOD	=429
+n	1426	E	ENUM	=583
+n	1428	X	ENUM_CONSTANT	=577
+n	1431	E	ENUM	=583
+n	1433	Y	ENUM_CONSTANT	=580
+n	1438	n	METHOD	=449
+n	1443	N	ANNOTATION_TYPE	=567
+n	1445	v	METHOD	=551
+n	1454	ns	METHOD	=469
+n	1461	N	ANNOTATION_TYPE	=567
+n	1465	N	ANNOTATION_TYPE	=567
+n	1467	v	METHOD	=551
+n	1477	r	METHOD	=500
+n	1486	Thread	CLASS	~java.lang.Thread
+n	1492	State	ENUM	~java.lang.Thread.State
+n	1496	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	1499	Q	CLASS	=610
+n	1564	g	METHOD	=766
+n	1566	b	FIELD	=715
+n	1576	An	ANNOTATION_TYPE	=531
+n	1578	v	METHOD	=92
+n	1584	k1a	FIELD	=866
+n	1588	cs	METHOD	=388
+n	1592	C	CLASS	=595
+n	1598	class	FIELD	~C.class
+n	1602	es	METHOD	=429
+n	1606	E	ENUM	=583
+n	1608	X	ENUM_CONSTANT	=577
+n	1612	ns	METHOD	=469
+n	1617	N	ANNOTATION_TYPE	=567
+n	1620	w	METHOD	=298
+n	1628	ss	METHOD	=324
+n	1637	e	METHOD	=408
+n	1641	E	ENUM	=583
+n	1643	Y	ENUM_CONSTANT	=580
+n	1646	Q	CLASS	=610
+n	1704	f	METHOD	=731
+n	1706	b	FIELD	=715
+n	1716	An	ANNOTATION_TYPE	=531
+n	1718	v	METHOD	=92
+n	1724	k1b	LOCAL_VARIABLE	=1692
+n	1728	cs	METHOD	=388
+n	1732	C	CLASS	=595
+n	1738	class	FIELD	~C.class
+n	1742	es	METHOD	=429
+n	1746	E	ENUM	=583
+n	1748	X	ENUM_CONSTANT	=577
+n	1752	ns	METHOD	=469
+n	1757	N	ANNOTATION_TYPE	=567
+n	1760	w	METHOD	=298
+n	1768	ss	METHOD	=324
+n	1777	e	METHOD	=408
+n	1781	E	ENUM	=583
+n	1783	Y	ENUM_CONSTANT	=580
+n	1786	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	837	String	CLASS	~java.lang.String
+n	934	String	CLASS	~java.lang.String
+n	949	g	METHOD	=766
+n	951	b	FIELD	=715
+n	961	An	ANNOTATION_TYPE	=531
+n	963	v	METHOD	=92
+n	969	k0a	FIELD	=809
+n	972	w	METHOD	=298
+n	981	l	METHOD	=112
+n	990	y	METHOD	=132
+n	997	h	METHOD	=152
+p	604	Z
+p	726	Z
+t	1203	CLASS	A$1	anonymous	-
+t	1507	CLASS	A$2	anonymous	-
+t	1654	CLASS	A$3	anonymous	-
+t	1794	CLASS	A$4	anonymous	-
+t	1809	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+v	1241	k0b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1549	k1a	LOCAL_VARIABLE	f	Boolean true	local	boolean	false
+v	1692	k1b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k0a	FIELD	sf	Integer 1	field	int	false
+v	838	k0b	FIELD	sf	String a	field	String	false
+v	866	k1a	FIELD	sf	Integer 1	field	int	false
+v	896	k1b	FIELD	sf	Boolean true	field	boolean	false
+v	935	k0a	LOCAL_VARIABLE	f	String a	local	String	false
+# late-choice-and-final-var
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	897	read	-	closed
+a	907	-	-	known
+a	913	read	-	closed
+a	916	-	-	known
+a	937	read	-	closed
+a	947	-	-	known
+a	953	read	closure	closed
+a	956	-	-	known
+c	885	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	850	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	835	String	CLASS	~java.lang.String
+n	895	g	METHOD	=766
+n	897	b	FIELD	=715
+n	907	An	ANNOTATION_TYPE	=531
+n	909	v	METHOD	=92
+n	913	k	FIELD	=809
+n	916	Q	CLASS	=610
+n	935	f	METHOD	=731
+n	937	b	FIELD	=715
+n	947	An	ANNOTATION_TYPE	=531
+n	949	v	METHOD	=92
+n	953	j	LOCAL_VARIABLE	=885
+n	956	Q	CLASS	=610
+p	604	Z
+p	726	Z
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	924	CLASS	A$1	anonymous	-
+t	964	CLASS	A$2	anonymous	-
+t	979	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k	FIELD	sf	Integer 1	field	int	false
+v	836	j	FIELD	sf	String a	field	String	false
+v	866	k	LOCAL_VARIABLE	f	String a	local	var	false
+v	885	j	LOCAL_VARIABLE	f	Integer 1	local	var	false
 # late-choice-and-names-in-the-header-or-not
 a	1001	-	-	known
 a	1007	read	-	closed
@@ -7573,6 +10903,134 @@ v	651	k	FIELD	sf	Integer 9	field	int	false
 v	681	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
 v	941	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
 v	952	j	LOCAL_VARIABLE	e	-	local	int	false
+# late-choice-and-new-with-the-variable-of-var
+a	1019	read	-	closed
+a	1029	-	-	known
+a	1035	read	-	closed
+a	1038	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	760	-	-	known
+a	764	-	-	known
+a	778	read	own	closed
+a	818	read	own	closed
+a	958	-	-	known
+a	960	read	own	closed
+a	972	read	own	closed
+a	979	read	-	closed
+a	989	-	-	known
+a	995	read	-	closed
+a	998	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	701	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	761	f	METHOD	true	true	false	-	Z	Z
+m	796	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1017	g	METHOD	=796
+n	1019	b	FIELD	=745
+n	1029	An	ANNOTATION_TYPE	=531
+n	1031	v	METHOD	=92
+n	1035	i	FIELD	=846
+n	1038	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	710	Object	CLASS	~java.lang.Object
+n	760	Z	TYPE_PARAMETER	=756
+n	764	Z	TYPE_PARAMETER	=756
+n	778	z	PARAMETER	=765
+n	795	Object	CLASS	~java.lang.Object
+n	804	Object	CLASS	~java.lang.Object
+n	818	o	PARAMETER	=805
+n	866	Object	CLASS	~java.lang.Object
+n	958	C1	CLASS	=719
+n	960	j	LOCAL_VARIABLE	=901
+n	972	j	LOCAL_VARIABLE	=901
+n	977	g	METHOD	=796
+n	979	b	FIELD	=745
+n	989	An	ANNOTATION_TYPE	=531
+n	991	v	METHOD	=92
+n	995	k	FIELD	=839
+n	998	Q	CLASS	=610
+p	604	Z
+p	756	Z
+t	1006	CLASS	A$1	anonymous	-
+t	1046	CLASS	A$2	anonymous	-
+t	1089	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	719	CLASS	C1	top	C1
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	711	o	PARAMETER	e	-	param	Object	false
+v	745	b	FIELD	s	-	field	boolean	false
+v	765	z	PARAMETER	e	-	param	Z	false
+v	805	o	PARAMETER	e	-	param	Object	false
+v	839	k	FIELD	sf	Integer 1	field	int	false
+v	846	i	FIELD	sf	Integer 2	field	int	false
+v	867	x	FIELD	s	-	field	Object	false
+v	901	j	LOCAL_VARIABLE	e	-	local	var	false
+v	948	k	LOCAL_VARIABLE	e	-	local	var	false
+v	967	i	LOCAL_VARIABLE	e	-	local	int	false
 # late-choice-and-something-static
 a	140	read	-	-
 a	143	-	-	known
@@ -7927,6 +11385,703 @@ v	578	j	FIELD	sf	Integer 2	field	int	false
 v	602	b	FIELD	s	-	field	boolean	false
 v	622	z	PARAMETER	e	-	param	Z	false
 v	662	o	PARAMETER	e	-	param	Object	false
+# late-choice-and-the-constant-of-an-enum-in-a-value
+a	1004	-	-	known
+a	1006	read	-	closed
+a	1009	-	-	known
+a	1030	read	-	closed
+a	1040	-	-	known
+a	1051	-	-	known
+a	1053	read	-	closed
+a	1056	-	-	known
+a	1077	read	-	closed
+a	1087	-	-	known
+a	1093	-	-	known
+a	1095	read	-	closed
+a	1098	-	-	known
+a	1119	read	-	closed
+a	1129	-	-	known
+a	1135	-	-	known
+a	1137	read	-	closed
+a	1140	-	-	known
+a	1161	read	-	closed
+a	1171	-	-	known
+a	1180	-	-	known
+a	1182	read	-	closed
+a	1186	-	-	known
+a	1188	read	-	closed
+a	1194	-	-	known
+a	1215	read	-	closed
+a	1225	-	-	known
+a	1231	-	-	known
+a	1233	read	-	closed
+a	1236	-	-	known
+a	1257	read	-	closed
+a	1267	-	-	known
+a	1274	-	-	known
+a	1276	read	-	closed
+a	1279	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	916	-	-	known
+a	929	-	-	known
+a	945	read	-	closed
+a	955	-	-	known
+a	961	-	-	known
+a	963	read	-	closed
+a	966	-	-	known
+a	987	read	-	closed
+a	997	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+m	936	m	METHOD	false	true	false	-	void	-
+n	10	lang	PACKAGE	~java.lang
+n	1004	T	CLASS	=887
+n	1006	X	FIELD	=850
+n	1009	Q	CLASS	=610
+n	1028	g	METHOD	=766
+n	1030	b	FIELD	=715
+n	1040	An	ANNOTATION_TYPE	=531
+n	1042	s	METHOD	=243
+n	1051	T	CLASS	=887
+n	1053	Y	FIELD	=877
+n	1056	Q	CLASS	=610
+n	1075	g	METHOD	=766
+n	1077	b	FIELD	=715
+n	1087	An	ANNOTATION_TYPE	=531
+n	1089	s	METHOD	=243
+n	1093	T	CLASS	=887
+n	1095	Y	FIELD	=877
+n	1098	Q	CLASS	=610
+n	1117	f	METHOD	=731
+n	1119	b	FIELD	=715
+n	1129	An	ANNOTATION_TYPE	=531
+n	1131	e	METHOD	=408
+n	1135	T	TYPE_PARAMETER	=905
+n	1137	X	ENUM_CONSTANT	=577
+n	1140	Q	CLASS	=610
+n	1159	f	METHOD	=731
+n	1161	b	FIELD	=715
+n	1171	An	ANNOTATION_TYPE	=531
+n	1174	es	METHOD	=429
+n	1180	E	ENUM	=583
+n	1182	X	ENUM_CONSTANT	=577
+n	1186	T	TYPE_PARAMETER	=905
+n	1188	Y	ENUM_CONSTANT	=580
+n	1194	Q	CLASS	=610
+n	1213	f	METHOD	=731
+n	1215	b	FIELD	=715
+n	1225	An	ANNOTATION_TYPE	=531
+n	1227	e	METHOD	=408
+n	1231	U	TYPE_PARAMETER	=918
+n	1233	X	ENUM_CONSTANT	=577
+n	1236	Q	CLASS	=610
+n	1255	f	METHOD	=731
+n	1257	b	FIELD	=715
+n	1267	An	ANNOTATION_TYPE	=531
+n	1270	es	METHOD	=429
+n	1274	U	TYPE_PARAMETER	=918
+n	1276	Y	ENUM_CONSTANT	=580
+n	1279	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	876	String	CLASS	~java.lang.String
+n	916	E	ENUM	=583
+n	929	E	ENUM	=583
+n	943	g	METHOD	=766
+n	945	b	FIELD	=715
+n	955	An	ANNOTATION_TYPE	=531
+n	957	v	METHOD	=92
+n	961	T	CLASS	=887
+n	963	X	FIELD	=850
+n	966	Q	CLASS	=610
+n	985	g	METHOD	=766
+n	987	b	FIELD	=715
+n	997	An	ANNOTATION_TYPE	=531
+n	999	v	METHOD	=92
+p	604	Z
+p	726	Z
+p	905	T
+p	918	U
+t	1017	CLASS	A$2	anonymous	-
+t	1064	CLASS	A$3	anonymous	-
+t	1106	CLASS	A$4	anonymous	-
+t	1148	CLASS	A$5	anonymous	-
+t	1202	CLASS	A$6	anonymous	-
+t	1244	CLASS	A$7	anonymous	-
+t	1287	CLASS	A$8	anonymous	-
+t	1300	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	887	CLASS	A$T	member	A.T
+t	903	ENUM	A$U	member	A.U
+t	974	CLASS	A$1	anonymous	-
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	j	FIELD	sf	Integer 1	field	int	false
+v	850	X	FIELD	sf	Integer 1	field	int	false
+v	877	Y	FIELD	sf	String a	field	String	false
+v	897	X	ENUM_CONSTANT	sf	-	field	U	false
+v	900	Y	ENUM_CONSTANT	sf	-	field	U	false
+# late-choice-and-the-operands-of-a-value
+a	1617	read	-	closed
+a	1627	-	-	known
+a	1639	read	-	closed
+a	1642	-	-	known
+a	1702	read	-	closed
+a	1712	-	-	known
+a	1724	read	closure	closed
+a	1727	-	-	known
+a	1792	read	-	closed
+a	1802	-	-	known
+a	1814	read	-	closed
+a	1817	-	-	known
+a	1877	read	-	closed
+a	1887	-	-	known
+a	1899	read	closure	closed
+a	1902	-	-	known
+a	1969	read	-	closed
+a	1979	-	-	known
+a	1988	read	-	closed
+a	1991	-	-	known
+a	2051	read	-	closed
+a	2061	-	-	known
+a	2070	read	closure	closed
+a	2073	-	-	known
+a	2133	read	-	closed
+a	2143	-	-	known
+a	2152	read	-	closed
+a	2155	-	-	known
+a	2222	read	-	closed
+a	2232	-	-	known
+a	2241	read	closure	closed
+a	2244	-	-	known
+a	2309	read	-	closed
+a	2319	-	-	known
+a	2327	read	-	closed
+a	2335	-	-	known
+a	2395	read	-	closed
+a	2405	-	-	known
+a	2413	read	closure	closed
+a	2421	-	-	known
+a	2481	read	-	closed
+a	2491	-	-	known
+a	2499	read	-	closed
+a	2510	-	-	known
+a	2577	read	-	closed
+a	2587	-	-	known
+a	2595	read	closure	closed
+a	2606	-	-	known
+a	2671	read	-	closed
+a	2681	-	-	known
+a	2695	read	-	closed
+a	2698	-	-	known
+a	2759	read	-	closed
+a	2769	-	-	known
+a	2783	read	closure	closed
+a	2786	-	-	known
+a	2846	read	-	closed
+a	2856	-	-	known
+a	2873	read	-	closed
+a	2876	-	-	known
+a	2941	read	-	closed
+a	2951	-	-	known
+a	2968	read	closure	closed
+a	2971	-	-	known
+a	3036	read	-	closed
+a	3046	-	-	known
+a	3061	read	-	closed
+a	3068	-	-	known
+a	3128	read	-	closed
+a	3138	-	-	known
+a	3153	read	closure	closed
+a	3160	-	-	known
+a	3223	read	-	closed
+a	3233	-	-	known
+a	3242	read	-	closed
+a	3245	-	-	known
+a	3305	read	-	closed
+a	3315	-	-	known
+a	3324	read	closure	closed
+a	3327	-	-	known
+a	3391	read	-	closed
+a	3401	-	-	known
+a	3415	read	-	closed
+a	3418	-	-	known
+a	3481	read	-	closed
+a	3491	-	-	known
+a	3505	read	closure	closed
+a	3508	-	-	known
+a	3573	read	-	closed
+a	3583	-	-	known
+a	3598	read	-	closed
+a	3606	-	-	known
+a	3668	read	-	closed
+a	3678	-	-	known
+a	3693	read	closure	closed
+a	3701	-	-	known
+a	375	read	-	-
+a	3763	read	-	closed
+a	3773	-	-	known
+a	3782	read	-	closed
+a	3788	read	-	closed
+a	3791	-	-	known
+a	3860	read	-	closed
+a	3870	-	-	known
+a	3879	read	closure	closed
+a	3885	read	-	closed
+a	3888	-	-	known
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	762	-	-	known
+a	766	-	-	known
+a	780	read	own	closed
+a	820	read	own	closed
+c	1688	LOCAL_VARIABLE
+c	1863	LOCAL_VARIABLE
+c	2037	LOCAL_VARIABLE
+c	2205	LOCAL_VARIABLE
+c	2381	LOCAL_VARIABLE
+c	2560	LOCAL_VARIABLE
+c	2745	LOCAL_VARIABLE
+c	2925	LOCAL_VARIABLE
+c	3114	LOCAL_VARIABLE
+c	3291	LOCAL_VARIABLE
+c	3466	LOCAL_VARIABLE
+c	3653	LOCAL_VARIABLE
+c	3842	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	1579	mk0a	METHOD	false	true	false	-	void	-
+m	1669	mk0b	METHOD	false	true	false	-	void	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	1754	mk1a	METHOD	false	true	false	-	void	-
+m	1844	mk1b	METHOD	false	true	false	-	void	-
+m	1929	mk2a	METHOD	false	true	false	-	void	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	2018	mk2b	METHOD	false	true	false	-	void	-
+m	2100	mk3a	METHOD	false	true	false	-	void	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	2182	mk3b	METHOD	false	true	false	-	void	-
+m	2271	mk4a	METHOD	false	true	false	-	void	-
+m	2362	mk4b	METHOD	false	true	false	-	void	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	2448	mk5a	METHOD	false	true	false	-	void	-
+m	2537	mk5b	METHOD	false	true	false	-	void	-
+m	2633	mk6a	METHOD	false	true	false	-	void	-
+m	2725	mk6b	METHOD	false	true	false	-	void	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	2813	mk7a	METHOD	false	true	false	-	void	-
+m	2903	mk7b	METHOD	false	true	false	-	void	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	2998	mk8a	METHOD	false	true	false	-	void	-
+m	3095	mk8b	METHOD	false	true	false	-	void	-
+m	3187	mk9a	METHOD	false	true	false	-	void	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	3272	mk9b	METHOD	false	true	false	-	void	-
+m	3354	mk10a	METHOD	false	true	false	-	void	-
+m	3445	mk10b	METHOD	false	true	false	-	void	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	3535	mk11a	METHOD	false	true	false	-	void	-
+m	3633	mk11b	METHOD	false	true	false	-	void	-
+m	3728	mk12a	METHOD	false	true	false	-	void	-
+m	3818	mk12b	METHOD	false	true	false	-	void	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	763	f	METHOD	true	true	false	-	Z	Z
+m	798	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1101	String	CLASS	~java.lang.String
+n	1218	String	CLASS	~java.lang.String
+n	1249	String	CLASS	~java.lang.String
+n	1332	String	CLASS	~java.lang.String
+n	1600	String	CLASS	~java.lang.String
+n	1615	g	METHOD	=798
+n	1617	b	FIELD	=715
+n	1627	An	ANNOTATION_TYPE	=531
+n	1629	v	METHOD	=92
+n	1639	k0a	FIELD	=841
+n	1642	Q	CLASS	=610
+n	1700	f	METHOD	=763
+n	1702	b	FIELD	=715
+n	1712	An	ANNOTATION_TYPE	=531
+n	1714	v	METHOD	=92
+n	1724	k0b	LOCAL_VARIABLE	=1688
+n	1727	Q	CLASS	=610
+n	1775	String	CLASS	~java.lang.String
+n	1790	g	METHOD	=798
+n	1792	b	FIELD	=715
+n	1802	An	ANNOTATION_TYPE	=531
+n	1804	v	METHOD	=92
+n	1814	k1a	FIELD	=898
+n	1817	Q	CLASS	=610
+n	1875	f	METHOD	=763
+n	1877	b	FIELD	=715
+n	1887	An	ANNOTATION_TYPE	=531
+n	1889	v	METHOD	=92
+n	1899	k1b	LOCAL_VARIABLE	=1863
+n	1902	Q	CLASS	=610
+n	1967	g	METHOD	=798
+n	1969	b	FIELD	=715
+n	1979	An	ANNOTATION_TYPE	=531
+n	1981	v	METHOD	=92
+n	1988	k2a	FIELD	=955
+n	1991	Q	CLASS	=610
+n	2049	f	METHOD	=763
+n	2051	b	FIELD	=715
+n	2061	An	ANNOTATION_TYPE	=531
+n	2063	v	METHOD	=92
+n	2070	k2b	LOCAL_VARIABLE	=2037
+n	2073	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	2131	g	METHOD	=798
+n	2133	b	FIELD	=715
+n	2143	An	ANNOTATION_TYPE	=531
+n	2145	z	METHOD	=218
+n	2152	k3a	FIELD	=1018
+n	2155	Q	CLASS	=610
+n	2220	f	METHOD	=763
+n	2222	b	FIELD	=715
+n	2232	An	ANNOTATION_TYPE	=531
+n	2234	z	METHOD	=218
+n	2241	k3b	LOCAL_VARIABLE	=2205
+n	2244	Q	CLASS	=610
+n	2292	String	CLASS	~java.lang.String
+n	2307	g	METHOD	=798
+n	2309	b	FIELD	=715
+n	2319	An	ANNOTATION_TYPE	=531
+n	2321	z	METHOD	=218
+n	2327	k4a	FIELD	=1073
+n	2335	Q	CLASS	=610
+n	2393	f	METHOD	=763
+n	2395	b	FIELD	=715
+n	2405	An	ANNOTATION_TYPE	=531
+n	2407	z	METHOD	=218
+n	2413	k4b	LOCAL_VARIABLE	=2381
+n	242	String	CLASS	~java.lang.String
+n	2421	Q	CLASS	=610
+n	2479	g	METHOD	=798
+n	2481	b	FIELD	=715
+n	2491	An	ANNOTATION_TYPE	=531
+n	2493	v	METHOD	=92
+n	2499	k5a	FIELD	=1134
+n	2510	Q	CLASS	=610
+n	2575	f	METHOD	=763
+n	2577	b	FIELD	=715
+n	2587	An	ANNOTATION_TYPE	=531
+n	2589	v	METHOD	=92
+n	2595	k5b	LOCAL_VARIABLE	=2560
+n	2606	Q	CLASS	=610
+n	263	java	PACKAGE	~java
+n	2654	String	CLASS	~java.lang.String
+n	2669	g	METHOD	=798
+n	2671	b	FIELD	=715
+n	268	lang	PACKAGE	~java.lang
+n	2681	An	ANNOTATION_TYPE	=531
+n	2683	v	METHOD	=92
+n	2695	k6a	FIELD	=1190
+n	2698	Q	CLASS	=610
+n	275	String	CLASS	~java.lang.String
+n	2757	f	METHOD	=763
+n	2759	b	FIELD	=715
+n	2769	An	ANNOTATION_TYPE	=531
+n	2771	v	METHOD	=92
+n	2783	k6b	LOCAL_VARIABLE	=2745
+n	2786	Q	CLASS	=610
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	2844	g	METHOD	=798
+n	2846	b	FIELD	=715
+n	2856	An	ANNOTATION_TYPE	=531
+n	2858	s	METHOD	=243
+n	2868	String	CLASS	~java.lang.String
+n	2873	k7a	FIELD	=1250
+n	2876	Q	CLASS	=610
+n	2924	String	CLASS	~java.lang.String
+n	2939	f	METHOD	=763
+n	2941	b	FIELD	=715
+n	2951	An	ANNOTATION_TYPE	=531
+n	2953	s	METHOD	=243
+n	2963	String	CLASS	~java.lang.String
+n	2968	k7b	LOCAL_VARIABLE	=2925
+n	2971	Q	CLASS	=610
+n	3019	String	CLASS	~java.lang.String
+n	3034	g	METHOD	=798
+n	3036	b	FIELD	=715
+n	3046	An	ANNOTATION_TYPE	=531
+n	3048	v	METHOD	=92
+n	3061	k8a	FIELD	=1304
+n	3068	Q	CLASS	=610
+n	3126	f	METHOD	=763
+n	3128	b	FIELD	=715
+n	3138	An	ANNOTATION_TYPE	=531
+n	3140	v	METHOD	=92
+n	3153	k8b	LOCAL_VARIABLE	=3114
+n	3160	Q	CLASS	=610
+n	321	String	CLASS	~java.lang.String
+n	3221	g	METHOD	=798
+n	3223	b	FIELD	=715
+n	3233	An	ANNOTATION_TYPE	=531
+n	3235	v	METHOD	=92
+n	3242	k9a	FIELD	=1361
+n	3245	Q	CLASS	=610
+n	33	java	PACKAGE	~java
+n	3303	f	METHOD	=763
+n	3305	b	FIELD	=715
+n	3315	An	ANNOTATION_TYPE	=531
+n	3317	v	METHOD	=92
+n	3324	k9b	LOCAL_VARIABLE	=3291
+n	3327	Q	CLASS	=610
+n	3389	g	METHOD	=798
+n	3391	b	FIELD	=715
+n	3401	An	ANNOTATION_TYPE	=531
+n	3403	v	METHOD	=92
+n	3415	k10a	FIELD	=1417
+n	3418	Q	CLASS	=610
+n	347	Class	CLASS	~java.lang.Class
+n	3479	f	METHOD	=763
+n	3481	b	FIELD	=715
+n	3491	An	ANNOTATION_TYPE	=531
+n	3493	v	METHOD	=92
+n	3505	k10b	LOCAL_VARIABLE	=3466
+n	3508	Q	CLASS	=610
+n	3571	g	METHOD	=798
+n	3573	b	FIELD	=715
+n	3583	An	ANNOTATION_TYPE	=531
+n	3585	s	METHOD	=243
+n	3598	k11a	FIELD	=1473
+n	3606	Q	CLASS	=610
+n	3666	f	METHOD	=763
+n	3668	b	FIELD	=715
+n	3678	An	ANNOTATION_TYPE	=531
+n	3680	s	METHOD	=243
+n	369	Object	CLASS	~java.lang.Object
+n	3693	k11b	LOCAL_VARIABLE	=3653
+n	3701	Q	CLASS	=610
+n	375	class	FIELD	~java.lang.Object.class
+n	3761	g	METHOD	=798
+n	3763	b	FIELD	=715
+n	3773	An	ANNOTATION_TYPE	=531
+n	3775	z	METHOD	=218
+n	3782	k12a	FIELD	=1534
+n	3788	b1	FIELD	=739
+n	3791	Q	CLASS	=610
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	3858	f	METHOD	=763
+n	3860	b	FIELD	=715
+n	3870	An	ANNOTATION_TYPE	=531
+n	3872	z	METHOD	=218
+n	3879	k12b	LOCAL_VARIABLE	=3842
+n	3885	b1	FIELD	=739
+n	3888	Q	CLASS	=610
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	762	Z	TYPE_PARAMETER	=758
+n	766	Z	TYPE_PARAMETER	=758
+n	780	z	PARAMETER	=767
+n	797	Object	CLASS	~java.lang.Object
+n	806	Object	CLASS	~java.lang.Object
+n	820	o	PARAMETER	=807
+n	869	String	CLASS	~java.lang.String
+n	926	String	CLASS	~java.lang.String
+p	604	Z
+p	758	Z
+t	1650	CLASS	A$1	anonymous	-
+t	1735	CLASS	A$2	anonymous	-
+t	1825	CLASS	A$3	anonymous	-
+t	1910	CLASS	A$4	anonymous	-
+t	1999	CLASS	A$5	anonymous	-
+t	2081	CLASS	A$6	anonymous	-
+t	2163	CLASS	A$7	anonymous	-
+t	2252	CLASS	A$8	anonymous	-
+t	2343	CLASS	A$9	anonymous	-
+t	2429	CLASS	A$10	anonymous	-
+t	2518	CLASS	A$11	anonymous	-
+t	2614	CLASS	A$12	anonymous	-
+t	2706	CLASS	A$13	anonymous	-
+t	2794	CLASS	A$14	anonymous	-
+t	2884	CLASS	A$15	anonymous	-
+t	2979	CLASS	A$16	anonymous	-
+t	3076	CLASS	A$17	anonymous	-
+t	3168	CLASS	A$18	anonymous	-
+t	3253	CLASS	A$19	anonymous	-
+t	3335	CLASS	A$20	anonymous	-
+t	3426	CLASS	A$21	anonymous	-
+t	3516	CLASS	A$22	anonymous	-
+t	3614	CLASS	A$23	anonymous	-
+t	3709	CLASS	A$24	anonymous	-
+t	3799	CLASS	A$25	anonymous	-
+t	3896	CLASS	A$26	anonymous	-
+t	3911	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+v	1018	k3a	FIELD	sf	Boolean true	field	boolean	false
+v	1047	k3b	FIELD	sf	Integer 1	field	int	false
+v	1073	k4a	FIELD	sf	Integer 1	field	int	false
+v	1102	k4b	FIELD	sf	String a	field	String	false
+v	1134	k5a	FIELD	sf	Boolean true	field	boolean	false
+v	1163	k5b	FIELD	sf	Integer 1	field	int	false
+v	1190	k6a	FIELD	sf	Long 1	field	long	false
+v	1219	k6b	FIELD	sf	String a	field	String	false
+v	1250	k7a	FIELD	sf	String a	field	String	false
+v	1278	k7b	FIELD	sf	Integer 1	field	int	false
+v	1304	k8a	FIELD	sf	Integer 1	field	int	false
+v	1333	k8b	FIELD	sf	String a	field	String	false
+v	1361	k9a	FIELD	sf	Integer 1	field	int	false
+v	1390	k9b	FIELD	sf	Double 1.0	field	double	false
+v	1417	k10a	FIELD	sf	Long 1	field	long	false
+v	1446	k10b	FIELD	sf	Float 1.0	field	float	false
+v	1473	k11a	FIELD	sf	Integer 1	field	int	false
+v	1503	k11b	FIELD	sf	Double 1.0	field	double	false
+v	1534	k12a	FIELD	sf	Boolean true	field	boolean	false
+v	1564	k12b	FIELD	sf	Integer 1	field	int	false
+v	1601	k0a	LOCAL_VARIABLE	f	String a	local	String	false
+v	1688	k0b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1776	k1a	LOCAL_VARIABLE	f	String a	local	String	false
+v	1863	k1b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1952	k2a	LOCAL_VARIABLE	f	Boolean true	local	boolean	false
+v	2037	k2b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	2119	k3a	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	2205	k3b	LOCAL_VARIABLE	f	Boolean true	local	boolean	false
+v	2293	k4a	LOCAL_VARIABLE	f	String a	local	String	false
+v	2381	k4b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	2467	k5a	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	2560	k5b	LOCAL_VARIABLE	f	Boolean true	local	boolean	false
+v	2655	k6a	LOCAL_VARIABLE	f	String a	local	String	false
+v	2745	k6b	LOCAL_VARIABLE	f	Long 1	local	long	false
+v	2832	k7a	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	2925	k7b	LOCAL_VARIABLE	f	String a	local	String	false
+v	3020	k8a	LOCAL_VARIABLE	f	String a	local	String	false
+v	3114	k8b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	3209	k9a	LOCAL_VARIABLE	f	Double 1.0	local	double	false
+v	3291	k9b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	3376	k10a	LOCAL_VARIABLE	f	Float 1.0	local	float	false
+v	3466	k10b	LOCAL_VARIABLE	f	Long 1	local	long	false
+v	3558	k11a	LOCAL_VARIABLE	f	Double 1.0	local	double	false
+v	3653	k11b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	3748	k12a	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	3842	k12b	LOCAL_VARIABLE	f	Boolean true	local	boolean	false
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	739	b1	FIELD	sf	Boolean true	field	boolean	false
+v	767	z	PARAMETER	e	-	param	Z	false
+v	807	o	PARAMETER	e	-	param	Object	false
+v	841	k0a	FIELD	sf	Integer 1	field	int	false
+v	870	k0b	FIELD	sf	String a	field	String	false
+v	898	k1a	FIELD	sf	Integer 1	field	int	false
+v	927	k1b	FIELD	sf	String a	field	String	false
+v	955	k2a	FIELD	sf	Integer 1	field	int	false
+v	985	k2b	FIELD	sf	Boolean true	field	boolean	false
 # late-choice-and-the-pattern-variable-of-the-condition
 a	140	read	-	-
 a	143	-	-	known
@@ -8004,6 +12159,802 @@ v	411	o	PARAMETER	e	-	param	Object	false
 v	435	z	FIELD	-	-	field	Object	false
 v	475	k	LOCAL_VARIABLE	f	Integer 7	local	int	false
 v	537	k	BINDING_VARIABLE	e	-	pattern	C	false
+# late-choice-and-the-type-of-an-array
+a	1288	read	-	closed
+a	1298	-	-	known
+a	1306	read	-	closed
+a	1309	-	-	known
+a	1369	read	-	closed
+a	1379	-	-	known
+a	1387	read	closure	closed
+a	1390	-	-	known
+a	1455	read	-	closed
+a	1465	-	-	known
+a	1478	read	-	closed
+a	1483	-	-	known
+a	1543	read	-	closed
+a	1553	-	-	known
+a	1566	read	closure	closed
+a	1571	-	-	known
+a	1631	read	-	closed
+a	1641	-	-	known
+a	1652	read	-	closed
+a	1662	-	-	known
+a	1727	read	-	closed
+a	1737	-	-	known
+a	1748	read	closure	closed
+a	1758	-	-	known
+a	1819	read	-	closed
+a	1829	-	-	known
+a	1838	read	-	closed
+a	1841	-	-	known
+a	1906	read	-	closed
+a	1916	-	-	known
+a	1925	read	closure	closed
+a	1928	-	-	known
+a	1989	read	-	closed
+a	1999	-	-	known
+a	2009	read	-	closed
+a	2018	-	-	known
+a	2078	read	-	closed
+a	2088	-	-	known
+a	2098	read	closure	closed
+a	2107	-	-	known
+a	2174	read	-	closed
+a	2184	-	-	known
+a	2201	read	-	closed
+a	2204	-	-	known
+a	2264	read	-	closed
+a	2274	-	-	known
+a	2291	read	closure	closed
+a	2294	-	-	known
+a	2359	read	-	closed
+a	2369	-	-	known
+a	2376	-	-	known
+a	2384	read	-	closed
+a	2388	-	-	known
+a	2448	read	-	closed
+a	2458	-	-	known
+a	2465	-	-	known
+a	2473	read	closure	closed
+a	2477	-	-	known
+a	2540	read	-	closed
+a	2550	-	-	known
+a	2560	-	-	known
+a	2564	-	-	known
+a	2572	read	-	closed
+a	2578	-	-	known
+a	2638	read	-	closed
+a	2648	-	-	known
+a	2658	-	-	known
+a	2662	-	-	known
+a	2670	read	closure	closed
+a	2676	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+c	1355	LOCAL_VARIABLE
+c	1529	LOCAL_VARIABLE
+c	1711	LOCAL_VARIABLE
+c	1890	LOCAL_VARIABLE
+c	2064	LOCAL_VARIABLE
+c	2250	LOCAL_VARIABLE
+c	2434	LOCAL_VARIABLE
+c	2624	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	1250	mk0a	METHOD	false	true	false	-	void	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	1336	mk0b	METHOD	false	true	false	-	void	-
+m	1417	mk1a	METHOD	false	true	false	-	void	-
+m	1510	mk1b	METHOD	false	true	false	-	void	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	1598	mk2a	METHOD	false	true	false	-	void	-
+m	1689	mk2b	METHOD	false	true	false	-	void	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	1785	mk3a	METHOD	false	true	false	-	void	-
+m	1868	mk3b	METHOD	false	true	false	-	void	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	1955	mk4a	METHOD	false	true	false	-	void	-
+m	2045	mk4b	METHOD	false	true	false	-	void	-
+m	2134	mk5a	METHOD	false	true	false	-	void	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	2231	mk5b	METHOD	false	true	false	-	void	-
+m	2321	mk6a	METHOD	false	true	false	-	void	-
+m	2415	mk6b	METHOD	false	true	false	-	void	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	2504	mk7a	METHOD	false	true	false	-	void	-
+m	2605	mk7b	METHOD	false	true	false	-	void	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1178	String	CLASS	~java.lang.String
+n	1271	String	CLASS	~java.lang.String
+n	1286	g	METHOD	=766
+n	1288	b	FIELD	=715
+n	1298	An	ANNOTATION_TYPE	=531
+n	1300	w	METHOD	=298
+n	1306	k0a	FIELD	=809
+n	1309	Q	CLASS	=610
+n	1367	f	METHOD	=731
+n	1369	b	FIELD	=715
+n	1379	An	ANNOTATION_TYPE	=531
+n	1381	w	METHOD	=298
+n	1387	k0b	LOCAL_VARIABLE	=1355
+n	1390	Q	CLASS	=610
+n	1438	String	CLASS	~java.lang.String
+n	1453	g	METHOD	=766
+n	1455	b	FIELD	=715
+n	1465	An	ANNOTATION_TYPE	=531
+n	1467	w	METHOD	=298
+n	1478	k1a	FIELD	=866
+n	1483	Q	CLASS	=610
+n	1541	f	METHOD	=731
+n	1543	b	FIELD	=715
+n	1553	An	ANNOTATION_TYPE	=531
+n	1555	w	METHOD	=298
+n	1566	k1b	LOCAL_VARIABLE	=1529
+n	1571	Q	CLASS	=610
+n	1629	g	METHOD	=766
+n	1631	b	FIELD	=715
+n	1641	An	ANNOTATION_TYPE	=531
+n	1644	ss	METHOD	=324
+n	1652	k2a	FIELD	=926
+n	1662	Q	CLASS	=610
+n	1710	String	CLASS	~java.lang.String
+n	1725	f	METHOD	=731
+n	1727	b	FIELD	=715
+n	1737	An	ANNOTATION_TYPE	=531
+n	1740	ss	METHOD	=324
+n	1748	k2b	LOCAL_VARIABLE	=1711
+n	1758	Q	CLASS	=610
+n	1817	g	METHOD	=766
+n	1819	b	FIELD	=715
+n	1829	An	ANNOTATION_TYPE	=531
+n	1832	ss	METHOD	=324
+n	1838	k3a	FIELD	=983
+n	1841	Q	CLASS	=610
+n	1889	String	CLASS	~java.lang.String
+n	1904	f	METHOD	=731
+n	1906	b	FIELD	=715
+n	1916	An	ANNOTATION_TYPE	=531
+n	1919	ss	METHOD	=324
+n	1925	k3b	LOCAL_VARIABLE	=1890
+n	1928	Q	CLASS	=610
+n	1987	g	METHOD	=766
+n	1989	b	FIELD	=715
+n	1999	An	ANNOTATION_TYPE	=531
+n	2001	w	METHOD	=298
+n	2009	k4a	FIELD	=1038
+n	2018	Q	CLASS	=610
+n	2076	f	METHOD	=731
+n	2078	b	FIELD	=715
+n	2088	An	ANNOTATION_TYPE	=531
+n	2090	w	METHOD	=298
+n	2098	k4b	LOCAL_VARIABLE	=2064
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	2107	Q	CLASS	=610
+n	2172	g	METHOD	=766
+n	2174	b	FIELD	=715
+n	2184	An	ANNOTATION_TYPE	=531
+n	2186	w	METHOD	=298
+n	2195	v	METHOD	=92
+n	2201	k5a	FIELD	=1091
+n	2204	Q	CLASS	=610
+n	2262	f	METHOD	=731
+n	2264	b	FIELD	=715
+n	2274	An	ANNOTATION_TYPE	=531
+n	2276	w	METHOD	=298
+n	2285	v	METHOD	=92
+n	2291	k5b	LOCAL_VARIABLE	=2250
+n	2294	Q	CLASS	=610
+n	2342	String	CLASS	~java.lang.String
+n	2357	g	METHOD	=766
+n	2359	b	FIELD	=715
+n	2369	An	ANNOTATION_TYPE	=531
+n	2371	n	METHOD	=449
+n	2376	N	ANNOTATION_TYPE	=567
+n	2378	v	METHOD	=551
+n	2384	k6a	FIELD	=1150
+n	2388	Q	CLASS	=610
+n	242	String	CLASS	~java.lang.String
+n	2446	f	METHOD	=731
+n	2448	b	FIELD	=715
+n	2458	An	ANNOTATION_TYPE	=531
+n	2460	n	METHOD	=449
+n	2465	N	ANNOTATION_TYPE	=567
+n	2467	v	METHOD	=551
+n	2473	k6b	LOCAL_VARIABLE	=2434
+n	2477	Q	CLASS	=610
+n	2538	g	METHOD	=766
+n	2540	b	FIELD	=715
+n	2550	An	ANNOTATION_TYPE	=531
+n	2553	ns	METHOD	=469
+n	2560	N	ANNOTATION_TYPE	=567
+n	2564	N	ANNOTATION_TYPE	=567
+n	2566	v	METHOD	=551
+n	2572	k7a	FIELD	=1207
+n	2578	Q	CLASS	=610
+n	263	java	PACKAGE	~java
+n	2636	f	METHOD	=731
+n	2638	b	FIELD	=715
+n	2648	An	ANNOTATION_TYPE	=531
+n	2651	ns	METHOD	=469
+n	2658	N	ANNOTATION_TYPE	=567
+n	2662	N	ANNOTATION_TYPE	=567
+n	2664	v	METHOD	=551
+n	2670	k7b	LOCAL_VARIABLE	=2624
+n	2676	Q	CLASS	=610
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	837	String	CLASS	~java.lang.String
+n	894	String	CLASS	~java.lang.String
+n	925	String	CLASS	~java.lang.String
+n	982	String	CLASS	~java.lang.String
+p	604	Z
+p	726	Z
+t	1317	CLASS	A$1	anonymous	-
+t	1398	CLASS	A$2	anonymous	-
+t	1491	CLASS	A$3	anonymous	-
+t	1579	CLASS	A$4	anonymous	-
+t	1670	CLASS	A$5	anonymous	-
+t	1766	CLASS	A$6	anonymous	-
+t	1849	CLASS	A$7	anonymous	-
+t	1936	CLASS	A$8	anonymous	-
+t	2026	CLASS	A$9	anonymous	-
+t	2115	CLASS	A$10	anonymous	-
+t	2212	CLASS	A$11	anonymous	-
+t	2302	CLASS	A$12	anonymous	-
+t	2396	CLASS	A$13	anonymous	-
+t	2485	CLASS	A$14	anonymous	-
+t	2586	CLASS	A$15	anonymous	-
+t	2684	CLASS	A$16	anonymous	-
+t	2699	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+v	1011	k3b	FIELD	sf	Integer -1	field	int	false
+v	1038	k4a	FIELD	sf	Integer 1	field	int	false
+v	1065	k4b	FIELD	sf	Long 1	field	long	false
+v	1091	k5a	FIELD	sf	Integer 1	field	int	false
+v	1121	k5b	FIELD	sf	Boolean true	field	boolean	false
+v	1150	k6a	FIELD	sf	Integer 1	field	int	false
+v	1179	k6b	FIELD	sf	String a	field	String	false
+v	1207	k7a	FIELD	sf	Integer 1	field	int	false
+v	1236	k7b	FIELD	sf	Double 1.0	field	double	false
+v	1272	k0a	LOCAL_VARIABLE	f	String a	local	String	false
+v	1355	k0b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1439	k1a	LOCAL_VARIABLE	f	String a	local	String	false
+v	1529	k1b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1617	k2a	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1711	k2b	LOCAL_VARIABLE	f	String a	local	String	false
+v	1804	k3a	LOCAL_VARIABLE	f	Integer -1	local	int	false
+v	1890	k3b	LOCAL_VARIABLE	f	String a	local	String	false
+v	1975	k4a	LOCAL_VARIABLE	f	Long 1	local	long	false
+v	2064	k4b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	2157	k5a	LOCAL_VARIABLE	f	Boolean true	local	boolean	false
+v	2250	k5b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	2343	k6a	LOCAL_VARIABLE	f	String a	local	String	false
+v	2434	k6b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	2526	k7a	LOCAL_VARIABLE	f	Double 1.0	local	double	false
+v	2624	k7b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k0a	FIELD	sf	Integer 1	field	int	false
+v	838	k0b	FIELD	sf	String a	field	String	false
+v	866	k1a	FIELD	sf	Integer 1	field	int	false
+v	895	k1b	FIELD	sf	String a	field	String	false
+v	926	k2a	FIELD	sf	String a	field	String	false
+v	954	k2b	FIELD	sf	Integer 1	field	int	false
+v	983	k3a	FIELD	sf	String a	field	String	false
+# late-choice-and-the-type-of-an-element
+a	1532	read	-	closed
+a	1542	-	-	known
+a	1550	read	-	closed
+a	1553	-	-	known
+a	1613	read	-	closed
+a	1623	-	-	known
+a	1631	read	closure	closed
+a	1634	-	-	known
+a	1695	read	-	closed
+a	1705	-	-	known
+a	1713	read	-	closed
+a	1716	-	-	known
+a	1776	read	-	closed
+a	1786	-	-	known
+a	1794	read	closure	closed
+a	1797	-	-	known
+a	1864	read	-	closed
+a	1874	-	-	known
+a	1882	read	-	closed
+a	1885	-	-	known
+a	1948	read	-	closed
+a	1958	-	-	known
+a	1966	read	closure	closed
+a	1969	-	-	known
+a	2031	read	-	closed
+a	2041	-	-	known
+a	2049	read	-	closed
+a	2052	-	-	known
+a	2113	read	-	closed
+a	2123	-	-	known
+a	2131	read	closure	closed
+a	2134	-	-	known
+a	2196	read	-	closed
+a	2206	-	-	known
+a	2214	read	-	closed
+a	2217	-	-	known
+a	2277	read	-	closed
+a	2287	-	-	known
+a	2295	read	closure	closed
+a	2298	-	-	known
+a	2361	read	-	closed
+a	2371	-	-	known
+a	2379	read	-	closed
+a	2382	-	-	known
+a	2443	read	-	closed
+a	2453	-	-	known
+a	2461	read	closure	closed
+a	2464	-	-	known
+a	2529	read	-	closed
+a	2539	-	-	known
+a	2547	read	-	closed
+a	2550	-	-	known
+a	2612	read	-	closed
+a	2622	-	-	known
+a	2630	read	closure	closed
+a	2633	-	-	known
+a	2693	read	-	closed
+a	2703	-	-	known
+a	2711	read	-	closed
+a	2714	-	-	known
+a	2779	read	-	closed
+a	2789	-	-	known
+a	2797	read	closure	closed
+a	2800	-	-	known
+a	2863	read	-	closed
+a	2873	-	-	known
+a	2881	read	-	closed
+a	2884	-	-	known
+a	2949	read	-	closed
+a	2959	-	-	known
+a	2967	read	closure	closed
+a	2970	-	-	known
+a	3037	read	-	closed
+a	3047	-	-	known
+a	3055	read	-	closed
+a	3058	-	-	known
+a	3123	read	-	closed
+a	3133	-	-	known
+a	3141	read	closure	closed
+a	3144	-	-	known
+a	3206	read	-	closed
+a	3216	-	-	known
+a	3225	read	-	closed
+a	3228	-	-	known
+a	3297	read	-	closed
+a	3307	-	-	known
+a	3316	read	closure	closed
+a	3319	-	-	known
+a	3384	read	-	closed
+a	3394	-	-	known
+a	3404	read	-	closed
+a	3408	-	-	known
+a	3472	read	-	closed
+a	3482	-	-	known
+a	3492	read	closure	closed
+a	3496	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+c	1599	LOCAL_VARIABLE
+c	1762	LOCAL_VARIABLE
+c	1932	LOCAL_VARIABLE
+c	2099	LOCAL_VARIABLE
+c	2263	LOCAL_VARIABLE
+c	2429	LOCAL_VARIABLE
+c	2598	LOCAL_VARIABLE
+c	2763	LOCAL_VARIABLE
+c	2933	LOCAL_VARIABLE
+c	3107	LOCAL_VARIABLE
+c	3279	LOCAL_VARIABLE
+c	3457	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	1494	mk0a	METHOD	false	true	false	-	void	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	1580	mk0b	METHOD	false	true	false	-	void	-
+m	1661	mk1a	METHOD	false	true	false	-	void	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	1743	mk1b	METHOD	false	true	false	-	void	-
+m	1824	mk2a	METHOD	false	true	false	-	void	-
+m	1912	mk2b	METHOD	false	true	false	-	void	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	1996	mk3a	METHOD	false	true	false	-	void	-
+m	2079	mk3b	METHOD	false	true	false	-	void	-
+m	2161	mk4a	METHOD	false	true	false	-	void	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	2244	mk4b	METHOD	false	true	false	-	void	-
+m	2325	mk5a	METHOD	false	true	false	-	void	-
+m	2409	mk5b	METHOD	false	true	false	-	void	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	2491	mk6a	METHOD	false	true	false	-	void	-
+m	2577	mk6b	METHOD	false	true	false	-	void	-
+m	2660	mk7a	METHOD	false	true	false	-	void	-
+m	2741	mk7b	METHOD	false	true	false	-	void	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	2827	mk8a	METHOD	false	true	false	-	void	-
+m	2911	mk8b	METHOD	false	true	false	-	void	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	2997	mk9a	METHOD	false	true	false	-	void	-
+m	3085	mk9b	METHOD	false	true	false	-	void	-
+m	3171	mk10a	METHOD	false	true	false	-	void	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	3255	mk10b	METHOD	false	true	false	-	void	-
+m	3346	mk11a	METHOD	false	true	false	-	void	-
+m	3435	mk11b	METHOD	false	true	false	-	void	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1176	String	CLASS	~java.lang.String
+n	1207	String	CLASS	~java.lang.String
+n	1264	String	CLASS	~java.lang.String
+n	1324	String	CLASS	~java.lang.String
+n	1515	String	CLASS	~java.lang.String
+n	1530	g	METHOD	=766
+n	1532	b	FIELD	=715
+n	1542	An	ANNOTATION_TYPE	=531
+n	1544	v	METHOD	=92
+n	1550	k0a	FIELD	=809
+n	1553	Q	CLASS	=610
+n	1611	f	METHOD	=731
+n	1613	b	FIELD	=715
+n	1623	An	ANNOTATION_TYPE	=531
+n	1625	v	METHOD	=92
+n	1631	k0b	LOCAL_VARIABLE	=1599
+n	1634	Q	CLASS	=610
+n	1693	g	METHOD	=766
+n	1695	b	FIELD	=715
+n	1705	An	ANNOTATION_TYPE	=531
+n	1707	v	METHOD	=92
+n	1713	k1a	FIELD	=866
+n	1716	Q	CLASS	=610
+n	1774	f	METHOD	=731
+n	1776	b	FIELD	=715
+n	1786	An	ANNOTATION_TYPE	=531
+n	1788	v	METHOD	=92
+n	1794	k1b	LOCAL_VARIABLE	=1762
+n	1797	Q	CLASS	=610
+n	1862	g	METHOD	=766
+n	1864	b	FIELD	=715
+n	1874	An	ANNOTATION_TYPE	=531
+n	1876	v	METHOD	=92
+n	1882	k2a	FIELD	=920
+n	1885	Q	CLASS	=610
+n	1946	f	METHOD	=731
+n	1948	b	FIELD	=715
+n	1958	An	ANNOTATION_TYPE	=531
+n	1960	v	METHOD	=92
+n	1966	k2b	LOCAL_VARIABLE	=1932
+n	1969	Q	CLASS	=610
+n	2029	g	METHOD	=766
+n	2031	b	FIELD	=715
+n	2041	An	ANNOTATION_TYPE	=531
+n	2043	v	METHOD	=92
+n	2049	k3a	FIELD	=982
+n	2052	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	2111	f	METHOD	=731
+n	2113	b	FIELD	=715
+n	2123	An	ANNOTATION_TYPE	=531
+n	2125	v	METHOD	=92
+n	2131	k3b	LOCAL_VARIABLE	=2099
+n	2134	Q	CLASS	=610
+n	2194	g	METHOD	=766
+n	2196	b	FIELD	=715
+n	2206	An	ANNOTATION_TYPE	=531
+n	2208	l	METHOD	=112
+n	2214	k4a	FIELD	=1036
+n	2217	Q	CLASS	=610
+n	2275	f	METHOD	=731
+n	2277	b	FIELD	=715
+n	2287	An	ANNOTATION_TYPE	=531
+n	2289	l	METHOD	=112
+n	2295	k4b	LOCAL_VARIABLE	=2263
+n	2298	Q	CLASS	=610
+n	2359	g	METHOD	=766
+n	2361	b	FIELD	=715
+n	2371	An	ANNOTATION_TYPE	=531
+n	2373	t	METHOD	=195
+n	2379	k5a	FIELD	=1091
+n	2382	Q	CLASS	=610
+n	242	String	CLASS	~java.lang.String
+n	2441	f	METHOD	=731
+n	2443	b	FIELD	=715
+n	2453	An	ANNOTATION_TYPE	=531
+n	2455	t	METHOD	=195
+n	2461	k5b	LOCAL_VARIABLE	=2429
+n	2464	Q	CLASS	=610
+n	2512	String	CLASS	~java.lang.String
+n	2527	g	METHOD	=766
+n	2529	b	FIELD	=715
+n	2539	An	ANNOTATION_TYPE	=531
+n	2541	d	METHOD	=174
+n	2547	k6a	FIELD	=1148
+n	2550	Q	CLASS	=610
+n	2610	f	METHOD	=731
+n	2612	b	FIELD	=715
+n	2622	An	ANNOTATION_TYPE	=531
+n	2624	d	METHOD	=174
+n	263	java	PACKAGE	~java
+n	2630	k6b	LOCAL_VARIABLE	=2598
+n	2633	Q	CLASS	=610
+n	268	lang	PACKAGE	~java.lang
+n	2691	g	METHOD	=766
+n	2693	b	FIELD	=715
+n	2703	An	ANNOTATION_TYPE	=531
+n	2705	s	METHOD	=243
+n	2711	k7a	FIELD	=1208
+n	2714	Q	CLASS	=610
+n	275	String	CLASS	~java.lang.String
+n	2762	String	CLASS	~java.lang.String
+n	2777	f	METHOD	=731
+n	2779	b	FIELD	=715
+n	2789	An	ANNOTATION_TYPE	=531
+n	2791	s	METHOD	=243
+n	2797	k7b	LOCAL_VARIABLE	=2763
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	2800	Q	CLASS	=610
+n	2861	g	METHOD	=766
+n	2863	b	FIELD	=715
+n	2873	An	ANNOTATION_TYPE	=531
+n	2875	s	METHOD	=243
+n	2881	k8a	FIELD	=1265
+n	2884	Q	CLASS	=610
+n	2932	String	CLASS	~java.lang.String
+n	2947	f	METHOD	=731
+n	2949	b	FIELD	=715
+n	2959	An	ANNOTATION_TYPE	=531
+n	2961	s	METHOD	=243
+n	2967	k8b	LOCAL_VARIABLE	=2933
+n	2970	Q	CLASS	=610
+n	3035	g	METHOD	=766
+n	3037	b	FIELD	=715
+n	3047	An	ANNOTATION_TYPE	=531
+n	3049	u	METHOD	=276
+n	3055	k9a	FIELD	=1325
+n	3058	Q	CLASS	=610
+n	3106	String	CLASS	~java.lang.String
+n	3121	f	METHOD	=731
+n	3123	b	FIELD	=715
+n	3133	An	ANNOTATION_TYPE	=531
+n	3135	u	METHOD	=276
+n	3141	k9b	LOCAL_VARIABLE	=3107
+n	3144	Q	CLASS	=610
+n	3204	g	METHOD	=766
+n	3206	b	FIELD	=715
+n	321	String	CLASS	~java.lang.String
+n	3216	An	ANNOTATION_TYPE	=531
+n	3218	z	METHOD	=218
+n	3225	k10a	FIELD	=1390
+n	3228	Q	CLASS	=610
+n	3295	f	METHOD	=731
+n	3297	b	FIELD	=715
+n	33	java	PACKAGE	~java
+n	3307	An	ANNOTATION_TYPE	=531
+n	3309	z	METHOD	=218
+n	3316	k10b	LOCAL_VARIABLE	=3279
+n	3319	Q	CLASS	=610
+n	3382	g	METHOD	=766
+n	3384	b	FIELD	=715
+n	3394	An	ANNOTATION_TYPE	=531
+n	3396	v	METHOD	=92
+n	3404	k11a	FIELD	=1449
+n	3408	Q	CLASS	=610
+n	347	Class	CLASS	~java.lang.Class
+n	3470	f	METHOD	=731
+n	3472	b	FIELD	=715
+n	3482	An	ANNOTATION_TYPE	=531
+n	3484	v	METHOD	=92
+n	3492	k11b	LOCAL_VARIABLE	=3457
+n	3496	Q	CLASS	=610
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	837	String	CLASS	~java.lang.String
+p	604	Z
+p	726	Z
+t	1561	CLASS	A$1	anonymous	-
+t	1642	CLASS	A$2	anonymous	-
+t	1724	CLASS	A$3	anonymous	-
+t	1805	CLASS	A$4	anonymous	-
+t	1893	CLASS	A$5	anonymous	-
+t	1977	CLASS	A$6	anonymous	-
+t	2060	CLASS	A$7	anonymous	-
+t	2142	CLASS	A$8	anonymous	-
+t	2225	CLASS	A$9	anonymous	-
+t	2306	CLASS	A$10	anonymous	-
+t	2390	CLASS	A$11	anonymous	-
+t	2472	CLASS	A$12	anonymous	-
+t	2558	CLASS	A$13	anonymous	-
+t	2641	CLASS	A$14	anonymous	-
+t	2722	CLASS	A$15	anonymous	-
+t	2808	CLASS	A$16	anonymous	-
+t	2892	CLASS	A$17	anonymous	-
+t	2978	CLASS	A$18	anonymous	-
+t	3066	CLASS	A$19	anonymous	-
+t	3152	CLASS	A$20	anonymous	-
+t	3236	CLASS	A$21	anonymous	-
+t	3327	CLASS	A$22	anonymous	-
+t	3416	CLASS	A$23	anonymous	-
+t	3504	CLASS	A$24	anonymous	-
+t	3519	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+v	1010	k3b	FIELD	sf	Float 1.0	field	float	false
+v	1036	k4a	FIELD	sf	Integer 1	field	int	false
+v	1064	k4b	FIELD	sf	Float 1.0	field	float	false
+v	1091	k5a	FIELD	sf	Long 1	field	long	false
+v	1120	k5b	FIELD	sf	Double 1.0	field	double	false
+v	1148	k6a	FIELD	sf	Float 1.0	field	float	false
+v	1177	k6b	FIELD	sf	String a	field	String	false
+v	1208	k7a	FIELD	sf	String a	field	String	false
+v	1236	k7b	FIELD	sf	Integer 1	field	int	false
+v	1265	k8a	FIELD	sf	String a	field	String	false
+v	1294	k8b	FIELD	sf	Character a	field	char	false
+v	1325	k9a	FIELD	sf	String a	field	String	false
+v	1357	k9b	FIELD	sf	Boolean true	field	boolean	false
+v	1390	k10a	FIELD	sf	Boolean true	field	boolean	false
+v	1420	k10b	FIELD	sf	Integer 1	field	int	false
+v	1449	k11a	FIELD	sf	Short 5	field	short	false
+v	1479	k11b	FIELD	sf	Double 1.0	field	double	false
+v	1516	k0a	LOCAL_VARIABLE	f	String a	local	String	false
+v	1599	k0b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1681	k1a	LOCAL_VARIABLE	f	Long 1	local	long	false
+v	1762	k1b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	1847	k2a	LOCAL_VARIABLE	f	Boolean true	local	boolean	false
+v	1932	k2b	LOCAL_VARIABLE	f	Character a	local	char	false
+v	2017	k3a	LOCAL_VARIABLE	f	Float 1.0	local	float	false
+v	2099	k3b	LOCAL_VARIABLE	f	Byte 5	local	byte	false
+v	2182	k4a	LOCAL_VARIABLE	f	Float 1.0	local	float	false
+v	2263	k4b	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	2347	k5a	LOCAL_VARIABLE	f	Double 1.0	local	double	false
+v	2429	k5b	LOCAL_VARIABLE	f	Long 1	local	long	false
+v	2513	k6a	LOCAL_VARIABLE	f	String a	local	String	false
+v	2598	k6b	LOCAL_VARIABLE	f	Float 1.0	local	float	false
+v	2679	k7a	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	2763	k7b	LOCAL_VARIABLE	f	String a	local	String	false
+v	2847	k8a	LOCAL_VARIABLE	f	Character a	local	char	false
+v	2933	k8b	LOCAL_VARIABLE	f	String a	local	String	false
+v	3020	k9a	LOCAL_VARIABLE	f	Boolean true	local	boolean	false
+v	3107	k9b	LOCAL_VARIABLE	f	String a	local	String	false
+v	3191	k10a	LOCAL_VARIABLE	f	Integer 1	local	int	false
+v	3279	k10b	LOCAL_VARIABLE	f	Boolean true	local	boolean	false
+v	3369	k11a	LOCAL_VARIABLE	f	Double 1.0	local	double	false
+v	3457	k11b	LOCAL_VARIABLE	f	Short 5	local	short	false
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k0a	FIELD	sf	Integer 1	field	int	false
+v	838	k0b	FIELD	sf	String a	field	String	false
+v	866	k1a	FIELD	sf	Integer 1	field	int	false
+v	893	k1b	FIELD	sf	Long 1	field	long	false
+v	920	k2a	FIELD	sf	Character a	field	char	false
+v	952	k2b	FIELD	sf	Boolean true	field	boolean	false
+v	982	k3a	FIELD	sf	Byte 5	field	byte	false
 # late-choice-and-two-type-variables-behind-something-static
 a	140	read	-	-
 a	143	-	-	known
@@ -8078,6 +13029,692 @@ v	274	k	FIELD	sf	Integer 2	field	int	false
 v	310	b	FIELD	s	-	field	boolean	false
 v	330	z	PARAMETER	e	-	param	Z	false
 v	370	o	PARAMETER	e	-	param	Object	false
+# late-choice-and-var-behind-its-initializer
+a	1006	-	-	known
+a	1008	read	-	closed
+a	1018	-	-	known
+a	1024	read	closure	closed
+a	1027	-	-	known
+a	1103	-	-	known
+a	1156	read	-	closed
+a	1173	-	-	known
+a	1179	read	closure	closed
+a	1182	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	920	read	-	closed
+a	930	-	-	known
+a	936	read	closure	closed
+a	939	-	-	known
+a	960	read	-	closed
+a	970	-	-	known
+a	980	read	closure	closed
+a	983	-	-	known
+c	1146	LOCAL_VARIABLE
+c	910	LOCAL_VARIABLE
+l	1128	1194
+l	892	1046
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	809	<init>	CONSTRUCTOR	false	true	false	-	-	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1006	B	CLASS	=826
+n	1008	b	FIELD	=715
+n	1018	An	ANNOTATION_TYPE	=531
+n	1020	v	METHOD	=92
+n	1024	k	LOCAL_VARIABLE	=910
+n	1027	Q	CLASS	=610
+n	1059	Object	CLASS	~java.lang.Object
+n	1103	C	CLASS	=595
+n	1126	Runnable	INTERFACE	~java.lang.Runnable
+n	1154	g	METHOD	=766
+n	1156	b	FIELD	=715
+n	1173	An	ANNOTATION_TYPE	=531
+n	1175	v	METHOD	=92
+n	1179	k	LOCAL_VARIABLE	=1146
+n	1182	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	817	Object	CLASS	~java.lang.Object
+n	833	Object	CLASS	~java.lang.Object
+n	890	Runnable	INTERFACE	~java.lang.Runnable
+n	918	g	METHOD	=766
+n	920	b	FIELD	=715
+n	930	An	ANNOTATION_TYPE	=531
+n	932	v	METHOD	=92
+n	936	k	LOCAL_VARIABLE	=910
+n	939	Q	CLASS	=610
+n	958	g	METHOD	=766
+n	960	b	FIELD	=715
+n	970	An	ANNOTATION_TYPE	=531
+n	972	v	METHOD	=92
+n	980	k	LOCAL_VARIABLE	=910
+n	983	Q	CLASS	=610
+p	604	Z
+p	726	Z
+t	1035	CLASS	A$3	anonymous	-
+t	1109	CLASS	A$4	anonymous	-
+t	1190	CLASS	A$5	anonymous	-
+t	1202	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	826	CLASS	A$B	member	A.B
+t	947	CLASS	A$1	anonymous	-
+t	991	CLASS	A$2	anonymous	-
+v	1060	y	FIELD	-	-	field	Object	false
+v	1094	k	LOCAL_VARIABLE	e	-	local	var	false
+v	1146	k	LOCAL_VARIABLE	f	Integer 7	local	int	false
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	818	o	PARAMETER	e	-	param	Object	false
+v	834	z	FIELD	-	-	field	Object	false
+v	868	k	LOCAL_VARIABLE	e	-	local	var	false
+v	910	k	LOCAL_VARIABLE	f	Integer 7	local	int	false
+# late-choice-and-var-in-its-initializer-in-a-method
+a	1005	read	-	closed
+a	1008	-	-	known
+a	1096	read	-	closed
+a	1106	-	-	known
+a	1113	read	-	closed
+a	1117	-	-	known
+a	1257	read	-	closed
+a	1267	-	-	known
+a	1273	read	-	closed
+a	1276	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	875	read	-	closed
+a	885	-	-	known
+a	891	read	-	closed
+a	894	-	-	known
+a	985	read	-	closed
+a	995	-	-	known
+l	1201	1309
+m	1042	<init>	CONSTRUCTOR	false	true	false	-	-	-
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	821	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1005	k	FIELD	=809
+n	1008	Q	CLASS	=610
+n	1088	Object	CLASS	~java.lang.Object
+n	1094	g	METHOD	=766
+n	1096	b	FIELD	=715
+n	1106	An	ANNOTATION_TYPE	=531
+n	1108	v	METHOD	=92
+n	1113	k	FIELD	=809
+n	1117	Q	CLASS	=610
+n	1157	Object	CLASS	~java.lang.Object
+n	1196	Runnable	INTERFACE	~java.lang.Runnable
+n	1249	Object	CLASS	~java.lang.Object
+n	1255	g	METHOD	=766
+n	1257	b	FIELD	=715
+n	1267	An	ANNOTATION_TYPE	=531
+n	1269	v	METHOD	=92
+n	1273	k	FIELD	=809
+n	1276	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	867	Object	CLASS	~java.lang.Object
+n	873	g	METHOD	=766
+n	875	b	FIELD	=715
+n	885	An	ANNOTATION_TYPE	=531
+n	887	v	METHOD	=92
+n	891	k	FIELD	=809
+n	894	Q	CLASS	=610
+n	977	Object	CLASS	~java.lang.Object
+n	983	g	METHOD	=766
+n	985	b	FIELD	=715
+n	995	An	ANNOTATION_TYPE	=531
+n	997	v	METHOD	=92
+p	604	Z
+p	726	Z
+t	1016	CLASS	A$2	anonymous	-
+t	1125	CLASS	A$3	anonymous	-
+t	1284	CLASS	A$4	anonymous	-
+t	1326	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	902	CLASS	A$1	anonymous	-
+v	1052	k	LOCAL_VARIABLE	e	-	local	var	false
+v	1089	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	1158	z	FIELD	-	-	field	Object	false
+v	1197	r	LOCAL_VARIABLE	e	-	local	Runnable	false
+v	1213	k	LOCAL_VARIABLE	e	-	local	var	false
+v	1250	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k	FIELD	sf	Integer 1	field	int	false
+v	831	k	LOCAL_VARIABLE	e	-	local	var	false
+v	868	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	941	k	LOCAL_VARIABLE	e	-	local	var	false
+v	978	y	LOCAL_VARIABLE	e	-	local	Object	false
+# late-choice-and-var-in-its-initializer-that-does-not-fit
+a	1002	-	-	known
+a	1009	read	-	closed
+a	1012	-	-	known
+a	1151	read	-	closed
+a	1161	-	-	known
+a	1170	read	-	closed
+a	1175	-	-	known
+a	1314	read	-	closed
+a	1324	-	-	known
+a	1337	read	-	closed
+a	1344	-	-	known
+a	1483	read	-	closed
+a	1493	-	-	known
+a	1505	read	-	closed
+a	1508	-	-	known
+a	1647	read	-	closed
+a	1657	-	-	known
+a	1673	read	-	closed
+a	1676	-	-	known
+a	1815	read	-	closed
+a	1825	-	-	known
+a	1837	read	-	closed
+a	1841	read	-	closed
+a	1850	-	-	known
+a	1989	read	-	closed
+a	1999	-	-	known
+a	2014	read	-	closed
+a	2017	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	441	-	-	known
+a	443	read	-	closed
+a	446	-	-	known
+a	468	-	-	known
+a	490	-	-	known
+a	505	-	-	known
+a	508	-	-	known
+a	570	read	-	-
+a	70	read	-	-
+a	777	-	-	known
+a	781	-	-	known
+a	795	read	own	closed
+a	835	read	own	closed
+a	992	read	-	closed
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	427	e2	METHOD	false	false	false	-	A	-
+m	449	e3	METHOD	false	false	false	-	A[]	-
+m	471	es	METHOD	false	false	false	-	E[]	-
+m	491	n	METHOD	false	false	false	-	N	-
+m	511	ns	METHOD	false	false	false	-	N[]	-
+m	542	r	METHOD	false	false	false	-	Thread.State	-
+m	593	v	METHOD	false	false	false	-	int	-
+m	778	f	METHOD	true	true	false	-	Z	Z
+m	813	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1002	An	ANNOTATION_TYPE	=573
+n	1005	e2	METHOD	=427
+n	1009	j	ENUM_CONSTANT	=741
+n	1012	Q	CLASS	=652
+n	1071	Object	CLASS	~java.lang.Object
+n	1143	Object	CLASS	~java.lang.Object
+n	1149	g	METHOD	=813
+n	1151	b	FIELD	=762
+n	1161	An	ANNOTATION_TYPE	=573
+n	1164	e3	METHOD	=449
+n	1170	k	ENUM_CONSTANT	=744
+n	1175	Q	CLASS	=652
+n	1234	Object	CLASS	~java.lang.Object
+n	1306	Object	CLASS	~java.lang.Object
+n	1312	g	METHOD	=813
+n	1314	b	FIELD	=762
+n	1324	An	ANNOTATION_TYPE	=573
+n	1326	v	METHOD	=92
+n	1337	i	FIELD	=856
+n	1344	Q	CLASS	=652
+n	1403	Object	CLASS	~java.lang.Object
+n	1475	Object	CLASS	~java.lang.Object
+n	1481	g	METHOD	=813
+n	1483	b	FIELD	=762
+n	1493	An	ANNOTATION_TYPE	=573
+n	1495	v	METHOD	=92
+n	1505	h	FIELD	=863
+n	1508	Q	CLASS	=652
+n	1567	Object	CLASS	~java.lang.Object
+n	1639	Object	CLASS	~java.lang.Object
+n	1645	g	METHOD	=813
+n	1647	b	FIELD	=762
+n	1657	An	ANNOTATION_TYPE	=573
+n	1659	v	METHOD	=92
+n	1673	i	FIELD	=856
+n	1676	Q	CLASS	=652
+n	1735	Object	CLASS	~java.lang.Object
+n	1807	Object	CLASS	~java.lang.Object
+n	1813	g	METHOD	=813
+n	1815	b	FIELD	=762
+n	1825	An	ANNOTATION_TYPE	=573
+n	1827	w	METHOD	=298
+n	1837	b1	FIELD	=2084
+n	1841	i	FIELD	=856
+n	1850	Q	CLASS	=652
+n	1909	Object	CLASS	~java.lang.Object
+n	1981	Object	CLASS	~java.lang.Object
+n	1987	g	METHOD	=813
+n	1989	b	FIELD	=762
+n	1999	An	ANNOTATION_TYPE	=573
+n	2001	s	METHOD	=243
+n	2011	String	CLASS	~java.lang.String
+n	2014	l	FIELD	=890
+n	2017	Q	CLASS	=652
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=625
+n	421	E	ENUM	=625
+n	423	X	ENUM_CONSTANT	=619
+n	426	A	ENUM	=2096
+n	441	A	ENUM	=2096
+n	443	j	ENUM_CONSTANT	=741
+n	446	A	ENUM	=2096
+n	468	E	ENUM	=625
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	490	N	ANNOTATION_TYPE	=609
+n	5	java	PACKAGE	~java
+n	505	N	ANNOTATION_TYPE	=609
+n	508	N	ANNOTATION_TYPE	=609
+n	535	Thread	CLASS	~java.lang.Thread
+n	541	State	ENUM	~java.lang.Thread.State
+n	560	Thread	CLASS	~java.lang.Thread
+n	566	State	ENUM	~java.lang.Thread.State
+n	570	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	777	Z	TYPE_PARAMETER	=773
+n	781	Z	TYPE_PARAMETER	=773
+n	795	z	PARAMETER	=782
+n	812	Object	CLASS	~java.lang.Object
+n	821	Object	CLASS	~java.lang.Object
+n	835	o	PARAMETER	=822
+n	889	String	CLASS	~java.lang.String
+n	912	Object	CLASS	~java.lang.Object
+n	984	Object	CLASS	~java.lang.Object
+n	990	g	METHOD	=813
+n	992	b	FIELD	=762
+p	646	Z
+p	773	Z
+t	1020	CLASS	A$1	anonymous	-
+t	1183	CLASS	A$2	anonymous	-
+t	1352	CLASS	A$3	anonymous	-
+t	1516	CLASS	A$4	anonymous	-
+t	1684	CLASS	A$5	anonymous	-
+t	1858	CLASS	A$6	anonymous	-
+t	2025	CLASS	A$7	anonymous	-
+t	2096	ENUM	A	top	A
+t	573	ANNOTATION_TYPE	An	top	An
+t	609	ANNOTATION_TYPE	N	top	N
+t	625	ENUM	E	top	E
+t	637	CLASS	C	top	C
+t	652	CLASS	Q	top	Q
+t	729	CLASS	P$S	member	P.S
+t	731	CLASS	P	top	P
+v	1072	x1	FIELD	s	-	field	Object	false
+v	1107	k	LOCAL_VARIABLE	e	-	local	var	false
+v	1144	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	1235	x2	FIELD	s	-	field	Object	false
+v	1270	i	LOCAL_VARIABLE	e	-	local	var	false
+v	1307	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	1404	x3	FIELD	s	-	field	Object	false
+v	1439	h	LOCAL_VARIABLE	e	-	local	var	false
+v	1476	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	1568	x4	FIELD	s	-	field	Object	false
+v	1603	i	LOCAL_VARIABLE	e	-	local	var	false
+v	1640	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	1736	x5	FIELD	s	-	field	Object	false
+v	1771	i	LOCAL_VARIABLE	e	-	local	var	false
+v	1808	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	1910	x6	FIELD	s	-	field	Object	false
+v	1945	l	LOCAL_VARIABLE	e	-	local	var	false
+v	1982	y	LOCAL_VARIABLE	e	-	local	Object	false
+v	2084	b1	FIELD	sf	Boolean true	field	boolean	false
+v	619	X	ENUM_CONSTANT	sf	-	field	E	false
+v	622	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	680	k	FIELD	sf	Integer 1	field	int	false
+v	721	k	FIELD	sf	Integer 2	field	int	false
+v	741	j	ENUM_CONSTANT	sf	-	field	A	false
+v	744	k	ENUM_CONSTANT	sf	-	field	A	false
+v	762	b	FIELD	s	-	field	boolean	false
+v	782	z	PARAMETER	e	-	param	Z	false
+v	822	o	PARAMETER	e	-	param	Object	false
+v	856	i	FIELD	sf	Integer 1	field	int	false
+v	863	h	FIELD	sf	Integer 2	field	int	false
+v	890	l	FIELD	sf	String a	field	String	false
+v	913	x0	FIELD	s	-	field	Object	false
+v	948	j	LOCAL_VARIABLE	e	-	local	var	false
+v	985	y	LOCAL_VARIABLE	e	-	local	Object	false
+# late-choice-and-var-of-other-declarations
+a	1004	read	-	closed
+a	1007	-	-	known
+a	1046	read	-	closed
+a	1055	read	-	closed
+a	1065	-	-	known
+a	1071	read	-	closed
+a	1074	-	-	known
+a	1174	read	-	closed
+a	1184	-	-	known
+a	1190	read	-	closed
+a	1193	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	750	-	-	known
+a	754	-	-	known
+a	768	read	own	closed
+a	808	read	own	closed
+a	913	read	-	closed
+a	923	-	-	known
+a	929	read	-	closed
+a	932	-	-	known
+a	959	read	own	closed
+a	972	-	-	known
+a	988	read	-	closed
+a	998	-	-	known
+m	1101	n	METHOD	false	true	false	Exception	void	-
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	751	f	METHOD	true	true	false	-	Z	Z
+m	786	g	METHOD	true	true	false	-	Object	Object
+m	862	m	METHOD	false	true	false	-	void	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1000	v	METHOD	=92
+n	1004	j	FIELD	=836
+n	1007	Q	CLASS	=610
+n	1046	b	FIELD	=735
+n	1053	g	METHOD	=786
+n	1055	b	FIELD	=735
+n	1065	An	ANNOTATION_TYPE	=531
+n	1067	v	METHOD	=92
+n	1071	i	FIELD	=843
+n	1074	Q	CLASS	=610
+n	1121	Exception	CLASS	~java.lang.Exception
+n	1145	java	PACKAGE	~java
+n	1148	io	PACKAGE	~java.io
+n	1161	StringReader	CLASS	~java.io.StringReader
+n	1172	g	METHOD	=786
+n	1174	b	FIELD	=735
+n	1184	An	ANNOTATION_TYPE	=531
+n	1186	v	METHOD	=92
+n	1190	h	FIELD	=850
+n	1193	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	750	Z	TYPE_PARAMETER	=746
+n	754	Z	TYPE_PARAMETER	=746
+n	768	z	PARAMETER	=755
+n	785	Object	CLASS	~java.lang.Object
+n	794	Object	CLASS	~java.lang.Object
+n	808	o	PARAMETER	=795
+n	870	Object	CLASS	~java.lang.Object
+n	911	g	METHOD	=786
+n	913	b	FIELD	=735
+n	923	An	ANNOTATION_TYPE	=531
+n	925	v	METHOD	=92
+n	929	k	FIELD	=829
+n	932	Q	CLASS	=610
+n	959	o	PARAMETER	=871
+n	972	R	RECORD	=709
+n	986	g	METHOD	=786
+n	988	b	FIELD	=735
+n	998	An	ANNOTATION_TYPE	=531
+p	604	Z
+p	746	Z
+t	1015	CLASS	A$2	anonymous	-
+t	1082	CLASS	A$3	anonymous	-
+t	1201	CLASS	A$4	anonymous	-
+t	1218	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	709	RECORD	R	top	R
+t	940	CLASS	A$1	anonymous	-
+v	1038	i	LOCAL_VARIABLE	e	-	for	var	false
+v	1133	h	RESOURCE_VARIABLE	f	-	resource	var	false
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	703	i	FIELD	f	-	field	int	false
+v	735	b	FIELD	s	-	field	boolean	false
+v	755	z	PARAMETER	e	-	param	Z	false
+v	795	o	PARAMETER	e	-	param	Object	false
+v	829	k	FIELD	sf	Integer 1	field	int	false
+v	836	j	FIELD	sf	Integer 2	field	int	false
+v	843	i	FIELD	sf	Integer 3	field	int	false
+v	850	h	FIELD	sf	Integer 4	field	int	false
+v	871	o	PARAMETER	e	-	param	Object	false
+v	885	k	LOCAL_VARIABLE	e	-	for-each	var	false
+v	977	j	BINDING_VARIABLE	e	-	pattern	-	false
 # late-choice-behind-a-type-with-an-unknown-parent
 a	140	read	-	-
 a	143	-	-	known
@@ -8957,6 +14594,152 @@ v	348	z	PARAMETER	e	-	param	Z	false
 v	388	o	PARAMETER	e	-	param	Object	false
 v	429	z	PARAMETER	e	-	param	Z	false
 v	459	k	LOCAL_VARIABLE	f	Integer 5	local	int	false
+# late-choice-through-bounds-that-are-type-variables
+a	1024	-	-	known
+a	1037	-	-	known
+a	1061	-	-	known
+a	1077	read	-	closed
+a	1087	-	-	known
+a	1093	-	-	known
+a	1095	-	-	closed
+a	1097	read	-	closed
+a	1100	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	927	-	-	known
+a	929	-	-	known
+a	942	-	-	known
+a	955	-	-	known
+a	971	read	-	closed
+a	981	-	-	known
+a	987	-	-	known
+a	989	read	-	closed
+a	992	-	-	known
+m	1068	n	METHOD	false	true	false	-	void	-
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	92	v	METHOD	false	false	false	-	int	-
+m	962	m	METHOD	false	true	false	-	void	-
+n	10	lang	PACKAGE	~java.lang
+n	1024	V	TYPE_PARAMETER	=1026
+n	1037	P	CLASS	=689
+n	1048	Runnable	INTERFACE	~java.lang.Runnable
+n	1061	T	TYPE_PARAMETER	=1013
+n	1075	f	METHOD	=731
+n	1077	b	FIELD	=715
+n	1087	An	ANNOTATION_TYPE	=531
+n	1089	v	METHOD	=92
+n	1093	U	TYPE_PARAMETER	=1050
+n	1095	S	CLASS	=687
+n	1097	k	FIELD	=679
+n	1100	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	927	A	CLASS	=1121
+n	929	B	CLASS	=828
+n	942	V	TYPE_PARAMETER	=916
+n	955	W	TYPE_PARAMETER	=931
+n	969	g	METHOD	=766
+n	971	b	FIELD	=715
+n	981	An	ANNOTATION_TYPE	=531
+n	983	v	METHOD	=92
+n	987	T	CLASS	=871
+n	989	k	FIELD	=863
+n	992	Q	CLASS	=610
+p	1013	T
+p	1026	V
+p	1050	U
+p	604	Z
+p	726	Z
+p	916	V
+p	931	W
+p	944	T
+t	1000	CLASS	A$1	anonymous	-
+t	1108	CLASS	A$2	anonymous	-
+t	1121	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	828	CLASS	A$B	member	A.B
+t	871	CLASS	A$T	member	A.T
+t	914	CLASS	A$U	member	A.U
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	820	k	FIELD	s	-	field	int	false
+v	863	k	FIELD	sf	Integer 1	field	int	false
+v	906	k	FIELD	sf	Integer 1	field	int	false
 # late-choice-with-a-pattern-variable-in-another-branch
 a	140	read	-	-
 a	143	-	-	known
@@ -10072,6 +15855,85 @@ v	238	f	FIELD	sf	-	field	Object	false
 v	27	a	FIELD	sf	Integer 2147483647	field	int	false
 v	67	b	FIELD	sf	Integer -2147483648	field	int	false
 v	96	c	FIELD	sf	Long -9223372036854775808	field	long	false
+# open-decided-captured-by-a-case-of-the-same-body
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	771	read	own	closed
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	704	g	METHOD	false	true	false	-	int	-
+m	727	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	759	g	METHOD	=704
+n	771	k	LOCAL_VARIABLE	=743
+p	604	Z
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	778	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	743	k	LOCAL_VARIABLE	f	Integer 1	local	int	false
 # open-flow-of-a-constant-outside
 a	108	read	own	closed
 a	46	read	own	closed
@@ -10089,6 +15951,146 @@ t	120	CLASS	A	top	A
 v	17	s	FIELD	-	-	field	String	false
 v	34	o	PARAMETER	e	-	param	Object	false
 v	65	s	BINDING_VARIABLE	e	-	pattern	String	false
+# open-late-choice-and-the-type-of-a-constant-from-elsewhere
+a	1010	read	-	closed
+a	1020	-	-	known
+a	1030	read	closure	closed
+a	1033	-	-	known
+a	1054	read	-	closed
+a	1064	-	-	known
+a	1070	read	-	closed
+a	1073	-	-	known
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	852	read	-	-
+a	923	read	-	-
+a	963	read	-	-
+a	970	read	-	closed
+a	980	-	-	known
+a	986	read	-	closed
+a	989	-	-	known
+c	935	LOCAL_VARIABLE
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	888	m	METHOD	false	true	false	-	void	-
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	1008	f	METHOD	=731
+n	1010	b	FIELD	=715
+n	1020	An	ANNOTATION_TYPE	=531
+n	1022	v	METHOD	=92
+n	1030	j	LOCAL_VARIABLE	=935
+n	1033	Q	CLASS	=610
+n	1052	g	METHOD	=766
+n	1054	b	FIELD	=715
+n	1064	An	ANNOTATION_TYPE	=531
+n	1066	s	METHOD	=243
+n	1070	i	FIELD	=874
+n	1073	Q	CLASS	=610
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	842	Long	CLASS	~java.lang.Long
+n	852	MAX_VALUE	FIELD	~java.lang.Long.MAX_VALUE
+n	873	String	CLASS	~java.lang.String
+n	913	Long	CLASS	~java.lang.Long
+n	923	MAX_VALUE	FIELD	~java.lang.Long.MAX_VALUE
+n	953	Integer	CLASS	~java.lang.Integer
+n	963	MAX_VALUE	FIELD	~java.lang.Integer.MAX_VALUE
+n	968	g	METHOD	=766
+n	970	b	FIELD	=715
+n	980	An	ANNOTATION_TYPE	=531
+n	982	v	METHOD	=92
+n	986	k	FIELD	=809
+n	989	Q	CLASS	=610
+p	604	Z
+p	726	Z
+t	1041	CLASS	A$2	anonymous	-
+t	1081	CLASS	A$3	anonymous	-
+t	1096	CLASS	A	top	A
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	997	CLASS	A$1	anonymous	-
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k	FIELD	sf	Integer 1	field	int	false
+v	834	j	FIELD	sf	Long 9223372036854775807	field	long	false
+v	874	i	FIELD	sf	String a	field	String	false
+v	905	k	LOCAL_VARIABLE	f	Long 9223372036854775807	local	long	false
+v	935	j	LOCAL_VARIABLE	f	Integer 2	local	int	false
+v	942	i	LOCAL_VARIABLE	f	Integer 2147483647	local	int	false
 # open-super-same-name-outside
 a	121	-	-	open
 a	148	-	-	open
@@ -10138,6 +16140,115 @@ t	230	CLASS	Iterable	top	Iterable
 v	149	k	LOCAL_VARIABLE	e	-	local	int	false
 v	17	q	FIELD	-	-	field	int	false
 v	59	o	FIELD	-	-	field	Object	false
+# open-variable-that-is-not-in-scope-in-a-late-argument
+a	375	read	-	-
+a	407	-	-	known
+a	421	-	-	known
+a	423	read	-	closed
+a	426	-	-	known
+a	448	-	-	known
+a	463	-	-	known
+a	466	-	-	known
+a	528	read	-	-
+a	70	read	-	-
+a	730	-	-	known
+a	734	-	-	known
+a	748	read	own	closed
+a	788	read	own	closed
+a	842	read	own	closed
+a	898	read	-	-
+a	917	-	-	known
+a	923	read	-	closed
+a	926	-	-	known
+m	112	l	METHOD	false	false	false	-	long	-
+m	132	y	METHOD	false	false	false	-	byte	-
+m	152	h	METHOD	false	false	false	-	char	-
+m	174	d	METHOD	false	false	false	-	double	-
+m	195	t	METHOD	false	false	false	-	float	-
+m	218	z	METHOD	false	false	false	-	boolean	-
+m	243	s	METHOD	false	false	false	-	String	-
+m	276	u	METHOD	false	false	false	-	java.lang.String	-
+m	298	w	METHOD	false	false	false	-	int[]	-
+m	324	ss	METHOD	false	false	false	-	String[]	-
+m	351	c	METHOD	false	false	false	-	Class<?>	-
+m	388	cs	METHOD	false	false	false	-	Class<?>[]	-
+m	408	e	METHOD	false	false	false	-	E	-
+m	429	es	METHOD	false	false	false	-	E[]	-
+m	449	n	METHOD	false	false	false	-	N	-
+m	469	ns	METHOD	false	false	false	-	N[]	-
+m	500	r	METHOD	false	false	false	-	Thread.State	-
+m	551	v	METHOD	false	false	false	-	int	-
+m	731	f	METHOD	true	true	false	-	Z	Z
+m	766	g	METHOD	true	true	false	-	Object	Object
+m	821	m	METHOD	false	true	false	-	void	Object
+m	92	v	METHOD	false	false	false	-	int	-
+n	10	lang	PACKAGE	~java.lang
+n	21	annotation	PACKAGE	~java.lang.annotation
+n	242	String	CLASS	~java.lang.String
+n	263	java	PACKAGE	~java
+n	268	lang	PACKAGE	~java.lang
+n	275	String	CLASS	~java.lang.String
+n	28	Target	ANNOTATION_TYPE	~java.lang.annotation.Target
+n	321	String	CLASS	~java.lang.String
+n	33	java	PACKAGE	~java
+n	347	Class	CLASS	~java.lang.Class
+n	369	Object	CLASS	~java.lang.Object
+n	375	class	FIELD	~java.lang.Object.class
+n	38	lang	PACKAGE	~java.lang
+n	382	Class	CLASS	~java.lang.Class
+n	407	E	ENUM	=583
+n	421	E	ENUM	=583
+n	423	X	ENUM_CONSTANT	=577
+n	426	E	ENUM	=583
+n	448	N	ANNOTATION_TYPE	=567
+n	463	N	ANNOTATION_TYPE	=567
+n	466	N	ANNOTATION_TYPE	=567
+n	49	annotation	PACKAGE	~java.lang.annotation
+n	493	Thread	CLASS	~java.lang.Thread
+n	499	State	ENUM	~java.lang.Thread.State
+n	5	java	PACKAGE	~java
+n	518	Thread	CLASS	~java.lang.Thread
+n	524	State	ENUM	~java.lang.Thread.State
+n	528	NEW	ENUM_CONSTANT	~java.lang.Thread.State.NEW
+n	61	ElementType	ENUM	~java.lang.annotation.ElementType
+n	70	TYPE_USE	ENUM_CONSTANT	~java.lang.annotation.ElementType.TYPE_USE
+n	730	Z	TYPE_PARAMETER	=726
+n	734	Z	TYPE_PARAMETER	=726
+n	748	z	PARAMETER	=735
+n	765	Object	CLASS	~java.lang.Object
+n	774	Object	CLASS	~java.lang.Object
+n	788	o	PARAMETER	=775
+n	829	Object	CLASS	~java.lang.Object
+n	842	o	PARAMETER	=830
+n	860	String	CLASS	~java.lang.String
+n	888	Integer	CLASS	~java.lang.Integer
+n	898	MAX_VALUE	FIELD	~java.lang.Integer.MAX_VALUE
+n	908	f	METHOD	=731
+n	917	An	ANNOTATION_TYPE	=531
+n	919	v	METHOD	=92
+n	923	k	FIELD	=809
+n	926	C	CLASS	=595
+p	604	Z
+p	726	Z
+t	531	ANNOTATION_TYPE	An	top	An
+t	567	ANNOTATION_TYPE	N	top	N
+t	583	ENUM	E	top	E
+t	595	CLASS	C	top	C
+t	610	CLASS	Q	top	Q
+t	687	CLASS	P$S	member	P.S
+t	689	CLASS	P	top	P
+t	932	CLASS	A$1	anonymous	-
+t	939	CLASS	A	top	A
+v	577	X	ENUM_CONSTANT	sf	-	field	E	false
+v	580	Y	ENUM_CONSTANT	sf	-	field	E	false
+v	638	k	FIELD	sf	Integer 1	field	int	false
+v	679	k	FIELD	sf	Integer 2	field	int	false
+v	715	b	FIELD	s	-	field	boolean	false
+v	735	z	PARAMETER	e	-	param	Z	false
+v	775	o	PARAMETER	e	-	param	Object	false
+v	809	k	FIELD	sf	Integer 1	field	int	false
+v	830	o	PARAMETER	e	-	param	Object	false
+v	861	k	BINDING_VARIABLE	e	-	pattern	String	false
 # operators-and-casts-in-an-annotation-in-a-header
 a	163	-	-	known
 a	169	-	-	known

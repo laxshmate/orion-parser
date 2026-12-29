@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[2]
 TOOLS = REPO / "tools" / "conformance"
 sys.path.insert(0, str(TOOLS))
 
-from check_java_names import compare, compile_oracle, oracle, read_answers  # noqa: E402
+from check_java_names import compare, compile_oracle, oracle, read_answers, rules  # noqa: E402
 from java_scope_cases import read_cases  # noqa: E402
 
 CASES = read_cases()
@@ -59,7 +59,7 @@ def test_names(name):
     tree = JavaPipeline().parse(source)
     g = build_java_graph(source, path=file, tree=tree)
     assert validate_java_graph(g) == []
-    assert compare(source, tree, g, ANSWERS[name], name.startswith("open-"))[0] == []
+    assert compare(source, tree, g, ANSWERS[name], **rules(name))[0] == []
 
 
 @pytest.mark.skipif(not (JDK / "bin/java").exists(), reason="needs OpenJDK 21.0.2 (ORION_JDK)")
@@ -262,6 +262,18 @@ def test_an_anonymous_class_that_depends_on_the_method(call, bound):
         assert found == bound
 
 
+@pytest.mark.parametrize("variable, bound", [
+    ("var k = 5;", "A.java::A:k"), ("var k = \"a\";", "A.java::A:k"), ("var k = new Object() { };", "A.java::A:k"), ("final var k = 5;", None),
+    ("final String k = \"a\";", "A.java::A:k"), ("final long k = 5;", "A.java::A:k"), ("final long k = B.k;", "A.java::A:k"), ("final int k = B.k;", None)])
+def test_only_a_value_of_the_right_type_can_be_meant(variable, bound):
+    """The other ``k`` is the only one that javac accepts for ``int value()``, whatever f is (spec §6.2)."""
+    g = graph("@interface An { int value(); } class A { static final int k = 1; void m(boolean b) { " + variable
+              + " { f(b ? new @An(k) Q<>() { } : null); } } }")
+    found = target(g, one(g, kind=M.USE, name="k", line=1) if "B.k" not in variable else
+                   [n for n, d in g.nodes(data=True) if d["kind"] == M.USE and d["name"] == "k"][-1])[0]
+    assert found == bound if bound else g.nodes[found]["reason"] == J.REASON_METHOD
+
+
 @pytest.mark.parametrize("call", ["f(b ? new @An(k) Q<>() { } : null)", "f(b ? null : (new @An(1 + k) Q<>() { }))"])
 def test_both_variables_can_be_captured_when_the_method_decides(call):
     """javac: the outer ``k`` when f is generic, else the inner one."""
@@ -301,7 +313,7 @@ def test_a_call_in_an_annotation_outside_of_every_class(source, call):
 
 @pytest.mark.parametrize("variable, expected", [
     ("final int k = 5;", (None, True)), ("int k = 5;", (False, None)), ("final Integer k = 5;", (False, None)), ("final int k = B.k;", (None, True)),
-    ("var k = B.k;", (None, True))])
+    ("var k = B.k;", (False, None)), ("final var k = B.k;", (None, True))])
 def test_only_a_constant_can_be_captured_by_an_annotation(variable, expected):
     """The parent may have a field k, else it is the variable: an annotation takes only a constant."""
     for text in ("{ new @An(k) Object() { }; }", "{ @An(k) class D { } }",
@@ -384,7 +396,12 @@ def test_package_and_module_files():
     "class A { static final int k0 = 1; " + " ".join(f"static final int k{i} = A.k{i + 1};" for i in range(1, 3000)) + " static final int k3000 = k0; }",
     "class A { int x = " + "(" * 2000 + "1" + ")" * 2000 + "; }",
     "class C0 { int x; } " + " ".join(f"class C{i} extends C{i - 1} {{ }}" for i in range(1, 2000)) + " class D extends C1999 { int y = x; }",
-], ids=["concat", "and", "patterns", "else-if", "blocks", "constants", "parentheses", "superclasses"])
+    "class A { void m(boolean b) { final int k = 5; f(" + "b ? new @An(v = k) Q<>() { } : " * 1500 + "null); } }",
+    "class P { static final int k = 1; } class A { <T0 extends P" + "".join(f", T{i + 1} extends T{i}" for i in range(1000)) + "> void m(boolean b) { "
+    + "".join(f"f(b ? new @An(v = T{i}.k) Q<>() {{ }} : null); " for i in range(1000)) + "} }",
+    "class A { Object z = switch (1) { default -> { " + "".join(f"var v{i} = switch (1) {{ default -> {{ " for i in range(150)) + "g(b ? new @An(v = v0) Q<>() { } : null); "
+    + "yield 1; } }; " * 150 + "yield 1; } }; }",
+], ids=["concat", "and", "patterns", "else-if", "blocks", "constants", "parentheses", "superclasses", "late-arguments", "bounds", "var"])
 def test_long_chains(source):
     graph(source)
 
