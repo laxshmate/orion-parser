@@ -629,6 +629,9 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if message.split(": ", 1)[-1].startswith("static assertion failed") and at is not None and error.source_text \
                     and _in_parentheses_after(error.source_text, at, error.offset):
                 continue                # (the error is in the `_Static_assert( )` itself)
+            if at is not None and at < error.offset and "with tag type that does not match" in message \
+                    and (error.source_text or "")[at:error.offset].strip() in ("struct", "union", "enum"):
+                continue                # (`enum [[]] s x;`: the tag is not read)
             if at is not None and at == getattr(error, "declared_tag", None) and "with tag type that does not match" in message:
                 continue                # (`void h(enum s;)`: a `;` ends it, not the text it is completed with)
             if later is not None and at is not None and later[0] <= at < later[1] and acting is not None:

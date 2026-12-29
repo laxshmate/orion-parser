@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); void h(void) { (void)(enum s *)sizeof(void); y = (int [u])1; y = y, y = sv.zz; }
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); __extension__ struct z { struct q m0 : (y = 1) __attribute__((aligned(8), aligned(8))) __asm__; };

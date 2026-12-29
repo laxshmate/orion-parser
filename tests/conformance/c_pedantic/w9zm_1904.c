@@ -1,0 +1,1 @@
+enum e { A = 8, B } ev; typedef int T; typedef enum e ET; typedef struct { char c[4]; } S; enum f { F0 = 4 }; struct o; int x[sizeof(struct { char c; int q __attribute__((aligned(_Generic((struct s *)0, struct s *: 8)))); })];
