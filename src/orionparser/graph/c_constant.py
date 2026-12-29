@@ -3138,7 +3138,17 @@ class Evaluator:
                     typed = self.type_of(operand)
                 if typed is None:
                     return None
+                if op != "sizeof" and operand["type"] == "TypeName" and typed[1]:
+                    # (the alignment of an array is its elements', whatever its length: `_Alignof(int[n])` is a constant)
+                    typed = (typed[0], [d if isinstance(d, int) else 1 for d in typed[1]])
                 sa = self.size_align(typed[0], typed[1])
+                if sa is None and op != "sizeof" and operand["type"] == "TypeName" and hasattr(self.b, "type_name_ft"):
+                    from .c_constant_builtins import ft_ct
+                    ft = self.b.type_name_ft(operand)           # (through a typedef: `typedef int T[n]; _Alignof(T)`)
+                    while ft is not None and ft[0] == "a":
+                        ft = ft[1]
+                    ct = ft_ct(ft) if ft is not None else None
+                    sa = self.size_align(ct, []) if ct is not None else None
                 if sa is not None and hasattr(self.b, "type_name_ft"):
                     ft = self.b.type_name_ft(operand) if operand["type"] == "TypeName" else self.b.expr_ft(operand)
                     sa = self.atomic_size_align(typed[0], list(typed[1]), ft, sa)
