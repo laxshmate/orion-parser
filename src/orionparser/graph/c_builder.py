@@ -3545,7 +3545,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
     def check_bit_cast(self, e):
         """Sema::BuildBuiltinBitCastExpr: the sizes of the operand's type and of the type differ - at the builtin."""
         self.about(e)
-        if not self.check_on:
+        if not self.check_on or self.names_unresolved(e):
             return
         # (no array or function decays: CheckBuiltinBitCast compares the types as they are written)
         t, s = self.type_name_ft(e["arguments"][0]), self.expr_ft(e["arguments"][1])
@@ -3631,7 +3631,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         """Sema::SemaConvertVectorExpr: the operand and the type both vectors of the same number of elements (at
         the builtin's name)."""
         self.about(e)
-        if not self.check_on:
+        if not self.check_on or self.names_unresolved(e):
             return
         source = self.evaluator.type_of(e["arguments"][0])
         target = self.type_name(e["arguments"][1])
