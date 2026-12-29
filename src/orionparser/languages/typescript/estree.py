@@ -152,7 +152,7 @@ class Shaper(JavaScriptShaper):
             elif kind == "REGEXP":
                 label = "RegularExpression"
             elif kind == "PRIVATE_NAME":
-                label = "PrivateIdentifier"
+                label = "Identifier" if identifiers.get(start) == "Identifier" else "PrivateIdentifier"    # `new.#target` has an ordinary name
             elif first.isalpha() or first in "_$\\" or ord(first) > 127:
                 identifier = identifiers.get(start)
                 if start in self.keyword_starts:

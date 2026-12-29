@@ -1239,6 +1239,7 @@ def statement_tokens(grammar, parser, collected):
                 yield inserted_semicolon(previous)
         if token.value in {"/", "/="} and not accepts_lookahead(parser, token.type) and accepts_lookahead(parser, "REGEXP"):
             read_regexp(grammar, token)
+            upcoming.clear()    # tokens that were read ahead before it was known to be one
             original_kind = "REGEXP"
         if token.type in grammar.lexical_dialect_types:
             original_kind = token.type

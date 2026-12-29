@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from copy import copy
 from pathlib import Path
 import re
-import sys
 import unicodedata
 
 from ply.lex import TOKEN
@@ -26,7 +25,7 @@ from .jsx import CONFLICT_MARKER, JsxRules
 from .jsdoc import JSDocTypeRules
 from .missing_parts import MissingPartRules
 from .options import SyntaxOptions
-from .reader import NO_DECISIONS, ReadingFailed, TwoReadings, message
+from .reader import NO_DECISIONS, ReadingFailed, TwoReadings, deep_calls, message
 from .references import references
 from .spelling import keyword_suggestion
 from .strict import check_strict_diagnostics
@@ -968,7 +967,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
 
     def require_type_declaration_name(self, head, name):
         alias = head.value == "type"
-        if alias and (name.lineno if name else self.lexer.lineno) != head.lineno:
+        if alias and (name.lineno if name else self.lexer.lineno) != head.lineno and not hasattr(name, "missing_identifier"):
             if name is None:
                 raise self.error(len(self.source), "line break after type", code=1142, length=0)
             raise self.token_error(name, "line break after type", 1142)
@@ -1499,7 +1498,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                              "declaration expected", code=1146, length=0)
         if (token.type in {"IDENTIFIER", "RESERVED", "EXPORT", "IN"}
                 and token.value in {"abstract", "accessor", "async", "declare", "private", "protected", "public",
-                                    "readonly", "static", "export", "in", "out"}
+                                    "readonly", "override", "static", "export", "in", "out"}
                 and accepts_lookahead(parser, "DECL_MODIFIER") and (
                     self.starts_modified_declaration(token, peek)
                     or (not accepts_lookahead(parser, "IDENTIFIER") and self.in_decorated_declaration(parser)
@@ -1910,7 +1909,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             if accepts_lookahead(parser, operator):
                 following = peek()
                 operand_follows = following and following.lineno == token.lineno and (
-                    following.type in {"IDENTIFIER", "RESERVED", "LET", "STRING", "NUMBER"} or following.value in self.keywords
+                    following.type in {"IDENTIFIER", "RESERVED", "LET", "STRING", "NUMBER", "PRIVATE_NAME"} or following.value in self.keywords
                 )
                 if getattr(token, "escaped", False):
                     scope = getattr(token, "enclosing_scope", None)
@@ -1986,7 +1985,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 token.type = "PARAM_LT"
             elif accepts_lookahead(parser, "CALL_TYPE_LT") and token.lexpos in self.decisions["type arguments"]:
                 token.type = "CALL_TYPE_LT"
-            elif same_line and accepts_lookahead(parser, "TYPE_LT"):
+            elif (same_line or token.lexpos in self.decisions["type arguments"]) and accepts_lookahead(parser, "TYPE_LT"):
                 if self.reference_arguments_start_here(parser, previous, token):
                     token.type = "TYPE_LT"
             if token.type == "CALL_TYPE_LT" or (token.type == "TYPE_LT" and previous and previous.type == "OPTIONAL"):
@@ -3022,15 +3021,11 @@ class TypeScriptPipeline(JavaScriptPipeline):
         readings = TwoReadings(source, forced=self.syntax_options.forces_module(self.path, self.declaration_file), jsx_module=self.jsx_implies_module(),
                                ambient=self.declaration_file, jsx=self.script_kind == "TSX", identifier_char=target,
                                newest_identifier_char=self.grammar_class.identifier_char)
-        limit = sys.getrecursionlimit()
         try:
-            # Its functions call each other as deep as the source is nested.  They take no space on the stack of C.
-            sys.setrecursionlimit(max(limit, 60 * len(source) + 10000))
-            diagnostic, parts = readings.run()
+            with deep_calls(60 * len(source) + 10000):
+                diagnostic, parts = readings.run()
         except ReadingFailed as failed:
             raise SourceSyntaxError(readings.first.start, f"TypeScript stops with an internal error: {failed}") from None
-        finally:
-            sys.setrecursionlimit(limit)
         return diagnostic, parts, readings
 
     @staticmethod

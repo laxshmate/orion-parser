@@ -16,6 +16,9 @@ class DeclarationRules:
     def p_abstract_class(self, p):
         """class_declaration : ABSTRACT class_declaration
            default_declaration : ABSTRACT default_declaration"""
+        if p[2]["type"] == "TSMissingDeclaration":
+            p[0] = p[2]
+            return
         if p[2]["type"] != "ClassDeclaration":
             raise self.error(p.lexpos(1), "expected abstract class")
         p[0] = p[2]

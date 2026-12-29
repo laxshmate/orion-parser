@@ -10,6 +10,9 @@ taken back, and where each diagnostic stands.  It builds no tree.  A node is its
 about it.  ``TwoReadings`` is the order of the two readings; it goes on only as far as the first diagnostic needs.
 """
 from bisect import bisect_left
+from contextlib import contextmanager
+import sys
+import threading
 
 from .reader_scanner import (BAD_ESCAPE, BIGINT, BRACED_ESCAPE, CONTEXTUAL, END, ESCAPED, HEAD, JSX_TEXT, KEYWORDS, MARKER, MIDDLE, NAME, NEW_LINE,
                              NUMBER, PRIVATE, RESERVED, STAR, STRING, Scanner, TEMPLATE, UNKNOWN)
@@ -111,6 +114,29 @@ def message(code, argument):
     if code == 1435:
         return f"{_MESSAGES[code]}, perhaps '{argument}'"
     return "unexpected " + _MESSAGES[code] if code in {1127, 1142, 1185, 1260} else _MESSAGES[code]
+
+
+_deep = threading.Lock()
+_readings = []    # the limit before each of the readings that are going on
+
+
+@contextmanager
+def deep_calls(depth):
+    """Let functions call each other as deep as a source is nested.  They take no space on the stack of C.
+
+    The limit is the same for all threads, so it is put back when the last reading has ended.
+    """
+    with _deep:
+        _readings.append(sys.getrecursionlimit())
+        sys.setrecursionlimit(max(_readings[-1], depth))
+    try:
+        yield
+    finally:
+        with _deep:
+            if len(_readings) == 1:
+                sys.setrecursionlimit(_readings.pop())
+            else:
+                _readings.pop()    # the first one stays: the limit that was set by the user
 
 
 class ReadingFailed(Exception):
@@ -1835,6 +1861,8 @@ class Reader(Scanner):
         result = self.left_hand_side()
         if result.kind == "WithTypes":
             return result
+        if self.tok in {"<", "<<"}:
+            self.decisions.append(("type arguments", self.start))
         self.optional_type_arguments()
         return self.finish("WithTypes", pos, result.flags & AWAITS)
 
