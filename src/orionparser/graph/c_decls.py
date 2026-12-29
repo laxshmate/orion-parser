@@ -776,8 +776,8 @@ class DeclChecks:
         once = [(name, self.__dict__[name].copy()) for name in _READ_ONCE if self.__dict__.get(name)]
         self.walked_bodies = []
         made = self.hold(check, *args)
-        if made and not self.whole_operands:
-            # (what the first look does not know in the operands may come before: again, each built)
+
+        def again():                # (each operand built: what the first look does not know in them)
             for name in _READ_ONCE:
                 if name in self.__dict__:
                     self.__dict__[name].clear()
@@ -785,9 +785,11 @@ class DeclChecks:
                 self.__dict__[name].update(before)
             self.walked_bodies, self.whole_operands = [], True
             try:
-                made = self.hold(check, *args)
+                return self.hold(check, *args)
             finally:
                 self.whole_operands = False
+        if made and not self.whole_operands:
+            made = again()          # (it may come before)
         bodies, self.walked_bodies = self.walked_bodies, []
         self.prototype_bodies |= bool(bodies)
         if made or bodies and self.define_bodies:
@@ -796,25 +798,31 @@ class DeclChecks:
             named = acting[1] if isinstance(acting, tuple) else acting
             named = self.nameless_ends.get(named, named)        # (a parameter without a name: its specifiers are read)
             reached = max(made[0][0], named or 0) if made else 0
-            opened = []                         # (the parameter lists each stands in: their scopes)
-            try:
-                for spec, lists in bodies:
-                    if made and (self.start_of(spec) or 0) >= reached or id(spec) in self.defined_tags:
-                        continue
-                    while len(opened) > len(lists) or any(a is not b for a, b in zip(opened, lists)):
+            def define():
+                opened = []                         # (the parameter lists each stands in: their scopes)
+                try:
+                    for spec, lists in bodies:
+                        if made and (self.start_of(spec) or 0) >= reached or id(spec) in self.defined_tags:
+                            continue
+                        while len(opened) > len(lists) or any(a is not b for a, b in zip(opened, lists)):
+                            self.pop()
+                            opened.pop()
+                        for scope in lists[len(opened):]:
+                            self.push()
+                            opened.append(scope)
+                        saved_scope, self.prototype_scope = self.prototype_scope, len(self.scopes) - 1
+                        try:
+                            self.acting_on(None, self.tag, spec)
+                        finally:
+                            self.prototype_scope = saved_scope
+                finally:
+                    for _ in opened:
                         self.pop()
-                        opened.pop()
-                    for scope in lists[len(opened):]:
-                        self.push()
-                        opened.append(scope)
-                    saved_scope, self.prototype_scope = self.prototype_scope, len(self.scopes) - 1
-                    try:
-                        self.acting_on(None, self.tag, spec)
-                    finally:
-                        self.prototype_scope = saved_scope
-            finally:
-                for _ in opened:
-                    self.pop()
+            found = self.hold(define)
+            if found and not made and not self.whole_operands:
+                # (`int b[--ks % (enum { QA })1]`: what stands before that body, in the expression that holds it)
+                self.release([kept for kept in again() if kept[0] < found[0][0]])
+            self.release(found)
             self.release(made)
 
     def attributes_before_parameters(self, chain, groups):

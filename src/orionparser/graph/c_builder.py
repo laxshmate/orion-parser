@@ -1246,7 +1246,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                     self.owner = (self.nodes[var]["file"], f"{label}.{name}")
                 self.var_dims[var] = self.array_dims(chain)
                 self.nodes[var]["array_lengths"] = self.var_dims[var]
-                if width is not None and not early and (shape or later or held) and not has_statement_expression(width) \
+                if width is not None and (shape or later or held) and not has_statement_expression(width) \
                         and not self.names_unresolved(width):
                     # (braces in it, `x : (int){ y.m }`: what is wrong in the width is found as it is read)
                     shape = self.with_built(width, ()) + shape

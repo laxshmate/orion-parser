@@ -564,6 +564,23 @@ class AttributeChecks:
         self.bound_errors(chain, ())
         self.check_attribute_parse([g for g in trailing if first is not None and g > first])
 
+    def void_arithmetic(self, e):
+        """Arithmetic on a pointer to void or to a function in ``e`` (pedantic), as check_pointer_arithmetic and
+        check_increment word it of a built node."""
+        if not self.check_on or not self.pedantic_on:
+            return
+        operands = [e[name] for name in ("left", "right", "operand") if isinstance(e.get(name), dict)]
+        kinds = ["void" if self.void_t(t[1]) else "function" for t in map(self.value_ft, operands)
+                 if t is not None and t[0] == "p" and t[1] is not None and (self.void_t(t[1]) or t[1][0] == "f")]
+        if not kinds or e["type"] == "UnaryExpression" and e["operator"] in ("+", "-"):
+            return
+        at = self.op_after(e["left"], e["operator"]) if len(operands) == 2 else self.start_of(e) \
+            if e.get("prefix", True) else self.op_after(operands[0], e["operator"])
+        self.about(e)
+        self.type_reject(at, "arithmetic on pointers to void is a GNU extension" if len(kinds) == 2 else
+                         f"arithmetic on a pointer to {'void' if kinds[0] == 'void' else 'the function type'} is a GNU "
+                         f"extension", "pedantic")
+
     def attribute_operands(self, e):
         """The errors Clang makes as it reads the operators of an attribute's argument that take a type:
         `sizeof` / `_Alignof` of an incomplete type (void and function types: extensions), an array bound that is
@@ -630,6 +647,8 @@ class AttributeChecks:
                 "sizeof", "_Alignof", "__alignof__", "__alignof", "__extension__")):
             count = len(self.held_rejects or ())
             getattr(self, _TYPE_CHECKS[kind])(e)
+            if e.get("operator") in ("+", "-", "++", "--"):
+                self.void_arithmetic(e)
             self.note_places(e, count)
             if kind == "CallExpression" and e["callee"].get("name") == "__builtin_choose_expr" \
                     and self.lookup("__builtin_choose_expr") is None:
