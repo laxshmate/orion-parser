@@ -3958,6 +3958,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             and "PARAM_OPEN" not in _open_brackets(kinds[i:])), None)
         if found is None or not self.type_name_made_at_once(parser, found):
             return
+        if kinds[found] == "specifiers":        # (p_type_name: before the chunks)
+            self.check_restrict(parser.symstack[found], parser.symstack[found].value, parser.symstack[:found])
         if kinds[-3:] == ["PARAM_OPEN", "parameters_opt", ")"]:
             self.check_function_parameters(parser.symstack[-2].value, parser.symstack[-3].lexpos, parser.symstack)
         start = parser.symstack[found].lexpos

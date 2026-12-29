@@ -1013,12 +1013,18 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                             self.attributes_in(self.start_of(spec), self.end_of(spec)))
                     return found, False
             node = self.evaluated_tags.get(id(spec))
+            if node is None and tag and getattr(self, "in_evaluator", 0):
+                # (the same tag named twice before it is declared: `_Generic((struct s *)0, struct s *: 8)`)
+                node = next((made for scope, name, kind, made in self.evaluated_names
+                             if scope is self.tags[-1] and (name, kind) == (tag, keyword)), None)
             if node is None:
                 node = self.new_type(spec, keyword, tag, complete=fixed)
             elif tag:
                 self.tags[-1][tag] = node
             if getattr(self, "in_evaluator", 0):
                 self.evaluated_tags[id(spec)] = node
+                if tag:
+                    self.evaluated_names.append((self.tags[-1], tag, keyword, node))
             self.forward_attributes[node] = self.attributes_in(self.start_of(spec), self.end_of(spec))
             if fixed:
                 self.set_fixed_enum(node, fixed_name)

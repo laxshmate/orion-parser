@@ -225,6 +225,7 @@ class TypeChecks:
     def types_init(self, unit):
         self.typeof_checked = set()     # ids of the operands of `__typeof__` / `_Atomic( )` typeof_errors went through
         self.unmade_type_names = set()
+        self.evaluated_names = []   # (scope, tag, keyword, node) of those
         self.evaluated_tags = {}    # id of a specifier that names a tag first, in a type name evaluated before it is built
         self.prototype_bodies = self.define_bodies = False      # (a parameter of a prototype defines a tag: after_bodies)
         self.walked_bodies = []     # the tag specifiers with a body among them (c_decls.after_bodies)

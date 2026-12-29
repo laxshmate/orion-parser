@@ -1036,6 +1036,8 @@ class DeclChecks:
                               for kept in self.hold(self.check_made_specifier, spec)])
         self.release([(*kept[:2], self.made_with(type_name)) for kept in first])
         base, last = self.spec_ft(type_name["specifiers"]), list(last)
+        if base is None and chain:              # (`sizeof(enum e [2])` in an attribute: the tag is not declared there)
+            self.check_new_tag_element(type_name["specifiers"], chain)
         if (leading or trailing) and chain:
             for f in [f for found in self.type_name_attribute_split(type_name) for f in found if f[1] in _VECTOR_KINDS]:
                 # (a vector attribute in a declarator chunk of the type name: a vector of the type there — Clang's
@@ -2540,8 +2542,9 @@ class DeclChecks:
         """The arguments of a builtin that Clang checks (constant, range, multiple, power of 2, NEON type code,
         rounding mode, gather scale, AMX tiles, alignment …), at the call; the tables are Clang 18's
         (c_builtin_args.py) for the target of ``ORION_CLANG_TARGET`` (x86-64 by default)."""
-        if self.names_unresolved(e):
-            return                      # (a typo in it: a dependent call, not checked)
+        if any(self.names_unresolved(a) for a in e.get("arguments") or () if a.get("type") != "BuiltinExpression"):
+            return                      # (a typo in it: a dependent call, not checked; one in `__builtin_convertvector(u, V)`
+            #                              is corrected as that is read)
         self.about(e)
         callee = e.get("callee") or {}
         if not self.check_on or callee.get("type") != "Identifier":
