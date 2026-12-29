@@ -575,11 +575,15 @@ class DeclChecks:
                 typed = self.typed_specifier(specifiers)
                 if typed is not None and typed[0] == "b" and not atomic_of(typed):
                     ct = (typed[1], ())
-                elif typed is not None:
+                elif typed is not None or named is not None and (named.get("type") == "AtomicType" or named.get(
+                        "type") == "GNUTypeof" and named["operand"].get("type") == "TypeName"
+                        and self.defines_tag(named["operand"]["specifiers"])):
+                    # (of an enumeration defined there too: `_Atomic(enum { A })`, its type not made yet)
                     written = next((f for f in spec + ([] if chain else own) if f[1] in _VECTOR_KINDS), None)
                     if written is not None:
+                        shown = self.show(typed) if typed is not None else f"'{self.raw(named)}'"
                         self.type_reject(self.attribute_name_at(written[0], written[1]),
-                                         f"invalid vector element type {self.show(typed)}")
+                                         f"invalid vector element type {shown}")
                 mode = next((f for f in spec + own if f[1] == "mode" and f[2]), None)
                 whole = self.derive_ft(typed, chain) if typed is not None and mode is not None else None
                 if whole is not None and (whole[0] in ("p", "a", "s", "f") or atomic_of(whole)) and ct is None:

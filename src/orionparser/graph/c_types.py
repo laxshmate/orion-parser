@@ -2588,7 +2588,7 @@ class TypeChecks:
             return
         if op in ("__real__", "__imag__"):
             t = self.expr_ft(operand)
-            if t is not None and (t[0] in ("a", "f") or self.known_kind(t)) and not self.is_arithmetic(t) \
+            if t is not None and (t[0] in ("a", "f") or self.known_kind(t) or self.vecish(unqual(t))) and not self.is_arithmetic(t) \
                     and not (t[0] == "b" and "_Complex" in t[1]):       # (CheckRealImagOperand)
                 self.type_reject(at, f"invalid type {self.show(t)} to {op[:6]} operator")
         elif op in ("+", "-", "~", "!"):
