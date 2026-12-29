@@ -1590,7 +1590,7 @@ class _ExpressionParser:
             if self.peek(":"):
                 if self.extension(self.peek()[2], "GNU extension (conditional with omitted operand) outside GNU mode"):
                     raise _Syntax(self.peek()[2], "use of GNU ?: conditional expression extension, omitting middle "
-                                                  "operand")
+                                                  "operand", test)
                 self.take()
                 other = self.conditional()
                 return self.node({"type": "ConditionalExpression", "test": test, "consequent": None,
@@ -1749,7 +1749,22 @@ class _ExpressionParser:
         from orionparser.languages.c_family import CParseError
         from orionparser.languages.c.pipeline import CPipeline
         cut, completion = getattr(error, "cut", None), getattr(error, "completion", None)
-        if cut is None or completion is None or getattr(error, "pedantic", False):
+        if getattr(error, "pedantic", False):
+            # (an extension: the text can be read on past it, `(V){ d } ?: 1`)
+            cut, completion, override = len(text), "", lambda offset, message: "drop"
+            if "omitted operand" in str(error) or "omitting middle" in str(error):       # (what follows may be an error of its own)
+                at, opened = len(head), []
+                while at < error.offset:
+                    token = _TOKEN.match(text, at)
+                    if token is None:           # (`{`: its brackets are closed in it)
+                        break
+                    at = token.end()
+                    if token["punct"] in ("(", "["):
+                        opened.append(")" if token["punct"] == "(" else "]")
+                    elif token["punct"] in (")", "]") and opened:
+                        opened.pop()
+                cut, completion = error.offset, "1 : 1 " + " ".join(reversed(opened)) + " ;"
+        if cut is None or completion is None:
             return None
         try:
             tree, positions, alive = CPipeline().parse_with_positions(text[:cut] + " " + completion, gnu_extensions=True,

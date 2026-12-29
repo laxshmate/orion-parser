@@ -1518,12 +1518,17 @@ class DeclarationRules:
             self.report_prototypes(start, name_at)
             self.check_restrict_declarator(declarator, decl["specifiers"], stack)
             misplaced = fspec if fspec is not None and (binding or is_function is False) else None
+
+            def not_a_function():
+                error = self.error(misplaced[1], f"'{misplaced[0]}' can only appear on functions")
+                error.type_made = True      # (the type attributes of the declarator were looked at; spec 12.22.25)
+                return error
             if misplaced is not None and misplaced[0] == "_Noreturn":
-                raise self.error(misplaced[1], "'_Noreturn' can only appear on functions")
+                raise not_a_function()
             if head_state is not None and not binding:
                 self.check_storage_place(head_state, declarator, is_function, stack, misplaced)
             if misplaced is not None:
-                raise self.error(misplaced[1], f"'{misplaced[0]}' can only appear on functions")
+                raise not_a_function()
             if name_at in self.kind_errors:
                 raise self.error(name_at, self.kind_errors.pop(name_at))
         first = p.slice[1] if len(p) == 3 else None

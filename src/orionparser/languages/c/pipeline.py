@@ -2584,6 +2584,9 @@ class CGrammar(DeclarationRules, LexicalRules):
                 elif self.stack_prefix(parser, "NUMBER") is not None and self.stack_prefix(parser, "TYPE") is None:
                     offset, message = token.lexpos, "expected expression"
                 elif getattr(token, "asm_opening", False):
+                    if self.knr_function is not None and not self.tolerant and self.stack_prefix(parser, ";") is not None \
+                            and self.stack_prefix(parser, "TYPE") is None:
+                        self.p_error(token)         # (a parameter's declaration in a K&R definition takes no asm label)
                     if self.pending_chunks and not self.tolerant and kinds[-1] in (")", "]") and (
                             self.knr_function is not None or not self.at_declarator_end(parser)):
                         self.p_error(token)         # (the declarator is acted on first: `int f(int x(...) __asm__)`)

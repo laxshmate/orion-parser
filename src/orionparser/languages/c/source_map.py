@@ -597,8 +597,10 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
                     and _VECTOR_TYPE_ERROR.search(message):
                 pass                    # (the specified type is made before the declarator's chunks)
             elif acting is not None and (acting in unacted or isinstance(acting, tuple) and acting[1] in unacted) \
-                    and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from):
-                continue
+                    and not (acted_from is not None and not isinstance(acting, tuple) and at >= acted_from) \
+                    and not (getattr(error, "type_made", False)
+                             and ("'regparm'" in message or _VECTOR_TYPE_ERROR.search(message))):
+                continue            # (`regparm` is of the type, which is made before a function specifier is looked at)
             if begins is not None and at is not None and at >= begins and not (
                     acting is None and start is not None and until is not None and until <= error.offset):
                 continue                # (but for an expression that is complete: `_Alignas(sizeof(struct q)) u x;`)
