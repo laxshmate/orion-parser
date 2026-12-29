@@ -899,7 +899,12 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 and not self.defines_tag(type_name):
             # (the bounds are read before the type is made: `sizeof(__attribute__((regparm(9))) int[y.m])`)
             self.type_name_read(type_name)
-        ct = self.type_name(type_name)         # (declares a tag it names first: `sizeof(struct X[1])`)
+        made = []                           # (declares a tag it names first: `sizeof(struct X[1])`)
+        held = self.hold(lambda: made.append(self.type_name(type_name)))
+        ct = made[0]
+        # (`_Atomic( )` makes its type with the type name's: `sizeof(_Atomic(int [2]) __attribute__((aligned(08))))`)
+        self.release([(*kept[:2], self.made_with(type_name), *kept[3:]) if kept[1].startswith("_Atomic cannot be applied")
+                      and any(kept[2] is spec for spec in type_name["specifiers"]) else kept for kept in held])
         self.check_type_name(type_name)
         if record:
             self.nodes[node].setdefault("operand_type", self.type_text(type_name))

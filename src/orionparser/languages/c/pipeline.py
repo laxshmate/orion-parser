@@ -2284,6 +2284,8 @@ class CGrammar(DeclarationRules, LexicalRules):
             except CParseError as error:
                 raise self.before_declarator(error)
         self.not_a_parameter_declaration(token, parser)
+        if self.initializer_list_read(parser):
+            self.p_error(token)
         if [sym.type for sym in parser.symstack[-3:]] == ["PARAM_OPEN", "identifiers", ")"] and not self.tolerant:
             # (`f(a) [[x]] int a;`: a function declarator with an identifier list takes no attributes; audit9 Z)
             raise self.before_declarator(self.attribute_error(parser, token, token.lexpos,
@@ -3958,6 +3960,11 @@ class CGrammar(DeclarationRules, LexicalRules):
         return parser.symstack[-1].type in ("]", ")") and not specifier_closed(parser) \
             and any(_symbols_before(parser, kind)[-1:] == ["type_name"] for kind in (")", ",", ":"))
 
+    def initializer_list_read(self, parser):
+        """The `}` of an initializer list was read (`int a = { 1 } __attribute__((x));`: nothing of the kind may follow)."""
+        kinds = [getattr(sym, "type", None) for sym in parser.symstack[-4:]]
+        return not self.tolerant and kinds[-1:] == ["}"] and ("initializers" in kinds[-3:-1] or kinds[-3:] == ["=", "{", "}"])
+
     def after_attributes(self, token, parser, previous, previous_token):
         """``token`` stands right after GNU attributes: an expression cannot follow those that begin a declaration, a
         parameter needs more than attributes, and an attribute of declarations does not appertain to a statement
@@ -3966,13 +3973,15 @@ class CGrammar(DeclarationRules, LexicalRules):
         if self.type_name_chunk_read(parser):
             # (`sizeof(int(void)(void) __attribute__((unused)))`: no attributes after an array or a parameter list)
             raise self.type_name_unclosed(parser, start)
-        if self.stack_prefix(parser, "INC") is not None and self.stack_prefix(parser, "NUMBER") is None \
+        if self.initializer_list_read(parser) or self.stack_prefix(parser, "INC") is not None and self.stack_prefix(parser, "NUMBER") is None \
                 and self.open_bracket([getattr(sym, "type", None) for sym in parser.symstack]) != "tag":
             # (attributes after an expression, which the lexer dropped: a syntax error at the first — only a bit-field's
             # width may have them)
             attribute = LexToken()
             attribute.type = attribute.value = "__attribute__"
             attribute.lineno, attribute.lexpos = token.lineno, start
+            if parser.symstack[-1].type == "}" and parser.symstack[-2].type == "{":
+                self.reduce_for(";")            # (`= { }`: an extension)
             self.p_error(attribute)
         if not self.tolerant and [sym.type for sym in parser.symstack[-2:]] == ["_ALIGNAS", "("] and (
                 token.type in ("NUMBER", "(", "CHARACTER", "STRING", "SIZEOF", "+", "-", "~", "!", "*", "&", ")")

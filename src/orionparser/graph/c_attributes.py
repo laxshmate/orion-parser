@@ -557,6 +557,7 @@ class AttributeChecks:
                 and spec.get("type") in ("GNUTypeof", "AtomicType") else None
             if isinstance(operand, dict):
                 self.typeof_errors(operand)
+        self.check_attribute_parse(self.type_name_groups(type_name)[0])     # (those after an operand among the specifiers)
         chain = self.chain(type_name.get("declarator"))[1]
         trailing = self.type_name_groups(type_name)[1]
         first = min((self.start_of(d["size"]) or 0 for d in chain if isinstance(d.get("size"), dict)), default=None)

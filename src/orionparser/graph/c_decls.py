@@ -1008,7 +1008,8 @@ class DeclChecks:
             self.type_name(type_name)                   # (the specified type: a vector of a wrong size)
         for spec in type_name["specifiers"]:            # (ConvertDeclSpecToType)
             if isinstance(spec, dict):
-                self.check_made_specifier(spec)
+                self.release([(*kept[:2], self.made_with(type_name), *kept[3:]) if kept[2] is spec else kept
+                              for kept in self.hold(self.check_made_specifier, spec)])
         self.release([(*kept[:2], self.made_with(type_name)) for kept in first])
         base, last = self.spec_ft(type_name["specifiers"]), list(last)
         if (leading or trailing) and chain:
