@@ -821,7 +821,7 @@ class DeclChecks:
             found = self.hold(define)
             if found and not made and not self.whole_operands:
                 # (`int b[--ks % (enum { QA })1]`: what stands before that body, in the expression that holds it)
-                self.release([kept for kept in again() if kept[0] < found[0][0]])
+                self.release([kept for kept in again() if self.found_in(kept)[1] <= found[0][0]])
             self.release(found)
             self.release(made)
 

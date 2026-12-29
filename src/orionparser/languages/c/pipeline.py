@@ -2483,7 +2483,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                 if place == "chunk":        # (while the declarator's type is made, the last chunk's first)
                     error.unacted = getattr(error, "unacted", frozenset()) | {self.declarator_read(parser)[1]}
                     if not self.tolerant:
-                        error.after_specified = True
+                        error.after_specified = parser.symstack[-1].type in ("*", "qualifiers", "qualifier_list", "]", ")") \
+                            and not specifier_closed(parser)
                         self.not_made_before(parser, error)
                         if parser.symstack[-1].type in ("]", ")") and not specifier_closed(parser) \
                                 and not getattr(error, "pending_flush", False):

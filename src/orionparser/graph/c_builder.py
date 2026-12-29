@@ -3562,6 +3562,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if target is None or source is None or target[0] is None or source[0] is None:
             return
         to, of = self.evaluator.size_align(*target), self.evaluator.size_align(*source)
+        sizes = [d["size"] for d in self.chain(e["arguments"][0]["declarator"])[1] if d["type"] == "ArrayDeclarator"
+                 and isinstance(d.get("size"), dict)]
+        if not all(self.is_integer(self.value_ft(size)) for size in sizes):
+            return                  # (no type: reported as that)
         if self.known_vla(t):
             to = (0, 1)             # (ASTContext::getTypeInfo: a variable length array has the size 0)
         if self.known_vla(s):
