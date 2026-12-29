@@ -763,7 +763,7 @@ def check_cases(args, classes, folder):
 
 # another file of the package: with it the method of an argument is generic or not (and an annotation from elsewhere)
 OTHER_FILES = tuple("@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface O { double i() default 0; } "
-                    "class M { static boolean b; static %s }" % method for method in
+                    "class M { static boolean b; static final int K = 3; static %s }" % method for method in
                     ("<Z> Z f(Z z) { return z; }", "Object f(Object z) { return z; }"))
 OPEN_CASES = FOLDER.with_name("java_open_cases")
 
@@ -778,7 +778,8 @@ def ask_open_cases(jdk, classes, folder):
             where = folder / f"{name}-{number}"
             where.mkdir(parents=True)
             (where / file).write_bytes(source.encode("utf-8"))
-            (where / "M.java").write_text(other)
+            # an annotation from elsewhere can have an element of the type of an enum of the case
+            (where / "M.java").write_text(other.replace("0; }", "0; E e() default E.X; }", 1) if "enum E " in source else other)
             oracle(jdk, classes, ["--release", file, "M.java"], where / "answers.txt", memory="1g", cwd=where)
             spans, errors = blocks(where / "answers.txt")
             if errors:
@@ -795,12 +796,13 @@ def compare_open(source, tree, g, answers):
     meant = [{int(row[1]): tuple(row[2:5]) for row in lines if row[0] == "n" and int(row[1]) in ends and row[4][0] != "@"}
              for lines in answers]
     captured = [{int(row[1]) for row in lines if row[0] == "c"} for lines in answers]
+    nothing = {int(row[1]) for lines in answers for row in lines if row[0] == "n" and row[3] == "-"}     # ``j.new C()``
     differ = {end for end in meant[0] if meant[0][end] != meant[1].get(end)}
     undecided = captured[0] ^ captured[1]
     problems = [] if differ else ["javac has only one answer"]
     for lines in answers:
         problems += [p for p in compare(source, tree, g, lines, False)[0] if not (
-            p.split(":")[0].isdigit() and int(p.split(":")[0]) in differ | undecided)]
+            p.split(":")[0].isdigit() and int(p.split(":")[0]) in differ | undecided | nothing)]
     for end in sorted(meant[0]):
         found = [g.nodes[v] for _, v, data in g.out_edges(ends[end], data=True) if data["layer"] == M.REF]
         is_open = [d.get("reason") in (J.REASON_METHOD, J.REASON_HEAD) for d in found] == [True]

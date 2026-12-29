@@ -409,7 +409,7 @@ class JavaAttrOracle {
             }
             return "~" + switch (element) {
                 case VariableElement v when v.getEnclosingElement() instanceof TypeElement t -> t.getQualifiedName() + "." + v.getSimpleName();
-                case Symbol.MethodSymbol m -> ((TypeElement) m.getEnclosingElement()).getQualifiedName() + "." + m;
+                case Symbol.MethodSymbol m when m.getEnclosingElement() instanceof TypeElement t -> t.getQualifiedName() + "." + m;
                 default -> element.toString();
             };
         }
