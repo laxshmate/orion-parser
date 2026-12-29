@@ -143,7 +143,7 @@ class ReadingFailed(Exception):
     """TypeScript itself stops with an internal error here."""
 
 
-NO_DECISIONS = dict.fromkeys(("arrow", "type arguments", "bound", "signature", "global"), frozenset())
+NO_DECISIONS = dict.fromkeys(("arrow", "type arguments", "bound", "signature", "global", "parameter", "nested parameter", "await"), frozenset())
 
 
 class Node:
@@ -186,18 +186,23 @@ class Reader(Scanner):
         self.imports_meta = []       # where "import.meta" stands
         self.elements = []           # where elements of JSX stand
         self.decisions = []          # (which question, where the token stands): see decided
-        self.records = self.errors, self.reported, self.absent, self.ignored, self.imports_meta, self.elements, self.decisions
+        self.at_signs = []           # where decorators start
+        self.records = self.errors, self.reported, self.absent, self.ignored, self.imports_meta, self.elements, self.decisions, self.at_signs
         self.attempts = 0            # how many attempts at an arrow function are going on
         self.known = {}              # see once
         self.recoveries = 0          # how often a list has met a token that starts none of its elements
         self.no_arrows = {}          # where a parenthesis was found to start no arrow function
         self.known_no_arrows = ()    # the same from another reading
+        self.nested = False          # inside of a parameter or of the body of a function: see parameter
+        self.taken_over = self.taken_over_nested = ()    # the parameters of another reading that this one does not read again: see parameter
 
     def decided(self):
         """Where the reader has taken a parenthesis or an angle bracket for something that only what stands behind it tells.
 
         ``arrow``: the parameters of an arrow function; ``type arguments``: those of a call; ``bound``: the word "extends" before
-        the bound of an inferred type; ``signature``: the parameters of a type; ``global``: the word before the declarations of all files.
+        the bound of an inferred type; ``signature``: the parameters of a type; ``global``: the word before the declarations of all files;
+        ``parameter``: a parameter with decorators that another reading takes over, ``nested parameter``: one that it takes over only
+        inside of a function; ``await``: the decorators of a parameter in which "await" is an operator.
         """
         found = {question: set() for question in NO_DECISIONS}
         for question, offset in self.decisions:
@@ -238,20 +243,23 @@ class Reader(Scanner):
         place = read.__name__, self.full, self.start, self.context
         known = self.known.get(place) or self.known.get((*place, self.lists))
         if known is not None:
-            node, reported, state, found = known
+            node, reported, state, found, nested = known
+            if nested:
+                self.nested = True
             for error in reported:
                 self.report(*error)
             self.tok, self.full, self.start, self.end, self.value, self.bits = state
             for record, added in zip(self.records[2:], found):
                 record.extend(added)
             return node
-        recoveries, lengths = self.recoveries, [len(record) for record in self.records]
+        recoveries, lengths, nested = self.recoveries, [len(record) for record in self.records], self.nested
         self.fresh = True
         node = read()
         self.fresh = False
         found = [record[length:] for record, length in zip(self.records, lengths)]
         self.known[place if self.recoveries == recoveries else (*place, self.lists)] = (
-            node, found[1], (self.tok, self.full, self.start, self.end, self.value, self.bits), found[2:])
+            node, found[1], (self.tok, self.full, self.start, self.end, self.value, self.bits), found[2:],
+            self.nested and not nested)
         return node
 
     def within(self, added, removed, read, *arguments):
@@ -459,11 +467,11 @@ class Reader(Scanner):
 
     def separated_items(self, kind, element, semicolons=False):
         """A list with commas.  AWAITS of its elements, or None when an element is None: the attempt has failed."""
-        kept, flags = self.lists, 0
+        kept, flags, commas = self.lists, 0, 0
         self.lists |= 1 << kind
         while True:
             if self.starts_element(kind, False):
-                at = self.full
+                at, commas = self.full, 0
                 item = element()
                 if item is None:
                     self.lists = kept
@@ -476,6 +484,7 @@ class Reader(Scanner):
                     break
                 self.error(1357 if kind == ENUM_MEMBERS else 1005, ",")
                 self.lacks(",")
+                commas = len(self.absent)
                 if semicolons and self.tok == ";" and not self.bits & NEW_LINE:
                     self.next()
                 if at == self.full:
@@ -483,6 +492,8 @@ class Reader(Scanner):
                 continue
             if self.ends_list(kind) or self.leaves_list(kind):
                 break
+        if commas:
+            del self.absent[commas - 1]    # nothing has come behind it
         self.lists = kept
         return flags & AWAITS
 
@@ -1084,19 +1095,31 @@ class Reader(Scanner):
         kept = self.context
         outer = bool(kept & AWAIT)
         self.context = kept & ~(YIELD | AWAIT) | (YIELD if function & GENERATOR else 0) | (AWAIT if function & ASYNC else 0)
-        flags = self.separated_items(*((NOTATION_PARAMETERS, self.notation_parameter) if notation else (PARAMETERS, lambda: self.parameter(outer, certain))))
+        flags = self.separated_items(*((NOTATION_PARAMETERS, self.notation_parameter) if notation else (PARAMETERS, lambda: self.parameter(outer, certain, function & ASYNC))))
         self.context = kept
         return flags
 
-    def parameter(self, outer_await, certain=True):
-        pos = self.full
+    def parameter(self, outer_await, certain=True, in_async=0):
+        """A parameter.  "await" in its decorators has the meaning that it has around the function.
+
+        When the compiler reads a file again, it takes over what has been read before without an error in the same context, unless this
+        holds an "await" outside of an await context and does not stand in a function.  Only the decorators can then have another meaning.
+        An attempt at an arrow function that ends before the name of a parameter leaves the compiler in the state "inside of a function".
+        """
+        pos, reported, at_signs = self.full, len(self.reported), len(self.at_signs)
+        taken_over = outer_await and (pos in self.taken_over or pos in self.taken_over_nested and self.is_nested())
+        if taken_over:
+            outer_await = False
         modifiers = self.within(AWAIT if outer_await else 0, 0 if outer_await else AWAIT, self.modifiers, True)
+        if outer_await:
+            self.decisions.extend(("await", start) for start in self.at_signs[at_signs:])
         if self.tok == "this":
             self.identifier(True)
             self.optional_type()
             if modifiers is not None:
                 self.report(1433, modifiers.pos, modifiers.end - modifiers.pos)
             return self.finish("Parameter", pos)
+        nested, self.nested = self.nested, True
         self.optional("...")
         if not certain and self.tok not in _NOT_RESERVED and self.tok not in {"[", "{"}:
             return None
@@ -1106,7 +1129,14 @@ class Reader(Scanner):
         self.optional("?")
         self.optional_type()
         initializer = self.initializer()
-        return self.finish("Parameter", pos, (modifiers.flags if modifiers is not None else 0) | of_name(name) | of(initializer))
+        self.nested = nested
+        node = self.finish("Parameter", pos, (modifiers.flags if modifiers is not None else 0) | of_name(name) | of(initializer))
+        if not outer_await and len(self.at_signs) > at_signs and (taken_over or initializer is None and len(self.reported) == reported):
+            self.decisions.append(("parameter" if in_async or not node.flags & AWAITS else "nested parameter", pos))
+        return node
+
+    def is_nested(self):
+        return self.nested
 
     def notation_parameter(self):
         pos = self.full
@@ -1372,7 +1402,9 @@ class Reader(Scanner):
         elif tok not in {";", "function", "class"} and self.starts_statement() and (tok == "@" or not self.starts_expression()):
             self.function_block(function | NO_BRACE)
         else:
+            nested, self.nested = self.nested, True
             self.within(AWAIT if is_async else 0, YIELD if is_async else YIELD | AWAIT, self.assignment, typed_arrows)
+            self.nested = nested
 
     # --- operators
 
@@ -1747,7 +1779,9 @@ class Reader(Scanner):
     def function_block(self, function, code=1005):
         kept = self.context
         self.context = kept & ~(YIELD | AWAIT | DECORATOR) | (YIELD if function & GENERATOR else 0) | (AWAIT if function & ASYNC else 0)
+        nested, self.nested = self.nested, True
         self.block(bool(function & NO_BRACE), code)
+        self.nested = nested
         self.context = kept
 
     def function_block_or_end(self, function, code=1005):
@@ -1785,8 +1819,11 @@ class Reader(Scanner):
 
     def decorator(self, modifiers):
         pos = self.full
+        start = self.start
         if not self.optional("@"):
             return False
+        self.at_signs.append(start)
+        known = len(self.at_signs)
         kept = self.context
         self.context = kept | DECORATOR
         if kept & AWAIT and self.tok == "await":
@@ -1797,6 +1834,7 @@ class Reader(Scanner):
         else:
             expression = self.left_hand_side()
         self.context = kept
+        del self.at_signs[known:]    # those in its expression belong to other nodes
         modifiers.add("@", expression.flags & AWAITS, pos, self.full)
         return True
 
@@ -2640,6 +2678,10 @@ class TwoReadings:
         self.again = Reader(text, **options)
         self.again.seen = self.first.seen    # the tokens do not depend on the reading
         self.again.known_no_arrows = self.first.no_arrows
+        self.taken_over, self.taken_over_nested = self.again.taken_over, self.again.taken_over_nested = set(), set()
+        self.again.nested = None
+        self.again.is_nested = self.is_nested
+        self.decisions = 0     # how many decisions of the first reading have been looked at for this
         self.rows = []         # the statements of the first reading
         self.gaps = {}         # by the index of a statement: what is missing in it, and the tokens that its lists have skipped
         self.skipped = []      # the tokens that belong to none: (start, end)
@@ -2751,6 +2793,25 @@ class TwoReadings:
                 break
         return None, parts
 
+    def take_over(self):
+        """Look for parameters that the first reading has read and the second one takes over.  Whether there are new ones."""
+        known, decisions = len(self.taken_over) + len(self.taken_over_nested), self.first.decisions
+        for question, offset in decisions[self.decisions:]:
+            if question == "parameter":
+                self.taken_over.add(offset)
+            elif question == "nested parameter":
+                self.taken_over_nested.add(offset)
+        self.decisions = len(decisions)
+        return len(self.taken_over) + len(self.taken_over_nested) > known
+
+    def is_nested(self):
+        """The state of the second reading, which starts with the one that the first has at the end of the file."""
+        if self.again.nested is None:
+            while self.more():
+                pass
+            self.again.nested = self.first.nested
+        return self.again.nested
+
     def read_region(self, start, position):
         """Read statements from an offset until one ends where the kept statement at an index starts."""
         reader = self.again
@@ -2761,19 +2822,21 @@ class TwoReadings:
         end = start
         while reader.tok != END:
             state = reader.tok, reader.full, reader.start, reader.end, reader.value, reader.bits
+            self.take_over()
             while True:
                 known, own, lengths = len(self.first.no_arrows), len(reader.no_arrows), [len(record) for record in reader.records]
                 statement = reader.statement()
                 # The first reading has found out before where no arrow function starts.
                 while not self.ended and self.first.full <= reader.end:
                     self.more()
-                if len(self.first.no_arrows) == known:
+                if not self.take_over() and len(self.first.no_arrows) == known:
                     break
                 reader.tok, reader.full, reader.start, reader.end, reader.value, reader.bits = state
                 for record, length in zip(reader.records, lengths):
                     del record[length:]
                 while len(reader.no_arrows) > own:
                     reader.no_arrows.popitem()
+                reader.known.clear()
             if reader.full == state[1]:
                 reader.next()
             if reader.errors:

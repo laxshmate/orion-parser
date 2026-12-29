@@ -4,7 +4,7 @@ For every input: acceptance, the first syntax diagnostic (code, offset, length) 
 for accepted files, the whole typescript-estree tree with its tokens and comments.
 
 Usage: python tools/conformance/check_ts_diag_variants.py [access await replay places let literal semicolon exports missing stray
-                                                          arrows long blocks names empty early tails broken cut escapes]
+                                                          arrows long blocks names empty early tails broken cut escapes parameters]
        python tools/conformance/check_ts_diag_variants.py --print-known   (the entries of KNOWN for the current differences)
 (run ``npm ci`` in tools/conformance first).
 """
@@ -303,6 +303,20 @@ def cut():
                     yield case
 
 
+def parameters():
+    """Decorators of parameters.  The compiler takes over parameters from the first reading, where "await" in them can be a name."""
+    functions = ("class C { m(@) {} }", "class C { async m(@) {} }", "class C { *m(@) {} }", "class C { async *m(@) {} }", "class C { constructor(@) {} }", "class C { set a(@) {} }",
+                 "class C { async m(@); }", "export class C { async m(@) {} }", "({ async m(@) {} });", "({ *m(@) {} });", "({ m(@) {} });", "function f(@) {}",
+                 "async function f(@) {}", "export default async function (@) {}", "async (@) => 1;", "(@) => 1;", "async function g() { class C { m(@) {} } }")
+    inner = ("await", "await 1", "await /x/", "await /x", "await => 1", "{await}", "a, await", "() => await", "class { async m(@e(await) y) {} }")
+    behind = ("x", "x: T", "x = 1", "{a}")
+    for function in functions:
+        for argument in inner:
+            for name in behind:
+                for before, after in (("", ""), ("export {};\n", "\nawait /x/;")):
+                    yield "x.mts", before + function.replace("@", f"@d({argument}) {name}", 1) + after
+
+
 def escapes():
     """Words with one and with two escapes: a keyword stays one, but between two escapes the compiler forgets a part of the word."""
     words = ("await", "abstract", "class", "const", "declare", "export", "false", "function", "global", "import", "infer", "let", "module", "new", "null", "number",
@@ -409,7 +423,7 @@ def literal():
 
 GROUPS = {"access": access, "await": awaited, "replay": replay, "places": places, "let": let, "literal": literal,
           "semicolon": semicolon, "exports": exports, "missing": missing, "stray": stray, "arrows": arrows, "long": long,
-          "blocks": blocks, "names": names, "empty": empty, "early": early, "tails": tails, "broken": broken, "cut": cut, "escapes": escapes}
+          "blocks": blocks, "names": names, "empty": empty, "early": early, "tails": tails, "broken": broken, "cut": cut, "escapes": escapes, "parameters": parameters}
 
 
 def oracle(cases):

@@ -151,3 +151,23 @@ def test_the_text_of_a_wrong_escape_in_a_tagged_template(raw, cooked):
     pipeline = TypeScriptPipeline("x.ts")
     pipeline.ast_shape = "estree"
     assert pipeline.parse(f"a`{raw}`")["body"][0]["expression"]["quasi"]["quasis"][0]["value"] == {"raw": raw, "cooked": cooked}
+
+
+@pytest.mark.parametrize("source, kind", [
+    ("class C { async m(@d(await) x) {} }", "Identifier"),            # taken over from the first reading
+    ("class C { async m(@d(await /x) x) {} }", "BinaryExpression"),
+    ("class C { async m(@d(await /x/) x) {} }", "AwaitExpression"),      # wrong in the first reading, so it is read again
+    ("class C { async m(@d(await /x/) x = 1) {} }", "AwaitExpression"),
+    ("class C { m(@d(await /x/) x) {} }", "AwaitExpression"),
+])
+def test_await_in_a_decorator_of_a_parameter(source, kind):
+    pipeline = TypeScriptPipeline("x.mts")
+    pipeline.ast_shape = "estree"
+    parameter = pipeline.parse(source)["body"][0]["body"]["body"][0]["value"]["params"][0]
+    assert parameter["decorators"][0]["expression"]["arguments"][0]["type"] == kind
+
+
+def test_a_failed_attempt_at_an_arrow_function_leaves_a_trace():
+    """After the attempt at ``({ *`` the compiler takes itself for the inside of a function until the end of the file."""
+    assert verdict("x.mts", "({ m(@d(await /x) x) {} });")[0] == 1161
+    assert verdict("x.mts", "({ *m(@d(await /x) x) {} });") == ["ExpressionStatement"]

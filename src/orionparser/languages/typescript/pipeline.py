@@ -902,37 +902,6 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             return "ordinary" if scope == "module" and not self.in_await_context else scope
         return scope
 
-    def parameter_decorator_scope(self, parser, current):
-        # The parameter list establishes yield/await for bindings. Its
-        # decorators instead use the await context outside that list.
-        stack = parser.symstack
-        for i in range(len(stack) - 1, 0, -1):
-            opener = stack[i]
-            if opener.type not in {"FN_PARAMS", "GEN_PARAMS", "ASYNC_PARAMS", "ASYNC_GEN_PARAMS",
-                                    "ARROW_PARAMS", "SIG_PARAMS", "TS_INDEX_OPEN"}:
-                continue
-            outer = getattr(opener, "enclosing_scope", current)
-            j = i - 1
-            while stack[j].type in {"ts_required_params", "identifier", "MULTIPLY"}:
-                j -= 1
-            if stack[j].type in {"FUNCTION", "DECL_FUNCTION", "DEFAULT_FUNCTION", "MODIFIED_ASYNC_FUNCTION"}:
-                if self.exported_head(stack, j):
-                    outer = "async"
-                elif outer == "module":
-                    outer = "ordinary"
-            elif outer == "module":
-                # Which declarations are reparsed in top-level await context
-                # depends on their kind. Async method signatures and type-only
-                # declarations by themselves do not trigger that reparse.
-                outer = "ordinary" if opener.type in {"ASYNC_PARAMS", "ASYNC_GEN_PARAMS"} else "module"
-            outer = self.declaration_decorator_scope(stack, i - 1, outer)
-            awaited = outer in {"module", "async", "async parameters", "async generator", "async generator parameters", "static block"}
-            generator = current in {"generator", "generator parameters", "async generator", "async generator parameters"}
-            if generator:
-                return "async generator" if awaited else "generator"
-            return "async" if awaited else "ordinary"
-        return current
-
     @staticmethod
     def tuple_label_follows(token, previous, peek):
         # An ellipsis already establishes a tuple element. Without it, the
@@ -1672,7 +1641,10 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                             break
                         elif seen_decorator:
                             raise self.token_error(token, "identifier expected after parameter modifiers", 1003)
-                token.decorator_scope = self.parameter_decorator_scope(parser, token.enclosing_scope)
+                # "yield" has the meaning that it has in the parameters, and "await" the one around them.
+                generator = token.enclosing_scope in {"generator", "generator parameters", "async generator", "async generator parameters"}
+                token.decorator_scope = (("async generator" if generator else "async") if token.lexpos in self.decisions["await"]
+                                         else "generator" if generator else "ordinary")
                 token.type = "PARAM_AT"
             elif accepts_lookahead(parser, "DEFAULT_AT"):
                 token.type = "DEFAULT_AT"
