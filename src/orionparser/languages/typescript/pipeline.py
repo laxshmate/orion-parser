@@ -823,7 +823,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 if "EXPORT" in clause and "IMPORT" not in clause:
                     break    # the compiler reads the module name of an export in the await context
             if kind in {"ARROW", "ASYNC_ARROW", "FN_OPEN", "ASYNC_OPEN", "GEN_OPEN", "ASYNC_GEN_OPEN",
-                        "FN_PARAMS", "ASYNC_PARAMS", "GEN_PARAMS", "ASYNC_GEN_PARAMS", "FIELD_ASSIGN", "STATIC_OPEN"}:
+                        "FN_PARAMS", "ASYNC_PARAMS", "GEN_PARAMS", "ASYNC_GEN_PARAMS", "ARROW_PARAMS", "FIELD_ASSIGN", "STATIC_OPEN"}:
                 return False
             if kind != "heritage_clauses":
                 continue
@@ -895,7 +895,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
         if kind in {"DECL_CLASS", "DEFAULT_CLASS", "CLASS"}:
             return "async" if self.exported_head(stack, j) else None
         if kind in {"NS", "TS_MODULE", "INTERFACE", "TYPE_ALIAS"}:
-            return "ordinary" if scope == "module" else scope
+            return "ordinary" if scope == "module" and not self.in_await_context else scope
         return scope
 
     def parameter_decorator_scope(self, parser, current):
@@ -1014,6 +1014,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             return self.type_declaration_name(word, following, getattr(token, "enclosing_scope", None))
         if word.value in {"defer", "namespace", "module"}:
             return (following.type in {"IDENTIFIER", "LET"} or following.value in STRICT_IDENTIFIERS or
+                    (following.value == "await" and getattr(token, "enclosing_scope", None) in {"ordinary", "generator"}) or
                     (word.value in {"namespace", "module"} and following.type == "STRING") or
                     (word.value == "using" and following.type == "LBRACE"))
         return False

@@ -99,3 +99,27 @@ def test_nested_attempts_take_linear_time(name, shape):
 def test_the_reader_stops_where_the_compiler_fails():
     # The compiler itself raises an exception: "await" starts no declaration behind a decorator.
     assert verdict("x.mts", "@a await x;")[0] is None
+
+
+def test_a_comment_of_one_reading_with_a_statement_of_the_other():
+    pipeline = TypeScriptPipeline("x.mts")
+    pipeline.ast_shape = "estree"
+    tree = pipeline.parse("let r = await /a,b/ //c = 1")
+    assert [token["value"] for token in tree["tokens"]] == ["let", "r", "=", "await", "/a,b/", "1"]
+    assert [comment["range"] for comment in tree["comments"]] == [[20, 27]]
+    assert [statement["type"] for statement in tree["body"]] == ["VariableDeclaration", "ExpressionStatement"]
+
+
+@pytest.mark.parametrize("name, source, kinds", [
+    ("x.mts", "await #x in y;", ["ExpressionStatement"]),
+    ("x.mts", "class A extends B\n<T> {}", ["ClassDeclaration"]),
+    ("x.mts", "@a abstract while (b) await /x/;", ["TSMissingDeclaration", "WhileStatement"]),
+    ("x.mts", "@a override enum E {}", ["TSEnumDeclaration"]),
+    ("x.mts", "class C { [/r/g] = 1 }", ["ClassDeclaration"]),
+    ("x.mts", "abstract export default class {}", ["ClassDeclaration"]),
+    ("x.mts", "const q = await /x/\nmodule 'm' {}\n@d(await /x/) class Q {}", ["VariableDeclaration", "TSModuleDeclaration", "ClassDeclaration"]),
+    ("x.mts", "export default (a = await -x) => 1;", ["ExportDefaultDeclaration"]),
+    ("x.d.ts", "class C { static { await /x/ } }", ["ClassDeclaration"]),
+])
+def test_accepted_forms(name, source, kinds):
+    assert verdict(name, source) == kinds

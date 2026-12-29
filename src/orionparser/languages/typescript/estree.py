@@ -419,7 +419,8 @@ def export_node(self, node):
         # `export export default function () {}`: `default` is only a modifier of the second `export`'s declaration
         return self.fix({"type": "ExportNamedDeclaration", "declaration": declaration, "specifiers": [], "source": None,
                          "attributes": [], "range": node["range"]})
-    if (declaration is not None and node["type"] == "ExportNamedDeclaration" and declaration.get("modifiers")
+    expression = node["type"] == "ExportDefaultDeclaration" and declaration and not declaration["type"].endswith(("Declaration", "TSDeclareFunction"))
+    if (declaration is not None and node["type"] != "ExportAllDeclaration" and not expression and declaration.get("modifiers")
             and declaration["modifiers"][0] != "export" and "range" in node):
         # `declare export function f() {}`: the reference sees no leading `export`, so there is no export declaration
         declaration["range"] = list(node["range"])
@@ -467,7 +468,7 @@ def export_node(self, node):
                 decorators = [d for d in decorators if d["range"][0] >= after]
         if after is not None and declaration.get("range") and declaration["range"][0] < after:
             declaration["range"][0] = after
-        elif (after is not None and declaration.get("range") and declaration["range"][0] > after
+        elif (after is not None and not expression and declaration.get("range") and declaration["range"][0] > after
               and re.match(r"[a-z]+", self.source[after:after + 10]) and re.match(r"[a-z]+", self.source[after:after + 10]).group()
               in _MODIFIER_WORDS):
             declaration["range"][0] = after   # `export export class C {}`: the second `export` belongs to the declaration

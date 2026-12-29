@@ -12,6 +12,7 @@ import re
 LINE_BREAK = re.compile(r"\r\n|[\r\n\u2028\u2029]")
 _COMMENT_BREAK = re.compile(r"[\r\n]")
 _TRIVIA = re.compile(r"(?:\s|/\*.*?\*/|//[^\r\n\u2028\u2029]*)*", re.S)
+_COMMENT_START = re.compile(r"/[*/]")
 _COMMENT = re.compile(r"/\*.*?\*/|//[^\r\n\u2028\u2029]*", re.S)
 
 
@@ -31,10 +32,17 @@ class Segment:
 
 
 def trivia_comments(source, start, end):
-    """The comments between two offsets where nothing else stands but blanks and the tokens that belong to no statement."""
-    if start >= end:
-        return {}
-    return {comment.start(): comment[0] for comment in _COMMENT.finditer(source, start, end)}
+    """The comments that start between two offsets, where nothing else stands but blanks and the tokens that belong to no statement.
+
+    The last one can go on behind the second offset, when one pass takes a part of it for a statement.
+    """
+    comments = {}
+    while start < end and (opening := _COMMENT_START.search(source, start, end)):
+        comment = _COMMENT.match(source, opening.start())
+        if comment:
+            comments[comment.start()] = comment[0]
+        start = comment.end() if comment else opening.end()
+    return comments
 
 
 def skipped_tokens(source, spans):
@@ -51,12 +59,18 @@ def join(source, segments, skipped):
     """
     body, tokens, comments, order = [], [], {}, []
     reached = finished = 0
-    repeats = any(after.start < before.end for before, after in zip(segments, segments[1:]))
+    # What one pass takes for a comment can hold a statement of the other.  Then comments are owned twice as well.
+    repeats = any(after.start < before.end or first_token(source, before.end) > first_token(source, after.start)
+                  for before, after in zip(segments, segments[1:]))
     for segment in segments:
         own_tokens, own_comments = segment.tokens, segment.comments
         # The tokens that the first pass has skipped before the segment.
-        tokens.extend(skipped_tokens(source, skipped[bisect_left(skipped, (reached,)):bisect_left(skipped, (segment.start,))]))
-        comments.update(trivia_comments(source, reached, segment.start))
+        between = trivia_comments(source, reached, segment.start)
+        behind_comments = max((start + len(text) for start, text in between.items()), default=0)
+        tokens.extend(skipped_tokens(source, [
+            span for span in skipped[bisect_left(skipped, (reached,)):bisect_left(skipped, (segment.start,))]
+            if span[0] >= behind_comments or not any(start <= span[0] < start + len(text) for start, text in between.items())]))
+        comments.update(between)
         body.extend(segment.statements)
         tokens.extend(own_tokens)
         comments.update((start, text) for start, text in own_comments.items() if start >= max(reached, segment.start))
