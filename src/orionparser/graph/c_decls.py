@@ -926,11 +926,15 @@ class DeclChecks:
                 if size is not None and not has_statement_expression(size) and not self.names_any(size, names):
                     self.vla_bound(size)
                     self.check_bound(size, self.constant(size), name)    # (before the function's own Sema: audit9 Zc)
+        rest, modes, alignas = self.parameter_attributes([kept for kept in made if kept not in specified])
+        if last:                        # (two attributes of the type after the name: as written)
+            vectors = [kept for kept in rest if "vector" in kept[1]]
+            rest = [kept for kept in rest if kept not in vectors]
+            last = self.in_place(self.hold(self.type_attributes, name_at, self.release, vectors), list(last))
         self.release(last)
         # (the attributes after the name: once the declarator's type is made, `int f(int x(void a, int b)
         # __attribute__((aligned(3))));`; spec 12.22.22)
         self.abstract_end = self.end_of(p["declarator"]) if p.get("declarator") is not None else None
-        rest, modes, alignas = self.parameter_attributes([kept for kept in made if kept not in specified])
         self.type_attributes(name_at, self.release, rest)
         attributes = self.hold(self.type_attributes, name_at, self.check_attribute_sema, groups, "param",
                                self.declared_shape(self.spec_ft(p["specifiers"]), pchain), name or "",
@@ -1876,7 +1880,7 @@ class DeclChecks:
         if t is not None and self.wholly_known(t) and self.builtin_target() != "x86" \
                 and self.check_modifiable(first, self.start_of(e)):
             return              # (a `va_list` that is a structure is modified: an lvalue)
-        if t is not None and self.wholly_known(t):          # (that of a `va_list` is not)
+        if t is not None and (self.wholly_known(t) or self.is_complex(t)):          # (that of a `va_list` is not)
             self.type_reject(self.written_start(first), f"first argument to 'va_arg' is of type {self.show(t)} and not "
                                                         f"'va_list'")
             return

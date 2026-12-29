@@ -1823,6 +1823,8 @@ class _ExpressionParser:
             raise _Syntax(self.end, "expected expression")
         kind, value, start, end = token
         if kind == "name":
+            if value == "_Alignas":
+                raise _Syntax(start, "expected expression")
             if value in _TYPE_WORDS or (self.b.lookup(value) is not None and self.b.lookup(value) in self.b.typedef_ct):
                 if value in _TYPE_WORDS:
                     raise _Syntax(start, "expected expression")

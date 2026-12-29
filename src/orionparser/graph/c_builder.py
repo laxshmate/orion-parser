@@ -908,9 +908,13 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         held = self.hold(lambda: made.append(self.type_name(type_name)))
         ct = made[0]
         # (`_Atomic( )` makes its type with the type name's: `sizeof(_Atomic(int [2]) __attribute__((aligned(08))))`)
-        self.release([(*kept[:2], self.made_with(type_name), *kept[3:]) if kept[1].startswith("_Atomic cannot be applied")
-                      and any(kept[2] is spec for spec in type_name["specifiers"]) else kept for kept in held])
+        held = [(*kept[:2], self.made_with(type_name), *kept[3:]) if kept[1].startswith("_Atomic cannot be applied")
+                and any(kept[2] is spec for spec in type_name["specifiers"]) else kept for kept in held]
+        # (the vector of its specifiers is made with the type, after its parameters are read)
+        vectors = [kept for kept in held if re.match(r"(?:zero )?vector size|invalid vector element type", kept[1])]
+        self.release([kept for kept in held if kept not in vectors])
         self.check_type_name(type_name)
+        self.release(vectors)
         if record:
             self.nodes[node].setdefault("operand_type", self.type_text(type_name))
         self.type_edge(node, ct)
@@ -1934,17 +1938,20 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.about(None)
                 self.type_reject(self.name_offset(outer.get("declarator")),
                                  "function declaration cannot have variably modified type")
-        self.held_rejects.extend(counts[1])
+        type_last, type_acting = counts[1], self.acting
         self.acting = ("later", self.acting)
-        if "_Thread_local" in info["storage"]:
-            self.check_thread_local_function(decl, self.name_offset(outer.get("declarator")))
-        self.check_alignas_subject(decl.get("specifiers"))
         self.attribute_decl_at = self.name_offset(outer.get("declarator"))
-        self.check_attribute_sema(groups, "function", self.declaration_ft(info, chain, definition=decl if item is None
+        sema = self.hold(self.check_attribute_sema, groups, "function", self.declaration_ft(info, chain, definition=decl if item is None
                                                                          else None, marks=marks),
                                   name, info["storage"], definition=item is None, local=self.fn is not None,
                                   inline="inline" in info["funcspecs"], declarator=outer.get("declarator"),
                                   spec_start=self.start_of(decl if item is None else self.cur_decl))
+        vectors = [kept for kept in sema if type_last and "vector element type" in kept[1]]     # (type attributes: as written)
+        self.acting_on(type_acting, self.release, self.in_place(vectors, list(type_last)))
+        if "_Thread_local" in info["storage"]:
+            self.check_thread_local_function(decl, self.name_offset(outer.get("declarator")))
+        self.check_alignas_subject(decl.get("specifiers"))
+        self.release([kept for kept in sema if kept not in vectors])
         self.check_ordinary_redefinition(name, self.name_offset(outer.get("declarator")))
         self.check_predeclared_typedef(name, self.name_offset(outer.get("declarator")))
         if name == "main" and not via_typedef:

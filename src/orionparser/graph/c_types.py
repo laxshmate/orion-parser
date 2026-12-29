@@ -1257,6 +1257,16 @@ class TypeChecks:
             return B("unsigned int") if name is not None and name in _SIGNED_OF else B("int")
         return t
 
+    def type_made_after(self, e, target):
+        """The type of the type name ``target`` of a cast or a `__builtin_bit_cast`: what is wrong with it is found once the
+        operand of ``e`` is read (made_after)."""
+        made = []
+        if self.cast_types is None:
+            self.cast_types = {}
+        self.cast_types[id(target)] = e
+        self.release(self.made_after(e, target, self.hold(lambda: made.append(self.type_name_ft(target)))))
+        return unqual(made[0])
+
     def _expr_ft(self, e):
         kind = e.get("type")
         if kind == "Identifier":
@@ -1348,7 +1358,7 @@ class TypeChecks:
                 return self.real_imag_ft(operand)
             return None
         if kind == "CastExpression":
-            return unqual(self.type_name_ft(e["target"]))
+            return self.type_made_after(e, e["target"])
         if kind == "SubscriptExpression":
             base, index = self.value_ft(e["base"]), self.value_ft(e["index"])
             if self.vecish(base):
@@ -1414,14 +1424,7 @@ class TypeChecks:
             if name == "__builtin_convertvector":
                 return unqual(self.type_name_ft(e["arguments"][1]))
             if name == "__builtin_bit_cast":
-                # (what is wrong with its type is found once the operand is read: made_after)
-                target, made = e["arguments"][0], []
-                if self.cast_types is None:
-                    self.cast_types = {}
-                self.cast_types[id(target)] = e
-                held = self.hold(lambda: made.append(self.type_name_ft(target)))
-                self.release(self.made_after(e, target, held))
-                return unqual(made[0])
+                return self.type_made_after(e, e["arguments"][0])
             return None
         if kind == "GNULabelAddress":
             return ("p", B("void"), _NO_QUALS)
