@@ -3116,8 +3116,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 self.ast(node, child, role, index)
         self.flow_value(node, parts[1], parts[2])
         self.note_condition_value(parts[0], e["test"])
+        self.check_conditional_types(e)                 # (the condition first: CheckConditionalOperands)
         self.check_conditional(e, parts[1], parts[2])
-        self.check_conditional_types(e)
         ct = self.ctype.get(parts[1]) or self.ctype.get(parts[2])
         if ct is not None and e["consequent"] is not None and (self.void_type(self.ctype.get(parts[1]))
                                                                or self.void_type(self.ctype.get(parts[2]))):
@@ -3570,6 +3570,8 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             to = (0, 1)             # (ASTContext::getTypeInfo: a variable length array has the size 0)
         if self.known_vla(s):
             of = (0, 1)
+        elif s is not None and s[0] == "p":
+            of = tuple(self.evaluator.layout["pointer"][:2])        # (`f + 1`: a pointer to a function)
         if s is not None and s[0] == "f":
             of = (0, 1)
         if to is not None and of is not None and to[0] != of[0]:

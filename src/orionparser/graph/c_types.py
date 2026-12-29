@@ -1757,6 +1757,8 @@ class TypeChecks:
             return "literal"
         if kind == "CallExpression" and isinstance(e.get("callee"), dict) \
                 and e["callee"].get("name") == "__builtin_choose_expr":
+            if len(e.get("arguments") or ()) != 3:
+                return None
             return self.asm_lvalue(e)[0]            # (the expression chosen, an lvalue if it is one)
         if kind == "BuiltinExpression":
             return "rvalue"

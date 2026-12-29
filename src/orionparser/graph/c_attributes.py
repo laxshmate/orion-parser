@@ -497,7 +497,8 @@ class AttributeChecks:
                 except _Syntax as error:
                     if error.partial is not None:
                         # (what stands before a syntax error in a type name: `sizeof(__typeof__(int[-1]) (*)(void) 4)`)
-                        made = self.hold(self.attribute_undeclared, error.partial)
+                        # (a name that is not declared: once its full expression is read, after an extension in it)
+                        made = self.hold(self.attribute_undeclared, error.partial) if "extension" not in error.message else []
                         made += self.hold(self.attribute_operands, error.partial)
                         self.release([kept for kept in made if kept[0] < error.offset and not (
                             isinstance(kept[2], dict) and (self.end_of(kept[2]) or 0) >= error.offset + (
