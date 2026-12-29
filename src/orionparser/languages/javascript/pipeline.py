@@ -1104,6 +1104,10 @@ def statement_tokens(grammar, parser, collected):
         if (token.value in _WORDS_AFTER_LINE_BREAK and token.type in {"IDENTIFIER", "RESERVED", "LET"} and previous
                 and token.lineno > getattr(previous, "end_line", previous.lineno) and ends_statement(parser)):
             yield inserted_semicolon(previous)
+        elif (dialect_token and previous and previous.type in {"BREAK_STMT", "CONTINUE_STMT"} and token.value == "await"
+              and token.lineno > getattr(previous, "end_line", previous.lineno)):
+            previous = inserted_semicolon(previous)
+            yield previous    # the word is no label, but it can be an operator
         if token.type == "ARROW" and dialect_token:
             dialect_token(parser, token, previous, peek, upcoming)
         if (token.type == "ARROW" and not grammar.allow_line_break_before_arrow and previous

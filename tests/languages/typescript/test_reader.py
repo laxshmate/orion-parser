@@ -120,6 +120,8 @@ def test_a_comment_of_one_reading_with_a_statement_of_the_other():
     ("x.mts", "const q = await /x/\nmodule 'm' {}\n@d(await /x/) class Q {}", ["VariableDeclaration", "TSModuleDeclaration", "ClassDeclaration"]),
     ("x.mts", "export default (a = await -x) => 1;", ["ExportDefaultDeclaration"]),
     ("x.d.ts", "class C { static { await /x/ } }", ["ClassDeclaration"]),
+    ("x.mts", "for (;;) { await /`/; continue\nawait /z/ }", ["ForStatement"]),
+    ("x.mts", "@a let\n~a", ["VariableDeclaration", "ExpressionStatement"]),
 ])
 def test_accepted_forms(name, source, kinds):
     assert verdict(name, source) == kinds

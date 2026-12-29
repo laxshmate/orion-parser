@@ -1497,7 +1497,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 if sym.type not in {"DECL_MODIFIER", "DECLARE", "ambient_scope", "EXPORT", "declaration_decorator", "default_decorator", "decorator_expr", "DECL_AT", "DEFAULT_AT"}:
                     break
         if token.type == "LET" and accepts_lookahead(parser, "MODIFIED_LET") and not accepts_lookahead(parser, "IDENTIFIER"):
-            if not peek() or peek().type in {"SEMICOLON", "RBRACE"}:
+            if not peek() or peek().type not in {"LBRACE", "LBRACKET"} and not self.binding_identifier(peek()):
                 token.type = "MODIFIED_LET"
                 return
         if token.value == "defer" and previous and previous.type in {"DECLARE", "DECL_MODIFIER"}:
