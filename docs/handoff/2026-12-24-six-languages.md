@@ -1036,3 +1036,15 @@ Maker の申告(司令塔は未確認):
 - 共通の `src/orionparser/graph/model.py`(同じ名前の ID の番号探し)を変えた。新旧 180,000 回の比較で同じ結果と申告。**C と Python のグラフも使う所なので、C 側(`cloud/audit9-stage2`)と合わせるときに確かめる。**
 - 測定: pytest(Java)674 passed、事例の差 0、全 JDK 15,399 本で差 0、Checker の全集合 148,899 本のうちグラフが変わった 602 本を javac と照合して wrong 0、新しい種 17,668 本で wrong 0、壊した入力 18,000 本で例外 0。
 - **残り(Maker の申告)**: `5f46ecaf` からの「正解 → 決めない」で根拠を示せないもの 21 か所。18 は型変数の後ろの名前(`T.k`、`T.S`。仕様で JA3)、3 は上限が `java.util.List` の `s4_670`(JDK を読まない決まり)。どちらも Checker JA1f が「退行ではない」「決まり」と分けた種類。
+
+司令塔の測り直し(`lang20`、固定した木 `/home/user/wt/s20` = `578a03a9`、2026-12-29 05:12〜05:53 UTC):
+
+| 検査 | 結果 |
+|---|---|
+| pytest(`tests/languages/java`、`tests/graph_java`) | 674 passed、exit 0 |
+| 事例(`check_java_names.py`) | 差 0、exit 0 |
+| 変異 | 380 種、見逃し 0、exit 0 |
+| 全 JDK(`--all`) | 差 0(0 differences listed in 0 files)、validation_problems 0、exit 0 |
+
+- 1 回目は測定用の木に Python の環境を入れ忘れて 2 秒で全段が失敗した(`networkx` が無い)。環境を入れて最初から回し直した結果が上の表。
+- Checker の集合での wrong と退行は司令塔は測っていない。独立の検証(Checker JA1g)に任せる。
