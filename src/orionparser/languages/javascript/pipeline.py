@@ -42,6 +42,7 @@ class SourceSyntaxError(ValueError):
 class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRules, ArrowRules, ClassRules, TemplateRules, ModuleRules):
     identifier_char = staticmethod(identifier_char)
     track_spans = True
+    table_class = None
     # symbols that, written before a pass-through declaration, belong to it (modifiers and decorators of TypeScript)
     widen_left = frozenset()
     check_duplicate_proto = True
@@ -918,30 +919,56 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
         self.source = source
 
 
+# How many states at the top of the stack a remembered answer of accepts_lookahead depends on, and how many answers are kept.
+_STATES_SEEN, _ANSWERS_KEPT = 8, 50_000
+
+
 def accepts_lookahead(parser, kind, following=None):
     """Test one token or two consecutive tokens without running yacc actions."""
-    action = parser.action[parser.statestack[-1]].get(kind)
+    states = parser.statestack
+    action = parser.action[states[-1]].get(kind)
     if action is None:
         return False
     if action >= 0 and following is None:
         return True
-    states = parser.statestack.copy()
-    while True:
-        action = parser.action[states[-1]].get(kind)
-        if action is None:
-            return False
+    answers = parser.__dict__.get("lookahead_answers")
+    if answers is None:
+        answers = parser.lookahead_answers = {}
+    key = (kind, following, *states[-_STATES_SEEN:])
+    answer = answers.get(key)
+    if answer is None:
+        answer, lowest = simulate_lookahead(parser, action, kind, following)
+        if lowest >= len(states) - _STATES_SEEN:
+            if len(answers) >= _ANSWERS_KEPT:
+                answers.clear()
+            answers[key] = answer
+    return answer
+
+
+def simulate_lookahead(parser, action, kind, following):
+    """Whether yacc accepts the tokens, and the index of the lowest state on the stack that decides about it."""
+    # The simulated stack is the first ``kept`` states and those in ``added``.
+    states, actions = parser.statestack, parser.action
+    kept, added = len(states), []
+    while action is not None:
         if action >= 0:
             if following is None:
-                return True
+                return True, kept - 1
             if not action:  # Accepting $end leaves no state for a second token.
-                return False
-            states.append(action)
+                return False, kept - 1
+            added.append(action)
             kind, following = following, None
-            continue
-        production = parser.productions[-action]
-        if production.len:
-            del states[-production.len:]
-        states.append(parser.goto[states[-1]][production.name])
+        else:
+            production = parser.productions[-action]
+            size = production.len
+            if size > len(added):
+                kept -= size - len(added)
+                added.clear()
+            elif size:
+                del added[-size:]
+            added.append(parser.goto[added[-1] if added else states[kept - 1]][production.name])
+        action = actions[added[-1]].get(kind)
+    return False, kept - 1
 
 
 _FUNCTION_SCOPES = {
@@ -1014,9 +1041,37 @@ def names_function_expression(parser):
     return head[-1] == "FUNCTION" and head[-2:-1] not in (["DECL_ASYNC"], ["EXPR_ASYNC"], ["DEFAULT_ASYNC"])
 
 
+_SCOPE_SYMBOLS = frozenset({"ARROW", "ASYNC_ARROW", "PARAM_AT", "AT", "DECL_AT", "DEFAULT_AT", "EXPR_AT", "FIELD_ASSIGN", *_FUNCTION_SCOPES})
+
+
+class OpenScopes:
+    """The symbol on the stack that decides about the scope.  What has not changed since the last call is not looked at again."""
+
+    def __init__(self):
+        self.top, self.symbol, self.found = 0, None, 0
+
+    def nearest(self, stack):
+        """The index of the nearest such symbol, 0 when there is none."""
+        size, found = len(stack), 0
+        known = self.top if self.top < size and stack[self.top] is self.symbol else 0
+        for index in range(size - 1, known, -1):
+            kind = stack[index].type
+            if kind in _SCOPE_SYMBOLS or kind == "ASSIGN" and stack[index - 1].type == "class_element_key":
+                found = index
+                break
+        else:
+            if known:
+                found = self.found
+        # The symbol at the top can still be reduced.
+        if size > 2 and found < size - 1:
+            self.top, self.symbol, self.found = size - 2, stack[size - 2], found
+        return found
+
+
 def statement_tokens(grammar, parser, collected):
     previous = None
     for_paren = None
+    scopes_opened = OpenScopes()
     goal = lex.LexToken()
     goal.type = grammar.goal_token()
     goal.value, goal.lexpos, goal.lineno = "", 0, 1
@@ -1072,18 +1127,16 @@ def statement_tokens(grammar, parser, collected):
                                              "private", "protected", "readonly", "abstract", "accessor", "static",
                                          }))
         if (contextual_word and token.value in {"yield", "await"}) or needs_scope:
-            for depth, symbol in enumerate(reversed(parser.symstack), 1):
-                if symbol.type in {"ARROW", "ASYNC_ARROW"}:
-                    yield_scope = "async" if symbol.type == "ASYNC_ARROW" else "ordinary"
-                    break
-                if symbol.type in {"PARAM_AT", "AT", "DECL_AT", "DEFAULT_AT", "EXPR_AT"}:
-                    yield_scope = symbol.decorator_scope
-                    break
-                if symbol.type == "FIELD_ASSIGN" or (symbol.type == "ASSIGN" and parser.symstack[-depth - 1].type == "class_element_key"):
-                    yield_scope = "ordinary"
-                    break
-                if symbol.type in _FUNCTION_SCOPES:
-                    break
+            nearest = scopes_opened.nearest(parser.symstack)
+            symbol = parser.symstack[nearest] if nearest else None
+            if symbol is None or symbol.type in _FUNCTION_SCOPES:
+                pass
+            elif symbol.type in {"ARROW", "ASYNC_ARROW"}:
+                yield_scope = "async" if symbol.type == "ASYNC_ARROW" else "ordinary"
+            elif symbol.type in {"PARAM_AT", "AT", "DECL_AT", "DEFAULT_AT", "EXPR_AT"}:
+                yield_scope = symbol.decorator_scope
+            else:
+                yield_scope = "ordinary"
         if (dialect_token and token.type == "RESERVED" and token.value == "await"
                 and yield_scope in {"ordinary", "generator", "generator parameters"}):
             token.type = "IDENTIFIER"
@@ -1319,6 +1372,23 @@ def span_action(action, size, closes_statement=False, widen_left=frozenset()):
     return run
 
 
+def token_function(grammar, tokens):
+    """What yacc calls for the next token, which gets its span if the grammar records them."""
+    if not grammar.track_spans:
+        return lambda: next(tokens, None)
+
+    def next_token():
+        token = next(tokens, None)
+        if token is not None:
+            token.span_start = token.lexpos
+            token.span_end = getattr(token, "end_pos", None)
+            if token.span_end is None:
+                token.span_end = token.lexpos + len(token.value)
+        return token
+
+    return next_token
+
+
 def install_spans(parser, widen_left):
     for rule in parser.productions:
         if rule.callable:
@@ -1335,14 +1405,17 @@ def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0, sp
     # its stacks and lexer, and only table construction uses PLY's globals.
     if not hasattr(_thread_parser, "drivers"):
         _thread_parser.drivers = {}
+        _thread_parser.tables = {}
     spans = spans and getattr(grammar_class, "track_spans", False)   # the legacy tree needs no positions
     key = grammar_class, level, spans
     if key not in _thread_parser.drivers:
         with _build_lock:
             grammar = grammar_class(source, source_type)
             grammar.track_spans = spans
-            base = _thread_parser.drivers.get((grammar_class, 0, spans))
-            if level and base:
+            # A grammar that only reads its rules in another way names the one with the same rules.
+            table_class = getattr(grammar_class, "table_class", None) or grammar_class
+            base = _thread_parser.tables.get(table_class)
+            if base:
                 # PLY's automaton can be shared; nested parsing needs its own
                 # lexer, semantic actions, error callback and parse stacks.
                 parser = copy(base[1])
@@ -1354,6 +1427,7 @@ def parser_for_thread(source, source_type, grammar_class=Grammar, *, level=0, sp
                 parser.errorok = True
             else:
                 parser = yacc.yacc(module=grammar, write_tables=False, debug=False)
+                _thread_parser.tables[table_class] = grammar, parser
             if spans:
                 install_spans(parser, grammar_class.widen_left)
         grammar.parser = parser
@@ -1439,6 +1513,7 @@ class JavaScriptPipeline(BasePipeline):
     ast_shape = "legacy"
     shaper_class = Shaper
     last_comments = ()
+    parse_level = 0    # how many parses of this pipeline are running already
 
     def finish(self, tree, source, collected):
         """ESTree form of a parse (or, with ast_shape == "legacy", the internal tree) with positions."""
@@ -1505,22 +1580,10 @@ class JavaScriptPipeline(BasePipeline):
         grammar.declaration_file = self.declaration_file
 
     def _parse_goal(self, source, collected, goal, **grammar_options):
-        grammar, parser = parser_for_thread(source, goal, self.grammar_class, spans=self.ast_shape != "legacy")
+        grammar, parser = parser_for_thread(source, goal, self.grammar_class, level=self.parse_level, spans=self.ast_shape != "legacy")
         self.configure_grammar(grammar, **grammar_options)
         tokens = statement_tokens(grammar, parser, collected)
-        if grammar.track_spans:
-            def next_token():
-                token = next(tokens, None)
-                if token is not None:
-                    token.span_start = token.lexpos
-                    token.span_end = getattr(token, "end_pos", None)
-                    if token.span_end is None:
-                        token.span_end = token.lexpos + len(token.value)
-                return token
-        else:
-            def next_token():
-                return next(tokens, None)
-        body = parser.parse(lexer=grammar.lexer, tokenfunc=next_token)
+        body = parser.parse(lexer=grammar.lexer, tokenfunc=token_function(grammar, tokens))
         if goal == "module" and grammar.check_declaration_early_errors:
             check_exports(grammar, body)
         if grammar.check_private_name_early_errors and grammar.private_offsets:
