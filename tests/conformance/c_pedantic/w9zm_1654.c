@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); int f(char); int f(b)(a, b) [[]] u a; int b; { int x[-1]; } int f();
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); void h(void) { (void)(enum s *)sizeof(void); y = (int [u])1; y = y, y = sv.zz; }

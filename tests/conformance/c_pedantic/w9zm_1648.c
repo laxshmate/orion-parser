@@ -1,1 +1,1 @@
-struct s { int m; char c; double d; } sv; int y, *p, ar[3]; double fl; int vf(void); void vv(void); typedef int T; enum e { E0, E1 }; struct w { _Alignas(8) _Alignas(8) asm = 1; };
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int f( int __attribute__((aligned(3))) (*)[0] , __attribute__((unused)) int __attribute__((mode(ZZ))) (*b)(void, int) , [[deprecated]] int __attribute__((mode(ZZ))) );

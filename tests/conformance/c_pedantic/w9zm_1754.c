@@ -1,0 +1,1 @@
+struct s { int m; double d; } sv; union r; int y, *p, ar[3]; float fl; typedef int T; typedef int V4 __attribute__((vector_size(16))); enum e { E0, E1 = 4 }; int vf(void); void vv(void); extern struct q *qp; __typeof__(__attribute__((tls_model("a"))) enum s __attribute__((deprecated(1)))) x;

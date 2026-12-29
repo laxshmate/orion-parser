@@ -1,0 +1,1 @@
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); enum { QQ = __builtin_offsetof(__attribute__((aligned(*qp), vector_size(3))) unsigned (*)(int a, int a), m) };

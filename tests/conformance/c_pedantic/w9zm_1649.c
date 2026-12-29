@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); struct z { int k : sizeof(__typeof__(__attribute__((regparm(9))) struct s (* __attribute__((vector_size(1,2))))[2])); };
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int x = 1, *b = sizeof(enum nn), (*c)(void, int);

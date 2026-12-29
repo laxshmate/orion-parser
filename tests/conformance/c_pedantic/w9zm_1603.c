@@ -1,2 +1,1 @@
-#pragma clang diagnostic error "-Wpedantic"
-enum u { U0 = 4 }; struct t { enum u e; }; int f(x, y, z) struct { struct t { int a; } i; } (*x)[2]; int y[_Alignof(struct t)]; union t z; { return 0; }
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int k = sizeof(int (*)([[deprecated]] long , __attribute__((aligned(3))) T __attribute__((mode(ZZ))) [2] , __attribute__((aligned(y.m))) enum nn __attribute__((unused)) (*)(int a, int b["a" 1]) __attribute__((aligned(3))))) + (struct q)1;

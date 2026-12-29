@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; union r; int y, *p, ar[3]; float fl; typedef int T; typedef int V4 __attribute__((vector_size(16))); enum e { E0, E1 = 4 }; int vf(void); void vv(void); extern struct q *qp; int f(x) T x(...) __asm__ __attribute__((section(u))) ; { return 0; }
+struct s { int m; char c; double d; } sv; int y, *p, ar[3]; double fl; int vf(void); void vv(void); typedef int T; enum e { E0, E1 }; int f1(int); int f2(int, int); int fn(); int fv(int, ...); int h(void) { int k[__builtin_choose_expr(fl, u2, 1)]; return 0; }
