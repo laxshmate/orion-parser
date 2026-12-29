@@ -557,7 +557,7 @@ class DeclarationRules:
                         | LBRACKET expression RBRACKET"""
         super().p_property_key(p)
         token = getattr(p.slice[1], "identifier_token", None)
-        if token and (token.type == "LET" or token.value == "yield"):
+        if token and (token.type == "LET" or token.value in {"yield", "await"}):
             key, computed, _, offset = p[0]
             p[0] = (key, computed, not getattr(token, "in_yield_context", False), offset)
 

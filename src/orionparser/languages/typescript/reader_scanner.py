@@ -50,6 +50,20 @@ _HEX = "0123456789abcdefABCDEF"
 _BASES = {"x": ("0-9a-fA-F", 1125), "b": ("01", 1177), "o": ("0-7", 1178)}
 _SIMPLE_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r", "\n": "", "\u2028": "", "\u2029": "", "\r": ""}
 _MARKER_LENGTH = 7
+_NAME_ESCAPE = re.compile(r"\\u(?:\{([0-9a-fA-F]+)\}?|([0-9a-fA-F]{4}))")
+
+
+def name_with_escapes(text):
+    """What the compiler takes for the name: between two escapes it forgets the text when the second one has braces."""
+    first = _NAME_ESCAPE.search(text)
+    if first is None:
+        return text
+    name, position = text[:first.start()], first.start()
+    for escape in _NAME_ESCAPE.finditer(text):
+        between = "" if escape[1] else text[position:escape.start()]
+        name += between + chr(int(escape[1] or escape[2], 16))
+        position = escape.end()
+    return name + text[position:]
 
 
 class Scanner:
@@ -221,7 +235,7 @@ class Scanner:
         else:
             self.end = start
             if self.identifier_char(char, True):
-                self.value = self.identifier_rest()
+                self.value = self.plain_identifier()
                 return KEYWORDS.get(self.value, NAME)
         found.append((1127, start, 0 if char == "\\" else 1, None))
         self.end = start + 1
@@ -242,7 +256,7 @@ class Scanner:
         if first is None:
             self.found.append((1127, start, 1, None))
         else:
-            self.value = "#" + first + self.identifier_rest()
+            self.value = "#" + (first + self.identifier_rest() if first else self.plain_identifier())
         return PRIVATE
 
     # --- identifiers -----------------------------------------------------------------------------------------------
@@ -285,6 +299,20 @@ class Scanner:
     def escaped_identifier_start(self):
         return self.read_escape(True)
 
+    def plain_identifier(self):
+        """An identifier from the current end on that does not start with an escape."""
+        text, start = self.text, self.end
+        while self.end < self.size:
+            match = _WORD.match(text, self.end)
+            if match is not None:
+                self.end = match.end()
+            elif not text[self.end].isascii() and self.identifier_char(text[self.end], False):
+                self.end += 1
+            else:
+                break
+        name = text[start:self.end]
+        return name + self.identifier_rest() if text.startswith("\\", self.end) else name
+
     def identifier_rest(self):
         """The rest of an identifier from the current end on."""
         text, result, start = self.text, "", self.end
@@ -316,7 +344,7 @@ class Scanner:
             return False
         kept, self.identifier_char, self.found = self.identifier_char, self.newest_identifier_char, []
         self.start, self.end, self.bits = offset, offset, 0
-        self.value = self.identifier_rest()
+        self.value = self.plain_identifier()
         self.identifier_char = kept
         self.tok = KEYWORDS.get(self.value, NAME)
         self.report_found(self.found)
@@ -399,7 +427,7 @@ class Scanner:
         if not char or not self.identifier_char(char, True):
             return
         name = self.identifier_rest()
-        if name == "n":
+        if len(name) == 1 and char == "n":    # what is left of a name with escapes, see identifier_rest
             self.found.append((1352 if scientific else 1353, start, at - start + 1, None))
         else:
             self.found.append((1351, at, len(name), None))

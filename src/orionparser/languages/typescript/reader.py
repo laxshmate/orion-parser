@@ -2300,7 +2300,9 @@ class Reader(Scanner):
         tok = self.tok
         if tok == "global":
             self.decisions.append(("global", self.start))
-        self.next()
+            self.scan()    # the name of the declaration, which can have escapes
+        else:
+            self.next()
         if tok == "global" or tok == "module" and self.tok == STRING:
             if tok != "global":
                 self.next()

@@ -26,6 +26,7 @@ from .jsdoc import JSDocTypeRules
 from .missing_parts import MissingPartRules
 from .options import SyntaxOptions
 from .reader import NO_DECISIONS, ReadingFailed, TwoReadings, deep_calls, message
+from .reader_scanner import name_with_escapes
 from .references import references
 from .spelling import keyword_suggestion
 from .strict import check_strict_diagnostics
@@ -391,8 +392,11 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                 raise diagnostic
             return end, self.source[offset:end]
 
-        return scan_identifier(self.source, start, self.error, self.identifier_char,
-                               jsx_name=jsx_name, recover_escape=recover_escape)
+        end, name = scan_identifier(self.source, start, self.error, self.identifier_char,
+                                    jsx_name=jsx_name, recover_escape=recover_escape)
+        if not jsx_name and self.source.find("\\u{", start, end) >= 0:
+            name = name_with_escapes(self.source[start:end])
+        return end, name
 
     def invalid_character(self, token):
         char = self.source[token.lexpos]
@@ -1445,6 +1449,10 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
         if previous and previous.value in ("(", ",", "["):
             previous.item_start = token.lexpos
             previous.item_end = getattr(token, "end_pos", token.lexpos + len(token.value))
+        if (token.type == "PRIVATE_NAME" and not accepts_lookahead(parser, token.type) and accepts_lookahead(parser, "IDENTIFIER")
+                and any(symbol.type in {"IMPORT", "EXPORT"} for symbol in parser.symstack[-6:])):
+            token.type, token.value = "IDENTIFIER", "#" + token.value    # the reader has accepted it
+            return
         if (token.type == "PRIVATE_NAME" and not accepts_lookahead(parser, token.type)
                 and accepts_lookahead(parser, "BIND_ARRAY")):
             # A private property key is valid before a destructuring colon.
@@ -1790,7 +1798,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                     raise self.token_error(token, "escape in abstract keyword", 1260)
             if previous and previous.type == "TYPEOF" and token.value == "import" and accepts_lookahead(parser, "TYPE_NAME"):
                 raise self.token_error(token, "escape in import type", 1260)
-        if token.type in {"IDENTIFIER", "RESERVED"} and not getattr(token, "escaped", False):
+        if token.type in {"IDENTIFIER", "RESERVED"} and (not getattr(token, "escaped", False) or token.lexpos in self.decisions["global"]):
             keywords = {"type": "TYPE_ALIAS", "declare": "DECLARE", "interface": "INTERFACE",
                         "namespace": "NS", "module": "TS_MODULE", "global": "GLOBAL", "enum": "TS_ENUM", "implements": "IMPLEMENTS"}
             candidate = keywords.get(token.value)
@@ -1916,7 +1924,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
                     scope = getattr(token, "enclosing_scope", None)
                     required = scope in _IDENTIFIER_EXCLUDED_SCOPES[token.value] or (scope == "module" and token.value == "await")
                     if (required or operand_follows) and accepts_lookahead(parser, "REGEXP"):
-                        raise self.token_error(token, "escape in " + token.value + " keyword", 1260)
+                        token.type = "IDENTIFIER"    # the reader rejects an operator with escapes
                 elif token.type == "IDENTIFIER" and operand_follows:
                     token.type = operator
                     if operator == "AWAIT":

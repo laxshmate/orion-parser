@@ -4,7 +4,7 @@ For every input: acceptance, the first syntax diagnostic (code, offset, length) 
 for accepted files, the whole typescript-estree tree with its tokens and comments.
 
 Usage: python tools/conformance/check_ts_diag_variants.py [access await replay places let literal semicolon exports missing stray
-                                                          arrows long blocks names empty early tails broken cut]
+                                                          arrows long blocks names empty early tails broken cut escapes]
        python tools/conformance/check_ts_diag_variants.py --print-known   (the entries of KNOWN for the current differences)
 (run ``npm ci`` in tools/conformance first).
 """
@@ -303,6 +303,20 @@ def cut():
                     yield case
 
 
+def escapes():
+    """Words with one and with two escapes: a keyword stays one, but between two escapes the compiler forgets a part of the word."""
+    words = ("await", "abstract", "class", "const", "declare", "export", "false", "function", "global", "import", "infer", "let", "module", "new", "null", "number",
+             "of", "readonly", "static", "this", "type", "typeof", "undefined", "using", "yield", "name")
+    forms = ("@ x = 1;", "x.@;", "class C { @ a }", "class C { @() {} }", "type X = @;", "type X = (@: T) => R;", "type X = @();", "interface I { @ a: b }", "@ C {}",
+             "({ @ });", "({ @: 1 });", "(@) => 1;", "let @ = 1;", "import { @ } from 'm';", "export { @ };", "@: a;", "x = @ + 1;", "for (const a @ b);",
+             "function f(@ a) {}", "async function f() { @ a }", "function* g() { @ a }", "f<@>(x);", "f<@.X>(x);", "@ function f() {}", "@\na;", "a\n@\nb;")
+    for word in words:
+        last, one, two = word[-1], word[:-1], word[:1]
+        for spelling in (f"{one}\\u{ord(last):04x}", f"{one}\\u{{{ord(last):x}}}", f"{two}\\u{{{ord(word[1]):x}}}{word[2:-1]}\\u{{{ord(last):x}}}"):
+            for form in forms:
+                yield "x.ts", form.replace("@", spelling)
+
+
 def tails():
     """What a regular expression in which the first pass finds errors leaves behind it: a brace too many, or a block behind a parenthesis."""
     for i, body in enumerate(MISREAD):
@@ -395,7 +409,7 @@ def literal():
 
 GROUPS = {"access": access, "await": awaited, "replay": replay, "places": places, "let": let, "literal": literal,
           "semicolon": semicolon, "exports": exports, "missing": missing, "stray": stray, "arrows": arrows, "long": long,
-          "blocks": blocks, "names": names, "empty": empty, "early": early, "tails": tails, "broken": broken, "cut": cut}
+          "blocks": blocks, "names": names, "empty": empty, "early": early, "tails": tails, "broken": broken, "cut": cut, "escapes": escapes}
 
 
 def oracle(cases):

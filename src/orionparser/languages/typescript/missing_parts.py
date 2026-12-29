@@ -11,7 +11,7 @@ from ply.lex import LexToken
 from orionparser.languages.javascript.pipeline import SourceSyntaxError
 from orionparser.languages.javascript.strings import read_string
 
-_NUMBER = re.compile(r"(?<![\w$.])(?:0[xXbBoO]|(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?)\Z")
+_NUMBER = re.compile(r"(?:(?<![\w$.])(?:0[xXbBoO]|\d[\d_]*(?:\.[\d_]*)?[eE][+-]?)|\.\d[\d_]*[eE][+-]?)\Z")
 _NAME = re.compile(r"(?<![\w$\\])\\u\{[0-9a-fA-F]+\Z")
 _KINDS = {"(": "LPAREN", ")": "RPAREN", "[": "LBRACKET", "]": "RBRACKET", "{": "LBRACE", "}": "RBRACE", ",": "COMMA", ";": "SEMICOLON", ":": "COLON",
           "=>": "ARROW", "=": "ASSIGN", "?": "QUESTION", ".": "DOT", "...": "ELLIPSIS", "<": "RELATION", ">": "RELATION", "@": "AT", "tail": "TEMPLATE_TAIL",
@@ -63,9 +63,9 @@ class MissingPartRules:
     def unfinished_token(self, error):
         """The token at the end of the statement that the scanner has not accepted."""
         word = _NUMBER.search(self.source) or _NAME.search(self.source)
-        start = word.start() if word else self.lexer.lexpos - 1
+        start = word.start() if word and error.code != 1002 else self.lexer.lexpos - 1
         token = LexToken()
-        if word and start <= error.offset:
+        if word and start <= error.offset and error.code != 1002:
             token.type, token.value = "IDENTIFIER" if word[0][0] == "\\" else "NUMBER", word[0]
         elif error.offset == len(self.source) and self.source[start:start + 1] in {"'", '"'}:
             token.type, token.value = "STRING", self.source[start:]

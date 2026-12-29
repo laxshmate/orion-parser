@@ -123,3 +123,27 @@ def test_a_comment_of_one_reading_with_a_statement_of_the_other():
 ])
 def test_accepted_forms(name, source, kinds):
     assert verdict(name, source) == kinds
+
+
+@pytest.mark.parametrize("source, code, offset, length", [
+    ("type X = (tru\\u{65}: T) => R;", 1260, 10, 9),
+    ("type X = tru\\u{65}();", 1260, 9, 9),
+    ("globa\\u{6c} a;", 1005, 12, 1),
+    ("x = 1.5nasyn\\u{63};", 1353, 4, 4),
+])
+def test_words_with_escapes(source, code, offset, length):
+    assert verdict("x.ts", source) == (code, offset, length)
+
+
+@pytest.mark.parametrize("source, name", [("a\\u{62}c;", "abc"), ("a\\u{62}c\\u{64};", "abd"), ("a\\u{62}c\\u0064;", "abcd"), ("\\u{61}b\\u{63}d;", "acd")])
+def test_the_compiler_forgets_a_part_of_a_name_with_two_escapes(source, name):
+    pipeline = TypeScriptPipeline("x.ts")
+    pipeline.ast_shape = "estree"
+    assert pipeline.parse(source)["body"][0]["expression"]["name"] == name
+
+
+@pytest.mark.parametrize("raw, cooked", [("\\u{zz}", "\\u{zz}"), ("\\8", "\\8"), ("\\x4", None), ("\\\\x", None), ("\\u{61}", "a")])
+def test_the_text_of_a_wrong_escape_in_a_tagged_template(raw, cooked):
+    pipeline = TypeScriptPipeline("x.ts")
+    pipeline.ast_shape = "estree"
+    assert pipeline.parse(f"a`{raw}`")["body"][0]["expression"]["quasi"]["quasis"][0]["value"] == {"raw": raw, "cooked": cooked}
