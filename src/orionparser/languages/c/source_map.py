@@ -586,7 +586,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
         for at, until, message, early, start, acting, whole in unit.collected_semantic:
             specified = isinstance(acting, tuple) and acting[0] == "specifiers"
             if at is not None and at > error.offset and "'regparm'" in message \
-                    and getattr(error, "message", "").startswith("'void' must be the first"):
+                    and getattr(error, "message", "").startswith("'void' must be the first") and not (
+                        specified and isinstance(acting[1], int) and acting[1] > getattr(error, "acted_from", acting[1])):
                 continue                # (written after the parameter list: made with it, once its parameters are read)
             if specified and acted_from is None and at is not None and isinstance(acting[1], int) and at > acting[1] \
                     and getattr(error, "after_specified", False) and "'regparm'" in message:

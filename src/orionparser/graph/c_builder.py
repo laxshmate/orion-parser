@@ -800,6 +800,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
                 late = self.defines_tag(spec["operand"])
                 base = self.typeof_type(spec) if late else None
                 if not standalone and not nameless and self.is_bitfield(self.strip_to_written(spec["operand"])):
+                    if self.check_on and not late and not has_statement_expression(spec["operand"]) \
+                            and not self.names_unresolved(spec["operand"]):
+                        self.unevaluated_operand += 1       # (what is wrong in the operand, before what it is)
+                        self.release(self.with_built(spec["operand"], ()))
+                        self.unevaluated_operand -= 1
                     held += self.hold(self.acting_on, ("specifiers", self.name_offset(declarator))
                                       if declarator is not None else self.acting, self.check_typeof_specifier, spec)
                     if not hold_type:
@@ -3528,6 +3533,15 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
             self.check_offsetof(e, self.struct_of(of))
         return node
 
+    @staticmethod
+    def known_vla(t):
+        """The type ``t`` is an array of variable length, or of elements that are."""
+        while t is not None and t[0] == "a":
+            if t[2] == "?":
+                return True
+            t = t[1]
+        return False
+
     def check_bit_cast(self, e):
         """Sema::BuildBuiltinBitCastExpr: the sizes of the operand's type and of the type differ - at the builtin."""
         self.about(e)
@@ -3548,6 +3562,10 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if target is None or source is None or target[0] is None or source[0] is None:
             return
         to, of = self.evaluator.size_align(*target), self.evaluator.size_align(*source)
+        if self.known_vla(t):
+            to = (0, 1)             # (ASTContext::getTypeInfo: a variable length array has the size 0)
+        if self.known_vla(s):
+            of = (0, 1)
         if s is not None and s[0] == "f":
             of = (0, 1)
         if to is not None and of is not None and to[0] != of[0]:
