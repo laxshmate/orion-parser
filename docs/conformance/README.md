@@ -1029,11 +1029,11 @@ The inputs of the earlier rounds and new random ones, compared with TypeScript 5
 | the sets of the earlier rounds | 387,935 | 386,691 | 1,180 | 28 | 36 | 0 |
 | the attacks of the last round | 122,137 | 121,387 | 729 | 1 | 20 | 0 |
 | ten seeds that led to corrections | 863,770 | 859,352 | 4,335 | 34 | 49 | 0 |
-| one kind of input each: comments, cut code, words and numbers, templates, JSX, rows of tokens | 696,524 | 694,850 | 1,160 | 146 | 368 | 0 |
+| one kind of input each: comments, cut code, words and numbers, templates, JSX, rows of tokens, parameters | 796,524 | 794,828 | 1,182 | 146 | 368 | 0 |
 | mutated real tests | 40,000 | 39,985 | 1 | 2 | 12 | 0 |
-| six seeds after the last correction | 815,861 | 812,504 | 3,083 | 107 | 167 | 0 |
+| six seeds after the last correction | 851,852 | 848,487 | 3,102 | 95 | 168 | 0 |
 
-"Without a reference" are inputs on which the reference crashes. Each new seed has random statements around an awaited regular expression, real TypeScript code with typing errors, comments between the statements of the two readings, code that is cut behind a token, words with escapes, numbers and templates, JSX, types of JSDoc, wrong regular expressions, rows of tokens, and ordinary code with other words and line breaks. For every input that does not agree, the six earlier states of this parser were run as well: none of them was right on it, or accepted what is rejected now.
+"Without a reference" are inputs on which the reference crashes. Each new seed has random statements around an awaited regular expression, real TypeScript code with typing errors, comments between the statements of the two readings, code that is cut behind a token, words with escapes, numbers and templates, JSX, types of JSDoc, wrong regular expressions, rows of tokens, decorators of parameters, and ordinary code with other words and line breaks. For every input that does not agree, the six earlier states of this parser were run as well: none of them was right on it, or accepted what is rejected now.
 
 `check_ts_diag_variants.py` has the forms of all corrections as groups. `broken` takes 35 pieces of code of every kind (declarations, types, expressions, JSX), and drops, doubles or replaces each of their tokens, mostly without any `await`. `cut` ends 65 pieces of code behind each of their tokens, before a statement that is read again. `arrows` has the parentheses with an `await` or a dotted name before `:` or `=>` too, which were left out before. `escapes` writes 26 words with one or two escapes in 26 places. `parameters` has decorators of parameters with an `await` in 17 kinds of functions. `KNOWN` holds the differences that are left with the wrong answer to each, so that another wrong answer is found.
 
