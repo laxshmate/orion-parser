@@ -1,7 +1,7 @@
 """What a type as written can be: the one place that answers "is ``String`` the one of the JDK?" (spec §6.2).
 
 ``TypeNames.of(name, scope)`` gives every type that the name can mean in a program that javac accepts, whatever is in the
-other files: a ``_Type`` of the file, ``("jdk", "java.lang.String")`` for one of the types in ``_LANG`` and ``_ANNOTATION``,
+other files: a ``_Type`` of the file, ``("jdk", "java.lang.String")`` for one of the types in ``LANG`` and ``_ANNOTATION``,
 ``("elsewhere", "Foo")`` for any other type of that simple name.  It follows ``Resolve.findType``: what the scopes of the file
 have (``find``), then the single-type imports, the types at the top of the file, the other files of the package, the imports on
 demand (with ``java.lang``; two of them with the same name are an error), and for the first part of a dotted name a package.
@@ -11,13 +11,13 @@ the JDK, so ``String s = "a"`` says that no other file of the package has a ``St
 """
 from __future__ import annotations
 
-_LANG = frozenset((
+LANG = frozenset((
     "Object", "String", "Class", "Enum", "Record", "Number", "Integer", "Long", "Short", "Byte", "Character", "Boolean", "Float",
     "Double", "CharSequence", "Comparable", "Void", "Deprecated", "Override", "FunctionalInterface", "SafeVarargs",
     "SuppressWarnings"))
 _ANNOTATION = frozenset((
     "Annotation", "Documented", "ElementType", "Inherited", "Native", "Repeatable", "Retention", "RetentionPolicy", "Target"))
-_JDK = {"java.lang.": _LANG, "java.lang.annotation.": _ANNOTATION}
+_JDK = {"java.lang.": LANG, "java.lang.annotation.": _ANNOTATION}
 _STATEMENTS = frozenset((
     "Block", "IfStatement", "WhileStatement", "DoWhileStatement", "ForStatement", "EnhancedForStatement", "LabeledStatement",
     "SwitchStatement", "SwitchBlock", "SwitchGroup", "SwitchRule", "SynchronizedStatement", "TryStatement", "CatchClause"))
@@ -100,7 +100,11 @@ class TypeNames:
                 options = options | self.inherited(names[0])
         for part in names[1:]:
             options = {item for option in options for item in self.behind(option, part)}
-        return no_package(options)
+        options = no_package(options)
+        if self.package + "." in _JDK:          # a file of the JDK
+            options |= {("jdk", f"{self.package}.{item.name}") for item in options if item.__class__ is not tuple
+                        and self.tops.get(item.name) is item and item.name in _JDK[self.package + "."]}
+        return options
 
     def inherited(self, name):
         """The types of that name which a type in another file can have as a member."""
@@ -116,9 +120,8 @@ class TypeNames:
         if kind != "package":
             return self.inherited(name)
         full = f"{where}.{name}"
-        if where == self.package:
-            found = self.tops.get(name)
-            return (found,) if found is not None else (("elsewhere", name), ("package", full))
+        if where == self.package and name in self.tops:
+            return self.tops[name],
         if name in _JDK.get(where + ".", ()):
             return ("jdk", full),
         return (("package", full),) if full + "." in _JDK or full == "java" else (("elsewhere", name), ("package", full))
@@ -146,7 +149,7 @@ class TypeNames:
                 return options
             out |= {item for item in options if item.__class__ is not tuple}
         out |= {("elsewhere", name), ("package", name)}
-        if name in _LANG:                       # another one from an import on demand is an error
+        if name in LANG:                        # another one from an import on demand is an error
             out.add(jdk(name))
             return out
         for written, static in self.demand:
@@ -200,6 +203,7 @@ class TypeNames:
                             found.append(written)
                         pending.append(value)
             elif kind == "MethodDeclaration":
+                declared.update(p["name"] for p in node["typeParameters"])
                 body = node["body"]
                 if body is not None:
                     if not dimensions(node["returnType"]) and not node.get("dimensions") and any(

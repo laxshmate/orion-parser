@@ -197,16 +197,13 @@ class _Var:
 
 
 class _Value:
-    """The value of an element of an annotation."""
-    __slots__ = ("value", "annotation", "element", "scope", "name", "asked")
+    """Of the value of an element of an annotation: the annotation."""
+    __slots__ = ("annotation", "scope", "name")
 
-    def __init__(self, value, annotation, element, scope):
-        self.value = value
+    def __init__(self, annotation, scope):
         self.annotation = annotation
-        self.element = element
         self.scope = scope              # where the name of the annotation is looked up
         self.name = None                # the NameExpression in it that is looked at
-        self.asked = 0
 
 
 class _Ctx:
@@ -296,6 +293,7 @@ class _Builder:
         self.source = source
         self.learned = before.learned if before else {}     # ``call_key`` -> generic? -> can the method be that?
         self.waiting = set()            # the keys of calls whose method was not decided when they were looked at
+        self.from_object = _FROM_OBJECT.search(source) is not None
         self.undecided = False          # is there such a call?
         self.again = False              # has something been learned that can decide one of them?
         self.file = path
@@ -319,10 +317,14 @@ class _Builder:
         if before is not None:
             self.names.known = before.names.known
         self.untyped = Untyped(self.untyped_head, children)
-        self.typing = self.untyped.types = Types(self.names, self.named_variable, self.constant_of, self.supers, self.untyped.values)
+        self.typing = self.untyped.types = Types(self.names, self.named_variable, lambda node: self.first_of.get(id(node)),
+                                                 lambda cls, name: self.member(cls, name, "fields")[1], self.constant_of,
+                                                 self.supers, self.untyped.values)
         self.conditions = set()         # names that the file does not declare and has as a condition: boolean (or Boolean)
         self.inheritable = {}           # (id of an annotation, a name in it, a _Var) -> ``can_inherit``
+        self.standing = {}              # the same -> ``can_stand``
         self.sure = None                # a name that no type inherits from outside of the file (``certain``)
+        self.first_of = {}              # id of a dotted NameExpression -> the _Var it begins with
         self.heads = set()               # the ids of the NameExpressions and calls that begin with such a variable
         self.bodies = {}                # id of an _Owner -> its blocks and expressions
         self.reach = Reach(self.constant_of)
@@ -760,6 +762,8 @@ class _Builder:
     def note_head(self, node, parts):
         if self.untyped.met:
             _, state, found, detail = parts[0]
+            if state is _FOUND and found.__class__ is _Var and len(parts) > 1:
+                self.first_of[id(node)] = found
             if any(var.__class__ is _Var and var.untyped for var in
                    (detail[2] if state is not _FOUND and len(detail) > 2 else (found,))):
                 self.heads.add(id(node))
@@ -851,7 +855,7 @@ class _Builder:
         if targets == ["java.lang.annotation.Target"] and self.find_type("java", cls.header)[0] is _NOWHERE:
             if self.names.prove("java"):
                 self.elements.clear()
-                self.again = self.again or self.undecided
+                self.again = self.again or self.undecided or self.from_object
 
     def wanted(self, annotation, element, scope):
         """What ``element_types`` says of an element of an annotation, None when the annotation is not one of the file."""
@@ -1190,21 +1194,26 @@ class _Builder:
             var.maybe_captured = True
 
     def can_stand(self, var, place, scope):
-        """Can javac accept the variable for the name that is looked at in the value of an annotation?"""
-        if var.untyped:
-            return True
-        if self.constant(var) is None:
+        """Can javac accept the variable for the name that is looked at in the value of an annotation, there and at every other
+        place of the annotation with that name?"""
+        if not var.untyped and self.constant(var) is None:
             return False
-        node = place.name
-        if node is None:
+        if place.name is None:
             return True
-        if "." in node["name"]:                 # behind a variable stands no constant
-            return False
-        place.asked += 1
-        if place.asked > 32:                    # each time the whole value is looked at
-            return True
-        return self.suits(place.value, self.wanted(place.annotation, place.element, place.scope), place.scope,
-                          lambda item: var if item is node else _PERHAPS if self.untyped_name(item, scope) else K.UNKNOWN)
+        name = place.name["name"].split(".", 1)[0]
+        key = id(place.annotation), name, var
+        known = self.standing.get(key)
+        if known is None:
+            alone = _ERRONEOUS if var.untyped else var
+
+            def mean(node):
+                first, _, behind = node["name"].partition(".")
+                if first == name:
+                    return None if behind and not var.untyped else alone    # behind a variable stands no constant
+                return _PERHAPS if self.untyped_name(node, scope) else K.UNKNOWN
+
+            known = self.standing[key] = self.all_suit(self.annotation_values(place.annotation, place.scope), mean)
+        return known
 
     def unresolved_edge(self, node, name, space, access, reason):
         what = {J.SP_TYPE: M.WHAT_TYPE, J.SP_METHOD: M.WHAT_CALLEE}.get(space, M.WHAT_SYMBOL)
@@ -1299,7 +1308,7 @@ class _Builder:
                 scope.types.setdefault(cls.name, cls)
                 self.names.enter(made, cls)
                 tops.append((_Builder.on_type_body, cls, ctx))
-        if _FROM_OBJECT.search(self.source):
+        if self.from_object:
             self.names.facts()                  # they are needed to know such a supertype, and come before all other questions
             for cls in self.types.values():
                 cls.supers = None
@@ -2106,7 +2115,7 @@ class _Builder:
                             written, header, inner.scope, elsewhere[generic])
             same = self.call_key(call, ctx)
             if same is not None:
-                known = self.learned.setdefault(same, dict(possible))
+                known = self.learned.setdefault(same, {False: True, True: True})
                 if self.looked_at(ctx.scope):
                     for generic in known:
                         known[generic] = known[generic] and possible[generic]
@@ -2417,11 +2426,11 @@ class _Builder:
     def annotation(self, node, named, ctx):
         self.type_name(node["name"], node["ranges"]["name"], named)
         if node["type"] == "SingleElementAnnotation":
-            self.push(self.visit(node["value"], ctx.but(constant=_Value(node["value"], node, "value", named.scope))))
+            self.push(self.visit(node["value"], ctx.but(constant=_Value(node, named.scope))))
         items = []
         for pair in node.get("elements", ()):
             items += [(_Builder.on_method_name, (pair["name"], pair["nameRange"], J.A_ELEMENT), ctx),
-                      self.visit(pair["value"], ctx.but(constant=_Value(pair["value"], node, pair["name"], named.scope)))]
+                      self.visit(pair["value"], ctx.but(constant=_Value(node, named.scope)))]
         self.push(*items)
 
     handlers = {

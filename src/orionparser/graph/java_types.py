@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import namedtuple
 
 from . import java_constant as K
-from .java_typenames import CLASS, OBJECT, STRING, dotted, jdk
+from .java_typenames import CLASS, LANG, OBJECT, STRING, dotted, jdk
 
 # ``what``: a primitive type, a _Type or type variable of the file, ("jdk", name), ("outside", name) for one and the same
 # type in the whole file, or an object of its own when nothing is known but that it is no primitive type; ``arguments``:
@@ -38,6 +38,14 @@ class Anonymous:
         self.base = base
 
 
+class Bound:
+    """The least upper bound of some types, which is a supertype of each of them."""
+    __slots__ = ("parts",)
+
+    def __init__(self, parts):
+        self.parts = parts
+
+
 def primitive(kind):
     return kind is not None and kind is not NULL and kind.what.__class__ is str and not kind.dimensions
 
@@ -52,15 +60,18 @@ def boxed(kind):
 
 
 class Types:
-    """``target(node)``: the _Var that a walked NameExpression or MemberAccess names, or None; ``constant(node)``: its value;
-    ``supers(cls)``: the supertypes, None for one that is not known."""
+    """``target(node)``: the _Var that a walked NameExpression or MemberAccess names, or None; ``first(node)``: the one that a
+    dotted name begins with; ``field(cls, name)``: a field of a type; ``constant(node)``: the value of an expression;
+    ``supers(cls)``: the supertypes, None for one that is not known; ``values(switch)``: (value, is it a rule?) of its results."""
 
-    def __init__(self, names, target, constant, supers, values):
+    def __init__(self, names, target, first, field, constant, supers, values):
         self.names = names
         self.target = target
+        self.first = first
+        self.field = field
         self.constant = constant
         self.supers = supers
-        self.values = values            # switch expression -> (value, is it a rule?) of its results
+        self.values = values
         self.places = {}                # id of a node with a type in it -> the scope there; of ``this`` -> the class
         self.inferred = {}              # _Var declared with ``var`` -> its type
 
@@ -93,9 +104,13 @@ class Types:
         if var.written is None or dotted(var.written) == "var":
             return self.inferred.get(var)
         kind = self.written(var.written, var.dims, var.scope)
-        what = kind and kind.what
-        if hasattr(what, "local") and what.local and what.ast["range"][0] > var.ast["range"][0]:
-            return None                         # a local type that is declared behind the variable
+        pending = [kind]
+        while pending:
+            item = pending.pop()
+            if item is not None:
+                if hasattr(item.what, "local") and item.what.local and item.what.ast["range"][0] > var.ast["range"][0]:
+                    return None                 # a local type that is declared behind the variable
+                pending += item.arguments or ()
         return kind
 
     # -- relations ---------------------------------------------------------------------------------
@@ -103,9 +118,23 @@ class Types:
         """Is a value of the one type certainly assignable to the other?  Both are no primitive types."""
         if kind is not NULL and kind.what.__class__ is Anonymous:
             kind = kind.what.base
+        if kind is not NULL and kind.what.__class__ is Bound and not kind.dimensions:
+            return kind is above or all(self.fits(part, above) for part in kind.what.parts)
+        if above is not NULL and above.what.__class__ is Bound and not above.dimensions:
+            return any(self.fits(kind, part) for part in above.what.parts)
         if kind is NULL or above == Type(OBJECT) or kind == above and None not in (kind.arguments, above.arguments):
             return True
-        if above is NULL or above.arguments != () or kind.dimensions or above.dimensions:
+        if above is NULL:
+            return False
+        if kind.what == above.what and kind.dimensions == above.dimensions and kind.arguments == ():
+            return True                         # without type arguments (an unchecked conversion)
+        if above.arguments != ():
+            return False
+        if above.dimensions:                    # (a primitive type as an element is a type of its own)
+            return kind.dimensions >= above.dimensions and above.what not in K.PRIMITIVE and (
+                kind.what not in K.PRIMITIVE or kind.dimensions > above.dimensions) and self.fits(
+                kind._replace(dimensions=kind.dimensions - above.dimensions), above._replace(dimensions=0))
+        if kind.dimensions:
             return False
         if kind.what == above.what or above.what in _ABOVE.get(kind.what, ()):
             return True
@@ -122,9 +151,16 @@ class Types:
     def top(self, kinds, count):
         """Is there one among the first ``count`` types that all of them are assignable to?  The first such type, True when it is
         not known, None when it is not certain.  (None in ``kinds``: any type but the one of ``null``.)"""
-        kinds = [kind and boxed(kind) for kind in kinds]
-        for index, above in enumerate(kinds[:count]):
-            rest = [kind for number, kind in enumerate(kinds) if number != index]
+        different, candidates = {}, []          # equal types with known type arguments count once
+        for index, kind in enumerate(kinds):
+            kind = kind and boxed(kind)
+            key = index if kind is None or kind is not NULL and kind.arguments is None else kind
+            if key not in different:
+                different[key] = kind
+                if index < count:
+                    candidates.append(key)
+        for key in candidates:
+            above, rest = different[key], [kind for other, kind in different.items() if other != key]
             if above is None:
                 if all(kind is NULL for kind in rest):
                     return True
@@ -156,7 +192,30 @@ class Types:
                         return Type(least)
             elif any(kind.what.__class__ in (tuple, object) and kind.what not in _KNOWN and not kind.dimensions for kind in kinds):
                 return None                     # one of them can be a box
-        return self.top(kinds, len(kinds)) or Type(object())
+        kinds = [boxed(kind) for kind in kinds]
+        kinds = [kind for kind in kinds if kind is not NULL]
+        above = [self.above(kind) for kind in kinds]
+        if any(one is not None and one and other is not None and one.isdisjoint(other) for one in above for other in above):
+            return self.top(kinds, len(kinds)) or Type(OBJECT)      # a type of the file and another one that share nothing
+        return self.top(kinds, len(kinds)) or Type(Bound(kinds))
+
+    def above(self, kind):
+        """The types of the file that a type is a subtype of; empty for a type of the JDK that has none, None: not known."""
+        if kind.what.__class__ is Anonymous:
+            kind = kind.what.base
+        if kind.dimensions or kind.what in _UNBOXED or kind.what == STRING:
+            return set()
+        if not hasattr(kind.what, "members") or kind.what.category not in ("class", "interface"):
+            return None
+        found, pending = set(), [kind.what]
+        while pending:
+            current = pending.pop()
+            if current is None or current.category not in ("class", "interface"):
+                return None
+            if current not in found:
+                found.add(current)
+                pending += self.supers(current)
+        return found
 
     # -- expressions (a generator for ``run``) -------------------------------------------------------
     def of(self, node):
@@ -168,7 +227,7 @@ class Types:
             return NULL if value is None else self.constant_type(value)
         if kind in ("NameExpression", "MemberAccess"):
             var = self.target(node)
-            found = var and self.variable(var)
+            found = self.variable(var) if var else self.behind(node) if kind == "NameExpression" else None
             if found and primitive(found) and kind == "NameExpression":
                 return found._replace(value=self.constant(node))
             return found
@@ -199,6 +258,9 @@ class Types:
             return self.common(kinds)
         if kind == "CastExpression":
             found = id(node) in self.places and self.written(node["target"], 0, self.places[id(node)]) or None
+            if found and found.what.__class__ is tuple and not found.dimensions and primitive((yield self.of(node["operand"]))) \
+                    and found.what[1].rsplit(".", 1)[-1] in LANG:
+                found = Type(jdk(found.what[1].rsplit(".", 1)[-1]))     # nothing else takes a value of a primitive type
             return self.valued(node, found.what) if primitive(found) else found
         if kind == "NewClass":
             return self.new(node)
@@ -244,6 +306,21 @@ class Types:
                 or any(static for _, static in self.names.demand):
             return None
         return self.written(found[0]["returnType"], found[0].get("dimensions", 0), found[1].scope)
+
+    def behind(self, node):
+        """The type of ``a.x``, ``a.length``: a field behind a variable."""
+        first, *names = node["name"].split(".")
+        found = self.first(node) if names else None
+        found = found and self.variable(found)
+        for name in names:
+            if found is None or primitive(found):
+                return None
+            if found.dimensions:
+                found = Type("int") if name == "length" else None
+            else:
+                field = self.field(found.what, name) if hasattr(found.what, "members") and not found.what.params else None
+                found = field and self.variable(field)
+        return found
 
     def new(self, node):
         if id(node) not in self.places or node.get("qualifier") is not None:
