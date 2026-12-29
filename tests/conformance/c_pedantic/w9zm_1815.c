@@ -1,2 +1,1 @@
-typedef int T; struct k { int m; int n[4]; } ks, *kp; int x, y, arr[4]; int *ip; double d; int g(int, int); int g1(int); typedef float V4 __attribute__((ext_vector_type(4))); V4 v4; struct q; struct q *qp; void vf(void);
-int f(a) int a[(V4){(int)sizeof(int[arr = 0]), ({ switch (u) { case uu: ; } 1; })}]; { return ({ int z = (u)->m; z + g1(((int[4]){ [ip ... arr] = uu })[0]); }); }
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); void h(void) { __attribute__((unused)) int a __attribute__((unused)) = { _Generic(1, char: 2), 2 } __attribute__((vector_size(3))) long __attribute__((aligned(3))) b[2][1] [[deprecated]]; }

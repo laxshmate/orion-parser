@@ -1,2 +1,1 @@
-typedef int T; struct k { int m; int n[4]; } ks, *kp; int x, y, arr[4]; int *ip; double d; int g(int, int); int g1(int); typedef float V4 __attribute__((ext_vector_type(4))); V4 v4; struct q; struct q *qp; void vf(void);
-int a __attribute__((aligned(!(__extension__ (ks.m) ? 2 && y : x)))) = (-(w))->m;
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); void h(void) { (void)(enum s *)sizeof(void); y = (int [u])1; y = y, y = sv.zz; }
