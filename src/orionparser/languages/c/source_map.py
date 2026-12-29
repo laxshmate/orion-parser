@@ -670,11 +670,12 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if operand is not None and start is not None and until is not None and start < operand < until:
                 continue                        # (an operator whose last operand is read)
             holds = start is not None and until is not None and start <= error.offset < until
-            if holds and at is not None and ((specified or acting is None and (
-                    _VECTOR_TYPE_ERROR.search(message) or "'regparm' parameter must" in message))
-                                             and at < error.offset or at > error.offset and _TYPE_NAME_ERROR.search(
-                    message)) and getattr(error, "message", "").startswith(
-                        ("'void' must be the first", "array qualifiers and static require")):
+            chunked = getattr(error, "message", "").startswith(
+                ("'void' must be the first", "array qualifiers and static require"))
+            if holds and chunked and at is not None and _in_first_parentheses(error.source_text or "", start, error.offset) \
+                    and (at < error.offset and (specified or acting is None and (_VECTOR_TYPE_ERROR.search(message)
+                                                                                 or "'regparm' parameter must" in message))
+                         or at > error.offset and _TYPE_NAME_ERROR.search(message)):
                 until = holds = False           # (both of the type of a cast: what is farther from the name is made first)
             bound = typo_limit if early or not holds else limit
             if at is not None and at < bound and until is not None and until <= bound:
@@ -765,6 +766,19 @@ def _made_later(source, acting, at):
 
 _BOUND_ERROR = re.compile(r": (?:size of array has non-integer type|'[^']*' declared as an array with a negative size|array "
                           r"size is negative|zero size arrays|array is too large)")
+
+
+def _in_first_parentheses(source, start, offset):
+    """``offset`` is in the parentheses that begin at ``start`` (the type name of a cast, not its operand); also when
+    there are none there."""
+    if not source.startswith("(", start):
+        return True
+    depth = 0
+    for at in range(start, offset):
+        depth += {"(": 1, ")": -1}.get(source[at], 0)
+        if not depth:
+            return False
+    return True
 
 
 def _next_bound(source, until, offset):
