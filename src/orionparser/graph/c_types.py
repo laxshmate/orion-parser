@@ -2592,7 +2592,7 @@ class TypeChecks:
                                      f"to unary expression")
         elif op == "*":
             t = self.value_ft(operand)
-            if not self.known_kind(t):
+            if not self.known_kind(t) and not self.is_complex(t):
                 return
             if not self.is_pointer(t):
                 self.type_reject(at, f"indirection requires pointer operand ({self.show(t)} invalid)")

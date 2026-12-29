@@ -3531,9 +3531,11 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         # (no array or function decays: CheckBuiltinBitCast compares the types as they are written)
         t, s = self.type_name_ft(e["arguments"][0]), self.expr_ft(e["arguments"][1])
         if t is not None and self.incomplete(t) and (t[0] in ("s", "e") or self.void_t(t)):
+            self.about(e)                       # (the types were asked for)
             self.type_reject(self.start_of(e), f"cast to incomplete type {self.show(t)}")
             return
         if s is not None and s[0] in ("s", "e", "a") and self.incomplete(s):
+            self.about(e)                       # (the types were asked for)
             self.type_reject(self.start_of(e), f"incomplete type {self.show(s)} where a complete type is required")
             return
         target = self.evaluator.type_name_typed(e["arguments"][0])
@@ -3544,6 +3546,7 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
         if s is not None and s[0] == "f":
             of = (0, 1)
         if to is not None and of is not None and to[0] != of[0]:
+            self.about(e)                       # (the types were asked for)
             self.type_reject(self.start_of(e), f"__builtin_bit_cast source size does not equal destination size "
                                                f"({of[0]} vs {to[0]})")
 
