@@ -135,11 +135,17 @@ def positions_wrong(source, g):
             yield f"{node}: the position of {data['range']} is {first}-{last}"
 
 
-def compare(source, tree, g, lines, lenient=True):
+def rules(name):
+    """How strictly the graph of a case is compared, by the start of its name."""
+    return {"lenient": name.startswith("open-"), "decided": name.startswith(("decided-", "open-decided-"))}
+
+
+def compare(source, tree, g, lines, lenient=True, decided=False):
     """(problems, counts) of one graph and the lines javac gave for the file.
 
     ``lenient``: a constant or the end of a statement may depend on something outside the file.  The cases say so in
-    their name (``open-``); elsewhere such an answer is a difference."""
+    their name (``open-``); elsewhere such an answer is a difference.  ``decided``: also a variable of which the graph does
+    not say whether it is captured (``decided-``)."""
     problems, counts = list(positions_wrong(source, g)), Counter()
     uses, receivers, variables, types, params, methods, jumps = {}, {}, {}, {}, {}, {}, {}
     targets = {}
@@ -280,7 +286,9 @@ def compare(source, tree, g, lines, lenient=True):
             data = data_of[node]
             counts[f"declared\t{kind}"] += 1
             problems += [f"{at}: {name}: {p}" for p in compare_variable(data, row, (at, kind) in captured, counts)]
-            if data.get("captured_undecided") and node in used_inside:
+            if data.get("captured_undecided") and decided:
+                problems.append(f"{at}: whether {name} is captured is not decided")
+            elif data.get("captured_undecided") and node in used_inside:
                 problems.append(f"{at}: {name} is captured, the graph does not decide it")
             if data["name"] != name:
                 problems.append(f"{at}: variable {name!r}, the graph's {data['name']!r}")
@@ -507,7 +515,7 @@ def same(a, b):
         and list(a) == list(b)
 
 
-def check_file(name, raw, lines, pipeline, lenient=True):
+def check_file(name, raw, lines, pipeline, **how):
     """(problems, counts, times)"""
     source = raw.decode("utf-8")
     start = time.perf_counter()
@@ -519,7 +527,7 @@ def check_file(name, raw, lines, pipeline, lenient=True):
         return [f"{type(error).__name__}: {error}"], Counter(exceptions=1), (0, 0)
     built = time.perf_counter()
     invalid = J.validate_java_graph(g)
-    problems, counts = compare(source, tree, g, lines, lenient)
+    problems, counts = compare(source, tree, g, lines, **how)
     counts.update(files=1, nodes=len(g), edges=g.number_of_edges(), validation_problems=len(invalid))
     if not same(g, build_java_graph(source, path=name, tree=tree)):
         problems.append("a second build gives another graph")
@@ -744,8 +752,7 @@ def check_cases(args, classes, folder):
     for name, path in paths.items():
         span = spans[f"{name}/{path.name}"]
         if span is not None:
-            found, more, _ = check_file(path.name, path.read_bytes(), lines_of(output, span), pipeline,
-                                        lenient=name.startswith("open-"))
+            found, more, _ = check_file(path.name, path.read_bytes(), lines_of(output, span), pipeline, **rules(name))
             counts.update(more)
             if found:
                 problems[name] = found
@@ -754,8 +761,9 @@ def check_cases(args, classes, folder):
     return bool(problems) or counts["files"] != len(cases)
 
 
-# another file of the package: with it the method of an argument is generic or not
-OTHER_FILES = tuple("class M { static boolean b; static %s }" % method for method in
+# another file of the package: with it the method of an argument is generic or not (and an annotation from elsewhere)
+OTHER_FILES = tuple("@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface O { double i() default 0; } "
+                    "class M { static boolean b; static %s }" % method for method in
                     ("<Z> Z f(Z z) { return z; }", "Object f(Object z) { return z; }"))
 OPEN_CASES = FOLDER.with_name("java_open_cases")
 

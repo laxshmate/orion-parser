@@ -150,11 +150,12 @@ class IdAllocator:
     def scoped(self, path, name):
         """``path::name``; a clash (e.g. two anonymous tags) gets ``#2``, ``#3`` …"""
         base = f"{path}::{name}"
-        candidate = base
-        number = 1
+        number = self.counters.get(base, 1)     # those before it are taken
+        candidate = base if number == 1 else f"{base}#{number}"
         while candidate in self.used:
             number += 1
             candidate = f"{base}#{number}"
+        self.counters[base] = number
         self.used.add(candidate)
         return candidate
 

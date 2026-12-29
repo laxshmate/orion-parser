@@ -215,6 +215,14 @@ class JavaAttrOracle {
             return super.scan(tree, unused);
         }
 
+        /** Not the constructor that javac makes for an anonymous class: its type variables are the same elements as those
+            of the constructor that it calls. */
+        @Override
+        public Void visitMethod(MethodTree tree, Void unused) {
+            return trees.getElement(getCurrentPath()) instanceof Symbol.MethodSymbol m && (m.flags() & Flags.ANONCONSTR) != 0
+                    ? null : super.visitMethod(tree, unused);
+        }
+
         private void put(Element element, long position, TreePath path) {
             if (element != null && places.putIfAbsent(element, new Place(unit, position)) == null) paths.put(element, path);
         }
@@ -462,6 +470,8 @@ class JavaAttrOracle {
             if (side == Side.CLASS && shared.contains(tree)) return;
             long end = end(tree);
             if (end < 0 || positions.getStartPosition(unit, tree) < 0) return;
+            // behind a `var` in its own initializer javac has no type and says nothing (spec section 6.2)
+            if (element instanceof Symbol s && s.kind == Kinds.Kind.ERR) element = null;
             var kind = element == null ? "-" : element.getKind().toString();
             if ((name.toString().equals("this") || name.toString().equals("super")) && !kind.equals("CONSTRUCTOR")) {
                 lines.add("o\t" + end + "\t" + name + "\t" + (element == null ? "-" : ref(element.getEnclosingElement()))
@@ -586,7 +596,8 @@ class JavaAttrOracle {
                 lines.add("m\t" + pos(tree) + "\t" + element.getSimpleName() + "\t" + element.getKind() + "\t" + m.isStatic() + "\t"
                         + (tree.getBody() != null) + "\t" + m.isVarArgs() + "\t" + list(tree.getThrows()) + "\t" + written(tree.getReturnType())
                         + "\t" + list(tree.getParameters().stream().map(VariableTree::getType).toList()));
-            }            return super.visitMethod(tree, unused);
+            }
+            return super.visitMethod(tree, unused);
         }
     }
 }

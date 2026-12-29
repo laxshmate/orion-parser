@@ -97,6 +97,21 @@ def convert(value, kind):
     return kind, wrap(v, kind)
 
 
+_WIDER = {"int": 1, "long": 2, "float": 3, "double": 4}
+
+
+def assignable(value, kind, exact=True):
+    """Is a constant a value of a variable of the type (JLS §5.2)?  ``exact`` False: only its type is known."""
+    own, v = value
+    if own == kind:
+        return True
+    if own not in NUMERIC or kind not in NUMERIC:
+        return False
+    if kind in _WIDER:
+        return _WIDER.get(own, 0) < _WIDER[kind]
+    return own not in ("long", "float", "double") and (not exact or wrap(v, kind) == v)
+
+
 def _decimal(value, single):
     """The digits and the exponent (0.d1d2… × 10^e) of Double.toString / Float.toString (JDK 19 and later)."""
     if single:

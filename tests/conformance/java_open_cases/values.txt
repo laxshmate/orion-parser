@@ -1,0 +1,40 @@
+//# var-in-its-own-initializer
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; String s() default ""; byte y() default 0; int[] w() default { }; Class<?> c() default Object.class; }
+class C { } class Q<Z> { } enum E { X, Y } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int j = 1; static Object z = switch (1) { default -> { var j = switch (1) { default -> { M.f(M.b ? new @An(v = j) Q<>() { } : null); yield 1; } };  yield 1; } }; static Object y = switch (1) { default -> { for (var j = switch (1) { default -> { M.f(M.b ? new @An(v = j) Q<>() { } : null); yield 1; } }; ; ) { break; } yield 1; } }; static Object x = switch (1) { default -> { final var j = switch (1) { default -> { M.f(M.b ? new @An(v = j) Q<>() { } : null); yield 1; } };  yield 1; } }; }
+//# var-in-its-own-initializer-in-an-expression
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; String s() default ""; byte y() default 0; int[] w() default { }; Class<?> c() default Object.class; }
+class C { } class Q<Z> { } enum E { X, Y } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int j = 1; static final String i = "a"; static Object z = switch (1) { default -> { var j = switch (1) { default -> { M.f(M.b ? new @An(v = -j) Q<>() { } : null); M.f(M.b ? new @An(v = 2 - (j)) Q<>() { } : null); M.f(M.b ? new @An(w = { 1, j }) Q<>() { } : null); M.f(M.b ? new @An(v = (int) 1 + j) Q<>() { } : null); yield 1; } };  yield 1; } }; static Object y = switch (1) { default -> { var i = switch (1) { default -> { M.f(M.b ? new @An(s = "" + i) Q<>() { } : null); M.f(M.b ? new @An(s = i) Q<>() { } : null); M.f(M.b ? new @An(s = 1 + i) Q<>() { } : null); yield 1; } };  yield 1; } }; }
+//# var-with-the-type-of-a-var-around
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; String s() default ""; byte y() default 0; int[] w() default { }; Class<?> c() default Object.class; }
+class C { } class Q<Z> { } enum E { X, Y } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int q = 1, r = 2, p = 3, s = 4, t = 5, u = 6; static <X> void ff(X x, java.util.function.Consumer<X> c) { } static int g(Object x) { return 1; } static Object z = switch (1) { default -> { var j = switch (1) { default -> { if (false) { var q = j; var r = 1 + q; var u = r; for (var p : j) { M.f(M.b ? new @An(v = p) Q<>() { } : null); } ff(j, s -> M.f(M.b ? new @An(v = s) Q<>() { } : null)); ff(j, (var t) -> M.f(M.b ? new @An(v = t) Q<>() { } : null)); M.f(M.b ? new @An(v = q) Q<>() { } : null); M.f(M.b ? new @An(v = r) Q<>() { } : null); M.f(M.b ? new @An(v = u) Q<>() { } : null); } yield 1; } };  yield 1; } }; }
+//# var-with-the-type-of-a-call-on-a-var-around
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; String s() default ""; byte y() default 0; int[] w() default { }; Class<?> c() default Object.class; }
+class C { } class Q<Z> { } enum E { X, Y } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int q = 1, r = 2; static <X> void ff(X x, java.util.function.Consumer<X> c) { } static int g(Object x) { return 1; } static Object z = switch (1) { default -> { var j = switch (1) { default -> { if (false) { var q = g(j); var r = switch (1) { default -> j; }; M.f(M.b ? new @An(v = q) Q<>() { } : null); M.f(M.b ? new @An(v = r) Q<>() { } : null); } yield 1; } };  yield 1; } }; }
+//# var-in-the-initializer-of-another-var
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; String s() default ""; byte y() default 0; int[] w() default { }; Class<?> c() default Object.class; }
+class C { } class Q<Z> { } enum E { X, Y } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int j = 1; static Object z = switch (1) { default -> { var j = switch (1) { default -> { var i = switch (1) { default -> { M.f(M.b ? new @An(v = j) Q<>() { } : null); yield 1; } };  yield 1; } }; yield 1; } }; }
+//# var-with-the-type-of-a-method-of-a-var-around
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; String s() default ""; byte y() default 0; int[] w() default { }; Class<?> c() default Object.class; }
+class C { } class Q<Z> { } enum E { X, Y } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int q = 1; static Object z = switch (1) { default -> { var j = switch (1) { default -> { if (false) { var q = j.foo(1); M.f(M.b ? new @An(v = q) Q<>() { } : null); } yield 1; } };  yield 1; } }; }
+//# var-in-its-own-initializer-behind-an-unknown-parent
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; String s() default ""; byte y() default 0; int[] w() default { }; Class<?> c() default Object.class; }
+class C { } class Q<Z> { } enum E { X, Y } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A extends java.util.ArrayList<String> { static final int m = 1; static Object z = switch (1) { default -> { var j = switch (1) { default -> { final int m = 2; M.f(M.b ? new @An(v = (Integer) m + j) Q<>() { } : null); yield 1; } }; yield 1; } }; }
+//# late-choice-and-an-annotation-from-elsewhere
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; String s() default ""; byte y() default 0; int[] w() default { }; Class<?> c() default Object.class; }
+class C { } class Q<Z> { } enum E { X, Y } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int k = 1; void m() { final long k = 5; { M.f(M.b ? new @O(i = k) Q<>() { } : new @O(i = 1) Q<>() { }); } } }
+//# late-choice-and-constants-from-elsewhere
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; String s() default ""; byte y() default 0; int[] w() default { }; Class<?> c() default Object.class; }
+class C { } class Q<Z> { } enum E { X, Y } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final int k = 1, i = 0, h = 3; static final byte g = 1; void m() { final int k = Integer.MAX_VALUE, i = Integer.MIN_VALUE * 2, h = Integer.MAX_VALUE; final int g = Integer.MIN_VALUE * 2; { M.f(M.b ? new @An(v = k) Q<>() { } : null); M.f(M.b ? new @An(y = i + 127) Q<>() { } : null); M.f(M.b ? new @An(v = 1 / (h - 3 + 2)) Q<>() { } : null); M.f(M.b ? new @An(y = g) Q<>() { } : null); } } }
+//# late-choice-of-values-that-both-fit
+@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface An { int v() default 0; String s() default ""; byte y() default 0; int[] w() default { }; Class<?> c() default Object.class; }
+class C { } class Q<Z> { } enum E { X, Y } class P { static final int k = 1; static class S { static final int k = 2; } }
+class A { static final byte k = 1; static final String s = "a"; static final int c = 1; void m() { final char k = 'a'; final String s = "b"; final short c = 7; { M.f(M.b ? new @An(v = k) Q<>() { } : null); M.f(M.b ? new @An(y = k) Q<>() { } : null); M.f(M.b ? new @An(s = 1 + s) Q<>() { } : null); M.f(M.b ? new @An(w = { c, 2 }) Q<>() { } : null); M.f(M.b ? new @An(s = "" + c) Q<>() { } : null); } } }
