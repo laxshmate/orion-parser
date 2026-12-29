@@ -1999,7 +1999,7 @@ class CGrammar(DeclarationRules, LexicalRules):
             separator = self.builtin_separator(parser, kinds, takes)
             if separator is not None:
                 return separator
-        if top in _SPECIFIERS_ONLY or (top == "}" and any(k in ("aggregate_keyword", "ENUM") for k in kinds[-5:-1])):
+        if top in _SPECIFIERS_ONLY or top == ")" and specifier_closed(parser) or (top == "}" and any(k in ("aggregate_keyword", "ENUM") for k in kinds[-5:-1])):
             return None     # (declaration specifiers alone: "expected identifier or '('" … at the token)
         if takes("FUNCTION_OPEN") and kind not in _DECLARATION_SPECIFIER_TOKENS                 and self.reading_function_declarator(parser):
             # Clang's ParseDeclGroup: a file-scope declarator of a function followed by anything that is neither
@@ -3943,6 +3943,9 @@ class CGrammar(DeclarationRules, LexicalRules):
         if opened and any(sym.type == "STATIC" or sym.type in ("qualifiers", "qualifier_list") and sym.value
                           for sym in parser.symstack[opened:]):             # (an array that is not reduced yet)
             self.parameter_arrays[("unreduced", opened)] = parser.symstack[opened].lexpos
+        if opened and kinds[opened + 1:] == ["qualifiers", "*", "]"]:        # (`[*]`: as p_array_suffix has it)
+            begin = parser.symstack[opened].lexpos
+            self.chunk_error(begin, "star modifier used outside of function prototype", begin + 1)
         if kinds[-3:] != ["PARAM_OPEN", "parameters_opt", ")"] and not self.pending_chunks and not self.parameter_arrays:
             return
         found = next((i for i in range(len(kinds) - 1, 1, -1) if kinds[i] in (
