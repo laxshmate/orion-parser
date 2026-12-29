@@ -585,7 +585,7 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             first = None
         for at, until, message, early, start, acting, whole in unit.collected_semantic:
             specified = isinstance(acting, tuple) and acting[0] == "specifiers"
-            if at is not None and at > error.offset and "'regparm'" in message \
+            if at is not None and at > error.offset and re.search(r"'(?:regparm|vector_size|ext_vector_type)' ", message) \
                     and getattr(error, "message", "").startswith("'void' must be the first") and not (
                         specified and isinstance(acting[1], int) and acting[1] > getattr(error, "acted_from", acting[1])):
                 continue                # (written after the parameter list: made with it, once its parameters are read)
@@ -666,9 +666,11 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if operand is not None and start is not None and until is not None and start < operand < until:
                 continue                        # (an operator whose last operand is read)
             holds = start is not None and until is not None and start <= error.offset < until
-            if holds and specified and at is not None and at < error.offset \
-                    and getattr(error, "message", "").startswith("'void' must be the first"):
-                until = holds = False           # (both of the type of a cast: the parts before the function's are made first)
+            if holds and at is not None and ((specified or acting is None and _VECTOR_TYPE_ERROR.search(message))
+                                             and at < error.offset or at > error.offset and _TYPE_NAME_ERROR.search(
+                    message)) and getattr(error, "message", "").startswith(
+                        ("'void' must be the first", "array qualifiers and static require")):
+                until = holds = False           # (both of the type of a cast: what is farther from the name is made first)
             bound = typo_limit if early or not holds else limit
             if at is not None and at < bound and until is not None and until <= bound:
                 if proto and re.fullmatch(r"[A-Za-z_$][\w$]*\s*", unit.source[at:error.offset]):
