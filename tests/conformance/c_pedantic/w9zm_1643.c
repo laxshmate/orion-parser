@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); _Atomic(__attribute__((regparm(9))) __typeof__(int[-1]) __attribute__((cleanup(u))) [u]) k;
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); struct z { _Atomic(int [2]) __attribute__((unused)) : y __attribute__((aligned(3))); __attribute__((mode(ZZ))) long __attribute__((vector_size(3))) (b) ; };

@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); void h(int n) { if (n++) _Static_assert(0, "n"); else ({ u; }); } int z[-1];
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); void h(void) { (void)(_Atomic(int [2]) *)0b11; return 2; goto X; 2; }

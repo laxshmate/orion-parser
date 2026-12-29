@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wgnu"
-struct t; struct z { int (*f)(union t { int a; long b; } (*x)(void), int y __attribute__((aligned(sizeof(union t))))); };
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int k = sizeof(int (*)(__attribute__((vector_size(3))) int * [[deprecated]], int __attribute__((section(1))) __attribute__((section(1))), struct { int a[-1]; } , __attribute__((vector_size(3))) const [[deprecated]] [2] __attribute__((mode(ZZ))))) + 1 = 2;

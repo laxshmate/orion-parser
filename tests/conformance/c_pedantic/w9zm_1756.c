@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; union r; int y, *p, ar[3]; float fl; typedef int T; typedef int V4 __attribute__((vector_size(16))); enum e { E0, E1 = 4 }; int vf(void); void vv(void); extern struct q *qp; void h(int n) { _Noreturn int (*x)(void) __attribute__((regparm(9))) = x; }
+struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); struct z { __typeof__(vf) __attribute__((vector_size(16))) : 0; int b; };

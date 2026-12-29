@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int f( int __attribute__((aligned(3))) (*)[0] , __attribute__((unused)) int __attribute__((mode(ZZ))) (*b)(void, int) , [[deprecated]] int __attribute__((mode(ZZ))) );
+struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); void h(int n) { _Static_assert(0, "n"); switch (u) y; ({ return ({ int x[-1]; }); while (!sv) break 5; }); }

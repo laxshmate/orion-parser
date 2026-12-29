@@ -1,0 +1,1 @@
+struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); int f(int, ...); register int (f)(a, b)  int b; struct q a; { L: ; goto M; } int z = u;

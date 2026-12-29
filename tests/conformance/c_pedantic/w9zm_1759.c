@@ -1,1 +1,1 @@
-struct s { int m; char c; double d; } sv; int y, *p, ar[3]; double fl; int vf(void); void vv(void); typedef int T; enum e { E0, E1 }; _Alignas(__attribute__((unused)) _Float16) int k;
+struct s { int m; double d; } sv; union r; int y, *p, ar[3]; float fl; typedef int T; typedef int V4 __attribute__((vector_size(16))); enum e { E0, E1 = 4 }; int vf(void); void vv(void); extern struct q *qp; int x[sizeof( _Atomic(int[2]) __attribute__((vector_size(u))))];

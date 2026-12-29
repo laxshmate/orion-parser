@@ -900,7 +900,9 @@ class CGraphBuilder(FlowFacts, SemanticChecks, TypeChecks, VectorChecks, DeclChe
     def type_name_of(self, node, type_name, start=50, record=True, evaluated=False):
         """A type name used by an operator: ``operand_type``, type edges and its array bounds as nodes."""
         if (self.attribute_offsets and self.type_name_groups(type_name) != ([], []) or any(
-                isinstance(s, dict) and s.get("type") == "AtomicType" for s in type_name["specifiers"])) \
+                isinstance(s, dict) and s.get("type") == "AtomicType" for s in type_name["specifiers"]) or any(
+                d["type"] == "ArrayDeclarator" and isinstance(d.get("size"), dict) and not self.read_at_once(d["size"])
+                for d in self.chain(type_name["declarator"])[1])) \
                 and not self.defines_tag(type_name):
             # (the bounds are read before the type is made: `sizeof(__attribute__((regparm(9))) int[y.m])`)
             self.type_name_read(type_name)

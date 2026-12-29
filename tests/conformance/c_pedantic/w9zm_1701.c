@@ -1,1 +1,1 @@
-struct s { int m; long l; } sv; enum e { E0, E1 = 8 }; typedef int T; int y; int *ip; __builtin_va_list ap; void vf(void); int x __attribute__((aligned(_Generic(y, _Alignas(8) int __attribute__((packed)) (void): 8, default: 8))));
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); struct z { long __attribute__((aligned(3))) : _Alignof(y) __attribute__((aligned(y.m))); __attribute__((aligned(u))) _Alignas(08) int __attribute__((aligned(y.m))) *b ; };

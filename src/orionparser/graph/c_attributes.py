@@ -507,7 +507,13 @@ class AttributeChecks:
                     return
                 self.define_tags(e)
                 self.about(self.argument_place(start, end))
-                self.attribute_undeclared(e)
+                typos = self.hold(self.attribute_undeclared, e)
+                if typos and typos[0][1].startswith("use of undeclared identifier"):
+                    # (a typo is corrected once its full expression is read: what is wrong before it comes first)
+                    self.release([kept for kept in self.hold(self.attribute_operands, e)
+                                  if self.found_in(kept)[1] <= typos[0][0]][:1])
+                    self.about(self.argument_place(start, end))
+                self.release(typos)
                 self.attribute_operands(e)
                 self.about(self.argument_place(start, end))
                 self.size_expression_pedantic(e)
