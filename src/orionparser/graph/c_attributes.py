@@ -289,7 +289,8 @@ class AttributeChecks:
                 # extension, a statement expression at file scope as they are read)
                 # (`u + )`: "expected expression" at once, the typo is not corrected)
                 own = self.attribute_around_name(start)
-                error = error if error.message != "expected ')'" or error.partial is not None else next((_Syntax(t[2], f"use of undeclared identifier '{t[1]}'") for i, t in enumerate(tokens)
+                error = error if error.message not in ("expected ')'", "type name does not allow storage class to be specified") \
+                    or error.partial is not None else next((_Syntax(t[2], f"use of undeclared identifier '{t[1]}'") for i, t in enumerate(tokens)
                               if t[0] == "name" and t[2] < error.offset and self.lookup(t[1]) is None
                               and self.attribute_around_name(t[2]) == own and not t[1].startswith("__attribute")
                               and t[1] not in _TYPE_WORDS and t[1] not in _OPERATOR_WORDS
@@ -534,8 +535,11 @@ class AttributeChecks:
         first (`__typeof__(int[-1]) __attribute__((section(1)))`: check_type_name)."""
         begin = next((self.start_of(s) for s in type_name["specifiers"] if isinstance(s, dict)
                       and s.get("type") in ("GNUTypeof", "AtomicType")), None)
-        self.check_attribute_parse([g for g in self.type_name_groups(type_name)[0] if begin is None or g < begin])
+        groups = [g for g in self.type_name_groups(type_name)[0] if begin is None or g < begin]
+        tag = next((self.start_of(s) or 0 for s in type_name["specifiers"] if isinstance(s, dict) and s.get("tag")), 0)
+        self.check_attribute_parse([g for g in groups if g < tag])
         self.type_name_tags(type_name)
+        self.check_attribute_parse([g for g in groups if g >= tag])
 
     def type_name_tags(self, type_name):
         """The tags a type name names, of the kind declared (`_Atomic(union s [1.5])`: before its bounds)."""
