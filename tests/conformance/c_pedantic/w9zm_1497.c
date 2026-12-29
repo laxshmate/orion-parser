@@ -1,2 +1,1 @@
-typedef float F4 __attribute__((ext_vector_type(4))); typedef int I4 __attribute__((ext_vector_type(4))); typedef int I2 __attribute__((ext_vector_type(2))); typedef int I3 __attribute__((ext_vector_type(3))); typedef unsigned char C8 __attribute__((ext_vector_type(8))); typedef int G4 __attribute__((vector_size(16))); extern I4 e; static const I4 c = {1,2,3,4}; I4 *p; G4 g;
-void h(void) { __typeof__(((struct { I4 v; }){{1,2,3,4}}).v.sF) z = 1; }
+struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int k[__builtin_offsetof(__attribute__((ext_vector_type(0))) _Atomic(int) (* __attribute__((aligned(3), aligned(u))))(void), m)];

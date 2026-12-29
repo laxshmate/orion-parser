@@ -1,1 +1,1 @@
-struct s { int m; long l; int w : 3; }; union uu { int a; }; enum e { E0, E1 = 8 }; typedef int T; extern int g[]; int y; int *ip; struct s sv; struct q; struct q *qp; void vf(void); int f(x) restrict int x[*qp] __attribute__((vector_size())); { return 0; }
+struct s { int m; char c; double d; } sv; int y, *p, ar[3]; double fl; int vf(void); void vv(void); typedef int T; enum e { E0, E1 }; int f1(int); int f2(int, int); int fn(); int fv(int, ...); int h(void) { int k[__builtin_choose_expr(fl, u2, 1)]; return 0; }

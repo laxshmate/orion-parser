@@ -1,1 +1,2 @@
-struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); struct z { struct s : (y = 1) [[deprecated]]; [[deprecated]] __typeof__(y.m) __attribute__((section(1))) *b __attribute__((aligned(08))); __attribute__((aligned(08))) __typeof__(u) __attribute__((aligned(3))) c[2][y] __attribute__((section(1)))) void d : 0 __attribute__((mode(ZZ))); };
+typedef int T; struct k { int m; int n[4]; } ks, *kp; int x, y, arr[4]; int *ip; double d; int g(int, int); int g1(int); typedef float V4 __attribute__((ext_vector_type(4))); V4 v4; struct q; struct q *qp; void vf(void);
+void h(int a[__builtin_choose_expr((int)sizeof(int[arr]), (int)sizeof(int[u]), kp->m)], int b[({ uu; y; })]);

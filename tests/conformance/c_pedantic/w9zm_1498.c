@@ -1,1 +1,1 @@
-struct s { int m; double d; } sv; union r; int y, *p, ar[3]; float fl; typedef int T; typedef int V4 __attribute__((vector_size(16))); enum e { E0, E1 = 4 }; int vf(void); void vv(void); extern struct q *qp; void h(void) { int x; _Alignas(1.5) __typeof__(int[-1]) *const x = u; }
+struct s { int m; double d; } sv; int y, *p, ar[3]; float fl; typedef int T; int vf(void); void vv(void); int g1(int); int printf(const char *, ...); void h(int n) { _Static_assert(0, "n"); switch (u) y; ({ return ({ int x[-1]; }); while (!sv) break 5; }); }
