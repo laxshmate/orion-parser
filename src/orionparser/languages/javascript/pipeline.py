@@ -537,7 +537,7 @@ class Grammar(FunctionAndObjectRules, ControlFlowRules, BindingRules, StrictRule
             p[0] = p[1]
             return
         left = p[1]
-        if p[2] == "=":
+        if p[2] == "=" or not self.check_assignment_targets and left["type"] in {"ArrayExpression", "ObjectExpression"}:
             left = assignment_pattern(self, left, p.lexpos(2), allow_expression=not self.check_assignment_targets)
         elif self.check_assignment_targets and not self.is_simple_target(left, p.lexpos(2)):
             raise self.error(p.lexpos(2), "invalid assignment target")
@@ -1078,7 +1078,6 @@ def statement_tokens(grammar, parser, collected):
     yield goal
     dialect_token = getattr(grammar, "dialect_token", None)
     await_context_boundaries = getattr(grammar, "await_context_boundaries", None)
-    provisional_tokens = grammar.provisional_expression_tokens if getattr(grammar, "recover_regexp", False) else None
     skip_doc_margin = getattr(grammar, "in_jsdoc_parameter_type", None)
     stream = grammar.raw_tokens()
     upcoming = deque()
@@ -1092,21 +1091,14 @@ def statement_tokens(grammar, parser, collected):
     scope = "module" if grammar.source_type == "module" else "ordinary"
     delimiters = []
     while token is not None:
-        if hasattr(token, "provisional_lexical_error"):
-            grammar.script_pass.record(token.provisional_lexical_error)
         if hasattr(token, "legacy_number_code"):
             grammar.report_legacy_number(token, previous)
-        if hasattr(token, "invalid_character") and not grammar.recover_invalid_character(parser, token, peek, upcoming):
-            token = upcoming.popleft() if upcoming else next(stream, None)
-            continue
         if (token.type == "MULTIPLY" and skip_doc_margin and previous
                 and token.lineno > getattr(previous, "end_line", previous.lineno) and skip_doc_margin(parser)):
             # The scanner skips at most one leading asterisk per returned token.
             token = upcoming.popleft() if upcoming else next(stream, None)
             if token is None:
                 break
-        if provisional_tokens and previous:
-            yield from provisional_tokens(parser, previous, token)
         original_kind = token.type
         buffered = None
         if (token.value in _WORDS_AFTER_LINE_BREAK and token.type in {"IDENTIFIER", "RESERVED", "LET"} and previous
@@ -1150,8 +1142,8 @@ def statement_tokens(grammar, parser, collected):
             token.await_expression = True
         if needs_scope:
             token.enclosing_scope = yield_scope
-        if contextual_word and token.value == "await" and not getattr(token, "script_await", False) and yield_scope in {"module", "async", "async generator",
-                                                      "async parameters", "async generator parameters"}:
+        if (contextual_word and token.value == "await" and yield_scope in {"module", "async", "async generator",
+                                                      "async parameters", "async generator parameters"}):
             token.await_expression = getattr(token, "await_expression", False) or yield_scope != "module"
             token.type = "RESERVED"
             if grammar.source_type != "module" and not dialect_token and names_function_expression(parser):
@@ -1247,8 +1239,6 @@ def statement_tokens(grammar, parser, collected):
                 yield inserted_semicolon(previous)
         if token.value in {"/", "/="} and not accepts_lookahead(parser, token.type) and accepts_lookahead(parser, "REGEXP"):
             read_regexp(grammar, token)
-            if getattr(token, "unterminated_regexp", False):
-                upcoming.clear()
             original_kind = "REGEXP"
         if token.type in grammar.lexical_dialect_types:
             original_kind = token.type

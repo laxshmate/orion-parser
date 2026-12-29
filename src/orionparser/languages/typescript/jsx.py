@@ -1,11 +1,9 @@
 """JSX text, tag and expression lexical modes for TSX source files."""
-from copy import copy
 import re
 
 from ply import lex
 
-from orionparser.languages.javascript.identifiers import identifier_char, scan_identifier
-from orionparser.languages.javascript.pipeline import accepts_lookahead, inserted_token
+from orionparser.languages.javascript.pipeline import accepts_lookahead
 from orionparser.languages.javascript.strings import read_string
 
 _LINE_BREAKS = re.compile(r"\r\n|[\r\n\u2028\u2029]")
@@ -46,16 +44,7 @@ class JsxRules:
             if not (char and (char == ">" or self.identifier_char(char, first=True)
                               or (char == "\\" and self.identifier_escape_digits_end(start, True) is not None))):
                 error = self.token_error(token, "expression expected", 1109)
-                if self.script_pass is None:
-                    raise error
-                # Let yacc read '<' as a binary operator after the missing
-                # operand. A later slash must then use the JS lexical goal.
-                (self.script_pass.report if self.exact_first_pass else self.script_pass.record)(error)
-                upcoming.appendleft(copy(token))
-                token.type, token.value, token.end_pos = "IDENTIFIER", "", token.lexpos
-                token.escaped = False
-                token.missing_identifier = True
-                return
+                raise error
         token.type = "JSX_LT"
         self.jsx_elements.append(self.jsx_mode)
         self.jsx_mode = "tag"
@@ -103,36 +92,7 @@ class JsxRules:
             context = "after closing tag name" if closing else "where a JSX identifier was expected"
             reason = f"{token.value!r} {context}"
         error = self.token_error(token, reason, 1005 if closing else 1003)
-        if self.script_pass is None:
-            raise error
-        self.script_pass.record(error)
-        if expects_name and token.type in {"JSX_DOT", "JSX_COLON", "ELLIPSIS", "SEMICOLON", "RBRACE"}:
-            if previous.type in {"JSX_DOT", "JSX_COLON"}:
-                # Complete the missing component before examining the punctuation again.
-                upcoming.appendleft(copy(token))
-            token.type, token.value, token.end_pos = "JSX_NAME", "", token.lexpos
-        elif ((closing or token.type == "NUMBER") and self.jsx_mode == token.jsx_name_mode
-              and self.lexer.lexpos == token.lexpos + len(token.value) and self.jsx_elements):
-            # The compiler finishes this tag before the unexpected token and
-            # reads it again in the enclosing JS expression or JSX children.
-            boundary = "JSX_GT" if closing else "JSX_SLASH_GT"
-            if not accepts_lookahead(parser, boundary):
-                raise error
-            self.jsx_mode = self.jsx_elements.pop()
-            resume = token.lexpos
-            upcoming.clear()
-            if self.jsx_mode == "js" and accepts_lookahead(parser, boundary, "SEMICOLON"):
-                # A completed JSX statement can be followed by another
-                # expression. A stray dot or colon does not start that statement.
-                upcoming.appendleft(inserted_token(previous, "SEMICOLON", ";"))
-                if token.type in {"JSX_DOT", "JSX_COLON"}:
-                    resume += len(token.value)
-            self.lexer.lexpos, self.lexer.lineno = resume, token.lineno
-            token.type, token.value, token.end_pos = boundary, "", token.lexpos
-            token.pending_jsx_tokens = upcoming
-        else:
-            raise error
-        del token.jsx_name_mode
+        raise error
 
     def closing_tag_in_expression(self, parser, token, previous, upcoming):
         if accepts_lookahead(parser, "EMPTY_SEMI"):
@@ -163,33 +123,7 @@ class JsxRules:
                     break
             else:
                 raise error
-        if self.script_pass is None:
-            raise error
-        if kind in {"SEMICOLON", "EMPTY_SEMI"}:
-            self.script_pass.record(error)
-            token.in_js_expression = False
-            token.type, token.value = kind, value
-            return
-        if not self.jsx_exprs or self.jsx_exprs[-1][0] != "text":
-            raise error
-        self.script_pass.record(error)
-        closing = copy(token)
-        if kind == "JSX_EXPR_END":
-            # Resume tag scanning at the original delimiter, after the
-            # provisional tree has closed any nested calls and expressions.
-            closing.in_js_expression = False
-            self.lexer.lexpos, self.lexer.lineno = token.lexpos + 2, token.lineno
-            self.jsx_exprs.pop()
-            self.jsx_mode = "close"
-            upcoming.clear()
-        elif kind == "RBRACE" and self.jsx_exprs[-1][1]:
-            self.jsx_exprs[-1][1] -= 1
-        if kind in {"JSX_EXPR_END", "RBRACE"} and self.template_braces and self.template_braces[-1]:
-            self.template_braces[-1] -= 1
-        upcoming.appendleft(closing)
-        token.type, token.value, token.end_pos = kind, value, token.lexpos
-        token.in_js_expression = False
-        token.escaped = False
+        raise error
 
     def check_jsx_eof(self, parser, token, previous):
         if token.mode == "text":
@@ -208,11 +142,7 @@ class JsxRules:
         if previous.type == "JSX_EQUALS":
             raise self.token_error(token, "expected '{' or JSX element", 1145)
         error = self.token_error(token, "expected '/' in JSX opening tag", 1005)
-        if self.script_pass is None or not accepts_lookahead(parser, "JSX_SLASH_GT"):
-            raise error
-        self.script_pass.record(error)
-        token.type = "JSX_SLASH_GT"
-        self.jsx_mode = self.jsx_elements.pop()
+        raise error
 
     def jsx_token(self, kind, start, end):
         token = lex.LexToken()
@@ -261,10 +191,7 @@ class JsxRules:
             if not match:
                 error = self.error(start, "unescaped " + char + " in JSX text",
                                    code=1382 if char == ">" else 1381, length=1)
-                if self.script_pass is None:
-                    raise error
-                self.script_pass.record(error)
-                return self.jsx_token("JSX_TEXT", start, start + 1)
+                raise error
             if source.startswith("<", match.end()) and CONFLICT_MARKER.match(source, match.end()):
                 raise self.error(match.end(), "merge conflict marker", code=1185, length=7)
             return self.jsx_token("JSX_TEXT", start, match.end())
@@ -307,11 +234,6 @@ class JsxRules:
             if not name:
                 token.jsx_escape_error = self.invalid_character_error(start, char)
                 end = start + 1
-                if self.script_pass is not None and identifier_char(char, first=True):
-                    end, _ = scan_identifier(source, start, self.error, identifier_char, jsx_name=True,
-                                             recover_escape=lambda offset, first: None)
-                elif self.script_pass is not None and token.jsx_escape_error.code == 1127:
-                    token.invalid_character = token.jsx_escape_error
             token.value = source[start:end]
             self.lexer.lexpos = token.end_pos = end
             return token
@@ -342,9 +264,7 @@ class JsxRules:
     def report_adjacent_jsx(self, node):
         error = self.error(node.jsx_start, "JSX expressions must have one parent element", code=2657,
                            length=node.jsx_end - node.jsx_start)
-        if self.script_pass is None:
-            raise error
-        self.script_pass.record(error)
+        raise error
 
     def p_jsx_adjacent(self, p):
         """jsx_adjacent : jsx JSX_ADJACENT jsx
@@ -403,35 +323,9 @@ class JsxRules:
 
     def p_jsx_close_name(self, p):
         "jsx_close_name : JSX_CLOSE_LT jsx_tag"
-        # This reduction runs with '>' as lookahead. The stack ends with
-        # the current opening element and its children, including at EOF
-        # immediately after the closing tag.
-        opening = p.stack[-2]
-        if not same_name(p[2], opening.value["name"]):
-            parent = p.stack[-4] if len(p.stack) >= 4 and p.stack[-3].type == "jsx_children" else None
-            if parent and parent.type in {"jsx_opening", "jsx_typed_opening"} and same_name(parent.value["name"], p[2]):
-                error = self.error(opening.name_start, "unclosed JSX element", code=17008,
-                                   length=opening.name_end - opening.name_start)
-                if self.script_pass is None:
-                    raise error
-                self.script_pass.record(error)
-                # The scanner already left the child when it read the '>'
-                # lookahead. The parent consumes the same closing tag next.
-                self.source_lookahead.pending_jsx_tokens.clear()
-                self.lexer.lexpos, self.lexer.lineno = p.lexpos(1), p.lineno(1)
-                self.jsx_mode = "text"
-                p[0] = {"type": "JSXClosingElement", "name": {"type": "JSXIdentifier", "name": ""}}
-                return
-            start = p.lexpos(1) + 2
-            error = self.error(start, "mismatched JSX closing tag", code=17002, length=p.slice[2].name_end - start)
-            if self.script_pass is None:
-                raise error
-            self.script_pass.record(error)
         p[0] = {"type": "JSXClosingElement", "name": p[2]}
 
     def set_jsx_span(self, p):
-        if self.script_pass is not None:
-            self.script_pass.has_jsx = True
         closing = p.slice[-1]
         p.set_lexpos(0, closing.lexpos)
         p.slice[0].jsx_start = getattr(p.slice[1], "jsx_start", p.lexpos(1))

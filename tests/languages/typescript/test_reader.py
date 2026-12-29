@@ -30,10 +30,20 @@ def verdict(name, source):
     ("x.mts", "await /x/;\n(await /----/); static\n}", (1109, 34, 1)),
     ("x.mts", "await /" + "a@b," * 400 + "/;\nf(a) let;", (1005, 1615, 3)),
     ("x.mts", "{ Foo {\nawait /x/; } }", (1434, 2, 3)),
+    ("x.tsx", "import q from 'q';\nawait /a.b/\na, (a = [await /\\d/])\n{ b: 1 }\nawait x;", (1127, 47, 0)),
+    ("x.mts", "async (await /x/)\n: T => 1", (1109, 18, 1)),
+    ("x.d.mts", "await /let ~=,?/g; declare module 'm'{const await:1}", (1005, 11, 1)),
     # type arguments are no type arguments before an operand
     ("x.ts", "x = a<T>@b class {};", ["ExpressionStatement"]),
     # the reserved word is only reported where a parameter needs a name
     ("x.mts", "await f();\nfunction f(function: T) {}", (1390, 22, 8)),
+    # the number of a diagnostic does not need any await
+    ("x.ts", "class C { [a:]: T }", (1110, 13, 1)),
+    ("x.ts", "const x = { a: 1; b: 2 };", (1005, 16, 1)),
+    ("x.ts", "interface I { a b }", (1131, 14, 1)),
+    ("x.tsx", "<a><b></a>;", (17008, 4, 1)),
+    ("x.ts", "let x: A | (a) => b;", (1385, 10, 9)),
+    ("x.ts", "fucntion f() {}", (1435, 0, 8)),
 ])
 def test_diagnostics(name, source, expected):
     assert verdict(name, source) == expected
@@ -61,3 +71,31 @@ def test_the_first_diagnostic_does_not_read_the_whole_file():
     start = time.process_time()
     assert verdict("x.mts", "await x;\nf(a) let;\n" + "f(a);\n" * 50_000)[1] == 14
     assert time.process_time() - start < 2
+
+
+@pytest.mark.parametrize("source, kind", [
+    ("x ? y", "ExpressionStatement"), ("f(a", "ExpressionStatement"), ("do a", "DoWhileStatement"), ("enum", "TSEnumDeclaration"), ("throw", "ThrowStatement"),
+    ("interface I", "TSInterfaceDeclaration"), ("`a${b", "ExpressionStatement"), ("'a", "ExpressionStatement"), ("1e+", "ExpressionStatement"),
+    ("(a: b)", "ExpressionStatement"), ("import", "ImportDeclaration"), ("type A = { b: c", "TSTypeAliasDeclaration"), ("switch (a) {", "SwitchStatement"),
+    ("var a: T<U", "VariableDeclaration"), ("declare global", "TSModuleDeclaration"),
+])
+def test_a_statement_that_ends_before_its_last_part(source, kind):
+    """What is missing is reported where the next statement starts.  That one is read again, so the diagnostic is lost."""
+    again = "\nexport const c = await /x/;"
+    assert verdict("x.mts", source + again) == [kind, "ExportNamedDeclaration"]
+    if source not in {"throw", "declare global"}:
+        assert verdict("x.mts", source + "\nexport const c = 1;")[1] == len(source) + (source not in {"'a", "1e+"})
+
+
+@pytest.mark.parametrize("name, shape", [
+    ("x.mts", "[(a@"), ("x.ts", "(a="), ("x.ts", "async("), ("x.ts", "f<{a:"), ("x.ts", "a<"), ("x.ts", "<T>(a="), ("x.ts", "a?(b="), ("x.ts", "([{a:"),
+])
+def test_nested_attempts_take_linear_time(name, shape):
+    start = time.process_time()
+    assert isinstance(verdict(name, shape * 2000)[0], int)
+    assert time.process_time() - start < 5
+
+
+def test_the_reader_stops_where_the_compiler_fails():
+    # The compiler itself raises an exception: "await" starts no declaration behind a decorator.
+    assert verdict("x.mts", "@a await x;")[0] is None

@@ -137,7 +137,7 @@ class JSDocTypeRules:
 
     def p_jsdoc_function_name(self, p):
         "ts_atom : DOC_FUNCTION_NAME"
-        p[0] = {"type": "TSTypeReference", "typeName": {"type": "Identifier", "name": p[1]}, "typeArguments": None}
+        p[0] = {"type": "TSTypeReference", "typeName": {"type": "Identifier", "name": p[1], "range": self.span_of(p, 1, 1)}, "typeArguments": None}
 
     def p_jsdoc_function(self, p):
         """ts_atom : DOC_FUNCTION DOC_OPEN doc_parameters RPAREN

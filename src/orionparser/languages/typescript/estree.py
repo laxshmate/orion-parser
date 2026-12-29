@@ -50,6 +50,17 @@ class Shaper(JavaScriptShaper):
         self.jsx_spans = []
         self.empty_tokens = []        # (offset, kind) of the tokens the reference makes for what is missing
 
+    def fix(self, node):
+        behind = node.pop("endBehind", None)
+        node = super().fix(node)
+        span = node.get("range")
+        if behind is not None:
+            span[1] = behind
+        if span is not None and span[0] > span[1]:
+            # Something missing: the search for its first token has gone on to what stands behind it.
+            span[0] = span[1] - (node["type"] == "TSEmptyBodyFunctionExpression")
+        return node
+
     def apply_table(self, node):
         # `declare global` without a block: the reference writes `body: null` (a string-named module has no `body` at all)
         bodyless_global = node["type"] == "TSModuleDeclaration" and node.get("kind") == "global" and node.get("body") is None
@@ -64,16 +75,20 @@ class Shaper(JavaScriptShaper):
         if span is None:
             return
         if kind in ("Identifier", "JSXIdentifier", "PrivateIdentifier"):
-            if kind == "Identifier" and node["name"] == "" and span[0] == span[1]:
-                self.empty_tokens.append((span[0], "Identifier"))    # a name or an operand that is missing in the first pass
+            if kind == "Identifier" and node["name"] == "" and span[0] >= span[1]:
+                # A name or an operand that is missing in the first pass, perhaps with the token before it.  They are noted from right to left.
+                self.empty_tokens.append((span[1], "Identifier"))
+                if node.pop("afterMissing", None):
+                    self.empty_tokens.append((span[1], "Punctuator"))
             else:
                 self.identifier_starts[span[0]] = kind
-        elif kind == "ConditionalExpression":
-            arm = node["alternate"]
-            if arm.get("name") == "" and arm.get("range") == [node["consequent"]["range"][1]] * 2:
-                self.empty_tokens.append((arm["range"][0], "Punctuator"))    # the colon is missing too
-        elif kind == "TemplateElement" and span[0] == span[1]:
-            self.empty_tokens.append((span[0], "Template"))
+        elif kind == "ArrowFunctionExpression":
+            if "missingArrow" in node:
+                self.empty_tokens.append((node.pop("missingArrow"), "Punctuator"))
+        elif kind in {"TemplateLiteral", "TSTemplateLiteralType"}:
+            start, end = node["quasis"][-1]["range"]
+            if start == end:
+                self.empty_tokens.append((end, "Template"))
         elif kind == "MemberExpression" and not node.get("computed"):
             # typescript-estree: names of a property access inside JSX are JSXIdentifier tokens
             for part in (node["object"], node["property"]):
@@ -159,7 +174,7 @@ class Shaper(JavaScriptShaper):
             else:
                 label = "Punctuator"
             tokens.append({"type": label, "value": text[1:] if label == "PrivateIdentifier" else text, "range": [start, end]})
-        for offset, label in self.empty_tokens:
+        for offset, label in reversed(self.empty_tokens):
             at = 0
             while at < len(tokens) and (tokens[at]["range"][0] < offset or tokens[at]["range"] == [offset, offset]):
                 at += 1
