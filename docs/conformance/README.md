@@ -1010,6 +1010,7 @@ A file with `await` is read twice, as in `reparseTopLevelAwait`. In the first re
 These details of the compiler decide much of the result, and follow from the rules without any case of their own:
 
 * A statement that is read again belongs to no list. Where a token starts no statement, the compiler reads an expression there (`await (x)⏎}` is TS1109, `=>` TS1005, `public y` TS1434), and "declaration or statement expected" (TS1128) only between the statements that are kept (`await f()⏎}`: this `await` is an operator in both readings, so nothing is read again).
+* An identifier that has two escapes loses the text between them when the second one has braces (`a\u{62}c\u{64}` is the name `abd`), so a keyword that is written this way is an ordinary name.
 * Decorators without a declaration become an empty declaration (`TSMissingDeclaration`). It is no mark of a module, whatever modifiers it has: `export @a` leaves a `.ts` file a script.
 * Diagnostics are looked up by their place. One at a token that was skipped before the first statement, or behind the end of a kept statement, disappears when a statement is read again. A kept statement can therefore lack its end in an accepted file (`do a⏎export const c = await /x/;`).
 * A parenthesis at which the first reading has failed to read an arrow function starts none in the second one either.
@@ -1024,24 +1025,25 @@ The inputs of the earlier rounds and new random ones, compared with TypeScript 5
 
 | inputs | cases | agree | without a reference | accepted by the compiler only | another tree | another diagnostic, or accepted by Orion only |
 |---|---|---|---|---|---|---|
-| the sets of the earlier rounds | 387,935 | 386,654 | 1,180 | 44 | 57 | 0 |
-| the attacks of the last round | 122,137 | 121,375 | 729 | 3 | 30 | 0 |
-| eight seeds that led to corrections | 615,811 | 612,487 | 3,282 | 37 | 5 | 0 |
-| comments and cut code | 96,524 | 96,483 | 25 | 9 | 7 | 0 |
-| mutated real tests | 40,000 | 39,983 | 1 | 4 | 12 | 0 |
-| five seeds after the last correction | 444,882 | 442,691 | 2,146 | 33 | 12 | 0 |
+| the sets of the earlier rounds | 387,935 | 386,691 | 1,180 | 28 | 36 | 0 |
+| the attacks of the last round | 122,137 | 121,387 | 729 | 1 | 20 | 0 |
+| ten seeds that led to corrections | 863,770 | 859,352 | 4,335 | 34 | 49 | 0 |
+| one kind of input each: comments, cut code, words and numbers, templates, JSX, rows of tokens | 696,524 | 694,850 | 1,160 | 146 | 368 | 0 |
+| mutated real tests | 40,000 | 39,985 | 1 | 2 | 12 | 0 |
+| six seeds after the last correction | 815,861 | 812,504 | 3,083 | 107 | 167 | 0 |
 
-"Without a reference" are inputs on which the reference crashes. Each new seed has random statements around an awaited regular expression, real TypeScript code with typing errors, comments between the statements of the two readings, and code that is cut behind a token. For every input that does not agree, the six earlier states of this parser were run as well: none of them was right on it, or accepted what is rejected now.
+"Without a reference" are inputs on which the reference crashes. Each new seed has random statements around an awaited regular expression, real TypeScript code with typing errors, comments between the statements of the two readings, code that is cut behind a token, words with escapes, numbers and templates, JSX, types of JSDoc, wrong regular expressions, rows of tokens, and ordinary code with other words and line breaks. For every input that does not agree, the six earlier states of this parser were run as well: none of them was right on it, or accepted what is rejected now.
 
-`check_ts_diag_variants.py` has the forms of all corrections as groups. `broken` takes 35 pieces of code of every kind (declarations, types, expressions, JSX), and drops, doubles or replaces each of their tokens, mostly without any `await`. `cut` ends 65 pieces of code behind each of their tokens, before a statement that is read again. `arrows` has the parentheses with an `await` or a dotted name before `:` or `=>` too, which were left out before. `KNOWN` holds the differences that are left with the wrong answer to each, so that another wrong answer is found.
+`check_ts_diag_variants.py` has the forms of all corrections as groups. `broken` takes 35 pieces of code of every kind (declarations, types, expressions, JSX), and drops, doubles or replaces each of their tokens, mostly without any `await`. `cut` ends 65 pieces of code behind each of their tokens, before a statement that is read again. `arrows` has the parentheses with an `await` or a dotted name before `:` or `=>` too, which were left out before. `escapes` writes 26 words with one or two escapes in 26 places. `KNOWN` holds the differences that are left with the wrong answer to each, so that another wrong answer is found.
 
 #### 残る差
 
 No difference in the first diagnostic is known. What is left are files that the compiler accepts, although their text is wrong, and that the grammar does not read or reads as another tree. No earlier version was right on them:
 
-* rejected: a declaration list without names before another line (`export let⏎if (a) b;`), a decorator before an `import()` or before an `export` inside of an expression, `default` as a modifier behind other ones (`@a async default class {}`), a private name as an imported name (`import #a`), `export type⏎@d(...) class Q {}`, a kept `break` before a re-read statement, a line with a shorter operator behind a no-break space (`/= y`).
-* another tree: a pattern with an initialized rest element behind an `await` (`{ ...a = 1 }`), the cooked text of an unfinished escape in a tagged template (`` a`\u{` ``), a keyword behind a decorator's dot (`@a.class interface I {}`), `export default @a import 'm'`, and the number of comments in some files where the two readings disagree about the end of a comment.
+* rejected: a decorator before an `import()` or before an `export` inside of an expression, `default` as a modifier behind other ones (`@a async default class {}`), a private name behind `import` (`import #a`), `export type⏎@d(...) class Q {}`, a shorter operator on its own line behind a type or a name (`/= y`), an unfinished escape at the end of a statement before one that is read again (`x\u{61`).
+* another tree: a pattern with an initialized rest element (`{ ...a = 1 }`), a keyword behind a decorator's dot (`@a.class interface I {}`), `export default @a import 'm'`, `class A extends  extends B {}`, a type `function()` of JSDoc, the two tokens of `??` before a type, comments inside of JSDoc types, and the number of comments in some files where the two readings disagree about the end of a comment.
 * a type parameter list that ends without its bracket before a re-read statement in a `.tsx` file, and `import(` as a type at the end of a statement (`KNOWN`, group `cut`).
+* The reference trees hold `null` for a number that is infinite (`1e999`); this is a limit of the comparison.
 
 The inputs of the independent checks are on the branches `cloud/material-cktsd` and `cloud/material-cktsd2`.
 
