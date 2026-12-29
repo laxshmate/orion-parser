@@ -1638,6 +1638,7 @@ class _ExpressionParser:
             start = self.take()[2]
             close = self.skip_to_close()
             if self.peek("{"):
+                self.parsed_operand("", start, close, " 0")         # (what is wrong in the type name comes first)
                 raise _Syntax(self.peek()[2], "expected expression")
             operand = self.unary()
             found = self.parsed_operand("", start, close, " 0")
