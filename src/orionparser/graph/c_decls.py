@@ -394,6 +394,15 @@ class DeclChecks:
                 for p in d.get("parameters") or ():
                     self.check_half_parameter(p)        # (after the return type: GetTypeForDeclarator's chunk)
             of_base = of_base and kind == "ArrayDeclarator"
+            size = d.get("size") if kind == "ArrayDeclarator" and index + 1 < len(chain) else None
+            if isinstance(size, dict) and not has_statement_expression(size) and not self.names_unresolved(size):
+                sized = self.value_ft(size)
+                if sized is not None and not self.is_integer(sized) and sized[0] in ("b", "p", "a", "f", "s"):
+                    for outer in reversed(chain[index + 1:]):       # (`int a[1.5][-1]`: the values of the bounds before it)
+                        inner = outer.get("size") if outer["type"] == "ArrayDeclarator" else None
+                        if isinstance(inner, dict) and not has_statement_expression(inner):
+                            self.check_bound(inner, self.constant(inner), name)
+                    self.about(None)
             t = self.derive_ft(t, [d])
             if t is None:
                 return

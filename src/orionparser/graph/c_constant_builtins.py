@@ -216,6 +216,10 @@ def _call(ev, e, depth):
         ev._cce("sub", e)               # (C: a call to strlen … is not a constant expression, folded all the same)
     found = _builtin(ev, name, e, args, depth)
     if found is None:
+        if name.removeprefix("__builtin_") in LIBRARY and any(
+                isinstance(value, Ptr) and value.base is None for value in (
+                    _arg(ev, name, args, i, depth) for i in range(len(args)))):
+            ev._ff("other", e)          # (note_constexpr_access_null)
         ev._ff("sub", e)                # (Error(E))
     return found
 
@@ -457,12 +461,18 @@ def _strlen(ev, name, args, depth):
     pointer = _arg(ev, name, args, 0, depth)
     if not isinstance(pointer, Ptr):
         return None
+    if pointer.base is None:
+        return None
     wide = "wcs" in name
     count = 0
     element = (("int" if wide else "char"), ())
     while count < 1 << 20:
         unit = ev.read(pointer, args[0])
         if not isinstance(unit, Int):
+            path = pointer.path if pointer.path is not None else (-1,)
+            if not count and pointer.base[0] == "str" and len(path) == 1 and isinstance(path[0], int):
+                # (one past the end: the read fails; farther: note_constexpr_array_index)
+                ev._ff("read" if path[0] == len(pointer.base[1]) else "other", args[0])
             return None
         if unit.value == 0:
             return _int_result(ev, name, count)

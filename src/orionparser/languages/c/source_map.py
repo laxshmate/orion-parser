@@ -662,11 +662,16 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             if getattr(error, "pending_flush", False) and isinstance(name_at, int) and name_at < error.offset \
                     and _declarator_open(error.source_text or "", name_at, error.offset):
                 continue                        # (a typo in a bound is corrected as its `]` is read)
+            if until is not None and getattr(error, "message", "").startswith("GNU extension (zero size array)") \
+                    and "size of array has non-integer type" in message and _next_bound(
+                        error.source_text or "", until, error.offset):
+                continue                        # (`int a[1.5][0]`: the array nearer to the name is made later)
             operand = getattr(error, "operand", None)
             if operand is not None and start is not None and until is not None and start < operand < until:
                 continue                        # (an operator whose last operand is read)
             holds = start is not None and until is not None and start <= error.offset < until
-            if holds and at is not None and ((specified or acting is None and _VECTOR_TYPE_ERROR.search(message))
+            if holds and at is not None and ((specified or acting is None and (
+                    _VECTOR_TYPE_ERROR.search(message) or "'regparm' parameter must" in message))
                                              and at < error.offset or at > error.offset and _TYPE_NAME_ERROR.search(
                     message)) and getattr(error, "message", "").startswith(
                         ("'void' must be the first", "array qualifiers and static require")):
@@ -758,6 +763,22 @@ def _made_later(source, acting, at):
     return acting is not None and (not isinstance(name_at, int) or name_at > at or _declarator_open(source, name_at, at))
 
 
+_BOUND_ERROR = re.compile(r": (?:size of array has non-integer type|'[^']*' declared as an array with a negative size|array "
+                          r"size is negative|zero size arrays|array is too large)")
+
+
+def _next_bound(source, until, offset):
+    """``offset`` is the size of an array declarator in one of the `[ ]` right after the one whose size ends at ``until``."""
+    at, depth = until, 1
+    while at < offset:
+        c = source[at]
+        depth += {"[": 1, "(": 1, "]": -1, ")": -1}.get(c, 0)
+        if depth < 0 or not depth and c != "]" and not c.isspace():
+            return False
+        at += 1
+    return depth == 1
+
+
 def _first_found(found, source=""):
     """The first error found: the builder checks in Clang's order — `int a[1][] = 0;` has the element type's error
     (GetTypeForDeclarator) before the initializer's, though the initializer's is at the name, earlier (audit8 R20)."""
@@ -769,7 +790,9 @@ def _first_found(found, source=""):
         # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
         if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4] \
                 and "_Atomic cannot be applied" not in item[1] \
-                and not (first[5] is None and _made_later(source, item[5], first[2])):
+                and not (first[5] is None and _made_later(source, item[5], first[2])) \
+                and not (item[5] is not None and item[5] == first[5] and _BOUND_ERROR.search(item[1])
+                         and _BOUND_ERROR.search(first[1])):        # (the bounds of one declarator: the last first)
             # (but for what is made with the declarator, after its bounds and the width of a bit-field are read)
             first = item
     return _Found(first[1], first[0])
