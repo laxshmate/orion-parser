@@ -2034,6 +2034,7 @@ class TypeScriptGrammar(MissingPartRules, ImportAttributeRules, DecoratorRules, 
             ambient = self.declaration_file or (self.ambient_depth and "ambient_scope" in stack_before_shift(parser, "IDENTIFIER"))
             ambient_name = (ambient and token.type not in {"YIELD", "BARE_YIELD"}
                             and not getattr(token, "await_property_name", False)
+                            and not (token.type == "AWAIT" and (self.in_await_context or "STATIC_OPEN" in stack_before_shift(parser, "IDENTIFIER")))
                             and not (getattr(token, "await_expression", False) and
                                      (token.type == "AWAIT" or accepts_lookahead(parser, "OBJECT_ASYNC"))))
             if (getattr(token, "in_yield_context", False) and not accepts_lookahead(parser, token.type)
