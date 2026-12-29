@@ -145,7 +145,7 @@ class AtomicChecks:
         if pointer is None:
             return True
         if not self.is_pointer(pointer):
-            if not self.known_kind(pointer):
+            if not self.judged(pointer):
                 return True
             self.type_reject(at, f"address argument to atomic builtin must be a pointer ({self.show(pointer)} "
                                  f"invalid)")
@@ -288,7 +288,7 @@ class AtomicChecks:
         if pointer is None:
             return True
         if not self.is_pointer(pointer):
-            if not self.known_kind(pointer):
+            if not self.judged(pointer):
                 return True
             self.type_reject(at, f"address argument to atomic builtin must be a pointer ({self.show(pointer)} "
                                  f"invalid)")

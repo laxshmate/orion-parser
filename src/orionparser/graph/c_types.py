@@ -1004,6 +1004,10 @@ class TypeChecks:
         return t is not None and (t[0] in ("p", "s") or (t[0] == "e" and self.underlying(t[1]) is not None) or
                                   (t[0] == "b" and (t[1] in _INT_RANK or t[1] in _FLOATS or t[1] == "void")))
 
+    def judged(self, t):
+        """``t`` is a type whose use where a pointer is wanted may be judged: known_kind, a vector or a complex number."""
+        return self.known_kind(t) or self.vecish(t) or self.is_complex(t)
+
     def decay(self, t):
         """The type of the value of an expression of type ``t`` (C17 6.3.2.1): arrays and functions become
         pointers, the qualifiers go."""

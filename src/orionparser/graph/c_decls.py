@@ -3490,7 +3490,7 @@ class DeclChecks:
         if not self.check_argument_count(e, arguments, 1 if load else 2, False, open_at):
             return True
         pointer = self.value_ft(arguments[0 if load else 1])
-        if pointer is None or not self.known_kind(pointer):
+        if pointer is None or not self.judged(pointer):
             return False
         if pointer[0] != "p":
             self.type_reject(at, f"address argument to atomic builtin must be a pointer ({self.show(pointer)} invalid)")

@@ -604,7 +604,7 @@ class AttributeChecks:
             self.typeof_checked.add(id(e.get("operand") or e.get("target")))
         if (kind == "AssignmentExpression" or kind == "CompoundLiteral" and (self.fn is None or self.nonfn_ctx)
                 or kind == "CallExpression" and isinstance(e["callee"], dict) and self.known_builtin(e["callee"].get("name"))
-                or kind == "BuiltinExpression" and e.get("name") == "__builtin_bit_cast") \
+                or kind == "BuiltinExpression" and e.get("name") in ("__builtin_bit_cast", "__builtin_offsetof")) \
                 and not has_statement_expression(e) and not self.names_unresolved(e) and not self.defines_tag(e):
             self.release(self.with_built(e, ()))    # (in the order of the builder's walk)
             return
