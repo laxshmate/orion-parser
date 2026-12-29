@@ -1,0 +1,1 @@
+struct s { int m; long l; int w : 3; } sv; int y, *ip; struct q; struct q *qp; enum e { E0, E1 = 8 }; typedef int T; void vf(void); int g1(int); int f(__attribute__((vector_size(3))) _Atomic(int [2]) [[deprecated]] , int __attribute__((mode(ZZ))) *b __attribute__((vector_size(3))), __attribute__((section(1))) int __attribute__((aligned(y.m))) c ) { return 0; }

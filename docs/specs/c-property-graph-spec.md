@@ -4458,11 +4458,47 @@ Checker 7 の報告(`docs/handoff/2026-12-27-checker7-report.md`)の差し戻し
 
 **残る差**(最初の項を除いて、どれも `62290dfb` でも合わない。x86-64 で、Checker 7 の組に 305 判定(176 本)、Checker 6 の組に 1,435 判定(868 本)、Checker 5 の組に 544 判定(393 本)。clang → Orion。1〜3 本の形が多く、下は主な形。§12.22.23 の「残る差」のうち上の L に挙げていないものも残る):
 
-- **`62290dfb` か `eb8f8583` では合っていたもの**(新しい種で見つけた 4 形と、直し残し 1 形): `int k = (int (* __attribute__((regparm(9), mode())))[2])(y.m) 5;` と `int k = (__typeof__(y) __attribute__((vector_size())))(y.m) 5;`(キャストの被演算子の誤りが先。後ろに構文の誤りがあるときだけ、型の属性の誤りを先に出す)、`int k = sizeof(int (*)(int (int, void) __attribute__((aligned(8))) (void)));`(`void` → 関数を返す関数)、`struct z { __attribute__((may_alias)) enum s __attribute__((aligned(1,2))); };`(厳密モード。`s` は構造体。タグの不一致 → 宣言子の無い宣言)、仮引数の未宣言名・前方参照の列挙型・代入のある幅が 1 つの共用体に重なる形(厳密モード)。
+- **`62290dfb` か `eb8f8583` では合っていたもの**(新しい種で見つけた 4 形と、直し残し 1 形。§12.22.25 で全部直した。この版では、ほかに Checker 4 の組 tp の 12 判定と、新しい種の入力で多くの退行が後から見つかった: §12.22.25): `int k = (int (* __attribute__((regparm(9), mode())))[2])(y.m) 5;` と `int k = (__typeof__(y) __attribute__((vector_size())))(y.m) 5;`(キャストの被演算子の誤りが先。後ろに構文の誤りがあるときだけ、型の属性の誤りを先に出す)、`int k = sizeof(int (*)(int (int, void) __attribute__((aligned(8))) (void)));`(`void` → 関数を返す関数)、`struct z { __attribute__((may_alias)) enum s __attribute__((aligned(1,2))); };`(厳密モード。`s` は構造体。タグの不一致 → 宣言子の無い宣言)、仮引数の未宣言名・前方参照の列挙型・代入のある幅が 1 つの共用体に重なる形(厳密モード)。
 - **構文の誤りの位置の選び方**(構文解析器が止まるトークンと clang の回復の違い): `int k = ([[deprecated]]);`(`[[` → `)`)、`struct z { int a, [[ b; };`、`int (*p)[[(void);`、K&R の宣言の後の `__asm__`(`int f(x) int (*x)(void, int) __asm__;` は `void` → `__asm__`)と `= 1 { }`、`int f(struct s x = u);`(`u` → `=`)、`_Static_assert(0 5, "");`(1 桁)、`int f(static int x __asm__);`、`struct z { struct { int a; } : 1; };`(`;` が先)、`_BitInt(12)`(構文に無い。GNU モードでは誤拒否)。
-- **受理してしまう**: `int __extension__ x;` のように宣言の途中に置いた `__extension__`(Checker 6 の組に 67 判定。構文の前に外しているので場所を調べない)、属性の引数の中の `__extension__`、`address_space(-1)`、`_Atomic(int) x __attribute__((mode(SI)))`、`static __typeof__(h) x;`(ブロックの中の関数)、`aligned((struct q *)8 == 0)`(初めて出るタグ)、宣言子の無い宣言の前のラベルの属性(`L: __attribute__((aligned(3))) struct { int a; };`)、`enum e { A = 8, B = sizeof(enum e) };`、`struct z { int a[2]; } v = { (int[]){ 1, 2 } };`、`-Weverything` の no previous extern、書式の検査の一部。
-- **誤拒否**(以前から): `__typeof__(int[]) x = { [3] = 1 };` の後の `sizeof x`(配列の長さを typeof の型に戻していない)、GNU モードの `struct z { int a [[; };`(clang が受理する壊れた形)、属性の引数の中の `sizeof(x += d)` `sizeof(__real__ cd)` `sizeof(__func__)`(引数の小さい読み手が知らない演算子)、`#pragma … pop` の余り。
+- **受理してしまう**: `int __extension__ x;` のように宣言の途中に置いた `__extension__`(Checker 6 の組に 67 判定。構文の前に外しているので場所を調べない)、属性の引数の中の `__extension__`、`address_space(-1)`、`_Atomic(int) x __attribute__((mode(SI)))`、`static __typeof__(h) x;`(ブロックの中の関数)、`aligned((struct q *)8 == 0)`(初めて出るタグ)、宣言子の無い宣言の前のラベルの属性(`L: __attribute__((aligned(3))) struct { int a; };`)、`enum e { A = 8, B = sizeof(enum e) };`(§12.22.25 で直した)、`struct z { int a[2]; } v = { (int[]){ 1, 2 } };`、`-Weverything` の no previous extern、書式の検査の一部。
+- **誤拒否**(以前から): `__typeof__(int[]) x = { [3] = 1 };` の後の `sizeof x`(配列の長さを typeof の型に戻していない。§12.22.25 で直した)、GNU モードの `struct z { int a [[; };`(clang が受理する壊れた形)、属性の引数の中の `sizeof(x += d)` `sizeof(__real__ cd)`(この 2 つは §12.22.25 で直した)`sizeof(__func__)`(引数の小さい読み手が知らない演算子)、`#pragma … pop` の余り。
 - **1 つの宣言に誤りが 3 つ以上あるときの順**: `_Alignas(sizeof(struct q)) int x[u] = 08;`、`int k = sizeof(int [-1][u]);`(未宣言名 → 大きさ)、`int k = (int [-1] = 4)1;`、`int f(int x[2] [[deprecated]](void));`、`int k = sizeof(restrict int __attribute__((regparm())));`、`aligned(*1 8)`、`_Atomic(enum e []) k;`(未定義の列挙型)、`__builtin_va_arg(u, struct q)`、`case` の値の誤りと `switch` の外の `case`。
 - **波括弧のある式を `typeof` に書いたとき**: `__typeof__((struct s){ .n = 1 }) *x = { [0].m = 1 };`(波括弧の中は、グラフを組み立てるときに調べるので、宣言の誤りより後になる)。
 - 厳密モードだけの位置: `int x[][0][0];`(1:12 → 1:9)。
 - 前処理の拡張の順: 引数の多すぎるマクロ(`int x[-1] AL(8, 9);`)。
+
+
+#### 12.22.25 担当 Zm の項目(大きさの式を組み立てと同じ検査で見直す・書かれた順・作られていない宣言子・2 つ目の字句の誤り・列挙型の本体)
+
+司令塔の測り直し(Checker 4 の組 tp、12 判定)と §12.22.24 の「残る差」の最初の項の差し戻し。正解役と設定は §12.22.23 と同じ。`GRAPH_SCHEMA_VERSION` は 26 のまま(判定だけの変更)。
+
+- **M1 仮引数の大きさの式**: §12.22.24 L4 で、仮引数の大きさの式を(属性が無いときも)本体の組み立てより先に `attribute_operands` で調べるようにした。その検査は `__builtin_convertvector` `__builtin_shufflevector` `__builtin_bit_cast`、代入の型、波括弧の中、`,` などを知らないので、内側の誤りを飛ばして外側の誤りを出していた(`void h(int a[(__builtin_convertvector(ip, V4))->m]);`、`void h(int a[g1(__builtin_convertvector("a" = 0, V4))]);`)。誤りが 1 つでも見つかったら、同じ並びをもう一度、式を組み立てと同じ検査(`with_built`)で見直し、足りない誤りを「それを囲む式・後ろの式より前」の位置に入れる(`with_inner`)。誤りの無い宣言では何もしない。1 度しか見ない印(`_READ_ONCE`)は見直す前に戻す。
+  大きさの式は**書かれた順**に読む(`int a[y.m][sv.zz]` は `y.m`。以前は名前から遠い方が先)。typedef も、節を作る順ではなく書かれた順。大きさの値を求める途中で見つかった内側の誤り(`int x[_Generic(g, int[1.5]: 1, default: 2 % 1.5)]`)は、式を読む時の誤り(`inner_errors`)。`_Generic` の型名の誤りは、その関連の式より先。
+- **M2 キャストの型**: 型名の型の誤りは、被演算子を読んだ後(`int k = (int (* __attribute__((regparm(9), mode())))[2])(y.m) 5;` は `y.m`)。誤りの対象を型名ではなくキャストの式にする(`made_with`)。被演算子に未宣言名があるときだけ、それより先(遅れて直される打ち間違い)。
+- **M3 型名の中の、引数の並びの後の属性**: 型名の中の仮引数でも、`)` の後の属性で宣言子は終わる(`sizeof(int (*)(int (int, void) __attribute__((aligned(8))) (void)))` は `void`、`void` が無ければ `(` で `expected ')'`)。
+- **M4 宣言子の無い宣言**: 「何も宣言しない」拡張(厳密)は `;` を読んだ時で、指定子の中の誤りが先(メンバも)。属性の引数は、ファイル有効範囲・ブロック・`for` のどこでも調べる(`void h(void) { __attribute__((aligned(y.m))) int; }`。以前は受理)。ブロックと仮引数の並びの `enum s;` は、そこの新しいタグの宣言(外の `struct s` とは不一致にならず、厳密モードでは前方参照の拡張)。`enum s const;` `enum s __attribute__((x));` は外のタグへの参照。
+- **M5 作られていない宣言子**: 構文解析器が誤りを出した時に括弧が開いている宣言子、名前の無い仮引数、幅を読んでいるビットフィールド、指定子を読んでいる仮引数は、まだ処理されていない(`declarators_in_progress`)。それらの属性の値・型の誤りは後(`void h(__attribute__((aligned(3))) int [y ?: 1]);` の厳密モード、`sizeof(int (*)(__attribute__((aligned(3))) __typeof__(u) (*)(void)))`、`__attribute__((aligned(3))) int a[1.5.2];`)。以前は、構文の誤りと名前のある宣言子だけ。名前の無い仮引数の定義の拡張は、本体の `{` で出る(宣言子の誤りが先)。
+- **M6 定義の途中の列挙型と長さの決まる配列**: 列挙子の並びの中では、その列挙型は不完全(`enum e { A = 8, B = sizeof(enum e) };`、キャスト、`_Generic`、配列の要素、メンバ。以前は受理。厳密モードでは前方参照として拒否していた。`sizeof(enum e *)` は受理)。`__typeof__(int[]) x = { [3] = 1 };` と `typedef int A[]; A x = { 1, 2 };` は初期化子で長さが決まる(以前は `sizeof x` を誤って拒否)。
+- **M7 メンバの仮引数の `=`**: `struct { int (*f)(__typeof__(y = 1) x); }` の括弧の中の `=` は既定の引数ではない(以前は `= 1` を読み捨てていた)。
+- **M8 同じ宣言に字句・構文の誤りが 2 つ以上あるとき**: 1 つ目(遅れて出る未宣言名・拡張・`08` など)より前の誤りを探す解析が、2 つ目で止まっていた(`struct { int a[-1]; int b[u]; int c : 08; };`)。2 つ目も読み越す(`_past_error`、4 つまで)。`int f(int a) { return 08; }` は `08`(以前は文を切り取って「値を返さない」)。ビットフィールドの幅の後の `[[` の前の誤りも先。
+- **M9 そのほか**: 不完全な構造体の値(`*qp && y` は演算子の誤り、`(1, *qp)` は `,`、代入の左は「代入できない」)、不完全型を返す関数の呼び出し、`__builtin_va_arg` の最初の引数の型(ポインタ・配列・構造体も。ARM と AArch64 では先に左辺値か)、`__builtin_bit_cast` の配列と関数(崩れない)と不完全型、左辺値でないものへのキャストへの代入、構造体の整数定数式、`__builtin_convertvector(y ? 1 : v, V4)`(誤って拒否していた)、ラベルの `regparm()` の引数の数、`__typeof__` の中で構造体を定義する式の検査(§12.22.24 の版で抜けていた)、`printf` の `%[`(書式はそこで終わる)、`__builtin_offsetof(struct k, n[(1, 2)])`(畳める添字は整数定数式。以前は誤って拒否)、折り畳むと大きすぎる可変長の配列(拡張ではなく誤り)。`static assertion failed` の後の別の文の未宣言名は後。
+
+- **M10 新しい種の入力で見つけたもの**(どれも、直す前は古い版のどれかで合っていた形か、その近くの形):
+  - 型の属性: 型名の部分ごとの `vector_size` は、その部分の型から作る(`__typeof__(T (* __attribute__((vector_size(3))))[2])` は配列へのポインタの要素で誤り)。タグの仮引数の `mode`(`int f(struct q __attribute__((mode(ZZ))) a);`)。指定子の `regparm` は名前に一番近い関数の部分のもの(型名でも)。名前の無いビットフィールドの型には、そのメンバ自身の属性だけを使う(`struct { _Bool : 33; int x __attribute__((mode(SI))); }` の 1 つ目。以前は受理)。
+  - 本体のあるキャスト: `(struct { int a[-1]; } *)y.m` と `(enum { Q = 1.5 } __attribute__((deprecated(1))))y` は、本体・本体の後の属性・被演算子の順。
+  - `__builtin_bit_cast(T, x)` の `T` の型は `x` を読んだ後に作る。`void` へは誤り。
+  - `struct { enum s : u; }`: 知らない名前は列挙型の基底の型と読まれ、タグの不一致はその後。
+  - `_Alignof(y) [[x]]`: `[[` が先(後置演算子を探す所で拒否)。キャスト・`sizeof` でも同じ。
+  - 宣言されていない関数の呼び出しの誤りの前に、同じ宣言の後ろに構文の誤りがあっても、前の誤りを探す(`int f(int a[-1], int b[g2(1)]) 5;`)。
+  - `[static 2]` の後の属性(`sizeof(int [static 2] __attribute__((unused)))`)、`(...)` の後の `__asm__`(仮引数)、閉じていない文字定数の直前の `enum s 'ab;`(字句の誤りが先)。
+  - 組み込み関数の値は左辺値でない(`&__builtin_types_compatible_p(int, int)`)。`__builtin_choose_expr` は選んだ式が左辺値なら左辺値(以前は `__builtin_choose_expr(1, y, 1) = 1` を誤って拒否)。`__builtin_{add,sub,mul}_overflow` の 3 つの引数の型。`~` を複素数に使う拡張(厳密)。
+  - 属性の引数の中の複合リテラル(`aligned((int){ y })`)と、括弧・`__extension__`・メンバの参照がある引数の位置。`_Generic` の関連の型の位置は型指定子(`const` `_Alignas( )` の後)。
+  - ブロックの `static __typeof__(int[n]) x[];` は「可変長の配列」ではない(要素が可変長の、長さの無い配列)。
+  - **誤拒否**(`62290dfb` は受理。`94d9b7f2` は拒否): 仮引数の無名の構造体の中で定義したタグを、後の仮引数・本体で使う形(`int f(struct { struct t { int a; } i; } *x) { return sizeof(struct t); }`、K&R の宣言でも)。
+  - 宣言子の大きさ: `int a[1.5][-1]` は名前から遠い `[-1]` が先(要素の型から作る)。`int a[__builtin_bit_cast(int[1.5], 1 % 1.5)]` は被演算子が先。`_Alignof(int[n])` は定数(要素の配置)。以前は「値が分からない」と拒否していた。
+  - 初期化子の `{ }` の後の属性(`int a = { 1 } __attribute__((unused));`)は `;` の誤り(以前は受理)。
+  - `__builtin_bit_cast(int, 1, 2)` は受理(clang は 2 つ目を `,` のある式として読む。以前は誤って拒否)。属性の引数の中の複合代入 `sizeof(x += 1)` と `sizeof(__real__ x)` も受理(以前は誤って拒否)。
+  - 集成体の本体の中で誤りがあれば、その集成体を指定子に持つ仮引数の属性・型の誤りは後(`int f(__attribute__((aligned(3))) struct { u a; } *x);`)。宣言子の部分の直後の `[[ ]]` の誤りは、指定子の型の誤りの後・その部分より名前に近い部分の前。
+  - ext_vector_type と複素数の演算、`_Atomic( )` の型(型名の中では、型名の型と一緒に作る)、`_Alignas( )` だけの指定子の後のメンバ(`struct { _Alignas(8) 5; }` はそのトークンの位置)、`__builtin_strlen(0)` などの空ポインタ(属性・定数式の誤りの位置は式の始まり)。
+
+**実装**: `c_decls.py` の `with_built`・`with_inner`・`made_with`・`after_bodies`・`bound_errors`、`c_builder.py` の `bounds`・`inner_errors`・`complete_named_array`、`c_types.py` の `check_comma_operands`、`pipeline.py` の `declarators_in_progress`・`open_parameters`・`parameter_begun`、`source_map.py` の `_past_error`・`_declarator_open`・`_in_parentheses_after`、`c_constant.py` の `evaluate`(値を求める間は、宣言子の処理ではない)。

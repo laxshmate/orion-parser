@@ -1,2 +1,1 @@
-#pragma clang diagnostic ignored "-Wgnu"
-struct t; struct z { int (*f)(union t { int a; long b; } (*x)(void), int y __attribute__((aligned(sizeof(union t))))); };
+typedef int T; struct k { int m; int n[4]; int w : 3; } ks, *kp; int x, y, arr[4]; int *ip; double d; void *vp; int g(int, int); int g1(int); typedef float V4 __attribute__((ext_vector_type(4))); typedef int I4 __attribute__((vector_size(16))); V4 v4; I4 i4; struct q; struct q *qp; void vf(void); __builtin_va_list ap; const int cx = 1; extern int inc[]; _Complex double cd; int (*h)(int a[2][__builtin_abs((int (*)(void)){ __extension__ (qp) })], __typeof__((ks.m).m) b[2][*(__builtin_shufflevector((vf) && (y), cd, 0, 1))]);

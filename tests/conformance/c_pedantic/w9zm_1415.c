@@ -1,11 +1,1 @@
-#include <stdio.h>
-struct st { int m; } st, *sp; enum e { NULL_ } ; int i, *p, ar[3], **pp; const char *q; char *cp; unsigned char *up; void *v; const void *cv; long l; double d; void fn(void); void **vp; volatile int *volp; _Bool b; _Atomic int *ap; struct h *hp; static const char sf[] = "%p"; const char *const ccf = "%p"; char cfa[] = "%p"; static const char *const sfa = "%d%p"; const char *ncf = "%p"; extern const char gf[]; char *fa(const char *); const char *fmtarg(const char *) __attribute__((format_arg(1))); char bu[99];
-#define FM "%p"
-#define PR(...) CALL(__VA_ARGS__)
-
-#pragma clang diagnostic push
-
-#pragma clang diagnostic ignored "-Wformat"
-void h(void) { printf(__builtin_choose_expr(1, " %[a-z]x%-p %f", 0), q, p); }
-#pragma clang diagnostic pop
-void h2(void) { printf("%p", (void *)p);  }
+typedef int T; struct k { int m; int n[4]; int w : 3; } ks, *kp; int x, y, arr[4]; int *ip; double d; void *vp; int g(int, int); int g1(int); typedef float V4 __attribute__((ext_vector_type(4))); typedef int I4 __attribute__((vector_size(16))); V4 v4; I4 i4; struct q; struct q *qp; void vf(void); __builtin_va_list ap; const int cx = 1; extern int inc[]; _Complex double cd; void h(void) { (void)(int (*)(struct k a[&(i4)] __attribute__((unused)), void (*b)(int b[&(g1)])))0; }

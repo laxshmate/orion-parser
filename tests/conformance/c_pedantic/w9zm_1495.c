@@ -1,2 +1,1 @@
-#pragma clang diagnostic error "-Wpedantic"
-enum u { U0 = 4 }; struct t { enum u e; }; int f(x, y, z) struct { struct t { int a; } i; } (*x)[2]; int y[_Alignof(struct t)]; union t z; { return 0; }
+struct s { int m; double d; } sv; union r; int y, *p, ar[3]; float fl; typedef int T; typedef int V4 __attribute__((vector_size(16))); enum e { E0, E1 = 4 }; int vf(void); void vv(void); extern struct q *qp; void h(void) { (void)( int [fl] __attribute__((format(printf, 1))))u; }

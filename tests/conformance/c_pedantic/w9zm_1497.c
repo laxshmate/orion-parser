@@ -1,1 +1,2 @@
-struct s { int m; double d; } sv; union r; int y, *p, ar[3]; float fl; typedef int T; typedef int V4 __attribute__((vector_size(16))); enum e { E0, E1 = 4 }; int vf(void); void vv(void); extern struct q *qp; void h(void) { (int (*)(__attribute__((alias(1))) int x(int a = 1) __attribute__((alias(1))) ))u; }
+typedef float F4 __attribute__((ext_vector_type(4))); typedef int I4 __attribute__((ext_vector_type(4))); typedef int I2 __attribute__((ext_vector_type(2))); typedef int I3 __attribute__((ext_vector_type(3))); typedef unsigned char C8 __attribute__((ext_vector_type(8))); typedef int G4 __attribute__((vector_size(16))); extern I4 e; static const I4 c = {1,2,3,4}; I4 *p; G4 g;
+void h(void) { __typeof__(((struct { I4 v; }){{1,2,3,4}}).v.sF) z = 1; }
