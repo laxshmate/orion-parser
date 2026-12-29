@@ -432,7 +432,8 @@ _ORDERING = threading.local()
 
 
 # (the errors of `vector_size` among the declaration specifiers: of the specified type, not of the attributes)
-_VECTOR_TYPE_ERROR = re.compile(r":\d+:\d+: (?:error: )?(?:vector size|zero vector size|invalid vector element type)")
+_VECTOR_TYPE_ERROR = re.compile(r":\d+:\d+: (?:error: )?(?:vector size|zero vector size|invalid vector element type"
+                                 r"|(?:ext_)?vector_(?:size|type) attribute requires)")
 
 
 def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensions, options):
@@ -679,8 +680,8 @@ def _semantic_error_before(error, path, include_dirs, defines, root, gnu_extensi
             chunked = getattr(error, "message", "").startswith(
                 ("'void' must be the first", "array qualifiers and static require"))
             if holds and chunked and at is not None and _in_first_parentheses(error.source_text or "", start, error.offset) \
-                    and (at < error.offset and (specified or acting is None and (_VECTOR_TYPE_ERROR.search(message)
-                                                                                 or "'regparm' parameter must" in message))
+                    and (at < error.offset and (specified or _VECTOR_TYPE_ERROR.search(message)
+                                                or "'regparm' parameter must" in message)
                          or at > error.offset and _TYPE_NAME_ERROR.search(message)):
                 until = holds = False           # (both of the type of a cast: what is farther from the name is made first)
             bound = typo_limit if early or not holds else limit
