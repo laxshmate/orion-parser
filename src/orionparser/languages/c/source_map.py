@@ -803,7 +803,7 @@ def _first_found(found, source=""):
         # (two expressions: the one that ends before the other starts was acted on first, whatever the order the
         # builder makes their nodes in — a `typeof` operand comes after the initializer there; audit9 Zc)
         if item[2] is not None and first[2] is not None and item[3] <= first[2] and not item[4] \
-                and "_Atomic cannot be applied" not in item[1] \
+                and "_Atomic cannot be applied" not in item[1] and not _VECTOR_TYPE_ERROR.search(item[1]) \
                 and not (first[5] is None and _made_later(source, item[5], first[2])) \
                 and not (item[5] is not None and item[5] == first[5] and _BOUND_ERROR.search(item[1])
                          and _BOUND_ERROR.search(first[1])):        # (the bounds of one declarator: the last first)
