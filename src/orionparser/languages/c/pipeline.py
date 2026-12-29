@@ -2572,6 +2572,8 @@ class CGrammar(DeclarationRules, LexicalRules):
                         [getattr(sym, "type", None) for sym in parser.symstack]) in ("(", "["):
                     self.p_error(token)             # (nothing of the kind may stand there: `int (x __attribute__`)
                 kinds = [sym.type for sym in parser.symstack[-4:]]
+                if kinds[-1:] == ["TYPE"] and not self.tolerant:
+                    self.reduce_for(";")            # (`int char __attribute__(aligned) x;`: the specifiers before it)
                 if self.stack_prefix(parser, "INC") is not None and self.stack_prefix(parser, "NUMBER") is None:
                     self.p_error(token)             # (after an expression)
                 if not getattr(token, "asm_group", None) and not self.tolerant and self.type_name_chunk_read(parser):

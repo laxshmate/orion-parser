@@ -1,6 +1,8 @@
 """C declaration specifiers, declarators, initializers and external definitions."""
 import re
 
+from orionparser.languages.c_family import CParseError
+
 _SPACE = re.compile(r"\s*")
 _ARRAY_HEAD = re.compile(r"(?:\s|\b(?:const|volatile|restrict|static|_Atomic|__restrict|__restrict__|__const"
                          r"|__const__|__volatile|__volatile__)\b)*")
@@ -1526,7 +1528,11 @@ class DeclarationRules:
             if misplaced is not None and misplaced[0] == "_Noreturn":
                 raise not_a_function()
             if head_state is not None and not binding:
-                self.check_storage_place(head_state, declarator, is_function, stack, misplaced)
+                try:
+                    self.check_storage_place(head_state, declarator, is_function, stack, misplaced)
+                except CParseError as error:
+                    error.type_made = True
+                    raise
             if misplaced is not None:
                 raise not_a_function()
             if name_at in self.kind_errors:

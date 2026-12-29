@@ -2167,6 +2167,8 @@ class TypeChecks:
         return False
 
     def const_written_on_member(self, e):
+        if e.get("type") != "MemberExpression":     # (an element of a vector member: `x.xy[1]`)
+            return False
         record = self.expr_ft(e["base"]) if e["operator"] == "." else None
         if e["operator"] == "->":
             base = self.value_ft(e["base"])

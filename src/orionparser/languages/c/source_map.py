@@ -1094,7 +1094,9 @@ def _error_before_preprocessing_error(pp_message, path, include_dirs, defines, r
                 from bisect import bisect_right
                 failing = ("error",) if gnu_extensions else ("error", "pedwarn")
                 first = next((d.out_index for d in result.diagnostics if d.severity in failing), None)
-                if first is not None and bisect_right(result.offsets, error.offset) - 1 >= first:
+                # (a literal that is not closed is found as its line is read here, at its own place by Clang)
+                if first is not None and "missing terminating" not in pp_message \
+                        and bisect_right(result.offsets, error.offset) - 1 >= first:
                     return None
             result = result or getattr(error, "preprocessed", None)
             if result is not None and "with tag type that does not match" in message \
